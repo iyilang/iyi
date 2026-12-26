@@ -1,0 +1,13 @@
+require "../compile_late_answers/shapes"
+
+# A block that is kept, of a call with such an answer: the parameter that says its type is that whatever the answer is.
+def keeping(value : V, &block : String, V -> Nil) : Nil forall V
+  block.call("kept", value)
+end
+
+if shape = no_shape
+  keeping(side(shape)) do |name, _held|
+    [1, 2].each { |item| puts name.zork(item) }
+  end
+end
+puts side(Tile.new(3))

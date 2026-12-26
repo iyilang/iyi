@@ -127,6 +127,24 @@ pub enum ParseMode
   LibStructOrUnion
 end
 
+# A run of the members of a type's body, which a parser beside this one reads: this one goes on at its end.
+pub class ParseGap
+  getter start : Int32
+  getter stop : Int32
+  # The line *stop* is on.
+  getter line : Int32
+  # The token this parser met at each end, which are the first of the run and the one after it when the two meet.
+  property first : {Int32, TokenKind} = {-1, TokenKind::EOF}
+  property after : {Int32, TokenKind} = {-1, TokenKind::EOF}
+  # The statements the run goes among, after how many of them, and after how many of the blocks' own names.
+  property among : Array(ASTNode) = [] of ASTNode
+  property index : Int32 = 0
+  property names : Int32 = 0
+
+  def initialize(@start : Int32, @stop : Int32, @line : Int32)
+  end
+end
+
 pub class Parser < Lexer
   property var_scopes : Array(Set(String))
   property stop_on_do : Bool
@@ -198,6 +216,14 @@ pub class Parser < Lexer
     @@keeps_docs
   end
 
+  # Whether a parser notes where the comments are (Lexer#comment_marks): set while the loader reads a program whose build is
+  # recorded.
+  @@marks_comments : Bool = false
+
+  def self.marks_comments=(value : Bool) : Bool
+    @@marks_comments = value
+  end
+
   def self.parse(str : String, string_pool : StringPool? = nil, var_scopes : Array(Set(String)) = [Set(String).new]) : ASTNode
     new(str, "", string_pool, var_scopes).parse
   end
@@ -210,6 +236,7 @@ pub class Parser < Lexer
     @inside_defer = 0
     @wants_doc = @@keeps_docs
     @doc_enabled = @@keeps_docs
+    @comment_marks = [] of Int32 if @@marks_comments
     @is_constant_assignment = false
     @assigned_vars = [] of String
     @call_args_start_locations = [] of Location
@@ -284,12 +311,21 @@ pub class Parser < Lexer
   getter piece_after : {Int32, TokenKind} = {0, TokenKind::EOF}
   @temp_vars : Array(Var) = [] of Var
   @piece_start : Int32 = 0
+  # The gaps in the piece, in order, and the next one.
+  getter gaps : Array(ParseGap) = [] of ParseGap
+  @gap : ParseGap? = nil
+  @gaps_met : Int32 = 0
 
   # Parses the statements that begin in bytes *start*...*stop* of the text, its line *line* on. The place of the file is
   # known (*place*), and what is noted waits for `tell_notes`. A text that names places elsewhere, asks for the file's host
   # name or is refused ends the parse: the file is read again whole then.
-  def parse_piece(place : Int32, start : Int32, stop : Int32, line : Int32) : Nil
+  #
+  # *gaps* are the runs of a type's members that other parsers read, whose piece is *nested*.
+  def parse_piece(place : Int32, start : Int32, stop : Int32, line : Int32, gaps : Array(ParseGap), nested : Bool) : Nil
     @apart = true
+    @gaps = gaps
+    @gap = gaps.first?
+    @type_nest = 1 if nested
     @source_place = place
     @piece_start = start
     leave_apart("a place") if pragma_in?(start, stop)
@@ -297,7 +333,8 @@ pub class Parser < Lexer
     @line_number = line
     next_token_skip_statement_end
     @piece_first = {@token.start, @token.type}
-    depth = DepthCheck.new(DEPTH_LIMIT - 1)
+    # A member is in the body of a type in the file.
+    depth = DepthCheck.new(DEPTH_LIMIT - (nested ? 3 : 1))
     while @token.start < stop && !end_token?
       node = parse_multi_assign
       node.accept(depth)
@@ -305,11 +342,89 @@ pub class Parser < Lexer
       skip_statement_end
     end
     leave_apart("a depth") if depth.too_deep
+    leave_apart("a gap") if @gap
     # A local at the file's own level is one in the pieces after it too, which are read without it.
     if stop < @source.bytesize
       @var_scopes.last.each { |name| leave_apart("a local") if @source.byte_index(name, stop) }
     end
     @piece_after = {@token.start, @token.type}
+    nil
+  end
+
+  # Leaves the run of *gap* to the parser that reads it, and goes on after it. The members before it are *among*'s.
+  private def pass_gap(gap : ParseGap, among : Array(ASTNode)) : Nil
+    leave_apart("a gap") unless @type_nest == 1 && @def_nest == 0 && @fun_nest == 0 && !@inside_trait_or_impl && !@inside_c_struct && @no_type_declaration == 0
+    # A local of the body so far is one in the run too, which is read without it.
+    @var_scopes.last.each { |name| leave_apart("a local") if @source.byte_index(name, gap.start) }
+    gap.first = {@token.start, @token.type}
+    gap.among = among
+    gap.index = among.size
+    gap.names = @temp_vars.size
+    @pos = gap.stop
+    @line_number = gap.line
+    @column_number = 1
+    next_token_skip_statement_end
+    gap.after = {@token.start, @token.type}
+    @gaps_met += 1
+    @gap = @gaps[@gaps_met]?
+    nil
+  end
+
+  # Puts the members *runs*' parsers read in this piece's gaps, or answers false when one does not meet it.
+  def fill_gaps(runs : Array(Parser)) : Bool
+    return true if runs.empty?
+    return false unless runs.size == @gaps.size
+    @gaps.each_with_index do |gap, i|
+      return false unless gap.first == runs[i].piece_first && gap.after == runs[i].piece_after
+      # A name or a warning that would have to be put among this piece's own.
+      return false if runs[i].notes_in_order?
+    end
+    return false if notes_in_order?
+    vars = [] of Var
+    taken = 0
+    @gaps.each_with_index do |gap, i|
+      vars.concat(@temp_vars[taken, gap.names - taken])
+      vars.concat(runs[i].temp_vars)
+      taken = gap.names
+      runs[i].tell_to(self)
+    end
+    vars.concat(@temp_vars[taken, @temp_vars.size - taken])
+    @temp_vars = vars
+    @temp_arg_count = vars.size
+    vars.each_with_index { |var, index| var.name = "__arg#{index}" }
+    # From the last to the first, so that an index holds until it is used.
+    i = runs.size - 1
+    while i >= 0
+      gap = @gaps[i]
+      members = gap.among
+      after = members[gap.index, members.size - gap.index]
+      while members.size > gap.index
+        members.pop
+      end
+      members.concat(runs[i].piece)
+      members.concat(after)
+      i -= 1
+    end
+    true
+  end
+
+  protected def notes_in_order? : Bool
+    !@warnings.nil? || @temp_arg_count != @temp_vars.size
+  end
+
+  protected def temp_vars : Array(Var)
+    @temp_vars
+  end
+
+  # Gives what this parse noted to *other*, which tells it.
+  protected def tell_to(other : Parser) : Nil
+    other.take_notes(@banged, @divided, @capturing)
+  end
+
+  protected def take_notes(banged : Array(Location), divided : Array({Location, Location}), capturing : Array(String)) : Nil
+    @banged.concat(banged)
+    @divided.concat(divided)
+    @capturing.concat(capturing)
     nil
   end
 
@@ -455,7 +570,7 @@ pub class Parser < Lexer
     old_token = Token.new
     old_token.copy_from(@token)
     result = yield
-    @pos = old_pos
+    go_back(old_pos)
     @line_number = old_line
     @column_number = old_column
     self.location_place = old_place
@@ -522,6 +637,10 @@ pub class Parser < Lexer
 
     exps = [exp] of ASTNode
     while !end_token?
+      if (gap = @gap) && @token.start >= gap.start
+        pass_gap(gap, exps)
+        next
+      end
       exps << parse_multi_assign
       skip_statement_end
     end
@@ -1430,7 +1549,7 @@ pub class Parser < Lexer
     old_token.copy_from(@token)
     next_token
     return true if @token.type == TokenKind::OP_LCURLY
-    @pos = old_pos
+    go_back(old_pos)
     @line_number = old_line
     @column_number = old_column
     self.location_place = old_place
@@ -1448,7 +1567,7 @@ pub class Parser < Lexer
     old_token.copy_from(@token)
     next_token_skip_space_or_newline
     is_period = @token.type == TokenKind::OP_PERIOD
-    @pos = old_pos
+    go_back(old_pos)
     @line_number = old_line
     @column_number = old_column
     self.location_place = old_place
@@ -4362,7 +4481,7 @@ pub class Parser < Lexer
       line_may_break = comma || bar
     end
 
-    @pos = pos
+    go_back(pos)
     @line_number = line
     @column_number = col
     self.location_place = place
@@ -4799,7 +4918,7 @@ pub class Parser < Lexer
 
     res = type_start_check
 
-    @pos = pos
+    go_back(pos)
     @line_number = line
     @column_number = col
     # The place goes back as hosted's Lexer#lookahead puts it back. A pragma this look reads starts a type a macro

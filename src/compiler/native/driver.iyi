@@ -29,6 +29,7 @@ import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
 import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
+import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, CodeKeeper, EntryRows, entry_of, foreign?}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
 import compiler/native/link/elf_exe::{exe_link_names, exe_page_size}
@@ -294,6 +295,11 @@ end
 class StreamSymbols
   getter table : Hash(String, Int32)
   getter names : Array(String)
+  # How many of the names every table begins with: the routines no instruction names.
+  getter routines : Int32
+  @places : Array(Int32) = [] of Int32
+  @rounds : Array(Int32) = [] of Int32
+  @round : Int32 = 0
 
   def initialize
     @table = Hash(String, Int32).new
@@ -301,13 +307,38 @@ class StreamSymbols
     isel_helpers.each { |name| add(name) }
     windows_helpers.each { |name| add(name) }
     memory_routines.each { |name| add(undecided_routine(name)) }
+    @routines = @names.size
   end
 
-  def add(name : String) : Nil
-    return nil if @table.has_key?(name)
+  # The name's number, a new one when it was not met before.
+  def add(name : String) : Int32
+    if known = @table[name]?
+      return known
+    end
     @table[name] = @names.size
     @names << name
+    @names.size - 1
+  end
+
+  # Notes the place of each symbol among *values*, what one function names: the first it stands in.
+  def place(values : Array(Value)) : Nil
+    @round += 1
+    while @places.size < @names.size
+      @places << 0
+      @rounds << 0
+    end
+    values.each_with_index do |value, k|
+      number = @table[value.name]?
+      next if number.nil? || @rounds[number] == @round
+      @rounds[number] = @round
+      @places[number] = k
+    end
     nil
+  end
+
+  # The place `place` noted of the symbol *number*.
+  def place_of?(number : Int32) : Int32?
+    number < @rounds.size && @rounds[number] == @round ? @places[number] : nil
   end
 
   # Meets every symbol the function's instructions name, and answers whether it takes the address of one as another
@@ -342,23 +373,13 @@ class StreamSymbols
   end
 end
 
-# Whether a symbol's address is taken as one another image may define: what the selectors ask of a function and a global,
-# and the one answer about them that a lowering changes, when it gives a body or an initializer to what it had declared.
-def foreign?(value : Value) : Bool
-  if value.is_a?(Function)
-    return value.declaration? && value.visibility == Visibility::Default && !value.dso_local
-  end
-  return false unless value.is_a?(Global)
-  value.initializer.nil? && value.linkage == Linkage::External && value.visibility == Visibility::Default && !value.dso_local
-end
-
 # The number a jump table of a streamed function has until its symbol is declared: beyond every symbol.
 STREAM_TABLES = 1073741824
 
 # A few functions of a stream, and what the thread that took them made of each: the rules it breaks, its MIR and its code,
 # whose symbols are the thread's (StreamSymbols). What could not be made is nil, and compile_module's loop makes it.
 @[Share]
-class NativePiece < ParallelPiece
+pub class NativePiece < ParallelPiece
   getter functions : Array(Function)
   getter errors : Array(Array(IrError)?)
   getter mfs : Array(MFunction?)
@@ -366,6 +387,8 @@ class NativePiece < ParallelPiece
   # The functions left because they take an address as another image's while the module is not *whole*.
   getter left : Array(Function)
   getter worker : Int32 = 0
+  # What of the functions a cache keeps: the ones it had, and the ones made for it here.
+  getter kept : Array(CodeEntry) = [] of CodeEntry
 
   def initialize(@stream : NativeStream, @functions : Array(Function), @whole : Bool)
     count = @functions.size
@@ -377,15 +400,56 @@ class NativePiece < ParallelPiece
 
   def run(worker : Int32) : Nil
     @worker = worker
+    cache = @stream.cache
     @functions.each_with_index do |fn, at|
+      @stream.pace
+      digest = cache ? @stream.digests[worker] : nil
+      digest = nil if digest && !digest.read(fn)
+      next if cache && digest && kept?(cache, digest, fn, at)
       errors = verify_function(@stream.module, fn, @stream.types[worker])
       @errors[at] = errors
-      compile(fn, at) if errors.empty?
+      compile(fn, at, digest) if errors.empty?
     end
     nil
   end
 
-  private def compile(fn : Function, at : Int32) : Nil
+  # Takes the function from the cache, which holds only what the verifier passed. One that takes an address as another
+  # image's is left, as `compile` leaves it.
+  private def kept?(cache : CodeCache, digest : CodeDigest, fn : Function, at : Int32) : Bool
+    if digest.foreign && !@whole
+      @left << fn
+      return true
+    end
+    entry = cache.find(digest)
+    return false if entry.nil?
+    symbols = @stream.symbols[@worker]
+    made = cache.open(entry, fn.name, digest) do |kept|
+      kept < 0 ? -1 - kept : kept >= STREAM_TABLES ? kept : symbols.add(digest.symbols[kept].name)
+    end
+    return false if made.nil?
+    made.mf.jump_tables.each_with_index { |table, k| table.sym = STREAM_TABLES + k }
+    @errors[at] = [] of IrError
+    @encoded[at] = made.code
+    @mfs[at] = made.mf
+    @kept << entry
+    true
+  end
+
+  # What the cache keeps of the function *digest* read, compiled as *mf* and *encoded*. A symbol is kept as its place among the
+  # ones the function names, or below zero as its place among the routines every table begins with, and a jump table as its own
+  # number.
+  private def keep(digest : CodeDigest, mf : MFunction, encoded : EncodedFunction) : Nil
+    return nil unless digest.holds?
+    symbols = @stream.symbols[@worker]
+    symbols.place(digest.symbols) unless encoded.relocs.empty?
+    entry = entry_of(@stream.rows[@worker], digest, mf, encoded) do |symbol|
+      symbol >= STREAM_TABLES ? symbol : (symbol < symbols.routines ? -1 - symbol : symbols.place_of?(symbol))
+    end
+    @kept << entry if entry
+    nil
+  end
+
+  private def compile(fn : Function, at : Int32, digest : CodeDigest?) : Nil
     symbols = @stream.symbols[@worker]
     if symbols.meet(fn) && !@whole # defined-since
       @left << fn
@@ -397,9 +461,15 @@ class NativePiece < ParallelPiece
     made.jump_tables.each_with_index { |table, k| table.sym = STREAM_TABLES + k }
     encoded = encode_mir(made)
     return nil unless encoded.is_a?(EncodedFunction)
-    made.blocks = [] of MBlock unless @stream.desc.object_format == ObjFormat::Coff # the encoded bytes are all the loop reads
+    if @stream.desc.object_format == ObjFormat::Coff && !made.naked
+      described = win64_unwind_info(made)
+      return nil if described.is_a?(String)
+      encoded.unwind = described
+    end
+    made.blocks = [] of MBlock # the encoded bytes are all the loop reads
     @encoded[at] = encoded
     @mfs[at] = made
+    keep(digest, made, encoded) if digest
     nil
   end
 end
@@ -421,11 +491,19 @@ pub class NativeStream < FunctionSink
   getter layouts : Array(DataLayout)
   getter symbols : Array(StreamSymbols)
   getter types : Array(TypeTable)
+  getter cache : CodeCache?
+  getter digests : Array(CodeDigest)
+  getter rows : Array(EntryRows)
+  getter pieces : Array(NativePiece)
 
-  def initialize(@feed : ParallelFeed, @module : Module, @desc : TargetDesc, @darwin : Bool, @threads : Int32)
+  def initialize(@feed : ParallelFeed, @module : Module, @desc : TargetDesc, @darwin : Bool, @threads : Int32, @cache : CodeCache? = nil)
     @layouts = Array(DataLayout).new(@threads) { @module.layout.fresh }
     @symbols = Array(StreamSymbols).new(@threads) { StreamSymbols.new }
     @types = Array(TypeTable).new(@threads) { @module.types.aside }
+    triple = @module.target.to_s
+    cache = @cache
+    @digests = cache ? Array(CodeDigest).new(@threads) { cache.digest(triple) } : [] of CodeDigest
+    @rows = Array(EntryRows).new(@digests.size) { EntryRows.new }
     @whole = false
     @pieces = [] of NativePiece
     @open = [] of Function
@@ -436,11 +514,58 @@ pub class NativeStream < FunctionSink
   end
 
   # The stream of a module on *threads* threads, or nil for a target that has no code generator.
-  def self.of(feed : ParallelFeed, mod : Module, threads : Int32) : NativeStream?
+  def self.of(feed : ParallelFeed, mod : Module, threads : Int32, cache : CodeCache? = nil) : NativeStream?
     return nil unless native_program?(mod)
     darwin = mod.target.darwin?
     desc = target_desc(mod, darwin)
-    desc.is_a?(TargetDesc) ? NativeStream.new(feed, mod, desc, darwin, threads) : nil
+    desc.is_a?(TargetDesc) ? NativeStream.new(feed, mod, desc, darwin, threads, cache) : nil
+  end
+
+  # The stream of a module that is whole, all its functions compiled: what a cache is asked for where nothing was compiled
+  # beside the lowering. The numbers of the threads are run_parallel's; one alone does the pieces in turn.
+  def self.whole(mod : Module, cache : CodeCache) : NativeStream?
+    fns = mod.functions.reject { |fn| fn.declaration? }
+    weight = fns.sum { |fn| fn.blocks.sum { |block| block.insts.size }.to_i64 }
+    threads = parallel_threads(fns.size, weight, NATIVE_SHARE)
+    feed = ParallelFeed.new
+    made = NativeStream.of(feed, mod, threads, cache)
+    return nil if made.nil?
+    made.paces = true
+    made.compile_all(fns)
+    made
+  end
+
+  # Whether the threads run the collections of the compile, as NativeWork's do: beside a lowering that thread does.
+  property paces : Bool = false
+  @pacing : Atomic(Int32) = Atomic(Int32).new(0)
+
+  protected def pace : Nil
+    return nil unless @paces && @pacing.compare_and_set(0, 1)[1]
+    pace_collector(task: true)
+    @pacing.set(0)
+    nil
+  end
+
+  protected def compile_all(fns : Array(Function)) : Nil
+    @whole = true
+    if @threads > 1
+      feed_parallel(@feed, @threads) do
+        fns.each { |fn| gather(fn) }
+        hand_over unless @open.empty?
+      end
+    else
+      fns.each { |fn| gather(fn) }
+      hand_over unless @open.empty?
+      # A piece that panics is a task's value, as a thread's is, and its functions are compile_module's to make.
+      @pieces.each do |piece|
+        group do |g|
+          task = g.spawn { piece.run(0) }
+          task.value
+        end
+      end
+    end
+    note(0)
+    nil
   end
 
   def take(fn : Function) : Nil
@@ -505,6 +630,27 @@ pub class NativeStream < FunctionSink
       left.concat(piece.left)
     end
     left
+  end
+
+  # What the pieces took from the cache and made for it.
+  def entries : Array(CodeEntry)
+    found = [] of CodeEntry
+    @pieces.each { |piece| found.concat(piece.kept) }
+    found
+  end
+
+  # What `--stats` says of the functions the last build's code stood in for, nil without a cache.
+  def reused : String?
+    return nil if @cache.nil?
+    known = entries.count { |entry| entry.row.nil? }
+    # A function compiled again once its checks were written stands in two pieces.
+    " - #{known}/#{@pieces.sum { |piece| piece.functions.size }} functions were reused"
+  end
+
+  # What leaves the functions' code for the next build, nil without a cache.
+  def keeper : CodeKeeper?
+    cache = @cache
+    cache ? CodeKeeper.new(cache, entries) : nil
   end
 
   # What the functions break of the verifier's rules, for each one checked.
@@ -730,7 +876,7 @@ def place_unwind_data(mf : MFunction, enc : EncodedFunction, index : Int32, hand
   size = enc.bytes.size.to_i64
   eh = mf.eh
   unless eh
-    info = win64_unwind_info(mf)
+    info = enc.unwind.empty? ? win64_unwind_info(mf) : enc.unwind
     return info.as(String) if info.is_a?(String)
     xdata.pad_to(4_i64)
     rows << {index, 0_i64, size, xdata.append(info.as(Array(UInt8)), [] of Reloc)}

@@ -251,7 +251,7 @@ paced_check() {
 }
 due_check() {
   run_driver "$1" 2 due "$(native_path "$WORK/linux.ir")" || { tail -3 "$WORK/run.err"; return 1; }
-  grep -Fxq "due ok: 1 0" "$WORK/run.out" || { echo "decisive: the collections of two steps on the second thread: $(cat "$WORK/run.out")"; return 1; }
+  grep -Fxq "due ok: 1 0 1" "$WORK/run.out" || { echo "decisive: the collections of two steps on the second thread: $(cat "$WORK/run.out")"; return 1; }
 }
 settled_check() {
   local expected="settled ok: 62 930000000, 200 3000000000, 200 1000000000"
@@ -320,6 +320,9 @@ else
 fi
 proof "the collection that is due waits for the first thread" "$DRIVER" \
   '    if @pacing.compare_and_set(0, 1)[1]' '    if worker == 0 && @pacing.compare_and_set(0, 1)[1]' -- mutant_check due_check "$MUTANT"
+proof "the threads of a stream over a whole module do not collect" "$DRIVER" \
+  '      @stream.pace
+' '' -- mutant_check due_check "$MUTANT"
 proof "no thread paces after the first step" "$DRIVER" \
   '      pace_collector(task: true)' '      nil' -- mutant_check due_check "$MUTANT"
 proof "the budget stands where the phase has set the growth" src/compiler/collector_growth.iyi \

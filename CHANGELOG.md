@@ -212,6 +212,40 @@
 
 ### Added
 
+- **The self-hosted compiler keeps machine code between builds.** A build
+  after an edit verifies and compiles only the functions whose code the
+  edit changes, for half the processor time or less, and writes the bytes a
+  build from nothing writes. A function is found by its lowered form, so an
+  edit that changes a layout, an inlined method or a macro's text compiles
+  whoever has it in its code, and one that only moves lines compiles
+  nothing. `iyi run` and `iyi test` use what `iyi build` left. The files
+  lie in the cache directory and take 256 MiB at the most; `--stats` says
+  how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds
+  without them. `bench/native_code_cache_exercise.sh` changes a function in
+  74 ways and catches 78 broken copies.
+
+- **`iyi check` in the self-hosted compiler reads a program once.** A
+  program that passed with no warning passes again in milliseconds while
+  its files, the command line, the environment and the compiler are as they
+  were.
+
+- **Other words in a comment are no reason for the self-hosted compiler to
+  build or check a program again.** What says that a program is up to date
+  goes by the code of the program's own files: a comment that changed where
+  it stands leaves the output as it was, in 12 ms for hello world and 30 for
+  a web app. A comment added or taken away still builds, and so
+  does any change to a file a macro reads. A `cd` or another terminal
+  window builds nothing again either: what a shell and a terminal say of
+  themselves in the environment counts where a macro asks for it.
+
+- **`iyi run` in the self-hosted compiler builds a program once.** The next
+  run of it with the same options starts the program it built, 12 ms after
+  the command for hello world, until something it was built from changes;
+  the program's own arguments build nothing. A program whose build warns, or
+  that has unsafe modules of its own, is built each time as before. The
+  programs take 256 MiB of the cache directory at the most. On Windows,
+  where one that is running cannot be replaced, it is set aside for the next.
+
 - **The self-hosted compiler's Windows link knows C's library and the
   Win32 functions programs declare.** A lib of a program's own that
   declares `strlen`, `qsort`, `atoi`, `GetTickCount64` or `FreeConsole`
@@ -1817,9 +1851,10 @@
   argument types, until a definition is added; a node holds its type and a
   call its target; a def is compared once with each overload of its name. The
   files a program names are parsed side by side before the loader reads them,
-  a long one in pieces. `bench/selfhost_parse_ahead_exercise.sh` compares every tree of
-  the prelude and the standard library with a whole parse's, and catches
-  seven broken copies.
+  a long one in pieces; the members of a long type and what an inline macro of
+  the top level writes, the prelude's heap among them, are pieces too.
+  `bench/selfhost_parse_ahead_exercise.sh` compares every tree of the prelude and
+  the standard library with a whole parse's, and catches twenty-four broken copies.
 
 - **The self-hosted compiler makes native code while it lowers the program**
   (train 22). A build with no optimizer pass no longer waits for the last
@@ -1893,6 +1928,14 @@
   one that did not type is refused for what it says itself, as hosted does. A
   program that types and is refused for what a spawn or a handler on every
   worker may not take is typed as often as one that is built.
+
+- **An error in a program that calls into generic classes no longer has the
+  self-hosted compiler type it four times.** A wrong name in a handler of an
+  iyi-web program with dependencies was put off, for a generic instance made
+  later may cure a refusal, and three more passes asked for one. A refused
+  call that uses nothing such an instance answers, in what it was refused
+  for, the calls whose bodies it stands in and the locals they read, is the
+  program's error and ends the first pass: 3.5 s where it took 11.8.
 
 - **The self-hosted compiler's own source compiles in a third less memory,
   and nested `map`s no longer take time that doubles with their depth.**

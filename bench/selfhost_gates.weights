@@ -183,3 +183,4 @@ selfhost_typed_bodies_exercise               714   # linux 478 (n=2); windows 59
 selfhost_typed_parity_exercise               4570  # linux 3039 (n=2); windows 3808 (n=2); darwin 1830 (n=1)
 selfhost_types_exercise                      187   # linux 134 (n=2); windows 156 (n=2); darwin 58 (n=1)
 selfhost_win_exit_exercise                   578   # linux 388 (n=2); windows 482 (n=2); darwin 211 (n=1)
+native_code_cache_exercise                   600   # linux 166 (n=1, 2026-12-25, on a box at load 15); darwin 300 (n=0, estimate); windows 500 (n=0, estimate): the driver built 76 times, a copy without a part of the digest or a check each time

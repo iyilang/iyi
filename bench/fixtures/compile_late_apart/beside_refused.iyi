@@ -1,0 +1,12 @@
+require "../compile_late_answers/shapes"
+
+# The call around it takes such an answer too, which this argument does not use.
+def paired(_left, _right) : String
+  "paired"
+end
+
+if shape = no_shape
+  held = side(shape)
+  puts paired(held, "a".zork)
+end
+puts side(Tile.new(3))

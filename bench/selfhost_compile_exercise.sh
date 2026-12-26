@@ -1203,6 +1203,23 @@ refusal_typed_once_port() {
 refusal_typed_twice_port() {
   refusal_typings_port bench/fixtures/compile_refusal_late_refused.iyi 2
 }
+# The program's own error is told at the first typing although calls on a generic class stand before it and an instance is made
+# after: it uses no answer of theirs. refusal_typed_apart_port [NAME...]: all of compile_late_apart, or those.
+APART="answered beside block made missing typed"
+refusal_typed_apart_port() {
+  local name
+  for name in ${*:-$APART}; do
+    refusal_typings_port "bench/fixtures/compile_late_apart/${name}_refused.iyi" 1 || return 1
+  done
+}
+# A def refused for want of a generic instance is no error, whatever way the answer it was refused for came.
+LATE_ROUTES="receiver locals argument around parameter handed captured overload typed several"
+late_answers_port() {
+  local route
+  for route in ${*:-$LATE_ROUTES}; do
+    prelude_port "late_$route" "$REPO/bench/fixtures/compile_late_answers" "$route.iyi" || return 1
+  done
+}
 # What a spawn may not take, in a program that types: a build would lower it as it was typed, so it is not typed once more
 # than one that is built, which the variable a block assigns has typed twice here.
 refusal_spawn_port() {
@@ -2422,6 +2439,16 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+late_shipped=1
+for route in $LATE_ROUTES; do
+  prelude_shipped "late_$route" "$REPO/bench/fixtures/compile_late_answers" "$route.iyi" || late_shipped=0
+done
+if [ "$late_shipped" -eq 1 ] && late_answers_port; then
+  echo "  compile_late_answers: identical stdout for $LATE_ROUTES"
+else
+  echo "  FAIL: compile_late_answers: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 if class_var_pointer_port; then
   echo "  compile_class_var_pointer: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_class_var_pointer.txt" | tr '\n' ' '))"
 else
@@ -3597,7 +3624,7 @@ probe_errors_parity "three defs that do not type" bench/fixtures/compile_probe_e
 probe_errors_parity "a def that does not type, called by another" bench/fixtures/compile_probe_errors_once_refused.iyi
 probe_errors_parity "defs that call one that does not type" bench/fixtures/compile_probe_errors_called_refused.iyi
 rm -f "$WORK/why"
-for typings in refusal_typed_once_port refusal_typed_twice_port refusal_spawn_port probe_loop_port probe_raise_port probe_many_port; do
+for typings in refusal_typed_once_port refusal_typed_twice_port refusal_typed_apart_port refusal_spawn_port probe_loop_port probe_raise_port probe_many_port; do
   if "$typings"; then
     echo "  properly refused: $typings, hosted's errors ($(grep -c '^\[phase\] bodies: start' "$WORK/typings.log") typings)"
     refusals=$((refusals + 1))
@@ -6644,6 +6671,103 @@ mutate_compiler_source "every refusal after a call on a generic class is put off
   '    @@root_mark = @@notes' \
   '    @@root_mark = 0' \
   -- check_port_fn refusal_typed_once_port
+mutate_compiler_source "every refusal in the code after such a call is put off, whatever it stands on" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    LateInstances.defer? && (refusal.late || !LateInstances.deferred.nil?)' \
+  '    LateInstances.defer?' \
+  -- check_port_fn refusal_typed_apart_port missing
+mutate_compiler_source "a method that is not there is raised whatever its receiver is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return @late_receiver > @late_mark if reason.starts_with?' \
+  '      return false if reason.starts_with?' \
+  -- check_port_fn late_answers_port receiver
+mutate_compiler_source "a method that is not there waits for its arguments" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return @late_receiver > @late_mark if reason.starts_with?' \
+  '      return LateInstances.flow > @late_mark if reason.starts_with?' \
+  -- check_port_fn refusal_typed_apart_port missing
+mutate_compiler_source "an argument that does not fit is refused whatever it is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return @late_receiver > @late_mark || 1 <= @late_argument <= number' \
+  '        return @late_receiver > @late_mark' \
+  -- check_port_fn late_answers_port typed
+mutate_compiler_source "an argument that does not fit waits for those after it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return @late_receiver > @late_mark || 1 <= @late_argument <= number' \
+  '        return @late_receiver > @late_mark || 1 <= @late_argument' \
+  -- check_port_fn refusal_typed_apart_port typed
+mutate_compiler_source "a call no def fits is refused whatever its arguments are" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    end
+    LateInstances.flow > @late_mark
+' \
+  '    end
+    false
+' \
+  -- check_port_fn late_answers_port several
+mutate_compiler_source "a refused call does not look at the calls around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @late_around = late_here?' \
+  '    @late_around = false' \
+  -- check_port_fn late_answers_port around
+mutate_compiler_source "what a call types after its arguments does not stand on them" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @late_args = false
+    @late_taken' \
+  '    @late_taken' \
+  -- check_port_fn late_answers_port handed
+mutate_compiler_source "an argument waits for the others of its call" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @late_around || (!@late_args && @late_mark >= 0' \
+  '    @late_around || (@late_mark >= 0' \
+  -- check_port_fn refusal_typed_apart_port beside
+mutate_compiler_source "a local forgets where its value came from" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    LateInstances.read_late if !@late_locals.empty? && @late_locals.includes?(node.name)
+' \
+  '' \
+  -- check_port_fn late_answers_port captured
+mutate_compiler_source "a block's parameters stand on nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '@late_locals.add(arg.name) if tuple_name || !block_input_named?(target_def, index) }' \
+  '@late_locals.add(arg.name) if tuple_name }' \
+  -- check_port_fn late_answers_port captured
+mutate_compiler_source "a block's parameter written as a free variable is taken for its type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return false if input.names.size == 1 && free && free.includes?(input.names[0])
+' \
+  '' \
+  -- check_port_fn late_answers_port captured
+mutate_compiler_source "a block's parameter is not compared with the other defs of the name" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return false unless (written ||= input.to_s) == input.to_s
+' \
+  '      written ||= input.to_s
+' \
+  -- check_port_fn late_answers_port overload
+mutate_compiler_source "a block that is kept waits for its call's arguments" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  @late_mark = -1
+' \
+  '' \
+  -- check_port_fn refusal_typed_apart_port block
+mutate_compiler_source "an object made waits for what it was given" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(LateInstances.flow > flow && !made_by_name?(node.value))' \
+  'LateInstances.flow > flow' \
+  -- check_port_fn refusal_typed_apart_port made
+mutate_compiler_source "a def that says what it returns is not taken at its word" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    LateInstances.forget(@late_mark) if ' \
+  '    LateInstances.forget(@late_mark) if false && ' \
+  -- check_port_fn refusal_typed_apart_port answered
+mutate_compiler_source "the program's own statements wait whatever they stand on" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '  @late_around : Bool = false
+' \
+  '  @late_around : Bool = true
+' \
+  -- check_port_fn refusal_typed_apart_port missing
 mutate_compiler_source "an instance typed with a call on a generic class does not say so" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        LateInstances.take_noted if latest.late_noted' \

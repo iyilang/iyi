@@ -1,0 +1,62 @@
+; iyi-ir 1
+source_filename = "base"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+file "/src/one.iyi"
+file "/src/two.iyi"
+%Pair = type { i32, i64 }
+%Loose = type { i8, i32 }
+@counter = external global i64 7, align 8
+@other = external global i64 9, align 8
+@away = external global i64
+@own = internal thread_local(localexec) global i64 0, align 8
+declare external void @print(i64)
+declare external i64 @many(i64, ...)
+declare external iyicc i64 @inner(i64)
+declare external dso_local i64 @near(i64)
+declare external dso_local i64 @nigh(i64)
+define internal iyicc i64 @helper(i64 %x) {
+entry:
+  %r = add i64 %x, 5
+  ret i64 %r
+}
+define external i64 @f(i64 %a, i64 %b, ptr %p, sret(%Pair) ptr %q) [noinline] align 16 {
+entry:
+  %slot = alloca %Pair, align 16
+  %field = getelementptr inbounds %Pair, ptr %slot, i32 0, i32 1
+  store i64 %a, ptr %field, align 8
+  %loaded = load i64, ptr %field, align 8
+  %sum = add i64 %loaded, %b
+  %fence = atomicrmw add ptr %p, i64 3, align 8 monotonic
+  %pair = cmpxchg ptr %p, i64 1, i64 2, align 8 acq_rel monotonic
+  %old = extractvalue { i64, i1 } %pair, 0
+  %gval = load i64, ptr @counter, align 8
+  %spare = load i64, ptr @other, align 8
+  %h = call iyicc i64 (i64) @helper(i64 %sum) !loc(0, 10, 3)
+  %n = call i64 (i64) @near(i64 %h) !loc(0, 11, 3)
+  %tail = getelementptr i8, ptr %p, i64 24
+  store ptr getelementptr (i8, ptr @other, i64 8), ptr %tail, align 8
+  store i128 92233720368547758089, ptr %q, align 16
+  %asked = call i64 (i64) asm "movq $1, $0", "=r,r"(i64 %n) !loc(1, 4, 1)
+  %real = sitofp i64 %asked to double
+  %root = intrinsic llvm.fabs.f64(double %real)
+  %top = fptosi double %root to i64
+  %cond = icmp slt i64 %top, 12
+  br i1 %cond, label %low, label %high
+low:
+  %mixed = xor i64 %old, %gval
+  br label %done
+high:
+  switch i64 %fence, label %done [ i64 4, label %low, i64 9, label %last ]
+last:
+  call void (i64) @print(i64 %a) !loc(0, 20, 5)
+  br label %done
+done:
+  %v = phi i64 [ %mixed, label %low ], [ %top, label %high ], [ 0, label %last ]
+  ret i64 %v
+}
+define external i64 @late(i64 %a) {
+entry:
+  %r = call iyicc i64 (i64) @helper(i64 %a) !loc(1, 40, 2)
+  ret i64 %r
+}

@@ -1,0 +1,7 @@
+require "../compile_late_answers/shapes"
+
+# A method that is not there is not there for any argument.
+if shape = no_shape
+  puts "one".zork(side(shape))
+end
+puts side(Tile.new(3))

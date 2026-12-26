@@ -229,7 +229,7 @@ pub class IyiPath
       cleaned = Loader.clean_path(candidate)
       cleaned = Loader.collapse(cleaned) if expand
       # A directory named like a candidate is no file (hosted asks File.file?).
-      BuildInputs.observe(cleaned)
+      BuildInputs.observe(cleaned, true)
       return cleaned if EntrySource.file?(cleaned)
     end
     nil
@@ -258,7 +258,7 @@ pub class IyiPath
     import_roots(relative_to, header_root, abs_dir).each do |root|
       [".iyi", ".cr"].each do |ext|
         candidate = Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}"))
-        BuildInputs.observe(candidate)
+        BuildInputs.observe(candidate, true)
         return Loader.file_join(root[1], "#{mod_path}#{ext}") if EntrySource.file?(candidate)
       end
     end
@@ -381,7 +381,7 @@ pub class IyiPath
     dirs = [] of String
     BuildInputs.listed(dir)
     Dir.children(dir).each do |name|
-      BuildInputs.observe(Loader.clean_path(Loader.join(dir, name)))
+      BuildInputs.observe(Loader.clean_path(Loader.join(dir, name)), true)
       if Dir.exists?(Loader.clean_path(Loader.join(dir, name)))
         dirs << name if recursive
       elsif name.ends_with?(".cr")
@@ -674,7 +674,7 @@ pub class Loader
     # The root the entry's own header names, and no other file's: hosted adopts it from the entry alone
     # (Compiler#adopt_header_root), asked of the path as it was written.
     @header_root = nil
-    BuildInputs.observe(Loader.clean_path(root_file))
+    BuildInputs.observe(Loader.clean_path(root_file), true)
     entry_text = EntrySource.read?(Loader.clean_path(root_file))
     if entry_text.is_a?(String)
       BuildInputs.observed_bytes(Loader.clean_path(root_file), entry_text.as(String))
@@ -969,6 +969,13 @@ pub class Loader
     nil
   end
 
+  # Whether *file* is under the program's own root: the one that is edited between two builds.
+  private def own_file?(file : String) : Bool
+    root = @header_root || @project_root || "."
+    root = "" if root == "."
+    BuildInputs.path(file).starts_with?(File.join(BuildInputs.path(root), ""))
+  end
+
   # Loads *filename*. *by_import*: the entry or an `import` reaches it (the file joins import_chain while it loads).
   # *found_as*: the name hosted gives the file an `import` found (IyiPath#import_raw), nil for the entry and a `require`.
   private def resolve_file(filename : String, importing_file : String?, by_import : Bool, found_as : String? = nil, module_path : String? = nil) : Nil
@@ -992,7 +999,7 @@ pub class Loader
       refuse_load("import cycle\n\n    #{chain.join(" -> ")}\n\n`import` forms a DAG (R-1). A cycle has no initialisation order — a module initialises after every module it imports (SPEC.md III.5 rule 1), and here each would have to go after the other — and it is what makes at most one module able to define any given impl (SPEC.md IV.4). Move what the modules in the cycle share into a module they both import.", @loading_import)
     end
 
-    BuildInputs.observe(clean_fn)
+    BuildInputs.observe(clean_fn, true)
     unless EntrySource.exists?(clean_fn)
       refuse_load("input file does not exist: #{clean_fn}")
     end
@@ -1026,11 +1033,14 @@ pub class Loader
       source, ast = parse_artifact(clean_fn)
     else
       package_name = package_name_for(clean_fn, source, importing_file, by_import, module_path)
-      ast = (ahead = @ahead) ? ahead.take(clean_fn, source, package_name) : nil
+      ahead = @ahead
+      ast = ahead ? ahead.take(clean_fn, source, package_name) : nil
+      marks = ahead ? ahead.comment_marks : nil
       if (entry = @entry) && entry.name == clean_fn
         @entry = nil
         if entry.source == source && entry.parser.iyi_package_name == package_name
           ast = entry.tree
+          marks = entry.parser.comment_marks
           entry.parser.tell_warnings
         end
       end
@@ -1040,7 +1050,9 @@ pub class Loader
         parser.iyi_package_name = package_name
         ast = parser.parse
         parser.tell_warnings
+        marks = parser.comment_marks
       end
+      BuildInputs.parsed(clean_fn, source, marks) if marks && own_file?(clean_fn)
     end
 
     import_paths = [] of ImportEntry

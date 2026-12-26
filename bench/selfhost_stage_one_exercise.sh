@@ -1562,6 +1562,11 @@ echo "  Mutation summary: $mutations_caught/$mutations_run regressions caught"
 if ! STAGE1="$STAGE1" IYI_PATH="$REPO_NATIVE/src" bash "$REPO/bench/up_to_date_typed.sh"; then
   status=1
 fi
+# The code kept from build to build: a program edited at random is what it is without it, whatever the edit and whatever
+# became of the kept file.
+if ! "$PY" "$REPO/bench/code_cache_edits.py" --iyi "$STAGE1" --iyi-path "$REPO_NATIVE/src" --edits 40 --work "$WORK_NATIVE/edits"; then
+  status=1
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

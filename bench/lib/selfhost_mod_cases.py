@@ -126,7 +126,9 @@ def run(program, name, root):
             path = os.path.join(at, file)
             data = b"" if os.path.islink(path) or file.endswith(".lock") else open(path, "rb").read()
             left.append("%s %s" % (path[len(root):], hashlib.sha256(data).hexdigest()[:12]))
-        left += [os.path.join(at, empty)[len(root):] + "/" for empty in dirs if not os.listdir(os.path.join(at, empty))]
+        # What the cache holds beside its modules is not compared, nor whether that is nothing: the port keeps what `iyi run` built.
+        left += [os.path.join(at, empty)[len(root):] + "/" for empty in dirs
+                 if os.path.join(at, empty) != cache and not os.listdir(os.path.join(at, empty))]
     text = ran.stdout.decode(errors="replace").replace(root, "@")
     # A name made for one run.
     pick = lambda said: re.sub(r"(fetch|module|download)-[A-Za-z0-9_.-]+", r"\1-TMP", said)

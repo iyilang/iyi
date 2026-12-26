@@ -1163,6 +1163,7 @@ pub class MacroInterpreter
       return Nop.new unless env_allowed(node)
       return Nop.new unless check_toplevel_args(node, 1)
       key = macro_id_of(node.args[0])
+      BuildInputs.asked_variable(key)
       if value = ENV[key]?
         return StringLiteral.new(value)
       end

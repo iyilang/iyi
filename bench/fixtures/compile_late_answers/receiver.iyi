@@ -1,0 +1,8 @@
+require "./shapes"
+
+# The answer is the receiver.
+def answer(s : Shape) : Int32
+  side(s) * 2
+end
+
+puts answer(Tile.new(3))

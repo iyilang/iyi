@@ -1,0 +1,321 @@
+# The driver of bench/native_code_cache_exercise.sh: the machine code kept from one build to the next
+# (native/code_cache), on modules of its own.
+#
+#   digests BASE.ir CHANGES DIR   CHANGES are single changes of BASE.ir. The digest of its function `f` is another after each one
+#                         that follows a `change` line, and the same after each one that follows a `same` line; and the object of
+#                         the changed module is the same bytes compiled alone and compiled over what BASE.ir's build kept
+#   shared BASE.ir        the digest tells a constant that stands in two places from two constants of one value, a place two
+#                         calls share from two places, and a struct whose body came after it was read; and a function that
+#                         was called before it had a body is not kept once it has one
+#   object IN.ir OUT DIR TIMES   the object of IN.ir at OUT, compiled TIMES times over one cache in DIR: the first is without it, and
+#                         the others must be its bytes. Prints how many functions the last one took from the cache
+#   streamed BASE.ir DIR  `f` is kept as compiled while `counter` is another image's, and is asked for again beside a lowering that
+#                         has not made `counter` yet and makes it then: the object is the one without the cache
+#   damage IN.ir DIR STEP   the pack a build of IN.ir leaves, with one byte changed at every STEPth place, and cut off at as many:
+#                         the object over it is the one without it
+#   seed BASE.ir          the digest of `f`, as the environment has it
+#   trim DIR LIMIT        CodeCache.trim over DIR with files of its own, up to LIMIT
+module native_code_cache_exercise
+
+import std/dir::{Dir}
+import std/file::{File}
+import compiler/foundation/parallel::{ParallelFeed, feed_parallel}
+import compiler/ir/parser::{parse, IrParseError}
+import compiler/ir/function::{Function}
+import compiler/ir/inst::{DebugLoc, Inst, MemAux, Op}
+import compiler/ir/module::{Module}
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry}
+import compiler/native/driver::{NativeStream, compile_module, macho_bytes}
+import compiler/native/obj/object::{ObjectFile, ObjFormat}
+import compiler/native/obj/elf::{write_object}
+import compiler/native/amd64/win64::{coff_bytes}
+
+def fail(message : String) : NoReturn
+  STDERR.puts "native_code_cache: #{message}"
+  exit(1)
+end
+
+def load(text : String, name : String) : Module
+  parsed = parse(text)
+  fail("#{name}: #{parsed.to_s}") if parsed.is_a?(IrParseError)
+  mod = parsed.as(Module)
+  mod.unwind_tables = true
+  mod.debug_lines = true
+  mod
+end
+
+def object_bytes(result : ObjectFile | String, name : String) : String
+  fail("#{name}: #{result}") if result.is_a?(String)
+  obj = result.as(ObjectFile)
+  if obj.format == ObjFormat::MachO
+    String.new(macho_bytes(obj))
+  elsif obj.format == ObjFormat::Coff
+    String.new(coff_bytes(obj))
+  else
+    String.new(write_object(obj))
+  end
+end
+
+def alone(text : String, name : String) : String
+  mod = load(text, name)
+  object_bytes(compile_module(mod, mod.target.darwin?), name)
+end
+
+def keep(stream : NativeStream) : Nil
+  keeper = stream.keeper
+  fail("the stream keeps nothing") if keeper.nil?
+  keeper.run
+end
+
+# The object of *text* compiled over the pack at *path*, which it replaces, and how many functions came from there.
+def over(text : String, name : String, path : String, keeps : Bool = true) : {String, Int32}
+  mod = load(text, name)
+  cache = CodeCache.new(path, "a compiler")
+  stream = NativeStream.whole(mod, cache)
+  fail("#{name}: no stream for #{mod.triple}") if stream.nil?
+  found = stream.entries.count { |entry| entry.row.nil? }
+  made = object_bytes(compile_module(mod, mod.target.darwin?, stream), name)
+  keep(stream) if keeps
+  {made, found}
+end
+
+def digest_of(cache : CodeCache, mod : Module) : String
+  digest = cache.digest(mod.target.to_s)
+  fail("the function's code is not kept") unless digest.read(mod.get_function("f"))
+  "#{digest.high.to_s(16)}:#{digest.low.to_s(16)}"
+end
+
+class Change
+  getter name : String
+  getter same : Bool
+  getter edits : Array({String, String}) = [] of {String, String}
+
+  def initialize(@name : String, @same : Bool)
+  end
+
+  def of(text : String) : String
+    edits.each do |edit|
+      fail("#{name}: the base has no `#{edit[0]}`") unless text.includes?(edit[0])
+      text = text.sub(edit[0], edit[1])
+    end
+    text
+  end
+end
+
+def changes(path : String) : Array(Change)
+  found = [] of Change
+  from = ""
+  File.read(path).lines.each do |line|
+    if line.starts_with?("change ")
+      found << Change.new(line[7, line.bytesize - 7], false)
+    elsif line.starts_with?("same ")
+      found << Change.new(line[5, line.bytesize - 5], true)
+    elsif line.starts_with?("- ")
+      from = line[2, line.bytesize - 2]
+    elsif line.starts_with?("+ ")
+      found.last.edits << {from, line[2, line.bytesize - 2].gsub("\\n", "\n")}
+    end
+  end
+  found
+end
+
+def digests(base : String, list : String, dir : String) : Nil
+  text = File.read(base)
+  cache = CodeCache.new(File.join(dir, "none"), "a compiler")
+  expected = digest_of(cache, load(text, base))
+  fail("one function has two digests") unless digest_of(cache, load(text, base)) == expected
+  pack = File.join(dir, "code-base")
+  over(text, base, pack)
+  count = 0
+  bad = 0
+  changes(list).each do |change|
+    changed = change.of(text)
+    count += 1
+    if (digest_of(cache, load(changed, change.name)) == expected) != change.same
+      STDERR.puts "native_code_cache: #{change.name}: #{change.same ? "another digest" : "the same digest"}"
+      bad += 1
+    end
+    # What the back end refuses has no object to compare.
+    mod = load(changed, change.name)
+    plain = compile_module(mod, mod.target.darwin?)
+    next if plain.is_a?(String)
+    unless over(changed, change.name, pack, false)[0] == object_bytes(plain, change.name)
+      STDERR.puts "native_code_cache: #{change.name}: the kept code is not the code of the changed function"
+      bad += 1
+    end
+  end
+  fail("#{bad} of #{count} changes are not told as they should be") if bad > 0
+  print "#{count} changes ok\n"
+end
+
+def read_f(cache : CodeCache, mod : Module) : String
+  digest_of(cache, mod)
+end
+
+def shared(base : String) : Nil
+  text = File.read(base)
+  cache = CodeCache.new("none", "a compiler")
+  # `store i64 5, @other` twice, by one constant and by two.
+  stored = [1, 2].map do |constants|
+    mod = load(text, base)
+    entry = mod.get_function("f").blocks[0]
+    five = Inst.new(Op::ConstInt, mod.types.int64, nil, 5_i64, nil, nil, nil)
+    again = constants == 1 ? five : Inst.new(Op::ConstInt, mod.types.int64, nil, 5_i64, nil, nil, nil)
+    [five, again].each { |value| entry.insert_at(1, Inst.new(Op::Store, mod.types.void, [value, mod.get_global("other")] of Value, 0_i64, MemAux.plain(8), nil, nil)) }
+    read_f(cache, mod)
+  end
+  fail("a constant in two places reads as two constants") if stored[0] == stored[1]
+  # Two calls at one place, and at two.
+  placed = [1, 2].map do |places|
+    mod = load(text, base)
+    calls = mod.get_function("f").blocks[0].insts.select { |inst| inst.op == Op::Call }
+    loc = DebugLoc.new(0, 10, 3)
+    calls[0].loc = loc
+    calls[1].loc = places == 1 ? loc : DebugLoc.new(0, 10, 3)
+    read_f(cache, mod)
+  end
+  fail("a place two calls share reads as two places") if placed[0] == placed[1]
+  # A struct read while it has no body is read again once it has one.
+  mod = load(text, base)
+  loose = mod.types.named_struct("Late")
+  entry = mod.get_function("f").blocks[0]
+  entry.insert_at(0, Inst.new(Op::Alloca, mod.types.ptr(0), nil, 8_i64, ::Compiler::Ir::Inst::GepAux.new(loose), nil, nil))
+  digest = cache.digest(mod.target.to_s)
+  digest.read(mod.get_function("f"))
+  before = digest.high
+  mod.types.set_body(loose, [mod.types.int64])
+  digest.read(mod.get_function("f"))
+  fail("a struct that got its body is still read without it") if digest.high == before
+  # A function called before it had a body.
+  mod = load(text, base)
+  called = mod.get_function("helper")
+  blocks = called.blocks.dup
+  called.blocks.clear
+  digest = cache.digest(mod.target.to_s)
+  digest.read(mod.get_function("f"))
+  fail("the function called has no body yet, as it was read") unless digest.holds?
+  blocks.each { |block| called.blocks << block }
+  fail("the function called has a body, and what was read still holds") if digest.holds?
+  print "shared ok\n"
+end
+
+def object(path : String, output : String, dir : String, times : Int32) : Nil
+  text = File.read(path)
+  want = alone(text, path)
+  File.write(output, want)
+  pack = File.join(dir, "code-object")
+  found = 0
+  (times - 1).times do |k|
+    made, found = over(text, path, pack)
+    fail("#{path}: the object of build #{k + 2} over the cache is not the one without it") unless made == want
+    fail("#{path}: the first build found #{found} functions kept") if k == 0 && found != 0
+  end
+  functions = load(text, path).functions.count { |fn| !fn.declaration? }
+  print "#{found} of #{functions} functions kept\n"
+end
+
+# BASE.ir with a function `f` long enough to be a piece of its own (NativeStream::PIECE).
+def long_f(text : String, name : String) : Module
+  mod = load(text, name)
+  fn = mod.get_function("f")
+  entry = fn.blocks[0]
+  longer = [] of Inst
+  NativeStream::PIECE.times { longer << Inst.new(Op::Store, mod.types.void, [fn.params[0], fn.params[2]] of Value, 0_i64, MemAux.plain(8), nil, nil) }
+  entry.insts = longer + entry.insts
+  mod
+end
+
+def streamed(base : String, dir : String) : Nil
+  text = File.read(base)
+  own = "@counter = external global i64 7, align 8"
+  fail("the base has no `#{own}`") unless text.includes?(own)
+  pack = File.join(dir, "code-streamed")
+  away = long_f(text.sub(own, "@counter = external global i64"), base)
+  first = NativeStream.whole(away, CodeCache.new(pack, "a compiler"))
+  fail("no stream") if first.nil?
+  compile_module(away, false, first)
+  keep(first)
+  want = object_bytes(compile_module(long_f(text, base), false), base)
+  mod = long_f(text, base)
+  counter = mod.get_global("counter")
+  value = counter.initializer
+  counter.initializer = nil
+  feed = ParallelFeed.new
+  stream = NativeStream.of(feed, mod, 2, CodeCache.new(pack, "a compiler"))
+  fail("no stream") if stream.nil?
+  feed_parallel(feed, 2) do
+    stream.take(mod.get_function("f"))
+    until stream.pieces.any? { |piece| !piece.left.empty? || !piece.kept.empty? }
+      sleep(1)
+    end
+    counter.initializer = value
+    stream.finish
+  end
+  stream.settle([] of Function)
+  fail("the code of `f` is what it was for another image's global") unless object_bytes(compile_module(mod, false, stream), base) == want
+  print "streamed ok\n"
+end
+
+def damage(path : String, dir : String, step : Int32) : Nil
+  text = File.read(path)
+  want = alone(text, path)
+  pack = File.join(dir, "code-damage")
+  over(text, path, pack)
+  whole = File.read(pack)
+  bytes = whole.bytes
+  tried = 0
+  at = 0
+  while at < bytes.size
+    [255, 1].each do |flip|
+      bytes[at] = bytes[at] ^ flip.to_u8
+      File.write(pack, String.new(bytes))
+      bytes[at] = bytes[at] ^ flip.to_u8
+      fail("byte #{at} of #{bytes.size} changed: another object") unless over(text, path, pack, false)[0] == want
+      tried += 1
+    end
+    File.write(pack, whole[0, at])
+    fail("cut off at #{at} of #{bytes.size}: another object") unless over(text, path, pack, false)[0] == want
+    tried += 1
+    at += step
+  end
+  # A pack of another compiler holds nothing, and a build that finds one damaged leaves a whole one.
+  File.write(pack, whole)
+  mod = load(text, path)
+  other = NativeStream.whole(mod, CodeCache.new(pack, "another compiler"))
+  fail("the pack of another compiler was read") unless other && other.entries.all? { |entry| !entry.row.nil? }
+  File.write(pack, whole[0, whole.bytesize - 1])
+  over(text, path, pack)
+  fail("the build over a damaged pack leaves another one") unless File.read(pack) == whole
+  print "#{tried} damaged packs ok\n"
+end
+
+def trim(dir : String) : Nil
+  made = ["code-a", "code-b", "code-c", "code-d"]
+  made.each_with_index do |name, k|
+    path = File.join(dir, name)
+    File.write(path, "x" * 1000)
+    File.touch(path, 1700000000_i64 + k.to_i64)
+  end
+  File.write(File.join(dir, "up-to-date-x"), "y" * 9000)
+  File.touch(File.join(dir, "up-to-date-x"), 1600000000_i64)
+  File.write(File.join(dir, "code-a.12.tmp"), "z")
+  File.touch(File.join(dir, "code-a.12.tmp"), 1700000000_i64)
+  File.write(File.join(dir, "code-b.13.tmp"), "z")
+  CodeCache.trim(dir, "code-a", 2500_i64)
+  print Dir.children(dir).sorted.join(" ") + "\n"
+end
+
+args = Program.args
+case args[0]?
+when "digests"  then digests(args[1], args[2], args[3])
+when "shared"   then shared(args[1])
+when "object"   then object(args[1], args[2], args[3], args[4].to_i)
+when "streamed" then streamed(args[1], args[2])
+when "damage"   then damage(args[1], args[2], args[3].to_i)
+when "seed"     then print digest_of(CodeCache.new("none", "a compiler"), load(File.read(args[1]), args[1])) + "\n"
+when "trim"     then trim(args[1])
+else
+  fail("no such command: #{args[0]?}")
+end

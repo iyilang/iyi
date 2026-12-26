@@ -12,6 +12,7 @@ import compiler/foundation/error_text::{ErrorEdit, ErrorText}
 import compiler/foundation/errors::{raise}
 import compiler/loader::{IyiPath}
 import compiler/lower/proc::{relative_filename}
+import compiler/semantic/closures::{ClosureFacts}
 import compiler/semantic/error_sites::{ErrorSites, raise_at, raise_at_place}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/reach_proof::{ReachProof, ReachState}
@@ -94,9 +95,9 @@ pub class SpawnNotes < Visitor
   # *level* asks for: `none`, `fallback`,
   # `program` or `all`. *own* is the directory the program's own files are under, *std* the library's, and *excluded* the
   # paths whose warnings are not shown.
-  def self.settle(visitor : MainVisitor, root : ASTNode, level : String, own : String, std : Array(String), excluded : Array(String), packages : Array(Tuple(String, String))) : SpawnAnalysis
+  def self.settle(visitor : MainVisitor, root : ASTNode, top_facts : ClosureFacts?, level : String, own : String, std : Array(String), excluded : Array(String), packages : Array(Tuple(String, String))) : SpawnAnalysis
     @@notes = [] of SpawnNote
-    analysis = SpawnAnalysis.analyse(visitor, root)
+    analysis = SpawnAnalysis.analyse(visitor, root, top_facts)
     walk = SpawnNotes.new(visitor, analysis, root, packages)
     root.accept(walk)
     visitor.instance_var_initializer_lists.each_value do |entries|

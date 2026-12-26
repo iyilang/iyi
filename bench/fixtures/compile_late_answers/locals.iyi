@@ -1,0 +1,10 @@
+require "./shapes"
+
+# The answer goes through two locals.
+def answer(s : Shape) : Int32
+  held = side(s)
+  kept = held
+  kept * 3
+end
+
+puts answer(Tile.new(3))

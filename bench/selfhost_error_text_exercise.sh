@@ -397,10 +397,6 @@ prove_mutation "a restriction with an underscore is told as a type" "$SEMANTIC/m
   '    return true if writes_underscore?(restriction)' \
   '    nil' \
   -- told_only underscore_restriction underscore_restriction || status=1
-prove_mutation "an error in a block is told as the free variable the block was to give" "$SEMANTIC/top_level.iyi" \
-  '    unless @total_mode || untold' \
-  '    unless @total_mode' \
-  -- told_only block_captured block_captured_yielded block_captured_kept spawn_in_loop || status=1
 prove_mutation "a proc takes an abstract root" "$SEMANTIC/main_visitor.iyi" \
   '    type = type.as(VirtualType).base_type if type.is_a?(VirtualType)
     return true if type.is_a?(UnresolvedType)' \

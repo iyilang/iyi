@@ -1,8 +1,14 @@
 module lib/held
 
 import std/slice::{Bytes}
+import lib/kinds::{Key}
 
 pub alias Held = Nil | String | Int32 | Bytes | Array(Held)
+
+# Read where another file asks for them first.
+pub alias Mark = Key
+pub alias Marks = Array(Key)
+pub alias Maybe = Key | Nil
 
 pub def values : Array(Held)
   all = [] of Held

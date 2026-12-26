@@ -1,7 +1,14 @@
 # The program's file imports none of what the modules' restrictions and aliases are written with, so those names are found by
-# the imports of the file that wrote them alone.
+# the imports of the file that wrote them alone; `lib/kinds` is imported for its types, not for a name.
+import lib/kinds
 import lib/reader::{Reader}
-import lib/held::{values}
+import lib/held::{values, Mark, Marks, Maybe}
 
 puts Reader.of_key(1), Reader.of_other(1)
 puts values == ["a", 1, nil], values == ["a", 2, nil], ["a", 1, nil] == values, values == values
+
+def marked(x : Maybe) : String
+  x.nil? ? "none" : "mark"
+end
+
+puts marked(Mark.new), marked(nil), Marks.new.size, typeof(Marks.new)

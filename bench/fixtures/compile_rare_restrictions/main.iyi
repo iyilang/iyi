@@ -411,3 +411,14 @@ def barn(*x : Union(Stray, Barn, V)) : String forall V
 end
 
 puts barn(Ox.new.as(Barn))
+
+# What a `**` takes binds a variable under `.class` once, and each argument after the first is held to it.
+def kinds(**x : T.class) : String forall T
+  "T #{T} #{typeof(x)}"
+end
+
+def kinds(**x) : String
+  "any #{typeof(x)}"
+end
+
+puts kinds(a: Int32), kinds(a: Int32, b: Int32), kinds(a: Int32, b: String), kinds(a: 1)

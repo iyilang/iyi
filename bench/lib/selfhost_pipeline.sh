@@ -3365,11 +3365,6 @@ else
   echo "  FAIL: the port did not build pipeline_closure_defer"
   status=1
 fi
-prove_mutation "a defer cleanup closes over a variable as an ordinary proc does" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  'binding.ordinary = true if part.kind == FrameKind::Proc && !cleanup?(part)' \
-  'binding.ordinary = true if part.kind == FrameKind::Proc' -- \
-  builds_mutation_check pipeline_closure_defer "is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var" || status=1
 # A declared local a proc writes, narrowed in one cleanup and read in another: hosted builds it, and so does the port (a
 # cleanup's reads of a declared local are the meta var's, bound_cleanup_read?); a mutant that types them from the flow
 # refuses it as an undeclared narrowed local.

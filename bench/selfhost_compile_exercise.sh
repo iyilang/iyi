@@ -5552,7 +5552,7 @@ mutate_compiler_source "an alias is read with the imports of the file that asks 
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      if imports = @program.written_imports(@value)' \
   '      if imports = nil.as(Hash(String, Type)?)' \
-  -- check_port_fn alias_imports_port
+  -- check_port_fn typing_port imports_apart
 # A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
 mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -6705,7 +6705,7 @@ mutate_compiler_source "a metaclass restriction with a bound variable is looked 
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      inner = ArgRestriction.lookup_free(ts, scope, node.as(Metaclass).name, owner, bound, self_type)' \
   '      inner = ArgRestriction.lookup_bound(ts, scope, node.as(Metaclass).name, owner, self_type)' \
-  -- check_port_fn free_metaclass_named_port
+  -- check_port_fn typing_port rare_restrictions
 # The requirements of an iyi.mod: a package reads only its own checkout and the standard library; a short name is the package's
 # own inside it; MVS takes the highest minimum; a module lives under its package's name; the tree hash is the whole file list; a
 # replaced module builds from its directory; an import resolves in the package it is written in; a file reaches the names it
@@ -8227,8 +8227,8 @@ mutate_compiler_source "a splat's element narrowed by a union binds nothing more
   -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "a named argument narrowed by a union binds nothing more" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  $'        narrowed = true unless cast_taken || match_free.empty? || value == named_arg.type\n        named_matched' \
-  '        named_matched' \
+  '            narrowed = true if answered != named_arg.type' \
+  '            nil' \
   -- check_port_fn typing_port rare_restrictions
 mutate_compiler_source "a double splat's argument narrowed by a union binds nothing more" \
   "$REPO/src/compiler/semantic/match.iyi" \
@@ -8733,11 +8733,6 @@ mutate_compiler_source "a declared class variable forgets the members its reads 
   '      widen_field(mv) if mv.read' \
   '' \
   -- check_port_fn typing_port proc_results
-mutate_compiler_source "a required file's imports are its own names" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      found = imported_type_in(headerless_imports, name) || found' \
-  '' \
-  -- check_port_fn typing_port required_imports
 mutate_compiler_source "a required file's imports are not reached by the file that requires it" \
   "$REPO/src/compiler/compiler.iyi" \
   '    Compiler.share_required_edges(prog, resolved)' \

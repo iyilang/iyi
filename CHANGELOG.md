@@ -3342,6 +3342,10 @@
   several threads.** Nodes made by parallel tasks could get the same `id`;
   the first question whether colour is on, and the machine's zone, were
   kept in variables another thread could read half written.
+- **The self-hosted compiler reads a variable a condition assigned as what
+  was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
+  `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler
+  still does.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

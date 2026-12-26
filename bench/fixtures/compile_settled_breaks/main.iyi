@@ -282,3 +282,86 @@ end
 late_in_a_loop(1)
 late_in_a_loop(2)
 late_in_a_loop(3)
+
+# The body of a block ends with no type for a variable (a jump taken for the one it has there): the next pass over the block
+# starts with what the block came with, not with what a statement in the middle of the body wrote.
+def left_untyped(k : Int32) : Nil
+  c = "s"
+  d : String? = nil
+  [1, 2].each do |q|
+    [3, 4].each do |e|
+      puts d.inspect
+    end
+    t = c
+    c = d
+    d = t
+    break if d.is_a?(String)
+  end
+  puts c.inspect, d.inspect
+end
+
+left_untyped(1)
+
+def left_untyped_number(k : Int32) : Nil
+  c = 7
+  d : Int32? = nil
+  once(1) do |q|
+    once(2) do |e|
+      puts typeof(d), d.inspect
+      e
+    end
+    c, d = d, c
+    next q if d.is_a?(Int32)
+    k
+  end
+  puts c.inspect, d.inspect
+end
+
+left_untyped_number(1)
+
+abstract class Tone
+  abstract def hue : String
+end
+
+class Warm < Tone
+  def hue : String
+    "warm"
+  end
+end
+
+def shade(tone : Nil) : String
+  "none"
+end
+
+def shade(tone : Tone) : String
+  tone.hue
+end
+
+def left_untyped_overload(k : Int32) : Nil
+  c = Warm.new
+  d : Warm? = nil
+  [1, 2].each do |q|
+    [1].each { |e| puts shade(d) }
+    c, d = d, c
+    break if d.is_a?(Warm)
+  end
+end
+
+left_untyped_overload(1)
+
+# A block in a block reads what the outer one writes after it.
+def swapped_inside : Nil
+  a : Int32? = 1
+  b : Int32? = nil
+  d = nil
+  [1, 2].each do |q|
+    [1, 2].each do |z|
+      puts d.inspect
+      b, a = a, b
+    end
+    d = a
+  end
+  puts d.inspect
+end
+
+swapped_inside

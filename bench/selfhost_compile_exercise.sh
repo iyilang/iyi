@@ -1436,7 +1436,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="abstract_answers closure_carried restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program emptied_values"
+TYPING_FIXTURES="abstract_answers closure_carried nil_answer restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead defs_alike union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual cleanup_names inherited_includes module_instances module_layouts extended_program emptied_values"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -8274,6 +8274,11 @@ mutate_compiler_source "a block that reads a variable a loop's condition leaves 
   'if bt.nil? && reads_untyped_local?(low, block.body)' \
   'if false' \
   -- check_port_fn typing_port emptied_values
+mutate_compiler_source "what a Nil def's body ends in is the call's value" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '&& answers_nil?(def_node) && !within_type?(given, ret)' \
+  '&& answers_nil?(def_node) && false' \
+  -- check_port_fn typing_port nil_answer
 mutate_compiler_source "a yield whose block leaves nothing is no value a test took away" \
   "$REPO/src/compiler/lower/helpers.iyi" \
   '    return false if writer.nil? || !given.is_a?(Compiler::Syntax::Ast::Block)' \

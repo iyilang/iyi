@@ -2328,7 +2328,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # block in it, with its own new storage; the call in the block, whose block names no local, still takes its instance.
 prove_mutation "a block typed again in a pass misses the instances its calls typed with a block naming no local" "$SEM_MAIN" \
   "    return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)" \
-  "    return false unless flow.storage.object_id == @var_unions.object_id" \
+  "    return false unless flow.storage.object_id == @var_unions.object_id && (@settle_depth == 0 || !flow.names.empty?)" \
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

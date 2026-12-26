@@ -63,7 +63,7 @@ src/compiler/foundation/call_marks.iyi 2
 src/compiler/foundation/compile_stop.iyi 2
 src/compiler/foundation/entry_source.iyi 4
 src/compiler/foundation/enums.iyi 4
-src/compiler/foundation/error_text.iyi 5
+src/compiler/foundation/error_text.iyi 6
 src/compiler/foundation/errors.iyi 3
 src/compiler/foundation/location.iyi 10
 src/compiler/foundation/named_key.iyi 3
@@ -173,7 +173,8 @@ src/compiler/lsp/programs.iyi 4
 src/compiler/lsp/questions.iyi 5
 src/compiler/lsp/runs.iyi 2
 src/compiler/lsp/server.iyi 2
-src/compiler/lsp/text.iyi 4
+# file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
+src/compiler/lsp/text.iyi 3
 src/compiler/lsp/tokens.iyi 2
 src/compiler/lsp/wire.iyi 5
 src/compiler/lsp/workspace.iyi 4
@@ -186,7 +187,7 @@ src/compiler/macros/confinement.iyi 4
 src/compiler/macros/coverage.iyi 4
 src/compiler/macros/engine.iyi 6
 # file shrank: the file declares 4 types and every one is identical; this row was 5 while the file declared more
-src/compiler/macros/interpreter.iyi 4
+src/compiler/macros/interpreter.iyi 5
 src/compiler/macros/macro_parser.iyi 3
 # file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
 src/compiler/macros/methods.iyi 3
@@ -303,7 +304,7 @@ src/compiler/semantic/literal_expander.iyi 4
 src/compiler/semantic/local_table.iyi 2
 src/compiler/semantic/macro_bindings.iyi 3
 # file shrank: the file declares 45 types and every one is identical; this row was 46 while the file declared more
-src/compiler/semantic/main_visitor.iyi 55
+src/compiler/semantic/main_visitor.iyi 56
 src/compiler/semantic/match.iyi 10
 src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4
@@ -319,8 +320,9 @@ src/compiler/semantic/share_boundary.iyi 4
 src/compiler/semantic/share_reach.iyi 11
 src/compiler/semantic/spawn_notes.iyi 7
 src/compiler/semantic/spawn_placement.iyi 21
-src/compiler/semantic/std_hints.iyi 4
-src/compiler/semantic/top_level.iyi 76
+# file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
+src/compiler/semantic/std_hints.iyi 3
+src/compiler/semantic/top_level.iyi 78
 src/compiler/semantic/type_node_host.iyi 2
 src/compiler/semantic/type_nodes.iyi 1
 src/compiler/semantic/typed.iyi 4
@@ -331,11 +333,11 @@ src/compiler/syntax/ast.iyi 120
 src/compiler/syntax/lexer.iyi 3
 src/compiler/syntax/parser.iyi 10
 src/compiler/syntax/token.iyi 10
-src/compiler/syntax/transformer.iyi 2
+src/compiler/syntax/transformer.iyi 3
 src/compiler/syntax/visitor.iyi 4
 src/compiler/tools/bind.iyi 8
-# file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
-src/compiler/tools/compile_native.iyi 3
+# file shrank: the file declares 2 types and every one is identical; this row was 3 while the file declared more
+src/compiler/tools/compile_native.iyi 2
 # file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
 src/compiler/tools/format.iyi 1
 src/compiler/tools/formatter.iyi 8
@@ -357,7 +359,8 @@ src/compiler/tools/obj_coff.iyi 3
 src/compiler/tools/obj_elf.iyi 3
 src/compiler/tools/obj_macho.iyi 3
 src/compiler/tools/parse.iyi 3
-src/compiler/tools/typed_dump.iyi 6
+# file shrank: the file declares 5 types and every one is identical; this row was 6 while the file declared more
+src/compiler/tools/typed_dump.iyi 5
 src/compiler/types.iyi 1
 src/compiler/types/filtering.iyi 2
 src/compiler/types/filters.iyi 3

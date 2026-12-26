@@ -201,6 +201,12 @@ prove_mutation "one file that is wrong takes the others with it" "$LSP/survey.iy
   -- works everywhere || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a def nobody calls is not read in a file nobody imports" "$REPO/src/compiler/compiler.iyi" \
+  '(Loader.clean_path(file)))) } if typed.prog.surveyed' \
+  '(Loader.clean_path(file)))) } if user_files.empty?' \
+  -- works everywhere || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a cancelled question leaves the processes that answer it" "$LSP/wide.iyi" \
   '        children.each { |child| child.kill }' \
   '        children.size' \

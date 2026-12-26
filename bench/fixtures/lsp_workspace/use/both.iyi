@@ -7,3 +7,7 @@ any.each { |one| one.feed("d") }
 case any.size
 when 2 then puts Dog.new("i").feed("i")
 end
+
+def nobody_calls(animal : Animal) : Int32
+  animal.feed("l")
+end

@@ -1207,6 +1207,8 @@ pub class Compiler
     root = assemble_root(classes, libs, all_defs, funs, top_level)
     user_files = Set(String).new
     user_files.add(normalize_path(entry.filename))
+    # A survey answers for each file it was given, whoever imports it.
+    loader.more_entries.each { |file| user_files.add(normalize_path(Loader.collapse(Loader.clean_path(file)))) } if typed.prog.surveyed
     # A file a `require` loads is none of them, whatever it imports: hosted keeps its imports as the module's or the entry's
     # that requires it (iyi_module_imports), so its defs are typed where they are called.
     resolved.each do |mod_info|

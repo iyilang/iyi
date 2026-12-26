@@ -154,9 +154,9 @@ def expect(what, found, wanted):
 
 
 # Two calls each file has, whatever the others have: a macro two modules export the name of, a class instances of which are
-# made in a file read later, a `case`, a file that is wrong, a program that no
+# made in a file read later, a `case`, a def nobody calls, a file that is wrong, a program that no
 # other imports.
-FED = sorted(["one.iyi:4", "use/a_early.iyi:9", "use/both.iyi:6", "use/both.iyi:8", "use/farm.iyi:8", "use/farm.iyi:9", "use/keys_test.iyi:7",
+FED = sorted(["one.iyi:4", "use/a_early.iyi:9", "use/both.iyi:12", "use/both.iyi:6", "use/both.iyi:8", "use/farm.iyi:8", "use/farm.iyi:9", "use/keys_test.iyi:7",
        "use/locks_test.iyi:7", "use/wrong.iyi:5", "use/wrong.iyi:7", "zoo/animal.iyi:14", "zoo/hay.iyi:12"])
 
 
@@ -213,14 +213,14 @@ def stale(session):
         server.references("zoo/animal.iyi", "def feed(food : String, times", "feed")
         both = server.root / "use" / "both.iyi"
         both.write_text(both.read_text() + "Dog.new(\"h\").feed(\"h\")\n")
-        expect("references after a file was written", server.references("zoo/animal.iyi", "def feed(food : String, times", "feed"), sorted(FED + ["use/both.iyi:10"]))
+        expect("references after a file was written", server.references("zoo/animal.iyi", "def feed(food : String, times", "feed"), sorted(FED + ["use/both.iyi:14"]))
         text = (server.root / "one.iyi").read_text()
         server.open("one.iyi")
         server.change("one.iyi", text.replace("animal.feed(\"one\")", "animal.feed(\"one\") + animal.feed(\"1\")"), 2)
-        expect("references in a buffer", server.references("zoo/animal.iyi", "def feed(food : String, times", "feed"), sorted(FED + ["one.iyi:4", "use/both.iyi:10"]))
+        expect("references in a buffer", server.references("zoo/animal.iyi", "def feed(food : String, times", "feed"), sorted(FED + ["one.iyi:4", "use/both.iyi:14"]))
         (server.root / "use" / "wrong.iyi").unlink()
         expect("references after a file went", server.references("zoo/animal.iyi", "def feed(food : String, times", "feed"),
-               sorted([one for one in FED if "wrong" not in one] + ["one.iyi:4", "use/both.iyi:10"]))
+               sorted([one for one in FED if "wrong" not in one] + ["one.iyi:4", "use/both.iyi:14"]))
     finally:
         session.close(server)
 

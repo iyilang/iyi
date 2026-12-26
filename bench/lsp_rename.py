@@ -13,7 +13,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from selfhost_lsp_compare import Server  # noqa: E402
+from selfhost_lsp_compare import EXE, Server, uri_of  # noqa: E402
 
 PROGRAMS = {
     "a default left out": """
@@ -127,13 +127,15 @@ def marked(source):
 
 def main():
     failed = 0
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     with tempfile.TemporaryDirectory() as made:
         root = os.path.realpath(made)
-        server = Server(os.path.join(os.path.abspath(sys.argv[1]), "bin", "iyi"), root)
+        server = Server(os.path.join(os.path.abspath(sys.argv[1]), "bin", "iyi" + EXE), root)
         for number, (name, source) in enumerate(PROGRAMS.items()):
             text, places = marked(source.lstrip("\n"))
-            uri = f"file://{root}/rename_{number}.iyi"
-            with open(uri[7:], "w", encoding="utf-8") as file:
+            path = os.path.join(root, f"rename_{number}.iyi")
+            uri = uri_of(path)
+            with open(path, "w", encoding="utf-8", newline="\n") as file:
                 file.write(text)
             told = server.open(uri, text)
             wanted = [] if name.endswith("REFUSED") else sorted(places)

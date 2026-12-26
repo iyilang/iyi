@@ -55,6 +55,7 @@ import compiler/native/link/dlls::{place_dlls}
 import compiler/native/link/imports::{framework_allowed}
 import compiler/native/link/msvc_link::{floor_import_library?, windows_words}
 import compiler/native/link/pkg_config::{package_failure, package_flags}
+import compiler/foundation/output_files::{OutputFiles}
 import compiler/foundation/parallel::{ParallelFeed}
 import compiler/lower/preempt::{finish_entries}
 import compiler/native/driver::{NativeStream, native_program?, native_program_targets, native_program_objects, relocatable_program, link_native_objects, libc_own_link_arg?, libsystem_library?, elf_program?}
@@ -273,12 +274,12 @@ end
 # Made by the exclusive create `File.tempfile` makes its own file with, under a name made here: `File.tempfile` makes
 # its file under the temporary directory, and no relative path leads from there to a directory on another Windows
 # drive. The create refuses a name that anything is at, so the name needs only to be new: the first of a hundred
-# that nothing is at.
+# that nothing is at. It is made as a program, with what the user's mask leaves of every permission, as a linker makes one.
 def fresh_link_file(dir : String) : String
   attempt = 0
   while attempt < 100
     path = File.join(dir, ".iyi-link_#{attempt}")
-    made = File.open_new?(path)
+    made = File.open_new?(path, perm: 0o777)
     unless made.is_a?(Std::File::IOError)
       made.as(Std::File::FileIO).close
       return path
@@ -385,18 +386,38 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   executable = String.new(image.executable)
   File.write(temp, executable)
   BuildInputs.emitted(executable)
-  File.chmod(temp, 493)
-  File.rename(temp, output)
-  renamed = true
-  # What a backtrace reads beside the program (`<program>.dwarf`, the line tables a Mach-O executable holds none of).
-  image.companions.each do |suffix, bytes|
-    companion = suffix.starts_with?("~") ? replace_extension(output, suffix[1, suffix.bytesize - 1]) : output + suffix
-    File.write(companion, String.new(bytes))
-    # A deleted or edited companion is a stale build too: it is recorded beside the inputs, by what was just written.
-    BuildInputs.wrote(companion)
-  end
+  {% if flag?(:win32) %}
+    # A program that runs is moved aside, and the program database goes with the program or not at all (OutputFiles.replace).
+    made = [] of String
+    names = [] of String
+    defer made.each { |path| OutputFiles.remove(path) unless renamed }
+    image.companions.each do |suffix, bytes|
+      made << fresh_link_file(File.dirname(temp))
+      names << companion_name(output, suffix)
+      File.write(made[made.size - 1], String.new(bytes))
+    end
+    refusal = OutputFiles.replace(made + [temp], names + [output])
+    return refusal if refusal
+    renamed = true
+    names.each { |companion| BuildInputs.wrote(companion) }
+  {% else %}
+    File.rename(temp, output)
+    renamed = true
+    # What a backtrace reads beside the program (`<program>.dwarf`, the line tables a Mach-O executable holds none of).
+    image.companions.each do |suffix, bytes|
+      companion = companion_name(output, suffix)
+      File.write(companion, String.new(bytes))
+      # A deleted or edited companion is a stale build too: it is recorded beside the inputs, by what was just written.
+      BuildInputs.wrote(companion)
+    end
+  {% end %}
   place_dlls(annotations.compact_map { |ann| ann.dll }, output, library_paths) if mod.target.msvc? && !static_link
   nil
+end
+
+# The name beside *output* of what a program's backtraces read (LinkedImage#companions).
+def companion_name(output : String, suffix : String) : String
+  suffix.starts_with?("~") ? replace_extension(output, suffix[1, suffix.bytesize - 1]) : output + suffix
 end
 
 # `path` with its extension, when its last component has one, replaced by `extension` (which holds the dot).

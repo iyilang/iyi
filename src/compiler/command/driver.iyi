@@ -1,8 +1,10 @@
 module compiler/command/driver
 
 import compiler/command/json_report::{JsonReport}
+import compiler/foundation/output_files::{OutputFiles}
 import compiler/mod/modfile::{ModErrors, ModFile}
 import compiler/platform/cpu_names::{CpuNames}
+import std/colorize::{Colorize}
 import std/option_parser::{OptionParser}
 import compiler/platform/target::{Target}
 import std/dir::{Dir}
@@ -1777,6 +1779,7 @@ pub class CommandDriver
     {% if flag?(:win32) || flag?(:darwin) %}
       base = File.basename(path)
       directory = File.dirname(path)
+      return path unless File.readable?(directory)
       children = Dir.children(directory)
       return path if children.includes?(base)
       base_key = name_case_key(base)
@@ -3146,6 +3149,8 @@ pub class CommandDriver
       filenames[0] = project
     end
 
+    # A name typed in another case is the file's own where the file system folds it.
+    filenames = filenames.map { |filename| has_stdin_filename || filename.empty? ? filename : CommandDriver.stored_name(filename) }
     opts.filenames = filenames
     opts.arguments = arguments
 
@@ -3190,7 +3195,7 @@ pub class CommandDriver
 
     if command == "build" || command == "run"
       output = opts.output_filename || "./"
-      derived = !opts.specified_output || output.ends_with?("/") || File.directory?(output)
+      derived = !opts.specified_output || output.ends_with?("/") || ({{ flag?(:win32) }} && output.ends_with?("\\")) || File.directory?(output)
       if derived
         directory = opts.specified_output ? output : "./"
         stem = Path.new(filenames[0]).stem
@@ -3241,7 +3246,7 @@ pub class CommandDriver
         abort "there is no #{directory} to write #{File.basename(output)} into", Exit::USAGE_ERROR
         return opts
       end
-      unless File.writable?(directory)
+      unless OutputFiles.writable_directory?(directory)
         abort "#{directory} will not take #{File.basename(output)}: no permission to write there", Exit::USAGE_ERROR
         return opts
       end
@@ -3324,8 +3329,8 @@ pub class CommandDriver
   private def emit_directory_refusal(dir : String) : String?
     return "--emit-iyimod takes a directory" if dir.empty?
     return "--emit-iyimod needs a directory, and #{dir} is a file" if File.exists?(dir) && !File.directory?(dir)
-    Dir.mkdir_p(dir)
-    nil
+    refusal = ModErrors.mkdir_p(dir)
+    refusal ? "--emit-iyimod cannot use #{dir}: #{refusal}" : nil
   end
 
   private def use_directory_refusal(dir : String) : String?
@@ -3481,7 +3486,7 @@ pub class CommandDriver
       @stderr.puts(JsonReport.array([JsonReport.message(msg)]))
       return
     end
-    @stderr.puts("Error: #{msg}")
+    @stderr.puts(@color && Colorize.enabled? ? "\e[31;1mError: \e[39;22m\e[1m#{msg}\e[22m" : "Error: #{msg}")
   end
 
   private def exit(status : Int32 = 0) : Nil

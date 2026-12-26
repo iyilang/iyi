@@ -7,8 +7,9 @@ import compiler/command/driver::{CommandDriver}
 import compiler/command/front::{CommandFront}
 import compiler/loader::{IyiPath}
 import compiler/mod/cache::{ModCache}
+import compiler/mod/modfile::{ModErrors}
+import std/dir::{Dir}
 import std/file
-import std/file_utils::{FileUtils}
 import std/process::{Process}
 {% if !flag?(:win32) %}
   import std/shlex::{Shlex}
@@ -66,8 +67,24 @@ pub class EnvironmentCommand
   def self.clear_cache(verbose : Bool) : Int32
     dir = ModCache.dir
     STDOUT.puts "Clearing compiler cache at #{dir.inspect}" if verbose
-    FileUtils.rm_rf(dir)
-    0
+    refusals = [] of String
+    remove(dir, refusals)
+    return 0 if refusals.empty?
+    STDERR.puts "Error: clear_cache: #{refusals[0]}"
+    1
+  end
+
+  # Removes *path* and what is under it as far as the system lets it: a program of the cache may be running on Windows. What
+  # stays is named in *refusals*, the deepest first.
+  private def self.remove(path : String, refusals : Array(String)) : Nil
+    info = File.info?(path, false)
+    return if info.nil?
+    if info.directory?
+      Dir.children(path).each { |name| remove(File.join(path, name), refusals) } if File.readable?(path)
+      refusals << "cannot remove #{path}" unless Dir.delete?(path)
+    elsif refused = File.delete?(path)
+      refusals << "#{path}: #{ModErrors.reason(refused)}" unless Dir.delete?(path)
+    end
   end
 
   def self.origin : String

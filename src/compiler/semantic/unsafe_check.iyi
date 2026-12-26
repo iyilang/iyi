@@ -200,7 +200,8 @@ pub class UnsafeCheck < Visitor
       mark = marks[file]
       written = text.split('\n')[mark.line_number - 1]? || ""
       label = UnsafeCheck.module_header_of(file) || UnsafeCheck.relative_filename(canonical(file))
-      PortWarnings.add(mark, written.size - mark.column_number + 2, "`#{label}` is marked @[Unsafe] and does nothing unsafe: remove the mark, so the compiler checks this module (SPEC.md III.13)", ErrorEdit.new(mark.line_number, mark.column_number, written.size - mark.column_number + 2, ""))
+      # The mark is underlined without the CR of its line, and removed with it.
+      PortWarnings.add(mark, written.chomp("\r").size - mark.column_number + 2, "`#{label}` is marked @[Unsafe] and does nothing unsafe: remove the mark, so the compiler checks this module (SPEC.md III.13)", ErrorEdit.new(mark.line_number, mark.column_number, written.size - mark.column_number + 2, ""))
     end
   end
 

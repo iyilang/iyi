@@ -1522,7 +1522,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
     '    arguments = ["build", file, "-o", binary] + @options.build_flags' '    arguments = ["build", file, "-o", binary]' \
     -- check_test_mutant flags_both "$WORK/tests" --release -D custom_test_flag flags/flag_test.iyi
   prove_test_mutation "test executable left in temp" "$RUNNER" \
-    '    File.delete(binary) if File.exists?(binary)' '    nil' \
+    '    OutputFiles.remove(binary)' '    nil' \
     -- check_test_mutant walk_plain "$WORK/tests" "$WORK/tests/plain"
   prove_test_mutation "default test deadline changed" "$DRIVER" \
     '    timeout = 60.0' '    timeout = 1.0' \

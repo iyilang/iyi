@@ -6953,9 +6953,8 @@ mutate_compiler_source "a class variable guessed from a literal of a recursive a
   '    found = @program.remove_alias(found)' -- check_port_fn classvar_alias_literal_port
 mutate_compiler_source "an old package spelling resolves in a path walk" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    t = moved_package_item(first_name, path) if t.nil?
-' \
-  '' \
+  ' || moved_package_item(first_name, path) if t.nil?' \
+  ' if t.nil?' \
   -- check_port_fn moved_package_port
 mutate_compiler_source "an old package spelling is warned about" \
   "$REPO/src/compiler/tools/compile_native.iyi" \
@@ -8391,8 +8390,8 @@ mutate_compiler_source "a def written again takes the place of the one written a
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a class is stricter than an instance of the class's own parameter" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  ' || writes_free?(second, owner.generic_type_vars) || writes_underscore?(second)' \
-  ' || writes_underscore?(second)' \
+  '        if writes_free?(second, owner.generic_type_vars)' \
+  '        if false' \
   -- check_port_fn typing_port defs_alike
 mutate_compiler_source "a class method's Sub(T) is an instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

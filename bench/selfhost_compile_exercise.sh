@@ -7979,6 +7979,11 @@ mutate_compiler_source "a def of one statement is typed once" \
   '    hinted = block && start_hinted(block)
     body.as(ASTNode).accept(self)' \
   -- check_port_fn typing_port settled_breaks
+mutate_compiler_source "a variable a test leaves no type is the block's own where the block writes it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }' \
+  '' \
+  -- check_port_fn typing_port loop_branches
 mutate_compiler_source "a loop left with a value that has no type yet is nil" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if given.empty? && (@speculation.depth > 0 || @dead_depth > 0)' \

@@ -289,9 +289,6 @@ pub class DefInstance
   # Its place among the typed instances, when it was typed without a block: such an instance wrote to its own body only, and
   # a pass thrown away need not take it along.
   property alone : TypedInstance? = nil
-  # Whether the pass that typed its body took an instance typed for another entry (SpeculationLedger#stale_hits): what the body
-  # holds is of that entry as well, so a pass that takes none of those types it again.
-  property stale : Bool = false
 
   def initialize(@definition : Def, @return_type : Type?, @block_flow : BlockFlow? = nil)
   end
@@ -11202,7 +11199,6 @@ pub class MainVisitor < TypeNodeHost
           @def_instances.delete(k)
           return nil
         end
-        return nil if latest.stale && @speculation.fresh
         LateInstances.take_noted if latest.late_noted
         instance : DefInstance = latest
         answer : Type? = nil
@@ -11715,7 +11711,6 @@ pub class MainVisitor < TypeNodeHost
     end
     @own_typed = nil
     declared_mark = @declared_log.size
-    stale_mark = @speculation.stale_hits
     result = type_method_body_in_file(target_def, body_receiver, args, block, site, cache_key, old_current_type, call_node, retyping)
     own_typed = @own_typed
     # The body's own lists judged its declarations: one a refusal left unsettled is no fault of the lists around the call.
@@ -11766,7 +11761,6 @@ pub class MainVisitor < TypeNodeHost
         made.lean = lean
         made.clock = grows ? @program.type_clock : -1
         made.unsure = unsure
-        made.stale = @speculation.stale_hits > stale_mark
         made.alone = own_typed if block.nil?
       end
     end

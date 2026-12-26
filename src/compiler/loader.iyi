@@ -38,7 +38,8 @@ import compiler/parse_ahead::{AheadFile, ParseAhead}
 pub class IyiPath
   {% if flag?(:win32) %}
     PATH_DELIMITER = ';'
-    CONFIG_PATH    = "$ORIGIN/../share/iyi/src;$ORIGIN/../src"
+    # As Makefile.win writes it, which `iyi env` shows.
+    CONFIG_PATH    = "$ORIGIN\\..\\share\\iyi\\src;$ORIGIN\\..\\src"
   {% else %}
     PATH_DELIMITER = ':'
     CONFIG_PATH    = "$ORIGIN/../share/iyi/src:$ORIGIN/../src"

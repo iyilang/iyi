@@ -90,7 +90,7 @@ pub class FixCommand
 
   # Edits *file* until it is clean, and answers whether it is; nil when it is no source.
   private def fix(file : String, applied : Array(FixEdit), single : Bool) : Bool?
-    path = File.expand_path(file)
+    path = File.expand_path(CommandDriver.stored_name(file))
     remaining : Diagnostic? = nil
     capped = false
     while true

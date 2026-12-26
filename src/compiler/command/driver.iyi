@@ -1778,6 +1778,7 @@ pub class CommandDriver
     {% if flag?(:win32) || flag?(:darwin) %}
       base = File.basename(path)
       directory = File.dirname(path)
+      return path unless File.readable?(directory)
       children = Dir.children(directory)
       return path if children.includes?(base)
       base_key = name_case_key(base)
@@ -3147,6 +3148,8 @@ pub class CommandDriver
       filenames[0] = project
     end
 
+    # A name typed in another case is the file's own where the file system folds it.
+    filenames = filenames.map { |filename| has_stdin_filename || filename.empty? ? filename : CommandDriver.stored_name(filename) }
     opts.filenames = filenames
     opts.arguments = arguments
 
@@ -3191,7 +3194,7 @@ pub class CommandDriver
 
     if command == "build" || command == "run"
       output = opts.output_filename || "./"
-      derived = !opts.specified_output || output.ends_with?("/") || File.directory?(output)
+      derived = !opts.specified_output || output.ends_with?("/") || ({{ flag?(:win32) }} && output.ends_with?("\\")) || File.directory?(output)
       if derived
         directory = opts.specified_output ? output : "./"
         stem = Path.new(filenames[0]).stem

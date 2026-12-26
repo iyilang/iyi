@@ -20,8 +20,7 @@ import compiler/lower/pending::{refuse_port}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer, MarkDecision, MarkEvent, MarkRecord, MarkStep}
-import compiler/syntax/ast::{ASTNode, Call, Cast, ClassDef, Def, FunDef, ModuleDef, NilableCast, NumberLiteral, Path, Primitive, ProcLiteral}
-import compiler/syntax/ast::{ArrayLiteral, Assign, Expressions, Generic, HashLiteral, If, NamedArgument, NamedTupleLiteral, Not, RangeLiteral, Splat, StringInterpolation, TupleLiteral, TypeOf, Var, Yield}
+import compiler/syntax/ast::{ASTNode, ArrayLiteral, Assign, Call, Cast, ClassDef, Def, Expressions, FunDef, Generic, HashLiteral, If, MacroLiteral, ModuleDef, NamedArgument, NamedTupleLiteral, NilableCast, Not, NumberLiteral, Path, Primitive, ProcLiteral, RangeLiteral, Splat, StringInterpolation, TupleLiteral, TypeOf, Var, Yield}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/typer::{primitive_kind}
 import compiler/syntax/visitor::{Visitor}
@@ -499,6 +498,19 @@ pub def lib_fun_read?(low : Lowerer, lib_fun : LibFun) : Bool
   return false if node.nil? || node.as(FunDef).body.nil?
   real = lib_fun.real_name
   low.raise_calls.has_key?(real) && low.emitting[real]? != true
+end
+
+# The name of the primitive a def's *body* is; nil for any other body.
+pub def primitive_name(body : ASTNode) : String?
+  # Built-in argument constants still carry their name as MacroLiteral text.
+  if body.is_a?(Primitive)
+    return nil unless body.as(Primitive).extra.nil?
+    return body.as(Primitive).name
+  end
+  return nil unless body.is_a?(MacroLiteral)
+  parts = body.as(MacroLiteral).value.split(": ")
+  return nil unless parts.size == 2 && parts[0] == "# primitive"
+  parts[1]
 end
 
 # Whether a block's body has a step of the hosted cleanup's walk: a call with a target, a proc literal or a constant.

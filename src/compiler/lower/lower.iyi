@@ -57,7 +57,8 @@ import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, s
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
 import compiler/ir/verifier::{verify_function}
 import compiler/lower/primitives::{iyi_gc_arena?}
-import compiler/lower/primitives::{raise_cast_failed, primitive_name}
+import compiler/lower/helpers::{primitive_name}
+import compiler/lower/primitives::{raise_cast_failed}
 import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
@@ -204,6 +205,8 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   entry_type = m.types.func([i32, ptr] of IrType, ret_ir)
 
   fn = low.begin_main_function(main_function_name(analysed), entry_type, true)
+  low.main_body = root
+  low.main_fun = fn
   low.current_context.var_unions = analysed.var_unions
   low.current_context.nil_resets = analysed.nil_resets
   fn.linkage = Linkage::Internal

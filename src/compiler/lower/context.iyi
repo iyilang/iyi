@@ -401,6 +401,13 @@ pub class Lowerer
   property loop_target : ASTNode?
   # The phi of the innermost while whose value is wanted and is not nil: a `break` in it gives the value.
   property loop_phi : BranchPhi?
+  # The program's own code and its function, where argument_order.iyi looks for a pointer taken to one of its variables.
+  property main_body : ASTNode? = nil
+  property main_fun : Function? = nil
+  # What argument_order.iyi found: the variables a body takes a pointer to, by the body's address, and whether a def
+  # only reads, by the def's.
+  getter pointed_names : Hash(UInt64, Array(String)) = Hash(UInt64, Array(String)).new
+  getter reading_defs : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
   # The hosted `@strings`: the program's pointer to each literal, by text. Under iyi's
   # layout that pointer is the object past the header word, not the global.
   property strings : Hash(String, Value)

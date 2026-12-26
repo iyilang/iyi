@@ -29,6 +29,7 @@ import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Splat, Yield}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}
+import compiler/lower/argument_order::{argument_as_written}
 import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, to_lhs, union_temp, upcast}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerContext, LowerVar, LowerVars}
 import compiler/lower/fun::{block_ended?, visit_node, visit_node_address}
@@ -212,16 +213,17 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   exp_values = [] of Value
   exp_types = [] of Type
   low.needs_value = true
-  node.exps.each do |exp|
+  node.exps.each_with_index do |exp, at|
     visit_node(low, exp.is_a?(Splat) ? exp.exp : exp)
     v = low.last
     raise "BUG: a yield's expression left no value (hosted codegen.cr: visit(Yield))" if v.nil?
     t = low.analysed.type_of?(exp)
     raise "BUG: the analysed program has no type for a yield's expression (hosted codegen.cr: visit(Yield))" if t.nil?
+    value = argument_as_written(low, v.as(Value), t.as(Type), node.exps, at)
     if exp.is_a?(Splat)
-      spread_tuple(low, t.as(TupleInstanceType), v.as(Value), exp_values, exp_types)
+      spread_tuple(low, t.as(TupleInstanceType), value, exp_values, exp_types)
     else
-      exp_values << v.as(Value)
+      exp_values << value
       exp_types << t.as(Type)
     end
   end

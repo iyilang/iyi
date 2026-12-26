@@ -1514,6 +1514,55 @@ FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written
 typing_port() {
   prelude_port "$1" "$REPO/bench/fixtures/compile_$1" main.iyi
 }
+AO_DIR="$REPO/bench/fixtures/compile_argument_order"
+# answers_as TAG EXPECTED WHO: the output of a program just run ($WORK/out_TAG.txt) is EXPECTED's, line by line.
+answers_as() {
+  tr -d '\r' < "$WORK/out_$1.txt" | cmp -s - "$2" && return 0
+  printf '%s\n' "$1, $3: $(tr -d '\r' < "$WORK/out_$1.txt" | diff - "$2" | grep '^[<>]' | head -n 6 | tr '\n' ' ')" > "$WORK/why"
+  return 1
+}
+argument_order_shipped() {
+  prelude_shipped argument_order "$AO_DIR" main.iyi && answers_as cr_argument_order "$AO_DIR/hosted.txt" "the shipped compiler answers otherwise than hosted.txt" \
+    && prelude_shipped argument_receiver "$AO_DIR" receiver.iyi && answers_as cr_argument_receiver "$AO_DIR/hosted-receiver.txt" "the shipped compiler answers otherwise than hosted-receiver.txt"
+}
+# argument_order_tier TAG ENTRY EXPECTED [--release]
+argument_order_tier() {
+  local rc=0
+  rm -f "$WORK/iyi_$1$EXE"
+  (cd "$AO_DIR" && "$COMPILE" "$2" -o "$WORK_NATIVE/iyi_$1$EXE" --target "$PORT_TARGET" --prelude ${4:-}) > "$WORK/iyi_$1.log" 2>&1 || {
+    printf '%s\n' "$2 is refused: $(port_message "$WORK/iyi_$1.log")" > "$WORK/why"
+    return 1
+  }
+  "$WORK/iyi_$1$EXE" > "$WORK/out_iyi_$1.txt" 2> /dev/null || rc=$?
+  answers_as "iyi_$1" "$3" "${4:-the default tier} (rc=$rc)" && [ "$rc" -eq 0 ]
+}
+argument_order_port() {
+  local tier
+  printf '307\n' > "$WORK/argument_type.txt"
+  printf '1008\n1008\n' > "$WORK/argument_pointer.txt"
+  for tier in "" --release; do
+    argument_order_tier argument_order main.iyi "$AO_DIR/expected.txt" $tier \
+      && argument_order_tier argument_type another_type.iyi "$WORK/argument_type.txt" $tier \
+      && argument_order_tier argument_pointer pointer.iyi "$WORK/argument_pointer.txt" $tier || return 1
+  done
+}
+argument_receiver_port() {
+  argument_order_tier argument_receiver receiver.iyi "$AO_DIR/expected-receiver.txt" \
+    && argument_order_tier argument_receiver receiver.iyi "$AO_DIR/expected-receiver.txt" --release
+}
+# The defs of quiet.iyi whose arguments no later one changes: none has a copy.
+argument_copies_port() {
+  local copies
+  (cd "$AO_DIR" && "$COMPILE" quiet.iyi -o "$WORK_NATIVE/argument_copies.ir" --target "$PORT_TARGET" --prelude --emit ir) > "$WORK/argument_copies.log" 2>&1 || {
+    printf '%s\n' "quiet.iyi is refused: $(port_message "$WORK/argument_copies.log")" > "$WORK/why"
+    return 1
+  }
+  copies=$(awk '/^define /{ name = $0; sub(/^[^@]*@/, "", name); here = name ~ /^[^<]*[*#:](a_variable|a_class_variable|an_answer)</; if (here) defs++ }
+                here && /memcpy/ { found[name]++ } END { print defs + 0; for (n in found) print found[n] " in " n }' "$WORK/argument_copies.ir")
+  [ "$copies" = 3 ] && return 0
+  printf '%s\n' "copies in quiet.iyi's three defs: $(echo "$copies" | tr '\n' ' ')" > "$WORK/why"
+  return 1
+}
 alias_overload_trait_parent_port() {
   prelude_port alias_overload_trait_parent "$REPO/bench/fixtures/compile_alias_overload_trait_parent" main.iyi
 }
@@ -3348,6 +3397,15 @@ for typing in $TYPING_FIXTURES $FRONT_FIXTURES; do
     status=1
   fi
 done
+# When a call reads its arguments and its receiver (SPEC III.14). The language's answers are in the fixture's expected files and
+# not the shipped compiler's, whose own are kept beside them: a shipped compiler that answers otherwise is told here.
+rm -f "$WORK/why"
+if argument_order_shipped && argument_order_port && argument_receiver_port && argument_copies_port; then
+  echo "  compile_argument_order: the language's answers at both tiers ($(wc -l < "$AO_DIR/expected.txt" | tr -d ' ') lines of arguments, $(wc -l < "$AO_DIR/expected-receiver.txt" | tr -d ' ') of receivers in thread-locals), the shipped compiler's its own, and no copy where nothing changes"
+else
+  echo "  FAIL: compile_argument_order: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 rm -f "$WORK/why"
 if prelude_shipped macro_type_class "$REPO/bench/fixtures/compile_macro_type_class" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_macro_type_class.txt")" = "$(printf 'builds\nplain\nplain\nplain\n0\n0\n1\n2\n3\nnone\nInt32\nString, Int32\nInt32, String\nArray(Int32)\ntuple of 2\nother\nother')" ] \
@@ -8126,6 +8184,65 @@ mutate_compiler_source "a wide value of an abstract struct is widened as a refer
   temp = low.alloca(low.typer.llvm_type(union_type), "")' \
   '  temp = low.alloca(low.typer.llvm_type(union_type), "")' \
   -- check_port_fn typing_port wide_virtual
+# SPEC III.14: where an argument is kept, where a receiver's address is taken again, and where nothing is copied.
+mutate_compiler_source "a dispatched call reads a struct a later argument changed" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    raw = argument_as_written(low, value.as(Value), arg_types[i], arguments, i)' \
+  '    raw = value.as(Value)' \
+  -- check_port_fn argument_order_port
+mutate_compiler_source "a yield gives a struct a later expression changed" \
+  "$REPO/src/compiler/lower/block.iyi" \
+  '    value = argument_as_written(low, v.as(Value), t.as(Type), node.exps, at)' \
+  '    value = v.as(Value)' \
+  -- check_port_fn argument_order_port
+mutate_compiler_source "Proc#call reads a struct a later argument changed" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    value = argument_as_written(low, left.as(Value), arg_type, node.args, at)' \
+  '    value = left.as(Value)' \
+  -- check_port_fn argument_order_port
+mutate_compiler_source "a method called on the variable an earlier argument names changes nothing" \
+  "$REPO/src/compiler/lower/argument_order.iyi" \
+  '      @changes = true if mention.found' \
+  '' \
+  -- check_port_fn argument_order_port
+mutate_compiler_source "a variable a pointer was taken to is changed by its name alone" \
+  "$REPO/src/compiler/lower/argument_order.iyi" \
+  '    scan.runs && address_taken?(low, name.as(String))' \
+  '    false' \
+  -- check_port_fn argument_order_port
+mutate_compiler_source "the self of a method given a block is changed by its name alone" \
+  "$REPO/src/compiler/lower/argument_order.iyi" \
+  '        shared = true if name == "self" || name == "%scope"' \
+  '' \
+  -- check_port_fn argument_order_port
+mutate_compiler_source "a method called on a thread-local struct writes the thread its argument left" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  if placed && !block_ended?(low) && address_again?(low, node.obj.as(ASTNode), arguments)
+    self_value = struct_address(low, node.obj.as(ASTNode), self_type.as(Type))
+  end
+  if block_ended?(low)' \
+  '  if block_ended?(low)' \
+  -- check_port_fn argument_receiver_port
+mutate_compiler_source "a dispatched call on a thread-local struct writes the thread its argument left" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '&& passed_by_value?(runtime_type) && address_again?(low, receiver_node, arguments)' \
+  '&& false' \
+  -- check_port_fn argument_receiver_port
+mutate_compiler_source "a C struct in a thread-local is set on the thread its value left" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  if name == "struct_or_union_set" && !block_ended?(low) && address_again?(low, obj.as(ASTNode), node.args)' \
+  '  if false' \
+  -- check_port_fn argument_receiver_port
+mutate_compiler_source "an argument no later one can change is copied" \
+  "$REPO/src/compiler/lower/argument_order.iyi" \
+  '  return value unless place.as(StoredPlace).changed_by?(low, arguments, index + 1)' \
+  '' \
+  -- check_port_fn argument_copies_port
+mutate_compiler_source "a call that only reads is taken for one that writes" \
+  "$REPO/src/compiler/lower/argument_order.iyi" \
+  '    return true if reads_only?(node)' \
+  '' \
+  -- check_port_fn argument_copies_port
 mutate_compiler_source "a proc of the program carries no self for a def of a module the program extends" \
   "$REPO/src/compiler/lower/proc.iyi" \
   '      if class_owner.nil? && carried.nil? && !frame.nil? && !frame.is_a?(SemanticProgram)' \

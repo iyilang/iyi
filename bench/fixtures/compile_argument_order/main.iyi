@@ -1,0 +1,182 @@
+# When a call reads its arguments (SPEC, "When a call reads its receiver and its arguments"): each has the value it had
+# where it is written, whatever a later argument does to the variable it names. Every line that names a struct prints its
+# value before the change, 1, a thousand times, and the changed one, 8. expected.txt is what the language says, and
+# hosted.txt what the shipped compiler prints, which reads the changed struct in the lines that say 8008 (H111).
+
+struct Small
+  property a : Int64
+
+  def initialize(@a : Int64)
+  end
+
+  def bump(n : Int32) : Int64
+    @a = @a &+ n.to_i64
+    @a
+  end
+
+  # The struct itself is an argument, and changes itself.
+  def give(p : Shape) : Int64
+    p.two(self, bump(7))
+  end
+end
+
+struct Wide
+  property a : Int64
+  property rest : {Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64} = {2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64, 8_i64, 9_i64, 10_i64}
+
+  def initialize(@a : Int64)
+  end
+
+  def bump(n : Int32) : Int64
+    @a = @a &+ n.to_i64
+    @a
+  end
+end
+
+struct Pair
+  property inner : Wide
+
+  def initialize(@inner : Wide)
+  end
+end
+
+abstract class Shape
+  property small : Small = Small.new(1_i64)
+  property wide : Wide = Wide.new(1_i64)
+  property either : Small | Wide | Nil = Small.new(1_i64)
+  @@kept : Wide = Wide.new(1_i64)
+
+  def self.kept(p : Shape) : Int64
+    @@kept = Wide.new(1_i64)
+    p.two(@@kept, @@kept.bump(7))
+  end
+
+  def touch(n : Int32) : Int64
+    @wide.bump(n)
+  end
+
+  def own : Int64
+    two(@wide, touch(7))
+  end
+end
+
+class Round < Shape
+  def two(s, n : Int64) : Int64
+    s.a &* 1000_i64 &+ n
+  end
+
+  def three(s, n : Int64, &) : Int64
+    yield s.a &* 1000_i64 &+ n
+  end
+
+  def union(u : Small | Wide | Nil, n : Int64) : Int64
+    u ? u.a &* 1000_i64 &+ n : -1_i64
+  end
+end
+
+class Square < Shape
+  def two(s, n : Int64) : Int64
+    s.a &* 1000_i64 &+ n
+  end
+
+  def three(s, n : Int64, &) : Int64
+    yield s.a &* 1000_i64 &+ n
+  end
+
+  def union(u : Small | Wide | Nil, n : Int64) : Int64
+    u ? u.a &* 1000_i64 &+ n : -1_i64
+  end
+end
+
+def shape(n : Int32) : Shape
+  n == 0 ? Round.new : Square.new
+end
+
+def direct(s, n : Int64) : Int64
+  s.a &* 1000_i64 &+ n
+end
+
+def over(u : Small, n : Int64) : Int64
+  u.a &* 1000_i64 &+ n
+end
+
+def over(u : Wide, n : Int64) : Int64
+  u.a &* 1000_i64 &+ n
+end
+
+def over(u : Nil, n : Int64) : Int64
+  -1_i64
+end
+
+def both(v : Small, w : Wide, &) : Int64
+  yield v, v.bump(7), w, w.bump(7)
+end
+
+def spread(t : {Wide, Int64}, &) : Int64
+  yield *t, (t = {Wide.new(9_i64), 9_i64}; 8_i64)
+end
+
+# The yield's own block changes the variable the method was called on.
+struct Wide
+  def held(p : Shape, &) : Int64
+    p.two(self, yield)
+  end
+end
+
+def small : Small
+  Small.new(1_i64)
+end
+
+def wide : Wide
+  Wide.new(1_i64)
+end
+
+k = Program.args.size
+p = shape(k)
+
+v = small
+puts "direct: #{direct(v, v.bump(7))}"
+w = wide
+puts "direct, wide: #{direct(w, w.bump(7))}"
+v = small
+puts "dispatched: #{p.two(v, v.bump(7))}"
+w = wide
+puts "dispatched, wide: #{p.two(w, w.bump(7))}"
+puts "dispatched, a field: #{p.two(p.small, p.small.bump(7))}"
+puts "dispatched, a wide field: #{p.two(p.wide, p.wide.bump(7))}"
+puts "dispatched, a class variable: #{Shape.kept(p)}"
+p.wide = wide
+puts "dispatched, a method of its own: #{p.own}"
+i = Pair.new(wide)
+puts "dispatched, a field of a struct: #{p.two(i.inner, i.inner.bump(7))}"
+v = small
+puts "dispatched, self: #{v.give(p)}"
+w = wide
+puts "dispatched, self and a block: #{w.held(p) { w.bump(7) }}"
+i = Pair.new(wide)
+puts "dispatched, a field that is self, and a block: #{i.inner.held(p) { i.inner.bump(7) }}"
+w = wide
+other = Wide.new(3_i64)
+puts "dispatched, one of two: #{p.two(k == 0 ? w : other, w.bump(7))}"
+w = wide
+puts "dispatched, assigned: #{p.two(w, (w = Wide.new(5_i64); 8_i64))}"
+v = small
+puts "dispatched, with a block: #{p.three(v, v.bump(7)) { |n| n }}"
+w = wide
+puts "dispatched, wide, with a block: #{p.three(w, w.bump(7)) { |n| n }}"
+w = wide
+change = -> { w.bump(7) }
+puts "dispatched, a captured variable: #{p.two(w, change.call)}"
+puts "dispatched, a union: #{p.union(p.either, (p.either = Wide.new(4_i64); 8_i64))}"
+u = (k == 0 ? small : wide).as(Small | Wide | Nil)
+puts "overloads, a union: #{over(u, (u = Wide.new(6_i64); 8_i64))}"
+puts "yield: #{both(small, wide) { |a, m, b, n| a.a &* 1000000000_i64 &+ m &* 1000000_i64 &+ b.a &* 1000_i64 &+ n }}"
+puts "yield, a splat: #{spread({wide, 1_i64}) { |a, m, n| a.a &* 1000_i64 &+ m &* 100_i64 &+ n }}"
+add = ->(a : Small, n : Int64) { a.a &* 1000_i64 &+ n }
+v = small
+puts "a proc: #{add.call(v, v.bump(7))}"
+add_wide = ->(a : Wide, n : Int64) { a.a &* 1000_i64 &+ n }
+w = wide
+puts "a proc, wide: #{add_wide.call(w, w.bump(7))}"
+w = wide
+puts "three: #{p.two(w, p.two(w, w.bump(7)))}"

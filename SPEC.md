@@ -10346,6 +10346,58 @@ wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
 and a mark per declaration 1,535, 469 and 258 defs, against 87, 15 and
 108 module marks.
 
+### III.14 When a call reads its receiver and its arguments: **the behaviour DECIDED by the owner on 2026-12-26 and BUILT in the self-hosted compiler; this wording PROPOSED**
+
+A call evaluates its receiver, then its arguments from left to right in
+the order they are written, then runs the def.
+
+**An argument is a value, taken where it is written.** What a later
+argument does to the variable, field or class variable an earlier one
+names does not change the earlier one. A struct, a tuple and a union are
+values like a number:
+
+```iyi
+v = Point.new(1)
+shape.add(v, v.move(7)) # add gets the point at 1, and what move answers
+```
+
+It holds for every call: one decided at run time (a receiver of an
+abstract type or a union, overloads chosen by a union argument),
+`yield v, v.move(7)` and `Proc#call`. A reference is a value too: the
+def gets the object `v` named, and sees what a later argument changed in
+that object.
+
+An array or a hash literal is not covered yet: `[a, (a = 5)]` stores its
+computed elements first and reads `a` last, as in Crystal. A tuple reads
+each element where it is written.
+
+**A receiver is the variable itself.** `v.move(7)` on a struct changes
+`v`. So the receiver of a struct's method is a place, not a copy: `v.add(v.move(7))`
+runs `add` on the moved `v`.
+
+**A receiver in a `@[ThreadLocal]` is that of the thread the def runs
+on.** An argument may wait, and a task that waited may go on on another
+thread. `@@slot.set(channel.receive)` changes the `@@slot` of the thread
+that goes on, not of the one the task left. It holds for the variable and for a field
+of a struct in it (`@@slot.@inner.set(…)`). It ends where the def
+begins: a struct's own method that waits half way still has the `self`
+it was called on, the thread's that it started on.
+
+**What it costs.** An argument is copied only when a later argument may
+change it: when that one names the variable in a call or an assignment,
+or, for a field, a class variable or a captured variable, when it runs
+code that is not seen to only read. Nothing else has a copy, in a
+default build or in a release one.
+
+**The shipped compiler does otherwise.** The one written in Crystal
+passes the changed struct in the calls decided at run time, in `yield` and in
+`Proc#call` (its direct calls are right), and writes a thread-local's struct on the
+thread the task left. The difference is meant, and
+`bench/fixtures/compile_argument_order` holds both answers.
+
+A `--crystal` program keeps Crystal's answers, the changed struct in those
+three among them: the shipped compiler builds it.
+
 ---
 
 ## Part IV: `.iyimod`, the module artifact

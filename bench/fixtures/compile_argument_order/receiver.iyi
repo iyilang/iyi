@@ -1,0 +1,201 @@
+@[Unsafe("a struct of a C library, whose fields are set where they are")]
+# A receiver that lives in a thread-local, and an argument that waits and goes on on another thread: the call changes the
+# variable of the thread it runs on (SPEC, "When a call reads its receiver and its arguments"). Which thread runs what is
+# forced: four workers, three held in tasks that mark their thread, the fourth given to a second task once the one that
+# waits has left it, so that one can only go on where a holder was. A holder's pair is 100 and 200 there: a line that says
+# 100, or 200, lost its write to the thread the task had left, as the shipped compiler's program does (H86, hosted-receiver.txt).
+import std/static_array
+
+lib Here
+  struct Point
+    x : Int64
+    y : Int64
+  end
+end
+
+class Tally
+  @count : Atomic(Int64)
+
+  def initialize
+    @count = Atomic(Int64).new(0_i64)
+  end
+
+  def add(value : Int64) : Nil
+    @count.add(value)
+  end
+
+  # Without giving the thread up, on a back edge either: the holders and the second task keep theirs.
+  @[NoPreempt]
+  def hold(target : Int64) : Nil
+    limit = __iyi_monotonic_ns + 15_000_000_000_i64
+    while @count.get < target
+      IyiThread.spin_pause
+      raise "held for 15 s" if __iyi_monotonic_ns > limit
+    end
+  end
+
+  def wait(target : Int64) : Nil
+    limit = __iyi_monotonic_ns + 15_000_000_000_i64
+    while @count.get < target
+      sleep(1)
+      raise "waited 15 s" if __iyi_monotonic_ns > limit
+    end
+  end
+end
+
+struct Pair
+  property a : Int64
+  property b : Int64
+
+  def initialize(@a : Int64, @b : Int64)
+  end
+
+  def set(x : Int64, y : Int64) : Nil
+    @a = x
+    @b = y
+  end
+
+  def pick(x : Int64, y : Int64) : Nil
+    @a = x &+ y
+  end
+
+  def pick(x : Int64, y : Int32) : Nil
+    @a = x
+  end
+
+  def change(x : Int64, & : Int64 -> Int64) : Nil
+    @a = yield x
+  end
+
+  def first : Int64
+    @a
+  end
+end
+
+struct Four
+  @rest : {Int64, Int64, Int64} = {1_i64, 2_i64, 3_i64}
+  @a : Int64
+
+  def initialize(@a : Int64)
+  end
+
+  def set(x : Int64, y : Int64) : Nil
+    @a = x
+  end
+
+  def first : Int64
+    @a
+  end
+end
+
+struct Nest
+  getter inner : Pair
+
+  def initialize(@inner : Pair)
+  end
+end
+
+def got(feed : Channel(Int64)) : Int64
+  value = feed.receive
+  raise "nothing was sent" unless value.is_a?(Int64)
+  value
+end
+
+class Slot
+  @[ThreadLocal]
+  @@pair : Pair = Pair.new(0_i64, 0_i64)
+  @[ThreadLocal]
+  @@nest : Nest = Nest.new(Pair.new(0_i64, 0_i64))
+  @[ThreadLocal]
+  @@any : Pair | Four = Pair.new(0_i64, 0_i64)
+  @[ThreadLocal]
+  @@row : StaticArray(Int64, 3) = StaticArray(Int64, 3).new(0_i64)
+
+  @[ThreadLocal]
+  @@point : Here::Point = Here::Point.new
+
+  # A holder's thread and the one the task starts on hold a union of another type.
+  def self.mark(a : Int64, wide : Bool) : Nil
+    @@pair = Pair.new(a, 200_i64)
+    @@nest = Nest.new(Pair.new(a, 200_i64))
+    @@any = wide ? Four.new(a) : Pair.new(a, 200_i64)
+    @@row = StaticArray(Int64, 3).new(a)
+    @@point.x = a
+  end
+
+  @[NoInline]
+  def self.write(form : Int32, feed : Channel(Int64)) : String
+    case form
+    when 0
+      @@pair.a = got(feed)
+      "a setter: #{@@pair.a}"
+    when 1
+      @@pair.set(got(feed), 7_i64)
+      "a method: #{@@pair.a} #{@@pair.b}"
+    when 2
+      @@nest.@inner.set(got(feed), 7_i64)
+      "a field of a field: #{@@nest.@inner.a} #{@@nest.@inner.b}"
+    when 3
+      @@nest.inner.set(got(feed), 7_i64)
+      "a getter of a field: #{@@nest.inner.a} #{@@nest.inner.b}"
+    when 4
+      n = (form == 4 ? 1_i32 : 1_i64).as(Int32 | Int64)
+      @@pair.pick(got(feed), n)
+      "overloads: #{@@pair.a}"
+    when 5
+      @@pair.change(got(feed)) { |x| x &+ 1_i64 }
+      "a block: #{@@pair.a}"
+    when 6
+      @@any.set(got(feed), 7_i64)
+      "a union: #{@@any.first} #{@@any.is_a?(Four)}"
+    when 7
+      @@row[1] = got(feed)
+      "an element: #{@@row[1]}"
+    else
+      @@point.x = got(feed)
+      "a C struct: #{@@point.x}"
+    end
+  end
+end
+
+def forced(form : Int32) : Nil
+  held = Tally.new
+  release = Tally.new
+  started = Tally.new
+  sibling = Tally.new
+  release_sibling = Tally.new
+  finished = Tally.new
+  feed = Channel(Int64).new
+  group do |g|
+    3.times do |k|
+      g.spawn(unit: :new) do
+        Slot.mark(100_i64, true)
+        held.add(1_i64)
+        release.hold(1_i64)
+        0
+      end
+    end
+    held.wait(3_i64)
+    g.spawn(unit: :new) do
+      Slot.mark(5000_i64, false)
+      started.add(1_i64)
+      puts Slot.write(form, feed)
+      finished.add(1_i64)
+      0
+    end
+    started.wait(1_i64)
+    g.spawn(unit: :new) do
+      sibling.add(1_i64)
+      release_sibling.hold(1_i64)
+      0
+    end
+    sibling.wait(1_i64)
+    feed.send(41_i64)
+    release.add(1_i64)
+    finished.wait(1_i64)
+    release_sibling.add(1_i64)
+  end
+end
+
+IyiWorkers.count = 4
+9.times { |form| forced(form) }

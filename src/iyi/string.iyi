@@ -646,8 +646,7 @@ struct Char
   end
 
   # `0x10FFFF` is the last code point there is; past it a `'?'` goes out
-  # rather than a sequence no reader can decode. `String::Builder` writes
-  # these too, which had its own copy of the four arms.
+  # rather than a sequence no reader can decode. `String::Builder` writes these.
   def each_byte(& : UInt8 -> Nil) : Nil
     point = ord
     if point < 0x80 || point > 0x10FFFF
@@ -665,6 +664,7 @@ struct Char
       yield (0x80 | ((point >> 6) & 0x3F)).to_u8
       yield (0x80 | (point & 0x3F)).to_u8
     end
+    nil
   end
 
   def bytesize : Int32

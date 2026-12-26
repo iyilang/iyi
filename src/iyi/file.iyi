@@ -7,10 +7,9 @@ class File
   # other direction, and a "b" anywhere after the letter that changes
   # nothing, as POSIX has no text mode. "a" is the kernel's append - every
   # write lands at the end whatever the position says, so two writers
-  # appending to one log do not overwrite each other - and not a seek to
-  # the end at open. *perm* is the mode a file the open creates gets, less
-  # the umask; a file already there keeps its own. *buffer_size* stays
-  # third so the callers that pass it by position keep working.
+  # appending to one log do not overwrite each other - and not a seek to the
+  # end at open. *perm* is the mode a file the open creates gets, less the
+  # umask. *buffer_size* stays third for the callers that pass it by position.
   #
   # One stream reads and writes through two buffers, so between a read and
   # a write in "r+" or "w+" move with `seek` (std/file), as C's stdio asks
@@ -32,6 +31,7 @@ class File
     io = open(path, mode, buffer_size, perm)
     defer io.close
     yield io
+    nil
   end
 
   # The mode as bits: 1 read, 2 write, 4 create, 8 truncate, 16 append.

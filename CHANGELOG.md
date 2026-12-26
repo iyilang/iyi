@@ -43,6 +43,14 @@
 
 ### Fixed
 
+- **`hit = (1..3).each do |i| ... end` is nil when its `break` with a value
+  is not taken.** It was what the block's last run answered: 300 for `break i
+  if i > 20` and then `i * 100`, bytes of memory read as text for `break "x"`
+  beside a number, or the end of the program. The same for `File.open`,
+  `File.tempfile`, `Dir.open` and `Dir.cd` with a block, `each_slice`,
+  `String#each_line`, `Char#each_byte`, the walks of a tuple and a named
+  tuple, `Unicode`'s case mappings with a block, and the JSON builder's
+  `field`.
 - **A call of a def that says `: Nil` answers nil where its block's `break` is
   not taken, in the self-hosted compiler.** `hit = (1..3).each { |i| break i if
   i > 20; i * 100 }` gave 300, what the block ended in, as if it had been found;

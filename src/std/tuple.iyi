@@ -129,6 +129,7 @@ struct ::Tuple
     {% for i in 0...T.size %}
       yield self[{{i}}]
     {% end %}
+    nil
   end
 
   # Yields each member and its position, from 0.
@@ -144,6 +145,7 @@ struct ::Tuple
     {% for i in 0...T.size %}
       yield self[{{i}}], {{i}}
     {% end %}
+    nil
   end
 
   # The empty tuple's is `[] of NoReturn`, the union of no types: the
@@ -348,6 +350,7 @@ struct ::NamedTuple
     {% for key in T.keys %}
       yield {{key.symbolize}}, self[{{key.symbolize}}]
     {% end %}
+    nil
   end
 
   # Yields each value in key order.
@@ -355,6 +358,7 @@ struct ::NamedTuple
     {% for key in T.keys %}
       yield self[{{key.symbolize}}]
     {% end %}
+    nil
   end
 
   # Built with

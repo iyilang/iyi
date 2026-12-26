@@ -1267,6 +1267,7 @@ class ::String
       # No newline after it, so a `\r` here is text: `"b\r"` is `"b\r"`.
       yield byte_slice(start, bytesize - start)
     end
+    nil
   end
 
   # The integer in *base*; panics with the text when `to_i?` answers nil.

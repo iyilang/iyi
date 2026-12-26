@@ -176,6 +176,7 @@ struct ::NamedTuple
     {% for k in T.keys %}
       yield {{k.symbolize}}
     {% end %}
+    nil
   end
 
   # Yields each key, its value and its position, counting from *offset*.
@@ -193,6 +194,7 @@ struct ::NamedTuple
       yield {{k.symbolize}}, self[{{k.symbolize}}], i
       i += 1
     {% end %}
+    nil
   end
 
   # A new named tuple with this one's entries and then *other*'s; where

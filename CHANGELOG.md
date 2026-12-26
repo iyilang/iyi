@@ -3007,6 +3007,12 @@
 
 ### Fixed
 
+- **A collection no longer starts a helper thread while the program is
+  stopped.** On Linux and macOS a collection the program asked for made its
+  missing helpers inside the pause. In a program with threads in C, a
+  stopped thread could hold the C library's allocator, which starting a
+  thread needs, and the program hung. Windows already started them first.
+
 - **`install.sh` run by root gives the files to root.** They belonged to the
   user who packed the archive, and in a container that has no such user `tar`
   refused and ended the install.

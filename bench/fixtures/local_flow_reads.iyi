@@ -1,0 +1,188 @@
+# Each read of `v` below is given every narrower type in turn, and LocalFlow says which of them the read cannot have
+# (bench/selfhost_closures_exercise.iyi --local-flow). What it says of each is in local_flow_reads.txt.
+def twice(&) : Nil
+  yield 1
+  yield 2
+end
+
+def stop : NoReturn
+  while true
+  end
+end
+
+def see(v : Int32 | String | Nil) : Nil
+end
+
+# A write reaches the reads behind it, and the one before it reaches none of them.
+def straight : Nil
+  v : Int32 | String | Nil = 1
+  see(v)
+  v = "s"
+  see(v)
+end
+
+# Both ways of a branch reach what follows it, unless one ends.
+def branches(k : Bool, l : Bool) : Nil
+  v : Int32 | String | Nil = nil
+  if k
+    v = 1
+  else
+    v = "s"
+  end
+  see(v)
+  if l
+    v = nil
+    return
+  end
+  see(v)
+  if k
+    v = nil
+    stop
+  end
+  see(v)
+end
+
+# What a condition mentions may be anything after it.
+def tested(k : Bool) : Nil
+  v : Int32 | String | Nil = 1
+  v = nil if k
+  see(v) if v
+  see(v)
+  see(v) unless k && v.nil?
+end
+
+# The end of a loop's body reaches its start, a `next` as well; a `break` reaches what follows it alone.
+def looped(k : Bool, l : Bool) : Nil
+  v : Int32 | String | Nil = nil
+  while k
+    see(v)
+    if l
+      v = "s"
+      next
+    end
+    v = 1
+  end
+  see(v)
+end
+
+def left(l : Bool) : Nil
+  v : Int32 | String | Nil = nil
+  while true
+    see(v)
+    if l
+      v = "s"
+      break
+    end
+    v = 1
+  end
+  see(v)
+end
+
+# So does the end of a block's body, through a block inside it as well; what the block binds itself is new each time.
+def blocks(k : Bool) : Nil
+  v : Int32 | String | Nil = nil
+  twice do |a|
+    twice { |b| see(v) }
+    v = 1
+  end
+  see(v)
+  twice do |a|
+    if k
+      own = 1
+    end
+    see(own)
+    own = "s"
+  end
+end
+
+# A parameter of the block is not the variable around it.
+def shadowed : Nil
+  v : Int32 | String | Nil = 1
+  v = nil
+  twice do |v|
+    see(v)
+  end
+  see(v)
+end
+
+# A `next` alone brings the String to the start of the loop.
+def nexted(k : Bool) : Nil
+  v : Int32 | String | Nil = 1
+  while k
+    see(v)
+    if k
+      v = "s"
+      next
+    end
+    v = 1
+  end
+end
+
+# A jump out goes through the `defer`, which may write.
+def deferred(k : Bool) : Nil
+  v : Int32 | String | Nil = "s"
+  twice do |a|
+    see(v)
+    defer v = "t"
+    v = 1
+    next if k
+    a
+  end
+end
+
+# A copy holds what the variable held.
+def copied : Nil
+  v : Int32 | String | Nil = nil
+  twice do |a|
+    now = v
+    twice { |b| see(now) }
+    v = 1
+  end
+end
+
+# Two blocks may each bind a local of one name, and what one leaves in it is not what the other reads.
+def apart(k : Bool) : Nil
+  v : Int32 | String | Nil = nil
+  v = 1
+  twice do |a|
+    own = "s"
+    own = nil if k
+    see(own)
+  end
+  twice do |a|
+    if k
+      own = 1
+    end
+    see(own)
+    own = 2.5 if k
+  end
+end
+
+def weigh(v : Int32 | Float64) : Nil
+end
+
+# What a test rules out does not run, so what is written there reaches nothing: the typing leaves the Float out of `v`
+# (hosted has it in).
+def ruled_out : Nil
+  w = 1
+  v : Int32 | String | Float64 = "s"
+  v = 1
+  if !v && w.nil?
+    v = w
+    twice { |a| v = 2.5 }
+  end
+  weigh(v)
+end
+
+straight
+branches(true, false)
+tested(true)
+looped(true, false)
+left(true)
+blocks(true)
+shadowed
+nexted(true)
+deferred(true)
+copied
+apart(true)
+ruled_out

@@ -72,6 +72,10 @@
   the self-hosted compiler.** Where the block was yielded to from inside another
   block, and a proc beside the call closed over a variable assigned again, the
   variable was read as the type it had before: a String as a number.
+- **The self-hosted compiler checks the types of variables in loops and blocks
+  before it writes the program.** A read whose type leaves out what the variable
+  can hold there stops the build with the variable, its place and a way around
+  it, where the program would have died or printed a wrong value.
 - **A block that jumps out for the one type a variable has there starts its next
   turn right in the self-hosted compiler.** With `break if d.is_a?(String)` last
   in a block that swaps `d` with another variable, a block inside it read `d` as

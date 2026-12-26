@@ -892,6 +892,10 @@ pub class SpeculationLedger
   # pass that took one is being typed again with neither reuse (visit(Expressions)).
   property stale_hits : Int32 = 0
   property fresh : Bool = false
+  # The defs one of whose locals took a second type, by object id, and whether one of the code outside a def did: only there can
+  # a pass have left a read with another type than the local has (LocalFlow).
+  getter widened : Set(UInt64) = Set(UInt64).new
+  property widened_top : Bool = false
 
   # No recursive frame: what was typed read no type that may still grow.
   SETTLED = 2147483647
@@ -1611,6 +1615,8 @@ pub class MainVisitor < TypeNodeHost
   # The break values of each block's call, and the def and return list each block is written in.
   property block_breaks : NodeMap(Array(Type?)) = NodeMap(Array(Type?)).new
   property block_owners : NodeMap(BlockOwner) = NodeMap(BlockOwner).new
+  # The branches and loop bodies the test before them never lets run (note_ruled_out).
+  property ruled_out : NodeMap(Bool) = NodeMap(Bool).new
   # Hosted MainVisitor#with_scope (main_visitor.cr:61, 1324): the type of the `with <scope> yield` whose block is being
   # typed, or the one of the block this block is written in. A receiverless call there is looked up in it first.
   property with_scope : Type? = nil
@@ -5430,12 +5436,27 @@ pub class MainVisitor < TypeNodeHost
     end
     note_settle_entry(unions, name)
     if previous = unions[name]?
-      unions[name] = @program.type_merge(previous, type)
+      merged = @program.type_merge(previous, type)
+      unions[name] = merged
+      note_widened if merged.object_id != previous.object_id
     else
       unions[name] = type
     end
     unless ClosuredHints.active.pointers.empty?
       ClosuredHints.active.pointer_write(pointer_group(name), unions[name], @program)
+    end
+    nil
+  end
+
+  # A local of the body being typed took a second type (SpeculationLedger#widened).
+  private def note_widened : Nil
+    if owner = @current_def
+      @speculation.widened.add(owner.object_id)
+      if around = @literal_enclosing
+        @speculation.widened.add(around.object_id)
+      end
+    else
+      @speculation.widened_top = true
     end
     nil
   end
@@ -7086,6 +7107,16 @@ pub class MainVisitor < TypeNodeHost
     flow
   end
 
+  # Notes whether the test before *arm*, the branch of an `if` or the body of a `while`, leaves one of its variables no type.
+  def note_ruled_out(arm : ASTNode, ruled_out : Bool) : Nil
+    if ruled_out
+      @ruled_out[arm] = true
+    elsif !@ruled_out.empty?
+      @ruled_out.delete(arm)
+    end
+    nil
+  end
+
   # Applies a TypeFilters map to @vars for the current branch.
   def filter_vars(filters : TypeFilters?) : Nil
     return nil if filters.nil?
@@ -7469,6 +7500,7 @@ pub class MainVisitor < TypeNodeHost
     cleanup_mark = @cleanup_renewed.size
     filter_vars(cond_type_filters)
     then_dead = @narrowed_out
+    note_ruled_out(node.then, then_dead)
     then_frame = open_branch_frame(cond_type_filters, false)
     node.then = splice_def_body(node.then)
     # Hosted cleanup_transformer.cr:2481-2537: the branch a condition the cleanup knows never takes is not walked.
@@ -7501,6 +7533,7 @@ pub class MainVisitor < TypeNodeHost
     @cleanup_entries = cleanup_entries
     filter_vars(TypeFilters.invert(cond_type_filters))
     else_dead = @narrowed_out
+    note_ruled_out(node.else, else_dead)
     else_frame = open_branch_frame(cond_type_filters, true)
     node.else = splice_def_body(node.else)
     else_mark = @dead_refusal_nodes.size
@@ -8029,6 +8062,7 @@ pub class MainVisitor < TypeNodeHost
       @narrowed_out = false
       filter_vars(cond_type_filters)
       body_dead = @narrowed_out
+      note_ruled_out(node.body, body_dead)
       @type_filters = nil
       @unreachable = false
       @while_break_vars.push([] of LocalTable)
@@ -17458,6 +17492,7 @@ pub class MainVisitor < TypeNodeHost
     inner.late_narrowings = @late_narrowings
     inner.call_arguments = @call_arguments
     inner.block_owners = @block_owners
+    inner.ruled_out = @ruled_out
     inner.lib_call_targets = @lib_call_targets
     inner.proc_pointer_calls = @proc_pointer_calls
     inner.expansions = @expansions

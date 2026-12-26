@@ -139,7 +139,7 @@ selfhost_daemon_exercise 6367
 selfhost_default_values_exercise 6547
 selfhost_diagnostic_total_exercise 2975
 selfhost_enum_primitive_exercise 7281
-selfhost_error_text_exercise 5000
+selfhost_error_text_exercise 6584
 selfhost_external_address_exercise 7282
 selfhost_fixed_point_exercise 5540
 selfhost_formatter_exercise 1555

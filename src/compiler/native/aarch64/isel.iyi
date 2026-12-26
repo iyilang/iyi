@@ -104,6 +104,7 @@ enum DeferredKind
   OverflowFlag
   OverflowValue
   Rotate
+  RotatedOperand
 end
 
 class Isel
@@ -138,6 +139,8 @@ class Isel
     @slots = FunctionInts.new(own)
     @overflow_value = Hash(Value, Inst).new
     @rotates = Hash(Value, {Value, Int64}).new
+    # A logical op whose second register is a rotate: which argument the rotate is, its amount and its source.
+    @rotated = Hash(Value, {Int32, Int64, Value}).new
     @paired = Hash(Value, Inst).new
     @block_index = Hash(Block, Int32).new
     @edge_count = 0
@@ -349,7 +352,7 @@ class Isel
     if v.is_a?(Inst)
       inst = v.as(Inst)
       kind = @deferred[v]?
-      if kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress || kind == DeferredKind::Multiply || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest || kind == DeferredKind::SelectCompare || kind == DeferredKind::SelectFloatCompare || kind == DeferredKind::SelectHint || kind == DeferredKind::Rotate
+      if kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress || kind == DeferredKind::Multiply || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest || kind == DeferredKind::SelectCompare || kind == DeferredKind::SelectFloatCompare || kind == DeferredKind::SelectHint || kind == DeferredKind::Rotate || kind == DeferredKind::RotatedOperand
         @deferred.delete(v)
         lower_inst(inst)
       elsif kind == DeferredKind::Overflow
@@ -773,7 +776,8 @@ class Isel
     block = 0
     @fn.blocks.each do |b|
       b.insts.each do |i|
-        plan_rotate(i, block) if i.op == Op::Or
+        next if i.op == Op::Or && plan_rotate(i, block)
+        plan_rotated_operand(i, block) if i.op == Op::And || i.op == Op::Or || i.op == Op::Xor
       end
       block = block + 1
     end
@@ -880,22 +884,57 @@ class Isel
 
   # `or (shl x, k), (lshr x, w - k)` over 32 or 64 bits, each shift read by this `or` alone, is one rotate right of x
   # by w - k.
-  def plan_rotate(o : Inst, block : Int32) : Nil
+  def plan_rotate(o : Inst, block : Int32) : Bool
     t = o.type
-    return unless t.int? && (t.bits == 32 || t.bits == 64)
+    return false unless t.int? && (t.bits == 32 || t.bits == 64)
     x = o.args[0]
     y = o.args[1]
-    return unless x.is_a?(Inst) && y.is_a?(Inst) && single_local_use?(x, block) && single_local_use?(y, block)
+    return false unless x.is_a?(Inst) && y.is_a?(Inst) && single_local_use?(x, block) && single_local_use?(y, block)
     left = x.as(Inst).op == Op::Shl ? x.as(Inst) : y.as(Inst)
     right = x.as(Inst).op == Op::Shl ? y.as(Inst) : x.as(Inst)
-    return unless left.op == Op::Shl && right.op == Op::LShr && left.args[0] == right.args[0] # rotate-source
+    return false unless left.op == Op::Shl && right.op == Op::LShr && left.args[0] == right.args[0] # rotate-source
     k1 = integer_constant(left.args[1])
     k2 = integer_constant(right.args[1])
-    return if k1.nil? || k2.nil?
-    return unless k1.as(Int64) > 0_i64 && k2.as(Int64) > 0_i64 && k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts
+    return false if k1.nil? || k2.nil?
+    return false unless k1.as(Int64) > 0_i64 && k2.as(Int64) > 0_i64 && k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts
     @deferred[left] = DeferredKind::Rotate
     @deferred[right] = DeferredKind::Rotate
     @rotates[o] = {left.args[0], k2.as(Int64)}
+    true
+  end
+
+  # A rotate this 64-bit `and`, `or` or `xor` alone reads is its second register, rotated: `eor x0, x1, x2, ror #n` is
+  # one instruction where a rotate and an `eor` were two. A SipHash round of `String#hash` has four of them. On Apple's
+  # M1 and M2 the fused instruction takes two cycles from either operand, so a phi, a value a loop carries, is not the
+  # other operand: the loop's chain would double.
+  def plan_rotated_operand(i : Inst, block : Int32) : Nil
+    return unless i.type.int? && i.type.bits == 64 && !@deferred.has_key?(i)
+    k = 0
+    while k < 2
+      value = i.args[k]
+      other = i.args[1 - k]
+      k = k + 1
+      next unless value.is_a?(Inst) && @rotates.has_key?(value.as(Inst)) && single_local_use?(value, block) && !@deferred.has_key?(value) # rotated-one-reader
+      next if other.is_a?(Inst) && (is_const_op?(other.as(Inst).op) || other.as(Inst).op == Op::Phi) # rotated-carried
+      source, amount = @rotates[value.as(Inst)]
+      @deferred[value] = DeferredKind::RotatedOperand
+      @rotated[i] = {k - 1, amount, source}
+      return
+    end
+  end
+
+  def lower_rotated_operand(i : Inst) : Nil
+    side, amount, source = @rotated[i]
+    a = first_leaf(i.args[1 - side])
+    b = first_leaf(source)
+    d = gpr
+    m = mop(i.op == Op::And ? MOp::AndRor : (i.op == Op::Or ? MOp::OrrRor : MOp::EorRor))
+    m.imm = amount # rotated-amount
+    m.defs << vop(d)
+    m.uses << vop(a)
+    m.uses << vop(b)
+    emit(m)
+    bind_result(i, [d])
   end
 
   def lower_rotate(o : Inst) : Nil
@@ -1777,6 +1816,10 @@ class Isel
     end
     if @rotates.has_key?(i)
       lower_rotate(i)
+      return
+    end
+    if @rotated.has_key?(i)
+      lower_rotated_operand(i)
       return
     end
     return if lower_mul_add(i)

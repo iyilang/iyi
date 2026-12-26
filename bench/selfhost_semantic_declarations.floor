@@ -258,9 +258,9 @@ src/compiler/mod/zip.iyi 43
 src/compiler/native/aarch64/abi.iyi 2
 src/compiler/native/aarch64/asm.iyi 78
 # file shrank: the file holds 42 declarations and every one agrees; this row was 55 while the file held more
-src/compiler/native/aarch64/encode.iyi 44
+src/compiler/native/aarch64/encode.iyi 45
 src/compiler/native/aarch64/fold.iyi 16
-src/compiler/native/aarch64/isel.iyi 208
+src/compiler/native/aarch64/isel.iyi 212
 src/compiler/native/aarch64/opcodes.iyi 6
 src/compiler/native/aarch64/peephole.iyi 3
 src/compiler/native/aarch64/regs.iyi 37
@@ -294,7 +294,7 @@ src/compiler/native/link/macho_exe.iyi 153
 src/compiler/native/link/pe_exe.iyi 177
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/lower.iyi 51
-src/compiler/native/mir.iyi 295
+src/compiler/native/mir.iyi 298
 src/compiler/native/mir_clean.iyi 6
 src/compiler/native/mir_const.iyi 7
 src/compiler/native/obj/coff.iyi 132

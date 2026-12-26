@@ -8199,6 +8199,119 @@ module IyiCross
   end
 end
 
+# Who makes a constant's first value when its first read comes before its
+# declaration (`__iyi_once`): one fiber at a time, and the tasks it waits
+# for with it.
+class IyiOnce
+  # What a flag's byte says: 0 for a value nobody has made.
+  MADE   = 1_u8
+  MAKING = 2_u8
+
+  @@holder : UInt64 = 0_u64
+  @@depth : Int32 = 0
+  # The first values the holder is making, the innermost first: each a
+  # frame on its stack of the flag's address, the name the compiler gave,
+  # and the next outer frame.
+  @@frames : UInt64 = 0_u64
+
+  def self.run(flag : Pointer(UInt8), initializer : Void*, name : String) : Nil
+    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+      current = IyiScheduler.current
+      me = current.as(Void*).address
+      if IyiAtomic.load(pointerof(@@holder), :acquire, false) != me
+        until IyiAtomic.cmpxchg(pointerof(@@holder), 0_u64, me, :acquire, :monotonic)[1]
+          # The holder joins this task before it goes on, so it never lets
+          # go: what the task reads is made here, under the holder's turn.
+          if awaited?(current)
+            making = IyiAtomic.cmpxchg(flag, 0_u8, MAKING, :acquire, :monotonic)
+            if making[1]
+              make(flag, initializer)
+            elsif needed?(flag)
+              needs_itself(name)
+            else
+              # Another of the holder's tasks is at it.
+              while IyiAtomic.load(flag, :acquire, false) == MAKING
+                IyiThread.spin_pause
+              end
+            end
+            return
+          end
+          IyiThread.spin_pause
+        end
+      end
+      @@depth = @@depth + 1
+    {% end %}
+    state = IyiAtomic.load(flag, :acquire, false)
+    if state == MAKING
+      reader = frame_name(@@frames)
+      {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+        # Nothing the holder was making comes to an end.
+        @@frames = 0_u64
+        @@depth = 0
+        IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false)
+      {% end %}
+      needs_itself(name, reader)
+    end
+    if state == 0_u8
+      IyiAtomic.store(flag, MAKING, :monotonic, false)
+      outer = @@frames
+      frame = {flag.address, name.as(Void*).address, outer}
+      @@frames = pointerof(frame).address
+      make(flag, initializer)
+      @@frames = outer
+    end
+    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+      @@depth = @@depth - 1
+      IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false) if @@depth == 0
+    {% end %}
+  end
+
+  private def self.make(flag : Pointer(UInt8), initializer : Void*) : Nil
+    # A proc is its function and its closure; this one closes over
+    # nothing.
+    cell = {initializer.address, 0_u64}
+    # In the shared heap: contract amendment 6b, at `IyiCross.shared`.
+    IyiCross.shared { pointerof(cell).as(Pointer(Proc(Nil))).value.call }
+    IyiAtomic.store(flag, MADE, :release, false)
+  end
+
+  {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+    # Whether *fiber* is a task of a group the holder has open, or of one of
+    # their tasks' groups.
+    private def self.awaited?(fiber : IyiFiber) : Bool
+      while group = fiber.group
+        fiber = group.owner
+        return true if fiber.as(Void*).address == IyiAtomic.load(pointerof(@@holder), :acquire, false)
+      end
+      false
+    end
+
+    # Whether the holder is making *flag*'s value.
+    private def self.needed?(flag : Pointer(UInt8)) : Bool
+      at = @@frames
+      while at != 0_u64
+        frame = Pointer({UInt64, UInt64, UInt64}).new(at).value
+        return true if frame[0] == flag.address
+        at = frame[2]
+      end
+      false
+    end
+  {% end %}
+
+  private def self.frame_name(at : UInt64) : String
+    return "" if at == 0_u64
+    Pointer(Void).new(Pointer({UInt64, UInt64, UInt64}).new(at).value[1]).as(String)
+  end
+
+  # The first value of the constant *name* reads the constant, by way of
+  # *reader*'s: there is no value to give, and there will be none.
+  private def self.needs_itself(name : String, reader : String = "") : NoReturn
+    raise "a constant's or a class variable's first value needs that value itself" if name.empty?
+    raise "the first value of `#{name}` needs `#{name}` itself" if reader == name || reader.empty?
+    raise "the first value of `#{name}` needs `#{reader}`, and the first value of `#{reader}` needs `#{name}`"
+  end
+end
+
 # ── Channel — III.4.6 ──────────────────────────────────────────────────
 #
 # `Channel(T).new` is a rendezvous, as Crystal's is: a send completes when

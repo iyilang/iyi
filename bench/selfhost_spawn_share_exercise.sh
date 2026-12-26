@@ -684,6 +684,65 @@ prove_mutation 'a constant that is another constant is a state of its own' "$REP
 prove_mutation 'a cell only a pointer writes is raced on' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      next if write.by_pointer || ' '      next if ' -- \
   check_boundary_mutation m-pointer-cell new_cell_pointer || exit 1
+prove_mutation "a module's includers are not asked" "$REPO/src/compiler/semantic/share.iyi" \
+  '      TypeIntersect.add_including_types(type, members)' '      nil' -- \
+  check_boundary_mutation m-module-members new_module_field new_trait_channel || exit 1
+prove_mutation 'an initialize run again assigns nothing' "$REPO/src/compiler/semantic/share.iyi" \
+  '            again = name if scanner.initializes && again.nil?' '            nil' -- \
+  check_boundary_mutation m-initialize-again new_initialize_again || exit 1
+prove_mutation 'an initialize another object runs assigns nothing' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      @program.initialized_again[owner.object_id] = by.name.split(':').first" '      nil' -- \
+  check_boundary_mutation m-initialize-by-another new_initialize_by_another || exit 1
+prove_mutation 'what an initialize assigns late is assigned before anyone has the object' "$REPO/src/compiler/semantic/share.iyi" \
+  '        late_writes(type, module_owner, found) unless type.struct?' '        nil' -- \
+  check_boundary_mutation m-initialize-late new_initialize_kept_block new_initialize_self_left || exit 1
+prove_mutation 'every method initialize calls hands self on' "$REPO/src/compiler/semantic/share.iyi" \
+  '    @leaked = true if hands_on?(target)' '    @leaked = true' -- \
+  check_boundary_mutation m-initialize-calls new_initialize_whole || exit 1
+prove_mutation 'an object that keeps self hands it on' "$REPO/src/compiler/semantic/share.iyi" \
+  '    if target.is_a?(InstanceVar) && made.is_a?(Call) && keeps_self?(made)' '    if target.is_a?(InstanceVar) && made.is_a?(Call) && false' -- \
+  check_boundary_mutation m-initialize-child new_initialize_child || exit 1
+prove_mutation 'a proc a field keeps hands self on' "$REPO/src/compiler/semantic/share.iyi" \
+  '      @held = true if @leaked
+      @leaked = false' '      @held = true if @leaked' -- \
+  check_boundary_mutation m-initialize-proc new_initialize_shared_proc || exit 1
+prove_mutation 'a value behind a lock may be module state too' "$REPO/src/compiler/semantic/spawn_notes.iyi" \
+  '    refuse_shared_value(visitor, root, analysis)' '    nil' -- \
+  check_boundary_mutation m-shared-value mutex_module_state unit_module_state_kept mutex_module_state_stored || exit 1
+prove_mutation 'what a block behind a lock answers becomes its value' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  "      answers = metaclass || definition.name.split(':').first == \"update\"" '      answers = true' -- \
+  check_boundary_mutation m-lock-keeps mutex_module_state_copied || exit 1
+prove_mutation 'every constant is made before the first task' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '      @root.accept(order)
+      @order = order' '      @order = order' -- \
+  check_boundary_mutation m-late-constant new_late_constant || exit 1
+prove_mutation 'every constant may be made by a task' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  'late[entry[1].object_id] = entry[1] if entry[0] > start' 'late[entry[1].object_id] = entry[1]' -- \
+  check_boundary_mutation m-early-constant new_early_constant new_constant_between || exit 1
+prove_mutation 'a block may run before the statement that makes it' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    start = order.start_from(made_at(block_def, order))' '    start = order.start_from(0)' -- \
+  check_boundary_mutation m-block-earlier new_constant_between || exit 1
+prove_mutation "a Unit's subclass is a Unit" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      return owner if owner.reason || owner.uncertain' '      nil' -- \
+  check_boundary_mutation m-unit-subclass in_unit_subclass || exit 1
+prove_mutation 'a thread-local may hold a reference' "$REPO/src/compiler/semantic/thread_locals.iyi" \
+  '      next unless held = reference_in(type)' '      next unless (held = reference_in(type)) && false' -- \
+  check_boundary_mutation m-thread-local thread_local_string thread_local_guessed thread_local_struct || exit 1
+prove_mutation "a struct's fields are not asked for a reference" "$REPO/src/compiler/semantic/thread_locals.iyi" \
+  '      type.struct? ? in_fields(name, type.all_instance_vars) : "#{name} is a class"
+    else' '      type.struct? ? nil : "#{name} is a class"
+    else' -- \
+  check_boundary_mutation m-thread-local-struct thread_local_struct || exit 1
+prove_mutation 'what a trusted type guards is read from any module' "$REPO/src/compiler/semantic/unsafe_check.iyi" \
+  '          kept = trusted && (owns || (held ? !@share.witness(held).nil? : false))' '          kept = false' -- \
+  check_boundary_mutation m-guarded-field unit_of_subclass mutex_field_read || exit 1
+prove_mutation 'a size is assigned from any module' "$REPO/src/compiler/semantic/unsafe_check.iyi" \
+  '    if target.is_a?(InstanceVar) && (guards = @guards) && (field = guards[target.name]?)' '    if target.is_a?(InstanceVar) && (guards = @guards) && (field = guards["none"]?)' -- \
+  check_boundary_mutation m-assigned-size array_size_assigned || exit 1
+prove_mutation "a trusted type's own methods are anyone's" "$REPO/src/compiler/semantic/unsafe_check.iyi" \
+  '      calls_in(node, target) if kept_method?(target)
+' '' -- \
+  check_boundary_mutation m-own-method list_adopts_in_impl || exit 1
 prove_mutation 'a local assigned after the block crosses is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        if why = assigned_once_reason(walk, capture, proc_def, start, boundary)' '        if why = (false ? assigned_once_reason(walk, capture, proc_def, start, boundary) : nil)' -- \
   check_boundary_mutation m-assigned new_assigned_after new_assigned_inside new_in_loop thread_assigned_after thread_assigned_inside sdef_assigned_inside || exit 1

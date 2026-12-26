@@ -9,7 +9,7 @@ import compiler/semantic/closures::{ClosureBinding, ClosureFacts, ClosureFrame}
 import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/share::{ShareFacts, ShareProof}
 import compiler/semantic/share_boundary::{ShareBoundary, parallel_boundary, shared_block_boundary, spawn_boundary, thread_boundary, unit_boundary}
-import compiler/semantic/share_reach::{CellProof, ReachNamed, ShareReach}
+import compiler/semantic/share_reach::{CellProof, ReachFound, ReachNamed, ShareReach}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, VirtualMetaclassType}
 import compiler/types/indirection::{TypeIndirection}
@@ -324,7 +324,22 @@ pub def spawn_retarget(visitor : MainVisitor, call : Call, verdict : SpawnVerdic
   finder.found_call
 end
 
+# A block that makes or changes the value an owning type keeps (`Mutex.new`, `Unit.new`, `Mutex#lock`), and the module state
+# that is not Share it reaches through the defs it calls: ReachProof tells whether the value is that state, or keeps it.
+pub class OwnedValue
+  getter call : Call
+  getter subject : String
+  # Whether what the block answers becomes the value.
+  getter answers : Bool
+  getter reached : Array(ReachFound)
+
+  def initialize(@call : Call, @subject : String, @answers : Bool, @reached : Array(ReachFound))
+  end
+end
+
 pub class SpawnAnalysis
+  # The blocks behind a lock whose value may be module state too.
+  getter owned : Array(OwnedValue) = [] of OwnedValue
   getter verdicts : NodeMap(SpawnVerdict)
   getter ordered : Array(SpawnVerdict)
   # The calls that are no spawn and whose block or arguments cross a boundary the check refuses or cannot settle
@@ -720,12 +735,28 @@ class SpawnSiteCollector < Visitor
     ShareProof.new(nil, proof.uncertain)
   end
 
+  # The `Unit` the task goes to: `Unit(T)` is Share by its own word, which a subclass with methods of its own does not have.
+  private def unit_share_proof(call : Call) : ShareProof
+    named = call.named_args
+    given = named ? named.find { |arg| arg.name == "in" } : nil
+    type = given ? @visitor.type_of?(given.value) : nil
+    return ShareProof.new(nil, nil) if given.nil? || type.nil?
+    proof = @share.share.proof(type)
+    if why = proof.reason
+      @share.witness = given.value
+      return ShareProof.new("#{spelled_unit_spawn(call)} runs a task in the unit of a `#{TypeRenderer.type_name(type)}`, which is not Share: #{why}; what it guards is within reach of code outside its unit (SPEC.md III.4.18)", nil)
+    end
+    ShareProof.new(nil, proof.uncertain)
+  end
+
   # Hosted check_share_boundary for the two spawns that cross one: *kind* "new" (`unit: :new`, a unit of its own on
   # another thread) and "in" (`in: u`, the unit of `u`, whose answer must be Share too).
   def spawn_boundary_proof(call : Call, kind : String) : ShareProof
     if kind == "in"
       answer = unit_answer_proof(call)
       return answer if answer.reason || answer.uncertain
+      owner = unit_share_proof(call)
+      return owner if owner.reason || owner.uncertain
       boundary = unit_boundary(unit_into(call))
     else
       boundary = parallel_boundary
@@ -1048,7 +1079,14 @@ class SpawnSiteCollector < Visitor
         end
       end
     end
-    owning_block_proof(call, subject, consequence, answer)
+    proof = owning_block_proof(call, subject, consequence, answer)
+    if proof.reason.nil? && (block = call.block) && (literal = block.fun_literal).is_a?(ProcLiteral)
+      reached = @share.unshared_reach(literal.def)
+      # `update` keeps what its block answers, as `new` does.
+      answers = metaclass || definition.name.split(':').first == "update"
+      @analysis.owned << OwnedValue.new(call, subject, answers, reached) unless reached.empty?
+    end
+    proof
   end
 end
 
@@ -1256,6 +1294,15 @@ pub class SpawnProofs
     return ShareProof.new(nil, nil) if pieces.empty?
     @reached = pieces
     ShareProof.new(pieces[0].head + pieces[0].tail, nil)
+  end
+
+  # The program's module state that is not Share the block reaches through the defs it calls. The library's is left out: it
+  # answers none of it, and an allocation alone reaches the scheduler's.
+  def unshared_reach(proc_def : Def) : Array(ReachFound)
+    @reach.reach(proc_def, [] of String).select do |item|
+      place = item.named.declared || item.named.place
+      (place.nil? || !@reach.std_file?(place.filename)) && !@share.proof(item.named.type).reason.nil?
+    end
   end
 
   # The element of an `Array` of Share values: the immutable list a read-only array can become.

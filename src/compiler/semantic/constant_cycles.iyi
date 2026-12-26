@@ -1,0 +1,110 @@
+# The constants whose first value may need the constant itself: `A = b_of(1)` where a def it calls reads `B`, and `B`'s value
+# reads `A` (SPEC.md III.5). Which read comes first is known when the program runs, so such a constant is not refused: every
+# read of it asks whether its value is made, and the one made for itself panics with the two names. Hosted reads the zero or
+# the null that is there.
+
+module compiler/semantic/constant_cycles
+
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/top_level::{Const}
+
+# One body the walk is in: a constant's value or a def, by identity, and what it reads and calls.
+class ReachStep
+  getter node : UInt64
+  getter reached : Array(UInt64)
+  property at : Int32 = 0
+
+  def initialize(@node : UInt64, @reached : Array(UInt64))
+  end
+end
+
+# Tarjan's components over the constants' values and the defs they call, from what the typer noted for
+# MainVisitor#mark_reached_constants.
+pub class ConstantCycles
+  @constants : Hash(UInt64, Const) = Hash(UInt64, Const).new
+  @order : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
+  @low : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
+  @open : Array(UInt64) = [] of UInt64
+  @closed : Set(UInt64) = Set(UInt64).new
+
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def mark : Nil
+    program = @visitor.program
+    return unless program.iyi_prelude?
+    program.reach_consts.each_value do |constants|
+      constants.each { |constant| @constants[constant.object_id] = constant }
+    end
+    @constants.keys.each do |id|
+      # A literal's value reads nothing.
+      next unless program.reach_consts.has_key?(id) || program.reach_calls.has_key?(id)
+      walk(id) unless @order.has_key?(id)
+    end
+  end
+
+  private def walk(from : UInt64) : Nil
+    steps = [enter(from)]
+    while step = steps.last?
+      if step.at < step.reached.size
+        node = step.reached[step.at]
+        step.at += 1
+        if known = @order[node]?
+          @low[step.node] = known if !@closed.includes?(node) && known < @low[step.node]
+        else
+          steps << enter(node)
+        end
+        next
+      end
+      steps.pop
+      low = @low[step.node]
+      if outer = steps.last?
+        @low[outer.node] = low if low < @low[outer.node]
+      end
+      settle(step) if low == @order[step.node]
+    end
+  end
+
+  private def enter(node : UInt64) : ReachStep
+    @order[node] = @order.size
+    @low[node] = @order[node]
+    @open << node
+    ReachStep.new(node, reached_from(node))
+  end
+
+  # The nodes still open from *step*'s on are one component: each needs the others, and a node alone itself only when it says
+  # so.
+  private def settle(step : ReachStep) : Nil
+    members = [] of UInt64
+    while node = @open.pop?
+      @closed.add(node)
+      members << node
+      break if node == step.node
+    end
+    return if members.size == 1 && !step.reached.includes?(step.node)
+    members.each do |member|
+      if constant = @constants[member]?
+        constant.needs_itself = true
+      end
+    end
+  end
+
+  private def reached_from(node : UInt64) : Array(UInt64)
+    program = @visitor.program
+    found = [] of UInt64
+    if constants = program.reach_consts[node]?
+      constants.each { |constant| found << constant.object_id }
+    end
+    if calls = program.reach_calls[node]?
+      calls.each do |call|
+        if target = @visitor.target_def?(call)
+          found << target.object_id
+        end
+        if arms = @visitor.dispatch_targets?(call)
+          arms.each { |arm| found << arm.definition.object_id }
+        end
+      end
+    end
+    found
+  end
+end

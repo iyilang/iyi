@@ -114,6 +114,7 @@ emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with clea
 
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
+cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$WORK/alone/app"
 cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
@@ -140,6 +141,17 @@ leaves_alone() {
   "$WORK/second" 2>&1 | diff "$WORK/left" -
 }
 if leaves_alone "$PORT"; then echo "  and a body that travels keeps its cleanups"; else fail "a build from an artifact whose body defers"; fi
+(cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"
+# shares_alone TOOL: `@[Share]` in an artifact is what the producer found of the types it knew. The program that adds none to
+# them builds; one that adds an includer that counts, and one whose `impl` writes a field, are refused.
+shares_alone() {
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/holds.iyi && [ "$("$WORK/second")" = 0 ]) || return 1
+  (cd "$WORK/alone" && ! "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/includes.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "Shape may be App::Includes::Counter: App::Includes::Counter's field @n is assigned in \`up\`" "$WORK/refused" || return 1
+  (cd "$WORK/alone" && ! "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/writes.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "Tally's field @n is assigned in \`bump\`" "$WORK/refused"
+}
+if shares_alone "$PORT"; then echo "  and what is Share there is asked again of what the program adds"; else fail "a class that is Share in its module's artifact"; fi
 "$HOSTED" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/coded" app/main.iyi || fail "the hosted compiler reads the declarations of a build's artifacts"
 if "$HOSTED" build --target "$TRIPLE" --use-iyimod "$WORK/coded" -o "$WORK/none" app/main.iyi >"$WORK/refused" 2>&1; then
   fail "the hosted compiler linked an artifact with no machine code"
@@ -184,6 +196,11 @@ reads_alone() {
 cleans_alone() {
   mutant || return 2
   leaves_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# shares_again: what is Share in an artifact, of what the program adds.
+shares_again() {
+  mutant || return 2
+  shares_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # refuses_stale: an artifact of a module whose source changed.
 refuses_stale() {
@@ -263,6 +280,9 @@ prove "a macro that travelled runs the program beside the artifact" "$SOURCE/mac
 prove "a block's type in parentheses is not the type inside them" "$SOURCE/syntax/transformer.iyi" \
   '    block_arg.transform(self) if block_arg' '    nil' \
   -- reads_alone
+prove "what is Share in an artifact is Share whatever the program adds" "$SOURCE/semantic/share.iyi" \
+  '    return true if places.nil? || places.empty?' '    return true' \
+  -- shares_again
 prove "an artifact is read whatever its module's source says" "$SOURCE/artifact/shelf.iyi" \
   'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
   -- refuses_stale

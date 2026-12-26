@@ -13,7 +13,6 @@ end
 
 class Keeper
   @@one : Base = Kid.new
-  @[ThreadLocal]
   @@local : Base = Kid.new
   @@maybe : Base? = Kid.new
 

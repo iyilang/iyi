@@ -3361,6 +3361,13 @@
   memory, and freed a String or an Array only such a variable held while the
   thread used it. Numbers, `Bool`, `Char`, enums, and structs, tuples and
   unions of them stay.
+- **Two constants that need each other end the program with their names**
+  (self-hosted compiler): ``the first value of `FIRST` needs `SECOND`, and the
+  first value of `SECOND` needs `FIRST` ``. The program died of signal 11, or
+  went on with a 0. A class variable that reads itself panics too, under both
+  compilers, instead of overflowing the stack.
+- **A constant whose first value starts tasks that read another constant not
+  made yet no longer hangs.**
 - **What a trusted type guards is its own module's to touch** (self-hosted
   compiler): `mutex.@value`, `@items` in an `impl` for `List`, and a private
   method such as `List(T).owning` need `@[Unsafe("why")]` anywhere else. So
@@ -34231,7 +34238,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,944-line library and nothing else. Every other
+  written against iyi's own 38,039-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

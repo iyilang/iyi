@@ -3762,6 +3762,9 @@ pub class Const < NamedType
   # MainVisitor#mark_reached_constants). A used constant nothing reached reads is initialised at its first read, not
   # at its declaration.
   property reached : Bool = false
+  # iyi: whether its first value may need the constant itself (constant_cycles.iyi). Every read of it then asks whether the
+  # value is made.
+  property needs_itself : Bool = false
 
   def used? : Bool
     @used

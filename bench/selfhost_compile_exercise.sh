@@ -1174,6 +1174,27 @@ class_var_pointer_port() {
   printf 'made 8\n23\n23\n38\n38\n' > "$WORK/out_cr_class_var_pointer.txt"
   prelude_port class_var_pointer "$REPO/bench/fixtures/compile_class_var_pointer" main.iyi
 }
+# Constants whose first value may need the constant itself. Where it does, the program ends in a panic that names the two: the
+# shipped compiler reads the zero or the null that is there, so the port is held to the written answer.
+constant_cycle_port() {
+  local fixtures="$REPO/bench/fixtures/compile_constant_cycle" name rc
+  printf 'made\n2\ntrue\n1\n7\n' > "$WORK/out_cr_constant_cycle.txt"
+  prelude_port constant_cycle "$fixtures" main.iyi || return 1
+  for name in two itself in_task class_var; do
+    rm -f "$WORK/iyi_cycle_$name$EXE"
+    (cd "$fixtures" && "$COMPILE" "$name.iyi" -o "$WORK_NATIVE/iyi_cycle_$name$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_cycle_$name.log" 2>&1 || {
+      printf '%s\n' "$name is refused: $(port_message "$WORK/iyi_cycle_$name.log")" > "$WORK/why"
+      return 1
+    }
+    rc=0
+    timeout 20 "$WORK/iyi_cycle_$name$EXE" > "$WORK/iyi_cycle_$name.out" 2> "$WORK/iyi_cycle_$name.err" || rc=$?
+    head -n 1 "$WORK/iyi_cycle_$name.err" | tr -d '\r' > "$WORK/iyi_cycle_$name.said"
+    if [ "$rc" -ne 1 ] || [ -s "$WORK/iyi_cycle_$name.out" ] || ! cmp -s "$WORK/iyi_cycle_$name.said" "$fixtures/$name.expected"; then
+      printf '%s\n' "$name ended with rc=$rc and said: $(cat "$WORK/iyi_cycle_$name.out" "$WORK/iyi_cycle_$name.said")" > "$WORK/why"
+      return 1
+    fi
+  done
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -2419,6 +2440,13 @@ if [ "$(wc -l < "$WORK/cr_untyped_reached.said" | tr -d ' ')" = 7 ] && untyped_r
   echo "  compile_untyped_reached: seven panics with the shipped build's words ($(head -1 "$WORK/cr_untyped_reached.said"))"
 else
   echo "  FAIL: compile_untyped_reached: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if constant_cycle_port; then
+  echo "  compile_constant_cycle: made once, or a panic that names the constants"
+else
+  echo "  FAIL: compile_constant_cycle: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6591,6 +6619,21 @@ mutate_compiler_source "every pointer to a class variable makes its first value 
   '  low.last = class_var_pointer(low, class_var_of(low, node))' \
   $'  initialize_class_var(low, class_var_of(low, node))\n  low.last = class_var_pointer(low, class_var_of(low, node))' \
   -- check_port_fn class_var_pointer_port
+mutate_compiler_source "no constant asks whether its first value is made" \
+  "$REPO/src/compiler/semantic/constant_cycles.iyi" \
+  '        constant.needs_itself = true' \
+  '        constant.needs_itself = false' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "a constant that reads itself alone is no cycle" \
+  "$REPO/src/compiler/semantic/constant_cycles.iyi" \
+  '    return if members.size == 1 && !step.reached.includes?(step.node)' \
+  '    return if members.size < 3' \
+  -- check_port_fn constant_cycle_port
+mutate_compiler_source "a task the maker waits for waits for the maker" \
+  "$REPO/src/iyi/concurrency.iyi" \
+  '          if awaited?(current)' \
+  '          if false' \
+  -- check_port_fn constant_cycle_port
 # A field of a C struct held by another C struct is set where the outer one lives.
 mutate_compiler_source "a field of a nested C struct is set in a loaded value, not where the struct lives" \
   "$REPO/src/compiler/lower/primitives.iyi" \

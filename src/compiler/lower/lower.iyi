@@ -31,6 +31,7 @@ import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
 import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf, OffsetOf}
 import compiler/types/types::{GenericClassInstanceType, TupleInstanceType}
+import compiler/semantic/constant_cycles::{ConstantCycles}
 import compiler/semantic/top_level::{NonGenericClassType}
 import compiler/lower/helpers::{build_string_constant}
 import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
@@ -160,6 +161,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   # Hosted marks the constants code that runs reads once the program is typed (semantic.cr:78); a declaration
   # initialises only those (codegen_path_assign).
   analysed.mark_reached_constants
+  ConstantCycles.new(analysed).mark
   OwnerTables.reset
   low = Lowerer.new(m, typer, analysed)
   low.held_to_hosted = held_to_hosted

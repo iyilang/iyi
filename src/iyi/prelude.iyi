@@ -12467,37 +12467,19 @@ end
 # to pause with, and no second thread to hold it.
 fun __iyi_once(flag : Bool*, initializer : Void*) : Nil
   byte = flag.as(Pointer(UInt8))
-  return if IyiAtomic.load(byte, :acquire, false) != 0_u8
-  {% if flag?(:heap_verify) %}IyiRuntimeLock.once_unheld; IyiOnce.run(byte, initializer){% else %}IyiOnce.run(byte, initializer){% end %}
+  return if IyiAtomic.load(byte, :acquire, false) == IyiOnce::MADE
+  {% if flag?(:heap_verify) %}IyiRuntimeLock.once_unheld; {% end %}
+  IyiOnce.run(byte, initializer, "")
 end
 
-class IyiOnce
-  @@holder : UInt64 = 0_u64
-  @@depth : Int32 = 0
-
-  def self.run(flag : Pointer(UInt8), initializer : Void*) : Nil
-    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-      me = IyiScheduler.current.as(Void*).address
-      if IyiAtomic.load(pointerof(@@holder), :acquire, false) != me
-        until IyiAtomic.cmpxchg(pointerof(@@holder), 0_u64, me, :acquire, :monotonic)[1]
-          IyiThread.spin_pause
-        end
-      end
-      @@depth = @@depth + 1
-    {% end %}
-    if IyiAtomic.load(flag, :acquire, false) == 0_u8
-      # A proc is its function and its closure; this one closes over
-      # nothing.
-      cell = {initializer.address, 0_u64}
-      # In the shared heap: contract amendment 6b, at `IyiCross.shared`.
-      IyiCross.shared { pointerof(cell).as(Pointer(Proc(Nil))).value.call }
-      IyiAtomic.store(flag, 1_u8, :release, false)
-    end
-    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-      @@depth = @@depth - 1
-      IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false) if @@depth == 0
-    {% end %}
-  end
+# The same for a constant whose first value may need the constant itself,
+# through another one or a def: every read of such a one comes here, with
+# its *name*, a String, so that the panic can say which two they are.
+fun __iyi_once_named(flag : Bool*, initializer : Void*, name : Void*) : Nil
+  byte = flag.as(Pointer(UInt8))
+  return if IyiAtomic.load(byte, :acquire, false) == IyiOnce::MADE
+  {% if flag?(:heap_verify) %}IyiRuntimeLock.once_unheld; {% end %}
+  IyiOnce.run(byte, initializer, name.as(String))
 end
 
 # Every checked operation names this; the body is the ordinary panic, so an

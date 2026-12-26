@@ -39,10 +39,10 @@ pub class IyiPath
   {% if flag?(:win32) %}
     PATH_DELIMITER = ';'
     # As Makefile.win writes it, which `iyi env` shows.
-    CONFIG_PATH    = "$ORIGIN\\..\\share\\iyi\\src;$ORIGIN\\..\\src"
+    CONFIG_PATH = "$ORIGIN\\..\\share\\iyi\\src;$ORIGIN\\..\\src"
   {% else %}
     PATH_DELIMITER = ':'
-    CONFIG_PATH    = "$ORIGIN/../share/iyi/src:$ORIGIN/../src"
+    CONFIG_PATH = "$ORIGIN/../share/iyi/src:$ORIGIN/../src"
   {% end %}
 
   property entries : Array(String)

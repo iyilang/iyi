@@ -3379,6 +3379,10 @@
   closure may meet a nil this way, `while line = gets; g.spawn {
   line.size } end`, is now refused; copy the variable first. The hosted
   compiler builds both, and the second can crash.
+- **`std/xml`, `std/colorize` and `std/time` may be used from tasks on
+  several threads.** Nodes made by parallel tasks could get the same `id`;
+  the first question whether colour is on, and the machine's zone, were
+  kept in variables another thread could read half written.
 
 - **`a[0]?` of an array of an alias that names itself builds again.** With
   `alias Value = Nil | String | Array(Value)`, `values[0]?` was "method

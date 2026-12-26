@@ -1294,6 +1294,37 @@ returnable from a route. Where `Nil` does not implement a trait, the nilable
 type is rejected at compile time: nil-handling is forced at exactly the point
 it matters.
 
+### II.1a What a parameter does not take: **SETTLED**
+
+Three calls read as if they should compile, and do not. Both compilers refuse
+them; the self-hosted one names the rule.
+
+**A splat with a type takes at least one value.**
+
+```
+def f(*rest : Int32) : Int32
+  rest.size
+end
+
+f(1, 2)  # 2
+f        # ERROR: `*rest : Int32` takes at least one value
+```
+
+The type is one every value given has to fit, and with no values there is none
+to ask. Written `*rest`, without a type, it takes none too. A def that wants
+both writes the empty case beside it: `def f : Int32`.
+
+**One value is not taken apart by a target with a splat.** `x, *y = 1, 2, 3`
+gives `x` the 1 and `y` the tuple `{2, 3}`. `x, *y = array` is refused, for an
+array and a tuple alike: `x = array[0]` and `y = array[1..]` say which part is
+copied and what an empty array does. `x, y = array`, without a splat, reads
+`array[0]` and `array[1]`.
+
+**A parameter of two classes takes no value typed as their parent.** With `B`
+and `C` under `A`, `def t(x : B | C)` is not called with an `A`: it may be a
+plain `A`, or of a third class. The caller narrows it first (`if a.is_a?(B)`),
+or the parameter says `A`.
+
 ### II.2 Union types × dictionaries: **SETTLED**
 
 The question: a union is already a boxed (type id, payload). Is that a

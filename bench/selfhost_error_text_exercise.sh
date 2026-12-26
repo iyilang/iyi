@@ -10,6 +10,7 @@
 #    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: they lack the frames of a
 #    `getter` with a missing type or have one more, of the call whose block parameter names a private type or whose block
 #    assigns a value of the wrong type (private_block_output, ivar_loop_mismatch). One that became equal fails the gate until it leaves the list.
+#    bench/fixtures/error_text_own holds the programs whose rule the port says in other words than hosted, each with its text.
 # 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
 #
 # A program is given by its name, from the fixtures' own directory, so the text carries no path of this machine. The number
@@ -33,6 +34,7 @@ exec 9>&1
 status=0
 JOBS="${ERROR_TEXT_JOBS:-4}"
 FIXTURES="$REPO/bench/fixtures/error_text"
+OWN="$REPO/bench/fixtures/error_text_own"
 TRACE_OPEN=" field_type_near expansion_getter private_block_output ivar_loop_mismatch "
 SEMANTIC="$REPO/src/compiler/semantic"
 
@@ -113,7 +115,8 @@ told_the_same() {
       differ=$((differ + 1))
     done
   done
-  rm -rf "$WORK/$name$EXE" "$WORK/$name.texts"
+  rm -rf "$WORK/$name.texts"
+  [ "$name" = tool ] || rm -f "$WORK/$name$EXE"
   [ "$differ" -eq 0 ] || { echo "decisive: $differ texts differ"; return 1; }
 }
 
@@ -144,6 +147,31 @@ if told_the_same tool; then
   echo "  $asked programs, plainly and with --error-trace: every text is hosted's, but the traces of$TRACE_OPEN(open)"
 else
   echo "  FAIL: the port tells a program otherwise"
+  status=1
+fi
+# own_text TOOL NAME: what the tool says of the programs whose text is the port's own.
+own_text() {
+  FIXTURES="$OWN" texts "$WORK/$2.own" "$1" FILE -o OUT --prelude --hosted-errors --no-color --emit ir --target "$PORT_TARGET" || return 2
+  local program differ=0
+  for program in "$OWN"/*.iyi; do
+    program="$(basename "$program" .iyi)"
+    cmp -s "$OWN/$program.txt" "$WORK/$2.own/$program.plain" && continue
+    echo "decisive: $program is told otherwise than $program.txt says (< written, > port)"
+    diff "$OWN/$program.txt" "$WORK/$2.own/$program.plain" | head -12
+    differ=$((differ + 1))
+  done
+  rm -rf "$WORK/$2.own"
+  [ "$differ" -eq 0 ]
+}
+told_own() {
+  build_tool "$1" || return 2
+  own_text "$WORK_NATIVE/$1$EXE" "$1"
+}
+echo "== 1b. Where the port says a rule in its own words, the words are these"
+if own_text "$WORK_NATIVE/tool$EXE" tool; then
+  echo "  $(ls "$OWN"/*.iyi | wc -l | tr -d ' ') programs"
+else
+  echo "  FAIL: a rule is told otherwise"
   status=1
 fi
 # A broken copy is caught by a text that differs: with one that differs already the proofs would prove nothing.
@@ -286,7 +314,15 @@ prove_mutation "the parser warns about nothing" "$REPO/src/compiler/syntax/lexer
 prove_mutation "a splat target takes any one value" "$SEMANTIC/main_visitor.iyi" \
   '    if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) }' \
   '    if false && (node.targets.any? { |target| target.is_a?(Splat) }' \
-  -- told_the_same splat_target_array || status=1
+  -- told_own splat_target || status=1
+prove_mutation "an empty typed splat is refused without its rule" "$SEMANTIC/call_error.iyi" \
+  '    return "" if splat.nil? || given != splat || required(d) != splat + 1' \
+  '    return "" if splat.nil? || given == splat' \
+  -- told_own typed_splat || status=1
+prove_mutation "a parent for its children reads as the same type twice" "$SEMANTIC/main_visitor.iyi" \
+  'may be of another" if expected_types_str == actual_type_str' \
+  'may be of another" if false' \
+  -- told_own parent_for_children || status=1
 prove_mutation "no claim on module state is proven" "$SEMANTIC/spawn_notes.iyi" \
   '    ReachProof.run(visitor, root, analysis)' \
   '    nil' \

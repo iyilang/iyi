@@ -3423,17 +3423,23 @@ pub class MainVisitor < TypeNodeHost
     if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) } || @program.normalizer.has_flag?("strict_multi_assign"))
       value = node.values[0]
       value.accept(self)
-      # A splat between two targets checks the size first and raises an IndexError, which this prelude has not.
+      # Hosted's sentences here, "undefined constant ::IndexError" and "must be an Indexable, not Array(Int32)", name what
+      # iyi has not; the port says the rule instead (SPEC.md II.1a, "What a parameter does not take").
       splat_at = node.targets.index { |target| target.is_a?(Splat) }
       if splat_at && splat_at > 0 && splat_at < node.targets.size - 1 && !@program.types.has_key?("IndexError")
-        return refuse(node, ErrorSites.at_place(nil, "undefined constant ::IndexError"))
+        return refuse(value, splat_target_rule(node.targets[splat_at], value))
       end
       # Hosted cleanup_transformer.cr transform(MultiAssign): a value whose elements are named from its end is Indexable.
       if (given = child_type(value)) && !given.is_a?(NoReturnType) && !TypeRestrictions.parent_instantiates?(given, @program.types["Indexable"], 0)
-        cleanup_refuse(value, "right-hand side of one-to-many assignment must be an Indexable, not #{shown_name(given)}")
+        cleanup_refuse(value, splat_target_rule(node.targets[splat_at || 0], value))
       end
     end
     expand_literal(node)
+  end
+
+  private def splat_target_rule(target : ASTNode, value : ASTNode) : String
+    given = child_type(value)
+    "`#{target}` takes what is left of several values, as in `x, *y = 1, 2, 3`: one value#{given ? " (#{shown_name(given)})" : ""} is not taken apart, so read its parts by index"
   end
 
   # iyi: an annotation is a sibling of the def it annotates, not an expression.
@@ -10169,7 +10175,7 @@ pub class MainVisitor < TypeNodeHost
     # Hosted checks the names a call misses, adds or repeats before the number of arguments (call_error.cr:443-445).
     if named.nil? || named.empty? || call_named_types(call_node)
       if reason = CallError.named_arguments_message(compatible, args.size, call_named_types(call_node), written_named_types(call_node), written_count(call_node, args))
-        told_overloads(call_node, reason, OverloadsHint.new(call_node, name, diagnostic_type, candidates, args))
+        told_overloads(call_node, reason + CallError.empty_splat_rule(compatible, args.size), OverloadsHint.new(call_node, name, diagnostic_type, candidates, args))
         return nil
       end
     end
@@ -10178,7 +10184,7 @@ pub class MainVisitor < TypeNodeHost
       if wrong = CallError.wrong_number_for(method_name, args.size, compatible, candidates.size)
         hint = OverloadsHint.new(call_node, name, diagnostic_type, candidates, args)
         hint.count = true
-        told_overloads(call_node, wrong, hint)
+        told_overloads(call_node, wrong + CallError.empty_splat_rule(compatible, args.size), hint)
         return nil
       end
     end
@@ -10472,6 +10478,8 @@ pub class MainVisitor < TypeNodeHost
         reason = "to match a member of enum #{enums[0].to_s}.\n\n#{enum_member_hint(argument.as(SymbolLiteral).value, enums[0].as(EnumType))}"
       else
         reason = "to be #{expected_types_str}, not #{actual_type_str}"
+        # Two classes under one parent are shown as the parent: `B | C` for an `A` reads "to be A, not A".
+        reason += "\n\nThe parameter takes only the classes its overload names, and a value typed as their parent may be of another" if expected_types_str == actual_type_str
       end
       told_overloads(call_node, "expected argument #{found_key} to '#{method_disp}' #{reason}\n\n#{overloads_str}", hint)
     else

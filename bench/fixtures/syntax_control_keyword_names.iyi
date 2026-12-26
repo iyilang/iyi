@@ -10,3 +10,71 @@ class Decoded
   def initialize(@value : Int64, @next : Int32, @break : Bool, @return : Int32)
   end
 end
+
+# Every keyword but `as` and `out` is such a name, in a list of declarations too.
+class Words
+  property abstract : Int32 = 1
+  property alias : Int32 = 1
+  property alignof : Int32 = 1
+  property annotation : Int32 = 1
+  property asm : Int32 = 1
+  property begin : Int32 = 1
+  property break : Int32 = 1
+  property case : Int32 = 1
+  property class : Int32 = 1
+  property def : Int32 = 1
+  property do : Int32 = 1
+  property else : Int32 = 1
+  property elsif : Int32 = 1
+  property end : Int32 = 1
+  property ensure : Int32 = 1
+  property enum : Int32 = 1
+  property extend : Int32 = 1
+  property false : Int32 = 1
+  property for : Int32 = 1
+  property fun : Int32 = 1
+  property if : Int32 = 1
+  property impl : Int32 = 1
+  property import : Int32 = 1
+  property in : Int32 = 1
+  property include : Int32 = 1
+  property instance_alignof : Int32 = 1
+  property instance_sizeof : Int32 = 1
+  property lib : Int32 = 1
+  property macro : Int32 = 1
+  property module : Int32 = 1
+  property next : Int32 = 1
+  property nil : Int32 = 1
+  property of : Int32 = 1
+  property offsetof : Int32 = 1
+  property pointerof : Int32 = 1
+  property private : Int32 = 1
+  property protected : Int32 = 1
+  property pub : Int32 = 1
+  property require : Int32 = 1
+  property rescue : Int32 = 1
+  property return : Int32 = 1
+  property select : Int32 = 1
+  property self : Int32 = 1
+  property sizeof : Int32 = 1
+  property struct : Int32 = 1
+  property super : Int32 = 1
+  property then : Int32 = 1
+  property trait : Int32 = 1
+  property true : Int32 = 1
+  property type : Int32 = 1
+  property typeof : Int32 = 1
+  property uninitialized : Int32 = 1
+  property union : Int32 = 1
+  property unless : Int32 = 1
+  property until : Int32 = 1
+  property using : Int32 = 1
+  property verbatim : Int32 = 1
+  property when : Int32 = 1
+  property while : Int32 = 1
+  property with : Int32 = 1
+  property yield : Int32 = 1
+  getter(if : Int32?, end : Int32 = 2)
+end
+
+record Range, case : Int32, while : String

@@ -1878,9 +1878,9 @@ pub class Parser < Lexer
       parse_fun_literal
     when TokenKind::IDENT
       if kw = @token.keyword
-        # iyi: a keyword-named variable takes a type (`getter lib : String?`,
-        # `property ensure : ASTNode?`). Block keywords never do.
-        if !(kw == Keyword::IF || kw == Keyword::UNLESS || kw == Keyword::WHILE || kw == Keyword::UNTIL || kw == Keyword::CASE || kw == Keyword::ELSE || kw == Keyword::ELSIF || kw == Keyword::END || kw == Keyword::WHEN || kw == Keyword::IN || kw == Keyword::THEN || kw == Keyword::DO || kw == Keyword::BEGIN) && next_comes_colon_space?
+        # A keyword before ` : ` is a name that takes a type (`getter lib : String?`, `property if : Int32`),
+        # hosted check_type_declaration.
+        if next_comes_colon_space?
           return check_type_declaration { parse_var_or_call(location) }
         end
         case kw

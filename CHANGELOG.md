@@ -123,6 +123,9 @@
   (x86_64 Windows).** Where the loop writes it after the call that raises,
   its register was taken for free ahead of the loop, and the rescue read
   another value. No program built from iyi source is known to have had this.
+- **`getter if : Int32` compiles with the self-hosted compiler.** A declared
+  name could not be `if`, `unless`, `while`, `until` or `case`, in `getter`,
+  `property`, `record` or a macro's arguments: "unexpected token ':'".
 - **`Pointer(Void)#realloc` compiles with the self-hosted compiler.** It
   ended the compiler with "a void has no size"; the count is in bytes.
 - **A name is resolved on a Windows machine that once had another adapter

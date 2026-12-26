@@ -7908,6 +7908,12 @@ mutate_compiler_source "a module's values take the room of the abstract struct t
   '      whole = TypeQueries.virtual_type(t)' \
   '      whole = t' \
   -- check_port_fn typing_port module_layouts
+mutate_compiler_source "a module that extends itself is no value of its own type" \
+  "$REPO/src/compiler/lower/typer.iyi" \
+  '      whole = TypeQueries.virtual_type(t)' \
+  '      next if t.is_a?(MetaclassType)
+      whole = TypeQueries.virtual_type(t)' \
+  -- check_port_fn typing_port module_layouts
 mutate_compiler_source "a value of a module one abstract struct includes is the abstract struct itself" \
   "$REPO/src/compiler/types/indirection.iyi" \
   '        return including.is_a?(VirtualType) ? remove_indirection(including) : including' \

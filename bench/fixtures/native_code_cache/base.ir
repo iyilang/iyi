@@ -21,6 +21,11 @@ entry:
   %r = add i64 %x, 5
   ret i64 %r
 }
+define internal iyicc i1 @tiny(i64 %x) {
+entry:
+  %r = icmp slt i64 %x, 5
+  ret i1 %r
+}
 define external i64 @f(i64 %a, i64 %b, ptr %p, sret(%Pair) ptr %q) [noinline] align 16 {
 entry:
   %slot = alloca %Pair, align 16
@@ -35,6 +40,7 @@ entry:
   %spare = load i64, ptr @other, align 8
   %h = call iyicc i64 (i64) @helper(i64 %sum) !loc(0, 10, 3)
   %n = call i64 (i64) @near(i64 %h) !loc(0, 11, 3)
+  %small = call iyicc i1 (i64) @tiny(i64 %a) !loc(0, 12, 3)
   %tail = getelementptr i8, ptr %p, i64 24
   store ptr getelementptr (i8, ptr @other, i64 8), ptr %tail, align 8
   store i128 92233720368547758089, ptr %q, align 16

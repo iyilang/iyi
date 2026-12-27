@@ -198,8 +198,8 @@ change the convention of the function called
 - define internal iyicc i64 @helper(
 + define internal i64 @helper(
 change whether the function called has a body
-- define internal iyicc i64 @helper(i64 %x) {
-+ declare external iyicc i64 @helper(i64)\ndefine external iyicc i64 @spare(i64 %x) {
+- define internal iyicc i1 @tiny(i64 %x) {
++ declare external iyicc i1 @tiny(i64)\ndefine external iyicc i1 @spare(i64 %x) {
 change a field of a struct
 - %Pair = type { i32, i64 }
 + %Pair = type { i64, i64 }
@@ -232,6 +232,9 @@ same the numbers of the files
 + !loc(1, 10, 3)
 - !loc(1, 4, 1)
 + !loc(0, 4, 1)
+same whether a function called that answers a whole register has a body
+- define internal iyicc i64 @helper(i64 %x) {
++ declare external iyicc i64 @helper(i64)\ndefine external iyicc i64 @spare(i64 %x) {
 same the body of the function called
 - add i64 %x, 5
 + mul i64 %x, 5

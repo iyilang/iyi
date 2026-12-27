@@ -205,7 +205,7 @@ def shared(base : String) : Nil
   fail("a struct that got its body is still read without it") if digest.high == before
   # A function called before it had a body.
   mod = load(text, base)
-  called = mod.get_function("helper")
+  called = mod.get_function("tiny")
   blocks = called.blocks.dup
   called.blocks.clear
   digest = cache.digest(mod.target.to_s)

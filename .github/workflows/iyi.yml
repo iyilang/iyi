@@ -2670,6 +2670,13 @@ jobs:
       - name: The mark beside the program
         run: bash bench/concurrent_mark.sh
 
+      # A server at its limit: a program that has taken every descriptor
+      # `ulimit -n 64` leaves it spawns 2,000 tasks, and the pool goes on
+      # with the workers it has; and a first collection without one for
+      # /proc/self/maps. Broken copies of both end the program.
+      - name: A pool that grows without a descriptor left
+        run: bash bench/descriptors_gone.sh
+
   # Ninety minutes: it took 50 and 52 on master, 59 on integration/0.20
   # with its new modules, and was cut off at sixty there (job
   # 119218729131). It had grown to 75 to 77 of the ninety (jobs
@@ -3573,6 +3580,9 @@ jobs:
 
       - name: The mark beside the program (GC_DESIGN.md Stage 9)
         run: bash bench/concurrent_mark.sh
+
+      - name: A pool that grows without a descriptor left
+        run: bash bench/descriptors_gone.sh
 
       # The race, for the record: the same three programs under iyi's
       # collector, Boehm and Go on this runner, so darwin's numbers are in

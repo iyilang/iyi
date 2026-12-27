@@ -1,5 +1,5 @@
 # A program whose descriptors run out while its pool still grows: the workers it has go on, and nothing panics.
-# Run with a low limit (`ulimit -n 64`); prints 2001, the number taken, and 420100 ten times.
+# bench/descriptors_gone.sh runs it under `ulimit -n 64`; prints 2001, the number taken, and 420100 ten times.
 @[Unsafe("opens descriptors by hand")]
 module descriptors_gone
 

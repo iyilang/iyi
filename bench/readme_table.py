@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """The figures of README.md's table, for several compilers side by side.
 
-    python3 bench/readme_table.py 0.22.0=OLD/bin/iyi new=NEW/bin/iyi [--runs 7] [--only edit,first,full,front,hello,context] [--json OUT]
+    python3 bench/readme_table.py 0.22.0=OLD/bin/iyi new=NEW/bin/iyi [--crystal CRYSTAL] [--runs 7] [--only edit,first,full,front,hello,context] [--json OUT]
 
-Each NAME=COMPILER is the `iyi` of an unpacked archive, which finds its own library. The table's rows and what prints them:
+Each NAME=COMPILER is the `iyi` of an unpacked archive, which finds its own library. CRYSTAL is Crystal's own released compiler, whose
+column is left out without it. The table's rows and what prints them:
 
   edit      Developer experience: one module of the 30 edited and rebuilt with artifacts, the same without them, the same
-            program as Crystal (`--crystal`, by the first compiler named) and as Go
+            program as Crystal and as Go
   first     the same project's first build, nothing cached, artifacts written
   full      BENCHMARKS.md, "The full build": `hello` and the generated pair, each three ways: with an empty cache (Go then
             compiles its own library too), as a program the compiler has not seen beside a warm cache, and with nothing changed
@@ -59,26 +60,32 @@ def machine():
 
 
 class Bench:
-    def __init__(self, compilers, runs, work):
+    def __init__(self, compilers, crystal, runs, work):
         self.compilers, self.runs, self.work = compilers, runs, work
         self.env = {key: value for key, value in os.environ.items() if not key.startswith(("IYI_", "CRYSTAL_"))}
         self.go = shutil.which("go") is not None
         self.figures = []
-        # Crystal's library links libgc, which a machine may not have.
-        self.crystal = work / f"h-crystal{EXE}"
-        source = work / "h.cr"
-        source.write_text('puts "hello"\n')
-        ran = subprocess.run([str(next(iter(compilers.values()))), "build", "--crystal", "-o", str(self.crystal), str(source)],
-                             env=dict(self.env, IYI_CACHE_DIR=str(work / "ch-theirs")), capture_output=True, text=True)
-        if ran.returncode != 0:
-            self.crystal = None
-            print("no Crystal column, it does not link here:", next((line for line in (ran.stdout + ran.stderr).splitlines() if "gc" in line), "see --crystal"))
+        self.theirs = crystal
+        # Its library links libgc, which a machine may not have.
+        self.crystal = None
+        if crystal:
+            source = work / "h.cr"
+            source.write_text('puts "hello"\n')
+            built = work / f"h-crystal{EXE}"
+            ran = subprocess.run(self.as_crystal(built, source), env=dict(self.env, CRYSTAL_CACHE_DIR=str(work / "ch-theirs")), capture_output=True, text=True)
+            if ran.returncode == 0:
+                self.crystal = built
+            else:
+                print("no Crystal column, it does not link here:", (ran.stdout + ran.stderr).strip()[-300:])
+
+    def as_crystal(self, out, source):
+        return [str(self.theirs), "build", "-o", str(out), str(source)]
 
     def call(self, argv, cwd, cache=None, env=None):
         """The seconds *argv* took; one that fails ends the bench."""
         full = dict(self.env, **(env or {}))
         if cache:
-            full["IYI_CACHE_DIR"] = str(cache)
+            full["IYI_CACHE_DIR"] = full["CRYSTAL_CACHE_DIR"] = str(cache)
         start = time.perf_counter()
         ran = subprocess.run([str(part) for part in argv], cwd=cwd, env=full, capture_output=True, text=True)
         took = time.perf_counter() - start
@@ -144,10 +151,9 @@ class Bench:
             sides[name] = loop(name, root, "parts/mod0.iyi", "edit_point = ", [iyi, "build", *artifacts, "-o", "out", "main.iyi"], self.work / f"c-{name}")
             root = project(name + "-source")[0]
             sources[name] = loop(name + ", from source", root, "parts/mod0.iyi", "edit_point = ", [iyi, "build", "-o", "out", "main.iyi"], self.work / f"cs-{name}")
-        first = next(iter(self.compilers.values()))
         root = project("theirs")[2]
         if self.crystal:
-            sides["as Crystal"] = loop("as Crystal", root, "parts/mod0.cr", "edit_point = ", [first, "build", "--crystal", "-o", "out", "main.cr"], self.work / "c-crystal")
+            sides["as Crystal"] = loop("as Crystal", root, "parts/mod0.cr", "edit_point = ", self.as_crystal("out", "main.cr"), self.work / "c-crystal")
         if self.go:
             root = project("go")[1]
             sides["go build"] = loop("go build", root, "parts/mod0/mod0.go", "var editPoint int32 = ", ["go", "build", "-o", "out", "."], None,
@@ -168,7 +174,7 @@ class Bench:
         cache = work / "cache"
         sides = {name: (lambda number, iyi=iyi: once([iyi, "build", "--emit-iyimod", "mods", "-o", "out", "main.iyi"], project, cache)) for name, iyi in self.compilers.items()}
         if self.crystal:
-            sides["as Crystal"] = lambda number: once([next(iter(self.compilers.values())), "build", "--crystal", "-o", "out", "main.cr"], theirs, cache)
+            sides["as Crystal"] = lambda number: once(self.as_crystal("out", "main.cr"), theirs, cache)
         if self.go:
             # Go compiles its own library too here, as on a machine that has just installed it.
             sides["go build"] = lambda number: once(["go", "build", "-o", "out", "."], go, cache, {"GOCACHE": str(cache), "GOFLAGS": "-mod=mod"})
@@ -267,6 +273,7 @@ def main():
     rows = ["edit", "first", "full", "front", "hello", "context"]
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("compilers", nargs="+", metavar="NAME=COMPILER")
+    parser.add_argument("--crystal", metavar="CRYSTAL")
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--only", default=",".join(rows))
     parser.add_argument("--json")
@@ -287,13 +294,15 @@ def main():
             sys.exit(f"{name} is no release build, and its seconds would say how it was built")
         print(f"{name}: {said.splitlines()[0]}, {compiler.stat().st_size:,} bytes")
         compilers[name] = compiler
+    if options.crystal:
+        print(subprocess.run([options.crystal, "--version"], capture_output=True, text=True).stdout.splitlines()[0])
     if shutil.which("go"):
         print(subprocess.run(["go", "version"], capture_output=True, text=True).stdout.strip())
     else:
         print("no Go here: its column is left out")
 
     with tempfile.TemporaryDirectory(prefix="iyi-readme-") as work:
-        bench = Bench(compilers, options.runs, pathlib.Path(work))
+        bench = Bench(compilers, options.crystal, options.runs, pathlib.Path(work))
         for row in chosen:
             print(f"\n{row:46} {'':20} {'best':>9} {'median':>9}    {load()}")
             getattr(bench, row)()

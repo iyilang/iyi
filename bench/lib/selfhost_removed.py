@@ -23,7 +23,7 @@ SOURCE = "is no .iyi file, and iyi builds no other since 0.23.0. iyi 0.22.0 is t
 BIND = "was removed in 0.23.0, with the building of Crystal's sources: " + LAST
 MIGRATE = "`iyi migrate` was removed in 0.23.0, with Crystal's library, which the modules it wrote were built with: " + LAST
 DAEMON = "`iyi daemon` was removed in 0.23.0: `iyi build` compiles without one"
-DEBUG = "iyi does not write the variables and types --debug asks for {}: a build without it has the lines a breakpoint and a backtrace need"
+DEBUG = "iyi does not write the variables and types of --debug {}: a build without it has the lines a breakpoint and a backtrace need"
 
 REFUSED = [
     ("bind", f"`iyi bind` {BIND}"),

@@ -266,7 +266,7 @@ pub class CommandExecutor
     # place. Windows' debuggers read CodeView, which has the lines and the functions' names here.
     if opts.debug == "all" && (target.windows? || opts.optimization_mode != "0")
       where = target.windows? ? "for Windows" : "of an optimized program (-O, --release)"
-      return "iyi does not write the variables and types --debug asks for #{where}: a build without it has the lines a breakpoint and a backtrace need"
+      return "iyi does not write the variables and types of --debug #{where}: a build without it has the lines a breakpoint and a backtrace need"
     end
     if features = opts.mattr
       if reason = CpuFeatures.refusal(features, target.to_s)

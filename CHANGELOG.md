@@ -4,6 +4,15 @@
 
 ### Changed
 
+- **A build without a flag optimizes.** The self-hosted compiler now runs
+  the cheap passes there too: locals leave memory, constants fold, and what
+  nothing reads goes. Over 48 programs that is 24% fewer instructions on
+  x86-64, 20% fewer cycles on an M2, and executables 8% smaller. The passes
+  run on the threads that make the machine code, and a function whose code
+  the last build left is not optimized again, so a build after an edit
+  executes no more instructions than before. `-O 0` builds without a pass,
+  and so do `--debug` alone, which keeps every variable readable, and a
+  build for wasm32 (@jwaldrip).
 - **An interpolation copies each piece into its string once.** `"a#{b}c"`
   made a new string for every piece it appended, and `String::Builder#<<`
   wrote an integer through a string of its own. A loop that builds strings
@@ -763,7 +772,9 @@
   build from nothing writes. A function is found by its lowered form, so an
   edit that changes a layout, an inlined method or a macro's text compiles
   whoever has it in its code, and one that only moves lines compiles
-  nothing. `iyi run` and `iyi test` use what `iyi build` left. The files
+  nothing. `iyi run` and `iyi test` use what `iyi build` left. The first
+  build of a program takes what the last one built the same way has in
+  common with it, most of the library's code. The files
   lie in the cache directory and take 256 MiB at the most; `--stats` says
   how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds
   without them. `bench/native_code_cache_exercise.sh` changes a function in

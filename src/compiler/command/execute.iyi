@@ -255,8 +255,8 @@ pub class CommandExecutor
     nil
   end
 
-  # What of *opts* the back end or the linker of *target* does not do, or nil. No -O flag and -O 0 run no optimizer pass;
-  # every other level selects the one tier there is, and --release alone also sets the `release` compile-time flag
+  # What of *opts* the back end or the linker of *target* does not do, or nil. No -O flag selects the default tier and -O 0
+  # none; every other level selects the release tier, and --release alone also sets the `release` compile-time flag
   # (Analysis.compiler). The code is the target's baseline, which every CPU --mcpu names runs.
   private def self.unwritten(opts : CompilerOptions, target : Target) : String?
     unless native_target?(target)
@@ -577,7 +577,7 @@ pub class CommandExecutor
   private def self.light?(config : CompilerConfig) : Bool
     return true if config.no_codegen
     kept = config.code_cache
-    !kept.nil? && config.opt_tier == OptTier::None && File.exists?(kept)
+    !kept.nil? && config.opt_tier != OptTier::Release && File.exists?(kept)
   end
 
   # lldb looks for what describes a program in a bundle beside it, `<program>.dSYM`: a link in it stands for the `.dwarf` the

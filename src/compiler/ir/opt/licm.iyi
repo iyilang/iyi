@@ -74,7 +74,7 @@ class Licm
   # `guarded` holds the header of each loop that is entered only where its test sends the first turn into the body, by the block it
   # goes to there.
   def initialize(@mod : Module, @fn : Function, @cfg : Cfg, @dom : DomTree, @guarded : Hash(Block, Block))
-    @places = ValueInts.new
+    @places = ValueInts.new(@fn)
     @fn.blocks.each_with_index do |block, b|
       block.insts.each { |inst| @places[inst] = b }
     end

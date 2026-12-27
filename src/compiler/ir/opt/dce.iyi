@@ -11,7 +11,7 @@ import compiler/ir/opt/effects::{has_side_effects?}
 
 pub def run_dce(mod : Module, fn : Function) : Bool
   Numbering.enter(fn)
-  live = ValueSet.new
+  live = ValueSet.new(fn)
   work = [] of Inst
   fn.blocks.each do |block|
     block.insts.each do |inst|

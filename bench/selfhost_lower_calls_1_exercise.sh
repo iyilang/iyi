@@ -249,7 +249,7 @@ real_fixture_check() {
     cat "$WORK/$name.hosted.log"
     return 1
   fi
-  if ! "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.ir" --pipeline typed --prelude --emit ir > "$WORK/$name.native.log" 2>&1; then
+  if ! "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/$name.native.log" 2>&1; then
     echo "  $name: typed IR emission failed"
     cat "$WORK/$name.native.log"
     return 1
@@ -305,7 +305,7 @@ if [ "$HOST_ID" != darwin-arm64 ]; then
   meta_output="$WORK_NATIVE/meta_name_ir.o"
 fi
 if ! "$IYI" build ${meta_target[@]+"${meta_target[@]}"} --single-module --emit llvm-ir --no-debug -o "$meta_output" "$meta_name_fixture" > "$WORK/meta_name.ir-hosted.log" 2>&1 ||
-   ! "$WORK/compile_native$EXE" "$meta_name_fixture" -o "$WORK_NATIVE/meta_name.ir-port" --pipeline typed --prelude --emit ir > "$WORK/meta_name.ir-port.log" 2>&1 ||
+   ! "$WORK/compile_native$EXE" "$meta_name_fixture" -o "$WORK_NATIVE/meta_name.ir-port" --pipeline typed --prelude --emit ir -O0 > "$WORK/meta_name.ir-port.log" 2>&1 ||
    ! meta_name_body "$WORK/meta_name_ir.ll" > "$WORK/meta_name.hosted.body" ||
    ! meta_name_body "$WORK/meta_name.ir-port" > "$WORK/meta_name.port.body" ||
    ! diff -u "$WORK/meta_name.hosted.body" "$WORK/meta_name.port.body"; then
@@ -320,7 +320,7 @@ meta_name_mutation_check() {
     cat "$WORK/meta_name.mutant.build.log" >&2
     return 2
   fi
-  if ! "$WORK/meta_name.mutant$EXE" "$meta_name_fixture" -o "$WORK_NATIVE/meta_name.mutant.ir" --pipeline typed --prelude --emit ir > "$WORK/meta_name.mutant.log" 2>&1; then
+  if ! "$WORK/meta_name.mutant$EXE" "$meta_name_fixture" -o "$WORK_NATIVE/meta_name.mutant.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/meta_name.mutant.log" 2>&1; then
     echo '  INVALID MUTANT: typed IR emission failed'
     cat "$WORK/meta_name.mutant.log"
     return 2
@@ -354,7 +354,7 @@ echo "== 3a. Generic constructor inference and refusal boundaries"
 for name in lowcallinfer_generic_new lowcallinfer_explicit_struct lowcallwait_generic_handwritten_new; do
   fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
   if ! "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/$name.hosted$EXE" "$fixture" > "$WORK/$name.hosted.log" 2>&1 ||
-     ! "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.baseline.ir" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1; then
+     ! "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.baseline.ir" --pipeline typed --emit ir -O0 > "$WORK/$name.native.log" 2>&1; then
     echo "  $name: hosted build or typed IR emission failed"
     cat "$WORK/$name.hosted.log" "$WORK/$name.native.log"
     status=1
@@ -389,7 +389,7 @@ done
 name=lowcallwait_uninferred_generic_new
 fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
 rm -f "$WORK/$name.native"
-if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
+if "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.native" --pipeline typed --emit ir -O0 > "$WORK/$name.native.log" 2>&1 || [ -e "$WORK/$name.native" ]; then
   echo "  $name: expected refusal without an executable"
   status=1
 elif grep -Fq '`Hold.new` can'"'"'t infer `T` from its arguments: write it, `Hold(Int32).new`' "$WORK/$name.native.log"; then
@@ -417,7 +417,7 @@ for name in lowcallrun_named_new lowcallrun_new_default_shapes lowcallrun_new_ov
   esac
   fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
   if ! "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/$name.hosted$EXE" "$fixture" > "$WORK/$name.hosted.log" 2>&1 ||
-     ! "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.ir" --pipeline typed --emit ir > "$WORK/$name.native.log" 2>&1; then
+     ! "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/$name.ir" --pipeline typed --emit ir -O0 > "$WORK/$name.native.log" 2>&1; then
     echo "  $name: hosted build or typed IR emission failed"
     cat "$WORK/$name.hosted.log" "$WORK/$name.native.log"
     status=1
@@ -457,7 +457,7 @@ for name in lowcallrun_named_new lowcallrun_new_default_shapes lowcallrun_new_ov
 done
 
 fixture="$REPO_NATIVE/bench/fixtures/lowcallwait_super_forwarded_default.iyi"
-if ! "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/super_default.ir" --pipeline typed --emit ir > "$WORK/super_default.native.log" 2>&1; then
+if ! "$WORK/compile_native$EXE" "$fixture" -o "$WORK_NATIVE/super_default.ir" --pipeline typed --emit ir -O0 > "$WORK/super_default.native.log" 2>&1; then
   echo "  super forwarded default: typed IR emission failed"
   cat "$WORK/super_default.native.log"
   status=1
@@ -550,7 +550,7 @@ generic_constructor_check() {
   for name in lowcallinfer_generic_new lowcallinfer_explicit_struct lowcallwait_generic_handwritten_new; do
     fixture="$REPO_NATIVE/bench/fixtures/$name.iyi"
     result=0
-    "$WORK/constructor.check.tool$EXE" "$fixture" -o "$WORK_NATIVE/constructor.check.ir" --pipeline typed --emit ir > "$WORK/constructor.check.log" 2>"$WORK/constructor.check.err" || result=$?
+    "$WORK/constructor.check.tool$EXE" "$fixture" -o "$WORK_NATIVE/constructor.check.ir" --pipeline typed --emit ir -O0 > "$WORK/constructor.check.log" 2>"$WORK/constructor.check.err" || result=$?
     if [ "$result" -ne 0 ]; then
       if [ "${CONSTRUCTOR_REFUSAL:-}" = inferred ] && [ "$name" = lowcallinfer_generic_new ] &&
          [ -f "$WORK/constructor.baseline" ] &&
@@ -651,7 +651,7 @@ echo "== 3c. Top-level imports and inherited names across units"
 unit_fixture="$REPO_NATIVE/bench/fixtures/inherited_unit_name/main.iyi"
 if [ -x "$WORK/compile_native$EXE" ] &&
    "$IYI" build --prelude empty --no-debug -o "$WORK_NATIVE/unit_name.hosted$EXE" "$unit_fixture" > "$WORK/unit_name.hosted.log" 2>&1 &&
-   "$WORK/compile_native$EXE" "$unit_fixture" -o "$WORK_NATIVE/unit_name.ir" --pipeline typed --emit ir > "$WORK/unit_name.native.log" 2>&1 &&
+   "$WORK/compile_native$EXE" "$unit_fixture" -o "$WORK_NATIVE/unit_name.ir" --pipeline typed --emit ir -O0 > "$WORK/unit_name.native.log" 2>&1 &&
    "$WORK/compile_native$EXE" "$unit_fixture" -o "$WORK_NATIVE/unit_name.native" --pipeline typed >> "$WORK/unit_name.native.log" 2>&1; then
   timeout 30 "$WORK/unit_name.hosted$EXE" > "$WORK/unit_name.hosted.out" 2>&1; hs=$?
   if [ "$hs" -ne 7 ]; then
@@ -715,7 +715,7 @@ call_sites() {
   ' "$1" | LC_ALL=C sort
 }
 alias_union_sites() {
-  "$1" "$REPO_NATIVE/bench/fixtures/lowcall_alias_union_redefine.iyi" -o "$WORK_NATIVE/alias_union.ir" --pipeline typed --emit ir > "$WORK/alias_union.log" 2>&1 &&
+  "$1" "$REPO_NATIVE/bench/fixtures/lowcall_alias_union_redefine.iyi" -o "$WORK_NATIVE/alias_union.ir" --pipeline typed --emit ir -O0 > "$WORK/alias_union.log" 2>&1 &&
     call_sites "$WORK/alias_union.ir" > "$WORK/alias_union.sites"
 }
 alias_union_differs() {
@@ -818,7 +818,7 @@ overload_dispatch_check() {
   fi
   local result=0
   [ -f "$WORK/lowcallrun_new_overload_dispatch.validated" ] || { echo 'INVALID: overload fixture has no passing baseline'; return 2; }
-  "$WORK/overload.check.tool$EXE" "$REPO_NATIVE/bench/fixtures/lowcallrun_new_overload_dispatch.iyi" -o "$WORK_NATIVE/overload.check.ir" --pipeline typed --emit ir > "$WORK/overload.check.log" 2>"$WORK/overload.check.err" || result=$?
+  "$WORK/overload.check.tool$EXE" "$REPO_NATIVE/bench/fixtures/lowcallrun_new_overload_dispatch.iyi" -o "$WORK_NATIVE/overload.check.ir" --pipeline typed --emit ir -O0 > "$WORK/overload.check.log" 2>"$WORK/overload.check.err" || result=$?
   if [ "$result" -ne 0 ]; then
     if expected_refusal "$result" "$WORK/overload.check.err" src/compiler/lower/pending.iyi '^lower: visit\(downcast String to Int32 \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$'; then
       echo "decisive: overload dispatch: $(refusal_note "$result" "$WORK/overload.check.err")"

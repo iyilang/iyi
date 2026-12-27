@@ -67,7 +67,7 @@ end
 
 # How many times each compare of the function is an operand: a chain's tests must be read by their branches alone.
 def compare_uses(fn : Function) : ValueInts
-  counts = ValueInts.new
+  counts = ValueInts.new(fn)
   fn.blocks.each do |block|
     block.insts.each do |inst|
       inst.each_arg do |arg|
@@ -369,7 +369,7 @@ pub def run_switch(mod : Module, fn : Function) : Bool
     changed = true
   end
   return false unless changed
-  KeptTables.forget
+  KeptTables.forget(fn)
   run_cfg_simplify(mod, fn)
   true
 end

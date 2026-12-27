@@ -164,6 +164,30 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end
 
+# Whether every pass of the tier reads one function and nothing beside it: the back end then runs the tier on its threads, each
+# function where its code is made (native/driver NativeStream).
+pub def apart?(tier : OptTier) : Bool
+  tier == OptTier::Default
+end
+
+# The passes of such a tier on one function, as `run_passes` runs them. It names them itself: what these reach is all that
+# threads may meet in.
+pub def run_apart(mod : Module, fn : Function, passes : Array(PassId)) : Nil
+  passes.each do |id|
+    next if fn.settled & (1_u64 << id.value) != 0_u64
+    changed = case id
+              when PassId::CfgSimplify then run_cfg_simplify(mod, fn)
+              when PassId::Mem2Reg     then run_mem2reg(mod, fn)
+              when PassId::Simplify    then run_simplify(mod, fn)
+              when PassId::Dce         then run_dce(mod, fn)
+              else
+                raise "BUG: #{pass_name(id)} does not run apart"
+              end
+    note_pass(fn, id, true, changed)
+  end
+  KeptTables.forget(fn)
+end
+
 pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   return false if fn.declaration?
   case id
@@ -227,7 +251,7 @@ def module_pass?(id : PassId) : Bool
 end
 
 def run_module_pass(mod : Module, id : PassId) : Bool
-  KeptTables.forget
+  KeptTables.of(mod.numbers).forget
   id == PassId::DeadFn ? run_deadfn(mod) : run_fixed_params(mod)
 end
 
@@ -266,6 +290,15 @@ def undisturbed(id : PassId) : UInt64
   end
 end
 
+# Notes what a pass that ran leaves settled in the function, and lets go of the tables a change made wrong.
+def note_pass(fn : Function, id : PassId, local : Bool, changed : Bool) : Nil
+  own = 1_u64 << id.value
+  KeptTables.forget(fn) if changed                     # kept-until-changed
+  fn.settled = fn.settled & undisturbed(id) if changed # mutation SP1: a change unsettles the passes it brings work
+  fn.settled = fn.settled | own if local && (!changed || finishes?(id))
+  nil
+end
+
 # Runs one pass unless it is known to change nothing: it changed nothing the last time, or left nothing for itself, and no
 # pass that brings it work has changed the function since. The tiers name the cleanup passes several times, and most
 # functions are done after the first.
@@ -274,9 +307,7 @@ def run_unsettled_pass(mod : Module, fn : Function, id : PassId, graph : CallGra
   local = local_pass?(id, contained)
   return false if local && fn.settled & own != 0_u64
   changed = run_scheduled_pass(mod, fn, id, graph, budget, escape, partitioned, contained)
-  KeptTables.forget if changed                         # kept-until-changed
-  fn.settled = fn.settled & undisturbed(id) if changed # mutation SP1: a change unsettles the passes it brings work
-  fn.settled = fn.settled | own if local && (!changed || finishes?(id))
+  note_pass(fn, id, local, changed)
   changed
 end
 
@@ -315,7 +346,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
   passes.each { |id| uses_s9 = true if id == PassId::Escape || id == PassId::Barrier || id == PassId::BarrierStack }
   release = uses_s9 && passes == tier_passes(OptTier::Release)
   partitioned = uses_s9 ? partitioned_heap?(mod) : false
-  KeptTables.start(options.verify_each)
+  KeptTables.start(mod.numbers, options.verify_each)
   begin_at = 0
   while begin_at < passes.size
     if module_pass?(passes[begin_at])
@@ -418,7 +449,7 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     end
     begin_at = end_at
   end
-  KeptTables.finish
+  KeptTables.finish(mod.numbers)
   if clock = timings
     clock.report(passes)
   end

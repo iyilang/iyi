@@ -275,6 +275,6 @@ pub def words_from_bytes(mod : Module, fn : Function) : Bool
   return false unless fn.blocks.any? { |block| block.insts.any? { |inst| inst.op == Op::Or && inst.type.int? && inst.type.bits >= 32 } }
   return false unless Bytes.new(mod, fn).run
   fn.relink
-  KeptTables.forget
+  KeptTables.forget(fn)
   true
 end

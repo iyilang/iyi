@@ -3,6 +3,9 @@ module compiler/ir/opt/reduce
 # Strength reduction of a loop counter's multiplication: `i * k + b + c` in a loop whose counter `i` steps by a constant,
 # with `k`, `b` and `c` the same every turn, is a second counter that steps by `step * k`. Sums and products wrap, so the
 # two stay equal whatever the values are.
+#
+# On AArch64 a sum of fewer than 64 bits is the sum and a sign extension, two cycles a turn that hang on the turn before:
+# there the product costs less than the counter (an M2 took up to 21 % longer), so only counters of 64 bits are made.
 
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst, Block}
@@ -42,6 +45,7 @@ class Reducer
     @loop = -1
     @loops = Array(Int32).new(@cfg.size, -1)
     @du = KeptTables.uses(@fn)
+    @narrow = @mod.target.architecture != "aarch64"
   end
 
   # The product, read by `sides[0]`, and the sums and differences on top of it while each reads the one below alone.
@@ -151,6 +155,7 @@ class Reducer
     top.insts.each do |phi|
       break unless phi.op == Op::Phi
       next unless phi.type.int? && phi.args.size == 2
+      next unless phi.type.bits == 64 || @narrow # reduce-narrow
       back = phi.targets[0] == last ? 0 : 1
       next unless phi.targets[back] == last && phi.targets[1 - back] == before
       step = step_of(phi, phi.args[back])

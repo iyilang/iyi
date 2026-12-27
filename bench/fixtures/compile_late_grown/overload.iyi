@@ -1,0 +1,18 @@
+require "./shapes"
+
+alias Wide = Int32 | String
+
+# The side chooses the def, and with it what the block's parameter is.
+def chosen(first : T, others : Array(T), &block : Wide -> String) : String forall T
+  block.call(first)
+end
+
+def chosen(first, others, &block : Int32 -> String) : String
+  block.call(others.size)
+end
+
+def answer(s : Shape, other : Int32 | String) : String
+  chosen(side(s), [other]) { |held| same(held, other) }
+end
+
+[2, "b"].each { |other| shapes.each { |shape| puts answer(shape, other) } }

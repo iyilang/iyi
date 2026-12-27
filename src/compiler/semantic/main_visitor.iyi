@@ -12632,6 +12632,8 @@ pub class MainVisitor < TypeNodeHost
                 saved_proc_handler_direct_exit = @handler_direct_exit
                 saved_proc_handler_inside_ensure = @handler_inside_ensure
                 saved_proc_handler_inside_defer = @handler_inside_defer
+                saved_proc_handler_vars = @handler_vars
+                saved_proc_handler_writes = @handler_writes
                 proc_nexts = [] of Type?
                 @jump_proc = literal_def
                 @jump_block = nil
@@ -12660,6 +12662,9 @@ pub class MainVisitor < TypeNodeHost
                 @handler_direct_exit = false
                 @handler_inside_ensure = false
                 @handler_inside_defer = false
+                # A `defer` around the call holds none of the block's own locals.
+                @handler_vars = [] of LocalTable
+                @handler_writes = [] of Set(String)
                 captured_refusal_mark = @dead_refusal_nodes.size
                 # Hosted types a captured block as a proc literal, with a visitor of its own whose with_scope is nil
                 # (main_visitor.cr visit(ProcLiteral)): a with ... yield block around it lends it no scope.
@@ -12718,6 +12723,8 @@ pub class MainVisitor < TypeNodeHost
                 @handler_direct_exit = saved_proc_handler_direct_exit
                 @handler_inside_ensure = saved_proc_handler_inside_ensure
                 @handler_inside_defer = saved_proc_handler_inside_defer
+                @handler_vars = saved_proc_handler_vars
+                @handler_writes = saved_proc_handler_writes
                 @vars = saved_vars
                 @untyped_locals = saved_untyped
                 record_closure_typing(blk, block_body, saved_vars, captured_read_mark, captured_refusals, captured_undo)

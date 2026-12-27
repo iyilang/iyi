@@ -661,6 +661,10 @@
   another one imports, `@@shape = Square.new` was kept and
   `@@shape.sides` still called the method of `Shape`. One declared with an
   alias of a generic type, `@@table : Table`, was refused.
+- **A kept block's own local is no local of the method behind a `defer`
+  (self-hosted compiler).** With `defer once { ... }` before
+  `kept { x = 1 }`, a later `once { x = "s" }` set the method's `x`, and
+  `puts x.inspect` printed `"s"` for a local nothing had set.
 
 ### Removed
 

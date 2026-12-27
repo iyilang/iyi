@@ -377,6 +377,10 @@ pub class ClosureFrame
             @refusal ||= narrowing_refusal(name, whole, off)
           end
         end
+        # A read of the scope can find it unassigned where only cleanups close over it: its slot needs the room (held_types).
+        if !binding.variable.type.nilable? && binding.reads_seen.any? { |seen| seen[1].nilable? }
+          binding.variable.type = TypeMerge.combined_union_of(program, [binding.variable.type, program.nil_type] of Type)
+        end
       end
       if @refusal.nil? && !binding.hinted.empty? && !hints_hold?(binding)
         @refusal = "not ported: variable '#{name}' was typed as the union of its assignments at a read or assignment hosted does not bind to its closured MetaVar (hosted check_mutably_closured)"
@@ -855,6 +859,15 @@ pub class ClosureWalk < Visitor
     @facts.leave_region
     @h_while = saved_while
     @h_block = saved_block
+    false
+  end
+
+  # The names an `unless` tells apart by the order of its branches (MainVisitor#text_order_told?).
+  def visit(node : If) : Bool
+    return true unless @visitor.else_first.has_key?(node)
+    node.cond.accept(self)
+    node.else.accept(self)
+    node.then.accept(self)
     false
   end
 

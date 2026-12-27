@@ -587,7 +587,7 @@ end
 pub class DeclaredWrites < Visitor
   getter declared : Array(String) = [] of String
   # The names written, in the order they were met: few lists declare a local, so the set is made when one asks.
-  @writes : Array(String) = [] of String
+  getter writes : Array(String) = [] of String
   @written : Set(String) = Set(String).new
   @gathered : Int32 = 0
   # A declaration with a value a macro's write widened in an earlier typing (ClosuredHints#declared).
@@ -642,6 +642,41 @@ pub class DeclaredWrites < Visitor
       @gathered = @gathered + 1
     end
     @written.includes?(name)
+  end
+end
+
+# What the body of a block or a proc literal writes, for the locals an earlier branch set (MainVisitor#hold_unset). A macro call in
+# it may write any.
+class BranchWrites < DeclaredWrites
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    super
+    @macros = true if node.is_a?(Call) && @visitor.names_macro?(node)
+    true
+  end
+end
+
+# What the blocks and proc literals of a tree write, not the tree itself.
+class InnerWrites < Visitor
+  getter names : BranchWrites
+
+  def initialize(visitor : MainVisitor)
+    @names = BranchWrites.new(visitor)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if node.is_a?(Block)
+      node.body.accept(@names)
+      return false
+    elsif node.is_a?(ProcLiteral)
+      node.def.body.accept(@names)
+      return false
+    end
+    # What a macro writes can have a block in it.
+    @names.visit_any(node) if node.is_a?(Call)
+    true
   end
 end
 
@@ -1048,6 +1083,21 @@ pub class LocalStorage
   getter declared : Hash(String, DeclaredLocal)
 
   def initialize(@unions : LocalTable, @nil_candidates : Set(String), @nil_resets : Set(String), @declared : Hash(String, DeclaredLocal))
+  end
+end
+
+# What a branch of an `if` leaves (MainVisitor#type_branch).
+struct BranchEnd
+  getter vars : LocalTable
+  getter untyped : Hash(String, String)
+  getter filters : TypeFilters?
+  getter unreachable : Bool
+  # The branch ends the flow, or its condition leaves it none (*dead*).
+  getter ended : Bool
+  getter dead : Bool
+  getter frame : RebindFrame
+
+  def initialize(@vars : LocalTable, @untyped : Hash(String, String), @filters : TypeFilters?, @unreachable : Bool, @ended : Bool, @dead : Bool, @frame : RebindFrame)
   end
 end
 
@@ -5744,6 +5794,41 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # A name is a local of this scope from its first assignment in the text on, whatever branch that stands in: a block or a proc
+  # whose *body* writes one that an earlier branch alone has set writes that one. It holds nil here, as its slot does, or in a
+  # `while` what an earlier turn left.
+  def hold_unset(body : ASTNode, own : Block?) : Nil
+    names = @vars.unset
+    return if names.nil?
+    writes : BranchWrites? = nil
+    names.each do |name|
+      next if @vars.has_key?(name) || @untyped_locals.has_key?(name) || (own && own.declares?(name))
+      if writes.nil?
+        writes = BranchWrites.new(self)
+        body.accept(writes)
+      end
+      next unless writes.macros || writes.written?(name) || writes.declared.includes?(name)
+      held = give_type(@var_unions, name, @program.nil_type)
+      @vars[name] = @jump_whiles.empty? ? @program.nil_type : held
+      merge_nil_if_read(name)
+      @nil_resets.add(name)
+    end
+    nil
+  end
+
+  # Whether *call* may be a macro's.
+  def names_macro?(call : Call) : Bool
+    owner = @scope || @current_type
+    if obj = call.obj
+      return false unless obj.is_a?(Path)
+      type = @program.lookup_type_path?(obj, @current_type)
+      return false if type.nil?
+      owner = type
+    end
+    found = macros_of_call(call, call.name, owner)
+    found.nil? ? false : !found.empty?
+  end
+
   # The written type of local `name` in the storage being typed (hosted MetaVar#freeze_type), routed as
   # merge_var_union routes the storage.
   def declared_local(name : String) : DeclaredLocal?
@@ -7553,6 +7638,8 @@ pub class MainVisitor < TypeNodeHost
         note_rebind(name)
       end
     end
+    merged_vars.note_unset(then_vars)
+    merged_vars.note_unset(else_vars)
     @vars = merged_vars
     @untyped_locals = merged_untyped
     nil
@@ -7710,6 +7797,7 @@ pub class MainVisitor < TypeNodeHost
     tree = @expansions[node]?
     if tree.nil?
       tree = If.new(node.cond, node.else, node.then).at(node)
+      tree.else_first = true
       @expansions[node] = tree
     end
     tree.accept(self)
@@ -7730,65 +7818,35 @@ pub class MainVisitor < TypeNodeHost
     cond_type_filters = @type_filters
 
     note_cleanup_swap
-    @vars = cond_vars.dup
-    @untyped_locals = cond_untyped.dup
-    @type_filters = nil
-    @unreachable = false
-    @narrowed_out = false
     cleanup_entries = @cleanup_entries
     cleanup_mark = @cleanup_renewed.size
-    filter_vars(cond_type_filters)
-    then_dead = @narrowed_out
-    note_ruled_out(node.then, then_dead)
-    then_frame = open_branch_frame(cond_type_filters, false)
-    node.then = splice_def_body(node.then)
     # Hosted cleanup_transformer.cr:2481-2537: the branch a condition the cleanup knows never takes is not walked.
     truth = cleanup_truth(node.cond)
     if truth == 0 && (cond_type = type_of?(node.cond)) && cond_type.nil_type?
       truth = -1
     end
-    then_mark = @dead_refusal_nodes.size
-    @dead_depth = @dead_depth + 1 if then_dead
-    @inert_depth = @inert_depth + 1 if truth < 0
-    @flow_dead = false
-    node.then.accept(self)
-    then_ended = then_dead || ended_dead?(node.then)
-    @inert_depth = @inert_depth - 1 if truth < 0
-    @dead_depth = @dead_depth - 1 if then_dead
-    # Hosted types a narrowed-out branch all the same: what it refused on typed values (`1.nope`, a typed
-    # `f.call("s")`) is the program's; what depends on the narrowed-out variable has no type and refused nothing.
-    surface_dead_refusals(then_mark) if then_dead
-    @rebind_frames.pop
-    then_vars = @vars
-    then_untyped = @untyped_locals
-    then_type_filters = @type_filters
-    then_unreachable = @unreachable
-
-    @vars = cond_vars.dup
-    @untyped_locals = cond_untyped.dup
-    @type_filters = nil
-    @unreachable = false
-    @narrowed_out = false
-    @cleanup_entries = cleanup_entries
-    filter_vars(TypeFilters.invert(cond_type_filters))
-    else_dead = @narrowed_out
-    note_ruled_out(node.else, else_dead)
-    else_frame = open_branch_frame(cond_type_filters, true)
-    node.else = splice_def_body(node.else)
-    else_mark = @dead_refusal_nodes.size
-    @dead_depth = @dead_depth + 1 if else_dead
-    @inert_depth = @inert_depth + 1 if truth > 0
-    @flow_dead = false
-    node.else.accept(self)
-    else_ended = else_dead || ended_dead?(node.else)
-    @inert_depth = @inert_depth - 1 if truth > 0
-    @dead_depth = @dead_depth - 1 if else_dead
-    surface_dead_refusals(else_mark) if else_dead
-    @rebind_frames.pop
-    else_vars = @vars
-    else_untyped = @untyped_locals
-    else_type_filters = @type_filters
-    else_unreachable = @unreachable
+    if node.else_first && text_order_told?(node)
+      @else_first[node] = true
+      else_end = type_branch(node, true, truth > 0, cond_vars, cond_untyped, cond_type_filters, cleanup_entries, nil)
+      then_end = type_branch(node, false, truth < 0, cond_vars, cond_untyped, cond_type_filters, cleanup_entries, else_end)
+    else
+      then_end = type_branch(node, false, truth < 0, cond_vars, cond_untyped, cond_type_filters, cleanup_entries, nil)
+      else_end = type_branch(node, true, truth > 0, cond_vars, cond_untyped, cond_type_filters, cleanup_entries, then_end)
+    end
+    then_vars = then_end.vars
+    then_untyped = then_end.untyped
+    then_type_filters = then_end.filters
+    then_unreachable = then_end.unreachable
+    then_ended = then_end.ended
+    then_dead = then_end.dead
+    then_frame = then_end.frame
+    else_vars = else_end.vars
+    else_untyped = else_end.untyped
+    else_type_filters = else_end.filters
+    else_unreachable = else_end.unreachable
+    else_ended = else_end.ended
+    else_dead = else_end.dead
+    else_frame = else_end.frame
 
     # The names the then branch has and what the two sides leave the variables the left one tested, asked before the merge is
     # written into the branch's table.
@@ -7845,6 +7903,58 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, else_type)
     end
     false
+  end
+
+  # Types a branch of *node*: the else for *negative*, one the cleanup never walks for *ruled*. *before* is the branch that stands
+  # before it in the text.
+  private def type_branch(node : If, negative : Bool, ruled : Bool, cond_vars : LocalTable, cond_untyped : Hash(String, String), filters : TypeFilters?, cleanup_entries : Array(String), before : BranchEnd?) : BranchEnd
+    @vars = cond_vars.dup
+    if before
+      @vars.note_unset(before.vars)
+      before.untyped.each_key { |name| @vars.add_unset(name) unless cond_untyped.has_key?(name) }
+    end
+    @untyped_locals = cond_untyped.dup
+    @type_filters = nil
+    @unreachable = false
+    @narrowed_out = false
+    @cleanup_entries = cleanup_entries
+    filter_vars(negative ? TypeFilters.invert(filters) : filters)
+    dead = @narrowed_out
+    branch = negative ? node.else : node.then
+    note_ruled_out(branch, dead)
+    frame = open_branch_frame(filters, negative)
+    branch = splice_def_body(branch)
+    if negative
+      node.else = branch
+    else
+      node.then = branch
+    end
+    mark = @dead_refusal_nodes.size
+    @dead_depth = @dead_depth + 1 if dead
+    @inert_depth = @inert_depth + 1 if ruled
+    @flow_dead = false
+    branch.accept(self)
+    ended = dead || ended_dead?(branch)
+    @inert_depth = @inert_depth - 1 if ruled
+    @dead_depth = @dead_depth - 1 if dead
+    # Hosted types a narrowed-out branch all the same: what it refused on typed values (`1.nope`, a typed
+    # `f.call("s")`) is the program's; what depends on the narrowed-out variable has no type and refused nothing.
+    surface_dead_refusals(mark) if dead
+    @rebind_frames.pop
+    BranchEnd.new(@vars, @untyped_locals, @type_filters, @unreachable, ended, dead, frame)
+  end
+
+  # The `unless`es whose branches are typed in the order they are written in (text_order_told?), for the closure walk.
+  property else_first : NodeMap(Bool) = NodeMap(Bool).new
+
+  # Whether the order of the branches of *node* tells whose a local is: a block or a proc in one writes a name that is not there
+  # before. The others are typed as hosted types them, the `else` first.
+  private def text_order_told?(node : If) : Bool
+    return false if node.then.is_a?(Nop) || node.else.is_a?(Nop)
+    writes = InnerWrites.new(self)
+    node.then.accept(writes)
+    node.else.accept(writes)
+    writes.names.macros || writes.names.writes.any? { |name| !@vars.has_key?(name) }
   end
 
   # Whether *branch*, which ends the flow, gives an `if` none of its variables' types: one with a type of its own still does
@@ -7974,6 +8084,7 @@ pub class MainVisitor < TypeNodeHost
         merge_nil_if_read(name)
       end
     end
+    after_while.note_unset(body_vars)
     @vars = after_while
     nil
   end
@@ -8350,6 +8461,7 @@ pub class MainVisitor < TypeNodeHost
       # what read it. A type kept only for want of a falsy member is then gone before the next variable is bound to it.
       one_by_one = @kept_unfalsy && pass <= SHRINKING_PASSES
       next_vars = LocalTable.new
+      next_vars.unset = before_cond_vars_copy.unset
       pass_start_vars.each do |name, start_t|
         if end_t = body_vars[name]?
           if end_t != start_t && !(one_by_one && changed)
@@ -15267,6 +15379,9 @@ pub class MainVisitor < TypeNodeHost
     end
     return replace_call_splats(node) if call_needs_splat_expansion?(node)
     note_rebind_all if node.block || node.block_arg
+    if (block = node.block) && !@vars.unset.nil?
+      hold_unset(block.body, block)
+    end
 
     saved_call_ntf = @needs_type_filters
     @needs_type_filters = 0
@@ -17467,6 +17582,7 @@ pub class MainVisitor < TypeNodeHost
   # declared return type, or else the body's type. Not ported: the closure analysis, the Proc argument
   # check, and force_nil.
   def visit(node : ProcLiteral) : Bool
+    hold_unset(node.def.body, nil) unless @vars.unset.nil?
     if type_of?(node)
       made = @speculation.captured[node]?
       return false if made.nil?
@@ -17958,6 +18074,7 @@ pub class MainVisitor < TypeNodeHost
     inner.def_nil_resets = @def_nil_resets
     inner.def_free_types = @def_free_types
     inner.defer_reads = @defer_reads
+    inner.else_first = @else_first
     inner.untyped_locals = Hash(String, String).new
     inner.fun_inline_file = @fun_inline_file
     inner.initialize_assigned = @initialize_assigned

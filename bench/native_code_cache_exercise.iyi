@@ -310,7 +310,9 @@ def borrowed(base : String, dir : String) : Nil
   fail("the first build found #{found} of #{whole} functions in the newest pack of its kind, not 1") unless found == 1
   made, found = over(text, base, File.join(dir, "code-win-second"))
   fail("the first build found #{found} of #{whole} functions in the pack of the same module") unless found == whole
-  fail("the pack of another program was taken for the program's own") unless File.exists?(File.join(dir, "code-win-second"))
+  File.delete(File.join(dir, "code-win-newest"))
+  made, found = over(text, base, File.join(dir, "code-win-second"))
+  fail("the program's own pack has #{found} of its #{whole} functions") unless found == whole
   print "borrowed ok\n"
 end
 

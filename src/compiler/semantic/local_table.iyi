@@ -282,9 +282,15 @@ pub class LocalTable
     true
   end
 
-  # Whether both are copies of one table neither was written since.
+  # Whether both are copies of one table neither was written since. Every list a table holds is asked for: what a branch says of its
+  # names beside their types is no less a change.
   def same_table?(other : LocalTable) : Bool
-    @names.object_id == other.names_id && @types.object_id == other.types_id
+    @names.object_id == other.names_id && @types.object_id == other.types_id && same_list?(@unset, other.unset)
+  end
+
+  private def same_list?(one : Array(String)?, other : Array(String)?) : Bool
+    return other.nil? if one.nil?
+    other ? one.object_id == other.object_id : false
   end
 
   protected def names_id : UInt64

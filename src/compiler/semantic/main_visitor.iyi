@@ -7778,8 +7778,6 @@ pub class MainVisitor < TypeNodeHost
     # the `if` around this one (note_rebind), unless a loop or a block made it one there already.
     told = @rebind_frames.empty? || @rebind_frames[-1].all
     if (told || (then_frame.quiet? && else_frame.quiet?)) && then_vars.same_table?(cond_vars) && else_vars.same_table?(cond_vars) && then_untyped.empty? && else_untyped.empty?
-      # A branch that ends may have set a name all the same: the text goes on behind it. The table has the then branch's.
-      then_vars.note_unset(else_vars)
       @vars = then_vars
       @untyped_locals = merged_untyped
       return nil

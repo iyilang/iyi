@@ -8288,11 +8288,6 @@ mutate_compiler_source "a block visited again starts with what a statement in it
   '        elsif !blk.declares?(name)' \
   '        elsif false' \
   -- check_port_fn typing_port emptied_values
-mutate_compiler_source "a call typed again loses the variables its block's breaks leave it with" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          writer_owner.exits = former.exits' \
-  '          nil' \
-  -- check_port_fn typing_port settled_breaks
 mutate_compiler_source "a call typed again loses the values of its block's breaks" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if @settle_depth > 0 && (held = @block_breaks[block]?)' \

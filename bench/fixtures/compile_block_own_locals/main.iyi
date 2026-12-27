@@ -357,3 +357,26 @@ def of_a_parameter(k : Int32) : Nil
 end
 
 of_a_parameter(1)
+
+# The same where the variable around them had its value from a branch: its reads are typed once more.
+def of_a_parameter_after_a_branch(k : Int32, a) : Nil
+  c = 1
+  a ||= 1
+  held do |q|
+    set = -> {
+      a = "s"
+      nil
+    }
+    puts a.inspect
+    twice do |c|
+      once do |a|
+        puts c.inspect
+        c = "t"
+      end
+    end
+    set.call
+  end
+  puts a.inspect, c.inspect
+end
+
+of_a_parameter_after_a_branch(1, nil)

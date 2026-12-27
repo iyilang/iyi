@@ -120,7 +120,7 @@ src/compiler/ir/opt/analysis.iyi 164
 src/compiler/ir/opt/barrier.iyi 105
 src/compiler/ir/opt/callgraph.iyi 27
 src/compiler/ir/opt/cfg_simplify.iyi 78
-src/compiler/ir/opt/cse.iyi 133
+src/compiler/ir/opt/cse.iyi 135
 src/compiler/ir/opt/dce.iyi 20
 src/compiler/ir/opt/deadfn.iyi 21
 src/compiler/ir/opt/edit.iyi 44
@@ -265,7 +265,7 @@ src/compiler/native/aarch64/asm.iyi 73
 # file shrank: the file holds 56 nodes and every one matches; this row was 65 while the file held more
 src/compiler/native/aarch64/encode.iyi 58
 src/compiler/native/aarch64/fold.iyi 19
-src/compiler/native/aarch64/isel.iyi 242
+src/compiler/native/aarch64/isel.iyi 244
 src/compiler/native/aarch64/opcodes.iyi 9
 src/compiler/native/aarch64/peephole.iyi 6
 src/compiler/native/aarch64/regs.iyi 36

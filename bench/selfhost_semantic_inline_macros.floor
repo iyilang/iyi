@@ -125,7 +125,7 @@ src/compiler/ir/opt/analysis.iyi 103
 src/compiler/ir/opt/barrier.iyi 79
 src/compiler/ir/opt/callgraph.iyi 13
 src/compiler/ir/opt/cfg_simplify.iyi 56
-src/compiler/ir/opt/cse.iyi 105
+src/compiler/ir/opt/cse.iyi 107
 src/compiler/ir/opt/dce.iyi 2
 src/compiler/ir/opt/deadfn.iyi 9
 # file shrank: the file holds 23 declarations and every one agrees; this row was 24 while the file held more
@@ -271,7 +271,7 @@ src/compiler/native/aarch64/asm.iyi 69
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
 src/compiler/native/aarch64/encode.iyi 46
 src/compiler/native/aarch64/fold.iyi 15
-src/compiler/native/aarch64/isel.iyi 212
+src/compiler/native/aarch64/isel.iyi 214
 src/compiler/native/aarch64/opcodes.iyi 6
 src/compiler/native/aarch64/peephole.iyi 3
 src/compiler/native/aarch64/regs.iyi 37

@@ -5768,6 +5768,9 @@ class IyiWorkers
   # times that happened (`IyiStat::OWES`).
   @@launched : Int64 = 0_i64
   @@owed : Int64 = 0_i64
+  # What the worker `grow` starts waits in: its poller, its doorbell above
+  # it from bit 32; 0 once taken.
+  @@waits_in : Int64 = 0_i64
   @[UnsafeReach("the pool's inject queue, written under IyiSchedLock; every IyiFiber is born in the shared heap")]
   @@inject_head : IyiFiber?
   @[UnsafeReach("the pool's inject queue, written under IyiSchedLock; every IyiFiber is born in the shared heap")]
@@ -5998,13 +6001,16 @@ class IyiWorkers
   # is, a wait in the poller here, on this stack - the one stack on this
   # thread no other worker can resume. A switch back here is how a fiber
   # that parked with nothing after it gives the worker back.
-  # *port* and *bell* are the poller and the doorbell `grow` made for it;
-  # the first worker (`start`) makes its own.
-  @[Effect(:scheduler)]; def self.work(port : Int64 = 0_i64, bell : Int64 = 0_i64) : Nil
+  # It takes the poller and the doorbell `grow` made; the first worker
+  # (`start`) finds none and makes its own.
+  @[Effect(:scheduler)]; def self.work : Nil
     {% if !flag?(:gc_none) && !flag?(:gc_boehm) %}
       st = IyiScheduler.state
-      st.pollfd = port if port > 0
-      st.wake_fd = bell if bell > 0
+      waits_in = word(pointerof(@@waits_in)).value.swap(0_i64)
+      if waits_in != 0
+        st.pollfd = waits_in & 0xffffffff_i64
+        st.wake_fd = waits_in >> 32
+      end
       root = IyiScheduler.current
       st.make_ring
       # Where the monitor raises this worker's preemption word: its own
@@ -6487,10 +6493,12 @@ class IyiWorkers
     # goes on with the workers it has, and the next push that finds none
     # idle asks again. Made by the worker as it first went idle, the
     # refusal was a panic that ended the server.
-    port = 0_i64
-    bell = 0_i64
+    #
+    # Left in a class variable, not captured: the token, which the new
+    # worker holds until its first look, lets one at a time come up.
     {% unless flag?(:win32) %}
       port = IyiScheduler.new_poller
+      bell = 0_i64
       {% if flag?(:linux) %}
         if port >= 0
           bell = IyiScheduler.new_doorbell(port)
@@ -6504,9 +6512,12 @@ class IyiWorkers
         word(pointerof(@@spinning)).value.sub(1_i64)
         return
       end
+      word(pointerof(@@waits_in)).value.set(port | bell << 32)
     {% end %}
     word(pointerof(@@launched)).value.add(1_i64)
-    IyiThread.start { IyiWorkers.work(port, bell) }
+    # No captures: their closure is allocated as `grow` is entered, before
+    # its checks, on the monitor's thread too, which no stop knows.
+    IyiThread.start { IyiWorkers.work }
   end
 
   # Whether the runtime's lock is free, waited for up to 100 us: another

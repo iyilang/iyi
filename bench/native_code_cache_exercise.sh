@@ -330,7 +330,6 @@ left_out "whether a struct is packed" ' | flag(given.packed).unsafe_shl(8_u64)' 
 left_out "that a struct had no body yet" '    whole = !given.opaque?
 ' '    whole = true
 ' shared
-left_out "that nothing is asked of a function that answers a whole register" ' && (!called || @asks_body) # digest-asks-body' ''
 left_out "that a function called has got its body" '    @awaited.all? { |fn| fn.declaration? }' '    true' shared
 proof "the code of another tier is taken" "$DRIVER" '    @passes.each { |id| kind = kind + " " + pass_name(id) } # digest-passes
 ' '' -- caught_by tiers

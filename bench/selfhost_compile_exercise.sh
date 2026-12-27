@@ -993,6 +993,10 @@ tuple_hierarchy_port() {
 imported_class_var_port() {
   prelude_port imported_class_var "$REPO/bench/fixtures/compile_imported_class_var" main.iyi
 }
+# What a kept block of a generic class answers, with a class as a generic's argument.
+bound_arguments_port() {
+  prelude_port bound_arguments "$REPO/bench/fixtures/compile_bound_arguments" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3048,6 +3052,15 @@ if prelude_shipped imported_class_var "$REPO/bench/fixtures/compile_imported_cla
   echo "  compile_imported_class_var: identical stdout ($(tr -d '\r' < "$WORK/out_cr_imported_class_var.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_imported_class_var diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped bound_arguments "$REPO/bench/fixtures/compile_bound_arguments" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_bound_arguments.txt")" = "$(printf '4\n4\n4\n4\n3\n4\n4')" ] \
+   && bound_arguments_port; then
+  echo "  compile_bound_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_bound_arguments.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_bound_arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6491,6 +6504,12 @@ mutate_compiler_source "a class variable of an imported file is the alias it is 
   '      resolved = declared_ivar_type?(dc.restriction, dc.owner, true) || lookup_type_node(dc.restriction, dc.owner)' \
   '      resolved = lookup_type_node(dc.restriction, dc.owner)' \
   -- check_port_fn imported_class_var_port
+mutate_compiler_source "a class that is a generic's argument in a generic class's def is that class alone" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '            # Held as its virtual type, as the same text outside a generic def is.
+            args << TypeQueries.virtual_type(arg.as(Type))' \
+  '            args << arg.as(Type)' \
+  -- check_port_fn bound_arguments_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

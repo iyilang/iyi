@@ -1583,9 +1583,15 @@ prove_mutation "the host's flags come from a compile-time triple of another targ
   -- check_host_triple_still_matches || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "skip_file does not stop the expansion" "$INTERP" \
-  "@skipped = true" \
-  "@skipped = false" \
+prove_mutation "a skip_file with parentheses does not stop the expansion" "$INTERP" \
+  $'    if name == "skip_file"\n      @skipped = true' \
+  $'    if name == "skip_file"\n      @skipped = false' \
+  -- check_macros_still_match || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
+prove_mutation "a bare skip_file does not stop the expansion" "$INTERP" \
+  $'      if v.name == "skip_file"\n        @skipped = true' \
+  $'      if v.name == "skip_file"\n        @skipped = false' \
   -- check_macros_still_match || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

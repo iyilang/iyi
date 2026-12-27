@@ -110,6 +110,7 @@ def deep(n : Int32) : Tuple(Shape, Int32)
   return deep(n - 1) if n > 2
   {Square.new, n}
 end
+
 puts deep(0)[0].sides, deep(1)[0].sides, deep(4)[0].sides
 
 # Two arrays, told apart as the program runs.
@@ -127,3 +128,39 @@ end
 
 lists = some == 1 ? [{Named.new, 1}] : [{(some == 0 ? Other.new : Named.new), 1}]
 puts lists, [{Shape.new, 1}].class == [{Square.new, 1}, {Shape.new, 2}].class
+
+# A union that holds the one takes the other from a union that holds nil too, and a call finds the type it holds.
+struct Nil
+  def told : String
+    "nil"
+  end
+end
+
+struct Tuple
+  def told : String
+    self[0].to_s
+  end
+end
+
+def held(k : Int32) : Nil
+  wide = {(k > 5 ? Named.new : Other.new), 1} if k > 0
+  one = k == 0 ? {Named.new, 1} : wide
+  puts one.told, one.nil?
+  puts wide.told
+end
+
+held(0)
+held(1)
+
+def pick(k : Int32)
+  k == 0 ? {a: Named.new} : k == 1 ? {a: (k > 5 ? Named.new : Other.new)} : k
+end
+
+3.times do |k|
+  got = pick(k)
+  case got
+  when NamedTuple(a: Named) then puts got[:a]
+  when Int32                then puts got
+  else                           puts "neither"
+  end
+end

@@ -1554,7 +1554,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals"
+TYPING_FIXTURES="class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -2997,7 +2997,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt")" = "$(printf '3\n3\n3\n4\n4\n4\nTuple(Shape, Int32)\n3\n4\nshape\nsquare\n3\n4\n4\n4\n(Array(Tuple(Shape, Int32)) | Array(Tuple(Shape, Int32)))\n3\n3\n4\n4\n3\n4\n3\n4\n4\n4\n3\n4\n4\n[{other, 1}]\nfalse')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt")" = "$(printf '3\n3\n3\n4\n4\n4\nTuple(Shape, Int32)\n3\n4\nshape\nsquare\n3\n4\n4\n4\n(Array(Tuple(Shape, Int32)) | Array(Tuple(Shape, Int32)))\n3\n3\n4\n4\n3\n4\n3\n4\n4\n4\n3\n4\n4\n[{other, 1}]\nfalse\nnamed\nfalse\nnil\nother\nfalse\nother\nnamed\nother\n2')" ] \
    && tuple_hierarchy_port; then
   echo "  compile_tuple_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt" | tr '\n' ' '))"
 else
@@ -6415,9 +6415,14 @@ mutate_compiler_source "two tuples that print alike are one to a closure and to 
   $'    marks = hierarchy_marks(false)\n    marks.empty? ? full_name : full_name + marks' \
   '    full_name' \
   -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "a union that holds a tuple of a class is copied where it holds one of the hierarchy" \
+  "$REPO/src/compiler/types/indirection.iyi" \
+  '    type.flow_name == other.flow_name' \
+  '    true' \
+  -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "two types that print alike have one type id" \
   "$REPO/src/compiler/lower/type_id.iyi" \
-  $'    end\n    type.exact_name\n' \
+  $'    end\n    type.flow_name\n' \
   $'    end\n    type.full_name\n' \
   -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "two tuples that print alike are one type to a variable" \
@@ -8348,6 +8353,13 @@ mutate_compiler_source "a parameter the block of a yield writes binds the instan
   '        tables << (own && own[arg.name]? != type_of?(arg) ? {arg.name, own} : nil)' \
   '        tables << nil' \
   -- check_port_fn typing_port block_own_locals
+mutate_compiler_source "a write made again is none where its type is there already" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        note_settle_entry(types, write.name)
+        types[write.name] = now' \
+  '        note_settle_entry(types, write.name) if now.nil? || now.as(Type) != value
+        types[write.name] = now' \
+  -- check_port_fn typing_port writes_made_again
 mutate_compiler_source "a captured local keeps every type an assignment had while the others were typed" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      given = program.type_merge(before, type) if @version >= REPLACES' \

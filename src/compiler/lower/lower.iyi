@@ -45,7 +45,7 @@ import compiler/lower/typer::{LowerTyper, passed_by_value?}
 import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar, LowerContext, LowerVars}
-import compiler/lower/locals::{preallocate_locals}
+import compiler/lower/locals::{check_slot, preallocate_locals}
 import compiler/lower/helpers::{abi_name, float_constant, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
@@ -1132,7 +1132,7 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
       # The pointer reads and writes the slot by its element type, which must be the slot's own.
       if (typed = low.analysed.type_of?(node)) && typed.is_a?(PointerInstanceType)
         element = typed.as(PointerInstanceType).element_type
-        if element.full_name != var.as(LowerVar).type.full_name
+        if !TypeIndirection.one_form?(element, var.as(LowerVar).type)
           refuse_port("lower: pointerof(#{exp.as(Var).name}) is typed over #{element.full_name}, and the variable is stored as #{var.as(LowerVar).type.full_name}: the union of all its assignments (hosted main_visitor.cr: pointerof_var) was not found")
         end
       end
@@ -1413,6 +1413,7 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     low.last = nil
     return
   end
+  check_slot(node, v.type, read_type.as(Type), false) unless v.already_loaded
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
 end
 
@@ -1489,7 +1490,8 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
   end
   var = low.current_context.vars[target.name]?
   v_var = var.as(LowerVar)
-  if v_var.closure_slot || v_var.type.full_name != vt.full_name || low.typer.passed_indirectly?(vt)
+  check_slot(target, v_var.type, vt, true)
+  if v_var.closure_slot || !TypeIndirection.one_form?(v_var.type, vt) || low.typer.passed_indirectly?(vt)
     # A value of another type than the variable goes through the casts slice (the hosted upcast into a union), and a
     # value passed indirectly is copied from memory to memory there (hosted store_value), which names one that
     # arrives in no memory.
@@ -1518,7 +1520,7 @@ pub def codegen_instance_var_assign(low : Lowerer, node : Assign, address : Bool
   value : Value? = nil
   if node.value.is_a?(Var)
     if slot = low.current_context.vars[node.value.as(Var).name]?
-      if !slot.already_loaded && passed_by_value?(slot.type) && slot.type.full_name == value_type.as(Type).full_name
+      if !slot.already_loaded && passed_by_value?(slot.type) && TypeIndirection.one_form?(slot.type, value_type.as(Type))
         # Hosted request_value keeps a by-value local's address. The field store
         # loads it only after computing the destination and its union tag.
         value = slot.pointer
@@ -1778,7 +1780,7 @@ def codegen_folded_branch(low : Lowerer, node : ASTNode, branch : ASTNode, addre
   return if merged.nil? || bt.nil?
   m = merged.as(Type)
   b = bt.as(Type)
-  return if b.full_name == m.full_name || b.is_a?(NoReturnType)
+  return if TypeIndirection.one_form?(b, m) || b.is_a?(NoReturnType)
   # Hosted upcast has no rule that keeps a value of a type outside the `if`'s: upcast_distinct converts it or
   # raises "BUG: trying to upcast" (cast.cr:694-696). Neither is skipped silently here.
   unless b.implements?(m)
@@ -1895,7 +1897,7 @@ pub def branch_value(low : Lowerer, phi : LowerPhi, branch : ASTNode, merged : T
   if phi.needs_value && !union_join && !merged.nil? && !at_terminator?(low) && !low.last.nil?
     bt = low.analysed.type_of?(branch)
     m = merged.as(Type)
-    if !bt.nil? && bt.as(Type).full_name != m.full_name
+    if !bt.nil? && !TypeIndirection.one_form?(bt.as(Type), m)
       phi.add(low, upcast(low, low.last.as(Value), bt.as(Type), m), last)
       return
     end
@@ -2293,7 +2295,7 @@ end
 def eval_cast_operand(low : Lowerer, obj : ASTNode, obj_type : Type, address : Bool = false) : Value?
   if obj.is_a?(Var) && passed_by_value?(obj_type)
     if lv = low.current_context.vars[obj.as(Var).name]?
-      if !lv.already_loaded && TypeIndirection.remove_indirection(lv.type).full_name == obj_type.full_name
+      if !lv.already_loaded && TypeIndirection.one_form?(TypeIndirection.remove_indirection(lv.type), obj_type)
         return lv.pointer
       end
     end
@@ -2354,14 +2356,14 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
   raise "BUG: Cast node has no analysed type (hosted codegen.cr: visit(Cast))" if res_t.nil?
   resulting_type = TypeIndirection.remove_indirection(res_t.as(Type))
   if node.upcast
-    if resulting_type.is_a?(MixedUnionType) && obj_type.full_name != resulting_type.full_name
+    if resulting_type.is_a?(MixedUnionType) && !TypeIndirection.one_form?(obj_type, resulting_type)
       low.last = union_temp(low, resulting_type, obj_type, last_value)
       return
     end
     low.last = upcast(low, last_value, obj_type, resulting_type)
     return
   end
-  if obj_type.full_name != resulting_type.full_name
+  if !TypeIndirection.one_form?(obj_type, resulting_type)
     down_value = last_value
     if mixed_union_type?(obj_type)
       down_value = pointer_of_value(low, node.obj, last_value, obj_type)
@@ -2414,7 +2416,7 @@ pub def codegen_nilable_cast(low : Lowerer, node : NilableCast) : Nil
   result_t = node.upcast ? to_raw.as(Type) : filtered.as(Type)
   if !node.upcast
     found = TypeIntersect.union_or_nil(low.analysed.program, [TypeQueries.virtual_type(result_t), nil_t] of Type)
-    result_t = to_raw.as(Type) if found.as(Type).full_name != res_t.as(Type).full_name
+    result_t = to_raw.as(Type) if !TypeIndirection.one_form?(found.as(Type), res_t.as(Type))
   end
   non_nilable_type = TypeIndirection.remove_indirection(TypeQueries.virtual_type(result_t))
 
@@ -2423,7 +2425,7 @@ pub def codegen_nilable_cast(low : Lowerer, node : NilableCast) : Nil
     low.last = upcast(low, mid, non_nilable_type, resulting_type)
     return
   end
-  if obj_type.full_name != non_nilable_type.full_name
+  if !TypeIndirection.one_form?(obj_type, non_nilable_type)
     down_source = last_value
     if mixed_union_type?(obj_type)
       down_source = pointer_of_value(low, node.obj, last_value, obj_type)

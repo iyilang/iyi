@@ -908,7 +908,7 @@ body_prove prove_mutation "a symbol literal matches a parameter that is an enum 
   $'      return target.is_a?(EnumType) && !target.as(EnumType).find_member(node.as(SymbolLiteral).value).nil?' \
   $'      return false' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol passed to an enum parameter is the member of that name" "$REPO/src/compiler/lower/call.iyi" \
-  $'    elsif at.full_name != target_type.full_name && (member = symbol_enum_member_value(low, arg_node, target_type))' \
+  $'    elsif !TypeIndirection.one_form?(at, target_type) && (member = symbol_enum_member_value(low, arg_node, target_type))' \
   $'    elsif false && (member = symbol_enum_member_value(low, arg_node, target_type))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "a symbol passed to an enum parameter of a dispatched call is the member of that name" "$REPO/src/compiler/lower/call.iyi" \
   $'        elsif member = symbol_enum_member_value(low, arguments[i], params[i])' \

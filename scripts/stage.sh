@@ -6,9 +6,10 @@
 # With the library of this checkout, whatever the environment names, and with
 # a cache of its own, so that no code of another compiler's is taken for what
 # BUILDER writes. An empty BUILDER is the release seed.lock names
-# (scripts/seed.sh). With `seed` as the last word, BUILDER compiles with the
-# library it was released with: a release knows its own, and may not know what
-# this checkout's asks of a compiler. The first stage alone is built so.
+# (scripts/seed.sh). With `seed` as the last word, BUILDER compiles a copy of
+# the source without the annotations seed.lock says that release does not
+# know: they tell a compiler of the library and change no code. The first
+# stage alone is built so.
 #
 # IYI_CONFIG_BUILD_COMMIT and SOURCE_DATE_EPOCH are what `iyi version` says,
 # read from Git unless they are set.
@@ -21,13 +22,11 @@ source=$3
 
 # As the compiler takes a path: C:/... on Windows.
 native() { printf '%s\n' "$1"; }
-posix() { printf '%s\n' "$1"; }
 separator=:
 slash=/
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*)
     native() { cygpath -m "$1"; }
-    posix() { cygpath -u "$1"; }
     separator=';'
     slash='\'
     [ -z "$builder" ] || builder=$(cygpath -u "$builder")
@@ -50,21 +49,15 @@ trap 'rm -rf "$place/cache" "$place/tree"' EXIT
 
 library=$(native "$root/src")
 if [ "${4:-}" = seed ]; then
-  # The compiler's sources stand among that library as they stand among this one's: a program's own files are held to
-  # more than the library's, and a program's own directory comes before the library's.
-  library=
-  while IFS= read -r at; do
-    at=$(posix "$at")
-    [ -z "$library" ] && [ -f "$at/iyi/prelude.iyi" ] && library=$at
-  done <<EOF
-$(env -u IYI_PATH -u CRYSTAL_PATH "$builder" env IYI_PATH | tr -d '\r' | tr "$separator" '\n')
-EOF
-  [ -n "$library" ] || { echo "stage.sh: $builder has no library beside it" >&2; exit 1; }
   mkdir -p "$place/tree/src"
-  cp -R "$library/iyi" "$library/std" "$place/tree/src/"
-  (cd src && find compiler -type f \( -name '*.iyi' -o -name '*.ir' \) | tar -cf - -T -) | tar -xf - -C "$place/tree/src"
-  library=$(native "$place/tree/src")
+  (cd src && find iyi std compiler -type f \( -name '*.iyi' -o -name '*.ir' \) | tar -cf - -T -) | tar -xf - -C "$place/tree/src"
   cd "$place/tree"
+  for annotation in $(awk '$1 == "unknown" { print $2 }' "$root/seed.lock"); do
+    grep -rl "@\[$annotation(" src/iyi src/std | while IFS= read -r file; do
+      sed -E "s/@\[$annotation\([^]]*\)\];? ?//g" "$file" >"$place/tree/file" && cat "$place/tree/file" >"$file"
+    done
+  done
+  library=$(native "$place/tree/src")
 fi
 
 config="\$ORIGIN$slash..${slash}share${slash}iyi${slash}src$separator\$ORIGIN$slash..${slash}src"

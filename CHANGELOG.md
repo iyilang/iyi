@@ -130,6 +130,13 @@
 
 ### Fixed
 
+- **A program with several threads no longer loses an object it still uses
+  (self-hosted compiler, `--release`, Linux and macOS).** A thread that
+  stopped itself for a collection did not show one of the registers its
+  callers were using. An object held only there was freed, and its memory
+  given out a second time. The compiler built by itself crashed on it in
+  most of its runs. Programs built by the shipped compiler were not
+  affected (#455, @jwaldrip).
 - **`self` in a proc of a class method (self-hosted compiler).** `self.hit`,
   `self.new(n)` or `self` alone in a proc literal, `spawn`, `defer` or kept block of a class
   method, or of a module with `extend self`, was refused with "self read by a proc literal". It is

@@ -38,7 +38,7 @@ import compiler/syntax/ast::{CapturingDefs, RegexOptions, Unreachable, Visibilit
 import compiler/semantic/default_arguments::{DefaultArguments}
 import compiler/semantic/closured_hints::{ClosuredHints, ClosuredMeta, PointerRead}
 import compiler/semantic/late_instances::{LateInstances}
-import compiler/semantic/local_table::{LocalTable}
+import compiler/semantic/local_table::{LocalNames, LocalTable}
 import compiler/semantic/node_types::{CallTargets, NodeTypes}
 import compiler/syntax/parser::{Parser}
 import compiler/semantic/type_node_host::{TypeNodeHost}
@@ -1208,9 +1208,9 @@ end
 pub class RebindFrame
   # All nil until a name goes in: most branches rebind nothing and filter nothing. The names are read as a list (LocalTable.place_in),
   # and a set holds them too from the time they are more than FEW. Then the place in the list of the string bound last is kept
-  # (LocalTable.near_slot), since a def binds the same few again and again.
+  # (LocalNames), since a def binds the same few again and again.
   @few : Array(String)? = nil
-  @near : Array(Int32)? = nil
+  @near : LocalNames? = nil
   @names : Set(String)? = nil
   @start : LocalTable? = nil
   property all : Bool = false
@@ -1234,10 +1234,10 @@ pub class RebindFrame
     elsif few.size > FEW
       @names = names = Set(String).new
       few.each { |known| names.add(known) }
-      @near = Array(Int32).new(LocalTable::NEARS, 0)
+      @near = LocalNames.new
     end
     if near = @near
-      near[LocalTable.near_slot(name)] = few.size - 1
+      near.found(name, few.size - 1)
     end
     true
   end
@@ -1266,7 +1266,7 @@ pub class RebindFrame
   def assigned?(name : String) : Bool
     return false if (@names_bits & LocalTable.name_bit(name)) == 0_u64 || (@names_marks & LocalTable.name_mark(name)) == 0_u64
     if (names = @names) && (near = @near) && (few = @few)
-      return few[near[LocalTable.near_slot(name)]].object_id == name.object_id || names.includes?(name)
+      return few[near.place(name)].object_id == name.object_id || names.includes?(name)
     end
     (few = @few) ? LocalTable.place_in(few, name) >= 0 : false
   end

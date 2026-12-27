@@ -6895,6 +6895,11 @@ mutate_compiler_source "a table takes the place a name was guessed at without a 
   ' && @names[guess].object_id == name.object_id # near-is-a-guess' \
   '' \
   -- check_port_fn branch_names_port
+mutate_compiler_source "a table that knows its names is not told of the next one" \
+  "$REPO/src/compiler/semantic/local_table.iyi" \
+  $'    if near = @near\n      near.add(name)' \
+  $'    if near = @near\n      nil' \
+  -- check_port_fn branch_names_port
 mutate_compiler_source "a branch does not know the names the one before it set" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      @vars.note_unset(before.vars)' \

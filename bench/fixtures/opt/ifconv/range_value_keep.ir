@@ -1,0 +1,40 @@
+; iyi-ir 1
+source_filename = "ifconv-range-value-keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external i1 @two_values(i32 %x, i32 %y) {
+entry:
+  %low = icmp sge i32 %x, 49
+  %high = icmp sle i32 %y, 62
+  %in = and i1 %low, %high
+  ret i1 %in
+}
+define external i1 @one_end(i32 %x) {
+entry:
+  %low = icmp sge i32 %x, 49
+  %high = icmp sge i32 %x, 62
+  %in = and i1 %low, %high
+  ret i1 %in
+}
+define external i1 @two_orders(i32 %x) {
+entry:
+  %low = icmp sge i32 %x, 49
+  %high = icmp ule i32 %x, 62
+  %in = and i1 %low, %high
+  ret i1 %in
+}
+; Nothing is in it, and everything is outside it.
+define external i1 @empty(i32 %x) {
+entry:
+  %low = icmp sge i32 %x, 62
+  %high = icmp sle i32 %x, 49
+  %in = and i1 %low, %high
+  ret i1 %in
+}
+define external i1 @everything(i32 %x) {
+entry:
+  %below = icmp sle i32 %x, 62
+  %above = icmp sge i32 %x, 49
+  %out = or i1 %below, %above
+  ret i1 %out
+}

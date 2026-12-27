@@ -19,6 +19,7 @@ pub def run_ifconv(mod : Module, fn : Function) : Bool
   changed = convert_choices(fn)
   changed = convert_wraps(fn) || changed
   changed = join_range_tests(fn) || changed
+  changed = join_range_values(fn) || changed
   # Rebuild uses after every edit: moved definitions can feed the next diamond.
   loop do
     candidate = false
@@ -362,6 +363,59 @@ def range_bound(cond : Value, sense : Bool) : Tuple(Value, Int64, Bool, Bool)?
     c = c &- 1_i64
   end
   {x, c, order < 2_i64, signed}
+end
+
+# `lo <= x & x <= hi` is one test as `join_range_tests` makes it, and so is its opposite `x < lo | x > hi`: what a type's
+# number in the range of a class and its subclasses is asked by.
+def join_range_values(fn : Function) : Bool
+  joined = nil.as(Hash(Value, Value)?)
+  fn.blocks.each do |block|
+    at = 0
+    while at < block.insts.size
+      inst = block.insts[at]
+      if (inst.op == Op::And || inst.op == Op::Or) && inst.type.int? && inst.type.bits == 1
+        both = inst.op == Op::And
+        from = range_bound(inst.args[0], both)
+        to = range_bound(inst.args[1], both)
+        if !from.nil? && !to.nil? && from[0] == to[0] && from[2] != to[2] && from[3] == to[3] # range-value-ends
+          low = from[2] ? from[1] : to[1]
+          high = from[2] ? to[1] : from[1]
+          if from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64 # range-value-not-empty
+            x = from[0]
+            above = low == 0_i64 ? x : new_inst(Op::Add, x.type, [x, constant_of(x.type, 0_i64 &- low)])
+            test = new_inst(Op::ICmp, inst.type, [above, constant_of(x.type, high &- low)], (both ? IntPredicate::ULE : IntPredicate::UGT).value.to_i64) # range-value-sense
+            test.loc = inst.loc
+            block.insts[at] = test
+            unless above == x
+              block.insts.insert(at, above.as(Inst))
+              at = at + 1
+            end
+            table = joined
+            if table.nil?
+              table = Hash(Value, Value).new
+              joined = table
+            end
+            table[inst] = test
+          end
+        end
+      end
+      at = at + 1
+    end
+  end
+  table = joined
+  return false if table.nil?
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      k = 0
+      while k < inst.arg_count
+        if test = table[inst.args[k]]?
+          inst.args[k] = test
+        end
+        k = k + 1
+      end
+    end
+  end
+  true
 end
 
 # A truth value an instruction made, so it is 0 or 1 whatever way the program goes.

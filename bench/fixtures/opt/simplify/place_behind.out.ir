@@ -1,0 +1,28 @@
+; iyi-ir 1
+source_filename = "place_behind"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external i64 @field(i64 %record, i1 %c) {
+entry:
+  %at = add i64 %record, 40
+  %0 = inttoptr i64 %record to ptr
+  %1 = getelementptr i8, ptr %0, i64 40
+  %old = load i64, ptr %1, align 8
+  br i1 %c, label %write, label %out
+write:
+  %new = add i64 %old, 1
+  store i64 %new, ptr %1, align 8
+  br label %out
+out:
+  ret i64 %old
+}
+
+define external i8 @before(i64 %object) {
+entry:
+  %at = add i64 %object, -8
+  %0 = inttoptr i64 %object to ptr
+  %1 = getelementptr i8, ptr %0, i64 -8
+  %v = load i8, ptr %1, align 1
+  ret i8 %v
+}
+

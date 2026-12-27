@@ -345,6 +345,8 @@ fixture_check simplify overflow_neutral_keep keep
 # A checked narrowing's range check, `x < -2^(n-1) | x > 2^(n-1) - 1`, is one compare of x with its truncation and extension.
 fixture_check simplify narrow_range changed
 fixture_check simplify narrow_range_keep keep
+fixture_check simplify place_behind changed
+fixture_check simplify place_behind_keep keep
 # An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
@@ -362,6 +364,8 @@ for name in copy_bytes copy_bytes_words copy_words copy_exit_phi copy_unsigned c
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
+fixture_check entry headed changed
+fixture_check entry headed_keep keep
 fixture_check release entry_after_escape changed
 for name in dead_arith dead_phi_cycle dead_plain_load; do fixture_check dce "$name" changed; done
 for name in keep_store keep_call keep_volatile_load keep_marking_load_used keep_call_unreachable keep_atomic; do fixture_check dce "$name" keep; done
@@ -668,6 +672,8 @@ fixture_check ifconv choice changed
 fixture_check ifconv choice_keep keep
 fixture_check ifconv range changed
 fixture_check ifconv range_keep keep
+fixture_check ifconv range_value changed
+fixture_check ifconv range_value_keep keep
 fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep
@@ -850,7 +856,7 @@ binary, work = sys.argv[1:]
 header = ('; iyi-ir 1\nsource_filename = "inline-budgets"\n'
           'target triple = "aarch64-apple-darwin"\n'
           'target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"\n')
-def check(name, required_work, caller_work):
+def check(name, required_work, caller_work, ordinary_work=8):
     path = os.path.join(work, name + '.ir')
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(header)
@@ -860,7 +866,12 @@ def check(name, required_work, caller_work):
             f.write('  %%r%d = add i64 %s, 1\n' % (i, value))
             value = '%%r%d' % i
         f.write('  ret i64 %s\n}\n' % value)
-        f.write('define internal i64 @ordinary(i64 %x) {\nentry:\n  ret i64 %x\n}\n')
+        f.write('define internal i64 @ordinary(i64 %x) {\nentry:\n')
+        value = '%x'
+        for i in range(ordinary_work):
+            f.write('  %%o%d = xor i64 %s, 7\n' % (i, value))
+            value = '%%o%d' % i
+        f.write('  ret i64 %s\n}\n' % value)
         f.write('define external i64 @caller(i64 %x) {\nentry:\n')
         f.write('  %forced = call i64 (i64) @required(i64 %x)\n')
         f.write('  %kept = call i64 (i64) @ordinary(i64 %forced)\n')
@@ -878,11 +889,13 @@ def check(name, required_work, caller_work):
         raise RuntimeError('%s failed (%d): %s' %
                            (name, result.returncode, result.stderr.decode('utf-8', 'replace')))
     output = result.stdout.decode('utf-8')
-    if 'call i64 (i64) @required(' in output or 'call i64 (i64) @ordinary(' not in output:
+    # A body no longer than its call is copied into a caller of any size, a longer one is not.
+    if 'call i64 (i64) @required(' in output or ('call i64 (i64) @ordinary(' in output) != (ordinary_work > 5):
         raise RuntimeError('%s did not inline the required call and retain the ordinary call' % name)
     print('  ok: %s' % name)
 try:
     check('caller-over-3000', 0, 3001)
+    check('tiny-into-caller-over-3000', 0, 3001, 4)
     check('mandatory-growth-exhausts-module-budget', 9, 0)
 except RuntimeError as exc:
     print(str(exc), file=sys.stderr)
@@ -1451,6 +1464,16 @@ prove_mutation 'GZ1: any constant index is zero' src/compiler/ir/opt/simplify.iy
   '      return false if int_value(gep.args[k]).nil?' \
   -- mutation_check GZ1 simplify gep_nonzero_keep || fail 'GZ1 was not caught'
 mutation_result GZ1
+prove_mutation 'PB1: a sum of a base and an index loses its constant to a second one' src/compiler/ir/opt/simplify.iyi \
+  ' || (from.is_a?(Inst) && from.as(Inst).op == Op::Add) # place-sum-stays' \
+  ' # place-sum-stays' \
+  -- mutation_check PB1 simplify place_behind_keep || fail 'PB1 was not caught'
+mutation_result PB1
+prove_mutation 'PB2: a pointer is moved on the wrong way' src/compiler/ir/opt/simplify.iyi \
+  '@builder.const_int(sum.type, offset.as(Int64))]' \
+  '@builder.const_int(sum.type, 0_i64 - offset.as(Int64))]' \
+  -- mutation_check PB2 simplify place_behind || fail 'PB2 was not caught'
+mutation_result PB2
 prove_mutation 'NR1: the range check one past the upper edge is taken for the narrowing check' src/compiler/ir/opt/simplify.iyi \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range' \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) # narrow-range' \
@@ -1531,6 +1554,27 @@ prove_mutation 'RG10: work before a test made earlier is dropped' src/compiler/i
   '      next if second.nil? || inside.insts.size != 2 || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test' \
   -- mutation_check RG10 ifconv range_keep || fail 'RG10 was not caught'
 mutation_result RG10
+
+prove_mutation 'RG20: two compares from the same end are a range value' src/compiler/ir/opt/ifconv.iyi \
+  '        if !from.nil? && !to.nil? && from[0] == to[0] && from[2] != to[2] && from[3] == to[3] # range-value-ends' \
+  '        if !from.nil? && !to.nil? && from[0] == to[0] && from[3] == to[3] # range-value-ends' \
+  -- mutation_check RG20 ifconv range_value_keep || fail 'RG20 was not caught'
+mutation_result RG20
+prove_mutation 'RG21: a signed and an unsigned compare are a range value' src/compiler/ir/opt/ifconv.iyi \
+  '        if !from.nil? && !to.nil? && from[0] == to[0] && from[2] != to[2] && from[3] == to[3] # range-value-ends' \
+  '        if !from.nil? && !to.nil? && from[0] == to[0] && from[2] != to[2] # range-value-ends' \
+  -- mutation_check RG21 ifconv range_value_keep || fail 'RG21 was not caught'
+mutation_result RG21
+prove_mutation 'RG22: a range value may be empty' src/compiler/ir/opt/ifconv.iyi \
+  '          if from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64 # range-value-not-empty' \
+  '          if true # range-value-not-empty' \
+  -- mutation_check RG22 ifconv range_value_keep || fail 'RG22 was not caught'
+mutation_result RG22
+prove_mutation 'RG23: outside a range is inside it' src/compiler/ir/opt/ifconv.iyi \
+  '(both ? IntPredicate::ULE : IntPredicate::UGT).value.to_i64) # range-value-sense' \
+  'IntPredicate::ULE.value.to_i64) # range-value-sense' \
+  -- mutation_check RG23 ifconv range_value || fail 'RG23 was not caught'
+mutation_result RG23
 
 prove_mutation 'RG2: the way above the range is taken for the way below' src/compiler/ir/opt/ifconv.iyi \
   '      next unless way_out(beyond, inside) == away && into != away # range-one-way-out' \
@@ -2018,15 +2062,50 @@ prove_mutation 'NW4: an unsigned sum that passes the signed top carries nsw' src
   -- mutation_check NW4 prove nsw_unsigned || fail 'NW4 was not caught'
 mutation_result NW4
 prove_mutation 'SW1: a chain of two tests is a switch' src/compiler/ir/opt/switch.iyi \
-  '  return nil unless links.size >= 3 &&' \
-  '  return nil unless links.size >= 2 &&' \
+  '  return false unless chain.links.size >= 3' \
+  '  return false unless chain.links.size >= 2' \
   -- mutation_check SW1 switch chain_to_switch_keep || fail 'SW1 was not caught'
 mutation_result SW1
-prove_mutation 'SW2: two arms of a chain may share a block' src/compiler/ir/opt/switch.iyi \
-  '    break if seen_values.includes?(next_link.constant) || seen_targets.includes?(next_link.equal)' \
-  '    break if seen_values.includes?(next_link.constant)' \
+prove_mutation 'SW2: an arm of two tests may read another value from each' src/compiler/ir/opt/switch.iyi \
+  '    return false if known.nil? || known != int_value(second) # chain-phis-alike' \
+  '    nil # chain-phis-alike' \
   -- mutation_check SW2 switch chain_to_switch_keep || fail 'SW2 was not caught'
 mutation_result SW2
+prove_mutation 'SW8: a constant tested twice goes to its second arm' src/compiler/ir/opt/switch.iyi \
+  '    if seen_values.includes?(next_link.constant)      # chain-constant-again' \
+  '    if false # chain-constant-again' \
+  -- mutation_check SW8 switch chain_again || fail 'SW8 was not caught'
+mutation_result SW8
+prove_mutation 'SW9: what stops a chain begins none' src/compiler/ir/opt/switch.iyi \
+  '      heads << stop if continues_chain?(stop, link) && !heads.includes?(stop) # chain-behind-a-chain' \
+  '      nil # chain-behind-a-chain' \
+  -- mutation_check SW9 switch chain_again || fail 'SW9 was not caught'
+mutation_result SW9
+prove_mutation 'SW10: a test is settled whatever the end reads for its constant' src/compiler/ir/opt/switch.iyi \
+  '    return arm_from == from || reads_alike?(arm, arm_from, from) if block == arm # settled-reads-alike' \
+  '    return true if block == arm # settled-reads-alike' \
+  -- mutation_check SW10 switch settled_keep || fail 'SW10 was not caught'
+mutation_result SW10
+prove_mutation 'SW11: a test is settled past work done behind it' src/compiler/ir/opt/switch.iyi \
+  '    return false unless block.insts.all? { |inst| inst == block.insts[-1] || pure?(inst) } # settled-quiet' \
+  '    nil # settled-quiet' \
+  -- mutation_check SW11 switch settled_keep || fail 'SW11 was not caught'
+mutation_result SW11
+prove_mutation 'SW12: the ways of the end are exchanged' src/compiler/ir/opt/switch.iyi \
+  '      block = block.terminator.targets[way == 0_i64 ? 1 : 0] # settled-way' \
+  '      block = block.terminator.targets[way == 0_i64 ? 0 : 1] # settled-way' \
+  -- mutation_check SW12 switch settled_keep || fail 'SW12 was not caught'
+mutation_result SW12
+prove_mutation 'SW14: a test met again sees the constant of one that went' src/compiler/ir/opt/switch.iyi \
+  '      chain.again.each { |from| drop_test(mod, from) } # settled-again' \
+  '      nil # settled-again' \
+  -- mutation_check SW14 switch settled || fail 'SW14 was not caught'
+mutation_result SW14
+prove_mutation 'SW13: settled tests go where a table is left' src/compiler/ir/opt/switch.iyi \
+  '  chain.links.size - settled.size < 4 ? settled : [] of Int32 # settled-few-left' \
+  '  settled # settled-few-left' \
+  -- mutation_check SW13 switch settled_table || fail 'SW13 was not caught'
+mutation_result SW13
 prove_mutation 'SW3: a chain test read elsewhere is a switch case' src/compiler/ir/opt/switch.iyi \
   '    break unless (uses[next_link.compare]? || 0) == 1 # a chain test read elsewhere stays' \
   '    break unless true # a chain test read elsewhere stays' \
@@ -2083,8 +2162,8 @@ prove_mutation 'EN1: an entry that calls twice is written at its call' src/compi
   -- mutation_check EN1 entry keep || fail 'EN1 was not caught'
 mutation_result EN1
 prove_mutation 'EN2: an entry that counts is written at its call' src/compiler/ir/opt/entry.iyi \
-  '    return false unless inst.op == Op::Call || pure?(inst) # entry-touches-memory' \
-  '    nil # entry-touches-memory' \
+  '      return false if @given.nil? # entry-touches-memory' \
+  '      nil # entry-touches-memory' \
   -- mutation_check EN2 entry keep || fail 'EN2 was not caught'
 mutation_result EN2
 prove_mutation 'EN3: an unknown way is the second one' src/compiler/ir/opt/entry.iyi \
@@ -2109,6 +2188,21 @@ prove_mutation 'EN6: the first way in answers every phi' src/compiler/ir/opt/ent
 ' \
   -- mutation_check EN6 entry constant || fail 'EN6 was not caught'
 mutation_result EN6
+prove_mutation 'EN8: the word before an object may be below zero' src/compiler/ir/opt/entry.iyi \
+  '      inst.aux_int == 0_i64 ? args[0] : @builder.const_int(inst.type, 0_i64) # entry-difference' \
+  '      inst.aux_int == 0_i64 ? args[0] : @builder.const_int(inst.type, 1_i64) # entry-difference' \
+  -- mutation_check EN8 entry headed || fail 'EN8 was not caught'
+mutation_result EN8
+prove_mutation 'EN10: the number is written over the lower half' src/compiler/ir/opt/entry.iyi \
+  '@builder.const_int(less.type, 4_i64 - bytes)]' \
+  '@builder.const_int(less.type, 0_i64 - bytes)]' \
+  -- mutation_check EN10 entry headed || fail 'EN10 was not caught'
+mutation_result EN10
+prove_mutation 'EN9: a word is put together at the call' src/compiler/ir/opt/entry.iyi \
+  '        return @left.size <= ENTRY_LEFT # entry-left' \
+  '        return true # entry-left' \
+  -- mutation_check EN9 entry headed_keep || fail 'EN9 was not caught'
+mutation_result EN9
 prove_mutation 'EN7: the entries are written out before escape analysis' src/compiler/ir/opt/pipeline.iyi \
   '            PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \
   '            PassId::Entry, PassId::Escape, PassId::BarrierStack, PassId::Sroa,' \

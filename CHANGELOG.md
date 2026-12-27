@@ -31,6 +31,35 @@
   29% fewer instructions and 32% fewer cycles, and a string-keyed `Hash`
   loop 18% fewer cycles (self-hosted, AArch64), with no change to the
   compiler's size (@jwaldrip).
+- **The self-hosted compiler builds a very long function faster.** Where to
+  save registers in a `--release` build was found with a search that grew with
+  the cube of the function's length. A function of 3,500 lines now takes the
+  native back end 5.0 s instead of 14.6 s.
+- **The self-hosted compiler makes faster loops over arrays with
+  `--release`** (train 23). A counted loop asks once, ahead of it, whether
+  its indexes and its counter stay in range, and then runs without asking; a
+  program that leaves an array raises at the same turn, with the same
+  message and the same writes behind it. Loops that do one thing to every
+  element, or sum integers, work on 16 bytes at a time, on x86_64 and
+  AArch64. `a[i + 1]` is one operand, a size that only the error message
+  reads is read there, and a value that lives across a rare call keeps its
+  register in the loop around it. A copy of bytes goes 32 at a time wherever
+  it begins. Over 28 programs 11% fewer instructions
+  on x86_64: a matrix product 71%, `Array#<<` 33%, a virtual call in a loop
+  27%. An executable grows by 1 to 3%.
+- **Hashes, elliptic curves and words made of bytes are faster with
+  `--release`** (train 23). On x86_64 a 32-bit result is extended only where
+  something reads all of it, and a product of 64-bit numbers in `UInt128`
+  is one instruction; bytes put together with shifts are read as one word,
+  turned round where they have to be. In instructions X25519 takes half of
+  what it took, SHA-256 two thirds, SHA-512 and Base64 a tenth to a third
+  less.
+- **A program with one thread allocating collects half as often.** The next
+  collection comes after at least 8 MiB of allocation, not 4. Programs with
+  little live data take up to 33% less CPU time and mostly the same wall
+  time, up to 13% less, and peak 4 to 13 MB higher (a ten-core Mac). A
+  program with two or more threads allocating keeps the budget it had, 4 MiB
+  a thread.
 - **A struct argument keeps the value it had where it is written
   (self-hosted compiler).** In `shape.add(v, v.move(7))`, `add` gets the
   `v` from before `move`, as a direct call always did. A call decided at run time, `yield` and
@@ -55,13 +84,6 @@
   programs that allocate take 9 to 31% less CPU time on a ten-core Mac, in
   the same wall time. A program running threads of its own still gets the
   whole pool (#430, @jwaldrip).
-
-- **A program with one thread allocating collects half as often.** The next
-  collection comes after at least 8 MiB of allocation, not 4. Programs with
-  little live data take up to 33% less CPU time and mostly the same wall
-  time, up to 13% less, and peak 4 to 13 MB higher (a ten-core Mac). A
-  program with two or more threads allocating keeps the budget it had, 4 MiB
-  a thread.
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
@@ -539,6 +561,11 @@
 
 ### Added
 
+- **The self-hosted compiler, built by itself, builds programs faster.** A
+  debug build runs 8 to 11 % fewer instructions and takes 3 to 8 % less
+  time than before; it had run a sixth more than the same compiler built by
+  LLVM, and now runs 7 to 10 % more. A `--release` build of a program as
+  large as the compiler takes as long as it did.
 - **`--debug` in the self-hosted compiler describes the program's variables
   and types.** It took the flag and wrote the lines of a plain build: a
   debugger stopped where it was told to and had no variable to show. `build
@@ -2113,26 +2140,6 @@
   default value or an argument are read as written; `offsetof` is an `Int32`
   of the layout, as hosted folds it.
 
-- **The self-hosted compiler makes faster loops over arrays with
-  `--release`** (train 23). A counted loop asks once, ahead of it, whether
-  its indexes and its counter stay in range, and then runs without asking; a
-  program that leaves an array raises at the same turn, with the same
-  message and the same writes behind it. Loops that do one thing to every
-  element, or sum integers, work on 16 bytes at a time, on x86_64 and
-  AArch64. `a[i + 1]` is one operand, a size that only the error message
-  reads is read there, and a value that lives across a rare call keeps its
-  register in the loop around it. A copy of bytes goes 32 at a time wherever
-  it begins. Over 28 programs 11% fewer instructions
-  on x86_64: a matrix product 71%, `Array#<<` 33%, a virtual call in a loop
-  27%. An executable grows by 1 to 3%.
-- **Hashes, elliptic curves and words made of bytes are faster with
-  `--release`** (train 23). On x86_64 a 32-bit result is extended only where
-  something reads all of it, and a product of 64-bit numbers in `UInt128`
-  is one instruction; bytes put together with shifts are read as one word,
-  turned round where they have to be. In instructions X25519 takes half of
-  what it took, SHA-256 two thirds, SHA-512 and Base64 a tenth to a third
-  less.
-
 - **The self-hosted optimizer and the amd64 back end do more** (train 19).
   The IR optimizer collapses a branch whose arms forward to one block, folds a
   repeated branch on a known value, makes a signed division of a non-negative
@@ -3571,6 +3578,7 @@
   which both formatters leave as written.
 
 ### Fixed
+
 - **The self-hosted compiler's cache no longer grows with every new output
   name.** Each `-o` kept a record and a lock file for good, 12 KB a name;
   the 256 outputs built last keep theirs.

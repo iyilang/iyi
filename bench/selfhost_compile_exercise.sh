@@ -1152,6 +1152,16 @@ branch_names_port() {
   printf '%s\n' "variable 'x' already declared" > "$WORK/msg_cr_branch_declared.txt"
   refusal_port branch_unset "$dir" unset.iyi prelude && refusal_port branch_declared "$dir" declared.iyi prelude
 }
+# `out x` defines a local of the type C writes and of no other, whose the text says it is.
+out_locals_port() {
+  local dir="$REPO/bench/fixtures/compile_out_locals"
+  prelude_shipped out_locals "$dir" main.iyi || { set_why "the shipped compiler does not build or run compile_out_locals"; return 1; }
+  prelude_port out_locals "$dir" main.iyi || return 1
+  printf '%s\n' "type must be Int32, not (Int32 | Nil)" > "$WORK/msg_cr_out_unset.txt"
+  printf '%s\n' "type must be Int32, not (Int32 | String)" > "$WORK/msg_cr_out_widened.txt"
+  printf '%s\n' 'variable '"'x'"' is already defined, `out` must be used to define a variable, use another name' > "$WORK/msg_cr_out_again.txt"
+  refusal_port out_unset "$dir" unset.iyi prelude && refusal_port out_widened "$dir" widened.iyi prelude && refusal_port out_again "$dir" again.iyi prelude
+}
 # A block or proc literal written in a loop is in no loop of its own.
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
@@ -2587,6 +2597,13 @@ if passing_blocks_port; then
   echo "  compile_late_closure_reads/passing: the port's stdout is the shipped build's at both tiers, and the six blocks that may be kept are refused ($(tr -d '\r' < "$WORK/out_iyi_passing_blocks.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_late_closure_reads/passing: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if out_locals_port; then
+  echo "  compile_out_locals: identical stdout ($(tr -d '\r' < "$WORK/out_cr_out_locals.txt" | tr '\n' ' ')), and three refusals with hosted's words"
+else
+  echo "  FAIL: compile_out_locals: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6897,6 +6914,21 @@ mutate_compiler_source "a closured local a scope read finds unset has no room fo
   '!binding.variable.type.nilable? && binding.reads_seen.any?' \
   'false && binding.reads_seen.any?' \
   -- check_port_fn branch_names_port
+mutate_compiler_source "a local an out defines takes any value" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    declare_local(name, out_node, pointee, pointee, exp)' \
+  '' \
+  -- check_port_fn out_locals_port
+mutate_compiler_source "an out defines a name an earlier branch has" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if @vars[name]? || (unset && unset.includes?(name))' \
+  '    if @vars[name]?' \
+  -- check_port_fn out_locals_port
+mutate_compiler_source "a proc that writes an out local has one of its own" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    bind_local(exp, type, type, true)' \
+  '    nil' \
+  -- check_port_fn out_locals_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \
   "$REPO/src/compiler/semantic/closures.iyi" \

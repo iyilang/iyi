@@ -48,6 +48,11 @@ class Many(X)
   include Has(Array(X))
 end
 
+class Kept(V)
+  extend Has(V)
+  extend Has(Symbol)
+end
+
 class Named
   extend Has(Int32)
   extend Has(String)
@@ -67,3 +72,4 @@ puts Named.list(5), Named.list("s")
 # A value of either type goes to the def of its own.
 [4, "s"].each { |value| puts "#{both.list(value)} #{both.same(value, 6)}" }
 [4, "s"].each { |value| puts Named.list(value) }
+puts Kept(Int32).list(1), Kept(Int32).list(:a), Kept(String).list("s")

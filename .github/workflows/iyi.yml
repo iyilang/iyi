@@ -5619,6 +5619,14 @@ jobs:
           bash bench/sandbox_story.sh
           bash bench/wasm_concurrency_probe.sh
 
+      # Our own wasm32 linker and the object file it leaves to wasi-sdk's,
+      # against wasm-ld itself: the only job with both wasi-sdk and
+      # wasmtime. In the self-host shards the same gate only builds.
+      - name: Our wasm32 linker beside wasi-sdk's
+        run: |
+          IYI="$PWD/room/bin/iyi" WASMTIME="$HOME/.wasmtime/bin/wasmtime" \
+            SELFHOST_HOST=linux-x86_64 bash bench/native_wasm_link_exercise.sh
+
       # std/digest's ValueBarrier is an empty inline asm on x86_64 and
       # aarch64 and a volatile load everywhere else; wasm32 is the one target
       # CI builds where the load is the real branch. Its --release IR has to

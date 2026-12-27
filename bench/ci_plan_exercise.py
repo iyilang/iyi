@@ -267,6 +267,8 @@ actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").re
 fast_jobs = set(planner.FAST)
 selfhost_jobs = set(planner.SELFHOST)
 selfhost_plan = selfhost_jobs | {"build", "darwin-build", "docs"}
+# The job with wasi-sdk and wasmtime runs a native gate of its own, of the tarball's compiler.
+wasi_plan = {"wasi-run", "binary", "cross-objects"}
 for label, files, expected in [
     ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"],
      selfhost_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
@@ -274,8 +276,10 @@ for label, files, expected in [
      selfhost_plan | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A3: a self-host gate", ["bench/selfhost_parser_exercise.sh"], selfhost_plan),
     ("A4: the self-host weights", ["bench/selfhost_gates.weights"], selfhost_plan),
-    ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan),
-    ("A6: the host helper", ["bench/lib/host.sh"], selfhost_plan),
+    ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan | wasi_plan),
+    ("A6: the host helper", ["bench/lib/host.sh"], selfhost_plan | wasi_plan),
+    ("A16: the port's wasm32 linker", ["src/compiler/native/wasm/link.iyi"],
+     selfhost_plan | wasi_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests"}),
     ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests"}),
     ("A15: test documentation", ["test/README.md"], {"docs"}),

@@ -156,7 +156,7 @@ selfhost_lower_group_output_exercise         61    # linux 36 (n=7); windows 51 
 selfhost_lower_primitives_exercise           2896  # linux 1498 (n=7); windows 2413 (n=7); darwin 806 (n=2)
 selfhost_lower_types_exercise                4213  # linux 2365 (n=7); windows 3511 (n=3); darwin 1214 (n=2)
 selfhost_lowering_census_exercise            34    # linux 23 (n=7); windows 28 (n=6); darwin 10 (n=2)
-selfhost_lsp_exercise                        1080  # windows ~900, darwin ~700, linux ~930: first-run estimates, from the owner's PC and Linux; it ran on Linux alone (732, n=5)
+selfhost_lsp_exercise                        1630  # linux 905 (n=1); windows 1358 (n=1); darwin ~700, an estimate
 selfhost_macros_exercise                     6106  # linux 1089 (n=7); windows 5088 (n=7); darwin 1060 (n=3)
 selfhost_native_process_exercise             162   # linux 86 (n=7); windows 135 (n=7); darwin 69 (n=2)
 selfhost_normalizer_exercise                 158   # linux 73 (n=7); windows 132 (n=7); darwin 42 (n=3)

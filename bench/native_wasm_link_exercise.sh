@@ -253,7 +253,17 @@ broken() {
   rm -rf "$WORK/broken"
   mkdir -p "$WORK/broken/src/$(dirname "$file")"
   cp "$REPO/src/$file" "$WORK/broken/src/$file"
-  if ! "$PY" "$REPO_NATIVE/bench/native_wasm_mutate.py" "$WORK_NATIVE/broken/src/$file" "$old" "$new"; then
+  if ! "$PY" - "$WORK_NATIVE/broken/src/$file" "$old" "$new" <<'PY'
+import sys
+path, old, new = sys.argv[1:]
+with open(path, encoding="utf-8", newline="") as source:
+    text = source.read()
+if old == new or text.count(old) != 1:
+    sys.exit(f"the text occurs {text.count(old)} times, not once: {old!r}")
+with open(path, "w", encoding="utf-8", newline="") as copy:
+    copy.write(text.replace(old, new))
+PY
+  then
     fail "$label: the copy cannot be broken as written"
     return
   fi

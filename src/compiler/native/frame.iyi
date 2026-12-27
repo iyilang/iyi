@@ -38,6 +38,8 @@ end
 
 # Whether the last save goes alone, as a pair with xzr that also writes the 8 bytes after it. The prologue pairs the saves
 # in order, two of one class at a time.
+# A lone save before the last one writes its zeros where the next save goes: right only while all of them stand in the prologue,
+# in order, as they do where shrink_wrap_plan moves none.
 def lone_save_last?(isa : Int32, saves : Array(Int32)) : Bool
   return false if isa == isa_amd64
   i = 0

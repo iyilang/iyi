@@ -23,3 +23,15 @@ puts signed(sext32((n.unsafe_shl(5_u64) | n.unsafe_shr(27_u64)) & 0xFFFFFFFF_u64
 puts signed(a.unsafe_shl(9_u64) | a.unsafe_shr(54_u64))
 puts signed(a.unsafe_shl(11_u64) | m3.unsafe_shr(53_u64))
 puts signed(rotl(a, 13_u64) ^ 1234567_u64)
+s = 7071067811865475_u64
+puts signed(a & rotl(s, 19_u64))
+puts signed(1234567_u64 | rotl(a, 44_u64))
+puts signed(1234567_u64 &+ rotl(a, 13_u64))
+puts signed((1234567_u64 ^ rotl(a, 13_u64)) &+ rotl(a, 13_u64))
+acc = 7_u64
+i = 0_u64
+while i < 5_u64
+  acc = acc ^ rotl(a &+ i, 13_u64)
+  i = i &+ 1_u64
+end
+puts signed(acc)

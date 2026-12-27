@@ -169,6 +169,9 @@ pub enum MOp
   PackedOne  # the same of one register, which a general one may be (dup)
   RorImm     # aarch64: dst <- a rotated right by imm; size 32 or 64
   Rev        # dst <- the bytes of uses[0] the other way round; size 32 (the high half clear) or 64
+  AndRor     # aarch64: dst <- a & (b rotated right by imm); 64-bit
+  OrrRor     # aarch64: dst <- a | (b rotated right by imm); 64-bit
+  EorRor     # aarch64: dst <- a ^ (b rotated right by imm); 64-bit
 end
 
 pub struct Operand

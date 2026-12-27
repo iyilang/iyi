@@ -60,11 +60,8 @@ end
 # Two ways lead to the second question, and only one has asked the first of the same numbers.
 @[NoInline]
 def met(a : Int32, b : Int32, c : Int32) : Int32
-  if c == 7 || a <= b
-    a == b ? 5 : 9
-  else
-    1
-  end
+  return 1 if c != 7 && a > b
+  a == b ? 5 : 9
 end
 
 @[NoInline]

@@ -5336,6 +5336,8 @@ pub class SemanticProgram < NonGenericModuleType
 
   # How many times the body of a def was typed, again or for the first time (`--probe-phase`, bench/lib/typed_defs.py).
   property typed_defs : Int64 = 0_i64
+  # How many writes the typed calls keep to make again (MainVisitor#keep_settle_redo); counted as typed_defs is.
+  property kept_writes : Int64 = 0_i64
 
   def tick_type_clock : Int32
     @type_clock += 1

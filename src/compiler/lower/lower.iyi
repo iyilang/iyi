@@ -45,7 +45,7 @@ import compiler/lower/typer::{LowerTyper, passed_by_value?}
 import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar, LowerContext, LowerVars}
-import compiler/lower/locals::{preallocate_locals}
+import compiler/lower/locals::{check_slot, preallocate_locals}
 import compiler/lower/helpers::{abi_name, float_constant, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
@@ -1402,6 +1402,7 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     low.last = nil
     return
   end
+  check_slot(node, v.type, read_type.as(Type), false)
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
 end
 
@@ -1478,6 +1479,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
   end
   var = low.current_context.vars[target.name]?
   v_var = var.as(LowerVar)
+  check_slot(target, v_var.type, vt, true)
   if v_var.closure_slot || !TypeIndirection.one_form?(v_var.type, vt) || low.typer.passed_indirectly?(vt)
     # A value of another type than the variable goes through the casts slice (the hosted upcast into a union), and a
     # value passed indirectly is copied from memory to memory there (hosted store_value), which names one that

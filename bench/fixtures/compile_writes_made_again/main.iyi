@@ -1,0 +1,237 @@
+# A pass that is thrown away takes back what the calls in it wrote, and the next pass takes a call it finds typed as it is and
+# makes its writes again. A call typed around that one has those writes for its own, one that found its type already there
+# too: else the slot of a variable is a type short, and the program is refused, or reads what stands in the slot for nil.
+class Node
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+end
+
+class Leaf < Node
+end
+
+class Twig < Node
+end
+
+def show(x : Node) : String
+  "#{x.class} #{x.n}"
+end
+
+def show(x) : String
+  "#{x.class} #{x.inspect}"
+end
+
+def once(&)
+  yield 1
+end
+
+def twice(&)
+  [1, 2].each { |x| yield x }
+end
+
+def both(&)
+  twice { |x| once { |y| yield x + y } }
+end
+
+def run(&)
+  yield
+end
+
+def pass_on(&)
+  run { yield }
+end
+
+def kept(&b : ->) : Nil
+  b.call
+end
+
+# A local set on one of two paths ahead of the loop, and read in the inner block alone.
+def unset_node(k : Int32, p) : Nil
+  if k == 9
+    x = Leaf.new(1)
+  elsif k == 8
+    x = Twig.new(2)
+  end
+  p ||= "x"
+  i = 0
+  while i < 2
+    i += 1
+    twice do |b|
+      p = both do |c|
+        kept { puts p.inspect }
+        puts x.nil?
+      end
+      nil
+    end
+    p ||= k
+  end
+end
+
+unset_node(9, "q")
+unset_node(1, nil)
+unset_node(8, "q")
+unset_node(1, nil)
+
+def unset_value(k : Int32, p) : Nil
+  j = 0
+  while j < 2
+    j += 1
+    if j == 2 && k == 9
+      x = "five"
+    end
+    if j == 2 && k == 8
+      x = [1]
+    end
+  end
+  p ||= "x"
+  i = 0
+  while i < 2
+    i += 1
+    twice do |b|
+      p = both do |c|
+        kept { puts p.inspect }
+        puts x.nil? ? "nil" : x.class
+      end
+      nil
+    end
+    p ||= k
+  end
+end
+
+unset_value(9, "q")
+unset_value(1, nil)
+unset_value(8, "q")
+unset_value(1, nil)
+
+# The kept block has a local of its own, set on one path.
+def own_unset(k : Int32, p) : Nil
+  p ||= "x"
+  [1, 2].map do |a|
+    [1, 2].map do |b|
+      p = both do |c|
+        kept do
+          if k == 9
+            w = 5
+          end
+          puts w.inspect
+          puts p.inspect
+        end
+      end
+      nil
+    end
+    p ||= k
+  end
+  puts p.inspect
+end
+
+own_unset(9, "q")
+own_unset(1, nil)
+
+# The same with two types.
+def own_types(k : Int32, p) : Nil
+  p ||= "x"
+  [1, 2].map do |a|
+    [1, 2].map do |b|
+      p = both do |c|
+        kept do
+          w = Leaf.new(4) if k == 9
+          w = 2.5 if k == 8
+          if v = w
+            puts v.class
+          else
+            puts "none"
+          end
+          puts p.inspect
+        end
+      end
+      nil
+    end
+    p ||= k
+  end
+  puts p.inspect
+end
+
+own_types(9, "q")
+own_types(1, nil)
+own_types(8, "q")
+
+# A parameter is written in each instance of a def, and one is typed inside the other's caller.
+def text_of(x) : String
+  "[#{x.class}]"
+end
+
+def handed(p : T, &) forall T
+  p = text_of(p)
+  yield
+  p
+end
+
+def inner(&)
+  a = handed(Node.new(3)) { nil }
+  yield
+  a
+end
+
+def turns(&)
+  a : Int32 | String | Float64 | Node | Nil = Node.new(5)
+  i = 0
+  while i < 2
+    a = handed(a) do
+      b = inner { nil }
+      puts b
+    end
+    puts show(a)
+    i += 1
+  end
+  yield
+end
+
+turns { nil }
+
+# A block writes two variables of the loop around it, through a def that yields once more.
+def answered(k : Int32, &)
+  a : Int32 | String | Float64 | Node | Nil = k == 1 ? 1 : nil
+  puts show(a)
+  a = yield
+  a
+end
+
+def leaves(k : Int32, &)
+  a = Node.new(3)
+  b : Int32 | String | Float64 | Node | Nil = 2
+  i = 0
+  while i < 2
+    a = answered(k) do
+      pass_on do
+        b = "s"
+        a = (b.is_a?(Int32) ? b : Leaf.new(4))
+        puts show(a)
+      end
+      (b || 2.5)
+    end
+    puts show(a)
+    i += 1
+  end
+  yield
+end
+
+def reads(k : Int32, &)
+  a : Int32 | String | Float64 | Node | Nil = 2.5
+  a = leaves(k) { puts show(a); nil }
+  puts show(a)
+  yield
+end
+
+def loops(k : Int32, &)
+  i = 0
+  while i < 2
+    a = reads(k) { k }
+    puts show(a)
+    i += 1
+  end
+  yield
+end
+
+loops(1) { nil }
+loops(3) { nil }

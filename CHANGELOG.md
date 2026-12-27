@@ -345,6 +345,13 @@
 - **The self-hosted compiler starts a `@[ThreadLocal]` class variable on
   every thread.** `@@limit : Int32 = "12345".size` was worked out on the first
   thread alone, and any other thread read 0. The hosted compiler still does so.
+- **A local that calls with blocks read or write from inside another such
+  call keeps all its types in the self-hosted compiler.** One set on one of
+  two paths ahead of a loop and read in the inner block printed what an
+  earlier call had left there where it is nil, or the program ended; a block
+  a def keeps, with a local of its own that is not always set, was refused
+  inside two iterators: "downcast Int32 to (Int32 | Nil) ... is not ported
+  yet".
 - **`getter if : Int32` compiles with the self-hosted compiler.** A declared
   name could not be `if`, `unless`, `while`, `until` or `case`, in `getter`,
   `property`, `record` or a macro's arguments: "unexpected token ':'".

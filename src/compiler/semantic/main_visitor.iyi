@@ -294,6 +294,9 @@ pub class DefInstance
   # Its place among the typed instances, when it was typed without a block: such an instance wrote to its own body only, and
   # a pass thrown away need not take it along.
   property alone : TypedInstance? = nil
+  # Whether its typing took an instance last typed for another entry (SpeculationLedger#stale_hits): a call that takes this one
+  # has those node types too.
+  property stale : Bool = false
 
   def initialize(@definition : Def, @return_type : Type?, @block_flow : BlockFlow? = nil)
   end
@@ -1086,8 +1089,9 @@ pub class DeclaredSettle
   getter log_mark : Int32
   getter undo_mark : Int32
   property passes : Int32
-  # SpeculationLedger#stale_hits when this pass started, and #fresh before the list started settling.
+  # SpeculationLedger#stale_hits when this pass and when the first one started, and #fresh before the list started settling.
   property stale_mark : Int32 = 0
+  property stale_before : Int32 = 0
   property fresh_before : Bool = false
   # ClosuredHints#read_log's size when this pass started, and whether the list's passes settle closured reads too.
   property closured_mark : Int32 = 0
@@ -1853,13 +1857,7 @@ pub class MainVisitor < TypeNodeHost
   def handler_assign(name : String, type : Type) : Nil
     @handler_writes.each { |writes| writes.add(name) }
     unless @handler_vars.empty?
-      vars = @handler_vars.last
-      note_settle_entry(vars, name)
-      if old = vars[name]?
-        vars[name] = @program.type_merge(old, type)
-      else
-        vars[name] = type
-      end
+      give_type(@handler_vars.last, name, type)
     end
     nil
   end
@@ -2099,6 +2097,19 @@ pub class MainVisitor < TypeNodeHost
   def note_settle_entry(types : LocalTable, name : String) : Nil
     @settle_undo << SettleUndo.new(nil, types, name, types[name]?, nil, nil, 0) if @settle_depth > 0
     nil
+  end
+
+  # Gives the local *name* of *types* the type *type* beside what it has there: a slot, the flow of the code a block stands in,
+  # what a handler sees. Every type that reaches such a table from another body goes through here, and is noted where it changes
+  # nothing too: the call being typed is the one that gives it as far as a pass over it is concerned, and what stood there
+  # already may be taken back with the pass that gave it (DefInstance#redo).
+  def give_type(types : LocalTable, name : String, type : Type) : Type
+    note_settle_entry(types, name)
+    held = types[name]?
+    return types[name] = type if held.nil?
+    given = @program.type_merge(held, type)
+    types[name] = given
+    given
   end
 
   def note_settle_list(list : Array(Type?)) : Nil
@@ -5522,14 +5533,9 @@ pub class MainVisitor < TypeNodeHost
     if owner = @var_owners[name]?
       unions = owner.unions
     end
-    note_settle_entry(unions, name)
-    if previous = unions[name]?
-      merged = @program.type_merge(previous, type)
-      unions[name] = merged
-      note_widened if merged.object_id != previous.object_id
-    else
-      unions[name] = type
-    end
+    previous = unions[name]?
+    merged = give_type(unions, name, type)
+    note_widened if previous && merged.object_id != previous.object_id
     unless ClosuredHints.active.pointers.empty?
       ClosuredHints.active.pointer_write(pointer_group(name), unions[name], @program)
     end
@@ -5733,12 +5739,7 @@ pub class MainVisitor < TypeNodeHost
       candidates = @nil_candidates
       resets = @nil_resets
     end
-    if stored = unions[name]?
-      unless stored.nilable?
-        note_settle_entry(unions, name)
-        unions[name] = @program.type_merge(stored, @program.nil_type)
-      end
-    end
+    give_type(unions, name, @program.nil_type) if unions.has_key?(name)
     resets.add(name) if candidates.includes?(name)
     nil
   end
@@ -6685,6 +6686,7 @@ pub class MainVisitor < TypeNodeHost
           if i == settle_from && settle.nil?
             started = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size, @settle_undo.size)
             started.stale_mark = @speculation.stale_hits
+            started.stale_before = @speculation.stale_hits
             started.fresh_before = @speculation.fresh
             started.closured = closured_from >= 0
             started.in_place = in_place_from >= 0
@@ -6790,6 +6792,8 @@ pub class MainVisitor < TypeNodeHost
           next
         end
         truncate_refusals(kept_to) if kept_to < @refusals.size
+        # The last pass took none that is stale: what the ones before it took is typed anew.
+        @speculation.stale_hits = pass.stale_before if @speculation.stale_hits == pass.stale_mark
         @speculation.fresh = pass.fresh_before
         @settle_depth = @settle_depth - 1
         if @settle_depth == 0
@@ -7840,6 +7844,13 @@ pub class MainVisitor < TypeNodeHost
             merge_nil_if_read(name)
           end
         end
+      end
+      # Assigned only a value with no type, in a body that never runs: Nil after the loop, as after an `if` (merge_if_vars).
+      left = @untyped_locals.reject { |name, _| after_while.has_key?(name) || before_cond_vars.has_key?(name) || before_untyped.has_key?(name) }
+      left.each_key do |name|
+        @untyped_locals.delete(name)
+        after_while[name] = @program.nil_type
+        merge_nil_if_read(name)
       end
     end
     @vars = after_while
@@ -9227,8 +9238,7 @@ pub class MainVisitor < TypeNodeHost
         # writes to captured names flow back to the caller.
         next if blk.declares?(k)
         if new_v = @vars[k]?
-          note_settle_entry(ctx, k)
-          ctx[k] = @program.type_merge(ctx[k], new_v)
+          give_type(ctx, k, new_v)
         end
       end
       # A variable of the writer with no type (its branch narrowed it out) gets the type the block gives it.
@@ -9236,8 +9246,7 @@ pub class MainVisitor < TypeNodeHost
         writer_untyped.each do |k, reason|
           next if ctx.has_key?(k) || reason != narrowed_out_reason(k) || blk.declares?(k)
           if new_v = @vars[k]?
-            note_settle_entry(ctx, k)
-            ctx[k] = new_v
+            give_type(ctx, k, new_v)
           end
         end
       end
@@ -11275,6 +11284,10 @@ pub class MainVisitor < TypeNodeHost
             @speculation.stale_hits = @speculation.stale_hits + 1
           end
         end
+        if instance.stale
+          return nil if @speculation.fresh || @settle_depth == 0
+          @speculation.stale_hits = @speculation.stale_hits + 1
+        end
         unless active
           @speculation.lean = instance.lean if instance.lean < @speculation.lean
           @speculation.grows = true if instance.clock >= 0
@@ -11575,15 +11588,7 @@ pub class MainVisitor < TypeNodeHost
     # A write made while a cleanup is typed is the enclosing handler's (its body holds the cleanup's handler); the
     # flow after the cleanup's own handler keeps the body's variable, as hosted does.
     writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }
-    unless vars.empty?
-      handler = vars.last
-      note_settle_entry(handler, name)
-      if held = handler[name]?
-        handler[name] = @program.type_merge(held, type)
-      else
-        handler[name] = type
-      end
-    end
+    give_type(vars.last, name, type) unless vars.empty?
     nil
   end
 
@@ -11612,7 +11617,10 @@ pub class MainVisitor < TypeNodeHost
     walk.names.each { |name| tables << {name, written_table(name, owners, storage)} }
     flow = BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context, tables) : nil, scan.types, reads)
     tables.each_with_index do |local, place|
-      flow.written << {place, local[1]} if local && local[1].has_key?(local[0])
+      next if local.nil?
+      # A slot of the writer's stands in no table ahead of the call (LocalTable#scratch?): what a read gives it was not kept, so
+      # the instance typed then does not hold where the slot is.
+      flow.written << {place, local[1]} if local[1].has_key?(local[0]) || local[1].scratch?
     end
     flow
   end
@@ -11624,12 +11632,7 @@ pub class MainVisitor < TypeNodeHost
         note_settle_type(node)
         set_type(node, write.value.as(Type))
       elsif types = write.types
-        value = write.value.as(Type)
-        now = types[write.name]?
-        if now.nil? || now.as(Type) != value
-          note_settle_entry(types, write.name)
-          types[write.name] = now ? @program.type_merge(now.as(Type), value) : value
-        end
+        give_type(types, write.name, write.value.as(Type))
       elsif list = write.list
         note_settle_list(list)
         list << write.value
@@ -11646,24 +11649,42 @@ pub class MainVisitor < TypeNodeHost
     instance = @def_instances[key]?
     return nil if instance.nil?
     writes = [] of SettleRedo
+    # Each place once, with what it holds now: a call of a loop writes again in every pass, and its writes stand among those of
+    # the calls around it, so a list with each of them doubles per level of calls.
+    nodes = Set(UInt64).new
+    slots = Hash(UInt64, Set(String)).new
+    added = Set(Tuple(UInt64, UInt64)).new
     i = undo_mark
     while i < @settle_undo.size
       undo = @settle_undo[i]
       if node = undo.node
-        if t = type_of?(node)
+        if nodes.add(node.object_id) && (t = type_of?(node))
           writes << SettleRedo.new(node, nil, "", t, nil, nil, nil)
         end
       elsif types = undo.types
-        if t = types[undo.name]?
+        names = slots[types.object_id]?
+        if names.nil?
+          names = Set(String).new
+          slots[types.object_id] = names
+        end
+        if names.add(undo.name) && (t = types[undo.name]?)
           writes << SettleRedo.new(nil, types, undo.name, t, nil, nil, nil)
         end
       elsif list = undo.list
-        writes << SettleRedo.new(nil, nil, "", list[undo.size], list, nil, nil) if undo.size < list.size
+        if undo.size < list.size
+          value = list[undo.size]
+          id = value ? value.object_id : 0_u64
+          writes << SettleRedo.new(nil, nil, "", value, list, nil, nil) if added.add({list.object_id, id})
+        end
       elsif states = undo.states
-        writes << SettleRedo.new(nil, nil, "", nil, nil, states, states[undo.size]) if undo.size < states.size
+        if undo.size < states.size
+          state = states[undo.size]
+          writes << SettleRedo.new(nil, nil, "", nil, nil, states, state) if added.add({states.object_id, state.object_id})
+        end
       end
       i = i + 1
     end
+    @program.kept_writes = @program.kept_writes + writes.size.to_i64
     instance.as(DefInstance).redo = writes
     nil
   end
@@ -11673,20 +11694,16 @@ pub class MainVisitor < TypeNodeHost
   # variable around the block of that name, whose value never has it: a fault of hosted's, not copied.
   # *untyped* are the caller's variables with no type: one its branch narrowed out has the type the block leaves it.
   def merge_block_exit(flow : LocalTable, state : LocalTable, blk : Block, untyped : Hash(String, String)) : Nil
-    flow.each do |name, before|
+    flow.each do |name, _|
       next if blk.declares?(name)
       if left = state[name]?
-        unless before == left
-          note_settle_entry(flow, name)
-          flow[name] = @program.type_merge(before, left)
-        end
+        give_type(flow, name, left)
       end
     end
     untyped.each do |name, reason|
       next if flow.has_key?(name) || reason != narrowed_out_reason(name) || blk.declares?(name)
       if left = state[name]?
-        note_settle_entry(flow, name)
-        flow[name] = left
+        give_type(flow, name, left)
       end
     end
     nil
@@ -11767,6 +11784,7 @@ pub class MainVisitor < TypeNodeHost
     entry_mark = @speculation.entries.size
     taint_mark = @speculation.taint
     undo_mark = @settle_undo.size
+    stale_before = @speculation.stale_hits
     refusals_before = @refusals.size
     late_notes = LateInstances.notes
     outer_met = @speculation.met
@@ -11835,6 +11853,7 @@ pub class MainVisitor < TypeNodeHost
         made.lean = lean
         made.clock = grows ? @program.type_clock : -1
         made.unsure = unsure
+        made.stale = @speculation.stale_hits > stale_before
         made.alone = own_typed if block.nil?
       end
     end
@@ -13751,6 +13770,7 @@ pub class MainVisitor < TypeNodeHost
     @handler_inside_ensure = false
     @handler_inside_defer = false
     @var_unions = LocalTable.new
+    @var_unions.scratch = true
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new

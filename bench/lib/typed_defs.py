@@ -11,6 +11,9 @@ never the 16 times of a doubling, nor the 2 of one that doubles every fourth lev
 The shapes of KNOWN do double, where the hosted compiler is linear. They are counted 4, 6 and 8 deep only, and may not
 grow faster than KNOWN says; one that grows slower than that has been repaired, and its row goes.
 
+A call keeps the writes its typing makes to variables around it, to make them again. Those are counted too ("kept writes"):
+in KEPT, a chain of defs in the pass of a caller that settles, they may grow with the levels times the bodies, not double.
+
 typed_defs.py --count TOOL PROGRAM...: the count of each program, for a comparison of two compilers.
 """
 import os
@@ -30,6 +33,9 @@ KNOWN = {
     "a closure in a block": 9.5,
 }
 SECONDS = 120
+# The kept writes grow as the third power of the depth, by 1.5 here; what doubles per level grows 4 times.
+KEPT_DEPTHS = (8, 10, 12)
+KEPT_LIMIT = 2.0
 
 HEAD = """def run(&)
   yield
@@ -168,6 +174,36 @@ end
 """,
 }
 
+KEPT = """def f{0}(&)
+  x = nil
+  i = 0
+  while i < 1
+    i &+= 1
+    f{1} {{ yield }}
+    x = 1
+  end
+  x
+end
+"""
+
+
+def kept_program(depth):
+    levels = "\n".join(KEPT.format(n, n + 1) for n in range(depth))
+    last = "def f%d(&)\n  yield\nend\n" % depth
+    main = """
+def caller : Int32
+  a : Int32 | Float64 | Nil = nil
+  b : Int32 | Nil = 1
+  f0 { a; a = b; b = nil }
+  a = 2.5
+  f0 { a; a = b }
+  a.is_a?(Int32) ? a : 0
+end
+
+caller
+"""
+    return levels + "\n" + last + main
+
 
 def program(shape, depth):
     text = SHAPES[shape]
@@ -183,15 +219,15 @@ def program(shape, depth):
     return HEAD + "\n" + levels + "\n" + last + "".join("\n%s%s\n" % (c, " { 2 }" if block else "") for c in calls)
 
 
-def count(tool, path, out, prelude):
-    """The bodies TOOL typed for the program at PATH, or why there is no count."""
+def count(tool, path, out, prelude, what="typed defs"):
+    """The bodies TOOL typed for the program at PATH (or the writes it kept), or why there is no count."""
     command = [tool, path, "-o", out, "--pipeline", "typed", "--probe-phase"] + (["--prelude"] if prelude else [])
     try:
         ran = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=SECONDS)
     except subprocess.TimeoutExpired:
         return None, "not typed within %d s" % SECONDS
     text = ran.stdout.decode("utf-8", "replace")
-    counts = [int(n) for n in re.findall(r"^typed defs: (\d+)\r?$", text, re.M)]
+    counts = [int(n) for n in re.findall(r"^%s: (\d+)\r?$" % what, text, re.M)]
     if ran.returncode or not counts:
         return None, "exit %d: %s" % (ran.returncode, text.strip()[-400:])
     return sum(counts), None
@@ -234,6 +270,22 @@ def main():
                 wrong = 1
             else:
                 print("  %s%s" % (verdict, ", known to double" if shape in KNOWN else ""))
+    found = []
+    for depth in KEPT_DEPTHS:
+        path = os.path.join(work, "typed_defs_kept_%d.iyi" % depth)
+        with open(path, "w", newline="\n") as f:
+            f.write(kept_program(depth))
+        writes, why = count(tool, path, os.path.join(work, "typed_defs.out"), False, "kept writes")
+        if why:
+            print("  the writes calls keep, %d deep: %s" % (depth, "decisive: " + why if why.startswith("not typed within") else "no count: " + why))
+            return 1 if why.startswith("not typed within") else 2
+        found.append(writes)
+    growth = (found[2] - found[1]) / max(found[1] - found[0], 1)
+    verdict = "the writes calls keep: %d, %d and %d at %d, %d and %d levels, growth %.1f" % (tuple(found) + KEPT_DEPTHS + (growth,))
+    if growth > KEPT_LIMIT:
+        print("  decisive: %s, over %.1f" % (verdict, KEPT_LIMIT))
+        return 1
+    print("  " + verdict)
     return wrong
 
 

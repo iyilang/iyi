@@ -314,7 +314,6 @@ class String
   # through a *checked* convert, so `"a☃b".index('☃')` died of "arithmetic
   # overflow". Each compares the character's own bytes now.
   def starts_with?(char : Char) : Bool
-    return @bytesize > 0 && to_unsafe[0] == char.ord.to_u8 if char.ord < 128
     starts_with?(char.to_s)
   end
 
@@ -344,34 +343,18 @@ class String
   end
 
   # Where a character first is, or nil: the question a parser asks before
-  # it cuts. An ASCII one is a byte, compared as one: as a string, each call
-  # allocated it and ran a second loop at every byte.
+  # it cuts. An ASCII one is found without building it as a string.
   def index(char : Char) : Int32?
-    if char.ord < 128
-      byte = char.ord.to_u8
-      index = 0
-      while index < bytesize
-        return index if to_unsafe[index] == byte
-        index = index + 1
-      end
-      return nil
-    end
-    wanted = char.to_s
-    index = 0
-    while index + wanted.bytesize <= bytesize
-      return index if byte_window?(index, wanted)
-      index = index + 1
-    end
-    nil
+    char.ord < 128 ? byte_from(char.ord.to_u8, 0) : byte_index(char.to_s)
   end
 
-  # *wanted*'s bytes at *at*: `index` and `split` both ask it.
-  private def byte_window?(at : Int32, wanted : String) : Bool
-    matched = 0
-    while matched < wanted.bytesize && to_unsafe[at + matched] == wanted.to_unsafe[matched]
-      matched = matched + 1
+  # The first *byte* at or after byte *at*.
+  private def byte_from(byte : UInt8, at : Int32) : Int32?
+    while at < bytesize
+      return at if to_unsafe[at] == byte
+      at = at + 1
     end
-    matched == wanted.bytesize
+    nil
   end
 
   # `Char#whitespace?`'s characters off both ends, decoded: not by bytes alone.
@@ -407,33 +390,7 @@ class String
   # piece - the count the other library gives, so a program reads the same
   # under both.
   def split(separator : Char) : Array(String)
-    pieces = [] of String
-    start = 0
-    index = 0
-    if separator.ord < 128
-      byte = separator.ord.to_u8
-      while index < bytesize
-        if to_unsafe[index] == byte
-          pieces << byte_slice(start, index - start)
-          start = index + 1
-        end
-        index = index + 1
-      end
-    else
-      wanted = separator.to_s
-      width = wanted.bytesize
-      while index + width <= bytesize
-        if byte_window?(index, wanted)
-          pieces << byte_slice(start, index - start)
-          index = index + width
-          start = index
-        else
-          index = index + 1
-        end
-      end
-    end
-    pieces << byte_slice(start, bytesize - start)
-    pieces
+    split(separator.to_s)
   end
 
   # And at a string (#319), found by `byte_index`; the empty one splits
@@ -552,6 +509,7 @@ class String
     return offset if search.bytesize == 0
     return nil if search.bytesize > bytesize - offset
     m = search.bytesize
+    return byte_from(search.to_unsafe[0], offset) if m == 1
     limit = bytesize - m
     s = to_unsafe
     t = search.to_unsafe

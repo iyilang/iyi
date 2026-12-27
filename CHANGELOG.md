@@ -11,10 +11,11 @@
   `builder << n` no longer asks a program's own `Int32#to_s` or
   `Int64#to_s`; an interpolation still does (@jwaldrip).
 - **Looking for an ASCII character in a string compares bytes.**
-  `String#index`, `split` and `starts_with?` built the `Char` as a string
-  and ran a second loop at every byte; a loop of `split(',')`, `join` and
-  `index` runs 23% fewer instructions and 17% fewer cycles (self-hosted,
-  AArch64, `--release`) (@jwaldrip).
+  `String#index` and `split` built the `Char` as a string and ran a second
+  loop over it at every byte. A one-byte search now compares bytes, for a
+  `String` needle too; a loop of `split(',')`, `join` and `index` runs 19%
+  fewer instructions and 18% fewer cycles (self-hosted, AArch64,
+  `--release`) (@jwaldrip).
 - **Appending to an Array is twice as fast on Apple's M5.** `@size = @size + 1`
   after an element store now reads the size again with `ldr w`, adds with
   `adds w` and stores that result with no sign extension, as LLVM does. CPU

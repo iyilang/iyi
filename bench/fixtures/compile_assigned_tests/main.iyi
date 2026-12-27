@@ -75,6 +75,82 @@ def itself(x : Int32 | String | Bool) : Nil
   end
 end
 
+# Called with a value the test rules out: where both sides ran, x is what the right one assigned, and nothing else.
+def width(x : Int32 | String | Nil) : Int32
+  if x.nil? && (x = "none")
+    x.size
+  else
+    0
+  end
+end
+
+def width_of_falsy(x : Int32 | String | Nil) : Int32
+  if !x && (x = "none")
+    x.size
+  else
+    0
+  end
+end
+
+def width_else(x : Int32 | String | Nil) : Int32
+  if !x.nil? || (x = nil)
+    0
+  else
+    typeof(x) == Nil ? 1 : 2
+  end
+end
+
+def width_deep(x : Int32 | String | Nil, k : Int32) : String
+  if x.nil? && (k > 1 && (x = "deep"))
+    "#{typeof(x)} #{x.size}"
+  else
+    "#{typeof(x)} #{x.inspect}"
+  end
+end
+
+# Called with a Bool, the test leaves x no value, and so does what the right side makes of it.
+def width_of_itself(x : Bool?) : Int32
+  if x.nil? && (x = x.inspect)
+    x.size
+  else
+    0
+  end
+end
+
+def width_again(n : Int32, x : Int32 | String | Nil)
+  if x.nil? && (x = n > 0 ? width_again(n - 1, nil) : "end")
+    x
+  else
+    "other #{x.inspect}"
+  end
+end
+
+# The inner `&&` joins to x what it held where `k > 1` is false; the branch is not reached that way.
+def width_within(x : Int32 | String | Nil, k : Int32) : Int32
+  if !x && (k > 1 && (k < 9 && (x = "within")))
+    x.size
+  elsif !(!x.is_a?(Int32) || (k > 1 || (x = nil)))
+    typeof(x) == Nil ? 1 : 2
+  else
+    0
+  end
+end
+
+def width_in_loop(x : Int32 | String | Nil) : String
+  out = ""
+  3.times do
+    if x.nil? && (x = out + "s")
+      out += "#{x.size}"
+      x = nil
+    end
+  end
+  out
+end
+
+puts width(4), width("s"), width(nil), width_of_falsy(4), width_of_falsy(nil), width_else(4), width_else(nil)
+puts width_deep(4, 2), width_deep(nil, 2), width_deep(nil, 1)
+puts width_of_itself(true), width_of_itself(nil), width_again(2, 4), width_again(2, nil), width_in_loop(4).inspect, width_in_loop(nil)
+puts width_within(4, 2), width_within(4, 1), width_within("s", 2), width_within(nil, 2), width_within(nil, 9)
 fill(3)
 fill(nil.as(Int32?))
 tail(false, 2)

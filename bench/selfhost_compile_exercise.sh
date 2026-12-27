@@ -6506,13 +6506,28 @@ mutate_compiler_source "a call keeps the dispatch of a loop pass whose types its
   -- check_port_fn loop_redispatch_port
 mutate_compiler_source "what the left side of a && tested holds after the right side assigned it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'TypeFilters.and_filters(unassigned_filters(cond_type_filters, node.then, then_frame, false), then_type_filters)' \
-  'TypeFilters.and_filters(cond_type_filters, then_type_filters)' \
+  'left_filters = unassigned_filters(cond_type_filters, node.then, then_frame, false, through_right(node, node.then, then_frame, then_vars))' \
+  'left_filters = cond_type_filters' \
   -- check_port_fn assigned_tests_port
 mutate_compiler_source "what the left side of a || tested holds after the right side assigned it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'TypeFilters.or_filters(unassigned_filters(cond_type_filters, node.else, else_frame, true), else_type_filters)' \
-  'TypeFilters.or_filters(cond_type_filters, else_type_filters)' \
+  'left_filters = unassigned_filters(cond_type_filters, node.else, else_frame, true, through_right(node, node.else, else_frame, else_vars))' \
+  'left_filters = cond_type_filters' \
+  -- check_port_fn assigned_tests_port
+mutate_compiler_source "a variable the right side of a && assigned may still hold what it held before" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    gone.each { |name| kept[name] = TypeFilterSpec.new("is_a", after[name]?) }' \
+  '' \
+  -- check_port_fn assigned_tests_port
+mutate_compiler_source "a variable the right side of a && leaves no type is read as of the old one" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'kept[name] = TypeFilterSpec.new("is_a", after[name]?)' \
+  'kept[name] = TypeFilterSpec.new("is_a", after[name]?) if after[name]?' \
+  -- check_port_fn assigned_tests_port
+mutate_compiler_source "a && inside a && joins to its variables those of the way not taken" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      vars = @through_vars\n' \
+  '' \
   -- check_port_fn assigned_tests_port
 mutate_compiler_source "an assigned value says of its variable what it says of the old one" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -4,12 +4,13 @@
 module compiler/command/front
 
 import compiler/command/driver::{CommandDriver, CommandResult}
+import compiler/command/removed::{Removed}
 import std/file
 import std/process::{Process}
 import std/time::{Time}
 
 pub class CommandFront
-  DELEGATED = ["init", "get", "build", "run", "mod", "env", "clear_cache", "clean", "doctor", "tool", "daemon", "test", "doc", "lsp", "vet", "check", "fix", "bind", "migrate", "mcp"]
+  DELEGATED = ["init", "get", "build", "run", "mod", "env", "clear_cache", "clean", "doctor", "tool", "test", "doc", "lsp", "vet", "check", "fix", "mcp"]
 
   # The ones that belong to Crystal, named rather than answered with "unknown command".
   CRYSTAL_ONLY = ["spec", "eval"]
@@ -26,9 +27,6 @@ pub class CommandFront
   end
 
   def self.usage : String
-    daemon = CommandFront.daemon?
-    row = daemon ? "\n    daemon                   hold the prelude analysed between builds" : ""
-    second = daemon ? "`iyi daemon` is for that second mode:\nit holds Crystal's library analysed between builds and halves them. See\nSPEC.md" : "See\nSPEC.md"
     <<-USAGE
     iyi — a language built for Developer & Agentic Experience, Portability,
     Performance, and Efficiency.
@@ -47,39 +45,35 @@ pub class CommandFront
         check                    type-check only; errors are the exit code, `-f json` makes them data
         fmt                      format files in place (`tool format`); --check makes a change the exit code
         fix                      apply the compiler's did-you-mean edits until the file is clean
-        bind                     put every shard under lib/ behind a boundary, as .iyimod files
-        migrate                  write a Crystal tree as iyi modules, the namespace as the path
         lsp                      serve the language over stdio (editors, agents)
-        mcp                      serve the compiler's verbs as MCP tools over stdio (agents)#{row}
+        mcp                      serve the compiler's verbs as MCP tools over stdio (agents)
         env                      print environment information
         clear_cache              clear the compiler cache
         clean                    remove unchanged executables built in this directory
         doctor                   check the prelude, cache and native toolchain
-        tool                     formatter and editor tools, Crystal's
+        tool                     formatter and editor tools
         version                  print the version
         help                     print this text
 
     Switches worth knowing:
-        --crystal                build against Crystal's standard library
         --emit-iyimod DIR        write a .iyimod per imported module into DIR
         --use-iyimod DIR         compile imports from DIR's .iyimod files
         --no-codegen             analyse only, produce nothing
         --release                optimise, and take longer about it
 
-    A `.iyi` entry file gets iyi's prelude; `--crystal` gives it Crystal's
-    instead, and there `require "kemal"` means what it means in Crystal. The
-    rules do not change with the library. #{second} for the design and README.md for what is and is not here.
+    See SPEC.md for the design and README.md for what is and is not here.
     USAGE
   end
 
-  # The language first, then what it is built on: the licence asks for the second.
+  # The version, and the commit and the day of the source this compiler was built from.
   def description : String
-    text = "iyi #{CommandDriver::IYI_VERSION} (built on Crystal #{CommandDriver::BASE_VERSION}"
-    text += " [#{@commit}]" unless @commit.empty?
+    built = [] of String
+    built << @commit unless @commit.empty?
     if seconds = @date.to_i64?
-      text += " (#{Time.unix(seconds).to_s("%Y-%m-%d")})"
+      built << Time.unix(seconds).to_s("%Y-%m-%d")
     end
-    text += ")"
+    text = "iyi #{CommandDriver::IYI_VERSION}"
+    text += " (#{built.join(" ")})" unless built.empty?
     text += "\n\nThe compiler was not built in release mode." unless CommandDriver.release_mode?
     text
   end
@@ -91,17 +85,15 @@ pub class CommandFront
               else
                 "write the line to a file and `iyi run` it; there is no evaluator to hand a string to"
               end
-    "iyi has no `#{verb}`: it belongs to Crystal, which this compiler is also built on. Here #{instead}."
+    "iyi has no `#{verb}`: it is Crystal's. Here #{instead}."
   end
 
   def run(args : Array(String)) : CommandResult
     command = args.first?
     return said(CommandFront.usage) if command.nil?
 
-    if !CommandFront.daemon? && (command == "daemon" || (command == "help" && args[1]? == "daemon"))
-      told = "this install has no iyi-daemon, so there is no build daemon to start or to ask: `iyi build` compiles without one"
-      asked = command == "help" || args.includes?("--help") || args.includes?("-h")
-      return asked ? said("iyi daemon: #{told}") : refused("Error: #{told}")
+    if reason = Removed.command(command == "help" ? args[1]? || "" : command)
+      return refused("Error: #{reason}")
     end
     if command == "help" || command == "--help" || command == "-h"
       verb = args[1]?
@@ -115,8 +107,6 @@ pub class CommandFront
       if extra = args[1]?
         return refused("iyi version takes no arguments, and '#{extra}' is one.")
       end
-      # Asked by HostedCompiler.take_over of what stands under the name iyi-hosted.
-      return refused("This is not the compiler built on Crystal.") if Program.env("IYI_HOSTED_ASKED")
       return said(description)
     end
     return refused(CommandFront.other_language_verb(command)) if CRYSTAL_ONLY.includes?(command)
@@ -158,15 +148,6 @@ pub class CommandFront
   # The value of the variable *name* with either prefix, `IYI_` first (config.cr env).
   def self.either(name : String) : String?
     Program.env("IYI_#{name}") || Program.env("CRYSTAL_#{name}")
-  end
-
-  # Whether a build daemon can run: its server is a program of its own, beside this one or named by IYI_DAEMON, and not in
-  # every install.
-  def self.daemon? : Bool
-    named = CommandFront.either("DAEMON")
-    return true if named && !named.empty?
-    directory = CommandFront.exec_path
-    !directory.nil? && File.file?(File.join(directory, "iyi-daemon"))
   end
 
   # The directory of this compiler's executable, or the one IYI_EXEC_PATH names (config.cr exec_path).

@@ -7,7 +7,7 @@ module compiler/native/asm/constraints
 # template references `$N` and `$$`. Anything else is refused by name.
 
 # What follows a refusal of an instruction, a register or a form of `asm` that LLVM's assembler has.
-pub ASM_ELSEWHERE = "`iyi-hosted build` has the whole assembler (LLVM's)"
+pub ASM_ELSEWHERE = "write it in C or in an assembly file and link its object with `--link-flags`"
 
 # How an operand is allowed into a register.
 pub enum ConstraintClass

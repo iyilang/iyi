@@ -932,8 +932,8 @@ body_prove prove_mutation "a symbol literal that initializes an instance variabl
   $'      if (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' \
   $'      if false && (enum_type = symbol_enum_target(init.value, declared)) && (member = symbol_enum_member_value(low, init.value, declared))' -- dead_untyped_literals_at_expected bodies_symbol_enum_arg || status=1
 body_prove prove_mutation "an instance of a generic made with a class named like a type parameter (Array of a class T) is no instance of the parameter" "$REPO/src/compiler/types/types.iyi" \
-  $'    type.is_a?(TypeParameterType) ? "\'" + type.full_name : type.full_name' \
-  $'    type.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
+  $'    type.is_a?(TypeParameterType) ? "\'" + type.full_name : type.exact_name' \
+  $'    type.exact_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1
 body_prove prove_mutation "replacing a type parameter by a class of the same name is a replacement, not no change" "$REPO/src/compiler/types/types.iyi" \
   $'      return inst if replaced.object_id == element.object_id' \
   $'      return inst if replaced.full_name == element.full_name' -- dead_untyped_literals_at_expected bodies_typevar_named_class || status=1

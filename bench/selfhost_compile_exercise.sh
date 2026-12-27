@@ -2217,7 +2217,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt")" = "$(printf '4\nPointer(S | String)\nPointer(Int32 | String)\n5\nfive\nPointer(Int32 | String)\ntrue\n(Int32 | String | Nil)\n(Int32 | String | Nil)\n(Int32 | String | Nil)\nPointer(Char | Float64)\n1.5\nPointer(Char | Float64)\n9\nPointer(Int32)\nPointer(Int32)\nPointer(Int32 | Nil)\nPointer(String)\nPointer(String | Nil)\nPointer(S)\nPointer(S | Nil)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt")" = "$(printf '4\nPointer(S | String)\nPointer(Int32 | String)\n5\nfive\nPointer(Int32 | String)\ntrue\n(Int32 | String | Nil)\n(Int32 | String | Nil)\n(Int32 | String | Nil)\nPointer(Char | Float64)\n1.5\nPointer(Char | Float64)\n9\nPointer(Int32)\nPointer(Int32)\nPointer(Int32 | Nil)\nPointer(String)\nPointer(String | Nil)\nPointer(S)\nPointer(S | Nil)\n3\n4')" ] \
    && pointer_of_union_port; then
   echo "  compile_pointer_of_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt" | tr '\n' ' '))"
 else
@@ -6075,7 +6075,7 @@ mutate_compiler_source "a pointer to a local is typed over the type its read was
 # A write after the pointerof widens it.
 mutate_compiler_source "a pointer to a local assigned another type later is not typed again" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
-  '        @@found.pointers[key] = true unless left.subtype_of?(read.type)' \
+  '        @@found.pointers[key] = true unless left == read.type || left.program.type_merge(read.type, left) == read.type' \
   '        @@found.pointers[key] = true if false' \
   -- check_port_fn pointer_of_union_port
 # The closure analysis of a body as soon as it is typed finds the reads the union types.
@@ -6511,6 +6511,16 @@ mutate_compiler_source "a static array of any size is what an alias asks for" \
   $'    return nil if mine.is_a?(StaticArrayInstanceType) && other.is_a?(StaticArrayInstanceType) && mine.size_literal != other.size_literal\n' \
   '' \
   -- check_port_fn alias_array_size_port
+mutate_compiler_source "a size read as a type argument is not asked again" \
+  "$REPO/src/compiler/compiler.iyi" \
+  $'        typed.visitor.refuse_grown_sizes\n' \
+  '' \
+  -- check_port_fn measured_arguments_port
+mutate_compiler_source "a sizeof in a variable's declared type is taken" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'        program.refuse_written_sizes(pi.restriction)\n' \
+  '' \
+  -- check_port_fn measured_arguments_port
 mutate_compiler_source "the size of an object as a type argument is a reference's" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
   'exp, measure = node.exp, TypeMeasure::InstanceSize' \
@@ -8877,7 +8887,7 @@ mutate_compiler_source "an instance includes no module instance its superclass i
   -- check_port_fn typing_port inherited_includes
 mutate_compiler_source "a value held as a module is the class it is taken as, whatever was made since" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return name + ">" + cast.full_name if may_grow?(type) && cast.full_name != name\n' \
+  $'      return name + ">" + cast.exact_name if may_grow?(type) && cast.exact_name != name\n' \
   '' \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a module gains no instances" \

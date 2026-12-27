@@ -4170,8 +4170,8 @@ class IyiMark
   # epoch's; on a run handed to the shared heap the same, the dead freed
   # in place, a parked run (`IyiHeap.adopt_drained`) back on its class's
   # drain list once it has room, and a held one (`IyiHeap.drain_run`)
-  # parked. A free chunk is its owner's list's or nobody's, and only
-  # whitened.
+  # parked. A free chunk is its owner's list's or nobody's, only whitened;
+  # the dead get no `sweep_slice` epoch stamp: the switch goes in 0.23.0.
   # Answers 0: nothing of a partition arena is the centre's.
   def self.sweep_partition_slice(arena : UInt64, span : UInt64) : UInt64
     chunk = IyiHeap.arena_chunk(arena)

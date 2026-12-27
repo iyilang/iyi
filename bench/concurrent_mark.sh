@@ -2643,9 +2643,11 @@ GC.free(live[1].as(Void*))
   end
   IyiMark.forced_phase(5_u64)
 {% end %}
-got = Pointer(Pointer(UInt64)).malloc(64_u64)
+# As many as a sweep's slice holds: the list put back runs on into the
+# sweep's batch, and only past its end is a chunk handed out again.
+got = Pointer(Pointer(UInt64)).malloc(4096_u64)
 k = 0
-while k < 64
+while k < 4096
   fresh = Pointer(UInt64).malloc(2_u64)
   m = 0
   while m < k
@@ -2669,7 +2671,7 @@ while k < 64
 end
 bad = 0
 k = 0
-while k < 64
+while k < 4096
   bad += 1 if got[k][0] != 1000_u64 + k.to_u64
   m = 0
   while m < k
@@ -2687,7 +2689,7 @@ if bad > 0
   print "freed: a free outside the allocator's bracket put a dropped list back\n"
   __iyi_exit(1)
 end
-puts "unbracketed: 64 chunks handed out, none shared, the 62 kept ones whole"
+puts "unbracketed: 4096 chunks handed out, none shared, the 62 kept ones whole"
 IYI
 awk 'function forced() {
     print "      @[UnsafeReach(\"copy-only: bracket proof rendezvous words\")]"
@@ -2740,17 +2742,17 @@ if ! IYI_PATH="$WORK/bracketed${PSEP}$REPO/src" "$IYI" build unbracketed.iyi -Du
 fi
 timeout -k 5 120 ./bracketed-run > bracketed.txt 2>&1
 code=$?
-if [ "$code" -ne 0 ] || ! grep -Fxq 'unbracketed: 64 chunks handed out, none shared, the 62 kept ones whole' bracketed.txt; then
+if [ "$code" -ne 0 ] || ! grep -Fxq 'unbracketed: 4096 chunks handed out, none shared, the 62 kept ones whole' bracketed.txt; then
   echo "the bracketed control did not pass (exit $code):"; tail -3 bracketed.txt; fail_control "$code" bracketed.txt
 fi
-echo "  the bracketed control exits 0: $(grep -Fx 'unbracketed: 64 chunks handed out, none shared, the 62 kept ones whole' bracketed.txt)"
+echo "  the bracketed control exits 0: $(grep -Fx 'unbracketed: 4096 chunks handed out, none shared, the 62 kept ones whole' bracketed.txt)"
 step "control: the bracket watchdog names a stalled setup collection"
 if ! IYI_PATH="$WORK/bracketed${PSEP}$REPO/src" "$IYI" build -Dunbracketed_force -Dbracket_setup_force unbracketed.iyi -o bracket-setup-run > build-bracket-setup.log 2>&1; then
   fail_build build-bracket-setup.log
 fi
 timeout -k 5 120 ./bracket-setup-run > bracket-setup.txt 2>&1
 code=$?
-if [ "$code" -ne 76 ] || ! grep -Fxq "freed: the bracket setup collection is held before return" bracket-setup.txt || ! grep -Fxq "FAIL: freed: the bracket setup collection did not finish before the fixture deadline" bracket-setup.txt || grep -Fxq "unbracketed: 64 chunks handed out, none shared, the 62 kept ones whole" bracket-setup.txt; then
+if [ "$code" -ne 76 ] || ! grep -Fxq "freed: the bracket setup collection is held before return" bracket-setup.txt || ! grep -Fxq "FAIL: freed: the bracket setup collection did not finish before the fixture deadline" bracket-setup.txt || grep -Fxq "unbracketed: 4096 chunks handed out, none shared, the 62 kept ones whole" bracket-setup.txt; then
   echo "the stalled bracket setup collection was not named (exit $code):"; cat bracket-setup.txt; fail_for_status "$code" bracket-setup.txt
 fi
 echo "  freed: the bracket setup collection is held before return"
@@ -2761,7 +2763,7 @@ if ! IYI_PATH="$WORK/bracketed${PSEP}$REPO/src" "$IYI" build -Dunbracketed_force
 fi
 timeout -k 5 120 ./bracket-stall-run > bracket-stall.txt 2>&1
 code=$?
-if [ "$code" -ne 76 ] || ! grep -Fxq "freed: the bracket collector stopped the free thread and is held" bracket-stall.txt || ! grep -Fxq "FAIL: freed: the bracket collector did not finish after its stop was requested" bracket-stall.txt || grep -Fxq "unbracketed: 64 chunks handed out, none shared, the 62 kept ones whole" bracket-stall.txt; then
+if [ "$code" -ne 76 ] || ! grep -Fxq "freed: the bracket collector stopped the free thread and is held" bracket-stall.txt || ! grep -Fxq "FAIL: freed: the bracket collector did not finish after its stop was requested" bracket-stall.txt || grep -Fxq "unbracketed: 4096 chunks handed out, none shared, the 62 kept ones whole" bracket-stall.txt; then
   echo "the stalled bracket collector was not named (exit $code):"; cat bracket-stall.txt; fail_for_status "$code" bracket-stall.txt
 fi
 echo "  freed: the bracket collector stopped the free thread and is held"
@@ -2776,7 +2778,7 @@ awk '$0 == "IyiMark.auto = false" { in_main = 1; starts++
   in_main && $0 == "  if IyiHeap.drop_done != 1_u64" {
     print $0 " || premise == \"ack\""; ack++; next
   }
-  in_main && $0 == "puts \"unbracketed: 64 chunks handed out, none shared, the 62 kept ones whole\"" { in_main = 0; ends++ }
+  in_main && $0 == "puts \"unbracketed: 4096 chunks handed out, none shared, the 62 kept ones whole\"" { in_main = 0; ends++ }
   { print } END { if (starts != 1 || ends != 1 || option != 1 || locked != 1 || ack != 1 || in_main) exit 3 }' unbracketed.iyi > bracket-premise.iyi || { echo "the bracket premise anchors are missing or ambiguous"; exit 76; }
 if ! IYI_PATH="$WORK/bracketed${PSEP}$REPO/src" "$IYI" build bracket-premise.iyi -Dunbracketed_force -o bracket-premise > build-bracket-premise.log 2>&1; then
   fail_build build-bracket-premise.log

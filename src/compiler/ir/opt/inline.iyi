@@ -256,7 +256,7 @@ end
 # this answers without the tables of the whole function.
 def on_cycle?(fn : Function, block : Block) : Bool
   Numbering.enter(fn)
-  seen = BlockSet.new
+  seen = BlockSet.new(fn)
   work = [block] of Block
   while !work.empty?
     from = work.pop
@@ -426,13 +426,13 @@ end
 def inline_one(mod : Module, fn : Function, block : Block, at : Int32, call : Inst, callee : Function) : Int32
   # The tables hold the callee's parameters, instructions and blocks.
   Numbering.start(callee)
-  values = ValueMap(Value).new
+  values = ValueMap(Value).new(fn)
   k = 0
   while k < callee.params.size
     values[callee.params[k]] = call.args[k + 1] # mutation S6-arg: actual argument to parameter
     k = k + 1
   end
-  blocks = BlockMap(Block).new
+  blocks = BlockMap(Block).new(fn)
   callee.blocks.each do |source|
     copy = fn.append_basic_block(source.name)
     copy.no_vectorize = source.no_vectorize

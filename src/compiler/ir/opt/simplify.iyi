@@ -155,12 +155,12 @@ class Simplifier
   def initialize(@mod : Module, @fn : Function)
     @builder = Builder.new(@mod)
     @du = KeptTables.uses(@fn)
-    @work = Array(Inst).new(Numbering.value_count)
-    @queued = ValueSet.new
-    @removed = ValueSet.new
-    @before = ValueMap(Array(Inst)).new
-    @branches = ValueMap(Inst).new
-    @pointer_derived = ValueSet.new
+    @work = Array(Inst).new(@fn.numbers.value_count)
+    @queued = ValueSet.new(@fn)
+    @removed = ValueSet.new(@fn)
+    @before = ValueMap(Array(Inst)).new(@fn)
+    @branches = ValueMap(Inst).new(@fn)
+    @pointer_derived = ValueSet.new(@fn)
     @changed = false
     # Whether an instruction was made: its uses are counted though it goes nowhere when nothing takes it.
     @made = false
@@ -581,7 +581,7 @@ class Simplifier
   end
 
   def constant_global_load(inst : Inst) : Value?
-    return nil if inst.args.empty?
+    return nil if @mod.globals_open || inst.args.empty? # simplify-globals-open
     address = inst.args[0]
     if address.is_a?(Inst)
       addr = address.as(Inst)
@@ -812,7 +812,7 @@ class Simplifier
       simplify(inst)
     end
     unless @changed
-      KeptTables.forget if @made # simplify-left-uses
+      KeptTables.forget(@fn) if @made # simplify-left-uses
       return false
     end
     @fn.blocks.each do |block|
@@ -847,7 +847,7 @@ pub def run_simplify(mod : Module, fn : Function) : Bool
     pass = Simplifier.new(mod, fn)
     changed = true if pass.run
     break unless pass.edges_changed?
-    KeptTables.forget
+    KeptTables.forget(fn)
   end
   changed
 end

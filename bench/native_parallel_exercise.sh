@@ -347,8 +347,8 @@ proof "the symbols of one thread are read with the numbers of another" "$DRIVER"
   '    numbers = @numbers[piece.worker]' '    numbers = @numbers[(piece.worker + 1) % @numbers.size]' -- mutant_check streamed_check "$MUTANT" 1
 proof "a function's code is found under the next one's name" "$DRIVER" \
   '{ |fn, at| @found[fn] = {piece, at} }' '{ |fn, at| @found[fn] = {piece, (at + 1) % piece.functions.size} }' -- mutant_check streamed_check "$MUTANT" 1
-proof "the threads of a stream keep what they find of a type in the module's layout" "$DRIVER" \
-  'Array(DataLayout).new(@threads) { @module.layout.fresh }' 'Array(DataLayout).new(@threads) { @module.layout }' -- mutant_check unwritten_check "$MUTANT"
+proof "the threads of a stream keep what they find of a type in the module's layout" src/compiler/ir/module.iyi \
+  'Module.new(@name, @target, @layout.fresh, @types.aside)' 'Module.new(@name, @target, @layout, @types.aside)' -- mutant_check unwritten_check "$MUTANT"
 proof "the feed is closed before its last piece is sent" "$PARALLEL" \
   $'    made = yield\n    feed.pieces.close' $'    feed.pieces.close\n    made = yield' -- mutant_check feed_check "$MUTANT"
 proof "every thread of a feed has one worker number" "$PARALLEL" \

@@ -58,7 +58,7 @@ class Threading
     @gone = Hash(Block, Bool).new
     @behind = Hash(Block, Int32).new
     @copied = Hash(Block, Block).new
-    @owners = ValueMap(Block).new
+    @owners = ValueMap(Block).new(@fn)
     @owned = false
     @last_values = Hash(Value, Value).new
   end

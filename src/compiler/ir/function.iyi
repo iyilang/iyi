@@ -2,6 +2,7 @@ module compiler/ir/function
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param, SymbolTable}
+import compiler/ir/numbers::{Numbers}
 import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, Op, unwind_only_op}
 
 pub enum Linkage
@@ -57,8 +58,10 @@ pub class Function < Value
   getter blocks : Array(Block)
   # The optimizer passes known to change nothing in the function as it stands, a bit each (ir/opt/pipeline.iyi).
   property settled : UInt64
+  # What numbers its values and blocks for a pass (ir/numbering.iyi).
+  getter numbers : Numbers
 
-  def initialize(name : String, @fn_type : IrType, ptr_type : IrType, @cc : CallConv = CallConv::Iyi, value_names : Bool = true)
+  def initialize(name : String, @fn_type : IrType, ptr_type : IrType, @cc : CallConv, value_names : Bool, @numbers : Numbers)
     super(ptr_type, name)
     @linkage = Linkage::External
     @attrs = [] of Attribute
@@ -93,6 +96,65 @@ pub class Function < Value
     @blocks = [] of Block
     @symbols = SymbolTable.new
     @released = true
+  end
+
+  # The function again with blocks and instructions of its own, for a thread to rewrite while others read this one: the
+  # parameters, the constants and all it names are the same. *numbers* are that thread's.
+  def copied(numbers : Numbers) : Function
+    numbers.start(@params, @blocks)
+    olds = Array(Inst).new(numbers.value_count)
+    news = Array(Inst).new(numbers.value_count)
+    copies = @blocks.map do |block|
+      copy = Block.new("")
+      copy.no_vectorize = block.no_vectorize
+      copy.loop_id = block.loop_id
+      copy.insts = block.insts.map do |inst|
+        cases = inst.stored_cases
+        made = Inst.new(inst.op, inst.type, nil, inst.aux_int, inst.aux, nil, cases ? cases.dup : nil)
+        made.loc = inst.loc
+        made.loop_mark = inst.loop_mark
+        olds << inst
+        news << made
+        made
+      end
+      copy
+    end
+    first = numbers.value_base + @params.size
+    olds.each_with_index do |inst, k|
+      made = news[k]
+      if args = inst.stored_args
+        room = Array(Value).new(args.size)
+        args.each do |arg|
+          at = arg.is_a?(Inst) ? arg.number - first : -1
+          # What is no instruction of the function, a constant, has the number no pass gave it or one another thread gives.
+          room << (at >= 0 && at < olds.size && olds[at] == arg ? news[at] : arg) # copied-operand
+        end
+        made.args = room
+      end
+      if targets = inst.stored_targets
+        made.targets = targets.map { |target| copies[target.number - numbers.block_base] }
+      end
+    end
+    made = Function.new(@name, @fn_type, @type, @cc, false, numbers)
+    made.linkage = @linkage
+    made.attrs = @attrs
+    made.param_attrs = @param_attrs
+    made.ret_attrs = @ret_attrs
+    made.import_library = @import_library
+    made.visibility = @visibility
+    made.dso_local = @dso_local
+    made.personality = @personality
+    made.section = @section
+    made.alignment = @alignment
+    made.subprogram = @subprogram
+    made.take_body(@params, copies)
+    made
+  end
+
+  protected def take_body(params : Array(Param), blocks : Array(Block)) : Nil
+    @params = params
+    @blocks = blocks
+    relink
   end
 
   def function_type : IrType

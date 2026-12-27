@@ -36,7 +36,7 @@ end
 
 class Reducer
   def initialize(@mod : Module, @fn : Function, @cfg : Cfg, @dom : DomTree)
-    @places = ValueInts.new
+    @places = ValueInts.new(@fn)
     @fn.blocks.each_with_index do |block, b|
       block.insts.each { |inst| @places[inst] = b }
     end

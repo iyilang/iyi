@@ -3,6 +3,7 @@ module compiler/ir/module
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/values::{Value, Param}
+import compiler/ir/numbers::{Numbers}
 import compiler/ir/inst::{CallConv, Inst, Op}
 import compiler/ir/layout::{DataLayout, LayoutError}
 import compiler/platform/target::{Target}
@@ -24,9 +25,12 @@ pub class Module
   property unwind_tables : Bool
   # Whether the functions made from now on name their values and blocks: not when nothing prints the module.
   property value_names : Bool = true
+  # What the passes number the module's functions by.
+  getter numbers : Numbers = Numbers.new
+  # Whether a global may still get its value, or lose it: no pass reads one then.
+  property globals_open : Bool = false
 
-  def initialize(@name : String, @target : Target, @layout : DataLayout)
-    @types = TypeTable.new
+  def initialize(@name : String, @target : Target, @layout : DataLayout, @types : TypeTable = TypeTable.new)
     @files = [] of String
     @debug_lines = false
     @unwind_tables = false
@@ -66,6 +70,14 @@ pub class Module
     Module.new(name, target, layout)
   end
 
+  # The module for a thread that rewrites copies of its functions (Function#copied) while the rest of it is being made: its
+  # types and layout, constants and numbers of its own, and none of its functions and globals.
+  def aside : Module
+    made = Module.new(@name, @target, @layout.fresh, @types.aside)
+    made.globals_open = true
+    made
+  end
+
   def triple : String
     @target.original_triple
   end
@@ -100,7 +112,7 @@ pub class Module
 
   def add_function(name : String, type : IrType, cc : CallConv = CallConv::Iyi) : Function
     raise "a function or global named #{name} already exists" if @function_index[name]? || @global_index[name]?
-    fn = Function.new(name, type, @types.ptr(0), cc, @value_names)
+    fn = Function.new(name, type, @types.ptr(0), cc, @value_names, @numbers)
     @functions << fn
     @function_index[name] = fn
     fn

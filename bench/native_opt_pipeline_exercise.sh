@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # native_opt_pipeline: the optimizer tiers of the typed pipeline (compiler/ir/opt/pipeline, tier_passes).
 #
-#   no -O flag           the default tier runs between the verifier and the back end.
+#   no -O flag           the default tier runs, on each function where its code is made (native/driver NativeStream), or on
+#                        the module where `--emit ir`, IYI_VERIFY_PASSES or IYI_TIME_PASSES asks for it.
 #   -O0                  no optimizer pass runs.
 #   --release, -O3       the release tier runs between the verifier and the back end.
 #   -O1, -O2, -Os, -Oz   refused by name, with no output written.
@@ -20,9 +21,9 @@
 #      alone reads the growth back, the tool's IR does not depend on it, and a value that is not a whole percentage
 #      from 1 to 100000 is refused by name with nothing written
 #   3. stage one builds the same fixtures: -O 0, no flag and --release are three executables, -O 3 is the one of
-#      --release, and each exits as the fixture computes. With IYI_GC_GROWTH set stage one
-#      builds the same executable, and it refuses the value the tool refuses. On 1 and on 8 threads
-#      (IYI_COMPILER_THREADS) it builds the same executables too
+#      --release, and each exits as the fixture computes. With IYI_GC_GROWTH set stage one builds the same
+#      executable, and it refuses the value the tool refuses. On 1 and on 8 threads (IYI_COMPILER_THREADS), and with no
+#      flag under IYI_VERIFY_PASSES=1, it builds the same executables too
 #   4. every samples/iyi/*.iyi program: stage one builds it plain and at --release, the release build verifying the
 #      IR after every pass (IYI_VERIFY_PASSES=1). The two builds refuse with the same first diagnostic, or both build
 #      and the two executables give the same exit status, stdout and stderr. Which samples build is the samples
@@ -427,6 +428,16 @@ for spec in 1:plain: 8:plain: 1:release:--release 8:release:--release; do
     fail "stage one made another $tier executable on $threads threads"
   fi
 done
+# The default tier as a phase of its own, over the whole module, makes what it makes function by function.
+for fixture in tier release; do
+  rm -f "$WORK/growth/exe/probe"
+  if ! IYI_VERIFY_PASSES=1 "$STAGE1" build --prelude empty -o "$WORK/growth/exe/probe" "$FIX/$fixture.iyi" >"$WORK/growth/exe/build.log" 2>&1; then
+    cat "$WORK/growth/exe/build.log"
+    fail "stage one did not build $fixture with IYI_VERIFY_PASSES=1"
+  elif ! cmp -s "$WORK/growth/exe/probe" "$WORK/exe/$fixture/plain/probe"; then
+    fail "stage one built a different $fixture with IYI_VERIFY_PASSES=1"
+  fi
+done
 [ "$failures" -ne "$threads_failures" ] || echo '  stage one on 1 and on 8 threads: the plain and the release executable it builds with IYI_COMPILER_THREADS unset'
 
 echo '== 4. every sample: the plain and the release build agree'
@@ -550,6 +561,21 @@ check_plain_exe_optimized() {
   echo 'INVALID: the mutant built neither the plain nor the release executable'
   return 2
 }
+check_plain_exe_unoptimized() {
+  [ -s "$WORK/exe/tier/plain/probe" ] && [ -s "$WORK/exe/tier/o0/probe" ] || { echo 'INVALID: the executable baseline is missing'; return 2; }
+  hosted_build "$WORK/mutant/iyi" stage1.iyi "$WORK/mutant/stage1.build.log" || { cat "$WORK/mutant/stage1.build.log"; return 2; }
+  build_fixture "$WORK/mutant/iyi" tier "$WORK/mutant/exe" || { cat "$WORK/mutant/exe/build.log"; return 2; }
+  if cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/tier/o0/probe"; then
+    echo 'decisive: a build with no flag is the -O 0 executable'
+    return 1
+  fi
+  cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/tier/plain/probe" && return 0
+  echo 'INVALID: the mutant built neither the plain nor the -O 0 executable'
+  return 2
+}
+prove_mutation 'the back end leaves the default tier out' "$REPO/src/compiler/native/driver.iyi" \
+  '    return fn if @passes.empty?' \
+  '    return fn' -- check_plain_exe_unoptimized || fail 'mutation: the back end leaves the default tier out'
 prove_mutation 'the pipeline ignores the tier it was given' "$COMPILER_SRC" \
   '    passes = tier_passes(@config.opt_tier)' \
   '    passes = tier_passes(OptTier::None)' -- check_release_ir_unoptimized || fail 'mutation: the pipeline ignores the tier'

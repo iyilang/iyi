@@ -13,17 +13,17 @@ pub class Editor
   getter du : DefUse
 
   def initialize(@fn : Function, @du : DefUse)
-    @owners = ValueMap(Block).new
-    @blocks = BlockSet.new
-    @before = ValueMap(Array(Inst)).new
-    @appended = BlockMap(Array(Inst)).new
-    @phis = BlockMap(Array(Inst)).new
-    @terminators = BlockMap(Inst).new
-    @terminator_order = BlockMap(Array(Inst)).new
-    @inserted = BlockMap(Array(Inst)).new
-    @erased = ValueSet.new
-    @removed = BlockSet.new
-    @touched = BlockSet.new
+    @owners = ValueMap(Block).new(@fn)
+    @blocks = BlockSet.new(@fn)
+    @before = ValueMap(Array(Inst)).new(@fn)
+    @appended = BlockMap(Array(Inst)).new(@fn)
+    @phis = BlockMap(Array(Inst)).new(@fn)
+    @terminators = BlockMap(Inst).new(@fn)
+    @terminator_order = BlockMap(Array(Inst)).new(@fn)
+    @inserted = BlockMap(Array(Inst)).new(@fn)
+    @erased = ValueSet.new(@fn)
+    @removed = BlockSet.new(@fn)
+    @touched = BlockSet.new(@fn)
     @fn.blocks.each do |b|
       @blocks.add(b)
       b.insts.each { |i| @owners[i] = b }

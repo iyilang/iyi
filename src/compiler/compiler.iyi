@@ -62,7 +62,7 @@ import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
-import compiler/ir/opt/pipeline::{OptTier, PassOptions, tier_passes, run_passes}
+import compiler/ir/opt/pipeline::{OptTier, PassId, PassOptions, apart?, tier_passes, run_passes}
 import compiler/ir/printer::{print}
 import std/file
 
@@ -515,7 +515,7 @@ pub class Compiler
     CallMarks.reset
     MacroCoverage.begin_run
     StdHints.search(@loader.iyi_path.entries, @loader.load_prelude)
-    CollectorGrowth.optimizing = !tier_passes(@config.opt_tier).empty?
+    CollectorGrowth.optimizing = !direct?
     # The macros of this compile read `env` and files under the root file's package (hosted iyi_macro_root).
     MacroConfinement.current = MacroConfinement.for_program(root_filename, @loader.iyi_path.entries)
     if dir = @config.artifact_dir
@@ -567,7 +567,7 @@ pub class Compiler
     Compiler.forget_typed_program
     clear_dead_stack
     if @streamed.nil?
-      tier_passes(@config.opt_tier).empty? ? collect_before_native : collect_garbage
+      direct? ? collect_before_native : collect_garbage
     end
     pace_from_here
     optimized = optimize_module(mod)
@@ -792,11 +792,11 @@ pub class Compiler
     typed_start("lower")
     name = Compiler.module_name_from_path(root_filename)
     lower_context = [] of Lowerer
-    # With no pass to run on the module and no text of it to write, each function is verified and compiled beside the
-    # lowering, as soon as it is lowered, unless the heap is large already.
+    # With no pass to run on the module as a whole and no text of it to write, each function is verified, optimized and compiled
+    # beside the lowering, as soon as it is lowered, unless the heap is large already.
     threads = direct? && heap_to_stream? ? feed_threads : 0
     if threads > 0
-      beside = LowerStream.new(threads, code_cache)
+      beside = LowerStream.new(threads, code_cache, tier_passes(@config.opt_tier))
       lowered = feed_parallel(beside.feed, threads) { lower_typed(typed, triple, name, stub_defs, stubbed_defs, lower_context, beside) }
       beside.settle(lower_context[0]) if lowered.is_a?(Module)
       @streamed = beside.native
@@ -857,19 +857,22 @@ pub class Compiler
     kept ? CodeCache.new(kept, @config.compiler_stamp) : nil
   end
 
-  # Compiles the whole module for the native phase before it is verified, where code is kept and none was compiled beside the
-  # lowering: what the last build has is neither verified nor compiled again.
-  def compile_kept(mod : Module) : Nil
+  # Compiles the whole module for the native phase before it is verified, where code is kept or *passes* are to run and none was
+  # compiled beside the lowering: what the last build has is not verified, optimized or compiled again.
+  def compile_kept(mod : Module, passes : Array(PassId)) : Nil
     return if @emit_ir || !@streamed.nil?
-    if cache = code_cache
-      @streamed = NativeStream.whole(mod, cache)
-    end
+    cache = code_cache
+    @streamed = NativeStream.whole(mod, cache, passes) if cache || !passes.empty?
     nil
   end
 
-  # Whether the lowered module goes to the back end as it is: no pass runs on it, and nothing prints it.
+  # Whether the lowered module goes to the back end as it is: no pass runs on the whole of it, and nothing prints it or asks
+  # what each pass did.
   def direct? : Bool
-    !@emit_ir && tier_passes(@config.opt_tier).empty?
+    return false if @emit_ir
+    return true if tier_passes(@config.opt_tier).empty?
+    options = PassOptions.from_env
+    apart?(@config.opt_tier) && !options.verify_each && !options.time_passes
   end
 
   # The lowering as a task of its own, whose panic is a value.
@@ -886,7 +889,8 @@ pub class Compiler
   def optimize_module(mod : Module) : String?
     reached = "lower"
     typed_start("verify")
-    compile_kept(mod) if direct?
+    passes = tier_passes(@config.opt_tier)
+    compile_kept(mod, passes) if direct?
     streamed = @streamed
     errors = verify(mod, streamed ? streamed.errors : nil)
     unless errors.empty?
@@ -895,19 +899,19 @@ pub class Compiler
     end
     reached = typed_pass("verify")
 
-    # The optimizer runs between the verifier and the back end. A tier with no passes is no phase at
-    # all: nothing is printed for it and the module is not verified a second time. After a tier's passes the whole
-    # module is verified again, also when IYI_VERIFY_PASSES=1 verified each function a pass changed: that check
-    # reads one function at a time and never the module's globals.
-    passes = tier_passes(@config.opt_tier)
-    unless passes.empty?
+    # The optimizer runs between the verifier and the back end. A tier with no passes is no phase at all, nor is one the
+    # back end ran on each function: nothing is printed for it and the module is not verified a second time. After a tier's
+    # passes the whole module is verified again, also when IYI_VERIFY_PASSES=1 verified each function a pass changed: that
+    # check reads one function at a time and never the module's globals.
+    unless passes.empty? || !@streamed.nil?
       typed_start("opt")
+      mod.globals_open = apart?(@config.opt_tier) # the same code as beside the lowering
       options = PassOptions.from_env
       if refusal = run_passes(mod, passes, options)
         typed_refuse("opt", reached, refusal)
         return nil
       end
-      compile_kept(mod)
+      compile_kept(mod, [] of PassId)
       optimized = @streamed
       opt_errors = verify(mod, optimized ? optimized.errors : nil)
       unless opt_errors.empty?

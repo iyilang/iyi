@@ -271,7 +271,9 @@ pub class CodeDigest
     cases = inst.stored_cases
     wide = inst.stored_aux_words
     name = inst.name
-    parts = flag(!loc.nil?) | flag(!beside.nil?).unsafe_shl(1_u64) | flag(targets > 0).unsafe_shl(2_u64) | flag(!cases.nil?).unsafe_shl(3_u64) | flag(!wide.nil?).unsafe_shl(4_u64) | flag(!name.empty?).unsafe_shl(5_u64)
+    # A loop's back edge: the optimizer keeps its test. The loop's own number is the module's.
+    edge = inst.loop_mark != 0
+    parts = flag(!loc.nil?) | flag(!beside.nil?).unsafe_shl(1_u64) | flag(targets > 0).unsafe_shl(2_u64) | flag(!cases.nil?).unsafe_shl(3_u64) | flag(!wide.nil?).unsafe_shl(4_u64) | flag(!name.empty?).unsafe_shl(5_u64) | flag(edge).unsafe_shl(6_u64) # digest-back-edge
     word(inst.op.value.to_u64 | parts.unsafe_shl(8_u64) | inst.arg_count.to_u64.unsafe_shl(16_u64))
     type(inst.type)
     word(inst.aux_int.unsafe_to_u64)

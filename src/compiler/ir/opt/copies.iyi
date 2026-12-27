@@ -54,7 +54,7 @@ pub def copy_structs(mod : Module, fn : Function) : Bool
   end
   return false unless changed
   fn.relink
-  KeptTables.forget
+  KeptTables.forget(fn)
   true
 end
 

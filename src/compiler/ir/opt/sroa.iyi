@@ -937,7 +937,7 @@ def replace_slots(mod : Module, fn : Function) : Bool
   # cannot affect their result, but fn.relink still runs as before.
   return false if slots.empty?
   Numbering.enter(fn)
-  roots = ValueMap(AggregateSlot).new
+  roots = ValueMap(AggregateSlot).new(fn)
   slots.each { |slot| roots[slot.alloca] = slot }
   du = DefUse.spare(SparePlace::Sroa, fn)
   cfg = Cfg.new(fn)
@@ -1004,11 +1004,11 @@ def replace_slots(mod : Module, fn : Function) : Bool
   slots.each { |slot| valid << slot if slot.valid }
   return false if valid.empty?
 
-  owner = ValueMap(AggregateSlot).new
-  addresses = ValueMap(FieldAddress).new
-  replacements = ValueMap(Value).new
-  removed_geps = ValueSet.new
-  in_words = ValueMap(AggregateSlot).new
+  owner = ValueMap(AggregateSlot).new(fn)
+  addresses = ValueMap(FieldAddress).new(fn)
+  replacements = ValueMap(Value).new(fn)
+  removed_geps = ValueSet.new(fn)
+  in_words = ValueMap(AggregateSlot).new(fn)
   allocations = [] of Inst
   valid.each do |slot|
     if found = slot.words

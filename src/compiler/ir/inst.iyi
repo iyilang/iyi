@@ -229,14 +229,12 @@ pub class MemAux # Load, Store, CmpXchg, AtomicRmw, Fence
   def initialize(@align : Int32 = 0, @volatile : Bool = false, @ordering : Ordering = Ordering::NotAtomic, @failure_ordering : Ordering = Ordering::NotAtomic, @single_thread : Bool = false, @rmw_op : String = "", @weak : Bool = false)
   end
 
-  @@plain : Array(MemAux) = [] of MemAux
+  @[SafeReach("made at startup, then only read")]
+  @@plain : Array(MemAux) = Array(MemAux).new(17) { |align| MemAux.new(align) }
 
   # The plain access of an alignment, 0 for the type's own: one object for all the loads and stores that are nothing else.
   def self.plain(align : Int32 = 0) : MemAux
     return MemAux.new(align) if align < 0 || align > 16
-    while @@plain.size <= 16
-      @@plain << MemAux.new(@@plain.size)
-    end
     @@plain[align]
   end
 
@@ -380,6 +378,15 @@ pub class Inst < Value
     blocks = [] of Block
     @targets = blocks
     blocks
+  end
+
+  # The operands and the successors of an instruction made with none.
+  def args=(args : Array(Value)) : Nil
+    @args = args
+  end
+
+  def targets=(targets : Array(Block)) : Nil
+    @targets = targets
   end
 
   # How many operands and how many successors there are, and each of them, without making the list of an instruction that

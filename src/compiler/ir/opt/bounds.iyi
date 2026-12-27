@@ -752,7 +752,7 @@ class Bounds
     @builder = Builder.new(@mod)
     @cfg = Cfg.new(@fn)
     @dom = DomTree.new(@cfg)
-    @places = ValueInts.new
+    @places = ValueInts.new(@fn)
     @fn.blocks.each_with_index { |block, b| block.insts.each { |inst| @places[inst] = b } }
     @slots = Hash(Value, Inst).new
   end
@@ -1275,7 +1275,7 @@ pub def run_bounds(mod : Module, fn : Function) : Bool
   end
   return false if count == 0
   # A sum that does not wrap is a range, and what is made of it needs no sign.
-  KeptTables.forget
+  KeptTables.forget(fn)
   run_prove(mod, fn)
   true
 end

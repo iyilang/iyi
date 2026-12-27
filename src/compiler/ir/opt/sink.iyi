@@ -32,7 +32,7 @@ class Sink
     @cfg = KeptTables.cfg(@fn)
     @dom = KeptTables.dom(@fn)
     @uses = KeptTables.uses(@fn)
-    @homes = ValueInts.new
+    @homes = ValueInts.new(@fn)
     @changed = false
     @asked = false
     @collects = collectors_own?(@fn)
@@ -340,7 +340,7 @@ def read_late(fn : Function) : Bool
       k = k - 1
     end
   end
-  KeptTables.forget if changed
+  KeptTables.forget(fn) if changed
   changed
 end
 
@@ -374,7 +374,7 @@ pub def run_sink(mod : Module, fn : Function) : Bool
   return late unless sink.changed?
   plain_sums(fn) if sink.asked?
   fn.relink
-  KeptTables.forget
+  KeptTables.forget(fn)
   run_dce(mod, fn) if sink.asked?
   true
 end

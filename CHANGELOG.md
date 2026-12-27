@@ -606,6 +606,11 @@
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.
+- **A block that gives an outer variable an object of a subclass reads that
+  object the next time it runs (self-hosted compiler).** In
+  `2.times do puts shape.sides; shape = Square.new end` with
+  `shape = Shape.new` before it, the second turn called the method of
+  `Shape`: the variable kept the class it was first given.
 
 ### Removed
 

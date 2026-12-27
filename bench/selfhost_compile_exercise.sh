@@ -976,6 +976,10 @@ initialize_default_port() {
 bit_intrinsics_port() {
   prelude_port bit_intrinsics "$REPO/bench/fixtures/compile_bit_intrinsics" main.iyi
 }
+# A block leaves its writer's variable an object of a subclass, which its next turn reads.
+block_leaves_subclass_port() {
+  prelude_port block_leaves_subclass "$REPO/bench/fixtures/compile_block_leaves_subclass" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -2961,6 +2965,15 @@ if prelude_shipped bit_intrinsics "$REPO/bench/fixtures/compile_bit_intrinsics" 
   echo "  compile_bit_intrinsics: identical stdout ($(tr -d '\r' < "$WORK/out_cr_bit_intrinsics.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_bit_intrinsics diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_leaves_subclass "$REPO/bench/fixtures/compile_block_leaves_subclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt")" = "$(printf '3\nShape\nShape\n4\nSquare\nShape\n3\n5\n3\n4\n5\n3\n3\n4\n3\n4\nbox\nint box\nint box\n4')" ] \
+   && block_leaves_subclass_port; then
+  echo "  compile_block_leaves_subclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_leaves_subclass diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6354,6 +6367,11 @@ mutate_compiler_source "a funnel shift to the right is one bit short" \
   'b.shl(b.shl(x, count.call(1)), rest)' \
   'b.shl(x, rest)' \
   -- check_port_fn bit_intrinsics_port
+mutate_compiler_source "a block that leaves an object of a subclass is not typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    after == entry || @program.type_merge(entry, after) == entry' \
+  '    after.subtype_of?(entry)' \
+  -- check_port_fn block_leaves_subclass_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

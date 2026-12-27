@@ -8951,6 +8951,12 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether a variable typed *entry* where a block begins may hold what the block leaves it, *after*, as it is typed. An
+  # object of a class below *entry* it may not: the variable is then of the whole hierarchy, whose calls are dispatched.
+  private def entry_holds?(entry : Type, after : Type) : Bool
+    after == entry || @program.type_merge(entry, after) == entry
+  end
+
   # Types the call's block `blk` as one yield `node` invokes it with values of the types `yielded` (a value not
   # typed is nil), and checks its result against the block parameter's output (hosted call.cr 1466-1509). The
   # block parameters named in `unbound` take no value: hosted binds none to them, so a read of one has no type.
@@ -9199,11 +9205,11 @@ pub class MainVisitor < TypeNodeHost
           next
         end
         if after = @vars[name]?
-          revisit = true unless after.subtype_of?(entry)
+          revisit = true unless entry_holds?(entry, after)
         end
         @block_next_states.each do |state|
           if after = state[name]?
-            revisit = true unless after.subtype_of?(entry)
+            revisit = true unless entry_holds?(entry, after)
           end
         end
       end

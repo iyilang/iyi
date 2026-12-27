@@ -82,8 +82,10 @@ src/compiler/ir/numbering.iyi verify
 src/compiler/ir/opt/analysis.iyi verify
 src/compiler/ir/opt/barrier.iyi verify
 src/compiler/ir/opt/bounds.iyi verify
+src/compiler/ir/opt/bytes.iyi verify
 src/compiler/ir/opt/callgraph.iyi verify
 src/compiler/ir/opt/cfg_simplify.iyi verify
+src/compiler/ir/opt/copies.iyi verify
 src/compiler/ir/opt/cse.iyi verify
 src/compiler/ir/opt/dce.iyi verify
 src/compiler/ir/opt/deadfn.iyi verify
@@ -101,6 +103,8 @@ src/compiler/ir/opt/mem2reg.iyi verify
 src/compiler/ir/opt/pack.iyi verify
 src/compiler/ir/opt/pipeline.iyi verify
 src/compiler/ir/opt/prove.iyi verify
+src/compiler/ir/opt/reduce.iyi verify
+src/compiler/ir/opt/rejoin.iyi verify
 src/compiler/ir/opt/simplify.iyi verify
 src/compiler/ir/opt/sink.iyi verify
 src/compiler/ir/opt/sroa.iyi verify
@@ -152,6 +156,7 @@ src/compiler/lower/phi.iyi verify
 src/compiler/lower/preempt.iyi verify
 src/compiler/lower/primitives.iyi verify
 src/compiler/lower/proc.iyi verify
+src/compiler/lower/proc_cast.iyi verify
 src/compiler/lower/program.iyi verify
 src/compiler/lower/run_effects.iyi verify
 src/compiler/lower/survey.iyi verify
@@ -215,6 +220,7 @@ src/compiler/native/aarch64/isel.iyi verify
 src/compiler/native/aarch64/opcodes.iyi verify
 src/compiler/native/aarch64/peephole.iyi verify
 src/compiler/native/aarch64/regs.iyi verify
+src/compiler/native/alloc_check.iyi verify
 src/compiler/native/amd64/abi.iyi verify
 src/compiler/native/amd64/asm.iyi verify
 src/compiler/native/amd64/asm_table.iyi verify
@@ -229,11 +235,13 @@ src/compiler/native/amd64/win64_eh.iyi verify
 src/compiler/native/asm/constraints.iyi verify
 src/compiler/native/asm/inventory.iyi verify
 src/compiler/native/asm/rows.iyi verify
+src/compiler/native/code_cache.iyi verify
 src/compiler/native/const_expr.iyi verify
 src/compiler/native/driver.iyi verify
 src/compiler/native/emit.iyi verify
 src/compiler/native/frame.iyi verify
 src/compiler/native/function_values.iyi verify
+src/compiler/native/held_addresses.iyi verify
 src/compiler/native/jump_table.iyi verify
 src/compiler/native/link/ask.iyi verify
 src/compiler/native/link/codesign.iyi verify

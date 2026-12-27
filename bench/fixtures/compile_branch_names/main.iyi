@@ -443,3 +443,24 @@ def ten(k : Int32) : Nil
 end
 
 [1, 2].each { |k| ten(k) }
+
+# The else branch writes `x` the very type it had, so neither branch changed the table; the block behind them writes that `x`.
+def kept_by_a_turn(y : Int32?) : Nil
+  i = 0
+  while i < 3
+    if i > 0
+    else
+      x = y
+    end
+    print x.inspect, " "
+    [1].each { x = nil }
+    print x.inspect, " "
+    y = i == 0 ? 'c' : i + 50
+    x = y
+    i += 1
+  end
+  puts x.inspect
+end
+
+kept_by_a_turn(7)
+kept_by_a_turn(nil)

@@ -35,13 +35,16 @@ pub class LocalTable
   # The names the text has before this place that have no value on the way here: an earlier branch of an `if` set them. They are
   # this scope's own all the same (MainVisitor#hold_unset). Nobody writes to the list: tables share it.
   property unset : Array(String)? = nil
+  # The names held for what a loop's last turn left in them alone: no write of them stands before this place in the text, so to a
+  # block or a proc they are not there yet (written). A write takes a name off (wrote). Nobody writes to the list: tables share it.
+  property kept : Array(String)? = nil
 
   def initialize
     @names = [] of String
     @types = [] of Type
   end
 
-  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @marks : UInt64, @places : Hash(String, Int32)?, @near : Array(Int32)?, @unset : Array(String)?)
+  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @marks : UInt64, @places : Hash(String, Int32)?, @near : Array(Int32)?, @unset : Array(String)?, @kept : Array(String)?)
     @names_shared = true
     @types_shared = true
   end
@@ -61,7 +64,7 @@ pub class LocalTable
   def dup : LocalTable
     @names_shared = true
     @types_shared = true
-    LocalTable.new(@names, @types, @bits, @marks, @places, @near, @unset)
+    LocalTable.new(@names, @types, @bits, @marks, @places, @near, @unset, @kept)
   end
 
   # Notes the names *branch* had, or knew of, that this table lacks: the text goes on behind that branch.
@@ -96,6 +99,42 @@ pub class LocalTable
     known = @unset
     return if known && LocalTable.place_in(known, name) >= 0
     @unset = known ? known + [name] : [name]
+    nil
+  end
+
+  # A copy for code with locals of its own: what is there by the text.
+  def written : LocalTable
+    copy = dup
+    if names = @kept
+      names.each { |name| copy.delete(name) }
+      copy.kept = nil
+    end
+    copy
+  end
+
+  # Whether *name* is there by the text.
+  def written?(name : String) : Bool
+    return false unless has_key?(name)
+    names = @kept
+    names.nil? || !names.includes?(name)
+  end
+
+  # The text writes *name* here.
+  def wrote(name : String) : Nil
+    if (names = @kept) && names.includes?(name)
+      @kept = names.size == 1 ? nil : names.reject { |held| held == name }
+    end
+    nil
+  end
+
+  # Takes off the names *branch* has written: its text stands before this place.
+  def release(branch : LocalTable) : Nil
+    names = @kept
+    return if names.nil?
+    others = branch.kept
+    return if others && others.object_id == names.object_id
+    left = others ? names.select { |name| others.includes?(name) } : [] of String
+    @kept = left.empty? ? nil : left
     nil
   end
 
@@ -285,7 +324,7 @@ pub class LocalTable
   # Whether both are copies of one table neither was written since. Every list a table holds is asked for: what a branch says of its
   # names beside their types is no less a change.
   def same_table?(other : LocalTable) : Bool
-    @names.object_id == other.names_id && @types.object_id == other.types_id && same_list?(@unset, other.unset)
+    @names.object_id == other.names_id && @types.object_id == other.types_id && same_list?(@unset, other.unset) && same_list?(@kept, other.kept)
   end
 
   private def same_list?(one : Array(String)?, other : Array(String)?) : Bool

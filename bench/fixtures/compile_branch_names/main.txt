@@ -153,3 +153,5 @@ six
 true
 {9, "nine"}
 
+7 nil 'c' nil 51 nil 52
+nil nil 'c' nil 51 nil 52

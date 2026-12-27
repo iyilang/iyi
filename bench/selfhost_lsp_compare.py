@@ -431,7 +431,9 @@ def main():
     global CODE, CRLF
     CODE, CRLF = chosen.code, chosen.crlf
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    with tempfile.TemporaryDirectory(prefix="iyi-lsp-", ignore_cleanup_errors=True) as scratch:
+    # A file Windows still holds is left. Only Python 3.10 and later can be told so, and a Mac's own is 3.9.
+    leftovers = {"ignore_cleanup_errors": True} if sys.platform == "win32" else {}
+    with tempfile.TemporaryDirectory(prefix="iyi-lsp-", **leftovers) as scratch:
         root = os.path.join(os.path.realpath(scratch), chosen.root)
         shutil.copytree(chosen.files, root)
         if CRLF:

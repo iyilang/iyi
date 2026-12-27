@@ -40,6 +40,8 @@ WORK="$(native_path "$(mktemp -d)")"
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 export IYI_CACHE_DIR="${IYI_CACHE_DIR:-$WORK/cache}"
 ENTRY="$REPO/src/compiler/stage1.iyi"
+# Hosted's objects name the SDK's system, and the linker warns of each of them where it links for an older one.
+[ "$HOST_OS" = darwin ] && MACOSX_DEPLOYMENT_TARGET="$(xcrun --show-sdk-version)" && export MACOSX_DEPLOYMENT_TARGET
 MUTATIONS_RUN=0
 
 # An install as a person has it: the program in bin, the library in share.

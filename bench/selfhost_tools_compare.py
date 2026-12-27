@@ -145,6 +145,9 @@ def run_case(index, who, inst, case, options):
                 text = text.replace(spelled, "<W>")
             text = re.sub(r"\\w\\\d+[HP]-[\w~]+", r"\\w\\<W>", text)
         text = re.sub(r"\binst[A-Z]\b", "inst", text)
+        if sys.platform == "darwin":
+            # A trace as the system prints it: the names, not where each compiler put the code.
+            text = re.sub(r"(?m)^(\d+) +(\S+) +0x[0-9a-f]{16} (.*) \+ \d+$", r"\1 \2 \3", text)
         # The other toolchain's library, a directory the port has no program for.
         text = re.sub(re.escape("<INST>/bin/../share/iyi/crystal").replace("/", r"[/\\]") + "(:|;|, )", "", text)
         text = re.sub(r"iyi-(run|test|check|doctor)-[\w.-]+", r"iyi-\1-X", text)

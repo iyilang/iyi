@@ -127,8 +127,10 @@ r("read-only", "the cache", ["cmd", DENY] if WINDOWS else ["$", "chmod a-w shut"
 r("read-only", "a cache below it", ["cmd", DENY] if WINDOWS else ["$", "chmod a-w shut"], "run hello.iyi", "build hello.iyi", "env IYI_CACHE_DIR", ["cmd", ALLOW] if WINDOWS else ["$", "chmod -R u+w shut"], tree=SHUT, env={"IYI_CACHE_DIR": "@ROOT@/shut/cc"})
 # A program that runs is a file that may not be written on Windows; elsewhere its text is busy.
 SLEEPS = {"sleeps.iyi": 'puts "up"\nSTDOUT.flush\nsleep(4000)\nputs "down"\n', "other.iyi": 'puts "other"\n'}
-r("busy", "a build over a program that runs", "build -o prog sleeps.iyi", ["$", "./prog > said & sleep 1; iyi build -o prog other.iyi; echo $?; wait; cat said; ./prog; ls | grep prog"], tree=SLEEPS)
-r("busy", "clean while a program runs", "build -o prog sleeps.iyi", ["$", "./prog > said & sleep 1; iyi clean; echo $?; wait; cat said; rm said; ls | grep prog"], tree=SLEEPS)
+# Until it runs: a Mac looks at a new program before it lets it, for seconds when it has much to do.
+UP = "for i in $(seq 100); do [ -s said ] && break; sleep 0.1; done; "
+r("busy", "a build over a program that runs", "build -o prog sleeps.iyi", ["$", "./prog > said & " + UP + "iyi build -o prog other.iyi; echo $?; wait; cat said; ./prog; ls | grep prog"], tree=SLEEPS)
+r("busy", "clean while a program runs", "build -o prog sleeps.iyi", ["$", "./prog > said & " + UP + "iyi clean; echo $?; wait; cat said; rm said; ls | grep prog"], tree=SLEEPS)
 
 # 4. How a path is written.
 if WINDOWS:

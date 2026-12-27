@@ -602,6 +602,12 @@
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.
+- **A `lib` may bind more of LLVM's intrinsics (self-hosted compiler).** The
+  larger and smaller of two integers, saturating sums, the operations that
+  tell whether they overflowed (`: {Int32, Bool}`), `abs`, `bitreverse`,
+  `powi`, `fmuladd`, `minimum`, `maximum` and the bit intrinsics of 128 bits
+  were refused. `sin`, `exp`, `pow` and their like are calls into libm, as
+  before: such a lib says `@[Link("m")]`.
 
 ### Removed
 

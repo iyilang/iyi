@@ -449,6 +449,7 @@ fixture_check licm float_constants changed
 fixture_check thread run changed
 fixture_check thread run_keep keep
 fixture_check thread run_twice changed
+fixture_check thread run_phi changed
 fixture_check thread run_after_copy changed
 # A second run finds the middle test, whose sides are no copies to it, and copies that one too.
 unroll_fixture_check thread run_behind_copy thread
@@ -3067,8 +3068,8 @@ prove_mutation 'SS13: a slot copied onto itself is not needed above the copy' sr
   -- mutation_check SS13 stack-share onto_itself_keep || fail 'SS13 was not caught'
 mutation_result SS13
 prove_mutation 'TH9: each copy of a run has what the first way in brought' src/compiler/ir/opt/thread.iyi \
-  '          values[inst] = inst.args[inst.targets.index(pred).as(Int32)] # thread-run-way' \
-  '          values[inst] = inst.args[0] # thread-run-way' \
+  '          arg = inst.args[inst.targets.index(n == 0 ? pred : run[n - 1]).as(Int32)] # thread-run-way' \
+  '          arg = inst.args[0] # thread-run-way' \
   -- mutation_check TH9 thread run || fail 'TH9 was not caught'
 mutation_result TH9
 prove_mutation 'TH10: a side entered from elsewhere takes a copy of the run' src/compiler/ir/opt/thread.iyi \
@@ -3096,6 +3097,11 @@ prove_mutation 'TH14: all behind the block a copied side is entered from is behi
   '    nil # thread-behind-a-copy' \
   -- mutation_check TH14 thread run_behind_copy || fail 'TH14 was not caught'
 mutation_result TH14
+prove_mutation 'TH15: a block inside a run is asked for the way into the run' src/compiler/ir/opt/thread.iyi \
+  'inst.targets.index(n == 0 ? pred : run[n - 1])' \
+  'inst.targets.index(pred)' \
+  -- mutation_check TH15 thread run_phi || fail 'TH15 was not caught'
+mutation_result TH15
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

@@ -7072,16 +7072,6 @@ mutate_compiler_source "a block behind a branch that returns does not know its n
   '    merged_vars.note_unset(else_vars)' \
   '' \
   -- check_port_fn branch_names_port
-mutate_compiler_source "a block behind an if that changed no variable does not know the names of its else branch" \
-  "$REPO/src/compiler/semantic/local_table.iyi" \
-  ' && same_list?(@unset, other.unset)' \
-  '' \
-  -- check_port_fn branch_names_port
-mutate_compiler_source "a branch that wrote a local the type it had leaves it a loop's own" \
-  "$REPO/src/compiler/semantic/local_table.iyi" \
-  ' && same_list?(@kept, other.kept)' \
-  '' \
-  -- check_port_fn branch_names_port
 mutate_compiler_source "a block behind an else branch of an unless that returns does not know its names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    merged_vars.note_unset(then_vars)' \

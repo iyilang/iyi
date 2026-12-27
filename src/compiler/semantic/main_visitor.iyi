@@ -1368,11 +1368,6 @@ pub class RebindFrame
     !@all && (@names_bits | @start_bits) & LocalTable.name_bit(name) == 0_u64
   end
 
-  # Whether the branch neither filtered nor rebound any variable.
-  def quiet? : Bool
-    !@all && @names_bits == 0_u64 && @start_bits == 0_u64
-  end
-
   # Whether the branch left *name* bound as its filter bound it: hosted `then_var.same?(before_then_vars[name]?)`.
   def kept?(name : String, var : Type, cond_var : Type) : Bool
     return false if rebound?(name)
@@ -7856,14 +7851,9 @@ pub class MainVisitor < TypeNodeHost
   def merge_if_vars(cond_vars : LocalTable, then_vars : LocalTable, else_vars : LocalTable, then_untyped : Hash(String, String), else_untyped : Hash(String, String), then_unreachable : Bool, else_unreachable : Bool, then_frame : RebindFrame, else_frame : RebindFrame) : Nil
     merged_vars = then_vars
     merged_untyped = Hash(String, String).new
-    # Most branches leave most variables as they were, and those stand. What a branch bound or filtered is a new binding for
-    # the `if` around this one (note_rebind), unless a loop or a block made it one there already.
+    # Most branches leave most variables as they were, and those stand. What a branch bound or filtered is a new
+    # binding for the `if` around this one (note_rebind), unless a loop or a block made it one there already.
     told = @rebind_frames.empty? || @rebind_frames[-1].all
-    if (told || (then_frame.quiet? && else_frame.quiet?)) && then_vars.same_table?(cond_vars) && else_vars.same_table?(cond_vars) && then_untyped.empty? && else_untyped.empty?
-      @vars = then_vars
-      @untyped_locals = merged_untyped
-      return nil
-    end
     # The then branch as it ended: the merge is written into its table.
     then_vars = merged_vars.dup
     cond_count = cond_vars.size

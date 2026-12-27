@@ -277,7 +277,7 @@ body_prove prove_mutation "a branch adds a local to the table from before the if
       @types << type
       @bits = @bits | LocalTable.name_bit(name)
       @marks = @marks | LocalTable.name_mark(name)
-      @near = Array(Int32).new(NEARS, 0) if @names.size == READ + 1 && @near.nil?
+      note_name(name) if @near || @names.size > READ
       find_places if @names.size == SCANNED + 1
     else
       set_type_at(place, type)" \
@@ -288,7 +288,7 @@ body_prove prove_mutation "a branch adds a local to the table from before the if
       @types << type
       @bits = @bits | LocalTable.name_bit(name)
       @marks = @marks | LocalTable.name_mark(name)
-      @near = Array(Int32).new(NEARS, 0) if @names.size == READ + 1 && @near.nil?
+      note_name(name) if @near || @names.size > READ
       find_places if @names.size == SCANNED + 1
     elsif @types[place].object_id != type.object_id
       own_names

@@ -2220,6 +2220,14 @@ def codegen_lib_intrinsic(low : Lowerer, lib_fun : LibFun, params : Array(IrType
   unless params == signature[1] && result == signature[0]
     refuse_intrinsic_signature(lib_fun, params, result, "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})")
   end
+  unless low.module.target.architecture.starts_with?("wasm")
+    case match.id
+    when IntrinsicId::Readcyclecounter
+      refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real}, which this compiler makes no instruction for: read the clock instead, `Time.monotonic` of std/time")
+    when IntrinsicId::Frameaddress, IntrinsicId::Returnaddress
+      refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real}, which this compiler makes no instruction for: `pointerof` of a local tells where the frame is, and __DIR__, __FILE__ and __LINE__ as a parameter's default tell who calls")
+    end
+  end
   # An arm64 processor multiplies and adds in one instruction.
   unless match.id == IntrinsicId::Fma && low.module.target.architecture == "aarch64"
     if function = c_math_function?(match.id)

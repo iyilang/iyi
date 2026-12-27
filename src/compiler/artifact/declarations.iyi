@@ -144,7 +144,8 @@ pub class Declarations
     declaration.class_vars.each { |class_var| add_class_var(class_var, inner, path) }
     declaration.members.each { |member| line("#{inner}#{member[0]} = #{member[1]}") }
     IyiMod.inheritance_order(declaration.types).each { |nested| add_type(nested, inner, "#{path}::#{nested.name}", declaration.kind == "lib") }
-    declaration.includes.each { |name| line("#{inner}include #{name}") }
+    # They are held the last one first, and a def is looked for in the last one written first.
+    declaration.includes.reverse_each { |name| line("#{inner}include #{name}") }
     declaration.funs.each { |source| line("#{inner}#{source}") }
     ordinals = IyiMod.mono_body_ordinals(declaration.methods)
     declaration.methods.each_with_index { |signature, index| add_def(signature, IyiMod.mono_body_key(path, signature, ordinals[index]), false, inner) }

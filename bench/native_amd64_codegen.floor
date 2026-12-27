@@ -42,6 +42,7 @@ fold_pairs run-equal
 fold_rotate run-equal
 fold_select run-equal
 fold_unsigned_shift run-equal
+fold_zload run-equal
 fp run-equal
 frame64k run-equal
 globals run-equal

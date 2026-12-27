@@ -723,13 +723,15 @@ prove_mutation 'a block may run before the statement that makes it' "$REPO/src/c
   '    start = order.start_from(made_at(block_def, order))' '    start = order.start_from(0)' -- \
   check_boundary_mutation m-block-earlier new_constant_between || exit 1
 prove_mutation 'a call on a union crosses no boundary' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    if targets && targets.size > 1' '    if false' -- \
+  '      targets.each do |target|
+        check_boundary(' '      targets[0, 0].each do |target|
+        check_boundary(' -- \
   check_boundary_mutation m-union union_lock union_lock_second union_answer union_shared_def union_thread || exit 1
 prove_mutation 'a spawn on a union is placed as it is written, whatever it names' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    if several && (named.nil? || named.empty?)' '    if several' -- \
   check_boundary_mutation m-union-spawn union_new union_unit_answer || exit 1
 prove_mutation "a member's def answers what the call on the union does" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  'target.receiver, target.return_type)' 'target.receiver, @visitor.type_of?(call))' -- \
+  'target.receiver, target.return_type, on_union' 'target.receiver, @visitor.type_of?(call), on_union' -- \
   check_boundary_mutation m-union-answer union_fine || exit 1
 prove_mutation 'a task of a union answers what the call does' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        proof = task_answer_proof(call, target.return_type)' '        proof = task_answer_proof(call, @visitor.type_of?(call))' -- \

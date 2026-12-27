@@ -42,23 +42,19 @@
   `Mutex`, and `spawn(unit: :new)` on a union with a task group runs it on
   another thread, but neither was checked: the block could hand out the list
   the lock guards, or write one two threads share. The self-hosted compiler
-  now refuses both as it does without the union. The hosted compiler builds
-  them.
+  now refuses both as it does without the union, and names the member it is
+  about: ask which it is first (`is_a?`), and give each a block of its own.
+  The hosted compiler builds them.
+- **A variable a proc closes over and a loop widens is no longer refused.**
+  `2.times { x = [y]; p = -> { x = [2.5]; nil }; puts x; y = "s" }` ended in
+  "not ported: variable 'x' is captured by a proc literal": the type `x` had
+  before `y` was a `String` too stayed among its types.
 - **A local an `out` argument defines holds what C writes and nothing else.**
   `C.f(out x)` in a branch and a read of `x` behind it built with the
   self-hosted compiler and crashed, `x = "s"` after it made the first read
   print another number, and a proc that wrote `x` wrote one of its own. The
   first two are refused as the hosted compiler refuses them, "type must be
   Int32, not (Int32 | Nil)", and the proc's write is seen.
-- **`exit` in a task ends no other task's group early.** While the exiting
-  task's `defer` waited, every other group's end let go at once, tasks or no
-  tasks: a loop round a group went on to its next turn, the tasks of the last
-  one read what the loop had written since, and the program could crash or
-  print a wrong value instead of ending with its status. Only the groups the
-  exiting task has open itself end without a wait now, and an owner of the
-  exiting task, whose group cannot end any more, lets go of what it holds and
-  runs nothing after it. A group a cleanup opens after `exit` waits for its
-  tasks, so what it saves is saved.
 - **A block writes the local an earlier branch set.** `if i == 1; c = "one";
   else; list.each { |s| c = s }; end; puts c` printed nil with the
   self-hosted compiler: the block had a `c` of its own. A name is a local of
@@ -208,6 +204,10 @@
   collected stopped with "the static data span is not a range", or, linked
   by `cc`, read memory given to something else. Such variables take no room
   in a Linux executable now.
+- **Overloads read from a module's artifact keep their order (self-hosted
+  compiler).** With `def pick(x : Shape)` and `def pick(x : Square)` in a
+  module whose `Square` is a `Shape`, a build with `--use-iyimod` called the
+  first one for a `Square`.
 - **A type's own import is kept in its module's artifact (self-hosted
   compiler).** Read back from an `.iyimod`, a class with
   `import a/b::{name}` in its body took the module's own `name` instead, or
@@ -449,7 +449,8 @@
   the second can crash. A block the standard library runs before the call
   returns and keeps nowhere, `Mutex#lock`'s, reads the variable as it is
   there: `while (job = jobs.receive).is_a?(Int32); sums.lock { |l| l << job
-  }; end` builds.
+  }; end` builds. So does a literal called where it is written,
+  `-> { line.size }.call`.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler
@@ -733,6 +734,41 @@
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.
+- **A proc written with an alias of a class takes and gives any class below
+  it (self-hosted compiler).** With `alias Any = Shape` and a field
+  `@gives : -> Any`, `@gives.call.sides` called the method of `Shape` for a
+  `Square`.
+- **A kept block may answer a class by its alias (self-hosted compiler).**
+  With `alias Any = Shape` and `&b : -> Any`, a `Square` was refused, or taken
+  for a `Shape`: its own methods were not called.
+- **A generic module may be included twice with other arguments (self-hosted
+  compiler).** With `include Has(Int32)` and `include Has(String)`, a def of
+  `Has(T)` that took an `Int32` read `T` as `String`: `y.is_a?(T)`,
+  `sizeof(T)` and `typeof([] of T)` were of the wrong type.
+- **What an exported type includes is kept in its module's artifact
+  (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
+  in a body of the module was false for a class that includes `Worded`, and a
+  def that takes a `Worded` refused it.
+- **A type read from a module's artifact has its includes in the order
+  written (self-hosted compiler).** Of a class with `include First` and
+  `include Second`, both with a `def word`, a build from the artifact called
+  the one of `First`, and from source, as it should, the one of `Second`.
+- **A Float32 literal given to a Float64 parameter has the value of that
+  single (self-hosted compiler).** `wide(0.1_f32)` with
+  `def wide(x : Float64)` got 0.1 instead of 0.10000000149011612.
+- **A kept block of a generic class answers a list of any class below the
+  one it is written with (self-hosted compiler).** In `class Keeper(T)`,
+  `&b : -> Array(Shape)` was a list of `Shape` alone: `b.call[0].sides` called
+  the method of `Shape` for a `Square`.
+- **A module's class variable holds what its class's children are
+  (self-hosted compiler).** With `@@shape : Shape = Shape.new` in a file
+  another one imports, `@@shape = Square.new` was kept and
+  `@@shape.sides` still called the method of `Shape`. One declared with an
+  alias of a generic type, `@@table : Table`, was refused.
+- **A kept block's own local is no local of the method behind a `defer`
+  (self-hosted compiler).** With `defer once { ... }` before
+  `kept { x = 1 }`, a later `once { x = "s" }` set the method's `x`, and
+  `puts x.inspect` printed `"s"` for a local nothing had set.
 
 ### Removed
 
@@ -34769,7 +34805,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,305-line library and nothing else. Every other
+  written against iyi's own 38,306-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

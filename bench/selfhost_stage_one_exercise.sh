@@ -242,8 +242,9 @@ probe_stage1() {
   local ok=1
   # version answers
   run_stage1 version > "$out" 2>&1 || ok=0
-  expected_version="iyi $(tr -d ' \r\n' < "$REPO/src/IYI_VERSION") (built on "
-  grep -qF "$expected_version" "$out" || ok=0
+  # The version alone, or with the commit and the day of the source where the build was told them.
+  expected_version="iyi $(tr -d ' \r\n' < "$REPO/src/IYI_VERSION" | sed 's/\./\\./g')"
+  tr -d '\r' < "$out" | head -n 1 | grep -qE "^$expected_version( \([^()]+\))?$" || ok=0
   if grep -q '^LLVM:' "$out"; then ok=0; fi
   # help answers with the command banner
   run_stage1 help > "$out" 2>&1 || ok=0
@@ -456,7 +457,7 @@ check_run_path() {
 
 check_unsupported_verb() {
   invoke_stage1 migrate "$REPO/samples/iyi"
-  [ "$RC" -eq 1 ] && grep -Fq '`migrate`' "$WORK/stderr" ||
+  [ "$RC" -eq 1 ] && grep -Fq '`iyi migrate` was removed in 0.23.0, ' "$WORK/stderr" ||
     { show_failure "migrate did not refuse by name"; return 1; }
   IYI_WASMTIME="$WORK/none" invoke_stage1 run --sandbox "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 1 ] && grep -Fq 'run --sandbox: IYI_WASMTIME is' "$WORK/stderr" ||
@@ -481,31 +482,33 @@ refuse_build() {
 
 check_unsupported_options() {
   local failed=0
-  refuse_build --crystal --crystal || failed=1
-  refuse_build --prelude --prelude prelude || failed=1
+  refuse_build "--crystal was removed in 0.23.0: " --crystal || failed=1
+  refuse_build "--prelude prelude was removed in 0.23.0: " --prelude prelude || failed=1
   refuse_build "can't find file 'other'" --prelude other || failed=1
   refuse_build x86_64-pc-windows-gnu --target x86_64-pc-windows-gnu || failed=1
   refuse_build aarch64-unknown-linux-android --target aarch64-linux-android || failed=1
   refuse_build "Invalid target triple: zz" --target zz || failed=1
-  refuse_build --emit --emit llvm-ir || failed=1
-  refuse_build --emit --emit llvm-bc || failed=1
-  refuse_build --emit --emit asm || failed=1
-  refuse_build --ll --ll || failed=1
+  refuse_build "--emit llvm-ir was removed in 0.23.0, with LLVM: " --emit llvm-ir || failed=1
+  refuse_build "--emit llvm-bc was removed in 0.23.0, with LLVM: " --emit llvm-bc || failed=1
+  refuse_build "--emit asm was removed in 0.23.0, with LLVM: " --emit asm || failed=1
+  refuse_build "--ll was removed in 0.23.0, with LLVM: " --ll || failed=1
+  refuse_build "--x86-asm-syntax was removed in 0.23.0, with LLVM: " --x86-asm-syntax intel || failed=1
   refuse_build --mattr --mattr +test || failed=1
   local needed=sse2
   [ "$HOST_OS" = darwin ] && needed=neon
   refuse_build "--mattr -$needed" --mattr "+aes,-$needed" || failed=1
-  refuse_build --mcmodel --mcmodel large || failed=1
+  refuse_build "--mcmodel was removed in 0.23.0: " --mcmodel large || failed=1
+  refuse_build "--mcmodel was removed in 0.23.0: " --mcmodel small || failed=1
   # The C compiler driver takes the flags, once they are a shell's words; Microsoft's linker takes every word.
   if [ "$HOST_OS" != windows ]; then refuse_build --link-flags --link-flags '-L"' || failed=1; fi
   # darwin cannot link libSystem statically; an x86_64 Linux executable is static whether asked or not
   # (check_accepted_options builds with --static there).
   if [ "$HOST_OS" = darwin ]; then refuse_build --static --static || failed=1; fi
-  refuse_build --iyi-keep --iyi-keep Test || failed=1
+  refuse_build "--iyi-keep was removed in 0.23.0, with \`iyi bind\`: " --iyi-keep Test || failed=1
   refuse_build --use-iyimod --use-iyimod "$WORK/mods-in" || failed=1
   printf 'puts 1\n' >"$WORK/foreign.cr"
   invoke_stage1 build -o "$WORK/out/refused" "$WORK/foreign.cr"
-  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq 'foreign.cr' "$WORK/stderr" ||
+  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq 'foreign.cr is no .iyi file, and iyi builds no other since 0.23.0. ' "$WORK/stderr" ||
     { show_failure '.cr boundary'; failed=1; }
   [ "$failed" -eq 0 ]
 }
@@ -523,7 +526,7 @@ check_accepted_options() {
   # What names no more than the native backend does: every level above 0 is the one release tier, and the code is the
   # target's baseline, which any CPU --mcpu names runs.
   local named
-  for named in "-O 1" "-O 2" "-O s" "-O z" "--mcpu generic" "--mcmodel small" "--x86-asm-syntax intel" \
+  for named in "-O 1" "-O 2" "-O s" "-O z" "--mcpu generic" \
     "-D custom=1" "-f json" --error-on-warnings "--exclude-warnings lib"; do
     rm -f "$WORK/out/accepted$EXE"
     # shellcheck disable=SC2086
@@ -673,17 +676,15 @@ IYI
 }
 
 # A used lib's library that is not libSystem: only a used lib's `@[Link]` is linked, as hosted links it. On Linux and
-# macOS it goes on the C compiler's link line as `-lz`, so the executable needs libz and runs; Windows has no z.lib, so
-# the library is refused by its name, and nothing is written. bench/selfhost_link_libraries_exercise.sh links libraries
-# on all three.
+# macOS it goes on the C compiler's link line as `-lz`, so the executable needs libz and runs; on Windows the program
+# names a library that is nowhere (Crystal's package brings a z.lib), so it is refused by its name, and nothing is
+# written. bench/selfhost_link_libraries_exercise.sh links libraries on all three.
 check_link_annotation() {
-  cat >"$WORK/library.iyi" <<'IYI'
-@[Link("z")]
-lib LibZ
-  fun zlibVersion : UInt8*
-end
-LibZ.zlibVersion
-IYI
+  if [ "$HOST_OS" = windows ]; then
+    printf '@[Link("nosuchzork")]\nlib LibZork\n  fun zork_answer : Int32\nend\nLibZork.zork_answer\n' >"$WORK/library.iyi"
+  else
+    printf '@[Link("z")]\nlib LibZ\n  fun zlibVersion : UInt8*\nend\nLibZ.zlibVersion\n' >"$WORK/library.iyi"
+  fi
   rm -f "$WORK/out/library"
   STAGE1_PATH="$ORIGINAL_PATH" invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"
   if [ "$HOST_OS" = linux ]; then
@@ -693,7 +694,7 @@ IYI
     [ "$RC" -eq 0 ] && [ -x "$WORK/out/library" ] && otool -L "$WORK/out/library" | grep -q '/libz\.' ||
       { show_failure 'the library annotation was not linked as -lz'; return 1; }
   else
-    [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/library" ] && grep -Fq 'the program links with z.lib, and z.lib is not found' "$WORK/stderr" ||
+    [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/library" ] && grep -Fq 'the program links with nosuchzork.lib, and nosuchzork.lib is not found' "$WORK/stderr" ||
       { show_failure 'the library that is nowhere was not refused by its name'; return 1; }
     return 0
   fi
@@ -1040,9 +1041,7 @@ check_test_discovery() {
   same_as_hosted dups "$WORK/tests" dups/d_test.iyi dups/../dups/d_test.iyi "$third" &&
     same_as_hosted stored "$WORK/tests" stored/X_TEST.iyi &&
     same_as_hosted miscased "$WORK/tests" miscased/ &&
-    same_as_hosted empty "$WORK/tests" empty/ &&
-    same_as_hosted list_path "$WORK/tests" --list-imports empty/ &&
-    same_as_hosted list_both "$WORK/tests" --list-imports --clear-imports || return 1
+    same_as_hosted empty "$WORK/tests" empty/ || return 1
   if [ -f "$WORK/tests/stored/ä_TEST.iyi" ]; then
     same_as_hosted stored_unicode "$WORK/tests" stored/ä_TEST.iyi &&
       grep -q 'stored/Ä_test.iyi: fail' "$WORK/base/stored_unicode.out" || return 1

@@ -600,6 +600,10 @@ class SpawnSiteCollector < Visitor
 
     # Placed as it is written: what it asks for (`unit: :new`) crosses the boundary all the same.
     several = (targets = @visitor.dispatch_targets?(call)) && targets.size > 1
+    member = ""
+    if several && targets && (group = targets.find { |target| group_type?(target.receiver) })
+      member = on_union(call, group.receiver)
+    end
     if several && (named.nil? || named.empty?)
       return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "hosted classifies only a call with one target def", site)
     end
@@ -611,7 +615,7 @@ class SpawnSiteCollector < Visitor
       if named.first.name == "in"
         proof = spawn_boundary_proof(call, "in")
         if reason = proof.reason
-          return verdict_of(SpawnTarget::Refused, placement, reason, site)
+          return verdict_of(SpawnTarget::Refused, placement, reason + member, site)
         end
         if uncertain = proof.uncertain
           return SpawnVerdict.new(SpawnTarget::Unproven, placement, uncertain, site)
@@ -634,7 +638,7 @@ class SpawnSiteCollector < Visitor
         end
         proof = spawn_boundary_proof(call, "new")
         if reason = proof.reason
-          return verdict_of(SpawnTarget::Refused, placement, reason, site)
+          return verdict_of(SpawnTarget::Refused, placement, reason + member, site)
         end
         if uncertain = proof.uncertain
           return SpawnVerdict.new(SpawnTarget::Unproven, placement, uncertain, site)
@@ -1039,15 +1043,24 @@ class SpawnSiteCollector < Visitor
     targets = @visitor.dispatch_targets?(call)
     if targets && targets.size > 1
       targets.each do |target|
-        check_boundary(call, target.definition, target.receiver, target.return_type) unless @analysis.boundaries.has_key?(call)
+        check_boundary(call, target.definition, target.receiver, target.return_type, on_union(call, target.receiver)) unless @analysis.boundaries.has_key?(call)
       end
     elsif definition = @visitor.target_def?(call) || (targets && !targets.empty? ? targets.first.definition : nil)
-      check_boundary(call, definition, boundary_owner(call, definition), @visitor.type_of?(call))
+      check_boundary(call, definition, boundary_owner(call, definition), @visitor.type_of?(call), "")
     end
     nil
   end
 
-  private def check_boundary(call : Call, definition : Def, owner : Type?, result : Type?) : Nil
+  # What a refusal says of a call on a union: whose def it is about, and the way out.
+  private def on_union(call : Call, member : Type) : String
+    receiver = (obj = call.obj) ? @visitor.type_of?(obj) : nil
+    return "" if receiver.nil?
+    name = TypeRenderer.type_name(member)
+    way = member.is_a?(MetaclassType) ? "" : ": ask which it is first (`is_a?`), and give each a block of its own"
+    ". The call is on `#{TypeRenderer.type_name(receiver)}`, and this is its `#{name}`#{way}"
+  end
+
+  private def check_boundary(call : Call, definition : Def, owner : Type?, result : Type?, member : String) : Nil
     @share.witness = nil
     @share.reached = nil
     thread = thread_start?(definition, owner)
@@ -1057,7 +1070,7 @@ class SpawnSiteCollector < Visitor
     label = share_called(owner, definition)
     site = spawn_site(call)
     if reason = proof.reason
-      @analysis.record_boundary(call, verdict_of(SpawnTarget::Refused, label, reason, site))
+      @analysis.record_boundary(call, verdict_of(SpawnTarget::Refused, label, reason + member, site))
     elsif uncertain = proof.uncertain
       @analysis.record_boundary(call, SpawnVerdict.new(SpawnTarget::Unproven, label, uncertain, site))
     end

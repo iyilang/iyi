@@ -1,6 +1,8 @@
 module std/budget_test
 
 import std/budget::{assert_max_allocs, count_allocs}
+# The first allocation of a program that has this module runs before the counters are declared.
+import std/file::{File}
 import std/gc::{GC}
 
 class Node
@@ -104,4 +106,9 @@ test "what tasks on other cores allocate is counted" do
     # The tasks themselves are the rest.
     assert(used.count >= 40_000_i64 && used.count < 40_200_i64, "counted #{used.count}")
   end
+end
+
+test "a program that reads files is counted" do
+  used = count_allocs { File.exists?("no such file") }
+  assert used.count < 100
 end

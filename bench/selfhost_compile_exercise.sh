@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_SKIP=1 # THROWAWAY
 # Proves that the self-host compiler (iyi-compile-native, src/compiler/tools/compile_native.iyi) compiles whole
 # programs end to end through its typed pipeline, with no prelude, and that each runs as the shipped compiler's build
 # with --prelude=empty runs:

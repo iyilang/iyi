@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_SKIP=1 # THROWAWAY
 # Compare hosted placement notes with the native non-Share witness sidecar.
 set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"

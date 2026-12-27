@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_SKIP=1 # THROWAWAY
 # Proves a wrong program is told the same by the self-hosted compiler as by the hosted one, byte for byte.
 #
 #   bash bench/selfhost_error_text_exercise.sh

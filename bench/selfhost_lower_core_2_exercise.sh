@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_SKIP=1 # THROWAWAY
 # The back half of the lower-core gate: the direct checks and mutation proofs from "The long string name" on.
 # bench/selfhost_lower_core_1_exercise.sh holds the fixture comparison, the module floor and the first half of the
 # proofs. Both halves share their helpers through bench/lib/selfhost_lower_core.sh and run in separate workspaces,

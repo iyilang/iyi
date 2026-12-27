@@ -18245,7 +18245,7 @@ pub class MainVisitor < TypeNodeHost
       final = ask.call(one.type, one.measure)
       next if final == one.value
       name = one.measure.size? ? "sizeof" : one.measure.align? ? "alignof" : one.measure.instance_size? ? "instance_sizeof" : "instance_alignof"
-      refuse(one.node, "#{name}(#{one.type}) measured #{one.value} here, and #{final} once the program is typed: a type argument can't be corrected after it is used, so measure it after the last type that comes to #{one.type}, or use the value as an expression")
+      refuse(one.node, "#{name}(#{one.type}) measured #{one.value} here\n\nIt is #{final} once the program is typed, and a type argument can't be corrected after it is used: measure it after the last type that comes to #{one.type}, or use the value as an expression")
     end
     nil
   end

@@ -6907,7 +6907,7 @@ pub class SemanticProgram < NonGenericModuleType
     if node.is_a?(Generic)
       node.type_vars.each do |arg|
         if arg.is_a?(SizeOf) || arg.is_a?(AlignOf) || arg.is_a?(InstanceSizeOf) || arg.is_a?(InstanceAlignOf) || arg.is_a?(OffsetOf)
-          raise_at(arg, "can't use #{arg} as a generic type argument: a declaration is read before any size is known, so write the number")
+          raise_at(arg, "can't use #{arg} as a generic type argument\n\nA declaration is read before any size is known: write the number")
         end
         refuse_written_sizes(arg)
       end

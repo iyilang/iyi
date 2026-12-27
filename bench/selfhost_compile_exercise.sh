@@ -1003,7 +1003,9 @@ c_conversion_port() {
 }
 # A type argument that is the size of a type.
 measured_arguments_port() {
-  prelude_port measured_arguments "$REPO/bench/fixtures/compile_measured_arguments" main.iyi
+  prelude_port measured_arguments "$REPO/bench/fixtures/compile_measured_arguments" main.iyi \
+    && refusal_port measured_grown "$REPO/bench/fixtures/compile_measured_grown_refused" main.iyi prelude \
+    && refusal_port measured_declared "$REPO/bench/fixtures/compile_measured_declared_refused" main.iyi prelude
 }
 # A type names its parents by aliases of generic instances, and overloads are compared through them.
 alias_parents_port() {
@@ -3122,6 +3124,8 @@ fi
 rm -f "$WORK/why"
 if prelude_shipped measured_arguments "$REPO/bench/fixtures/compile_measured_arguments" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_measured_arguments.txt")" = "$(printf 'StaticArray(UInt8, 24)\nStaticArray(UInt8, 12)\nStaticArray(UInt8, 16)\nStaticArray(UInt8, 16)\nStaticArray(UInt8, 16)\ntrue\ntrue\n16')" ] \
+   && refusal_shipped measured_grown "$REPO/bench/fixtures/compile_measured_grown_refused" main.iyi prelude \
+   && refusal_shipped measured_declared "$REPO/bench/fixtures/compile_measured_declared_refused" main.iyi prelude \
    && measured_arguments_port; then
   echo "  compile_measured_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_measured_arguments.txt" | tr '\n' ' '))"
 else

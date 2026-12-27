@@ -6049,9 +6049,9 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Whether *loop* starts its next turn with what this one left (*left*) in the local *name*, which nothing binds before it: a
-  # read after *mark* can find it unassigned in its turn, and lacks that type. A `while` is no scope: the value is there in the
-  # next turn. Hosted types the read without it and reads the wrong memory.
-  def kept_for_next_turn?(loop : While, name : String, left : Type, mark : Int32) : Bool
+  # read after *mark*, or one of *breaks*, which takes it behind the loop, can find it unassigned in its turn, and lacks that type.
+  # A `while` is no scope: the value is there in the next turn. Hosted types the read without it and reads the wrong memory.
+  def kept_for_next_turn?(loop : While, name : String, left : Type, mark : Int32, breaks : Array(LocalTable)) : Bool
     # Said once, it holds when the loop is typed again: a call then can stand with its block, and the reads in it, unvisited.
     if (kept = @kept_turns[loop]?) && kept.includes?(name)
       return true
@@ -6065,14 +6065,23 @@ pub class MainVisitor < TypeNodeHost
       i += 1
       next unless read.unions.object_id == unions.object_id && read.node.name == name
       if type = type_of?(read.node)
-        next if @program.type_merge(type, left) == type
-        names = @kept_turns[loop]? || Set(String).new
-        names.add(name)
-        @kept_turns[loop] = names
-        return true
+        return keep_turns(loop, name) unless @program.type_merge(type, left) == type
       end
     end
+    # A place that some way of the turn reaches with the local unset has Nil among its types. One without the name is
+    # merge_while_vars' own.
+    breaks.each do |state|
+      type = state[name]?
+      return keep_turns(loop, name) if type && type.nilable? && @program.type_merge(type, left) != type
+    end
     false
+  end
+
+  private def keep_turns(loop : While, name : String) : Bool
+    names = @kept_turns[loop]? || Set(String).new
+    names.add(name)
+    @kept_turns[loop] = names
+    true
   end
 
   # The hosted check_automatic_cast (main_visitor.cr 1171-1181) of a declaration's value: a number literal that is
@@ -8642,10 +8651,10 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       first_set = first_set_in_turn(before_cond_vars_copy, before_cond_untyped, body_vars, next_states)
-      if @turn_reads.size > turns_mark || @kept_turns[node]?
+      if @turn_reads.size > turns_mark || @kept_turns[node]? || !break_vars_list.empty?
         first_set.each do |name, end_t|
           next if next_vars.has_key?(name)
-          if kept_for_next_turn?(node, name, end_t, turns_mark)
+          if kept_for_next_turn?(node, name, end_t, turns_mark, break_vars_list)
             next_vars[name] = @program.type_merge(end_t, @program.nil_type)
             # In the first turn it is not there yet.
             merge_nil_if_read(name)

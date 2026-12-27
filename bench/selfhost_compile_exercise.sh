@@ -7002,6 +7002,11 @@ mutate_compiler_source "a turn of a while forgets what the one before left in a 
   '          if kept_for_next_turn?(node, name, end_t, turns_mark)' \
   '          if false' \
   -- check_port_fn kept_turns_port
+mutate_compiler_source "a break takes along what its own turn set and no more" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return keep_turns(loop, name) if type && type.nilable?' \
+  '      return keep_turns(loop, name) if false && type && type.nilable?' \
+  -- check_port_fn kept_turns_port
 mutate_compiler_source "what a next leaves in a local first bound in a while is forgotten" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return body_end if next_states.empty?' \

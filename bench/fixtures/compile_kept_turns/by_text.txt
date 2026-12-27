@@ -76,3 +76,22 @@ own 1
 "turn 2"
 nil
 nil
+(Int32 | String | Nil)
+nil
+(Int32 | String | Nil)
+"s"
+(Int32 | String | Nil)
+1
+0
+3
+4
+[4]
+'c'
+[2]
+[4]
+nil
+nil
+"y"
+"z"
+2.5
+3

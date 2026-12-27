@@ -119,6 +119,18 @@ if runs_code; then
     '    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared' \
     '    put(sse(0, 0x57, false, d, d)) # partial-write-cleared' \
     -- changes_a_function native_cg float || fail "the floats' code does not see a register"
+  prove_mutation 'selector: one test of an and goes where all of them go' src/compiler/native/amd64/isel.iyi \
+    'any, any ? t_dest : f_dest) } # tests-way' 'any, t_dest) } # tests-way' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a way"
+  prove_mutation 'selector: a number is equal to one that is none' src/compiler/native/amd64/isel.iyi \
+    '      branch_if(cc_p, target) # tests-unordered' '      # tests-unordered' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a NaN"
+  prove_mutation 'selector: an equality is asked in the middle of an or' src/compiler/native/amd64/isel.iyi \
+    'test.aux_int == (op == Op::Or ? 13_i64 : 1_i64)) # tests-equality' 'true) # tests-equality' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see an equality"
+  prove_mutation 'selector: a test that does not hold is one that does' src/compiler/native/amd64/isel.iyi \
+    'holds ? cc : cc_invert(cc), target) # tests-inverse' 'cc, target) # tests-inverse' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see an opposite"
   prove_mutation 'peephole: a float met with itself is met with what its register held before' src/compiler/native/amd64/peephole.iyi \
     '(lop == XOp::LoadFrame && user.size < load.size)) && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r' \
     '(lop == XOp::LoadFrame && user.size < load.size)) && user.uses.size == 2 && user.uses[1].reg == r' \

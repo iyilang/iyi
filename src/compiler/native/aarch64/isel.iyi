@@ -29,7 +29,7 @@ import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
-import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs, xzr_reg}
+import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, cond_invert, reg_name, callee_saved_gprs, xzr_reg}
 import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
@@ -108,6 +108,7 @@ enum DeferredKind
   OverflowFlag
   OverflowValue
   Rotate
+  BranchTests # an or, or an and, of compares, a float's among them, whose one use is a branch: one branch each
 end
 
 class Isel
@@ -143,6 +144,7 @@ class Isel
     @users = FunctionMap(Array(Inst)).new(own)
     @inst_blocks = FunctionInts.new(own)
     @deferred = FunctionMap(DeferredKind).new(own)
+    @branch_tests = FunctionMap(Array(Inst)).new(own)
     @slots = FunctionInts.new(own)
     @overflow_value = Hash(Value, Inst).new
     @rotates = Hash(Value, {Value, Int64}).new
@@ -1077,11 +1079,65 @@ class Isel
           @deferred[other] = DeferredKind::BitTest
         end
       end
+    elsif producer.op == Op::FCmp && producer.aux_int != 0_i64 && producer.aux_int != 15_i64
+      @deferred[producer] = DeferredKind::Compare
+      @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
+    elsif (producer.op == Op::Or || producer.op == Op::And) && producer.type.int? && producer.type.bits == 1
+      tests = [] of Inst
+      return unless gather_tests(producer, producer.op, block, tests) && tests.any? { |test| test.op == Op::FCmp }
+      tests.each { |test| @deferred[test] = DeferredKind::Compare }
+      @branch_tests[producer] = tests
+      @deferred[producer] = DeferredKind::BranchTests
+      @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
     elsif producer.op == Op::ExtractValue && producer.aux_int == 1_i64
       if plan_overflow(producer, block)
         @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
       end
     end
+  end
+
+  # The compares an or, or an and, is made of, in their order: each read by it alone and made in the branch's block. Those of the same
+  # operation within it are taken with it.
+  def gather_tests(joined : Inst, op : Op, block : Int32, tests : Array(Inst)) : Bool
+    return false if joined.args[0] == joined.args[1]
+    joined.args.all? do |arg|
+      next false unless arg.is_a?(Inst) && single_local_use?(arg, block) && !@deferred.has_key?(arg)
+      test = arg.as(Inst)
+      if test.op == op
+        gather_tests(test, op, block, tests)
+      elsif (test.op == Op::ICmp && !i128?(test.args[0].type)) || (test.op == Op::FCmp && test.aux_int != 0_i64 && test.aux_int != 15_i64)
+        tests << test
+        true
+      else
+        false
+      end
+    end
+  end
+
+  # To `target` when the compare is what `holds` says. A float's less or greater, and its opposite, are two conditions of which one does.
+  def branch_on(test : Inst, holds : Bool, target : Int32) : Nil
+    if test.op == Op::ICmp
+      emit_icmp(test)
+      branch_when(holds ? int_cond(test.aux_int) : cond_invert(int_cond(test.aux_int)), target) # tests-inverse
+      return
+    end
+    cond = select_float_compare(test)
+    if test.aux_int != 6_i64 && test.aux_int != 8_i64
+      branch_when(holds ? cond : cond_invert(cond), target) # tests-float-inverse
+    elsif (test.aux_int == 6_i64) == holds                  # tests-two
+      branch_when(cond_mi, target)
+      branch_when(cond_gt, target)
+    else
+      branch_when(cond_eq, target)
+      branch_when(cond_vs, target)
+    end
+  end
+
+  def branch_when(cond : Int32, target : Int32) : Nil
+    m = mop(MOp::Bcond)
+    m.cond = cond
+    m.target = target
+    emit(m)
   end
 
   # The value leaf may only be consumed after the branch: its definition moves
@@ -2914,8 +2970,19 @@ class Isel
       hint = test.as(Inst)
       test = hint.args[0]
     end
+    if test.is_a?(Inst) && (tests = @branch_tests[test]?)
+      any = test.as(Inst).op == Op::Or
+      tests.each { |one| branch_on(one, any, any ? t_dest : f_dest) } # tests-way
+      emit(branch(any ? f_dest : t_dest))
+      return
+    end
     if test.is_a?(Inst) && @deferred.has_key?(test)
       cmp = test.as(Inst)
+      if cmp.op == Op::FCmp
+        branch_on(cmp, true, t_dest)
+        emit(branch(f_dest))
+        return
+      end
       if @deferred[test]? == DeferredKind::Compare && cmp.op == Op::ICmp
         other = cmp.args[0]
         zero = integer_constant(cmp.args[1]) == 0_i64

@@ -4352,6 +4352,14 @@ end
 # system installs itself here, so the program resolves written types and merges
 # unions the way the hosted Program does. Until one is installed, the program
 # keeps its plain builders.
+# What `sizeof`, `alignof`, `instance_sizeof` and `instance_alignof` ask of a type.
+pub enum TypeMeasure
+  Size
+  Align
+  InstanceSize
+  InstanceAlign
+end
+
 pub abstract class TypeHook
   abstract def merge_members(types : Array(Type)) : Type
   abstract def merge_pair(first : Type, second : Type) : Type
@@ -5294,6 +5302,9 @@ pub class SemanticProgram < NonGenericModuleType
   property macro_fields : Proc(Type, Proc(Array(MacroInstanceVarFact))?)? = nil
   # Whether a value of a type holds a pointer (lower/layouts).
   property macro_pointers : Proc(Type, Bool)? = nil
+  # The bytes a type measures, once bodies are typed (lower/layouts.iyi measured_type): what a `sizeof` written as a type
+  # argument stands for.
+  property measured : Proc(Type, TypeMeasure, Int64)? = nil
   # The annotations written before each instance variable, by the type that declares it and its name
   # (record_ivar_annotations): what a macro's `annotation` on the variable reads. Hosted keeps a variable's annotations as
   # its declaration gave them (type_declaration_processor.cr:157-196, type_guess_visitor.cr:422): the last explicit

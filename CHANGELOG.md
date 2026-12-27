@@ -721,6 +721,9 @@
   field: `stream.next_in = text` stores the text's address. As before, a
   struct's field does not keep the object alive: hold it for as long as C
   reads it.
+- **`UInt8[sizeof(Point)]` builds with the self-hosted compiler.** A type
+  argument may be the `sizeof`, `alignof` or `instance_sizeof` of any type
+  whose size is known, where only a number's or a pointer's was taken.
 
 ### Removed
 

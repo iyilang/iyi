@@ -52,7 +52,7 @@ import compiler/foundation/call_marks::{CallMarks}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
 import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, heap_to_stream?, note_lowered_heap, pace_from_here}
-import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_wasm_module, write_relocatable, link_annotations, refusal_table, lowering_table}
+import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_wasm_module, write_relocatable, link_annotations, refusal_table, lowering_table, type_measurer}
 import compiler/lower/survey::{UntypedStatement, survey_bodies}
 import compiler/lower/context::{Lowerer}
 import compiler/foundation/parallel::{feed_parallel, feed_threads}
@@ -684,6 +684,7 @@ pub class Compiler
       @analysed_modules = resolved_modules
       return nil
     end
+    typed.prog.measured = type_measurer(typed.prog, triple)
     if @config.survey
       surveyed = group do |g|
         task = g.spawn do

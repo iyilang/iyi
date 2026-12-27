@@ -164,3 +164,42 @@ end
 
 set_behind(0)
 set_behind(2)
+
+# A path of the body that leaves the variable unset, before a cleanup with a block.
+def kept(&b : ->) : Nil
+  b.call
+end
+
+def unset_on_a_path(k : Int32) : Nil
+  if k == 2
+    x = 7
+  else
+    defer kept { puts "bye" }
+    if k > 1
+      x = 8
+    end
+  end
+  puts typeof(x)
+  puts x.nil?
+  puts x.inspect
+end
+
+def of_two_types(k : Int32) : Nil
+  if k == 2
+    x = k
+  else
+    defer kept { puts "bye" }
+    if k > 1
+      x = "s"
+    end
+  end
+  puts x.inspect
+end
+
+unset_on_a_path(1)
+unset_on_a_path(2)
+unset_on_a_path(3)
+unset_on_a_path(1)
+of_two_types(1)
+of_two_types(2)
+of_two_types(3)

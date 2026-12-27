@@ -3200,7 +3200,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\ns\n(Bool | Char | Float64 | String)\ntrue\n(Bool | Char | Float64 | String)\n2.5\n(Bool | Char | Float64 | String)\nc\n(Bool | Char | Float64 | String)\nnil\n2\n11\n12\nown\n"abc"\n2\n11\n12\nown\n' > "$WORK/out_cr_defer_left.txt"
+printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\ns\n(Bool | Char | Float64 | String)\ntrue\n(Bool | Char | Float64 | String)\n2.5\n(Bool | Char | Float64 | String)\nc\n(Bool | Char | Float64 | String)\nnil\n2\n11\n12\nown\n"abc"\n2\n11\n12\nown\nbye\n(Int32 | Nil)\ntrue\nnil\n(Int32 | Nil)\nfalse\n7\nbye\n(Int32 | Nil)\nfalse\n8\nbye\n(Int32 | Nil)\ntrue\nnil\nbye\nnil\n2\nbye\n"s"\n' > "$WORK/out_cr_defer_left.txt"
 if defer_left_port; then
   echo "  compile_defer_left: what each cleanup left ($(tr -d '\r' < "$WORK/out_iyi_defer_left.txt" | tr '\n' ' '))"
 else
@@ -6808,6 +6808,11 @@ mutate_compiler_source "a closure keeps a local whose address is taken as its cl
   'held << seen[1] if of_hierarchy?(seen[1]) && held.none? { |type| type.flow_name == seen[1].flow_name }' \
   'held.size' \
   -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a cleanup with a block forgets the path that leaves a variable unset" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          @vars[name] = left ? @program.type_merge(left, type) : type' \
+  '          @vars[name] = type' \
+  -- check_port_fn defer_left_port
 mutate_compiler_source "a variable first set behind a defer has not what a block of the cleanup wrote" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'        if flow = @vars[name]?\n          @vars[name] = @program.type_merge(flow, type)' \

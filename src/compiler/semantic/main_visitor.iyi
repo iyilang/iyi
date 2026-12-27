@@ -7425,7 +7425,9 @@ pub class MainVisitor < TypeNodeHost
       @vars = after_body
       swap.renewed.each do |name|
         if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
-          @vars[name] = type
+          # What the body left stays: Nil where a path of it leaves the variable unset.
+          left = @vars[name]?
+          @vars[name] = left ? @program.type_merge(left, type) : type
         end
       end
       if outer = open_cleanup

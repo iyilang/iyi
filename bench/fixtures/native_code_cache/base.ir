@@ -21,11 +21,6 @@ entry:
   %r = add i64 %x, 5
   ret i64 %r
 }
-define internal iyicc i1 @tiny(i64 %x) {
-entry:
-  %r = icmp slt i64 %x, 5
-  ret i1 %r
-}
 define external i64 @f(i64 %a, i64 %b, ptr %p, sret(%Pair) ptr %q) [noinline] align 16 {
 entry:
   %slot = alloca %Pair, align 16
@@ -68,6 +63,11 @@ entry:
   %most = load i64, ptr @limit, align 8
   %s = add i64 %r, %most
   ret i64 %s
+}
+define internal iyicc i1 @tiny(i64 %x) {
+entry:
+  %r = icmp slt i64 %x, 5
+  ret i1 %r
 }
 !0 = distinct !{!0, !1}
 !1 = !{!"iyi.preempt"}

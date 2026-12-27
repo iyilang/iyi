@@ -2261,9 +2261,9 @@ require "./file"
         __iyi_madvise(address, length, 15_i64)
       end
 
-      # Pages back to the kernel, the mapping kept: they read as zero when
-      # touched again, and the touch is what makes them resident again.
+      # Pages back to the kernel, the mapping kept: they read as zero when touched again, and are resident again then.
       fun __iyi_release_pages(address : UInt64, length : UInt64) : Nil
+        {% if flag?(:aarch64) %} address, length = IyiKernelPage.whole(address, length) {% end %}
         __iyi_madvise(address, length, 4_i64)
       end
 
@@ -5720,7 +5720,7 @@ require "./file"
         @[Effect(:collector)]; def self.stack_end_by_page(probe : UInt64) : UInt64
           page = probe - probe % 4096_u64
           asked = 0_i64
-          while asked == 0
+          while asked == 0{% if flag?(:aarch64) %} || asked == -22{% end %} # EINVAL: no start of a longer page
             page = page + 4096_u64
             asked = __iyi_conc_syscall3(IYI_SYS_MSYNC, page.to_i64, 4096_i64, 1_i64)
           end
@@ -13737,5 +13737,57 @@ end
 
   fun iyi_free(pointer : Int32) : Nil
     IyiWasmRuntime.free(pointer)
+  end
+{% end %}
+
+{% if flag?(:linux) && flag?(:aarch64) %}
+  # An arm64 kernel's page is 4 KiB, 16 (the Raspberry Pi 5's, Asahi's) or 64
+  # (RHEL's and Ubuntu's `64k`); the heap's is 4 (`IyiHeap::PAGE`). `madvise`
+  # rounds a length up to the kernel's page and refuses a start that is not
+  # one's. A run of the heap's pages handed back took the live objects behind
+  # it along - 40 of 5,200 read zero after a collection on a 16 KiB kernel -
+  # or stayed, with bytes where the carve reads zeroes. Here, past the code
+  # every platform has, so that no line of it moves.
+  class IyiKernelPage
+    @@bytes : UInt64 = 0_u64
+
+    # Read once, from the auxiliary vector (`IyiClock.find` says where that
+    # is): AT_PAGESZ is 6. The longest page there is where `__iyi_main` has
+    # not run or the vector names none.
+    def self.bytes : UInt64
+      return @@bytes if @@bytes != 0_u64
+      return 65536_u64 if ARGV_UNSAFE.address == 0_u64
+      at = ARGV_UNSAFE.as(Pointer(UInt64)) + (ARGC_UNSAFE.to_i64 + 1_i64)
+      while at.value != 0_u64
+        at = at + 1_i64
+      end
+      at = at + 1_i64
+      while at.value != 0_u64 && at.value != 6_u64
+        at = at + 2_i64
+      end
+      @@bytes = at.value == 6_u64 ? at[1] : 65536_u64
+    end
+
+    # The kernel's pages inside *length* bytes at *address*, whose others are
+    # cleared here: they read as zero either way.
+    @[Effect(:collector)]
+    def self.whole(address : UInt64, length : UInt64) : Tuple(UInt64, UInt64)
+      page = bytes
+      return {address, length} if page == 4096_u64
+      stop = address &+ length
+      low = (address &+ page &- 1_u64) & (0_u64 &- page)
+      high = stop & (0_u64 &- page)
+      low = high = stop if low >= high # kernel-page-none-whole
+      clear(address, low)
+      clear(high, stop)
+      {low, high &- low}
+    end
+
+    private def self.clear(low : UInt64, high : UInt64) : Nil
+      while low < high
+        Pointer(UInt64).new(low).value = 0_u64
+        low = low &+ 8_u64
+      end
+    end
   end
 {% end %}

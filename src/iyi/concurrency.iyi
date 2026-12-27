@@ -1986,16 +1986,35 @@ class IyiChanLock
 end
 
 class IyiScheduler
-  # Set by `exit`: the process is ending, and a group's join owes it no
-  # wait (`IyiGroup#join`).
+  # Set by `exit`: the process is ending.
   @@exiting = false
 
   def self.exiting? : Bool
     @@exiting
   end
 
-  def self.exiting=(value : Bool) : Nil
-    @@exiting = value
+  # `exit` in *fiber*, before its cleanups run: the groups it has open owe
+  # it no wait, and those it is a task of never end (`IyiGroup#join`).
+  def self.begin_exit(fiber : IyiFiber) : Nil
+    @@exiting = true
+    leave_groups(fiber)
+    IyiSchedLock.lock
+    group = fiber.group
+    while group.is_a?(IyiGroup)
+      group.unending = true
+      group = group.owner.group
+    end
+    IyiSchedLock.unlock
+  end
+
+  # The groups *fiber* has open are joined without a wait: it runs no code
+  # of theirs again.
+  def self.leave_groups(fiber : IyiFiber) : Nil
+    group = fiber.open_group
+    while group.is_a?(IyiGroup)
+      group.left_open = true
+      group = group.outer
+    end
   end
 
   @[ThreadLocal]
@@ -7438,7 +7457,7 @@ end
 # runtime's own `__iyi_exit`, which skipped the cleanups too.
 def exit(status : Int32 = 0) : NoReturn
   fiber = IyiScheduler.current
-  IyiScheduler.exiting = true
+  IyiScheduler.begin_exit(fiber)
   IyiScheduler.drain_defers(fiber)
   __iyi_flush_std
   __iyi_exit(status)
@@ -7747,6 +7766,10 @@ class IyiGroup
   # cancelled: one spawned 10 ms after a sibling's failure had cancelled
   # the group slept its full 2000 ms, and the group's join with it.
   @cancelled : Bool
+  # Its owner runs nothing after it (`IyiScheduler.leave_groups`), and one
+  # of its tasks, or of a group under it, is ending the process.
+  property left_open : Bool = false
+  property unending : Bool = false
 
   def initialize
     @live = 0
@@ -8123,13 +8146,23 @@ class IyiGroup
     # An `exit` runs this task's cleanups and ends the process, the other
     # tasks with it: a group's join is one of those cleanups, and it waited
     # for every task - `exit(4)` beside a sibling's minute-long sleep took
-    # the minute.
-    return if IyiScheduler.exiting?
+    # the minute. Its own groups alone: while one of its cleanups waits,
+    # another task's scope is as good as ever, and the next turn of its loop
+    # wrote the variables the tasks of the last one were still reading.
+    return if @left_open
     me = IyiScheduler.current
+    # The exiting task counts as live to the end, so this owner is past
+    # going on. What it holds - a lock round the group - is let go, which a
+    # cleanup of the exiting task may be waiting for, and nothing is
+    # cancelled, that task least of all.
+    if @unending
+      IyiScheduler.leave_groups(me)
+      IyiScheduler.drain_defers(me)
+    end
     # The count and the joiner under the scheduler's lock, which a task
     # finishing on another thread takes to count itself out (III.4.13).
     IyiSchedLock.lock
-    cancel_children_locked if early
+    cancel_children_locked if early && !@unending
     while @live > 0
       @joiner = me
       me.joining = self

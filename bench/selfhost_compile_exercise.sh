@@ -984,6 +984,10 @@ lib_intrinsics_port() {
 c_conversion_port() {
   prelude_port c_conversion "$REPO/bench/fixtures/compile_c_conversion" main.iyi
 }
+# A block leaves its writer's variable an object of a subclass, which its next turn reads.
+block_leaves_subclass_port() {
+  prelude_port block_leaves_subclass "$REPO/bench/fixtures/compile_block_leaves_subclass" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -2969,6 +2973,15 @@ if prelude_shipped c_conversion "$REPO/bench/fixtures/compile_c_conversion" main
   echo "  compile_c_conversion: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_conversion.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_c_conversion diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_leaves_subclass "$REPO/bench/fixtures/compile_block_leaves_subclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt")" = "$(printf '3\nShape\nShape\n4\nSquare\nShape\n3\n5\n3\n4\n5\n3\n3\n4')" ] \
+   && block_leaves_subclass_port; then
+  echo "  compile_block_leaves_subclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_leaves_subclass diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6382,6 +6395,11 @@ mutate_compiler_source "a generic object given to C has no to_unsafe" \
   $'    type = type.generic_type if type.is_a?(GenericInstanceType)\n' \
   '' \
   -- check_port_fn c_conversion_port
+mutate_compiler_source "a block that leaves an object of a subclass is not typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    after == entry || @program.type_merge(entry, after) == entry' \
+  '    after.subtype_of?(entry)' \
+  -- check_port_fn block_leaves_subclass_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

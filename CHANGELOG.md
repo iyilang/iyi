@@ -615,6 +615,11 @@
   field: `stream.next_in = text` stores the text's address. As before, a
   struct's field does not keep the object alive: hold it for as long as C
   reads it.
+- **A block that gives an outer variable an object of a subclass reads that
+  object the next time it runs (self-hosted compiler).** In
+  `2.times do puts shape.sides; shape = Square.new end` with
+  `shape = Shape.new` before it, the second turn called the method of
+  `Shape`: the variable kept the class it was first given.
 
 ### Removed
 

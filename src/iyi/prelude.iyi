@@ -89,14 +89,6 @@ require "./atomic"
     \{% raise "sleep is not available on wasm32-wasi: it parks a task on the scheduler, and wasm32-wasi has no runtime to park it on (SPEC.md III.4)" %}
   end
 
-  # The two raises a compiler calls by name, which concurrency.iyi has for every other target.
-  fun __iyi_raise_cast_failed(from : Void*, to : Void*, at : Void*) : NoReturn
-    raise TypeCastError.new(at ? "Cast from #{from.as(String)} to #{to.as(String)} failed, at #{at.as(String)}" : "Cast from #{from.as(String)} to #{to.as(String)} failed")
-  end
-  fun __iyi_raise_closure_to_c : NoReturn
-    raise("passing a closure to C is not allowed", "??", 0)
-  end
-
   {% if flag?(:iyi_chaos) %}
     {% raise "-Diyi_chaos is not available on wasm32-wasi: there is no scheduler here for it to drive (SPEC.md III.4.17)" %}
   {% end %}

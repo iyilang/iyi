@@ -535,7 +535,8 @@ pub class ClosuredHints
   def self.find_widened_pointers : Nil
     @@pointer_reads.each_value do |read|
       if (key = read.key) && (left = read.unions[read.name]?)
-        @@found.pointers[key] = true unless left.subtype_of?(read.type)
+        # An object of a class below the pointer's is one more: the pointer is then to the hierarchy.
+        @@found.pointers[key] = true unless left == read.type || left.program.type_merge(read.type, left) == read.type
       end
     end
   end

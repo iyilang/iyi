@@ -4,6 +4,7 @@ version 0.22.0
 a6e5710e276b2b63b93591e1a6c6012d6df2a091898fc34ff3fdb99bb13d2038  iyi-0.22.0-linux-x86_64.tar.gz
 e5bf385f86ad4eddf4515f3f55c3715ba71b47c08b7428f1c236dcb991e383de  iyi-0.22.0-darwin-arm64.tar.gz
 b784489390127f5d26a95016c7593256f3ebad2df0529d0c2058cdbafda8325b  iyi-0.22.0-windows-x86_64.zip
-# An annotation in src/iyi and src/std that release does not know: the first
-# stage is built without it (scripts/stage.sh).
+# Annotations in src/iyi and src/std that release does not know. The first stage is built without them (scripts/stage.sh):
+# Effect tells of the runtime and makes no code, and a pointer_forget that does nothing leaves the collector more to keep.
 unknown Effect
+unknown Primitive(:pointer_forget)

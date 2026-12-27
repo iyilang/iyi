@@ -8,8 +8,7 @@
 # BUILDER writes. An empty BUILDER is the release seed.lock names
 # (scripts/seed.sh). With `seed` as the last word, BUILDER compiles a copy of
 # the source without the annotations seed.lock says that release does not
-# know: they tell a compiler of the library and change no code. The first
-# stage alone is built so.
+# know. The first stage alone is built so.
 #
 # IYI_CONFIG_BUILD_COMMIT and SOURCE_DATE_EPOCH are what `iyi version` says,
 # read from Git unless they are set.
@@ -52,9 +51,9 @@ if [ "${4:-}" = seed ]; then
   mkdir -p "$place/tree/src"
   (cd src && find iyi std compiler -type f \( -name '*.iyi' -o -name '*.ir' \) | tar -cf - -T -) | tar -xf - -C "$place/tree/src"
   cd "$place/tree"
-  for annotation in $(awk '$1 == "unknown" { print $2 }' "$root/seed.lock"); do
-    grep -rl "@\[$annotation(" src/iyi src/std | while IFS= read -r file; do
-      sed -E "s/@\[$annotation\([^]]*\)\];? ?//g" "$file" >"$place/tree/file" && cat "$place/tree/file" >"$file"
+  awk '$1 == "unknown" { print $2 }' "$root/seed.lock" | sed 's/[()]/\\&/g' | while IFS= read -r annotation; do
+    grep -rlE "@\[$annotation(\(|\])" src/iyi src/std | while IFS= read -r file; do
+      sed -E "s/@\[$annotation(\([^]]*\))?\];? ?//g" "$file" >"$place/tree/file" && cat "$place/tree/file" >"$file"
     done
   done
   library=$(native "$place/tree/src")

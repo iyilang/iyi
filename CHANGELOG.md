@@ -620,6 +620,11 @@
   `2.times do puts shape.sides; shape = Square.new end` with
   `shape = Shape.new` before it, the second turn called the method of
   `Shape`: the variable kept the class it was first given.
+- **An alias of a static array asks for its size (self-hosted compiler).**
+  With `alias Three = StaticArray(Int32, 3)`, a parameter of `Three` took an
+  array of four, or of two and read past its end, and the first of two
+  overloads for different sizes answered for both. The call is refused, or
+  goes to the other overload.
 
 ### Removed
 

@@ -988,6 +988,11 @@ c_conversion_port() {
 block_leaves_subclass_port() {
   prelude_port block_leaves_subclass "$REPO/bench/fixtures/compile_block_leaves_subclass" main.iyi
 }
+# Overloads for static arrays of two sizes, named by an alias.
+alias_array_size_port() {
+  prelude_port alias_array_size "$REPO/bench/fixtures/compile_alias_array_size" main.iyi \
+    && refusal_port alias_array_size_refused "$REPO/bench/fixtures/compile_alias_array_size_refused" main.iyi prelude
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -2982,6 +2987,16 @@ if prelude_shipped block_leaves_subclass "$REPO/bench/fixtures/compile_block_lea
   echo "  compile_block_leaves_subclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_leaves_subclass diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_array_size "$REPO/bench/fixtures/compile_alias_array_size" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_array_size.txt")" = "$(printf 'three\nfour\nthrees\nfours\nthree or text\nthree or text\nnine')" ] \
+   && refusal_shipped alias_array_size_refused "$REPO/bench/fixtures/compile_alias_array_size_refused" main.iyi prelude \
+   && alias_array_size_port; then
+  echo "  compile_alias_array_size: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_array_size.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_alias_array_size diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6400,6 +6415,11 @@ mutate_compiler_source "a block that leaves an object of a subclass is not typed
   '    after == entry || @program.type_merge(entry, after) == entry' \
   '    after.subtype_of?(entry)' \
   -- check_port_fn block_leaves_subclass_port
+mutate_compiler_source "a static array of any size is what an alias asks for" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    return nil if mine.is_a?(StaticArrayInstanceType) && other.is_a?(StaticArrayInstanceType) && mine.size_literal != other.size_literal\n' \
+  '' \
+  -- check_port_fn alias_array_size_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

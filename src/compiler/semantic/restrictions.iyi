@@ -1052,6 +1052,8 @@ pub class ArgRestriction
     return nil if arg.is_a?(TupleInstanceType) || arg.is_a?(NamedTupleInstanceType) || arg.is_a?(ProcInstanceType)
     mine = arg.as(GenericInstanceType)
     other = allowed.as(GenericInstanceType)
+    # The size stands beside the arguments.
+    return nil if mine.is_a?(StaticArrayInstanceType) && other.is_a?(StaticArrayInstanceType) && mine.size_literal != other.size_literal
     return nil unless mine.generic_type.full_name == other.generic_type.full_name && mine.type_args.size == other.type_args.size
     i = 0
     while i < mine.type_args.size

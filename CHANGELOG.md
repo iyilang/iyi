@@ -637,6 +637,9 @@
   compiler).
 - **A C struct may include a struct of another `lib`** (self-hosted
   compiler). Its fields keep the types that lib names.
+- **A method may `yield` to one block with several scopes when no call of
+  the block is a scope's** (self-hosted compiler). Where one is, the refusal
+  says to yield the scope as a parameter.
 
 ### Removed
 

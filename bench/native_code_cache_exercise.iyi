@@ -62,10 +62,14 @@ end
 # The passes that run on each function first: the default tier's with CACHE_PASSES=default, else none.
 PASSES = Program.env("CACHE_PASSES") == "default" ? tier_passes(OptTier::Default) : [] of PassId
 
-def alone(text : String, name : String, passes : Array(PassId) = PASSES) : String
-  mod = load(text, name)
+# The module compiled with no cache.
+def compiled(mod : Module, passes : Array(PassId) = PASSES) : ObjectFile | String
   stream = passes.empty? ? nil : NativeStream.whole(mod, nil, passes)
-  object_bytes(compile_module(mod, mod.target.darwin?, stream), name)
+  compile_module(mod, mod.target.darwin?, stream)
+end
+
+def alone(text : String, name : String, passes : Array(PassId) = PASSES) : String
+  object_bytes(compiled(load(text, name), passes), name)
 end
 
 def keep(stream : NativeStream) : Nil
@@ -143,8 +147,7 @@ def digests(base : String, list : String, dir : String) : Nil
       bad += 1
     end
     # What the back end refuses has no object to compare.
-    mod = load(changed, change.name)
-    plain = compile_module(mod, mod.target.darwin?)
+    plain = compiled(load(changed, change.name))
     next if plain.is_a?(String)
     unless over(changed, change.name, pack, false)[0] == object_bytes(plain, change.name)
       STDERR.puts "native_code_cache: #{change.name}: the kept code is not the code of the changed function"
@@ -249,7 +252,7 @@ def streamed(base : String, dir : String) : Nil
   fail("no stream") if first.nil?
   compile_module(away, false, first)
   keep(first)
-  want = object_bytes(compile_module(long_f(text, base), false), base)
+  want = object_bytes(compiled(long_f(text, base)), base)
   mod = long_f(text, base)
   counter = mod.get_global("counter")
   value = counter.initializer

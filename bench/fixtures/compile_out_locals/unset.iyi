@@ -1,0 +1,14 @@
+# C writes an Int32: a read that can find it unset has no room to say so.
+@[Unsafe("frexp writes the exponent through the pointer it is given")]
+lib LibParts
+  fun frexp(value : Float64, exponent : Int32*) : Float64
+end
+
+def f(k : Int32) : Nil
+  LibParts.frexp(8.0, out x) if k == 1
+  x = 3 if k == 2
+  puts x.inspect
+end
+
+f 1
+f 2

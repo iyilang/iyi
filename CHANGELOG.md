@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **A local an `out` argument defines holds what C writes and nothing else.**
+  `C.f(out x)` in a branch and a read of `x` behind it built with the
+  self-hosted compiler and crashed, `x = "s"` after it made the first read
+  print another number, and a proc that wrote `x` wrote one of its own. The
+  first two are refused as the hosted compiler refuses them, "type must be
+  Int32, not (Int32 | Nil)", and the proc's write is seen.
 - **A block writes the local an earlier branch set.** `if i == 1; c = "one";
   else; list.each { |s| c = s }; end; puts c` printed nil with the
   self-hosted compiler: the block had a `c` of its own. A name is a local of

@@ -21,6 +21,8 @@ pub class LocalTable
   @bits : UInt64 = 0_u64
   # Each name's place, in a table of more than SCANNED names; it goes with @names.
   @places : Hash(String, Int32)? = nil
+  # The slots of a block's body typed ahead of its call to learn what it answers (type_block_before_body), which nothing keeps.
+  property? scratch : Bool = false
 
   def initialize
     @names = [] of String

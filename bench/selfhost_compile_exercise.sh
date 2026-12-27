@@ -1554,7 +1554,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals"
+TYPING_FIXTURES="class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -6711,8 +6711,8 @@ mutate_compiler_source "a block a loop does not type again returns nothing" \
 # A proc literal's type stands while the locals it names have the types it was typed with.
 mutate_compiler_source "a proc literal in a yielded block keeps the types of the block's first typing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return false if made.nil? || closure_typing_holds?(made)' \
-  '      return false' \
+  '      if closure_typing_holds?(made)' \
+  '      if true' \
   -- check_port_fn block_closures_port
 # A block is typed again as a settling list is.
 mutate_compiler_source "a closure in a yielded block is typed again only where a statement list settles" \
@@ -8358,6 +8358,41 @@ mutate_compiler_source "a parameter the block of a yield writes binds the instan
   '        tables << (own && own[arg.name]? != type_of?(arg) ? {arg.name, own} : nil)' \
   '        tables << nil' \
   -- check_port_fn typing_port block_own_locals
+mutate_compiler_source "a write made again is none where its type is there already" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'held, nil, nil, 0, type) if @settle_depth > 0' \
+  'held, nil, nil, 0, type) if @settle_depth > 0 && (held.nil? || @program.type_merge(held, type) != held)' \
+  -- check_port_fn typing_port writes_made_again
+mutate_compiler_source "a write made again is all its variable held in the pass thrown away" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        gave = undo.gave.as(Type)' \
+  '        gave = types[undo.name]' \
+  -- check_port_fn typing_port slot_of_passes
+mutate_compiler_source "an instance typed ahead of the call of its block holds in it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' || local[1].scratch?' \
+  '' \
+  -- check_port_fn typing_port writes_made_again
+mutate_compiler_source "an instance that took a stale one is none" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if instance.stale' \
+  '        if false' \
+  -- check_port_fn typing_port writes_made_again
+mutate_compiler_source "a closure taken again as it was typed writes nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                if made = @speculation.captured[blk]?' \
+  '                if made = nil.as(CapturedTyping?)' \
+  -- check_port_fn typing_port writes_made_again
+mutate_compiler_source "a closure typed again has lists of its own for the values of breaks" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    inner.block_breaks = @block_breaks' \
+  '    nil' \
+  -- check_port_fn typing_port writes_made_again
+mutate_compiler_source "a read that begins the slot of a local gives it nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' if unions.has_key?(name) || candidates.includes?(name)' \
+  ' if unions.has_key?(name)' \
+  -- check_port_fn typing_port writes_made_again
 mutate_compiler_source "a captured local keeps every type an assignment had while the others were typed" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      given = program.type_merge(before, type) if @version >= REPLACES' \

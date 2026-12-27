@@ -345,6 +345,13 @@
 - **The self-hosted compiler starts a `@[ThreadLocal]` class variable on
   every thread.** `@@limit : Int32 = "12345".size` was worked out on the first
   thread alone, and any other thread read 0. The hosted compiler still does so.
+- **A local not every path sets is nil in the self-hosted compiler too.** One
+  a block reads inside a loop, where what the call answers goes to a variable
+  whose type grows (`while ...; a = once { puts x.inspect; a ? 2.5 : 1 }`),
+  printed what an earlier call had left there, or the program ended with
+  signal 11 or 4. Others of the kind were refused: "downcast Int32 to (Int32 |
+  Nil) ... is not ported yet", or a `break` of a block in a proc whose nil was
+  lost ("assign Nil to (Int32 | String): not a member").
 - **`getter if : Int32` compiles with the self-hosted compiler.** A declared
   name could not be `if`, `unless`, `while`, `until` or `case`, in `getter`,
   `property`, `record` or a macro's arguments: "unexpected token ':'".

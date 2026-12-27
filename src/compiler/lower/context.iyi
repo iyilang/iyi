@@ -67,8 +67,10 @@ pub class LowerVar
   getter type : Type
   property closure_slot : Bool = false
   property already_loaded : Bool
+  # Where the program names it, for a debugger (lower/debug.iyi).
+  getter place : Location?
 
-  def initialize(@pointer : Value, @type : Type, @already_loaded : Bool = false)
+  def initialize(@pointer : Value, @type : Type, @already_loaded : Bool = false, @place : Location? = nil)
   end
 end
 
@@ -205,6 +207,8 @@ pub class LowerContext
   property file_code : UInt64 = 0_u64
   # The def the code emitted here is written in; nil for the program's own code and what initialises a constant or a variable.
   property definition : Def? = nil
+  # The scope of the function's variables the code emitted here sees (DebugBody#scopes).
+  property debug_scope : Int32 = 0
 
   def initialize(@fun : Function, @fun_type : IrType, @type : Type?, @vars : LowerVars)
     @return_type = nil
@@ -512,6 +516,10 @@ pub class Lowerer
   # Hosted `@iyi_loop_ids` (codegen.cr:3185): how many `while`s have taken a loop ID; each keeps its own on its header
   # block (`Block#loop_id`).
   property loop_count : Int32 = 0
+  # With `--debug`, the number each type has in Module#debug by its key, and those whose description is still to be written
+  # (lower/debug.iyi, debug_types.iyi).
+  getter debug_numbers : Hash(String, Int32) = Hash(String, Int32).new
+  getter debug_waiting : Array({Type, String, Int32}) = [] of {Type, String, Int32}
 
   def initialize(@module : Module, @typer : LowerTyper, @analysed : MainVisitor)
     @builder = Builder.new(@module)

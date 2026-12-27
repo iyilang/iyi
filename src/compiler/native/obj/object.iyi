@@ -1,5 +1,6 @@
 module compiler/native/obj/object
 
+import compiler/ir/debug::{DebugBody, DebugInfo}
 import compiler/platform/target::{Target}
 import std/slice::{Bytes}
 
@@ -146,8 +147,28 @@ pub struct DebugFunc # format-neutral; the linker writes DWARF or PDB from it
   getter symbol : Int32
   getter display_name : String
   getter rows : Array(LineRow)
+  getter frame : DebugFrame? # with `--debug`, its variables and where they are
 
-  def initialize(@symbol : Int32, @display_name : String, @rows : Array(LineRow))
+  def initialize(@symbol : Int32, @display_name : String, @rows : Array(LineRow), @frame : DebugFrame? = nil)
+  end
+end
+
+# Where the variables of an encoded function are.
+pub class DebugFrame
+  getter body : DebugBody
+  getter file : Int32
+  getter line : Int32
+  # By DebugBody#variables, the distance from the frame's base to the slot, NOWHERE for one with none. The base is the
+  # frame's CFA on x86_64 and the frame pointer on aarch64.
+  getter places : Array(Int64)
+  # By DebugBody#scopes, the runs of code that belong to the scope: where each starts and ends in the function.
+  getter ranges : Array(Array({Int32, Int32}))
+  # Where the function's own statements begin, its arguments being stored: 0 when it has none.
+  getter begins : Int32
+
+  NOWHERE = 1_i64 << 62
+
+  def initialize(@body : DebugBody, @file : Int32, @line : Int32, @places : Array(Int64), @ranges : Array(Array({Int32, Int32})), @begins : Int32)
   end
 end
 
@@ -233,6 +254,7 @@ pub class ObjectFile
   property frame_descs : Array(FrameDesc)
   property files : Array(String)
   property debug_files : Array(String)           # the file table DebugFunc rows index
+  property debug : DebugInfo?                    # with `--debug`, the types the DebugFrames name
   property build_version : BuildVersion?         # Mach-O LC_BUILD_VERSION
   property linker_options : Array(String)        # Mach-O LC_LINKER_OPTION
   property data_in_code : Array(DataInCodeEntry) # Mach-O LC_DATA_IN_CODE
@@ -244,6 +266,7 @@ pub class ObjectFile
     @frame_descs = [] of FrameDesc
     @files = [] of String
     @debug_files = [] of String
+    @debug = nil
     @build_version = nil
     @linker_options = [] of String
     @data_in_code = [] of DataInCodeEntry

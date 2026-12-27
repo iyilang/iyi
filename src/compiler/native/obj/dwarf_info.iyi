@@ -1,0 +1,527 @@
+module compiler/native/obj/dwarf_info
+
+# The debug sections of a program built with `--debug`: the tables obj/dwarf.iyi writes for every program, with a row for each
+# statement, and a `.debug_info` that tells of the functions' arguments, variables and scopes, the program's constants and
+# class variables, and their types (compiler/ir/debug). It is DWARF 4, which the backtraces' own reader (std/debug) reads.
+#
+# A variable is found from its frame's base (DebugFrame#places): on x86_64 the frame's CFA, which `.eh_frame` gives at every
+# address of a function that keeps no frame pointer, and on aarch64 the frame pointer.
+#
+# The unit's low_pc is its first function's address and every range is counted from there, so the ranges are numbers and only
+# the functions' own addresses are relocations.
+
+import compiler/ir/debug::{DebugBody, DebugInfo, DebugKind, DebugType, DebugVariable}
+import compiler/native/emit::{SectionWriter, to_bytes}
+import compiler/native/link/macho_symbols::{macho_word}
+import compiler/native/obj/dwarf::{build_line_table, patch32, put_fixed, put_sleb, put_string, put_uleb, section_symbol}
+import compiler/native/obj/object::{DebugFrame, DebugFunc, ObjectFile, RelocKind, Section, SectionKind}
+import std/slice::{Bytes}
+
+# The abbreviations, by the code each has: the tag, whether it has children, and the attributes with their forms.
+class Dw
+  UNIT             =  1
+  FUNCTION         =  2 # one that gives nothing
+  FUNCTION_VALUE   =  3 # one whose result a debugger finds where a C function leaves its own
+  FUNCTION_INWARD  =  4 # one that gives its result by the internal convention
+  FUNCTION_ALONE   =  5 # one with a name and nothing else
+  ARGUMENT         =  6
+  VARIABLE         =  7
+  SCOPE            =  8
+  SCOPE_RUNS       =  9 # a scope whose code is in more than one piece
+  BASE             = 10
+  POINTER          = 11
+  POINTER_ANY      = 12
+  STRUCT           = 13
+  UNION            = 14
+  MEMBER           = 15
+  ENUM             = 16
+  ENUMERATOR       = 17
+  ARRAY            = 18
+  BOUND            = 19
+  NO_BOUND         = 20
+  FUNCTION_TYPE    = 21
+  FUNCTION_NOTHING = 22
+  TAKES            = 23
+  GLOBAL           = 24
+  UNDEFINED        = 25
+  # An argument and a variable the program names nowhere, as `self`.
+  ARGUMENT_GIVEN = 26
+  VARIABLE_GIVEN = 27
+  NAMESPACE      = 28
+
+  NAME     = {0x03, 0x0e} # DW_AT_name, DW_FORM_strp
+  TYPE     = {0x49, 0x13} # DW_AT_type, DW_FORM_ref4
+  FILE     = {0x3a, 0x0f} # DW_AT_decl_file, DW_FORM_udata
+  LINE     = {0x3b, 0x0f} # DW_AT_decl_line, DW_FORM_udata
+  LOW      = {0x11, 0x01} # DW_AT_low_pc, DW_FORM_addr
+  HIGH     = {0x12, 0x06} # DW_AT_high_pc, DW_FORM_data4: a length
+  PLACE    = {0x02, 0x18} # DW_AT_location, DW_FORM_exprloc
+  BASE_AT  = {0x40, 0x18} # DW_AT_frame_base, DW_FORM_exprloc
+  EXTERNAL = {0x3f, 0x19} # DW_AT_external, DW_FORM_flag_present
+  SIZE     = {0x0b, 0x0f} # DW_AT_byte_size, DW_FORM_udata
+
+  def self.table : Array({Int32, Bool, Array({Int32, Int32})})
+    [
+      # DW_AT_producer, DW_AT_language, DW_AT_name, DW_AT_stmt_list
+      {0x11, true, [{0x25, 0x0e}, {0x13, 0x05}, NAME, {0x10, 0x17}, LOW, HIGH]},
+      {0x2e, true, [NAME, FILE, LINE, LOW, HIGH, BASE_AT, EXTERNAL]},
+      {0x2e, true, [NAME, FILE, LINE, LOW, HIGH, BASE_AT, EXTERNAL, TYPE]},
+      {0x2e, true, [NAME, FILE, LINE, LOW, HIGH, BASE_AT, EXTERNAL, TYPE, {0x36, 0x0b}]}, # DW_AT_calling_convention
+      {0x2e, false, [NAME, LOW, HIGH]},
+      {0x05, false, [NAME, FILE, LINE, TYPE, PLACE]},
+      {0x34, false, [NAME, FILE, LINE, TYPE, PLACE]},
+      {0x0b, true, [LOW, HIGH]},
+      {0x0b, true, [{0x55, 0x17}]},              # DW_AT_ranges, DW_FORM_sec_offset
+      {0x24, false, [NAME, {0x3e, 0x0b}, SIZE]}, # DW_AT_encoding
+      {0x0f, false, [TYPE, SIZE]},
+      {0x0f, false, [SIZE]},
+      {0x13, true, [NAME, SIZE]},
+      {0x17, true, [NAME, SIZE]},
+      {0x0d, false, [NAME, TYPE, {0x38, 0x0f}]},      # DW_AT_data_member_location
+      {0x04, true, [NAME, SIZE, TYPE, {0x6d, 0x19}]}, # DW_AT_enum_class: a member's name is no name of the program
+      {0x28, false, [NAME, {0x1c, 0x0d}]},            # DW_AT_const_value, DW_FORM_sdata
+      {0x01, true, [TYPE]},
+      {0x21, false, [{0x37, 0x0f}]}, # DW_AT_count
+      {0x21, false, [] of {Int32, Int32}},
+      {0x15, true, [TYPE]},
+      {0x15, true, [] of {Int32, Int32}},
+      {0x05, false, [TYPE]},
+      {0x34, false, [NAME, TYPE, EXTERNAL, PLACE]},
+      {0x13, false, [NAME, {0x3c, 0x19}]}, # DW_AT_declaration
+      {0x05, false, [NAME, TYPE, PLACE]},
+      {0x34, false, [NAME, TYPE, PLACE]},
+      {0x39, true, [NAME]},
+    ]
+  end
+end
+
+# The debug sections of one or more objects. With *addresses* the program is linked already (a Mach-O's companion): each function
+# and global is written where it is, and a section's offsets are the writers' own. Else each address is a relocation against
+# its symbol and each offset one against its section's symbol.
+pub class DebugSections
+  getter line : SectionWriter = SectionWriter.new
+  getter abbrev : SectionWriter = SectionWriter.new
+  getter str : SectionWriter = SectionWriter.new
+  getter info : SectionWriter = SectionWriter.new
+  getter ranges : SectionWriter = SectionWriter.new
+  getter spans : SectionWriter = SectionWriter.new # `.debug_aranges`, of a linked program: lldb finds a unit by nothing else
+  @strings = Hash(String, Int64).new
+  # The unit's types: where each one's entry is in the unit, and the references to them still to be filled in.
+  @type_places = [] of Int64
+  @references = [] of {Int64, Int32}
+  @unit_at = 0_i64
+  @symbols = Hash(String, Int32).new # of the sections, in an object
+
+  def initialize
+    @str.put_le(0_i64, 1)
+    Dw.table.each_with_index do |entry, k|
+      put_uleb(@abbrev, k.to_i64 + 1_i64)
+      put_uleb(@abbrev, entry[0].to_i64)
+      @abbrev.put_le(entry[1] ? 1_i64 : 0_i64, 1)
+      entry[2].each do |attribute|
+        put_uleb(@abbrev, attribute[0].to_i64)
+        put_uleb(@abbrev, attribute[1].to_i64)
+      end
+      put_uleb(@abbrev, 0_i64)
+      put_uleb(@abbrev, 0_i64)
+    end
+    put_uleb(@abbrev, 0_i64)
+  end
+
+  # Names the symbols the sections will have in *obj*, which `place_in` then adds them to in this order.
+  def begin_object(obj : ObjectFile) : Nil
+    first = obj.sections.size
+    ["line", "abbrev", "str", "info", "ranges"].each_with_index do |name, k|
+      @symbols[name] = section_symbol(obj, ".debug_" + name, first + k)
+    end
+  end
+
+  def place_in(obj : ObjectFile) : Nil
+    [{"line", @line}, {"abbrev", @abbrev}, {"str", @str}, {"info", @info}, {"ranges", @ranges}].each do |name, w|
+      obj.sections << Section.new(".debug_" + name, SectionKind::Other, 1, to_bytes(w.bytes), w.bytes.size.to_i64, w.relocs)
+    end
+  end
+
+  # A field that holds the offset *at* in another of the sections.
+  private def offset(section : String, at : Int64) : Nil
+    if symbol = @symbols[section]?
+      @info.reloc(RelocKind::Abs32, symbol, at)
+      @info.put_le(0_i64, 4)
+    else
+      @info.put_le(at, 4)
+    end
+  end
+
+  private def text(value : String) : Nil
+    at = @strings[value]?
+    if at.nil?
+      at = @str.offset
+      @strings[value] = at
+      put_string(@str, value)
+    end
+    offset("str", at)
+  end
+
+  private def address(symbol : Int32, at : Int64?) : Nil
+    if known = at
+      @info.put_le(known, 8)
+    else
+      @info.reloc(RelocKind::Abs64, symbol, 0_i64)
+      @info.put_le(0_i64, 8)
+    end
+  end
+
+  private def entry(code : Int32) : Nil
+    put_uleb(@info, code.to_i64)
+  end
+
+  private def number(value : Int64) : Nil
+    put_uleb(@info, value)
+  end
+
+  private def end_children : Nil
+    @info.put_le(0_i64, 1)
+  end
+
+  private def type(number : Int32) : Nil
+    @references << {@info.offset, number}
+    @info.put_le(0_i64, 4)
+  end
+
+  # Adds the unit of *funcs*, all of *obj* (its debug_funcs, or those of them that were placed). *files* is the table their rows
+  # index; *addresses* and *globals* are where a linked image has the functions, and its globals by name.
+  def add_unit(obj : ObjectFile, debug : DebugInfo, funcs : Array(DebugFunc), files : Array(String), addresses : Array(Int64)? = nil, globals : Hash(String, Int64)? = nil) : Nil
+    return if funcs.empty?
+    sizes = funcs.map { |func| obj.symbols[func.symbol].size }
+    line_at = @line.offset
+    numbers = build_line_table(@line, funcs, files, sizes, addresses)
+    # Where each function starts, for the ranges: in the image, or in the object's code.
+    starts = addresses || funcs.map { |func| obj.symbols[func.symbol].value }
+    first = 0
+    finish = 0_i64
+    starts.each_with_index do |start, k|
+      first = k if start < starts[first]
+      finish = start + sizes[k] if start + sizes[k] > finish
+    end
+    @unit_at = @info.offset
+    @references = [] of {Int64, Int32}
+    @info.put_le(0_i64, 4) # unit length
+    @info.put_le(4_i64, 2) # version
+    offset("abbrev", 0_i64)
+    @info.put_le(8_i64, 1) # address size
+    entry(Dw::UNIT)
+    text("iyi")
+    @info.put_le(4_i64, 2) # DW_LANG_C_plus_plus, as hosted's: what a debugger reads `a.b` and `Foo::BAR` by
+    text(debug.source)
+    offset("line", line_at)
+    address(funcs[first].symbol, addresses ? starts[first] : nil)
+    @info.put_le(finish - starts[first], 4)
+    add_types(debug)
+    add_globals(obj, debug, globals)
+    aarch64 = obj.target.architecture == "aarch64"
+    funcs.each_with_index do |func, k|
+      add_function(func, sizes[k], addresses ? starts[k] : nil, starts[k] - starts[first], numbers, aarch64)
+    end
+    end_children
+    @references.each { |at, number| patch32(@info, at, @type_places[number]) }
+    patch32(@info, @unit_at, @info.offset - @unit_at - 4_i64)
+    add_span(starts[first], finish - starts[first]) if addresses
+  end
+
+  # The addresses the unit's code has.
+  private def add_span(start : Int64, size : Int64) : Nil
+    @spans.put_le(44_i64, 4) # length
+    @spans.put_le(2_i64, 2)  # version
+    @spans.put_le(@unit_at, 4)
+    @spans.put_le(8_i64, 1) # address size
+    @spans.put_le(0_i64, 5) # segment size, and up to a multiple of 16
+    [start, size, 0_i64, 0_i64].each { |value| @spans.put_le(value, 8) }
+  end
+
+  # ---- the types ----
+
+  private def add_types(debug : DebugInfo) : Nil
+    @type_places = Array(Int64).new(debug.types.size, 0_i64)
+    debug.types.each_with_index do |made, k|
+      @type_places[k] = @info.offset - @unit_at
+      add_type(made)
+    end
+  end
+
+  private def add_type(made : DebugType) : Nil
+    case made.kind
+    when DebugKind::Base
+      entry(Dw::BASE)
+      text(made.name)
+      @info.put_le(made.encoding.to_i64, 1)
+      number(made.size)
+    when DebugKind::Pointer
+      entry(made.target < 0 ? Dw::POINTER_ANY : Dw::POINTER)
+      type(made.target) if made.target >= 0
+      number(made.size)
+    when DebugKind::Struct, DebugKind::Union
+      entry(made.kind == DebugKind::Struct ? Dw::STRUCT : Dw::UNION)
+      text(made.name)
+      number(made.size)
+      made.members.each do |member|
+        entry(Dw::MEMBER)
+        text(member.name)
+        type(member.type)
+        number(member.value)
+      end
+      end_children
+    when DebugKind::Enum
+      entry(Dw::ENUM)
+      text(made.name)
+      number(made.size)
+      type(made.target)
+      made.members.each do |member|
+        entry(Dw::ENUMERATOR)
+        text(member.name)
+        put_sleb(@info, member.value)
+      end
+      end_children
+    when DebugKind::Array
+      entry(Dw::ARRAY)
+      type(made.target)
+      entry(made.count < 0_i64 ? Dw::NO_BOUND : Dw::BOUND)
+      number(made.count) if made.count >= 0_i64
+      end_children
+    when DebugKind::Function
+      entry(made.target < 0 ? Dw::FUNCTION_NOTHING : Dw::FUNCTION_TYPE)
+      type(made.target) if made.target >= 0
+      made.members.each do |member|
+        entry(Dw::TAKES)
+        type(member.type)
+      end
+      end_children
+    else
+      entry(Dw::UNDEFINED)
+      text(made.name)
+    end
+  end
+
+  # ---- the constants and class variables ----
+
+  private def add_globals(obj : ObjectFile, debug : DebugInfo, placed : Hash(String, Int64)?) : Nil
+    return if debug.globals.empty?
+    known = Hash(String, Int32).new
+    obj.symbols.each_with_index { |symbol, k| known[symbol.name] = k }
+    debug.globals.each do |global|
+      symbol = known[global.symbol]?
+      next if symbol.nil?
+      at = placed ? placed[global.symbol]? : nil
+      next if placed && at.nil?
+      # A debugger looks for `Foo::BAR` as the BAR in Foo, never as one name.
+      around = name_parts(global.name)
+      name = around.pop
+      around.each do |outer|
+        entry(Dw::NAMESPACE)
+        text(outer)
+      end
+      entry(Dw::GLOBAL)
+      text(name)
+      type(global.type)
+      number(9_i64)
+      @info.put_le(3_i64, 1) # DW_OP_addr
+      address(symbol, at)
+      around.each { |_| end_children }
+    end
+  end
+
+  # The parts of a name between its `::`, those in a type's arguments left alone.
+  private def name_parts(name : String) : Array(String)
+    parts = [] of String
+    start = 0
+    depth = 0
+    at = 0
+    while at < name.bytesize
+      byte = name.byte_at(at)
+      if byte == 40_u8
+        depth += 1
+      elsif byte == 41_u8
+        depth -= 1
+      elsif depth == 0 && byte == 58_u8 && at > start && at + 2 < name.bytesize && name.byte_at(at + 1) == 58_u8
+        parts << name[start, at - start]
+        at += 1
+        start = at + 1
+      end
+      at += 1
+    end
+    parts << name[start, name.bytesize - start]
+    parts
+  end
+
+  # ---- the functions ----
+
+  private def add_function(func : DebugFunc, size : Int64, at : Int64?, from_unit : Int64, numbers : Array(Int32), aarch64 : Bool) : Nil
+    frame = func.frame
+    if frame.nil?
+      return if func.display_name.empty?
+      entry(Dw::FUNCTION_ALONE)
+      text(func.display_name)
+      address(func.symbol, at)
+      @info.put_le(size, 4)
+      return
+    end
+    body = frame.body
+    code = body.result < 0 ? Dw::FUNCTION : (body.plain_result ? Dw::FUNCTION_VALUE : Dw::FUNCTION_INWARD)
+    entry(code)
+    text(func.display_name)
+    number(numbers[frame.file].to_i64)
+    number(frame.line.to_i64)
+    address(func.symbol, at)
+    @info.put_le(size, 4)
+    number(1_i64)
+    @info.put_le(aarch64 ? 0x6d_i64 : 0x9c_i64, 1) # DW_OP_reg29, DW_OP_call_frame_cfa
+    type(body.result) if code != Dw::FUNCTION
+    @info.put_le(3_i64, 1) if code == Dw::FUNCTION_INWARD # DW_CC_nocall
+    children = Array(Array(Int32)).new(body.scopes.size) { [] of Int32 }
+    body.scopes.each_with_index { |parent, k| children[parent] << k if parent >= 0 }
+    held = Array(Array(Int32)).new(body.scopes.size) { [] of Int32 }
+    body.variables.each_with_index { |variable, k| held[variable.scope] << k if frame.places[k] != DebugFrame::NOWHERE }
+    add_scope(func.symbol, frame, 0, at, from_unit, numbers, children, held)
+    end_children
+  end
+
+  # What lies in a scope: its variables, then the scopes in it. One with no code of its own, or no variable anywhere in it, is
+  # left out.
+  private def add_scope(symbol : Int32, frame : DebugFrame, scope : Int32, at : Int64?, from_unit : Int64, numbers : Array(Int32), children : Array(Array(Int32)), held : Array(Array(Int32))) : Nil
+    held[scope].each do |k|
+      variable = frame.body.variables[k]
+      file = variable.file < 0 ? 0 : numbers[variable.file]
+      if file == 0
+        entry(variable.argument ? Dw::ARGUMENT_GIVEN : Dw::VARIABLE_GIVEN)
+        text(variable.name)
+      else
+        entry(variable.argument ? Dw::ARGUMENT : Dw::VARIABLE)
+        text(variable.name)
+        number(file.to_i64)
+        number(variable.line.to_i64)
+      end
+      type(variable.type)
+      add_place(frame.places[k], variable.indirect)
+    end
+    children[scope].each do |inner|
+      next unless tells?(inner, children, held)
+      runs = frame.ranges[inner]
+      next if runs.empty?
+      if runs.size == 1
+        entry(Dw::SCOPE)
+        start = runs[0][0].to_i64
+        if at
+          @info.put_le(at + start, 8)
+        else
+          @info.reloc(RelocKind::Abs64, symbol, start)
+          @info.put_le(0_i64, 8)
+        end
+        @info.put_le(runs[0][1].to_i64 - start, 4)
+      else
+        entry(Dw::SCOPE_RUNS)
+        offset("ranges", @ranges.offset)
+        runs.each do |start, finish|
+          @ranges.put_le(from_unit + start.to_i64, 8)
+          @ranges.put_le(from_unit + finish.to_i64, 8)
+        end
+        @ranges.put_le(0_i64, 8)
+        @ranges.put_le(0_i64, 8)
+      end
+      add_scope(symbol, frame, inner, at, from_unit, numbers, children, held)
+      end_children
+    end
+  end
+
+  private def tells?(scope : Int32, children : Array(Array(Int32)), held : Array(Array(Int32))) : Bool
+    !held[scope].empty? || children[scope].any? { |inner| tells?(inner, children, held) }
+  end
+
+  # DW_OP_fbreg with the distance, and DW_OP_deref where the slot holds the address.
+  private def add_place(distance : Int64, indirect : Bool) : Nil
+    expression = SectionWriter.new
+    expression.put_le(0x91_i64, 1)
+    put_sleb(expression, distance)
+    expression.put_le(0x06_i64, 1) if indirect
+    number(expression.offset)
+    expression.bytes.each { |byte| @info.put_le(byte.to_i64, 1) }
+  end
+end
+
+# The debug sections of a native object of a `--debug` build, appended to it.
+pub def add_debug_info(obj : ObjectFile, debug : DebugInfo, files : Array(String)) : Nil
+  return if obj.debug_funcs.empty?
+  sections = DebugSections.new
+  sections.begin_object(obj)
+  sections.add_unit(obj, debug, obj.debug_funcs, files)
+  sections.place_in(obj)
+end
+
+# The debug file of a Mach-O program (`dsymutil --flat`'s, and what a `.dSYM` holds): *sections* in a `__DWARF` segment, behind the
+# segments of *executable*, whose addresses they count in, and its UUID, by which lldb knows the two belong together.
+pub def macho_debug_file(sections : DebugSections, executable : Bytes) : Bytes
+  kept = [] of {Int64, Int64} # the commands taken over: where each is in the executable, and its size
+  last = 0_i64                # past the last segment's addresses
+  at = 32_i64
+  macho_word(executable, 16_i64, 4).times do
+    command = macho_word(executable, at, 4)
+    size = macho_word(executable, at + 4_i64, 4)
+    if command == 0x19_i64 # LC_SEGMENT_64
+      finish = macho_word(executable, at + 24_i64, 8) + macho_word(executable, at + 32_i64, 8)
+      last = finish if finish > last
+    end
+    kept << {at, size} if command == 0x19_i64 || command == 0x1b_i64 # LC_UUID
+    at += size
+  end
+  placed = [{"__debug_line", sections.line}, {"__debug_abbrev", sections.abbrev}, {"__debug_str", sections.str}, {"__debug_info", sections.info}, {"__debug_ranges", sections.ranges}, {"__debug_aranges", sections.spans}]
+  own = 72_i64 + 80_i64 * placed.size.to_i64
+  commands = kept.sum { |command| command[1] } + own
+  total = placed.sum { |section| section[1].offset }
+  w = SectionWriter.new
+  w.put_le(0xfeedfacf_i64, 4) # MH_MAGIC_64
+  w.put_le(0x0100000c_i64, 4) # CPU_TYPE_ARM64
+  w.put_le(0_i64, 4)
+  w.put_le(10_i64, 4) # MH_DSYM
+  w.put_le(kept.size.to_i64 + 1_i64, 4)
+  w.put_le(commands, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  kept.each do |start, size|
+    segment = macho_word(executable, start, 4) == 0x19_i64
+    from = w.offset
+    size.times { |k| w.put_le(executable[(start + k).to_i32].to_i64, 1) }
+    next unless segment
+    # Its bytes stay in the executable.
+    patch32(w, from + 40_i64, 0_i64)
+    patch32(w, from + 44_i64, 0_i64)
+    patch32(w, from + 48_i64, 0_i64)
+    patch32(w, from + 52_i64, 0_i64)
+    macho_word(executable, start + 64_i64, 4).times { |k| patch32(w, from + 72_i64 + 80_i64 * k + 48_i64, 0_i64) }
+  end
+  data = 32_i64 + commands
+  w.put_le(0x19_i64, 4)
+  w.put_le(own, 4)
+  put_fixed(w, "__DWARF", 16)
+  w.put_le(last, 8)
+  w.put_le(total, 8)
+  w.put_le(data, 8)
+  w.put_le(total, 8)
+  w.put_le(7_i64, 4)
+  w.put_le(3_i64, 4)
+  w.put_le(placed.size.to_i64, 4)
+  w.put_le(0_i64, 4)
+  offset = 0_i64
+  placed.each do |name, section|
+    put_fixed(w, name, 16)
+    put_fixed(w, "__DWARF", 16)
+    w.put_le(last + offset, 8)
+    w.put_le(section.offset, 8)
+    w.put_le(data + offset, 4)
+    w.put_le(0_i64, 4)          # align
+    w.put_le(0_i64, 8)          # relocations
+    w.put_le(0x02000000_i64, 4) # S_ATTR_DEBUG
+    w.put_le(0_i64, 8)
+    w.put_le(0_i64, 4)
+    offset += section.offset
+  end
+  placed.each { |section| w.bytes.concat(section[1].bytes) }
+  to_bytes(w.bytes)
+end

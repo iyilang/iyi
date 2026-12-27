@@ -4,6 +4,7 @@ import compiler/ir/types::{IrType, TypeTable}
 import compiler/ir/function::{Function, Global}
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{CallConv, Inst, Op}
+import compiler/ir/debug::{DebugInfo}
 import compiler/ir/layout::{DataLayout, LayoutError}
 import compiler/platform/target::{Target}
 
@@ -22,6 +23,8 @@ pub class Module
   # whether the object keeps the call frame information its stack walk follows. A program built to run asks for both.
   property debug_lines : Bool
   property unwind_tables : Bool
+  # What a debugger is told of the program's types (`--debug`), nil in any other build.
+  property debug : DebugInfo? = nil
   # Whether the functions made from now on name their values and blocks: not when nothing prints the module.
   property value_names : Bool = true
 

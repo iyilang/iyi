@@ -49,6 +49,7 @@ import compiler/lower/c_call::{c_arguments, c_call_result, c_value}
 import compiler/lower/c_proc::{call_raise, proc_from_c, proc_function_for_c}
 import compiler/lower/context::{Lowerer, LowerVar, LowerVars}
 import compiler/lower/fun::{visit_node, visit_node_address}
+import compiler/lower/debug::{debug_scope}
 import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
 import compiler/lower/helpers::{build_string_constant, host_location_text, lib_number_value, numeric_literal_autocast?, primitive_name, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
@@ -2264,6 +2265,7 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       low.context = LowerContext.new(cur.fun, cur.fun_type, owner, LowerVars.new)
       low.current_context.definition = cur.definition
       low.current_context.inherit_preempt(cur)
+      low.current_context.debug_scope = debug_scope(low, cur.debug_scope)
       prepare_initializer(low, init.value)
       low.needs_value = true
       low.body_visitor.as(BodyVisit).visit_body(low, init.value)

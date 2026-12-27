@@ -260,6 +260,15 @@ pub class LowerTyper
     made
   end
 
+  # The IR type of a value of *type*, and the struct of its fields, where the program's lowering has asked for it already.
+  def known_type?(type : Type) : IrType?
+    @cache[type.full_name]?
+  end
+
+  def known_struct?(type : Type) : IrType?
+    @struct_cache[type.full_name]?
+  end
+
   # The hosted `llvm_embedded_type`: the type a value has as a field or an element.
   # A void or a noreturn is stored as one byte.
   def llvm_embedded_type(type : Type, wants_size : Bool = false) : IrType

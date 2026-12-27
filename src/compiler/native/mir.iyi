@@ -460,6 +460,9 @@ pub class MFunction
   property vreg_rematerializable : Array(Bool)
   # A negative count retains every target scratch register until allocation chooses a count.
   property spill_count : Int32
+  # The frame slot each of the function's variables lives in, -1 for none, by DebugBody#variables; nil unless a debugger is
+  # told of them. The passes that move code between the program's lines leave such a function alone.
+  property debug_homes : Array(Int32)? = nil
 
   def initialize(@name : String)
     @blocks = [] of MBlock
@@ -484,6 +487,7 @@ pub class MFunction
   end
 
   def add_loc(loc : DebugLoc) : Int32
+    return @locs.size - 1 if !@debug_homes.nil? && !@locs.empty? && @locs[@locs.size - 1].object_id == loc.object_id
     @locs << loc
     @locs.size - 1
   end

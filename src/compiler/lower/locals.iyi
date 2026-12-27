@@ -6,6 +6,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/cast::{assign}
 import compiler/lower/helpers::{llvm_nil}
 import compiler/lower/closure::{allocate_closure}
+import compiler/lower/debug::{describe_variables}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/pending::{refuse_port}
 import compiler/semantic/closures::{ClosureFacts}
@@ -84,8 +85,11 @@ end
 
 pub def reset_nil_slot(low : Lowerer, pointer : Value, type : Type) : Nil
   old = low.builder.insert_block
+  loc = low.builder.debug_loc
   low.builder.position_at_end(low.current_alloca_block)
+  low.builder.set_debug_loc(nil) if low.module.debug # as the function starts, not at the statement around it
   assign(low, pointer, type, low.analysed.program.nil_type, llvm_nil(low))
+  low.builder.set_debug_loc(loc) if low.module.debug
   if block = old
     low.builder.position_at_end(block)
   end
@@ -120,7 +124,7 @@ pub def preallocate_locals(low : Lowerer, body : ASTNode, skip : Array(String)) 
     type = t.nil? ? low.analysed.program.nil_type : t.as(Type)
     next if type.is_a?(VoidType) || type.is_a?(NoReturnType)
     pointer = low.alloca(low.typer.llvm_type(type), name)
-    low.current_context.vars[name] = LowerVar.new(pointer, type, false)
+    low.current_context.vars[name] = LowerVar.new(pointer, type, false, var.location)
     if r = resets
       reset_nil_slot(low, pointer, type) if r.includes?(name) && type.nilable?
     end
@@ -141,4 +145,5 @@ pub def prepare_initializer(low : Lowerer, value : ASTNode) : Nil
   captured = frame.closured.map { |var| var.name }
   preallocate_locals(low, value, captured)
   allocate_closure(low, frame)
+  describe_variables(low, low.current_context.vars, low.current_context.debug_scope)
 end

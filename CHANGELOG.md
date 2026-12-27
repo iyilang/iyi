@@ -23,14 +23,11 @@
   leaves `*rest : Int32` empty says it takes at least one value. A parent's
   value for a `B | C` parameter read "to be A, not A" and is explained.
 - **Concurrent marking asks for fewer helper threads.** A single-threaded
-  program now asks for two marking helpers and one more for every 8 MiB of
-  live data, instead of the whole pool. Three programs that allocate took 11
-  to 12% less CPU time on an eight-thread Windows machine, with wall time
-  unchanged. A program running threads of its own still gets the whole pool
-  (#430, @jwaldrip). The pool now holds no more helpers than a mark has
-  asked for, so none wakes only to find nothing to do. Together, five
-  programs that allocate took 28 to 52% less CPU time on a 24-thread Linux
-  machine and 19 to 47% less on a ten-core Mac, with wall time no longer.
+  program now asks for four marking helpers and one more for every 8 MiB of
+  live data, instead of the whole pool, and no more are started. Five
+  programs that allocate take 9 to 31% less CPU time on a ten-core Mac, in
+  the same wall time. A program running threads of its own still gets the
+  whole pool (#430, @jwaldrip).
 
 - **A program with one thread allocating collects half as often.** The next
   collection comes after at least 8 MiB of allocation, not 4. Programs with
@@ -34425,7 +34422,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,259-line library and nothing else. Every other
+  written against iyi's own 38,264-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

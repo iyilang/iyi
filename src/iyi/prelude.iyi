@@ -9834,10 +9834,15 @@ require "./file"
         STW_MARK_SMALL = 8192_u64
 
         # How many of `most` helpers a mark beside the program asks for. For
-        # a single program thread, two and one more for every 8 MiB the last
+        # a single program thread, four and one more for every 8 MiB the last
         # mark found live: held at three, a program with 100 MiB live ran a
         # tenth longer on eight cores. A multithreaded program may need the
         # whole pool to keep up with allocation and barrier work.
+        #
+        # From four on no program measured is slower than with the whole
+        # pool, and it takes 9 to 31 % less of the processor; from two on
+        # binary trees ran 5 % longer and small trees 3 % (M2 Pro, ten
+        # cores, a quiet machine, medians of 31).
         #
         # And no more are started: a mark's wake reaches every helper there
         # is, and one without a permit spins before it parks again. With
@@ -9845,7 +9850,7 @@ require "./file"
         # the processor than with two started.
         def self.helpers_asked(most : UInt64) : UInt64
           return most if IyiThread.program_threads > 1_u64
-          asked = 2_u64 &+ IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(8388608_u64)
+          asked = 4_u64 &+ IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(8388608_u64)
           asked > most ? most : asked
         end
 

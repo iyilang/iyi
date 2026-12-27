@@ -14,7 +14,8 @@
   `--release`.** `i &* k &- b &+ c`, with `i` stepping by a constant and
   `k`, `b` and `c` the same every turn, now steps by `step &* k` instead of
   multiplying each turn. A loop of divisions of such a value runs 9% fewer
-  instructions and 20% fewer cycles (self-hosted, M5) (@jwaldrip).
+  instructions and 20% fewer cycles (self-hosted, M5). On AArch64 only
+  64-bit counters: a narrower sum takes a sign extension there (@jwaldrip).
 - **An error in a program that calls into generic classes no longer has the
   self-hosted compiler type it four times.** A wrong name in a handler of an
   iyi-web program with dependencies was put off, for a generic instance made

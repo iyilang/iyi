@@ -497,6 +497,15 @@
 
 ### Added
 
+- **`iyi build --debug` describes a program's variables and types without
+  `iyi-hosted`, on Linux and macOS (self-hosted compiler).** A debugger shows
+  arguments, locals, constants and class variables with their types, and what
+  a closure captured. Each block has names of its own, a union says which of
+  its members it holds, and a `String` prints its text. A breakpoint on a def
+  stops where its arguments can be read, and a variable of up to 256 bytes is
+  zero or nil until its first assignment. On macOS the program has a `.dSYM`
+  beside it, where lldb looks. Windows, and `--release` or `-O` with
+  `--debug`, still go to `iyi-hosted`, and a line on standard error says so.
 - **`--debug` in the self-hosted compiler describes the program's variables
   and types.** It took the flag and wrote the lines of a plain build: a
   debugger stopped where it was told to and had no variable to show. `build

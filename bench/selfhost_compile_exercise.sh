@@ -1570,7 +1570,8 @@ argument_copies_port() {
     printf '%s\n' "quiet.iyi is refused: $(port_message "$WORK/argument_copies.log")" > "$WORK/why"
     return 1
   }
-  copies=$(awk '/^define /{ name = $0; sub(/^[^@]*@/, "", name); here = name ~ /^[^<]*[*#:](a_variable|a_class_variable|an_answer)</; if (here) defs++ }
+  # An MSVC target's names have .2A. for `*`, .3A. for `:` and .3C. for `<`.
+  copies=$(awk '/^define /{ name = $0; sub(/^[^@]*@/, "", name); here = name ~ /^[^<]*([*#:]|\.2A\.|\.23\.|\.3A\.)(a_variable|a_class_variable|an_answer)(<|\.3C\.)/; if (here) defs++ }
                 here && /memcpy/ { found[name]++ } END { print defs + 0; for (n in found) print found[n] " in " n }' "$WORK/argument_copies.ir")
   [ "$copies" = 3 ] && return 0
   printf '%s\n' "copies in quiet.iyi's three defs: $(echo "$copies" | tr '\n' ' ')" > "$WORK/why"

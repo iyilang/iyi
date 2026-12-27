@@ -3334,7 +3334,7 @@ pub class MainVisitor < TypeNodeHost
         # is no such element.
         next if entry.is_a?(Call) && entry.as(Call).name == "interpolation" && (made = entry.as(Call).obj).is_a?(Path) && made.as(Path).global
         if entry.is_a?(Call) && no_return_operand?(entry.as(Call))
-          refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`): hosted leaves it untyped, and the program panics where it is reached with \"can't execute ...\"")
+          refuse(node, "not ported: #{what} that is a call with a NoReturn argument (`#{entry}`), which is never made: write what ends the program there as a statement of its own")
           return
         end
       end
@@ -3902,7 +3902,7 @@ pub class MainVisitor < TypeNodeHost
     operand = node.exp
     operand = operand.as(Expressions).expressions[0] if operand.is_a?(Expressions) && operand.as(Expressions).expressions.size == 1
     if operand.is_a?(Call) && no_return_operand?(operand.as(Call))
-      return refuse(node, "not ported: the `!` of a call with a NoReturn argument (`#{node}`): hosted leaves the `!` untyped, and the program panics where it is reached with \"can't execute ...: has no type\"")
+      return refuse(node, "not ported: the `!` of a call with a NoReturn argument (`#{node}`), which is never made: write what ends the program there as a statement of its own")
     end
     exp_type = type_of?(node.exp)
     set_type(node, exp_type.is_a?(NoReturnType) ? @program.no_return_type : @program.bool_type)

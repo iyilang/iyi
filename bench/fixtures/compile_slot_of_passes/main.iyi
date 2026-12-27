@@ -1,0 +1,61 @@
+# What a call gives a variable again after a pass thrown away is what it gave, not all the variable held in that pass: `once` reads
+# *x* as nil, and the Char it had while *wide* was an Int32 stays with the pass. A pointer shows the variable's own type.
+@[Unsafe("the program writes nothing through the pointer")]
+
+def conv(x : Int32) : Char
+  'c'
+end
+
+def conv(x : String) : Bool
+  true
+end
+
+def times(n : Int32, &) : Int32
+  i = 0
+  while i < n
+    i += 1
+    yield i
+  end
+  i
+end
+
+def once(x, &)
+  yield x
+end
+
+def fwd(x, &)
+  once(x) { |q| yield q }
+end
+
+def keep(&b : Int32 -> T) : Proc(Int32, T) forall T
+  b
+end
+
+def kind(x : T) forall T
+  {% if T == Int32 %}
+    'c'
+  {% else %}
+    2.5
+  {% end %}
+end
+
+def reset(p : Pointer(T)) : String forall T
+  T.to_s
+end
+
+def run(k : Int32)
+  wide : Int32 | String = 1
+  x = kind(wide)
+  puts x.inspect
+  x = k == 1 ? 3 : nil
+  once(5) do |g|
+    puts x.inspect
+    g
+  end
+  puts reset(pointerof(x))
+  wide = "s"
+  puts wide
+  k
+end
+
+puts run(1), run(2)

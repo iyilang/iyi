@@ -723,8 +723,10 @@ pub class CapturedTyping
   getter epoch : Int32 = ClosuredHints.active.epoch
   # Whether something in its body was refused: a pass thrown away takes its refusals along, so the next has to make them again.
   getter refused : Bool
+  # As DefInstance#redo: a pass that takes the closure as it was typed makes its writes again.
+  getter redo : Array(SettleRedo)
 
-  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32, @refused : Bool)
+  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32, @refused : Bool, @redo : Array(SettleRedo))
   end
 end
 
@@ -11411,9 +11413,9 @@ pub class MainVisitor < TypeNodeHost
     true
   end
 
-  # Records the locals the closure body *body* names, as they are in *scope*, the reads typed since *read_mark* and whether
-  # anything was refused since *refusal_mark*.
-  def record_closure_typing(node : ASTNode, body : ASTNode, scope : LocalTable, read_mark : Int32, refusal_mark : Int32) : Nil
+  # Records the locals the closure body *body* names, as they are in *scope*, the reads typed since *read_mark*, whether
+  # anything was refused since *refusal_mark* and the writes journaled from *undo_mark*.
+  def record_closure_typing(node : ASTNode, body : ASTNode, scope : LocalTable, read_mark : Int32, refusal_mark : Int32, undo_mark : Int32) : Nil
     return unless typed_in_passes?
     walk = BlockNames.new(self)
     body.accept(walk)
@@ -11426,7 +11428,7 @@ pub class MainVisitor < TypeNodeHost
     previous = @speculation.captured[node]?
     generation = previous ? previous.generation : 0
     reads = ClosuredHints.active.reads_since(read_mark)
-    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, @refusals.size > refusal_mark)
+    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, @refusals.size > refusal_mark, kept_writes(undo_mark))
     nil
   end
 
@@ -11861,9 +11863,16 @@ pub class MainVisitor < TypeNodeHost
 
   # Keeps on the instance cached under `key` the writes its typing journaled from `undo_mark` (DefInstance#redo).
   def keep_settle_redo(key : String, undo_mark : Int32) : Nil
-    instance = @def_instances[key]?
-    return nil if instance.nil?
+    if instance = @def_instances[key]?
+      instance.redo = kept_writes(undo_mark)
+    end
+    nil
+  end
+
+  # The writes journaled from `undo_mark`, to be made again (redo_settle_writes).
+  def kept_writes(undo_mark : Int32) : Array(SettleRedo)
     writes = [] of SettleRedo
+    return writes if undo_mark == @settle_undo.size
     # Each place once, with all this typing gave it (and not what it holds now, which another write or a pass thrown away may have
     # given): a call of a loop writes again in every pass, and its writes stand among those of the calls around it, so a list with
     # each of them doubles per level of calls.
@@ -11906,8 +11915,7 @@ pub class MainVisitor < TypeNodeHost
       i = i + 1
     end
     @program.kept_writes = @program.kept_writes + writes.size.to_i64
-    instance.as(DefInstance).redo = writes
-    nil
+    writes
   end
 
   # What a `break` or `next` of the block hands the writer: every name but the block's own. Hosted leaves out its parameters
@@ -12429,6 +12437,9 @@ pub class MainVisitor < TypeNodeHost
             if taken_types = block_input_types(blk, notation, rec_type, target_def)
               input_types = taken_types
               if existing = blk.fun_literal
+                if made = @speculation.captured[blk]?
+                  redo_settle_writes(made.redo)
+                end
                 captured_block_type = child_type(existing)
                 # Hosted call.cr:1424-1432 restricts every typed ProcLiteral's
                 # result against the block output, including a reused literal.
@@ -12619,6 +12630,7 @@ pub class MainVisitor < TypeNodeHost
                   @late_mark = -1
                 end
                 captured_read_mark = ClosuredHints.active.read_log.size
+                captured_undo = @settle_undo.size
                 captured_refusals = @refusals.size
                 captured_blanks = @speculation.blanks
                 closured_params(literal_def, literal_def.args)
@@ -12658,7 +12670,7 @@ pub class MainVisitor < TypeNodeHost
                 @vars = saved_vars
                 @turn_kept = saved_turn_kept
                 @untyped_locals = saved_untyped
-                record_closure_typing(blk, block_body, saved_vars, captured_read_mark, captured_refusals)
+                record_closure_typing(blk, block_body, saved_vars, captured_read_mark, captured_refusals, captured_undo)
                 @current_type = saved_type
                 @program.current_imports = saved_imports
                 @program.current_import_defs = saved_import_defs
@@ -17567,8 +17579,13 @@ pub class MainVisitor < TypeNodeHost
   def visit(node : ProcLiteral) : Bool
     if type_of?(node)
       made = @speculation.captured[node]?
-      return false if made.nil? || closure_typing_holds?(made)
+      return false if made.nil?
+      if closure_typing_holds?(made)
+        redo_settle_writes(made.redo)
+        return false
+      end
     end
+    undo_mark = @settle_undo.size
     read_mark = ClosuredHints.active.read_log.size
     refusal_mark = @refusals.size
     def_node = node.def
@@ -17662,7 +17679,7 @@ pub class MainVisitor < TypeNodeHost
     if final = ret
       set_type(def_node, final)
       set_type(node, TypeQueries.proc_of(@program, arg_types, final))
-      record_closure_typing(node, body, @vars, read_mark, refusal_mark)
+      record_closure_typing(node, body, @vars, read_mark, refusal_mark, undo_mark)
     else
       return refuse(node, "the body of the Proc literal was not typed")
     end
@@ -18016,6 +18033,8 @@ pub class MainVisitor < TypeNodeHost
     inner.late_narrowings = @late_narrowings
     inner.call_arguments = @call_arguments
     inner.block_owners = @block_owners
+    # A call in a closure typed again takes instances that leave a block's `break`s in the list they know (start_breaks).
+    inner.block_breaks = @block_breaks
     inner.ruled_out = @ruled_out
     inner.lib_call_targets = @lib_call_targets
     inner.proc_pointer_calls = @proc_pointer_calls

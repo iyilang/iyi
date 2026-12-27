@@ -235,3 +235,127 @@ end
 
 loops(1) { nil }
 loops(3) { nil }
+
+# One block is enough: the loop types the call twice, and the second typing finds Nil in the slot the block reads.
+def read_unset(k : Int32) : Nil
+  if k == 9
+    x = 5
+  elsif k == 8
+    x = "s"
+  end
+  a : Int32 | Float64 | Nil = nil
+  i = 0
+  while i < 2
+    i += 1
+    a = once do |c|
+      puts x.inspect
+      a ? 2.5 : 1
+    end
+  end
+  puts a
+end
+
+read_unset(9)
+read_unset(1)
+read_unset(8)
+read_unset(1)
+
+# The block of `map` is typed once ahead of the call, to learn what it answers, with slots of its own.
+def read_ahead(k : Int32) : Nil
+  if k == 9
+    x = "b"
+  end
+  a : Int32 | String | Float64 | Nil = nil
+  [1, 2].map do |z|
+    a = twice do |c|
+      puts x.nil?
+    end
+  end
+  puts a.inspect
+end
+
+read_ahead(9)
+read_ahead(1)
+
+# A call that took one typed for the first entry of its block is taken itself, by the pass that types those anew.
+def written_later(k : Int32) : Nil
+  mark = "t" if k == 2
+  found : Int32 | String | Nil = nil
+  i = 0
+  loop do
+    i += 1
+    break if i > 3
+    found = pass_one do |c|
+      puts mark.inspect
+      found ? "y" : nil
+    end
+    mark = 5 if i == 1
+  end
+  puts found.inspect
+end
+
+def pass_one(&)
+  once { |x| yield x }
+end
+
+written_later(0)
+written_later(2)
+
+# A local first assigned in code that never runs, read before anything else is assigned to it.
+def read_first(k : Int32) : Nil
+  a = 1
+  case a
+  when String, Nil
+    b = a
+  end
+  c = b
+  b = k
+  puts b.inspect, c.inspect
+end
+
+read_first(1)
+
+# A closure taken again as it was typed makes its writes again too: the values its blocks' `break`s hand on, and its own slots.
+def broken_out(k : Int32) : Nil
+  w : Int32 | String | Nil = nil
+  change = -> {
+    w = pass_one do |v|
+      break if k == 1
+      k == 2 ? "n" : 2
+    end
+  }
+  change.call
+  puts w.inspect
+end
+
+broken_out(1)
+broken_out(2)
+broken_out(3)
+
+def kept_slots : Nil
+  s : Int32 | String = 1
+  kept do
+    p = 'c'
+    m = 0
+    while m < 2
+      m += 1
+      p = 1
+      n = 0
+      while n < 2
+        n += 1
+        twice { |e| puts p.inspect }
+        p = "z"
+      end
+    end
+    nil
+  end
+  s = "s"
+end
+
+def around_kept : Nil
+  t : Int32 | String = 1
+  kept_slots
+  t = "s"
+end
+
+around_kept

@@ -7966,6 +7966,13 @@ pub class MainVisitor < TypeNodeHost
           end
         end
       end
+      # Assigned only a value with no type, in a body that never runs: Nil after the loop, as after an `if` (merge_if_vars).
+      left = @untyped_locals.reject { |name, _| after_while.has_key?(name) || before_cond_vars.has_key?(name) || before_untyped.has_key?(name) }
+      left.each_key do |name|
+        @untyped_locals.delete(name)
+        after_while[name] = @program.nil_type
+        merge_nil_if_read(name)
+      end
     end
     @vars = after_while
     nil

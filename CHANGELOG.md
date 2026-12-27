@@ -352,6 +352,10 @@
   signal 11 or 4. Others of the kind were refused: "downcast Int32 to (Int32 |
   Nil) ... is not ported yet", or a `break` of a block in a proc whose nil was
   lost ("assign Nil to (Int32 | String): not a member").
+- **A variable first assigned in code that never runs is the closure's own no
+  more.** What a proc or a kept block assigned it stayed in the closure, and
+  the def read nil. After a loop whose body never runs it was refused: "the
+  value of 'c' cannot be typed".
 - **`getter if : Int32` compiles with the self-hosted compiler.** A declared
   name could not be `if`, `unless`, `while`, `until` or `case`, in `getter`,
   `property`, `record` or a macro's arguments: "unexpected token ':'".

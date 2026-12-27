@@ -724,6 +724,11 @@
 - **`UInt8[sizeof(Point)]` builds with the self-hosted compiler.** A type
   argument may be the `sizeof`, `alignof` or `instance_sizeof` of any type
   whose size is known, where only a number's or a pointer's was taken.
+- **`include Ints`, with `alias Ints = Source(Int32)`, builds with the
+  self-hosted compiler.** `include`, `extend` and a superclass may be an
+  alias of a generic instance, and overloads whose parameters are aliases may
+  differ in a computed size, in a splat's arguments, in `Array(Int32).class`
+  and in a generic module one class includes twice.
 
 ### Removed
 

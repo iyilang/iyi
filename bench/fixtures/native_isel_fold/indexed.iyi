@@ -34,3 +34,5 @@ puts "#{values64[1] + values64[2]}"
 puts "#{values64[1] + values64[2]}"
 # frame_across reads its own 257 twice.
 puts "#{values64[1] * 2_i64}"
+# held_apart reads values64[2], on the way without a call.
+puts "#{values64[2]}"

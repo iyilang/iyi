@@ -1513,7 +1513,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals"
+TYPING_FIXTURES="class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -6950,8 +6950,8 @@ mutate_compiler_source "a yield whose block ends in a leaf call is not untyped" 
   -- check_port_fn leaf_yield_port
 mutate_compiler_source "a proc literal in a class method of a generic class has no class owner" \
   "$REPO/src/compiler/lower/proc.iyi" \
-  '  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?' \
-  '  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?' \
+  '  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType) || frame.is_a?(EnumType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?' \
+  '  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(EnumType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?' \
   -- check_port_fn generic_meta_proc_port
 # A block's input and a generic's argument written under free variables are the virtual type of a class with subclasses.
 mutate_compiler_source "a captured block's input is the class written, not its virtual type" \
@@ -8203,6 +8203,21 @@ mutate_compiler_source "a module's values take the room of the abstract struct t
   '      whole = TypeQueries.virtual_type(t)' \
   '      whole = t' \
   -- check_port_fn typing_port module_layouts
+mutate_compiler_source "a proc of a class method reads no self" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '    type.nil? || type.is_a?(MetaclassType)' \
+  '    type.nil?' \
+  -- check_port_fn typing_port class_self_procs
+mutate_compiler_source "a proc carries no self of a class method several subclasses share" \
+  "$REPO/src/compiler/lower/closure.iyi" \
+  ' || st.is_a?(VirtualMetaclassType) || st.is_a?(ProcInstanceType))' \
+  ' || st.is_a?(ProcInstanceType))' \
+  -- check_port_fn typing_port class_self_procs
+mutate_compiler_source "a proc of an enum's class method calls no other with an implicit self" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  ' || frame.is_a?(GenericClassType) || frame.is_a?(EnumType)) && !frame.is_a?(NilType)' \
+  ' || frame.is_a?(GenericClassType)) && !frame.is_a?(NilType)' \
+  -- check_port_fn typing_port class_self_procs
 mutate_compiler_source "a module that extends itself is no value of its own type" \
   "$REPO/src/compiler/lower/typer.iyi" \
   '      whole = TypeQueries.virtual_type(t)' \

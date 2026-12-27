@@ -107,14 +107,21 @@ build_wasm told
 grep -q 'panic: the hook broke' told.err && grep -q 'panic: second' told.err || { echo "a later panic was not printed:"; cat told.err; exit 1; }
 
 # The verb: the same three facts with no command of ours between them.
-export IYI_WASI_CC="$WASI_SDK/bin/clang" IYI_WASMTIME="$WASMTIME"
+export IYI_WASMTIME="$WASMTIME"
+# The hosted compiler links by a clang. The other needs none, and would say so of one that is not there.
+if "$IYI" run --sandbox --help | grep -q 'Needs a wasi-sdk clang'; then
+  hosted=1 IYI_WASI_CC="$WASI_SDK/bin/clang"
+else
+  hosted=0 IYI_WASI_CC="$WORK/none"
+fi
+export IYI_WASI_CC
 step "run --sandbox runs the program, with its arguments and its exit code"
 printf 'puts Program.args.join(",")\nexit(Program.args.size)\n' > told_args.iyi
 "$IYI" run --sandbox told_args.iyi -- one "two words" > verb.txt 2> verb.err
 status=$?
-# The hosted compiler, whose sandbox needs a clang, hands the program the `--` too.
+# The hosted compiler hands the program the `--` too.
 want="2 one,two words"
-"$IYI" run --sandbox --help | grep -q 'Needs a wasi-sdk clang' && want="3 --,one,two words"
+[ $hosted -eq 0 ] || want="3 --,one,two words"
 [ "$status $(cat verb.txt)" = "$want" ] || { echo "run --sandbox answered $status:"; cat verb.txt verb.err; exit 1; }
 
 step "run --sandbox refuses the theft by name"

@@ -1447,7 +1447,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
   if [ "$HOST_OS" != windows ]; then
     mutations_run=$((mutations_run + 1))
     if prove_mutation "the link deletes what is at its file's name after the rename" "$REPO/src/compiler/lower/program.iyi" \
-      '  renamed = true' '  renamed = false' \
+      $'    File.rename(temp, output)\n    renamed = true' $'    File.rename(temp, output)\n    renamed = false' \
       -- check_named_as_link_regresses; then
       mutations_caught=$((mutations_caught + 1))
     else

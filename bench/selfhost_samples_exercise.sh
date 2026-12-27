@@ -686,6 +686,7 @@ if [ "$HOST_ID" != linux-x86_64 ]; then
   host_limited 'mutation: an object handed to the C compiler is named anew for each link: its detector builds an x86_64 Linux program'
   host_limited "mutation: a quote in ldflags is taken as a character: its detector builds an x86_64 Linux program"
   host_limited "mutation: libm, libc's own, makes a program that calls only the subset link libc: its detector builds an x86_64 Linux program"
+  host_limited "mutation: -lm of ldflags makes a program that calls only the subset link libc: its detector builds an x86_64 Linux program"
   host_limited 'mutation: a thread-local class variable on x86_64 Linux is refused as on other Linux targets: its detector builds an x86_64 Linux program'
   host_limited "mutation: a thread-local class variable's initialised flag is a plain global: its detector builds an x86_64 Linux program"
 else
@@ -773,7 +774,13 @@ else
     -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
     status=1
   fi
-  if ! prove_mutation "libm, libc's own, makes a program that calls only the subset link libc" "$REPO/src/compiler/native/driver.iyi" \
+  if ! prove_mutation "libm, libc's own, makes a program that calls only the subset link libc" "$REPO/src/compiler/lower/program.iyi" \
+    '      ask.add(found || ["-l#{library}"], found.nil? && (library != "System" || mod.target.darwin?))' \
+    '      ask.add(found || ["-l#{library}"], false)' \
+    -- mutation_c_threads libc_link_m_subset static-link "stage one's build of libc_link_m_subset links libc"; then
+    status=1
+  fi
+  if ! prove_mutation "-lm of ldflags makes a program that calls only the subset link libc" "$REPO/src/compiler/native/driver.iyi" \
     '  arg.starts_with?("-l") && libsystem_library?(arg[2, arg.bytesize - 2]) && arg != "-lSystem"' \
     '  false' \
     -- mutation_c_threads libc_link_m_subset static-link "stage one's build of libc_link_m_subset links libc"; then

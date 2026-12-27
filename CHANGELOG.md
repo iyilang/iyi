@@ -721,6 +721,12 @@
 
 ### Added
 
+- **A step by instruction shows no value of another frame.** Before its first
+  statement a function's arguments are not stored yet, and on macOS and
+  Windows its frame is the caller's again at the return: there a `--debug`
+  program says that a variable is not available. An object that
+  `--cross-compile` writes for macOS has nothing for a debugger, and
+  `--debug` says so.
 - **`--debug` with `--release` or `-O` changes no code of the program.** The
   code is byte for byte that of the same build without `--debug`. A backtrace
   names the functions a pass put in where they were called. An argument is

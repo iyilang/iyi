@@ -131,6 +131,8 @@ prove_mutation 'a scope does not say where it ends' "$NATIVE/obj/codeview_symbol
   '    at = (start + 8_i64).to_i32' '    at = (start + 12_i64).to_i32' -- database_tells || status=1
 prove_mutation 'the blocks are not in the order of their code' "$NATIVE/obj/codeview_symbols.iyi" \
   'pieces.sort_in_place_by { |piece| piece[0] }' 'pieces.sort_in_place_by { |piece| -piece[0] }' -- database_tells || status=1
+prove_mutation 'code of an inlined function is ahead of its first line' "$NATIVE/obj/codeview_symbols.iyi" \
+  '      unless told && on == 0_i64' '      unless on == 0_i64' -- database_tells || status=1
 prove_mutation 'a struct is told of as an argument' "$NATIVE/obj/codeview_symbols.iyi" \
   'variable.argument && !@types.passed_by_address?(variable.type) ?' 'variable.argument ?' -- database_tells || status=1
 prove_mutation 'an inlined function has the code of the block around it' "$NATIVE/obj/codeview_symbols.iyi" \
@@ -139,6 +141,9 @@ prove_mutation 'a copied function keeps the numbers its scopes had' "$OPT/debug_
   'DebugLoc.new(loc.file, loc.line, loc.column, @from ? loc.scope + @base : @base)' 'DebugLoc.new(loc.file, loc.line, loc.column, loc.scope)' -- mutant_tells || status=1
 prove_mutation 'a variable of an optimized program is read in its slot' "$LOWER/debug.iyi" \
   '  if low.module.debug.as(DebugInfo).optimized' '  if false && low.module.debug.as(DebugInfo).optimized' -- mutant_tells || status=1
+
+prove_mutation 'a slot is read by the base of the frame that called' "$NATIVE/debug_places.iyi" \
+  '      if role == Role::PopRecord || (role == Role::Adjust && inst.imm > 0_i64) # frame-given-back' '      if false' -- database_tells || status=1
 
 # What only a debugger reads.
 reader=''
@@ -150,6 +155,8 @@ if [ -z "$reader" ]; then
   host_limited 'no gdb or lldb here: the proofs of what a debugger reads are not made'
   exit "$status"
 fi
+prove_mutation 'an argument is read before it is stored' "$NATIVE/driver.iyi" \
+  'begins > starts ? begins : starts, size)' 'starts, size)' -- mutant_tells || status=1
 prove_mutation 'an address is read as the value' "$LOWER/debug.iyi" \
   '  indirect = !var.already_loaded ||' '  indirect = false && !var.already_loaded ||' -- mutant_tells || status=1
 prove_mutation 'an argument is still where it was when something else is there' "$NATIVE/debug_places.iyi" \

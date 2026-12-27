@@ -1037,6 +1037,10 @@ defer_left_port() {
 pointer_hierarchy_port() {
   prelude_port pointer_hierarchy "$REPO/bench/fixtures/compile_pointer_hierarchy" main.iyi
 }
+# A tuple made with an object of a class takes none of a class below it, and the refusal says what to write.
+tuple_class_refused_port() {
+  refusal_port tuple_class_refused "$REPO/bench/fixtures/compile_tuple_class_refused" main.iyi prelude
+}
 # The variable of a closure is Nil too where a path left it unassigned.
 closure_unassigned_port() {
   prelude_port closure_unassigned "$REPO/bench/fixtures/compile_closure_unassigned" main.iyi
@@ -3205,6 +3209,14 @@ if pointer_hierarchy_port; then
   echo "  compile_pointer_hierarchy: what is written through a pointer is read ($(tr -d '\r' < "$WORK/out_iyi_pointer_hierarchy.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_pointer_hierarchy diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf '%s\n' 'a Square is given to a tuple made with a Shape, which holds no class below it: make the tuple with `.as(Shape)` behind that object, or write the type of what holds it, as in `[] of Tuple(Shape, Int32)`' > "$WORK/msg_cr_tuple_class_refused.txt"
+if tuple_class_refused_port; then
+  echo "  compile_tuple_class_refused: $(cat "$WORK/msg_cr_tuple_class_refused.txt")"
+else
+  echo "  FAIL: compile_tuple_class_refused: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6768,6 +6780,11 @@ mutate_compiler_source "a pointer to a class object is to that class alone" \
   $'      return whole.is_a?(VirtualType) && !type.is_a?(VirtualMetaclassType) ? whole.metaclass : type\n' \
   $'      return type\n' \
   -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a tuple that takes no class below its own is refused by the compiler's own names" \
+  "$REPO/src/compiler/lower/cast.iyi" \
+  '  if !target.is_a?(VirtualType) && TypeQueries.reference_like?(target) && TypeQueries.reference_like?(given) && given.subtype_of?(target)' \
+  '  if false' \
+  -- check_port_fn tuple_class_refused_port
 mutate_compiler_source "a pointer to a local that may be Nil is to its class alone" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return wider ? type_node_system(@program).type_merge(members) : type' \

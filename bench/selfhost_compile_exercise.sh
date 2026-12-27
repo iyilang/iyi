@@ -8382,7 +8382,7 @@ mutate_compiler_source "a closure taken again as it was typed writes nothing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                if made = @speculation.captured[blk]?' \
   '                if made = nil.as(CapturedTyping?)' \
-  -- check_port_fn typing_port writes_made_again
+  -- check_port_fn typing_port slot_of_passes
 mutate_compiler_source "a closure typed again has lists of its own for the values of breaks" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    inner.block_breaks = @block_breaks' \

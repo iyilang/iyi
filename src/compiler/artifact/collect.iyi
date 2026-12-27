@@ -251,9 +251,9 @@ pub class ModuleCollector
         declarations << enum_declaration(declared.as(EnumType), name, hidden, container)
       elsif declared.is_a?(LibType)
         declarations << lib_declaration(declared.as(LibType), name, container)
-      elsif declared.is_a?(NonGenericModuleType) || (declared.is_a?(TraitType) && !declared.is_a?(GenericTraitType))
+      elsif declared.is_a?(NonGenericModuleType) || declared.is_a?(GenericModuleType) || (declared.is_a?(TraitType) && !declared.is_a?(GenericTraitType))
         inner = declared.as(ModuleType)
-        declarations << TypeDecl.new(name: name, kind: declared.type_desc, class_vars: class_vars_of(inner),
+        declarations << TypeDecl.new(name: name, kind: declared.type_desc, type_parameters: type_parameters(declared), class_vars: class_vars_of(inner),
           annotations: read_annotations(declared), methods: carried_methods(container, inner), visibility: hidden,
           types: carried_types(inner, nil, container), macros: macros_on(inner), extends_self: extends_self?(inner),
           includes: included_modules(declared), doc: declared.doc || "", usings: type_usings(declared))

@@ -59,18 +59,19 @@ src/compiler/command/dependencies.iyi 9
 src/compiler/command/diagnostic.iyi 21
 src/compiler/command/doc.iyi 22
 src/compiler/command/doctor.iyi 4
-# file shrank: the file holds 294 declarations and every one agrees; this row was 295 while the file held more
-src/compiler/command/driver.iyi 294
+# file shrank: the file holds 265 declarations and every one agrees; this row was 294 while the file held more
+src/compiler/command/driver.iyi 265
 src/compiler/command/endings.iyi 7
 src/compiler/command/endings.iyi@windows 11
 src/compiler/command/environment.iyi 15
-src/compiler/command/execute.iyi 35
+src/compiler/command/execute.iyi 37
 # file shrank: the file holds 14 declarations and every one agrees; this row was 32 while the file held more
 src/compiler/command/fix.iyi 14
 # file shrank: the file holds 22 declarations and every one agrees; this row was 23 while the file held more
 src/compiler/command/format.iyi 22
 src/compiler/command/format.iyi@windows 24
-src/compiler/command/front.iyi 18
+# file shrank: the file holds 17 declarations and every one agrees; this row was 18 while the file held more
+src/compiler/command/front.iyi 17
 src/compiler/command/get.iyi 10
 src/compiler/command/hierarchy.iyi 21
 src/compiler/command/impact.iyi 12
@@ -86,7 +87,7 @@ src/compiler/command/source_tools.iyi 27
 src/compiler/command/surface.iyi 29
 src/compiler/command/surface_build.iyi 11
 src/compiler/command/table.iyi 10
-src/compiler/command/test_runner.iyi 86
+src/compiler/command/test_runner.iyi 89
 src/compiler/command/tool_commands.iyi 7
 src/compiler/command/unreachable.iyi 31
 src/compiler/command/using_rewrite.iyi 32
@@ -606,7 +607,7 @@ src/std/png.iyi 117
 src/std/process.iyi 151
 src/std/process.iyi@linux 158
 src/std/process.iyi@windows 154
-src/std/property.iyi 41
+src/std/property.iyi 54
 src/std/qpack.iyi 91
 src/std/quic.iyi 384
 src/std/random.iyi 67

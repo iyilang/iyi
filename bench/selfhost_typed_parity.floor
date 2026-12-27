@@ -58,15 +58,15 @@ src/compiler/command/dependencies.iyi 36
 src/compiler/command/diagnostic.iyi 31
 src/compiler/command/doc.iyi 84
 src/compiler/command/doctor.iyi 24
-# file shrank: the file holds 349 nodes and every one matches; this row was 351 while the file held more
-src/compiler/command/driver.iyi 353
+# file shrank: the file holds 331 nodes and every one matches; this row was 353 while the file held more
+src/compiler/command/driver.iyi 331
 src/compiler/command/endings.iyi 12
 src/compiler/command/environment.iyi 41
-src/compiler/command/execute.iyi 157
+src/compiler/command/execute.iyi 161
 # file shrank: the file holds 48 nodes and every one matches; this row was 69 while the file held more
 src/compiler/command/fix.iyi 50
 src/compiler/command/format.iyi 61
-src/compiler/command/front.iyi 32
+src/compiler/command/front.iyi 33
 src/compiler/command/get.iyi 41
 src/compiler/command/hierarchy.iyi 73
 src/compiler/command/impact.iyi 51
@@ -82,7 +82,7 @@ src/compiler/command/source_tools.iyi 53
 src/compiler/command/surface.iyi 48
 src/compiler/command/surface_build.iyi 39
 src/compiler/command/table.iyi 18
-src/compiler/command/test_runner.iyi 123
+src/compiler/command/test_runner.iyi 127
 src/compiler/command/tool_commands.iyi 36
 src/compiler/command/unreachable.iyi 78
 src/compiler/command/using_rewrite.iyi 55
@@ -509,8 +509,8 @@ src/std/benchmark.iyi 78
 src/std/big.iyi 405
 src/std/bit_array.iyi 57
 src/std/bool.iyi 12
-src/std/budget.iyi 8
 src/std/box.iyi 9
+src/std/budget.iyi 8
 src/std/bzip2.iyi 152
 src/std/capsule.iyi 92
 src/std/colorize.iyi 106
@@ -584,6 +584,7 @@ src/std/password.iyi 57
 src/std/path.iyi 89
 src/std/png.iyi 131
 src/std/process.iyi 111
+src/std/property.iyi 42
 src/std/qpack.iyi 77
 src/std/quic.iyi 341
 src/std/random.iyi 83

@@ -5690,7 +5690,7 @@ mutate_compiler_source "a require a macro writes in a type is read as one at the
 # The loader reads the same text without type_nest, so the declarations do not take the tree it kept (SiteTrees).
 mutate_compiler_source "the loader's tree of a text with a require is taken for a type's body" \
   "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  '    return nil if in_type && text.includes?("require")' \
+  '    return nil if in_type && TextScan.includes?(text, "require", 2)' \
   '    nil' \
   -- check_require_again_refused
 

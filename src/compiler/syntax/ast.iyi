@@ -4442,9 +4442,6 @@ pub class Def < ASTNode
   property yields_found : Bool = false
   # The body holds a `yield`, written or in macro text (hosted block_arity on a def without a block parameter).
   property yields : Bool = false
-  # The bounds of `forall T : Greet` and of `where Elem : Cmp`, as written.
-  property free_var_bounds : Hash(String, ASTNode)? = nil
-  property where_bounds : Hash(String, ASTNode)? = nil
   property no_inline : Bool = false
   property always_inline : Bool = false
   # `@[Share]` on a def that keeps a block (hosted `iyi_share_block?`): the block it keeps may run on other threads.
@@ -4470,11 +4467,11 @@ pub class Def < ASTNode
   # A derive wrote this def, through the macros its expansion called (hosted `Def#iyi_from_derive?`): a macro in its body
   # is the derive's code as well, and `run` is not available to it. A clone keeps it.
   property from_derive : Bool = false
-  # The def this one replaced, and the def that replaced this one.
   # The bounds a `forall` gives this def's own type parameters, and those a `where` gives an associated type of the trait
   # it is written in (SPEC.md II.6, II.7). A clone keeps them: no pass rewrites a bound.
   property free_var_bounds : Hash(String, ASTNode)? = nil
   property where_bounds : Hash(String, ASTNode)? = nil
+  # The def this one replaced, and the def that replaced this one.
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
   property next : Def? = nil

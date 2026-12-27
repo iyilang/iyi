@@ -4,6 +4,15 @@
 
 ### Changed
 
+- **`exit` in a task ends no other task's group early.** While the exiting
+  task's `defer` waited, every other group's end let go at once, tasks or no
+  tasks: a loop round a group went on to its next turn, the tasks of the last
+  one read what the loop had written since, and the program could crash or
+  print a wrong value instead of ending with its status. Only the groups the
+  exiting task has open itself end without a wait now, and an owner of the
+  exiting task, whose group cannot end any more, lets go of what it holds and
+  runs nothing after it. A group a cleanup opens after `exit` waits for its
+  tasks, so what it saves is saved.
 - **The self-hosted compiler shifts an `Int128` by a number in one or two
   instructions (`--release`).** `x >> 51` was the sequence that takes any
   count.

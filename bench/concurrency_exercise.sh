@@ -393,6 +393,95 @@ for how in exit panic; do
   fi
 done
 
+# While the exiting task's cleanup waits, the other tasks run on, and a loop
+# round a group in one of them went on to its next turn with the tasks of the
+# last still there: they read the variable the loop had written since, nil
+# for a String, and the program crashed instead of ending with its status.
+# A group a cleanup opens is a scope like any other.
+step "an exit whose cleanup waits ends no other task's group"
+cat > beside.iyi <<'IYI'
+module beside
+
+def quit : Nil
+  defer save
+  exit(3)
+end
+
+def save : Nil
+  names = ["x", "y"]
+  while name = names.shift?
+    group do |g|
+      g.spawn { sleep(40); puts name }
+      nil
+    end
+  end
+end
+
+rows = ["one", "two"]
+while row = rows.shift?
+  group do |g|
+    g.spawn { quit }
+    g.spawn { sleep(20); puts row }
+    sleep(5)
+    nil
+  end
+end
+puts "after the loop"
+sleep(1000)
+IYI
+if ! "$IYI" build beside.iyi -o beside > build-beside.log 2>&1; then
+  echo "beside probe failed to build:"
+  tail -5 build-beside.log
+  exit 1
+fi
+for workers in "" 1; do
+  timeout 30 env ${workers:+IYI_WORKERS=$workers} ./beside > beside.txt 2>&1
+  code=$?
+  if [ "$code" -ne 3 ] || [ "$(tr '\n' ' ' < beside.txt)" != "one x y " ]; then
+    echo "an exit beside a loop round a group ended with $code (124 is the harness's timeout):"
+    cat beside.txt
+    exit 1
+  fi
+done
+
+step "an exit whose cleanup wants a lock its group's owner holds still ends"
+cat > lock_round.iyi <<'IYI'
+module lock_round
+
+import std/mutex::{Mutex}
+
+LOCK = Mutex.new { 0 }
+
+def quit : Nil
+  defer LOCK.lock { |n| puts "cleanup" }
+  exit(5)
+end
+
+LOCK.lock do |n|
+  group do |g|
+    g.spawn { quit }
+    g.spawn { sleep(60000) }
+    sleep(5)
+    nil
+  end
+  nil
+end
+puts "after the lock"
+sleep(60000)
+IYI
+if ! "$IYI" build lock_round.iyi -o lock_round > build-lock-round.log 2>&1; then
+  echo "lock_round probe failed to build:"
+  tail -5 build-lock-round.log
+  exit 1
+fi
+timeout 30 ./lock_round > lock_round.txt 2>&1
+code=$?
+if [ "$code" -ne 5 ] || [ "$(cat lock_round.txt)" != cleanup ]; then
+  echo "an exit that waits for its owner's lock ended with $code (124 is the harness's timeout):"
+  cat lock_round.txt
+  exit 1
+fi
+
 # ── 3c. `sleep(0)` yields ─────────────────────────────────────────────────
 # The runtime's one way for a task to let another run without waiting on
 # anything: it returned at once, and a task polling a flag with it spun

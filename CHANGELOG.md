@@ -686,6 +686,8 @@
   for 39 with `--release`; of the samples and the collector's exercise, 54
   modules, it makes 20% fewer bytes, and they answer the same. `wasmtime` shows
   `FILE:LINE:COLUMN` for each frame with `WASMTIME_BACKTRACE_DETAILS=1`.
+  `--debug` keeps the lines in a `--release` module too, and says that a
+  module gets no variables and types.
 - **`iyi build --debug` describes a program's variables and types without
   `iyi-hosted`, on Linux, macOS and Windows, and with `--release`
   (self-hosted compiler).** A debugger shows arguments, locals, constants and

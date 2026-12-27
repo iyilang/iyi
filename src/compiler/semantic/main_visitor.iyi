@@ -4331,6 +4331,10 @@ pub class MainVisitor < TypeNodeHost
         t = closured
         @vars[node.name] = t
       end
+      if !ClosuredHints.active.addressed.empty? && ClosuredHints.active.addressed.has_key?(addressed_key(node.name))
+        t = hierarchy_of(t)
+        @vars[node.name] = t
+      end
       set_type(node, t)
       observe_nil_if_read(node.name, t)
       if needs_type_filters?
@@ -17794,6 +17798,17 @@ pub class MainVisitor < TypeNodeHost
     if key
       held = ClosuredHints.active.pointer_type(key, pointer_group(var.name), held, @program)
     end
+    # A pointer to a class is to its hierarchy, as an array of it is: two of them are one type, to a variable that takes both
+    # and to a list. The local is of the hierarchy then too, for what is written through the pointer (hosted has two types that
+    # print alike, and faults where an object of a class below is written).
+    whole = hierarchy_of(held)
+    addressed = addressed_key(var.name)
+    if whole.object_id != held.object_id || whole.hierarchy?
+      ClosuredHints.note_addressed(addressed)
+      held = whole
+    end
+    # The slot is the pointer's then: of the hierarchy, or of a union that holds it.
+    merge_var_union(var.name, held) if held.hierarchy? || ClosuredHints.active.addressed.has_key?(addressed)
     ClosuredHints.note_pointer(node, PointerRead.new(key, var.name, unions, held))
     set_type(var, held)
     set_pointer_of_type(self, node, held)
@@ -17801,6 +17816,32 @@ pub class MainVisitor < TypeNodeHost
       @pointers_taken << TakenPointer.new(var.name, pointer_scope_id, node, pointer.as(PointerInstanceType))
     end
     false
+  end
+
+  # The hierarchy of a class that has classes below it, or of the class object of such, and a union with that for such a member;
+  # any other type is itself.
+  private def hierarchy_of(type : Type) : Type
+    if type.is_a?(UnionType)
+      wider = false
+      members = type.union_types.map do |member|
+        whole = hierarchy_of(member)
+        wider = true if whole.object_id != member.object_id
+        whole
+      end
+      return wider ? type_node_system(@program).type_merge(members) : type
+    end
+    if type.is_a?(MetaclassType)
+      whole = hierarchy_of(type.instance_type)
+      return whole.is_a?(VirtualType) && !type.is_a?(VirtualMetaclassType) ? whole.metaclass : type
+    end
+    named = type.is_a?(GenericClassInstanceType) ? type.generic_type : type
+    named.is_a?(ClassType) && !named.subclasses.empty? ? type_node_system(@program).virtual_type_of(type) : type
+  end
+
+  # The local *name* of the def being typed, by where the def is written, as ClosuredHints#addressed names it.
+  private def addressed_key(name : String) : String
+    written = @current_def
+    written ? "#{written.location}:#{written.name}:#{name}" : name
   end
 
   # The local *name* of the def being typed, as ClosuredHints#pointer_type and #pointer_write name it.

@@ -1,0 +1,138 @@
+# A pointer to a local of one class and one to a local of its hierarchy are one type, and what is written through either is read
+# back by the local's name.
+@[Unsafe("takes the addresses of its own locals")]
+class Shape
+  def sides : Int32
+    3
+  end
+
+  def self.kind : String
+    "shape"
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+
+  def self.kind : String
+    "square"
+  end
+end
+
+class Bag(T)
+  def initialize(@held : T)
+  end
+
+  def count : Int32
+    1
+  end
+end
+
+class Pair(T) < Bag(T)
+  def count : Int32
+    2
+  end
+end
+
+class Kept
+  def initialize(@block : -> Int32)
+  end
+
+  def run : Int32
+    @block.call
+  end
+end
+
+def kept(&block : -> Int32) : Kept
+  Kept.new(block)
+end
+
+def some(square : Bool) : Shape
+  square ? Square.new : Shape.new
+end
+
+macro address(variable)
+  pointerof({{ variable }})
+end
+
+def swapped(shape : Shape) : Int32
+  at = pointerof(shape)
+  at.value = Square.new
+  shape.sides
+end
+
+def cleaned : Nil
+  shape = Shape.new
+  defer puts(shape.sides)
+  at = pointerof(shape)
+  at.value = Square.new
+  puts shape.sides
+end
+
+def untouched : Int32
+  shape = Shape.new
+  shape.sides
+end
+
+one = Shape.new
+two = some(true)
+at = pointerof(one)
+2.times do
+  puts at.value.sides
+  at = pointerof(two)
+end
+puts [pointerof(one), pointerof(two)].map { |to| to.value.sides }
+list = [pointerof(one)]
+list << pointerof(two)
+puts list.map { |to| to.value.sides }
+puts [address(one), address(two)].map { |to| to.value.sides }
+
+# Written through the pointer, read by name; a value given by name later is read through the pointer.
+three = Shape.new
+to = pointerof(three)
+3.times do |turn|
+  puts three.sides
+  to.value = turn == 0 ? Square.new : Shape.new
+end
+to.value = Square.new
+puts three.sides, three.is_a?(Square)
+three = Shape.new
+puts to.value.sides
+puts swapped(Shape.new), swapped(Square.new), untouched
+cleaned
+
+# A closure reads it too.
+four = Shape.new
+sides = -> { four.sides }
+block = kept { four.sides + 10 }
+into = pointerof(four)
+puts sides.call, block.run
+into.value = Square.new
+puts sides.call, block.run, four.sides
+four = Shape.new
+puts sides.call, block.run, into.value.sides
+
+# A generic class, a class object, and a pointer to a pointer.
+bag = Bag.new(1)
+pointerof(bag).value = Pair.new(2)
+puts bag.count
+kind = Shape
+pointerof(kind).value = Square
+puts kind.kind
+first = pointerof(one)
+pointerof(first).value = pointerof(two)
+puts first.value.sides
+
+# A local that may also be Nil, or takes a number later.
+five = one.sides == 0 ? nil : Shape.new
+pointerof(five).value = Square.new
+puts five ? five.sides : 0
+six = Shape.new
+held = pointerof(six)
+puts held.value.is_a?(Int64)
+six = 7_i64
+held.value = Square.new
+again = held.value
+puts again.is_a?(Shape) ? again.sides : 0

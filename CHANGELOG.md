@@ -750,6 +750,12 @@
   compiler).** With `x = 1 if k > 0`, a block or proc that reads `x`, and
   `x ||= 2` in a loop behind it, the build was refused as "not ported".
   So was a variable that a `defer` tests and a proc also closes over.
+- **A pointer to a local of a class is a pointer to its hierarchy
+  (self-hosted compiler).** In a loop or a list, `pointerof(one)` with
+  `one = Shape.new` and `pointerof(two)`, where `two` may be a `Square`,
+  were one type and `x.value.sides` called the method of `Shape` for both.
+  A `Square` may now be written through such a pointer, and is what the
+  local's name gives after it: that was refused.
 
 ### Removed
 

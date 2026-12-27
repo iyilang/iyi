@@ -1032,6 +1032,11 @@ macro_type_links_port() {
 defer_left_port() {
   prelude_port defer_left "$REPO/bench/fixtures/compile_defer_left" main.iyi
 }
+# A pointer to a local of a class is to its hierarchy. The hosted compiler has two such types, and does not build a program that
+# writes an object of a class below through one: the output here is what the program says.
+pointer_hierarchy_port() {
+  prelude_port pointer_hierarchy "$REPO/bench/fixtures/compile_pointer_hierarchy" main.iyi
+}
 # The variable of a closure is Nil too where a path left it unassigned.
 closure_unassigned_port() {
   prelude_port closure_unassigned "$REPO/bench/fixtures/compile_closure_unassigned" main.iyi
@@ -3192,6 +3197,14 @@ if defer_left_port; then
   echo "  compile_defer_left: what each cleanup left ($(tr -d '\r' < "$WORK/out_iyi_defer_left.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_defer_left diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf '3\n4\n[3, 4]\n[3, 4]\n[3, 4]\n3\n4\n3\n4\ntrue\n3\n4\n4\n3\n4\n4\n3\n13\n4\n14\n4\n3\n13\n3\n2\nsquare\n4\n4\nfalse\n4\n' > "$WORK/out_cr_pointer_hierarchy.txt"
+if pointer_hierarchy_port; then
+  echo "  compile_pointer_hierarchy: what is written through a pointer is read ($(tr -d '\r' < "$WORK/out_iyi_pointer_hierarchy.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_pointer_hierarchy diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6735,6 +6748,36 @@ mutate_compiler_source "what a block in a defer's cleanup wrote is lost to the c
       end
       @unreachable = body_unreachable' \
   -- check_port_fn defer_left_port
+mutate_compiler_source "a pointer to a local is to its class alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    whole = hierarchy_of(held)\n' \
+  $'    whole = held\n' \
+  -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a local whose address is taken is read as its class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        t = hierarchy_of(t)\n        @vars[node.name] = t\n' \
+  '' \
+  -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a pointer to a local of a generic class is to that class alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    named = type.is_a?(GenericClassInstanceType) ? type.generic_type : type\n' \
+  $'    named = type\n' \
+  -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a pointer to a class object is to that class alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      return whole.is_a?(VirtualType) && !type.is_a?(VirtualMetaclassType) ? whole.metaclass : type\n' \
+  $'      return type\n' \
+  -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a pointer to a local that may be Nil is to its class alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return wider ? type_node_system(@program).type_merge(members) : type' \
+  '      return type' \
+  -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a closure keeps a local whose address is taken as its class" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  'held << seen[1] if of_hierarchy?(seen[1]) && held.none? { |type| type.flow_name == seen[1].flow_name }' \
+  'held.size' \
+  -- check_port_fn pointer_hierarchy_port
 mutate_compiler_source "a read that finds a closure's variable unassigned does not give it Nil" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      if flow && flow.nilable? && (open = @open_reads[key]?)' \

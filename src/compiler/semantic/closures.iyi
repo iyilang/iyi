@@ -143,7 +143,15 @@ pub class ClosureBinding
         held << program.nil_type
       end
     end
+    # A local whose address is taken is read as the hierarchy of its class, which no assignment says (ClosuredHints#addressed).
+    unless ClosuredHints.active.addressed.empty?
+      @reads_seen.each { |seen| held << seen[1] if of_hierarchy?(seen[1]) && held.none? { |type| type.flow_name == seen[1].flow_name } }
+    end
     held
+  end
+
+  private def of_hierarchy?(type : Type) : Bool
+    type.is_a?(UnionType) ? type.union_types.any? { |member| member.hierarchy? } : type.hierarchy?
   end
 
   # The variable's type is the merge of its assignments the typing pass uses (program.type_merge), so a union

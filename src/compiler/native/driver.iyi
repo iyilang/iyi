@@ -971,17 +971,24 @@ end
 
 # Whether a program is built for *target*, asked before there is a module of it.
 pub def native_target?(target : Target) : Bool
+  return true if wasm_target?(target)
   target.architecture == "x86_64" ? target.linux? || target.msvc? : target.architecture == "aarch64" && target.darwin?
 end
 
-# The three targets, as a refusal names them.
+# Whether the target is a wasm32 module's, which has a back end and a linker of its own (native/wasm): a WASI command, or one
+# with no system under it (`wasm32-unknown-unknown`).
+pub def wasm_target?(target : Target) : Bool
+  target.architecture == "wasm32"
+end
+
+# The targets, as a refusal names them.
 pub def native_program_targets : String
-  "aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc"
+  "aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc, wasm32-wasi and wasm32-unknown-unknown"
 end
 
 # An IR text the compiler carries, under the triple and the data layout of the program it is linked into. The
 # texts name no target outside those two lines.
-def text_for_target_of(text : String, mod : Module) : String
+pub def text_for_target_of(text : String, mod : Module) : String
   lines = [] of String
   text.split('\n').each do |line|
     if line.starts_with?("target triple = ")

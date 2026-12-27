@@ -1,0 +1,2170 @@
+module compiler/native/wasm/body
+
+# The body of one function: its IR written as wasm instructions, by the plan of its values (plan.iyi) and the nesting of its
+# blocks (graph.iyi).
+#
+# - A narrow integer (i1, i8, i16) is an i32 with zeroes above it.
+# - An i128 is two i64, low then high. One a function returns goes through memory whose address is its first parameter, as
+#   C has it; every other result of several scalars is several results.
+# - Memory of its own (`alloca`, the values a collection must find, the arguments of a variadic call) is a frame on the
+#   shadow stack, which the global __stack_pointer ends at.
+# - Between basic blocks: "Beyond Relooper" (Ramsey 2022). A block is written inside the one that dominates it; one that more
+#   than one branch reaches stands behind the end of a `block`; a loop is a `loop` around what its header dominates.
+#   A function with a loop entered in two places has no such nesting: a `br_table` in one loop goes to each block.
+#
+# What is not written is refused by its name, never guessed: inline assembly, the thread pointer, exceptions, a dynamic
+# `alloca`, atomics and arithmetic on numbers wider than those above.
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{AsmAux, Block, CallAux, DebugLoc, GepAux, Inst, IntrinsicAux, MemAux, Op}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/function::{Function, Global}
+import compiler/native/const_expr::{reduce_const}
+import compiler/native/lower::{OverflowForm, overflow_form, plan_gep}
+import compiler/native/wasm/code::{WasmCode, WasmOp, WasmType}
+import compiler/native/wasm/object::{WasmFunction, WasmLine}
+import compiler/native/wasm/plan::{WasmAtom, WasmPlan, wasm_type}
+import compiler/native/wasm/tables::{WasmTables}
+
+# An operand that is read more than once: a local, or a constant.
+class WasmHeld
+  getter local : Int32
+  getter atom : WasmAtom
+
+  def initialize(@local : Int32, @atom : WasmAtom)
+  end
+end
+
+# The address of an access: what is pushed, and what the instruction adds to it.
+class WasmPlace
+  getter base : WasmHeld
+  getter offset : Int64
+
+  def initialize(@base : WasmHeld, @offset : Int64)
+  end
+end
+
+pub class WasmFunctionCode
+  getter error : String? = nil
+  @code : WasmCode
+  @plan : WasmPlan
+  @hidden : Int32         # 1 where the first parameter is the address of the result
+  @labels : Array(Int32)  # by block: how many labels were open when the one behind which it stands was opened
+  @loops : Array(Int32)   # by block: the same for its `loop`
+  @open : Int32 = 0       # the labels open now
+  @table : Bool = false   # blocks are reached through the table
+  @next_block : Int32 = 0 # the local that says which, then
+  @frame : Int64 = 0_i64
+  @frame_local : Int32 = -1
+  @writes_pointer : Bool = false
+  @variadic : Int64 = -1_i64 # the frame's room for a variadic call's arguments
+  @wide : Int64 = -1_i64     # and for an i128 a call gives back
+  @roots : Hash(Int32, Int64) # by local: where it is kept for the collector
+  @allocas : Hash(Inst, Int64)
+  @scratch : Array(UInt8) = [] of UInt8
+  @scratch_used : Array(Bool) = [] of Bool
+  @taken : Array(Int32) = [] of Int32 # the scratch locals of the instructions that are being written, by the order they took them
+  @lines : Array(WasmLine) = [] of WasmLine
+  @loc : DebugLoc? = nil
+  # The last `local.set`, and where it ends: what comes next may read that local at once.
+  @set_at : Int32 = -1
+  @set_end : Int32 = -1
+  @set_local : Int32 = -1
+  @compare_end : Int32 = -1 # behind the last comparison of integers
+
+  def initialize(@fn : Function, @tables : WasmTables)
+    @code = WasmCode.new
+    @hidden = @tables.returns_wide?(@fn.fn_type) ? 1 : 0
+    tables = @tables
+    @plan = WasmPlan.new(@fn, @tables.leaves, @hidden, ->(inst : Inst) { tables.calls.collects?(inst) })
+    count = @plan.graph.order.size
+    @labels = Array(Int32).new(count, -1)
+    @loops = Array(Int32).new(count, -1)
+    @roots = Hash(Int32, Int64).new
+    @allocas = Hash(Inst, Int64).new
+    @error = @plan.error
+  end
+
+  def refuse(message : String) : Nil
+    @error = message unless @error
+  end
+
+  # The function, or nil once it is refused.
+  def write : WasmFunction?
+    return nil if @error
+    plan_frame
+    return nil if @error
+    enter
+    if @plan.graph.reducible
+      tree(0)
+    else
+      through_table
+    end
+    return nil if @error
+    @code.op(WasmOp::UNREACHABLE) unless @plan.graph.order.size == 1
+    @code.op(WasmOp::END)
+    locals = @plan.locals.dup
+    @scratch.each { |type| locals << type }
+    WasmFunction.new(@tables.function(@fn), locals, @code.bytes, @code.relocs, @lines)
+  end
+
+  # ---- the frame -------------------------------------------------------------------------------------------------
+
+  private def room(size : Int64, align : Int64) : Int64
+    at = (@frame + align - 1_i64) // align * align
+    @frame = at + size
+    at
+  end
+
+  # Whether the function leaves the stack pointer as it is: nothing it does goes to code that takes room below it.
+  private def alone?(inst : Inst) : Bool
+    return false if inst.op == Op::Call || inst.op == Op::Invoke || wide?(inst.type)
+    inst.each_arg { |arg| return false if wide?(arg.type) }
+    return true unless inst.op == Op::Intrinsic
+    case inst.aux.as(IntrinsicAux).id
+    when IntrinsicId::Stacksave, IntrinsicId::Stackrestore, IntrinsicId::Frameaddress, IntrinsicId::SMulOverflow, IntrinsicId::UMulOverflow
+      false
+    else
+      true
+    end
+  end
+
+  private def plan_frame : Nil
+    layout = @tables.layout
+    alone = true
+    wide = false
+    variadic = -1_i64
+    @plan.graph.order.each do |block|
+      block.insts.each do |inst|
+        if inst.op == Op::Alloca
+          type = inst.aux.as(GepAux).source_type
+          if inst.arg_count > 0
+            count = inst.args[0]
+            return refuse("an alloca whose size is not known while compiling") unless count.is_a?(Inst) && count.op == Op::ConstInt
+            size = layout.alloc_size(type) * count.aux_int
+          else
+            size = layout.alloc_size(type)
+          end
+          align = inst.alignment > 0 ? inst.alignment : layout.abi_align(type)
+          return refuse("an alloca aligned to #{align} bytes: the stack is aligned to 16") if align > 16
+          @allocas[inst] = room(size, align.to_i64)
+          next
+        end
+        next unless @plan.live?(inst)
+        alone = false unless alone?(inst)
+        wide = true if wide?(inst.type)
+        if (inst.op == Op::Call || inst.op == Op::Invoke) && (aux = inst.aux).is_a?(CallAux) && aux.fn_type.varargs?
+          size = variadic_size(inst, aux.fn_type.param_types.size)
+          variadic = size if size > variadic
+        end
+      end
+    end
+    @variadic = room(variadic, 16_i64) if variadic >= 0_i64
+    @wide = room(16_i64, 16_i64) if wide
+    @plan.rooted.each_with_index do |yes, unit|
+      local = yes ? @plan.local_of(unit) : -1
+      next if local < 0 || @roots.has_key?(local)
+      size = wasm_type(@plan.unit_types[unit]) == WasmType::I64 ? 8_i64 : 4_i64
+      @roots[local] = room(size, size)
+    end
+    @frame = (@frame + 15_i64) // 16_i64 * 16_i64
+    @writes_pointer = @frame > 0_i64 && !alone
+    nil
+  end
+
+  private def new_local(type : UInt8) : Int32
+    @scratch << type
+    @scratch_used << true
+    @plan.param_locals + @plan.locals.size + @scratch.size - 1
+  end
+
+  # A local for the instruction that is being written.
+  private def scratch(type : UInt8) : Int32
+    @scratch.each_with_index do |have, k|
+      next if have != type || @scratch_used[k]
+      @scratch_used[k] = true
+      @taken << k
+      return @plan.param_locals + @plan.locals.size + k
+    end
+    local = new_local(type)
+    @taken << @scratch.size - 1
+    local
+  end
+
+  # Gives back what was taken since there were *kept*.
+  private def release_scratch(kept : Int32) : Nil
+    while @taken.size > kept
+      @scratch_used[@taken.pop] = false
+    end
+    nil
+  end
+
+  private def enter : Nil
+    if @frame > 0_i64
+      @frame_local = new_local(WasmType::I32)
+      check_room if @tables.calls.recursive?(@fn) || @frame >= 4096_i64 # frame-looks-at-the-room
+      @code.global(WasmOp::GLOBAL_GET, @tables.stack_pointer)
+      @code.i32(@frame)
+      @code.op(WasmOp::I32_SUB)
+      @code.local_set(@frame_local)
+      if @writes_pointer
+        @code.local_get(@frame_local)
+        @code.global(WasmOp::GLOBAL_SET, @tables.stack_pointer)
+      end
+    end
+    @fn.params.each { |param| @plan.atoms(param).each { |atom| keep(atom.unit) } }
+    nil
+  end
+
+  # Ends the program where the frame would lie in the program's data. The stack grows down to it, and nothing else would say
+  # so: the memory below the stack is there. Functions that do not look (they cannot call themselves again) have their
+  # room in what is kept free here. A task's stack lies above all this; its own guard word is looked at by the scheduler.
+  private def check_room : Nil
+    @code.global(WasmOp::GLOBAL_GET, @tables.stack_pointer)
+    @code.address(@tables.data_end, 0_i64)
+    @code.op(WasmOp::I32_SUB)
+    @code.i32(@frame + 16384_i64)
+    @code.op(WasmOp::I32_LT_U)
+    @code.op(WasmOp::IF)
+    @code.op(WasmType::EMPTY)
+    @code.call(@tables.helper("__iyi_wasm_stack_overflow"))
+    @code.op(WasmOp::UNREACHABLE)
+    @code.op(WasmOp::END)
+    nil
+  end
+
+  private def leave : Nil
+    return unless @writes_pointer
+    @code.local_get(@frame_local)
+    @code.i32(@frame)
+    @code.op(WasmOp::I32_ADD)
+    @code.global(WasmOp::GLOBAL_SET, @tables.stack_pointer)
+  end
+
+  # Writes the unit to the frame where a collection finds it, if one may come while it is needed.
+  private def keep(unit : Int32) : Nil
+    return if unit < 0 || !@plan.rooted[unit]
+    local = @plan.local_of(unit)
+    at = @roots[local]? || raise("BUG: a value the collector must find has no place")
+    @code.local_get(@frame_local)
+    @code.local_get(local)
+    wide = wasm_type(@plan.unit_types[unit]) == WasmType::I64
+    @code.op(wide ? WasmOp::I64_STORE : WasmOp::I32_STORE)
+    @code.access(wide ? 8 : 4, at)
+  end
+
+  # ---- blocks ------------------------------------------------------------------------------------------------------
+
+  private def opened(op : UInt8) : Nil
+    @code.op(op)
+    @code.op(WasmType::EMPTY)
+    @open += 1
+    nil
+  end
+
+  private def closed : Nil
+    @code.op(WasmOp::END)
+    @open -= 1
+    nil
+  end
+
+  # The block *at* and all it dominates.
+  private def tree(at : Int32) : Nil
+    return if @error
+    graph = @plan.graph
+    if graph.loop_header[at]
+      @loops[at] = @open
+      opened(WasmOp::LOOP)
+      within(at, 0)
+      closed
+    else
+      within(at, 0)
+    end
+    nil
+  end
+
+  # The block *at* inside one `block` for each it dominates that needs a label, from the *k*th on; behind its end stands that one.
+  private def within(at : Int32, k : Int32) : Nil
+    return if @error
+    labelled = @plan.graph.labelled[at]
+    if k == labelled.size
+      return body(at)
+    end
+    @labels[labelled[k]] = @open
+    opened(WasmOp::BLOCK)
+    within(at, k + 1)
+    closed
+    tree(labelled[k])
+  end
+
+  # Every block in one loop, reached by its number.
+  private def through_table : Nil
+    @table = true
+    count = @plan.graph.order.size
+    @next_block = new_local(WasmType::I32)
+    opened(WasmOp::LOOP)
+    k = count - 1
+    while k >= 0
+      @labels[k] = @open
+      opened(WasmOp::BLOCK)
+      k -= 1
+    end
+    @code.local_get(@next_block)
+    @code.op(WasmOp::BR_TABLE)
+    @code.unsigned(count.to_i64)
+    count.times { |to| @code.unsigned(to.to_i64) }
+    @code.unsigned(0_i64)
+    count.times do |to|
+      closed
+      body(to)
+      return if @error
+    end
+    closed
+  end
+
+  private def body(at : Int32) : Nil
+    block = @plan.graph.order[at]
+    block.insts.each { |inst| @plan.own_units(inst).each { |atom| keep(atom.unit) } if inst.op == Op::Phi && @plan.live?(inst) }
+    last = block.insts.size - 1
+    k = 0
+    while k < last
+      root(block.insts[k])
+      return if @error
+      k += 1
+    end
+    kept = @taken.size
+    note_line(block.insts[last])
+    terminator(at, block.insts[last])
+    release_scratch(kept)
+    nil
+  end
+
+  # One instruction where it stands.
+  private def root(inst : Inst) : Nil
+    return if inst.op == Op::Phi || !@plan.live?(inst) || @plan.inlined?(inst)
+    own = @plan.own_units(inst)
+    return if own.empty? && !@plan.acts?(inst)
+    note_line(inst)
+    kept = @taken.size
+    if own.size == 1
+      if @plan.acts?(inst) && @plan.reads[own[0].unit] == 0
+        value(inst)
+        @code.op(WasmOp::DROP)
+      else
+        value(inst)
+        take(own[0])
+      end
+    else
+      several(inst, own)
+    end
+    release_scratch(kept)
+    nil
+  end
+
+  private def note_line(inst : Inst) : Nil
+    return unless @tables.debug_lines
+    loc = inst.loc
+    return if loc.nil? || loc == @loc
+    @loc = loc
+    @lines << WasmLine.new(@code.size, loc.file, loc.line, loc.column)
+    nil
+  end
+
+  # Whether the branch from *at* to *to* writes nothing but a branch.
+  private def bare?(at : Int32, to : Block) : Bool
+    return false if @table || sets_phis?(to)
+    to.number <= at || @plan.graph.labelled_block?(to.number)
+  end
+
+  private def sets_phis?(to : Block) : Bool
+    to.insts.each do |inst|
+      return false unless inst.op == Op::Phi
+      return true if @plan.live?(inst)
+    end
+    false
+  end
+
+  # How many labels out the block's is, for a branch from the block *at*.
+  private def depth(at : Int32, to : Int32) : Int32
+    label = @table ? 0 : (to <= at ? @loops[to] : @labels[to])
+    raise "BUG: a branch to a block with no label" if label < 0
+    @open - 1 - label
+  end
+
+  # Goes from the block *at* to *to*: what its phis take from here, then the branch, or the block itself where it stands here.
+  private def go(at : Int32, to : Block) : Nil
+    set_phis(at, to)
+    if @table
+      @code.i32(to.number.to_i64)
+      @code.local_set(@next_block)
+      @code.op(WasmOp::BR)
+      @code.unsigned(depth(at, to.number).to_i64)
+    elsif to.number <= at || @plan.graph.labelled_block?(to.number)
+      @code.op(WasmOp::BR)
+      @code.unsigned(depth(at, to.number).to_i64)
+    else
+      tree(to.number)
+    end
+    nil
+  end
+
+  # All are read before any is written: one may be another's source.
+  private def set_phis(at : Int32, to : Block) : Nil
+    from = @plan.graph.order[at]
+    locals = [] of Int32
+    to.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      next unless @plan.live?(phi)
+      place = phi.targets.index(from)
+      return refuse("a phi has no value for a block that branches to it") if place.nil?
+      given = @plan.atoms(phi.args[place])
+      @plan.own_units(phi).each_with_index do |atom, k|
+        local = @plan.local_of(atom.unit)
+        next if given[k].unit >= 0 && @plan.local_of(given[k].unit) == local
+        push_atom(given[k])
+        locals << local
+      end
+    end
+    while !locals.empty?
+      set(locals.pop)
+    end
+    nil
+  end
+
+  private def terminator(at : Int32, inst : Inst) : Nil
+    case inst.op
+    when Op::Br
+      go(at, inst.targets[0])
+    when Op::Invoke
+      root(inst)
+      go(at, inst.targets[0])
+    when Op::CondBr
+      branch(at, inst)
+    when Op::Switch
+      switch(at, inst)
+    when Op::Ret
+      unless inst.arg_count == 0
+        atoms = @plan.atoms(inst.args[0])
+        if @hidden == 1
+          atoms.each_with_index do |atom, k|
+            @code.local_get(0)
+            push_atom(atom)
+            @code.op(WasmOp::I64_STORE)
+            @code.access(8, k.to_i64 * 8_i64)
+          end
+        else
+          atoms.each { |atom| push_atom(atom) }
+        end
+      end
+      leave
+      @code.op(WasmOp::RETURN)
+    when Op::Unreachable
+      @code.op(WasmOp::UNREACHABLE)
+    else
+      refuse("#{inst.op} is not written for wasm32")
+    end
+    nil
+  end
+
+  private def branch(at : Int32, inst : Inst) : Nil
+    yes = inst.targets[0]
+    no = inst.targets[1]
+    push(inst.args[0])
+    if yes == no
+      @code.op(WasmOp::DROP)
+      return go(at, yes)
+    end
+    if bare?(at, yes)
+      @code.op(WasmOp::BR_IF)
+      @code.unsigned(depth(at, yes.number).to_i64)
+      return go(at, no)
+    end
+    if bare?(at, no)
+      negate
+      @code.op(WasmOp::BR_IF)
+      @code.unsigned(depth(at, no.number).to_i64)
+      return go(at, yes)
+    end
+    opened(WasmOp::IF)
+    go(at, yes)
+    # A block that ends in a branch needs no `else`: what follows runs only where the condition does not hold.
+    closed
+    go(at, no)
+  end
+
+  # Turns the condition on the stack around.
+  private def negate : Nil
+    if @compare_end == @code.size
+      last = @code.bytes[@code.size - 1]
+      turned = case last
+               when WasmOp::I32_EQ   then WasmOp::I32_NE
+               when WasmOp::I32_NE   then WasmOp::I32_EQ
+               when WasmOp::I32_LT_S then WasmOp::I32_GE_S
+               when WasmOp::I32_LT_U then WasmOp::I32_GE_U
+               when WasmOp::I32_GT_S then WasmOp::I32_LE_S
+               when WasmOp::I32_GT_U then WasmOp::I32_LE_U
+               when WasmOp::I32_LE_S then WasmOp::I32_GT_S
+               when WasmOp::I32_LE_U then WasmOp::I32_GT_U
+               when WasmOp::I32_GE_S then WasmOp::I32_LT_S
+               when WasmOp::I32_GE_U then WasmOp::I32_LT_U
+               when WasmOp::I64_EQ   then WasmOp::I64_NE
+               when WasmOp::I64_NE   then WasmOp::I64_EQ
+               else                       0_u8
+               end
+      if turned != 0_u8
+        @code.bytes[@code.size - 1] = turned
+        return
+      end
+    end
+    @code.op(WasmOp::I32_EQZ)
+  end
+
+  # A switch: a `br_table` where the cases lie close together, halves by comparison where not. A case whose block takes
+  # phis goes over a label of its own, behind which they are set.
+  private def switch(at : Int32, inst : Inst) : Nil
+    value = hold(@plan.atoms(inst.args[0])[0])
+    wide = wasm_type(inst.args[0].type) == WasmType::I64
+    return refuse("a switch over #{inst.args[0].type}") if wide?(inst.args[0].type)
+    mask = wide || inst.args[0].type.bits >= 32 ? -1_i64 : (1_i64 << inst.args[0].type.bits) - 1_i64
+    otherwise = inst.targets[0]
+    edges = [] of Block # the blocks that take phis, each once
+    cases = [] of {Int64, Block}
+    inst.targets.each_with_index do |target, k|
+      edges << target if (@table || sets_phis?(target)) && !edges.includes?(target)
+      cases << {inst.cases[k - 1] & mask, target} if k > 0
+    end
+    cases.sort_in_place_by { |entry| entry[0] }
+    first = @open
+    edges.each { |_| opened(WasmOp::BLOCK) }
+    choose(at, value, wide, cases, 0, cases.size, otherwise, edges, first)
+    k = edges.size - 1
+    while k >= 0
+      closed
+      go(at, edges[k])
+      k -= 1
+    end
+    nil
+  end
+
+  # The labels out to where a switch goes for *target*: its own, or the one behind which its phis are set.
+  private def case_depth(at : Int32, target : Block, edges : Array(Block), first : Int32) : Int64
+    if place = edges.index(target)
+      return (@open - 1 - (first + place)).to_i64
+    end
+    depth(at, target.number).to_i64
+  end
+
+  private def choose(at : Int32, value : WasmHeld, wide : Bool, cases : Array({Int64, Block}), low : Int32, high : Int32, otherwise : Block, edges : Array(Block), first : Int32) : Nil
+    count = high - low
+    if count > 3
+      least = cases[low][0]
+      span = cases[high - 1][0] - least
+      if span >= 0_i64 && span < 4_i64 * count.to_i64 + 16_i64 # table-where-close
+        # Counted from the least case, whatever lies outside is past the table's end.
+        push_held(value)
+        if wide
+          @code.i64(least)
+          @code.op(WasmOp::I64_SUB)
+          behind = scratch(WasmType::I64)
+          @code.local_tee(behind)
+          @code.i64(span)
+          @code.op(WasmOp::I64_GT_U)
+          @code.op(WasmOp::BR_IF)
+          @code.unsigned(case_depth(at, otherwise, edges, first))
+          @code.local_get(behind)
+          @code.op(WasmOp::I32_WRAP_I64)
+        elsif least != 0_i64
+          @code.i32(least)
+          @code.op(WasmOp::I32_SUB)
+        end
+        @code.op(WasmOp::BR_TABLE)
+        @code.unsigned(span + 1_i64)
+        k = low
+        n = 0_i64
+        while n <= span
+          if cases[k][0] == least + n
+            @code.unsigned(case_depth(at, cases[k][1], edges, first))
+            k += 1
+          else
+            @code.unsigned(case_depth(at, otherwise, edges, first))
+          end
+          n += 1_i64
+        end
+        @code.unsigned(case_depth(at, otherwise, edges, first))
+        return
+      end
+      middle = low + count // 2
+      push_held(value)
+      constant(cases[middle][0], wide)
+      @code.op(wide ? WasmOp::I64_LT_S : WasmOp::I32_LT_S)
+      opened(WasmOp::IF)
+      choose(at, value, wide, cases, low, middle, otherwise, edges, first)
+      closed
+      return choose(at, value, wide, cases, middle, high, otherwise, edges, first)
+    end
+    k = low
+    while k < high
+      push_held(value)
+      constant(cases[k][0], wide)
+      @code.op(wide ? WasmOp::I64_EQ : WasmOp::I32_EQ)
+      @code.op(WasmOp::BR_IF)
+      @code.unsigned(case_depth(at, cases[k][1], edges, first))
+      k += 1
+    end
+    @code.op(WasmOp::BR)
+    @code.unsigned(case_depth(at, otherwise, edges, first))
+    nil
+  end
+
+  # ---- operands ----------------------------------------------------------------------------------------------------
+
+  private def wide?(type : IrType) : Bool
+    type.int? && type.bits > 64
+  end
+
+  private def constant(value : Int64, wide : Bool) : Nil
+    wide ? @code.i64(value) : @code.i32(value)
+  end
+
+  private def set(local : Int32) : Nil
+    @set_at = @code.size
+    @code.local_set(local)
+    @set_end = @code.size
+    @set_local = local
+    nil
+  end
+
+  # Takes the value on the stack as the unit's.
+  private def take(atom : WasmAtom) : Nil
+    set(@plan.local_of(atom.unit))
+    keep(atom.unit)
+  end
+
+  # An operand of one scalar.
+  private def push(value : Value) : Nil
+    push_atom(@plan.atoms(value)[0])
+  end
+
+  private def push_atom(atom : WasmAtom) : Nil
+    unit = atom.unit
+    return push_constant(atom) if unit < 0
+    if inst = @plan.written_in[unit]
+      return value(inst)
+    end
+    local = @plan.local_of(unit)
+    if local == @set_local && @set_end == @code.size
+      # Set just now: it is still on the stack, if this is the only place that reads it, or a copy of it is.
+      if @plan.reads[unit] == 1
+        @code.cut(@set_at)
+      else
+        @code.bytes[@set_at] = WasmOp::LOCAL_TEE
+      end
+      @set_end = -1
+      return
+    end
+    @code.local_get(local)
+  end
+
+  private def push_constant(atom : WasmAtom) : Nil
+    value = atom.constant
+    return zero(atom.type) if value.nil?
+    if value.is_a?(Function)
+      return @code.function_address(@tables.function(value))
+    end
+    if value.is_a?(Global)
+      return @code.address(@tables.data(value), 0_i64)
+    end
+    return refuse("an operand that is no constant and no value of the function") unless value.is_a?(Inst)
+    case value.op
+    when Op::Alloca
+      @code.local_get(@frame_local)
+      at = @allocas[value]
+      if at != 0_i64
+        @code.i32(at)
+        @code.op(WasmOp::I32_ADD)
+      end
+    when Op::ConstInt
+      type = atom.type
+      if value.type.bits > 64
+        @code.i64(value.int_words(value.type.bits)[atom.word])
+      elsif type.bits == 64
+        @code.i64(value.aux_int)
+      else
+        @code.i32(narrowed(value.aux_int, type.bits))
+      end
+    when Op::ConstFloat
+      @code.float(value.aux_int, atom.type.double?)
+    when Op::ConstExpr, Op::GlobalAddr, Op::FunctionAddr
+      reduced = reduce_const(@tables.layout, value)
+      return refuse(reduced) if reduced.is_a?(String)
+      wide = wasm_type(atom.type) == WasmType::I64
+      base = reduced.base
+      if base.nil?
+        return wide ? @code.i64(reduced.offset) : @code.i32(narrowed(reduced.offset, atom.type.pointer? ? 32 : atom.type.bits))
+      end
+      if base.is_a?(Function)
+        return refuse("an address #{reduced.offset} bytes into a function") if reduced.offset != 0_i64
+        @code.function_address(@tables.function(base))
+      else
+        @code.address(@tables.data(base.as(Global)), reduced.offset)
+      end
+      @code.op(WasmOp::I64_EXTEND_I32_U) if wide
+    else
+      refuse("a constant of #{value.op}")
+    end
+    nil
+  end
+
+  private def narrowed(value : Int64, bits : Int32) : Int64
+    bits >= 32 ? value : value & ((1_i64 << bits) - 1_i64)
+  end
+
+  private def zero(type : IrType) : Nil
+    case wasm_type(type)
+    when WasmType::I64 then @code.i64(0_i64)
+    when WasmType::F32 then @code.float(0_i64, false)
+    when WasmType::F64 then @code.float(0_i64, true)
+    when WasmType::V128
+      @code.simd(12)
+      16.times { @code.op(0_u8) }
+    else
+      @code.i32(0_i64)
+    end
+    nil
+  end
+
+  # An operand of a signed operation: a narrow one with its sign above it.
+  private def push_signed(value : Value) : Nil
+    push(value)
+    extend_sign(value.type.bits)
+  end
+
+  private def extend_sign(bits : Int32) : Nil
+    case bits
+    when 8  then @code.op(WasmOp::I32_EXTEND8_S)
+    when 16 then @code.op(WasmOp::I32_EXTEND16_S)
+    when 1
+      @code.i32(31_i64)
+      @code.op(WasmOp::I32_SHL)
+      @code.i32(31_i64)
+      @code.op(WasmOp::I32_SHR_S)
+    else
+    end
+    nil
+  end
+
+  private def clear_above(bits : Int32) : Nil
+    return if bits >= 32
+    @code.i32((1_i64 << bits) - 1_i64)
+    @code.op(WasmOp::I32_AND)
+  end
+
+  # Makes an operand one that can be read again: what is written where it is read goes to a local first.
+  private def hold(atom : WasmAtom) : WasmHeld
+    unit = atom.unit
+    return WasmHeld.new(-1, atom) if unit < 0
+    if @plan.written_in[unit]
+      push_atom(atom)
+      return held(atom.type)
+    end
+    WasmHeld.new(@plan.local_of(unit), atom)
+  end
+
+  # Takes the value on the stack into a local of the instruction's own.
+  private def held(type : IrType) : WasmHeld
+    local = scratch(wasm_type(type))
+    @code.local_set(local)
+    WasmHeld.new(local, WasmAtom.new(-1, type))
+  end
+
+  private def push_held(held : WasmHeld) : Nil
+    held.local >= 0 ? @code.local_get(held.local) : push_constant(held.atom)
+  end
+
+  # The integer constant an operand is, or nil.
+  private def number(value : Value) : Int64?
+    return nil unless value.is_a?(Inst) && value.type.int? && value.type.bits <= 64
+    return 0_i64 if value.op == Op::ConstNull || value.op == Op::ConstZero
+    value.op == Op::ConstInt ? value.aux_int : nil
+  end
+
+  # ---- addresses ---------------------------------------------------------------------------------------------------
+
+  # What the address is made of. An offset that is added here and not in the instruction would go around at 2^32; one of an
+  # `inbounds` address does not get there.
+  private def address_parts(value : Value) : {WasmAtom, Int64}
+    atom = @plan.atoms(value)[0]
+    offset = 0_i64
+    while atom.unit >= 0 && (inst = @plan.written_in[atom.unit]) && inst.op == Op::Gep && inst.aux.as(GepAux).inbounds
+      plan = plan_gep(@tables.layout, inst.aux.as(GepAux).source_type, inst.args)
+      break if plan.is_a?(String) || !plan.terms.empty? || plan.const_off < 0_i64
+      offset += plan.const_off
+      atom = @plan.atoms(inst.args[0])[0]
+    end
+    {atom, offset}
+  end
+
+  # Pushes the address of an access and answers what the instruction is to add.
+  private def push_address(value : Value) : Int64
+    parts = address_parts(value)
+    base = parts[0].constant
+    if parts[0].unit < 0 && base.is_a?(Inst) && base.op == Op::Alloca
+      @code.local_get(@frame_local)
+      return parts[1] + @allocas[base]
+    end
+    push_atom(parts[0])
+    parts[1]
+  end
+
+  private def hold_address(value : Value) : WasmPlace
+    parts = address_parts(value)
+    base = parts[0].constant
+    if parts[0].unit < 0 && base.is_a?(Inst) && base.op == Op::Alloca
+      return WasmPlace.new(WasmHeld.new(@frame_local, parts[0]), parts[1] + @allocas[base])
+    end
+    WasmPlace.new(hold(parts[0]), parts[1])
+  end
+
+  private def load_scalar(type : IrType, align : Int32, offset : Int64) : Nil
+    if type.vector?
+      @code.simd(0)
+      return @code.access(align > 0 && align < 16 ? align : 16, offset)
+    end
+    size = @tables.layout.store_size(type).to_i32
+    op = if type.pointer?
+           WasmOp::I32_LOAD
+         elsif type.float?
+           type.double? ? WasmOp::F64_LOAD : WasmOp::F32_LOAD
+         else
+           case size
+           when 1 then WasmOp::I32_LOAD8_U
+           when 2 then WasmOp::I32_LOAD16_U
+           when 4 then WasmOp::I32_LOAD
+           else        WasmOp::I64_LOAD
+           end
+         end
+    @code.op(op)
+    @code.access(align > 0 && align < size ? align : size, offset)
+  end
+
+  private def store_scalar(type : IrType, align : Int32, offset : Int64) : Nil
+    if type.vector?
+      @code.simd(11)
+      return @code.access(align > 0 && align < 16 ? align : 16, offset)
+    end
+    size = @tables.layout.store_size(type).to_i32
+    op = if type.pointer?
+           WasmOp::I32_STORE
+         elsif type.float?
+           type.double? ? WasmOp::F64_STORE : WasmOp::F32_STORE
+         else
+           case size
+           when 1 then WasmOp::I32_STORE8
+           when 2 then WasmOp::I32_STORE16
+           when 4 then WasmOp::I32_STORE
+           else        WasmOp::I64_STORE
+           end
+         end
+    @code.op(op)
+    @code.access(align > 0 && align < size ? align : size, offset)
+  end
+
+  private def store(inst : Inst) : Nil
+    atoms = @plan.atoms(inst.args[0])
+    if atoms.size > 1 && (loaded = @plan.written_in_whole(atoms))
+      return copy(inst.args[1], loaded.args[0], @tables.layout.store_size(loaded.type))
+    end
+    leaves = @tables.leaves.of(inst.args[0].type)
+    if atoms.size == 1
+      offset = push_address(inst.args[1])
+      push_atom(atoms[0])
+      return store_scalar(leaves[0][1], inst.alignment, offset)
+    end
+    return if atoms.empty?
+    place = hold_address(inst.args[1])
+    atoms.each_with_index do |atom, k|
+      push_held(place.base)
+      push_atom(atom)
+      store_scalar(leaves[k][1], inst.alignment, place.offset + leaves[k][0])
+    end
+    nil
+  end
+
+  # Copies *size* bytes: all are read before any is written, so the two may overlap.
+  private def copy(to : Value, from : Value, size : Int64) : Nil
+    return if size == 0_i64
+    if size > 64_i64
+      push(to)
+      push(from)
+      @code.i32(size)
+      return memory_copy
+    end
+    target = hold_address(to)
+    source = hold_address(from)
+    parts = pieces(size)
+    parts.each do |part|
+      push_held(target.base)
+      push_held(source.base)
+      @code.op(part[1] == 8 ? WasmOp::I64_LOAD : (part[1] == 4 ? WasmOp::I32_LOAD : (part[1] == 2 ? WasmOp::I32_LOAD16_U : WasmOp::I32_LOAD8_U)))
+      @code.access(1, source.offset + part[0])
+    end
+    k = parts.size - 1
+    while k >= 0
+      put_piece(parts[k][1], target.offset + parts[k][0])
+      k -= 1
+    end
+    nil
+  end
+
+  private def put_piece(size : Int32, offset : Int64) : Nil
+    @code.op(size == 8 ? WasmOp::I64_STORE : (size == 4 ? WasmOp::I32_STORE : (size == 2 ? WasmOp::I32_STORE16 : WasmOp::I32_STORE8)))
+    @code.access(1, offset)
+  end
+
+  # *size* bytes as accesses of 8, 4, 2 and 1: the offset and the size of each.
+  private def pieces(size : Int64) : Array({Int64, Int32})
+    found = [] of {Int64, Int32}
+    at = 0_i64
+    while at < size
+      left = size - at
+      part = left >= 8_i64 ? 8 : (left >= 4_i64 ? 4 : (left >= 2_i64 ? 2 : 1))
+      found << {at, part}
+      at += part.to_i64
+    end
+    found
+  end
+
+  private def memory_copy : Nil
+    @code.misc(10)
+    @code.op(0_u8)
+    @code.op(0_u8)
+  end
+
+  # An operand as a number of bytes.
+  private def push_size(value : Value) : Nil
+    push(value)
+    @code.op(WasmOp::I32_WRAP_I64) if wasm_type(value.type) == WasmType::I64
+    nil
+  end
+
+  private def gep(inst : Inst) : Nil
+    aux = inst.aux.as(GepAux)
+    plan = plan_gep(@tables.layout, aux.source_type, inst.args)
+    return refuse(plan) if plan.is_a?(String)
+    push(inst.args[0])
+    plan.terms.each do |term|
+      push_index(inst.args[term[0]])
+      stride = term[1]
+      if stride != 1_i64
+        shift = 0
+        while (1_i64 << shift) < stride
+          shift += 1
+        end
+        power = (1_i64 << shift) == stride
+        @code.i32(power ? shift.to_i64 : stride)
+        @code.op(power ? WasmOp::I32_SHL : WasmOp::I32_MUL)
+      end
+      @code.op(WasmOp::I32_ADD)
+    end
+    if plan.const_off != 0_i64
+      @code.i32(plan.const_off)
+      @code.op(WasmOp::I32_ADD)
+    end
+    nil
+  end
+
+  # The low 32 bits of an index: addresses go around at 2^32, so its sign is in them.
+  private def push_index(value : Value) : Nil
+    bits = value.type.bits
+    return push_signed(value) if bits <= 32
+    unit = @plan.atoms(value)[0].unit
+    made = unit >= 0 ? @plan.written_in[unit] : nil
+    if made && made.op == Op::SExt
+      return push_signed(made.args[0])
+    elsif made && made.op == Op::ZExt
+      return push(made.args[0])
+    elsif constant = number(value)
+      return @code.i32(constant)
+    end
+    push(value)
+    @code.op(WasmOp::I32_WRAP_I64)
+  end
+
+  # ---- instructions of one scalar ------------------------------------------------------------------------------------
+
+  # Pushes what the instruction computes.
+  private def value(inst : Inst) : Nil
+    case inst.op
+    when Op::Add, Op::Sub, Op::Mul, Op::And, Op::Or, Op::Xor, Op::Shl, Op::LShr, Op::AShr, Op::SDiv, Op::UDiv, Op::SRem, Op::URem
+      inst.type.vector? ? vector(inst) : integer(inst)
+    when Op::FAdd, Op::FSub, Op::FMul, Op::FDiv
+      push(inst.args[0])
+      push(inst.args[1])
+      op = inst.op == Op::FAdd ? WasmOp::F32_ADD : (inst.op == Op::FSub ? WasmOp::F32_SUB : (inst.op == Op::FMul ? WasmOp::F32_MUL : WasmOp::F32_DIV))
+      float_op(op, inst.type)
+    when Op::FNeg
+      push(inst.args[0])
+      float_op(WasmOp::F32_NEG, inst.type)
+    when Op::ICmp
+      compare(inst)
+    when Op::FCmp
+      compare_floats(inst)
+    when Op::Trunc, Op::ZExt, Op::SExt, Op::FPTrunc, Op::FPExt, Op::FPToSI, Op::FPToUI, Op::SIToFP, Op::UIToFP, Op::PtrToInt, Op::IntToPtr, Op::BitCast
+      convert(inst)
+    when Op::Select
+      push(inst.args[1])
+      push(inst.args[2])
+      push(inst.args[0])
+      @code.op(WasmOp::SELECT)
+    when Op::Load
+      offset = push_address(inst.args[0])
+      load_scalar(@tables.leaves.of(inst.type)[0][1], inst.alignment, offset)
+    when Op::Gep
+      gep(inst)
+    when Op::ThreadLocalAddr
+      push(inst.args[0])
+    when Op::Call, Op::Invoke
+      call(inst)
+    when Op::Intrinsic
+      intrinsic(inst)
+    when Op::AtomicRmw
+      exchange(inst)
+    when Op::ExtractValue
+      push(inst.args[0])
+      @code.simd(29)
+      @code.op(inst.aux_int == 0_i64 ? 0_u8 : 1_u8)
+    when Op::Splat
+      push(inst.args[0])
+      @code.simd(18)
+    else
+      refuse("#{inst.op} is not written for wasm32")
+    end
+    nil
+  end
+
+  private def float_op(op : UInt8, type : IrType) : Nil
+    @code.op(type.double? ? op + WasmOp::F64_OVER_F32 : op)
+  end
+
+  private def integer(inst : Inst) : Nil
+    type = inst.type
+    wide = type.bits == 64
+    signed = inst.op == Op::SDiv || inst.op == Op::SRem || inst.op == Op::AShr
+    signed ? push_signed(inst.args[0]) : push(inst.args[0])
+    if inst.op == Op::Shl || inst.op == Op::LShr || inst.op == Op::AShr
+      push(inst.args[1])
+    else
+      signed ? push_signed(inst.args[1]) : push(inst.args[1])
+    end
+    op = case inst.op
+         when Op::Add  then WasmOp::I32_ADD
+         when Op::Sub  then WasmOp::I32_SUB
+         when Op::Mul  then WasmOp::I32_MUL
+         when Op::SDiv then WasmOp::I32_DIV_S
+         when Op::UDiv then WasmOp::I32_DIV_U
+         when Op::SRem then WasmOp::I32_REM_S
+         when Op::URem then WasmOp::I32_REM_U
+         when Op::And  then WasmOp::I32_AND
+         when Op::Or   then WasmOp::I32_OR
+         when Op::Xor  then WasmOp::I32_XOR
+         when Op::Shl  then WasmOp::I32_SHL
+         when Op::AShr then WasmOp::I32_SHR_S
+         else               WasmOp::I32_SHR_U
+         end
+    @code.op(wide ? op + 18_u8 : op) # i64's are 18 above i32's
+    # These leave ones above a narrow integer; the others keep the zeroes.
+    unless inst.op == Op::UDiv || inst.op == Op::URem || inst.op == Op::And || inst.op == Op::Or || inst.op == Op::Xor || inst.op == Op::LShr
+      clear_above(type.bits) # narrow-kept-clean
+    end
+    nil
+  end
+
+  private def vector(inst : Inst) : Nil
+    push(inst.args[0])
+    if inst.op == Op::Shl || inst.op == Op::LShr
+      # One count for both lanes, an i32.
+      count = inst.args[1]
+      return refuse("a shift of a vector by another") unless count.is_a?(Inst) && count.op == Op::Splat
+      push(count.args[0])
+      @code.op(WasmOp::I32_WRAP_I64)
+      return @code.simd(inst.op == Op::Shl ? 203 : 205)
+    end
+    push(inst.args[1])
+    case inst.op
+    when Op::And then @code.simd(78)
+    when Op::Or  then @code.simd(80)
+    when Op::Xor then @code.simd(81)
+    when Op::Add then @code.simd(206)
+    when Op::Sub then @code.simd(209)
+    when Op::Mul then @code.simd(213)
+    else
+      refuse("#{inst.op} of a vector")
+    end
+    nil
+  end
+
+  private def compare(inst : Inst) : Nil
+    predicate = inst.aux_int
+    type = inst.args[0].type
+    return compare_wide(inst) if wide?(type)
+    wide = wasm_type(type) == WasmType::I64
+    signed = predicate >= 6_i64
+    if (predicate == 0_i64 || predicate == 1_i64) && (inst.args[1].is_a?(Inst) && (inst.args[1].as(Inst).op == Op::ConstNull || number(inst.args[1]) == 0_i64))
+      push(inst.args[0])
+      if predicate == 0_i64
+        @code.op(wide ? WasmOp::I64_EQZ : WasmOp::I32_EQZ)
+      else
+        constant(0_i64, wide)
+        @code.op(wide ? WasmOp::I64_NE : WasmOp::I32_NE)
+        @compare_end = @code.size
+      end
+      return
+    end
+    signed && type.int? ? push_signed(inst.args[0]) : push(inst.args[0])
+    signed && type.int? ? push_signed(inst.args[1]) : push(inst.args[1])
+    @code.op(comparison(predicate, wide))
+    @compare_end = @code.size
+    nil
+  end
+
+  private def comparison(predicate : Int64, wide : Bool) : UInt8
+    op = case predicate
+         when 0_i64 then WasmOp::I32_EQ
+         when 1_i64 then WasmOp::I32_NE
+         when 2_i64 then WasmOp::I32_GT_U
+         when 3_i64 then WasmOp::I32_GE_U
+         when 4_i64 then WasmOp::I32_LT_U
+         when 5_i64 then WasmOp::I32_LE_U
+         when 6_i64 then WasmOp::I32_GT_S
+         when 7_i64 then WasmOp::I32_GE_S
+         when 8_i64 then WasmOp::I32_LT_S
+         else            WasmOp::I32_LE_S
+         end
+    wide ? op + 11_u8 : op
+  end
+
+  private def compare_wide(inst : Inst) : Nil
+    return refuse("a comparison of #{inst.args[0].type}") if inst.args[0].type.bits != 128
+    a = @plan.atoms(inst.args[0]).map { |atom| hold(atom) }
+    b = @plan.atoms(inst.args[1]).map { |atom| hold(atom) }
+    predicate = inst.aux_int
+    if predicate < 2_i64
+      push_held(a[0])
+      push_held(b[0])
+      @code.op(WasmOp::I64_XOR)
+      push_held(a[1])
+      push_held(b[1])
+      @code.op(WasmOp::I64_XOR)
+      @code.op(WasmOp::I64_OR)
+      @code.op(WasmOp::I64_EQZ)
+      @code.op(WasmOp::I32_EQZ) if predicate == 1_i64
+      return
+    end
+    # The low halves decide, as unsigned numbers, where the high ones are the same.
+    push_held(a[0])
+    push_held(b[0])
+    @code.op(comparison(predicate >= 6_i64 ? predicate - 4_i64 : predicate, true))
+    push_held(a[1])
+    push_held(b[1])
+    @code.op(comparison(predicate, true))
+    push_held(a[1])
+    push_held(b[1])
+    @code.op(WasmOp::I64_EQ)
+    @code.op(WasmOp::SELECT)
+  end
+
+  # wasm's comparisons are the ordered ones, and `ne`, which holds of a NaN. The rest are made of those.
+  private def compare_floats(inst : Inst) : Nil
+    double = inst.args[0].type.double?
+    plain = case inst.aux_int
+            when  1_i64 then WasmOp::F32_EQ
+            when  2_i64 then WasmOp::F32_GT
+            when  3_i64 then WasmOp::F32_GE
+            when  4_i64 then WasmOp::F32_LT
+            when  5_i64 then WasmOp::F32_LE
+            when 13_i64 then WasmOp::F32_NE
+            when  9_i64 then WasmOp::F32_LE # unordered or greater: not (less or equal)
+            when 10_i64 then WasmOp::F32_LT
+            when 11_i64 then WasmOp::F32_GE
+            when 12_i64 then WasmOp::F32_GT
+            else             0_u8
+            end
+    unless plain == 0_u8
+      push(inst.args[0])
+      push(inst.args[1])
+      @code.op(double ? plain + 6_u8 : plain)
+      @code.op(WasmOp::I32_EQZ) if inst.aux_int >= 9_i64 && inst.aux_int <= 12_i64 # unordered-is-the-opposite
+      return
+    end
+    if inst.aux_int == 0_i64 || inst.aux_int == 15_i64
+      return @code.i32(inst.aux_int == 0_i64 ? 0_i64 : 1_i64)
+    end
+    a = hold(@plan.atoms(inst.args[0])[0])
+    b = hold(@plan.atoms(inst.args[1])[0])
+    two = ->(x : WasmHeld, y : WasmHeld, op : UInt8) {
+      push_held(x)
+      push_held(y)
+      @code.op(double ? op + 6_u8 : op)
+    }
+    case inst.aux_int
+    when 6_i64, 8_i64 # ordered and not equal; its opposite, unordered or equal
+      two.call(a, b, WasmOp::F32_LT)
+      two.call(a, b, WasmOp::F32_GT)
+      @code.op(WasmOp::I32_OR)
+      @code.op(WasmOp::I32_EQZ) if inst.aux_int == 8_i64
+    when 7_i64
+      two.call(a, a, WasmOp::F32_EQ)
+      two.call(b, b, WasmOp::F32_EQ)
+      @code.op(WasmOp::I32_AND)
+    else
+      two.call(a, a, WasmOp::F32_NE)
+      two.call(b, b, WasmOp::F32_NE)
+      @code.op(WasmOp::I32_OR)
+    end
+    nil
+  end
+
+  private def convert(inst : Inst) : Nil
+    from = inst.args[0].type
+    to = inst.type
+    case inst.op
+    when Op::Trunc
+      push(inst.args[0])
+      @code.op(WasmOp::I32_WRAP_I64) if wasm_type(@tables.leaves.of(from)[0][1]) == WasmType::I64
+      clear_above(to.bits)
+    when Op::ZExt
+      push(inst.args[0])
+      @code.op(WasmOp::I64_EXTEND_I32_U)
+    when Op::SExt
+      push_signed(inst.args[0])
+      if to.bits == 64
+        @code.op(WasmOp::I64_EXTEND_I32_S)
+      else
+        clear_above(to.bits)
+      end
+    when Op::PtrToInt
+      push(inst.args[0])
+      to.bits == 64 ? @code.op(WasmOp::I64_EXTEND_I32_U) : clear_above(to.bits)
+    when Op::IntToPtr
+      push(inst.args[0])
+      @code.op(WasmOp::I32_WRAP_I64)
+    when Op::FPTrunc
+      push(inst.args[0])
+      @code.op(WasmOp::F32_DEMOTE_F64)
+    when Op::FPExt
+      push(inst.args[0])
+      @code.op(WasmOp::F64_PROMOTE_F32)
+    when Op::FPToSI, Op::FPToUI
+      push(inst.args[0])
+      saturate(from, to, inst.op == Op::FPToSI)
+      clear_above(to.bits)
+    when Op::SIToFP, Op::UIToFP
+      signed = inst.op == Op::SIToFP
+      if wide?(from)
+        @plan.atoms(inst.args[0]).each { |atom| push_atom(atom) }
+        name = to.double? ? (signed ? "__iyi_native_floattidf" : "__iyi_native_floatuntidf") : (signed ? "__iyi_native_floattisf" : "__iyi_native_floatuntisf")
+        return @code.call(@tables.helper(name))
+      end
+      signed ? push_signed(inst.args[0]) : push(inst.args[0])
+      op = to.double? ? WasmOp::F64_CONVERT_I32_S : WasmOp::F32_CONVERT_I32_S
+      op += 2_u8 if from.bits == 64
+      op += 1_u8 unless signed
+      @code.op(op)
+    when Op::BitCast
+      push(inst.args[0])
+      if from.float? && to.int?
+        @code.op(from.double? ? WasmOp::I64_REINTERPRET_F64 : WasmOp::I32_REINTERPRET_F32)
+      elsif from.int? && to.float?
+        @code.op(to.double? ? WasmOp::F64_REINTERPRET_I64 : WasmOp::F32_REINTERPRET_I32)
+      else
+        refuse("a bitcast from #{from} to #{to}")
+      end
+    else
+      refuse("#{inst.op} is not written for wasm32")
+    end
+    nil
+  end
+
+  # The nearest integer towards zero that the i32 or i64 of *to* holds, 0 for a NaN.
+  private def saturate(from : IrType, to : IrType, signed : Bool) : Nil
+    code = to.bits == 64 ? 4 : 0
+    code += 2 if from.double?
+    code += 1 unless signed
+    @code.misc(code)
+  end
+
+  # ---- instructions of several scalars -------------------------------------------------------------------------------
+
+  private def several(inst : Inst, own : Array(WasmAtom)) : Nil
+    case inst.op
+    when Op::Store
+      store(inst)
+    when Op::Load
+      place = hold_address(inst.args[0])
+      leaves = @tables.leaves.of(inst.type)
+      own.each_with_index do |atom, k|
+        push_held(place.base)
+        load_scalar(leaves[k][1], inst.alignment, place.offset + leaves[k][0])
+        take(atom)
+      end
+    when Op::Select
+      condition = hold(@plan.atoms(inst.args[0])[0])
+      yes = @plan.atoms(inst.args[1])
+      no = @plan.atoms(inst.args[2])
+      own.each_with_index do |atom, k|
+        push_atom(yes[k])
+        push_atom(no[k])
+        push_held(condition)
+        @code.op(WasmOp::SELECT)
+        take(atom)
+      end
+    when Op::Call, Op::Invoke
+      call(inst)
+      if wide?(inst.type)
+        take_wide(own)
+      else
+        k = own.size - 1
+        while k >= 0
+          @code.local_set(@plan.local_of(own[k].unit))
+          k -= 1
+        end
+        own.each { |atom| keep(atom.unit) }
+      end
+    when Op::CmpXchg
+      swap_if(inst, own)
+    when Op::Intrinsic
+      several_intrinsic(inst, own)
+    else
+      if inst.type.vector?
+        lanes(inst, own)
+      elsif inst.type.int? && inst.type.bits == 128
+        wide(inst, own)
+      elsif wide?(inst.type) && (inst.op == Op::ZExt || inst.op == Op::SExt)
+        extend_wide(inst, own)
+      else
+        refuse("#{inst.op} of #{inst.type} is not written for wasm32")
+      end
+    end
+    nil
+  end
+
+  # Takes an i128 a call has written to the frame.
+  private def take_wide(own : Array(WasmAtom)) : Nil
+    own.each_with_index do |atom, k|
+      @code.local_get(@frame_local)
+      @code.op(WasmOp::I64_LOAD)
+      @code.access(8, @wide + k.to_i64 * 8_i64)
+      take(atom)
+    end
+    nil
+  end
+
+  private def push_frame(at : Int64) : Nil
+    raise "BUG: no room in the frame was planned for a call" if at < 0_i64
+    @code.local_get(@frame_local)
+    return if at == 0_i64
+    @code.i32(at)
+    @code.op(WasmOp::I32_ADD)
+  end
+
+  private def lanes(inst : Inst, own : Array(WasmAtom)) : Nil
+    a = @plan.atoms(inst.args[0])
+    b = @plan.atoms(inst.args[1])
+    op = case inst.op
+         when Op::And  then WasmOp::I64_AND
+         when Op::Or   then WasmOp::I64_OR
+         when Op::Xor  then WasmOp::I64_XOR
+         when Op::Add  then WasmOp::I64_ADD
+         when Op::Sub  then WasmOp::I64_SUB
+         when Op::Mul  then WasmOp::I64_MUL
+         when Op::Shl  then WasmOp::I64_SHL
+         when Op::LShr then WasmOp::I64_SHR_U
+         else               0_u8
+         end
+    return refuse("#{inst.op} of a vector") if op == 0_u8
+    own.each_with_index do |atom, k|
+      push_atom(a[k])
+      push_atom(b[k])
+      @code.op(op)
+      take(atom)
+    end
+    nil
+  end
+
+  private def extend_wide(inst : Inst, own : Array(WasmAtom)) : Nil
+    from = @plan.atoms(inst.args[0])
+    signed = inst.op == Op::SExt
+    if from.size == 1
+      signed ? push_signed(inst.args[0]) : push(inst.args[0])
+      unless wasm_type(inst.args[0].type) == WasmType::I64
+        @code.op(signed ? WasmOp::I64_EXTEND_I32_S : WasmOp::I64_EXTEND_I32_U)
+      end
+      take(own[0])
+    else
+      from.each_with_index do |atom, k|
+        push_atom(atom)
+        take(own[k])
+      end
+    end
+    k = from.size
+    while k < own.size
+      if signed
+        @code.local_get(@plan.local_of(own[from.size - 1].unit))
+        @code.i64(63_i64)
+        @code.op(WasmOp::I64_SHR_S)
+      else
+        @code.i64(0_i64)
+      end
+      take(own[k])
+      k += 1
+    end
+    nil
+  end
+
+  # An i128 from two.
+  private def wide(inst : Inst, own : Array(WasmAtom)) : Nil
+    if inst.op == Op::ZExt || inst.op == Op::SExt
+      return extend_wide(inst, own)
+    elsif inst.op == Op::FPToSI || inst.op == Op::FPToUI
+      return float_to_wide(inst, own, inst.op == Op::FPToSI)
+    elsif inst.op == Op::Trunc
+      from = @plan.atoms(inst.args[0])
+      own.each_with_index { |atom, k| push_atom(from[k]); take(atom) }
+      return
+    end
+    return refuse("#{inst.op} of #{inst.type} is not written for wasm32") unless inst.arg_count == 2
+    a = @plan.atoms(inst.args[0]).map { |atom| hold(atom) }
+    b = @plan.atoms(inst.args[1]).map { |atom| hold(atom) }
+    case inst.op
+    when Op::Add, Op::Sub
+      add_wide(a, b, own, inst.op == Op::Sub)
+    when Op::And, Op::Or, Op::Xor
+      op = inst.op == Op::And ? WasmOp::I64_AND : (inst.op == Op::Or ? WasmOp::I64_OR : WasmOp::I64_XOR)
+      own.each_with_index do |atom, k|
+        push_held(a[k])
+        push_held(b[k])
+        @code.op(op)
+        take(atom)
+      end
+    when Op::Mul
+      multiply_wide(a, b, own)
+    when Op::Shl, Op::LShr, Op::AShr
+      shift_wide(inst.op, a, b[0], own)
+    when Op::SDiv, Op::UDiv, Op::SRem, Op::URem
+      name = inst.op == Op::SDiv ? "__iyi_native_divti3" : (inst.op == Op::UDiv ? "__iyi_native_udivti3" : (inst.op == Op::SRem ? "__iyi_native_modti3" : "__iyi_native_umodti3"))
+      push_frame(@wide)
+      a.each { |half| push_held(half) }
+      b.each { |half| push_held(half) }
+      @code.call(@tables.helper(name))
+      take_wide(own)
+    else
+      refuse("#{inst.op} of #{inst.type} is not written for wasm32")
+    end
+    nil
+  end
+
+  private def add_wide(a : Array(WasmHeld), b : Array(WasmHeld), own : Array(WasmAtom), less : Bool) : Nil
+    op = less ? WasmOp::I64_SUB : WasmOp::I64_ADD
+    push_held(a[0])
+    push_held(b[0])
+    @code.op(op)
+    @code.local_set(@plan.local_of(own[0].unit))
+    push_held(a[1])
+    push_held(b[1])
+    @code.op(op)
+    # What the low halves carry or borrow.
+    if less
+      push_held(a[0])
+      push_held(b[0])
+    else
+      @code.local_get(@plan.local_of(own[0].unit))
+      push_held(a[0])
+    end
+    @code.op(WasmOp::I64_LT_U)
+    @code.op(WasmOp::I64_EXTEND_I32_U)
+    @code.op(op)
+    take(own[1])
+    keep(own[0].unit)
+  end
+
+  private def multiply_wide(a : Array(WasmHeld), b : Array(WasmHeld), own : Array(WasmAtom)) : Nil
+    push_held(a[0])
+    push_held(b[0])
+    @code.op(WasmOp::I64_MUL)
+    @code.local_set(@plan.local_of(own[0].unit))
+    push_held(a[0])
+    push_held(b[0])
+    @code.call(@tables.helper("__iyi_wasm_multiply_high"))
+    push_held(a[0])
+    push_held(b[1])
+    @code.op(WasmOp::I64_MUL)
+    @code.op(WasmOp::I64_ADD)
+    push_held(a[1])
+    push_held(b[0])
+    @code.op(WasmOp::I64_MUL)
+    @code.op(WasmOp::I64_ADD)
+    take(own[1])
+    keep(own[0].unit)
+  end
+
+  # A shift by 0 to 127, of which more is asked for only where the result is undefined. A count of 64 and more moves the
+  # one half into the other.
+  private def shift_wide(op : Op, a : Array(WasmHeld), by : WasmHeld, own : Array(WasmAtom)) : Nil
+    left = op == Op::Shl
+    near = left ? 0 : 1 # the half bits leave
+    far = 1 - near
+    one = left ? WasmOp::I64_SHL : (op == Op::AShr ? WasmOp::I64_SHR_S : WasmOp::I64_SHR_U)
+    whole = scratch(WasmType::I32)
+    push_held(by)
+    @code.i64(64_i64)
+    @code.op(WasmOp::I64_AND)
+    @code.op(WasmOp::I32_WRAP_I64)
+    @code.local_set(whole)
+    # wasm takes a count modulo 64.
+    moved = scratch(WasmType::I64)
+    push_held(a[near])
+    push_held(by)
+    @code.op(one)
+    @code.local_set(moved)
+    # The far half: the near one moved, or its own with what the near one gives it: that shifted by one and by 63 - count,
+    # so that a count of 0 gives nothing.
+    @code.local_get(moved)
+    push_held(a[far])
+    push_held(by)
+    @code.op(left ? WasmOp::I64_SHL : WasmOp::I64_SHR_U)
+    push_held(a[near])
+    @code.i64(1_i64)
+    @code.op(left ? WasmOp::I64_SHR_U : WasmOp::I64_SHL)
+    push_held(by)
+    @code.i64(63_i64)
+    @code.op(WasmOp::I64_XOR)
+    @code.op(left ? WasmOp::I64_SHR_U : WasmOp::I64_SHL)
+    @code.op(WasmOp::I64_OR)
+    @code.local_get(whole)
+    @code.op(WasmOp::SELECT)
+    @code.local_set(@plan.local_of(own[far].unit))
+    if op == Op::AShr
+      push_held(a[near])
+      @code.i64(63_i64)
+      @code.op(WasmOp::I64_SHR_S)
+    else
+      @code.i64(0_i64)
+    end
+    @code.local_get(moved)
+    @code.local_get(whole)
+    @code.op(WasmOp::SELECT)
+    @code.local_set(@plan.local_of(own[near].unit))
+    own.each { |atom| keep(atom.unit) }
+    nil
+  end
+
+  private def float_to_wide(inst : Inst, own : Array(WasmAtom), signed : Bool) : Nil
+    push_frame(@wide)
+    push(inst.args[0])
+    @code.op(WasmOp::F64_PROMOTE_F32) if inst.args[0].type.float32?
+    @code.call(@tables.helper(signed ? "__iyi_native_fptosi_sat_i128" : "__iyi_native_fptoui_sat_i128"))
+    take_wide(own)
+  end
+
+  # ---- calls ----------------------------------------------------------------------------------------------------------
+
+  private def variadic_size(inst : Inst, fixed : Int32) : Int64
+    size = 0_i64
+    k = fixed + 1
+    while k < inst.args.size
+      type = inst.args[k].type
+      bytes = type.float32? ? 8_i64 : @tables.layout.store_size(type)
+      bytes = 4_i64 if bytes < 4_i64
+      size = (size + bytes - 1_i64) // bytes * bytes + bytes
+      k += 1
+    end
+    size
+  end
+
+  # A variadic call's arguments beyond the named ones, side by side in the frame as C's `va_arg` walks them: an i32 or a
+  # pointer in four bytes, an i64 or a double in eight at a multiple of eight.
+  private def store_variadic(inst : Inst, fixed : Int32) : Nil
+    at = 0_i64
+    k = fixed + 1
+    while k < inst.args.size
+      value = inst.args[k]
+      type = value.type
+      bytes = type.float32? ? 8_i64 : @tables.layout.store_size(type)
+      return refuse("a variadic argument of type #{type}") if bytes > 8_i64 || @tables.leaves.of(type).size != 1
+      bytes = 4_i64 if bytes < 4_i64
+      at = (at + bytes - 1_i64) // bytes * bytes
+      @code.local_get(@frame_local)
+      push(value)
+      @code.op(WasmOp::F64_PROMOTE_F32) if type.float32?
+      case wasm_type(type)
+      when WasmType::I32 then @code.op(WasmOp::I32_STORE)
+      when WasmType::I64 then @code.op(WasmOp::I64_STORE)
+      else                    @code.op(WasmOp::F64_STORE)
+      end
+      @code.access(bytes.to_i32, @variadic + at)
+      at += bytes
+      k += 1
+    end
+    nil
+  end
+
+  # The arguments and the call. Its results stay on the stack; an i128's are in the frame.
+  private def call(inst : Inst) : Nil
+    callee = inst.args[0]
+    aux = inst.aux
+    if aux.is_a?(AsmAux) || (callee.is_a?(Inst) && callee.aux.is_a?(AsmAux))
+      return refuse("inline assembly is not written for wasm32")
+    end
+    return refuse("a call with no signature") unless aux.is_a?(CallAux)
+    type = aux.fn_type
+    fixed = type.param_types.size
+    store_variadic(inst, fixed) if type.varargs?
+    push_frame(@wide) if @tables.returns_wide?(type)
+    through = callee.is_a?(Function) ? nil : hold(@plan.atoms(callee)[0])
+    k = 1
+    while k <= fixed && k < inst.args.size
+      @plan.atoms(inst.args[k]).each { |atom| push_atom(atom) }
+      k += 1
+    end
+    if type.varargs?
+      if variadic_size(inst, fixed) == 0_i64
+        @code.i32(0_i64)
+      else
+        push_frame(@variadic)
+      end
+    end
+    if callee.is_a?(Function)
+      # The types are checked by the engine, not by the linker: one that differs would be a module no host takes.
+      unless callee.fn_type == type || @tables.signature(callee.fn_type).key == @tables.signature(type).key
+        return refuse("a call of #{callee.name} as #{type}, which it is not: it is #{callee.fn_type}")
+      end
+      @code.call(@tables.function(callee))
+    elsif through
+      push_held(through)
+      @code.call_indirect(@tables.type(type))
+    end
+    nil
+  end
+
+  # ---- atomics: there is one thread --------------------------------------------------------------------------------------
+
+  # Pushes what was there, once the new value is.
+  private def exchange(inst : Inst) : Nil
+    type = inst.type
+    return refuse("an atomic operation on #{type}") if wide?(type) || @tables.leaves.of(type).size != 1
+    place = hold_address(inst.args[0])
+    given = hold(@plan.atoms(inst.args[1])[0])
+    push_held(place.base)
+    load_scalar(type, 0, place.offset)
+    old = held(type)
+    wide = wasm_type(type) == WasmType::I64
+    more = wide ? 18_u8 : 0_u8
+    push_held(place.base)
+    operation = inst.aux.as(MemAux).rmw_op
+    case operation
+    when "xchg"
+      push_held(given)
+    when "add", "sub", "and", "or", "xor", "nand"
+      push_held(old)
+      push_held(given)
+      @code.op((operation == "add" ? WasmOp::I32_ADD : (operation == "sub" ? WasmOp::I32_SUB : (operation == "or" ? WasmOp::I32_OR : (operation == "xor" ? WasmOp::I32_XOR : WasmOp::I32_AND)))) + more)
+      if operation == "nand"
+        constant(-1_i64, wide)
+        @code.op(WasmOp::I32_XOR + more)
+      end
+    when "max", "min", "umax", "umin"
+      signed = operation == "max" || operation == "min"
+      push_held(old)
+      push_held(given)
+      [old, given].each do |side|
+        push_held(side)
+        extend_sign(type.bits) if signed && !wide
+      end
+      greater = operation == "max" || operation == "umax"
+      @code.op(comparison(greater ? (signed ? 6_i64 : 2_i64) : (signed ? 8_i64 : 4_i64), wide))
+      @code.op(WasmOp::SELECT)
+    when "fadd", "fsub"
+      push_held(old)
+      push_held(given)
+      float_op(operation == "fadd" ? WasmOp::F32_ADD : WasmOp::F32_SUB, type)
+    else
+      return refuse("the atomic operation #{operation}")
+    end
+    store_scalar(type, 0, place.offset)
+    push_held(old)
+  end
+
+  private def swap_if(inst : Inst, own : Array(WasmAtom)) : Nil
+    type = inst.args[1].type
+    return refuse("an atomic operation on #{type}") if own.size != 2 || !(type.int? || type.pointer?)
+    place = hold_address(inst.args[0])
+    expected = hold(@plan.atoms(inst.args[1])[0])
+    given = hold(@plan.atoms(inst.args[2])[0])
+    push_held(place.base)
+    load_scalar(type, 0, place.offset)
+    take(own[0])
+    found = @plan.local_of(own[0].unit)
+    @code.local_get(found)
+    push_held(expected)
+    @code.op(comparison(0_i64, wasm_type(type) == WasmType::I64))
+    @code.local_tee(@plan.local_of(own[1].unit))
+    @code.op(WasmOp::IF)
+    @code.op(WasmType::EMPTY)
+    push_held(place.base)
+    push_held(given)
+    store_scalar(type, 0, place.offset)
+    @code.op(WasmOp::END)
+  end
+
+  # ---- intrinsics --------------------------------------------------------------------------------------------------------
+
+  private def several_intrinsic(inst : Inst, own : Array(WasmAtom)) : Nil
+    id = inst.aux.as(IntrinsicAux).id
+    form = overflow_form(id)
+    if form.family
+      return overflow(inst, own, form)
+    end
+    return intrinsic(inst) if own.empty?
+    unless inst.type.int? && inst.type.bits == 128
+      return refuse("the intrinsic #{id} of #{inst.type} is not written for wasm32")
+    end
+    case id
+    when IntrinsicId::FPToSISat, IntrinsicId::FPToUISat
+      float_to_wide(inst, own, id == IntrinsicId::FPToSISat)
+    when IntrinsicId::Bswap
+      halves = @plan.atoms(inst.args[0]).map { |atom| hold(atom) }
+      swap_bytes(halves[1])
+      take(own[0])
+      swap_bytes(halves[0])
+      take(own[1])
+    when IntrinsicId::Ctpop
+      halves = @plan.atoms(inst.args[0])
+      push_atom(halves[0])
+      @code.op(WasmOp::I64_POPCNT)
+      push_atom(halves[1])
+      @code.op(WasmOp::I64_POPCNT)
+      @code.op(WasmOp::I64_ADD)
+      take(own[0])
+      @code.i64(0_i64)
+      take(own[1])
+    when IntrinsicId::Ctlz, IntrinsicId::Cttz
+      halves = @plan.atoms(inst.args[0]).map { |atom| hold(atom) }
+      lead = id == IntrinsicId::Ctlz
+      op = lead ? WasmOp::I64_CLZ : WasmOp::I64_CTZ
+      first = lead ? halves[1] : halves[0]
+      second = lead ? halves[0] : halves[1]
+      push_held(second)
+      @code.op(op)
+      @code.i64(64_i64)
+      @code.op(WasmOp::I64_ADD)
+      push_held(first)
+      @code.op(op)
+      push_held(first)
+      @code.op(WasmOp::I64_EQZ)
+      @code.op(WasmOp::SELECT)
+      take(own[0])
+      @code.i64(0_i64)
+      take(own[1])
+    else
+      refuse("the intrinsic #{id} of an i128 is not written for wasm32")
+    end
+    nil
+  end
+
+  # The result of an operation and whether it went around: the second is true where the exact result has another value.
+  private def overflow(inst : Inst, own : Array(WasmAtom), form : OverflowForm) : Nil
+    type = inst.args[0].type
+    first = @plan.atoms(inst.args[0])
+    second = @plan.atoms(inst.args[1])
+    result = @plan.local_of(own[0].unit)
+    if type.bits == 128
+      a = first.map { |atom| hold(atom) }
+      b = second.map { |atom| hold(atom) }
+      return overflow_wide(a, b, own, form)
+    end
+    if type.bits < 32
+      # The exact result fits an i32: it is the narrow one if cutting it changes nothing.
+      form.signed ? push_signed(inst.args[0]) : push(inst.args[0])
+      form.signed ? push_signed(inst.args[1]) : push(inst.args[1])
+      @code.op(form.mul ? WasmOp::I32_MUL : (form.sub ? WasmOp::I32_SUB : WasmOp::I32_ADD))
+      exact = held(@tables.int32)
+      push_held(exact)
+      clear_above(type.bits)
+      take(own[0])
+      @code.local_get(result)
+      extend_sign(type.bits) if form.signed
+      push_held(exact)
+      @code.op(WasmOp::I32_NE)
+      return take(own[1])
+    end
+    wide = type.bits == 64
+    if form.mul && !wide
+      push_atom(first[0])
+      @code.op(form.signed ? WasmOp::I64_EXTEND_I32_S : WasmOp::I64_EXTEND_I32_U)
+      push_atom(second[0])
+      @code.op(form.signed ? WasmOp::I64_EXTEND_I32_S : WasmOp::I64_EXTEND_I32_U)
+      @code.op(WasmOp::I64_MUL)
+      exact = held(@tables.int64)
+      push_held(exact)
+      @code.op(WasmOp::I32_WRAP_I64)
+      take(own[0])
+      @code.local_get(result)
+      @code.op(form.signed ? WasmOp::I64_EXTEND_I32_S : WasmOp::I64_EXTEND_I32_U)
+      push_held(exact)
+      @code.op(WasmOp::I64_NE)
+      return take(own[1])
+    end
+    a = hold(first[0])
+    b = hold(second[0])
+    if form.mul
+      return multiply_checked(a, b, own, form.signed)
+    end
+    more = wide ? 18_u8 : 0_u8
+    push_held(a)
+    push_held(b)
+    @code.op((form.sub ? WasmOp::I32_SUB : WasmOp::I32_ADD) + more)
+    take(own[0])
+    less = form.signed ? 8_i64 : 4_i64
+    if form.sub && !form.signed
+      push_held(a)
+      push_held(b)
+      @code.op(comparison(less, wide))
+      return take(own[1])
+    end
+    @code.local_get(result)
+    push_held(a)
+    @code.op(comparison(less, wide))
+    if form.signed
+      # Adding a negative number must make less, and nothing else may; taking away a positive one likewise.
+      push_held(b)
+      constant(0_i64, wide)
+      @code.op(comparison(form.sub ? 6_i64 : 8_i64, wide))
+      @code.op(WasmOp::I32_XOR)
+    end
+    take(own[1])
+  end
+
+  # Two factors that are 32-bit numbers have a product that fits; for others a helper divides.
+  private def multiply_checked(a : WasmHeld, b : WasmHeld, own : Array(WasmAtom), signed : Bool) : Nil
+    push_held(a)
+    push_held(b)
+    @code.op(WasmOp::I64_MUL)
+    take(own[0])
+    [a, b].each do |side|
+      push_held(side)
+      if signed
+        @code.i64(2147483648_i64)
+        @code.op(WasmOp::I64_ADD)
+      end
+    end
+    @code.op(WasmOp::I64_OR)
+    @code.i64(32_i64)
+    @code.op(WasmOp::I64_SHR_U)
+    @code.op(WasmOp::I64_EQZ)
+    @code.op(WasmOp::IF)
+    @code.op(WasmType::I32)
+    @code.i32(0_i64)
+    @code.op(WasmOp::ELSE)
+    push_held(a)
+    push_held(b)
+    @code.local_get(@plan.local_of(own[0].unit))
+    @code.call(@tables.helper(signed ? "__iyi_wasm_signed_product_lost" : "__iyi_wasm_unsigned_product_lost"))
+    @code.op(WasmOp::END)
+    take(own[1])
+  end
+
+  private def overflow_wide(a : Array(WasmHeld), b : Array(WasmHeld), own : Array(WasmAtom), form : OverflowForm) : Nil
+    if form.mul
+      multiply_wide(a, b, own)
+      a.each { |half| push_held(half) }
+      b.each { |half| push_held(half) }
+      own[0, 2].each { |atom| @code.local_get(@plan.local_of(atom.unit)) }
+      @code.call(@tables.helper(form.signed ? "__iyi_wasm_signed_wide_product_lost" : "__iyi_wasm_unsigned_wide_product_lost"))
+      return take(own[2])
+    end
+    add_wide(a, b, own, form.sub)
+    high = @plan.local_of(own[1].unit)
+    if form.signed
+      # Added: both have a sign the sum has not. Taken away: they differ, and the difference has not the first one's.
+      push_held(a[1])
+      form.sub ? push_held(b[1]) : @code.local_get(high)
+      @code.op(WasmOp::I64_XOR)
+      push_held(form.sub ? a[1] : b[1])
+      @code.local_get(high)
+      @code.op(WasmOp::I64_XOR)
+      @code.op(WasmOp::I64_AND)
+      @code.i64(0_i64)
+      @code.op(WasmOp::I64_LT_S)
+      return take(own[2])
+    end
+    # Unsigned: the result is less than what was added to, or the first less than the second.
+    low = @plan.local_of(own[0].unit)
+    left = ->(half : Int32) { form.sub ? push_held(a[half]) : @code.local_get(half == 0 ? low : high) }
+    right = ->(half : Int32) { push_held(form.sub ? b[half] : a[half]) }
+    left.call(0)
+    right.call(0)
+    @code.op(WasmOp::I64_LT_U)
+    left.call(1)
+    right.call(1)
+    @code.op(WasmOp::I64_LT_U)
+    left.call(1)
+    right.call(1)
+    @code.op(WasmOp::I64_EQ)
+    @code.op(WasmOp::SELECT)
+    take(own[2])
+  end
+
+  private def swap_bytes(given : WasmHeld) : Nil
+    # Neighbours first, then pairs of them, then the halves.
+    now = given
+    [{8_i64, 0x00FF00FF00FF00FF_i64}, {16_i64, 0x0000FFFF0000FFFF_i64}].each do |step|
+      push_held(now)
+      @code.i64(step[0])
+      @code.op(WasmOp::I64_SHR_U)
+      @code.i64(step[1])
+      @code.op(WasmOp::I64_AND)
+      push_held(now)
+      @code.i64(step[1])
+      @code.op(WasmOp::I64_AND)
+      @code.i64(step[0])
+      @code.op(WasmOp::I64_SHL)
+      @code.op(WasmOp::I64_OR)
+      now = held(@tables.int64)
+    end
+    push_held(now)
+    @code.i64(32_i64)
+    @code.op(WasmOp::I64_ROTL)
+  end
+
+  private def intrinsic(inst : Inst) : Nil
+    id = inst.aux.as(IntrinsicAux).id
+    type = inst.type
+    case id
+    when IntrinsicId::Memcpy, IntrinsicId::Memmove
+      if size = number(inst.args[2])
+        return copy(inst.args[0], inst.args[1], size)
+      end
+      push(inst.args[0])
+      push(inst.args[1])
+      push_size(inst.args[2])
+      memory_copy
+    when IntrinsicId::Memset
+      fill(inst)
+    when IntrinsicId::Trap, IntrinsicId::DebugTrap
+      @code.op(WasmOp::UNREACHABLE)
+    when IntrinsicId::WasmMemoryGrowI32
+      push(inst.args[1])
+      @code.op(WasmOp::MEMORY_GROW)
+      @code.op(0_u8)
+    when IntrinsicId::Stacksave
+      @code.global(WasmOp::GLOBAL_GET, @tables.stack_pointer)
+    when IntrinsicId::Stackrestore
+      push(inst.args[0])
+      @code.global(WasmOp::GLOBAL_SET, @tables.stack_pointer)
+    when IntrinsicId::Frameaddress
+      if @frame_local >= 0
+        @code.local_get(@frame_local)
+      else
+        @code.global(WasmOp::GLOBAL_GET, @tables.stack_pointer)
+      end
+    when IntrinsicId::Returnaddress
+      @code.i32(0_i64) # wasm shows a program no address of its code
+    when IntrinsicId::Fabs, IntrinsicId::Sqrt, IntrinsicId::Ceil, IntrinsicId::Floor, IntrinsicId::Trunc, IntrinsicId::Rint, IntrinsicId::Roundeven
+      push(inst.args[0])
+      op = case id
+           when IntrinsicId::Fabs  then WasmOp::F32_ABS
+           when IntrinsicId::Sqrt  then WasmOp::F32_SQRT
+           when IntrinsicId::Ceil  then WasmOp::F32_CEIL
+           when IntrinsicId::Floor then WasmOp::F32_FLOOR
+           when IntrinsicId::Trunc then WasmOp::F32_TRUNC
+           else                         WasmOp::F32_NEAREST
+           end
+      float_op(op, type)
+    when IntrinsicId::Copysign
+      push(inst.args[0])
+      push(inst.args[1])
+      float_op(WasmOp::F32_COPYSIGN, type)
+    when IntrinsicId::Round
+      round(inst)
+    when IntrinsicId::Minnum, IntrinsicId::Maxnum
+      # wasm's give a NaN for one; these the other number.
+      a = hold(@plan.atoms(inst.args[0])[0])
+      b = hold(@plan.atoms(inst.args[1])[0])
+      push_held(a)
+      push_held(b)
+      push_held(a)
+      push_held(b)
+      float_op(id == IntrinsicId::Minnum ? WasmOp::F32_MIN : WasmOp::F32_MAX, type)
+      push_held(a)
+      push_held(a)
+      @code.op(type.double? ? WasmOp::F32_NE + 6_u8 : WasmOp::F32_NE)
+      @code.op(WasmOp::SELECT)
+      push_held(b)
+      push_held(b)
+      @code.op(type.double? ? WasmOp::F32_EQ + 6_u8 : WasmOp::F32_EQ)
+      @code.op(WasmOp::SELECT)
+    when IntrinsicId::FPToSISat, IntrinsicId::FPToUISat
+      signed = id == IntrinsicId::FPToSISat
+      push(inst.args[0])
+      saturate(inst.args[0].type, type, signed)
+      clamp(type.bits, signed) if type.bits < 32
+    when IntrinsicId::Ctpop
+      return refuse("the intrinsic #{id} of #{inst.args[0].type} is not written for wasm32") if wide?(inst.args[0].type)
+      push(inst.args[0])
+      @code.op(type.bits == 64 ? WasmOp::I64_POPCNT : WasmOp::I32_POPCNT)
+    when IntrinsicId::Ctlz
+      push(inst.args[0])
+      @code.op(type.bits == 64 ? WasmOp::I64_CLZ : WasmOp::I32_CLZ)
+      if type.bits < 32
+        @code.i32((32 - type.bits).to_i64)
+        @code.op(WasmOp::I32_SUB)
+      end
+    when IntrinsicId::Cttz
+      push(inst.args[0])
+      if type.bits < 32
+        # A bit behind the last ends the count of a zero.
+        @code.i32(1_i64 << type.bits)
+        @code.op(WasmOp::I32_OR)
+      end
+      @code.op(type.bits == 64 ? WasmOp::I64_CTZ : WasmOp::I32_CTZ)
+    when IntrinsicId::Bswap
+      swap(inst)
+    when IntrinsicId::Fshl, IntrinsicId::Fshr
+      funnel(inst, id == IntrinsicId::Fshl)
+    when IntrinsicId::Assume, IntrinsicId::Donothing, IntrinsicId::X86Sse2Pause, IntrinsicId::AArch64Hint
+    else
+      refuse("the intrinsic #{id} is not written for wasm32")
+    end
+    nil
+  end
+
+  private def fill(inst : Inst) : Nil
+    size = number(inst.args[2])
+    byte = number(inst.args[1])
+    if size && byte && size <= 64_i64
+      return if size == 0_i64
+      place = hold_address(inst.args[0])
+      word = (byte & 255_i64) &* 0x0101010101010101_i64
+      pieces(size).each do |part|
+        push_held(place.base)
+        part[1] == 8 ? @code.i64(word) : @code.i32(word)
+        put_piece(part[1], place.offset + part[0])
+      end
+      return
+    end
+    push(inst.args[0])
+    push(inst.args[1])
+    push_size(inst.args[2])
+    @code.misc(11)
+    @code.op(0_u8)
+  end
+
+  # The nearest whole number, away from zero where two are as near.
+  private def round(inst : Inst) : Nil
+    type = inst.type
+    double = type.double?
+    given = hold(@plan.atoms(inst.args[0])[0])
+    push_held(given)
+    float_op(WasmOp::F32_TRUNC, type)
+    whole = held(type)
+    # whole + 1 with the number's sign, or whole, by how much was cut off; the sign again, for a zero.
+    push_held(whole)
+    @code.float(double ? 0x3FF0000000000000_i64 : 0x3F800000_i64, double)
+    push_held(given)
+    float_op(WasmOp::F32_COPYSIGN, type)
+    float_op(WasmOp::F32_ADD, type)
+    push_held(whole)
+    push_held(given)
+    push_held(whole)
+    float_op(WasmOp::F32_SUB, type)
+    float_op(WasmOp::F32_ABS, type)
+    @code.float(double ? 0x3FE0000000000000_i64 : 0x3F000000_i64, double)
+    @code.op(double ? WasmOp::F32_GE + 6_u8 : WasmOp::F32_GE)
+    @code.op(WasmOp::SELECT)
+    push_held(given)
+    float_op(WasmOp::F32_COPYSIGN, type)
+  end
+
+  # Brings the i32 on the stack into the range of a narrower integer.
+  private def clamp(bits : Int32, signed : Bool) : Nil
+    most = signed ? (1_i64 << (bits - 1)) - 1_i64 : (1_i64 << bits) - 1_i64
+    bounds = signed ? [{most, 8_i64}, {-most - 1_i64, 6_i64}] : [{most, 4_i64}]
+    bounds.each do |bound|
+      now = held(@tables.int32)
+      push_held(now)
+      @code.i32(bound[0])
+      push_held(now)
+      @code.i32(bound[0])
+      @code.op(comparison(bound[1], false))
+      @code.op(WasmOp::SELECT)
+    end
+    clear_above(bits) if signed
+    nil
+  end
+
+  private def swap(inst : Inst) : Nil
+    case inst.type.bits
+    when 64
+      swap_bytes(hold(@plan.atoms(inst.args[0])[0]))
+    when 32
+      given = hold(@plan.atoms(inst.args[0])[0])
+      # Bytes 1 and 3 to the right by a rotation, 0 and 2 to the left.
+      push_held(given)
+      @code.i32(8_i64)
+      @code.op(WasmOp::I32_ROTL)
+      @code.i32(0x00FF00FF_i64)
+      @code.op(WasmOp::I32_AND)
+      push_held(given)
+      @code.i32(8_i64)
+      @code.op(WasmOp::I32_ROTR)
+      @code.i32(0xFF00FF00_i64)
+      @code.op(WasmOp::I32_AND)
+      @code.op(WasmOp::I32_OR)
+    when 16
+      given = hold(@plan.atoms(inst.args[0])[0])
+      push_held(given)
+      @code.i32(8_i64)
+      @code.op(WasmOp::I32_SHL)
+      push_held(given)
+      @code.i32(8_i64)
+      @code.op(WasmOp::I32_SHR_U)
+      @code.op(WasmOp::I32_OR)
+      clear_above(16)
+    else
+      refuse("the intrinsic bswap of #{inst.type} is not written for wasm32")
+    end
+    nil
+  end
+
+  # Two numbers side by side, shifted together by a count modulo their width; one part is kept.
+  private def funnel(inst : Inst, left : Bool) : Nil
+    bits = inst.type.bits
+    unless bits == 32 || bits == 64
+      return refuse("a funnel shift of #{inst.type} is not written for wasm32")
+    end
+    wide = bits == 64
+    more = wide ? 18_u8 : 0_u8
+    if inst.args[0] == inst.args[1]
+      value = hold(@plan.atoms(inst.args[0])[0])
+      push_held(value)
+      push(inst.args[2])
+      return @code.op((left ? WasmOp::I32_ROTL : WasmOp::I32_ROTR) + more)
+    end
+    count = hold(@plan.atoms(inst.args[2])[0])
+    high = hold(@plan.atoms(inst.args[0])[0])
+    low = hold(@plan.atoms(inst.args[1])[0])
+    # The half that gives only some bits is shifted by one more, so that a count of 0 takes none of it.
+    push_held(left ? high : low)
+    push_held(count)
+    @code.op((left ? WasmOp::I32_SHL : WasmOp::I32_SHR_U) + more)
+    push_held(left ? low : high)
+    constant(1_i64, wide)
+    @code.op((left ? WasmOp::I32_SHR_U : WasmOp::I32_SHL) + more)
+    push_held(count)
+    constant(-1_i64, wide)
+    @code.op(WasmOp::I32_XOR + more)
+    @code.op((left ? WasmOp::I32_SHR_U : WasmOp::I32_SHL) + more)
+    @code.op(WasmOp::I32_OR + more)
+  end
+end

@@ -211,8 +211,9 @@ module CompileNative
       return nil
     end
     windows = target == WINDOWS_TARGET || target == WINDOWS_TARGET_HOSTED
-    unless target == TARGET || target == LINUX_TARGET || windows || target == "wasm32-wasi"
-      fail("the native backend builds #{TARGET}, #{LINUX_TARGET}, #{WINDOWS_TARGET} and wasm32-wasi only, and #{target} was asked for")
+    wasm = target == "wasm32-wasi" || target == "wasm32-unknown-unknown"
+    unless target == TARGET || target == LINUX_TARGET || windows || wasm
+      fail("the native backend builds #{TARGET}, #{LINUX_TARGET}, #{WINDOWS_TARGET}, wasm32-wasi and wasm32-unknown-unknown only, and #{target} was asked for")
     end
     unless File.exists?(input)
       fail("no such file: #{input}")
@@ -220,9 +221,6 @@ module CompileNative
     if input.ends_with?(".iyi")
       # Source mode: the typed pipeline runs with the native back end, so the build links no LLVM. A refusal is
       # recorded by name, before the output is written.
-      unless target == TARGET || target == LINUX_TARGET || windows
-        fail("source programs build for #{TARGET}, #{LINUX_TARGET} and #{WINDOWS_TARGET} with the native backend, and #{target} was asked for")
-      end
       config = CompilerConfig.new(output, target, probe)
       config.keep_going = keep_going
       config.stub_refused = stub_refused

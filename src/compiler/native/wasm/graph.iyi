@@ -1,0 +1,129 @@
+module compiler/native/wasm/graph
+
+# The blocks of a function in an order wasm's nested control flow can be written in ("Beyond Relooper", Ramsey 2022):
+# reverse postorder numbers, the dominator tree, which blocks a backward branch reaches (loops) and which are reached by
+# more than one forward branch (they need the end of a `block` before them to branch to).
+
+import compiler/ir/inst::{Block, Op}
+import compiler/ir/function::{Function}
+
+pub class WasmGraph
+  # The reachable blocks in reverse postorder; Block#number is each one's place here, -1 for a block nothing reaches.
+  getter order : Array(Block)
+  getter loop_header : Array(Bool)
+  # The blocks a forward branch must have a label for, by the block that dominates them, last in the order first.
+  getter labelled : Array(Array(Int32))
+  # Whether every backward branch goes to a block that dominates it. Where one does not, no nesting of loops says the
+  # same, and the code generator goes through a table of all blocks instead.
+  getter reducible : Bool = true
+  @idom : Array(Int32)
+  @needs : Array(Bool)
+
+  def initialize(fn : Function)
+    @order = WasmGraph.reverse_postorder(fn)
+    count = @order.size
+    @idom = Array(Int32).new(count, -1)
+    @loop_header = Array(Bool).new(count, false)
+    @labelled = Array(Array(Int32)).new(count) { [] of Int32 }
+    @needs = Array(Bool).new(count, false)
+    preds = Array(Array(Int32)).new(count) { [] of Int32 }
+    @order.each { |block| block.terminator.each_target { |target| preds[target.number] << block.number } }
+    find_dominators(preds)
+    forward = Array(Int32).new(count, 0)
+    @order.each_with_index do |block, from|
+      switch = block.terminator.op == Op::Switch
+      block.terminator.each_target do |target|
+        to = target.number
+        if to <= from
+          @loop_header[to] = true
+          @reducible = false unless dominates?(to, from)
+        else
+          forward[to] += 1
+          @needs[to] = true if switch || forward[to] > 1
+        end
+      end
+    end
+    at = count - 1
+    while at > 0
+      @labelled[@idom[at]] << at if @needs[at]
+      at -= 1
+    end
+  end
+
+  def self.reverse_postorder(fn : Function) : Array(Block)
+    fn.blocks.each { |block| block.number = -1 }
+    left = [] of Block
+    walk = [fn.blocks[0]]
+    nexts = [0]
+    walk[0].number = 0
+    while !walk.empty?
+      block = walk[walk.size - 1]
+      targets = block.terminator.stored_targets
+      at = nexts[nexts.size - 1]
+      if targets && at < targets.size
+        nexts[nexts.size - 1] = at + 1
+        # The last successor first: the first one then comes right after its block, where a branch to it is no code.
+        target = targets[targets.size - 1 - at]
+        if target.number < 0
+          target.number = 0
+          walk << target
+          nexts << 0
+        end
+      else
+        left << block
+        walk.pop
+        nexts.pop
+      end
+    end
+    order = left.reversed
+    order.each_with_index { |block, k| block.number = k }
+    order
+  end
+
+  # Cooper, Harvey and Kennedy, "A Simple, Fast Dominance Algorithm".
+  private def find_dominators(preds : Array(Array(Int32))) : Nil
+    @idom[0] = 0
+    changed = true
+    while changed
+      changed = false
+      at = 1
+      while at < @order.size
+        found = -1
+        preds[at].each do |pred|
+          next if @idom[pred] < 0
+          found = found < 0 ? pred : common(found, pred)
+        end
+        if @idom[at] != found
+          @idom[at] = found
+          changed = true
+        end
+        at += 1
+      end
+    end
+    nil
+  end
+
+  private def common(one : Int32, other : Int32) : Int32
+    while one != other
+      while one > other
+        one = @idom[one]
+      end
+      while other > one
+        other = @idom[other]
+      end
+    end
+    one
+  end
+
+  # Whether a forward branch to the block needs a label.
+  def labelled_block?(at : Int32) : Bool
+    @needs[at]
+  end
+
+  def dominates?(above : Int32, below : Int32) : Bool
+    while below > above
+      below = @idom[below]
+    end
+    below == above
+  end
+end

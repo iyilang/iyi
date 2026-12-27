@@ -12682,8 +12682,8 @@ end
   def exit(status : Int32 = 0) : NoReturn
     {% if flag?(:wasm32) && !flag?(:wasi) %}
       if current = IyiWasmFibers.current
-        IyiScheduler.exiting = true
         fiber = current.call
+        IyiScheduler.begin_exit(fiber)
         while true
           node = fiber.defers
           break unless node.is_a?(IyiDeferNode)

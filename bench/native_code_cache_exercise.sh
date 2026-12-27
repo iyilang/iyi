@@ -265,6 +265,7 @@ left_out "a function's name" '      @mix.text(value.name)
     elsif value.is_a?(Global)' '    elsif value.is_a?(Global)'
 left_out "whether a global is a thread's" ' | value.tls.value.to_u64.unsafe_shl(8_u64)' ''
 left_out "whether a global is this image's" ' | flag(away).unsafe_shl(16_u64)' ''
+left_out "whether a global is read through the import table" ' | flag(value.dll_import).unsafe_shl(17_u64)' '' shared
 left_out "a getelementptr's type" '      type(value.source_type)
 ' ''
 left_out "whether a getelementptr is in bounds" '      word(1_u64 | flag(value.inbounds).unsafe_shl(8_u64))' '      word(1_u64)'

@@ -177,6 +177,13 @@ def shared(base : String) : Nil
     read_f(cache, mod)
   end
   fail("a place two calls share reads as two places") if placed[0] == placed[1]
+  # C's variable of another image, read through the import table, and one linked in (`--static`).
+  imported = [false, true].map do |away|
+    mod = load(text.sub("@counter = external global i64 7, align 8", "@counter = external global i64"), base)
+    mod.get_global("counter").dll_import = away
+    read_f(cache, mod)
+  end
+  fail("a variable read through the import table reads as one linked in") if imported[0] == imported[1]
   # A struct read while it has no body is read again once it has one.
   mod = load(text, base)
   loose = mod.types.named_struct("Late")

@@ -1476,7 +1476,7 @@ pub class MainVisitor < TypeNodeHost
   # as one object, and an error marks the one of the number it names (call_error.cr:653-660, 1896-1909).
   @written_args : Hash(UInt64, Array(ASTNode)) = Hash(UInt64, Array(ASTNode)).new
   # The calls whose receiver can gain types, in typing order (recalculate_subclass_calls).
-  property subclass_call_sites : Array(SubclassCallSite) = [] of SubclassCallSite
+  property subclass_call_sites : Array(SubclassCallSite)
   # The calls whose lookup hosted never repeated for a type made after them, which an arm of the call on a virtual owner covers
   # (generic_notice_missed): the lowering leaves their dispatch as typed.
   property missed_notice_calls : Set(UInt64) = Set(UInt64).new
@@ -1536,7 +1536,7 @@ pub class MainVisitor < TypeNodeHost
   getter deferred_refusal : String? = nil
   # The calls typed with no concrete receiver (leaf_call_untyped?): one whose abstract receiver got a concrete class since was
   # not typed again as hosted types it (check_leaf_calls). Shared with a fun body's visitor.
-  property leaf_calls : Array(LeafCall) = [] of LeafCall
+  property leaf_calls : Array(LeafCall)
   # The variables of the scope a `defer` cleanup's proc is written in, nil in any other code.
   property cleanup_scope : LocalTable? = nil
   # Those the cleanup has narrowed or assigned itself where it is being typed (hosted iyi_defer_entries): they are typed from
@@ -1547,7 +1547,7 @@ pub class MainVisitor < TypeNodeHost
   @cleanup_renewed : Array(String) = [] of String
   # The type tests a class made later can turn (note_late_narrowing), and the generic classes that include each module asked
   # for and below each class tested (generic_includers, generics_below).
-  property late_narrowings : Array(LateNarrowing) = [] of LateNarrowing
+  property late_narrowings : Array(LateNarrowing)
   @generic_includers : Hash(UInt64, Array(GenericClassType)) = Hash(UInt64, Array(GenericClassType)).new
   @generics_below : Hash(UInt64, Array(GenericClassType)) = Hash(UInt64, Array(GenericClassType)).new
   property in_type_args : Int32 = 0
@@ -1580,9 +1580,9 @@ pub class MainVisitor < TypeNodeHost
   # takes them (the hosted cleanup's dead branch, InertLedger).
   property inert_depth : Int32 = 0
   # The impossible casts live code has met, by node (refuse_pending_casts).
-  property pending_casts : Hash(UInt64, Cast) = Hash(UInt64, Cast).new
-  property pending_cast_typeof : Hash(UInt64, Bool) = Hash(UInt64, Bool).new
-  property inert_ledger : InertLedger = InertLedger.new
+  property pending_casts : Hash(UInt64, Cast)
+  property pending_cast_typeof : Hash(UInt64, Bool)
+  property inert_ledger : InertLedger
   # Set while a definition-site probe (definition_typing.iyi) is typed: a top-level statement the top-level pass
   # never saw, so a macro its call names is one hosted's main pass meets unexpanded (expand_macro).
   @in_definition_probe = false
@@ -1754,14 +1754,14 @@ pub class MainVisitor < TypeNodeHost
   # The innermost call whose def's body is being typed, for the place of a refusal (Refusal#call_frame).
   property call_frame : CallFrame? = nil
   # The keys on typing_stack with how many times each is there: the membership test of a recursive spelling is O(1).
-  property typing_keys : Hash(String, Int32) = Hash(String, Int32).new
+  property typing_keys : Hash(String, Int32)
   # Hosted Def#block_nest: for each written def (by object id), how many of its bodies are being typed for a call with a
   # block that it yields to, less those whose yield is typing the block just now. More than 15 is hosted's "recursive
   # block expansion". Shared with a fun body's visitor.
-  property block_nests : Hash(UInt64, Int32) = Hash(UInt64, Int32).new
+  property block_nests : Hash(UInt64, Int32)
   # Hosted Program#splat_expansions: for each written def with a splat (by object id), the type of the last argument of
   # each of its calls being typed, innermost last. Shared with a fun body's visitor.
-  property splat_expansions : Hash(UInt64, Array(Type)) = Hash(UInt64, Array(Type)).new
+  property splat_expansions : Hash(UInt64, Array(Type))
   # Every refusal recorded, in order (see Refusal). Shared with a fun body's visitor.
   property refusals : Array(Refusal)
   # Optional live event stream for a probe that may be interrupted.
@@ -1777,15 +1777,15 @@ pub class MainVisitor < TypeNodeHost
 
   # The ancestor each `super` call looked its target up in, and the owner hosted gives each def instance a `super`
   # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.
-  property super_lookups : NodeMap(Type) = NodeMap(Type).new
-  property super_owners : NodeMap(Type) = NodeMap(Type).new
+  property super_lookups : NodeMap(Type)
+  property super_owners : NodeMap(Type)
   # The overloads a `super` with a dispatching argument matched, left by super_target_def for visit_super.
   @super_arms : Array(Match)? = nil
   # Every finished instantiation by its key (see def_instance_key). Shared with a fun body's visitor.
   property def_instances : InstanceTable
   # What lookups of calls answered (CallMemo), shared by every visitor of the program, and the argument types of the
   # lookup being asked.
-  property call_memo : CallMemo = CallMemo.new
+  property call_memo : CallMemo
   @asked_types : Array(Type) = [] of Type
   # Per-concrete-type initializers, shared by every visitor typing this program.
   property instance_var_initializer_lists : Hash(UInt64, Array(InstanceVarInitializer))
@@ -1797,10 +1797,10 @@ pub class MainVisitor < TypeNodeHost
   property break_types : Array(Type?)? = nil
   property next_types : Array(Type?)? = nil
   # The break values of each block's call, and the def and return list each block is written in.
-  property block_breaks : NodeMap(Array(Type?)) = NodeMap(Array(Type?)).new
-  property block_owners : NodeMap(BlockOwner) = NodeMap(BlockOwner).new
+  property block_breaks : NodeMap(Array(Type?))
+  property block_owners : NodeMap(BlockOwner)
   # The branches and loop bodies the test before them never lets run (note_ruled_out).
-  property ruled_out : NodeMap(Bool) = NodeMap(Bool).new
+  property ruled_out : NodeMap(Bool)
   # Hosted MainVisitor#with_scope (main_visitor.cr:61, 1324): the type of the `with <scope> yield` whose block is being
   # typed, or the one of the block this block is written in. A receiverless call there is looked up in it first.
   property with_scope : Type? = nil
@@ -1815,7 +1815,7 @@ pub class MainVisitor < TypeNodeHost
   property jump_block : Block? = nil
   # The instance variables each `initialize` body assigned so far, in the order its flow is typed (hosted's @vars of
   # an initialize visitor), keyed by the def. An `@x` parameter counts as assigned.
-  property initialize_assigned : Hash(UInt64, Set(String)) = Hash(UInt64, Set(String)).new
+  property initialize_assigned : Hash(UInt64, Set(String))
   # The flow each `break` of the block being typed leaves the call with, which waits until the call ends. Scratch block typing
   # leaves it unset.
   property jump_block_exits : Array(LocalTable)? = nil
@@ -1841,23 +1841,23 @@ pub class MainVisitor < TypeNodeHost
   property block_may_repeat : Bool = false
   # The record of each call on a lib (see visit_lib_call): the fun, the result type and the
   # arguments the lowering passes.
-  property lib_call_targets : NodeMap(LibCallTarget) = NodeMap(LibCallTarget).new
+  property lib_call_targets : NodeMap(LibCallTarget)
   # The call of a lib's fun that types a pointer to it (`->LibC.free`, hosted ProcPointer#call): it is never made.
-  property proc_pointer_calls : NodeMap(Call) = NodeMap(Call).new
+  property proc_pointer_calls : NodeMap(Call)
   # The expanded tree of each literal the hosted pass keeps (node.expanded).
   # Lowering reads this map the same way it reads lib_call_targets. The typed
   # dump prints nothing from it.
-  property expansions : NodeMap(ASTNode) = NodeMap(ASTNode).new
+  property expansions : NodeMap(ASTNode)
   # The argument of the call being typed that is being visited now (a macro expression there may write an annotation, which
   # the call makes a raise of: untyped_call_raise), and the macro expressions that wrote one.
   @annotation_arg : ASTNode? = nil
   @annotation_values : Set(UInt64) = Set(UInt64).new
   # The constant each path names in its lexical scope (hosted Path#target_const,
   # main_visitor.cr:235). Lowering reads this binding instead of resolving it again.
-  property target_consts : NodeMap(Const) = NodeMap(Const).new
+  property target_consts : NodeMap(Const)
   # The paths that stand for a symbol literal cast to an enum member (object ids).
-  property enum_member_paths : Set(UInt64) = Set(UInt64).new
-  property call_receivers : NodeMap(Type) = NodeMap(Type).new
+  property enum_member_paths : Set(UInt64)
+  property call_receivers : NodeMap(Type)
   property type_filters : TypeFilters? = nil
   property needs_type_filters : Int32 = 0
   property unreachable : Bool = false
@@ -2221,7 +2221,45 @@ pub class MainVisitor < TypeNodeHost
   property fun_inline_file : String?
   @literal_expander : LiteralExpander
 
-  def initialize(@program : SemanticProgram, @speculation : SpeculationLedger = SpeculationLedger.new)
+  # The visitor of a fun's, a constant's or a closure's body is made in *outer*, whose tables it writes: it makes none of its own.
+  def initialize(@program : SemanticProgram, @speculation : SpeculationLedger = SpeculationLedger.new, outer : MainVisitor? = nil)
+    @node_types = outer ? outer.node_types : NodeTypes.new
+    @untyped_reasons = outer ? outer.untyped_reasons : NodeMap(String).new
+    @call_target_defs = outer ? outer.call_target_defs : CallTargets.new
+    @call_dispatch_targets = outer ? outer.call_dispatch_targets : NodeMap(Array(DispatchTarget)).new
+    @subclass_call_sites = outer ? outer.subclass_call_sites : [] of SubclassCallSite
+    @leaf_calls = outer ? outer.leaf_calls : [] of LeafCall
+    @late_narrowings = outer ? outer.late_narrowings : [] of LateNarrowing
+    @call_arguments = outer ? outer.call_arguments : NodeMap(Array(ASTNode)).new
+    @block_owners = outer ? outer.block_owners : NodeMap(BlockOwner).new
+    # A call in a closure typed again takes instances that leave a block's `break`s in the list they know (start_breaks).
+    @block_breaks = outer ? outer.block_breaks : NodeMap(Array(Type?)).new
+    @ruled_out = outer ? outer.ruled_out : NodeMap(Bool).new
+    @lib_call_targets = outer ? outer.lib_call_targets : NodeMap(LibCallTarget).new
+    @proc_pointer_calls = outer ? outer.proc_pointer_calls : NodeMap(Call).new
+    @expansions = outer ? outer.expansions : NodeMap(ASTNode).new
+    @target_consts = outer ? outer.target_consts : NodeMap(Const).new
+    @enum_member_paths = outer ? outer.enum_member_paths : Set(UInt64).new
+    @call_receivers = outer ? outer.call_receivers : NodeMap(Type).new
+    @typing_stack = outer ? outer.typing_stack : [] of String
+    @typing_keys = outer ? outer.typing_keys : Hash(String, Int32).new
+    @block_nests = outer ? outer.block_nests : Hash(UInt64, Int32).new
+    @splat_expansions = outer ? outer.splat_expansions : Hash(UInt64, Array(Type)).new
+    @inert_ledger = outer ? outer.inert_ledger : InertLedger.new
+    @pending_casts = outer ? outer.pending_casts : Hash(UInt64, Cast).new
+    @pending_cast_typeof = outer ? outer.pending_cast_typeof : Hash(UInt64, Bool).new
+    @refusals = outer ? outer.refusals : [] of Refusal
+    @typed_instances = outer ? outer.typed_instances : [] of TypedInstance
+    @super_lookups = outer ? outer.super_lookups : NodeMap(Type).new
+    @super_owners = outer ? outer.super_owners : NodeMap(Type).new
+    @def_instances = outer ? outer.def_instances : InstanceTable.new
+    @call_memo = outer ? outer.call_memo : CallMemo.new
+    @instance_var_initializer_lists = outer ? outer.instance_var_initializer_lists : Hash(UInt64, Array(InstanceVarInitializer)).new
+    @def_var_unions = outer ? outer.def_var_unions : NodeMap(LocalTable).new
+    @def_nil_resets = outer ? outer.def_nil_resets : NodeMap(Set(String)).new
+    @def_free_types = outer ? outer.def_free_types : NodeMap(Hash(String, Type)).new
+    @defer_reads = outer ? outer.defer_reads : NodeMap(Set(String)).new
+    @initialize_assigned = outer ? outer.initialize_assigned : Hash(UInt64, Set(String)).new
     # An imported file's declared class variables are declared here, and checked against their ancestors as the
     # entry's are (declare_guessed_instance_vars, hosted check_class_var_errors).
     @program.resolve_deferred_class_vars.each do |dc|
@@ -2237,14 +2275,8 @@ pub class MainVisitor < TypeNodeHost
     @current_type = @program
     @scope = nil
     @vars = LocalTable.new
-    @node_types = NodeTypes.new
-    @untyped_reasons = NodeMap(String).new
-    @call_target_defs = CallTargets.new
-    @call_dispatch_targets = NodeMap(Array(DispatchTarget)).new
-    @call_arguments = NodeMap(Array(ASTNode)).new
     @clash_call = nil
     @var_unions = LocalTable.new
-    @def_var_unions = NodeMap(LocalTable).new
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
     @var_declared = Hash(String, DeclaredLocal).new
@@ -2252,23 +2284,14 @@ pub class MainVisitor < TypeNodeHost
     @declared_settle_from = NodeMap(Int32).new
     @settle_undo = [] of SettleUndo
     @settle_depth = 0
-    @def_nil_resets = NodeMap(Set(String)).new
     @var_owners = Hash(String, LocalStorage).new
-    @def_free_types = NodeMap(Hash(String, Type)).new
     @def_written_unions = NodeMap(Set(String)).new
-    @defer_reads = NodeMap(Set(String)).new
     @untyped_locals = Hash(String, String).new
     @current_def = nil
     @fun_inline_file = nil
     @current_call_block = nil
     @current_block_context_vars = nil
     @current_yield_nodes = nil
-    @typing_stack = [] of String
-    @typing_keys = Hash(String, Int32).new
-    @refusals = [] of Refusal
-    @typed_instances = [] of TypedInstance
-    @def_instances = InstanceTable.new
-    @instance_var_initializer_lists = Hash(UInt64, Array(InstanceVarInitializer)).new
   end
 
   def set_type(node : ASTNode, type : Type) : Type
@@ -18114,58 +18137,21 @@ pub class MainVisitor < TypeNodeHost
 
   # The visitor of a fun body: its own locals, sharing the maps lowering reads.
   def sub_visitor(vars : LocalTable) : TypeNodeHost
-    inner = MainVisitor.new(@program, @speculation)
+    inner = MainVisitor.new(@program, @speculation, self)
     inner.vars = vars
     inner.scope = @program
     inner.current_type = @current_type
-    inner.node_types = @node_types
-    inner.untyped_reasons = @untyped_reasons
-    inner.call_target_defs = @call_target_defs
-    inner.call_dispatch_targets = @call_dispatch_targets
-    inner.subclass_call_sites = @subclass_call_sites
-    inner.leaf_calls = @leaf_calls
-    inner.late_narrowings = @late_narrowings
-    inner.call_arguments = @call_arguments
-    inner.block_owners = @block_owners
-    # A call in a closure typed again takes instances that leave a block's `break`s in the list they know (start_breaks).
-    inner.block_breaks = @block_breaks
-    inner.ruled_out = @ruled_out
-    inner.lib_call_targets = @lib_call_targets
-    inner.proc_pointer_calls = @proc_pointer_calls
-    inner.expansions = @expansions
-    inner.target_consts = @target_consts
-    inner.enum_member_paths = @enum_member_paths
-    inner.call_receivers = @call_receivers
     inner.total = @total
     inner.probe_collect = @probe_collect
     inner.settle_depth = @settle_depth
     # A closure in the closure is typed again with it (typed_in_passes?).
     inner.loop_hint_depth = @loop_hint_depth
-    inner.typing_stack = @typing_stack
     inner.call_frame = @call_frame
-    inner.typing_keys = @typing_keys
-    inner.block_nests = @block_nests
-    inner.splat_expansions = @splat_expansions
-    inner.inert_ledger = @inert_ledger
-    inner.pending_casts = @pending_casts
-    inner.pending_cast_typeof = @pending_cast_typeof
     inner.inert_depth = @inert_depth
-    inner.refusals = @refusals
     inner.refusal_stream = @refusal_stream
-    inner.typed_instances = @typed_instances
-    inner.super_lookups = @super_lookups
-    inner.super_owners = @super_owners
-    inner.def_instances = @def_instances
-    inner.call_memo = @call_memo
-    inner.instance_var_initializer_lists = @instance_var_initializer_lists
-    inner.def_var_unions = @def_var_unions
-    inner.def_nil_resets = @def_nil_resets
-    inner.def_free_types = @def_free_types
-    inner.defer_reads = @defer_reads
     inner.else_first = @else_first
     inner.untyped_locals = Hash(String, String).new
     inner.fun_inline_file = @fun_inline_file
-    inner.initialize_assigned = @initialize_assigned
     inner
   end
 

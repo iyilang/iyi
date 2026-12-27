@@ -8565,8 +8565,8 @@ mutate_compiler_source "a closure taken again as it was typed writes nothing" \
   -- check_port_fn typing_port slot_of_passes
 mutate_compiler_source "a closure typed again has lists of its own for the values of breaks" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    inner.block_breaks = @block_breaks' \
-  '    nil' \
+  '@block_breaks = outer ? outer.block_breaks : ' \
+  '@block_breaks = ' \
   -- check_port_fn typing_port writes_made_again
 mutate_compiler_source "a read that begins the slot of a local gives it nothing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

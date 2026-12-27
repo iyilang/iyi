@@ -135,13 +135,11 @@ pub class ClosureBinding
   end
 
   # The types hosted's MetaVar holds: every value assigned, and Nil when a read found the variable unassigned on a path
-  # (hosted nil_if_read binds the MetaVar to Nil; the port's flow gives that read a nilable type). Only reads that must
-  # have the union count (a cleanup's, or any once an ordinary closure closes over it): a scope read of a variable only
-  # cleanups close over keeps its own type.
+  # (hosted nil_if_read binds the MetaVar to Nil; the port's flow gives that read a nilable type), the scope's own reads too.
   def held_types(program : SemanticProgram) : Array(Type)
     held = @assigned_types.dup
     unless held.any? { |type| type.nilable? }
-      if @reads_seen.any? { |seen| (seen[2] || @ordinary) && seen[1].nilable? }
+      if @reads_seen.any? { |seen| seen[1].nilable? }
         held << program.nil_type
       end
     end

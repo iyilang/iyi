@@ -742,6 +742,10 @@
   has none were refused, and the types that include `Source(Int32)` were
   listed the last one first, or left out where they are instances of a
   generic class: those are refused by name.
+- **The code behind a `defer` reads what the cleanup wrote (self-hosted
+  compiler).** After `defer x = ["s"]` with `x = [7]` before it, the next
+  turn of a block printed an address as a number, and a read right behind it
+  was refused. `typeof(x)` there is the type `x` has.
 
 ### Removed
 

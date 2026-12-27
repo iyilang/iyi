@@ -1,0 +1,89 @@
+module compiler/lower/proc_cast
+
+# A proc held as one of another result: `-> Nil` takes a proc of any result, and a proc that never returns stands for one of any.
+# Hosted hands on the same function and context. The call is then of another function type than the function has, which is right
+# only where a result nobody reads costs the caller nothing: where one is written to memory the caller gives (a struct of more
+# than 128 bytes) the callee writes to an address nobody passed, and wasm32 ends a program that calls a function as another
+# type. Such a proc becomes one of the type it is held as, whose function calls the first.
+
+import compiler/ir/builder::{Builder}
+import compiler/ir/function::{Function}
+import compiler/ir/inst::{CallAux, CallConv, IntPredicate}
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/lower/c_abi::{c_proc?}
+import compiler/lower/context::{Lowerer}
+import compiler/lower/helpers::{abi_name, load_aligned, store_aligned}
+import compiler/lower/pending::{pending_visit_node}
+import compiler/semantic/top_level::{NoReturnType, Type}
+import compiler/types/types::{ProcInstanceType}
+
+# The proc *value* of type *from* as one of type *to*, the same one where their functions are called alike.
+pub def proc_as(low : Lowerer, value : Value, from : Type, to : Type) : Value
+  return value unless from.is_a?(ProcInstanceType) && to.is_a?(ProcInstanceType)
+  return value if from.return_type == to.return_type || called_alike?(low, from, to)
+  # A C function's own type is C's (c_proc?), and what calls it is not iyi code alone.
+  if c_proc?(low.typer, from) || c_proc?(low.typer, to)
+    pending_visit_node("a proc of C structs, #{from.full_name}, held as #{to.full_name}")
+    return value
+  end
+  pair = low.typer.llvm_type(from)
+  held = low.builder.call(allocator(low).fn_type, allocator(low), [low.builder.const_int(allocator(low).fn_type.param_types[0], low.typer.size_of(pair))] of Value, "")
+  store_aligned(low, value, held)
+  adapter = low.builder.insert_value(low.builder.const_undef(low.typer.llvm_type(to)), adapter_function(low, from, to), 0)
+  low.builder.insert_value(adapter, held, 1)
+end
+
+# Whether a call of a function of *to* does what it should of one of *from*.
+private def called_alike?(low : Lowerer, from : ProcInstanceType, to : ProcInstanceType) : Bool
+  given = low.typer.proc_function(from)
+  wanted = low.typer.proc_function(to)
+  return true if given == wanted
+  return true if from.return_type.is_a?(NoReturnType) && low.module.target.architecture != "wasm32"
+  return false if low.typer.passed_indirectly?(from.return_type) || low.typer.passed_indirectly?(to.return_type) # result-in-memory-nobody-gave
+  low.module.target.architecture != "wasm32" || given.return_type.void? == wanted.return_type.void? # wasm-calls-by-type
+end
+
+private def allocator(low : Lowerer) : Function
+  name = abi_name(low, "malloc64")
+  found = low.module.get_function?(name) || low.module.get_function?("malloc")
+  found || low.module.add_function("malloc", low.module.types.func([low.typer.size_t] of IrType, low.module.types.ptr(0)), CallConv::C)
+end
+
+# The function of *to* whose context is a proc of *from*: calls it with the same arguments and gives nothing back, for *to* has no
+# result, or *from* never one.
+private def adapter_function(low : Lowerer, from : ProcInstanceType, to : ProcInstanceType) : Function
+  name = "~proc_as<#{from.full_name}, #{to.full_name}>"
+  if made = low.module.get_function?(name)
+    return made
+  end
+  types = low.module.types
+  fn = low.module.add_function(name, low.typer.closure_function(to), CallConv::Iyi)
+  b = Builder.new(low.module)
+  entry = fn.append_basic_block("entry")
+  plain = fn.append_basic_block("ctx_is_null")
+  closure = fn.append_basic_block("ctx_is_not_null")
+  b.position_at_end(entry)
+  pair = low.typer.llvm_type(from)
+  held = b.load(pair, fn.params[0])
+  function = b.extract_value(held, 0)
+  context = b.extract_value(held, 1)
+  arguments = [] of Value
+  from.arg_types.size.times { |k| arguments << fn.params[k + 1] }
+  if low.typer.passed_indirectly?(from.return_type)
+    arguments << b.alloca(low.typer.llvm_type(from.return_type))
+  end
+  b.cond_br(b.icmp(IntPredicate::EQ, context, b.const_null_pointer), plain, closure)
+  b.position_at_end(plain)
+  b.call_aux(CallAux.new(low.typer.proc_function(from), CallConv::Iyi), function, arguments)
+  give_nothing(b, fn)
+  b.position_at_end(closure)
+  b.call_aux(CallAux.new(low.typer.closure_function(from), CallConv::Iyi), function, [context.as(Value)] + arguments)
+  give_nothing(b, fn)
+  fn
+end
+
+private def give_nothing(b : Builder, fn : Function) : Nil
+  fn.fn_type.return_type.void? ? b.ret_void : b.unreachable
+  nil
+end

@@ -405,6 +405,18 @@ pub class WasmFunctionCode
     nil
   end
 
+  # Takes back the code from *size* on. The last line noted behind it is that of what comes in its place.
+  private def take_back(size : Int32) : Nil
+    @code.cut(size)
+    last = nil.as(WasmLine?)
+    while !@lines.empty? && @lines[@lines.size - 1].offset > size
+      gone = @lines.pop
+      last = gone if last.nil?
+    end
+    @lines << WasmLine.new(size, last.file, last.line, last.column) if last # a-line-moves-with-its-code
+    nil
+  end
+
   private def note_line(inst : Inst) : Nil
     return unless @tables.debug_lines
     loc = inst.loc
@@ -700,7 +712,7 @@ pub class WasmFunctionCode
     if local == @set_local && @set_end == @code.size
       # Set just now: it is still on the stack, if this is the only place that reads it, or a copy of it is.
       if @plan.reads[unit] == 1
-        @code.cut(@set_at)
+        take_back(@set_at)
       else
         @code.bytes[@set_at] = WasmOp::LOCAL_TEE
       end
@@ -1647,7 +1659,6 @@ pub class WasmFunctionCode
   # ---- calls ----------------------------------------------------------------------------------------------------------
 
   private def variadic_bytes(type : IrType) : Int64
-    return 8_i64 if type.float32?
     bytes = @tables.layout.store_size(type)
     bytes < 4_i64 ? 4_i64 : bytes
   end
@@ -1687,10 +1698,11 @@ pub class WasmFunctionCode
       end
       @code.local_get(@frame_local)
       push(value)
-      @code.op(WasmOp::F64_PROMOTE_F32) if type.float32?
+      # A float is one only as a struct's one member: C makes a double of any other.
       case wasm_type(type)
       when WasmType::I32 then @code.op(WasmOp::I32_STORE)
       when WasmType::I64 then @code.op(WasmOp::I64_STORE)
+      when WasmType::F32 then @code.op(WasmOp::F32_STORE)
       else                    @code.op(WasmOp::F64_STORE)
       end
       @code.access(bytes.to_i32, @variadic + at)

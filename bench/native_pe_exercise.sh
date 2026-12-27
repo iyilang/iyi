@@ -15,7 +15,7 @@
 #     bytes twice;
 #   - llvm-readobj reads each image and reports the sections, imports, base relocations and entry point the
 #     inspection found;
-#   - an import no DLL of the floor exports (`__imp_environ`, fixtures/native_obj/extern_globals) is refused by name.
+#   - an import no DLL of the floor exports (`environ`, fixtures/native_obj/extern_globals) is refused by name.
 # On a Windows host it also runs them:
 #   - the linker's import table is checked against the export directory of each system DLL it names, forwarders
 #     told from implementations, and the Windows build is printed;
@@ -281,9 +281,9 @@ if [ -n "$start" ]; then
     if image_checks "$work/bin/link_pe$EXE" "$work/obj/$name.obj" "$work/exe/$name" >"$work/exe/$name.result" 2>&1; then
       linked=$((linked + 1))
       printf '%s\n' "$name" >>"$work/linked"
-    elif [ "$name" = extern_globals ] && grep -q 'undefined symbol __imp_environ, referenced from object 1: no object defines it' "$work/exe/$name.exe.link"; then
+    elif [ "$name" = extern_globals ] && grep -q 'undefined symbol environ, referenced from object 1: no object defines it' "$work/exe/$name.exe.link"; then
       refused=$((refused + 1))
-      echo "   extern_globals: refused, as it must be: no DLL of the floor exports \`environ\`, and the linker names __imp_environ"
+      echo "   extern_globals: refused, as it must be: no DLL of the floor exports \`environ\`, and the linker says so"
     else
       fail "$name: $(sed 's/^decisive: //' "$work/exe/$name.result" | head -n 1)"
     fi

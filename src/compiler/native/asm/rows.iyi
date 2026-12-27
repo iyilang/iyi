@@ -21,6 +21,39 @@ pub def rows_named(table : String, name : String) : Array(Array(String))
   found
 end
 
+# An integer as LLVM's assembler reads one, or nil: a sign or none, then decimal digits, or binary, octal or hexadecimal
+# ones behind `0b`, `0` and `0x`. The value is one of 64 bits, with or without a sign.
+pub def asm_integer(text : String) : Int64?
+  k = 0
+  k = 1 if text.starts_with?("-") || text.starts_with?("+")
+  base = 10_u64
+  if k + 1 < text.bytesize && text.byte_at(k) == 48_u8
+    mark = text.byte_at(k + 1) | 32_u8
+    base = 8_u64 # asm-octal
+    base = 16_u64 if mark == 120_u8
+    base = 2_u64 if mark == 98_u8
+    k = k + (base == 8_u64 ? 1 : 2)
+  end
+  return nil if k >= text.bytesize
+  value = 0_u64
+  while k < text.bytesize
+    b = text.byte_at(k)
+    digit = 99_u8
+    digit = b - 48_u8 if b >= 48_u8 && b <= 57_u8
+    digit = (b | 32_u8) - 87_u8 if (b | 32_u8) >= 97_u8 && (b | 32_u8) <= 102_u8
+    return nil if digit.to_u64 >= base || value > (18446744073709551615_u64 - digit.to_u64) // base
+    value = value * base + digit.to_u64
+    k = k + 1
+  end
+  text.starts_with?("-") ? 0_i64 &- value.unsafe_to_i64 : value.unsafe_to_i64
+end
+
+# The text of an integer with its sign turned.
+pub def negated(number : String) : String
+  return number[1, number.bytesize - 1] if number.starts_with?("-")
+  number == "0" ? number : "-#{number}"
+end
+
 def same_bytes?(table : String, at : Int32, name : String) : Bool
   k = 0
   while k < name.bytesize

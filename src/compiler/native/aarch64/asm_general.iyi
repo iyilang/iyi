@@ -4,9 +4,9 @@ module compiler/native/aarch64/asm_general
 # The values are the ARM Architecture Reference Manual's (DDI 0487, C6.2); bench/fixtures/native_asm/forms.aarch64.tmpl
 # holds a statement for every form, compared with LLVM's bytes.
 
-import compiler/native/aarch64/asm_operand::{A64Operand, A64Kind, a64_integer}
+import compiler/native/aarch64/asm_operand::{A64Operand, A64Kind}
 import compiler/native/aarch64/fold::{logical_immediate}
-import compiler/native/asm/rows::{rows_named}
+import compiler/native/asm/rows::{rows_named, asm_integer}
 
 # The bit that says the operands have 64 bits.
 def sf(o : A64Operand) : Int64
@@ -54,7 +54,7 @@ def system_register(name : String) : Int64
   value = 0_i64
   k = 0
   while k < 5
-    n = a64_integer(fields[k])
+    n = fields[k].bytesize > 1 && fields[k].starts_with?("0") ? nil : asm_integer(fields[k])
     return -1_i64 if n.nil? || n.as(Int64) < 0_i64 || n.as(Int64) > limits[k]
     value = (value << widths[k]) | n.as(Int64)
     k = k + 1

@@ -628,6 +628,8 @@ prove_mutation "the @PAGEOFF relocation given the @PAGE kind" "$src_asm" \
   "RelocKind::A64AddLo12" "RelocKind::A64AdrpPage21" check_bytes
 prove_mutation "the Rn field shifted one place too far in the encoder" "$src_asm" \
   "(ops[1].number << 5) | ops[0].number" "(ops[1].number << 6) | ops[0].number" check_bytes
+prove_mutation "a number with a 0 in front is read as decimal, not octal" "$root/src/compiler/native/asm/rows.iyi" \
+  'base = 8_u64 # asm-octal' 'base = 10_u64 # asm-octal' check_forms
 prove_mutation "x86_64: a jump keeps its first size" "$root/src/compiler/native/amd64/asm.iyi" \
   "return enc if !enc.failure.nil? || resolve_local_jumps(enc, wide)" \
   "resolve_local_jumps(enc, wide); return enc if true" check_forms

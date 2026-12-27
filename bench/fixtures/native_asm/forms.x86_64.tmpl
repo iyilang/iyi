@@ -2033,3 +2033,16 @@ vfmsubadd213ps %ymm1, %ymm2, %ymm3
 vfmsubadd213pd %xmm1, %xmm2, %xmm3
 vfmsubadd231ps %ymm1, %ymm2, %ymm3
 vfmsubadd231pd %xmm1, %xmm2, %xmm3
+// numbers: octal, binary, hexadecimal, a sign, and 64 bits without one
+movq $$010, %rax
+addl $$-017, %ebx
+movl $$0b101, %ecx
+movl $$0X1f, %ecx
+movl $$0xfF, %ecx
+movq $$+9, %rdx
+movq 020(%rsp), %rax
+movq (%rax,%rcx,010), %rdx
+shlq $$03, %rax
+movabsq $$18446744073709551615, %rax
+movabsq $$-9223372036854775808, %rax
+.byte 010, 0x1F, 0b11, 00

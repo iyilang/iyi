@@ -203,10 +203,11 @@ pub class AsmBody
     acc = [] of String
     used = 0
     @texts.each_with_index do |text, k|
-      if k < @outputs
-        acc << (yield inst.defs[k].reg, @bits[k])
-      elsif text.bytesize > 0
+      if text.bytesize > 0
         acc << text
+        used = used + 1 if k >= @outputs && @bits[k] != 0
+      elsif k < @outputs
+        acc << (yield inst.defs[k].reg, @bits[k])
       else
         acc << (yield inst.uses[used].reg, @bits[k])
         used = used + 1

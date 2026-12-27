@@ -141,7 +141,9 @@
   `prfm`, floating point and NEON. A register may have any of its names
   (`={eax}`, `"cl"`), `$0` follows the operand's type, `${0:w}` and `i`
   constants work, and an `asm` that names every scratch register compiles.
-  Only the system calls and what the library writes were known before.
+  Only the system calls and what the library writes were known before. An
+  instruction that is still unknown is refused by name, and `.byte` (x86-64) or
+  `.inst` (arm64) writes it by its bytes.
 - **CI builds iyi with the compiler written in iyi, from the last seed.** The
   new `selfbuilt` job takes the fixed-point compiler master's self-host gates
   kept, has it build the branch's compile tool twice to identical bytes, and
@@ -261,7 +263,7 @@
   found, and a C library's thread-local variable was refused.
 - **The self-hosted compiler names a missing library or linker and says what
   to install.** An `asm` instruction it does not know is refused with the way
-  out: C or an assembly file, linked with `--link-flags`.
+  out: `.byte` writes any instruction by its bytes.
 - **`iyi check` in the self-hosted compiler reads what an artifact says its
   functions reach.** With `--no-codegen --use-iyimod`, a `spawn(unit: :new)`
   that reached a class variable or a constant through a function of a module
@@ -328,7 +330,11 @@
   the variable. A copy beside it is no way out in a `while`, whose turns
   share one. The error says so wherever the variable stands: as an
   argument, an operand, a cast, or what a proc or a block answers, and not
-  only where a method is called on it. The hosted compiler builds both, and the second can crash.
+  only where a method is called on it. The hosted compiler builds both, and
+  the second can crash. A block the standard library runs before the call
+  returns and keeps nowhere, `Mutex#lock`'s, reads the variable as it is
+  there: `while (job = jobs.receive).is_a?(Int32); sums.lock { |l| l << job
+  }; end` builds.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler

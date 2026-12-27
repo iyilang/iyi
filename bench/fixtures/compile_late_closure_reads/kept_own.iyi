@@ -1,0 +1,9 @@
+# A program's own def may keep its block, today or tomorrow: the loop's variable may be nil when it runs.
+def run(&block : -> Nil) : Nil
+  block.call
+end
+
+words = ["a", "bcd"]
+while word = words.shift?
+  run { puts word.size }
+end

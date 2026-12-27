@@ -9,7 +9,7 @@
 #      reads at the lines bench/fixtures/debug_info/shapes.iyi marks.
 #   2. A build without `--debug` is what it was: the compiler describes nothing, and no section of the program is another one.
 #   3. Broken copies of the lowering, the selector and the writer, each caught by the first check.
-# Windows' debuggers read CodeView, which has no variables here: iyi-hosted builds `--debug` there (selfhost_tools_exercise.sh).
+# Windows' debuggers read CodeView, which has no variables here: `--debug` is refused there (bench/lib/selfhost_removed.py).
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)" || exit 1

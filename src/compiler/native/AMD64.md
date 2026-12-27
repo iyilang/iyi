@@ -366,7 +366,7 @@ Each is refused by name, with the function, and no object is written.
 | a thread-local whose model is not local-exec | `thread-local tv has the InitialExec model; x86_64 Linux lowers only the local-exec model` |
 | `threadpointer` of another target's register | `threadpointer 1 is not read on this target: x86_64 Linux reads %fs` |
 | a load or store of a width that is not 8, 16, 32 or 64 bits | `a load of i24 is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits` |
-| an asm statement outside the list above (every aarch64 template is one) | `inline asm statement 'yield' is not assembled for x86_64` |
+| an asm statement outside the list above (every aarch64 template is one) | `inline asm statement 'yield' is not assembled for x86_64; `.byte` writes any instruction by its bytes`; the ending follows the two rows below too |
 | an asm operand the assembler does not read | `inline asm statement 'mov x0, sp' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads` |
 | an asm constraint that names no x86_64 register, or an operand in memory (`m`) | `'x19' is not an x86_64 register the native backend maps` |
 | an asm operand over 64 bits | `the asm output '=r' is i128: an output is a scalar of at most 64 bits` |

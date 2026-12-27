@@ -1,0 +1,54 @@
+# A block the standard library runs before the call returns, and keeps nowhere, is gone when the loop's condition writes its
+# variable again: the block reads what the variable holds there.
+import std/log::{Log}
+import std/mutex::{Mutex}
+import std/static_array
+
+def from_a_channel : Nil
+  jobs = Channel(Int32).new(4)
+  sums = Mutex.new { [] of Int32 }
+  group do |g|
+    g.spawn do
+      3.times { |i| jobs.send(i + 1) }
+      jobs.close
+    end
+    while (job = jobs.receive).is_a?(Int32)
+      sums.lock { |list| list << job * 2 }
+    end
+  end
+  puts sums.get { |list| list.inspect }
+end
+
+def by_each_method(words : Array(String)) : Nil
+  while word = words.shift?
+    count = Mutex.new { word.size }
+    count.lock { |n| puts word.upcase }
+    count.update { |n| n + word.size }
+    puts count.get { |n| n * word.size }
+    puts count.wait_for { |n| n > word.size ? word : nil }
+  end
+end
+
+# A block of the caller's own in the lock's, and the lock in one.
+def beside_blocks(words : Array(String)) : Nil
+  seen = Mutex.new { {} of String => Int32 }
+  while word = words.shift?
+    seen.lock { |h| [1, 2].each { |i| h["#{word}#{i}"] = word.size * i } }
+    2.times { |i| seen.lock { |h| h[word] = (h[word]? || 0) + word.size } }
+  end
+  puts seen.get { |h| h.inspect }
+end
+
+# The library hands these on before it runs them.
+def handed_on(words : Array(String)) : Nil
+  numbers = StaticArray(Int32, 3).new { |i| i }
+  while word = words.shift?
+    puts numbers.sort { |a, b| (b - a) * word.size }[0]
+    puts Log.with_context(word: word) { word.size }
+  end
+end
+
+from_a_channel
+by_each_method(["a", "bcd"])
+beside_blocks(["a", "bcd"])
+handed_on(["a", "bcd"])

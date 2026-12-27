@@ -1,12 +1,13 @@
 module compiler/semantic/closures
 
-import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, Primitive, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{ProcInstanceType, VirtualType}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/closured_hints::{ClosureAnalysis, ClosuredHints, LateHeld}
+import compiler/semantic/share_reach::{ShareReach}
 
 pub enum FrameKind
   Program
@@ -54,12 +55,16 @@ pub class ClosureMoment
   getter closure : String?
   # For a write, whether it stands in a closure; for a read, whether it runs, not only named by a `typeof`.
   getter closed : Bool
+  # For a read, whether the closure is gone once the call that takes it returns (GivenBlock).
+  getter passing : Bool
 
-  def initialize(@key : String?, @type : Type, @order : Int32, @region : ClosureRegion?, @closed : Bool, @closure : String? = nil)
+  def initialize(@key : String?, @type : Type, @order : Int32, @region : ClosureRegion?, @closed : Bool, @closure : String? = nil, @passing : Bool = false)
   end
 
-  # Whether this write may run once *made*, a closure over the variable that lives in a frame *depth* deep, is made.
+  # Whether this write may run once *made*, a closure over the variable that lives in a frame *depth* deep, is made. While a
+  # call has a block that is gone when it returns, only a closure writes: the block itself, or another one a task runs.
   def after?(made : ClosureMoment, depth : Int32) : Bool
+    return @closed if made.passing
     @closed || @order > made.order || repeats_with?(made, depth)
   end
 
@@ -541,6 +546,7 @@ pub class ClosureWalk < Visitor
         return false
       end
     end
+    @facts.note_given(node) if node.is_a?(Call)
     capture_self if node.is_a?(Call) && node.as(Call).obj.nil? && implicit_self_call?(node.as(Call))
     true
   end
@@ -658,16 +664,26 @@ pub class ClosureWalk < Visitor
     return if home.nil?
     owner = closure_context(home.as(ClosureFrame))
     made : ClosureFrame? = nil
+    passing : ClosureFrame? = nil
     current : ClosureFrame? = @frame
     while frame = current
       break if frame.node.node_id == owner.node.node_id
-      made = frame if frame.kind == FrameKind::Proc
+      if frame.kind == FrameKind::Proc
+        # A closure made in a block that is gone when its call returns may outlive it.
+        if @facts.gone_with_its_call?(frame)
+          passing = frame
+        else
+          made = frame
+          passing = nil
+        end
+      end
       current = frame.parent
     end
+    made = passing if made.nil?
     return if made.nil?
     closure = ClosuredHints.key(made.node, node.name)
     reads = binding.closure_reads || [] of ClosureMoment
-    reads << ClosureMoment.new(ClosuredHints.key(node, node.name), type, made.made_order, made.made_region, !@in_typeof, closure)
+    reads << ClosureMoment.new(ClosuredHints.key(node, node.name), type, made.made_order, made.made_region, !@in_typeof, closure, !passing.nil? && made.node.node_id == passing.node.node_id)
     binding.closure_reads = reads
     nil
   end
@@ -1052,6 +1068,122 @@ pub class ClosureWalk < Visitor
   end
 end
 
+# What a def does with the block it is given: it calls it, or hands it to a def that does no more. Anything else that names it
+# may keep it, a closure that calls it too.
+class GivenBlock < Visitor
+  getter kept : Bool = false
+
+  def initialize(@visitor : MainVisitor, @name : String, @asked : Array(String))
+  end
+
+  def self.passes?(visitor : MainVisitor, target : Def, asked : Array(String) = [] of String) : Bool
+    block_arg = target.block_arg
+    return true if block_arg.nil? || !target.uses_block_arg?
+    gives_back?(visitor, target, block_arg.name, asked)
+  end
+
+  # Every def *call* may reach; none where the typing knows none.
+  def self.targets(visitor : MainVisitor, call : Call) : Array(Def)
+    if found = visitor.dispatch_targets?(call)
+      return found.map { |target| target.definition }
+    end
+    target = visitor.target_def?(call)
+    target ? [target] : [] of Def
+  end
+
+  # A def asked while it is being asked does here what it does there.
+  def self.gives_back?(visitor : MainVisitor, target : Def, name : String, asked : Array(String)) : Bool
+    key = "#{target.node_id} #{name}"
+    return true if asked.includes?(key)
+    asked << key
+    uses = GivenBlock.new(visitor, name, asked)
+    target.body.accept(uses)
+    !uses.kept
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if @kept
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    return visit_call(node) if node.is_a?(Call)
+    if node.is_a?(ProcLiteral)
+      @kept = true if names_it?(node.def.body)
+      return false
+    end
+    # A primitive names nothing: `Pointer#value=` is how a list keeps it.
+    @kept = true if it?(node) || node.is_a?(Primitive)
+    true
+  end
+
+  private def it?(node : ASTNode?) : Bool
+    node.is_a?(Var) && node.name == @name
+  end
+
+  private def names_it?(body : ASTNode) : Bool
+    names = VarNames.new(@name)
+    body.accept(names)
+    names.found
+  end
+
+  private def visit_call(call : Call) : Bool
+    if expanded = call.expanded
+      expanded.accept(self)
+      return false
+    end
+    unless it?(call.obj) && call.name == "call"
+      if obj = call.obj
+        obj.accept(self)
+      end
+    end
+    call.args.each_with_index do |arg, index|
+      if it?(arg)
+        targets = GivenBlock.targets(@visitor, call)
+        passes = !targets.empty? && targets.all? do |target|
+          param = target.splat_index.nil? ? target.args[index]? : nil
+          !param.nil? && GivenBlock.gives_back?(@visitor, target, param.name, @asked)
+        end
+        @kept = true unless passes
+      else
+        arg.accept(self)
+      end
+    end
+    if named = call.named_args
+      named.each { |arg| arg.value.accept(self) }
+    end
+    if it?(call.block_arg)
+      targets = GivenBlock.targets(@visitor, call)
+      @kept = true unless !targets.empty? && targets.all? { |target| GivenBlock.passes?(@visitor, target, @asked) }
+      return false
+    end
+    if block_arg = call.block_arg
+      block_arg.accept(self)
+    end
+    if block = call.block
+      if block.fun_literal
+        @kept = true if names_it?(block.body)
+      else
+        block.body.accept(self)
+      end
+    end
+    false
+  end
+end
+
+# Whether a body names a variable, wherever.
+class VarNames < Visitor
+  getter found : Bool = false
+
+  def initialize(@name : String)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    @found = true if node.is_a?(Var) && node.name == @name
+    !@found
+  end
+end
+
 # The names the conditions of a body mention (an `if`'s or a loop's condition, both sides of `&&` and `||`, `!`, a
 # `case`): a `defer` cleanup narrows one from every value the scope assigns it (hosted filter_vars).
 class NarrowScan < Visitor
@@ -1128,6 +1260,33 @@ pub class ClosureFacts
 
   def tick : Int32
     @order += 1
+  end
+
+  # The call each captured block is given to, and what the defs asked so far do with theirs.
+  @given : NodeMap(Call) = NodeMap(Call).new
+  @passing : NodeMap(Bool) = NodeMap(Bool).new
+
+  def note_given(call : Call) : Nil
+    if (block = call.block) && (literal = block.fun_literal).is_a?(ProcLiteral) && literal.def.captured_block?
+      @given[literal.def] = call
+    end
+    nil
+  end
+
+  # Whether *frame* is a block given to a def of the standard library that runs it before it returns and keeps it nowhere
+  # (`Mutex#lock`). A program's own def keeps the right to keep its block.
+  def gone_with_its_call?(frame : ClosureFrame) : Bool
+    call = @given[frame.node]?
+    return false if call.nil?
+    targets = GivenBlock.targets(@visitor, call)
+    !targets.empty? && targets.all? { |target| passes?(target) }
+  end
+
+  private def passes?(target : Def) : Bool
+    known = @passing[target]?
+    return known unless known.nil?
+    place = target.location
+    @passing[target] = !place.nil? && ShareReach.std_place?(place.filename) && GivenBlock.passes?(@visitor, target)
   end
 
   def enter_region(depth : Int32) : Nil

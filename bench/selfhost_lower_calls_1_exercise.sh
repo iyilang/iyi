@@ -983,8 +983,8 @@ block_storage_check() {
   summary_check "$WORK/block-storage-mut.out"
 }
 prove_mutation "block locals retain only the first assignment type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      unions[name] = @program.type_merge(previous, type)' \
-  '      unions[name] = previous' -- block_storage_check || status=1
+  '      merged = @program.type_merge(previous, type)' \
+  '      merged = previous' -- block_storage_check || status=1
 
 block_loop_rw_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/block-loop-rw-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/block-loop-rw-mut.build.log" 2>&1; then

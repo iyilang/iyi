@@ -1,0 +1,59 @@
+module compiler/native/link/macho_symbols
+
+# Where a linked arm64 Mach-O executable has the symbols it defines.
+
+import std/slice::{Bytes}
+
+def macho_word(image : Bytes, at : Int64, width : Int32) : Int64
+  return 0_i64 if at < 0_i64 || at + width.to_i64 > image.size.to_i64
+  value = 0_i64
+  i = width - 1
+  while i >= 0
+    value = value.unsafe_shl(8_i64) | image[(at + i.to_i64).to_i32].to_i64
+    i = i - 1
+  end
+  value
+end
+
+# The address of each name the symbol table defines in a section, as written there (with its underscore). A name defined
+# twice, two objects' local symbols, says nothing of either and is left out.
+pub def defined_addresses(image : Bytes) : Hash(String, Int64)
+  found = Hash(String, Int64).new
+  twice = [] of String
+  return found unless macho_word(image, 0_i64, 4) == 0xfeedfacf_i64 # MH_MAGIC_64
+  commands = macho_word(image, 16_i64, 4)
+  at = 32_i64
+  while commands > 0_i64
+    if macho_word(image, at, 4) == 2_i64 # LC_SYMTAB
+      symbols = macho_word(image, at + 8_i64, 4)
+      count = macho_word(image, at + 12_i64, 4)
+      strings = macho_word(image, at + 16_i64, 4)
+      k = 0_i64
+      while k < count
+        entry = symbols + k * 16_i64
+        kind = macho_word(image, entry + 4_i64, 1)
+        if kind & 0xe0_i64 == 0_i64 && kind & 0x0e_i64 == 0x0e_i64 # no debugging entry, defined in a section
+          name = macho_text(image, strings + macho_word(image, entry, 4))
+          twice << name if found.has_key?(name)
+          found[name] = macho_word(image, entry + 8_i64, 8)
+        end
+        k = k + 1_i64
+      end
+    end
+    size = macho_word(image, at + 4_i64, 4)
+    break if size < 8_i64
+    at = at + size
+    commands = commands - 1_i64
+  end
+  twice.each { |name| found.delete(name) } # macho-name-defined-twice
+  found
+end
+
+def macho_text(image : Bytes, at : Int64) : String
+  letters = [] of UInt8
+  while at < image.size.to_i64 && image[at.to_i32] != 0_u8
+    letters << image[at.to_i32]
+    at = at + 1_i64
+  end
+  String.new(letters)
+end

@@ -712,14 +712,14 @@ else
   fi
   # libc_ldflags calls zlibVersion and cos and no pthread_ function, so only this decision links it with libc.
   if ! prove_mutation 'a program that calls C beyond the C subset is linked static' "$REPO/src/compiler/native/driver.iyi" \
-    '    if names.empty? && asked.empty? # elf-static-link' \
-    '    if true # elf-static-link' \
+    '  if why.empty? # own-link' \
+    '  if true # own-link' \
     -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture: .*undefined symbol"; then
     status=1
   fi
   if ! prove_mutation 'a program that calls no C links libc' "$REPO/src/compiler/native/driver.iyi" \
-    '    if names.empty? && asked.empty? # elf-static-link' \
-    '    if false # elf-static-link' \
+    '  if why.empty? # own-link' \
+    '  if false # own-link' \
     -- mutation_c_threads noc_threads none "stage one's build of noc_threads links libc"; then
     status=1
   fi
@@ -753,12 +753,6 @@ else
     'lines << "  %init = icmp ult i64 %k, %fsz"' \
     'lines << "  %init = icmp ult i64 %k, 0"' \
     -- mutation_c_threads calls_c_tls_threads subset "stage one's build prints"; then
-    status=1
-  fi
-  if ! prove_mutation "a lib's ldflags are refused at the lowering on x86_64 Linux" "$REPO/src/compiler/lower/call.iyi" \
-    '    libs_only = true if elf # elf-ldflags-linked' \
-    '    libs_only = false if elf # elf-ldflags-linked' \
-    -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
     status=1
   fi
   if ! prove_mutation "ldflags are split at spaces only, not at tabs" "$REPO/src/compiler/native/link/libc_link.iyi" \
@@ -802,17 +796,10 @@ fi
 # x86_64 Windows only: what the typed front end does for the Windows runtime that no other target's prelude asks
 # of it. Each mutant stage one must refuse hello with the diagnostic the mutation predicts.
 if [ "$HOST_ID" != windows-x86_64 ]; then
-  host_limited "mutation: the import libraries the prelude's LibC names for the MSVC link are refused as a link line: its detector builds an x86_64 Windows program"
   host_limited 'mutation: a StaticArray sized by a constant is refused: its detector builds an x86_64 Windows program'
   host_limited "mutation: a proc pointer's expansion is not lowered: its detector builds an x86_64 Windows program"
   host_limited 'mutation: Crystal::IYI_UNSAFE_MODULES is not defined: its detector builds an x86_64 Windows program'
 else
-  if ! prove_mutation "the import libraries the prelude's LibC names for the MSVC link are refused as a link line" "$REPO/src/compiler/lower/call.iyi" \
-    '    libs_only = target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags' \
-    '    libs_only = false # msvc-import-library-ldflags' \
-    -- mutation_refuses_hello 'Error: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
-    status=1
-  fi
   if ! prove_mutation 'a StaticArray sized by a constant is refused' "$REPO/src/compiler/types/lookup.iyi" \
     $'    return value if value.is_a?(NumberLiteral)\n    folded' \
     $'    return LookupError.new("a constant size of StaticArray is not ported yet")\n    folded' \

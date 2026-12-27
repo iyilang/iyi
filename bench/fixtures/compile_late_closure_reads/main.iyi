@@ -1,0 +1,87 @@
+# A closure reads a variable when it runs: with every type the variable is given once the closure is made, by a yielded block
+# or by a loop's condition too. The shipped compiler gives such a read the type the variable had where the closure was made, and
+# reads another type's memory with it.
+def m(& : Int32 -> _) : Nil
+  yield 1
+end
+
+def keep(&block : -> String) : Proc(String)
+  block
+end
+
+def outside : Nil
+  x = 1
+  p = -> { "#{typeof(x)} #{x}" }
+  m { |i| x = "s#{i}" }
+  puts p.call
+end
+
+def kept : Nil
+  x = nil
+  p = keep { x.inspect }
+  [1, 2].each { |i| x = "s#{i}" }
+  puts p.call
+end
+
+def unchanged(v : String?, list : Array(String)) : Nil
+  return unless v
+  p = -> { v.size }
+  list.each { |other| v = other }
+  puts p.call
+end
+
+def before : Nil
+  x = nil
+  [1].each { |i| x = i }
+  x = "late" if x.nil?
+  p = -> { "#{typeof(x)} #{x}" }
+  puts p.call
+end
+
+def pick(k : Int32) : Int32 | String | Nil
+  k == 3 ? nil : k == 1 ? k : "s"
+end
+
+def looped : Nil
+  kept = [] of Proc(String)
+  i = 0
+  while h = pick(i += 1)
+    seen = h
+    kept << -> { "#{h.inspect} #{seen}" }
+  end
+  kept.each { |c| puts c.call }
+end
+
+def again : Nil
+  kept = [] of Proc(String)
+  3.times do |k|
+    y = k == 0 ? 1 : "y"
+    z = y
+    kept << -> { "#{typeof(z)} #{z}" }
+  end
+  kept.each { |c| puts c.call }
+end
+
+def tested : Nil
+  v = [1, 2].first?
+  while v
+    p = -> { v ? "some #{v}" : "none" }
+    m { |i| v = nil }
+    puts p.call
+  end
+end
+
+outside
+kept
+unchanged("ab", ["abc", "abcd"])
+before
+looped
+again
+tested
+
+procs = [] of Proc(Nil)
+at = 0
+while found = pick(at += 1)
+  procs << -> { puts found.inspect }
+end
+procs.each { |c| c.call }

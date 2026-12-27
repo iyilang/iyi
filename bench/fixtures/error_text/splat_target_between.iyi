@@ -1,3 +1,0 @@
-# A splat between two targets checks the size and raises an IndexError, which no prelude of iyi has.
-x, *y, z = [1, 2, 3, 4]
-puts y

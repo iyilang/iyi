@@ -82,6 +82,9 @@ install_iyi "$WORK/instB" "$WORK/stage1$EXE" && cp "$REPO/.build/iyi$EXE" "$WORK
 compare --port "$WORK/instB" --floor "$REPO/bench/selfhost_tools.floor" --handed || status=1
 handover() { "$PY" "$REPO/bench/lib/selfhost_handover.py" --work "$WORK" "$@"; }
 handover --port "$WORK/instP" || status=1
+# What a debugger is told of a program, asked of the `iyi` a user calls: the one line whose answer looks right without iyi-hosted.
+debug_info() { IYI="$1/bin/iyi" "$PY" "$REPO/bench/debug_info.py" --one; }
+debug_info "$WORK/instB" || status=1
 
 echo
 echo "== 4. Receipts of tests that passed"
@@ -110,6 +113,12 @@ echo
 echo "== 8. Mutation proofs"
 # asks NAME...: the cases of those names under a stage one built from the source as it stands; 1 when one differs.
 asks() {
+  local names=() one code
+  if ! "$REPO/bin/iyi" build -o "$WORK/mutant" "$ENTRY" >"$WORK/mutant.log" 2>&1; then
+    echo "  INVALID MUTANT: stage one did not build"
+    tail -20 "$WORK/mutant.log"
+    return 2
+  fi
   local names=() one
   if ! "$REPO/bin/iyi" build -o "$WORK/mutant$EXE" "$(native_path "$ENTRY")" >"$WORK/mutant.log" 2>&1; then
     echo "  INVALID MUTANT: stage one did not build"
@@ -123,6 +132,12 @@ asks() {
     places) places --port "$WORK/instM" "${names[@]}" ;;
     held) held --port "$WORK/instM" "${names[@]}" ;;
     handover) handover --port "$WORK/instM" "${names[@]}" ;;
+    debug_info)
+      cp "$REPO/.build/iyi" "$WORK/instM/bin/iyi-hosted" || return 2
+      debug_info "$WORK/instM"
+      code=$?
+      rm "$WORK/instM/bin/iyi-hosted"
+      return "$code" ;;
     receipts) receipts --port "$WORK/instM" "${names[@]}" ;;
     *) compare --port "$WORK/instM" "${names[@]}" ;;
   esac
@@ -130,6 +145,8 @@ asks() {
 # asks_downloads NAME...: as asks, of the module downloads.
 asks_downloads() { ASKED=downloads asks "$@"; }
 asks_handover() { ASKED=handover asks "$@"; }
+# asks_debug_info: 1 when a program built with --debug, iyi-hosted beside the port, describes no variable.
+asks_debug_info() { ASKED=debug_info asks; }
 asks_receipts() { ASKED=receipts asks "$@"; }
 asks_places() { ASKED=places asks "$@"; }
 asks_held() { ASKED=held asks "$@"; }
@@ -287,7 +304,7 @@ prove_mutation "a source of other bytes is read" "$REPO/src/compiler/loader.iyi"
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a second file is left out" "$REPO/src/compiler/loader.iyi" \
-  '    @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }' '    nil' \
+  '    @more_entries.each { |file| resolve_more(file) }' '    nil' \
   -- asks "check hello.iyi err.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -354,7 +371,7 @@ prove_mutation "an artifact with a changed source is used" "$REPO/src/compiler/a
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a program's object has no runtime" "$REPO/src/compiler/native/driver.iyi" \
-  '  object_bytes(merge_objects(objects[from, 2]))' '  object_bytes(merge_objects(objects[from, 1]))' \
+  '  own = objects[from, 2]' '  own = objects[from, 1]' \
   -- asks "an object brings the runtime its program calls" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -431,6 +448,16 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the port gives a line to itself" "$COMMAND/front.iyi" \
   'if Program.env("IYI_HOSTED_ASKED")' 'if false' \
   -- asks_handover "the port under that name" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "--debug is taken, and writes the lines alone" "$COMMAND/execute.iyi" \
+  '    if opts.debug == "all"' '    if opts.debug == "nothing"' \
+  -- asks_debug_info || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "who builds a program for --debug is not told" "$COMMAND/hosted.iyi" \
+  '        STDERR.puts told' '        nil' \
+  -- asks_handover "handed: build --debug a.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an install without a daemon leaves daemon to iyi-hosted" "$COMMAND/front.iyi" \

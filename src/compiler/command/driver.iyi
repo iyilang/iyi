@@ -2107,7 +2107,7 @@ pub class CommandDriver
     index = 0
     while index < @options.size
       option = @options[index]
-      unless option.in?("--help", "-h", "--worker", "--stdio")
+      unless option.in?("--help", "-h", "--worker", "--survey", "--stdio")
         if option.starts_with?("-")
           abort "lsp: unknown flag #{option}", Exit::USAGE_ERROR
           return
@@ -2122,7 +2122,7 @@ pub class CommandDriver
       exit(0)
       return
     end
-    @subcommand_options["worker"] = "true" if @options.first? == "--worker"
+    @subcommand_options["survey"] = "true" if @options.first? == "--survey"
   end
 
   # mcp.cr: `--help` and `-h` are the whole of the command line; anything else
@@ -2841,7 +2841,7 @@ pub class CommandDriver
           opts.cross_compile = true
         end
       end
-      parser.on("-d", "--debug", "Add full symbolic debug info") do
+      parser.on("-d", "--debug", "Add full symbolic debug info (iyi-hosted builds it)") do
         opts.debug = "all"
       end
       parser.on("--no-debug", "Skip any symbolic debug info") do
@@ -3353,7 +3353,7 @@ pub class CommandDriver
       abort "Missing option: #{flag}", Exit::USAGE_ERROR
       opts.stop
     end
-    opts.on("-d", "--debug", "Add full symbolic debug info") do
+    opts.on("-d", "--debug", "Add full symbolic debug info (iyi-hosted builds it)") do
       compiler_opts.debug = "all"
     end
     opts.on("--no-debug", "Skip any symbolic debug info") do

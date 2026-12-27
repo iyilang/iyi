@@ -6,6 +6,14 @@
 references app.iyi:16:17
 prepareRename app.iyi:16:17
 rename app.iyi:16:17
+# `new` calls an `initialize` by that name: the port refuses to rename it, on purpose, and hosted leaves a program that does
+# not compile.
+prepareRename geo/shape.iyi:19:7
+rename geo/shape.iyi:19:7
+prepareRename geo/shape.iyi:37:7
+rename geo/shape.iyi:37:7
+prepareRename letters.iyi:10:7
+rename letters.iyi:10:7
 # A brought in function's parameters are as they are written; hosted shows the types of the last call typed.
 signatureHelp app.iyi:22:6
 signatureHelp app.iyi:23:6
@@ -17,8 +25,6 @@ completion app.iyi:33:3
 completion app.iyi:34:8
 # Hosted reads a name as letters of ASCII: it knows no type `Çay`, shows no parameters in the parentheses of `ş_ekle`, and
 # one of the two constructors of `Çay`; `"ğ🎉b"` is a word that ends in `b`.
-prepareRename letters.iyi:*
-rename letters.iyi:*
 prepareTypeHierarchy letters.iyi:*
 signatureHelp letters.iyi:*
 completion app.iyi:24:21

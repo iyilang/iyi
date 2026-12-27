@@ -130,6 +130,7 @@ selfhost_bodies_3b_exercise 6362
 selfhost_bodies_4_exercise 6361
 selfhost_call_cover_exercise 1908
 selfhost_captured_yield_exercise 4654
+selfhost_chaos_exercise 7250
 selfhost_closures_exercise 7290
 selfhost_command_exercise 7129
 selfhost_compile_2_exercise 6156
@@ -139,7 +140,7 @@ selfhost_daemon_exercise 6367
 selfhost_default_values_exercise 6547
 selfhost_diagnostic_total_exercise 2975
 selfhost_enum_primitive_exercise 7281
-selfhost_error_text_exercise 5000
+selfhost_error_text_exercise 6584
 selfhost_external_address_exercise 7282
 selfhost_fixed_point_exercise 5540
 selfhost_formatter_exercise 1555
@@ -147,6 +148,7 @@ selfhost_gate_limits_exercise 33
 selfhost_iyimod_exercise 6364
 selfhost_lexer_exercise 920
 selfhost_linea_corpus_exercise 7287
+selfhost_link_libraries_exercise 7129
 selfhost_llvm_exercise 269
 selfhost_lower_asm_exercise 5964
 selfhost_lower_calls_1_exercise 5958

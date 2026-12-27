@@ -1,0 +1,8 @@
+# `line` is nil once the loop has ended, and a task may run then.
+lines = ["a", "bb"]
+i = -1
+group do |g|
+  while line = lines[i += 1]?
+    g.spawn { puts line.size }
+  end
+end

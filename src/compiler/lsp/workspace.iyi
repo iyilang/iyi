@@ -166,6 +166,12 @@ pub class Workspace
     lines
   end
 
+  # Has the lines of the file *path* read off *text* for the request being answered.
+  def lay(path : String, text : String) : Nil
+    @lines[path] = text.lines
+    nil
+  end
+
   # Line *line* of a file, counted from 1; empty when there is none.
   def line_at(path : String, line : Int32) : String
     line < 1 ? "" : (lines_at(path)[line - 1]? || "")

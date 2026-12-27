@@ -32,6 +32,7 @@ import compiler/foundation/stage_clock::{StageClock}
 import compiler/loader::{IyiPath}
 import compiler/lower/run_effects::{RunEffects}
 import compiler/lsp/server::{LspServer}
+import compiler/lsp/survey::{WorkspaceSurvey}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/semantic/top_level::{LinkAnnotationRecord}
@@ -41,7 +42,8 @@ import compiler/mod/reach::{ModReach}
 import compiler/platform/cpu_features::{CpuFeatures}
 import compiler/platform/linker::{LinkAnnotation, Linker}
 import compiler/platform/target::{Target}
-import compiler/native/driver::{native_program_targets, native_target?}
+import compiler/native/driver::{libsystem_library?, native_program_targets, native_target?}
+import compiler/native/link/pkg_config::{package_failure, package_flags}
 import std/random::{Random}
 import std/process::{ChildProcess, Process, ProcessError, ProcessStatus}
 import std/file
@@ -62,6 +64,7 @@ pub class CommandExecutor
 
   # Runs what the driver read. *config_path* and *config_library* are the search paths baked into this compiler.
   def self.execute(result : CommandResult, config_path : String? = nil, config_library : String? = nil) : Int32
+    EnvironmentCommand.config_library = config_library
     command = result.selected_command
     options = result.subcommand_options
     case command
@@ -73,7 +76,7 @@ pub class CommandExecutor
       return InitCommand.run(options["module"]?, options["directory"]?, config_path)
     when "env"
       names = options["vars"]?
-      return EnvironmentCommand.env(names ? names.split('\n') : [] of String, config_path, config_library)
+      return EnvironmentCommand.env(names ? names.split('\n') : [] of String, config_path)
     when "clear_cache"
       return EnvironmentCommand.clear_cache(options["verbose"]? == "true")
     when "clean"
@@ -83,7 +86,7 @@ pub class CommandExecutor
     when "fix"
       return FixCommand.new(config_path, options["json"]? == "true").run((options["target"]? || "").split('\n'))
     when "lsp"
-      return LspServer.run(config_path)
+      return options["survey"]? == "true" ? WorkspaceSurvey.run(config_path) : LspServer.run(config_path)
     when "get"
       ModReach.roots = Analysis.search_path(config_path).entries
       return ModCommands.guarded("get: ") { GetCommand.new(options, config_path).run }
@@ -111,7 +114,7 @@ pub class CommandExecutor
       return HostedCompiler.take_over(LeftToHosted.new("run a program in a sandbox (`run --sandbox`)"))
     end
     if opts = result.compiler_options
-      return build(opts, config_path, config_library) if command == "build"
+      return build(opts, config_path) if command == "build"
       return run(opts, config_path) if command == "run"
       return check(opts, config_path) if command == "check"
       if ToolCommands.runs?(command)
@@ -204,6 +207,10 @@ pub class CommandExecutor
     if left = other_language(opts)
       return left
     end
+    # The typer's switches this compiler has not: read by nothing here, each would be ignored without a word.
+    if switch = opts.flags.find { |flag| flag == "no_number_autocast" || flag == "preview_overload_order" }
+      return LeftToHosted.new("type a program under other rules (-D#{switch})")
+    end
     target = Analysis.target(opts)
     return "Invalid target triple: #{opts.target_triple}" if target.nil?
     unless opts.no_codegen
@@ -238,6 +245,15 @@ pub class CommandExecutor
     if allocator = opts.flags.find { |flag| flag == "gc_none" || flag == "gc_boehm" || flag == "heap_partitions" }
       return LeftToHosted.new("build with another heap than the collector's (-D#{allocator})")
     end
+    # The debug information here is the lines of the code and the names of its functions.
+    if opts.debug == "all"
+      told = opts.output_format == "json" ? nil : "Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug. A build without it has the lines and the backtraces, and none of the variables and types."
+      return LeftToHosted.new("write the variables and types a debugger shows (--debug), only the lines and the backtraces a build without it has", told)
+    end
+    # The runtime then keeps the preemption word in a thread-local, and the checks here read the thread's own block.
+    if target.windows? && opts.flags.includes?("preempt_check_accessor")
+      return LeftToHosted.new("check for preemption through a call (-Dpreempt_check_accessor)")
+    end
     named = opts.emit_targets.reject { |kind| kind == "obj" }.map { |kind| "--emit #{kind}" }
     named << "--ll" if opts.dump_ll
     if switch = named.first?
@@ -253,15 +269,12 @@ pub class CommandExecutor
     end
     # The object of a cross-compile is linked by the command it prints, which has the flags.
     return nil if opts.cross_compile
-    if !opts.link_flags.empty? && !target.linux?
-      return LeftToHosted.new("run a linker for #{target}, which --link-flags are for (--cross-compile writes the object and the command that links it)")
-    end
     # An x86_64 Linux executable is static whether asked or not: it links nothing.
     return "--static is unavailable on darwin: libSystem cannot be linked statically" if opts.static_link && target.darwin?
     nil
   end
 
-  def self.build(opts : CompilerOptions, config_path : String? = nil, config_library : String? = nil) : Int32
+  def self.build(opts : CompilerOptions, config_path : String? = nil) : Int32
     if reason = unsupported(opts)
       return refuse(reason, opts.output_filename)
     end
@@ -277,7 +290,7 @@ pub class CommandExecutor
       if off = unchecked(opts)
         check_note(opts, "off: #{off}")
       end
-      return compile(opts, output, config_path, config_library)
+      return compile(opts, output, config_path)
     end
     cache_root = macro_cache_root
     return compile(opts, output, config_path) unless cache_root
@@ -434,13 +447,13 @@ pub class CommandExecutor
     {% end %}
   end
 
-  def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil, config_library : String? = nil) : Int32
+  def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil) : Int32
     compiler = Analysis.compiler(opts, output, config_path)
     return fail(compiler) if compiler.is_a?(String)
-    build_program(compiler, opts, output, config_library)
+    build_program(compiler, opts, output)
   end
 
-  private def self.build_program(compiler : Compiler, opts : CompilerOptions, output : String, config_library : String? = nil) : Int32
+  private def self.build_program(compiler : Compiler, opts : CompilerOptions, output : String) : Int32
     previous = File.info?(output)
     return 1 unless Analysis.compile(compiler, opts)
     if dir = opts.emit_iyimod
@@ -449,7 +462,7 @@ pub class CommandExecutor
     end
     return report_warnings(opts) if opts.no_codegen
     if opts.cross_compile
-      command = link_command(opts, output, compiler.typed_links, config_library)
+      command = link_command(opts, output, compiler.typed_links)
       return fail(command.as(LinkRefusal).message) if command.is_a?(LinkRefusal)
       puts command
       return report_warnings(opts)
@@ -463,16 +476,28 @@ pub class CommandExecutor
   end
 
   # The command that links *object*, a cross-compiled program's, where its target's linker is (hosted Compiler#linker_command).
-  private def self.link_command(opts : CompilerOptions, object : String, links : Array(LinkAnnotationRecord), config_library : String?) : String | LinkRefusal
+  private def self.link_command(opts : CompilerOptions, object : String, links : Array(LinkAnnotationRecord)) : String | LinkRefusal
     target = Analysis.target(opts).as(Target)
     annotations = [] of LinkAnnotation
     links.each do |link|
-      if name = link.pkg_config
-        return LinkRefusal.new("the program links with pkg_config: #{name.inspect}, and the native compiler does not ask pkg-config: `@[Link(\"NAME\")]` names the library")
+      library = link.library
+      flags = link.ldflags
+      unless target.msvc?
+        # What pkg-config says of the package or the library stands for the library's name, as in a link done here.
+        package = link.pkg_config
+        found = package ? package_flags(package, opts.static_link) : nil
+        found = package_flags(library, opts.static_link) if found.nil? && library && !libsystem_library?(library)
+        if found
+          library = nil
+          asked = Linker.quote_posix(found)
+          flags = flags ? "#{flags} #{asked}" : asked
+        elsif package && library.nil?
+          return LinkRefusal.new(package_failure(package))
+        end
       end
-      annotations << LinkAnnotation.new(lib: link.library, ldflags: link.ldflags, framework: link.framework)
+      annotations << LinkAnnotation.new(lib: library, ldflags: flags, framework: link.framework)
     end
-    libraries = Linker.lib_flags(target, EnvironmentCommand.library_paths(config_library), annotations, true, opts.static_link)
+    libraries = Linker.lib_flags(target, EnvironmentCommand.library_paths, annotations, true, opts.static_link)
     program = object.rchop(target.object_extension)
     linker = Program.env("CC") || (target.msvc? ? "cl.exe" : "cc")
     made = Linker.linker_command(target, [object], program, opts.link_flags, libraries, true, opts.debug != "none", msvc_linker: linker, default_linker: linker)

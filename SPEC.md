@@ -63,7 +63,7 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 37,944 lines, of which 4,906 are the library held to the 4,906 ceiling (7,879 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| iyi's own prelude | 38,146 lines, of which 4,897 are the library held to the 4,906 ceiling (7,887 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
 | hosted compiler | 159,145 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
@@ -88,7 +88,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 37,944 lines
+> "No standard library worth the name" is still true of iyi's own 38,146 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -270,8 +270,8 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 37,944 lines,
-primitives included, of which the library is 4,906.** Not a standard library:
+**3. A deliberately tiny prelude, written in iyi. Done: 38,146 lines,
+primitives included, of which the library is 4,897.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
 bits of a `@[Flags]` one. **Its scope is set by what the
@@ -302,11 +302,11 @@ the scheduler and the kernel thread (III.4, `concurrency.iyi` and
 seed under `-Diyi_chaos`, `chaos.iyi` and `chaos_points.iyi`, III.4.17),
 the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
-**4,906 lines** of the 21,556, measured by `bench/doc_numbers.py` as
+**4,897 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
-floor of 2,973 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
+floor of 2,990 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,879 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,887 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -431,7 +431,11 @@ each: 2,000 `Array(Int32)` keys, which have an `==` of their own and no
 `hash`, answer in 28 ms against 3 ms for the same program keyed by tuples,
 and at 4,000 keys it is 104 ms against 8. The broken direction is the other
 one, a hash *finer* than `==`: two equal values land in different slots and
-the comparison is never reached. Nothing in the prelude does that, and this
+the comparison is never reached. The number types did that across types until
+0.23: `2 == 2_u32` and `-1 == -1_i64` were true, their hashes differed, and a
+`Hash(Int32 | Int64, V)` missed the key. Equal numbers have one hash now. A table whose
+keys are floats alone still hashes their bits, and turns the number it is asked
+with into a float first, so only tables that mix the two pay. This
 paragraph said the opposite for one commit — that a type-id hash "starts
 being wrong" once a type defines equality — which the measurement above
 replaced.
@@ -448,6 +452,15 @@ references and still compare by identity, which is coherent and is *not*
 the same defect — two sets with the same members are two objects — and it
 is recorded here because `Array#==` is element-wise beside them, so the
 prelude's collections do not answer that question the same way.
+
+**Two collections are equal when their elements are, whatever the two element
+types.** `[1] == [1_i64]`, `{1, 2} == {1_u8, 2_u8}`, `{1 => 2} == {1_i64 => 2}`,
+and `Set`, `Slice`, `Deque`, `List`, `StaticArray` and `NamedTuple` alike: the
+size, then each element's own `==`. It was false whenever neither element type
+held the other, with nothing said, while `1 == 1_i64` was true. So two number
+types that no `==` compares without `std/int` or `std/float` are refused inside
+a collection as they are outside it, and two empty arrays are equal whatever
+they would hold.
 
 **And it sat on the ceiling exactly, on the figure of that day.** A night of probing added the
 methods the defects needed - UTF-8 encode and decode, padding in characters,
@@ -495,7 +508,7 @@ where most of the 1,040 lines are.
 by hand.** Counting the lines inside a macro conditional whose condition
 names an OS, architecture or ABI flag — every arm of it, `else` included,
 since an `else` under `flag?(:linux)` is what the other platforms take and
-exists for the same reason, the platform floor measures **2,973 lines**
+exists for the same reason, the platform floor measures **2,990 lines**
 today (1,871 of the 4,803 that day), and Windows is the largest arm of it
 by a wide margin, which is what a platform whose every path, console byte
 and integer division needs its own answer costs.
@@ -1188,8 +1201,8 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 159,145 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,944-line own prelude + 159,295 in std |
-| Specs | 21,146 lines | 19,807 for iyi |
+| Library | 8,161 lines (3,551 of it core) | 38,146-line own prelude + 159,290 in std |
+| Specs | 21,146 lines | 19,891 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |
@@ -1280,6 +1293,37 @@ Kemal port `Nil` implements `IntoBody` (returning `""`), so `String?` is
 returnable from a route. Where `Nil` does not implement a trait, the nilable
 type is rejected at compile time: nil-handling is forced at exactly the point
 it matters.
+
+### II.1a What a parameter does not take: **SETTLED**
+
+Three calls read as if they should compile, and do not. Both compilers refuse
+them; the self-hosted one names the rule.
+
+**A splat with a type takes at least one value.**
+
+```
+def f(*rest : Int32) : Int32
+  rest.size
+end
+
+f(1, 2)  # 2
+f        # ERROR: `*rest : Int32` takes at least one value
+```
+
+The type is one every value given has to fit, and with no values there is none
+to ask. Written `*rest`, without a type, it takes none too. A def that wants
+both writes the empty case beside it: `def f : Int32`.
+
+**One value is not taken apart by a target with a splat.** `x, *y = 1, 2, 3`
+gives `x` the 1 and `y` the tuple `{2, 3}`. `x, *y = array` is refused, for an
+array and a tuple alike: `x = array[0]` and `y = array[1..]` say which part is
+copied and what an empty array does. `x, y = array`, without a splat, reads
+`array[0]` and `array[1]`.
+
+**A parameter of two classes takes no value typed as their parent.** With `B`
+and `C` under `A`, `def t(x : B | C)` is not called with an `A`: it may be a
+plain `A`, or of a third class. The caller narrows it first (`if a.is_a?(B)`),
+or the parameter says `A`.
 
 ### II.2 Union types × dictionaries: **SETTLED**
 
@@ -2961,14 +3005,18 @@ field is mutable if any method other than `initialize` assigns it, by any
 spelling (the structural scan reads the type's own methods, those its
 superclasses and included modules give it, and macro code as it expands on
 the type), or a setter `field=` is defined for it — III.4.7's mechanical
-rule, on the compiler's own AST rather than the count's — and every
+rule, on the compiler's own AST rather than the count's — or if
+`initialize` writes it when others may have the object: run again on a made
+one, in a block or a proc it hands on, or after it has handed `self` to
+other code; and every
 field's type must be shareable in turn: integers, floats, `Bool`, `Char`,
 `Nil`, `Symbol` and enums are; `String` is by name, its one write after
 construction being the character count `size` caches, the same from every
 thread; `Pointer` is raw memory and is not, and a field whose address a
 method other than `initialize` takes with `pointerof` is mutable;
 `StaticArray` and a `Proc` are not; a tuple, named tuple or union is when
-every member is; a class typed as its base is when every subclass is. The
+every member is; a class typed as its base is when every subclass is, and
+a value typed as a module or a trait when every type that includes it is. The
 trust half is `@[Share]` on a declaration, meaning shareable whenever the
 type arguments are, whatever the fields do: `Atomic(T)` carries it, and
 `src/std/list.iyi`'s `List(T)` carries it, the list this section
@@ -2977,7 +3025,9 @@ into the artifact declaration of every type it found shareable, exported
 or kept private (a body that travels reaches the private ones), and a
 consumer reads that and never recomputes — the bodies that said no field
 is assigned are not in the artifact, so an imported type without the
-marker is refused with the artifact as the reason. What it gates is the
+marker is refused with the artifact as the reason. The marker says what the
+producer knew: a consumer that adds a subclass, an includer or an `impl`
+that writes a field is asked about the type's fields again. What it gates is the
 block `IyiThread.start` runs on another thread (III.4.11): every variable
 the block captures, and `self` when the block reaches an instance
 variable or calls one of its methods without a receiver, must be `Share`,
@@ -3462,6 +3512,16 @@ rule is the rest of what the block can reach, and it is a refusal, where
   thread's first touch of the scheduler, before it runs any unit's fiber,
   and kept on the runtime's list of states as well; the other eleven in
   `src/iyi` and the seven in `bench` hold numbers.
+- **A `@[ThreadLocal]` holds no reference: PROPOSED text, built in the
+  self-hosted compiler.** The collector's roots are the globals, the stacks
+  and the stopped threads' registers, not a thread's own memory, so an
+  object only a thread-local names is freed while the thread uses it: a
+  String kept in one printed another string's text. A thread-local class
+  variable's type is a number, `Bool`, `Char`, `Symbol`, an enum, `Nil`, or a
+  struct, a tuple, a union or a `StaticArray` of these; a class, a proc, a
+  `Pointer`, or a struct with a field of one is refused at the variable's
+  declaration, read or not. The runtime's own files are exempt, for
+  `IyiScheduler.@@state` above.
 - **The error** is one, raised once every block is checked, for the first
   piece of state a claim would be proven for, or the first reached:
   ``the block spawn(unit: :new) runs in a unit of its own, on another
@@ -6826,6 +6886,16 @@ bytes: it must be 0. It fails on the compiler copy that counts a probe's reads
 only an uncalled def reads), on a std/unicode that reads five tables as it
 starts, and on a std/curve25519 whose fixed-base table is a constant again.
 
+**A constant whose first value needs itself panics: PROPOSED text, built in the
+self-hosted compiler.** `FIRST = first`, whose def reads `SECOND`, beside
+`SECOND = second`, whose def reads `FIRST`, read the null or the zero that was
+there. Whether such a read comes first is known when the program runs, so a
+constant whose value may reach itself, through the defs it calls and the
+constants those read, is not refused. Every read of it asks whether the value is
+made (`__iyi_once_named`), and one that the value itself waits for ends in ``the
+first value of `FIRST` needs `SECOND`, and the first value of `SECOND` needs
+`FIRST` ``. Every other constant is read as before, with no question.
+
 **1. A module initialises after every module it imports.** R-1 makes `import` a
 DAG, so this is a partial order with no cycles to resolve, and it needs no
 analysis beyond the edges already in the artifact (IV.2).
@@ -9460,6 +9530,14 @@ C gets the libc branch of the thread start too, as hosted answers
 `program_calls_c?`, and the subset's `pthread_create` (a raw clone on the
 runtime's stack, covering only what the runtime calls) keeps it static.
 
+macOS and Windows have the same rule. A program that names no library of its own
+and calls only what the floor's libraries have is linked by the compiler, which
+starts no other program. One that names another library or framework, or a
+function of the system's that the compiler's own linker does not know, is linked
+by the system's linker: `cc` on macOS, Microsoft's `link.exe` on Windows, which a
+machine then has to have. `ldflags:` never starts a command, as no macro does
+(`pkg_config:` asks pkg-config).
+
 #### The four that needed a real decision
 
 Everything else in the table is either already owned or a feature not to offer.
@@ -10223,7 +10301,18 @@ obligation. A plain spawn whose block reaches the program's own unsafe
 module still runs in parallel when it is otherwise proven, and
 `--explain-spawn` and the editor's hint say it reaches unsafe code.
 
-**The fault message is true.** A program that dies of a memory fault is
+**Two reads of an unwritten field are not refused: PROPOSED text.** Both
+die of a memory fault, or read a zero, in a module without the mark:
+
+- `C.allocate` makes an object no `initialize` has run on, and a field read
+  before it is written is null. It is for a macro that builds an object
+  field by field, as db's `derive db_serializable` does in the program's own
+  file; anything else calls `new`.
+- A method the superclass's `initialize` calls, overridden in a subclass,
+  reads the subclass's field before the subclass's `initialize` has assigned
+  it. Assign such a field before `super(...)`.
+
+**The fault message is true** but for those two. A program that dies of a memory fault is
 told that outside a module marked `@[Unsafe]` an iyi program cannot
 reach memory it does not own, and which of its own modules - std's and
 the runtime's aside - are marked: the compiler writes the list into the
@@ -10235,7 +10324,7 @@ it in pieces, allocating nothing.
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-107 marked programs of 249, and none of `samples/iyi`'s 28 programs
+108 marked programs of 250, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -10263,7 +10352,59 @@ module of its own, the way Rust crates isolate theirs. Counted at
 2f070a01e by reading the sources, blocks (`unsafe { }`) would have
 wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
 and a mark per declaration 1,535, 469 and 258 defs, against 87, 15 and
-107 module marks.
+108 module marks.
+
+### III.14 When a call reads its receiver and its arguments: **the behaviour DECIDED by the owner on 2026-12-26 and BUILT in the self-hosted compiler; this wording PROPOSED**
+
+A call evaluates its receiver, then its arguments from left to right in
+the order they are written, then runs the def.
+
+**An argument is a value, taken where it is written.** What a later
+argument does to the variable, field or class variable an earlier one
+names does not change the earlier one. A struct, a tuple and a union are
+values like a number:
+
+```iyi
+v = Point.new(1)
+shape.add(v, v.move(7)) # add gets the point at 1, and what move answers
+```
+
+It holds for every call: one decided at run time (a receiver of an
+abstract type or a union, overloads chosen by a union argument),
+`yield v, v.move(7)` and `Proc#call`. A reference is a value too: the
+def gets the object `v` named, and sees what a later argument changed in
+that object.
+
+An array or a hash literal is not covered yet: `[a, (a = 5)]` stores its
+computed elements first and reads `a` last, as in Crystal. A tuple reads
+each element where it is written.
+
+**A receiver is the variable itself.** `v.move(7)` on a struct changes
+`v`. So the receiver of a struct's method is a place, not a copy: `v.add(v.move(7))`
+runs `add` on the moved `v`.
+
+**A receiver in a `@[ThreadLocal]` is that of the thread the def runs
+on.** An argument may wait, and a task that waited may go on on another
+thread. `@@slot.set(channel.receive)` changes the `@@slot` of the thread
+that goes on, not of the one the task left. It holds for the variable and for a field
+of a struct in it (`@@slot.@inner.set(…)`). It ends where the def
+begins: a struct's own method that waits half way still has the `self`
+it was called on, the thread's that it started on.
+
+**What it costs.** An argument is copied only when a later argument may
+change it: when that one names the variable in a call or an assignment,
+or, for a field, a class variable or a captured variable, when it runs
+code that is not seen to only read. Nothing else has a copy, in a
+default build or in a release one.
+
+**The shipped compiler does otherwise.** The one written in Crystal
+passes the changed struct in the calls decided at run time, in `yield` and in
+`Proc#call` (its direct calls are right), and writes a thread-local's struct on the
+thread the task left. The difference is meant, and
+`bench/fixtures/compile_argument_order` holds both answers.
+
+A `--crystal` program keeps Crystal's answers, the changed struct in those
+three among them: the shipped compiler builds it.
 
 ---
 
@@ -14590,7 +14731,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 37,944-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 38,146-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

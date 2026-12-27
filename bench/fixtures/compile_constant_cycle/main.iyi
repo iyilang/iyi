@@ -1,0 +1,45 @@
+# Constants that may need themselves by what the code says, and do not when it runs: each is made once, whoever reads it first.
+def countdown(n : Int32) : Int32
+  n > 3 ? LIMIT + 1 : 2
+end
+
+LIMIT = countdown(3)
+
+class Settings
+  getter debug : Bool
+
+  def initialize(text : String)
+    refuse(text) if text.empty?
+    @debug = true
+  end
+
+  def refuse(text : String) : NoReturn
+    puts "refused" if SETTINGS.debug
+    raise text
+  end
+end
+
+SETTINGS = Settings.new("x")
+
+def early : Int32
+  LATE
+end
+
+def in_tasks : Int32
+  group do |g|
+    4.times { g.spawn(unit: :new) { LATER } }
+  end
+  1
+end
+
+def slow : Int32
+  sum = 0
+  100_000.times { |i| sum = sum &+ i }
+  puts "made"
+  sum > 0 ? 7 : 7
+end
+
+early
+LATE  = in_tasks
+LATER = slow
+puts LIMIT, SETTINGS.debug, LATE, LATER

@@ -221,7 +221,7 @@ pub class MacroMethods
 
   # The hosted compiler's name for a node's class, as `class_desc` gives it.
   def self.node_class_name(node : ASTNode) : String
-    return "MetaMacroVar" if node.is_a?(MetaMacroVar)
+    return "MetaVar" if node.is_a?(MetaMacroVar)
     MacroAnswers.class_name_of(node)
   end
 
@@ -557,6 +557,25 @@ pub class MacroMethods
           return node_list(found_includers)
         end
       end
+    when "has_inner_pointers?"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if (answer_pointers = facts.inner_pointers_of) && !@@site
+        return BoolLiteral.new(answer_pointers.call)
+      end
+    when "overrides?"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 2, 2)
+      target = args[0]
+      return refuse("TypeNode#overrides? expects TypeNode as a first argument, not #{node_class_name(target)}") unless target.is_a?(TypeNode)
+      return nil unless args[1].is_a?(StringLiteral) || args[1].is_a?(SymbolLiteral) || args[1].is_a?(MacroId)
+      if (answer_overrides = facts.overrides_of) && !@@site && (over = target.facts) && over.type_key != 0_u64
+        known_overrides = answer_overrides.call(over.type_key, MacroStrings.macro_id(args[1]))
+        return known_overrides.nil? ? nil : BoolLiteral.new(known_overrides)
+      end
+    when "class_vars"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if answer_class_vars = facts.class_vars_of
+        return ArrayLiteral.new(answer_class_vars.call.map { |variable| meta_macro_var(variable).as(ASTNode) })
+      end
     when "constants"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
       if answer_constants = facts.constant_names
@@ -714,12 +733,12 @@ pub class MacroMethods
     end
 
     if rec.is_a?(MetaMacroVar) && (method == "annotation" || method == "annotations")
-      return keyed_annotation(rec.as(MetaMacroVar).annotations, "MetaMacroVar", method, args, named_args, block)
+      return keyed_annotation(rec.as(MetaMacroVar).annotations, "MetaVar", method, args, named_args, block)
     end
 
     # Hosted MetaMacroVar#interpret `default_value` and `has_default_value?` (methods.cr:1754-1759).
     if rec.is_a?(MetaMacroVar) && (method == "default_value" || method == "has_default_value?")
-      return nil unless plain_args?("MetaMacroVar", method, args, named_args, block, 0, 0)
+      return nil unless plain_args?("MetaVar", method, args, named_args, block, 0, 0)
       initial = rec.as(MetaMacroVar).default_value
       return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"
       return initial.as(ASTNode) unless initial.nil?

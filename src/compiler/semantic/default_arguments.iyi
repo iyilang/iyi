@@ -327,7 +327,7 @@ pub class DefaultArguments
     if retain
       body_list << rec_def.body.clone
     else
-      forwarding = Call.new(nil, rec_def.name, call_args)
+      forwarding = Call.new(nil, rec_def.name, call_args).at(rec_def.location)
       forwarding.expansion = true
       body_list << forwarding
     end

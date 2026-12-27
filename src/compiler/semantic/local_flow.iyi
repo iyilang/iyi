@@ -1,0 +1,761 @@
+# The typing's answer for the locals, checked before it is lowered: a read of a local whose type lacks a type the local
+# surely has there reads its slot as something else, and the program that does it dies or prints a wrong value.
+#
+# The typing types a loop's or a block's body in passes, and the nodes keep what the last typing of each gave them. This walk
+# goes over each typed body once and knows nothing of passes: it carries, for each local stored as a union, the types that
+# certainly reach the place (a write before it, on some way there), and at the end of a loop or block those that its body
+# leaves reach the reads at its start. What it does not follow it forgets, so it never asks more than is there: a local a
+# condition mentions, one a `defer` mentions, one an `out` or an `uninitialized` fills.
+
+module compiler/semantic/local_flow
+
+import compiler/syntax/ast::{AlignOf, And, Annotation, Asm, ASTNode, Assign, Block, Break, Call, Case, ClassDef, Def, EnumDef, ExceptionHandler, Expressions, FunDef, If, ImplDef, InstanceAlignOf, InstanceSizeOf, LibDef, Macro, ModuleDef, MultiAssign, Next, OffsetOf, OpAssign, Or, Out, PointerOf, ProcLiteral, Return, Select, SizeOf, TraitDef, TypeDeclaration, TypeOf, UninitializedVar, Unless, Until, Var, While}
+import compiler/syntax/visitor::{Visitor}
+import compiler/semantic/top_level::{NoReturnType, NonGenericModuleType, TraitType, Type, UnionType}
+import compiler/semantic/error_sites::{raise_at}
+import compiler/semantic/local_table::{LocalTable}
+import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/types/types::{FloatType, IntegerType, ProcInstanceType, SymbolType, VirtualType}
+
+# What reaches a place: a list of types and of the loops whose start it came through unwritten. A list is never changed, so the
+# ways of a branch share it. NOTHING is known of a local that is bound; one with no list is not bound.
+class Reaching
+  getter type : Type?
+  getter loop : FlowLoop?
+  getter rest : Reaching?
+
+  def initialize(@type : Type?, @loop : FlowLoop?, @rest : Reaching?)
+  end
+
+  # Whether *link* is in the list.
+  def holds?(link : Reaching) : Bool
+    at : Reaching? = self
+    while here = at
+      if type = link.type
+        if held = here.type
+          return true if held.object_id == type.object_id
+        end
+      elsif around = link.loop
+        if held_loop = here.loop
+          return true if held_loop.object_id == around.object_id
+        end
+      else
+        return true
+      end
+      at = here.rest
+    end
+    false
+  end
+end
+
+class FlowRead
+  getter place : Int32
+  getter type : Type
+  getter node : Var
+
+  def initialize(@place : Int32, @type : Type, @node : Var)
+  end
+end
+
+# A loop or a block being walked: the reads its start reaches, and what its jumps leave.
+class FlowLoop
+  getter reads : Array(FlowRead) = [] of FlowRead
+  getter breaks : Array(Array(Reaching?)) = [] of Array(Reaching?)
+  getter nexts : Array(Array(Reaching?)) = [] of Array(Reaching?)
+  # How many handlers with an `ensure` stood open around it.
+  getter handlers : Int32
+
+  def initialize(@handlers : Int32)
+  end
+end
+
+pub class FlowFault
+  getter node : Var
+  getter read : Type
+  getter held : Type
+
+  def initialize(@node : Var, @read : Type, @held : Type)
+  end
+
+  def message : String
+    "'#{@node.name}' is read as #{@read.to_s} here, but it can hold #{@held.to_s}. This is a fault of the compiler, not of the program, which would have read the wrong memory: please report it with this program (https://github.com/iyilang/iyi/issues). Until it is repaired, move the block or loop that reads it into a def that takes '#{@node.name}'"
+  end
+end
+
+pub class LocalFlow < Visitor
+  NOTHING = Reaching.new(nil, nil, nil)
+  # A body with more locals than bits is followed for the first of them.
+  TRACKED = 64
+
+  @faults : Array(FlowFault)
+  # The tracked locals; a set of them is a bit for each place.
+  @names : LocalTable
+  @state : Array(Reaching?)
+  # The ones met since a caller last set them aside.
+  @met : UInt64 = 0_u64
+  @live : Bool = true
+  @loops : Array(FlowLoop) = [] of FlowLoop
+  # The locals the `ensure` of each open handler mentions: a jump out goes through it.
+  @ensured : Array(UInt64) = [] of UInt64
+
+  def initialize(@visitor : MainVisitor, @names : LocalTable, @faults : Array(FlowFault))
+    @state = Array(Reaching?).new(@names.size, nil)
+  end
+
+  # Stops at the first fault of the typed program.
+  def self.verify(visitor : MainVisitor, root : ASTNode) : Nil
+    if fault = check(visitor, root)[0]?
+      raise_at(fault.node, fault.message)
+    end
+  end
+
+  # The faults of the whole typed program.
+  def self.check(visitor : MainVisitor, root : ASTNode) : Array(FlowFault)
+    faults = [] of FlowFault
+    widened = visitor.speculation.widened
+    walk(visitor, root, visitor.var_unions, nil, faults) if visitor.speculation.widened_top
+    visitor.typed_instances.each do |instance|
+      definition = instance.definition
+      next unless widened.includes?(definition.object_id)
+      if unions = visitor.def_var_unions[definition]?
+        walk(visitor, definition.body, unions, definition, faults)
+      end
+    end
+    faults
+  end
+
+  # Whether a slot of *type* can hold what a narrower type reads wrong.
+  def self.wide?(type : Type) : Bool
+    type.is_a?(UnionType) || type.is_a?(VirtualType) || type.is_a?(NonGenericModuleType) || type.is_a?(TraitType)
+  end
+
+  def self.walk(visitor : MainVisitor, body : ASTNode, unions : LocalTable, owner : Def?, faults : Array(FlowFault)) : Nil
+    flow = LocalFlow.new(visitor, tracked(unions), faults)
+    flow.bind(owner) if owner
+    body.accept(flow)
+  end
+
+  # The locals of *unions* a read of a narrower type can be wrong of.
+  def self.tracked(unions : LocalTable) : LocalTable
+    names = LocalTable.new
+    place = 0
+    while place < unions.size && names.size < TRACKED
+      type = unions.type_at(place)
+      names[unions.name_at(place)] = type if wide?(type)
+      place += 1
+    end
+    names
+  end
+
+  def bind(owner : Def) : Nil
+    owner.args.each { |arg| bind_parameter(arg.name, @visitor.type_of?(arg)) }
+    if captured = owner.block_arg
+      bind_parameter(captured.name, nil)
+    end
+  end
+
+  private def bind_parameter(name : String, type : Type?) : Nil
+    at = @names.place_of(name)
+    @state[at] = type ? Reaching.new(type, nil, nil) : NOTHING if at >= 0
+  end
+
+  private def fits?(read : Type, held : Type) : Bool
+    return true if read.object_id == held.object_id || read == held
+    return true if held.subtype_of?(read)
+    @visitor.program.type_merge(read, held) == read
+  end
+
+  private def judge(node : Var, read : Type, held : Type) : Nil
+    return if fits?(read, held)
+    return if @faults.any? { |fault| fault.node.object_id == node.object_id }
+    @faults << FlowFault.new(node, read, held)
+  end
+
+  private def join(a : Reaching?, b : Reaching?) : Reaching?
+    return b if a.nil?
+    return a if b.nil? || a.object_id == b.object_id
+    all : Reaching = a
+    at : Reaching? = b
+    while link = at
+      all = Reaching.new(link.type, link.loop, all) unless all.holds?(link)
+      at = link.rest
+    end
+    all
+  end
+
+  # *list* without what came through the start of *around*.
+  private def without(list : Reaching?, around : FlowLoop) : Reaching?
+    return nil if list.nil?
+    through = false
+    at : Reaching? = list
+    while link = at
+      if held = link.loop
+        through = true if held.object_id == around.object_id
+      end
+      at = link.rest
+    end
+    return list unless through
+    kept : Reaching = NOTHING
+    at = list
+    while link = at
+      held = link.loop
+      kept = Reaching.new(link.type, held, kept) unless held && held.object_id == around.object_id
+      at = link.rest
+    end
+    kept
+  end
+
+  # A state is as long as the locals known when it was taken: a block's own ones come later, and are not bound in it.
+  private def join_state(into : Array(Reaching?), from : Array(Reaching?)) : Nil
+    i = 0
+    while i < from.size
+      i < into.size ? (into[i] = join(into[i], from[i])) : (into << from[i])
+      i += 1
+    end
+  end
+
+  # Goes on from *state*.
+  private def resume(state : Array(Reaching?)) : Nil
+    while state.size < @names.size
+      state << nil
+    end
+    @state = state
+    @live = true
+  end
+
+  private def forget(state : Array(Reaching?), places : UInt64) : Nil
+    at = 0
+    left = places
+    while left != 0_u64 && at < state.size
+      state[at] = NOTHING if (left & 1_u64) != 0_u64
+      left = left >> 1
+      at += 1
+    end
+  end
+
+  # The place of *target*, noted as met, -1 when it is not tracked.
+  private def meet(target : Var) : Int32
+    at = @names.place_of(target.name)
+    @met = @met | (1_u64 << at) if at >= 0
+    at
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false unless @live
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Call)
+      if expanded = node.expanded
+        expanded.accept(self)
+        return false
+      end
+    end
+    true
+  end
+
+  def visit(node : Expressions) : Bool
+    if node.code_of
+      # A file's code has locals of its own.
+      if unions = @visitor.def_var_unions[node]?
+        flow = LocalFlow.new(@visitor, LocalFlow.tracked(unions), @faults)
+        node.expressions.each { |inner| inner.accept(flow) }
+      end
+      return false
+    end
+    node.expressions.each { |inner| inner.accept(self) }
+    false
+  end
+
+  def visit(node : Var) : Bool
+    at = meet(node)
+    return false if at < 0
+    list = @state[at]
+    return false if list.nil?
+    read = @visitor.type_of?(node)
+    return false if read.nil?
+    link : Reaching? = list
+    while here = link
+      if held = here.type
+        judge(node, read, held)
+      elsif around = here.loop
+        around.reads << FlowRead.new(at, read, node)
+      end
+      link = here.rest
+    end
+    false
+  end
+
+  private def write(target : Var, value : ASTNode) : Nil
+    at = meet(target)
+    return if at < 0
+    type = @visitor.type_of?(value)
+    @state[at] = type.nil? || cast?(target, type) ? NOTHING : Reaching.new(type, nil, nil)
+  end
+
+  # *target* takes a value of which nothing is known here.
+  private def fill(target : Var) : Nil
+    at = meet(target)
+    @state[at] = NOTHING if at >= 0
+  end
+
+  # Whether *target* may hold *value* as another type: a literal becomes the number or the member of an enum its declaration
+  # names, a proc one that returns nil.
+  private def cast?(target : Var, value : Type) : Bool
+    return false unless LocalFlow.casts?(value)
+    stored = @visitor.type_of?(target)
+    stored ? !fits?(stored, value) : false
+  end
+
+  def self.casts?(type : Type) : Bool
+    type.is_a?(IntegerType) || type.is_a?(FloatType) || type.is_a?(SymbolType) || type.is_a?(ProcInstanceType)
+  end
+
+  def visit(node : Assign) : Bool
+    node.value.accept(self)
+    return false unless @live
+    target = node.target
+    if target.is_a?(Var)
+      write(target, node.value)
+    else
+      target.accept(self)
+    end
+    false
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    target = node.var
+    return false unless target.is_a?(Var)
+    if value = node.value
+      value.accept(self)
+      write(target, value) if @live
+    else
+      fill(target)
+    end
+    false
+  end
+
+  def visit(node : UninitializedVar) : Bool
+    target = node.var
+    fill(target) if target.is_a?(Var)
+    false
+  end
+
+  def visit(node : Out) : Bool
+    target = node.exp
+    fill(target) if target.is_a?(Var)
+    false
+  end
+
+  def visit(node : MultiAssign) : Bool
+    node.values.each { |value| value.accept(self) }
+    node.targets.each { |target| target.is_a?(Var) ? fill(target) : target.accept(self) }
+    false
+  end
+
+  def visit(node : OpAssign) : Bool
+    node.value.accept(self)
+    target = node.target
+    fill(target) if target.is_a?(Var)
+    false
+  end
+
+  def visit(node : PointerOf) : Bool
+    target = node.exp
+    if target.is_a?(Var)
+      fill(target)
+      return false
+    end
+    true
+  end
+
+  # Walks *cond* and answers the locals it mentions.
+  private def tested(cond : ASTNode) : UInt64
+    around = @met
+    @met = 0_u64
+    cond.accept(self)
+    found = @met
+    @met = around | found
+    found
+  end
+
+  # What the test before *arm* never lets run leaves nothing.
+  private def walk_arm(arm : ASTNode) : Nil
+    if @visitor.ruled_out[arm]?
+      @live = false
+    else
+      arm.accept(self)
+    end
+  end
+
+  private def branch(cond : ASTNode, first : ASTNode?, second : ASTNode?) : Nil
+    met = tested(cond)
+    return unless @live
+    forget(@state, met)
+    base = @state
+    @state = base.dup
+    walk_arm(first) if first
+    after = @state
+    after_live = @live
+    resume(base)
+    walk_arm(second) if second
+    if @live
+      join_state(@state, after) if after_live
+    elsif after_live
+      resume(after)
+    end
+  end
+
+  def visit(node : If) : Bool
+    if node.truthy
+      branch(node.cond, node.then, nil)
+    elsif node.falsey
+      branch(node.cond, nil, node.else)
+    else
+      branch(node.cond, node.then, node.else)
+    end
+    false
+  end
+
+  def visit(node : Unless) : Bool
+    branch(node.cond, node.else, node.then)
+    false
+  end
+
+  def visit(node : And) : Bool
+    branch(node.left, node.right, nil)
+    false
+  end
+
+  def visit(node : Or) : Bool
+    branch(node.left, nil, node.right)
+    false
+  end
+
+  # A node whose ways are not followed: every local it can mention is forgotten before it and after it.
+  private def unknown(node : ASTNode) : Bool
+    forget(@state, 0_u64 &- 1_u64)
+    false
+  end
+
+  def visit(node : Case) : Bool
+    unknown(node)
+  end
+
+  def visit(node : Select) : Bool
+    unknown(node)
+  end
+
+  def visit(node : Asm) : Bool
+    unknown(node)
+  end
+
+  # Begins *around*: what is bound may come from its start.
+  private def begin_loop(around : FlowLoop) : Nil
+    entry = @state.dup
+    i = 0
+    while i < entry.size
+      if list = entry[i]
+        entry[i] = Reaching.new(nil, around, list)
+      end
+      i += 1
+    end
+    @loops << around
+    @state = entry
+  end
+
+  # What one way back to the start of *around* leaves is held against the reads there.
+  private def turn(around : FlowLoop, left : Array(Reaching?)) : Nil
+    around.reads.each do |read|
+      next if read.place >= left.size
+      link = left[read.place]
+      while here = link
+        if held = here.type
+          judge(read.node, read.type, held)
+        end
+        link = here.rest
+      end
+    end
+  end
+
+  private def end_loop(around : FlowLoop) : Nil
+    @loops.pop
+    turn(around, @state) if @live
+    around.nexts.each { |left| turn(around, left) }
+  end
+
+  private def walk_loop(cond : ASTNode, body : ASTNode, endless : Bool) : Nil
+    around = FlowLoop.new(@ensured.size)
+    begin_loop(around)
+    met = tested(cond)
+    unless @live
+      @loops.pop
+      return
+    end
+    forget(@state, met)
+    after = @state.dup
+    walk_arm(body)
+    end_loop(around)
+    if endless
+      after = nil
+    else
+      join_state(after, @state) if @live
+      around.nexts.each { |left| join_state(after, left) }
+      forget(after, met)
+    end
+    around.breaks.each do |left|
+      if so_far = after
+        join_state(so_far, left)
+      else
+        after = left.dup
+      end
+    end
+    if left = after
+      i = 0
+      while i < left.size
+        left[i] = without(left[i], around)
+        i += 1
+      end
+      resume(left)
+    else
+      @live = false
+    end
+  end
+
+  def visit(node : While) : Bool
+    walk_loop(node.cond, node.body, @visitor.endless_while_cond?(node.cond))
+    false
+  end
+
+  def visit(node : Until) : Bool
+    walk_loop(node.cond, node.body, false)
+    false
+  end
+
+  def visit(node : Break) : Bool
+    jump(node.exp, true)
+  end
+
+  def visit(node : Next) : Bool
+    jump(node.exp, false)
+  end
+
+  def visit(node : Return) : Bool
+    if value = node.exp
+      value.accept(self)
+    end
+    @live = false
+    false
+  end
+
+  private def jump(value : ASTNode?, breaks : Bool) : Bool
+    value.accept(self) if value
+    if @live && !@loops.empty?
+      around = @loops[@loops.size - 1]
+      left = @state.dup
+      i = around.handlers
+      while i < @ensured.size
+        forget(left, @ensured[i])
+        i += 1
+      end
+      breaks ? (around.breaks << left) : (around.nexts << left)
+    end
+    @live = false
+    false
+  end
+
+  def visit(node : Call) : Bool
+    if receiver = node.obj
+      receiver.accept(self)
+    end
+    node.args.each { |arg| arg.accept(self) }
+    if named_args = node.named_args
+      named_args.each { |arg| arg.value.accept(self) }
+    end
+    if given = node.block_arg
+      given.accept(self)
+    end
+    return false unless @live
+    ends = @visitor.type_of?(node).is_a?(NoReturnType)
+    if block = node.block
+      if literal = block.fun_literal
+        literal.accept(self)
+      elsif @visitor.type_of?(block.body) || @visitor.type_of?(block)
+        walk_block(block, ends)
+        return false
+      end
+    end
+    @live = false if ends
+    false
+  end
+
+  # The locals *block* binds itself, which are stored apart from the def's.
+  private def track_own(block : Block) : Nil
+    owner = @visitor.block_owners[block]?
+    return if owner.nil?
+    own = owner.local_storage.unions
+    place = 0
+    while place < own.size
+      type = own.type_at(place)
+      @names[own.name_at(place)] = type if LocalFlow.wide?(type) && @names.size < TRACKED
+      place += 1
+    end
+    while @state.size < @names.size
+      @state << nil
+    end
+  end
+
+  private def walk_block(block : Block, ends : Bool) : Nil
+    track_own(block)
+    before = @state
+    own = 0_u64
+    block.args.each do |arg|
+      at = @names.place_of(arg.name)
+      own = own | (1_u64 << at) if at >= 0
+    end
+    if block.unpacks
+      block.unpacked_names.each do |name|
+        at = @names.place_of(name)
+        own = own | (1_u64 << at) if at >= 0
+      end
+    end
+    around = FlowLoop.new(@ensured.size)
+    begin_loop(around)
+    forget(@state, own)
+    block.body.accept(self)
+    end_loop(around)
+    after : Array(Reaching?)? = ends ? nil : before.dup
+    ways = around.breaks
+    unless ends
+      ways = ways + around.nexts
+      ways << @state if @live
+    end
+    ways.each do |left|
+      if so_far = after
+        join_state(so_far, left)
+      else
+        after = left.dup
+      end
+    end
+    if left = after
+      i = 0
+      while i < left.size
+        # What the block binds itself is gone after it.
+        held = i < before.size ? before[i] : nil
+        if (own & (1_u64 << i)) != 0_u64
+          left[i] = held
+        else
+          left[i] = held ? without(left[i], around) : nil
+        end
+        i += 1
+      end
+      resume(left)
+    else
+      @live = false
+    end
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    return false unless @visitor.speculation.widened.includes?(node.def.object_id)
+    if unions = @visitor.def_var_unions[node.def]?
+      LocalFlow.walk(@visitor, node.def.body, unions, node.def, @faults)
+    end
+    false
+  end
+
+  def visit(node : ExceptionHandler) : Bool
+    # A panic is no exception (SPEC.md III.1): a `rescue` never runs. What an `ensure` mentions is forgotten by the jumps
+    # that go through it, which stand before it, so it is walked first for its names alone.
+    ensured = 0_u64
+    if last = node.ensure
+      entry = @state
+      live = @live
+      loops = @loops
+      @loops = [] of FlowLoop
+      @state = Array(Reaching?).new(entry.size, NOTHING)
+      ensured = tested(last)
+      @loops = loops
+      @state = entry
+      @live = live
+    end
+    @ensured << ensured
+    node.body.accept(self)
+    if @live && (rest = node.else)
+      rest.accept(self)
+    end
+    @ensured.pop
+    forget(@state, ensured)
+    false
+  end
+
+  def visit(node : TypeOf) : Bool
+    false
+  end
+
+  def visit(node : SizeOf) : Bool
+    false
+  end
+
+  def visit(node : InstanceSizeOf) : Bool
+    false
+  end
+
+  def visit(node : AlignOf) : Bool
+    false
+  end
+
+  def visit(node : InstanceAlignOf) : Bool
+    false
+  end
+
+  def visit(node : OffsetOf) : Bool
+    false
+  end
+
+  def visit(node : Annotation) : Bool
+    false
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  # A fun's body is typed apart; its locals are the record's (MainVisitor#keep_locals).
+  def visit(node : FunDef) : Bool
+    if body = node.body
+      if unions = @visitor.def_var_unions[body]?
+        LocalFlow.walk(@visitor, body, unions, nil, @faults)
+      end
+    end
+    false
+  end
+
+  def visit(node : ClassDef) : Bool
+    false
+  end
+
+  def visit(node : ModuleDef) : Bool
+    false
+  end
+
+  def visit(node : TraitDef) : Bool
+    false
+  end
+
+  def visit(node : ImplDef) : Bool
+    false
+  end
+
+  def visit(node : LibDef) : Bool
+    false
+  end
+
+  def visit(node : EnumDef) : Bool
+    false
+  end
+
+  def visit(node : Macro) : Bool
+    false
+  end
+end

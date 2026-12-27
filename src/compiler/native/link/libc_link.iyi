@@ -1,26 +1,32 @@
 module compiler/native/link/libc_link
 
-# The link of an x86_64 Linux program that needs C beyond the C subset: Go's external link of a cgo program, and the
-# link line the hosted compiler writes for every Linux program (compiler.cr, the posix `cc` line). The program's and
-# the native runtime's objects are written as ELF relocatable objects (obj/elf.iyi), and the host's C compiler driver
-# (`$CC`, else `cc`) links them with libc: `cc OBJECTS -o OUTPUT -rdynamic LINK_ARGS`. crt1's `_start` calls the
-# program's `main(argc, argv)` through `__libc_start_main`; the dynamic loader relocates the image, glibc lays out
-# the main thread's TLS from the executable's PT_TLS, and `environ`, `__ehdr_start`, `__data_start`, `__bss_start`
-# and `_end` come from libc, crt1 and the linker. The start code and the C subset take no part: an executable that
-# links libc gets libc's threads too (IyiThread.start_by_libc). The objects are PIC and their thread-locals
-# local-exec, which a PIE executable may use, so the driver's default PIE link takes them.
+# The link the C compiler driver does (`$CC`, else `cc`), for a program that needs more than the own linkers bind
+# (ask.iyi): Go's external link of a cgo program, and the link line the hosted compiler writes for every Linux and
+# macOS program (compiler.cr, the posix `cc` line). The program's and the native runtime's objects are written as
+# relocatable objects and linked with the C library: `cc OBJECTS -o OUTPUT --link-flags -rdynamic -LPATHS ARGS`.
 #
-# The program that does not need it is the static, libc-free executable the native linker writes (elf_exe.iyi);
-# nothing here runs for it.
+# x86_64 Linux: crt1's `_start` calls the program's `main(argc, argv)` through `__libc_start_main`; the dynamic loader
+# relocates the image, glibc lays out the main thread's TLS from the executable's PT_TLS, and `environ`,
+# `__ehdr_start`, `__data_start`, `__bss_start` and `_end` come from libc, crt1 and the linker. The start code and the
+# C subset take no part: an executable that links libc gets libc's threads too (IyiThread.start_by_libc). The objects
+# are PIC and their thread-locals local-exec, which a PIE executable may use, so the driver's default PIE link takes
+# them.
+#
+# aarch64 darwin: the driver's linker binds the libraries and signs the executable. The line tables a backtrace reads
+# beside it are written here, as the own linker writes them, from the addresses the executable's symbol table gives.
 
 import compiler/command/build_inputs::{BuildInputs}
-import compiler/native/obj/object::{ObjectFile}
-import compiler/native/obj/merge::{object_bytes}
+import compiler/native/emit::{SectionWriter}
+import compiler/native/link/ask::{LinkAsk}
 import compiler/native/link/link::{LinkedImage}
-import std/slice::{Slice, Bytes}
+import compiler/native/link/macho_symbols::{defined_addresses}
+import compiler/native/obj/dwarf::{build_line_table, macho_dwarf_file}
+import compiler/native/obj/merge::{object_bytes}
+import compiler/native/obj/object::{DebugFunc, ObjectFile, ObjFormat}
 import std/dir::{Dir}
 import std/file
 import std/process::{Process, ProcessResult, ProcessError}
+import std/slice::{Slice, Bytes}
 
 # The C compiler driver that links, as words: `$CC`, as hosted's Compiler.default_linker reads it, else `cc`. Hosted
 # writes it at the front of a shell command line, so `CC="gcc -O0"` is the driver and an argument; it is split here as
@@ -103,19 +109,18 @@ pub def shell_words(text : String) : Array(String) | String
   words
 end
 
-# Links `objects` with libc by the host's C compiler driver and answers the executable's bytes, or the reason the
-# link failed. `flags`, the command line's own, come before `-rdynamic` and `link_args` after it, in hosted's order: each
-# used lib's ldflags, then `-l` its library.
-# `why` names what made the program need libc, for a refusal to say.
-pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), why : String, flags : Array(String)) : LinkedImage | String
+# Links `objects` by the host's C compiler driver and answers the executable, or the reason the link failed.
+# `why` names what made the program need it, for a refusal to say, and `identifier` the executable, whose signature on
+# darwin carries its name.
+pub def link_with_cc(objects : Array(ObjectFile), ask : LinkAsk, why : String, identifier : String) : LinkedImage | String
   linker = libc_linker
-  return "#{why}, so it links libc with $CC, which is refused: #{linker.as(String)}" if linker.is_a?(String)
+  return "#{why}, so the C compiler links it, and $CC is refused: #{linker.as(String)}" if linker.is_a?(String)
   words = linker.as(Array(String))
   cc = words[0]
-  output = File.tempfile("iyi-link-", "")
   # The linker writes the last part of an object's path in the executable's symbol table, and its diagnostics name the
   # path: the random part of it is the directory's.
-  dir = output + ".d"
+  marker = File.tempfile("iyi-link-", "")
+  dir = marker + ".d"
   Dir.mkdir(dir)
   paths = [] of String
   objects.each_with_index do |obj, k|
@@ -123,26 +128,33 @@ pub def link_with_libc(objects : Array(ObjectFile), link_args : Array(String), w
     paths << path
     File.write(path, String.new(object_bytes(obj)))
   end
-  args = [] of String
-  words.each_with_index { |word, k| args << word if k > 0 }
-  paths.each { |path| args << path }
+  output = "#{dir}/#{identifier}"
+  args = words[1, words.size - 1]
+  args.concat(paths)
   args << "-o"
   args << output
-  flags.each { |flag| args << flag }
+  args.concat(ask.flags)
   args << "-rdynamic"
-  link_args.each { |arg| args << arg }
+  # One that is not there only makes darwin's linker warn, as hosted leaves it out.
+  ask.library_paths.each { |path| args << "-L#{path}" if Dir.exists?(path) } # library-path-searched
+  args.concat(ask.args)
   # The C driver can load linker scripts, plugins and tools not visible in
   # its arguments. Do not reuse an external link without its actual inputs.
   BuildInputs.cannot
   ran = Process.run(cc, args)
-  if ran.is_a?(ProcessResult) && (!ran.stderr.empty? || !ran.stdout.empty?)
-    BuildInputs.cannot
+  answer = cc_answer(cc, ran, output, why, ask)
+  paths.each { |path| File.delete?(path) }
+  File.delete?(output)
+  Dir.delete?(dir)
+  File.delete?(marker)
+  return answer.gsub("#{dir}/", "") if answer.is_a?(String)
+  companions = Hash(String, Bytes).new
+  if ask.debug && objects[0].format == ObjFormat::MachO
+    if lines = placed_line_tables(objects, answer)
+      companions[".dwarf"] = lines
+    end
   end
-  answer = libc_link_answer(cc, ran, output, why)
-  paths.each { |path| File.delete(path) if File.exists?(path) }
-  Dir.delete(dir)
-  File.delete(output) if File.exists?(output)
-  answer.is_a?(String) ? answer.gsub("#{dir}/", "") : answer
+  LinkedImage.new(answer, companions)
 end
 
 # The line of a failed link's output that says why: the linker's first error (an undefined or a multiply defined
@@ -151,32 +163,77 @@ end
 def link_failure_line(detail : String) : String
   lines = detail.split('\n')
   lines.each do |line|
-    if line.includes?("undefined reference") || line.includes?("multiple definition") || line.includes?("cannot find") || line.includes?("error:")
+    if line.includes?("undefined reference") || line.includes?("multiple definition") || line.includes?("cannot find") || line.includes?(", referenced from:") || line.includes?("duplicate symbol") || line.includes?("error:")
       return line.strip
     end
   end
   lines.empty? ? "" : lines[0]
 end
 
-def libc_link_answer(cc : String, ran : ProcessResult | ProcessError | Cancelled, output : String, why : String) : LinkedImage | String
+# The library or the framework the linker did not find, by the name the program links it with; nil for another failure.
+# GNU ld says "cannot find -lNAME", lld "unable to find library -lNAME", Apple's "library 'NAME' not found" or
+# "library not found for -lNAME", and the same of a framework.
+def library_not_found(detail : String, args : Array(String)) : String?
+  detail.each_line do |line|
+    next unless line.includes?("find") || line.includes?("not found")
+    args.each_with_index do |arg, k|
+      name = arg.starts_with?("-l") ? arg[2, arg.bytesize - 2] : (k > 0 && args[k - 1] == "-framework" ? arg : "")
+      next if name.empty?
+      return name if line.includes?("'#{name}'") || line.ends_with?(" #{name}") || line.ends_with?("-l#{name}") || line.includes?("-l#{name}:") || line.includes?("-l#{name} ")
+    end
+  end
+  nil
+end
+
+def cc_answer(cc : String, ran : ProcessResult | ProcessError | Cancelled, output : String, why : String, ask : LinkAsk) : Bytes | String
+  install = {% if flag?(:darwin) %} "`xcode-select --install` installs it" {% else %} "install gcc or clang" {% end %}
   if ran.is_a?(ProcessError)
-    return "#{why}, so it links libc with the C compiler #{cc}, which could not be started (set CC to one)"
+    return "#{why}, so the C compiler #{cc} links it, which could not be started: #{install}, or name another in CC"
   end
   if ran.is_a?(Cancelled)
-    return "#{why}, so it links libc with #{cc}, and the link was cancelled"
+    return "#{why}, so #{cc} links it, and the link was cancelled"
   end
   result = ran.as(ProcessResult)
   unless result.success?
     detail = result.stderr.strip
     detail = result.stdout.strip if detail.empty?
-    return "#{why}, so it links libc with #{cc}, which failed (exit #{result.exit_code}): #{link_failure_line(detail)}"
+    # The `cc` of a Mac without the tools is there, and only says where to get them.
+    if detail.starts_with?("xcode-select:") || detail.starts_with?("xcrun: error: invalid active developer path")
+      return "#{why}, so the C compiler #{cc} links it, and it is not installed: #{install}"
+    end
+    if missing = library_not_found(detail, ask.args)
+      return "#{why}, and #{cc} does not find #{missing}: install its development files, or put its directory in IYI_LIBRARY_PATH"
+    end
+    return "#{why}, so #{cc} links it, which failed (exit #{result.exit_code}): #{link_failure_line(detail)}"
   end
-  text = File.read(output)
-  bytes = Slice(UInt8).new(text.bytesize)
+  executable = File.read(output)
+  bytes = Slice(UInt8).new(executable.bytesize)
   i = 0
-  while i < text.bytesize
-    bytes[i] = text.byte_at(i)
+  while i < executable.bytesize
+    bytes[i] = executable.byte_at(i)
     i = i + 1
   end
-  LinkedImage.new(bytes, Hash(String, Bytes).new)
+  bytes
+end
+
+# The flat DWARF file of an executable another linker placed: the lines of every function whose address its symbol table
+# gives; nil where it gives none.
+def placed_line_tables(objects : Array(ObjectFile), executable : Bytes) : Bytes?
+  placed = defined_addresses(executable)
+  line = SectionWriter.new
+  objects.each do |obj|
+    funcs = [] of DebugFunc
+    sizes = [] of Int64
+    addresses = [] of Int64
+    obj.debug_funcs.each do |func|
+      symbol = obj.symbols[func.symbol]
+      address = placed["_" + symbol.name]?
+      next if address.nil?
+      funcs << func
+      sizes << symbol.size
+      addresses << address
+    end
+    build_line_table(line, funcs, obj.debug_files, sizes, addresses) unless funcs.empty?
+  end
+  line.bytes.empty? ? nil : macho_dwarf_file(line.bytes)
 end

@@ -46,7 +46,7 @@ job recorded attestations has none, and `gh` says so. The installers check
 the checksum and not the attestation, which needs `gh`.
 
 The tarball is relocatable and carries every library a program can ask for:
-iyi's own 1,605 KB prelude, the 6,127 KB of `src/std` that `import std/...`
+iyi's own 1,613 KB prelude, the 6,126 KB of `src/std` that `import std/...`
 resolves to, and Crystal's standard library for `--crystal`. `bin/iyi` finds
 all three beside itself, so there is nothing to configure. LLVM is inside the
 binary — a static minimal build from `scripts/build-static-llvm.sh` — so `lib/`
@@ -56,10 +56,14 @@ in a bare Ubuntu 20.04 image with nothing but `gcc` and builds a program there.
 The archive also carries `bin/iyi-native`, the compiler written in iyi, to try
 beside `bin/iyi`: it reads the same library and cache, takes the same command
 line, and needs no LLVM and no C compiler. What it does not do (Crystal
-sources and `--crystal`, LLVM's output, `daemon`, `bind`, `migrate`, `run
---sandbox`, and the test receipts of other machines) it hands to `iyi` beside
-it. An archive made with `make iyi-tarball native=1` has the names the other
-way round: `bin/iyi` is the one written in iyi, and `bin/iyi-hosted` the other.
+sources and `--crystal`, LLVM's output, `--debug`, `daemon`, `bind`, `migrate`,
+`run --sandbox`, and the test receipts of other machines) it hands to `iyi`
+beside it. Of these `--debug` says so on standard error: a plain build has the
+lines a breakpoint and a backtrace need, and none of the variables and types,
+and a `--debug` build links through the C toolchain, as every build of the
+other compiler does. An archive made with `make iyi-tarball native=1` has the
+names the other way round: `bin/iyi` is the one written in iyi, and
+`bin/iyi-hosted` the other.
 That archive has no build daemon, which serves only the other compiler:
 `iyi daemon` says so, and an update removes the `iyi-daemon` of an earlier
 release. `make iyi-daemon` still builds one from source.
@@ -102,7 +106,7 @@ Expand-Archive iyi-0.22.0-windows-x86_64.zip -DestinationPath "$env:LOCALAPPDATA
 
 You need the Visual C++ build tools: the MSVC toolset and the Windows SDK, e.g.
 Visual Studio Build Tools with "Desktop development with C++". iyi links with
-`cl.exe` and finds it, and the SDK's libraries, through the registry, so no
+Microsoft's linker and finds it, and the SDK's libraries, through the registry, so no
 developer prompt and nothing on `PATH` is needed.
 
 The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, `bin\iyi-native.exe`, the `LLVM-C.dll` the

@@ -1,0 +1,102 @@
+# The parameters a kept block takes a tuple apart into are its own, whatever variables of their names stand around it; a splat
+# parameter takes the inputs the others leave, and the proc still takes them one by one; and a class variable read in a proc is
+# the copy of the class self is. The shipped compiler writes the variables around the block, refuses the splats by what the
+# block answers, and stops with a BUG on the class variables.
+def cap(&b : {Int32, String} -> Nil) : Nil
+  b.call({3, "x"})
+end
+
+def deep(&b : {Int32, {String, Int32}}, Int32 -> Nil) : Nil
+  b.call({3, {"y", 4}}, 5)
+end
+
+def answer(&b : {Int32, String} -> String) : Proc({Int32, String}, String)
+  b
+end
+
+def run : Nil
+  a = 9
+  b : String = "outer"
+  cap { |a, b| puts a, b }
+  puts a, b
+  p = -> { "#{a} #{b}" }
+  cap { |a, b| q = -> { "#{a} #{b}" }; puts q.call; a += 1; puts a }
+  puts p.call
+  a = 10
+  deep { |(a, (c, b)), k| puts "#{a} #{b} #{c} #{k}" }
+  puts a, b, p.call
+  total = 0
+  names = [] of String
+  cap { |n, s| total += n; names << s }
+  puts total, names
+  kept = [] of Proc({Int32, String}, String)
+  2.times { |i| a = i; kept << answer { |a, s| "#{a}#{s}#{i}" } }
+  kept.each { |k| puts k.call({7, "z"}) }
+  puts a
+  {1 => "one"}.each { |a, b| puts "#{a} #{b}" }
+  puts a, b
+end
+
+a = 1
+cap { |a, s| puts a }
+puts a
+run
+
+def one(&block : String -> _)
+  block.call("q")
+end
+
+def three(&block : Int32, String, Char -> String) : Proc(Int32, String, Char, String)
+  block
+end
+
+def splats
+  xs = 5
+  one { |*xs| puts xs.size, xs[0] }
+  puts xs
+  puts three { |*all| all.inspect }.call(1, "b", 'c')
+  puts three { |a, *rest| "#{a} #{rest}" }.call(1, "b", 'c')
+  puts three { |*first, z| "#{first} #{z}" }.call(1, "b", 'c')
+  puts three { |a, b, *none, c| "#{a} #{b} #{none} #{c}" }.call(1, "b", 'c')
+  kept = three { |a, *rest| p = -> { rest.size + a }; p.call.to_s }
+  puts kept.call(4, "b", 'c')
+end
+
+splats
+
+class Base
+  @@v : Int32 = 7
+  @@name = "ab" + "c"
+
+  def go : Nil
+    defer @@v &+= 5
+    puts @@v
+  end
+
+  def later : Proc(String)
+    -> { "#{@@v} #{@@name}" }
+  end
+
+  def each(& : Int32 -> _) : Nil
+    yield @@v
+  end
+
+  def nested : Proc(Proc(Int32))
+    -> { -> { @@v += 1; @@v } }
+  end
+end
+
+class K1 < Base
+end
+
+class K2 < Base
+end
+
+class G(T) < Base
+end
+
+all = [K1.new, K2.new, G(Int32).new] of Base
+all.each { |x| x.go }
+all.each { |x| puts x.later.call }
+procs = all.map { |x| x.nested }
+2.times { procs.each { |p| puts p.call.call } }

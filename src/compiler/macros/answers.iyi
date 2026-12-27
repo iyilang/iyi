@@ -125,7 +125,7 @@ pub class MacroAnswers
     return "MacroLiteral" if node.is_a?(MacroLiteral)
     return "MacroVar" if node.is_a?(MacroVar)
     return "MagicConstant" if node.is_a?(MagicConstant)
-    return "MetaMacroVar" if node.is_a?(MetaMacroVar)
+    return "MetaVar" if node.is_a?(MetaMacroVar)
     return "Metaclass" if node.is_a?(Metaclass)
     return "ModuleDef" if node.is_a?(ModuleDef)
     return "ModuleHeader" if node.is_a?(ModuleHeader)
@@ -291,7 +291,7 @@ pub class MacroAnswers
       "exp id stringify symbolize class_name doc doc_comment raise warning filename line_number column_number end_line_number end_column_number == != ! nil?"
     when "MagicConstant"
       "id stringify symbolize class_name doc doc_comment raise warning filename line_number column_number end_line_number end_column_number == != ! nil?"
-    when "MetaMacroVar"
+    when "MetaVar"
       "name type default_value has_default_value? annotation annotations id stringify symbolize class_name doc doc_comment raise warning filename line_number column_number end_line_number end_column_number == != ! nil?"
     when "Metaclass"
       "instance resolve resolve? id stringify symbolize class_name doc doc_comment raise warning filename line_number column_number end_line_number end_column_number == != ! nil?"

@@ -225,11 +225,11 @@ prove_fails "symmetric difference missing one side" broken_xor "assertion failed
 # Equality as it was, restricted to `Set(T)`: a set of a wider element type
 # is not taken, and `Object#==` answers false for the same members.
 prove_fails "equality restricted to its own element type again" broken_eq_type "assertion failed for == of a wider element type" \
-  "src.replace('def ==(other : Set(U)) : Bool forall U\n    {{ T <= U || U <= T }} && ', 'def ==(other : Set(T)) : Bool\n    ')"
+  "src.replace('def ==(other : Set(U)) : Bool forall U\n', 'def ==(other : Set(T)) : Bool\n')"
 prove_fails "equality across element types one way only" broken_eq_one_way "assertion failed for == of a narrower element type" \
-  "src.replace('{{ T <= U || U <= T }}', '{{ T <= U }}')"
+  "src.replace('size == other.size && subset_of?(other)', '{{ T <= U }} && size == other.size && subset_of?(other)')"
 prove_fails "the prelude's - dropping members of a type the other set cannot hold" broken_minus "assertion failed for - of either element type" \
-  "src.replace('unless value.is_a?(U) && other.includes?(value)', 'unless !value.is_a?(U) || other.includes?(value)')" iyi/set.iyi
+  "src.replace('if other.@entries.entry_of(value) < 0', 'unless !value.is_a?(U) || other.includes?(value)')" iyi/set.iyi
 prove_fails "hash that sums the members unmixed" broken_hash "assertion failed for {1, 4} and {2, 3} hash apart" \
   "src.replace('sum = sum &+ (x ^ x.unsafe_shr(31_u64))', 'sum = sum &+ v.hash.to_i64.unsafe_to_u64')"
 

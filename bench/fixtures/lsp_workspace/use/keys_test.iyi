@@ -1,0 +1,7 @@
+module use/keys_test
+
+import zoo/animal::*
+import zoo/keys::*
+
+puts turn(Dog.new("a"))
+Dog.new("b").feed("b")

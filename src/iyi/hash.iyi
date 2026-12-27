@@ -161,14 +161,8 @@ class Hash(K, V)
 
   # ---- what a program asks of a table beyond `[]` and `each`
   #
-  # Written here rather than got from `std/enumerable`: that trait's `each`
-  # hands on one element, and this one hands on a key and a value. Being
-  # `Enumerable` would mean yielding a tuple, and a block that names one
-  # parameter, `table.each { |key| }`, would be handed the pair instead of
-  # the key; its `select`, `reject` and `map` would also answer arrays of
-  # pairs where the other library's answer tables. So every block below
-  # takes the key and the value, as `each` does, and the questions that
-  # answer a table answer one.
+  # Not `std/enumerable`'s, whose blocks would take the pair and whose
+  # `select` would answer an array: these take the key and the value.
 
   # The value, or *default* when the key has none: the call says what a
   # missing key answers, so a default the table was made with is not asked.
@@ -261,8 +255,7 @@ class Hash(K, V)
     old
   end
 
-  # Every value through the block, the keys and their order kept; the block
-  # may take the key as well, after the value, as the other library's does.
+  # Every value through the block, which may take the key after the value.
   def transform_values(& : V, K -> W) : Hash(K, W) forall W
     result = Hash(K, W).new
     each { |key, value| result[key] = yield value, key }
@@ -275,8 +268,7 @@ class Hash(K, V)
     self
   end
 
-  # Every key through the block, in order; two keys that become one keep the
-  # later value, as two writes of one key do.
+  # Every key through the block; of two that become one the later's value stays.
   def transform_keys(& : K, V -> L) : Hash(L, V) forall L
     result = Hash(L, V).new
     each { |key, value| result[yield key, value] = value }
@@ -296,9 +288,7 @@ class Hash(K, V)
     result
   end
 
-  # The same, in place. A delete inside `each` is safe in this table: it
-  # marks the entry gone where it stands and nothing moves until a growth,
-  # which only a write of a new key starts.
+  # The same, in place: a delete inside `each` moves nothing.
   def select_in_place(& : K, V -> Bool) : Hash(K, V)
     reject_in_place { |key, value| !(yield key, value) }
   end
@@ -397,8 +387,7 @@ class Hash(K, V)
     @values[@first]
   end
 
-  # The oldest pair taken out and answered, the table drained as a queue in
-  # the order it was filled; `shift?` answers nil when it is empty.
+  # The oldest pair, taken out; `shift?` answers nil when it is empty.
   def shift : Tuple(K, V)
     raise "shift of an empty hash" if @size == 0
     key = @keys[@first]
@@ -436,15 +425,13 @@ class Hash(K, V)
     self[key] = yield key
   end
 
-  # The value the key had, deleted, or what the block answers for a key
-  # that was not there.
+  # The value the key had, deleted, or the block's when it was not there.
   def delete(key : K, & : K -> U) : V | U forall U
     return yield key if entry_of(key) < 0
     delete(key).as(V)
   end
 
-  # The questions a table gets asked of its pairs, each block handed the key
-  # and the value.
+  # Questions of the pairs, each block handed the key and the value.
   def count(& : K, V -> Bool) : Int32
     total = 0
     each { |key, value| total = total + 1 if yield key, value }
@@ -500,11 +487,8 @@ class Hash(K, V)
     to_s
   end
 
-  # Two tables are equal when they hold the same pairs, in any order, as the
-  # other library's are: `Reference#==` asked whether they were one object,
-  # so `{"a" => 1} == {"a" => 1}` was false and a table could not be found
-  # as a key by an equal one.
-  def ==(other : Hash(K, V)) : Bool
+  # Two tables are equal when they hold the same pairs, in any order.
+  def ==(other : Hash(L, W)) : Bool forall L, W
     return true if other.object_id == object_id
     return false unless @size == other.size
     each do |key, value|
@@ -573,19 +557,28 @@ class Hash(K, V)
     value
   end
 
-  # The key's entry in the dense arrays, -1 when it has none. Protected, so
-  # that `==` can ask the other table.
-  protected def entry_of(key : K) : Int32
+  # :nodoc: The entry of the key equal to *key*, of any type, -1 when none is.
+  def entry_of(key) : Int32
     return -1 if @capacity == 0
     @index[slot_for(key)]
+  end
+
+  # A table of floats alone hashes their bits; any other number asks as a float.
+  private def hash_of(key) : Int32
+    {% if K == Float64 || K == Float32 %}
+      return IyiFloatText.bits_of(key == 0.0 ? 0.0 : key).hash if key.is_a?(Float64)
+      return hash_of(key.widened) if key.is_a?(Float32)
+      return hash_of(key.to_f64) if key.is_a?(Number) && key.responds_to?(:to_f64)
+    {% end %}
+    key.hash
   end
 
   # The index slot this key belongs in: its entry's, or the first tombstone
   # or free slot the probe met. The hash is mixed first: an Int's is itself,
   # and multiples of 65536 shared low bits, 20,000 of them 9.5 s to insert.
-  private def slot_for(key : K) : Int32
+  private def slot_for(key) : Int32
     mask = @capacity * 2 - 1
-    slot = ((h = key.hash &* -1640531535) ^ h.unsafe_shr(16)) & mask
+    slot = ((h = hash_of(key) &* -1640531535) ^ h.unsafe_shr(16)) & mask
     tombstone = -1
     while (entry = @index[slot]) != -1
       if entry == -2

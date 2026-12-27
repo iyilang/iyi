@@ -10,8 +10,8 @@ module compiler/native/frame
 #   sp + saves ........ one 8-byte save per pinned callee-saved register
 #   sp + slots ........ allocas and spill slots, each at its alignment
 #
-# On AArch64 a lone general register is saved as a pair with xzr, and restored into one: on Apple M processors a
-# function called in a loop ran 1.6 times as long with `str x19` and `ldr x19` as with the pair. The pair is 16 bytes,
+# On AArch64 a lone general register is saved as a pair with xzr, and restored into one: on an M5 Max the array append,
+# called in a loop, ran up to 1.6 times as long with `str x19` and `ldr x19` as with the pair. The pair is 16 bytes,
 # so 8 more are kept after a last save that goes alone.
 #
 # A frame over a page is entered page by page: each page is moved over and then

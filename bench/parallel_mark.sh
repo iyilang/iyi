@@ -3,7 +3,7 @@
 #
 #     bash bench/parallel_mark.sh
 #
-# Twelve steps, eight of them failure proofs:
+# Thirteen steps, nine of them failure proofs:
 #   1. The program holds, release: a million-node tree survives five marks
 #      alone and five with helpers, and the helpers blackened nodes; a
 #      mark's round of permits, closed, gives none to a late helper; the
@@ -40,6 +40,8 @@
 #      on a copy of the prelude that counts them on both sides of the mark.
 #  12. Failure proof: that copy without the start before the stop makes
 #      them inside it, and the count says so.
+#  13. Failure proof: a mark that asks for as many helpers whatever the live
+#      heap; the same program names the number it asked for.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -295,8 +297,13 @@ end
 
 IyiMark.auto = false
 IyiMark.workers = 7_u64
+# One thread: four helpers of the pool of fifteen, one more with 8 MiB live,
+# and never more than there are.
+raise "asked: #{IyiMark.helpers_asked(15_u64).to_i64} helpers with nothing marked, not four" if IyiMark.helpers_asked(15_u64) != 4_u64
+raise "asked: #{IyiMark.helpers_asked(3_u64).to_i64} helpers of three" if IyiMark.helpers_asked(3_u64) != 3_u64
 Held.block = Pointer(UInt8).malloc(8388608_u64).address
 IyiMark.collect
+raise "asked: #{IyiMark.helpers_asked(15_u64).to_i64} helpers with 8 MiB live, not five" if IyiMark.helpers_asked(15_u64) != 5_u64
 IyiMark.collect
 raise "before: the live block was lost" if Held.block == 0_u64
 raise "SETUP: before: the second mark asked for no helper" if IyiMark.mark_helpers == 0_u64
@@ -339,6 +346,14 @@ if [ "$CORES" -gt 1 ]; then
     echo "the check did not fire (exit $code, wanted 1):"; tail -3 before-inside.txt; exit 1
   fi
   printf '  exits %s at "%s"\n' "$code" "$(grep -m1 'made inside the stop' before-inside.txt)"
+  step "failure proof: helpers that do not grow with the live heap are refused"
+  before_copy before-flat '{ if (sub(/asked = 4_u64 &\+ IyiStat\.get\(IyiStat::LAST_MARKED\)\.unsafe_div\(8388608_u64\)/, "asked = 4_u64")) gone++; print } END { if (gone != 1) exit 3 }'
+  timeout -k 5 60 ./before-flat/before > before-flat.txt 2>&1
+  code=$?
+  if [ "$code" -ne 1 ] || ! grep -q 'helpers with 8 MiB live, not five' before-flat.txt; then
+    echo "the check did not fire (exit $code, wanted 1):"; tail -3 before-flat.txt; exit 1
+  fi
+  printf '  exits %s at "%s"\n' "$code" "$(grep -m1 'not five' before-flat.txt)"
 else
   step "a mark's helpers are there before its stop"
   echo "  one core here: a mark asks no helper, so none is made and nothing is proved"

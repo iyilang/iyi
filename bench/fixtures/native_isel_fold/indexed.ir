@@ -169,7 +169,10 @@ define internal i64 @held_apart(ptr %finish, ptr %other, i64 %which) {
 entry:
   %p = getelementptr inbounds i64, ptr %finish, i64 -1
   %c = icmp eq i64 %which, 0
-  br i1 %c, label %near, label %far
+  br i1 %c, label %again, label %far
+again:
+  %d = icmp ne ptr %other, %finish
+  br i1 %d, label %near, label %far
 near:
   %v = load i64, ptr %p, align 8
   ret i64 %v

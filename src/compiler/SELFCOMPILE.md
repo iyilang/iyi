@@ -64,7 +64,6 @@ so no LLVM and no host tool take part. "reached" is the last phase that passed. 
 - `src/compiler/backend/llvm/emit.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
 - `src/compiler/backend/llvm/import.iyi` (declarations): Error: undefined constant LibLLVM::ModuleRef
 - `src/compiler/backend/llvm/translate.iyi` (declarations): Error: undefined constant LibLLVM::ModuleRef
-- `src/compiler/command/daemon.iyi` (bodies): bodies: fail: wrong number of arguments for 'Std::Json::Any#dig?' (given 0, expected 1..2+)
 - `src/compiler/llvm.iyi` (declarations): Error: undefined constant LibLLVM::MemoryBufferRef
 - `src/compiler/llvm/builder.iyi` (declarations): Error: undefined constant LibLLVM::TypeRef
 - `src/compiler/llvm/context.iyi` (declarations): Error: undefined constant LibLLVM::TypeRef

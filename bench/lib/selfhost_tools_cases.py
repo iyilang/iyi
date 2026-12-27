@@ -81,12 +81,12 @@ def g(group, *argvs, **kw):
         c.update(kw); CASES.append(c)
 def r(group, *runs, **kw):
     CASES.append(dict(group=group, runs=[x.split(" ") if isinstance(x, str) else x for x in runs], **kw))
-VERBS = "init get build run mod doc test vet check fmt fix bind migrate lsp mcp daemon env clear_cache tool version help".split()
+VERBS = "init get build run mod doc test vet check fmt fix lsp mcp env clear_cache tool version help".split()
 g("top", "", "--help", "-h", "help", "h", "version", "--version", "-v", "version extra", "help nonesuch", "help spec", "nonesuch", "nonesuch.iyi", "nonesuch.cr", "spec", "eval 1", "repl", "play", "docs", "deps", "b hello.iyi", "t", "m", ["" ], "--nonesuch", "adir", "ext a b")
 g("help", *[f"{v} --help" for v in VERBS if v not in ("version", "help")]); g("help", *[f"{v} -h" for v in VERBS if v not in ("version", "help")])
 g("help", *[f"help {v}" for v in VERBS])
-g("help", *[f"mod {s} --help" for s in "tidy reach release context diff dump download verify".split()]); g("help", *[f"daemon {s} --help" for s in "start stop status build".split()])
-TOOLS = "bind context dependencies expand flags format hierarchy implementations macro_code_coverage types unreachable".split()
+g("help", *[f"mod {s} --help" for s in "tidy reach release context diff dump download verify".split()])
+TOOLS = "context dependencies expand flags format hierarchy implementations macro_code_coverage types unreachable".split()
 g("help", *[f"tool {t} --help" for t in TOOLS])
 # build
 g("build", "build", "build hello.iyi", "build -o out hello.iyi", "build -o adir hello.iyi", "build -o adir/ hello.iyi", "build -o nodir/x hello.iyi", "build -o hello.iyi hello.iyi", ["build", "-o", "", "hello.iyi"], "build nope.iyi", "build adir", ["build", ""], "build bad.txt", "build UP.IYI", "build cr.cr", "build err.iyi", "build syn.iyi", "build typo.iyi", "build miss.iyi", "build empty.iyi", "build --nonesuch hello.iyi", "build -o", "build hello.iyi adir/x.iyi", "build --prelude empty empty.iyi")
@@ -118,7 +118,7 @@ g("get", "get", "get nope", "get --check", "get -u", "get example.invalid/a/b", 
 g("init", "init hello2", "init example.com/me/new-app", "init example.com/me/new-app sub", "init hello2 adir", "init hello", "init .", "init", "init class", "init string", "init Foo", "init a b c", "init --force", "init a.b/c/v2 d", ["init", ""], "init x hello.iyi", "init app/v2", ["init", "app2", "a b"], ["init", "app2", "a$b"], ["init", "app2", "it's"]); g("init", "init", cwd="adir"); g("init", "init", cwd="app"); r("init", "init kem k", ["$", "cd k && iyi run kem.iyi && iyi test && iyi check kem.iyi && iyi fmt --check"], name="init then run, test, check, fmt")
 g("env", "env", "env IYI_PATH", "env IYI_PATH IYI_CACHE_DIR", "env NOPE", "env -- IYI_PATH", "env CRYSTAL_VERSION", "env --nonesuch", "env IYI_PATH IYI_NOPE"); g("env", "env", env={"IYI_OPTS": "--release -Dx y", "IYI_PATH": "a:b", "IYI_PRIVATE": "z", "IYI_PROXY": "p q", "IYI_LIBRARY_PATH": "$ORIGIN/x"}); g("env", "env", env={"CRYSTAL_OPTS": "--release", "CRYSTAL_PATH": "/a:/b", "CRYSTAL_EXEC_PATH": "/x", "IYI_NOPROXY": "", "IYI_SUMDB": ""})
 g("clear_cache", "clear_cache", "clear_cache -v", "clear_cache x", "clear_cache --nonesuch", env={"IYI_CACHE_DIR": "@ROOT@/cc/dd"}); r("clear_cache", "build hello.iyi", "clear_cache -v", ["$", "ls cc; true"], "build hello.iyi", env={"IYI_CACHE_DIR": "@ROOT@/cc"}, name="clear_cache after a build")
-g("bind", "bind", "bind --mods", "bind --lib nodir", "bind x"); g("migrate", "migrate", "migrate nodir", "migrate adir", "migrate --check adir", "migrate --nonesuch"); g("daemon", "daemon", "daemon status", "daemon stop", "daemon nonesuch", "daemon build hello.iyi")
+g("removed", "bind", "migrate nodir", "daemon status")
 g("lsp", "lsp x"); INIT = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{}}}'; g("lsp", "lsp", stdin=f"Content-Length: {len(INIT)}\r\n\r\n{INIT}", timeout=20); g("mcp", "mcp x"); g("mcp", "mcp", stdin='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n', timeout=20)
 # environment
 for e in ({"IYI_OPTS": "--release"}, {"CRYSTAL_OPTS": "-Dmine"}, {"IYI_OPTS": "-Dmine"}, {"IYI_OPTS": "--nonesuch"}, {"IYI_OPTS": ""}): g("env vars", "run flag.iyi", "check flag.iyi", env=e)

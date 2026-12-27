@@ -23,6 +23,7 @@ SOURCE = "is no .iyi file, and iyi builds no other since 0.23.0. iyi 0.22.0 is t
 BIND = "was removed in 0.23.0, with the building of Crystal's sources: " + LAST
 MIGRATE = "`iyi migrate` was removed in 0.23.0, with Crystal's library, which the modules it wrote were built with: " + LAST
 DAEMON = "`iyi daemon` was removed in 0.23.0: `iyi build` compiles without one"
+DEBUG = "iyi does not write the variables and types --debug asks for {}: a build without it has the lines a breakpoint and a backtrace need"
 
 REFUSED = [
     ("bind", f"`iyi bind` {BIND}"),
@@ -57,10 +58,14 @@ REFUSED = [
     ("build -Dno_number_autocast a.iyi", f"-Dno_number_autocast {RULES}"),
     ("build -Dpreview_overload_order a.iyi", f"-Dpreview_overload_order {RULES}"),
     ("build --cross-compile --target x86_64-windows-msvc -Dpreempt_check_accessor a.iyi", f"-Dpreempt_check_accessor was removed on Windows in 0.23.0: {LAST}"),
+    ("build --debug --release a.iyi", DEBUG.format("for Windows" if EXE else "of an optimized program (-O, --release)")),
+    ("run -d -O 1 a.iyi", DEBUG.format("for Windows" if EXE else "of an optimized program (-O, --release)")),
     # Of no release: a word this compiler does not know.
     ("build --stale-key f a.iyi", "Invalid option: --stale-key"),
     ("test --list-imports", "test: unknown flag --list-imports"),
 ]
+if EXE:
+    REFUSED.append(("build --debug a.iyi", DEBUG.format("for Windows")))
 # Targets 0.22.0 built for, and one it did not.
 TARGETS = [("x86_64-apple-darwin", True), ("x86_64-windows-gnu", True), ("aarch64-linux-android", True), ("x86_64-freebsd", False)]
 
@@ -133,7 +138,7 @@ def main():
     help_text = checks.asked(["help"])[1] + checks.asked(["build", "--help"])[1] + checks.asked(["test", "--help"])[1] + checks.asked(["tool", "--help"])[1]
     named = [word for word in ("Crystal", "LLVM", "daemon", "migrate", "--ll", "--mcmodel", "--stale", "--import-index", "iyi-hosted", "bind ") if word in help_text]
     checks.check("help names none of it", not named, named)
-    for line in ("run a.iyi", "run -Dgc_iyi a.iyi", "run -Dpreempt_check_accessor a.iyi" if os.name != "nt" else "run --single-module a.iyi"):
+    for line in ("run a.iyi", "run -Dgc_iyi a.iyi", "run --single-module a.iyi") + (() if EXE else ("run -Dpreempt_check_accessor a.iyi", "run -d a.iyi")):
         seen = checks.asked(line.split(" "))
         checks.check(f"stays: {line}", seen == (0, "1\n", ""), seen)
 

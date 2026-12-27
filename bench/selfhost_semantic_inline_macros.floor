@@ -55,9 +55,6 @@ src/compiler/command/clean.iyi 3
 src/compiler/command/context.iyi 28
 src/compiler/command/coverage_report.iyi 17
 src/compiler/command/cursor.iyi 77
-src/compiler/command/daemon.iyi 133
-src/compiler/command/daemon.iyi@darwin 141
-src/compiler/command/daemon.iyi@windows 96
 src/compiler/command/dependencies.iyi 9
 src/compiler/command/diagnostic.iyi 21
 src/compiler/command/doc.iyi 22
@@ -76,7 +73,6 @@ src/compiler/command/format.iyi@windows 24
 src/compiler/command/front.iyi 18
 src/compiler/command/get.iyi 10
 src/compiler/command/hierarchy.iyi 21
-src/compiler/command/hosted.iyi 11
 src/compiler/command/impact.iyi 12
 src/compiler/command/imports.iyi 9
 src/compiler/command/init.iyi 6

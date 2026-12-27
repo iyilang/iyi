@@ -137,7 +137,6 @@ selfhost_command_exercise 7129
 selfhost_compile_2_exercise 6156
 selfhost_compile_3_exercise 6157
 selfhost_compile_exercise 6157
-selfhost_daemon_exercise 6367
 selfhost_default_values_exercise 6547
 selfhost_diagnostic_total_exercise 2975
 selfhost_enum_primitive_exercise 7281

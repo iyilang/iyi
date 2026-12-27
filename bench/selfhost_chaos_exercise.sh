@@ -71,7 +71,7 @@ switches=(no_number_autocast preview_overload_order)
 for switch in "${switches[@]}"; do
   "$WORK/port$EXE" build --no-color "-D$switch" -o "$WORK_NATIVE/switch$EXE" "$WORK_NATIVE/switch.iyi" > "$WORK/switch.log" 2>&1
   code=$?
-  if [ "$code" -eq 0 ] || ! grep -qF -- "-D$switch" "$WORK/switch.log" || ! grep -qF 'iyi-hosted' "$WORK/switch.log"; then
+  if [ "$code" -eq 0 ] || ! grep -qF -- "-D$switch" "$WORK/switch.log" || ! grep -qF 'in 0.23.0' "$WORK/switch.log"; then
     echo "FAIL: -D$switch (exit $code): $(head -3 "$WORK/switch.log")"; exit 1
   fi
   echo "  $(grep -m1 -F -- "-D$switch" "$WORK/switch.log" | cut -c1-110)"

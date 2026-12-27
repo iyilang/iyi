@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **An interpolation copies each piece into its string once.** `"a#{b}c"`
+  made a new string for every piece it appended, and `String::Builder#<<`
+  wrote an integer through a string of its own. A loop that builds strings
+  both ways takes 56% fewer cycles (self-hosted, AArch64, `--release`)
+  (@jwaldrip).
 - **A loop that reads and writes one array element computes its address once,
   inside each access, on AArch64.** A getelementptr folded into its load or
   store only when one instruction read it, so `values[i] &+ 1` kept a

@@ -452,9 +452,9 @@ def kept_by_a_turn(y : Int32?) : Nil
     else
       x = y
     end
-    print x.inspect, " "
+    print "#{x.inspect} "
     [1].each { x = nil }
-    print x.inspect, " "
+    print "#{x.inspect} "
     y = i == 0 ? 'c' : i + 50
     x = y
     i += 1

@@ -75,8 +75,8 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 38,209 lines, of which 4,897 are the library held to the 4,906 ceiling (7,895 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 159,142 lines of Crystal |
+| iyi's own prelude | 38,248 lines, of which 4,897 are the library held to the 4,906 ceiling (7,900 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| hosted compiler | 159,265 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -100,7 +100,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 38,209 lines
+> "No standard library worth the name" is still true of iyi's own 38,248 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -282,7 +282,7 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 38,209 lines,
+**3. A deliberately tiny prelude, written in iyi. Done: 38,248 lines,
 primitives included, of which the library is 4,897.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
@@ -316,9 +316,9 @@ the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
 **4,897 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
-floor of 2,998 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
+floor of 3,003 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,895 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,900 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -520,7 +520,7 @@ where most of the 1,040 lines are.
 by hand.** Counting the lines inside a macro conditional whose condition
 names an OS, architecture or ABI flag — every arm of it, `else` included,
 since an `else` under `flag?(:linux)` is what the other platforms take and
-exists for the same reason, the platform floor measures **2,998 lines**
+exists for the same reason, the platform floor measures **3,003 lines**
 today (1,871 of the 4,803 that day), and Windows is the largest arm of it
 by a wide margin, which is what a platform whose every path, console byte
 and integer division needs its own answer costs.
@@ -1212,9 +1212,9 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 159,142 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 38,209-line own prelude + 159,293 in std |
-| Specs | 21,146 lines | 19,891 for iyi |
+| Compiler | 24,984 lines, **written in Crystal** | 159,265 lines, Crystal, forked |
+| Library | 8,161 lines (3,551 of it core) | 38,248-line own prelude + 159,902 in std |
+| Specs | 21,146 lines | 20,084 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |
@@ -9022,8 +9022,8 @@ blocked by them.
 model's prior is Ruby's and Crystal's. `iyi guide [TOPIC]` prints a page of
 the language guide from the binary, with no network and no source tree, and
 `iyi guide skill` prints a skill file for coding agents. The pages are
-src/compiler/command/guide/*.md, embedded in both compilers and served by
-`iyi mcp` as `guide`. `bench/guide.py` compiles and runs every example in
+src/compiler/command/guide/*.md, read into the compiler as it is built and
+served by `iyi mcp` as `guide`. `bench/guide.py` compiles and runs every example in
 them, checks each claimed value and error, and checks that every verb, topic
 and std module they name exists. Whether the skill file saves an agent rounds
 is measured in AI_FIRST.md §5; nothing here claims it until that says so.
@@ -9038,9 +9038,8 @@ fact about one build's run, not about a declaration. The counters are built
 only under `-Diyi_count_allocs`, at the compiler's allocation entries, so no
 other program pays for them; without the flag the calls panic and say how to
 build. `iyi test` adds the flag to a test that imports `std/budget`, directly
-or through a project module. A flagged program writes its totals, `COUNT
-BYTES`, to the file `IYI_ALLOC_REPORT` names as it ends. Allocations of other
-tasks running while the block runs are counted too.
+or through a project module. Allocations of other tasks running while the
+block runs are counted too.
 
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 
@@ -14803,7 +14802,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 38,209-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 38,248-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

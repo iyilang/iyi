@@ -703,15 +703,21 @@
   syntax, types, errors, modules, tests, concurrency, unsafe code, the standard
   library, coming from Ruby or Crystal, and the tools, printed with no network
   and no source tree, plus `iyi guide skill`, a skill file for coding agents.
-  The self-hosted compiler prints the same bytes, `iyi mcp` serves the pages as
-  a `guide` tool, and `bench/guide.py` compiles and runs every example in them.
+  `iyi mcp` serves the pages as a `guide` tool, and `bench/guide.py` compiles
+  and runs every example in them.
 - **Property tests: `std/property`.** `for_all "name", Gen.array(Gen.int32) do
   |xs| ... end` is a named test case run on generated values; a failing one is
-  shrunk to the smallest value that still fails and printed with the
-  `iyi test --seed N FILE` that reproduces it. Values come from a seed derived
-  from the property's name, so a run repeats and its pass can be reused by
-  `--cached`. `counterexample` answers that value instead of failing. `iyi
-  test --seed N|random` picks another seed, in both compilers.
+  printed with the `iyi test --seed N FILE` that reproduces it, and shrunk to
+  the smallest value that still fails. Values come from a seed derived from the
+  property's name, so a run repeats, on every system, and its pass can be reused
+  by `--cached`. A property whose generator panics, or whose filter refuses the
+  values of every case, checked nothing and fails. `counterexample` answers the
+  smallest value instead of failing. `iyi test --seed N` picks another seed and
+  `--seed random` a new one, which it prints when a test fails.
+- **Allocation budgets: `std/budget`.** `assert_max_allocs(3) { ... }` fails a
+  block that allocates more often than it promised, `bytes:` bounds the bytes
+  too, and `count_allocs { ... }` answers both. `iyi test` builds a test that
+  imports it with the counters, `-Diyi_count_allocs`; no other program has them.
 - **`--debug` with `--release` or `-O` changes no code of the program.** The
   code is byte for byte that of the same build without `--debug`. A backtrace
   names the functions a pass put in where they were called. An argument is
@@ -34679,7 +34685,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,209-line library and nothing else. Every other
+  written against iyi's own 38,248-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

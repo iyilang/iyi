@@ -67,3 +67,49 @@ in_a_loop do
   first = second
   second = Square.new
 end
+
+# In a union, asked for its class.
+def in_a_union(k : Int32) : Nil
+  held = k > 5 ? 1 : Shape.new
+  2.times do
+    puts held.is_a?(Shape) ? held.sides : 0
+    held = Square.new
+  end
+end
+in_a_union(1)
+
+# A subclass of a generic class's instance.
+class Box(T)
+  def initialize(@held : T)
+  end
+
+  def name : String
+    "box"
+  end
+end
+
+class IntBox < Box(Int32)
+  def name : String
+    "int box"
+  end
+end
+
+box = Box.new(1)
+[1, 2].each do |n|
+  puts box.name
+  box = IntBox.new(n)
+end
+puts box.name
+
+# Exchanged with the block's own.
+def twice(&) : Nil
+  yield
+  yield
+end
+
+swapped = Shape.new
+twice do
+  own = Square.new
+  swapped, own = own, swapped
+end
+puts swapped.sides

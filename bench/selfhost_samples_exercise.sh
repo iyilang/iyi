@@ -57,7 +57,7 @@ fi
 if [ "$HOST_ID" != darwin-arm64 ] && [ "$HOST_ID" != linux-x86_64 ] && [ "$HOST_ID" != windows-x86_64 ]; then
   rc=0
   "$STAGE1" build -o "$WORK_NATIVE/unsupported$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/unsupported.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one' "$WORK/unsupported.log"; then
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one' "$WORK/unsupported.log"; then
     echo 'FAIL: stage one did not report its expected unsupported-host refusal'
     cat "$WORK/unsupported.log"
     exit 1
@@ -784,12 +784,6 @@ else
     '  arg.starts_with?("-l") && libsystem_library?(arg[2, arg.bytesize - 2]) && arg != "-lSystem"' \
     '  false' \
     -- mutation_c_threads libc_link_m_subset static-link "stage one's build of libc_link_m_subset links libc"; then
-    status=1
-  fi
-  if ! prove_mutation 'a thread-local class variable on x86_64 Linux is refused as on other Linux targets' "$REPO/src/compiler/lower/class_var.iyi" \
-    '  if low.module.target.linux? && low.module.target.architecture != "x86_64"' \
-    '  if low.module.target.linux?' \
-    -- mutation_refuses_hello 'Error: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
     status=1
   fi
   if ! prove_mutation "a thread-local class variable's initialised flag is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \

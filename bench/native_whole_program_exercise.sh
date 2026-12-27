@@ -621,8 +621,8 @@ fi
 
 echo "== 2e. a module for another architecture's Linux is refused for $LINUX_TARGET by its target"
 # check_other_linux TOOL: other_linux.ir is an aarch64 Linux module. Asked to build it for x86_64 Linux, TOOL
-# refuses in one line that names the target and writes nothing: elf_program? takes x86_64 Linux and no other
-# Linux, so the module never reaches the x86_64 start code, runtime or linker. The tool runs on every host.
+# refuses in one line that names the target and writes nothing: the target asked for is another processor's, though the
+# compiler builds for that one too. The tool runs on every host.
 # Returns 0 when it is refused so and 1 otherwise.
 check_other_linux() {
   local tool=$1 d="$work/other_linux" rc
@@ -679,7 +679,7 @@ check_windows_triple() {
   cp "$FIX/windows_main.ir" "$d/p.ir"
   "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/main.exe")" --target x86_64-pc-windows-gnu >"$d/log" 2>&1
   rc=$?
-  if [ "$rc" -eq 1 ] && [ ! -e "$d/main.exe" ] && [ "$(tr -d '\r' <"$d/log")" = "iyi-compile-native: the native backend builds aarch64-apple-darwin, $LINUX_TARGET, $WINDOWS_TARGET and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for" ]; then
+  if [ "$rc" -eq 1 ] && [ ! -e "$d/main.exe" ] && [ "$(tr -d '\r' <"$d/log")" = "iyi-compile-native: the native backend builds aarch64-apple-darwin, $LINUX_TARGET, aarch64-unknown-linux-gnu, $WINDOWS_TARGET and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for" ]; then
     return 0
   fi
   echo "decisive: x86_64-pc-windows-gnu was not refused by name (exit $rc): $(head -n 1 "$d/log" | tr -d '\r')"
@@ -1145,10 +1145,8 @@ check_linux_pthread_user() {
   [ "$("$t/exe" 2>&1)" = "$("$d/hosted" 2>&1)" ] && return 0
   echo "INVALID: libc_pthread_user links libc and prints otherwise than hosted"; return 2
 }
-prove_whole_mutation "any Linux module is taken for an x86_64 Linux program" src/compiler/native/driver.iyi \
-  'pub def elf_program?(mod : Module) : Bool
-  mod.target.architecture == "x86_64" && mod.target.linux?' 'pub def elf_program?(mod : Module) : Bool
-  mod.target.linux?' -- check_other_linux_rebuilt || fail "the mutation that takes any Linux module for an x86_64 Linux program was not caught"
+prove_whole_mutation "any Linux module is taken for an x86_64 Linux program" src/compiler/tools/compile_native.iyi \
+  'unless elf_program?(mod) && target.starts_with?(mod.target.architecture)' 'unless elf_program?(mod)' -- check_other_linux_rebuilt || fail "the mutation that takes any Linux module for an x86_64 Linux program was not caught"
 if [ "$runs_linux" -ne 1 ]; then
   while IFS= read -r mutation; do
     mut_limited=$((mut_limited + 1))
@@ -1175,7 +1173,7 @@ else
     '        found = callee.as(Function).name if callee.is_a?(Function) && callee.as(Function).name.starts_with?("pthread_")' \
     '        found = nil' -- check_linux_pthread_user || status=1
   prove_whole_mutation "the linker's own symbols are not declared for asm templates" src/compiler/native/driver.iyi \
-    '  if mod.target.architecture == "x86_64" && mod.target.linux?
+    '  if elf_program?(mod)
     exe_link_names.each do |name|' '  if false
     exe_link_names.each do |name|' -- check_linux_refusal "*IyiTlsImage::ehdr_start:UInt64: the asm symbol __ehdr_start is not in the module's symbol table" || status=1
   [ "$status" -eq 0 ] || fail "an x86_64 Linux mutation was not caught"

@@ -263,7 +263,7 @@ pub class LowerStream
 end
 
 # The native phase: the program's object and the native runtime's, each compiled by the native back end, and on
-# x86_64 Linux the start code's. A refusal is returned by name. The two targets the native back end links are built.
+# Linux and Windows the start code's. A refusal is returned by name. The targets the native back end links are built.
 pub def native_objects(mod : Module, triple : String, stream : NativeStream? = nil) : Array(ObjectFile) | String
   unless native_program?(mod)
     return "the native backend builds #{native_program_targets}, and #{triple} was asked for"
@@ -351,7 +351,7 @@ def link_ask(mod : Module, annotations : Array(LinkAnnotationRecord), link_flags
     end
     if framework = ann.framework
       if elf_program?(mod)
-        return "the program links the framework #{framework}, and an x86_64 Linux program links none"
+        return "the program links the framework #{framework}, and a Linux program links none"
       end
       own = framework_allowed(framework)
       ask.frameworks << framework if own && !ask.frameworks.includes?(framework)

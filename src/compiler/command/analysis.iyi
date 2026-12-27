@@ -31,6 +31,8 @@ pub class Analysis
   def self.host_target : String
     {% if flag?(:linux) && flag?(:x86_64) %}
       "x86_64-unknown-linux-gnu"
+    {% elsif flag?(:linux) && flag?(:aarch64) %}
+      "aarch64-unknown-linux-gnu"
     {% elsif flag?(:win32) && flag?(:x86_64) %}
       "x86_64-pc-windows-msvc"
     {% else %}

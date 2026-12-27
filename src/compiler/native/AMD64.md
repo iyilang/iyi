@@ -395,6 +395,17 @@ x86_64 Windows. The native runtime of `native/driver.iyi`,
 `iyi-compile-native`'s default, and IR for another target is refused by its
 target (`the module's target is not aarch64-apple-darwin`).
 
+An aarch64 Linux program is made the same way, from the aarch64 selector:
+`rt/start_linux_aarch64.ir` and `rt/libc_linux_aarch64.ir` stand in the two
+rows below, segments lie on 64 KiB, which every page size of an arm64 kernel
+divides, and a thread's variables lie above its thread pointer, 16 bytes or
+their alignment away, not below it. A local-exec offset is a `movz` and a
+`movk` (`TprelOffset`), or two `add`s in an accessor; a C library's
+thread-local is read through the GOT (`LoadGotTprel`). Another processor's C
+driver links a program that needs C when `CC` names it
+(`CC=aarch64-linux-gnu-gcc`); `--cross-compile` writes the object.
+`bench/native_arm_linux_exercise.sh` holds the target.
+
 A program is three objects, and a fourth when it calls C, linked in memory by
 `link/elf_exe.iyi` with the entry `_start` (`driver.iyi`:
 `native_program_objects`, `link_native_objects`):
@@ -851,8 +862,8 @@ What is refused, by name and with nothing written:
 | a call of a function no object defines and the table lists under no DLL | `undefined symbol Beep, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor` |
 | imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name | the same text, with the symbol's name |
 | a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`) that is not a DLL of the floor; one that is (`kernel32`) adds nothing and is accepted | `the program links the library z, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll only: the dependency floor` |
-| another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
-| the same, asked of stage one on any host | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc, and x86_64-pc-windows-gnu was asked for` |
+| another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
+| the same, asked of stage one on any host | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu and x86_64-pc-windows-msvc, and x86_64-pc-windows-gnu was asked for` |
 | a module of another target, asked for this one | `the module's target is not x86_64-pc-windows-msvc` |
 | a funclet the back end does not lower: a block shared by two funclets, a value or a phi across a funclet's boundary (LLVM's preparation demotes those to memory, and this back end does not), a phi ahead of a pad in its block, a `ret` inside a funclet, a pad for another personality than `__CxxFrameHandler3`, a catchpad without a type descriptor, adjectives and an alloca | each by name, for example `block %b is reached from two funclets: a block of one funclet is not shared` or `a pad is not the first instruction of block %rescue` |
 | a variadic function's own body (`va_start`) | as on Linux: the intrinsic is outside the list this selector lowers |

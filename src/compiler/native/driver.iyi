@@ -39,6 +39,8 @@ import compiler/ir/verifier::{IrError, verify, verify_function}
 import compiler/native/rt/builtins_text::{builtins_ir}
 import compiler/native/rt/start_linux_amd64_text::{start_linux_x86_64_ir}
 import compiler/native/rt/libc_linux_amd64_text::{libc_linux_x86_64_ir}
+import compiler/native/rt/start_linux_arm64_text::{start_linux_aarch64_ir}
+import compiler/native/rt/libc_linux_arm64_text::{libc_linux_aarch64_ir}
 import compiler/native/rt/start_windows_amd64_text::{start_windows_x86_64_ir}
 import compiler/native/link/pe_imports::{pe_floor_dlls, pe_floor_names}
 import compiler/native/link/host_exports::{libsystem_exports?}
@@ -62,9 +64,9 @@ end
 # indices. One that no relocation names afterwards is taken out again and every later index moves down, so an object
 # that calls no helper carries no undefined symbol for the linker to resolve: the ELF start code links with no runtime
 # object beside it. A helper the module declares itself is the module's own symbol and stays.
-# With `every`, which is x86_64's, each undefined symbol no relocation names is taken out, a declaration the module
-# never uses among them: a static link with no libc has nothing to resolve `printf` to, and an object another
-# compiler writes carries no such symbol either. aarch64's objects keep theirs, as they always have.
+# With `every`, which is x86_64's and ELF's, each undefined symbol no relocation names is taken out, a declaration the
+# module never uses among them: a static link with no libc has nothing to resolve `printf` to, and an object another
+# compiler writes carries no such symbol either. Mach-O's objects keep theirs, as they always have.
 def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool) : Nil
   used = [] of Bool
   obj.symbols.each { |_| used << false }
@@ -167,9 +169,9 @@ pub def symbol_table(mod : Module, obj : ObjectFile) : Hash(String, Int32)
     end
   end
   # An asm template may name a symbol the ELF executable linker defines and the module declares nowhere, as the
-  # prelude's `leaq __ehdr_start(%rip), %reg` does. They are undefined symbols here, after every other, and an
+  # prelude's `leaq __ehdr_start(%rip), %reg` and `adrp xN, __ehdr_start` do. They are undefined symbols here, after every other, and an
   # unused one is pruned like an unused helper.
-  if mod.target.architecture == "x86_64" && mod.target.linux?
+  if elf_program?(mod)
     exe_link_names.each do |name|
       next if table[name]?
       table[name] = obj.symbols.size
@@ -815,7 +817,7 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
     if desc.object_format == ObjFormat::Coff
       # COFF: the loader slides the entries of a read-only section too, so the tables lie with the constants.
       obj.sections << Section.new(".rdata", SectionKind::ReadOnly, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
-    elsif desc.isa == isa_amd64
+    elsif desc.object_format == ObjFormat::Elf # jump-tables-relocated
       # ELF: the entries are relocated addresses, so the section is writable until the loader has slid them.
       obj.sections << Section.new(jump_table_elf_section_name, SectionKind::Data, 8, to_bytes(jump_tables.bytes), jump_tables.bytes.size.to_i64, jump_tables.relocs)
     else
@@ -852,7 +854,7 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
     obj.sections << Section.new(".xdata", SectionKind::Unwind, 4, to_bytes(xdata.bytes), xdata.bytes.size.to_i64, xrelocs)
     obj.sections << Section.new(".pdata", SectionKind::Unwind, 4, to_bytes(pdata.bytes), pdata.bytes.size.to_i64, pdata.relocs)
   end
-  drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64)
+  drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64 || desc.object_format == ObjFormat::Elf)
   if desc.object_format == ObjFormat::Elf && mod.unwind_tables
     add_eh_frame(obj)
     add_debug_tables(obj, mod.files)
@@ -947,16 +949,16 @@ pub def libraries_of(mod : Module, extra : Array(String)) : Array(String)
   names
 end
 
-# A whole program is built for three targets. aarch64 darwin: an arm64 Mach-O executable, signed, that loads
-# libSystem and the frameworks the program names. x86_64 Linux: a static ELF executable that loads nothing. Its
-# prelude issues raw system calls (SPEC III.9), so there is no libc to link, and its entry is the start code this
-# backend compiles from rt/start_linux_x86_64.ir; a program that calls C beyond the C subset is linked with libc by
+# A whole program is built for four targets. aarch64 darwin: an arm64 Mach-O executable, signed, that loads
+# libSystem and the frameworks the program names. x86_64 and aarch64 Linux: a static ELF executable that loads nothing.
+# Its prelude issues raw system calls (SPEC III.9), so there is no libc to link, and its entry is the start code this
+# backend compiles from rt/start_linux_x86_64.ir or rt/start_linux_aarch64.ir; a program that calls C beyond the C subset is linked with libc by
 # the host's C compiler driver instead (link_native_objects). x86_64 Windows, with the MSVC environment: a PE32+
 # console executable that imports from the DLLs of the dependency floor by the linker's own table (link/pe_imports.iyi),
 # with no C runtime in front of it: its entry is the start code this backend compiles from
 # rt/start_windows_x86_64.ir.
 pub def elf_program?(mod : Module) : Bool
-  mod.target.architecture == "x86_64" && mod.target.linux?
+  (mod.target.architecture == "x86_64" || mod.target.architecture == "aarch64") && mod.target.linux?
 end
 
 # The Windows target is the one the code generator has a description for (targets.iyi): x86_64 with the MSVC
@@ -971,12 +973,13 @@ end
 
 # Whether a program is built for *target*, asked before there is a module of it.
 pub def native_target?(target : Target) : Bool
-  target.architecture == "x86_64" ? target.linux? || target.msvc? : target.architecture == "aarch64" && target.darwin?
+  return target.linux? || target.msvc? if target.architecture == "x86_64"
+  target.architecture == "aarch64" && (target.linux? || target.darwin?)
 end
 
-# The three targets, as a refusal names them.
+# The four targets, as a refusal names them.
 pub def native_program_targets : String
-  "aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc"
+  "aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu and x86_64-pc-windows-msvc"
 end
 
 # An IR text the compiler carries, under the triple and the data layout of the program it is linked into. The
@@ -996,20 +999,21 @@ def text_for_target_of(text : String, mod : Module) : String
 end
 
 # The native runtime's IR text for the program `mod`: rt/builtins.ir as it is written, for aarch64 darwin, and
-# under the program's own target lines for x86_64 Linux and x86_64 Windows. The helpers are plain IR and hold for
+# under the program's own target lines for Linux and x86_64 Windows. The helpers are plain IR and hold for
 # each.
 pub def native_runtime_text(mod : Module) : String
   return builtins_ir unless elf_program?(mod) || pe_program?(mod) # runtime-target-lines
   text_for_target_of(builtins_ir, mod)
 end
 
-# The start code of an x86_64 program, compiled. Linux: `_start`, which applies the relative relocations, protects
+# The start code of a Linux or Windows program, compiled. Linux: `_start`, which applies the relative relocations, protects
 # the relocated read-only data, builds the first thread's block of thread-local storage and calls main. Windows:
 # `__iyi_start`, which aligns the stack, builds argc and argv from the command line and passes main's result to
 # ExitProcess, and with it `__chkstk`, `_fltused` and the vtable of `type_info`.
 def start_object(mod : Module) : ObjectFile | String
-  name = pe_program?(mod) ? "rt/start_windows_x86_64.ir" : "rt/start_linux_x86_64.ir"
-  parsed = parse(text_for_target_of(pe_program?(mod) ? start_windows_x86_64_ir : start_linux_x86_64_ir, mod))
+  arm = mod.target.architecture == "aarch64"
+  name = pe_program?(mod) ? "rt/start_windows_x86_64.ir" : arm ? "rt/start_linux_aarch64.ir" : "rt/start_linux_x86_64.ir"
+  parsed = parse(text_for_target_of(pe_program?(mod) ? start_windows_x86_64_ir : arm ? start_linux_aarch64_ir : start_linux_x86_64_ir, mod))
   return "#{name}: #{parsed.to_s}" if parsed.is_a?(IrParseError)
   start = parsed.as(Module)
   errors = verify(start)
@@ -1045,7 +1049,12 @@ pub def undefined_names(objects : Array(ObjectFile)) : Array(String)
   names
 end
 
-# The C subset of an x86_64 Linux program (rt/libc_linux_x86_64.ir; AMD64.md "The C subset"), as an
+# The IR text of the C subset of the Linux program `mod`, under its target lines.
+def libc_subset_text(mod : Module) : String
+  text_for_target_of(mod.target.architecture == "aarch64" ? libc_linux_aarch64_ir : libc_linux_x86_64_ir, mod)
+end
+
+# The C subset of a Linux program (rt/libc_linux_x86_64.ir and rt/libc_linux_aarch64.ir; AMD64.md "The C subset"), as an
 # archive gives members. A function of it is compiled and linked only when an object of the program leaves its name
 # undefined and no object defines that name; the subset's other functions are dropped before compiling, so a program
 # that defines one of these names itself keeps its own. `text` is the subset's IR under the program's target lines.
@@ -1062,7 +1071,7 @@ pub def libc_subset_object(objects : Array(ObjectFile), text : String) : ObjectF
   undefined_names(objects).each { |name| wanted[name] = true }
   return nil if wanted.empty?
   parsed = parse(text)
-  return "rt/libc_linux_x86_64.ir: #{parsed.to_s}" if parsed.is_a?(IrParseError)
+  return "the C subset: #{parsed.to_s}" if parsed.is_a?(IrParseError)
   subset = parsed.as(Module)
   members = Hash(String, Bool).new
   subset.functions.each do |fn|
@@ -1105,14 +1114,14 @@ pub def libc_subset_object(objects : Array(ObjectFile), text : String) : ObjectF
   return nil if taken == 0 # libc-subset-none
   subset.remove_functions(dead)
   errors = verify(subset)
-  return "rt/libc_linux_x86_64.ir: the IR is not well formed: #{errors[0].message}" unless errors.empty?
+  return "the C subset: the IR is not well formed: #{errors[0].message}" unless errors.empty?
   compiled = compile_module(subset, false)
-  return "rt/libc_linux_x86_64.ir: #{compiled.as(String)}" if compiled.is_a?(String)
+  return "the C subset: #{compiled.as(String)}" if compiled.is_a?(String)
   compiled.as(ObjectFile)
 end
 
 # The objects of a native program, in link order: the program's and the runtime's, each compiled by this backend,
-# and on x86_64 Linux and Windows the start code first; on x86_64 Linux the C subset's functions the program calls
+# and on Linux and Windows the start code first; on Linux the C subset's functions the program calls
 # come last. A refusal comes back as its reason.
 pub def native_program_objects(mod : Module, runtime : Module, stream : NativeStream? = nil) : Array(ObjectFile) | String
   darwin = !(elf_program?(mod) || pe_program?(mod))
@@ -1125,7 +1134,7 @@ pub def native_program_objects(mod : Module, runtime : Module, stream : NativeSt
   return start.as(String) if start.is_a?(String)
   objects = [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]
   return objects unless elf_program?(mod)
-  libc = libc_subset_object(objects, text_for_target_of(libc_linux_x86_64_ir, mod))
+  libc = libc_subset_object(objects, libc_subset_text(mod))
   return libc.as(String) if libc.is_a?(String)
   objects << libc.as(ObjectFile) if libc.is_a?(ObjectFile)
   objects
@@ -1145,7 +1154,7 @@ end
 # that sends the program to libc. The runtime's own `pthread_` references come first among the undefined names, and the
 # subset defines them, so the first name alone says nothing. The first name when the subset's IR does not parse.
 def name_beyond_subset(mod : Module, names : Array(String)) : String
-  parsed = parse(text_for_target_of(libc_linux_x86_64_ir, mod))
+  parsed = parse(libc_subset_text(mod))
   return names[0] if parsed.is_a?(IrParseError)
   members = Hash(String, Bool).new
   parsed.as(Module).functions.each do |fn|

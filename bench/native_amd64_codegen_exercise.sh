@@ -891,7 +891,7 @@ check_libc_subset() {
         "$(native_path "$RTFREE")" >"$WORK/t.$name.elf.link.log" 2>&1; then
       echo "$name: the link with the C subset fails: $(grep -m 1 'link of ' "$WORK/t.$name.elf.link.log" || tail -n 1 "$WORK/t.$name.elf.link.log")"
       # The subset's IR itself failing to parse, verify or compile is no detection: the mutant broke the text.
-      grep -q 'rt/libc_linux_x86_64.ir: ' "$WORK/t.$name.elf.link.log" && return 124
+      grep -q 'the C subset: ' "$WORK/t.$name.elf.link.log" && return 124
       return 1
     fi
     chmod +x "$WORK/t.$name.elf"

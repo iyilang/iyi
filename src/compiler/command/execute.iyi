@@ -225,8 +225,8 @@ pub class CommandExecutor
   end
 
   def self.host_refusal : String?
-    {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && flag?(:x86_64)) || (flag?(:win32) && flag?(:x86_64)) %}
-      return "the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one"
+    {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:win32) && flag?(:x86_64)) %}
+      return "the native backend builds and runs #{native_program_targets} programs, and this host is not one"
     {% end %}
     nil
   end
@@ -301,7 +301,7 @@ pub class CommandExecutor
     end
     # The object of a cross-compile is linked by the command it prints, which has the flags.
     return nil if opts.cross_compile
-    # An x86_64 Linux executable is static whether asked or not: it links nothing.
+    # A Linux executable is static whether asked or not: it links nothing.
     return "--static is unavailable on darwin: libSystem cannot be linked statically" if opts.static_link && target.darwin?
     nil
   end

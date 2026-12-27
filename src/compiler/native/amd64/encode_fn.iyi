@@ -424,14 +424,17 @@ pub class FnEncoder
     elsif op == XOp::PackedShuffle
       put(with_imm(sse(0x66, 0x70, false, reg(inst.defs[0]), reg(inst.uses[0])), inst.imm, 1))
     elsif op == XOp::FSqrt
+      clear_ahead(reg(inst.defs[0]), reg(inst.uses[0]))
       put(sse_arith(inst.size == 64, 0x51, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::Ucomi
       put(ucomi(inst.size == 64, reg(inst.uses[0]), reg(inst.uses[1])))
     elsif op == XOp::CvtI2F
+      clear_ahead(reg(inst.defs[0]), -1)
       put(cvt_from_int(inst.size == 64, 64, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::CvtF2I
       put(cvtt(inst.size == 64, 64, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::CvtF2F
+      clear_ahead(reg(inst.defs[0]), reg(inst.uses[0]))
       put(cvt_fp(inst.size == 64, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::LockCmpxchg
       put(with_mem(locked(cmpxchg(inst.size, reg(inst.uses[1]), 0)), mem_base(reg(inst.uses[0]), 0_i64))) # lock-cmpxchg
@@ -483,6 +486,13 @@ pub class FnEncoder
     encoding.bytes.each do |b|
       @bytes << b
     end
+  end
+
+  # xorps d, d ahead of an instruction that writes the low part of xmm register `d` alone and leaves the rest as it was: without it the
+  # processor waits for whatever wrote `d` last, a division of the loop's turn before as well as any other. It touches no flags. Where
+  # the instruction reads `d` itself there is nothing to be rid of.
+  def clear_ahead(d : Int32, source : Int32) : Nil
+    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared
   end
 
   # rd <- value, in the shortest form that holds it and never as `xor`: the flags are left alone. A value of at

@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **A loop that turns integers into floats is up to six times as fast on
+  x86-64.** `cvtsi2sd`, `sqrtsd` and the conversions between `Float32` and
+  `Float64` write a part of their register, and each waited for what the turn
+  before had left in it, often a division. The self-hosted compiler clears the
+  register ahead, as LLVM does. iyi-metric's Spectralnorm takes 0.39 s where it
+  took 2.50 s, with the next change (`--release`).
 - **An interpolation copies each piece into its string once.** `"a#{b}c"`
   made a new string for every piece it appended, and `String::Builder#<<`
   wrote an integer through a string of its own. A loop that builds strings

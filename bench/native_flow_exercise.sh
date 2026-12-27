@@ -28,6 +28,8 @@ code_flow() { "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FU
 rule_flow() { "$PY" bench/native_code_flow.py "$WORK/rule" "$1" "$2" none 1 "$FUNCTIONS" --kind rule --known "$KNOWN/rule.txt" --passes "$3" --jobs 2; }
 # Walks over arrays: what the rules of loops ask, and what lies in the arrays after them (bench/lib/native_loop_flow.py).
 loop_flow() { "$PY" bench/native_code_flow.py "$WORK/loop" "$1" "$2" none 1 "$LOOPS" --kind loop --known "$KNOWN/loop.txt" --passes "$3" --jobs 2; }
+# What doubles and floats go through, bit for bit (bench/lib/native_float_flow.py).
+float_flow() { "$PY" bench/native_code_flow.py "$WORK/float" "$1" "$2" none 1 "$LOOPS" --kind float --known "$KNOWN/float.txt" --passes "$3" --jobs 2; }
 # The second check is written for Python 3.12, which every Linux host of the gates has.
 runs_code() { [ "$HOST_OS" = linux ] && [ "$HOST_ARCH" = x86_64 ]; }
 
@@ -47,6 +49,7 @@ if runs_code; then
     code_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "machine code differs (passes: ${passes:-none})"
     rule_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the rules' code differs (passes: ${passes:-none})"
     loop_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the loops' code differs (passes: ${passes:-none})"
+    float_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the floats' code differs (passes: ${passes:-none})"
   done
 else
   host_limited 'the machine code is x86_64 Linux code'
@@ -108,6 +111,10 @@ if runs_code; then
     '      offset = offset + sum[1] # index-sum' \
     '      offset = offset - sum[1] # index-sum' \
     -- changes_a_function native_cg loop || fail "the loops' code does not see an index"
+  prove_mutation 'encoder: a register is cleared though the instruction behind reads it' src/compiler/native/amd64/encode_fn.iyi \
+    '    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared' \
+    '    put(sse(0, 0x57, false, d, d)) # partial-write-cleared' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a register"
 else
   host_limited 'the proofs of the machine code check need Linux x86_64'
 fi

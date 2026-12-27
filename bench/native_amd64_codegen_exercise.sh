@@ -665,6 +665,38 @@ check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_ab
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
 check_tls_abi() { check_twin "$1" tls_abi "$WORK/tls_abi_twin" "$XFIX/tls_abi_c.c" -lpthread; }
 check_wide_ops() { check_twin "$1" wide_ops "$WORK/wide_ops_twin" "$XFIX/wide_ops_c.c" "$FIX/rt_stub.c" -lpthread; }
+# check_partial_write DRV: in the code of partial_write.ir an instruction that writes the low part of an xmm register finds the
+# register cleared, or reads it. Else it waits for what wrote the register last, which no result tells.
+check_partial_write() {
+  local drv=$1
+  [ -n "${disassembler:-}" ] || return 124
+  rm -f "$WORK/s.partial.o"
+  if ! "$drv" obj "$(native_path "$XFIX/partial_write.ir")" "$(native_path "$WORK/s.partial.o")" >"$WORK/s.partial.log" 2>&1 || [ ! -s "$WORK/s.partial.o" ]; then
+    cat "$WORK/s.partial.log"
+    return 124
+  fi
+  "$disassembler" -d "$WORK/s.partial.o" >"$WORK/s.partial.txt" 2>"$WORK/s.partial.err" || return 124
+  "$PY" - "$(native_path "$WORK/s.partial.txt")" <<'PY'
+import re
+import sys
+
+seen, wrong, before = 0, 0, ""
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    found = re.search(r"\b(cvtsi2s[sd][lq]?|sqrts[sd]|cvtsd2ss|cvtss2sd)\s+(\S+),\s*%(xmm\d+)", line)
+    if found:
+        seen += 1
+        if found[2] != f"%{found[3]}" and not re.search(rf"\bxorps\s+%{found[3]},\s*%{found[3]}\b", before):
+            print("not cleared ahead:", " ".join(line.split()))
+            wrong += 1
+    before = line
+if seen < 9:
+    print(f"{seen} such instructions, not 9")
+    sys.exit(124)
+print(f"{seen} partial writes, {wrong} of a register that was not cleared")
+sys.exit(1 if wrong else 0)
+PY
+}
+
 # check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
 # a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and
 # sub, an xchg for each exchange and each seq_cst store, an mfence for each seq_cst fence, and no cmpxchg or xadd
@@ -1075,6 +1107,9 @@ if [ "$runs" -eq 1 ]; then
     fail "asm_rt's object does not disassemble to the statements its templates hold"
   fi
 
+  echo "== 8d. an instruction that writes the low part of an xmm register finds the register cleared"
+  check_partial_write "$DRV" || fail "a partial write waits for what its register held"
+
   echo "== 9. differential run: generated programs print what the Python reference computed"
   SEEDS="1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765 10946 17711 28657 46368 75025"
   generated=0
@@ -1414,6 +1449,10 @@ prove_mutation "frame operands: a 32-bit checked operation reads its slot in 64 
   '        m.size = 64
         m.cond = register_alu_digit(sop)' \
   check_hazards
+prove_mutation "partial writes: no register is cleared ahead" "$ENCODE" \
+  '    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared' \
+  '    return if d == source # partial-write-cleared' \
+  check_partial_write
 prove_mutation "switch search: the lower half is taken on greater, not on less" "$ISEL" \
   '    branch_if(cc_l, below.index)' \
   '    branch_if(cc_g, below.index)' \

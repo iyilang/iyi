@@ -73,6 +73,10 @@
   drop it. One task waits for signals at a time in a program, so beside a
   framework that waits for `INT` and `TERM`, ignoring it is the way. Linux
   and macOS.
+- **`self` in a proc of a class method (self-hosted compiler).** `self.hit`,
+  `self.new(n)` or `self` alone in a proc literal, `spawn`, `defer` or kept block of a class
+  method, or of a module with `extend self`, was refused with "self read by a proc literal". It is
+  the class the method was called on, for an inherited method the heir.
 - **A local a block sets on one path is nil on the others when the block goes
   through a second one, in the self-hosted compiler.** With `def twice(&)`
   that yields inside `[1, 2].each`, and a proc behind the call that sets two

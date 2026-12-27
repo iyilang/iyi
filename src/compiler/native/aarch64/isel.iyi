@@ -946,7 +946,7 @@ class Isel
       other = i.args[1 - k]
       k = k + 1
       next unless value.is_a?(Inst) && @rotates.has_key?(value.as(Inst)) && single_local_use?(value, block) && !@deferred.has_key?(value) # rotated-one-reader
-      next if other.is_a?(Inst) && (is_const_op?(other.as(Inst).op) || other.as(Inst).op == Op::Phi) # rotated-carried
+      next if other.is_a?(Inst) && (is_const_op?(other.as(Inst).op) || other.as(Inst).op == Op::Phi)                                      # rotated-carried
       source, amount = @rotates[value.as(Inst)]
       @deferred[value] = DeferredKind::RotatedOperand
       @rotated[i] = {k - 1, amount, source}

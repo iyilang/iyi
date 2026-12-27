@@ -102,7 +102,7 @@ native_release_exercise                      448   # linux 0 (n=7); windows 1 (n
 native_selfcompile_exercise                  3814  # linux 2401 (n=7); windows 3178 (n=7); darwin 1671 (n=2)
 native_source_exercise                       757   # linux 152 (n=7); windows 631 (n=6); darwin 205 (n=2)
 native_speed_exercise                        940   # linux 0 (n=7); windows 1 (n=7); darwin 627 (n=2)
-native_stack_root_exercise                   120   # estimated from native_naked_source's build of the same tool, and one proof: linux 90, windows 100, darwin 40
+native_stack_root_exercise                   160   # linux 94 measured, its three proofs in it; estimated windows 160, darwin 80
 native_stream_exercise                       192   # linux 105 (n=7); windows 160 (n=7); darwin 70 (n=2)
 native_wasm_exercise                         54    # linux 22 (n=7); windows 45 (n=7); darwin 15 (n=2)
 native_whole_program_exercise                2145  # linux 1027 (n=7); windows 838 (n=7); darwin 1430 (n=2)

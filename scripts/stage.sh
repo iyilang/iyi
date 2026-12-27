@@ -21,11 +21,13 @@ source=$3
 
 # As the compiler takes a path: C:/... on Windows.
 native() { printf '%s\n' "$1"; }
+posix() { printf '%s\n' "$1"; }
 separator=:
 slash=/
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*)
     native() { cygpath -m "$1"; }
+    posix() { cygpath -u "$1"; }
     separator=';'
     slash='\'
     [ -z "$builder" ] || builder=$(cygpath -u "$builder")
@@ -48,10 +50,20 @@ trap 'rm -rf "$place/cache" "$place/tree"' EXIT
 
 library=$(native "$root/src")
 if [ "${4:-}" = seed ]; then
-  library=$(env -u IYI_PATH -u CRYSTAL_PATH "$builder" env IYI_PATH)
-  # A program's own directory comes before the library's: the compiler's sources stand in one that has no library.
+  # The compiler's sources stand among that library as they stand among this one's: a program's own files are held to
+  # more than the library's, and a program's own directory comes before the library's.
+  library=
+  while IFS= read -r at; do
+    at=$(posix "$at")
+    [ -z "$library" ] && [ -f "$at/iyi/prelude.iyi" ] && library=$at
+  done <<EOF
+$(env -u IYI_PATH -u CRYSTAL_PATH "$builder" env IYI_PATH | tr -d '\r' | tr "$separator" '\n')
+EOF
+  [ -n "$library" ] || { echo "stage.sh: $builder has no library beside it" >&2; exit 1; }
   mkdir -p "$place/tree/src"
+  cp -R "$library/iyi" "$library/std" "$place/tree/src/"
   (cd src && find compiler -type f \( -name '*.iyi' -o -name '*.ir' \) | tar -cf - -T -) | tar -xf - -C "$place/tree/src"
+  library=$(native "$place/tree/src")
   cd "$place/tree"
 fi
 

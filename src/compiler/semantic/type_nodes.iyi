@@ -22,7 +22,8 @@ import compiler/semantic/local_table::{LocalTable}
 import compiler/syntax/ast::{Assign, ClassVar}
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, InstanceVar, Metaclass, NamedArgument, NilableCast, NumberLiteral, OffsetOf, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
-import compiler/semantic/top_level::{MetaclassType, bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{MetaclassType, bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeMeasure, TypeParameterType, UnionType}
+import compiler/syntax/token::{NumberKind}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/type_system::{TypeSystem}
@@ -160,6 +161,30 @@ def refuse_untyped_type_arg(visitor : TypeNodeHost, lookup : TypeLookup, node : 
   visitor.refuse(node, err.as(LookupError).message) if err.is_a?(LookupError)
 end
 
+# The number a `sizeof(T)` written as a type argument stands for, nil for any other argument and for one hosted folds to no
+# number: a `typeof`, a module or an abstract struct, whose size is that of what comes to it, and for the instance of
+# anything but a class (hosted visit_size_or_align_of and visit_instance_size_or_align_of, main_visitor.cr:3242-3315).
+def measured_argument(visitor : TypeNodeHost, node : ASTNode) : NumberLiteral?
+  exp : ASTNode
+  measure = TypeMeasure::Size
+  case node
+  when SizeOf          then exp = node.exp
+  when AlignOf         then exp, measure = node.exp, TypeMeasure::Align
+  when InstanceSizeOf  then exp, measure = node.exp, TypeMeasure::InstanceSize
+  when InstanceAlignOf then exp, measure = node.exp, TypeMeasure::InstanceAlign
+  else                      return nil
+  end
+  type = visitor.child_type(exp)
+  ask = visitor.program.measured
+  return nil if type.nil? || ask.nil? || exp.is_a?(TypeOf)
+  if measure.instance_size? || measure.instance_align?
+    return nil if !type.devirtualize.class? || TypeQueries.metaclass?(type) || type.struct?
+  else
+    return nil if type.module? || (type.abstract? && type.struct?)
+  end
+  NumberLiteral.new(ask.call(type, measure).to_s, NumberKind::I32).at(node).as(NumberLiteral)
+end
+
 # Instantiates a generic node from its base name and the arguments the visitor
 # has already typed, as hosted `Generic#update` (bindings.cr 649-765) does after
 # `visit(node : Generic)` (main_visitor.cr 259-335). `T` bound in a generic
@@ -217,6 +242,8 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     # A name bound to a number: the instance's own `N`, or a free variable a match bound.
     counted : StaticSize | LookupError = if named.is_a?(NumberValueType)
       StaticSize.new(named.static_size, named.literal)
+    elsif measured = measured_argument(visitor, size_node)
+      StaticSize.new(measured.value.to_i64, measured)
     else
       lookup.static_array_size(visitor.current_type, size_node)
     end
@@ -245,7 +272,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
   while i < node.type_vars.size
     arg = node.type_vars[i]
     known = arg.is_a?(Splat) || visitor.child_type(arg).is_a?(NumberValueType)
-    number = known ? nil : lookup.number_argument(visitor.current_type, arg)
+    number = known ? nil : measured_argument(visitor, arg) || lookup.number_argument(visitor.current_type, arg)
     if number.is_a?(LookupError)
       visitor.refuse(arg, number.message)
       return nil

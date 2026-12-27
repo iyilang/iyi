@@ -625,6 +625,9 @@
   array of four, or of two and read past its end, and the first of two
   overloads for different sizes answered for both. The call is refused, or
   goes to the other overload.
+- **`UInt8[sizeof(Point)]` builds with the self-hosted compiler.** A type
+  argument may be the `sizeof`, `alignof` or `instance_sizeof` of any type
+  whose size is known, where only a number's or a pointer's was taken.
 
 ### Removed
 

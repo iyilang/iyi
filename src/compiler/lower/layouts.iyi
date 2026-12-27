@@ -16,8 +16,22 @@ import compiler/foundation/errors::{raise}
 import compiler/ir/types::{IrType}
 import compiler/semantic/top_level::{Type, NilType, NonGenericClassType, AliasType, TypeDefType, UnionType, ClassType, MetaTypeVar, MetaclassType, LibType}
 import compiler/types/types::{PointerInstanceType, ProcInstanceType, NilableProcType, StaticArrayInstanceType, TupleInstanceType, NamedTupleInstanceType, GenericClassInstanceType, VirtualType, VirtualMetaclassType, TypeQueries}
-import compiler/semantic/top_level::{VoidType, EnumType}
+import compiler/semantic/top_level::{TypeMeasure, VoidType, EnumType}
 import compiler/lower/typer::{LowerTyper, primitive_kind, reference_union?}
+import compiler/types/indirection::{TypeIndirection}
+
+# What `sizeof` and its like measure of *type* (hosted Program#size_of, align_of, instance_size_of and instance_align_of,
+# codegen.cr:176-203), as the lowering folds them (lower.iyi codegen_size_of).
+pub def measured_type(typer : LowerTyper, type : Type, measure : TypeMeasure) : Int64
+  if measure.instance_size? || measure.instance_align?
+    held = typer.llvm_struct_type(type.devirtualize)
+    return measure.instance_align? ? typer.align_of(held).to_i64 : typer.size_of(held)
+  end
+  subject = TypeIndirection.remove_indirection(type.struct? ? TypeQueries.virtual_type(type) : type.devirtualize)
+  return 1_i64 if subject.is_a?(VoidType)
+  held = typer.llvm_type(subject)
+  measure.align? ? typer.align_of(held).to_i64 : typer.size_of(held)
+end
 
 # One TypeLayout row: the struct's allocation size, the unrounded instance size, and the
 # byte offsets of the pointer words, sorted and unique.

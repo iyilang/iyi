@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **The self-hosted compiler builds a very long function faster.** Where to
+  save registers in a `--release` build was found with a search that grew with
+  the cube of the function's length. A function of 3,500 lines now takes the
+  native back end 5.0 s instead of 14.6 s.
 - **The self-hosted compiler makes faster loops over arrays with
   `--release`** (train 23). A counted loop asks once, ahead of it, whether
   its indexes and its counter stay in range, and then runs without asking; a

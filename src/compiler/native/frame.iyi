@@ -240,6 +240,7 @@ def shrink_wrap_plan(fn : MFunction) : Array(Int32)
   end
   succs = block_graph(fn)
   idom = immediate_dominators(succs)
+  depths = dominator_depths(idom)
   returns = [] of Int32
   fn.blocks.each_with_index do |block, k|
     next if k != 0 && idom[k] < 0
@@ -263,8 +264,8 @@ def shrink_wrap_plan(fn : MFunction) : Array(Int32)
         x = where
         y = k
         while x != y
-          x = idom[x] if depth_of(idom, x) >= depth_of(idom, y)
-          y = idom[y] if x != y && depth_of(idom, y) > depth_of(idom, x)
+          x = idom[x] if depths[x] >= depths[y]
+          y = idom[y] if x != y && depths[y] > depths[x]
         end
         where = x
       end
@@ -287,14 +288,24 @@ def shrink_wrap_plan(fn : MFunction) : Array(Int32)
   plan
 end
 
-def depth_of(idom : Array(Int32), b : Int32) : Int32
-  d = 0
-  x = b
-  while idom[x] >= 0
-    x = idom[x]
-    d = d + 1
+# How many dominators each block has. A chain is walked up to the first block that is counted, so each block is counted once.
+def dominator_depths(idom : Array(Int32)) : Array(Int32)
+  depths = Array(Int32).new(idom.size, -1)
+  chain = [] of Int32
+  idom.size.times do |b|
+    x = b
+    while depths[x] < 0 && idom[x] >= 0
+      chain << x
+      x = idom[x]
+    end
+    depths[x] = 0 if depths[x] < 0
+    while !chain.empty?
+      y = chain.pop
+      depths[y] = depths[x] + 1
+      x = y
+    end
   end
-  d
+  depths
 end
 
 def sp_adjust(isa : Int32, insts : Array(MInst), by : Int64) : Nil

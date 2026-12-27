@@ -732,9 +732,22 @@ const_path_value_port() {
 late_taken_port() {
   prelude_port late_taken "$REPO/bench/fixtures/compile_late_taken" main.iyi
 }
-# A call on a virtual receiver typed before its generic subclass had an instance: the program is compiled again with the instances made first.
+# A call on a virtual receiver typed before its generic subclass had an instance: the defs that hold it are typed again.
 late_branch_port() {
-  prelude_port late_branch "$REPO/bench/fixtures/compile_late_branch" main.iyi
+  prelude_port late_branch "$REPO/bench/fixtures/compile_late_branch" main.iyi && typed_once_port compile_late_branch
+}
+# The same with what such a def is typed with: blocks kept and given, procs, constants, a variable of the top level a proc assigns.
+late_again_port() {
+  prelude_port late_again "$REPO/bench/fixtures/compile_late_again" main.iyi && typed_once_port compile_late_again
+}
+# typed_once_port FIXTURE: the program is typed from source once, however often a def of it is.
+typed_once_port() {
+  local runs
+  "$COMPILE" "$REPO_NATIVE/bench/fixtures/$1/main.iyi" -o "$WORK_NATIVE/typings$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/typings.log" 2>&1
+  runs=$(grep -c '^\[phase\] bodies: start' "$WORK/typings.log" || true)
+  [ "$runs" -eq 1 ] && return 0
+  printf '%s\n' "$1 was typed $runs times, once is enough" > "$WORK/why"
+  return 1
 }
 # An `if` with a leaf call in one branch has the type of the other.
 leaf_branch_port() {
@@ -819,13 +832,7 @@ pointer_of_union_port() {
 }
 # A body that closes over a variable it assigns again is typed again by itself, and the program is typed from source once.
 closed_over_port() {
-  local runs
-  prelude_port closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi || return 1
-  "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_closed_over/main.iyi" -o "$WORK_NATIVE/typings$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/typings.log" 2>&1
-  runs=$(grep -c '^\[phase\] bodies: start' "$WORK/typings.log" || true)
-  [ "$runs" -eq 1 ] && return 0
-  printf '%s\n' "closed_over was typed $runs times, once is enough" > "$WORK/why"
-  return 1
+  prelude_port closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi && typed_once_port compile_closed_over
 }
 # A test for one of two classes is not a test for the class both come from.
 is_a_union_port() {
@@ -1066,7 +1073,7 @@ loop_redispatch_port() {
 # held to the written answer.
 late_narrowing_port() {
   printf 'tagged Marked(Char)\nplain Cell(Char)\nplain Ring\ntagged Round\ntagged Spot\nplain Nil\nmarked Marked(Bool)\ncell\nspot\nmark Marked(Char)\nbare Cell(Char)\nbare Int32\n' > "$WORK/out_cr_late_narrowing.txt"
-  prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi
+  prelude_port late_narrowing "$REPO/bench/fixtures/compile_late_narrowing" main.iyi && typed_once_port compile_late_narrowing
 }
 # The locals of an instance variable's initializer that a proc in it closes over: hosted's compiler dies on one.
 initializer_closures_port() {
@@ -1273,6 +1280,23 @@ refusal_typed_once_port() {
 }
 refusal_typed_twice_port() {
   refusal_typings_port bench/fixtures/compile_refusal_late_refused.iyi 2
+}
+# The program's own error is told at the first typing although calls on a generic class stand before it and an instance is made
+# after: it uses no answer of theirs. refusal_typed_apart_port [NAME...]: all of compile_late_apart, or those.
+APART="answered beside block made missing typed"
+refusal_typed_apart_port() {
+  local name
+  for name in ${*:-$APART}; do
+    refusal_typings_port "bench/fixtures/compile_late_apart/${name}_refused.iyi" 1 || return 1
+  done
+}
+# A def refused for want of a generic instance is no error, whatever way the answer it was refused for came.
+LATE_ROUTES="receiver locals argument around parameter handed captured overload typed several"
+late_answers_port() {
+  local route
+  for route in ${*:-$LATE_ROUTES}; do
+    prelude_port "late_$route" "$REPO/bench/fixtures/compile_late_answers" "$route.iyi" || return 1
+  done
 }
 # What a spawn may not take, in a program that types: a build would lower it as it was typed, so it is not typed once more
 # than one that is built, which the variable a block assigns has typed twice here.
@@ -1993,6 +2017,13 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped late_again "$REPO/bench/fixtures/compile_late_again" main.iyi && late_again_port; then
+  echo "  compile_late_again: identical stdout ($(tr -d '\r' < "$WORK/out_cr_late_again.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_late_again diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped leaf_branch "$REPO/bench/fixtures/compile_leaf_branch" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_leaf_branch.txt")" = "$(printf 'nil')" ] \
    && leaf_branch_port; then
@@ -2585,6 +2616,16 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+late_shipped=1
+for route in $LATE_ROUTES; do
+  prelude_shipped "late_$route" "$REPO/bench/fixtures/compile_late_answers" "$route.iyi" || late_shipped=0
+done
+if [ "$late_shipped" -eq 1 ] && late_answers_port; then
+  echo "  compile_late_answers: identical stdout for $LATE_ROUTES"
+else
+  echo "  FAIL: compile_late_answers: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 if class_var_pointer_port; then
   echo "  compile_class_var_pointer: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_class_var_pointer.txt" | tr '\n' ' '))"
 else
@@ -3783,7 +3824,7 @@ probe_errors_parity "three defs that do not type" bench/fixtures/compile_probe_e
 probe_errors_parity "a def that does not type, called by another" bench/fixtures/compile_probe_errors_once_refused.iyi
 probe_errors_parity "defs that call one that does not type" bench/fixtures/compile_probe_errors_called_refused.iyi
 rm -f "$WORK/why"
-for typings in refusal_typed_once_port refusal_typed_twice_port refusal_spawn_port probe_loop_port probe_raise_port probe_many_port; do
+for typings in refusal_typed_once_port refusal_typed_twice_port refusal_typed_apart_port refusal_spawn_port probe_loop_port probe_raise_port probe_many_port; do
   if "$typings"; then
     echo "  properly refused: $typings, hosted's errors ($(grep -c '^\[phase\] bodies: start' "$WORK/typings.log") typings)"
     refusals=$((refusals + 1))
@@ -5790,6 +5831,41 @@ mutate_compiler_source "a branch typed with no concrete receiver is not typed ag
   '  def check_leaf_calls : Nil' \
   $'  def check_leaf_calls : Nil\n    return nil' \
   -- check_port_fn late_branch_port
+mutate_compiler_source "an instance made late has the whole program typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false unless LateInstances.local? && ClosuredHints.in_place?' \
+  '    return false' \
+  -- check_port_fn late_branch_port
+mutate_compiler_source "a def typed before a late instance is taken as it was typed" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' && !made.late_noted && !LateInstances.late_def?(made.definition)' \
+  '' \
+  -- check_port_fn late_branch_port
+mutate_compiler_source "an instance is taken whatever block it was typed with" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if made.alone && made.failed.nil?' \
+  '        if made.failed.nil?' \
+  -- check_port_fn late_again_port
+mutate_compiler_source "what a value typed once was typed with is forgotten" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' || (instance.once != 0_u64 && !LateInstances.noted_const?(instance.once))' \
+  '' \
+  -- check_port_fn late_again_port
+mutate_compiler_source "a constant that holds a late call stands" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    consts.each { |const| walk.forget(const.value) }' \
+  '    nil' \
+  -- check_port_fn late_again_port
+mutate_compiler_source "narrowings of forgotten defs are asked" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @late_narrowings = @late_narrowings.reject { |site| walk.met?(site.node) }' \
+  '    nil' \
+  -- check_port_fn late_narrowing_port
+mutate_compiler_source "the program's own code keeps what its nodes were typed as" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    root.accept(walk)' \
+  '    nil' \
+  -- check_port_fn late_again_port
 mutate_compiler_source "a macro one file imported is not found by a call written in another file" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '    @file_import_macros.each_value do |each_table|' \
@@ -6908,6 +6984,103 @@ mutate_compiler_source "every refusal after a call on a generic class is put off
   '    @@root_mark = @@notes' \
   '    @@root_mark = 0' \
   -- check_port_fn refusal_typed_once_port
+mutate_compiler_source "every refusal in the code after such a call is put off, whatever it stands on" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    LateInstances.defer? && (refusal.late || !LateInstances.deferred.nil?)' \
+  '    LateInstances.defer?' \
+  -- check_port_fn refusal_typed_apart_port missing
+mutate_compiler_source "a method that is not there is raised whatever its receiver is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return @late_receiver > @late_mark if reason.starts_with?' \
+  '      return false if reason.starts_with?' \
+  -- check_port_fn late_answers_port receiver
+mutate_compiler_source "a method that is not there waits for its arguments" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return @late_receiver > @late_mark if reason.starts_with?' \
+  '      return LateInstances.flow > @late_mark if reason.starts_with?' \
+  -- check_port_fn refusal_typed_apart_port missing
+mutate_compiler_source "an argument that does not fit is refused whatever it is" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return @late_receiver > @late_mark || 1 <= @late_argument <= number' \
+  '        return @late_receiver > @late_mark' \
+  -- check_port_fn late_answers_port typed
+mutate_compiler_source "an argument that does not fit waits for those after it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        return @late_receiver > @late_mark || 1 <= @late_argument <= number' \
+  '        return @late_receiver > @late_mark || 1 <= @late_argument' \
+  -- check_port_fn refusal_typed_apart_port typed
+mutate_compiler_source "a call no def fits is refused whatever its arguments are" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    end
+    LateInstances.flow > @late_mark
+' \
+  '    end
+    false
+' \
+  -- check_port_fn late_answers_port several
+mutate_compiler_source "a refused call does not look at the calls around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @late_around = late_here?' \
+  '    @late_around = false' \
+  -- check_port_fn late_answers_port around
+mutate_compiler_source "what a call types after its arguments does not stand on them" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @late_args = false
+    @late_taken' \
+  '    @late_taken' \
+  -- check_port_fn late_answers_port handed
+mutate_compiler_source "an argument waits for the others of its call" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @late_around || (!@late_args && @late_mark >= 0' \
+  '    @late_around || (@late_mark >= 0' \
+  -- check_port_fn refusal_typed_apart_port beside
+mutate_compiler_source "a local forgets where its value came from" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    LateInstances.read_late if !@late_locals.empty? && @late_locals.includes?(node.name)
+' \
+  '' \
+  -- check_port_fn late_answers_port captured
+mutate_compiler_source "a block's parameters stand on nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '@late_locals.add(arg.name) if tuple_name || !block_input_named?(target_def, index) }' \
+  '@late_locals.add(arg.name) if tuple_name }' \
+  -- check_port_fn late_answers_port captured
+mutate_compiler_source "a block's parameter written as a free variable is taken for its type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return false if input.names.size == 1 && free && free.includes?(input.names[0])
+' \
+  '' \
+  -- check_port_fn late_answers_port captured
+mutate_compiler_source "a block's parameter is not compared with the other defs of the name" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return false unless (written ||= input.to_s) == input.to_s
+' \
+  '      written ||= input.to_s
+' \
+  -- check_port_fn late_answers_port overload
+mutate_compiler_source "a block that is kept waits for its call's arguments" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                  @late_mark = -1
+' \
+  '' \
+  -- check_port_fn refusal_typed_apart_port block
+mutate_compiler_source "an object made waits for what it was given" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(LateInstances.flow > flow && !made_by_name?(node.value))' \
+  'LateInstances.flow > flow' \
+  -- check_port_fn refusal_typed_apart_port made
+mutate_compiler_source "a def that says what it returns is not taken at its word" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    LateInstances.forget(@late_mark) if ' \
+  '    LateInstances.forget(@late_mark) if false && ' \
+  -- check_port_fn refusal_typed_apart_port answered
+mutate_compiler_source "the program's own statements wait whatever they stand on" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '  @late_around : Bool = false
+' \
+  '  @late_around : Bool = true
+' \
+  -- check_port_fn refusal_typed_apart_port missing
 mutate_compiler_source "an instance typed with a call on a generic class does not say so" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        LateInstances.take_noted if latest.late_noted' \
@@ -6922,7 +7095,7 @@ mutate_compiler_source "a run that reached the end does not say what instances i
   "$REPO/src/compiler/semantic/late_instances.iyi" \
   '    @@harvested = true' \
   '    @@harvested = false' \
-  -- check_port_fn refusal_typed_twice_port
+  -- check_port_fn probe_many_port
 if [ "$HOST_ID" = linux-x86_64 ] && [ -x /usr/bin/time ]; then
   mutate_compiler_source "a typing stands in memory beside the one that follows it" \
     "$REPO/src/compiler/compiler.iyi" \

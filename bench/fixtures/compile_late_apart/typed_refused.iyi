@@ -1,0 +1,11 @@
+require "../compile_late_answers/shapes"
+
+# The first argument does not fit, whatever the second is.
+def shown(name : String, _value) : String
+  name
+end
+
+if shape = no_shape
+  puts shown(7, side(shape))
+end
+puts side(Tile.new(3))

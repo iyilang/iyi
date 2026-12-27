@@ -2,6 +2,7 @@ module compiler/semantic/inline_macros
 
 import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Assign, Block, ClassDef, ClassVar, Def, Expressions, FunDef, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, Nop, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
+import compiler/parse_ahead::{AheadFile, AheadSite, ParseAhead, SITE_SHARE}
 import compiler/syntax/parser::{Parser}
 import compiler/foundation/location::{Location, LocMark, MacroTexts}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
@@ -161,12 +162,27 @@ pub class SiteTrees
       tree = placed.pragma_file || !SiteTrees.declares_types?(text) ? nil : SiteTrees.read_marked(text, file, locals, marks, placed, number)
       return SiteTrees.site_parser(text, file, locals, placed, number).parse if tree.nil?
     else
-      parser = SiteTrees.site_parser(text, file, locals, placed, number)
-      parser.line_origins = LocMark.line_origins(text, marks)
-      tree = parser.parse
+      origins = LocMark.line_origins(text, marks)
+      tree = origins && locals.empty? ? SiteTrees.read_beside(text, file, origins, placed, number) : nil
+      if tree.nil?
+        parser = SiteTrees.site_parser(text, file, locals, placed, number)
+        parser.line_origins = origins
+        tree = parser.parse
+      end
     end
     @@trees[site] = SiteTree.new(text, file, locals.dup, marks, tree)
     tree
+  end
+
+  # A text shorter than this is parsed in one piece: a second thread would have nothing to do.
+  LONG = 32768
+
+  # The tree of a long *text*, its statements parsed side by side as a file's are (ParseAhead), or nil: most of what a program
+  # over the prelude parses alone is the heap, which one macro picks for the target.
+  def self.read_beside(text : String, file : String, origins : Array(Int32), placed : Location, number : Int32) : ASTNode?
+    return nil if text.bytesize < LONG || !ParseAhead.possible?
+    site = AheadSite.new(placed.expanded_line, placed.expanded_column, number, origins)
+    ParseAhead.new([AheadFile.new(file, text, nil, site)], SITE_SHARE).take(file, text, nil, false)
   end
 
   def self.parser_of(text : String, file : String, locals : Array(String)) : Parser

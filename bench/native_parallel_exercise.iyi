@@ -35,7 +35,7 @@ import compiler/ir/function::{Function}
 import compiler/ir/inst::{Block}
 import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
-import compiler/native/driver::{NativeStream, NativeWork, compile_module, compile_ahead, symbol_table, macho_bytes}
+import compiler/native/driver::{NativePiece, NativeStream, NativeWork, compile_module, compile_ahead, symbol_table, macho_bytes}
 import compiler/native/function_values::{FunctionValues}
 import compiler/native/targets::{target_desc}
 import compiler/native/target::{TargetDesc}
@@ -218,7 +218,15 @@ def due(path : String) : Nil
   work.run(0, 1)
   first = IyiStat.get(IyiStat::COLLECTIONS) - before
   work.run(1, 1)
-  print "due ok: #{first} #{IyiStat.get(IyiStat::COLLECTIONS) - before - first}\n"
+  second = IyiStat.get(IyiStat::COLLECTIONS) - before - first
+  # The pieces of a stream over a whole module collect by the same rule.
+  whole = NativeStream.of(ParallelFeed.new, load(path), 2)
+  fail("no stream") if whole.nil?
+  whole.paces = true
+  owe_collection
+  before = IyiStat.get(IyiStat::COLLECTIONS)
+  NativePiece.new(whole, whole.module.functions.reject { |fn| fn.declaration? }, true).run(1)
+  print "due ok: #{first} #{second} #{IyiStat.get(IyiStat::COLLECTIONS) - before}\n"
 end
 
 # The growth and the budget `settle_growth` leaves after a collection that kept *live* and gave three billion bytes, where the

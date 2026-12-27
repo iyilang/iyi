@@ -6,7 +6,7 @@
 
 - **A build without a flag optimizes.** The self-hosted compiler now runs
   the cheap passes there too: locals leave memory, constants fold, and what
-  nothing reads goes. Over 36 programs that is 24% fewer instructions on
+  nothing reads goes. Over 48 programs that is 24% fewer instructions on
   x86-64, 20% fewer cycles on an M2, and executables 8% smaller. The passes
   run on the threads that make the machine code, and a function whose code
   the last build left is not optimized again, so a build after an edit

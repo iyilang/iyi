@@ -3561,8 +3561,8 @@ else
 fi
 
 # A cleanup narrows a variable an ordinary proc literal writes after the `defer`: hosted refuses this one (undefined method
-# 'size' for Float64, from the type of every value assigned), and the port with the same words. One hosted builds
-# (pipeline_closure_defer_narrow_held_refused) the port refuses by name.
+# 'size' for Float64, from the type of every value assigned), and the port with the same words. The next
+# one both build: its cleanup's branches read the variable as every value assigned.
 if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_proc_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_proc_refused.iyi" > "$WORK/closure_defer_narrow_proc.hosted" 2>&1 ||
    ! grep -Fq -- "undefined method 'size' for Float64" "$WORK/closure_defer_narrow_proc.hosted"; then
@@ -3574,17 +3574,16 @@ else
   echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_proc_refused as hosted does"
   status=1
 fi
-CLOSURE_NARROW_PROC="is narrowed in a defer cleanup and captured by a proc literal"
-if port_refuses_fixture "$WORK/tool$EXE" pipeline_closure_defer_narrow_held_refused "$CLOSURE_NARROW_PROC"; then
-  echo "  pipeline_closure_defer_narrow_held_refused refused by native: $CLOSURE_NARROW_PROC"
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_narrow_held; then
+    echo "  pipeline_closure_defer_narrow_held runs as hosted's"
+  else
+    echo "  FAIL: pipeline_closure_defer_narrow_held does not run as hosted's"
+    status=1
+  fi
 else
-  echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_held_refused"
-  status=1
+  host_limited "selfhost_pipeline: the run check of pipeline_closure_defer_narrow_held needs a host that runs the programs it builds"
 fi
-prove_mutation "a cleanup's narrowing of a variable an ordinary proc writes is typed from the flow" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?' '          if false' -- \
-  refuses_with_mutation_check pipeline_closure_defer_narrow_held_refused "$CLOSURE_NARROW_PROC" || status=1
 
 # A def typed for two argument lists has one hinted union per instance, as hosted has a MetaVar per instance: in
 # pipeline_closure_defer_shared the instances assign a variable different types, in pipeline_closure_defer_shared_same the same

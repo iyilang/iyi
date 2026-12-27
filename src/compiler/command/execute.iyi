@@ -571,6 +571,10 @@ pub class CommandExecutor
       command = link_command(opts, output, compiler)
       return fail(command.as(LinkRefusal).message) if command.is_a?(LinkRefusal)
       puts command
+      # A program linked here has it in the file beside it, which the link writes: no object carries it.
+      if opts.debug == "all" && opts.output_format != "json" && Analysis.target(opts).as(Target).darwin?
+        STDERR.puts "Note: #{File.basename(output)} has nothing for a debugger (--debug): this compiler writes that as it links a macOS program itself."
+      end
       return report_warnings(opts)
     end
     made = File.info?(output)

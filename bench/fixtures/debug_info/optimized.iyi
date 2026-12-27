@@ -56,7 +56,17 @@ def counted(times : Int32, by : Int32) : Int32
   sum
 end
 
+# More arguments than there are registers for them. No code of it comes behind its return.
+@[NoInline]
+def many(a : Int64, b : Int64, c : Int64, d : Int64, e : Int64, f : Int64, g : Int64, h : Int64, nine : Int64) : Int64
+  told(9)
+  both = a &+ nine
+  told(both.to_i32)
+  both
+end
+
 shelf = Shelf.new("oak", 7)
+puts many(1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64, 8_i64, 9_i64)
 puts shelf.fits(6_i64, 2.5, true, 'K') + shelf.fits(1_i64, 1.0, false, 'A')
 puts counted(3, 5) + counted(1, 2)
 puts Tally.made

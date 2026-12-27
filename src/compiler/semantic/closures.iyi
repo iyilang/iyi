@@ -1,6 +1,6 @@
 module compiler/semantic/closures
 
-import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, Primitive, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, Out, Primitive, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{ProcInstanceType, VirtualType}
@@ -646,6 +646,15 @@ pub class ClosureWalk < Visitor
     var_node = node.var
     return true unless var_node.is_a?(Var)
     bind_local(var_node.as(Var), nil, @visitor.type_of?(var_node), true)
+    false
+  end
+
+  # `out x` declares a local as an assignment does, and C writes it.
+  def visit(node : Out) : Bool
+    exp = node.exp
+    return true unless exp.is_a?(Var)
+    type = @visitor.type_of?(exp)
+    bind_local(exp, type, type, true)
     false
   end
 

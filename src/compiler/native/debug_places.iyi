@@ -10,9 +10,13 @@ module compiler/native/debug_places
 #
 # An argument that arrives in the caller's outgoing area stays there: no code writes to its own arguments.
 #
+# Slots and that area are told of by their distance from the frame's base. A return gives the frame back first, and a base
+# that is a register then is the caller's: from there on nothing is told by it.
+#
 # A frame under a stop is read by the address of its call, and the values its registers had then are not in the unwind tables of
 # every target. So a register holds nothing while a call is made, and a slot does.
 
+import compiler/native/amd64/regs::{rbp}
 import compiler/native/mir::{DebugArrival, MFunction, MInst, OperandKind, Role}
 import compiler/native/obj/object::{DebugRun}
 import compiler/native/regalloc_linear::{block_successors}
@@ -122,23 +126,59 @@ class PlaceWalk
   end
 end
 
+# The code in which the function has its frame, from *begins* on, where it is laid out and filled: not from where a return gives it back
+# to the return itself, and in an exception funclet not before it has the frame's base. *starts* and *size* are argument_runs'.
+pub def frame_runs(fn : MFunction, starts : Array(Int32), begins : Int32, size : Int32) : Array({Int32, Int32})
+  runs = [] of {Int32, Int32}
+  funclets = [] of Int32
+  if eh = fn.eh
+    funclets = eh.funclets.map { |funclet| funclet.entry }
+  end
+  open = begins # -1 where there is no frame
+  at = 0
+  fn.blocks.each_with_index do |block, b|
+    entered = funclets.includes?(b)
+    block.insts.each_with_index do |inst, k|
+      from = starts[at]
+      at += 1
+      to = at < starts.size ? starts[at] : size
+      if entered && k == 0
+        runs << {open, from} if open >= 0 && open < from
+        open = -1
+      end
+      role = role_of(fn.isa, inst)
+      if role == Role::PopRecord || (role == Role::Adjust && inst.imm > 0_i64) # frame-given-back
+        runs << {open, to} if open >= 0 && open < to
+        open = -1
+      elsif role == Role::Return && open < 0
+        open = to > begins ? to : begins
+      elsif entered && open < 0 && inst.defs.any? { |operand| operand.kind == OperandKind::Physical && operand.reg == rbp }
+        open = to
+      end
+    end
+  end
+  runs << {open, size} if open >= 0 && open < size
+  runs
+end
+
 # By *arrivals*, where each of the arguments is: the runs of code in its order. *starts* has the offset of each instruction of the
 # function, in the order of its blocks, and *size* where the code ends. A slot is told of by its distance from the frame's base,
-# *base* above the final stack pointer, or not at all where there is none; the caller's outgoing area is *incoming* above it, from
-# the end of the prologue at *begins* on.
-pub def argument_runs(fn : MFunction, arrivals : Array(DebugArrival?), starts : Array(Int32), begins : Int32, size : Int32, base : Int64?, incoming : Int64) : Array(Array(DebugRun))
+# *base* above the final stack pointer, while the function has its frame (*framed*), or not at all where there is no base; the
+# caller's outgoing area is *incoming* above it, in the code of *area*.
+pub def argument_runs(fn : MFunction, arrivals : Array(DebugArrival?), starts : Array(Int32), size : Int32, base : Int64?, framed : Array({Int32, Int32}), area : Array({Int32, Int32}), incoming : Int64) : Array(Array(DebugRun))
   runs = Array(Array(DebugRun)).new(arrivals.size) { [] of DebugRun }
   # An exception funclet has a frame of its own.
   return runs if fn.naked || !fn.eh.nil? || arrivals.none? { |arrival| !arrival.nil? }
   if base
     arrivals.each_with_index do |arrival, k|
       next if arrival.nil? || arrival.register >= 0
-      add_run(runs[k], begins, size, -1, incoming + arrival.offset)
+      area.each { |from, to| add_run(runs[k], from, to, -1, incoming + arrival.offset) }
     end
   end
   walk = PlaceWalk.new(fn, arrivals)
   tables = walk.solve
   at = 0
+  span = 0
   fn.blocks.each_with_index do |block, b|
     table = tables[b]
     block.insts.each do |inst|
@@ -146,9 +186,13 @@ pub def argument_runs(fn : MFunction, arrivals : Array(DebugArrival?), starts : 
       at += 1
       next if table.nil?
       to = at < starts.size ? starts[at] : size
+      while span < framed.size && framed[span][1] <= from
+        span += 1
+      end
+      held = span < framed.size && framed[span][0] <= from
       arrivals.each_with_index do |arrival, k|
         next if arrival.nil? || arrival.register < 0 || from == to
-        if base && (slot = table.slots.index(k))
+        if base && held && (slot = table.slots.index(k))
           add_run(runs[k], from, to, -1, fn.frame.offsets[slot] - base)
         elsif register = table.registers.index(k)
           add_run(runs[k], from, inst.call ? from + 1 : to, register, 0_i64)

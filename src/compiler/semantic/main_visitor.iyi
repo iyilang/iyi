@@ -9980,6 +9980,20 @@ pub class MainVisitor < TypeNodeHost
     declared
   end
 
+  # Each of *parents*, those of *type*, with the holder it has (collect_arm_levels) where *type* has *holder*: what a class
+  # extends is read at the arguments of the holder, and the class object of a class above is held by that class.
+  private def each_held_parent(type : Type, parents : Array(Type), holder : Type?, & : Type, Type? -> _) : Nil
+    parents.each do |parent|
+      if parent.is_a?(MetaclassType)
+        # The class object of an instance has its generic's for a parent.
+        generic_of = type.is_a?(MetaclassType) && type.instance_type.is_a?(GenericInstanceType)
+        yield parent, generic_of ? holder : ArgRestriction.superclass_of(holder)
+      else
+        yield ArgRestriction.at_holder(parent, holder), nil
+      end
+    end
+  end
+
   # Hosted method_lookup.cr:71-108 and 217-243: retain a separate level for
   # each owner so cover and module stopping happen at the same boundaries.
   # A generic instance metaclass can have the same printed name as its
@@ -9998,6 +10012,10 @@ pub class MainVisitor < TypeNodeHost
     return nil unless MethodLookup.walks_parents?(mod, name)
     parents = actual.is_a?(GenericInstanceType) ? actual.as(GenericInstanceType).parents : MethodLookup.lookup_parents(mod, name)
     if walk == ArmWalk::Modules
+      # The class object of an instance has its generic's for its one parent: what the class extends is that one's.
+      if actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)
+        parents = MethodLookup.lookup_parents(generic.metaclass, name)
+      end
       parents.each do |parent|
         break unless parent.is_a?(NonGenericModuleType) || parent.is_a?(GenericModuleType) || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType) || parent.is_a?(TraitType)
         collect_arm_levels(ArgRestriction.at_holder(parent, holder), name, walk, levels, visited, nil)
@@ -10005,13 +10023,8 @@ pub class MainVisitor < TypeNodeHost
     else
       # Hosted method_lookup.cr lookup_matches: a `new` is not looked up above the first parent that defines one.
       is_new = name == "new" && !MethodLookup.instance_module(mod).nil?
-      parents.each do |parent|
-        if parent.is_a?(MetaclassType)
-          above = actual.is_a?(MetaclassType) && actual.instance_type.is_a?(GenericInstanceType) ? holder : ArgRestriction.superclass_of(holder)
-          collect_arm_levels(parent, name, walk, levels, visited, above)
-        else
-          collect_arm_levels(ArgRestriction.at_holder(parent, holder), name, walk, levels, visited, nil)
-        end
+      each_held_parent(actual, parents, holder) do |parent, above|
+        collect_arm_levels(parent, name, walk, levels, visited, above)
         break if is_new && parent.is_a?(ModuleType) && MethodLookup.own_defs(parent.as(ModuleType), name)
       end
     end
@@ -17043,8 +17056,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The ancestors `super` searches, nearest first. A generic class instance among them (`class K < P(Int32)`) is
-  # followed by its own parents, read at its arguments.
-  def super_ancestors(owner : Type, result : Array(Type)) : Nil
+  # followed by its own parents, read at its arguments; *holder* as in collect_arm_levels.
+  def super_ancestors(owner : Type, result : Array(Type), holder : Type?) : Nil
     parents = if owner.is_a?(GenericInstanceType)
                 owner.as(GenericInstanceType).parents
               elsif owner.is_a?(ModuleType)
@@ -17052,9 +17065,9 @@ pub class MainVisitor < TypeNodeHost
               else
                 [] of Type
               end
-    parents.each do |parent|
+    each_held_parent(owner, parents, holder) do |parent, above|
       result << parent
-      super_ancestors(parent, result)
+      super_ancestors(parent, result, above)
     end
   end
 
@@ -17080,9 +17093,10 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Whether *inst* is a type a metaclass owner's `super` may walk from (a module's metaclass keeps the refusal by name in
-  # super_target_def).
+  # Whether *inst* is a type a metaclass owner's `super` may walk from. A file's module and the program extend nothing a `super`
+  # is looked up in.
   def super_meta_instance?(inst : Type) : Bool
+    return !inst.is_a?(SemanticProgram) && !inst.is_a?(FileModule) && !inst.is_a?(LibType) if inst.is_a?(NonGenericModuleType)
     inst.is_a?(NonGenericClassType) || inst.is_a?(GenericClassInstanceType) || inst.is_a?(GenericClassType) || inst.is_a?(EnumType)
   end
 
@@ -17146,12 +17160,13 @@ pub class MainVisitor < TypeNodeHost
       return refuse_call(node, "not ported: super with the self #{scope.full_name} (hosted call.cr lookup_super_matches: only a class self is ported)")
     end
     parents = [] of Type
+    holder : Type? = self_base.is_a?(MetaclassType) || self_base.is_a?(VirtualMetaclassType) ? TypeQueries.instance_type(self_base).devirtualize : nil
     if walk_scope
       # `when NonGenericModuleType`, `GenericModuleType` and `GenericType` (call.cr:1085-1103): the scope's ancestors
       # after the owner, or after the instance of the generic that wrote the def. A generic class that is not among
       # the ancestors (the scope is its own instance) walks them all; a module that is not is hosted's `index!`.
       ancestors = [] of Type
-      super_ancestors(self_base, ancestors)
+      super_ancestors(self_base.devirtualize, ancestors, holder)
       at = -1
       ancestors.each_with_index do |ancestor, i|
         next if at >= 0
@@ -17171,7 +17186,13 @@ pub class MainVisitor < TypeNodeHost
         ancestors.each_with_index { |ancestor, i| parents << ancestor if i > at }
       end
     else
-      super_ancestors(owner, parents)
+      if owner.is_a?(MetaclassType)
+        written = owner.instance_type.generic_base || owner.instance_type
+        while holder && (holder.generic_base || holder).object_id != written.object_id
+          holder = ArgRestriction.superclass_of(holder)
+        end
+      end
+      super_ancestors(owner, parents, holder)
     end
     return refuse_call(node, "there's no superclass in this scope") if parents.empty?
     lookup_in = parents.last

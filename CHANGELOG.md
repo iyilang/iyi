@@ -726,6 +726,10 @@
 - **A local may hold the class object of a generic class, then of one below
   it (self-hosted compiler).** `kind = Box(Int32)`, then `kind = Wide(Int32)`,
   was refused, and so was a class method that reads `T` called on it.
+- **`super` in a def of a module a class extends goes on to the next one
+  (self-hosted compiler).** With `extend Base` and `extend Loud`, `super` in
+  `Loud`'s `who` was refused as "not ported", and in a module that extends
+  another too.
 - **What an exported type includes is kept in its module's artifact
   (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
   in a body of the module was false for a class that includes `Worded`, and a

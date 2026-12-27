@@ -967,8 +967,8 @@ body_prove prove_mutation "super in a class method walks the metaclass parents" 
   '    elsif owner.is_a?(MetaclassType) && super_meta_instance?(owner.as(MetaclassType).instance_type)' \
   '    elsif false' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
 body_prove prove_mutation "a class method's super needs no instance self" "$REPO/src/compiler/lower/call.iyi" \
-  '    class_method_super = !ct.nil? && target_owner.is_a?(MetaclassType) &&' \
-  '    class_method_super = false && target_owner.is_a?(MetaclassType) &&' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
+  '    class_method_super = !ct.nil? &&' \
+  '    class_method_super = false && !ct.nil? &&' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
 body_prove prove_mutation "a def previous_def reached is its own function" "$MAIN_VISITOR" \
   '      instance.next = next_def' \
   '      nil' -- typecheck_previous_def_names || status=1

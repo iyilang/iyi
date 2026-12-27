@@ -433,8 +433,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     if target
       target_owner = low.analysed.program.def_owner(target)
     end
-    class_method_super = !ct.nil? && target_owner.is_a?(MetaclassType) &&
-                         ((ct.is_a?(NonGenericClassType) && !ct.as(NonGenericClassType).struct?) || (ct.is_a?(GenericClassType) && !ct.as(GenericClassType).struct?))
+    # What the class extends is a module, whose defs are class methods here.
+    class_method_super = !ct.nil? && (target_owner.is_a?(MetaclassType) || target_owner.is_a?(NonGenericModuleType) || target_owner.is_a?(GenericModuleType)) &&
+                         (ct.is_a?(NonGenericClassType) || ct.is_a?(NonGenericModuleType) || ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct) || !receiverless_class_metaclass(ct).nil?)
     unless class_method_super
       pending_visit_node("super with no instance self (hosted call.cr:30: a super call's owner is the scope)")
     end

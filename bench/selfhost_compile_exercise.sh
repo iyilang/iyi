@@ -1073,6 +1073,11 @@ bound_arguments_port() {
 block_alias_output_port() {
   prelude_port block_alias_output "$REPO/bench/fixtures/compile_block_alias_output" main.iyi
 }
+# `super` in a def of a module a class extends. Hosted prints a type parameter for an argument, so the port is held to what the
+# program says.
+extended_super_port() {
+  prelude_port extended_super "$REPO/bench/fixtures/compile_extended_super" main.iyi
+}
 # The class object of a generic class or of one below it, in one local.
 class_object_hierarchy_port() {
   prelude_port class_object_hierarchy "$REPO/bench/fixtures/compile_class_object_hierarchy" main.iyi
@@ -3340,8 +3345,16 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+printf 'loud base\n8\n[<2>]\nlow loud base\n10\nloud base\n8\nloud base\n6\nloud base\n4\ngenlow Int32 loud base\n16\nover Int32 any Array(Int32)\ntyped Array(Int32)\nover String Array(String)\nover Array(Int32) any Array(Array(Int32))\ntyped Array(Array(Int32))\nlow Int32 over Array(Int32) Array(Array(Int32))\nlast low Int32 over Array(Int32) Array(Array(Int32))\nover Array(Int32) any Array(Array(Int32))\nover String Int32\nlow loud base\ngenlow Int32 loud base\n' > "$WORK/out_cr_extended_super.txt"
+if extended_super_port; then
+  echo "  compile_extended_super: what the program says ($(tr -d '\r' < "$WORK/out_iyi_extended_super.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_extended_super diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped class_object_hierarchy "$REPO/bench/fixtures/compile_class_object_hierarchy" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_hierarchy.txt")" = "$(printf 'Wide Int32\n4\nWide String\nWide Int8\nCell Int32\n4\nCell String\nnone\nCell String\nWide String\nWide String\nCell Int32\nCell Array(Int32)\n8\nWide Symbol')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_hierarchy.txt")" = "$(printf 'Wide Int32\n4\nWide String\nWide Int8\nCell Int32\n4\nCell String\nnone\nCell String\nWide String\nWide String\nCell Int32\nCell Array(Int32)\n8\nWide Symbol\nnamed Array(Int32)\nany Array(Int32)\nmine Array(Int32)\nCell Int32\nnamed Int32\nmine Int32\nany Int32\nnamed Array(Int8)\nany Array(Int8)\n1')" ] \
    && class_object_hierarchy_port; then
   echo "  compile_class_object_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_object_hierarchy.txt" | tr '\n' ' '))"
 else
@@ -7015,8 +7028,8 @@ mutate_compiler_source "a class that extends a module twice asks the last one al
   -- check_port_fn module_twice_port
 mutate_compiler_source "what a class above extends is read at the arguments of the receiver" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'is_a?(GenericInstanceType) ? holder : ArgRestriction.superclass_of(holder)' \
-  'is_a?(GenericInstanceType) ? holder : holder' \
+  'yield parent, generic_of ? holder : ArgRestriction.superclass_of(holder)' \
+  'yield parent, generic_of ? holder : holder' \
   -- check_port_fn module_twice_port
 mutate_compiler_source "a class that extends a module again extends another" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -7028,6 +7041,26 @@ mutate_compiler_source "an instance of a generic module has not what the module 
   $'    parents.clear\n    parents << instance_type.generic_type.as(ModuleType).metaclass\n  end\n\n  def generic_instance_type : GenericModuleInstanceType' \
   $'  end\n\n  def generic_instance_type : GenericModuleInstanceType' \
   -- check_port_fn module_twice_port
+mutate_compiler_source "what a generic class below extends does not answer for its class object" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)' \
+  'if false && actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)' \
+  -- check_port_fn class_object_hierarchy_port
+mutate_compiler_source "super in a class method finds no def of a module the class extends" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '(target_owner.is_a?(MetaclassType) || target_owner.is_a?(NonGenericModuleType) || target_owner.is_a?(GenericModuleType))' \
+  'target_owner.is_a?(MetaclassType)' \
+  -- check_port_fn extended_super_port
+mutate_compiler_source "super reads what a class above extends at no arguments" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      super_ancestors(owner, parents, holder)' \
+  '      super_ancestors(owner, parents, nil)' \
+  -- check_port_fn extended_super_port
+mutate_compiler_source "super in a module that extends another has no self" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return !inst.is_a?(SemanticProgram) && !inst.is_a?(FileModule) && !inst.is_a?(LibType) if inst.is_a?(NonGenericModuleType)' \
+  '    return false if inst.is_a?(NonGenericModuleType)' \
+  -- check_port_fn extended_super_port
 mutate_compiler_source "a local of a class object has no room for that of a generic class below" \
   "$REPO/src/compiler/lower/locals.iyi" \
   'if slot.is_a?(VirtualMetaclassType) && TypeQueries.metaclass?(type)' \

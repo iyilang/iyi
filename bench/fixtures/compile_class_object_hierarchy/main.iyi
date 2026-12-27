@@ -1,6 +1,22 @@
 # A local that holds the class object of a generic class, then of one below it, has room for each, and a class method called
 # on it reads the type parameters of the class that wrote it.
+module Named(T)
+  def named : String
+    "named #{T}"
+  end
+
+  def taken(x : T) : String
+    "mine #{T}"
+  end
+
+  def taken(x) : String
+    "any #{T}"
+  end
+end
+
 class Cell(T)
+  extend Named(T)
+
   def self.told : String
     "Cell #{T}"
   end
@@ -14,6 +30,11 @@ class Wide(T) < Cell(T)
   def self.told : String
     "Wide #{T}"
   end
+end
+
+# What a class below extends answers for it, at its own arguments.
+class Listed(T) < Cell(T)
+  extend Named(Array(T))
 end
 
 class Words < Wide(String)
@@ -51,3 +72,10 @@ kind = Pair(Int8, Int32)
 puts kind.told, kind.width
 kind = Wide(Symbol)
 puts kind.told
+
+kind = Program.args.empty? ? Listed(Int32) : Cell(Int32)
+puts kind.named, kind.taken(1), kind.taken([1]), kind.told
+kind = Program.args.empty? ? Cell(Int32) : Listed(Int32)
+puts kind.named, kind.taken(1), kind.taken([1])
+kind = Program.args.empty? ? Listed(Int8) : Words
+puts kind.named, kind.taken("s"), kind.width

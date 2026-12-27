@@ -123,6 +123,10 @@ READ_BY = [
     ("iyi's own tests, read by the hosted test job", PORT_ONLY["iyi's own tests"], ["iyi-tests"]),
     ("compiler sources imported by an iyi test",
      lambda p: PORT_ONLY["the compiler written in iyi"](p) and tests_import_compiler(), ["iyi-tests"]),
+    ("the compiler written in iyi, the prelude, the library and iyi's tests, which the self-built tool compiles",
+     lambda p: (p.startswith(("src/compiler/", "src/iyi/", "src/std/")) and p.endswith((".iyi", ".ir")))
+     or p.startswith("test/") or re.fullmatch(r"bench/std_\w+_test\.iyi", p) is not None,
+     ["selfbuilt"]),
 ]
 
 # Changes to a stale input must exercise the same acceptance, gates and

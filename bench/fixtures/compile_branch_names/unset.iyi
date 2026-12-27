@@ -1,0 +1,14 @@
+# A read in a branch where nothing has set the name yet.
+def once(&) : Nil
+  yield 1
+end
+
+def f(k : Int32) : Nil
+  if k == 1
+    x = 1
+  else
+    once { |e| puts x }
+  end
+end
+
+f(1)

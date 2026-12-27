@@ -593,7 +593,9 @@ pub class Normalizer < SourceTransformer
   end
 
   def transform(node : Unless) : ASTNode
-    If.new(node.cond, node.else, node.then).transform(self).at(node)
+    branch = If.new(node.cond, node.else, node.then)
+    branch.else_first = true
+    branch.transform(self).at(node)
   end
 
   def transform(node : Until) : ASTNode

@@ -2374,6 +2374,8 @@ pub class If < ASTNode
   property truthy : Bool
   property falsey : Bool
   property iyi_definition_probe : Bool = false
+  # An `unless` with an `else`: its *else* stands before its *then* in the text.
+  property else_first : Bool = false
 
   def initialize(@cond : ASTNode, a_then : ASTNode? = nil, a_else : ASTNode? = nil, @ternary : Bool = false)
     @then = a_then || Nop.new
@@ -2391,6 +2393,7 @@ pub class If < ASTNode
     copy.truthy = @truthy
     copy.falsey = @falsey
     copy.iyi_definition_probe = @iyi_definition_probe
+    copy.else_first = @else_first
     copy
   end
 

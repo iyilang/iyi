@@ -23,13 +23,16 @@ pub class LocalTable
   @places : Hash(String, Int32)? = nil
   # The slots of a block's body typed ahead of its call to learn what it answers (type_block_before_body), which nothing keeps.
   property? scratch : Bool = false
+  # The names the text has before this place that have no value on the way here: an earlier branch of an `if` set them. They are
+  # this scope's own all the same (MainVisitor#hold_unset). Nobody writes to the list: tables share it.
+  property unset : Array(String)? = nil
 
   def initialize
     @names = [] of String
     @types = [] of Type
   end
 
-  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @places : Hash(String, Int32)?)
+  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @places : Hash(String, Int32)?, @unset : Array(String)?)
     @names_shared = true
     @types_shared = true
   end
@@ -43,7 +46,32 @@ pub class LocalTable
   def dup : LocalTable
     @names_shared = true
     @types_shared = true
-    LocalTable.new(@names, @types, @bits, @places)
+    LocalTable.new(@names, @types, @bits, @places, @unset)
+  end
+
+  # Notes the names *branch* had, or knew of, that this table lacks: the text goes on behind that branch.
+  def note_unset(branch : LocalTable) : Nil
+    if branch.names_id != @names.object_id
+      place = 0
+      while place < branch.size
+        name = branch.name_at(place)
+        add_unset(name) unless place < @names.size && @names[place].object_id == name.object_id
+        place = place + 1
+      end
+    end
+    if names = branch.unset
+      known = @unset
+      names.each { |name| add_unset(name) } unless known && known.object_id == names.object_id
+    end
+    nil
+  end
+
+  def add_unset(name : String) : Nil
+    return if has_key?(name)
+    known = @unset
+    return if known && known.includes?(name)
+    @unset = known ? known + [name] : [name]
+    nil
   end
 
   def size : Int32

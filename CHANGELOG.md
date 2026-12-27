@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **A block writes the local an earlier branch set.** `if i == 1; c = "one";
+  else; list.each { |s| c = s }; end; puts c` printed nil with the
+  self-hosted compiler: the block had a `c` of its own. A name is a local of
+  its method, block or proc from its first assignment in the text on,
+  whatever branch that stands in, and holds what was written last. The hosted
+  compiler is right where both writes have one type, and prints nil or
+  crashes where they have two.
 - **A proc whose result is a large struct can be held as `-> Nil`.** A proc
   that answers a struct of more than 128 bytes writes it to memory its caller
   gives. Held as a proc of no result, as in an `Array(-> Nil)`, a property or

@@ -722,6 +722,9 @@
   (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
   in a body of the module was false for a class that includes `Worded`, and a
   def that takes a `Worded` refused it.
+- **A Float32 literal given to a Float64 parameter has the value of that
+  single (self-hosted compiler).** `wide(0.1_f32)` with
+  `def wide(x : Float64)` got 0.1 instead of 0.10000000149011612.
 - **A kept block of a generic class answers a list of any class below the
   one it is written with (self-hosted compiler).** In `class Keeper(T)`,
   `&b : -> Array(Shape)` was a list of `Shape` alone: `b.call[0].sides` called

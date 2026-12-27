@@ -2219,6 +2219,11 @@ prove_mutation 'CSE-leaves: a store of a field leaves the fields as they were' s
   '    store_class(inst) == (channel == 1 ? 1 : 2)' \
   -- mutation_check CSE-leaves cse array_classes || fail 'CSE-leaves was not caught'
 mutation_result CSE-leaves
+prove_mutation 'CSE-increment: an incremented array field is taken from the load before the element store' src/compiler/ir/opt/cse.iyi \
+  '            if counts_in_place?(inst) # mutation CSE-increment: an incremented field is read again' \
+  '            if false # mutation CSE-increment: an incremented field is read again' \
+  -- mutation_check CSE-increment cse array_increment || fail 'CSE-increment was not caught'
+mutation_result CSE-increment
 prove_mutation 'LH1: a load of an array field leaves a loop whose header never touches the array' src/compiler/ir/opt/licm.iyi \
   '      break unless (@writes[loop_id] & blocked) == 0 && (entry_way(loop_id).includes?(at) || (field && entry_touches?(loop_id, inst.args[0].as(Inst))) || object_load?(inst, at, loop_id)) # licm-load-guard' \
   '      break unless (@writes[loop_id] & blocked) == 0 # licm-load-guard' \

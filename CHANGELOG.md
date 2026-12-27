@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **Appending to an Array is twice as fast on Apple's M5.** `@size = @size + 1`
+  after an element store now reads the size again with `ldr w`, adds with
+  `adds w` and stores that result with no sign extension, as LLVM does. CPU
+  time for a loop of appends is half what it was, and `map` and
+  `Array.new(n) { }` take 35 to 55% fewer cycles (self-hosted, `--release`).
 - **A byte read to be widened is loaded zero-extended on AArch64.**
   `to_unsafe[i].to_i32` was a sign-extending load, a zero extension and a
   second sign extension; it is one `ldrb`. A loop of `String#to_i` runs 9%

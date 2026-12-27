@@ -1014,7 +1014,11 @@ class Cse
         if inst.args.size == 1 && stable_operand?(inst.args[0])
           key = load_key(inst.type, inst.args[0], version_of(class_of(inst.args[0]), versions))
           if value = available(key)
-            replace(inst, value)
+            if counts_in_place?(inst) # mutation CSE-increment: an incremented field is read again
+              number(inst)
+            else
+              replace(inst, value)
+            end
           else
             number(inst)
             remember(key, inst)
@@ -1033,6 +1037,38 @@ class Cse
           end
         end
       end
+    end
+  end
+
+  # An array field read only to have a constant added and be stored back (`@size = @size + 1`) is read again, though the
+  # element store between cannot have changed it. On Apple's M5 a field loaded at a function's head, just after the last
+  # call stored it, is forwarded slowly, and a sum made from that load waits for it: an append loop takes twice the cycles.
+  def counts_in_place?(load : Inst) : Bool
+    field = array_field_index(load.args[0])
+    return false if field < 0
+    uses = @du.uses(load)
+    return false unless uses.size == 1 && uses[0].index == 0
+    sum = uses[0].user
+    return false unless sum.args.size == 2 && int_value(sum.args[1])
+    case sum.op
+    when Op::Add, Op::Sub
+      stored_back?(sum, load.args[0].as(Inst), field)
+    when Op::Intrinsic
+      id = sum.aux.as(IntrinsicAux).id
+      return false unless id == IntrinsicId::SAddOverflow || id == IntrinsicId::SSubOverflow
+      @du.uses(sum).any? { |usage| usage.user.op == Op::ExtractValue && stored_back?(usage.user, load.args[0].as(Inst), field) }
+    else
+      false
+    end
+  end
+
+  # Whether `value` is stored to field `field` of the object `address` names.
+  def stored_back?(value : Inst, address : Inst, field : Int32) : Bool
+    @du.uses(value).any? do |usage|
+      store = usage.user
+      next false unless store.op == Op::Store && usage.index == 0
+      target = store.args[1]
+      array_field_index(target) == field && target.as(Inst).args[0] == address.args[0]
     end
   end
 

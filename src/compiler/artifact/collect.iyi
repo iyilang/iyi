@@ -202,11 +202,7 @@ pub class ModuleCollector
     annotations = share_marker(type)
     annotations << "@[Primitive(:ReferenceStorageType)]" if storage
     annotations.concat(read_annotations(type))
-    supertraits = [] of String
-    if type.is_a?(TraitType)
-      type.as(TraitType).supertraits.each { |supertrait| supertraits << IyiMod.absolute_type(supertrait.to_s, ModuleCollector.parameter_names(type)) }
-    end
-    TypeDecl.new(name: name, kind: kind_of(type), type_parameters: parameters, assoc_types: assoc_types, supertraits: supertraits,
+    TypeDecl.new(name: name, kind: kind_of(type), type_parameters: parameters, assoc_types: assoc_types, supertraits: supertraits_of(type),
       # The storage type's `@type_id` is the compiler's, which refuses to be given one.
       fields: storage ? [] of {String, String, String} : fields_of(type), class_vars: class_vars_of(holder), methods: by_name(methods),
       visibility: "pub", types: carried_types(holder, nil, name), macros: macros_on(holder), annotations: annotations,
@@ -247,7 +243,9 @@ pub class ModuleCollector
         declarations << enum_declaration(declared.as(EnumType), name, hidden, container)
       elsif declared.is_a?(LibType)
         declarations << lib_declaration(declared.as(LibType), name, container)
-      elsif declared.is_a?(NonGenericModuleType) || (declared.is_a?(TraitType) && !declared.is_a?(GenericTraitType))
+      elsif declared.is_a?(TraitType)
+        declarations << carried_trait(declared.as(TraitType), name, container)
+      elsif declared.is_a?(NonGenericModuleType)
         inner = declared.as(ModuleType)
         declarations << TypeDecl.new(name: name, kind: declared.type_desc, class_vars: class_vars_of(inner),
           annotations: read_annotations(declared), methods: carried_methods(container, inner), visibility: hidden,
@@ -263,6 +261,16 @@ pub class ModuleCollector
       end
     end
     declarations.sorted { |a, b| a.name <=> b.name }
+  end
+
+  # A trait the module keeps to itself, of which a consumer types the bodies that travel. No `private` stands before a trait:
+  # unmarked is the module's own.
+  private def carried_trait(type : TraitType, name : String, container : String) : TypeDecl
+    generic = type.is_a?(GenericTraitType) ? type.as(GenericTraitType) : nil
+    TypeDecl.new(name: name, kind: type.type_desc, type_parameters: generic ? generic.trait_params : [] of String,
+      assoc_types: generic ? generic.assoc_types : [] of String, supertraits: supertraits_of(type),
+      class_vars: class_vars_of(type), methods: carried_methods(container, type), visibility: "", types: carried_types(type, nil, container),
+      macros: macros_on(type), annotations: read_annotations(type), includes: included_modules(type), doc: type.doc || "", usings: type_usings(type))
   end
 
   # A lib a body that travels calls into, as the lines that declare it.
@@ -371,7 +379,8 @@ pub class ModuleCollector
       own = side.object_id == type.object_id
       side.as(ModuleType).defs.each_value do |defs|
         defs.each do |item|
-          next if compiler_made?(item) || item.abstract
+          # What a trait requires is part of it.
+          next if compiler_made?(item) || (item.abstract && !type.is_a?(TraitType))
           signature = IyiMod.signature(item)
           signatures << signature
           record_body(container, signature, item, travels || (stencilled && own) || @travel.travels?(side.as(ModuleType), item))
@@ -445,6 +454,11 @@ pub class ModuleCollector
 
   private def generic?(type : Type) : Bool
     type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || type.is_a?(GenericTraitType)
+  end
+
+  private def supertraits_of(type : Type) : Array(String)
+    return [] of String unless type.is_a?(TraitType)
+    type.as(TraitType).supertraits.map { |supertrait| IyiMod.absolute_type(supertrait.to_s, ModuleCollector.parameter_names(type)) }
   end
 
   private def type_parameters(type : Type) : Array(String)

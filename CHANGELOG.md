@@ -751,6 +751,9 @@
   `x ||= 2` in a loop behind it, the build was refused as "not ported".
   So was a variable that a `defer` tests and a proc also closes over, and
   `x = 5; return` behind a proc of such an `x`.
+- **A module with a trait that is not `pub` can be built from its artifact
+  (self-hosted compiler).** The artifact said `private trait`, which no
+  compiler reads: "can't apply visibility modifier".
 - **A module's own def and an import's of one name are both called
   (self-hosted compiler).** With `import app/base::{f}` and a `def f` of the
   module's own, a call only the import's `f` takes was refused.

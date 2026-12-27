@@ -97,9 +97,9 @@ on:
         description: "PARTIAL run: only these job ids (comma-separated) and what they need; empty runs the full set"
         type: string
         default: ""
-      # The matrix shards of the Linux and Windows self-host jobs, as a comma-separated list such as `2, 4`; empty: all twelve.
+      # The matrix shards of the Linux and Windows self-host jobs, as a comma-separated list such as `2, 4`; empty: all fifteen.
       shards:
-        description: "PARTIAL run: only these shards of selfhost and selfhost-windows (comma-separated); empty runs all twelve"
+        description: "PARTIAL run: only these shards of selfhost and selfhost-windows (comma-separated); empty runs all fifteen"
         type: string
         default: ""
       # Seconds a self-host gate may take (bench/selfhost_gates.sh): a number for every gate, or `gate=seconds,gate=seconds`
@@ -6244,7 +6244,7 @@ jobs:
 
 
   # The Windows shards need only the same-head Linux LLVM references, not all
-  # twelve Linux shards. The native IR gate took 59 s in run 46292421629.
+  # the Linux shards. The native IR gate took 59 s in run 46292421629.
   # Build the same compiler in the same container and export its references
   # here so Windows can start as soon as they are ready.
   selfhost-ir-oracle:
@@ -6303,7 +6303,7 @@ jobs:
 
 
   # The hosted compiler the Linux self-host gates build their tools with, built once a run in release mode and handed to
-  # the twelve shards (scripts/selfhost_hosted.sh says what each takes). A shard built its own debug one (100 to 178 s
+  # the shards (scripts/selfhost_hosted.sh says what each takes). A shard built its own debug one (100 to 178 s
   # in run 50869514963), and every gate builds its tools with it: a release one does each build in a third of the time
   # (bench/selfhost_gates.weights' rows are the debug compiler's). The darwin shards take darwin-build's the same way.
   selfhost-build-linux:
@@ -6353,8 +6353,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The self-host gates, twelve shards on each host (bench/selfhost_gates.sh
-  # --shard K/12): one job per shard, so no job holds every gate. PR #217's
+  # The self-host gates, fifteen shards on each host (bench/selfhost_gates.sh
+  # --shard K/15): one job per shard, so no job holds every gate. PR #217's
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
   # proofs each rebuild the port driver. The dealer puts each gate, heaviest
@@ -6409,6 +6409,9 @@ jobs:
   # the longest shards projected above, 139 minutes on Linux and 134 on
   # Windows, have 1.7 and 1.8 times their time. Those runs had master's limits
   # of 180 minutes on Linux and 150 on Windows.
+  # With train 22's gates a Windows lane of the twelve was cut in runs 51964628804 and 51994105945, and train 23 brings
+  # more; at fifteen shards the longest Windows lane is 182 minutes by the largest seconds of nine runs and 163 by
+  # their medians, of the 195 a gate has there.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build, selfhost-build-linux]
@@ -6418,12 +6421,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]') }}
+        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
     env:
       SELFHOST_HOST: linux-x86_64
     container:
       image: crystallang/crystal:1.21.0-build
-    name: "The self-host gates, on Linux, shard ${{ matrix.shard }} of 12"
+    name: "The self-host gates, on Linux, shard ${{ matrix.shard }} of 15"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -6481,7 +6484,7 @@ jobs:
           SELFHOST_GATE_PEAKS: "1"
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
-          LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+          LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
 
       # Keep the compiler this run built. A cached verdict cannot supply its bytes.
       # A shard that skipped the stages for lack of memory has no seed to upload.
@@ -6541,8 +6544,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    name: "The self-host gates, on darwin arm64, shard ${{ matrix.shard }} of 12"
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    name: "The self-host gates, on darwin arm64, shard ${{ matrix.shard }} of 15"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -6623,7 +6626,7 @@ jobs:
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES_DARWIN || '1' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           LC_ALL: C
-        run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+        run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
 
       - *keep_fixed_point_seed
 
@@ -6710,10 +6713,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]') }}
+        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
     env:
       SELFHOST_HOST: windows-x86_64
-    name: "The self-host gates, on Windows x86_64, shard ${{ matrix.shard }} of 12"
+    name: "The self-host gates, on Windows x86_64, shard ${{ matrix.shard }} of 15"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -6786,7 +6789,7 @@ jobs:
           # its log printed, before the job's own limit cancels it and loses every log.
           SELFHOST_JOB_SECONDS: "12000"
           SELFHOST_GATE_LIMIT: ${{ inputs.gate_limit }}
-        run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+        run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
 
       - *keep_fixed_point_seed
 

@@ -124,7 +124,8 @@ pub class Analysis
   private def self.code_cache(opts : CompilerOptions, target : Target) : String?
     root = macro_cache_root
     return nil if root.nil? || opts.filenames.empty? || opts.debug == "all" || BuildInputs.compiler.nil? || Program.env("IYI_DISABLE_CODE_CACHE") == "1"
-    kind = "#{target}\n#{opts.optimization_explicit ? opts.optimization_mode : "default"}\n#{opts.debug}\n#{opts.flags.join("\n")}"
+    level = opts.optimization_explicit || opts.optimization_mode != "0" ? opts.optimization_mode : "default"
+    kind = "#{target}\n#{level}\n#{opts.debug}\n#{opts.flags.join("\n")}"
     program = SHA256.hexdigest("#{File.expand_path(opts.filenames[0])}\n#{kind}")
     File.join(root, "#{CodeCache::PREFIX}#{SHA256.hexdigest(kind)[0, 8]}-#{program}")
   end

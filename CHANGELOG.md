@@ -112,6 +112,10 @@
 
 ### Fixed
 
+- **`--release` no longer stops on two tests of one condition with a value
+  handed on between them, in the self-hosted compiler.** The optimizer asked
+  a block for a way that does not lead to it, and the build ended with
+  "Cast from Nil to Int32 failed". No program was built wrong.
 - **`SIGUSR1` is the program's, and a server that is sent it no longer
   hangs.** The runtime stopped its threads for a collection with that
   signal. A program that waited for it (`Signal.wait(Signal::USR1)`),

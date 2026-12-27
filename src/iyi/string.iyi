@@ -343,24 +343,18 @@ class String
   end
 
   # Where a character first is, or nil: the question a parser asks before
-  # it cuts.
+  # it cuts. An ASCII one is found without building it as a string.
   def index(char : Char) : Int32?
-    wanted = char.to_s
-    index = 0
-    while index + wanted.bytesize <= bytesize
-      return index if byte_window?(index, wanted)
-      index = index + 1
-    end
-    nil
+    char.ord < 128 ? byte_from(char.ord.to_u8, 0) : byte_index(char.to_s)
   end
 
-  # *wanted*'s bytes at *at*: `index` and `split` both ask it.
-  private def byte_window?(at : Int32, wanted : String) : Bool
-    matched = 0
-    while matched < wanted.bytesize && to_unsafe[at + matched] == wanted.to_unsafe[matched]
-      matched = matched + 1
+  # The first *byte* at or after byte *at*.
+  private def byte_from(byte : UInt8, at : Int32) : Int32?
+    while at < bytesize
+      return at if to_unsafe[at] == byte
+      at = at + 1
     end
-    matched == wanted.bytesize
+    nil
   end
 
   # `Char#whitespace?`'s characters off both ends, decoded: not by bytes alone.
@@ -396,22 +390,7 @@ class String
   # piece - the count the other library gives, so a program reads the same
   # under both.
   def split(separator : Char) : Array(String)
-    pieces = [] of String
-    wanted = separator.to_s
-    width = wanted.bytesize
-    start = 0
-    index = 0
-    while index + width <= bytesize
-      if byte_window?(index, wanted)
-        pieces << byte_slice(start, index - start)
-        index = index + width
-        start = index
-      else
-        index = index + 1
-      end
-    end
-    pieces << byte_slice(start, bytesize - start)
-    pieces
+    split(separator.to_s)
   end
 
   # And at a string (#319), found by `byte_index`; the empty one splits
@@ -530,6 +509,7 @@ class String
     return offset if search.bytesize == 0
     return nil if search.bytesize > bytesize - offset
     m = search.bytesize
+    return byte_from(search.to_unsafe[0], offset) if m == 1
     limit = bytesize - m
     s = to_unsafe
     t = search.to_unsafe
@@ -622,11 +602,15 @@ class String
   end
 
   def self.interpolation(*values : *T) : String forall T
-    result = ""
-    {% for index in 0...T.size %}
-      result = result + interpolation(values[{{ index }}])
+    {% for i in 0...T.size %}
+      part{{ i }} = interpolation(values[{{ i }}])
     {% end %}
-    result
+    String.new({{ (0...T.size).map { |i| "part#{i}.bytesize" }.join(" + ").id }}) do |buffer|
+      {% for i in 0...T.size %}
+        buffer.copy_from(part{{ i }}.to_unsafe, part{{ i }}.bytesize)
+        buffer = buffer + part{{ i }}.bytesize.to_i64
+      {% end %}
+    end
   end
 end
 
@@ -754,6 +738,18 @@ class String::Builder
   # string of its own.
   def <<(char : Char) : self
     char.each_byte { |byte| write_byte(byte) }
+    self
+  end
+
+  # An integer's digits written in place, not through a string of its own.
+  def <<(number : Int32 | Int64) : self
+    wide = number.to_i64
+    negative = wide < 0_i64
+    magnitude = negative ? 0_u64 &- wide.unsafe_to_u64 : wide.unsafe_to_u64
+    length = magnitude.__iyi_length(10_u64, negative)
+    reserve(length)
+    magnitude.__iyi_write(@buffer + @bytesize.to_i64, length, 10_u64, negative)
+    @bytesize = @bytesize + length
     self
   end
 

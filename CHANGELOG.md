@@ -4,6 +4,29 @@
 
 ### Changed
 
+- **An interpolation copies each piece into its string once.** `"a#{b}c"`
+  made a new string for every piece it appended, and `String::Builder#<<`
+  wrote an integer through a string of its own. A loop that builds strings
+  both ways takes 56% fewer cycles (self-hosted, AArch64, `--release`).
+  `builder << n` no longer asks a program's own `Int32#to_s` or
+  `Int64#to_s`; an interpolation still does (@jwaldrip).
+- **Looking for an ASCII character in a string compares bytes.**
+  `String#index` and `split` built the `Char` as a string and ran a second
+  loop over it at every byte. A one-byte search now compares bytes, for a
+  `String` needle too; a loop of `split(',')`, `join` and `index` runs 19%
+  fewer instructions and 18% fewer cycles (self-hosted, AArch64,
+  `--release`) (@jwaldrip).
+- **Appending to an Array is twice as fast on Apple's M5.** `@size = @size + 1`
+  after an element store now reads the size again with `ldr w`, adds with
+  `adds w` and stores that result with no sign extension, as LLVM does. CPU
+  time for a loop of appends is half what it was, and `map` and
+  `Array.new(n) { }` take 35 to 55% fewer cycles (self-hosted, `--release`)
+  (@jwaldrip).
+- **A byte read to be widened is loaded zero-extended on AArch64.**
+  `to_unsafe[i].to_i32` was a sign-extending load, a zero extension and a
+  second sign extension; it is one `ldrb`. A loop of `String#to_i` runs 9%
+  fewer cycles, `strip`, `Int#to_s` and an `Int32`-keyed `Hash` 5 to 7%
+  fewer (self-hosted, `--release`) (@jwaldrip).
 - **A call on a union is asked what each member's method crosses.** `lock`
   on a `Mutex | Open` runs its block behind the lock when the value is the
   `Mutex`, and `spawn(unit: :new)` on a union with a task group runs it on
@@ -35,12 +58,6 @@
   a union, its caller gave none, and the program crashed or changed memory of
   its own. The hosted compiler still does. On wasm32 any proc held as
   one of another result ended the program.
-- **Array appends in a loop are faster on Apple processors.** On AArch64 a
-  lone callee-saved general register is now saved and restored as a pair with
-  `xzr`. With `str` and `ldr`, the append function ran up to 1.6 times as long
-  on an M5 Max (self-hosted): a loop appending to an array now takes 21% fewer
-  cycles, and `map`/`select` loops over 100,000 numbers 32% less time
-  (@jwaldrip).
 - **A loop counter's product with sums on it is a counter of its own in
   `--release`.** `i &* k &- b &+ c`, with `i` stepping by a constant and
   `k`, `b` and `c` the same every turn, now steps by `step &* k` instead of
@@ -34742,7 +34759,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,300-line library and nothing else. Every other
+  written against iyi's own 38,305-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

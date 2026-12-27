@@ -111,7 +111,7 @@ if [ "$HOST_ID" = linux-x86_64 ]; then
       '  store_aligned(low, low.builder.const_zero(laid), slot)' '  nil' -- mutant_tells || status=1
     prove_mutation 'an instruction has no line but a call' "$NATIVE/amd64/isel.iyi" \
       '!inst.asm.nil? || !@mf.debug_homes.nil?)' '!inst.asm.nil?)' -- mutant_tells || status=1
-    prove_mutation 'what follows a block is given its line' "$LOWER/lower.iyi" \
+    prove_mutation 'what follows a node is given its line' "$LOWER/lower.iyi" \
       '  low.builder.set_debug_loc(around) if low.module.debug' '  nil' -- mutant_tells || status=1
   else
     host_limited 'no gdb here: six proofs of what a debugger reads are not made'

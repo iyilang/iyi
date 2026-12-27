@@ -8,7 +8,7 @@ end
 class Dog < Animal
   getter name : String
 
-  def initialize(@name : String)
+  def initialize(@name : String) # in-named
   end
 
   def speak : String

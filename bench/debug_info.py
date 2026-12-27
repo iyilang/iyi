@@ -286,6 +286,8 @@ def debugger_steps(debugger, binary, work):
     says("gdb: a stop at a function is at its first statement", ask("still", "info locals", "next", "print first"),
          r"^first = 0\nsecond = 0$", r"second = first \+ 2", "= 20$")
     says("gdb: also where a macro wrote all of it in one place", ask("sum_doubled", "info args"), r"^n = 10$")
+    says("gdb: a stop at a constructor is not at another class's field", ask("in-named", "frame", passes=0) + ask("in-named", "frame", passes=1),
+         rf"^#0  initialize \(self=0x\w+, name=[^\n]*:{lines['in-named'] + 1}\n", rf"^#0  new[^\n]*:{lines['in-named'] + 1}\n")
     says("gdb: ptype", ask("in-tour", "ptype beast", "ptype color"), r"struct Animal \{\s*Int32 legs;\s*\} \*", r"enum class Color : Int32 \{Color::Red, Color::Green = 5\}")
     says("gdb: a step goes from line to line", ask("scaled", "next", "print grown", "finish"), r"in-scaled", "= 18$", r"Value returned is \$\d+ = 18")
     says("gdb: the frames of a stop", ask("in-inner", "backtrace"), r"^#0  look \(self=0x\w+, times=2\) at .*\n#1  .*tour \(.*color=Color::Green, .*\n#2  .*__iyi_main \(\)")

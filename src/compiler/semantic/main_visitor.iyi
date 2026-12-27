@@ -1999,10 +1999,9 @@ pub class MainVisitor < TypeNodeHost
   # and the flow after the `defer` keeps the variable of the body, so a type only the block wrote is a type that flow does
   # not hold (`v = 2.5; [1].each { defer [2].each { v = nil } }; puts typeof(v)` prints Float64, the variable holds a Nil).
   # The port types the flow as hosted does; a read of the variable's value there reads the slot as the flow's type, as
-  # hosted does, which is refused (misread_vars), and a `typeof` is not.
-  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable) : Nil
+  # hosted does, which is refused (misread_vars), and a `typeof` is not. The variable may be first set behind the `defer`.
+  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap) : Nil
     swap.block_writes.each do |name, type|
-      next unless before_body.has_key?(name)
       flow = @vars[name]?
       next if flow.nil?
       @misread_held[name] = type
@@ -7534,7 +7533,7 @@ pub class MainVisitor < TypeNodeHost
             @vars[name] = type
           end
         end
-        hosted_cleanup_block_write(node, swap, before_body)
+        hosted_cleanup_block_write(node, swap)
         if outer = open_cleanup
           swap.renewed.each { |name| outer.renewed.add(name) }
         end

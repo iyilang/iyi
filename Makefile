@@ -564,7 +564,9 @@ iyi-tarball: $(IYI_PACKAGED) check_iyi_is_release
 # reports, which is why it needed no change when the collector left, and
 # CI's clean room (a bare image with nothing but a C toolchain) judges it.
 	bash scripts/bundle-runtime-libs.sh "$(O)/iyi-package"
-	tar -czf "$(O)/$(IYI_PACKAGE).tar.gz" -C "$(O)/iyi-package" .
+# COPYFILE_DISABLE, because Apple's tar otherwise writes the extended attributes of `f` as a file `._f` beside it and does
+# not list them: 0.22.0's darwin archive had 2,074, and a `require "./dir/*"` of Crystal's library read them as source.
+	COPYFILE_DISABLE=1 tar -czf "$(O)/$(IYI_PACKAGE).tar.gz" -C "$(O)/iyi-package" .
 	@echo "wrote $(O)/$(IYI_PACKAGE).tar.gz"
 
 .PHONY: install_compiler

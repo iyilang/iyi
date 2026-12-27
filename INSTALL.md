@@ -48,25 +48,29 @@ the checksum and not the attestation, which needs `gh`.
 The tarball is relocatable and carries every library a program can ask for:
 iyi's own 1,615 KB prelude, the 6,126 KB of `src/std` that `import std/...`
 resolves to, and Crystal's standard library for `--crystal`. `bin/iyi` finds
-all three beside itself, so there is nothing to configure. LLVM is inside the
-binary — a static minimal build from `scripts/build-static-llvm.sh` — so `lib/`
-holds only libstdc++ on Linux and nothing on darwin. The one thing the tarball
-does not bring is a C toolchain, because iyi links through `cc`. CI unpacks it
-in a bare Ubuntu 20.04 image with nothing but `gcc` and builds a program there.
-The archive also carries `bin/iyi-native`, the compiler written in iyi, to try
-beside `bin/iyi`: it reads the same library and cache, takes the same command
-line, and needs no LLVM and no C compiler. What it does not do (Crystal
-sources and `--crystal`, LLVM's output, `--debug`, `daemon`, `bind`, `migrate`,
-`run --sandbox`, and the test receipts of other machines) it hands to `iyi`
-beside it. Of these `--debug` says so on standard error: a plain build has the
-lines a breakpoint and a backtrace need, and none of the variables and types,
-and a `--debug` build links through the C toolchain, as every build of the
-other compiler does. An archive made with `make iyi-tarball native=1` has the
-names the other way round: `bin/iyi` is the one written in iyi, and
-`bin/iyi-hosted` the other.
-That archive has no build daemon, which serves only the other compiler:
-`iyi daemon` says so, and an update removes the `iyi-daemon` of an earlier
-release. `make iyi-daemon` still builds one from source.
+all three beside itself, so there is nothing to configure. `bin/iyi` is the
+compiler written in iyi. It links a program itself, with no LLVM and no C
+compiler; a program that binds a C library is linked by `cc` on Linux and
+macOS, and by Microsoft's linker on Windows.
+
+`bin/iyi-hosted` beside it is the compiler built on Crystal. It reads the same
+library and cache and takes the same command line, and `iyi` hands it what it
+does not do itself: Crystal sources and `--crystal`, LLVM's output, `--debug`,
+`bind`, `migrate`, `run --sandbox`, targets other than the three it is
+released for, `-Dgc_none`, `-Dgc_boehm` and `-Dheap_partitions`, and the test
+receipts of other machines. Of these `--debug` says so on standard error: a
+plain build has the lines a breakpoint and a backtrace need, and none of the
+variables and types. LLVM is inside `iyi-hosted` (a static minimal build from
+`scripts/build-static-llvm.sh`), so `lib/` holds only libstdc++ on Linux and
+nothing on darwin. It links through `cc`, the one thing the tarball does not
+bring. CI unpacks the archive in a bare Ubuntu 20.04 image with nothing but
+`gcc` and builds a program there.
+
+The archive has no build daemon, which serves only `iyi-hosted`: `iyi daemon`
+says so, and an update removes the `iyi-daemon` of an earlier release.
+`make iyi-daemon` builds one from source. `make iyi-tarball` without `native=1`
+makes the archive of the releases before: `iyi` is the compiler built on
+Crystal, with the daemon and the other one, as `iyi-native`, beside it.
 The archive also carries `bin/iyi-fetch`, the HTTPS helper, beside `bin/iyi`.
 It verifies certificates with `std/tls` against the platform's roots, or
 `SSL_CERT_FILE` and `SSL_CERT_DIR` when either is set, and has no way to turn
@@ -104,13 +108,16 @@ Expand-Archive iyi-0.22.0-windows-x86_64.zip -DestinationPath "$env:LOCALAPPDATA
 & "$env:LOCALAPPDATA\Programs\iyi\bin\iyi.exe" run "$env:LOCALAPPDATA\Programs\iyi\share\iyi\samples\hello.iyi"
 ```
 
-You need the Visual C++ build tools: the MSVC toolset and the Windows SDK, e.g.
-Visual Studio Build Tools with "Desktop development with C++". iyi links with
-Microsoft's linker and finds it, and the SDK's libraries, through the registry, so no
-developer prompt and nothing on `PATH` is needed.
+`iyi.exe` links a program itself and needs nothing else, unless the program
+binds a C library. `iyi-hosted.exe`, the compiler built on Crystal that it
+hands the rest to, needs the Visual C++ build tools, and so does a program
+with a C library: the MSVC toolset and the Windows SDK, e.g. Visual Studio
+Build Tools with "Desktop development with C++". Both find Microsoft's linker,
+and the SDK's libraries, through the registry, so no developer prompt and
+nothing on `PATH` is needed.
 
-The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, `bin\iyi-native.exe`, the `LLVM-C.dll` the
-compiler loads, iyi's prelude and `src/std`. It does not carry Crystal's standard library, whose
+The zip carries `bin\iyi.exe`, `bin\iyi-hosted.exe`, `bin\iyi-fetch.exe`, the `LLVM-C.dll` that
+`iyi-hosted.exe` loads, iyi's prelude and `src/std`. It does not carry Crystal's standard library, whose
 `.lib` files on Windows only come with Crystal's own package, so `--crystal`
 there needs a checkout of this repository on `IYI_PATH` and that package's
 `lib` on `CRYSTAL_LIBRARY_PATH`. It does not carry the daemon either, which is

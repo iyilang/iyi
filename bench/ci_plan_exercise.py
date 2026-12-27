@@ -375,6 +375,14 @@ check("iyi-tests is required by the result and runs the ledger and the tests und
       and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
 check("a release waits for the formatter and iyi's own tests, which ran in the iyi job before they moved",
       {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
+check("a release comes of a tag's push alone, not of a dispatch that names shards",
+      re.search(r"^    if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)$", actual_jobs["release"]["text"], re.M))
+# With `native=1` the archives' `iyi` is the compiler written in iyi, and a release that did not wait for its gates would
+# publish it with one of them red. The builds and the reference job come before a gate that needs them.
+judged = set(actual_jobs["result"]["needs"]) - {"plan", "vscode", "build", "darwin-build", "selfhost-build-linux",
+                                                "selfhost-build-windows", "selfhost-ir-oracle"}
+check("a release waits for every gate the result waits for", judged <= set(actual_jobs["release"]["needs"]),
+      str(sorted(judged - set(actual_jobs["release"]["needs"]))))
 for label, path in [("a hosted compiler source", "src/compiler/iyi/parser.cr"),
                     ("a spec, which the test ledger reads", "spec/compiler/semantic/iyi_spec.cr"),
                     ("a library module a test imports", "src/std/process.iyi")]:

@@ -10,13 +10,17 @@ module compiler/native/frame
 #   sp + saves ........ one 8-byte save per pinned callee-saved register
 #   sp + slots ........ allocas and spill slots, each at its alignment
 #
+# On AArch64 a lone general register is saved as a pair with xzr, and restored into one: on an M5 Max the array append,
+# called in a loop, ran up to 1.6 times as long with `str x19` and `ldr x19` as with the pair. The pair is 16 bytes,
+# so 8 more are kept after a last save that goes alone.
+#
 # A frame over a page is entered page by page: each page is moved over and then
 # touched with `str xzr`, from the top down, before anything is written into it
 # (the stack-probe rule, SPEC 2.2 step 5; the touch is inline on every target). Each
 # epilogue restores the saves, releases the frame and pops the record.
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, Role, fpr_id?}
-import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, frame_pair, isa_amd64}
+import compiler/native/target::{new_inst, is_role?, regs_of, frameless_leaves?, frame_record_regs, frame_pair, frame_lone, isa_amd64}
 import compiler/native/regalloc_linear::{block_successors}
 import std/env::{ENV}
 
@@ -30,6 +34,18 @@ end
 def recordless_size(fn : MFunction, bytes : Int64, stack_align : Int64) : Int64
   aligned = fn.frame.slots.any? { |slot| slot[1] > 8 } || fn.blocks.any? { |block| block.insts.any? { |inst| inst.call } }
   aligned ? round_up(bytes + 8_i64, stack_align) - 8_i64 : round_up(bytes, 8_i64) # recordless-alignment
+end
+
+# Whether the last save goes alone, as a pair with xzr that also writes the 8 bytes after it. The prologue pairs the saves
+# in order, two of one class at a time.
+def lone_save_last?(isa : Int32, saves : Array(Int32)) : Bool
+  return false if isa == isa_amd64
+  i = 0
+  while i < saves.size
+    return !fpr_id?(saves[i]) if i + 1 == saves.size
+    i = i + (fpr_id?(saves[i]) == fpr_id?(saves[i + 1]) ? 2 : 1)
+  end
+  false
 end
 
 # Stack-argument loads use the frame pointer. Inline assembly and physical
@@ -78,6 +94,7 @@ pub def lay_out(fn : MFunction, stack_align : Int64) : Nil
   offset = round_up(f.outgoing_bytes, 8_i64)
   f.saves_offset = offset
   offset = offset + 8_i64 * f.callee_saved.size.to_i64
+  offset = offset + 8_i64 if lone_save_last?(fn.isa, f.callee_saved) # room-for-a-lone-pair
   f.offsets = [] of Int64
   f.slots.each do |slot|
     align = slot[1].to_i64
@@ -339,11 +356,25 @@ end
 
 def save_inst(fn : MFunction, slot : Int32) : MInst
   f = fn.frame
+  lone = frame_lone(fn.isa, false, f.callee_saved[slot], f.saves_offset + 8_i64 * slot.to_i64)
+  return lone if lone
   m = new_inst(fn.isa, Role::SaveReg)
   m.size = 64
   m.fp = fpr_id?(f.callee_saved[slot])
   m.imm = f.saves_offset + 8_i64 * slot.to_i64
   m.uses << Operand.new(OperandKind::Physical, f.callee_saved[slot])
+  m
+end
+
+def restore_inst(fn : MFunction, slot : Int32) : MInst
+  f = fn.frame
+  lone = frame_lone(fn.isa, true, f.callee_saved[slot], f.saves_offset + 8_i64 * slot.to_i64)
+  return lone if lone
+  m = new_inst(fn.isa, Role::RestoreReg)
+  m.size = 64
+  m.fp = fpr_id?(f.callee_saved[slot])
+  m.imm = f.saves_offset + 8_i64 * slot.to_i64
+  m.defs << Operand.new(OperandKind::Physical, f.callee_saved[slot])
   m
 end
 
@@ -384,11 +415,7 @@ def insert_epilogues(fn : MFunction, block : MBlock, index : Int32, wrap : Array
               next
             end
           end
-          m = new_inst(fn.isa, Role::RestoreReg)
-          m.size = 64
-          m.fp = fpr_id?(f.callee_saved[i])
-          m.imm = f.saves_offset + 8_i64 * i.to_i64
-          m.defs << Operand.new(OperandKind::Physical, f.callee_saved[i])
+          m = restore_inst(fn, i)
           acc << m
         end
         i = i + 1

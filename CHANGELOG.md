@@ -630,10 +630,10 @@
   `~/.local/opt/wasi-sdk`) and named when it is missing. What stands after
   `--` reaches the program as `iyi run` hands it: without the `--` itself.
 - **A wasm32 module holds only what the program reaches, and its backtraces
-  name files and lines (self-hosted).** `hello` is 43,069 bytes where wasi-sdk
-  links the same object to 58,484 without debug information, 26,716 for
-  39,224 with `--release`; the samples and the collector's exercise, 54
-  modules, take 20% fewer bytes and answer the same. `wasmtime` shows
+  name files and lines (self-hosted).** The linker makes 43 KB of an object of
+  `hello` that wasi-sdk links to 58 KB without debug information, and 27 KB
+  for 39 with `--release`; of the samples and the collector's exercise, 54
+  modules, it makes 20% fewer bytes, and they answer the same. `wasmtime` shows
   `FILE:LINE:COLUMN` for each frame with `WASMTIME_BACKTRACE_DETAILS=1`.
 - **The self-hosted compiler keeps machine code between builds.** A build
   after an edit verifies and compiles only the functions whose code the

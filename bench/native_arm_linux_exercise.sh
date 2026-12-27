@@ -18,7 +18,7 @@
 #   4. All of them do as on x86-64, the runtime's exercises ARM_LINUX_REPEAT times each (default 10).
 #   5. The compiler builds programs there that run, and builds itself: the compiler it makes builds the same bytes again.
 #      Its programs work with C compiled by `cc`: random signatures (bench/native_c_abi.py), a shared library by its name,
-#      that library's thread-local variable, and glibc from threads of the runtime's.
+#      that library's thread-local variable, and glibc from threads of the runtime's. gdb reads its variables after --debug.
 #   6. Broken copies of the compiler are caught by the two programs made for it (fixtures/arm_linux_*.iyi) and by 5.
 # With an emulator the broken copies run on x86-64 Linux too.
 set -u
@@ -210,6 +210,12 @@ else
   done
   if [ "$built" -eq 2 ]; then
     if cmp "$WORK/second" "$WORK/third"; then echo '  the compiler built by itself builds itself, byte for byte'; else fail 'the compiler built by itself builds another one'; fi
+  fi
+  # What `--debug` tells gdb of a program's variables, and that it changes no code of an optimized one.
+  if command -v gdb > /dev/null 2>&1; then
+    IYI="$PORT" "$PY" bench/debug_info.py --port || fail 'a debugger does not read what a program holds'
+  else
+    fail 'gdb is required: it reads a program built with --debug'
   fi
   if command -v cc > /dev/null 2>&1; then
     c_halves() { # c_halves <compiler> <first seed> <last seed>

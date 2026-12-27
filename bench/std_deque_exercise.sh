@@ -263,9 +263,9 @@ prove_fails "concat onto itself that stops short" broken_concat_self "assertion 
 # Equality as it was, restricted to `Deque(T)`: a deque of a wider element
 # type is not taken, and `Object#==` answers false for the same elements.
 prove_fails "equality restricted to its own element type again" broken_eq_type "assertion failed for == of a wider element type" \
-  "src.replace('def ==(other : Deque(U)) : Bool forall U\n    return false unless {{ T <= U || U <= T }} && ', 'def ==(other : Deque(T)) : Bool\n    return false unless ', 1)"
+  "src.replace('def ==(other : Deque(U)) : Bool forall U\n', 'def ==(other : Deque(T)) : Bool\n', 1)"
 prove_fails "equality across element types one way only" broken_eq_one_way "assertion failed for == of a narrower element type" \
-  "src.replace('{{ T <= U || U <= T }}', '{{ T <= U }}', 1)"
+  "src.replace('return false unless @size == other.size\n', 'return false unless {{ T <= U }} && @size == other.size\n', 1)"
 
 echo
 if [ "$status" -eq 0 ]; then

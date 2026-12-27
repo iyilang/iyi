@@ -165,3 +165,43 @@ end
 
 read_by_closures(Shape.new)
 taken_in_a_closure
+
+# Given an object of a class below by name, then one of its own class through the pointer.
+class Cube < Square
+  def sides : Int32
+    5
+  end
+end
+
+def back_to_the_first(cube : Bool) : Nil
+  local = Shape.new
+  at = pointerof(local)
+  local = cube ? Cube.new : Square.new
+  puts local.sides if !cube
+  at.value = Shape.new
+  puts local.sides
+end
+
+def back_through_a_parameter(shape : Shape, other : Bool) : Nil
+  at = pointerof(shape)
+  puts shape.sides
+  shape = Shape.new if other
+  at.value = Shape.new
+  puts shape.sides
+end
+
+def twice(&)
+  yield
+  yield
+end
+
+def taken_in_a_block(none : Bool) : Nil
+  shape = none ? nil : Shape.new
+  twice { pointerof(shape).value = Square.new }
+  puts shape ? shape.sides : 0
+end
+
+back_to_the_first(false)
+back_through_a_parameter(Cube.new, false)
+back_through_a_parameter(Square.new, false)
+taken_in_a_block(false)

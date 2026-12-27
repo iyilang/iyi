@@ -3200,7 +3200,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\ns\n(Bool | Char | Float64 | String)\ntrue\n(Bool | Char | Float64 | String)\n2.5\n(Bool | Char | Float64 | String)\nc\n(Bool | Char | Float64 | String)\nnil\n2\n11\n12\nown\n"abc"\n2\n11\n12\nown\nbye\n(Int32 | Nil)\ntrue\nnil\n(Int32 | Nil)\nfalse\n7\nbye\n(Int32 | Nil)\nfalse\n8\nbye\n(Int32 | Nil)\ntrue\nnil\nbye\nnil\n2\nbye\n"s"\n' > "$WORK/out_cr_defer_left.txt"
+printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\ns\n(Bool | Char | Float64 | String)\ntrue\n(Bool | Char | Float64 | String)\n2.5\n(Bool | Char | Float64 | String)\nc\n(Bool | Char | Float64 | String)\nnil\n2\n11\n12\nown\n"abc"\n2\n11\n12\nown\nbye\n(Int32 | Nil)\ntrue\nnil\n(Int32 | Nil)\nfalse\n7\nbye\n(Int32 | Nil)\nfalse\n8\nbye\n(Int32 | Nil)\ntrue\nnil\nbye\nnil\n2\nbye\n"s"\n"a"\n2.5\n' > "$WORK/out_cr_defer_left.txt"
 if defer_left_port; then
   echo "  compile_defer_left: what each cleanup left ($(tr -d '\r' < "$WORK/out_iyi_defer_left.txt" | tr '\n' ' '))"
 else
@@ -3208,7 +3208,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-printf '3\n4\n[3, 4]\n[3, 4]\n[3, 4]\n3\n4\n3\n4\ntrue\n3\n4\n4\n3\n4\n4\n3\n13\n4\n14\n4\n3\n13\n3\n2\nsquare\n4\n4\nfalse\n4\n33\n3\n33\n44\n4\n44\n3\n4\n13\n24\n' > "$WORK/out_cr_pointer_hierarchy.txt"
+printf '3\n4\n[3, 4]\n[3, 4]\n[3, 4]\n3\n4\n3\n4\ntrue\n3\n4\n4\n3\n4\n4\n3\n13\n4\n14\n4\n3\n13\n3\n2\nsquare\n4\n4\nfalse\n4\n33\n3\n33\n44\n4\n44\n3\n4\n13\n24\n4\n3\n5\n3\n4\n3\n4\n' > "$WORK/out_cr_pointer_hierarchy.txt"
 if pointer_hierarchy_port; then
   echo "  compile_pointer_hierarchy: what is written through a pointer is read ($(tr -d '\r' < "$WORK/out_iyi_pointer_hierarchy.txt" | tr '\n' ' '))"
 else
@@ -6764,14 +6764,8 @@ mutate_compiler_source "a read of a variable a path never assigned does not give
   -- check_port_fn defer_left_port
 mutate_compiler_source "what a block in a defer's cleanup wrote is lost to the code behind it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          @vars[name] = @program.type_merge(flow, type)
-        end
-      end
-      @unreachable = body_unreachable' \
-  '          nil
-        end
-      end
-      @unreachable = body_unreachable' \
+  $'        if flow = @vars[name]?\n          @vars[name] = @program.type_merge(flow, type)' \
+  $'        if flow = @vars[name]?\n          nil' \
   -- check_port_fn defer_left_port
 mutate_compiler_source "a pointer to a local is to its class alone" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -6780,8 +6774,13 @@ mutate_compiler_source "a pointer to a local is to its class alone" \
   -- check_port_fn pointer_hierarchy_port
 mutate_compiler_source "a local whose address is taken is read as its class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        t = hierarchy_of(t)\n        @vars[node.name] = t\n' \
+  $'        t = hierarchy_of(t, (first = param_type?(node.name)) && first.object_id == t.object_id ? classes : nil)\n        @vars[node.name] = t\n' \
   '' \
+  -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a local given an object of a class below holds none of its own through a pointer" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      @vars[name] = hierarchy_of(flow, classes)\n' \
+  $'      @vars[name] = hierarchy_of(flow)\n' \
   -- check_port_fn pointer_hierarchy_port
 mutate_compiler_source "a closure reads a local of its def by another name than the pointer to it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -6822,6 +6821,11 @@ mutate_compiler_source "a variable first set behind a defer has not what a block
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'        if flow = @vars[name]?\n          @vars[name] = @program.type_merge(flow, type)' \
   $'        if before_body.has_key?(name) && (flow = @vars[name]?)\n          @vars[name] = @program.type_merge(flow, type)' \
+  -- check_port_fn defer_left_port
+mutate_compiler_source "a variable only a block of the cleanup sets on this path is nil behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          @vars[name] = @program.type_merge(type, @program.nil_type)' \
+  '          nil' \
   -- check_port_fn defer_left_port
 mutate_compiler_source "a task's loop that no value enters is asked for its types" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \

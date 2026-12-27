@@ -203,3 +203,18 @@ unset_on_a_path(1)
 of_two_types(1)
 of_two_types(2)
 of_two_types(3)
+
+# A name of the text that the path sets in the cleanup's block alone.
+def set_by_the_block(k : Int32) : Nil
+  if k == 1
+    x = "a"
+  else
+    defer begin
+      once { x = 2.5 }
+    end
+  end
+  puts x.inspect
+end
+
+set_by_the_block(1)
+set_by_the_block(2)

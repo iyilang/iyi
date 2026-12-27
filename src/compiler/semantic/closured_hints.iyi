@@ -2,9 +2,9 @@ module compiler/semantic/closured_hints
 
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, NodeMap, Var}
-import compiler/semantic/top_level::{SemanticProgram, Type, UnionType}
+import compiler/semantic/top_level::{MetaclassType, SemanticProgram, Type, UnionType}
 import compiler/types/merge::{TypeMerge}
-import compiler/types/types::{NestGrowth}
+import compiler/types/types::{NestGrowth, VirtualMetaclassType}
 import compiler/semantic/local_table::{LocalTable}
 
 # The type every read of one mutably closured variable is given while typing (hosted MetaVar#type of a variable that is
@@ -64,8 +64,10 @@ pub class PointerRead
   getter name : String
   getter unions : LocalTable
   getter type : Type
+  # The local's name in ClosuredHints#addressed, where it is one of those.
+  getter addressed : String?
 
-  def initialize(@key : String?, @name : String, @unions : LocalTable, @type : Type)
+  def initialize(@key : String?, @name : String, @unions : LocalTable, @type : Type, @addressed : String?)
   end
 end
 
@@ -154,9 +156,9 @@ pub class ClosuredHints
   # The positions of the `pointerof(x)` of a local that a later write gave another type: hosted types the pointer by the
   # variable's MetaVar, so this typing settles the statements from them with every value the variable is assigned.
   getter pointers : Hash(String, Bool) = Hash(String, Bool).new
-  # The locals of a class with classes below it whose address is taken (MainVisitor#addressed_key): what is written through the
-  # pointer may be of one of those, so every read is of the hierarchy.
-  getter addressed : Hash(String, Bool) = Hash(String, Bool).new
+  # The locals of a class with classes below it whose address is taken (MainVisitor#addressed_key), each with the names of the
+  # classes it was given: what is written through the pointer may be of any of those or below, so every read is of the hierarchy.
+  getter addressed : Hash(String, Array(String)) = Hash(String, Array(String)).new
   # The types an instance or class variable declared a union takes as members of its own after a def read it (a proc of
   # another result than its Nil one, MainVisitor#field_takes?), written as in a source, by the variable (field_key) and the
   # type's name: this typing gives them to it before its first read.
@@ -340,7 +342,7 @@ pub class ClosuredHints
     return true if found.narrows.any? { |key, group| active.narrows[key]? != group }
     return true if found.declared.any? { |key, _| !active.declared.has_key?(key) }
     return true if found.pointers.any? { |key, _| !active.pointers.has_key?(key) }
-    return true if found.addressed.any? { |key, _| !active.addressed.has_key?(key) }
+    return true if found.addressed.any? { |key, names| (known = active.addressed[key]?).nil? || names.any? { |name| !known.includes?(name) } }
     return true if found.fields.any? { |key, members| members.any? { |name, _| !active.field_member?(key, name) } }
     found.bound_assigns.any? { |key, _| !active.bound_assigns.has_key?(key) }
   end
@@ -370,7 +372,7 @@ pub class ClosuredHints
     other.bound_assigns.each_key { |key| @bound_assigns[key] = true }
     other.declared.each_key { |key| @declared[key] = true }
     other.pointers.each_key { |key| @pointers[key] = true }
-    other.addressed.each_key { |key| @addressed[key] = true }
+    other.addressed.each { |key, names| names.each { |name| add_addressed(key, name) } }
     other.fields.each { |key, members| members.each { |name, written| add_field(key, name, written) } }
   end
 
@@ -545,8 +547,21 @@ pub class ClosuredHints
     @@pointer_reads[node.object_id] = read
   end
 
-  def self.note_addressed(key : String) : Nil
-    @@found.addressed[key] = true
+  # The local `key` may hold what a class of `type` is.
+  def self.note_addressed(key : String, type : Type) : Nil
+    if type.is_a?(UnionType)
+      type.union_types.each { |member| note_addressed(key, member) }
+      return
+    end
+    whole = type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType) ? type.instance_type : type
+    @@found.add_addressed(key, whole.devirtualize.full_name)
+  end
+
+  def add_addressed(key : String, name : String) : Nil
+    names = @addressed[key]? || [] of String
+    names << name unless names.includes?(name)
+    @addressed[key] = names
+    nil
   end
 
   # Records the `pointerof`s whose variable was assigned another type after them, for the next typing.
@@ -555,6 +570,9 @@ pub class ClosuredHints
       if (key = read.key) && (left = read.unions[read.name]?)
         # An object of a class below the pointer's is one more: the pointer is then to the hierarchy.
         @@found.pointers[key] = true unless left == read.type || left.program.type_merge(read.type, left) == read.type
+      end
+      if (addressed = read.addressed) && (left = read.unions[read.name]?)
+        note_addressed(addressed, left)
       end
     end
   end

@@ -4331,8 +4331,9 @@ pub class MainVisitor < TypeNodeHost
         t = closured
         @vars[node.name] = t
       end
-      if !ClosuredHints.active.addressed.empty? && ClosuredHints.active.addressed.has_key?(addressed_key(node.name))
-        t = hierarchy_of(t)
+      if classes = addressed_classes(node.name)
+        # A test may have narrowed it, so only its first value is widened to every class the variable is given.
+        t = hierarchy_of(t, (first = param_type?(node.name)) && first.object_id == t.object_id ? classes : nil)
         @vars[node.name] = t
       end
       set_type(node, t)
@@ -5347,6 +5348,7 @@ pub class MainVisitor < TypeNodeHost
       if closured = closured_assign(v, val_type)
         @vars[v.name] = closured
       end
+      widen_addressed(v.name)
     elsif node.target.is_a?(InstanceVar)
       ivar_node = node.target.as(InstanceVar)
       if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
@@ -6159,6 +6161,7 @@ pub class MainVisitor < TypeNodeHost
         if closured = closured_assign(v, stored)
           @vars[v.name] = closured
         end
+        widen_addressed(v.name)
       elsif node.var.is_a?(InstanceVar)
         ivar_node = node.var.as(InstanceVar)
         if @scope.nil? && (@current_type.is_a?(SemanticProgram) || @current_type.nil?)
@@ -7444,6 +7447,10 @@ pub class MainVisitor < TypeNodeHost
       swap.block_writes.each do |name, type|
         if flow = @vars[name]?
           @vars[name] = @program.type_merge(flow, type)
+        else
+          # A name of the text that this path set nowhere else.
+          @vars[name] = @program.type_merge(type, @program.nil_type)
+          merge_nil_if_read(name)
         end
       end
       @unreachable = body_unreachable || cleanup_unreachable
@@ -17804,14 +17811,17 @@ pub class MainVisitor < TypeNodeHost
     # and to a list. The local is of the hierarchy then too, for what is written through the pointer (hosted has two types that
     # print alike, and faults where an object of a class below is written).
     whole = hierarchy_of(held)
-    addressed = addressed_key(var.name)
-    if whole.object_id != held.object_id || whole.hierarchy?
-      ClosuredHints.note_addressed(addressed)
+    addressed : String? = nil
+    if whole.object_id != held.object_id || whole.hierarchy? || addressed_classes(var.name)
       held = whole
+      where = addressed_key(var.name)
+      ClosuredHints.note_addressed(where, held)
+      addressed = where
+      # The slot is the pointer's then: of the hierarchy, or of a union that holds it.
+      merge_var_union(var.name, held)
+      widen_addressed(var.name)
     end
-    # The slot is the pointer's then: of the hierarchy, or of a union that holds it.
-    merge_var_union(var.name, held) if held.hierarchy? || ClosuredHints.active.addressed.has_key?(addressed)
-    ClosuredHints.note_pointer(node, PointerRead.new(key, var.name, unions, held))
+    ClosuredHints.note_pointer(node, PointerRead.new(key, var.name, unions, held, addressed))
     set_type(var, held)
     set_pointer_of_type(self, node, held)
     if (pointer = child_type(node)).is_a?(PointerInstanceType)
@@ -17820,21 +17830,43 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # The classes a local of the def being typed is given, by name, where its address is taken (ClosuredHints#addressed).
+  private def addressed_classes(name : String) : Array(String)?
+    known = ClosuredHints.active.addressed
+    known.empty? ? nil : known[addressed_key(name)]?
+  end
+
+  # A write by the local's name leaves it what a write through its pointer may: an object of any class it is given.
+  private def widen_addressed(name : String) : Nil
+    if (classes = addressed_classes(name)) && (flow = @vars[name]?)
+      @vars[name] = hierarchy_of(flow, classes)
+    end
+  end
+
   # The hierarchy of a class that has classes below it, or of the class object of such, and a union with that for such a member;
-  # any other type is itself.
-  private def hierarchy_of(type : Type) : Type
+  # any other type is itself. With *classes*, that of the highest class above it that is one of them.
+  private def hierarchy_of(type : Type, classes : Array(String)? = nil) : Type
     if type.is_a?(UnionType)
       wider = false
       members = type.union_types.map do |member|
-        whole = hierarchy_of(member)
+        whole = hierarchy_of(member, classes)
         wider = true if whole.object_id != member.object_id
         whole
       end
       return wider ? type_node_system(@program).type_merge(members) : type
     end
-    if type.is_a?(MetaclassType)
-      whole = hierarchy_of(type.instance_type)
-      return whole.is_a?(VirtualType) && !type.is_a?(VirtualMetaclassType) ? whole.metaclass : type
+    if type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+      whole = hierarchy_of(type.instance_type, classes)
+      return whole.is_a?(VirtualType) && whole.object_id != type.instance_type.object_id ? whole.metaclass : type
+    end
+    if classes
+      top : Type? = nil
+      above : Type? = type.devirtualize
+      while above
+        top = above if classes.includes?(above.full_name)
+        above = above.is_a?(ClassType) || above.is_a?(GenericClassInstanceType) ? above.superclass : nil
+      end
+      return hierarchy_of(top) if top && top.object_id != type.devirtualize.object_id
     end
     named = type.is_a?(GenericClassInstanceType) ? type.generic_type : type
     named.is_a?(ClassType) && !named.subclasses.empty? ? type_node_system(@program).virtual_type_of(type) : type

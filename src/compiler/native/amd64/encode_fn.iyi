@@ -136,7 +136,9 @@ pub class FnEncoder
 
   def operand_from_memory(inst : MInst, op : XOp) : Nil
     n = inst.uses.size
-    m = if op == XOp::OpMem
+    m = if op == XOp::OpMem && inst.uses[n - 1].kind == OperandKind::FrameSlot
+          slot_mem(inst.uses[n - 1]) # float-frame-operand
+        elsif op == XOp::OpMem
           mem_base(reg(inst.uses[n - 1]), inst.imm)
         elsif op == XOp::OpMemIdx
           indexed_mem(inst, inst.uses[n - 2], inst.uses[n - 1], inst.imm)
@@ -146,7 +148,9 @@ pub class FnEncoder
           mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm)
         end
     registers = n - (op == XOp::OpMem ? 1 : (op == XOp::OpMemIdx ? 2 : 0))
-    if inst.fp
+    if inst.fp && inst.defs.empty?
+      put(with_mem(ucomi(inst.size == 64, reg(inst.uses[0]), 0), m))
+    elsif inst.fp
       put(with_mem(sse_arith(inst.size == 64, inst.cond, reg(inst.defs[0]), 0), m))
     elsif registers == 0
       put(alu_imm_mem(7, inst.size, m, 0_i64)) # memory-compare-zero

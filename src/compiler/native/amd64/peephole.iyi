@@ -755,7 +755,8 @@ def memory_free?(op : XOp, inst : MInst) : Bool
   case op
   when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym,
        XOp::Add, XOp::Sub, XOp::And, XOp::Or, XOp::Xor, XOp::AddImm, XOp::SubImm, XOp::AndImm, XOp::OrImm, XOp::XorImm,
-       XOp::ShlImm, XOp::ShrImm, XOp::SarImm, XOp::Imul, XOp::ImulImm, XOp::FAdd, XOp::FSub, XOp::FMul, XOp::FDiv, XOp::FSqrt, XOp::Packed, XOp::PackedShift, XOp::PackedShuffle
+       XOp::ShlImm, XOp::ShrImm, XOp::SarImm, XOp::Imul, XOp::ImulImm, XOp::FAdd, XOp::FSub, XOp::FMul, XOp::FDiv, XOp::FSqrt, XOp::Ucomi,
+       XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::Packed, XOp::PackedShift, XOp::PackedShuffle, XOp::ClearF
     true
   else
     false
@@ -970,7 +971,7 @@ end
 
 # `mov [m], r; op r, d` where nothing reads r afterwards is `op [m], d`: a compare, an ALU operation or a float one reads its
 # second operand from memory, and a compare its first. A narrow compare reads the memory at its own width, so the load's
-# extension is not asked for.
+# extension is not asked for. A float's slot in the frame is such a place as well: an integer's is fold_frame_ops' matter.
 def fold_memory_operands(block : MBlock, succs : Array(Int32), rows : Array(UInt64)) : Int32
   insts = block.insts
   return 0 if insts.size < 2
@@ -981,12 +982,13 @@ def fold_memory_operands(block : MBlock, succs : Array(Int32), rows : Array(UInt
   while k + 1 < insts.size
     load = insts[k]
     lop = amd64_op(load.opcode)
-    if (lop == XOp::Load || lop == XOp::LoadIdx || lop == XOp::LoadSym || lop == XOp::LoadTpOff) && load.asm.nil? && load.defs.size == 1 && load.defs[0].kind == OperandKind::Physical && load.uses.all? { |u| u.kind == OperandKind::Physical }
+    framed = lop == XOp::LoadFrame && load.fp && load.size <= 64 && load.uses[0].kind == OperandKind::FrameSlot
+    if (framed || lop == XOp::Load || lop == XOp::LoadIdx || lop == XOp::LoadSym || lop == XOp::LoadTpOff) && load.asm.nil? && load.defs.size == 1 && load.defs[0].kind == OperandKind::Physical && (framed || load.uses.all? { |u| u.kind == OperandKind::Physical })
       after = live_after_each(block, succs, rows) if after.nil?
       gone = bool_row(insts.size) if gone.nil?
       r = load.defs[0].reg
       bases = 0_u64
-      load.uses.each { |u| bases = bases | bit_of(u.reg) }
+      load.uses.each { |u| bases = bases | bit_of(u.reg) if u.kind == OperandKind::Physical }
       j = k + 1
       while j < insts.size && j <= k + LOAD_REACH
         user = insts[j]
@@ -1019,7 +1021,8 @@ def memory_form(load : MInst, lop : XOp, user : MInst, uop : XOp, r : Int32, zer
   left = false
   zero = false
   if float >= 0
-    return nil unless load.fp && user.size == load.size && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r
+    # A slot is written whole or no wider than it is read: a float stands in the low half of one that holds 64 bits.
+    return nil unless load.fp && (user.size == load.size || (lop == XOp::LoadFrame && user.size < load.size)) && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r
   elsif uop == XOp::Test
     # The sign of a value loaded without its sign is not the memory's, so only its being zero may be asked.
     return nil unless !load.fp && user.size >= load.size && user.uses.size == 2 && user.uses[0].reg == r && user.uses[1].reg == r && (load.signed || load.size == 64 || zero_only) # memory-test-sign
@@ -1032,8 +1035,8 @@ def memory_form(load : MInst, lop : XOp, user : MInst, uop : XOp, r : Int32, zer
   else
     return nil
   end
-  m = MInst.new((lop == XOp::Load ? XOp::OpMem : (lop == XOp::LoadIdx ? XOp::OpMemIdx : (lop == XOp::LoadSym ? XOp::OpMemSym : XOp::OpMemTpOff))).value.to_i32)
-  m.size = load.size
+  m = MInst.new((lop == XOp::Load || lop == XOp::LoadFrame ? XOp::OpMem : (lop == XOp::LoadIdx ? XOp::OpMemIdx : (lop == XOp::LoadSym ? XOp::OpMemSym : XOp::OpMemTpOff))).value.to_i32)
+  m.size = float >= 0 ? user.size : load.size
   m.fp = float >= 0
   m.signed = left || zero
   m.cond = float >= 0 ? float : (zero ? 7 : digit)
@@ -1064,10 +1067,11 @@ end
 # The opcode byte of a scalar float operation that can read its second operand from memory, or -1.
 def sse_opcode(op : XOp) : Int32
   case op
-  when XOp::FAdd then 0x58
-  when XOp::FMul then 0x59
-  when XOp::FSub then 0x5C
-  when XOp::FDiv then 0x5E
+  when XOp::FAdd  then 0x58
+  when XOp::FMul  then 0x59
+  when XOp::FSub  then 0x5C
+  when XOp::FDiv  then 0x5E
+  when XOp::Ucomi then 0x2E
   else
     -1
   end

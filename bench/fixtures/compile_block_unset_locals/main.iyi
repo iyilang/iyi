@@ -443,3 +443,36 @@ set_beside_the_block(3)
 read_behind_a_break(1)
 read_behind_a_break(2)
 read_behind_a_break(3)
+
+# The callee's own local, set on one path and read in a block it gives on: the call is typed again with the writer's variable
+# of another type, and the callee's local is still nil at its start.
+def gaps(k : Int32, &) : Nil
+  gap = "g" if k == 5
+  two { |x| puts gap.nil? }
+  yield 1
+  gap = 7 if k == 6
+end
+
+def gap_of_two_types(k : Int32, &) : Nil
+  gap = k == 5 ? 1 : "w" if k > 4
+  once { |x| puts gap.nil? ? "none" : "some" }
+  yield 1
+end
+
+def in_the_callee(k : Int32, last) : Nil
+  last ||= "x"
+  [1, 2].each do |i|
+    gaps(k) do |g|
+      puts last.inspect
+      last = 2.5
+    end
+    gap_of_two_types(k) { |g| last = g }
+    last = k
+  end
+  show = -> { last.inspect }
+  last = nil
+  puts show.call
+end
+
+in_the_callee(1, nil)
+in_the_callee(5, nil)

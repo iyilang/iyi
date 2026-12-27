@@ -51,6 +51,14 @@ before_sha256sums() {
   return 1
 }
 
+# Releases before 0.23.0 linked every program through cc.
+links_with_cc() {
+  case "$1" in
+    0.[0-9].* | 0.1[0-9].* | 0.2[0-2].*) return 0 ;;
+  esac
+  return 1
+}
+
 main() {
   repo="iyilang/iyi"
   prefix="${IYI_PREFIX:-$HOME/.local}"
@@ -120,12 +128,9 @@ main() {
   # `tar` overwrites the files it carries and knows nothing about the ones
   # it no longer carries, so an upgrade used to leave every file the
   # release had deleted lying in the prefix. That is not tidy-versus-untidy:
-  # `share/iyi/crystal` is a *library*, `crystal/dwarf.cr` requires
-  # `./dwarf/**`, and a file a release removed is still required by the
-  # glob. One real case, found on a machine that had upgraded in place:
-  # `crystal/dwarf/line_numbers.cr` from an older release stayed behind and
-  # every `--crystal` build died with `undefined constant FORM`, naming a
-  # file the person never wrote and cannot find in the repository.
+  # `share/iyi/src` is a *library*, and a module a release removed is still
+  # found by the import that names it. What came before 0.23.0 goes this way
+  # too: the other compiler, its library and what it loaded.
   #
   # So each install writes down what it unpacked, and the next one removes
   # exactly that - no more, since `bin/` and `lib/` are shared with whatever
@@ -166,11 +171,10 @@ main() {
 
   say "installed $prefix/bin/iyi"
   if ! command -v cc >/dev/null 2>&1; then
-    # Beside `iyi-hosted`, `iyi` is the compiler that links a program itself.
-    if [ -e "$prefix/bin/iyi-hosted" ]; then
-      say "note: no C compiler on PATH; iyi needs none, but --crystal and a program that links a C library do: install gcc or clang for those"
+    if links_with_cc "$version"; then
+      say "note: no C compiler on PATH; iyi $version links through cc, so install gcc or clang before building"
     else
-      say "note: no C compiler on PATH; iyi links through cc, so install gcc or clang before building"
+      say "note: no C compiler on PATH; iyi needs none, but a program that links a C library does: install gcc or clang for those"
     fi
   fi
 

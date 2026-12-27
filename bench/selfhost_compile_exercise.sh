@@ -6809,11 +6809,6 @@ mutate_compiler_source "what a defer's cleanup wrote is lost to the code behind 
   $'        if type = after_cleanup[name]?\n          @vars[name] = type' \
   $'        if type = after_cleanup[name]?\n          nil' \
   -- check_port_fn defer_left_port
-mutate_compiler_source "a read of a variable a path never assigned does not give it Nil" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '      if @reads_seen.any? { |seen| seen[1].nilable? }' \
-  '      if @reads_seen.any? { |seen| (seen[2] || @ordinary) && seen[1].nilable? }' \
-  -- check_port_fn defer_left_port
 mutate_compiler_source "what a block in a defer's cleanup wrote is lost to the code behind it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'        if flow = @vars[name]?\n          @vars[name] = @program.type_merge(flow, type)' \
@@ -6904,6 +6899,11 @@ mutate_compiler_source "a module's own defs of a name hide an import's that take
   '    past.empty? ? found : past' \
   '    found' \
   -- check_port_fn import_beside_own_port
+mutate_compiler_source "a read of a variable a path never assigned does not give it Nil" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      if @reads_seen.any? { |seen| seen[1].nilable? }' \
+  '      if false && @reads_seen.any? { |seen| seen[1].nilable? }' \
+  -- check_port_fn closure_unassigned_port
 mutate_compiler_source "a read that finds a closure's variable unassigned does not give it Nil" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '    if flow && flow.nilable? && (open = @open_reads[key]?)' \

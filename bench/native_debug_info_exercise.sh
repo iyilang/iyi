@@ -5,8 +5,8 @@
 #
 # What it proves, in order:
 #   1. bench/debug_info.py --port: the entries of the program's own DWARF, read by bench/lib/dwarf_info.py on every host that
-#      writes DWARF (a Linux program, the `.dwarf` beside a macOS one), and on Linux with a gdb the values gdb reads at the lines
-#      bench/fixtures/debug_info/shapes.iyi marks.
+#      writes DWARF (a Linux program, the `.dwarf` beside a macOS one), and on Linux with a gdb and on macOS the values the debugger
+#      reads at the lines bench/fixtures/debug_info/shapes.iyi marks.
 #   2. A build without `--debug` is what it was: the compiler describes nothing, and no section of the program is another one.
 #   3. Broken copies of the lowering, the selector and the writer, each caught by the first check.
 # Windows' debuggers read CodeView, which has no variables here: iyi-hosted builds `--debug` there (selfhost_tools_exercise.sh).
@@ -105,13 +105,22 @@ if [ "$HOST_ID" = linux-x86_64 ]; then
       'above += mf.no_frame_record ? 8_i64 : 16_i64' 'above += mf.no_frame_record ? 16_i64 : 24_i64' -- mutant_tells || status=1
     prove_mutation 'a stop at a function is before its arguments are stored' "$NATIVE/obj/dwarf.iyi" \
       '      w.put_le(10_i64, 1) # DW_LNS_set_prologue_end' '      nil' -- mutant_tells || status=1
+    prove_mutation 'the arguments are stored by the first statement' "$LOWER/fun.iyi" \
+      '    fn.debug.as(DebugBody).entry = low.builder.debug_loc' '    nil' -- mutant_tells || status=1
+    prove_mutation 'a variable is what its slot held before' "$LOWER/debug.iyi" \
+      '  store_aligned(low, low.builder.const_zero(laid), slot)' '  nil' -- mutant_tells || status=1
     prove_mutation 'an instruction has no line but a call' "$NATIVE/amd64/isel.iyi" \
       '!inst.asm.nil? || !@mf.debug_homes.nil?)' '!inst.asm.nil?)' -- mutant_tells || status=1
     prove_mutation 'what follows a block is given its line' "$LOWER/lower.iyi" \
       '  low.builder.set_debug_loc(around) if low.module.debug' '  nil' -- mutant_tells || status=1
   else
-    host_limited 'no gdb here: four proofs of what a debugger reads are not made'
+    host_limited 'no gdb here: six proofs of what a debugger reads are not made'
   fi
+elif command -v lldb > /dev/null; then
+  prove_mutation 'a slot is measured from another register' "$NATIVE/driver.iyi" \
+    '  above = frame.frame_size' '  above = frame.frame_size - 8_i64' -- mutant_tells || status=1
+  prove_mutation 'lldb finds no unit by an address' "$NATIVE/obj/dwarf_info.iyi" \
+    '    add_span(starts[first], finish - starts[first]) if addresses' '    nil' -- mutant_tells || status=1
 fi
 
 exit "$status"

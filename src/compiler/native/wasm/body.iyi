@@ -269,7 +269,7 @@ pub class WasmFunctionCode
   # so: the memory below the stack is there. Every one that may run again before it returns looks. One that does not look has its
   # room in what is kept free here: with all that do not look above and below it, up to the next that does, it takes at most
   # ROOM. As much again is for code that never looks: C's, the helpers', and what says that the stack has ended. A task's
-  # stack lies above all this; its own guard word is looked at by the scheduler.
+  # stack is an object of the heap, and what lies below it another one: the scheduler says at each switch where it ends.
   private def looks? : Bool
     below = @tables.calls.below(@fn)
     return @frame + below > 0_i64 if @tables.calls.recursive?(@fn) # what-comes-again-looks
@@ -280,6 +280,12 @@ pub class WasmFunctionCode
     @code.global(WasmOp::GLOBAL_GET, @tables.stack_pointer)
     @code.address(@tables.data_end, 0_i64)
     @code.op(WasmOp::I32_SUB)
+    if ends = @tables.task_stack_end # a-task's-stack-ends-elsewhere
+      @code.address(ends, 0_i64)
+      @code.op(WasmOp::I32_LOAD)
+      @code.access(4, 0_i64)
+      @code.op(WasmOp::I32_SUB)
+    end
     @code.i32(@frame + 2_i64 * ROOM)
     @code.op(WasmOp::I32_LT_U)
     @code.op(WasmOp::IF)

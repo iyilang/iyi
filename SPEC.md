@@ -4296,10 +4296,12 @@ at compile time. WASI's refusal above is unchanged.
 
 The host contract is III.12.1. Each spawned fiber has a 256 KiB linear-memory
 shadow stack, with a canary at its low end checked at a switch. The main stack
-is the linker's default 64 KiB. The collector scans the running stack and
+is 1 MiB. The collector scans the running stack and
 each parked fiber's saved range, so an object held only by a parked fiber
 survives collection. A corrupted canary reports `iyi: fiber shadow stack
-overflow` and ends the program. A frame that writes beyond its stack can
+overflow` and ends the program. A program ends with `iyi: panic: stack
+overflow` before a frame of its own would come within 32 KiB of its stack's end,
+which the scheduler says at each switch. Code that does not look, C's, can still
 corrupt memory or trap before the next switch; the canary is not a guard page.
 
 Completed fibers return their atomic shadow stacks to a pool that grows with

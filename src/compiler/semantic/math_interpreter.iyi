@@ -70,7 +70,10 @@ pub class MathValue
   end
 
   def decimal : String
-    negative? ? "-" + magnitude.to_s : bits.to_s
+    shown = negative? ? magnitude : bits
+    # A 128-bit number is divided for each of its digits.
+    digits = shown <= 18446744073709551615_u128 ? shown.to_u64.to_s : shown.to_s
+    negative? ? "-" + digits : digits
   end
 end
 

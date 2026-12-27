@@ -137,6 +137,12 @@
 
 ### Fixed
 
+- **A build on macOS links without a warning for every object again (the
+  compiler built on Crystal).** Its objects asked for the SDK's version, 26.5,
+  where `cc` links for the system's as the kernel has it, 26.0: 49 warnings for
+  `hello`. They ask for that now, as 0.22.0's did, and the program's minimum is
+  the same, 26.0 there. `MACOSX_DEPLOYMENT_TARGET` still decides when it is set,
+  and `iyi` itself writes 14.4.
 - **`--release` no longer stops on two tests of one condition with a value
   handed on between them, in the self-hosted compiler.** The optimizer asked
   a block for a way that does not lead to it, and the build ended with

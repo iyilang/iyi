@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **A call on a union is asked what each member's method crosses.** `lock`
+  on a `Mutex | Open` runs its block behind the lock when the value is the
+  `Mutex`, and `spawn(unit: :new)` on a union with a task group runs it on
+  another thread, but neither was checked: the block could hand out the list
+  the lock guards, or write one two threads share. The self-hosted compiler
+  now refuses both as it does without the union. The hosted compiler builds
+  them.
 - **A block writes the local an earlier branch set.** `if i == 1; c = "one";
   else; list.each { |s| c = s }; end; puts c` printed nil with the
   self-hosted compiler: the block had a `c` of its own. A name is a local of

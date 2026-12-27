@@ -90,7 +90,9 @@ def tell(name : String, wrong : Int32) : Nil
   puts "#{name}: #{wrong} of 30 lost"
 end
 
-{% for call in ["on_one_way(6, lost + 5)", "in_a_loop(6, lost + 1)", "behind_the_address(6, lost + 5)", "ahead_of_the_load(6, lost + 5)", "again_in_a_loop(6, lost + 3)"] %}
+# Other sizes at the end: whether `reuse` is given a freed buffer's place hangs on what its size class holds by then.
+{% for call in ["on_one_way(6, lost + 5)", "in_a_loop(6, lost + 1)", "behind_the_address(6, lost + 5)", "ahead_of_the_load(6, lost + 5)", "again_in_a_loop(6, lost + 3)",
+                "behind_the_address(4, lost + 5)", "behind_the_address(8, lost + 5)", "behind_the_address(16, lost + 5)"] %}
   lost = 0
   30.times { lost += 1 if {{call.id}} != 1841_i64 }
   tell({{call}}, lost)

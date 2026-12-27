@@ -140,6 +140,10 @@ mutation() {
     host_limited "mutation $label: these programs only put x86_64's register file under that pressure"
     return 0
   fi
+  if [ "${X86_LOSES:-0}" = 1 ] && [ "$HOST_ARCH" != x86_64 ]; then
+    host_limited "mutation $label: a buffer let go of is seldom lost on arm64; native_isel_fold proves the shape"
+    return 0
+  fi
   # The programs of this gate only put a copy's source in a register a System V call clobbers; the rule has its own
   # fixture for both conventions in native_regalloc_exercise.sh (peephole_call_clobber).
   if [ "${SYSV_REACH:-0}" = 1 ] && [ "$HOST_OS" = windows ]; then
@@ -533,6 +537,9 @@ X86_PRESSURE=1 mutation 'peephole: a result goes to its place over a value read 
 # frame-end
 
 # An address made from a buffer's end, or off a pointer ahead of its start, with nothing else to hold the buffer over a collection.
+# Whether a buffer is lost depends on the words a stack happens to keep, and on arm64 it hardly ever is: there the shape of the
+# code proves the rule (native_isel_fold_exercise), here the programs do.
+X86_LOSES=1
 mutation 'effects: an address at a distance is taken to lie in its base' src/compiler/ir/opt/effects.iyi \
   '  return false if int_value(first) == 0_i64                                # held-first' \
   '  return false if !int_value(first).nil?                                   # held-first' release held_ahead held_kinds
@@ -549,6 +556,7 @@ mutation 'isel: a call behind an address in its own block is not seen from anoth
 mutation 'isel: a call ahead of a load in its block is not seen from the address' "$HELD" \
   '    return true if stretch != @firsts[block.number] # held-access-block' \
   '    nil # held-access-block' release held_ways
+X86_LOSES=0
 mutation 'isel: an address that leaves its base is named by its parts' "$ISEL" \
   '    return if @held.held?(gep) # held-address' \
   '    nil # held-address' release held_ahead

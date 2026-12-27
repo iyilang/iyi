@@ -229,13 +229,13 @@ prove_mutation 'a saved rbp has no unwind row' "$REPO/src/compiler/native/amd64/
 prove_mutation 'the save of rbp waits for a later block' "$REPO/src/compiler/native/frame.iyi" \
   '    next if reg == at_entry # rbp-saved-at-entry' '    nil # rbp-saved-at-entry' -- check_rows_mutant || status=1
 prove_mutation 'a call row is written at the end of the call' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
-  'rows << {start.to_i32, inst.loc} if inst.loc >= 0' 'rows << {enc.here.to_i32, inst.loc} if inst.loc >= 0' -- check_mutant || status=1
+  'rows << {start.to_i32, inst.loc} if inst.loc != -1' 'rows << {enc.here.to_i32, inst.loc} if inst.loc != -1' -- check_mutant || status=1
 else
 # macOS arm64 (T20Batch): the same two halves of the compiler's own, for its selector and encoder, and the three things that
 # make its frames the hosted ones: a naked body's row (a fiber's root frame is named by it), and __iyi_main's and the
 # initializers' frame pointer, which hosted leaves alone so libc's walk shows no frame for them.
 prove_mutation 'a call row is written at the end of the call' "$REPO/src/compiler/native/aarch64/encode.iyi" \
-  'rows << {start.to_i32, inst.loc} if inst.loc >= 0' 'rows << {enc.here.to_i32, inst.loc} if inst.loc >= 0' -- check_mutant || status=1
+  'rows << {start.to_i32, inst.loc} if inst.loc != -1' 'rows << {enc.here.to_i32, inst.loc} if inst.loc != -1' -- check_mutant || status=1
 prove_mutation 'a naked body is given no line row' "$REPO/src/compiler/native/driver.iyi" \
   '      note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines' '      note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines && !mf.as(MFunction).naked' -- check_mutant || status=1
 prove_mutation 'the asm of a naked body carries no place' "$REPO/src/compiler/native/aarch64/isel.iyi" \

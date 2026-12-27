@@ -50,11 +50,18 @@
   leaves `*rest : Int32` empty says it takes at least one value. A parent's
   value for a `B | C` parameter read "to be A, not A" and is explained.
 - **Concurrent marking asks for fewer helper threads.** A single-threaded
-  program now asks for two marking helpers and one more for every 8 MiB of
-  live data, instead of the whole pool. Three programs that allocate took 11
-  to 12% less CPU time on an eight-thread Windows machine, with wall time
-  unchanged. A program running threads of its own still gets the whole pool
-  (#430, @jwaldrip).
+  program now asks for four marking helpers and one more for every 8 MiB of
+  live data, instead of the whole pool, and no more are started. Five
+  programs that allocate take 9 to 31% less CPU time on a ten-core Mac, in
+  the same wall time. A program running threads of its own still gets the
+  whole pool (#430, @jwaldrip).
+
+- **A program with one thread allocating collects half as often.** The next
+  collection comes after at least 8 MiB of allocation, not 4. Programs with
+  little live data take up to 33% less CPU time and mostly the same wall
+  time, up to 13% less, and peak 4 to 13 MB higher (a ten-core Mac). A
+  program with two or more threads allocating keeps the budget it had, 4 MiB
+  a thread.
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
@@ -93,6 +100,9 @@
 
 ### Fixed
 
+- **A macro compares a type a `lib` names in the self-hosted compiler.**
+  `{% if T < Number %}` with `type Num = Int32` for `T` was refused as not
+  ported; such a type has the parents of the one it names.
 - **A local a block sets on one path is nil on the others when the block goes
   through a second one, in the self-hosted compiler.** With `def twice(&)`
   that yields inside `[1, 2].each`, and a proc behind the call that sets two
@@ -3561,7 +3571,6 @@
   which both formatters leave as written.
 
 ### Fixed
-
 - **The self-hosted compiler's cache no longer grows with every new output
   name.** Each `-o` kept a record and a lock file for good, 12 KB a name;
   the 256 outputs built last keep theirs.
@@ -34465,7 +34474,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,146-line library and nothing else. Every other
+  written against iyi's own 38,264-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

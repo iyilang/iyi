@@ -6420,8 +6420,8 @@ jobs:
   # Windows, have 1.7 and 1.8 times their time. Those runs had master's limits
   # of 180 minutes on Linux and 150 on Windows.
   # With train 22's gates a Windows lane of the twelve was cut in runs 51964628804 and 51994105945, and train 23 brings
-  # more; at fifteen shards the longest Windows lane is 182 minutes by the largest seconds of nine runs and 163 by
-  # their medians, of the 195 a gate has there.
+  # more; at fifteen shards the longest Windows lane is 192 minutes, error_text's alone, of the 255 the gates of a
+  # Windows job may use now (SELFHOST_JOB_SECONDS), and every other one at most 184 by the largest seconds of nine runs.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build, selfhost-build-linux]
@@ -6719,7 +6719,8 @@ jobs:
     needs: [plan, selfhost-ir-oracle, selfhost-build-windows]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}
     runs-on: windows-2025
-    timeout-minutes: 240
+    # 300 since error_text alone takes 159 to 190 minutes here and grows with train 23: run 52025384177's shard 8 took 198.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -6795,9 +6796,9 @@ jobs:
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           # What a gate may take is its own limit (bench/selfhost_gates.sh gate_limit), no more than what the job has left:
-          # 240 minutes, less the setup before the gates (a generous 40) is 12,000 s. A gate that hangs is killed, named and
+          # 300 minutes, less the setup before the gates (a generous 40) is 15,600 s. A gate that hangs is killed, named and
           # its log printed, before the job's own limit cancels it and loses every log.
-          SELFHOST_JOB_SECONDS: "12000"
+          SELFHOST_JOB_SECONDS: "15600"
           SELFHOST_GATE_LIMIT: ${{ inputs.gate_limit }}
         run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
 

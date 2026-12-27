@@ -18,7 +18,8 @@
 # Reweighed on 2026-12-27 for train 23 and fifteen shards: semantic_calls, typed_parity and lower_types stand at what the
 # rounds since 26 December took (runs 51929026301, 51942038343, 51964628804 and 51994105945), since the median of seven
 # rounds held them to the seconds from before their last proofs: Windows took 4,796 to 7,186 s for semantic_calls, whose
-# row said 3,279. Gates that train 23 gives proofs are raised by the share of proofs it adds.
+# row said 3,279. Gates that train 23 gives proofs are raised by the share of proofs it adds. error_text took 9,533 s with a
+# Windows lane of its own (run 52025384177, whose shard 8 took 198 minutes).
 #
 # Reweighed on 2026-12-25: the seconds are the larger of runs 51759948887
 # (6163b46e1) and 51804296906 (a609dc8b4), one runner a job, two lanes, the
@@ -127,9 +128,9 @@ selfhost_daemon_exercise                     94    # linux 75 (n=7); windows 78 
 selfhost_default_values_exercise             1681  # linux 739 (n=7); windows 1401 (n=7); darwin 518 (n=3)
 selfhost_diagnostic_total_exercise           17    # linux 10 (n=7); windows 14 (n=7); darwin 6 (n=2)
 selfhost_enum_primitive_exercise             156   # linux 76 (n=7); windows 130 (n=7); darwin 57 (n=2)
-selfhost_error_text_exercise                 11800 # raised for the 16 proofs train 23 adds to 75, by its seconds: linux 5720, windows 8385, darwin 1993
+selfhost_error_text_exercise                 13800 # raised for the 16 proofs train 23 adds to 75, by its seconds alone in its lane: windows 9533, one run; linux 5720, darwin 1993
 selfhost_external_address_exercise           154   # linux 67 (n=7); windows 128 (n=7); darwin 36 (n=2)
-selfhost_fixed_point_exercise                1626  # linux 847 (n=7); windows 1355 (n=7); darwin 163 (n=2)
+selfhost_fixed_point_exercise                1900  # raised for the deal, by its seconds: linux 847, darwin 163, windows 1355 to 2464
 selfhost_formatter_exercise                  736   # linux 289 (n=7); windows 613 (n=7); darwin 209 (n=3)
 selfhost_gate_limits_exercise                64    # linux 24 (n=7); windows 53 (n=7); darwin 24 (n=2)
 selfhost_iyimod_exercise                     275   # linux 180 (n=7); windows 229 (n=6); darwin 76 (n=2)

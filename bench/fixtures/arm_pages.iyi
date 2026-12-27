@@ -1,0 +1,60 @@
+# What a collection gives back to an arm64 kernel whose pages are longer than the heap's 4 KiB. It is the one program of
+# the machine that bench/native_arm_linux_exercise.sh starts (`/init`, with no /proc), or runs anywhere.
+@[Unsafe("it reads what fresh memory holds")]
+module arm_pages
+
+class Node
+  getter a : Int64
+  getter b : Int64
+
+  def initialize(@a : Int64)
+    @b = @a + 1_i64
+  end
+end
+
+# The live objects behind a run of dead ones are not the kernel's: `madvise` takes whole pages of its own.
+def lost(live : Int32, dead : Int32) : Int32
+  kept = [] of Node
+  numbers = [] of Int64
+  300_000.times do |i|
+    node = Node.new(i.to_i64 + 1_i64)
+    if i % (live + dead) < live
+      kept << node
+      numbers << node.a
+    end
+  end
+  3.times { IyiMark.collect }
+  wrong = 0
+  kept.each_with_index { |node, i| wrong += 1 if node.a != numbers[i] || node.b != numbers[i] + 1_i64 }
+  wrong
+end
+
+# And what a run gave back reads zero when it is given out again, whether its pages went or not.
+def dirty(words : Int32) : Int32
+  round = 0
+  wrong = 0
+  while round < 4
+    2_000.times do |i|
+      block = Pointer(Int64).malloc(words.to_u64)
+      words.times do |at|
+        wrong += 1 if block[at] != 0_i64
+        block[at] = -1_i64
+      end
+    end
+    2.times { IyiMark.collect }
+    round += 1
+  end
+  wrong
+end
+
+def deep(n : Int64) : Int64
+  n == 0_i64 ? 0_i64 : deep(n - 1_i64) + 1_i64
+end
+
+puts "live objects lost: #{lost(40, 1500)} #{lost(7, 700)} #{lost(300, 9000)}"
+puts "words not zero: #{dirty(625)} #{dirty(30)}"
+# The page under a stack that no one may touch is the kernel's too: 64 KiB of a task's 256.
+group do |g|
+  g.spawn { puts "a task: #{deep(500_i64)}" }
+end
+IyiThread.start { puts "a thread: #{deep(5000_i64)}"; nil }.join

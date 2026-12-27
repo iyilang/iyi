@@ -6409,9 +6409,14 @@ jobs:
         with:
           name: selfhost-arm-linux
           path: ${{ runner.temp }}/arm-linux
-      - run: command -v gdb || { sudo apt-get update -qq && sudo apt-get install -y -qq gdb; }
+      # The runner's kernel has 4 KiB pages: two that have longer ones run in an emulator of the whole machine.
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gdb qemu-system-arm
+      - run: python3 bench/lib/arm_pages.py fetch "$RUNNER_TEMP/arm-kernels"
       # What an emulator on x86-64 cannot show: a real kernel's signals and threads, and arm64's memory order.
       - name: The programs, the compiler building itself, and its broken copies
+        env:
+          QEMU_SYSTEM_AARCH64: qemu-system-aarch64
+          ARM_LINUX_KERNELS: ${{ runner.temp }}/arm-kernels
         run: |
           tar -C "$RUNNER_TEMP/arm-linux" -xzf "$RUNNER_TEMP/arm-linux/arm-linux.tar.gz"
           rm "$RUNNER_TEMP/arm-linux/arm-linux.tar.gz"

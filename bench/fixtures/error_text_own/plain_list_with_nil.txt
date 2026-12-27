@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In plain_list_with_nil.iyi:7:50
+
+ 7 | read = -> { [x, nil].each { |word| puts word.upcase } }
+                                                  ^-----
+Error: undefined method 'upcase' for Nil (compile-time type is (String | Nil))
+
+word can be nil here: narrow it first (`if word`) or give the nil an answer (`word || default`)
+status 1

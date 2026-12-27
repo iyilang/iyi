@@ -6731,7 +6731,7 @@ mutate_compiler_source "a block a list keeps is held to be gone" \
   -- check_port_fn passing_blocks_port
 mutate_compiler_source "a closure's read of a late nil is told as any" \
   "$REPO/src/compiler/semantic/error_report.iyi" \
-  '      return "#{lead}#{late_sentence(node)}" if late_member?(node, "Nil")' \
+  '    return "#{lead}#{late_sentence(late)}" if late' \
   '' \
   -- check_port_fn late_closure_reads_port
 # Nor has that of a proc literal.

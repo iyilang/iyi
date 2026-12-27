@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In late_through_block.iyi:7:76
+
+ 7 | read = -> { [1, 2].map { |n| x }.each_with_index { |word, i| puts word.upcase, i } }
+                                                                            ^-----
+Error: undefined method 'upcase' for Nil (compile-time type is (String | Nil))
+
+x can be nil here: the closure reads it when it runs, and it is assigned again after the closure is made. Make the closure in a def that takes `x`, which nothing assigns again there. A copy (`value = x`) before the closure does too, but not in a `while` or `until`: its turns share one `value`, and every closure would read the last one's. In a `loop do` each turn has its own
+status 1

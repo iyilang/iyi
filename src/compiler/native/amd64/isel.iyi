@@ -1496,6 +1496,21 @@ class X64Isel
     symbol_index(g.name)
   end
 
+  # The global an access through `pointer` names itself and how far into it the access goes: a field of a constant struct, or an element
+  # at a constant index, is `sym + off(%rip)` as the global's first word is `sym(%rip)`.
+  def direct_place(pointer : Value) : {Int32, Int64}?
+    unless pointer.is_a?(Inst) && @deferred[pointer]? == DeferredKind::Address
+      sym = direct_global(pointer)
+      return sym.nil? ? nil : {sym.as(Int32), 0_i64}
+    end
+    gep = pointer.as(Inst)
+    sym = direct_global(gep.args[0])
+    return nil if sym.nil?
+    offset = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan).const_off
+    return nil unless offset >= 0_i64 && offset < @layout.alloc_size(gep.args[0].as(Global).value_type) # direct-inside
+    {sym.as(Int32), offset}
+  end
+
   # Whether a global is C's in another image of a Windows program: its symbol is the import table's slot for it.
   def imported_data?(g : Global) : Bool
     g.dll_import && g.initializer.nil?
@@ -1593,7 +1608,8 @@ class X64Isel
       bind_result(i, regs)
       return
     end
-    folded = folded_address(i.args[0])
+    direct = direct_place(i.args[0])
+    folded = direct.nil? ? folded_address(i.args[0]) : nil
     unless folded.nil?
       a = folded.as(FoldedAddress)
       regs = [] of Int32
@@ -1607,8 +1623,7 @@ class X64Isel
       bind_result(i, regs)
       return
     end
-    sym = direct_global(i.args[0])
-    found = sym.nil? ? load_base(i) : Operand.new(OperandKind::Physical, 0)
+    found = direct.nil? ? load_base(i) : Operand.new(OperandKind::Physical, 0)
     return if found.nil?
     base = found.as(Operand)
     regs = [] of Int32
@@ -1617,10 +1632,10 @@ class X64Isel
         fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
         return
       end
-      if sym.nil?
-        regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
+      if place = direct
+        regs << load_leaf_sym(place[0], place[1] + l[0], l[1], @zero_loads.has_key?(i)) # rip-relative-load-fold
       else
-        regs << load_leaf_sym(sym.as(Int32), l[0], l[1], @zero_loads.has_key?(i)) # rip-relative-load-fold
+        regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
       end
     end
     bind_result(i, regs)
@@ -1652,8 +1667,8 @@ class X64Isel
       end
       return
     end
-    sym = direct_global(i.args[1])
-    if !sym.nil? && store_immediate(i.args[0]).nil?
+    direct = direct_place(i.args[1])
+    if direct && store_immediate(i.args[0]).nil?
       # A store to a global of this program names its symbol: no address register. A constant goes the other way, as the
       # instruction's immediate beside an address.
       value = i.args[0]
@@ -1667,7 +1682,7 @@ class X64Isel
           fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
-        store_leaf_sym(vals[k], sym.as(Int32), flat[k][0], lt) # rip-relative-store-fold
+        store_leaf_sym(vals[k], direct[0], direct[1] + flat[k][0], lt) # rip-relative-store-fold
         k = k + 1
       end
       return

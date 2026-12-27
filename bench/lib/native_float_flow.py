@@ -14,7 +14,9 @@ import struct
 
 import native_code_flow as code
 
-HEADER, OUTSIDE = code.HEADER, code.OUTSIDE
+HEADER, OUTSIDE = code.HEADER + """%F = type { double, float, [5 x double], [6 x float] }
+@shared = internal global %F zeroinitializer, align 8
+""", code.OUTSIDE
 for_target, sources = code.for_target, code.sources
 ORDERS = ["oeq", "ogt", "oge", "olt", "ole", "one", "ord", "ueq", "ugt", "uge", "ult", "ule", "une", "uno"]
 WIDE = {"double": (52, 1023, 64), "float": (23, 127, 32)}  # bits of the fraction, the exponent of 1.0, bits of the whole
@@ -89,9 +91,11 @@ class FloatFunction(code.Function):
             return self.pin(kind, self.make(f"intrinsic llvm.sqrt.f{WIDE[kind][2]}({kind} {self.fp(kind, depth - 1)})"))
         if roll < .9:
             return self.make(f"intrinsic llvm.fabs.f{WIDE[kind][2]}({kind} {self.fp(kind, depth - 1)})")
-        if roll < .92:
+        if roll < .915:
+            return self.make(f"load {kind}, ptr {self.place(kind)}, align {WIDE[kind][2] // 8}")
+        if roll < .925:
             return self.make(f"intrinsic llvm.copysign.f{WIDE[kind][2]}({kind} {self.fp(kind, depth - 1)}, {kind} {self.fp(kind, depth - 1)})")
-        if roll < .95:
+        if roll < .955:
             return self.make(f"fneg {kind} {self.fp(kind, depth - 1)}")
         return self.make(f"select i1 {self.truth()}, {kind} {self.fp(kind, depth - 1)}, {kind} {self.fp(kind, depth - 1)}")
 
@@ -131,6 +135,9 @@ class FloatFunction(code.Function):
     def place(self, kind, at=None):
         """The address of a number in the block: at a constant distance, or by an index."""
         rng, size = self.rng, WIDE[kind][2] // 8
+        if at is None and rng.random() < .15:  # a field of a global
+            field = rng.choice([("i32 0",), ("i32 2", f"i64 {rng.randrange(5)}")] if kind == "double" else [("i32 1",), ("i32 3", f"i64 {rng.randrange(6)}")])
+            return self.make(f"getelementptr inbounds %F, ptr @shared, i32 0, {', '.join(field)}")
         if at is None and rng.random() < .4:
             return self.make(f"getelementptr inbounds {kind}, ptr %m, i64 {rng.randrange(code.BLOCK // size)}")
         index = self.make(f"and i64 {at or self.integer(64, 0)}, {code.BLOCK // size - 1}")
@@ -174,9 +181,26 @@ class FloatFunction(code.Function):
             self.start(on)
         if rng.random() < .2:
             self.called()
+        if rng.random() < .3:
+            self.carried()
         self.emit(f"store i64 {self.make(f'add i64 {i}, 1')}, ptr {counter}, align 8")
         self.jump(head)
         self.start(out)
+
+    def carried(self):
+        """A float kept as the word a union has for it, and read again: by itself, or as the integer it is not."""
+        rng = self.rng
+        name, kind = rng.choice(self.words)
+        word = f"i{WIDE[kind][2]}"
+        size = WIDE[kind][2] // 8
+        if rng.random() < .55:
+            v = self.make(f"bitcast {kind} {self.fp(kind, 1)} to {word}") if rng.random() < .85 else rng.choice(["0", "0", self.variable(word)])
+            self.emit(f"store {word} {v}, ptr {name}, align {size}")
+        else:
+            v = self.make(f"load {word}, ptr {name}, align {size}")
+            if rng.random() < .1:
+                self.emit(f"store {word} {v}, ptr {self.slot(word)}, align {size}")
+            self.emit(f"store {kind} {self.make(f'bitcast {word} {v} to {kind}')}, ptr {self.slot(kind)}, align {size}")
 
     def called(self):
         made = self.make(f"call double (double, i64) @mixd(double {self.bounded(self.variable('double'))}, i64 {self.variable('i64')})")
@@ -191,9 +215,11 @@ class FloatFunction(code.Function):
         elif roll < .55:
             kind = rng.choice(["double", "float"])
             self.emit(f"store {kind} {self.fp(kind, 2)}, ptr {self.place(kind)}, align {WIDE[kind][2] // 8}")
-        elif roll < .62:
+        elif roll < .6:
             self.called()
-        elif roll < .74:
+        elif roll < .7:
+            self.carried()
+        elif roll < .8:
             self.walk()
         else:
             yes, no, out = self.label(), self.label(), self.label()
@@ -224,6 +250,9 @@ class FloatFunction(code.Function):
             self.emit(f"store {kind} {v}, ptr {name}, align {size}")
         for name in self.flags:
             self.emit(f"store i1 {self.make(f'icmp slt i32 %d, {rng.randint(-5, 20)}')}, ptr {name}, align 1")
+        self.words = [(self.own_slot("i64"), "double"), (self.own_slot("i64"), "double"), (self.own_slot("i32"), "float")]
+        for name, kind in self.words:
+            self.emit(f"store i{WIDE[kind][2]} 0, ptr {name}, align {WIDE[kind][2] // 8}")
         while self.budget > 0:
             self.statement(0)
         total = self.variable("i64")

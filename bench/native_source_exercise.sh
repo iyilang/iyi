@@ -498,7 +498,8 @@ else
 fi
 
 # (e) the PE import table loses malloc: cg_classes allocates its objects through C's malloc, which a Windows program
-# imports from ucrtbase.dll, so its link must be refused by that name where it built and ran equal to the hosted build.
+# imports from ucrtbase.dll, so the own linker must leave its link to Microsoft's by that name where it built and ran equal
+# to the hosted build. Microsoft's linker then finds no entry point (no prelude names a C runtime).
 check_malloc_import() {
   [ -f "$WORK/nat/cg_classes$EXE" ] || { echo "INVALID: cg_classes did not build natively before the mutation"; return 2; }
   compare_run "$WORK/ref/cg_classes$EXE" "$WORK/nat/cg_classes$EXE" "native" "cg_classes" >/dev/null || { echo "INVALID: cg_classes did not run equal before the mutation"; return 2; }
@@ -513,7 +514,7 @@ check_malloc_import() {
     echo "INVALID: the mutant built cg_classes, and it did not run equal"; return 2
   fi
   if [ "$rc" = 1 ] && [ ! -e "$WORK/mut-e-exe$EXE" ] &&
-     grep -q '^iyi-compile-native: link: undefined symbol malloc, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor' "$WORK/mut-e.run.log"; then
+     grep -q '^iyi-compile-native: link: the program calls malloc, which no library this compiler links itself has, ' "$WORK/mut-e.run.log"; then
     echo "decisive: the link of cg_classes is refused for malloc"
     return 1
   fi

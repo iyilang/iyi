@@ -997,6 +997,10 @@ imported_class_var_port() {
 lib_intrinsics_port() {
   prelude_port lib_intrinsics "$REPO/bench/fixtures/compile_lib_intrinsics" main.iyi
 }
+# An object given to C, as an argument or as a struct's field, is what its `to_unsafe` returns.
+c_conversion_port() {
+  prelude_port c_conversion "$REPO/bench/fixtures/compile_c_conversion" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3083,6 +3087,15 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped c_conversion "$REPO/bench/fixtures/compile_c_conversion" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_conversion.txt")" = "$(printf '0\n2\n3\n4\n2\n5\n6\n4\n8\n11\n0\n14\n-4\n-3\n-5\nString\n0\nfalse')" ] \
+   && c_conversion_port; then
+  echo "  compile_c_conversion: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_conversion.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_c_conversion diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_print_expression.txt")" = "$(printf '1\n[3]\n[3, 3]\n[4, 4]\ntrue\ncase x\nwhen 1, 2\n  foo\nwhen Int32\n  a = 1\nelse\n  3\nend\ncase y\nin Int32\n  3\nin String\n  4\nend\nselect\nwhen a = ch.receive\n  b\nelse\n  d\nend\nwhile x\n  a = a + 1\nend\n\nx.nil?\nx.responds_to?(:foo)\na = b || (\n  3\n)\nx && (return 3)\nx ? (return) : 3')" ] \
    && print_expression_port; then
@@ -3514,7 +3527,7 @@ rm -f "$WORK/why"
 if [ "$HOST_OS" = windows ]; then
   host_limited "selfhost_compile: compile_lib_varargs calls snprintf, which the native linker's import table does not list"
 elif prelude_shipped lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt")" = "$(printf '1.500\n-2.250\n-3\n200\n-300\n60000\n-70000\n4000000000\n-5000000000\n1\n0\nx\n200\n0\n-1 0.5 255 1.5 -2 2.5 65535 3.5 1')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt")" = "$(printf '1.500\n-2.250\n-3\n200\n-300\n60000\n-70000\n4000000000\n-5000000000\n1\n0\nx\n200\n0\n-1 0.5 255 1.5 -2 2.5 65535 3.5 1\n3\n4\n2.5')" ] \
    && lib_varargs_port; then
   echo "  compile_lib_varargs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt" | tr '\n' ' '))"
 else
@@ -6533,6 +6546,16 @@ mutate_compiler_source "the pair an overflow intrinsic gives is not stored into 
   $'    store_aligned(low, low.builder.extract_value(pair, i), field)\n' \
   '' \
   -- check_port_fn lib_intrinsics_port
+mutate_compiler_source "an object given to a C struct's field is stored as it is" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    if converted = low.analysed.expansions[target.body]?' \
+  '    if false && (converted = low.analysed.expansions[target.body]?)' \
+  -- check_port_fn c_conversion_port
+mutate_compiler_source "a generic object given to C has no to_unsafe" \
+  "$REPO/src/compiler/semantic/lib_call.iyi" \
+  $'    type = type.generic_type if type.is_a?(GenericInstanceType)\n' \
+  '' \
+  -- check_port_fn c_conversion_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

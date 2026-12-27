@@ -4182,10 +4182,10 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Hosted visit_struct_or_union_set (main_visitor.cr 3080-3120): the primitive has the
-  # type of `value`, which must be the field's type or convert to it implicitly in C
-  # (nil to a pointer, a pointer to a void pointer). The numeric, to_unsafe and proc
-  # conversions are not ported and are refused by name.
+  # Hosted visit_struct_or_union_set (main_visitor.cr 3091-3127): the primitive has the type of `value`, which must be
+  # the field's, convert to it as C's do (nil to a pointer or a proc, a pointer to a void pointer, a proc to one that
+  # answers nothing), or have a `to_unsafe` that answers the field's: the setter then stores what that call answers
+  # (*@expansions*, primitives.iyi). A number converts by no method: iyi has no `to_u8!`.
   def visit_struct_or_union_set(node : Primitive) : Bool
     scope = @scope
     value = @vars["value"]?
@@ -4196,26 +4196,17 @@ pub class MainVisitor < TypeNodeHost
     return refuse(node, "BUG: C struct field @#{field_name} is not declared") if ivar.nil?
     expected = ivar.as(MetaTypeVar).type
     actual = value.as(Type)
-    nil_to_pointer = actual == @program.nil_type && expected.is_a?(PointerInstanceType)
-    to_void_pointer = actual.is_a?(PointerInstanceType) && expected.is_a?(PointerInstanceType) && expected.as(PointerInstanceType).element_type.is_a?(VoidType)
-    if actual != expected && !nil_to_pointer && !to_void_pointer
-      # Hosted converts a number by calling `to_<kind>!` on it and any other value by its `to_unsafe`; with neither it
-      # refuses the assignment (Conversions.numeric_argument, Conversions.to_unsafe). Only those two conversions are
-      # not ported.
-      numeric = LibCall.numeric_conversion?(@program, actual, expected)
-      unsafe = LibCall.to_unsafe_target(actual, type_node_system(@program))
-      if numeric != true && unsafe.nil?
+    unless actual == expected || LibCall.implicitly_converted(actual, expected)
+      unless LibCall.answers_to_unsafe?(actual)
         return refuse(node, ErrorSites.at_place ivar.as(MetaTypeVar).location, "field '#{field_name}' of #{scope.as(NonGenericClassType).type_desc} #{scope.as(NonGenericClassType).to_s} has type #{expected.to_s}, not #{actual.to_s}")
       end
-      if numeric != true && (target = unsafe) && target.error.nil?
-        if returned = target.declared_return
-          if returned.as(Type) != expected
-            # Hosted Conversions.to_unsafe: the converted value must be the field's type.
-            return refuse(node, "invoked 'to_unsafe' to convert from #{actual.to_s} to #{expected.to_s}, but got #{returned.as(Type).to_s}")
-          end
-        end
-      end
-      return refuse(node, "assigning #{actual.full_name} to C struct field '#{field_name}' of #{expected.full_name} (conversion not ported, hosted visit_struct_or_union_set)")
+      converted = Call.new(Var.new("value").at(node), "to_unsafe").at(node)
+      converted.accept(self)
+      returned = child_type(converted)
+      return false if returned.nil?
+      # Hosted Conversions.to_unsafe: the converted value must be the field's type.
+      return refuse(node, "invoked 'to_unsafe' to convert from #{actual.to_s} to #{expected.to_s}, but got #{returned.to_s}") if returned != expected
+      @expansions[node] = converted
     end
     set_type(node, actual)
     false
@@ -14179,7 +14170,7 @@ pub class MainVisitor < TypeNodeHost
         args << LibCallArgument.new(na.value, type_of?(na.value), na.name, na)
       end
     end
-    target = LibCall.recalculate(lib_type, @program, type_node_system(@program), node.name, args)
+    target = LibCall.recalculate(lib_type, @program, type_node_system(@program), node.name, args, self)
     note_c_call(node, target)
     record_lib_call(node, target)
   end
@@ -14295,9 +14286,12 @@ pub class MainVisitor < TypeNodeHost
       u = 0
       while u < target.to_unsafe_index.size
         position = target.to_unsafe_index[u]
-        original = target.arg_nodes[position]
-        converted = Call.new(original.clone, "to_unsafe").at(original)
-        converted.accept(self)
+        converted = target.to_unsafe_call[u]
+        if converted.nil?
+          original = target.arg_nodes[position]
+          converted = Call.new(original.clone, "to_unsafe").at(original)
+          converted.accept(self)
+        end
         return false if child_type(converted).nil?
         target.arg_nodes[position] = converted
         u += 1

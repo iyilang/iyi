@@ -94,7 +94,22 @@ echo "== 6. The questions that need every file of a workspace"
 workspace() {
   "$PY" "$REPO/bench/lsp_workspace.py" "$@"
 }
-(unset IYI_PATH; workspace "$WORK/instP/bin/iyi") || status=1
+(unset IYI_PATH; workspace "$WORK/instP/bin/iyi" everywhere held stale renames) || status=1
+# How much a quiet server gives back is asked of the compiler as it ships, built by itself: on Windows the build of the one written
+# in Crystal keeps 100 of 140 MB, its own 40 to 72.
+own_build() { # own_build PROGRAM INSTALL
+  if ! "$WORK/instP/bin/iyi$EXE" build -o "$1" "$(native_path "$ENTRY")" >"$1.log" 2>&1; then
+    tail -20 "$1.log"
+    return 1
+  fi
+  install_iyi "$2" "$1"
+}
+if own_build "$WORK/own$EXE" "$WORK/instS"; then
+  (unset IYI_PATH; workspace "$WORK/instS/bin/iyi" rest) || status=1
+else
+  echo "  FAILED: stage one did not build itself"
+  status=1
+fi
 
 echo
 echo "== 7. Mutation proofs"
@@ -120,6 +135,12 @@ renames_right() {
   mutant || return 2
   renames "$WORK/instM"
 }
+# rests: the check `rest` of a stage one the good one builds from the source as it stands.
+rests() (
+  own_build "$WORK/own-mutant$EXE" "$WORK/instM" || { echo "  INVALID MUTANT: stage one did not build"; exit 2; }
+  unset IYI_PATH
+  workspace "$WORK/instM/bin/iyi" rest
+)
 # works CHECK...: those of bench/lsp_workspace.py.
 works() (
   mutant || exit 2
@@ -247,7 +268,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a quiet client's programs stay" "$LSP/programs.iyi" \
   '    drop(true)' \
   '    release' \
-  -- works rest || status=1
+  -- rests || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a def the language calls by its name is given another" "$LSP/edits.iyi" \

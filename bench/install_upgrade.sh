@@ -233,6 +233,21 @@ else
        "$(tail -n 2 "$work/hello.log" | tr '\n' ' ' | cut -c1-120)"
 fi
 
+# The compiler built on Crystal compiles `--debug`, and `cc` links it. Objects
+# made for a newer macOS than `cc` links for are one linker warning each, 49
+# for this program, and only a build without the deployment target shows it.
+if [ "$(uname -s)" = Darwin ]; then
+  if env -u IYI_PATH -u CRYSTAL_PATH -u MACOSX_DEPLOYMENT_TARGET -u SDKROOT \
+       "$prefix/bin/iyi" build --debug -o "$work/debugged" \
+       "$prefix/share/iyi/samples/hello.iyi" > "$work/debug.log" 2>&1 &&
+     ! grep -q 'warning' "$work/debug.log"; then
+    step "the compiler built on Crystal links without a warning" "ok" "--debug"
+  else
+    step "the compiler built on Crystal links without a warning" "FAIL" \
+         "$(grep -c 'warning' "$work/debug.log") warning(s): $(tail -n 1 "$work/debug.log" | cut -c1-140)"
+  fi
+fi
+
 # A manifest is what makes the removal exact rather than a directory
 # wipe: the prefix is shared with whatever else lives under it.
 owned=0

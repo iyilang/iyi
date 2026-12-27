@@ -718,6 +718,11 @@
   compiler).** With `include Has(Int32)` and `include Has(String)`, a def of
   `Has(T)` that took an `Int32` read `T` as `String`: `y.is_a?(T)`,
   `sizeof(T)` and `typeof([] of T)` were of the wrong type.
+- **What a class extends is read at the arguments of that class (self-hosted
+  compiler).** With `class Base(T)`, `extend Maker(T)` in it and
+  `class Down(T) < Base(Array(T))`, `Down(Int32).take([1])` read `Maker`'s `T`
+  as `Int32`. An `extend` written a second time counted as another one, and
+  what a generic module extends was not found.
 - **What an exported type includes is kept in its module's artifact
   (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
   in a body of the module was false for a class that includes `Worded`, and a

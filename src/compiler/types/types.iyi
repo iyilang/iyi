@@ -831,6 +831,9 @@ end
 pub class GenericModuleInstanceMetaclassType < MetaclassType
   def initialize(program : SemanticProgram, instance_type : GenericModuleInstanceType)
     super(program, instance_type.namespace, "#{instance_type.name}:Class", instance_type)
+    # As a generic class's instance: what the generic extends is reached through the generic's metaclass.
+    parents.clear
+    parents << instance_type.generic_type.as(ModuleType).metaclass
   end
 
   def generic_instance_type : GenericModuleInstanceType

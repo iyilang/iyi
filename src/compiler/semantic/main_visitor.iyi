@@ -9977,7 +9977,7 @@ pub class MainVisitor < TypeNodeHost
       return cached
     end
     levels = [] of Type
-    collect_arm_levels(actual, name, walk, levels, Set(UInt64).new)
+    collect_arm_levels(actual, name, walk, levels, Set(UInt64).new, actual.is_a?(MetaclassType) ? actual.instance_type.devirtualize : nil)
     declared = [] of Type
     levels.each do |level|
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
@@ -9993,7 +9993,9 @@ pub class MainVisitor < TypeNodeHost
   # each owner so cover and module stopping happen at the same boundaries.
   # A generic instance metaclass can have the same printed name as its
   # generic metaclass parent; both levels still need to be visited.
-  def collect_arm_levels(type : Type, name : String, walk : ArmWalk, levels : Array(Type), visited : Set(UInt64)) : Nil
+  # *holder* is the class, at its arguments below the receiver, whose class object *type* is: what it extends is read at
+  # those (hosted GenericClassInstanceMetaclassType#parents).
+  def collect_arm_levels(type : Type, name : String, walk : ArmWalk, levels : Array(Type), visited : Set(UInt64), holder : Type?) : Nil
     actual = type
     actual = actual.as(VirtualType).base_type if actual.is_a?(VirtualType)
     declaring = actual.is_a?(GenericInstanceType) ? actual.as(GenericInstanceType).generic_type : actual
@@ -10007,13 +10009,18 @@ pub class MainVisitor < TypeNodeHost
     if walk == ArmWalk::Modules
       parents.each do |parent|
         break unless parent.is_a?(NonGenericModuleType) || parent.is_a?(GenericModuleType) || parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType) || parent.is_a?(TraitType)
-        collect_arm_levels(parent, name, walk, levels, visited)
+        collect_arm_levels(ArgRestriction.at_holder(parent, holder), name, walk, levels, visited, nil)
       end
     else
       # Hosted method_lookup.cr lookup_matches: a `new` is not looked up above the first parent that defines one.
       is_new = name == "new" && !MethodLookup.instance_module(mod).nil?
       parents.each do |parent|
-        collect_arm_levels(parent, name, walk, levels, visited)
+        if parent.is_a?(MetaclassType)
+          above = actual.is_a?(MetaclassType) && actual.instance_type.is_a?(GenericInstanceType) ? holder : ArgRestriction.superclass_of(holder)
+          collect_arm_levels(parent, name, walk, levels, visited, above)
+        else
+          collect_arm_levels(ArgRestriction.at_holder(parent, holder), name, walk, levels, visited, nil)
+        end
         break if is_new && parent.is_a?(ModuleType) && MethodLookup.own_defs(parent.as(ModuleType), name)
       end
     end
@@ -10337,10 +10344,8 @@ pub class MainVisitor < TypeNodeHost
         match_owner = level if level.is_a?(GenericTraitInstanceType) || level.is_a?(GenericModuleInstanceType)
         if owner.is_a?(MetaclassType)
           # A class method of a generic module the class extends reads the module's own parameters: of the one it was found
-          # in, with the arguments of a generic class's instance put in.
-          if level.is_a?(GenericModuleInstanceType)
-            match_owner = ArgRestriction.at_holder(level, owner)
-          elsif defining.is_a?(GenericModuleType) && (extended = ArgRestriction.extended_instance(owner, defining))
+          # in.
+          if !level.is_a?(GenericModuleInstanceType) && defining.is_a?(GenericModuleType) && (extended = ArgRestriction.extended_instance(owner, defining))
             match_owner = extended
           end
         end

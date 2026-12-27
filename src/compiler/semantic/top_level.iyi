@@ -13381,18 +13381,22 @@ pub class TopLevelVisitor < Visitor
 
     # Hosted ModuleType#include skips an instance the type includes already; the generic is held alone here, so an
     # instance written the same twice is the same instance.
-    ancestors = @current_type.parents.dup
-    own_names = @current_type.types.keys
-    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)
-    unless repeated
-      @current_type.include(type)
-      if node.name.is_a?(Generic) && @program.merge_hook.nil?
-        @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
-        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)
-      end
-    end
+    include_once(@current_type, type, node.name, node)
     run_module_hooks(node.name, type, "included", node)
     false
+  end
+
+  # *type* among the parents of *owner*, the class or its metaclass, unless the same instance is there.
+  private def include_once(owner : ModuleType, type : Type, written : ASTNode, node : ASTNode) : Nil
+    ancestors = owner.parents.dup
+    own_names = owner.types.keys
+    generic = @program.merge_hook.nil? ? written.as?(Generic) : nil
+    return nil if generic && @program.repeated_generic_include?(owner, generic, type, ancestors, own_names)
+    owner.include(type)
+    return nil if generic.nil?
+    @program.pending_generic_includes << PendingGenericInclude.new(owner, generic, type, @program.current_imports, ancestors, own_names)
+    type.include_log << GenericInclude.new(owner, node.location) if type.is_a?(GenericModuleType)
+    nil
   end
 
   def visit(node : Extend) : Bool
@@ -13411,16 +13415,9 @@ pub class TopLevelVisitor < Visitor
     @program.refuse_bare_generic_module(node, node.name, type, @current_type)
 
     # The program is its own metaclass (hosted Program#metaclass): its functions are called on no receiver.
-    meta = @current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass
-    ancestors = meta.parents.dup
-    own_names = meta.types.keys
-    meta.include(type)
     # As for an include: `extend Source(Int32)` binds T to Int32 for the metaclass
     # (hosted includes the instance), once a type system can make the instance.
-    if node.name.is_a?(Generic) && @program.merge_hook.nil?
-      @program.pending_generic_includes << PendingGenericInclude.new(meta, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
-      type.as(GenericModuleType).include_log << GenericInclude.new(meta, node.location) if type.is_a?(GenericModuleType)
-    end
+    include_once(@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass, type, node.name, node)
     run_module_hooks(node.name, type, "extended", node)
     false
   end

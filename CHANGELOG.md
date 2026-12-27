@@ -640,6 +640,12 @@
 - **A method may `yield` to one block with several scopes when no call of
   the block is a scope's** (self-hosted compiler). Where one is, the refusal
   says to yield the scope as a parameter.
+- **`TypeNode#superclass`, `type_vars` and `instance_vars` answer for more
+  types, and `includers` in the order written (self-hosted compiler).** A
+  superclass that is a generic instance and the variables of a module that
+  has none were refused, and the types that include `Source(Int32)` were
+  listed the last one first, or left out where they are instances of a
+  generic class: those are refused by name.
 
 ### Removed
 

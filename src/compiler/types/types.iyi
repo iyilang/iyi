@@ -415,6 +415,10 @@ pub class GenericClassInstanceType < GenericInstanceType
     fresh
   end
 
+  def includes_instance?(mod : Type) : Bool
+    parents.any? { |parent| parent.object_id == mod.object_id }
+  end
+
   def initialize(program : SemanticProgram, generic_type : Type, type_vars : Hash(String, Type), type_args : Array(Type), @superclass : Type? = nil)
     super(program, generic_type, type_vars, type_args)
     @subclasses = [] of Type

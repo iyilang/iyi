@@ -359,6 +359,11 @@ pub abstract class Type
     [] of Type
   end
 
+  # Whether this instance of a generic class includes *mod*, an instance of a generic module, itself.
+  def includes_instance?(mod : Type) : Bool
+    false
+  end
+
   # Hosted `raw_including_types` of a module: the types that include it, in order.
   def macro_includers : Array(Type)
     [] of Type
@@ -4691,6 +4696,18 @@ pub class MacroTypeLinks
     node
   end
 
+  # The type arguments of an instance (hosted TypeNode.type_vars, methods.cr:2602-2632); nil where one is a number.
+  private def self.argument_nodes(type : Type, generic : ModuleType) : Array(MacroMemberNode)?
+    members = [] of MacroMemberNode
+    RestrictionResolver.generic_vars(generic).each do |name|
+      argument = type.type_var?(name)
+      return nil unless argument && argument.macro_answerable?
+      shape = node(argument, generic)
+      members << MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
+    end
+    members
+  end
+
   # *facts* of a type by name: what its methods, relatives and tables are when the macro asks (hosted TypeNode
   # methods read the type itself).
   def self.named(type : Type, facts : MacroTypeFacts) : MacroTypeFacts
@@ -4700,6 +4717,7 @@ pub class MacroTypeLinks
       return add(type, facts, holder)
     end
     if generic = type.generic_base.as?(ModuleType)
+      facts.type_var_lookup = -> : Array(MacroMemberNode)? { argument_nodes(type, generic) }
       facts.methods_lookup = ->(top_site : Bool) : Array(Def) { generic.macro_methods(top_site) }
     end
     add(type, facts)
@@ -4944,15 +4962,45 @@ pub class MacroTypeLinks
       return nil if MacroMethods.top_site? && !MacroMethods.all_declared? && (open.any? { |held| held.object_id == anchor.object_id } || reopened?(anchor))
       listed << member
     end
+    if (generic = type.generic_base) && generic.is_a?(GenericModuleType)
+      return nil if instance_includes?(generic, type)
+      listed = in_written_order(generic, listed)
+    end
     seen = visible_types(listed)
     return nil if seen.nil?
     type_nodes(seen, scope)
   end
 
+  # Whether an instance of a generic includes *mod*, an instance of *generic*: hosted lists it from the moment it is made, which
+  # is not known here, and `including_types` holds it only once its own modules have been asked for.
+  private def self.instance_includes?(generic : GenericModuleType, mod : Type) : Bool
+    generic.include_log.any? do |written|
+      owner = written.owner
+      next false unless owner.is_a?(GenericClassType)
+      owner.instantiated_types.any? { |made| made.includes_instance?(mod) }
+    end
+  end
+
+  # *types*, the includers of one instance of *generic*, in the order their includes are written (the program records them
+  # the last one first, as it resolves them).
+  private def self.in_written_order(generic : GenericModuleType, types : Array(Type)) : Array(Type)
+    ordered = [] of Type
+    generic.include_log.each do |written|
+      owner = written.owner
+      next if ordered.any? { |known| known.object_id == owner.object_id }
+      ordered << owner if types.any? { |type| type.object_id == owner.object_id }
+    end
+    ordered
+  end
+
   def self.superclass_node(type : Type, scope : ModuleType?) : ASTNode?
-    # A superclass written as a generic instance is held here as its generic, which hosted prints with its arguments.
-    if type.is_a?(ClassType) && type.as(ClassType).superclass_node
-      return nil
+    if type.is_a?(ClassType) && (written = type.superclass_node) && (sc = type.superclass)
+      return node(sc, scope) if sc.generic_base
+      # Held as its generic until the program's types make the instance: the macro reads the instance as it is written.
+      return nil if type.is_a?(GenericClassType)
+      named = TypeNode.new(sc.to_s)
+      named.written = type.program.closed_names(written, type.superclass_scope || type.namespace || type.program, type, [] of AliasType)
+      return named
     end
     if sc = type.macro_superclass
       return nil if sc.is_a?(GenericClassType)

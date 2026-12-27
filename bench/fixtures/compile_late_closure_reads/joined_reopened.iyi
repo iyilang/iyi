@@ -1,0 +1,16 @@
+# A spawn of the program's own keeps its block.
+class IyiGroup
+  def spawn(late : Int32, &block : -> Nil) : Nil
+    KEPT << block
+  end
+end
+
+KEPT = [] of Proc(Nil)
+rows = ["one", "three"]
+while row = rows.shift?
+  group do |g|
+    g.spawn(1) { puts row.size }
+    nil
+  end
+end
+KEPT.each { |one| one.call }

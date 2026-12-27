@@ -1133,13 +1133,16 @@ late_closure_reads_port() {
 }
 # A block the standard library runs before the call returns reads what the loop's variable holds there, as the shipped build
 # says at both tiers. Any other block that may outlive its call reads every later value, and is refused for the nil.
+JOINED_REFUSED="joined_loop joined_after joined_again joined_before joined_outer joined_through joined_task joined_inside joined_changed joined_defer joined_reopened joined_handed"
 passing_blocks_port() {
   local dir="$REPO/bench/fixtures/compile_late_closure_reads" name
   prelude_shipped passing_blocks "$dir" passing.iyi || { set_why "the shipped compiler does not build or run passing.iyi"; return 1; }
   prelude_port passing_blocks "$dir" passing.iyi && prelude_port passing_blocks "$dir" passing.iyi --release || return 1
-  # Nor does a literal called where it is written.
+  # Nor is a task the group around it joins there once the turn ends, nor a literal called where it is written.
   prelude_shipped called_literals "$dir" called.iyi && prelude_port called_literals "$dir" called.iyi || return 1
-  for name in kept_own kept_shared kept_listed kept_union kept_inside kept_task called_inside called_answer called_other; do
+  prelude_shipped joined_tasks "$dir" joined.iyi || { set_why "the shipped compiler does not build or run joined.iyi"; return 1; }
+  prelude_port joined_tasks "$dir" joined.iyi && prelude_port joined_tasks "$dir" joined.iyi --release || return 1
+  for name in kept_own kept_shared kept_listed kept_union kept_inside kept_task $JOINED_REFUSED called_inside called_answer called_other; do
     printf '%s\n' "undefined method 'size' for Nil (compile-time type is (String | Nil))" > "$WORK/msg_cr_$name.txt"
     refusal_port "$name" "$dir" "$name.iyi" prelude || return 1
   done
@@ -2596,7 +2599,7 @@ else
 fi
 rm -f "$WORK/why"
 if passing_blocks_port; then
-  echo "  compile_late_closure_reads/passing: the port's stdout is the shipped build's at both tiers, and the six blocks and three literals that may be kept are refused ($(tr -d '\r' < "$WORK/out_iyi_passing_blocks.txt" | tr '\n' ' '))"
+  echo "  compile_late_closure_reads/passing: the port's stdout is the shipped build's at both tiers, the twelve tasks and three literals that may read a later value and the six blocks that may be kept are refused ($(tr -d '\r' < "$WORK/out_iyi_passing_blocks.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_late_closure_reads/passing: $(cat "$WORK/why" 2>/dev/null)"
   status=1
@@ -6823,18 +6826,18 @@ mutate_compiler_source "a closure reads what its variable held when it was made"
   -- check_port_fn late_closure_reads_port
 mutate_compiler_source "what a loop assigns above a closure in it does not come after the closure" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '    @closed || @order > made.order || repeats_with?(made, depth)' \
-  '    @closed || @order > made.order' \
+  '    @order > made.order || repeats_with?(made, depth)' \
+  '    @order > made.order' \
   -- check_port_fn late_closure_reads_port
 mutate_compiler_source "a block that is gone when its call returns reads what is assigned after it" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '    return @closed if made.passing' \
+  '    return false if made.passing' \
   '' \
   -- check_port_fn passing_blocks_port
 mutate_compiler_source "a program's own def is held not to keep its block" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '!place.nil? && ShareReach.std_place?(place.filename) && GivenBlock' \
-  '!place.nil? && GivenBlock' \
+  'std_def?(target) && GivenBlock' \
+  'GivenBlock' \
   -- check_port_fn passing_blocks_port
 mutate_compiler_source "a block the standard library keeps is held to be gone" \
   "$REPO/src/compiler/semantic/closures.iyi" \
@@ -6950,6 +6953,41 @@ mutate_compiler_source "any method of a literal calls it" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '(called = call.obj).is_a?(ProcLiteral) && call.name == "call"' \
   '(called = call.obj).is_a?(ProcLiteral)' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "what a group's own block writes while its task runs is not counted" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      return false unless region && region.inside?(joined)' \
+  '      return false' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "a loop around the group writes while its task runs" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      return false if (joined = made.joined) && region.object_id == joined.object_id' \
+  '' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "a task on the outer of two groups is gone with the inner" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '            joined = block if joined.nil? || joined.inside?(block)' \
+  '            joined = block' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "a closure a task makes is gone with the task" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  $'            kept = true\n' \
+  $'            nil\n' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "the name of a group is that group to the end of its block" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    writes.written?(group.name) ? nil : home.own_region' \
+  '    home.own_region' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "any spawn hands its block to the group" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  $'!targets.empty? && targets.all? { |target| std_def?(target) }\n    writes' \
+  $'!targets.empty?\n    writes' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "a group handed to a block is joined by that call" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '@groups.has_key?(block) && ' \
+  '' \
   -- check_port_fn passing_blocks_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \

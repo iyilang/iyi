@@ -1,0 +1,12 @@
+# The loop stands inside the group: its next turn writes while the task runs.
+def feed(rows : Array(String)) : String?
+  rows.shift?
+end
+
+rows = ["one", "three"]
+group do |g|
+  while row = feed(rows)
+    g.spawn { puts row.size }
+  end
+  nil
+end

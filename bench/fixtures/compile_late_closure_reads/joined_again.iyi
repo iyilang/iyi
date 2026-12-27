@@ -1,0 +1,16 @@
+# The next turn of a loop in the group's block spawns behind the write.
+def feed(rows : Array(String)) : String?
+  rows.shift?
+end
+
+rows = ["one", "three"]
+while row = feed(rows)
+  group do |g|
+    2.times do |i|
+      g.spawn { puts row.size }
+      while row = feed(rows)
+      end
+    end
+    nil
+  end
+end

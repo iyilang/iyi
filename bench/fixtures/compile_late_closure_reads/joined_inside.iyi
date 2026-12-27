@@ -1,0 +1,14 @@
+# A closure the task makes outlives it.
+def feed(rows : Array(String)) : String?
+  rows.shift?
+end
+
+rows = ["one", "three"]
+kept = [] of Proc(Nil)
+while row = feed(rows)
+  group do |g|
+    g.spawn { kept << -> { puts row.size }; nil }
+    nil
+  end
+end
+kept.each { |one| one.call }

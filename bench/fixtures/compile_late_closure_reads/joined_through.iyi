@@ -1,0 +1,15 @@
+# A task of the inner group spawns on the outer one.
+def feed(rows : Array(String)) : String?
+  rows.shift?
+end
+
+rows = ["one", "three"]
+group do |a|
+  while row = feed(rows)
+    group do |g|
+      g.spawn { a.spawn { puts row.size }; nil }
+      nil
+    end
+  end
+  nil
+end

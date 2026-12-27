@@ -5,7 +5,7 @@ import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{ProcInstanceType, VirtualType}
 import compiler/types/merge::{TypeMerge}
-import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/main_visitor::{DeclaredWrites, MainVisitor}
 import compiler/semantic/closured_hints::{ClosureAnalysis, ClosuredHints, LateHeld}
 import compiler/semantic/share_reach::{ShareReach}
 
@@ -57,22 +57,32 @@ pub class ClosureMoment
   getter closed : Bool
   # For a read, whether the closure is gone once the call that takes it returns (GivenBlock).
   getter passing : Bool
+  # For a read in a task, the block of the group that joins it: the task is gone once that block's call returns.
+  getter joined : ClosureRegion?
 
-  def initialize(@key : String?, @type : Type, @order : Int32, @region : ClosureRegion?, @closed : Bool, @closure : String? = nil, @passing : Bool = false)
+  def initialize(@key : String?, @type : Type, @order : Int32, @region : ClosureRegion?, @closed : Bool, @closure : String? = nil, @passing : Bool = false, @joined : ClosureRegion? = nil)
   end
 
   # Whether this write may run once *made*, a closure over the variable that lives in a frame *depth* deep, is made. While a
-  # call has a block that is gone when it returns, only a closure writes: the block itself, or another one a task runs.
+  # call has a block that is gone when it returns, only a closure writes: the block itself, or another one a task runs. While a
+  # group has a task, so does the group's own block.
   def after?(made : ClosureMoment, depth : Int32) : Bool
-    return @closed if made.passing
-    @closed || @order > made.order || repeats_with?(made, depth)
+    return true if @closed
+    return false if made.passing
+    if joined = made.joined
+      region = @region
+      return false unless region && region.inside?(joined)
+    end
+    @order > made.order || repeats_with?(made, depth)
   end
 
-  # Whether a loop or block in the variable's frame, *depth* deep or deeper, runs both again.
+  # Whether a loop or block in the variable's frame, *depth* deep or deeper, runs both again: before the group joins the task,
+  # one inside the group's block.
   private def repeats_with?(made : ClosureMoment, depth : Int32) : Bool
     around = made.region
     current = @region
     while around && (region = current)
+      return false if (joined = made.joined) && region.object_id == joined.object_id
       return true if region.depth >= depth && around.inside?(region)
       current = region.outer
     end
@@ -237,6 +247,8 @@ pub class ClosureFrame
   # For a proc literal or a kept block: when the walk met it, and the innermost loop or block around it (ClosureMoment).
   property made_order : Int32 = 0
   property made_region : ClosureRegion? = nil
+  # For a yielded block: itself as a region.
+  property own_region : ClosureRegion? = nil
   # Why the port refuses this frame's closures (see finish), or nil.
   getter refusal : String? = nil
 
@@ -703,6 +715,8 @@ pub class ClosureWalk < Visitor
     owner = closure_context(home.as(ClosureFrame))
     made : ClosureFrame? = nil
     passing : ClosureFrame? = nil
+    joined : ClosureRegion? = nil
+    kept = false
     current : ClosureFrame? = @frame
     while frame = current
       break if frame.node.node_id == owner.node.node_id
@@ -713,6 +727,12 @@ pub class ClosureWalk < Visitor
         else
           made = frame
           passing = nil
+          # Of two groups the one around the other joins last.
+          if block = @facts.joined_by?(frame)
+            joined = block if joined.nil? || joined.inside?(block)
+          else
+            kept = true
+          end
         end
       end
       current = frame.parent
@@ -721,7 +741,7 @@ pub class ClosureWalk < Visitor
     return if made.nil?
     closure = ClosuredHints.key(made.node, node.name)
     reads = binding.closure_reads || [] of ClosureMoment
-    reads << ClosureMoment.new(ClosuredHints.key(node, node.name), type, made.made_order, made.made_region, !@in_typeof, closure, !passing.nil? && made.node.node_id == passing.node.node_id)
+    reads << ClosureMoment.new(ClosuredHints.key(node, node.name), type, made.made_order, made.made_region, !@in_typeof, closure, !passing.nil? && made.node.node_id == passing.node.node_id, kept ? nil : joined)
     binding.closure_reads = reads
     nil
   end
@@ -1087,6 +1107,7 @@ pub class ClosureWalk < Visitor
       end
     end
     @facts.enter_region(@frame.depth)
+    frame.own_region = @facts.region
     frame.unpacked = node.unpacked_names if node.unpacks
     node.body.accept(ClosureWalk.new(@facts, @visitor, frame, false, true))
     @facts.leave_region
@@ -1312,8 +1333,9 @@ pub class ClosureFacts
     @order += 1
   end
 
-  # The call each captured block is given to, and what the defs asked so far do with theirs.
+  # The call each captured block is given to, the blocks of the `group`s, and what the defs asked so far do with theirs.
   @given : NodeMap(Call) = NodeMap(Call).new
+  @groups : NodeMap(Bool) = NodeMap(Bool).new
   @passing : NodeMap(Bool) = NodeMap(Bool).new
 
   def note_given(call : Call) : Nil
@@ -1321,6 +1343,8 @@ pub class ClosureFacts
       @given[literal.def] = call
     elsif (called = call.obj).is_a?(ProcLiteral) && call.name == "call"
       @given[called.def] = call
+    elsif block && call.name == "group" && called.nil?
+      @groups[block] = true
     end
     nil
   end
@@ -1336,11 +1360,30 @@ pub class ClosureFacts
     !targets.empty? && targets.all? { |target| passes?(target) }
   end
 
+  # The block of the `group` (a reserved name) that joins the task *frame* is the block of: `group do |g|; g.spawn { .. }; end`.
+  # The call does not return, whichever way the block ends, before each task has (IyiGroup#join): on a task's `exit` it does
+  # not return at all.
+  def joined_by?(frame : ClosureFrame) : ClosureRegion?
+    call = @given[frame.node]?
+    return nil if call.nil? || !(group = call.obj).is_a?(Var)
+    return nil if (binding = frame.resolve?(group.name)).nil? || (home = binding.home).nil?
+    return nil unless (block = home.node).is_a?(Block) && block.args.size == 1 && block.args[0].name == group.name
+    targets = GivenBlock.targets(@visitor, call)
+    return nil unless @groups.has_key?(block) && call.name.starts_with?("spawn") && !targets.empty? && targets.all? { |target| std_def?(target) }
+    writes = DeclaredWrites.new
+    block.body.accept(writes)
+    writes.written?(group.name) ? nil : home.own_region
+  end
+
+  private def std_def?(target : Def) : Bool
+    place = target.location
+    !place.nil? && ShareReach.std_place?(place.filename)
+  end
+
   private def passes?(target : Def) : Bool
     known = @passing[target]?
     return known unless known.nil?
-    place = target.location
-    @passing[target] = !place.nil? && ShareReach.std_place?(place.filename) && GivenBlock.passes?(@visitor, target)
+    @passing[target] = std_def?(target) && GivenBlock.passes?(@visitor, target)
   end
 
   def enter_region(depth : Int32) : Nil

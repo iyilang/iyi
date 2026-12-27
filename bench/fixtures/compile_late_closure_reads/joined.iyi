@@ -1,0 +1,83 @@
+# A task is gone when the group that joins it returns, however its block ends, and a literal called where it is written when the
+# call does: they read what the loop's variable holds there.
+import std/mutex::{Mutex}
+
+def feed(rows : Array(String)) : String?
+  rows.shift?
+end
+
+def lines : Array(String)
+  ["one", "three", "seven77"]
+end
+
+def joined(rows : Array(String)) : Nil
+  sizes = Mutex.new { [] of Int32 }
+  while row = feed(rows)
+    group do |g|
+      g.spawn { sleep 2; puts row.size }
+      2.times { |i| g.spawn { sizes.lock { |list| list << row.size + i } } }
+      g.spawn { g.spawn { puts row.upcase }; nil }
+      nil
+    end
+  end
+  puts sizes.get { |list| list.sum }
+end
+
+def left(rows : Array(String), seen : Array(String)) : Int32
+  while row = feed(rows)
+    group do |g|
+      g.spawn { sleep 1; seen << "a#{row.size}" }
+      next if row.size == 3
+      g.spawn { sleep 1; seen << "b#{row.size}" }
+      break if row.size == 5
+      nil
+    end
+    group do |g|
+      g.spawn { sleep 1; seen << "c#{row.size}" }
+      return row.size if row.size > 5
+      nil
+    end
+  end
+  0
+end
+
+def nested(rows : Array(String)) : Nil
+  while row = feed(rows)
+    group do |a|
+      group do |b|
+        b.spawn { a.spawn { sleep 1; puts row.size }; nil }
+        nil
+      end
+      nil
+    end
+  end
+end
+
+def numbers : Nil
+  jobs = Channel(Int32).new(4)
+  3.times { |i| jobs.send i * 10 }
+  jobs.close
+  while (job = jobs.receive).is_a?(Int32)
+    group do |g|
+      t = g.spawn { sleep 1; job + 1 }
+      u = g.spawn(unit: :new) { 7 }
+      puts t.value, u.value
+      nil
+    end
+  end
+end
+
+def literal(rows : Array(String)) : Nil
+  while row = feed(rows)
+    puts -> { row.size }.call
+    puts ->(n : Int32) { row.size + n }.call(1)
+    -> { [1].each { |i| puts row.upcase } }.call
+  end
+end
+
+joined lines
+seen = [] of String
+puts left(lines, seen), seen.sorted.join(" ")
+nested lines
+numbers
+literal lines

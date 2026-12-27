@@ -1,0 +1,13 @@
+# Another task writes.
+def feed(rows : Array(String)) : String?
+  rows.shift?
+end
+
+rows = ["one", "three"]
+while row = feed(rows)
+  group do |g|
+    g.spawn { sleep 1; row = nil }
+    g.spawn { sleep 5; puts row.size }
+    nil
+  end
+end

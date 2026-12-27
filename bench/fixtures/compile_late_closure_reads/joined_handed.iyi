@@ -1,0 +1,15 @@
+# The block is given a group its call does not join.
+def handed(group : IyiGroup, & : IyiGroup -> Nil) : Nil
+  yield group
+end
+
+rows = ["one", "three"]
+group do |a|
+  while row = rows.shift?
+    handed(a) do |g|
+      g.spawn { puts row.size }
+      nil
+    end
+  end
+  nil
+end

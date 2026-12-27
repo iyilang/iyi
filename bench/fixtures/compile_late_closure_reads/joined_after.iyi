@@ -1,0 +1,13 @@
+# The group's own block writes behind the spawn.
+def feed(rows : Array(String)) : String?
+  rows.shift?
+end
+
+rows = ["one", "three"]
+while row = feed(rows)
+  group do |g|
+    g.spawn { puts row.size }
+    [1].each { |i| row = nil if i == 2 }
+    nil
+  end
+end

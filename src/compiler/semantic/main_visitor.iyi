@@ -1794,6 +1794,9 @@ pub class MainVisitor < TypeNodeHost
   property typedef_self : Type? = nil
   # Hosted Block#scope: set by the first yield that types the block (main_visitor.cr:1254-1256, under `block.visited?`).
   property block_with_scopes : NodeMap(Type) = NodeMap(Type).new
+  # The blocks a call of which the scope answered, and how many such calls were typed so far.
+  property scope_read_blocks : NodeMap(Bool) = NodeMap(Bool).new
+  property scope_reads : Int32 = 0
   # The yield that typed each block first, whose scope (or none) is the block's.
   property block_scope_yields : NodeMap(Yield) = NodeMap(Yield).new
   # Jump boundaries are AST identities, not the value-collection stacks.
@@ -9050,10 +9053,11 @@ pub class MainVisitor < TypeNodeHost
         # The port types the block at every yield, hosted once at the first, and its codegen casts each later yield's
         # scope value to that first scope's type (codegen/call.cr:94 downcast; a scope that widens in a loop keeps
         # its first type, so its block's calls bind statically). A yield whose scope type differs from the first's,
-        # or a yield with no scope beside one with a scope (hosted then passes self as the scope), is refused.
+        # or a yield with no scope beside one with a scope (hosted then passes self as the scope), is refused where the
+        # block has a call the first scope answers: that call would run on a value of another type.
         recorded = @block_with_scopes[blk]?
-        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).exact_name != scope_type.as(Type).exact_name)
-          return refuse(node, "not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)")
+        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? || recorded.as(Type).exact_name != scope_type.exact_name)
+          return refuse(node, "this yield's scope is not the first yield's, whose #{recorded.as(Type).full_name} answers a call of the block with no receiver: yield the scope as a block parameter instead, `yield scope`, and call its methods on that")
         end
       else
         @block_scope_yields[blk] = node
@@ -9102,7 +9106,13 @@ pub class MainVisitor < TypeNodeHost
           set_type(node, typed)
         end
       else
+        reads = @scope_reads
         type_yielded_block(node, blk, yielded)
+        if @block_with_scopes.has_key?(blk)
+          @scope_read_blocks[blk] = true if @scope_reads > reads
+          # They read this block's scope, none of a block it is written in.
+          @scope_reads = reads
+        end
         note_widened(blk)
         # A block that ends in a call on an abstract type no concrete class descends from has no value (leaf_call_untyped?):
         # the yield that runs it is untyped too, and what reads it is not a refusal (hosted binds nothing there).
@@ -16029,6 +16039,7 @@ pub class MainVisitor < TypeNodeHost
   # call.cr:94 `downcast(yield_scope.pointer, ...)`, :428 dispatch on `context.vars["%scope"]`). Here the call is
   # typed and lowered as its expansion `%scope.name(args)`, synthetic so a private def answers as it does receiverless.
   def with_scope_call(node : Call) : Bool
+    @scope_reads += 1
     expanded = @expansions[node]?
     if expanded.nil? || !with_scope_expansion?(expanded.as(ASTNode))
       call = Call.new(Var.new("%scope").at(node), node.name, node.args, node.block, nil, node.named_args, node.has_parentheses, node.name_location)

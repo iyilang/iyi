@@ -1017,6 +1017,10 @@ nested_finished_port() {
 c_struct_other_lib_port() {
   prelude_port c_struct_other_lib "$REPO/bench/fixtures/compile_c_struct_other_lib" main.iyi
 }
+# Yields that lend one block scopes of different types, where no call of the block is the scope's.
+yield_scope_unread_port() {
+  prelude_port yield_scope_unread "$REPO/bench/fixtures/compile_yield_scope_unread" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3145,6 +3149,15 @@ if prelude_shipped c_struct_other_lib "$REPO/bench/fixtures/compile_c_struct_oth
   echo "  compile_c_struct_other_lib: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_struct_other_lib.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_c_struct_other_lib diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped yield_scope_unread "$REPO/bench/fixtures/compile_yield_scope_unread" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_yield_scope_unread.txt")" = "$(printf '60\n1\n6')" ] \
+   && yield_scope_unread_port; then
+  echo "  compile_yield_scope_unread: identical stdout ($(tr -d '\r' < "$WORK/out_cr_yield_scope_unread.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_yield_scope_unread diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6633,6 +6646,11 @@ mutate_compiler_source "a field another lib declares is named as this one reads 
   $'      if other_lib\n' \
   $'      if false && other_lib\n' \
   -- check_port_fn c_struct_other_lib_port
+mutate_compiler_source "every later scope of another type is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? ||' \
+  '        if @block_with_scopes.has_key?(blk) && (scope_type.nil? ||' \
+  -- check_port_fn yield_scope_unread_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

@@ -682,15 +682,16 @@ import sys
 
 seen, wrong, before = 0, 0, ""
 for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
-    found = re.search(r"\b(cvtsi2s[sd][lq]?|sqrts[sd]|cvtsd2ss|cvtss2sd)\s+(\S+),\s*%(xmm\d+)", line)
+    found = re.search(r"\b(cvtsi2s[sd][lq]?|sqrts[sd]|cvtsd2ss|cvtss2sd|roundsd)\s+(?:\$\S+,\s*)?(\S+),\s*%(xmm\d+)", line)
     if found:
         seen += 1
-        if found[2] != f"%{found[3]}" and not re.search(rf"\bxorps\s+%{found[3]},\s*%{found[3]}\b", before):
-            print("not cleared ahead:", " ".join(line.split()))
+        reads = found[2] == f"%{found[3]}"
+        if reads == bool(re.search(rf"\bxorps\s+%{found[3]},\s*%{found[3]}\b", before)):
+            print("cleared though it is read:" if reads else "not cleared ahead:", " ".join(line.split()))
             wrong += 1
     before = line
-if seen < 9:
-    print(f"{seen} such instructions, not 9")
+if seen < 13:
+    print(f"{seen} such instructions, not 13")
     sys.exit(124)
 print(f"{seen} partial writes, {wrong} of a register that was not cleared")
 sys.exit(1 if wrong else 0)
@@ -1452,6 +1453,14 @@ prove_mutation "frame operands: a 32-bit checked operation reads its slot in 64 
 prove_mutation "partial writes: no register is cleared ahead" "$ENCODE" \
   '    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared' \
   '    return if d == source # partial-write-cleared' \
+  check_partial_write
+prove_mutation "partial writes: an asm statement is left to wait" "$ENCODE" \
+  '      clear_ahead(reg(inst.defs[0]), -1) # asm-partial-write' \
+  '      # asm-partial-write' \
+  check_partial_write
+prove_mutation "partial writes: a statement's register is cleared though it reads it" "$ENCODE" \
+  ' && !inst.uses.any? { |u| u.reg == inst.defs[0].reg }' \
+  '' \
   check_partial_write
 prove_mutation "switch search: the lower half is taken on greater, not on less" "$ISEL" \
   '    branch_if(cc_l, below.index)' \

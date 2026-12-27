@@ -474,6 +474,10 @@ pub class FnEncoder
       refuse(msg)
       return
     end
+    # The result of `roundsd` and its like stands in the low part of a register that the statement otherwise leaves as it was.
+    if inst.defs.size == 1 && inst.defs[0].reg >= 32 && partial_statement?(body.template) && !inst.uses.any? { |u| u.reg == inst.defs[0].reg }
+      clear_ahead(reg(inst.defs[0]), -1) # asm-partial-write
+    end
     base = here
     encoding.relocs.each do |r|
       index = body.syms[r.name]?
@@ -486,6 +490,12 @@ pub class FnEncoder
     encoding.bytes.each do |b|
       @bytes << b
     end
+  end
+
+  # Whether an asm statement is one instruction that writes the low part of an xmm register alone.
+  def partial_statement?(template : String) : Bool
+    return false if template.includes?(";") || template.includes?("\n")
+    ["round", "sqrt", "rcp", "rsqrt", "cvtsi2s", "cvtss2sd", "cvtsd2ss"].any? { |name| template.starts_with?(name) }
   end
 
   # xorps d, d ahead of an instruction that writes the low part of xmm register `d` alone and leaves the rest as it was: without it the

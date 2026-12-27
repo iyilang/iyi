@@ -754,6 +754,9 @@
 - **A module with a trait that is not `pub` can be built from its artifact
   (self-hosted compiler).** The artifact said `private trait`, which no
   compiler reads: "can't apply visibility modifier".
+- **A task may call a def of `Proc` that calls the proc (self-hosted
+  compiler).** `def told` with `call` in it, in a reopened `struct Proc`, was
+  refused in a `spawn` as "spawn classification is not ported".
 - **A module's own def and an import's of one name are both called
   (self-hosted compiler).** With `import app/base::{f}` and a `def f` of the
   module's own, a call only the import's `f` takes was refused.

@@ -1045,6 +1045,10 @@ tuple_class_refused_port() {
 spawn_folded_loop_port() {
   prelude_port spawn_folded_loop "$REPO/bench/fixtures/compile_spawn_folded_loop" main.iyi
 }
+# A task that calls a def of `Proc` which calls the proc itself.
+spawn_proc_call_port() {
+  prelude_port spawn_proc_call "$REPO/bench/fixtures/compile_spawn_proc_call" main.iyi
+}
 # A name a module defines and imports: the import's def takes what the own one does not.
 import_beside_own_port() {
   prelude_port import_beside_own "$REPO/bench/fixtures/compile_import_beside_own" main.iyi
@@ -3234,6 +3238,15 @@ if prelude_shipped spawn_folded_loop "$REPO/bench/fixtures/compile_spawn_folded_
   echo "  compile_spawn_folded_loop: identical stdout ($(tr -d '\r' < "$WORK/out_cr_spawn_folded_loop.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_spawn_folded_loop diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped spawn_proc_call "$REPO/bench/fixtures/compile_spawn_proc_call" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_spawn_proc_call.txt")" = "$(printf 'told 2\ntold 2\ntold 3\ntold 4')" ] \
+   && spawn_proc_call_port; then
+  echo "  compile_spawn_proc_call: identical stdout ($(tr -d '\r' < "$WORK/out_cr_spawn_proc_call.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_spawn_proc_call diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6845,6 +6858,11 @@ mutate_compiler_source "a task's loop that no value enters is asked for its type
   '        if cleanup_status(@visitor, loop_node.cond) == -1' \
   '        if false' \
   -- check_port_fn spawn_folded_loop_port
+mutate_compiler_source "a proc that calls itself by name in its own def is no proc the walk knows" \
+  "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '        type = @reach.typed_for?(home)' \
+  '        type = nil.as(Type?)' \
+  -- check_port_fn spawn_proc_call_port
 mutate_compiler_source "a module's own defs of a name hide an import's that takes the call" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    past.empty? ? found : past' \

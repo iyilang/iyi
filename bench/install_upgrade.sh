@@ -96,6 +96,15 @@ step() {
   fi
 }
 
+# Python lists what Apple's tar keeps to itself: the `._f` it writes for the extended attributes of `f`, which another
+# tar unpacks as files, sources of Crystal's library among them.
+if extra="$(python3 -c 'import sys, tarfile
+print(sum(name.rsplit("/", 1)[-1].startswith("._") for name in tarfile.open(sys.argv[1]).getnames()))' "$newest")" && [ "$extra" = 0 ]; then
+  step "the archive holds no file of Apple's attributes" "ok"
+else
+  step "the archive holds no file of Apple's attributes" "FAIL" "$extra of them"
+fi
+
 # A program of the kind a stale library file breaks, to prove the bite
 # rather than only the tidiness.
 cat > "$work/compat.cr" <<'PROG'

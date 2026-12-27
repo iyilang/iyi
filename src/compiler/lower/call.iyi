@@ -59,6 +59,7 @@ import compiler/lower/closure::{allocate_closure}
 import compiler/lower/context::{Lowerer, LowerContext, LowerVar, LowerVars, MarkEvent, MarkRecord, MarkStep, MarkWindow}
 import compiler/lower/globals::{ConstState}
 import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type_id_value, upcast, downcast, pointer_of_value, type_id_of_value, mixed_type_id_of_pointer, match_type_id}
+import compiler/lower/lib_intrinsics::{c_math_call, c_math_function?, integer_power, lib_intrinsic, swapped_halves}
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
@@ -79,7 +80,7 @@ import compiler/semantic/top_level::{AliasType, MetaTypeVar}
 import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/helpers::{primitive_name}
 import compiler/lower/primitives::{lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
-import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
+import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, TupleInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/lib_call::{LibCallTarget}
 import compiler/semantic/main_visitor::{DispatchTarget}
@@ -644,7 +645,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
       visit_node(low, body)
       if ret.is_a?(NilType)
         low.last = llvm_nil(low)
-      elsif (body_t = low.analysed.type_of?(body)) && body_t.as(Type).full_name != ret.full_name && !low.last.nil?
+      elsif (body_t = low.analysed.type_of?(body)) && !TypeIndirection.one_form?(body_t.as(Type), ret) && !low.last.nil?
         low.last = upcast(low, low.last.as(Value), body_t.as(Type), ret)
       end
     elsif ret.is_a?(NilType)
@@ -657,7 +658,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
     if st = self_type
       if low.needs_value
         if sv = self_value
-          wider = ret.full_name != st.full_name
+          wider = !TypeIndirection.one_form?(ret, st)
           # Hosted try_inline_call leaves the receiver's address: a self passed indirectly stays in memory.
           keep = self_by_pointer?(st) && ((address && !wider) || low.typer.passed_indirectly?(st))
           low.last = keep ? sv.as(Value) : self_as_value(low, sv.as(Value), st)
@@ -672,7 +673,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
         pending_visit_node("a class method #{node.name} whose body is self on #{co.full_name} (hosted type_id of the metaclass)")
       end
       meta = co.as(ModuleType).metaclass
-      if ret.full_name != meta.full_name
+      if !TypeIndirection.one_form?(ret, meta)
         pending_visit_node("a class method #{node.name} whose body is self and whose type is #{ret.full_name} (hosted type_id of the metaclass)")
       end
       if low.needs_value
@@ -691,7 +692,7 @@ def emit_single_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node
     if low.needs_value
       node_t = low.analysed.type_of?(body)
       raise "BUG: the analysed program has no type for instance variable #{body.name} (hosted call.cr: try_inline_call)" if node_t.nil?
-      wider = ret.full_name != node_t.as(Type).full_name
+      wider = !TypeIndirection.one_form?(ret, node_t.as(Type))
       field = address && !wider ? instance_var_receiver_pointer(low, st.as(Type), body.name, sv.as(Value), node_t.as(Type)) : nil
       low.last = field.nil? ? read_instance_var(low, node_t.as(Type), st.as(Type), body.name, sv.as(Value)) : field.as(Value)
       # Hosted inline_call_return_value: a Nil def answers nil, any other the variable's value in the call's type
@@ -1069,7 +1070,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       passed = values[i]
       # A parameter can be wider than the written argument even in a
       # dispatch arm, just as in prepare_call_args_non_external.
-      if arg_types[i].full_name != params[i].full_name
+      if !TypeIndirection.one_form?(arg_types[i], params[i])
         if numeric_literal_autocast?(arguments[i], arg_types[i], params[i])
           passed = lib_number_value(low, arguments[i].as(NumberLiteral), params[i])
         elsif member = symbol_enum_member_value(low, arguments[i], params[i])
@@ -1188,7 +1189,7 @@ def dispatch_receiver_storage(low : Lowerer, obj : ASTNode, runtime_type : Type)
   return nil if slot.nil?
   lv = slot.as(LowerVar)
   return nil if lv.already_loaded
-  return nil if TypeIndirection.remove_indirection(lv.type).full_name != runtime_type.full_name
+  return nil if !TypeIndirection.one_form?(TypeIndirection.remove_indirection(lv.type), runtime_type)
   lv.pointer
 end
 
@@ -1456,7 +1457,7 @@ pub def discard_receiver(low : Lowerer, node : Compiler::Syntax::Ast::Call) : Ni
       if slot = low.current_context.vars[o.as(Var).name]?
         # A narrowed local still needs the hosted downcast, even when the
         # inlined body ignores self: it emits the union payload address.
-        return if slot.type.full_name == vt.as(Type).full_name
+        return if TypeIndirection.one_form?(slot.type, vt.as(Type))
       end
     end
   end
@@ -1911,7 +1912,7 @@ pub def copy_args(low : Lowerer, def_node : Def, arg_types : Array(Type), values
       value = values[i]
       stored = value.type.pointer? ? to_rhs(low, value, t) : value
       store_aligned(low, stored, temp)
-      if v.closure_slot || v.type.full_name != t.full_name
+      if v.closure_slot || !TypeIndirection.one_form?(v.type, t)
         assign(low, v.pointer, v.type, t, temp)
       else
         loaded = load_aligned(low, ir, temp, "")
@@ -1919,7 +1920,7 @@ pub def copy_args(low : Lowerer, def_node : Def, arg_types : Array(Type), values
         clear_value_holes(low, v.pointer, t)
       end
     else
-      if v.closure_slot || v.type.full_name != t.full_name
+      if v.closure_slot || !TypeIndirection.one_form?(v.type, t)
         assign(low, v.pointer, v.type, t, values[i])
       elsif !t.nil_type?
         store_aligned(low, values[i], v.pointer)
@@ -2198,41 +2199,79 @@ end
 
 # Match the hosted llvm_intrinsic? boundary before creating a C declaration. The argument loop supplies
 # declared parameter types; both those and the result must match the IR's canonical intrinsic signature.
-# Aggregate results need the hosted llvm_intrinsic_return_type spill, which this path does not yet emit.
-def codegen_lib_intrinsic(low : Lowerer, lib_fun : LibFun, params : Array(IrType), values : Array(Value), ret : Type) : Inst
+def codegen_lib_intrinsic(low : Lowerer, lib_fun : LibFun, params : Array(IrType), values : Array(Value), ret : Type) : Value
   real = lib_fun.real_name
-  found = intrinsic_match(real, low.module.types)
-  if found.nil?
-    refuse_port("lower: the lib fun #{lib_fun.name} binds #{real}, which is not an intrinsic the IR accepts (ir/intrinsics.iyi intrinsic_match; hosted codegen/ast.cr llvm_intrinsic?)")
-  end
-  match = found.as(IntrinsicMatch)
   if lib_fun.varargs?
     refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real} with variadic arguments, which no intrinsic takes")
   end
-  if passed_by_value?(ret)
-    refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real} with the aggregate result #{ret.full_name}, whose hosted spill (codegen/call.cr codegen_call_or_invoke, fun.cr llvm_intrinsic_return_type) is not ported yet")
-  end
-  signature = intrinsic_signature(match.id, match.overload, low.module.types)
   result = low.typer.llvm_return_type(ret)
-  unless params == signature[1] && result == signature[0]
-    declared = "#{result} (#{params.map { |t| t.to_s }.join(", ")})"
-    wanted = "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})"
-    refuse_port("lower: the lib fun #{lib_fun.name} declares the LLVM intrinsic #{real} as #{declared}, and the intrinsic is #{wanted} (ir/intrinsics.iyi intrinsic_signature)")
+  found = intrinsic_match(real, low.module.types)
+  if found.nil?
+    made = lib_intrinsic(low, real, params, values, result)
+    refuse_intrinsic_signature(lib_fun, params, result, made) if made.is_a?(String)
+    return made.as(Value) if made.is_a?(Inst)
+    refuse_port("lower: the lib fun #{lib_fun.name} binds #{real}, which is not an intrinsic this compiler knows: bind a C function that does the same, or write it in iyi")
   end
+  match = found.as(IntrinsicMatch)
+  signature = intrinsic_signature(match.id, match.overload, low.module.types)
+  if ret.is_a?(TupleInstanceType) && signature[0].struct?
+    return overflow_tuple(low, lib_fun, match, signature, params, values, ret)
+  end
+  unless params == signature[1] && result == signature[0]
+    refuse_intrinsic_signature(lib_fun, params, result, "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})")
+  end
+  unless low.module.target.architecture.starts_with?("wasm")
+    case match.id
+    when IntrinsicId::Readcyclecounter
+      refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real}, which this compiler makes no instruction for: read the clock instead, `Time.monotonic` of std/time")
+    when IntrinsicId::Frameaddress, IntrinsicId::Returnaddress
+      refuse_port("lower: the lib fun #{lib_fun.name} binds the LLVM intrinsic #{real}, which this compiler makes no instruction for: `pointerof` of a local tells where the frame is, and __DIR__, __FILE__ and __LINE__ as a parameter's default tell who calls")
+    end
+  end
+  # An arm64 processor multiplies and adds in one instruction.
+  unless match.id == IntrinsicId::Fma && low.module.target.architecture == "aarch64"
+    if function = c_math_function?(match.id)
+      return c_math_call(low, function, params, values, result)
+    end
+  end
+  return integer_power(low, values[0], values[1]) if match.id == IntrinsicId::Powi
   bits_intrinsic(low, match.id, values) || low.builder.intrinsic(match.id, match.overload, values)
 end
 
-# A bit intrinsic of 64 bits or less as shifts and masks, which every backend has: no backend lowers these themselves, and
-# nothing in the prelude or std names one. Nil for any other intrinsic, and for a 128-bit one.
+def refuse_intrinsic_signature(lib_fun : LibFun, params : Array(IrType), result : IrType, wanted : String) : Nil
+  declared = "#{result} (#{params.map { |t| t.to_s }.join(", ")})"
+  refuse_port("lower: the lib fun #{lib_fun.name} declares the LLVM intrinsic #{lib_fun.real_name} as #{declared}, and the intrinsic is #{wanted} (ir/intrinsics.iyi intrinsic_signature)")
+end
+
+# An operation that tells whether it overflowed (`fun sadd = "llvm.sadd.with.overflow.i32"(a : Int32, b : Int32) :
+# {Int32, Bool}`): the pair LLVM gives is no tuple of the program's, so its two members are stored into one (hosted
+# llvm_intrinsic_return_type, fun.cr).
+def overflow_tuple(low : Lowerer, lib_fun : LibFun, match : IntrinsicMatch, signature : {IrType, Array(IrType)}, params : Array(IrType), values : Array(Value), ret : TupleInstanceType) : Value
+  members = ret.tuple_types.map { |member| low.typer.llvm_type(member) }
+  unless params == signature[1] && members == signature[0].fields
+    refuse_intrinsic_signature(lib_fun, params, low.typer.llvm_type(ret), "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})")
+  end
+  pair = low.builder.intrinsic(match.id, match.overload, values)
+  tuple_ir = low.typer.llvm_type(ret)
+  slot = low.alloca(tuple_ir, "")
+  zero = low.builder.const_int(low.module.types.int32, 0)
+  members.each_index do |i|
+    field = low.builder.inbounds_gep(tuple_ir, slot, [zero, low.builder.const_int(low.module.types.int32, i)] of Value)
+    store_aligned(low, low.builder.extract_value(pair, i), field)
+  end
+  slot
+end
+
+# A bit intrinsic as shifts and masks, which every backend has: no backend lowers these themselves, and nothing in the
+# prelude or std names one. Nil for any other intrinsic.
 def bits_intrinsic(low : Lowerer, id : IntrinsicId, args : Array(Value)) : Inst?
   return nil unless id == IntrinsicId::Ctpop || id == IntrinsicId::Ctlz || id == IntrinsicId::Cttz || id == IntrinsicId::Bswap || id == IntrinsicId::Fshl || id == IntrinsicId::Fshr
   b = low.builder
   type = args[0].type
   width = type.bits
-  return nil unless type.int? && (width == 8 || width == 16 || width == 32 || width == 64)
   x = args[0]
   # *byte* in every byte of the type.
-  every = ->(byte : Int64) : Inst { b.const_int(type, repeated_byte(byte, width)) }
+  every = ->(byte : Int64) : Inst { width == 128 ? b.const_wide(type, repeated_byte(byte, 64), repeated_byte(byte, 64)) : b.const_int(type, repeated_byte(byte, width)) }
   count = ->(n : Int32) : Inst { b.const_int(type, n) }
   case id
   when IntrinsicId::Cttz
@@ -2246,15 +2285,7 @@ def bits_intrinsic(low : Lowerer, id : IntrinsicId, args : Array(Value)) : Inst?
     end
     bit_count(low, b.binop(Op::Xor, x, every.call(255_i64)), every, count)
   when IntrinsicId::Ctpop then bit_count(low, x, every, count)
-  when IntrinsicId::Bswap
-    # The halves change places, then the halves of each.
-    half = width // 2
-    while half >= 8
-      mask = b.const_int(type, repeated_mask(half, width))
-      x = b.binop(Op::Or, b.shl(b.binop(Op::And, x, mask), count.call(half)), b.binop(Op::And, b.lshr(x, count.call(half)), mask))
-      half = half // 2
-    end
-    x.as(Inst)
+  when IntrinsicId::Bswap then swapped_halves(low, x, 8)
   else
     # The pair shifted by the third operand modulo the width; the other half goes one bit first, so that no shift is by the
     # whole width.
@@ -2284,17 +2315,6 @@ def repeated_byte(byte : Int64, width : Int32) : Int64
   while at < width
     value = value | (byte << at)
     at = at + 8
-  end
-  value
-end
-
-# *half* set bits, *half* clear ones and so on, from the lowest, in a *width*-bit constant.
-def repeated_mask(half : Int32, width : Int32) : Int64
-  value = 0_i64
-  at = 0
-  while at < width
-    value = value | (1_i64 << at) if (at // half) % 2 == 0
-    at = at + 1
   end
   value
 end
@@ -2334,14 +2354,14 @@ pub def lower_args(low : Lowerer, node : Compiler::Syntax::Ast::Call, def_node :
     # (zeroinitializer); the helper `llvm_nil` is an undef constant in this port, so it is not used here.
     passed = at.is_a?(NilType) ? low.builder.const_zero(low.typer.nil_type).as(Value) : value.as(Value)
     converted : Value
-    if at.full_name != target_type.full_name && numeric_literal_autocast?(arg_node, at, target_type)
+    if !TypeIndirection.one_form?(at, target_type) && numeric_literal_autocast?(arg_node, at, target_type)
       converted = lib_number_value(low, arg_node.as(NumberLiteral), target_type)
-    elsif at.full_name != target_type.full_name && (member = symbol_enum_member_value(low, arg_node, target_type))
+    elsif !TypeIndirection.one_form?(at, target_type) && (member = symbol_enum_member_value(low, arg_node, target_type))
       converted = member.as(Value)
-    elsif at.full_name != target_type.full_name && !at.is_a?(NoReturnType) && at.implements?(target_type)
+    elsif !TypeIndirection.one_form?(at, target_type) && !at.is_a?(NoReturnType) && at.implements?(target_type)
       converted = upcast(low, passed, at, target_type)
     else
-      passed = pointer_of_value(low, arg_node, passed, at) if at.is_a?(MixedUnionType) && at.full_name != target_type.full_name
+      passed = pointer_of_value(low, arg_node, passed, at) if at.is_a?(MixedUnionType) && !TypeIndirection.one_form?(at, target_type)
       converted = downcast(low, passed, target_type, at, true)
     end
     if low.typer.passed_indirectly?(target_type)
@@ -2455,7 +2475,7 @@ def struct_storage(low : Lowerer, o : ASTNode, st : Type) : Value?
   return nil if var.nil?
   lv = var.as(LowerVar)
   return nil if lv.already_loaded
-  return nil if TypeIndirection.includers_value_type(lv.type).full_name != st.full_name
+  return nil if !TypeIndirection.one_form?(TypeIndirection.includers_value_type(lv.type), st)
   lv.pointer
 end
 
@@ -2551,7 +2571,7 @@ def read_instance_var_receiver(low : Lowerer, read : ReadInstanceVar, st : Type)
   field = vars.as(Hash(String, MetaTypeVar))[read.name]?
   return nil if field.nil?
   field_type = field.as(MetaTypeVar).var_type
-  return nil if field_type.nil? || TypeIndirection.remove_indirection(field_type.as(Type)).full_name != TypeIndirection.remove_indirection(st).full_name
+  return nil if field_type.nil? || !TypeIndirection.one_form?(TypeIndirection.remove_indirection(field_type.as(Type)), TypeIndirection.remove_indirection(st))
   pointer = struct_address(low, read.obj, owner)
   return pointer if block_ended?(low)
   instance_var_receiver_pointer(low, owner, read.name, pointer, st)

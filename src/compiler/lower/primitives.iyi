@@ -303,6 +303,18 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     field_type = instance_var_type(owner, field)
     field_pointer = instance_var_pointer(low, owner, field, recv)
     stored = values[1]
+    if converted = low.analysed.expansions[target.body]?
+      # Hosted set_aggregate_field (primitives.cr:1170-1180): `value.to_unsafe`, read in the caller's frame.
+      vars = low.current_context.vars
+      held = vars["value"]?
+      vars["value"] = LowerVar.new(stored, arg_types[0], true)
+      low.needs_value = true
+      visit_node(low, converted)
+      low.needs_value = wants
+      held ? (vars["value"] = held) : vars.delete("value")
+      return if block_ended?(low)
+      stored = low.last.as(Value)
+    end
     if arg_types[0].is_a?(NilType)
       stored = low.builder.const_null(low.module.types.ptr(0)).as(Value)
     elsif field_type.is_a?(ProcInstanceType)
@@ -314,8 +326,7 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
       low.last = values[1]
       return
     end
-    # Typing admits only the field's own type, nil to a pointer and a pointer to a void pointer,
-    # each stored as is at the field's type (hosted store_value, no conversion).
+    # What typing admits is stored as it is at the field's type (hosted store_value, no conversion).
     assign(low, field_pointer, field_type, field_type, stored)
     low.last = values[1]
     return

@@ -611,6 +611,64 @@
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.
+- **A `lib` may bind more of LLVM's intrinsics (self-hosted compiler).** The
+  larger and smaller of two integers, saturating sums, the operations that
+  tell whether they overflowed (`: {Int32, Bool}`), `abs`, `bitreverse`,
+  `powi`, `fmuladd`, `minimum`, `maximum` and the bit intrinsics of 128 bits
+  were refused. `sin`, `exp`, `pow` and their like are calls into libm, as
+  before: such a lib says `@[Link("m")]`.
+- **Any object with a `to_unsafe` may be given to C (self-hosted
+  compiler).** An array, an object of a generic class, one of several
+  classes, and one whose `to_unsafe` declares no type were refused as
+  arguments of a `fun`, and every object was as the value of a C struct's
+  field: `stream.next_in = text` stores the text's address. As before, a
+  struct's field does not keep the object alive: hold it for as long as C
+  reads it.
+- **A block that gives an outer variable an object of a subclass reads that
+  object the next time it runs (self-hosted compiler).** In
+  `2.times do puts shape.sides; shape = Square.new end` with
+  `shape = Shape.new` before it, the second turn called the method of
+  `Shape`: the variable kept the class it was first given.
+- **An alias of a static array asks for its size (self-hosted compiler).**
+  With `alias Three = StaticArray(Int32, 3)`, a parameter of `Three` took an
+  array of four, or of two and read past its end, and the first of two
+  overloads for different sizes answered for both. The call is refused, or
+  goes to the other overload.
+- **`UInt8[sizeof(Point)]` builds with the self-hosted compiler.** A type
+  argument may be the `sizeof`, `alignof` or `instance_sizeof` of any type
+  whose size is known, where only a number's or a pointer's was taken.
+- **`include Ints`, with `alias Ints = Source(Int32)`, builds with the
+  self-hosted compiler.** `include`, `extend` and a superclass may be an
+  alias of a generic instance, and overloads whose parameters are aliases may
+  differ in a computed size, in a splat's arguments, in `Array(Int32).class`
+  and in a generic module one class includes twice.
+- **`macro finished` may be written in an enum and in a trait** (self-hosted
+  compiler).
+- **A C struct may include a struct of another `lib`** (self-hosted
+  compiler). Its fields keep the types that lib names.
+- **A method may `yield` to one block with several scopes when no call of
+  the block is a scope's** (self-hosted compiler). Where one is, the refusal
+  says to yield the scope as a parameter.
+- **`TypeNode#superclass`, `type_vars` and `instance_vars` answer for more
+  types, and `includers` in the order written (self-hosted compiler).** A
+  superclass that is a generic instance and the variables of a module that
+  has none were refused, and the types that include `Source(Int32)` were
+  listed the last one first, or left out where they are instances of a
+  generic class: those are refused by name.
+- **A tuple that holds an object of a subclass calls that object's methods
+  (self-hosted compiler).** `{Shape.new, 1}` and the same tuple with a
+  `Square` in it print alike, and the second took a def, or a variable in a
+  loop, that had been typed for the first: `pair[0].sides` answered for
+  `Shape`. The same held for pointers to such variables. Arrays of both in
+  one program were refused.
+- **The code behind a `defer` reads what the cleanup wrote (self-hosted
+  compiler).** After `defer x = ["s"]` with `x = [7]` before it, the next
+  turn of a block printed an address as a number, and a read right behind it
+  was refused. `typeof(x)` there is the type `x` has.
+- **A closure's variable may be left unassigned on a path (self-hosted
+  compiler).** With `x = 1 if k > 0`, a block or proc that reads `x`, and
+  `x ||= 2` in a loop behind it, the build was refused as "not ported".
+  So was a variable that a `defer` tests and a proc also closes over.
 
 ### Removed
 

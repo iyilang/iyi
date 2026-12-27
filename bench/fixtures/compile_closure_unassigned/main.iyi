@@ -1,0 +1,42 @@
+# A variable a path leaves unassigned, closed over and assigned again: the closure's variable is Nil too, where the read that
+# found it so keeps the type it had there.
+def turns(k : Int32) : Nil
+  x = 5 if k > 0
+  2.times do |t|
+    pr = -> { puts x.inspect }
+    pr.call
+    if t == k
+      x = "s"
+      puts x
+      return if k == 1
+    end
+  end
+end
+
+turns(0)
+turns(1)
+turns(2)
+
+def once(k : Int32) : Nil
+  x = 1 if k > 0
+  pr = -> { puts x.inspect }
+  2.times do |t|
+    x ||= t + 5
+    puts x, typeof(x)
+  end
+  pr.call
+end
+
+once(0)
+once(1)
+
+def straight(k : Int32) : Nil
+  x = 1 if k > 0
+  pr = -> { puts x.inspect }
+  x ||= k + 5
+  puts x, typeof(x)
+  pr.call
+end
+
+straight(0)
+straight(1)

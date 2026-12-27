@@ -235,7 +235,7 @@ prove_mutation "a def is told under the name its named arguments give it" "$SEMA
   "    if false && (expanded = definition.name.index(':'))" \
   -- told_the_same named_arguments_return || status=1
 prove_mutation "a struct's generic class is told with its parameters" "$SEMANTIC/top_level.iyi" \
-  '(node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s' \
+  '(aliased ? aliased.value : node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s' \
   'sc_cls.to_s' \
   -- told_the_same struct_under_class_instance || status=1
 prove_mutation "a macro site that writes nothing is expanded again" "$SEMANTIC/inline_macros.iyi" \
@@ -544,7 +544,7 @@ prove_mutation "an arrow with a _ in it is told as a type" "$SEMANTIC/main_visit
   '      return false' \
   -- told_only expected_arrow expected_arrow || status=1
 prove_mutation "an argument a written arrow takes a part of is not told" "$SEMANTIC/main_visitor.iyi" \
-  '            if kept.nil? || (arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name)' \
+  '            if kept.nil? || (arg_t.is_a?(UnionType) && kept.flow_name != arg_t.flow_name)' \
   '            if kept.nil?' \
   -- told_only expected_arrow_partly expected_arrow_partly || status=1
 prove_mutation "a pass over a statement list drops what a branch nothing enters refused" "$SEMANTIC/main_visitor.iyi" \

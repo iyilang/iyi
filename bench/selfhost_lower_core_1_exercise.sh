@@ -396,9 +396,9 @@ instance_sizeof_run_check() {
   echo "decisive: the mutated program prints $(tr -d '\r\n' < "$WORK/sizeof-mut.out"), hosted $(tr -d '\r\n' < "$WORK/sizeof-host.out")"
   return 1
 }
-prove_mutation "an instance_sizeof of a typeof operand is measured without the header word" "$REPO/src/compiler/lower/lower.iyi" \
-  '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type)' \
-  '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type) + 1_i64' -- instance_sizeof_run_check || status=1
+prove_mutation "an instance_sizeof of a typeof operand is measured without the header word" "$REPO/src/compiler/lower/layouts.iyi" \
+  '    return measure.instance_align? ? typer.align_of(held).to_i64 : typer.size_of(held)' \
+  '    return measure.instance_align? ? typer.align_of(held).to_i64 : typer.size_of(held) + 1_i64' -- instance_sizeof_run_check || status=1
 
 # pointerof of a call is hosted's error, and the port's typing says the same sentence (a lowering driver does not read it,
 # so the compile tool is the one asked): hosted refuses pointerof_call_refused, and so does compile_native.
@@ -592,7 +592,7 @@ echo "== 2c2b. Hosted's return types and names: recursive declared defs, a proc 
 if recursive_declared_check; then
   echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
   prove_mutation "a recursive call keeps the declared type after the body is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '            if @speculation.unsettled || recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
+    '            if @speculation.unsettled || recursive_frame.answers.any? { |read| read.flow_name != answered.flow_name }' \
     '            if false' -- recursive_declared_check || status=1
   prove_mutation "a declared def reached again reads its cached declared type and is not retyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '              answer = recursive_answer(frame, k, instance)' \
@@ -1707,7 +1707,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "a join of values passed indirectly is refused" "$REPO/src/compiler/lower/lower.iyi" \
     $'    union_join = joins_by_pointer?(merged_t.as(Type))\n' $'    union_join = joins_by_pointer?(merged_t.as(Type))\n    pending_visit_node("a join of an indirectly passed value") if union_join && low.typer.passed_indirectly?(merged_t.as(Type))\n' -- indirect_mutant_check '^lower: visit\(a join of an indirectly passed value\)' || status=1
   prove_mutation "a field passed indirectly is read as a loaded value" "$REPO/src/compiler/lower/instance_var.iyi" \
-    '  return ptr if low.typer.passed_indirectly?(ivar_t) && ivar_t.full_name == node_type.full_name' '' -- indirect_mutant_check '^lower: visit\(an indirectly passed Large argument held as a value, not in memory ' || status=1
+    '  return ptr if low.typer.passed_indirectly?(ivar_t) && TypeIndirection.one_form?(ivar_t, node_type)' '' -- indirect_mutant_check '^lower: visit\(an indirectly passed Large argument held as a value, not in memory ' || status=1
   # lower_indirect_block: a block's body returns from its function through the function's return slot, also inside
   # an inlined yielding def, and a yielding def's argument passed indirectly is the caller's bytes, copied.
   prove_mutation "a block's body loses the function's return slot" "$REPO/src/compiler/lower/block.iyi" \

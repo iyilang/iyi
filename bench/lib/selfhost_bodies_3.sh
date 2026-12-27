@@ -622,7 +622,7 @@ TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 2
 TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
 cat > "$TYPECHECK_NAMED" <<'ROWS'
 bodies_with_yield_module.iyi	!	not ported: a receiverless call in a with ... yield block whose scope is the module type TcWyMod (hosted call.cr:285 looks in the module's including types, and hosted itself fails at call.cr:622 for two of them)
-bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
+bodies_with_yield_two_scopes.iyi	2	this yield's scope is not the first yield's, whose TcWyTa answers a call of the block with no receiver: yield the scope as a block parameter instead, `yield scope`, and call its methods on that
 ROWS
 # Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
 # and super in blocks, captured blocks and proc literals (call.cr:1143-1155 enclosing_def), super with a block
@@ -1018,7 +1018,7 @@ body_prove prove_mutation "a def of the name in the with scope does not end the 
   '          elsif ws_found == true' \
   '          elsif false' -- typecheck_at_expected bodies_with_yield_macro_scope.iyi || status=1
 body_prove prove_mutation "yields with different scopes to one block are refused by name" "$MAIN_VISITOR" \
-  '        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).full_name != scope_type.as(Type).full_name)' \
+  '        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? || recorded.as(Type).exact_name != scope_type.exact_name)' \
   '        if false' -- typecheck_at_expected bodies_with_yield_two_scopes.iyi || status=1
 body_prove prove_mutation "a virtual self's own scope is looked up before the autocast is tried" "$MAIN_VISITOR" \
   '      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)' \
@@ -1276,6 +1276,6 @@ body_prove prove_mutation "an argument whose own type fits an alternative of a u
   '      return type if fits' \
   '      return nil if fits' -- typecheck_at_expected bodies_free_name_cast_closed.iyi || status=1
 body_prove prove_mutation "an instance is keyed by the types the match gave a cast argument" "$MAIN_VISITOR" \
-  '      if cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
-  '      if cast.full_name != name && (false || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+  '      if cast.exact_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
+  '      if cast.exact_name != name && (false || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 bodies_verdict

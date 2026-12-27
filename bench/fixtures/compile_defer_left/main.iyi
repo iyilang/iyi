@@ -1,0 +1,135 @@
+# What a `defer` wrote is what the code behind it reads, the next turn of a block or a loop included. Hosted loses a write
+# that comes after an `if`, a `while` or an array or hash literal's `typeof` in the cleanup, and one a block of the cleanup
+# makes: it reads the variable's slot as the type held before, so what it prints for these is not defined.
+def behind : Nil
+  held = [5]
+  if held.size == 1
+    defer held = ["behind"]
+    puts held
+  end
+  puts held, typeof(held)
+end
+
+behind
+
+def each_turn : Nil
+  held = [7]
+  2.times do
+    puts held
+    defer held = ["turn"]
+  end
+  puts held
+end
+
+each_turn
+
+def in_a_loop : Nil
+  held = [8]
+  turn = 0
+  while turn < 2
+    turn += 1
+    puts held
+    defer held = ["loop"]
+  end
+end
+
+in_a_loop
+
+def over_a_next : Nil
+  held = [9]
+  3.times do |turn|
+    puts held
+    defer held = ["next"]
+    next if turn == 0
+    puts turn
+  end
+end
+
+over_a_next
+
+def after_an_if(flag : Bool) : Nil
+  held = true
+  [1].each do |_n|
+    defer begin
+      if flag
+        puts 1
+      end
+      held = 2
+    end
+  end
+  puts held, typeof(held)
+end
+
+after_an_if(true)
+
+def twice : Nil
+  held = true
+  [1].each do |_n|
+    defer begin
+      held = 2
+      puts [1].size
+      held = [1]
+    end
+  end
+  puts held
+end
+
+twice
+
+def by_a_block(times : Int32) : Nil
+  held = 2.5
+  [1].each do |_n|
+    defer times.times { |_m| held = nil }
+  end
+  puts held.nil?, typeof(held)
+end
+
+by_a_block(1)
+by_a_block(0)
+
+def left_by_return(last : Int32) : Int32
+  held = [5]
+  3.times do |turn|
+    puts held
+    defer held = ["return"]
+    return turn if turn == last
+  end
+  9
+end
+
+puts left_by_return(1)
+
+# Read where a path never assigned it, and written by the cleanup.
+def unassigned(flag : Bool) : Nil
+  held = 7 if flag
+  got = held
+  puts got ? got : "nil"
+  defer held = 3
+  puts typeof(held)
+end
+
+unassigned(false)
+unassigned(true)
+
+# Written by the cleanup's loop, which may not run: hosted leaves out what the variable held then.
+def passes(times : Int32) : Nil
+  held = 'c'
+  next_one = true
+  if times < 5
+    defer begin
+      turn = 0
+      while turn < times
+        turn += 1
+        held = next_one
+        next_one = 2.5
+      end
+    end
+    held = "s"
+  end
+  puts held, typeof(held)
+end
+
+passes(0)
+passes(1)
+passes(3)
+passes(5)

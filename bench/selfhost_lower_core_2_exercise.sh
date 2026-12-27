@@ -221,9 +221,9 @@ prove_mutation "a non-ASCII long string constant is cut in bytes, not characters
   'name_text = first_chars(name_text, 19) + "..."' 'name_text = name_text[0, 19] + "..."' -- nonascii_name_check || status=1
 # lower_sizeof_generic (in CORE_CHECK_FIXTURES) hands each inlined size to a call, so a wrong size or a sizeof body
 # called instead of inlined differs from the hosted module in __crystal_main.
-prove_mutation "a sizeof measures the alignment" "$REPO/src/compiler/lower/lower.iyi" \
-  '  size = subject.is_a?(VoidType) ? 1_i64 : low.typer.size_of(low.typer.llvm_type(subject))' \
-  '  size = subject.is_a?(VoidType) ? 1_i64 : low.typer.align_of(low.typer.llvm_type(subject)).to_i64' -- lower_core_check || status=1
+prove_mutation "a sizeof measures the alignment" "$REPO/src/compiler/lower/layouts.iyi" \
+  '  measure.align? ? typer.align_of(held).to_i64 : typer.size_of(held)' \
+  '  typer.align_of(held).to_i64' -- lower_core_check || status=1
 prove_mutation "a def whose body is a folded sizeof is called, not inlined" "$REPO/src/compiler/lower/call.iyi" \
   ' || (body.is_a?(SizeOf) && folded_size_of?(low, body.as(SizeOf)))' '' -- lower_core_check || status=1
 prove_mutation "a renamed global takes the number after the next" "$REPO/src/compiler/lower/helpers.iyi" \
@@ -827,7 +827,7 @@ struct_cast_check() {
 }
 if struct_cast_check; then
   prove_mutation "a narrowed struct cast reads the union tag as the struct" "$REPO/src/compiler/lower/lower.iyi" \
-    '      if !lv.already_loaded && TypeIndirection.remove_indirection(lv.type).full_name == obj_type.full_name' \
+    '      if !lv.already_loaded && TypeIndirection.one_form?(TypeIndirection.remove_indirection(lv.type), obj_type)' \
     '      if !lv.already_loaded' -- struct_cast_check || status=1
 else
   echo "FAIL: struct casts do not match hosted modules"
@@ -1665,12 +1665,12 @@ case "$HOST_ID" in
     lowtail_check || lowtail_rc=$?
     if [ "$lowtail_rc" -eq 0 ]; then
       echo "  $LOWTAIL_FIXTURES: built by the port and run to hosted's output and status "
-      prove_mutation "alignof measures the size" "$REPO/src/compiler/lower/lower.iyi" \
-        '  align = subject.is_a?(VoidType) ? 1 : low.typer.align_of(low.typer.llvm_type(subject))' \
-        '  align = subject.is_a?(VoidType) ? 1 : low.typer.size_of(low.typer.llvm_type(subject)).to_i32' -- lowtail_check || status=1
-      prove_mutation "instance_sizeof and instance_alignof are swapped" "$REPO/src/compiler/lower/lower.iyi" \
-        '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type)' \
-        '  value = align ? low.typer.size_of(struct_type) : low.typer.align_of(struct_type).to_i64' -- lowtail_check || status=1
+      prove_mutation "alignof measures the size" "$REPO/src/compiler/lower/layouts.iyi" \
+        '  measure.align? ? typer.align_of(held).to_i64 : typer.size_of(held)' \
+        '  typer.size_of(held)' -- lowtail_check || status=1
+      prove_mutation "instance_sizeof and instance_alignof are swapped" "$REPO/src/compiler/lower/layouts.iyi" \
+        '    return measure.instance_align? ? typer.align_of(held).to_i64 : typer.size_of(held)' \
+        '    return measure.instance_align? ? typer.size_of(held) : typer.align_of(held).to_i64' -- lowtail_check || status=1
       prove_mutation "Symbol#to_s reads the first symbol" "$REPO/src/compiler/lower/symbols.iyi" \
         '  string_ptr = low.builder.gep(table_type, table.as(Value), [zero, index] of Value)' \
         '  string_ptr = low.builder.gep(table_type, table.as(Value), [zero, zero] of Value)' -- lowtail_check || status=1

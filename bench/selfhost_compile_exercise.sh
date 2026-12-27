@@ -976,6 +976,62 @@ initialize_default_port() {
 bit_intrinsics_port() {
   prelude_port bit_intrinsics "$REPO/bench/fixtures/compile_bit_intrinsics" main.iyi
 }
+# LLVM's intrinsics a lib binds that the IR has no instruction for.
+lib_intrinsics_port() {
+  prelude_port lib_intrinsics "$REPO/bench/fixtures/compile_lib_intrinsics" main.iyi
+}
+# An object given to C, as an argument or as a struct's field, is what its `to_unsafe` returns.
+c_conversion_port() {
+  prelude_port c_conversion "$REPO/bench/fixtures/compile_c_conversion" main.iyi
+}
+# A block leaves its writer's variable an object of a subclass, which its next turn reads.
+block_leaves_subclass_port() {
+  prelude_port block_leaves_subclass "$REPO/bench/fixtures/compile_block_leaves_subclass" main.iyi
+}
+# Overloads for static arrays of two sizes, named by an alias.
+alias_array_size_port() {
+  prelude_port alias_array_size "$REPO/bench/fixtures/compile_alias_array_size" main.iyi \
+    && refusal_port alias_array_size_refused "$REPO/bench/fixtures/compile_alias_array_size_refused" main.iyi prelude
+}
+# A type argument that is the size of a type.
+measured_arguments_port() {
+  prelude_port measured_arguments "$REPO/bench/fixtures/compile_measured_arguments" main.iyi \
+    && refusal_port measured_grown "$REPO/bench/fixtures/compile_measured_grown_refused" main.iyi prelude \
+    && refusal_port measured_declared "$REPO/bench/fixtures/compile_measured_declared_refused" main.iyi prelude
+}
+# A type names its parents by aliases of generic instances, and overloads are compared through them.
+alias_parents_port() {
+  prelude_port alias_parents "$REPO/bench/fixtures/compile_alias_parents" main.iyi
+}
+# `macro finished` in an enum and in a trait.
+nested_finished_port() {
+  prelude_port nested_finished "$REPO/bench/fixtures/compile_nested_finished" main.iyi
+}
+# A C struct takes the fields of another lib's struct.
+c_struct_other_lib_port() {
+  prelude_port c_struct_other_lib "$REPO/bench/fixtures/compile_c_struct_other_lib" main.iyi
+}
+# Yields that lend one block scopes of different types, where no call of the block is the scope's.
+yield_scope_unread_port() {
+  prelude_port yield_scope_unread "$REPO/bench/fixtures/compile_yield_scope_unread" main.iyi
+}
+# What a macro asks of a type's relations: a superclass that is an instance, a module's variables, an instance's includers.
+macro_type_links_port() {
+  prelude_port macro_type_links "$REPO/bench/fixtures/compile_macro_type_links" main.iyi
+}
+# A tuple of a class and one of its hierarchy print alike and are two types.
+tuple_hierarchy_port() {
+  prelude_port tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi
+}
+# What the code behind a `defer` reads is what its cleanup left. Hosted reads the slot as another type, so the port is held to
+# what the program says.
+defer_left_port() {
+  prelude_port defer_left "$REPO/bench/fixtures/compile_defer_left" main.iyi
+}
+# The variable of a closure is Nil too where a path left it unassigned.
+closure_unassigned_port() {
+  prelude_port closure_unassigned "$REPO/bench/fixtures/compile_closure_unassigned" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -2183,7 +2239,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt")" = "$(printf '4\nPointer(S | String)\nPointer(Int32 | String)\n5\nfive\nPointer(Int32 | String)\ntrue\n(Int32 | String | Nil)\n(Int32 | String | Nil)\n(Int32 | String | Nil)\nPointer(Char | Float64)\n1.5\nPointer(Char | Float64)\n9\nPointer(Int32)\nPointer(Int32)\nPointer(Int32 | Nil)\nPointer(String)\nPointer(String | Nil)\nPointer(S)\nPointer(S | Nil)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt")" = "$(printf '4\nPointer(S | String)\nPointer(Int32 | String)\n5\nfive\nPointer(Int32 | String)\ntrue\n(Int32 | String | Nil)\n(Int32 | String | Nil)\n(Int32 | String | Nil)\nPointer(Char | Float64)\n1.5\nPointer(Char | Float64)\n9\nPointer(Int32)\nPointer(Int32)\nPointer(Int32 | Nil)\nPointer(String)\nPointer(String | Nil)\nPointer(S)\nPointer(S | Nil)\n3\n4')" ] \
    && pointer_of_union_port; then
   echo "  compile_pointer_of_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt" | tr '\n' ' '))"
 else
@@ -2964,6 +3020,125 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped lib_intrinsics "$REPO/bench/fixtures/compile_lib_intrinsics" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt")" = "$(printf '1024.0\n0.125\n1.0\n10.0\n-1.0\n2.0\n-0.0\n0.0\nfalse\nfalse\n4611967493404098560\n2\n55\n70\n128\n128\n2147483648\n510274632\n7\n-2147483648\n3\n-7\n4000000000\n3\n2147483647\n-2147483648\n4\n255\n-32768\n0\n{-2147483648, true}\n{4, false}\n{0, true}\n{9, false}\n{127, true}\n{2, false}')" ] \
+   && lib_intrinsics_port; then
+  echo "  compile_lib_intrinsics: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_lib_intrinsics diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped c_conversion "$REPO/bench/fixtures/compile_c_conversion" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_conversion.txt")" = "$(printf '0\n2\n3\n4\n2\n5\n6\n4\n8\n11\n0\n14\n-4\n-3\n-5\nString\n0\nfalse\n21\n22\n0')" ] \
+   && c_conversion_port; then
+  echo "  compile_c_conversion: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_conversion.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_c_conversion diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_leaves_subclass "$REPO/bench/fixtures/compile_block_leaves_subclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt")" = "$(printf '3\nShape\nShape\n4\nSquare\nShape\n3\n5\n3\n4\n5\n3\n3\n4\n3\n4\nbox\nint box\nint box\n4')" ] \
+   && block_leaves_subclass_port; then
+  echo "  compile_block_leaves_subclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_leaves_subclass diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_array_size "$REPO/bench/fixtures/compile_alias_array_size" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_array_size.txt")" = "$(printf 'three\nfour\nthrees\nfours\nthree or text\nthree or text\nnine')" ] \
+   && refusal_shipped alias_array_size_refused "$REPO/bench/fixtures/compile_alias_array_size_refused" main.iyi prelude \
+   && alias_array_size_port; then
+  echo "  compile_alias_array_size: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_array_size.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_alias_array_size diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped measured_arguments "$REPO/bench/fixtures/compile_measured_arguments" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_measured_arguments.txt")" = "$(printf 'StaticArray(UInt8, 24)\nStaticArray(UInt8, 12)\nStaticArray(UInt8, 16)\nStaticArray(UInt8, 16)\nStaticArray(UInt8, 16)\ntrue\ntrue\n16')" ] \
+   && refusal_shipped measured_grown "$REPO/bench/fixtures/compile_measured_grown_refused" main.iyi prelude \
+   && refusal_shipped measured_declared "$REPO/bench/fixtures/compile_measured_declared_refused" main.iyi prelude \
+   && measured_arguments_port; then
+  echo "  compile_measured_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_measured_arguments.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_measured_arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_parents "$REPO/bench/fixtures/compile_alias_parents" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_parents.txt")" = "$(printf '[7, 7]\n["w!", "w!"]\nheld\n9\ntrue\ntrue\nthree\nfour\ntwo\nmany\nints\nclass\nboth')" ] \
+   && alias_parents_port; then
+  echo "  compile_alias_parents: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_parents.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_alias_parents diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped nested_finished "$REPO/bench/fixtures/compile_nested_finished" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_nested_finished.txt")" = "$(printf 'Red Blue\n16')" ] \
+   && nested_finished_port; then
+  echo "  compile_nested_finished: identical stdout ($(tr -d '\r' < "$WORK/out_cr_nested_finished.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_nested_finished diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped c_struct_other_lib "$REPO/bench/fixtures/compile_c_struct_other_lib" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_struct_other_lib.txt")" = "$(printf '5000000000\nTwo\n4\nInt8\nLibBase::Handle\nStaticArray(UInt8, 4)\nPointer(LibBase::Head)\nProc(Int64, Pointer(LibBase::Inner), Int32)\n56\n48\n64')" ] \
+   && c_struct_other_lib_port; then
+  echo "  compile_c_struct_other_lib: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_struct_other_lib.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_c_struct_other_lib diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped yield_scope_unread "$REPO/bench/fixtures/compile_yield_scope_unread" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_yield_scope_unread.txt")" = "$(printf '60\n1\n6')" ] \
+   && yield_scope_unread_port; then
+  echo "  compile_yield_scope_unread: identical stdout ($(tr -d '\r' < "$WORK/out_cr_yield_scope_unread.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_yield_scope_unread diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_type_links "$REPO/bench/fixtures/compile_macro_type_links" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_type_links.txt")" = "$(printf 'Base(Int32)\nBase(Array(String))\nInt32\nArray(String)\n0\n[Ints, More]\n[Texts]')" ] \
+   && macro_type_links_port; then
+  echo "  compile_macro_type_links: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_type_links.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_type_links diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt")" = "$(printf '3\n3\n3\n4\n4\n4\nTuple(Shape, Int32)\n3\n4\nshape\nsquare\n3\n4\n4\n4\n(Array(Tuple(Shape, Int32)) | Array(Tuple(Shape, Int32)))\n3\n3\n4\n4\n3\n4\n3\n4\n4\n4\n3\n4\n4\n[{other, 1}]\nfalse\nnamed\nfalse\nnil\nother\nfalse\nother\nnamed\nother\n2')" ] \
+   && tuple_hierarchy_port; then
+  echo "  compile_tuple_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_tuple_hierarchy diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\ns\n(Bool | Char | Float64 | String)\ntrue\n(Bool | Char | Float64 | String)\n2.5\n(Bool | Char | Float64 | String)\nc\n(Bool | Char | Float64 | String)\n' > "$WORK/out_cr_defer_left.txt"
+if defer_left_port; then
+  echo "  compile_defer_left: what each cleanup left ($(tr -d '\r' < "$WORK/out_iyi_defer_left.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_defer_left diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped closure_unassigned "$REPO/bench/fixtures/compile_closure_unassigned" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_closure_unassigned.txt")" = "$(printf 'nil\ns\n"s"\n5\n5\ns\n5\n5\n5\n(Int32 | Nil)\n5\n(Int32 | Nil)\n5\n1\n(Int32 | Nil)\n1\n(Int32 | Nil)\n1\n5\n(Int32 | Nil)\n5\n1\n(Int32 | Nil)\n1')" ] \
+   && closure_unassigned_port; then
+  echo "  compile_closure_unassigned: identical stdout ($(tr -d '\r' < "$WORK/out_cr_closure_unassigned.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_closure_unassigned diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_print_expression.txt")" = "$(printf '1\n[3]\n[3, 3]\n[4, 4]\ntrue\ncase x\nwhen 1, 2\n  foo\nwhen Int32\n  a = 1\nelse\n  3\nend\ncase y\nin Int32\n  3\nin String\n  4\nend\nselect\nwhen a = ch.receive\n  b\nelse\n  d\nend\nwhile x\n  a = a + 1\nend\n\nx.nil?\nx.responds_to?(:foo)\na = b || (\n  3\n)\nx && (return 3)\nx ? (return) : 3')" ] \
    && print_expression_port; then
@@ -3395,7 +3570,7 @@ rm -f "$WORK/why"
 if [ "$HOST_OS" = windows ]; then
   host_limited "selfhost_compile: compile_lib_varargs calls snprintf, which the native linker's import table does not list"
 elif prelude_shipped lib_varargs "$REPO/bench/fixtures/compile_lib_varargs" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt")" = "$(printf '1.500\n-2.250\n-3\n200\n-300\n60000\n-70000\n4000000000\n-5000000000\n1\n0\nx\n200\n0\n-1 0.5 255 1.5 -2 2.5 65535 3.5 1')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt")" = "$(printf '1.500\n-2.250\n-3\n200\n-300\n60000\n-70000\n4000000000\n-5000000000\n1\n0\nx\n200\n0\n-1 0.5 255 1.5 -2 2.5 65535 3.5 1\n3\n4\n2.5')" ] \
    && lib_varargs_port; then
   echo "  compile_lib_varargs: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_varargs.txt" | tr '\n' ' '))"
 else
@@ -5948,7 +6123,7 @@ mutate_compiler_source "a pointer to a local is typed over the type its read was
 # A write after the pointerof widens it.
 mutate_compiler_source "a pointer to a local assigned another type later is not typed again" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
-  '        @@found.pointers[key] = true unless left.subtype_of?(read.type)' \
+  '        @@found.pointers[key] = true unless left == read.type || left.program.type_merge(read.type, left) == read.type' \
   '        @@found.pointers[key] = true if false' \
   -- check_port_fn pointer_of_union_port
 # The closure analysis of a body as soon as it is typed finds the reads the union types.
@@ -6335,7 +6510,7 @@ mutate_compiler_source "a class method of a generic instance tells no type" \
 # Hosted keeps the alias as the type argument, which equals what it stands for.
 mutate_compiler_source "an array of a recursive alias is not the array written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return RestrictResult.no_match unless held.is_a?(Type) && held.full_name == inner.type.as(Type).full_name' \
+  '        return RestrictResult.no_match unless held.is_a?(Type) && held.flow_name == inner.type.as(Type).flow_name' \
   '        return RestrictResult.no_match' \
   -- check_port_fn alias_uses_port
 # Hosted's walk of the calls does not enter an AssignWithRestriction.
@@ -6354,6 +6529,137 @@ mutate_compiler_source "a funnel shift to the right is one bit short" \
   'b.shl(b.shl(x, count.call(1)), rest)' \
   'b.shl(x, rest)' \
   -- check_port_fn bit_intrinsics_port
+mutate_compiler_source "the larger of two signed numbers is the smaller" \
+  "$REPO/src/compiler/lower/lib_intrinsics.iyi" \
+  '  when "smax"       then larger(low, IntPredicate::SGT, x, values[1])' \
+  '  when "smax"       then larger(low, IntPredicate::SLT, x, values[1])' \
+  -- check_port_fn lib_intrinsics_port
+mutate_compiler_source "the pair an overflow intrinsic gives is not stored into the tuple" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  $'    store_aligned(low, low.builder.extract_value(pair, i), field)\n' \
+  '' \
+  -- check_port_fn lib_intrinsics_port
+mutate_compiler_source "an object given to a C struct's field is stored as it is" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    if converted = low.analysed.expansions[target.body]?' \
+  '    if false && (converted = low.analysed.expansions[target.body]?)' \
+  -- check_port_fn c_conversion_port
+mutate_compiler_source "a generic object given to C has no to_unsafe" \
+  "$REPO/src/compiler/semantic/lib_call.iyi" \
+  $'    type = type.generic_type if type.is_a?(GenericInstanceType)\n' \
+  '' \
+  -- check_port_fn c_conversion_port
+mutate_compiler_source "a block that leaves an object of a subclass is not typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    after == entry || @program.type_merge(entry, after) == entry' \
+  '    after.subtype_of?(entry)' \
+  -- check_port_fn block_leaves_subclass_port
+mutate_compiler_source "a static array of any size is what an alias asks for" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    return nil if mine.is_a?(StaticArrayInstanceType) && other.is_a?(StaticArrayInstanceType) && mine.size_literal != other.size_literal\n' \
+  '' \
+  -- check_port_fn alias_array_size_port
+mutate_compiler_source "a size read as a type argument is not asked again" \
+  "$REPO/src/compiler/compiler.iyi" \
+  $'        typed.visitor.refuse_grown_sizes\n' \
+  '' \
+  -- check_port_fn measured_arguments_port
+mutate_compiler_source "a sizeof in a variable's declared type is taken" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'        program.refuse_written_sizes(pi.restriction)\n' \
+  '' \
+  -- check_port_fn measured_arguments_port
+mutate_compiler_source "the size of an object as a type argument is a reference's" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  'exp, measure = node.exp, TypeMeasure::InstanceSize' \
+  'exp = node.exp' \
+  -- check_port_fn measured_arguments_port
+mutate_compiler_source "a class under an alias of an instance does not take the instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if instance = @program.written_ancestor?(named)' \
+  '      if false && (instance = @program.written_ancestor?(named))' \
+  -- check_port_fn alias_parents_port
+mutate_compiler_source "every include of a generic module is the first one written's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'pending[pending.size - 1 - later].node' \
+  'pending[0].node' \
+  -- check_port_fn alias_parents_port
+mutate_compiler_source "macro finished in an enum has no scope to be read in" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'  return ClassDef.new(path, expansion) if scope.is_a?(EnumType)\n' \
+  '' \
+  -- check_port_fn nested_finished_port
+mutate_compiler_source "a field another lib declares is named as this one reads it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      if other_lib\n' \
+  $'      if false && other_lib\n' \
+  -- check_port_fn c_struct_other_lib_port
+mutate_compiler_source "every later scope of another type is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? ||' \
+  '        if @block_with_scopes.has_key?(blk) && (scope_type.nil? ||' \
+  -- check_port_fn yield_scope_unread_port
+mutate_compiler_source "a macro does not know a superclass that is an instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      named.written = type.program.closed_names(' \
+  '      false && type.program.closed_names(' \
+  -- check_port_fn macro_type_links_port
+mutate_compiler_source "the types that include an instance are listed the last one first" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      listed = in_written_order(generic, listed)\n' \
+  '' \
+  -- check_port_fn macro_type_links_port
+mutate_compiler_source "two tuples that print alike share one def instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    marks = hierarchy_marks(true)\n    marks.empty? ? full_name : full_name + marks' \
+  '    full_name' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two tuples that print alike are one to a closure and to a recursion" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    marks = hierarchy_marks(false)\n    marks.empty? ? full_name : full_name + marks' \
+  '    full_name' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "a union that holds a tuple of a class is copied where it holds one of the hierarchy" \
+  "$REPO/src/compiler/types/indirection.iyi" \
+  '    type.flow_name == other.flow_name' \
+  '    true' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two types that print alike have one type id" \
+  "$REPO/src/compiler/lower/type_id.iyi" \
+  $'    end\n    type.flow_name\n' \
+  $'    end\n    type.full_name\n' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two tuples that print alike are one type to a variable" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)' \
+  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "what a defer's cleanup wrote is lost to the code behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        if type = after_cleanup[name]?\n          @vars[name] = type' \
+  $'        if type = after_cleanup[name]?\n          nil' \
+  -- check_port_fn defer_left_port
+mutate_compiler_source "a read of a variable a path never assigned does not give it Nil" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      if @reads_seen.any? { |seen| seen[1].nilable? }' \
+  '      if @reads_seen.any? { |seen| (seen[2] || @ordinary) && seen[1].nilable? }' \
+  -- check_port_fn defer_left_port
+mutate_compiler_source "what a block in a defer's cleanup wrote is lost to the code behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          @vars[name] = @program.type_merge(flow, type)
+        end
+      end
+      @unreachable = body_unreachable' \
+  '          nil
+        end
+      end
+      @unreachable = body_unreachable' \
+  -- check_port_fn defer_left_port
+mutate_compiler_source "a read that finds a closure's variable unassigned does not give it Nil" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '      if flow && flow.nilable? && (open = @open_reads[key]?)' \
+  '      if false && flow && (open = @open_reads[key]?)' \
+  -- check_port_fn closure_unassigned_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \
@@ -7613,9 +7919,9 @@ mutate_compiler_source "the instance variable of a union's member is not convert
   '' \
   -- check_port_fn union_storage_port
 mutate_compiler_source "an abstract struct is measured without its subclasses" \
-  "$REPO/src/compiler/lower/lower.iyi" \
-  '  return TypeIndirection.remove_indirection(TypeQueries.virtual_type(type)) if type.struct?' \
-  '  return type if type.struct?' \
+  "$REPO/src/compiler/lower/layouts.iyi" \
+  'remove_indirection(type.struct? ? TypeQueries.virtual_type(type) : type.devirtualize)' \
+  'remove_indirection(type.struct? ? type : type.devirtualize)' \
   -- check_port_fn union_storage_port
 # A lib's alias is the type it names in a fun's argument and return types; a typedef'd pointer is called as the pointer is.
 mutate_compiler_source "a lib fun's argument type keeps the alias written" \
@@ -8128,7 +8434,7 @@ mutate_compiler_source "a variable a def read before it was given a wider proc k
   -- check_port_fn typing_port widened_fields
 mutate_compiler_source "a constant as a type argument is the type of its value" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
+  '    number = known ? nil : measured_argument(visitor, arg) || lookup.number_argument(visitor.current_type, arg)' \
   '    number = arg.is_a?(NumberLiteral) ? arg : nil' \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "a range in a literal is a Range before the tuple it reads is asked" \
@@ -8301,7 +8607,7 @@ mutate_compiler_source "a variable of a splat that takes nothing is asked for" \
   -- check_port_fn typing_port bound_literals
 mutate_compiler_source "a value beside a number that is cast has to be the whole union" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '        return type if existing.full_name == type.full_name || ts.restrict(type, existing)' \
+  '        return type if existing.flow_name == type.flow_name || ts.restrict(type, existing)' \
   '        return type if existing.full_name == type.full_name' \
   -- check_port_fn typing_port bound_literals
 mutate_compiler_source "a splat among type arguments is asked for its number" \
@@ -8311,7 +8617,7 @@ mutate_compiler_source "a splat among type arguments is asked for its number" \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "a number passed on after a written one is the written one" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
+  '    number = known ? nil : measured_argument(visitor, arg) || lookup.number_argument(visitor.current_type, arg)' \
   '    number = lookup.number_argument(visitor.current_type, arg) unless known' \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "a local of a branch that ends keeps its type beside one that gives it none" \
@@ -8675,12 +8981,12 @@ mutate_compiler_source "a defer cleanup's loop leaves the variables as the scope
   -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "a defer cleanup's block after an \`if\` gives the scope's variables every type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    swap && swap.vars.nil? ? swap : nil' \
+  '    swap && !swap.replaced ? swap : nil' \
   '    swap' \
   -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "what a defer in a cleanup renews is not renewed for the scope" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          swap.renewed.each { |name| outer.renewed.add(name) }' \
+  '        swap.renewed.each { |name| outer.renewed.add(name) }' \
   '' \
   -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "an instance includes no module instance its superclass includes" \
@@ -8690,7 +8996,7 @@ mutate_compiler_source "an instance includes no module instance its superclass i
   -- check_port_fn typing_port inherited_includes
 mutate_compiler_source "a value held as a module is the class it is taken as, whatever was made since" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return name + ">" + cast.full_name if may_grow?(type) && cast.full_name != name\n' \
+  $'      return name + ">" + cast.exact_name if may_grow?(type) && cast.exact_name != name\n' \
   '' \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a module gains no instances" \
@@ -8732,16 +9038,6 @@ mutate_compiler_source "a cleanup's loop is what its first pass left" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'      restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap\n' \
   '' \
-  -- check_port_fn typing_port cleanup_entries
-mutate_compiler_source "a variable a cleanup's loop writes after an \`if\` is as before the loop" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      expected = swapped.includes?(name) || swap.renewed.includes?(name) ? held[name]? : after_body[name]?\n' \
-  $'      expected = swapped.includes?(name) ? held[name]? : after_body[name]?\n' \
-  -- check_port_fn typing_port cleanup_entries
-mutate_compiler_source "a variable a cleanup wrote is never read again" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        read_right = !held.nil? && @program.type_merge(t, held) == t\n' \
-  $'        read_right = false\n' \
   -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "the Nil beside one class with subclasses is the last" \
   "$REPO/src/compiler/types/unification.iyi" \
@@ -9046,11 +9342,6 @@ mutate_compiler_source "a module's own includes are not looked at" \
   '      return true if includes_through?(entry.base, arguments, included, written)' \
   '      nil' \
   -- check_port_fn defs_alike_port
-mutate_compiler_source "a variable of one type narrowed in a cleanup is refused for the proc that holds it" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  ' && binding.variable.type.is_a?(UnionType)' \
-  '' \
-  -- check_port_fn closure_carried_port
 mutate_compiler_source "a cleanup closed before the variable is written again is refused" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '            if !decided || binding.bound_odd_read?(whole)' \

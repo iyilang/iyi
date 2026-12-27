@@ -258,9 +258,9 @@ ensure_at_floor() {
   [ "$matched" -ge "${floor:-0}" ]
 }
 body_prove prove_mutation "ensure assignments reach following code" "$MAIN_VISITOR" \
-  "        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
+  "        if type = after_cleanup[name]?
           @vars[name] = type" \
-  "        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
+  "        if type = after_cleanup[name]?
           nil" -- ensure_at_floor || status=1
 
 # The oracle and port both normalize this fixture with the iyi prelude mode.

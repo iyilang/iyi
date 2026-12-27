@@ -29,6 +29,9 @@
   the same wall time. A program running threads of its own still gets the
   whole pool (#430, @jwaldrip).
 
+- **The self-hosted compiler shifts an `Int128` by a number in one or two
+  instructions (`--release`).** `x >> 51` was the sequence that takes any
+  count.
 - **A program with one thread allocating collects half as often.** The next
   collection comes after at least 8 MiB of allocation, not 4. Programs with
   little live data take up to 33% less CPU time and mostly the same wall

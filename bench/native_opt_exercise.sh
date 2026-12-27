@@ -1697,6 +1697,11 @@ prove_mutation 'ID15: a copy of bytes between addresses of words is a call where
   -- mutation_check ID15 idiom copy_bytes || fail 'ID15 was not caught'
 mutation_result ID15
 
+prove_mutation 'WC1: a number below zero is extended to 128 bits by zeros' src/compiler/ir/opt/fold.iyi \
+  '    return b.const_wide(dest, op == Op::SExt && low < 0_i64 ? -1_i64 : 0_i64, low) # cast-wide-sign' \
+  '    return b.const_wide(dest, 0_i64, low) # cast-wide-sign' \
+  -- mutation_check WC1 simplify fold_cast || fail 'WC1 was not caught'
+mutation_result WC1
 prove_mutation 'ID21: a short copy of a known length has turns' src/compiler/ir/opt/idiom.iyi \
   '    short = wide_registers? && !known.nil? && known.as(Int64) <= written_out // size # idiom-written-out' \
   '    short = false # idiom-written-out' \

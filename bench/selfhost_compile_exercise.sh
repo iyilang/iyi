@@ -7777,9 +7777,9 @@ mutate_compiler_source "the instance variable of a union's member is not convert
   '' \
   -- check_port_fn union_storage_port
 mutate_compiler_source "an abstract struct is measured without its subclasses" \
-  "$REPO/src/compiler/lower/lower.iyi" \
-  '  return TypeIndirection.remove_indirection(TypeQueries.virtual_type(type)) if type.struct?' \
-  '  return type if type.struct?' \
+  "$REPO/src/compiler/lower/layouts.iyi" \
+  'remove_indirection(type.struct? ? TypeQueries.virtual_type(type) : type.devirtualize)' \
+  'remove_indirection(type.struct? ? type : type.devirtualize)' \
   -- check_port_fn union_storage_port
 # A lib's alias is the type it names in a fun's argument and return types; a typedef'd pointer is called as the pointer is.
 mutate_compiler_source "a lib fun's argument type keeps the alias written" \
@@ -8292,7 +8292,7 @@ mutate_compiler_source "a variable a def read before it was given a wider proc k
   -- check_port_fn typing_port widened_fields
 mutate_compiler_source "a constant as a type argument is the type of its value" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
+  '    number = known ? nil : measured_argument(visitor, arg) || lookup.number_argument(visitor.current_type, arg)' \
   '    number = arg.is_a?(NumberLiteral) ? arg : nil' \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "a range in a literal is a Range before the tuple it reads is asked" \
@@ -8475,7 +8475,7 @@ mutate_compiler_source "a splat among type arguments is asked for its number" \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "a number passed on after a written one is the written one" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
-  '    number = known ? nil : lookup.number_argument(visitor.current_type, arg)' \
+  '    number = known ? nil : measured_argument(visitor, arg) || lookup.number_argument(visitor.current_type, arg)' \
   '    number = lookup.number_argument(visitor.current_type, arg) unless known' \
   -- check_port_fn typing_port number_arguments
 mutate_compiler_source "a local of a branch that ends keeps its type beside one that gives it none" \

@@ -2271,7 +2271,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
     prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start ($fixture)" \
       "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      "          revisit = true unless after.subtype_of?(entry)" "          revisit = false" -- \
+      "          revisit = true unless entry_holds?(entry, after)" "          revisit = false" -- \
       block_entry_run_mutation_check "$fixture" || status=1
   done
   prove_mutation "a declared local is no binding of its frame, so a proc's write to it makes a local of the proc's own" \
@@ -6837,8 +6837,8 @@ if [ "$decl_baseline" -eq 1 ]; then
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
   # Two proc instances compare by their inputs and output (GenericInstanceType#restriction_of?, T and R).
   prove_mutation "two aliases of procs are not compared" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      unless RestrictionResolver.generic_splat(a.base).nil? || a.base == @program.proc_type' \
-    '      unless RestrictionResolver.generic_splat(a.base).nil?' \
+    '      return false if a.args.size != b.args.size' \
+    '      raise "two procs compared" if a.base == @program.proc_type' \
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
   # A call's instance matches an alias of the same generic's instance when each type argument restricts to itself
   # (GenericInstanceType#restrict(GenericInstanceType)): a Box(Bar) takes `alias BU = Box(Foo | Bar)`.

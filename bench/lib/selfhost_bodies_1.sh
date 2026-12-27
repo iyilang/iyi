@@ -1069,7 +1069,7 @@ body_prove prove_mutation "a narrowed-out yield with an untyped value binds none
 # (bodies_block_entry_widen): hosted binds the block's entry variable to its exit variable (main_visitor.cr visit(Block)),
 # for a callee that yields once as for one that yields in a loop.
 body_prove prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start" "$MAIN_VISITOR" \
-  "          revisit = true unless after.subtype_of?(entry)" \
+  "          revisit = true unless entry_holds?(entry, after)" \
   "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_widen || status=1
 body_prove prove_mutation "the flow at a next of a block is not joined to the block's start" "$MAIN_VISITOR" \
   "      @block_next_states << @vars.dup" \
@@ -1081,7 +1081,7 @@ body_prove prove_mutation "a block that widens a chain of captured variables is 
 # The widening write may sit in a branch or loop the run does not reach, in a nested block after a read, or in a generic def
 # (bodies_block_entry_branch): the block's start is what the block leaves, not what the writes the run reaches leave.
 body_prove prove_mutation "a block that leaves a captured variable with another type in a branch is typed again with it at its start" "$MAIN_VISITOR" \
-  "          revisit = true unless after.subtype_of?(entry)" \
+  "          revisit = true unless entry_holds?(entry, after)" \
   "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_branch || status=1
 # Nested blocks that each widen a captured variable are typed in time that grows with the depth (bodies_block_entry_nested):
 # a block remembers the entry it learned within the typing of the outermost block it is written in.

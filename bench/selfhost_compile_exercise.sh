@@ -1005,6 +1005,10 @@ alias_parents_port() {
 nested_finished_port() {
   prelude_port nested_finished "$REPO/bench/fixtures/compile_nested_finished" main.iyi
 }
+# A C struct takes the fields of another lib's struct.
+c_struct_other_lib_port() {
+  prelude_port c_struct_other_lib "$REPO/bench/fixtures/compile_c_struct_other_lib" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3036,6 +3040,15 @@ if prelude_shipped nested_finished "$REPO/bench/fixtures/compile_nested_finished
   echo "  compile_nested_finished: identical stdout ($(tr -d '\r' < "$WORK/out_cr_nested_finished.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_nested_finished diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped c_struct_other_lib "$REPO/bench/fixtures/compile_c_struct_other_lib" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_struct_other_lib.txt")" = "$(printf '5000000000\nTwo\n4\nInt8\nLibBase::Handle\nStaticArray(UInt8, 4)\nPointer(LibBase::Head)\nProc(Int64, Pointer(LibBase::Inner), Int32)\n56\n48\n64')" ] \
+   && c_struct_other_lib_port; then
+  echo "  compile_c_struct_other_lib: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_struct_other_lib.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_c_struct_other_lib diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6479,6 +6492,11 @@ mutate_compiler_source "macro finished in an enum has no scope to be read in" \
   $'  return ClassDef.new(path, expansion) if scope.is_a?(EnumType)\n' \
   '' \
   -- check_port_fn nested_finished_port
+mutate_compiler_source "a field another lib declares is named as this one reads it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      if other_lib\n' \
+  $'      if false && other_lib\n' \
+  -- check_port_fn c_struct_other_lib_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

@@ -635,6 +635,8 @@
   and in a generic module one class includes twice.
 - **`macro finished` may be written in an enum and in a trait** (self-hosted
   compiler).
+- **A C struct may include a struct of another `lib`** (self-hosted
+  compiler). Its fields keep the types that lib names.
 
 ### Removed
 

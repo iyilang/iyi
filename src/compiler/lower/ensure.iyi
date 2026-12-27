@@ -24,6 +24,7 @@ import compiler/lower/pending::{refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/semantic/top_level::{NilType, NoReturnType, Type, VoidType}
+import compiler/types/indirection::{TypeIndirection}
 import compiler/types/unification::{TypeUnification}
 
 # Hosted preserve_across_ensure: copy an address-valued aggregate before cleanup
@@ -128,7 +129,7 @@ pub def lower_exception_handler(low : Lowerer, node : ExceptionHandler) : Nil
   if by_value && !at_terminator?(low) && !value.nil?
     body_type = low.analysed.type_of?(node.body)
     raise "BUG: the ensured body has no type" if body_type.nil?
-    if body_type.as(Type).full_name != t.as(Type).full_name
+    if !TypeIndirection.one_form?(body_type.as(Type), t.as(Type))
       low.last = union_temp(low, t.as(Type), body_type.as(Type), value.as(Value))
     elsif !value.as(Value).type.pointer?
       pointer = low.alloca(low.typer.llvm_type(t.as(Type)), "")

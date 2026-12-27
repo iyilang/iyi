@@ -1018,7 +1018,7 @@ body_prove prove_mutation "a def of the name in the with scope does not end the 
   '          elsif ws_found == true' \
   '          elsif false' -- typecheck_at_expected bodies_with_yield_macro_scope.iyi || status=1
 body_prove prove_mutation "yields with different scopes to one block are refused by name" "$MAIN_VISITOR" \
-  '        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).full_name != scope_type.as(Type).full_name)' \
+  '        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).exact_name != scope_type.as(Type).exact_name)' \
   '        if false' -- typecheck_at_expected bodies_with_yield_two_scopes.iyi || status=1
 body_prove prove_mutation "a virtual self's own scope is looked up before the autocast is tried" "$MAIN_VISITOR" \
   '      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)' \
@@ -1276,6 +1276,6 @@ body_prove prove_mutation "an argument whose own type fits an alternative of a u
   '      return type if fits' \
   '      return nil if fits' -- typecheck_at_expected bodies_free_name_cast_closed.iyi || status=1
 body_prove prove_mutation "an instance is keyed by the types the match gave a cast argument" "$MAIN_VISITOR" \
-  '      if cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
-  '      if cast.full_name != name && (false || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+  '      if cast.exact_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
+  '      if cast.exact_name != name && (false || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 bodies_verdict

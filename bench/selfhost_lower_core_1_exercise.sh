@@ -592,7 +592,7 @@ echo "== 2c2b. Hosted's return types and names: recursive declared defs, a proc 
 if recursive_declared_check; then
   echo "  lower_recursive_declared_return: parse_if and parse_after are :If, depth stays at the declared Node+"
   prove_mutation "a recursive call keeps the declared type after the body is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '            if @speculation.unsettled || recursive_frame.answers.any? { |read| read.full_name != answered.full_name }' \
+    '            if @speculation.unsettled || recursive_frame.answers.any? { |read| read.flow_name != answered.flow_name }' \
     '            if false' -- recursive_declared_check || status=1
   prove_mutation "a declared def reached again reads its cached declared type and is not retyped" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '              answer = recursive_answer(frame, k, instance)' \
@@ -1538,8 +1538,8 @@ if nil_flow_check $nil_storage_fixtures; then
     '    @nil_candidates.add(name)' \
     '    merge_var_union(name, @program.nil_type) if @var_unions.has_key?(name)' -- nil_flow_check $nil_storage_fixtures || status=1
   prove_mutation "a nilable read leaves its slot nonnilable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        unions[name] = @program.type_merge(stored, @program.nil_type)' \
-    '        nil' -- nil_flow_check --refusal '^lower: visit\(downcast Int32 to \(Int32 \| Nil\) \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' $nil_storage_fixtures || status=1
+    '    give_type(unions, name, @program.nil_type) if unions.has_key?(name) || candidates.includes?(name)' \
+    '    nil' -- nil_flow_check --refusal '^lower: visit\(downcast Int32 to \(Int32 \| Nil\) \(hosted cast\.cr downcast_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' $nil_storage_fixtures || status=1
   prove_mutation "an unassigned local has no entry nil value" "$REPO/src/compiler/lower/locals.iyi" \
     '      reset_nil_slot(low, pointer, type) if r.includes?(name) && type.nilable?' \
     '      nil' -- nil_flow_check $nil_storage_fixtures || status=1
@@ -1707,7 +1707,7 @@ if indirect_oracles && indirect_lower "$WORK/port$EXE"; then
   prove_mutation "a join of values passed indirectly is refused" "$REPO/src/compiler/lower/lower.iyi" \
     $'    union_join = joins_by_pointer?(merged_t.as(Type))\n' $'    union_join = joins_by_pointer?(merged_t.as(Type))\n    pending_visit_node("a join of an indirectly passed value") if union_join && low.typer.passed_indirectly?(merged_t.as(Type))\n' -- indirect_mutant_check '^lower: visit\(a join of an indirectly passed value\)' || status=1
   prove_mutation "a field passed indirectly is read as a loaded value" "$REPO/src/compiler/lower/instance_var.iyi" \
-    '  return ptr if low.typer.passed_indirectly?(ivar_t) && ivar_t.full_name == node_type.full_name' '' -- indirect_mutant_check '^lower: visit\(an indirectly passed Large argument held as a value, not in memory ' || status=1
+    '  return ptr if low.typer.passed_indirectly?(ivar_t) && TypeIndirection.one_form?(ivar_t, node_type)' '' -- indirect_mutant_check '^lower: visit\(an indirectly passed Large argument held as a value, not in memory ' || status=1
   # lower_indirect_block: a block's body returns from its function through the function's return slot, also inside
   # an inlined yielding def, and a yielding def's argument passed indirectly is the caller's bytes, copied.
   prove_mutation "a block's body loses the function's return slot" "$REPO/src/compiler/lower/block.iyi" \

@@ -4593,10 +4593,11 @@ jobs:
   # and the foundation before them, they ran past this job's ninety minutes.
   # A shard has ninety too: shard 3 took 49 to 58 minutes in green runs and
   # was cut off at sixty on master, and a branch whose std/tls gate grew
-  # took shard 2 past sixty-five. Two hours, and fifty minutes a sibling:
+  # took shard 2 past sixty-five. Two hours, and then fifty minutes a sibling:
   # with two broken copies at a time on Windows (below), std/http's broken
   # copies alone took 1,479 s there (integration/0.20, job 119078192918),
-  # past the thirty-five a sibling had.
+  # past the thirty-five a sibling had. In run 52088198478 it took 49
+  # minutes 22 seconds of those fifty (41 to 44 before): sixty-five.
   # On windows-2022, as the collector and runtime jobs are. On windows-2025
   # these shards, and once the job above, lost their runner ("lost
   # communication with the server") eleven times, in no particular sibling:
@@ -4691,7 +4692,7 @@ jobs:
         env:
           PYTHONUNBUFFERED: "1"
           MUT_JOBS: "2"
-          SIBLING_MINUTES: "50"
+          SIBLING_MINUTES: "65"
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
 
   # The gates the Linux job runs that no Windows job did: the runtime's

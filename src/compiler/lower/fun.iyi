@@ -47,6 +47,7 @@ import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_alig
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/preempt::{chaos?, hand_over, preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
+import compiler/types/indirection::{TypeIndirection}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/rendering::{TypeRenderer, symbol_text}
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, MetaclassType, ModuleType, NilType, NoReturnType, SemanticProgram, Type, VoidType}
@@ -875,7 +876,7 @@ pub def create_local_copy_of_arg(low : Lowerer, name : String, arg_type : Type, 
     assign(low, slot.pointer, slot.type, arg_type, value)
     return
   end
-  needs_copy = assigned_to || var_type.full_name != arg_type.full_name
+  needs_copy = assigned_to || !TypeIndirection.one_form?(var_type, arg_type)
   if needs_copy
     pointer = low.alloca(low.typer.llvm_type(var_type), name)
     low.current_context.vars[name] = LowerVar.new(pointer, var_type, false, place)
@@ -885,7 +886,7 @@ pub def create_local_copy_of_arg(low : Lowerer, name : String, arg_type : Type, 
       store_aligned(low, param, pointer2)
       val = pointer2
     end
-    if var_type.full_name == arg_type.full_name && !in_memory
+    if TypeIndirection.one_form?(var_type, arg_type) && !in_memory
       unless arg_type.is_a?(NilType)
         if passed_by_value?(arg_type)
           store_aligned(low, load_aligned(low, low.typer.llvm_type(arg_type), val), pointer)

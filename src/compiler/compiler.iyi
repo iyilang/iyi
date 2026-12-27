@@ -764,6 +764,7 @@ pub class Compiler
     end
     reached = typed_pass("bodies")
     puts "typed defs: #{typed.prog.typed_defs}" if @config.probe_phase
+    puts "kept writes: #{typed.prog.kept_writes}" if @config.probe_phase
     if closured_retry?(typed)
       # Not a refusal: compile types the program again, and a probe reads the phases of that run, printed after these.
       @refusal = RETYPED

@@ -306,8 +306,9 @@ check_hello_paths() {
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
   # `ls -i`, not stat: BSD stat spells it `-f %i` and GNU stat (first on PATH on a
   # GitHub-hosted mac) `-c %i`; ls prints the inode first on both.
+  # Without --force nothing is linked: the program is up to date.
   before="$(ls -i "$WORK/out/hello$EXE" | awk '{ print $1 }')"
-  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/hello$EXE"
+  invoke_stage1 build --force "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/hello$EXE"
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "rebuild exited $RC"; return 1; }
   after="$(ls -i "$WORK/out/hello$EXE" | awk '{ print $1 }')"

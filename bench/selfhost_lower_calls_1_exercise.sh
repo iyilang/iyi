@@ -983,8 +983,8 @@ block_storage_check() {
   summary_check "$WORK/block-storage-mut.out"
 }
 prove_mutation "block locals retain only the first assignment type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      merged = @program.type_merge(previous, type)' \
-  '      merged = previous' -- block_storage_check || status=1
+  '    merged = give_type(unions, name, type)' \
+  '    merged = previous || give_type(unions, name, type)' -- block_storage_check || status=1
 
 block_loop_rw_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/block-loop-rw-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/block-loop-rw-mut.build.log" 2>&1; then
@@ -1006,7 +1006,7 @@ block_branch_rw_check() {
   summary_check "$WORK/block-branch-rw-mut.out"
 }
 prove_mutation "one yield overwrites another yield's entry flow" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          ctx[k] = @program.type_merge(ctx[k], new_v)' '          ctx[k] = new_v' -- block_branch_rw_check || status=1
+  $'        if new_v = @vars[k]?\n          give_type(ctx, k, new_v)' $'        if new_v = @vars[k]?\n          ctx[k] = new_v' -- block_branch_rw_check || status=1
 
 block_lexical_locals_check() {
   if ! "$IYI" build -o "$WORK_NATIVE/block-lexical-mut$EXE" "$REPO_NATIVE/bench/selfhost_lower_calls_exercise.iyi" > "$WORK/block-lexical-mut.build.log" 2>&1; then

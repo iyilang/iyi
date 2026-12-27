@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **A block writes the local an earlier branch set.** `if i == 1; c = "one";
+  else; list.each { |s| c = s }; end; puts c` printed nil with the
+  self-hosted compiler: the block had a `c` of its own. A name is a local of
+  its method, block or proc from its first assignment in the text on,
+  whatever branch that stands in, and holds what was written last. The hosted
+  compiler is right where both writes have one type, and prints nil or
+  crashes where they have two.
 - **A proc whose result is a large struct can be held as `-> Nil`.** A proc
   that answers a struct of more than 128 bytes writes it to memory its caller
   gives. Held as a proc of no result, as in an `Array(-> Nil)`, a property or
@@ -137,6 +144,36 @@
 
 ### Fixed
 
+- **A local not every path sets is nil in the self-hosted compiler too.** One
+  a block reads inside a loop, where what the call answers goes to a variable
+  whose type grows (`while ...; a = once { puts x.inspect; a ? 2.5 : 1 }`),
+  printed what an earlier call had left there, or the program ended with
+  signal 11 or 4. Others of the kind were refused: "downcast Int32 to (Int32 |
+  Nil) ... is not ported yet", or a `break` of a block in a proc whose nil was
+  lost ("assign Nil to (Int32 | String): not a member").
+- **A variable first assigned in code that never runs is the closure's own no
+  more.** What a proc or a kept block assigned it stayed in the closure, and
+  the def read nil. After a loop whose body never runs it was refused: "the
+  value of 'c' cannot be typed".
+- **The compiler says so when it has made a local's place too small.** It is
+  its own fault, and the program would have gone on with a wrong value; now
+  the error names the local and asks for the program.
+- **A block that gives an outer variable an object of a subclass reads that
+  object the next time it runs (self-hosted compiler).** In
+  `2.times do puts shape.sides; shape = Square.new end` with
+  `shape = Shape.new` before it, the second turn called the method of
+  `Shape`: the variable kept the class it was first given.
+- **An alias of a static array asks for its size (self-hosted compiler).**
+  With `alias Three = StaticArray(Int32, 3)`, a parameter of `Three` took an
+  array of four, or of two and read past its end, and the first of two
+  overloads for different sizes answered for both. The call is refused, or
+  goes to the other overload.
+- **A tuple that holds an object of a subclass calls that object's methods
+  (self-hosted compiler).** `{Shape.new, 1}` and the same tuple with a
+  `Square` in it print alike, and the second took a def, or a variable in a
+  loop, that had been typed for the first: `pair[0].sides` answered for
+  `Shape`. The same held for pointers to such variables. Arrays of both in
+  one program were refused.
 - **A task on wasm32-unknown-unknown ends at its stack's end.** A recursion
   too deep for a task's 256 KiB says `iyi: panic: stack overflow`; it wrote
   into the arrays that lay below, and the program went on with other values.

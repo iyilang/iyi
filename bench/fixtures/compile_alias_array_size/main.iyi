@@ -1,0 +1,31 @@
+# Overloads for static arrays of two sizes, named by an alias: a call is of the one whose size its array has.
+alias Three = StaticArray(Int32, 3)
+alias ThreeOrText = StaticArray(Int32, 3) | String
+
+def size_of(x : Three) : String
+  "three"
+end
+
+def size_of(x : StaticArray(Int32, 4)) : String
+  "four"
+end
+
+def size_in(x : Array(Three)) : String
+  "threes"
+end
+
+def size_in(x : Array(StaticArray(Int32, 4))) : String
+  "fours"
+end
+
+def text_or(x : ThreeOrText) : String
+  "three or text"
+end
+
+def text_or(x : StaticArray(Int32, 9)) : String
+  "nine"
+end
+
+puts size_of(StaticArray(Int32, 3).new), size_of(StaticArray(Int32, 4).new)
+puts size_in([StaticArray(Int32, 3).new]), size_in([StaticArray(Int32, 4).new])
+puts text_or("a"), text_or(StaticArray(Int32, 3).new), text_or(StaticArray(Int32, 9).new)

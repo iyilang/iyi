@@ -6,7 +6,7 @@ import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibility}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
-import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
+import compiler/semantic/top_level::{TypeHierarchyMarks, AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
 import compiler/semantic/top_level::{MacroTypeLinks, NonGenericModuleType, UnionMetaclassType}
 
 pub class VirtualType < Type
@@ -34,6 +34,10 @@ pub class VirtualType < Type
 
   def virtual? : Bool
     true
+  end
+
+  def hierarchy_marks(held : Bool) : String
+    @base_type.hierarchy_marks(held)
   end
 
   def full_name : String
@@ -138,6 +142,14 @@ pub class VirtualMetaclassType < Type
     super(program, nil, "#{@instance_type.name}.class")
   end
 
+  def hierarchy? : Bool
+    true
+  end
+
+  def hierarchy_marks(held : Bool) : String
+    @instance_type.hierarchy_marks(held)
+  end
+
   # Hosted VirtualMetaclassType#implements? (types.cr:3986-3988): its base type's metaclass's answer.
   def macro_implements?(other : Type) : Bool?
     base = @instance_type.base_type
@@ -213,6 +225,20 @@ pub abstract class GenericInstanceType < Type
   # whose nest is known, so the count is O(arguments).
   def generic_nest : Int32
     @generic_nest
+  end
+
+  @tuple_marks : String? = nil
+  @held_marks : String? = nil
+
+  def hierarchy_marks(held : Bool) : String
+    if known = held ? @held_marks : @tuple_marks
+      return known
+    end
+    # Any other instance is made with the hierarchy itself for a class that has one.
+    own = is_a?(TupleInstanceType) || is_a?(NamedTupleInstanceType) || (held && (is_a?(PointerInstanceType) || is_a?(ProcInstanceType)))
+    made = TypeHierarchyMarks.of(@type_args, own, held)
+    held ? (@held_marks = made) : (@tuple_marks = made)
+    made
   end
 
   # Hosted types.cr:2369-2372 resolves each generic parent in this instance.
@@ -1633,7 +1659,7 @@ pub class TypeQueries
   # instance: the parameter's name is quoted.
   def self.cache_name(type : Type) : String
     return "#{type.literal.value_key}:#{type.literal.kind}" if type.is_a?(NumberValueType)
-    type.is_a?(TypeParameterType) ? "'" + type.full_name : type.full_name
+    type.is_a?(TypeParameterType) ? "'" + type.full_name : type.exact_name
   end
 
   # The type of a variable a generic declares with its own type parameter: a parameter that is a number there is no type

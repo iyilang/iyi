@@ -312,6 +312,8 @@ the hosted compiler's.
 | data | `.byte` `.short` `.long` `.quad` |
 
 An integer statement has its size suffix or a register that says the size.
+A number is decimal, or octal behind `0`, binary behind `0b`, hexadecimal
+behind `0x`, as LLVM reads it.
 Memory is `disp(%base,%index,scale)` with any part left out, `symbol(%rip)`
 (a pc-relative relocation), `disp(%rip)` or a bare address, each behind
 `%fs:` or `%gs:` or not. `#`, `//` and `/* */` are comments. AVX-512, the x87
@@ -321,8 +323,10 @@ registers and what only a kernel may run are refused by name.
 |---|---|
 | `{reg}`, a general or an xmm register by any of its names | an input is moved in before the template, an output out after it |
 | `r`, `x` | a virtual register of the instruction; the encoder writes the register the allocator chose into the template |
-| `i`, `n` | the constant itself, `$5` |
+| `i`, `n` | the constant itself, `$5`; `${N:c}` is 5 and `${N:n}` is -5 |
 | a number | the input is copied into that output's register first |
+| `{ah}` `{bh}` `{ch}` `{dh}` | refused: an operand is a whole register |
+| the option `alignstack` | the function keeps its frame record, so rsp is a multiple of 16 at the statement |
 | `~{reg}` | a physical definition with no value; a callee-saved one is saved by the frame |
 | `~{memory}`, `~{cc}`, another flag's name, a name LLVM does not know either | nothing |
 

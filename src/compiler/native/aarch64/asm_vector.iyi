@@ -527,7 +527,7 @@ def float_byte(o : A64Operand) : Int64
   value = o.value
   if o.imm?
     text = o.text.starts_with?("#") ? o.text[1, o.text.bytesize - 1].strip : o.text
-    return value >= 0_i64 && value <= 255_i64 ? value : -1_i64 if text.starts_with?("0x") || text.starts_with?("0X")
+    return value >= 0_i64 && value <= 255_i64 ? value : -1_i64 if text.starts_with?("0x")
     minus = text.starts_with?("-")
     value = decimal(minus ? text[1, text.bytesize - 1] : text).to_i64
     return -1_i64 if value < 0_i64

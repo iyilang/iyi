@@ -2,7 +2,8 @@
 # Whole programs on wasm32-wasi, plain and --release, against the same programs built for this host: what they print and how they
 # end. bench/fixtures/wasm_programs has them: procs, memory that grows, recursion to the end of the stack, objects that only a value
 # of a function holds. The last run again over a library whose every allocation collects and whose freed objects are overwritten,
-# and over one whose collector does not read the stack, which has to go wrong.
+# and over one whose collector does not read the stack, which has to go wrong. So has a compiler that writes a Bool over a whole
+# union: built with one file of its source changed, which takes minutes and 4 GB.
 #
 #   IYI=... WASMTIME=... bash bench/wasm_programs_exercise.sh
 set -uo pipefail
@@ -87,6 +88,27 @@ if wasm values "$WORK/blind:" && cmp -s "$WORK/values.plain" "$WORK/out"; then
   fail 'a collector that does not read the stack goes unnoticed'
 else
   echo "a collector that does not read the stack: caught ($(tail -1 "$WORK/out"))"
+fi
+
+# An area of 12, 20 or 28 bytes is no whole number of 64-bit words, and a Bool only the running program knows is stored over it.
+mkdir -p "$WORK/broken/compiler/lower" "$WORK/broken/tools"
+cp "$REPO/src/compiler/tools/compile_native.iyi" "$WORK/broken/tools/" # beside the library its imports would be found there first
+awk '
+  /^    if low\.module\.target\.architecture == "wasm32" && bits > 32 && bits % 64 != 0$/ { print "    if false"; changed++; next }
+  { print }
+  END { exit changed == 1 ? 0 : 1 }' "$REPO/src/compiler/lower/cast.iyi" >"$WORK/broken/compiler/lower/cast.iyi" ||
+  { echo "the copy of the compiler is not changed, so it proves nothing" >&2; exit 1; }
+if ! IYI_PATH="$WORK/broken:$REPO/src" "$IYI" build -o "$WORK/broken/tool" "$WORK/broken/tools/compile_native.iyi" >"$WORK/build.log" 2>&1; then
+  tail -5 "$WORK/build.log"
+  fail 'the broken copy of the compiler does not build'
+elif IYI_PATH="$REPO/src" "$WORK/broken/tool" "$FIX/values.iyi" -o "$WORK/broken/values.wasm" --target wasm32-wasi --pipeline typed --prelude >"$WORK/build.log" 2>&1 &&
+  ends "$WASMTIME" "$WORK/broken/values.wasm" && cmp -s "$WORK/values.plain" "$WORK/out"; then
+  fail 'a Bool written over a union as one number goes unnoticed'
+elif grep -q 'i96\|i160\|i224' "$WORK/build.log"; then
+  echo "a Bool written over a union as one number: caught ($(grep -m1 -o 'a value of type i[0-9]* .*' "$WORK/build.log"))"
+else
+  tail -5 "$WORK/build.log"
+  fail 'the broken copy of the compiler goes wrong in another way than the one looked for'
 fi
 [ "$failed" -eq 0 ] && echo 'wasm programs: all as native'
 exit "$failed"

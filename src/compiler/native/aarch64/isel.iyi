@@ -2900,17 +2900,89 @@ class Isel
     acc
   end
 
-  # The register an asm operand names: x0..x30 and sp are general purpose, d0..d31 floating-point. -1 for any other.
+  # The register an asm operand or clobber names, by any of its names: x0..x30 (w0, fp, lr) and sp are general purpose,
+  # v0..v31 (q0, d0, s0, h0, b0) floating-point. -1 for any other.
   def asm_register(name : String) : Int32
     return 31 if name == "sp"
-    return -1 if name.bytesize < 2
+    return 29 if name == "fp"
+    return 30 if name == "lr"
+    return -1 if name.bytesize < 2 || name.bytesize > 3
     letter = name.byte_at(0).to_i32
     digits = name[1, name.bytesize - 1]
     return -1 unless digits?(digits)
     n = digits.to_i
-    return n if letter == 120 && n <= 30
-    return 32 + n if letter == 100 && n <= 31
+    return n if (letter == 120 || letter == 119) && n <= 30
+    return 32 + n if "vqdshb".includes?(name[0, 1]) && n <= 31
     -1
+  end
+
+  # The first register of `pool` that nothing of the asm call has taken yet, or -1. The register is then taken.
+  def asm_fixed_register(pool : Array(Int32), taken : Array(Int32)) : Int32
+    pool.each do |r|
+      unless taken.includes?(r)
+        taken << r
+        return r
+      end
+    end
+    -1
+  end
+
+  # A register to stand in for one the allocator has not chosen yet, when the template is read for the first time: the
+  # `n`-th of those the call does not name, since some instructions refuse one register in two places.
+  def asm_stand_in(fp : Bool, taken : Array(Int32), n : Int32) : Int32
+    first = fp ? 63 : 28
+    count = fp ? 32 : 29
+    left = n
+    k = 0
+    while k < count
+      reg = first - k
+      k = k + 1
+      next if taken.includes?(reg) || reg == 18
+      return reg if left == 0
+      left = left - 1
+    end
+    first
+  end
+
+  # The name an operand's register has in a template: x8, or v3 for a floating-point one, whatever its type (`${0:w}` and
+  # its kin give the others).
+  def asm_name(reg : Int32) : String
+    reg == 31 ? "sp" : (reg >= 32 ? "v#{reg - 32}" : "x#{reg}")
+  end
+
+  # Whether a value of type `t` can be an asm operand: an integer or a pointer of at most 64 bits, or a float. A vector
+  # register takes the types of 32 and 64 bits.
+  def asm_type?(t : IrType, fp : Bool) : Bool
+    return true if t.pointer? || t.float?
+    t.int? && t.bits <= 64 && (!fp || t.bits == 32 || t.bits == 64)
+  end
+
+  # `v` as the 64 bits of an asm operand's register: a narrower integer has zeros above it, as LLVM's loads leave them,
+  # and `{w3}` holds 32 bits of a wider one.
+  def asm_wide(v : Int32, t : IrType, c : OperandConstraint) : Int32
+    bits = t.float? ? (t.double? ? 64 : 32) : (t.pointer? ? 64 : t.bits)
+    bits = 32 if bits > 32 && c.cls == ConstraintClass::Specific && c.register.starts_with?("w")
+    return v if bits == 64 || bits == 1 || (t.float? && !t.double?)
+    d = gpr
+    m = mop(MOp::Ubfm)
+    m.imm = bits.to_i64
+    m.defs << vop(d)
+    m.uses << vop(v)
+    emit(m)
+    d
+  end
+
+  # The value of an integer constant, or nil.
+  def asm_constant(v : Value) : Int64?
+    return nil unless v.is_a?(Inst) && v.type.int? && v.type.bits <= 64
+    return v.as(Inst).aux_int if v.as(Inst).op == Op::ConstInt
+    v.as(Inst).op == Op::ConstZero ? 0_i64 : nil
+  end
+
+  # `v`, a value of type `t`, in a register of the file `fp` names, or a value of that file as one of type `t`.
+  def asm_file(v : Int32, t : IrType, fp : Bool) : Int32
+    bits = t.float? ? (t.double? ? 64 : 32) : (t.pointer? ? 64 : t.bits)
+    fp ? move_bits_to_fp(v, bits) : move_bits_to_gp(v, bits)
   end
 
   # A callee-saved register an asm body writes must be saved by a function that has a prologue.
@@ -2929,11 +3001,13 @@ class Isel
   end
 
   # One inline asm call (SPEC 2.2 step 3). The constraint string names the operands: outputs (`=`), inputs, and
-  # clobbers (`~{name}`). An `r` or `x` operand takes a fresh virtual register of its class, which regalloc places in
-  # any free register of that class. A `{reg}` operand is a physical register: an input is moved into it before the
+  # clobbers (`~{name}`). An `r` or `w` operand takes a fresh virtual register of its class, which regalloc places in
+  # any free register of that class, or a fixed one when the scratch registers a spilled one is reloaded through do not
+  # suffice. A value of the other register file goes through a copy of its bits, and an `i` operand is the constant
+  # itself. A `{reg}` operand is a physical register: an input is moved into it before the
   # template, and an output is moved out of it after. A tied input is moved into its output's register before the
   # template. A register clobber is a physical definition with no value, so nothing live across the template stays in
-  # that register. `memory` and `cc` add no code: the selector keeps no memory value in a register across an
+  # that register. `memory`, `cc` and a name the allocator gives out nothing for add no code: the selector keeps no memory value in a register across an
   # instruction and emits every IR load and store in program order, so each load after the template reads what the
   # template wrote. The template is checked here against the names its operands will carry; the encoder assembles it
   # after allocation.
@@ -2997,127 +3071,153 @@ class Isel
       fail("a naked function's asm takes no operands in this slice")
       return
     end
-    out_types.each do |t|
-      if t.struct? || t.array? || (t.int? && t.bits > 64)
-        fail("an asm output must be a scalar of at most 64 bits in this slice")
-        return
-      end
-    end
     defs = [] of Operand
+    clobbered = [] of Operand
     uses = [] of Operand
     names = [] of String
+    texts = [] of String
+    bits = [] of Int32
     pre = [] of MInst
     post = [] of MInst
     out_regs = [] of Int32
     out_phys = [] of Int32
-    k = 0
-    while k < outs.size
-      c = outs[k]
-      want_fp = out_types[k].float?
+    out_fp = [] of Bool
+    taken = [] of Int32
+    free_gprs = 0
+    free_fprs = 0
+    ops.each do |c|
       if c.cls == ConstraintClass::Specific
         reg = asm_register(c.register)
-        if reg < 0
+        # LLVM gives no operand the frame pointer or the platform register its place in the frame needs.
+        if reg < 0 || reg == 29
           fail_asm("'#{c.register}' is not an aarch64 register the native backend maps")
           return
         end
-        fp = reg >= 32
-        if fp != want_fp
-          fail("the output '#{c.text}' is in the other register file from its value")
+        taken << reg
+      elsif c.cls == ConstraintClass::Vector
+        unless c.text.ends_with?("w")
+          fail_asm("'#{c.text}': a floating-point operand's constraint is 'w' on aarch64")
           return
         end
-        v = @mf.new_vreg(fp ? RegClass::Fpr : RegClass::Gpr)
-        defs << pop(reg)
-        post << asm_copy(vop(v), pop(reg), fp)
-        out_regs << v
-        out_phys << reg
-        names << reg_name(reg)
-        note_callee_saved(reg) unless @mf.naked
-      else
-        fp = c.cls == ConstraintClass::Vector
-        if fp != want_fp
-          fail("the output '#{c.text}' is in the other register file from its value")
-          return
-        end
-        v = @mf.new_vreg(fp ? RegClass::Fpr : RegClass::Gpr)
-        defs << vop(v)
-        out_regs << v
-        out_phys << -1
-        names << (fp ? "d0" : "x0")
+        free_fprs = free_fprs + 1
+      elsif c.cls == ConstraintClass::Gpr || c.cls == ConstraintClass::Either
+        free_gprs = free_gprs + 1
       end
-      k = k + 1
     end
-    k = 0
-    while k < ins.size
-      c = ins[k]
-      arg = i.args[k + 1]
-      if arg.type.struct? || arg.type.array? || (arg.type.int? && arg.type.bits > 64)
-        fail("an asm input must be a scalar of at most 64 bits in this slice")
-        return
-      end
-      src = first_leaf(arg)
-      src_fp = @mf.vreg_classes[src] == RegClass::Fpr
-      if c.cls == ConstraintClass::Tied
-        o = c.tied
-        if out_phys[o] >= 0
-          reg = out_phys[o]
-          if (reg >= 32) != src_fp
-            fail("the tied input of output #{o} is in the other register file from its output")
-            return
-          end
-          pre << asm_copy(pop(reg), vop(src), src_fp)
-          uses << pop(reg)
-          names << reg_name(reg)
-        else
-          dst = out_regs[o]
-          dst_fp = @mf.vreg_classes[dst] == RegClass::Fpr
-          if dst_fp != src_fp
-            fail("the tied input of output #{o} is in the other register file from its output")
-            return
-          end
-          pre << asm_copy(vop(dst), vop(src), dst_fp)
-          uses << vop(dst)
-          names << (dst_fp ? "d0" : "x0")
-        end
-      elsif c.cls == ConstraintClass::Specific
-        reg = asm_register(c.register)
-        if reg < 0
-          fail_asm("'#{c.register}' is not an aarch64 register the native backend maps")
-          return
-        end
-        if (reg >= 32) != src_fp
-          fail("the input '#{c.text}' is in the other register file from its value")
-          return
-        end
-        pre << asm_copy(pop(reg), vop(src), src_fp)
-        uses << pop(reg)
-        names << reg_name(reg)
-      else
-        fp = c.cls == ConstraintClass::Vector
-        if fp != src_fp
-          fail("the input '#{c.text}' is in the other register file from its value")
-          return
-        end
-        uses << vop(src)
-        names << (fp ? "d0" : "x0")
-      end
-      k = k + 1
-    end
+    marked = [] of Int32
     clobbers.each do |item|
       name = parse_clobber(item)
       if name.is_a?(ConstraintError)
         fail_asm(name.as(ConstraintError).message)
         return
       end
-      text = name.as(String)
-      next if text == "cc" || text == "memory"
-      reg = asm_register(text)
-      if reg < 0
-        fail_asm("clobber '#{text}' is not an aarch64 register the native backend maps")
-        return
-      end
-      defs << pop(reg)
+      reg = asm_register(name.as(String))
+      next if reg < 0 || reg == 31 || marked.includes?(reg)
+      marked << reg
+      taken << reg
+      clobbered << pop(reg)
       note_callee_saved(reg) unless @mf.naked
     end
+    regs = @desc.regs
+    fix_gprs = free_gprs > regs.scratch_gprs.to_a.count { |r| !taken.includes?(r) } # asm-fixed-when-over-scratch
+    fix_fprs = free_fprs > regs.scratch_fprs.to_a.count { |r| !taken.includes?(r) }
+    gpr_pool = regs.caller_gprs.to_a + regs.scratch_gprs.to_a + regs.callee_gprs.to_a
+    fpr_pool = regs.caller_fprs.to_a + regs.scratch_fprs.to_a + regs.callee_fprs.to_a
+    k = 0
+    while k < outs.size
+      c = outs[k]
+      reg = c.cls == ConstraintClass::Specific ? asm_register(c.register) : -1
+      fp = c.cls == ConstraintClass::Vector || reg >= 32
+      unless asm_type?(out_types[k], fp)
+        fail("the asm output '#{c.text}' is #{out_types[k]}, which its register does not hold")
+        return
+      end
+      if reg < 0 && (fp ? fix_fprs : fix_gprs)
+        reg = asm_fixed_register(fp ? fpr_pool : gpr_pool, taken)
+        if reg < 0
+          fail("the asm call has more register operands than registers to give them")
+          return
+        end
+      end
+      v = @mf.new_vreg(fp ? RegClass::Fpr : RegClass::Gpr)
+      if reg >= 0
+        defs << pop(reg)
+        post << asm_copy(vop(v), pop(reg), fp)
+        note_callee_saved(reg) unless @mf.naked
+      else
+        defs << vop(v)
+      end
+      out_regs << v
+      out_phys << reg
+      out_fp << fp
+      texts << ""
+      bits << 64
+      names << asm_name(reg >= 0 ? reg : asm_stand_in(fp, taken, names.size))
+      k = k + 1
+    end
+    placed_src = [] of Int32
+    placed_reg = [] of Int32
+    k = 0
+    while k < ins.size
+      c = ins[k]
+      arg = i.args[k + 1]
+      constant = c.cls == ConstraintClass::Immediate || c.cls == ConstraintClass::Either ? asm_constant(arg) : nil
+      if constant
+        texts << "#{constant}"
+        bits << 0
+        names << "#{constant}"
+        k = k + 1
+        next
+      end
+      if c.cls == ConstraintClass::Immediate
+        fail("the asm input '#{c.text}' is not an integer constant")
+        return
+      end
+      tied = c.cls == ConstraintClass::Tied
+      reg = c.cls == ConstraintClass::Specific ? asm_register(c.register) : -1
+      fp = tied ? out_fp[c.tied] : (c.cls == ConstraintClass::Vector || reg >= 32)
+      unless asm_type?(arg.type, fp)
+        fail("the asm input '#{c.text}' is #{arg.type}, which its register does not hold")
+        return
+      end
+      src = first_leaf(arg)
+      src = asm_file(src, arg.type, fp) if fp != arg.type.float? # asm-other-file
+      src = asm_wide(src, arg.type, c) unless fp
+      if tied
+        home = out_phys[c.tied] >= 0 ? pop(out_phys[c.tied]) : vop(out_regs[c.tied])
+        pre << asm_copy(home, vop(src), fp)
+        uses << home
+        names << names[c.tied]
+      else
+        shared = false
+        if reg < 0 && (fp ? fix_fprs : fix_gprs)
+          # The same value twice is one register, as LLVM gives it.
+          at = placed_src.index(src)
+          shared = !at.nil?
+          reg = at.nil? ? asm_fixed_register(fp ? fpr_pool : gpr_pool, taken) : placed_reg[at.as(Int32)]
+          if reg < 0
+            fail("the asm call has more register operands than registers to give them")
+            return
+          end
+          unless shared
+            placed_src << src
+            placed_reg << reg
+          end
+        end
+        if reg >= 0
+          pre << asm_copy(pop(reg), vop(src), fp) unless shared
+          uses << pop(reg)
+          note_callee_saved(reg) unless @mf.naked
+        else
+          uses << vop(src)
+        end
+        names << asm_name(reg >= 0 ? reg : asm_stand_in(fp, taken, names.size))
+      end
+      texts << ""
+      bits << 64
+      k = k + 1
+    end
+    clobbered.each { |d| defs << d }
     encoding = AsmAssembler.new(@darwin).assemble(aux.template, names)
     if msg = encoding.failure
       fail_asm(msg)
@@ -3133,7 +3233,7 @@ class Isel
       emit(m)
     end
     body = mop(MOp::InlineAsm)
-    body.asm = AsmBody.new(aux.template, outs.size, ins.size, @syms, @darwin)
+    body.asm = AsmBody.new(aux.template, outs.size, uses.size, @syms, @darwin, texts, bits)
     defs.each do |d|
       body.defs << d
     end
@@ -3146,7 +3246,10 @@ class Isel
     end
     k = 0
     while k < out_regs.size
-      out_regs[k] = canon(out_regs[k], out_types[k])
+      v = out_regs[k]
+      v = asm_wide(v, out_types[k], outs[k]) if !out_fp[k] && width_of(out_types[k]) == 64
+      v = asm_file(v, out_types[k], out_types[k].float?) if out_fp[k] != out_types[k].float?
+      out_regs[k] = canon(v, out_types[k])
       k = k + 1
     end
     bind_result(i, out_regs) unless i.type.void?

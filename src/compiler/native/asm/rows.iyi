@@ -1,0 +1,43 @@
+module compiler/native/asm/rows
+
+# The tables of the inline asm assemblers: one text of lines, each a name and what belongs to it, with a blank between.
+# A text can be read by every thread that encodes, which an array of module state cannot (SPEC III.4.5).
+
+# The words of each line of `table` whose first word is `name`, in the order of the lines.
+pub def rows_named(table : String, name : String) : Array(Array(String))
+  found = [] of Array(String)
+  size = name.bytesize
+  at = 0
+  while at < table.bytesize
+    stop = at
+    while stop < table.bytesize && table.byte_at(stop) != 10_u8
+      stop = stop + 1
+    end
+    if stop - at > size && table.byte_at(at + size) == 32_u8 && same_bytes?(table, at, name)
+      found << table[at, stop - at].split(' ')
+    end
+    at = stop + 1
+  end
+  found
+end
+
+def same_bytes?(table : String, at : Int32, name : String) : Bool
+  k = 0
+  while k < name.bytesize
+    return false if table.byte_at(at + k) != name.byte_at(k)
+    k = k + 1
+  end
+  true
+end
+
+# The value of hexadecimal digits in upper case.
+pub def hexadecimal(text : String) : Int64
+  value = 0_i64
+  k = 0
+  while k < text.bytesize
+    b = text.byte_at(k).to_i64
+    value = value * 16_i64 + (b >= 65_i64 ? b - 55_i64 : b - 48_i64)
+    k = k + 1
+  end
+  value
+end

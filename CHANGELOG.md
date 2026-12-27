@@ -136,6 +136,15 @@
 - **The self-hosted compiler names a missing library or linker and says what
   to install.** An `asm` instruction it does not know is refused with the way
   out, `iyi-hosted build`.
+- **The self-hosted compiler takes the common `asm` instructions.** On x86-64:
+  `rdtsc`, `rdtscp`, `popcnt`, `lzcnt`, `tzcnt`, `bswap`, the fences, `lock`,
+  `crc32`, shifts, 8-, 16- and 32-bit operations, SSE to SSE4.1, AES, SHA,
+  `pclmulqdq`, AVX2 and FMA. On arm64: `mrs` of the clock and the other system
+  registers, `dmb` and `dsb`, `clz`, `rbit`, exclusive and atomic accesses,
+  `prfm`, floating point and NEON. A register may have any of its names
+  (`={eax}`, `"cl"`), `$0` follows the operand's type, `${0:w}` and `i`
+  constants work, and an `asm` that names every scratch register compiles.
+  Only the system calls and what the library writes were known before.
 - **`iyi check` in the self-hosted compiler reads what an artifact says its
   functions reach.** With `--no-codegen --use-iyimod`, a `spawn(unit: :new)`
   that reached a class variable or a constant through a function of a module

@@ -1,0 +1,551 @@
+module compiler/native/amd64/asm_table
+
+# What the inline asm assembler for x86_64 (asm.iyi) reads as data: the statements with fixed bytes and the instructions
+# on vector registers. The opcodes are the Intel SDM's; bench/fixtures/native_asm/forms.x86_64.tmpl holds a statement for
+# every row, compared with LLVM's bytes.
+
+import compiler/native/asm/rows::{rows_named, hexadecimal}
+
+# One instruction on vector registers: its mandatory prefix, opcode map (as `put_op` counts them), opcode, the opcode of
+# the form that writes to memory, and flags, one letter each:
+#
+#   3  its VEX form has another source in front of the destination      c  the two sources may change places
+#   i  an immediate comes first                                         D  behind it: the opcode digit of a shift by it
+#   F  behind it: an immediate the name says                            0  %xmm0 may be written as the first operand
+#   l  no VEX form                 V  only a VEX form                   W  a 64-bit operand
+#   s  128 bits at most            L  256 bits only                     n  the source is an xmm register at any length
+#   m  the other operand is memory r  the other operand is a register   q  a VEX form with memory has no other source
+#   d  a general destination in the reg field   x  one in the r/m field   p  a general source in the r/m field
+#   z  the size of that register is the operand's                        a  a VEX form with memory needs a size in its name
+pub class AttRow
+  getter pfx : Int32
+  getter map : Int32
+  getter opc : Int32
+  getter store : Int32
+  getter digit : Int32
+  getter fixed : Int64
+
+  def initialize(@pfx : Int32, @map : Int32, @opc : Int32, @store : Int32, @digit : Int32, @fixed : Int64, @flags : String)
+  end
+
+  def has?(letter : Char) : Bool
+    !@flags.index(letter).nil?
+  end
+
+  def three? : Bool
+    has?('3')
+  end
+
+  def commutes? : Bool
+    has?('c')
+  end
+
+  def imm? : Bool
+    has?('i')
+  end
+
+  def implicit? : Bool
+    has?('0')
+  end
+
+  def legacy? : Bool
+    has?('l')
+  end
+
+  def vex? : Bool
+    has?('V')
+  end
+
+  def wide? : Bool
+    has?('W')
+  end
+
+  def short? : Bool
+    has?('s')
+  end
+
+  def long? : Bool
+    has?('L')
+  end
+
+  def narrow? : Bool
+    has?('n')
+  end
+
+  def memory? : Bool
+    has?('m')
+  end
+
+  def registers? : Bool
+    has?('r')
+  end
+
+  def loads_alone? : Bool
+    has?('q')
+  end
+
+  def ambiguous? : Bool
+    has?('a')
+  end
+
+  def sized? : Bool
+    has?('z')
+  end
+
+  # 1 for a general destination in the reg field, 2 for one in the r/m field, 3 for a general source, 0 for none.
+  def general : Int32
+    return 1 if has?('d')
+    return 2 if has?('x')
+    has?('p') ? 3 : 0
+  end
+end
+
+def opcode(text : String) : Int32
+  text == "-" ? -1 : hexadecimal(text).to_i32
+end
+
+# The decimal number behind `letter` in the flags, or -1.
+def flag_number(flags : String, letter : Char) : Int32
+  at = flags.index(letter)
+  return -1 if at.nil?
+  n = 0
+  k = at.as(Int32) + 1
+  while k < flags.bytesize && flags.byte_at(k).to_i32 >= 48 && flags.byte_at(k).to_i32 <= 57
+    n = n * 10 + (flags.byte_at(k).to_i32 - 48)
+    k = k + 1
+  end
+  n
+end
+
+# The row of `name` that has an immediate in front or has not, as `with_imm` asks, or nil.
+pub def att_row(name : String, with_imm : Bool) : AttRow?
+  rows_named(ATT_ROWS, name).each do |f|
+    next if f[5].index('i').nil? == with_imm
+    # A digit or a number in the flags is not the letter 3 or 0.
+    digit = flag_number(f[5], 'D')
+    fixed = flag_number(f[5], 'F')
+    flags = f[5]
+    cut = flags.index(digit >= 0 ? 'D' : 'F')
+    flags = flags[0, cut.as(Int32)] if (digit >= 0 || fixed >= 0) && !cut.nil?
+    return AttRow.new(hexadecimal(f[1]).to_i32, f[2].to_i, opcode(f[3]), opcode(f[4]), digit, fixed.to_i64, flags)
+  end
+  nil
+end
+
+# vfmadd213sd and the rest of FMA, by name without the `v`: four operations, three orders, four types.
+pub def att_fused(name : String) : AttRow?
+  return nil unless name.bytesize >= 10 && name.starts_with?("f")
+  stem = name[0, name.bytesize - 5]
+  order = name[name.bytesize - 5, 3]
+  type = name[name.bytesize - 2, 2]
+  opc = -1
+  opc = 8 if stem == "fmadd"
+  opc = 10 if stem == "fmsub"
+  opc = 12 if stem == "fnmadd"
+  opc = 14 if stem == "fnmsub"
+  scalar = type == "ss" || type == "sd"
+  opc = 6 if stem == "fmaddsub" && !scalar
+  opc = 7 if stem == "fmsubadd" && !scalar
+  return nil if opc < 0 || !(scalar || type == "ps" || type == "pd")
+  base = -1
+  base = 0x90 if order == "132"
+  base = 0xA0 if order == "213"
+  base = 0xB0 if order == "231"
+  return nil if base < 0
+  flags = scalar ? "3Vs" : "3V"
+  flags = "#{flags}W" if type.ends_with?("d")
+  AttRow.new(0x66, 2, base + opc + (scalar ? 1 : 0), -1, -1, -1_i64, flags)
+end
+
+# cmpeqps and the other names of a compare whose predicate the name says.
+pub def att_compare(name : String) : AttRow?
+  return nil unless name.bytesize > 5 && name.starts_with?("cmp")
+  predicate = name[3, name.bytesize - 5]
+  names = ["eq", "lt", "le", "unord", "neq", "nlt", "nle", "ord"]
+  k = 0
+  while k < names.size
+    if names[k] == predicate
+      row = att_row("cmp#{name[name.bytesize - 2, 2]}", true)
+      return nil if row.nil?
+      r = row.as(AttRow)
+      return AttRow.new(r.pfx, r.map, r.opc, -1, -1, k.to_i64, r.short? ? "3s" : "3c")
+    end
+    k = k + 1
+  end
+  nil
+end
+
+# The bytes of a statement without operands, or nil.
+pub def att_plain(name : String) : Array(Int32)?
+  rows = rows_named(ATT_PLAIN, name)
+  return nil if rows.empty?
+  bytes = [] of Int32
+  k = 1
+  while k < rows[0].size
+    bytes << hexadecimal(rows[0][k]).to_i32
+    k = k + 1
+  end
+  bytes
+end
+
+ATT_PLAIN = "syscall 0F 05
+ret C3
+retq C3
+hlt F4
+int3 CC
+ud2 0F 0B
+nop 90
+pause F3 90
+cpuid 0F A2
+xgetbv 0F 01 D0
+rdtsc 0F 31
+rdtscp 0F 01 F9
+rdpmc 0F 33
+lfence 0F AE E8
+mfence 0F AE F0
+sfence 0F AE F8
+serialize 0F 01 E8
+endbr64 F3 0F 1E FA
+leave C9
+leaveq C9
+cld FC
+std FD
+clc F8
+stc F9
+cmc F5
+lahf 9F
+sahf 9E
+cbtw 66 98
+cwtl 98
+cltq 48 98
+cwtd 66 99
+cltd 99
+cqto 48 99
+pushfq 9C
+pushf 9C
+popfq 9D
+popf 9D
+stosb AA
+stosw 66 AB
+stosl AB
+stosq 48 AB
+movsb A4
+movsw 66 A5
+movsl A5
+movsq 48 A5
+lodsb AC
+lodsw 66 AD
+lodsl AD
+lodsq 48 AD
+scasb AE
+scasw 66 AF
+scasl AF
+scasq 48 AF
+cmpsb A6
+cmpsw 66 A7
+cmpsl A7
+cmpsq 48 A7
+emms 0F 77
+vzeroupper C5 F8 77
+vzeroall C5 FC 77
+"
+
+# name, prefix, map, opcode, storing opcode, flags; `-` for none.
+ATT_ROWS = "movaps 0 1 28 29 -
+movapd 66 1 28 29 -
+movups 0 1 10 11 -
+movupd 66 1 10 11 -
+movdqa 66 1 6F 7F -
+movdqu F3 1 6F 7F -
+movss F3 1 10 11 3qs
+movsd F2 1 10 11 3qs
+movlps 0 1 12 13 3ms
+movhps 0 1 16 17 3ms
+movlpd 66 1 12 13 3ms
+movhpd 66 1 16 17 3ms
+movhlps 0 1 12 - 3rs
+movlhps 0 1 16 - 3rs
+movntdq 66 1 - E7 m
+movntps 0 1 - 2B m
+movntpd 66 1 - 2B m
+movntdqa 66 2 2A - m
+lddqu F2 1 F0 - m
+movddup F2 1 12 - -
+movshdup F3 1 16 - -
+movsldup F3 1 12 - -
+addps 0 1 58 - 3c
+addpd 66 1 58 - 3c
+addss F3 1 58 - 3s
+addsd F2 1 58 - 3s
+mulps 0 1 59 - 3c
+mulpd 66 1 59 - 3c
+mulss F3 1 59 - 3s
+mulsd F2 1 59 - 3s
+subps 0 1 5C - 3
+subpd 66 1 5C - 3
+subss F3 1 5C - 3s
+subsd F2 1 5C - 3s
+minps 0 1 5D - 3
+minpd 66 1 5D - 3
+minss F3 1 5D - 3s
+minsd F2 1 5D - 3s
+divps 0 1 5E - 3
+divpd 66 1 5E - 3
+divss F3 1 5E - 3s
+divsd F2 1 5E - 3s
+maxps 0 1 5F - 3
+maxpd 66 1 5F - 3
+maxss F3 1 5F - 3s
+maxsd F2 1 5F - 3s
+sqrtps 0 1 51 - -
+sqrtpd 66 1 51 - -
+sqrtss F3 1 51 - 3s
+sqrtsd F2 1 51 - 3s
+rsqrtps 0 1 52 - -
+rsqrtss F3 1 52 - 3s
+rcpps 0 1 53 - -
+rcpss F3 1 53 - 3s
+andps 0 1 54 - 3c
+andpd 66 1 54 - 3c
+andnps 0 1 55 - 3
+andnpd 66 1 55 - 3
+orps 0 1 56 - 3c
+orpd 66 1 56 - 3c
+xorps 0 1 57 - 3c
+xorpd 66 1 57 - 3c
+unpcklps 0 1 14 - 3
+unpcklpd 66 1 14 - 3
+unpckhps 0 1 15 - 3
+unpckhpd 66 1 15 - 3
+cmpps 0 1 C2 - 3ic
+cmppd 66 1 C2 - 3ic
+cmpss F3 1 C2 - 3is
+cmpsd F2 1 C2 - 3is
+shufps 0 1 C6 - 3i
+shufpd 66 1 C6 - 3i
+ucomiss 0 1 2E - s
+ucomisd 66 1 2E - s
+comiss 0 1 2F - s
+comisd 66 1 2F - s
+haddps F2 1 7C - 3
+haddpd 66 1 7C - 3
+hsubps F2 1 7D - 3
+hsubpd 66 1 7D - 3
+addsubps F2 1 D0 - 3
+addsubpd 66 1 D0 - 3
+cvtdq2ps 0 1 5B - -
+cvtps2dq 66 1 5B - -
+cvttps2dq F3 1 5B - -
+cvtdq2pd F3 1 E6 - n
+cvtps2pd 0 1 5A - n
+cvtpd2dq F2 1 E6 - sa
+cvttpd2dq 66 1 E6 - sa
+cvtpd2ps 66 1 5A - sa
+cvtss2sd F3 1 5A - 3s
+cvtsd2ss F2 1 5A - 3s
+cvtsi2sd F2 1 2A - 3pz
+cvtsi2sdl F2 1 2A - 3pzs
+cvtsi2sdq F2 1 2A - 3pzW
+cvttsd2si F2 1 2C - dzs
+cvttsd2siq F2 1 2C - dzsW
+cvtsd2si F2 1 2D - dzs
+cvtsd2siq F2 1 2D - dzsW
+cvtsi2ss F3 1 2A - 3pz
+cvtsi2ssl F3 1 2A - 3pzs
+cvtsi2ssq F3 1 2A - 3pzW
+cvttss2si F3 1 2C - dzs
+cvttss2siq F3 1 2C - dzsW
+cvtss2si F3 1 2D - dzs
+cvtss2siq F3 1 2D - dzsW
+movmskps 0 1 50 - d
+movmskpd 66 1 50 - d
+pmovmskb 66 1 D7 - d
+punpcklbw 66 1 60 - 3
+punpcklwd 66 1 61 - 3
+punpckldq 66 1 62 - 3
+packsswb 66 1 63 - 3
+pcmpgtb 66 1 64 - 3
+pcmpgtw 66 1 65 - 3
+pcmpgtd 66 1 66 - 3
+packuswb 66 1 67 - 3
+punpckhbw 66 1 68 - 3
+punpckhwd 66 1 69 - 3
+punpckhdq 66 1 6A - 3
+packssdw 66 1 6B - 3
+punpcklqdq 66 1 6C - 3
+punpckhqdq 66 1 6D - 3
+pcmpeqb 66 1 74 - 3c
+pcmpeqw 66 1 75 - 3c
+pcmpeqd 66 1 76 - 3c
+paddq 66 1 D4 - 3c
+pmullw 66 1 D5 - 3c
+psubusb 66 1 D8 - 3
+psubusw 66 1 D9 - 3
+pminub 66 1 DA - 3c
+pand 66 1 DB - 3c
+paddusb 66 1 DC - 3c
+paddusw 66 1 DD - 3c
+pmaxub 66 1 DE - 3c
+pandn 66 1 DF - 3
+pavgb 66 1 E0 - 3c
+pavgw 66 1 E3 - 3c
+pmulhuw 66 1 E4 - 3c
+pmulhw 66 1 E5 - 3c
+psubsb 66 1 E8 - 3
+psubsw 66 1 E9 - 3
+pminsw 66 1 EA - 3c
+por 66 1 EB - 3c
+paddsb 66 1 EC - 3c
+paddsw 66 1 ED - 3c
+pmaxsw 66 1 EE - 3c
+pxor 66 1 EF - 3c
+pmuludq 66 1 F4 - 3c
+pmaddwd 66 1 F5 - 3c
+psadbw 66 1 F6 - 3c
+psubb 66 1 F8 - 3
+psubw 66 1 F9 - 3
+psubd 66 1 FA - 3
+psubq 66 1 FB - 3
+paddb 66 1 FC - 3c
+paddw 66 1 FD - 3c
+paddd 66 1 FE - 3c
+psrlw 66 1 D1 - 3n
+psrlw 66 1 71 - iD2
+psrld 66 1 D2 - 3n
+psrld 66 1 72 - iD2
+psrlq 66 1 D3 - 3n
+psrlq 66 1 73 - iD2
+psraw 66 1 E1 - 3n
+psraw 66 1 71 - iD4
+psrad 66 1 E2 - 3n
+psrad 66 1 72 - iD4
+psllw 66 1 F1 - 3n
+psllw 66 1 71 - iD6
+pslld 66 1 F2 - 3n
+pslld 66 1 72 - iD6
+psllq 66 1 F3 - 3n
+psllq 66 1 73 - iD6
+psrldq 66 1 73 - iD3
+pslldq 66 1 73 - iD7
+pshufd 66 1 70 - i
+pshufhw F3 1 70 - i
+pshuflw F2 1 70 - i
+pextrw 66 1 C5 - dis
+pinsrw 66 1 C4 - 3pi
+pshufb 66 2 00 - 3
+phaddw 66 2 01 - 3
+phaddd 66 2 02 - 3
+phaddsw 66 2 03 - 3
+pmaddubsw 66 2 04 - 3
+phsubw 66 2 05 - 3
+phsubd 66 2 06 - 3
+phsubsw 66 2 07 - 3
+psignb 66 2 08 - 3
+psignw 66 2 09 - 3
+psignd 66 2 0A - 3
+pmulhrsw 66 2 0B - 3
+pblendvb 66 2 10 - l0
+blendvps 66 2 14 - l0
+blendvpd 66 2 15 - l0
+ptest 66 2 17 - -
+pabsb 66 2 1C - -
+pabsw 66 2 1D - -
+pabsd 66 2 1E - -
+pmovsxbw 66 2 20 - n
+pmovsxbd 66 2 21 - n
+pmovsxbq 66 2 22 - n
+pmovsxwd 66 2 23 - n
+pmovsxwq 66 2 24 - n
+pmovsxdq 66 2 25 - n
+pmuldq 66 2 28 - 3
+pcmpeqq 66 2 29 - 3
+packusdw 66 2 2B - 3
+pmovzxbw 66 2 30 - n
+pmovzxbd 66 2 31 - n
+pmovzxbq 66 2 32 - n
+pmovzxwd 66 2 33 - n
+pmovzxwq 66 2 34 - n
+pmovzxdq 66 2 35 - n
+pcmpgtq 66 2 37 - 3
+pminsb 66 2 38 - 3
+pminsd 66 2 39 - 3
+pminuw 66 2 3A - 3
+pminud 66 2 3B - 3
+pmaxsb 66 2 3C - 3
+pmaxsd 66 2 3D - 3
+pmaxuw 66 2 3E - 3
+pmaxud 66 2 3F - 3
+pmulld 66 2 40 - 3
+phminposuw 66 2 41 - s
+aesimc 66 2 DB - s
+aesenc 66 2 DC - 3s
+aesenclast 66 2 DD - 3s
+aesdec 66 2 DE - 3s
+aesdeclast 66 2 DF - 3s
+roundps 66 3 08 - i
+roundpd 66 3 09 - i
+roundss 66 3 0A - 3is
+roundsd 66 3 0B - 3is
+blendps 66 3 0C - 3i
+blendpd 66 3 0D - 3i
+pblendw 66 3 0E - 3i
+palignr 66 3 0F - 3i
+pextrb 66 3 14 - xi
+pextrd 66 3 16 - xi
+pextrq 66 3 16 - xiW
+extractps 66 3 17 - xi
+pinsrb 66 3 20 - 3pi
+insertps 66 3 21 - 3is
+pinsrd 66 3 22 - 3pi
+pinsrq 66 3 22 - 3piW
+dpps 66 3 40 - 3i
+dppd 66 3 41 - 3is
+mpsadbw 66 3 42 - 3i
+pclmulqdq 66 3 44 - 3is
+pcmpestrm 66 3 60 - is
+pcmpestri 66 3 61 - is
+pcmpistrm 66 3 62 - is
+pcmpistri 66 3 63 - is
+aeskeygenassist 66 3 DF - is
+pclmullqlqdq 66 3 44 - 3sF0
+pclmulhqlqdq 66 3 44 - 3sF1
+pclmullqhqdq 66 3 44 - 3sF16
+pclmulhqhqdq 66 3 44 - 3sF17
+sha1nexte 0 2 C8 - l
+sha1msg1 0 2 C9 - l
+sha1msg2 0 2 CA - l
+sha256rnds2 0 2 CB - l0
+sha256msg1 0 2 CC - l
+sha256msg2 0 2 CD - l
+sha1rnds4 0 3 CC - li
+vbroadcastss 66 2 18 - Vn
+vbroadcastsd 66 2 19 - VnL
+vbroadcastf128 66 2 1A - VmL
+vbroadcasti128 66 2 5A - VmL
+vpbroadcastb 66 2 78 - Vn
+vpbroadcastw 66 2 79 - Vn
+vpbroadcastd 66 2 58 - Vn
+vpbroadcastq 66 2 59 - Vn
+vpermd 66 2 36 - V3L
+vpermps 66 2 16 - V3L
+vpermq 66 3 00 - ViWL
+vpermpd 66 3 01 - ViWL
+vpermilps 66 2 0C - V3
+vpermilpd 66 2 0D - V3
+vpermilps 66 3 04 - Vi
+vpermilpd 66 3 05 - Vi
+vperm2f128 66 3 06 - V3iL
+vperm2i128 66 3 46 - V3iL
+vinsertf128 66 3 18 - V3inL
+vinserti128 66 3 38 - V3inL
+vextractf128 66 3 - 19 VinL
+vextracti128 66 3 - 39 VinL
+vpblendd 66 3 02 - V3i
+vpsrlvd 66 2 45 - V3
+vpsrlvq 66 2 45 - V3W
+vpsravd 66 2 46 - V3
+vpsllvd 66 2 47 - V3
+vpsllvq 66 2 47 - V3W
+vtestps 66 2 0E - V
+vtestpd 66 2 0F - V
+"

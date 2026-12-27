@@ -5,7 +5,8 @@
 # branch (every width, a constant on either side, NaN), checked arithmetic, constant division and multiplication,
 # indexed addresses over a frame slot, values kept across calls in caller-saved registers, pointers kept only in
 # registers across allocations while the collector runs, array fields and elements read after stores, a panic and an
-# overflow inside an optimised loop.
+# overflow inside an optimised loop. Two hold inline asm (one the instructions programs use it for, one values that live
+# over a statement that writes every register), and bench/native_asm_gen.py writes 8 more of its kind here.
 #
 #   1. the hosted compiler builds the port's tool
 #   2. every program, at every tier, equals the hosted program's run
@@ -67,14 +68,28 @@ fi
 diff_programs() {
   local tool="$1" tiers="$2" name list=()
   shift 2
-  for name in "$@"; do list+=("$FIX/$name.iyi"); done
+  for name in "$@"; do
+    case "$name" in
+      asm_generated_*) list+=("$(native_path "$WORK/asm/$name.iyi")") ;;
+      *) list+=("$FIX/$name.iyi") ;;
+    esac
+  done
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma asm_live asm_instructions"
+# The generated programs of inline asm, one a seed.
+ASM_SEEDS="1 2 3 4 5 6 10 12"
+case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
+mkdir -p "$WORK/asm"
+for seed in $ASM_SEEDS; do
+  if ! "$PY" "$REPO/bench/native_asm_gen.py" "$ASM_ARCH" "$seed" 12 >"$WORK/asm/asm_generated_$seed.iyi"; then
+    fail "bench/native_asm_gen.py writes no program for seed $seed"
+  fi
+done
 
 echo '== 2. every program equals the hosted run at every tier'
-if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS >"$WORK/pristine.log" 2>&1; then
+if diff_programs "$TOOL" default,O0,release $ALL_PROGRAMS $(printf 'asm_generated_%s ' $ASM_SEEDS) >"$WORK/pristine.log" 2>&1; then
   cat "$WORK/pristine.log"
 else
   cat "$WORK/pristine.log"
@@ -194,6 +209,13 @@ X86_PRESSURE=1 mutation 'regalloc: the values a call crosses in caller-saved reg
   '  scan.insert_call_saves
 ' '  nil
 ' release caller_save gc_loop cold_cross
+mutation 'isel: the registers an asm writes count as scratch registers for its operands' "$ISEL" \
+  'fix_gprs = free_gprs > @desc.regs.scratch_gprs.to_a.count { |r| !taken.includes?(r) } # asm-fixed-when-over-scratch' \
+  'fix_gprs = free_gprs > @desc.regs.scratch_gprs.to_a.size # asm-fixed-when-over-scratch' release asm_generated_10
+mutation 'isel: a narrow asm input keeps its sign in the bits above it' "$ISEL" \
+  '      src = zext(src, arg.type) if arg.type.int? && arg.type.bits > 1 && arg.type.bits < 64 # asm-zero-above' '' default asm_live
+X86_PRESSURE=1 mutation 'regalloc: a spilled float goes into a register an asm names through a scratch register that holds another' "$RA" \
+  '    if copy && inst.fp && fprs.all? { |r| (blocked & (1_u64 << r)) != 0_u64 }' '    if false' release asm_live
 X86_PRESSURE=1 mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release spill_rotate coalesce_spill memory_ops
 mutation 'isel: a call does not name the registers of its arguments' "$ISEL" \

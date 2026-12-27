@@ -461,17 +461,7 @@ pub class Encoder
   # module does not define is a failure, which encode_function reports.
   def emit_asm(inst : MInst) : Nil
     body = inst.asm.as(AsmBody)
-    names = [] of String
-    k = 0
-    while k < body.outputs
-      names << reg_name(inst.defs[k].reg)
-      k = k + 1
-    end
-    k = 0
-    while k < body.inputs
-      names << reg_name(inst.uses[k].reg)
-      k = k + 1
-    end
+    names = body.names(inst) { |r, bits| r == 31 ? "sp" : (r >= 32 ? "v#{r - 32}" : "x#{r}") }
     encoding = AsmAssembler.new(body.macho).assemble(body.template, names)
     if msg = encoding.failure
       @failure = msg

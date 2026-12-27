@@ -178,15 +178,36 @@ end
 # An inline asm body (SPEC 2.2 step 3). `outputs` says how many of the MInst's defs are outputs (the first
 # defs, in order; any later defs are clobbers), and `inputs` how many of its uses are inputs, in order. The
 # encoder assembles the template once regalloc has named every operand's register, so the bytes and the
-# relocations are those of the registers the allocator chose. `syms` names the module's symbols.
+# relocations are those of the registers the allocator chose. `syms` names the module's symbols. `$N` is the N-th of
+# `texts`: what the template holds for that operand when it is no register (a constant), or "" for the next register,
+# whose name is the one of `bits` bits where registers have several.
 pub class AsmBody
   getter template : String
   getter outputs : Int32
   getter inputs : Int32
   getter syms : Hash(String, Int32)
   getter macho : Bool
+  getter texts : Array(String)
+  getter bits : Array(Int32)
 
-  def initialize(@template : String, @outputs : Int32, @inputs : Int32, @syms : Hash(String, Int32), @macho : Bool)
+  def initialize(@template : String, @outputs : Int32, @inputs : Int32, @syms : Hash(String, Int32), @macho : Bool, @texts : Array(String), @bits : Array(Int32))
+  end
+
+  # The operands' texts, each register named by the block from its number and its bits.
+  def names(inst : MInst, &name : (Int32, Int32) -> String) : Array(String)
+    acc = [] of String
+    used = 0
+    @texts.each_with_index do |text, k|
+      if k < @outputs
+        acc << (yield inst.defs[k].reg, @bits[k])
+      elsif text.bytesize > 0
+        acc << text
+      else
+        acc << (yield inst.uses[used].reg, @bits[k])
+        used = used + 1
+      end
+    end
+    acc
   end
 end
 

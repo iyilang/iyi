@@ -1,9 +1,9 @@
-mnemonic.tmpl	unsupported mnemonic 'fmla'
-intel_operands.tmpl	is not an encoded form
-barrier.tmpl	unsupported mnemonic 'dsb'
-modifier.tmpl	operand modifier
-wide_immediate.tmpl	must fit 16 bits
+mnemonic.tmpl	statement 'sqrdmlah v0.4s, v1.4s, v2.4s' is not assembled
+intel_operands.tmpl	statement 'mov rax, rbx' is not assembled
+barrier.tmpl	statement 'dsb inner' is not assembled
+wide_immediate.tmpl	statement 'mov x0, #70001' is not assembled
 undefined_label.tmpl	has no definition in its direction
 missing_register.tmpl	operand $0 has no register
-unpaired_offset.tmpl	must be a multiple of 8
+unpaired_offset.tmpl	statement 'ldp x0, x1, [sp, #4]' is not assembled
+one_register.tmpl	statement 'ldp x1, x2, [x2], #16' is not assembled
 huge_index.tmpl	operand $1234605616436508552 has no register

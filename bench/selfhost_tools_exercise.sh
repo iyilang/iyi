@@ -36,7 +36,9 @@ fi
 . "$REPO/bench/lib/mutation.sh"
 IYI_PATH="$(native_path "$REPO/src")"
 export IYI_PATH
-WORK="$(native_path "$(mktemp -d)")"
+# Short, for Windows: selfhost_tools_compare.py says how short.
+WORK="${TMPDIR:-/tmp}"
+WORK="$(native_path "$(mktemp -d "${WORK%/}/t.XXXXXX")")"
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 export IYI_CACHE_DIR="${IYI_CACHE_DIR:-$WORK/cache}"
 ENTRY="$REPO/src/compiler/stage1.iyi"
@@ -61,7 +63,7 @@ install_iyi() {
 }
 
 compare() {
-  "$PY" "$REPO/bench/selfhost_tools_compare.py" --hosted "$WORK/instH" --work "$WORK/run" -j "${SELFHOST_TOOLS_JOBS:-2}" "$@"
+  "$PY" "$REPO/bench/selfhost_tools_compare.py" --hosted "$WORK/instH" --work "$WORK/r" -j "${SELFHOST_TOOLS_JOBS:-2}" "$@"
 }
 
 echo "== 1. Building stage one"
@@ -113,7 +115,7 @@ if "${PERSON[@]}" sh -c ': >"$1"' sh "$WORK/read-only" 2>/dev/null || ! "${PERSO
   status=1
 fi
 places() {
-  "${PERSON[@]}" "$PY" "$REPO/bench/selfhost_tools_compare.py" --hosted "$WORK/instH" --work "$WORK/run" -j "${SELFHOST_TOOLS_JOBS:-2}" --table selfhost_host_cases "$@"
+  "${PERSON[@]}" "$PY" "$REPO/bench/selfhost_tools_compare.py" --hosted "$WORK/instH" --work "$WORK/r" -j "${SELFHOST_TOOLS_JOBS:-2}" --table selfhost_host_cases "$@"
 }
 places --port "$WORK/instP" --floor "$REPO/bench/selfhost_places.floor" || status=1
 

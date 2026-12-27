@@ -72,7 +72,8 @@ r("long path", "files past it", *[one.split(" ") + [f"{DEEP}/{file}"] for one, f
 r("long path", "a cache past it", "run hello.iyi", "build hello.iyi", "test --cached tests/ok_test.iyi", "test --cached tests/ok_test.iyi", ["$", MIRROR], ["$", "cd user && iyi get example.com/me/libb; iyi run user.iyi; iyi mod verify"], env={"IYI_CACHE_DIR": f"@ROOT@/cache/{DEEP}", "IYI_MOD_MIRROR": "@ROOT@/mirror"})
 r("long path", "a temporary directory past it", ["python", f"import os; os.makedirs({PREFIXED}'{DEEP}/tmp')))"], "run hello.iyi", "test tests/ok_test.iyi", env={name: f"@ROOT@/{DEEP}/tmp" for name in ("TMPDIR", "TMP", "TEMP")})
 # The user's own directory, where the cache is when nothing names one.
-HOME = {"IYI_CACHE_DIR": None, "XDG_CACHE_HOME": None, "HOME": "@BASE@/ev Çağrı", "USERPROFILE": "@BASE@\\ev Çağrı", "LOCALAPPDATA": "@BASE@\\ev Çağrı\\yerel"}
+# Windows' is short: hosted opens no name of 260 characters, and a receipt's is 172 below the cache.
+HOME = {"IYI_CACHE_DIR": None, "XDG_CACHE_HOME": None, "HOME": "@BASE@/ev Çağrı", "USERPROFILE": "@BASE@\\ev Çağrı", "LOCALAPPDATA": "@BASE@\\ev Ç"}
 for name, lines in PROJECT:
     r("home", name, *lines, tree=SOUND, **(dict(cwd="proj") if name == "project" else {}), env=HOME)
 r("home", "packages", *PACKAGES, env=dict(HOME, IYI_MOD_MIRROR="@ROOT@/mirror"))

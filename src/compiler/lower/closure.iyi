@@ -7,6 +7,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerContext, LowerVar}
 import compiler/lower/helpers::{abi_name, load_aligned, store_aligned}
 import compiler/lower/cast::{assign}
+import compiler/types/indirection::{TypeIndirection}
 import compiler/types/types::{GenericClassInstanceType, PointerInstanceType, ProcInstanceType, VirtualMetaclassType, VirtualType}
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/lower/instance_var::{owner_struct?, self_by_pointer?}
@@ -36,7 +37,7 @@ def captured_self_type(low : Lowerer, context : LowerContext) : Type
   # A lib's typedef is held as the type it names.
   st = held.remove_typedef
   variable = self_var.as(LowerVar)
-  if variable.type.remove_typedef.full_name != st.full_name
+  if !TypeIndirection.one_form?(variable.type.remove_typedef, st)
     refuse_port("closure over self of #{variable.type.full_name} in a frame of #{st.full_name} (hosted malloc_closure downcasts llvm_self, not ported)")
   end
   reference_owner = st.is_a?(ClassType) || st.is_a?(GenericClassInstanceType) || st.is_a?(VirtualType)

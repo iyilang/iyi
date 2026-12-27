@@ -827,7 +827,7 @@ struct_cast_check() {
 }
 if struct_cast_check; then
   prove_mutation "a narrowed struct cast reads the union tag as the struct" "$REPO/src/compiler/lower/lower.iyi" \
-    '      if !lv.already_loaded && TypeIndirection.remove_indirection(lv.type).full_name == obj_type.full_name' \
+    '      if !lv.already_loaded && TypeIndirection.one_form?(TypeIndirection.remove_indirection(lv.type), obj_type)' \
     '      if !lv.already_loaded' -- struct_cast_check || status=1
 else
   echo "FAIL: struct casts do not match hosted modules"

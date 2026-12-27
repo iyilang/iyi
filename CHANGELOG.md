@@ -136,6 +136,22 @@
 
 ### Fixed
 
+- **A block that gives an outer variable an object of a subclass reads that
+  object the next time it runs (self-hosted compiler).** In
+  `2.times do puts shape.sides; shape = Square.new end` with
+  `shape = Shape.new` before it, the second turn called the method of
+  `Shape`: the variable kept the class it was first given.
+- **An alias of a static array asks for its size (self-hosted compiler).**
+  With `alias Three = StaticArray(Int32, 3)`, a parameter of `Three` took an
+  array of four, or of two and read past its end, and the first of two
+  overloads for different sizes answered for both. The call is refused, or
+  goes to the other overload.
+- **A tuple that holds an object of a subclass calls that object's methods
+  (self-hosted compiler).** `{Shape.new, 1}` and the same tuple with a
+  `Square` in it print alike, and the second took a def, or a variable in a
+  loop, that had been typed for the first: `pair[0].sides` answered for
+  `Shape`. The same held for pointers to such variables. Arrays of both in
+  one program were refused.
 - **CI builds iyi with the compiler written in iyi, from the last seed.** The
   new `selfbuilt` job takes the fixed-point compiler master's self-host gates
   kept, has it build the branch's compile tool twice to identical bytes, and

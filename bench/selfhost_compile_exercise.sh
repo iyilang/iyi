@@ -976,6 +976,19 @@ initialize_default_port() {
 bit_intrinsics_port() {
   prelude_port bit_intrinsics "$REPO/bench/fixtures/compile_bit_intrinsics" main.iyi
 }
+# A block leaves its writer's variable an object of a subclass, which its next turn reads.
+block_leaves_subclass_port() {
+  prelude_port block_leaves_subclass "$REPO/bench/fixtures/compile_block_leaves_subclass" main.iyi
+}
+# Overloads for static arrays of two sizes, named by an alias.
+alias_array_size_port() {
+  prelude_port alias_array_size "$REPO/bench/fixtures/compile_alias_array_size" main.iyi \
+    && refusal_port alias_array_size_refused "$REPO/bench/fixtures/compile_alias_array_size_refused" main.iyi prelude
+}
+# A tuple of a class and one of its hierarchy print alike and are two types.
+tuple_hierarchy_port() {
+  prelude_port tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -2183,7 +2196,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt")" = "$(printf '4\nPointer(S | String)\nPointer(Int32 | String)\n5\nfive\nPointer(Int32 | String)\ntrue\n(Int32 | String | Nil)\n(Int32 | String | Nil)\n(Int32 | String | Nil)\nPointer(Char | Float64)\n1.5\nPointer(Char | Float64)\n9\nPointer(Int32)\nPointer(Int32)\nPointer(Int32 | Nil)\nPointer(String)\nPointer(String | Nil)\nPointer(S)\nPointer(S | Nil)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt")" = "$(printf '4\nPointer(S | String)\nPointer(Int32 | String)\n5\nfive\nPointer(Int32 | String)\ntrue\n(Int32 | String | Nil)\n(Int32 | String | Nil)\n(Int32 | String | Nil)\nPointer(Char | Float64)\n1.5\nPointer(Char | Float64)\n9\nPointer(Int32)\nPointer(Int32)\nPointer(Int32 | Nil)\nPointer(String)\nPointer(String | Nil)\nPointer(S)\nPointer(S | Nil)\n3\n4')" ] \
    && pointer_of_union_port; then
   echo "  compile_pointer_of_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt" | tr '\n' ' '))"
 else
@@ -2961,6 +2974,34 @@ if prelude_shipped bit_intrinsics "$REPO/bench/fixtures/compile_bit_intrinsics" 
   echo "  compile_bit_intrinsics: identical stdout ($(tr -d '\r' < "$WORK/out_cr_bit_intrinsics.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_bit_intrinsics diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_leaves_subclass "$REPO/bench/fixtures/compile_block_leaves_subclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt")" = "$(printf '3\nShape\nShape\n4\nSquare\nShape\n3\n5\n3\n4\n5\n3\n3\n4\n3\n4\nbox\nint box\nint box\n4')" ] \
+   && block_leaves_subclass_port; then
+  echo "  compile_block_leaves_subclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_leaves_subclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_leaves_subclass diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_array_size "$REPO/bench/fixtures/compile_alias_array_size" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_array_size.txt")" = "$(printf 'three\nfour\nthrees\nfours\nthree or text\nthree or text\nnine')" ] \
+   && refusal_shipped alias_array_size_refused "$REPO/bench/fixtures/compile_alias_array_size_refused" main.iyi prelude \
+   && alias_array_size_port; then
+  echo "  compile_alias_array_size: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_array_size.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_alias_array_size diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt")" = "$(printf '3\n3\n3\n4\n4\n4\nTuple(Shape, Int32)\n3\n4\nshape\nsquare\n3\n4\n4\n4\n(Array(Tuple(Shape, Int32)) | Array(Tuple(Shape, Int32)))\n3\n3\n4\n4\n3\n4\n3\n4\n4\n4\n3\n4\n4\n[{other, 1}]\nfalse\nnamed\nfalse\nnil\nother\nfalse\nother\nnamed\nother\n2\n3\nfalse\n2\n3\nfalse\n2\ntrue\n0\n1\ntrue\n2\n1\nfalse\n2\nfalse\n1')" ] \
+   && tuple_hierarchy_port; then
+  echo "  compile_tuple_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_tuple_hierarchy diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -5948,7 +5989,7 @@ mutate_compiler_source "a pointer to a local is typed over the type its read was
 # A write after the pointerof widens it.
 mutate_compiler_source "a pointer to a local assigned another type later is not typed again" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
-  '        @@found.pointers[key] = true unless left.subtype_of?(read.type)' \
+  '        @@found.pointers[key] = true unless left == read.type || left.program.type_merge(read.type, left) == read.type' \
   '        @@found.pointers[key] = true if false' \
   -- check_port_fn pointer_of_union_port
 # The closure analysis of a body as soon as it is typed finds the reads the union types.
@@ -6335,7 +6376,7 @@ mutate_compiler_source "a class method of a generic instance tells no type" \
 # Hosted keeps the alias as the type argument, which equals what it stands for.
 mutate_compiler_source "an array of a recursive alias is not the array written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return RestrictResult.no_match unless held.is_a?(Type) && held.full_name == inner.type.as(Type).full_name' \
+  '        return RestrictResult.no_match unless held.is_a?(Type) && held.flow_name == inner.type.as(Type).flow_name' \
   '        return RestrictResult.no_match' \
   -- check_port_fn alias_uses_port
 # Hosted's walk of the calls does not enter an AssignWithRestriction.
@@ -6354,6 +6395,46 @@ mutate_compiler_source "a funnel shift to the right is one bit short" \
   'b.shl(b.shl(x, count.call(1)), rest)' \
   'b.shl(x, rest)' \
   -- check_port_fn bit_intrinsics_port
+mutate_compiler_source "a block that leaves an object of a subclass is not typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    after == entry || @program.type_merge(entry, after) == entry' \
+  '    after.subtype_of?(entry)' \
+  -- check_port_fn block_leaves_subclass_port
+mutate_compiler_source "a static array of any size is what an alias asks for" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'    return nil if mine.is_a?(StaticArrayInstanceType) && other.is_a?(StaticArrayInstanceType) && mine.size_literal != other.size_literal\n' \
+  '' \
+  -- check_port_fn alias_array_size_port
+mutate_compiler_source "two tuples that print alike share one def instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    marks = hierarchy_marks(true)\n    marks.empty? ? full_name : full_name + marks' \
+  '    full_name' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two tuples that print alike are one to a closure and to a recursion" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    marks = hierarchy_marks(false)\n    marks.empty? ? full_name : full_name + marks' \
+  '    full_name' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "a union that holds a tuple of a class is copied where it holds one of the hierarchy" \
+  "$REPO/src/compiler/types/indirection.iyi" \
+  '    type.flow_name == other.flow_name' \
+  '    true' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two types that print alike share the byte that says where an object has its type id" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  name = "#{t.flow_name}:headed"' \
+  '  name = "#{t.full_name}:headed"' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two types that print alike have one type id" \
+  "$REPO/src/compiler/lower/type_id.iyi" \
+  $'    end\n    type.flow_name\n' \
+  $'    end\n    type.full_name\n' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two tuples that print alike are one type to a variable" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)' \
+  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name' \
+  -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \
@@ -8301,7 +8382,7 @@ mutate_compiler_source "a variable of a splat that takes nothing is asked for" \
   -- check_port_fn typing_port bound_literals
 mutate_compiler_source "a value beside a number that is cast has to be the whole union" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '        return type if existing.full_name == type.full_name || ts.restrict(type, existing)' \
+  '        return type if existing.flow_name == type.flow_name || ts.restrict(type, existing)' \
   '        return type if existing.full_name == type.full_name' \
   -- check_port_fn typing_port bound_literals
 mutate_compiler_source "a splat among type arguments is asked for its number" \
@@ -8690,7 +8771,7 @@ mutate_compiler_source "an instance includes no module instance its superclass i
   -- check_port_fn typing_port inherited_includes
 mutate_compiler_source "a value held as a module is the class it is taken as, whatever was made since" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return name + ">" + cast.full_name if may_grow?(type) && cast.full_name != name\n' \
+  $'      return name + ">" + cast.exact_name if may_grow?(type) && cast.exact_name != name\n' \
   '' \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a module gains no instances" \

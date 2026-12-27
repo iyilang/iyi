@@ -113,7 +113,7 @@ pub def self_argument(low : Lowerer, obj : ASTNode, value : Value, st : Type) : 
     var = low.current_context.vars[obj.as(Var).name]?
     if !var.nil?
       lv = var.as(LowerVar)
-      if !lv.already_loaded && lv.type.full_name == st.full_name
+      if !lv.already_loaded && TypeIndirection.one_form?(lv.type, st)
         return lv.pointer
       end
     end
@@ -207,7 +207,7 @@ pub def read_instance_var(low : Lowerer, node_type : Type, owner : Type, name : 
   end
   # The hosted downcast of a field read at its own type leaves the field's address (to_lhs), which a value passed
   # indirectly is copied from.
-  return ptr if low.typer.passed_indirectly?(ivar_t) && ivar_t.full_name == node_type.full_name
+  return ptr if low.typer.passed_indirectly?(ivar_t) && TypeIndirection.one_form?(ivar_t, node_type)
   current = load_aligned(low, low.typer.llvm_type(ivar_t), ptr, "")
   downcast_loaded(low, current, node_type, ivar_t)
 end
@@ -223,14 +223,14 @@ pub def instance_var_receiver_pointer(low : Lowerer, owner : Type, name : String
   # A proc in a C struct's field is a function pointer there, not the pair a proc's methods take.
   return nil if TypeQueries.extern?(owner) && instance_var_type_in(owner, name, vars).is_a?(ProcInstanceType)
   # A virtual struct field is stored as the union of its concrete types (hosted remove_indirection).
-  return nil unless TypeIndirection.remove_indirection(instance_var_type(owner, name)).full_name == TypeIndirection.remove_indirection(st).full_name
+  return nil unless TypeIndirection.one_form?(TypeIndirection.remove_indirection(instance_var_type(owner, name)), TypeIndirection.remove_indirection(st))
   instance_var_pointer(low, owner, name, pointer)
 end
 
 # The hosted `downcast` of a value already loaded at `from_type`, read as `to_type`. The same type is the
 # value itself; any other goes through `downcast_distinct` (cast.iyi), which refuses what is not ported.
 pub def downcast_loaded(low : Lowerer, value : Value, to_type : Type, from_type : Type) : Value
-  return value if from_type.full_name == to_type.full_name
+  return value if TypeIndirection.one_form?(from_type, to_type)
   downcast(low, value, to_type, from_type, true)
 end
 

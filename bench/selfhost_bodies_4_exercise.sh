@@ -145,18 +145,18 @@ forward_components_at_expected || status=1
 body_prove prove_mutation "a cached block omits its proc-only captures" "$MAIN_VISITOR" \
   '      node.as(ProcLiteral).def.body.accept(self)' '      nil' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc argument type is omitted" "$MAIN_VISITOR" \
-  '      text = arg_type.full_name
+  '      text = arg_type.exact_name
       parts << "#{text.bytesize}:#{text}"' '      nil' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc return type is omitted" "$MAIN_VISITOR" \
-  '    text = type.return_type.full_name
+  '    text = type.return_type.exact_name
     parts << "#{text.bytesize}:#{text}"' \
   '    nil' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc argument type is devirtualized" "$MAIN_VISITOR" \
-  '      text = arg_type.full_name
-      parts << "#{text.bytesize}:#{text}"' '      text = arg_type.devirtualize.full_name
+  '      text = arg_type.exact_name
+      parts << "#{text.bytesize}:#{text}"' '      text = arg_type.devirtualize.exact_name
       parts << "#{text.bytesize}:#{text}"' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc return type is devirtualized" "$MAIN_VISITOR" \
-  '    text = type.return_type.full_name' '    text = type.return_type.devirtualize.full_name' -- forward_components_at_expected || status=1
+  '    text = type.return_type.exact_name' '    text = type.return_type.devirtualize.exact_name' -- forward_components_at_expected || status=1
 body_prove prove_mutation "a call with named arguments is not cached" "$MAIN_VISITOR" \
   '      key << "|named("' \
   '      return nil' -- named_keys_at_expected || status=1

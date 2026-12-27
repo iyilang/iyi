@@ -4719,13 +4719,14 @@ jobs:
           # selfhost_arg_arms_exercise.sh and selfhost_bodies_{1,2,3,4}_exercise.sh,
           # and native_parallel_exercise.iyi the arguments native_parallel_exercise.sh gives it.
           # descriptors_gone.iyi runs out of POSIX descriptors, which bench/descriptors_gone.sh limits.
+          # stop_signal.iyi wants an argument and a POSIX signal; bench/std_signal_exercise.sh gives it both, off Windows.
           $skip = @(
             "std_http_server.iyi", "arena_large_probe.iyi", "wasm32_exercise.iyi",
             "wasm_freestanding_exercise.iyi", "wasm_tasks_exercise.iyi", "uint64x2_exercise.iyi",
             "stdin_park.iyi", "std_debug_cross.iyi", "wasm_aead_speed.iyi", "selfhost_llvm_exercise.iyi",
             "selfhost_abstract_requirement_probe.iyi", "selfhost_arg_arms_probe.iyi",
             "selfhost_bodies_atomic_probe.iyi", "selfhost_proc_scope_probe.iyi", "selfhost_program_owner_probe.iyi",
-            "selfhost_recursion_target_probe.iyi", "native_parallel_exercise.iyi", "descriptors_gone.iyi"
+            "selfhost_recursion_target_probe.iyi", "native_parallel_exercise.iyi", "descriptors_gone.iyi", "stop_signal.iyi"
           )
           $env:TEST_SANDBOX = Join-Path $env:RUNNER_TEMP "sandbox"
           $env:IYI_FILE_SANDBOX = Join-Path $env:RUNNER_TEMP "filesandbox"

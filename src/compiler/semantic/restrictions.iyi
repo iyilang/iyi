@@ -1058,9 +1058,9 @@ pub class ArgRestriction
     i = 0
     while i < mine.type_args.size
       own = mine.type_args[i]
-      unless own.full_name == other.type_args[i].full_name
+      unless own.flow_name == other.type_args[i].flow_name
         restricted = ArgRestriction.restrict_type(ts, own, other.type_args[i])
-        return nil if restricted.nil? || restricted.full_name != own.full_name
+        return nil if restricted.nil? || restricted.flow_name != own.flow_name
       end
       i += 1
     end
@@ -1074,7 +1074,7 @@ pub class ArgRestriction
   def self.bind_free_name(ts : TypeSystem, name : String, arg_type : Type, bound : Hash(String, Type)) : RestrictResult
     existing = bound[name]?
     if existing
-      return RestrictResult.matched(existing.as(Type)) if existing.as(Type).full_name == arg_type.full_name
+      return RestrictResult.matched(existing.as(Type)) if existing.as(Type).flow_name == arg_type.flow_name
       restricted = ArgRestriction.restrict_to_bound(ts, arg_type, existing.as(Type))
       return RestrictResult.no_match if restricted.nil?
       return RestrictResult.matched(restricted.as(Type))
@@ -1119,7 +1119,7 @@ pub class ArgRestriction
       static = inst.as(StaticArrayInstanceType)
       inner = ArgRestriction.restrict_argument(ts, scope, node.type_vars[0], static.element_type, owner, free, bound, self_type)
       return inner if inner.error
-      return RestrictResult.no_match if inner.type.nil? || inner.type.as(Type).full_name != static.element_type.full_name
+      return RestrictResult.no_match if inner.type.nil? || inner.type.as(Type).flow_name != static.element_type.flow_name
       size_node = node.type_vars[1]
       receiver : Type? = owner
       receiver = receiver.as(MetaclassType).instance_type if receiver.is_a?(MetaclassType)
@@ -1161,7 +1161,7 @@ pub class ArgRestriction
         # of what it stands for is another type.
         return RestrictResult.no_match if node.type_vars[i].is_a?(Union)
         held = ArgRestriction.unwrap_alias(ts, inst.type_args[i])
-        return RestrictResult.no_match unless held.is_a?(Type) && held.full_name == inner.type.as(Type).full_name
+        return RestrictResult.no_match unless held.is_a?(Type) && held.flow_name == inner.type.as(Type).flow_name
       end
       i += 1
     end
@@ -1287,7 +1287,7 @@ pub class ArgRestriction
         tuple = ts.tuple_of(types[i, count])
         inner = ArgRestriction.restrict_argument(ts, scope, type_var.as(Splat).exp, tuple, owner, free, bound, self_type)
         return inner if inner.error
-        return RestrictResult.no_match if inner.type.nil? || inner.type.as(Type).full_name != tuple.full_name
+        return RestrictResult.no_match if inner.type.nil? || inner.type.as(Type).flow_name != tuple.flow_name
         i += count
       else
         return RestrictResult.no_match if i >= types.size
@@ -1408,7 +1408,7 @@ pub class FreeBindings
       if names.size == 1 && FreeBindings.free?(names[0], free)
         existing = bound[names[0]]?
         if existing
-          return true if existing.as(Type).full_name == arg_type.full_name
+          return true if existing.as(Type).flow_name == arg_type.flow_name
           return existing == arg_type if existing.is_a?(NumberValueType) || arg_type.is_a?(NumberValueType)
           # Hosted restricts the argument by the type the name is bound to (ArgRestriction.bind_free_name); a caller
           # without a type system keeps the same-type rule.

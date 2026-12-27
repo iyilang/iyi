@@ -2997,7 +2997,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt")" = "$(printf '3\n3\n3\n4\n4\n4\nTuple(Shape, Int32)\n3\n4\nshape\nsquare\n3\n4\n4\n4\n(Array(Tuple(Shape, Int32)) | Array(Tuple(Shape, Int32)))\n3\n3\n4\n4\n3\n4\n3\n4')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt")" = "$(printf '3\n3\n3\n4\n4\n4\nTuple(Shape, Int32)\n3\n4\nshape\nsquare\n3\n4\n4\n4\n(Array(Tuple(Shape, Int32)) | Array(Tuple(Shape, Int32)))\n3\n3\n4\n4\n3\n4\n3\n4\n4\n4\n3\n4\n4\n[{other, 1}]\nfalse')" ] \
    && tuple_hierarchy_port; then
   echo "  compile_tuple_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt" | tr '\n' ' '))"
 else
@@ -6376,7 +6376,7 @@ mutate_compiler_source "a class method of a generic instance tells no type" \
 # Hosted keeps the alias as the type argument, which equals what it stands for.
 mutate_compiler_source "an array of a recursive alias is not the array written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '        return RestrictResult.no_match unless held.is_a?(Type) && held.full_name == inner.type.as(Type).full_name' \
+  '        return RestrictResult.no_match unless held.is_a?(Type) && held.flow_name == inner.type.as(Type).flow_name' \
   '        return RestrictResult.no_match' \
   -- check_port_fn alias_uses_port
 # Hosted's walk of the calls does not enter an AssignWithRestriction.
@@ -6407,8 +6407,18 @@ mutate_compiler_source "a static array of any size is what an alias asks for" \
   -- check_port_fn alias_array_size_port
 mutate_compiler_source "two tuples that print alike share one def instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    marks.empty? ? full_name : full_name + marks' \
+  $'    marks = hierarchy_marks(true)\n    marks.empty? ? full_name : full_name + marks' \
   '    full_name' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two tuples that print alike are one to a closure and to a recursion" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    marks = hierarchy_marks(false)\n    marks.empty? ? full_name : full_name + marks' \
+  '    full_name' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two types that print alike have one type id" \
+  "$REPO/src/compiler/lower/type_id.iyi" \
+  $'    end\n    type.exact_name\n' \
+  $'    end\n    type.full_name\n' \
   -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "two tuples that print alike are one type to a variable" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8362,7 +8372,7 @@ mutate_compiler_source "a variable of a splat that takes nothing is asked for" \
   -- check_port_fn typing_port bound_literals
 mutate_compiler_source "a value beside a number that is cast has to be the whole union" \
   "$REPO/src/compiler/semantic/match.iyi" \
-  '        return type if existing.full_name == type.full_name || ts.restrict(type, existing)' \
+  '        return type if existing.flow_name == type.flow_name || ts.restrict(type, existing)' \
   '        return type if existing.full_name == type.full_name' \
   -- check_port_fn typing_port bound_literals
 mutate_compiler_source "a splat among type arguments is asked for its number" \

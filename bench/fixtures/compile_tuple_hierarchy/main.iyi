@@ -97,3 +97,33 @@ any = some == 0 ? Square.new : Shape.new
 puts through(pointerof(any))
 
 puts Kept.new({Shape.new, 1}).value[0].sides, Kept.new({some == 0 ? Square.new : Shape.new, 1}).value[0].sides
+
+# One closed over holds both.
+closed = {Shape.new, 1}
+read = -> { closed[0].sides }
+closed = {Square.new, 2}
+puts closed[0].sides, read.call
+
+# A def that calls itself answers both.
+def deep(n : Int32) : Tuple(Shape, Int32)
+  return {Shape.new, 0} if n == 0
+  return deep(n - 1) if n > 2
+  {Square.new, n}
+end
+puts deep(0)[0].sides, deep(1)[0].sides, deep(4)[0].sides
+
+# Two arrays, told apart as the program runs.
+class Named
+  def to_s : String
+    "named"
+  end
+end
+
+class Other < Named
+  def to_s : String
+    "other"
+  end
+end
+
+lists = some == 1 ? [{Named.new, 1}] : [{(some == 0 ? Other.new : Named.new), 1}]
+puts lists, [{Shape.new, 1}].class == [{Square.new, 1}, {Shape.new, 2}].class

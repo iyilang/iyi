@@ -544,7 +544,7 @@ prove_mutation "an arrow with a _ in it is told as a type" "$SEMANTIC/main_visit
   '      return false' \
   -- told_only expected_arrow expected_arrow || status=1
 prove_mutation "an argument a written arrow takes a part of is not told" "$SEMANTIC/main_visitor.iyi" \
-  '            if kept.nil? || (arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name)' \
+  '            if kept.nil? || (arg_t.is_a?(UnionType) && kept.flow_name != arg_t.flow_name)' \
   '            if kept.nil?' \
   -- told_only expected_arrow_partly expected_arrow_partly || status=1
 prove_mutation "a pass over a statement list drops what a branch nothing enters refused" "$SEMANTIC/main_visitor.iyi" \

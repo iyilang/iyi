@@ -102,6 +102,9 @@ FAST = ["build", "format", "iyi", "iyi-tests", "stale-rg3", "compiler-specs", "s
 SELFHOST = ["selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64",
             "selfhost-build-linux", "selfhost-build-windows"]
 
+# The archives, each built by the iyi seed.lock names, and the bare machine one is installed on.
+PACKAGES = ["binary", "darwin-package", "windows-package", "clean-room"]
+
 # Selecting the Windows shards used to select the Linux shards through `needs`.
 # Keep that coverage without making Windows wait for the shards, and select
 # the oracle whenever the Linux shards are selected.
@@ -125,6 +128,10 @@ READ_BY = [
      ["wasi-run", "wasm32-collector", "wasm-freestanding"]),
     ("a self-host path, read by the self-host gates", lambda p: is_selfhost(p), SELFHOST),
     ("this script, which bench/selfhost_formatter_compare.py imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
+    ("what an archive is built, packaged and installed with",
+     lambda p: p in ("Makefile", "Makefile.win", "seed.lock", "install.sh", "install.ps1", "src/IYI_VERSION")
+     or p.startswith(("tools/iyi-fetch/", "scripts/seed", "scripts/stage", "scripts/package-")), PACKAGES),
+    ("the compiler written in iyi, which the seed has to build", PORT_ONLY["the compiler written in iyi"], ["binary"]),
     ("iyi's own tests, read by the hosted test job", PORT_ONLY["iyi's own tests"], ["iyi-tests"]),
     ("compiler sources imported by an iyi test",
      lambda p: PORT_ONLY["the compiler written in iyi"](p) and tests_import_compiler(), ["iyi-tests"]),

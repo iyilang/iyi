@@ -23,7 +23,6 @@ src/compiler/command/clean.iyi verify
 src/compiler/command/context.iyi verify
 src/compiler/command/coverage_report.iyi verify
 src/compiler/command/cursor.iyi verify
-src/compiler/command/daemon.iyi verify
 src/compiler/command/dependencies.iyi verify
 src/compiler/command/diagnostic.iyi verify
 src/compiler/command/doc.iyi verify
@@ -37,7 +36,6 @@ src/compiler/command/format.iyi verify
 src/compiler/command/front.iyi verify
 src/compiler/command/get.iyi verify
 src/compiler/command/hierarchy.iyi verify
-src/compiler/command/hosted.iyi verify
 src/compiler/command/impact.iyi verify
 src/compiler/command/imports.iyi verify
 src/compiler/command/init.iyi verify
@@ -47,6 +45,7 @@ src/compiler/command/mod_commands.iyi verify
 src/compiler/command/path_filter.iyi verify
 src/compiler/command/receipts.iyi verify
 src/compiler/command/release.iyi verify
+src/compiler/command/removed.iyi verify
 src/compiler/command/source_tools.iyi verify
 src/compiler/command/surface.iyi verify
 src/compiler/command/surface_build.iyi verify

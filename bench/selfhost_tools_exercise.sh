@@ -5,12 +5,12 @@
 # flag of `iyi help`, with right and wrong uses, in a project and outside one, with standard input, the IYI_* variables
 # and package requirements from a local mirror (bench/lib/selfhost_tools_cases.py), runs under both in a fresh copy of one
 # fixture tree, and must print the same on both streams, end with the same status and leave the same files. What is not the
-# same is a line of bench/selfhost_tools.floor, which only shrinks: the port leaves it to iyi-hosted beside it, or does it
-# another way. With a hosted compiler there, each line it leaves is the same too.
+# same is a line of bench/selfhost_tools.floor, which only shrinks: the port does it another way, or refuses what 0.23.0
+# removed.
 #
-# What the hand-over itself does (a missing file, another version, the arguments, the status, a signal) is asked with a stand-in
-# (bench/lib/selfhost_handover.py), and `test --cached`, whose receipts are the port's own, with a test for each thing a run can
-# be told (bench/lib/selfhost_receipts.py): a pass that is answered must be one a run would give.
+# What it says of each thing that was removed is another table (bench/lib/selfhost_removed.py), and `test --cached`, whose
+# receipts are the port's own, is asked with a test for each thing a run can be told (bench/lib/selfhost_receipts.py): a pass
+# that is answered must be one a run would give.
 #
 # Module downloads run under both too (bench/lib/selfhost_mod_cases.py): a proxy that serves what no honest one does, sums
 # that do not match and the patterns that keep a private module from the proxy. All of them are the same.
@@ -52,13 +52,11 @@ install_iyi() {
   mkdir -p "$dir/bin" "$dir/share/iyi/src" || return 1
   cp "$program" "$dir/bin/iyi$EXE" || return 1
   if [ "$HOST_OS" = windows ]; then
-    # Hosted starts with its DLLs beside it. The package for Windows has no daemon.
+    # Hosted starts with its DLLs beside it.
     cp "$REPO"/.build/*.dll "$dir/bin/" || return 1
     [ -d "$dir/share/iyi/src/iyi" ] || cp -r "$REPO/src/iyi" "$REPO/src/std" "$dir/share/iyi/src/"
     return
   fi
-  # The daemon's server is not what is compared, and the port asks only whether an install has one.
-  printf '#!/bin/sh\necho "iyi-daemon $*"\n' >"$dir/bin/iyi-daemon" && chmod +x "$dir/bin/iyi-daemon" || return 1
   ln -sfn "$REPO/src/iyi" "$dir/share/iyi/src/iyi" && ln -sfn "$REPO/src/std" "$dir/share/iyi/src/std"
 }
 
@@ -79,13 +77,10 @@ echo "== 2. Every command line under both compilers"
 compare --port "$WORK/instP" --floor "$REPO/bench/selfhost_tools.floor" || status=1
 
 echo
-echo "== 3. What is left to iyi-hosted, with one beside the port"
-install_iyi "$WORK/instB" "$WORK/stage1$EXE" && cp "$REPO/.build/iyi$EXE" "$WORK/instB/bin/iyi-hosted$EXE" || exit 1
-compare --port "$WORK/instB" --floor "$REPO/bench/selfhost_tools.floor" --handed || status=1
-handover() { "$PY" "$REPO/bench/lib/selfhost_handover.py" --work "$WORK" "$@"; }
-handover --port "$WORK/instP" || status=1
-# What a debugger is told of a program, asked of the `iyi` a user calls: a build that writes the lines alone looks right until
-# somebody asks a debugger. The port has no iyi-hosted beside it here.
+echo "== 3. What 0.23.0 removed, and what a debugger is told"
+removed() { "$PY" "$REPO/bench/lib/selfhost_removed.py" --work "$WORK" "$@"; }
+removed --port "$WORK/instP" || status=1
+# A build that writes the lines alone looks right until somebody asks a debugger.
 debug_info() { IYI="$1/bin/iyi" "$PY" "$REPO/bench/debug_info.py" --one --port; }
 debug_info "$WORK/instP" || status=1
 
@@ -141,7 +136,7 @@ asks() {
     downloads) downloads --port "$WORK/instM/bin/iyi$EXE" "${names[@]}" ;;
     places) places --port "$WORK/instM" "${names[@]}" ;;
     held) held --port "$WORK/instM" "${names[@]}" ;;
-    handover) handover --port "$WORK/instM" "${names[@]}" ;;
+    removed) removed --port "$WORK/instM" "${names[@]}" ;;
     debug_info) debug_info "$WORK/instM" ;;
     receipts) receipts --port "$WORK/instM" "${names[@]}" ;;
     *) compare --port "$WORK/instM" "${names[@]}" ;;
@@ -149,7 +144,7 @@ asks() {
 }
 # asks_downloads NAME...: as asks, of the module downloads.
 asks_downloads() { ASKED=downloads asks "$@"; }
-asks_handover() { ASKED=handover asks "$@"; }
+asks_removed() { ASKED=removed asks "$@"; }
 # asks_debug_info: 1 when a program built with --debug describes no variable.
 asks_debug_info() { ASKED=debug_info asks; }
 asks_receipts() { ASKED=receipts asks "$@"; }
@@ -440,39 +435,24 @@ prove_mutation "two expansions of a macro count as one place" "$REPO/src/compile
   -- asks "each expansion of a macro is told" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "another version is not named" "$COMMAND/hosted.iyi" \
-  'said != "iyi #{version}"' 'said.empty?' \
-  -- asks_handover "another version" || status=1
+prove_mutation "a -D switch that was removed is passed over" "$COMMAND/removed.iyi" \
+  'when "gc_none", "gc_boehm", "heap_partitions"' 'when "gc_none", "gc_boehm"' \
+  -- asks_removed "check -Dheap_partitions a.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "what stands for iyi-hosted is not asked" "$COMMAND/hosted.iyi" \
-  '    found = File.file?(path) ? unfit(path, version) : nil' '    found = nil' \
-  -- asks_handover "another version" "one that fails" || status=1
+prove_mutation "a source in Crystal is read as one in iyi" "$COMMAND/execute.iyi" \
+  'if source = opts.filenames.find { |file| !file.ends_with?(".iyi") }' 'if source = opts.filenames.find { |file| false && !file.ends_with?(".iyi") }' \
+  -- asks_removed "build a.cr" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "the port gives a line to itself" "$COMMAND/front.iyi" \
-  'if Program.env("IYI_HOSTED_ASKED")' 'if false' \
-  -- asks_handover "the port under that name" || status=1
+prove_mutation "a verb that was removed is a word nobody knows" "$COMMAND/removed.iyi" \
+  'when "daemon"' 'when "daemons"' \
+  -- asks_removed "daemon" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "--debug is taken, and writes the lines alone" "$COMMAND/analysis.iyi" \
   'config.debug_info = opts.debug == "all"' 'config.debug_info = opts.debug == "nothing"' \
   -- asks_debug_info || status=1
-
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "an install without a daemon leaves daemon to iyi-hosted" "$COMMAND/front.iyi" \
-  'if !CommandFront.daemon? && (command' 'if false && (command' \
-  -- asks_handover "no daemon: daemon" "no daemon: help daemon" || status=1
-
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "iyi-hosted asks a daemon this install has not" "$COMMAND/hosted.iyi" \
-  'without = CommandFront.daemon? ? nil :' 'without = true ? nil :' \
-  -- asks_handover "and is kept back without one" || status=1
-
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "standard input is read before a line is handed over" "$COMMAND/execute.iyi" \
-  $'    if reason = unsupported(opts)\n      return refuse(reason, opts.specified_output ? opts.output_filename : nil)\n    end\n    read_stdin(opts)\n    if opts.specified_output' $'    read_stdin(opts)\n    if reason = unsupported(opts)\n      return refuse(reason, opts.specified_output ? opts.output_filename : nil)\n    end\n    if opts.specified_output' \
-  -- asks_handover "handed: run --stdin-filename s.cr" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "no class of effect counts" "$REPO/src/compiler/lower/run_effects.iyi" \

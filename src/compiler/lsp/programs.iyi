@@ -271,7 +271,7 @@ pub class BufferPrograms
   end
 
   private def compile(path : String, text : String) : Verdict
-    return Verdict.new(text, [] of Diagnostic, Hash(String, UInt64).new, "0") if CompileStop.met?
+    return Verdict.new(text, Array(Diagnostic).new, Hash(String, UInt64).new, "0") if CompileStop.met?
     give_up
     MacroTrace.on = true
     given = EntrySource.given(path)

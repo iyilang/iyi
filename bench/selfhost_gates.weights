@@ -130,7 +130,6 @@ selfhost_command_exercise                    154   # linux 80 (n=7); windows 128
 selfhost_compile_exercise                    13200 # raised for the 41 proofs train 23 adds to 764 in the three parts, by its seconds: linux 6696, windows 10475, darwin 3156
 selfhost_compile_2_exercise                  13200 # raised for the 41 proofs train 23 adds, by its seconds: linux 5226, darwin 3251, windows 9784
 selfhost_compile_3_exercise                  11000 # raised for the 41 proofs train 23 adds, by its seconds: linux 5298, windows 8700, darwin 2936
-selfhost_daemon_exercise                     94    # linux 75 (n=7); windows 78 (n=6); darwin 30 (n=2)
 selfhost_default_values_exercise             1681  # linux 739 (n=7); windows 1401 (n=7); darwin 518 (n=3)
 selfhost_diagnostic_total_exercise           17    # linux 10 (n=7); windows 14 (n=7); darwin 6 (n=2)
 selfhost_enum_primitive_exercise             156   # linux 76 (n=7); windows 130 (n=7); darwin 57 (n=2)

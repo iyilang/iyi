@@ -451,8 +451,8 @@ echo "  price of a heap that can hand memory back."
 # nobody reads a printed number twice.
 #
 # Of the *minimum* of three runs each, which is the same answer this
-# repository gives noise everywhere else (`bench/daemon_full_build.py`:
-# "build time has a floor and noise only ever adds"). One sample per arm
+# repository gives noise everywhere else: a time has a floor, and noise
+# only ever adds. One sample per arm
 # failed a darwin runner at 44 ns against a 13 ns bump - 3.4x - on a
 # commit that touched neither allocator: a shared three-core box that
 # happened to give the bump pointer its best run and the arena one of its

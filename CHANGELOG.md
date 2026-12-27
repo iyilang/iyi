@@ -212,8 +212,7 @@
 - **The self-hosted compiler no longer ignores a `-D` switch of the
   compiler's own.** `-Dstrict_multi_assign` is read.
   `-Dno_number_autocast`, `-Dpreview_overload_order` and, on Windows,
-  `-Dpreempt_check_accessor` go to `iyi-hosted`, or are refused by name
-  where it is not installed.
+  `-Dpreempt_check_accessor` are refused by name.
 - **`iyi lsp` of the self-hosted compiler answers while it looks through a
   workspace.** References, renames and incoming calls are read by processes of
   their own; hover, completion and diagnostics go on beside them, and
@@ -257,8 +256,8 @@
   said nothing; without one the program was refused, `undefined constant
   Zone`. `previous_def` in such a method is found too.
 - **The self-hosted compiler starts no command that `ldflags:` names.** It
-  refuses the program and names the ways out: `pkg_config:` for a library's
-  flags, or `iyi-hosted build`, which runs the command as 0.22.0 does.
+  refuses the program and names the way out: `pkg_config:` for a library's
+  flags.
 - **The self-hosted compiler links a program's own C libraries on macOS and
   Windows.** `@[Link("sqlite3")]`, another framework, `ldflags:`,
   `--link-flags` or a Windows system function it did not know was refused
@@ -270,7 +269,7 @@
   found, and a C library's thread-local variable was refused.
 - **The self-hosted compiler names a missing library or linker and says what
   to install.** An `asm` instruction it does not know is refused with the way
-  out, `iyi-hosted build`.
+  out: `.byte` writes any instruction by its bytes.
 - **`iyi check` in the self-hosted compiler reads what an artifact says its
   functions reach.** With `--no-codegen --use-iyimod`, a `spawn(unit: :new)`
   that reached a class variable or a constant through a function of a module
@@ -628,6 +627,26 @@
 
 ### Removed
 
+- **iyi is no longer built on Crystal.** The compiler of this release is
+  written in iyi and built by iyi 0.22.0. No Crystal and no LLVM is in the
+  archives, or needed to build one: `make` fetches the release `seed.lock`
+  names, checks it, builds iyi with it twice, and packages when a third
+  build is the second one byte for byte. A program needs no C compiler and
+  no linker, unless it binds a C library.
+- **What only the compiler built on Crystal did is gone, and each is refused
+  by name.** 0.22.0 is the last release that has it:
+  - Crystal's sources and library: `--crystal`, `.cr` files, `--prelude
+    prelude`, `iyi bind`, `iyi tool bind`, `iyi migrate`;
+  - LLVM's output: `--emit asm`, `llvm-ir` and `llvm-bc`, `--ll`,
+    `--x86-asm-syntax`; `--emit obj` and `objdump -d` show the instructions;
+  - `iyi daemon`: `iyi build` compiles without one. The archives have no
+    `iyi-daemon`, and an update removes the one an older release brought;
+  - the other heaps, `-Dgc_none`, `-Dgc_boehm` and `-Dheap_partitions`;
+    `-Dno_number_autocast`, `-Dpreview_overload_order`, and
+    `-Dpreempt_check_accessor` on Windows; `--mcmodel`;
+  - the targets x86_64-darwin, x86_64-windows-gnu and aarch64-linux-android;
+  - the switches of the compiler's own tests, `--stale-key` and the like, and
+    `iyi test --import-index` and `--export-index`.
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
   builds a source program through the typed pipeline by default, the
   pipeline `iyi build` in the self-hosted compiler already used; the
@@ -711,12 +730,6 @@
   that has unsafe modules of its own, is built each time as before. The
   programs take 256 MiB of the cache directory at the most. On Windows,
   where one that is running cannot be replaced, it is set aside for the next.
-- **`--debug` in the self-hosted compiler describes the program's variables
-  and types.** It took the flag and wrote the lines of a plain build: a
-  debugger stopped where it was told to and had no variable to show. `build
-  --debug` and `run --debug` now go to `iyi-hosted`, which writes them, and
-  one line on standard error says so. A plain build keeps the lines and the
-  names that a breakpoint and a backtrace need.
 - **The self-hosted compiler's Windows link knows C's library and the
   Win32 functions programs declare.** A lib of a program's own that
   declares `strlen`, `qsort`, `atoi`, `GetTickCount64` or `FreeConsole`
@@ -724,25 +737,7 @@
   and 127 were listed. Every other was `undefined symbol`, where the
   hosted compiler's link finds it.
 
-- **The release archives carry the compiler written in iyi beside the
-  hosted one.** `make iyi-native` builds it. The archives have it as
-  `iyi-native`, and `iyi` stays the hosted compiler; with `native=1` it is
-  `iyi`, and the hosted one is `iyi-hosted`. It reads the same library and
-  cache, needs no LLVM and no C compiler, and hands what it does not do to
-  the other. `bench/tarball_native.sh` runs both out of an unpacked archive
-  and imports every std module with it. An archive made with `native=1` has
-  no `iyi-daemon`, which is 52 MB of the 125 on Linux: `iyi daemon` says so
-  in one sentence, `IYI_DAEMON_SOCKET` changes no build, and an update
-  removes the server of the release before.
 
-- **The self-hosted compiler hands what it does not do to the hosted one
-  beside it.** A file named `iyi-hosted` in its directory gets the same
-  command line for `bind`, `tool bind`, `migrate`, `daemon`, `run
-  --sandbox`, Crystal sources and `--crystal`, LLVM's output, targets
-  without a native back end and the receipts of other machines. The
-  streams, the exit status and a signal are that program's. It has to be of
-  the same version; where there is none, one sentence says what is needed
-  and where to put it.
 
 - **`iyi test --cached` in the self-hosted compiler.** A test that passed
   is not built or run again while everything its build read, the compiler,

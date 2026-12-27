@@ -1,78 +1,63 @@
 # selfhost_tools floor: the command lines of bench/lib/selfhost_tools_cases.py the port does not answer as the hosted compiler
-# does, one a line: `hosted` (it leaves the line to iyi-hosted beside it, and names that where there is none) or `differs`, a tab,
-# the case. `@windows` or `@darwin` behind the word is that system's alone, and `same@windows` takes a line back there. Every
-# case that is not here is the same. A line may only be taken out, or go from `hosted` to `differs`.
-# help: hosted takes `--help` after the subcommand for a daemon's switch, and starts or asks for one
-differs	daemon start --help
-differs	daemon build --help
+# does, one a line: `removed` (it says that 0.23.0 removed what the line asks for) or `differs`, a tab, the case. `@windows` or
+# `@darwin` behind the word is that system's alone, and `same@windows` takes a line back there. Every case that is not here is
+# the same. A line may only be taken out.
+# top, help: a verb of Crystal's is Crystal's, and no more is said of what the compiler is built on
+differs	spec
+differs	eval 1
+differs	help spec
 # build: `--prelude empty` needs nothing of Crystal's here
-hosted	build bad.txt
-hosted	build cr.cr
+removed	build bad.txt
+removed	build cr.cr
 differs	build --prelude empty empty.iyi
 # build flags: the phases are other ones (--stats, --progress), and --verbose has no linker command to show
 differs	build --stats hello.iyi
 differs	build --progress hello.iyi
 differs	build --verbose hello.iyi
-hosted	build --emit asm hello.iyi
-hosted	build --emit llvm-ir hello.iyi
-hosted	build --emit llvm-bc hello.iyi
-hosted	build --ll hello.iyi
-hosted	build --iyi-keep App hello.iyi
-hosted	build -Dgc_none hello.iyi
-hosted	run -Dgc_boehm hello.iyi
-hosted	build -Dheap_partitions hello.iyi
+removed	build --emit asm hello.iyi
+removed	build --emit llvm-ir hello.iyi
+removed	build --emit llvm-bc hello.iyi
+removed	build --ll hello.iyi
+removed	build --iyi-keep App hello.iyi
+removed	build --emit-bind adir hello.iyi
+removed	build --x86-asm-syntax intel hello.iyi
+removed	build --mcmodel small hello.iyi
+removed	build --mcmodel zz hello.iyi
+removed	build -Dgc_none hello.iyi
+removed	run -Dgc_boehm hello.iyi
+removed	build -Dheap_partitions hello.iyi
 # lldb reads a `.dSYM` beside the program, which the port writes too
 differs@darwin	build --debug hello.iyi
 differs	build --emit-iyimod mods -o a.out app/app.iyi
-hosted	build --crystal cr.cr
-hosted	run --stdin-filename s.cr
-hosted	check --stdin-filename s.cr
+removed	build --crystal cr.cr
+removed	run --stdin-filename s.cr
+removed	check --stdin-filename s.cr
 # build
 differs	build twice, --force, --stats
 # run
 differs	run --stats hello.iyi
-hosted	run --sandbox hello.iyi
-hosted@windows	run -d flag.iyi
-hosted	run cr.cr
+differs	run --sandbox hello.iyi
+differs@windows	run -d flag.iyi
+removed	run cr.cr
 # check
-hosted	check cr.cr
+removed	check cr.cr
 differs	check -s hello.iyi
-# test
-hosted	test --import-index a=b
-hosted	test --export-index a=b
-hosted	test --list-imports
-hosted	test --clear-imports
-# tool
-hosted	tool bind hello.iyi
+# test: receipts of other machines went with 0.23.0, and their switches are unknown flags
+differs	test --import-index a=b
+differs	test --export-index a=b
+differs	test --list-imports
+differs	test --clear-imports
+# verbs of 0.22.0
+removed	bind
+removed	migrate nodir
+removed	daemon status
+removed	tool bind hello.iyi
 # mod: an artifact holds no machine code, whose type names hosted lists
 differs	emit, dump, diff and use an artifact
-# migrate
-hosted	migrate nodir
-hosted	migrate adir
-hosted	migrate --check adir
-# daemon
-hosted	daemon
-hosted	daemon build hello.iyi
 # lsp: hosted ends at the end of its input with the request before it unanswered
 differs	lsp
 # env vars: no linker is looked for on PATH
 differs	run hello.iyi [PATH=/nonexistent]
-# Windows: the package has no daemon, so the port neither lists it nor says what one would do
-differs@windows	
-differs@windows	--help
-differs@windows	-h
-differs@windows	help
-differs@windows	daemon --help
-differs@windows	daemon -h
-differs@windows	help daemon
-differs@windows	help help
-differs@windows	daemon stop --help
-differs@windows	daemon status --help
-differs@windows	daemon
-differs@windows	daemon status
-differs@windows	daemon stop
-differs@windows	daemon nonesuch
-differs@windows	daemon build hello.iyi
 # Windows: the command that links an object is `cl.exe`, for a developer's prompt; hosted names the link.exe it found and its libraries
 differs@windows	build --cross-compile hello.iyi
 differs@windows	an object of a program is linked by the host's linker

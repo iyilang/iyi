@@ -55,7 +55,6 @@ src/compiler/command/clean.iyi 3
 src/compiler/command/context.iyi 34
 src/compiler/command/coverage_report.iyi 21
 src/compiler/command/cursor.iyi 95
-src/compiler/command/daemon.iyi 79
 src/compiler/command/dependencies.iyi 17
 src/compiler/command/diagnostic.iyi 23
 src/compiler/command/doc.iyi 25
@@ -72,7 +71,6 @@ src/compiler/command/format.iyi 29
 src/compiler/command/front.iyi 21
 src/compiler/command/get.iyi 16
 src/compiler/command/hierarchy.iyi 30
-src/compiler/command/hosted.iyi 12
 src/compiler/command/impact.iyi 17
 src/compiler/command/imports.iyi 9
 src/compiler/command/init.iyi 6

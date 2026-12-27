@@ -8410,9 +8410,9 @@ mutate_compiler_source "a block typed again keeps what its yields gave the block
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      restore_blocks(held_blocks)
       truncate_yields(yields_mark)
-      accept_settled_body(blk.body)' \
+      @misread_path << blk.object_id' \
   '      truncate_yields(yields_mark)
-      accept_settled_body(blk.body)' \
+      @misread_path << blk.object_id' \
   -- check_port_fn typing_port yield_answers
 mutate_compiler_source "every variable of a loop is bound at once where a test kept a whole type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

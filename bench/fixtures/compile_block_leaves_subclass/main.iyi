@@ -46,6 +46,7 @@ def in_a_def : Nil
     shape = Corner.new(n)
   end
 end
+
 in_a_def
 
 # Left by a `next`, and by a block inside the block.
@@ -76,6 +77,7 @@ def in_a_union(k : Int32) : Nil
     held = Square.new
   end
 end
+
 in_a_union(1)
 
 # A subclass of a generic class's instance.

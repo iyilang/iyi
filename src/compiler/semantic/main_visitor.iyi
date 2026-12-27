@@ -1905,6 +1905,7 @@ pub class MainVisitor < TypeNodeHost
     @misread_vars.delete(key)
     nil
   end
+
   property handler_inside_ensure : Bool = false
   property handler_inside_defer : Bool = false
   property handler_direct_exit : Bool = false

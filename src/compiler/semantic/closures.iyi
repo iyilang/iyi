@@ -6,7 +6,7 @@ import compiler/semantic/top_level::{MetaclassType, ModuleType, NoReturnType, Se
 import compiler/types/types::{ProcInstanceType, VirtualType}
 import compiler/types/merge::{TypeMerge}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/closured_hints::{ClosureAnalysis, ClosuredHints}
+import compiler/semantic/closured_hints::{ClosureAnalysis, ClosuredHints, LateHeld}
 
 pub enum FrameKind
   Program
@@ -395,6 +395,7 @@ pub class ClosureFrame
       group = ClosuredHints.late_group(closure, binding.variable.name)
       found = ClosuredHints.found
       found.reads[key] = group
+      found.late_held[key] = LateHeld.new(read.type)
       late.each { |write| found.add_late(write.key.as(String), group) }
     end
     nil

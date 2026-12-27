@@ -2184,8 +2184,8 @@ prove_mutation "an uninitialized local takes any later value" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a declaration's value of another type is refused without hosted's text" "$SEM_MAIN" \
-  "        return refuse(node.var, \"type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}\") if node.var.is_a?(Var)" \
-  "        nil" \
+  "          return refuse(node.var, ErrorSites.at(node.var, \"type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}\", ValueHint.new(val, decl_type)))" \
+  "          nil" \
   -- check_err_text_diverge sem_err_local_value.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2246,8 +2246,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted checks a value written to a declared instance variable before binding it, and names the value's type alone
 # (sem_err_local_declared_ivar).
 prove_mutation "an instance variable's refusal names the declared type joined to the value's" "$SEM_MAIN" \
-  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\")"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
-  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
+  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\""$'\n'"            return refuse(ivar_node, ErrorSites.at(ivar_node, message, ValueHint.new(node.value, ivar.type)))"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
+  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\""$'\n'"            return refuse(ivar_node, ErrorSites.at(ivar_node, message, ValueHint.new(node.value, ivar.type)))"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
   -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

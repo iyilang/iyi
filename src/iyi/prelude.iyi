@@ -12801,7 +12801,7 @@ end
     {% if flag?(:wasm32) && !flag?(:wasi) %}
       if current = IyiWasmFibers.current
         fiber = current.call
-        IyiScheduler.begin_exit(fiber)
+        IyiScheduler.begin_exit(fiber, status)
         while true
           node = fiber.defers
           break unless node.is_a?(IyiDeferNode)

@@ -482,6 +482,221 @@ if [ "$code" -ne 5 ] || [ "$(cat lock_round.txt)" != cleanup ]; then
   exit 1
 fi
 
+# The owner that got to its group's end first was parked there, and the
+# cleanup waited for its lock as long as any other task slept. It is woken to
+# let go, and so is the owner round it whose lock its own cleanup wants.
+step "nor does it wait for an owner that is parked at the end of that group"
+cat > lock_parked.iyi <<'IYI'
+module lock_parked
+
+import std/mutex::{Mutex}
+
+LOCK  = Mutex.new { 0 }
+OUTER = Mutex.new { 0 }
+
+def quit : Nil
+  defer LOCK.lock { |n| puts "cleanup" }
+  sleep(10)
+  exit(5)
+end
+
+def inner : Nil
+  defer puts "inner"
+  LOCK.lock do |n|
+    defer OUTER.lock { |m| m + 1 }
+    group do |g|
+      g.spawn { quit }
+      nil
+    end
+    nil
+  end
+end
+
+group do |o|
+  o.spawn { sleep(60000) }
+  OUTER.lock do |n|
+    group do |g|
+      g.spawn { inner }
+      nil
+    end
+    nil
+  end
+  nil
+end
+puts "after the lock"
+IYI
+# With nothing else to run, a deadlock was named instead.
+grep -v 'sleep(60000)' lock_parked.iyi > lock_alone.iyi
+for program in lock_parked lock_alone; do
+  if ! "$IYI" build $program.iyi -o $program > build-$program.log 2>&1; then
+    echo "$program probe failed to build:"
+    tail -5 build-$program.log
+    exit 1
+  fi
+  for workers in "" 1; do
+    timeout 30 env ${workers:+IYI_WORKERS=$workers} ./$program > $program.txt 2>&1
+    code=$?
+    if [ "$code" -ne 5 ] || ! grep -qx cleanup $program.txt || grep -q "after\|panic" $program.txt; then
+      echo "$program: an exit whose cleanup wants a parked owner's lock ended with $code (124 is the harness's timeout):"
+      cat $program.txt
+      exit 1
+    fi
+  done
+done
+
+# A lock held at the end of any other group is let go of as well: its tasks
+# may sleep for a minute, and before a join asked its own group it ended at
+# once. `$parked`: the holder is there before the `exit`, or comes after it.
+step "nor for a holder at the end of another group, whose own code does not go on"
+cat > lock_beside.iyi <<'IYI'
+module lock_beside
+
+import std/mutex::{Mutex}
+
+LOCK = Mutex.new { 0 }
+
+def say(s : String) : Nil
+  puts s
+end
+
+def quit(status : Int32, after : Int32 = 10) : Nil
+  defer LOCK.lock { |n| say "cleanup" }
+  sleep(after)
+  exit(status)
+end
+
+def holder : Nil
+  LOCK.lock do |n|
+    group do |h|
+      h.spawn { sleep(60000) }
+      sleep(100)
+      nil
+    end
+    nil
+  end
+end
+group do |g|
+  g.spawn { holder }
+  g.spawn { quit(5, 30) }
+  nil
+end
+say "after"
+IYI
+cat > lock_nested.iyi <<'IYI'
+module lock_nested
+
+import std/mutex::{Mutex}
+
+LOCK = Mutex.new { 0 }
+
+def say(s : String) : Nil
+  puts s
+end
+
+def quit(status : Int32, after : Int32 = 10) : Nil
+  defer LOCK.lock { |n| say "cleanup" }
+  sleep(after)
+  exit(status)
+end
+
+LOCK.lock do |n|
+  group do |g|
+    g.spawn { quit(5, 10) }
+    group do |h|
+      h.spawn { sleep(60000) }
+      sleep(100)
+      nil
+    end
+    nil
+  end
+  nil
+end
+say "after"
+IYI
+for program in lock_beside lock_nested; do
+  sed 's/sleep(100)/sleep(1)/' $program.iyi > ${program}_parked.iyi
+  for parked in "" _parked; do
+    if ! "$IYI" build $program$parked.iyi -o $program$parked > build-$program$parked.log 2>&1; then
+      echo "$program$parked probe failed to build:"
+      tail -5 build-$program$parked.log
+      exit 1
+    fi
+    for workers in "" 1; do
+      timeout 30 env ${workers:+IYI_WORKERS=$workers} ./$program$parked > $program.txt 2>&1
+      code=$?
+      if [ "$code" -ne 5 ] || [ "$(cat $program.txt)" != cleanup ]; then
+        echo "$program$parked: an exit whose cleanup wants a lock held at a group's end ended with $code (124 is the harness's timeout):"
+        cat $program.txt
+        exit 1
+      fi
+    done
+  done
+done
+
+# The cleanup itself panics: at its boundary the task counted itself out of
+# the group, and the owner, which had let go of its lock for the cleanup, went
+# on in its lock block beside the lock's next holder.
+step "a panic in the cleanup of an exit ends the process, with status 1"
+cat > exit_panics.iyi <<'IYI'
+module exit_panics
+
+import std/mutex::{Mutex}
+
+LOCK = Mutex.new { 0 }
+
+def say(s : String) : Nil
+  puts s
+end
+def boom : Nil
+  sleep(60)
+  raise "in the cleanup"
+end
+
+def bad : Int32
+  defer boom
+  sleep(10)
+  exit(5)
+  1
+end
+
+def owner : Nil
+  LOCK.lock do |n|
+    group do |g|
+      t = g.spawn { bad }
+      g.spawn { v = t.value; say "read #{v.is_a?(Panicked)}"; nil }
+      sleep(20)
+      nil
+    end
+    say "owner goes on in its lock block"
+    sleep(20)
+    nil
+  end
+  say "owner out of its lock block"
+end
+
+group do |o|
+  o.spawn { owner }
+  o.spawn { sleep(40); LOCK.lock { |n| say "second in"; sleep(300); say "second out" } }
+  o.spawn { sleep(150); LOCK.lock { |n| say "third in"; sleep(10); say "third out" } }
+  nil
+end
+say "after"
+IYI
+if ! "$IYI" build exit_panics.iyi -o exit_panics > build-exit-panics.log 2>&1; then
+  echo "exit_panics probe failed to build:"
+  tail -5 build-exit-panics.log
+  exit 1
+fi
+for workers in "" 1; do
+  timeout 30 env ${workers:+IYI_WORKERS=$workers} ./exit_panics > exit_panics.txt 2>&1
+  code=$?
+  if [ "$code" -ne 1 ] || ! grep -q "panic: in the cleanup" exit_panics.txt || grep -q "goes on\|after" exit_panics.txt; then
+    echo "a panic in the cleanup of an exit ended with $code (124 is the harness's timeout):"
+    cat exit_panics.txt
+    exit 1
+  fi
+done
+
 # ── 3c. `sleep(0)` yields ─────────────────────────────────────────────────
 # The runtime's one way for a task to let another run without waiting on
 # anything: it returned at once, and a task polling a flag with it spun

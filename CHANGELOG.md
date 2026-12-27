@@ -13,6 +13,17 @@
   exiting task, whose group cannot end any more, lets go of what it holds and
   runs nothing after it. A group a cleanup opens after `exit` waits for its
   tasks, so what it saves is saved.
+- **An `exit` whose cleanup wants a lock held round a group ends the
+  program.** `defer LOCK.lock { ... }; exit 5` in a task of a group opened
+  inside a `LOCK.lock` block waited for as long as any other task slept, and
+  ended in a "deadlock" panic when none did, where the owner had reached the
+  end of its group before the `exit`. A task that holds such a lock at the end
+  of any group lets go of it now, its own cleanups run, and nothing after
+  them. A cleanup that waits for anything else such a task would have done, a
+  value it would have sent on a channel, waits as before.
+- **A panic in a cleanup that `exit` runs in a task ends the program with
+  status 1**, as in the main task. The panic ended the task alone, and the
+  program went on.
 - **The self-hosted compiler shifts an `Int128` by a number in one or two
   instructions (`--release`).** `x >> 51` was the sequence that takes any
   count.

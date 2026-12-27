@@ -6199,8 +6199,9 @@ jobs:
   # `windows-native` is here for the same reason and one more: it is the
   # only job that builds the compiler on Windows, so a tag cut while it is
   # red would ship a claim nobody on that platform can reproduce.
+  # Only the push of the tag: a dispatch on it may name one shard, and the jobs below would be green without the others.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     # The self-host gates too: `iyi` in the archives is the compiler they are about.
     needs: [binary, darwin, darwin-std, darwin-std-siblings, clean-room, format, iyi, iyi-tests, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
             stale-darwin, stale-darwin-gates, stale-darwin-fresh, stale-windows, stale-windows-gates, stale-windows-fresh, compiler-specs, stdlib-specs,

@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **A function that saves one register is faster on Apple processors.** On
+  AArch64 a lone callee-saved general register is saved and restored as a
+  pair with `xzr`. With `str` and `ldr`, a function called in a loop ran up to
+  1.6 times as long on an M5 Max (self-hosted): a loop appending to an array
+  now takes 21% fewer cycles, and `map`/`select` loops over 100,000 numbers
+  32% less time (@jwaldrip).
 - **A loop that reads and writes one array element computes its address once,
   inside each access, on AArch64.** A getelementptr folded into its load or
   store only when one instruction read it, so `values[i] &+ 1` kept a

@@ -1687,7 +1687,8 @@ text = Path(sys.argv[1]).read_text()
 if not text.startswith("function sum_to\n") or "\nfunction read_ahead\n" not in text:
     print("invalid MIR for the dead-call fixture")
     sys.exit(2)
-bad = re.findall(r"^  (?:SpStore|SpLoad|StrFrame|LdrFrame)/", text, re.M)
+# A lone callee-saved register is saved as a pair with xzr (Stp and Ldp; the frame record's are StpFpLr and LdpFpLr).
+bad = re.findall(r"^  (?:SpStore|SpLoad|StrFrame|LdrFrame|Stp|Ldp)/", text, re.M)
 if bad:
     print(f"a value crosses a call it is not read behind: {len(bad)} callee-saved or frame operation(s)")
     sys.exit(1)

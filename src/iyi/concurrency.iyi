@@ -2203,18 +2203,17 @@ class IyiScheduler
       after.prev_in_unit = before if after.is_a?(IyiFiber)
       fiber.next_in_unit = nil
       fiber.prev_in_unit = nil
-      # Off the list the fiber is no root of its unit's (R(u)), but the
-      # shared fiber outlives it through its task's handle: its group and
-      # its block's context may be the unit's own, which the next local
-      # sweep or the unit's death frees, so the dead fiber stops naming
-      # them and the global mark never follows it into a freed run
-      # (heap22). Nothing reads a reaped fiber's group or proc: the
-      # trampoline reads the proc once, and a panic only the running
-      # fiber's.
-      {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) %}
-        fiber.group = nil
-        fiber.proc = nil
-      {% end %}
+      # A task's handle keeps its fiber, and so may a word left on the
+      # stack of the worker that ran it, for as long as nothing else runs
+      # there: the dead fiber stops naming its group and its block, whose
+      # context would live as long. `iyi lsp` held 212 MB of a typed
+      # program so. With partitions (heap22) both may be the unit's own
+      # besides, which the next local sweep or the unit's death frees, and
+      # the global mark is not to follow the fiber into a freed run.
+      # Nothing reads a reaped fiber's group or proc: the trampoline reads
+      # the proc once, and a panic only the running fiber's.
+      fiber.group = nil
+      fiber.proc = nil
       # The unit's death (heap22 S1, design section 4.4): its last fiber
       # gone and no `Unit`'s handle holding it, nothing will allocate in
       # its partition again. Taken off the unit under the lock and freed

@@ -22,6 +22,10 @@
   ::IndexError"; it says now that one value is not taken apart. A call that
   leaves `*rest : Int32` empty says it takes at least one value. A parent's
   value for a `B | C` parameter read "to be A, not A" and is explained.
+- **A finished task lets go of what its block captured.** The task's handle,
+  or a word left on the stack of the thread that ran it, kept the block and
+  everything it named. `iyi lsp` held a whole typed program so, 212 MB for one
+  file of iyi-web, for as long as the editor was idle.
 - **Concurrent marking asks for fewer helper threads.** A single-threaded
   program now asks for two marking helpers and one more for every 8 MiB of
   live data, instead of the whole pool. Three programs that allocate took 11

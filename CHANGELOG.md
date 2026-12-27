@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **What a turn writes to a variable of the loop's condition is there behind
+  the loop, in the self-hosted compiler.** `while i < 2 && (x = Shape.new);
+  x = Square.new; i += 1; end; puts x.sides if x` called the method of
+  `Shape`, and a `Float64` written where the condition writes an `Int32`
+  was read as another number or crashed. The part behind the `&&` does not
+  run as the loop ends, so `x` holds what the last turn left.
 - **A call on a union is asked what each member's method crosses.** `lock`
   on a `Mutex | Open` runs its block behind the lock when the value is the
   `Mutex`, and `spawn(unit: :new)` on a union with a task group runs it on

@@ -420,6 +420,12 @@
   there: `while (job = jobs.receive).is_a?(Int32); sums.lock { |l| l << job
   }; end` builds. So does a literal called where it is written,
   `-> { line.size }.call`.
+- **What a turn of a `while` leaves in a variable is there in the next turn
+  and behind the loop, in the self-hosted compiler.** A variable first
+  assigned inside the loop was read there without the type an earlier turn or
+  a `next` gave it, and the program printed a wrong value or died. It prints
+  the value now, and `typeof` names its type. A program that calls a method
+  such a value lacks is refused. The hosted compiler still reads it wrongly.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler

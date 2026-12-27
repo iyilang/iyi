@@ -828,7 +828,7 @@ pub def visit_uninitialized_var(visitor : TypeNodeHost, node : UninitializedVar)
   var = node.var
   return visitor.refuse(node, "uninitialized of this target is not ported yet") unless var.is_a?(Var)
   name = var.as(Var).name
-  if visitor.vars[name]?
+  if visitor.vars.written?(name)
     return visitor.refuse(node, "variable '#{name}' already declared")
   end
   visitor.bracket_type_args(1)
@@ -845,6 +845,7 @@ pub def visit_uninitialized_var(visitor : TypeNodeHost, node : UninitializedVar)
   end
   declared = TypeQueries.virtual_type(t.as(Type))
   visitor.vars[name] = declared
+  visitor.vars.wrote(name)
   visitor.set_type(var, declared)
   visitor.set_type(node, declared)
   false

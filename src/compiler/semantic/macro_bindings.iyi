@@ -402,6 +402,11 @@ pub class MacroBindings
       # Hosted TypeNode.instance_vars answers an empty array for a type that holds none (these are not InstanceVarContainers, or have no variables).
       return -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
     end
+    # A module that declares none.
+    module_type = owner.generic_base || owner
+    if module_type.module? && module_type.is_a?(ModuleType) && module_type.instance_vars.empty?
+      return -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
+    end
     nil
   end
 

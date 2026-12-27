@@ -1021,6 +1021,10 @@ c_struct_other_lib_port() {
 yield_scope_unread_port() {
   prelude_port yield_scope_unread "$REPO/bench/fixtures/compile_yield_scope_unread" main.iyi
 }
+# What a macro asks of a type's relations: a superclass that is an instance, a module's variables, an instance's includers.
+macro_type_links_port() {
+  prelude_port macro_type_links "$REPO/bench/fixtures/compile_macro_type_links" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3158,6 +3162,15 @@ if prelude_shipped yield_scope_unread "$REPO/bench/fixtures/compile_yield_scope_
   echo "  compile_yield_scope_unread: identical stdout ($(tr -d '\r' < "$WORK/out_cr_yield_scope_unread.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_yield_scope_unread diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_type_links "$REPO/bench/fixtures/compile_macro_type_links" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_type_links.txt")" = "$(printf 'Base(Int32)\nBase(Array(String))\nInt32\nArray(String)\n0\n[Ints, More]\n[Texts]')" ] \
+   && macro_type_links_port; then
+  echo "  compile_macro_type_links: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_type_links.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_type_links diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6651,6 +6664,16 @@ mutate_compiler_source "every later scope of another type is refused" \
   '        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? ||' \
   '        if @block_with_scopes.has_key?(blk) && (scope_type.nil? ||' \
   -- check_port_fn yield_scope_unread_port
+mutate_compiler_source "a macro does not know a superclass that is an instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      named.written = type.program.closed_names(' \
+  '      false && type.program.closed_names(' \
+  -- check_port_fn macro_type_links_port
+mutate_compiler_source "the types that include an instance are listed the last one first" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      listed = in_written_order(generic, listed)\n' \
+  '' \
+  -- check_port_fn macro_type_links_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

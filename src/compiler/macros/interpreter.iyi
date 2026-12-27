@@ -1560,6 +1560,8 @@ pub class MacroInterpreter
       MacroMethods.all_declared = false
       MacroMethods.in_derive = false
       if value
+        # `@type.superclass` of a class under a generic instance, before the program holds the instance.
+        return resolve_written_type(written) if value.is_a?(TypeNode) && (written = value.written)
         return value
       end
       if err = MacroMethods.take_error

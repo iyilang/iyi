@@ -137,6 +137,10 @@
 
 ### Fixed
 
+- **A task on wasm32-unknown-unknown ends at its stack's end.** A recursion
+  too deep for a task's 256 KiB says `iyi: panic: stack overflow`; it wrote
+  into the arrays that lay below, and the program went on with other values.
+  32 KiB of the stack are kept free, so a task reaches about 10% less depth.
 - **`install.sh` over an older install removes its links to directories too.**
   They stayed, and with them the directories they were in.
 - **The self-hosted compiler takes the common `asm` instructions.** On x86-64:

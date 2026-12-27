@@ -178,9 +178,17 @@ class Dwarf:
 
     def places(self, entry):
         """Where a variable is read: "always" at one place, or the runs of code it has one in."""
-        if isinstance(entry.location, bytes):
-            return "always"
-        data, at, found = self.sections["debug_loc"], entry.location, []
+        return "always" if isinstance(entry.location, bytes) else self.listed(entry.location)
+
+    def last_place(self, function, entry):
+        """Where the last code ends that *entry*, a variable of *function*, is read in: that of its list, or of the frame's base."""
+        runs = self.places(entry)
+        if runs == "always":
+            runs = "always" if isinstance(function.base, bytes) else self.listed(function.base)
+        return function.low + function.high if runs == "always" else self.units[0].low + max(end for _, end in runs)
+
+    def listed(self, at):
+        data, found = self.sections["debug_loc"], []
         while True:
             start, end = struct.unpack_from("<QQ", data, at)
             if start == end == 0:

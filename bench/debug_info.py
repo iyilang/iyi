@@ -193,6 +193,11 @@ def port_steps(work, shape):
         else:
             print("debug info ---- no cdb here, so what Microsoft's debugger reads goes unchecked")
     release_steps(work)
+    if not TOOL:
+        # An object for another linker: one without a word for a debugger, and none of it said, would look like any other.
+        made = subprocess.run([IYI, "build", "--debug", "--cross-compile", "--target", "aarch64-apple-darwin", str(FEATURES), "-o", str(work / "object")], capture_output=True, text=True)
+        told = b"__debug_info" in (work / "object.o").read_bytes() if made.returncode == 0 else False
+        step("an object for macOS tells a debugger of the program, or the build says that it does not", made.returncode == 0 and (told or "nothing for a debugger (--debug)" in made.stderr), made.stderr.strip()[:200])
     if "--one" not in sys.argv[1:]:
         samples_step(work)
 
@@ -214,6 +219,44 @@ def code_of(path):
             found.append((address, data[start:start + length]))
         at += size
     return found
+
+
+def return_steps(work, gdb, lldb, *flags):
+    """Instruction by instruction from a function's first to its return: ahead of its first statement the arguments are not where
+    they will be, and behind the instruction that gives the frame back its base is the caller's."""
+    kind = " ".join(flags)
+    binary = work / f"returns{len(flags)}" / ("optimized" + EXE)
+    binary.parent.mkdir()
+    built = build(OPTIMIZED, binary, *flags)
+    step(f"{kind}: a program with an argument on the stack builds", built.returncode == 0, (built.stderr or built.stdout).strip()[:200])
+    if built.returncode != 0:
+        return
+    info = read(binary)
+    many = info.units[0].named("function", "many")
+    nine = next(entry for entry in many.direct("argument") if entry.name == "nine")
+    end = info.last_place(many, nine)
+    based = WINDOWS or (OTHER or sys.platform).endswith("darwin")
+    step(f"{kind}: a frame's base is no place at the return", end < many.low + many.high if based else end <= many.low + many.high, f"{end:#x} of {many.low + many.high:#x}")
+    if not gdb and not lldb:
+        return
+    if not gdb and not WINDOWS:
+        may_be_started(binary)
+    names, turns = [*"abcdefgh", "nine", "both"], 70
+    right = {name: {str(k + 1)} for k, name in enumerate(names)} | {"both": {"10", "0"}}
+    words = ["info args", "info locals", "nexti"] if gdb else ["frame variable", "thread step-inst-over"]
+    answers = (gdb_says if gdb else lldb_says)(gdb or lldb, binary, "*many", *words * turns)
+    seen, stops, left = [], 0, False
+    for k in range(turns):
+        here = values_said("\n".join(answers[k * len(words):(k + 1) * len(words) - 1]))
+        # The way back is in the main code, where neither is known.
+        if "nine" not in dict(here):
+            left = True
+            break
+        stops += 1
+        seen += here
+    told = [name for name, value in seen if name == "nine" and not gone(value)]
+    step(f"{kind}: no step through a function reads what it is not", left and stops > 5 and len(told) > 5 and not misread(seen, right),
+         f"{stops} stops, {len(told)} with the argument; {misread(seen, right)[:3]}")
 
 
 def release_steps(work):
@@ -262,9 +305,13 @@ def release_steps(work):
         within(function, [(function.low, function.low + function.high)])
     step("no variable of an optimized program has one place for all of its code", not astray, f"{astray[:2]}")
     if OTHER:
+        return_steps(work, None, None, "--debug")
+        return_steps(work, None, None, "--debug", "--release")
         return
     gdb = shutil.which("gdb") if sys.platform == "linux" else None
     lldb = None if gdb else usable("lldb", r"C:\Program Files\LLVM\bin\lldb.exe")
+    return_steps(work, gdb, lldb, "--debug")
+    return_steps(work, gdb, lldb, "--debug", "--release")
     if not gdb and not lldb:
         return
     if not gdb and not WINDOWS:
@@ -353,7 +400,7 @@ def argument_steps(work, gdb, lldb):
         seen = values_said(values)
         step(f"call {turn + 1}: at the end of the function none reads as what it is not", {name for name, _ in seen} >= set(right) and not misread(seen, there)
              and (gone(dict(seen).get("self", "")) or bool(re.search(r"(?:= |\) )7$", width))), f"{seen} {width}")
-        _, values, width = ask("in-told", "up", *asked, passes=3 * turn)
+        _, values, width = ask("in-told", "up", *asked, passes=2 + 3 * turn)
         seen = values_said(values)
         step(f"call {turn + 1}: nor under another frame", {name for name, _ in seen} >= set(right) and not misread(seen, there)
              and (gone(dict(seen).get("self", "")) or bool(re.search(r"(?:= |\) )7$", width))), f"{seen} {width}")
@@ -436,10 +483,11 @@ def usable(*names):
 
 
 def lldb_says(lldb, binary, place, *questions, passes=0):
-    """lldb's answers at the *passes*-th arrival at a place, `file:line` or a function: on macOS by the `.dwarf` beside the program."""
+    """lldb's answers at the *passes*-th arrival at a place: `file:line`, a function by its first statement, or behind a `*` by its
+    first byte. On macOS by the `.dwarf` beside the program."""
     file, _, line = place.partition(":")
     words = [] if WINDOWS else ["target symbols add " + str(binary) + ".dwarf"]
-    words += [f"breakpoint set -f {file} -l {line}" if line else f"breakpoint set -n {place}", "run", *["continue"] * passes, *questions, "quit"]
+    words += [f"breakpoint set -f {file} -l {line}" if line else f"breakpoint set -K false -n {place[1:]}" if place[0] == "*" else f"breakpoint set -n {place}", "run", *["continue"] * passes, *questions, "quit"]
     script = binary.parent / "asked"
     script.write_text("\n".join(words) + "\n")
     session = subprocess.run([lldb, "-b", "-s", str(script), str(binary)], capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=binary.parent, timeout=300)

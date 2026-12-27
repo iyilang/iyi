@@ -339,12 +339,15 @@ class CodeView(Dwarf):
                 start = None
             elif step == 6:
                 on = value()
-                line += -(on >> 1) if on & 1 else on >> 1
+                line = line + (-(on >> 1) if on & 1 else on >> 1)
             else:
                 raise ValueError(f"an inlined function's code has a step {step}")
         if start is not None or any(a >= b or b > function.low + function.high for a, b in spans) or not spans:
             raise ValueError(f"an inlined function's code is {spans} in {function.name}")
         return spans, lines
+
+    def last_place(self, function, entry):
+        return max(end for _, end in self.places(entry))
 
     def places(self, entry):
         return [(place[2], place[3]) for place in entry.places]

@@ -705,6 +705,12 @@
   shown while a register or the stack holds it; every other variable says
   that it is optimized out, and none shows a value it does not have. A
   breakpoint stops only where no code of a later line has run.
+- **A step by instruction shows no value of another frame.** Before its first
+  statement a function's arguments are not stored yet, and on macOS and
+  Windows its frame is the caller's again at the return: there a `--debug`
+  program says that a variable is not available. An object that
+  `--cross-compile` writes for macOS has nothing for a debugger, and
+  `--debug` says so.
 - **The self-hosted compiler builds WebAssembly itself.** `iyi build --target
   wasm32-wasi` and `--target wasm32-unknown-unknown`, plain and `--release`,
   and `iyi run --sandbox` need neither LLVM nor wasi-sdk now: the code, the

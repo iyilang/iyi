@@ -140,6 +140,9 @@ prove_mutation 'a copied function keeps the numbers its scopes had' "$OPT/debug_
 prove_mutation 'a variable of an optimized program is read in its slot' "$LOWER/debug.iyi" \
   '  if low.module.debug.as(DebugInfo).optimized' '  if false && low.module.debug.as(DebugInfo).optimized' -- mutant_tells || status=1
 
+prove_mutation 'a slot is read by the base of the frame that called' "$NATIVE/debug_places.iyi" \
+  '      if role == Role::PopRecord || (role == Role::Adjust && inst.imm > 0_i64) # frame-given-back' '      if false' -- database_tells || status=1
+
 # What only a debugger reads.
 reader=''
 case "$HOST_ID" in
@@ -150,6 +153,8 @@ if [ -z "$reader" ]; then
   host_limited 'no gdb or lldb here: the proofs of what a debugger reads are not made'
   exit "$status"
 fi
+prove_mutation 'an argument is read before it is stored' "$NATIVE/driver.iyi" \
+  'begins > starts ? begins : starts, size)' 'starts, size)' -- mutant_tells || status=1
 prove_mutation 'an address is read as the value' "$LOWER/debug.iyi" \
   '  indirect = !var.already_loaded ||' '  indirect = false && !var.already_loaded ||' -- mutant_tells || status=1
 prove_mutation 'an argument is still where it was when something else is there' "$NATIVE/debug_places.iyi" \

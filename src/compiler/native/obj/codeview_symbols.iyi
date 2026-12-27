@@ -277,7 +277,12 @@ pub class CodeViewSymbols
       end
       return
     end
-    slot_places(f, place, variable.indirect, from, to)
+    # While the function has its frame: behind that rbp is the caller's.
+    (frame.framed || [] of {Int32, Int32}).each do |start, finish|
+      start = from.to_i32 if start.to_i64 < from
+      finish = to.to_i32 if finish.to_i64 > to
+      slot_places(f, place, variable.indirect, start.to_i64, finish.to_i64)
+    end
   end
 
   # The slot *place* from rbp, which holds the variable or its address.

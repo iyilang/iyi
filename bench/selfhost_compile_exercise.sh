@@ -1028,6 +1028,10 @@ tuple_hierarchy_port() {
 defer_left_port() {
   prelude_port defer_left "$REPO/bench/fixtures/compile_defer_left" main.iyi
 }
+# The variable of a closure is Nil too where a path left it unassigned.
+closure_unassigned_port() {
+  prelude_port closure_unassigned "$REPO/bench/fixtures/compile_closure_unassigned" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3100,11 +3104,20 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\n' > "$WORK/out_cr_defer_left.txt"
+printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\ns\n(Bool | Char | Float64 | String)\ntrue\n(Bool | Char | Float64 | String)\n2.5\n(Bool | Char | Float64 | String)\nc\n(Bool | Char | Float64 | String)\n' > "$WORK/out_cr_defer_left.txt"
 if defer_left_port; then
   echo "  compile_defer_left: what each cleanup left ($(tr -d '\r' < "$WORK/out_iyi_defer_left.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_defer_left diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped closure_unassigned "$REPO/bench/fixtures/compile_closure_unassigned" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_closure_unassigned.txt")" = "$(printf 'nil\ns\n"s"\n5\n5\ns\n5\n5\n5\n(Int32 | Nil)\n5\n(Int32 | Nil)\n5\n1\n(Int32 | Nil)\n1\n(Int32 | Nil)\n1\n5\n(Int32 | Nil)\n5\n1\n(Int32 | Nil)\n1')" ] \
+   && closure_unassigned_port; then
+  echo "  compile_closure_unassigned: identical stdout ($(tr -d '\r' < "$WORK/out_cr_closure_unassigned.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_closure_unassigned diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6624,6 +6637,11 @@ mutate_compiler_source "what a block in a defer's cleanup wrote is lost to the c
       end
       @unreachable = body_unreachable' \
   -- check_port_fn defer_left_port
+mutate_compiler_source "a read that finds a closure's variable unassigned does not give it Nil" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '      if flow && flow.nilable? && (open = @open_reads[key]?)' \
+  '      if false && flow && (open = @open_reads[key]?)' \
+  -- check_port_fn closure_unassigned_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

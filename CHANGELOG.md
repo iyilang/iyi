@@ -656,6 +656,10 @@
   compiler).** After `defer x = ["s"]` with `x = [7]` before it, the next
   turn of a block printed an address as a number, and a read right behind it
   was refused. `typeof(x)` there is the type `x` has.
+- **A closure's variable may be left unassigned on a path (self-hosted
+  compiler).** With `x = 1 if k > 0`, a block or proc that reads `x`, and
+  `x ||= 2` in a loop behind it, the build was refused as "not ported".
+  So was a variable that a `defer` tests and a proc also closes over.
 
 ### Removed
 

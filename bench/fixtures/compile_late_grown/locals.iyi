@@ -1,0 +1,10 @@
+require "./shapes"
+
+# The side goes through two locals.
+def answer(s : Shape, other : Int32 | String) : String
+  held = side(s)
+  kept = held
+  same(kept, other)
+end
+
+[2, "b"].each { |other| shapes.each { |shape| puts answer(shape, other) } }

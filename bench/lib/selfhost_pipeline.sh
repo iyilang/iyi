@@ -4205,7 +4205,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   done
   prove_mutation "a union's metaclass is not stored as a member of a union that holds it" \
     "$REPO/src/compiler/lower/cast.iyi" \
-    $'  return if to.is_a?(UnionType) && to.as(UnionType).union_types.any? { |member| member.full_name == from.full_name }\n' '' -- \
+    $'  return if to.is_a?(UnionType) && to.as(UnionType).union_types.any? { |member| TypeIndirection.one_form?(member, from) }\n' '' -- \
     builds_mutation_check pipeline_union_metaclass_value "store of the union metaclass" || status=1
   prove_mutation "a union holding a union's metaclass is restricted as a whole" \
     "$REPO/src/compiler/types/restrictions.iyi" \
@@ -7883,8 +7883,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    return nil' \
     -- prelude_mutation pipeline_union_storage_dispatch || status=1
   prove_mutation "a virtual struct field's storage is compared as SB+" "$REPO/src/compiler/lower/instance_var.iyi" \
-    '  return nil unless TypeIndirection.remove_indirection(instance_var_type(owner, name)).full_name == TypeIndirection.remove_indirection(st).full_name' \
-    '  return nil unless instance_var_type(owner, name).full_name == st.full_name' \
+    '  return nil unless TypeIndirection.one_form?(TypeIndirection.remove_indirection(instance_var_type(owner, name)), TypeIndirection.remove_indirection(st))' \
+    '  return nil unless TypeIndirection.one_form?(instance_var_type(owner, name), st)' \
     -- prelude_mutation pipeline_union_storage_dispatch || status=1
   prove_mutation "a dispatched union obj.@x is a copy" "$REPO/src/compiler/lower/call.iyi" \
     '  return read_instance_var_receiver(low, obj.as(ReadInstanceVar), runtime_type) if obj.is_a?(ReadInstanceVar)' \

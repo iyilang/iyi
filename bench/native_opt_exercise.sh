@@ -355,7 +355,7 @@ fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
 # Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
-for name in copy_bytes copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
+for name in copy_bytes copy_bytes_words copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
@@ -719,6 +719,16 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global.ir"
 fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
+echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
+for pass in bounds pack sink; do
+  for file in "$FIXTURES/$pass/"*.ir; do
+    case "$file" in *.out.ir) continue ;; esac
+    name=$(basename "$file" .ir)
+    if [ -f "$FIXTURES/$pass/$name.out.ir" ]; then fixture_check "$pass" "$name" changed; else fixture_check "$pass" "$name" keep; fi
+    fixture_stats "$pass" "$file"
+  done
+done
+
 echo '== 2g. allocation escape'
 for file in "$FIXTURES/escape/"*.ir; do
   case "$file" in *.out.ir) continue ;; esac
@@ -778,7 +788,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -1681,11 +1691,9 @@ prove_mutation 'ID14: a fill writes the byte one higher' src/compiler/ir/opt/idi
   '@builder.const_int(types.int8, fill + 1_i64)' \
   -- mutation_check ID14 idiom fill_ones || fail 'ID14 was not caught'
 mutation_result ID14
-prove_mutation 'ID15: a copy of bytes between addresses of no word is a call' src/compiler/ir/opt/idiom.iyi \
-  '      if size < 8_i64
-        either' \
-  '      if false
-        either' \
+prove_mutation 'ID15: a copy of bytes between addresses of words is a call where registers hold sixteen' src/compiler/ir/opt/idiom.iyi \
+  '    called = !copy || size >= 8_i64 || !wide_registers? # idiom-called' \
+  '    called = true # idiom-called' \
   -- mutation_check ID15 idiom copy_bytes || fail 'ID15 was not caught'
 mutation_result ID15
 
@@ -1696,10 +1704,20 @@ prove_mutation 'ID16: the last word of an unaligned copy ends one byte early' sr
 mutation_result ID16
 
 prove_mutation 'ID17: the index after an unaligned copy is not the count' src/compiler/ir/opt/idiom.iyi \
-  '        patch_exit_phis(leave, header, tail, phi, bound)' \
-  '        patch_exit_phis(leave, header, tail, phi, last)' \
+  '        patch_exit_phis(leave, header, tail, phi, bound) # idiom-exit-index' \
+  '        patch_exit_phis(leave, header, tail, phi, last) # idiom-exit-index' \
   -- mutation_check ID17 idiom copy_exit_phi || fail 'ID17 was not caught'
 mutation_result ID17
+prove_mutation 'ID19: a run of 32 bytes goes a word at a time' src/compiler/ir/opt/idiom.iyi \
+  '@builder.icmp(IntPredicate::SGE, far, @builder.const_int(i64, 0_i64)), wide, words) # idiom-wide-run' \
+  '@builder.icmp(IntPredicate::SGT, far, @builder.const_int(i64, 0_i64)), wide, words) # idiom-wide-run' \
+  -- mutation_check ID19 idiom copy_bytes || fail 'ID19 was not caught'
+mutation_result ID19
+prove_mutation 'ID20: bytes are copied a word at a time by a target without registers of sixteen, whatever their addresses' src/compiler/ir/opt/idiom.iyi \
+  '          @builder.cond_br(aligned, done, words)' \
+  '          @builder.cond_br(aligned, words, words)' \
+  -- mutation_check ID20 idiom copy_bytes_words || fail 'ID20 was not caught'
+mutation_result ID20
 prove_mutation 'BD1: the bound of a constant is one past the constant' src/compiler/ir/opt/fold.iyi \
   '  when Op::ConstInt
     unsigned_value(bits, inst.aux_int)
@@ -3067,8 +3085,8 @@ prove_mutation 'SS13: a slot copied onto itself is not needed above the copy' sr
   -- mutation_check SS13 stack-share onto_itself_keep || fail 'SS13 was not caught'
 mutation_result SS13
 prove_mutation 'TH9: each copy of a run has what the first way in brought' src/compiler/ir/opt/thread.iyi \
-  '          values[inst] = inst.args[inst.targets.index(pred).as(Int32)] # thread-run-way' \
-  '          values[inst] = inst.args[0] # thread-run-way' \
+  '          arg = inst.args[inst.targets.index(n == 0 ? pred : run[n - 1]).as(Int32)] # thread-run-way' \
+  '          arg = inst.args[0] # thread-run-way' \
   -- mutation_check TH9 thread run || fail 'TH9 was not caught'
 mutation_result TH9
 prove_mutation 'TH10: a side entered from elsewhere takes a copy of the run' src/compiler/ir/opt/thread.iyi \
@@ -3096,6 +3114,71 @@ prove_mutation 'TH14: all behind the block a copied side is entered from is behi
   '    nil # thread-behind-a-copy' \
   -- mutation_check TH14 thread run_behind_copy || fail 'TH14 was not caught'
 mutation_result TH14
+prove_mutation 'LB1: a loop down to zero stops a turn too early or late' src/compiler/ir/opt/bounds.iyi \
+  '    need(apart, 1_i64, or_same ? -1_i64 : 0_i64) # bounds-or-same' \
+  '    need(apart, 1_i64, or_same ? -2_i64 : 0_i64) # bounds-or-same' \
+  -- mutation_check LB1 bounds walk || fail 'LB1 was not caught'
+mutation_result LB1
+prove_mutation 'LB2: of two limits the farther one is taken' src/compiler/ir/opt/bounds.iyi \
+  '        nearer = ahead(Op::ICmp, i1, [one, total] of Value, order) # bounds-nearest' \
+  '        nearer = ahead(Op::ICmp, i1, [total, one] of Value, order) # bounds-nearest' \
+  -- mutation_check LB2 bounds walk || fail 'LB2 was not caught'
+mutation_result LB2
+prove_mutation 'LB3: a loop that has to run as it was runs its copy to the end' src/compiler/ir/opt/bounds.iyi \
+  '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
+  '      total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(!up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none' \
+  -- mutation_check LB3 bounds walk || fail 'LB3 was not caught'
+mutation_result LB3
+prove_mutation 'LB4: the loop behind its copy begins again' src/compiler/ir/opt/bounds.iyi \
+  '      pair[0].args[at] = value(pair[0]) # bounds-goes-on' \
+  '      pair[0].args[at] = pair[0].args[at] # bounds-goes-on' \
+  -- mutation_check LB4 bounds walk || fail 'LB4 was not caught'
+mutation_result LB4
+prove_mutation 'LB5: a sum that may wrap on its way is taken for one that does not' src/compiler/ir/opt/bounds.iyi \
+  '      return false if grown.nil? || !need(grown, 1_i64, side == 0 ? -2147483648_i64 : -2147483649_i64) # bounds-gathers-room' \
+  '      return false if grown.nil? || !need(grown, 1_i64, side == 0 ? -2147483700_i64 : -2147483701_i64) # bounds-gathers-room' \
+  -- mutation_check LB5 bounds walk || fail 'LB5 was not caught'
+mutation_result LB5
+prove_mutation 'LB6: a block that several cases of a switch leave for takes a value from each' src/compiler/ir/opt/bounds.iyi \
+  '        join(target, from, into) unless joined.includes?(target) # bounds-joins-once' \
+  '        join(target, from, into) # bounds-joins-once' \
+  -- mutation_check LB6 bounds walk || fail 'LB6 was not caught'
+mutation_result LB6
+prove_mutation 'PK1: a test without signs is taken for one with them' src/compiler/ir/opt/pack.iyi \
+  '    return false unless asked == IntPredicate::SLT.value.to_i64 || asked == IntPredicate::SLE.value.to_i64 || asked == IntPredicate::NE.value.to_i64 # pack-test' \
+  '    return false unless asked == IntPredicate::SLT.value.to_i64 || asked == IntPredicate::SLE.value.to_i64 || asked == IntPredicate::NE.value.to_i64 || asked == IntPredicate::ULT.value.to_i64 # pack-test' \
+  -- mutation_check PK1 pack lanes_keep || fail 'PK1 was not caught'
+mutation_result PK1
+prove_mutation 'PK2: an element is read before the turn ahead of it has written it' src/compiler/ir/opt/pack.iyi \
+  '          return nil if apart > 0_i64 && apart < lanes.to_i64 # pack-meets' \
+  '          return nil if false # pack-meets' \
+  -- mutation_check PK2 pack lanes_keep || fail 'PK2 was not caught'
+mutation_result PK2
+prove_mutation 'PK3: two buffers are taken to lie apart when they do not' src/compiler/ir/opt/pack.iyi \
+  '      one = put(room, Op::ICmp, i1, [ahead, number((@lanes * pair[0].size - 1).to_i64)] of Value, IntPredicate::UGE.value.to_i64) # pack-apart' \
+  '      one = put(room, Op::ICmp, i1, [ahead, number((@lanes - 1).to_i64)] of Value, IntPredicate::UGE.value.to_i64) # pack-apart' \
+  -- mutation_check PK3 pack lanes || fail 'PK3 was not caught'
+mutation_result PK3
+prove_mutation 'PK4: the lanes that gather an and begin at nothing' src/compiler/ir/opt/pack.iyi \
+  '      nothing = @builder.const_int(phi.type, gathered(phi) == Op::And.value.to_i64 ? -1_i64 : 0_i64) # pack-nothing-yet' \
+  '      nothing = @builder.const_int(phi.type, gathered(phi) == Op::And.value.to_i64 ? 0_i64 : 0_i64) # pack-nothing-yet' \
+  -- mutation_check PK4 pack lanes || fail 'PK4 was not caught'
+mutation_result PK4
+prove_mutation 'PK5: a vector of two bytes is made' src/compiler/ir/opt/pack.iyi \
+  '    lanes * narrowest >= 32 ? lanes : 0 # pack-fills' \
+  '    lanes # pack-fills' \
+  -- mutation_check PK5 pack lanes_keep || fail 'PK5 was not caught'
+mutation_result PK5
+prove_mutation 'SK1: a raise tells what was written, not what was compared' src/compiler/ir/opt/sink.iyi \
+  '        next if written || opaque?(inst) # sink-written' \
+  '        next if opaque?(inst) # sink-written' \
+  -- mutation_check SK1 sink raise_keep || fail 'SK1 was not caught'
+mutation_result SK1
+prove_mutation 'SK2: a value is made behind the phi that reads it' src/compiler/ir/opt/sink.iyi \
+  '    return to if @cfg.preds(@to).size == 1 && to.insts[0].op != Op::Phi # sink-ahead-of-phi' \
+  '    return to if @cfg.preds(@to).size == 1 # sink-ahead-of-phi' \
+  -- mutation_check SK2 sink raise || fail 'SK2 was not caught'
+mutation_result SK2
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

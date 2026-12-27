@@ -6,7 +6,7 @@
 
 A rule is a line of src/compiler/ir/opt or src/compiler/native that ends in its name, `# words-one-word`. Its mutant is the one its
 gate holds (bench/native_*_exercise.sh) or, for a rule a gate has only good cases of, the one of MUTANTS below. `run` builds the
-sound tools, then a tool for each mutant, and gives it to native_opt_flow.py, native_code_flow.py's three kinds and the allocation
+sound tools, then a tool for each mutant, and gives it to native_opt_flow.py, native_code_flow.py's four kinds and the allocation
 walk, until one of them sees it. WORK/audit.tsv has a row for each rule: its name, its file and the check, or NOT SEEN; a rule that
 is in it is not run again. ALIKE names the rules whose mutant no check can see, and why.
 
@@ -24,22 +24,84 @@ import sys
 
 REPO = Path(__file__).resolve().parent.parent
 PLACES = ("src/compiler/ir/opt", "src/compiler/native")
+# The rules in src/compiler/ir/opt that only the code generators ask: their mutant is a code generator.
+ASKED_BY_BACK_END = {"wide-high-zero"}
 NAME = re.compile(r"# ([a-z0-9]+(?:-[a-z0-9]+)+)\s*$")
 DEFAULT_TIER = "cfg-simplify,mem2reg,simplify,dce,cfg-simplify"
 # The checks in the order they are tried: the cheap ones and those that see most come first.
 GRAPHS = ("release", "thread", "ifconv", "cfg-simplify,simplify,cse,licm,prove")
-FUNCTIONS = [("rule", 40001, 40201, "release"), ("rule", 40201, 41201, "release"), ("rule", 41201, 44201, "release"),
+FUNCTIONS = [("loop", 40001, 40401, "release"), ("rule", 40001, 40201, "release"), ("loop", 40401, 43001, "release"), ("rule", 40201, 41201, "release"), ("rule", 41201, 44201, "release"),
              ("heap", 140001, 140801, "release"), ("code", 140001, 140801, "release")]
-BACK_END = [("rule", 40001, 40201, "release"), ("rule", 40001, 40201, DEFAULT_TIER), ("rule", 40201, 41201, DEFAULT_TIER), ("rule", 40201, 41201, "")] + FUNCTIONS[1:]
+BACK_END = [("rule", 40001, 40201, "release"), ("rule", 40001, 40201, DEFAULT_TIER), ("rule", 40201, 41201, DEFAULT_TIER), ("rule", 40201, 41201, "")] + FUNCTIONS
 
 # In the rule's line, or in the whole file when it is there once: what is replaced and by what.
 MUTANTS = {
+    "choose-opposite": ("== -1_i64", "!= 0_i64"),
+    "choose-same-mask": ("clear.args[1 - c]}", "clear.args[c]}"),
+    "most-same-three": ("return nil unless (pair[0] == a && pair[1] == c) || (pair[0] == c && pair[1] == a)", "nil"),
+    "rejoin-written-here": ("break if writes_memory?(inst) || opaque?(inst)", "nil"),
+    "rejoin-place-known": ("known = false unless", "known = true unless"),
+    "rejoin-one-way": ("return nil if missing >= 0", "nil"),
+    "rejoin-written-since": ("return nil if writes_memory?(inst) || opaque?(inst)", "nil"),
+    "bytes-shifted": ("by.as(Int64) % 8 != 0_i64 || ", ""),
+    "bytes-masked": ("return nil unless part == 0_i64 || part == 255_i64", "nil"),
+    "bytes-apart": ("return nil unless one[k].from.nil? || other[k].from.nil?", "nil"),
+    "bytes-one-word": (" && k + one.place == around", ""),
+    "bytes-all-there": ("return nil if there != !one.from.nil?", "nil"),
+    "bytes-low": ("number(wide, off)", "number(wide, off - 8)"),
+    "bytes-high": ("if off < 0", "if off < -99"),
+    "bytes-in-a-row": (" && here.offset == first.as(Spot).offset + step * k.to_i64", ""),
+    "bytes-unwritten": ("return nil if writes_memory?(inst) || opaque?(inst)", "nil"),
+    "bytes-index-wraps": ("(!narrow || (root.as(Inst).aux_int & 2_i64) != 0_i64)", "true"),
+    "swap-extended": ("[canon_result(i, turned, i.type)]", "[turned]"),
+    "sink-known-way": ("!@put_between.has_key?(from) && ", ""),
+    "copy-loaded-first": ("ahead + behind", "[ahead, behind].map { |row| row.select { |inst| inst.op == Op::Gep } }.flatten + ahead.reject { |inst| inst.op == Op::Gep }.zip(behind).flat_map { |pair| [pair[0], pair[1]] }"),
+    "copy-source": ("[from, build.const_int(types.int64, off)]", "[from, build.const_int(types.int64, off - 8_i64)]"),
+    "copy-no-holes": ("next unless held == size", "nil"),
+    "copy-each-field": (" || taken[k]", ""),
+    "copy-one-place": ("return nil if from.nil? || !(place.nil? || place == from)", "return nil if from.nil?"),
+    "copy-all-fields": ("return nil unless loads.size == count", "nil"),
+    "copy-unwritten": ("return nil if writes_memory?(inst) || opaque?(inst)", "nil"),
+    "copy-same-field": (" && int_value(gep.args[2]) == k.to_i64", ""),
+    "late-written": (" && !writes_memory?(insts[at]) && !opaque?(insts[at])", ""),
+    "ask-what-is-left": ("-1_i64 - by", "0_i64 - by"),
+    "wide-add-carry-alone": ("[lo, hi]", "[lo, a[1]]"),
+    "wide-high-zero": ("source.op == Op::ZExt", "(source.op == Op::ZExt || source.op == Op::SExt)"),
+    "wide-by-word": ("a[0], by - 64)] if", "a[0], by - 63)] if"),
+    "wide-shift-word": ("by - 64_i64)] if", "by - 63_i64)] if"),
+    "half-from-memory": ("!@whole_reads.has_key?(i) && ", ""),
+    "multiply-by-one": ("[fits ? a : canon_result(i, a, t)]", "[a]"),
+    "low-half-cut": ("(user.aux_int & 2_i64) == 0_i64 && !not_negative?(user)", "true"),
+    "low-half-zeros": (" && !not_negative?(arg)", ""),
+    "low-half-extends": ("(i.aux_int & 2_i64) == 0_i64 && !not_negative?(i)", "true"),
+    "low-half-passed": ("@whole_reads.count(arg)", "nil"),
+    "index-shared": ("return unless single_local_use?(index, block) || (@uses[index]? || 0) == (@index_reads[index]? || 0)", "nil"),
+    "int-inner-disp": ("disp = by.as(Int64)", "disp = by.as(Int64) + 1_i64"),
+    "checked-offset": ("form.sub ? 0_i64 - by.as(Int64) : by.as(Int64)", "by.as(Int64)"),
+    "address-only": ("(@uses[v]? || 0) == (@pointer_reads[v]? || 0)", "true"),
+    "far-offset": ("by.as(Int64)}", "by.as(Int64) + 1_i64}"),
+    "checked-sum-unread": ("return false unless (@address_reads[user]? || 0) == (@uses[user]? || 0)", "nil"),
+    "checked-flag-alone": (": 0_i64 - immediate", ": 1_i64 - immediate"),
+    "half-unread": ("reads[d.reg] == 0", "reads[d.reg] <= 1"),
+    "half-one-block": ("reads[d.reg] = reads[d.reg] + 1 if home[d.reg] >= 0 && home[d.reg] != at", "nil"),
+    "half-written-over": ("inst.uses.each { |use| reads[use.reg] = reads[use.reg] + 1 if use.kind == OperandKind::Virtual && defines?(inst, use.reg) }", "nil"),
+    "half-flags-read": ("flags = true if reads_flags?(op, inst) || !inst.asm.nil?", "nil"),
+    "repeated-one-way": ("from[s] = from[s] == -1 ? b : -2", "from[s] = b"),
+    "repeated-kept-here": ("return false if (writes_of(insts[j]) & asked) != 0_u64", "nil"),
+    "repeated-kept": ("return false if (writes_of(before[j]) & asked) != 0_u64", "nil"),
+    "repeated-from-branch": ("j = at if inst.target == to", "nil"),
+    "repeated-same": ("other.imm == test.imm && ", ""),
+    "frame-factor": (" && (live_after[k + 1] & bit_of(r)) == 0_u64 && second.uses[0]", " && second.uses[0]"),
+    "flags-read-in-memory": ("return true if (inst", "return false if (inst"),
     "address-of-narrow": ("[zext(src, src_type)]", "[src]"),
     "kept-range": ("return if @@fn == fn && @@base == Numbering.value_base", "return if @@fn == fn"),
     "tag-loop": (" || tag.targets.any? { |from| dominated?(from, block) }", ""),
     "fixed-params-attributes": ("next if value.is_a?(Global) && k < fn.param_attrs.size && !fn.param_attrs[k].empty?", "nil"),
     "lshr-bound": (".unsafe_shr(k.as(Int64).to_i32)", ".unsafe_shr(k.as(Int64).to_i32 + 1)"),
     "idiom-aligned": ("IntPredicate::EQ", "IntPredicate::NE"),
+    "idiom-wide-run": ("IntPredicate::SGE", "IntPredicate::SLE"),
+    "idiom-last-wide": ("32_i64", "33_i64"),
+    "idiom-called": ("!wide_registers?", "true"),
     "word-run-routine": ('fn.name == "memcpy"', "true"),
     "wrap-meets": ("next unless other == join || (empty_arm?(other, head) && other.terminator.targets[0] == join)", "nil"),
     "wrap-one-phi": ("next if join.insts.size > 1 && join.insts[1].op == Op::Phi", "nil"),
@@ -78,10 +140,107 @@ MUTANTS = {
     "carry-read": (" || cond == 2 || cond == 3 || cond == 6 || cond == 7", ""),
     "copied-sum-other": (" && sum.uses[1].reg != d", ""),
     "jump-over-empty": ("t > b && next_block == t", "t > b"),
+    "bounds-wide": ("@fixed == 0_i64 && @plus.size + @minus.size == 1", "true"),
+    "bounds-wide-unknown": ("return false unless narrow?", "nil"),
+    "bounds-counter-wraps": ("!fitting(counted.with(Sum.number(@step), 1_i64), phi.type.bits).nil?", "true"),
+    "bounds-take-back": ("@sums.delete(value)", "nil"),
+    "bounds-outside-sum": ("(inst.aux_int & 2_i64) != 0_i64 && ", ""),
+    "bounds-zext": ("!need(made, -1_i64, -1_i64)", "false"),
+    "bounds-other-counter": ("fitting(made, 32)", "made"),
+    "bounds-fits": ("need(made, 1_i64, 0_i64 - most - 1_i64) && ", ""),
+    "bounds-rising": ("(asked.way > 0_i64) == (@step > 0_i64)", "true"),
+    "bounds-or-same": ("? -1_i64 :", "? -2_i64 :"),
+    "bounds-not-below": ("need(x, -1_i64, -1_i64) && ", ""),
+    "bounds-span": ("span.low >= 0_i64 && ", ""),
+    "bounds-span-zext": ("if made && made.low >= 0_i64", "if made"),
+    "bounds-span-trunc": ("made && any && made.within?(any) ? made : any", "made ? made : any"),
+    "bounds-span-and": ("if side && side.low >= 0_i64", "if side"),
+    "bounds-span-shift": ("if made && made.low >= 0_i64", "if made"),
+    "bounds-span-remainder": ("made && made.low >= 0_i64 ? 0_i64 : 1_i64 - by", "0_i64"),
+    "bounds-gathers-itself": (" || turn.phi != phi", ""),
+    "bounds-gathers-start": ("4611686018427387904_i64", "9223372036854775807_i64"),
+    "bounds-gathers-room": ("-2147483648_i64 : -2147483649_i64", "-2147483700_i64 : -2147483701_i64"),
+    "bounds-drift-sub": ("if op == Op::Sub", "if op == Op::Mul"),
+    "bounds-drift-way": ("from.span.with(Span.new(from.span.low + by.low, from.span.high + by.high))", "Span.new(from.span.low + by.low, from.span.high + by.high)"),
+    "bounds-not-met": ("== (@step > 0_i64)", "!= (@step > 0_i64)"),
+    "bounds-first-turn": ("begun.always_below? ||", "true ||"),
+    "bounds-limits": ("stricter?(other, asked)", "stricter?(asked, other)"),
+    "bounds-place": ("values.any? { |v| @places[v] >= 0 && !@dom.dominates?(@places[v], ahead) }", "false"),
+    "bounds-round-up": ("size - 1_i64 - asked.fixed", "size - asked.fixed"),
+    "bounds-nearest": ("[one, total]", "[total, one]"),
+    "bounds-none": ("number(up ?", "number(!up ?"),
+    "bounds-limit": ("IntPredicate::SLT : IntPredicate::SGT", "IntPredicate::SLE : IntPredicate::SGE"),
+    "bounds-rest-quiet": ("asked.all? { |inst| pure?(inst) || (inst.op == Op::Load && !opaque?(inst)) }", "true"),
+    "bounds-goes-on": ("= value(pair[0])", "= pair[0].args[at]"),
+    "bounds-joins-once": (" unless joined.includes?(target)", ""),
+    "bounds-index-from": ("[reckon(fixed), wide]", "[wide, reckon(fixed)]"),
+    "bounds-way": ("known == 1 ? 0 : 1", "known == 1 ? 1 : 0"),
+    "prove-said-not-to-wrap": ("(inst.aux_int & 2_i64) != 0_i64", "true"),
+    "prove-one-way": ("(grown.as(Inst).aux_int & 2_i64) != 0_i64", "true"),
+    "prove-one-way-side": ("by > 0_i64 ?", "by < 0_i64 ?"),
+    "prove-unsigned-order": ("greater.lo >= 0_i64 && ", ""),
+    "prove-product-fits": ("corner <= max_int(bits)", "corner <= max_int(bits) * 2_i64"),
+    "prove-trunc-fits": ("range.hi <= max_int(bits)", "range.hi <= max_int(bits) * 2_i64"),
+    "sink-written": ("written || ", ""),
+    "sink-ahead-of-phi": (" && to.insts[0].op != Op::Phi", ""),
+    "sink-dominates": ("@dom.dominates?(@to, home)", "true"),
+    "index-sum": ("offset + sum[1]", "offset - sum[1]"),
+    "index-sum-wraps": ("(sum.as(Inst).aux_int & 2_i64) != 0_i64", "true"),
+    "trunc-in-range": ("not_negative?(i) ?", "true ?"),
+    "shift-skip-canon": ("op == Op::Shl && (i.aux_int & 2_i64) != 0_i64", "op == Op::Shl"),
+    "multiply-skip-canon": ("(i.aux_int & 2_i64) != 0_i64", "true"),
+    "prove-corners": ("a.hi * b.lo", "a.lo * b.lo"),
+    "pack-test": ("asked == IntPredicate::NE.value.to_i64", "asked == IntPredicate::NE.value.to_i64 || asked == IntPredicate::ULT.value.to_i64"),
+    "pack-gathers-one-way": ("kind == op.value.to_i64 && read_once?(inst)", "true"),
+    "pack-gathers-taken": ("inst.op == Op::Sub && from == 1", "false"),
+    "pack-side-by-side": ("stepped.bits == type.bits", "stepped.bits >= type.bits"),
+    "pack-writes": ("one.store? || other.store?", "one.store? && other.store?"),
+    "pack-meets": ("apart > 0_i64 && apart < lanes.to_i64", "false"),
+    "pack-begin-wide": ("return unless narrow?(begun)", "nil"),
+    "pack-enough": ("[wide_bound, first]", "[first, wide_bound]"),
+    "pack-apart": ("@lanes * pair[0].size - 1", "@lanes - 1"),
+    "pack-nothing-yet": ("? -1_i64 : 0_i64", "? 0_i64 : 0_i64"),
+    "pack-goes-on": ("[at, last_turn]", "[at, wide_bound]"),
+    "packed-wide-leaf": ("@mf.new_wide_vreg if", "@mf.new_vreg(RegClass::Fpr) if"),
+    "packed-wide-copy": ("@mf.vreg_wide[src] ? @mf.new_wide_vreg : ", ""),
+    "packed-load-scale": ("a.scale if", "0 if"),
+    "packed-store-scale": ("a.scale if", "0 if"),
+    "packed-multiply-odd": ("packed_shuffle(b, 0xF5_i64)", "packed_shuffle(b, 0xE4_i64)"),
+    "packed-multiply-order": ("packed_shuffle(even, 8_i64)", "packed_shuffle(even, 13_i64)"),
+    "packed-sign-half": ("packed_shift(4_i64", "packed_shift(2_i64"),
+    "packed-widen": ("signed ? 4_i64 : 2_i64", "2_i64"),
+    "packed-narrow-words": ("0x6B_i64", "0x67_i64"),
+    "packed-narrow-bytes": ("0x67_i64", "0x63_i64"),
+    "packed-fold-half": ("0x4E_i64 : 0xB1_i64", "0x4E_i64 : 0x4E_i64"),
     "evict-collector-constraint": ("return none if @crossing[v] && (fp ? @pointer[v] : @fn.vreg_rematerializable[v])", "nil"),
 }
 
 ALIKE = {
+    "plain-flag-read": "cost: a sum is made beside the checked one, whose flag is read as before",
+    "bounds-one-way-left": "cost: a phi of one way is its value",
+    "choose-read-once": "cost: the halves are made beside the choice",
+    "most-read-once": "cost: the pairs are made beside the answer",
+    "most-joined-alone": "cost: the pairs are made beside the answer",
+    "rejoin-leads-here-alone": "every place the check reads may be read on any way",
+    "ask-elsewhere": "cost: a compare is made again where it stands",
+    "ask-number": "cost: two values live on in the place of one",
+    "low-half-shifted": "cost: a shift reads the low bits of its count alone",
+    "copy-made-for-it": "cost: the struct is put together beside the copy",
+    "sum-apart": "cost: which of two sums is made first",
+    "ends-carried": "cost: which operand is written over",
+    "ends-here": "cost: which operand is written over",
+    "moved-aside": "cost: which value is worth a register",
+    "bounds-not-met": "cost: a loop that has gone past the number does not meet it either, and the copy runs there alone",
+    "bounds-joins-once": "a switch that leaves a loop for one block by several cases, with a phi there: the walk fixture alone",
+    "bounds-worth": "cost: a copy of a loop is right however few turns it runs",
+    "coldness-seldom": "cost: which value is worth a register",
+    "coldness-goes-on": "cost: which value is worth a register",
+    "coldness-turns": "cost: which value is worth a register",
+    "pack-fills": "the back end refuses a vector of two bytes: the pack fixture alone",
+    "pack-index-wraps": "no two elements a loop reads lie 2^32 of them apart",
+    "packed-either-first": "cost: a copy more",
+    "packed-wide-copy": "the copy a phi takes lives from the end of a turn to its move, and a register is free for it there",
+    "bounds-gathers-turns": "no run of the check goes a thousand million turns",
     "memory-update-width": "the selector does no 64-bit value's work in 32 bits: the memory_update fixture alone",
     "word-run-routine": "a copy of eight words at most, outside memcpy, reads all of them before it writes one, as the run did",
     "choice-known": "cost: a choice of two values is right as a select too",
@@ -92,6 +251,7 @@ ALIKE = {
     "entry-one-call": "cost: both calls copied are right",
     "tag-loop": "cost: later passes know a loop by the test at its head",
     "idiom-aligned": "cost: either way copies right",
+    "idiom-called": "cost: either way copies right",
     "thread-copied": "cost: a call copied to two ways runs on one of them",
     "thread-run-copied": "cost: a call copied to two ways runs on one of them",
     "thread-jump": "cost: a jump to a jump",
@@ -228,8 +388,7 @@ class Audit:
         count = re.search(r" functions, (\d+) wrong", made.stdout)
         return None if made.returncode == 0 else f"{count[1] if count else 'all'} wrong"
 
-    def seen(self, name, tool):
-        optimizer = name.startswith("src/compiler/ir/")
+    def seen(self, name, optimizer, tool):
         if optimizer:
             for passes in GRAPHS:
                 made = self.sh("python3", REPO / "bench/native_opt_flow.py", tool, passes, 0, 4000)
@@ -249,9 +408,10 @@ class Audit:
     def rule(self, rule, name, old, new):
         self.copy()
         (self.source / name).write_text(broken(rule, name, old, new))
-        if self.build("ir_opt" if name.startswith("src/compiler/ir/") else "native_cg", self.work / "mutant"):
+        optimizer = name.startswith("src/compiler/ir/") and rule not in ASKED_BY_BACK_END
+        if self.build("ir_opt" if optimizer else "native_cg", self.work / "mutant"):
             return "DOES NOT BUILD"
-        return self.seen(name, self.work / "mutant")
+        return self.seen(name, optimizer, self.work / "mutant")
 
 
 def main():

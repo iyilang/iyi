@@ -4,6 +4,25 @@
 
 ### Changed
 
+- **The self-hosted compiler makes faster loops over arrays with
+  `--release`** (train 23). A counted loop asks once, ahead of it, whether
+  its indexes and its counter stay in range, and then runs without asking; a
+  program that leaves an array raises at the same turn, with the same
+  message and the same writes behind it. Loops that do one thing to every
+  element, or sum integers, work on 16 bytes at a time, on x86_64 and
+  AArch64. `a[i + 1]` is one operand, a size that only the error message
+  reads is read there, and a value that lives across a rare call keeps its
+  register in the loop around it. A copy of bytes goes 32 at a time wherever
+  it begins. Over 28 programs 11% fewer instructions
+  on x86_64: a matrix product 71%, `Array#<<` 33%, a virtual call in a loop
+  27%. An executable grows by 1 to 3%.
+- **Hashes, elliptic curves and words made of bytes are faster with
+  `--release`** (train 23). On x86_64 a 32-bit result is extended only where
+  something reads all of it, and a product of 64-bit numbers in `UInt128`
+  is one instruction; bytes put together with shifts are read as one word,
+  turned round where they have to be. In instructions X25519 takes half of
+  what it took, SHA-256 two thirds, SHA-512 and Base64 a tenth to a third
+  less.
 - **A struct argument keeps the value it had where it is written
   (self-hosted compiler).** In `shape.add(v, v.move(7))`, `add` gets the
   `v` from before `move`, as a direct call always did. A call decided at run time, `yield` and

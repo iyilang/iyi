@@ -1,0 +1,39 @@
+module shifted_pairs
+
+import std/int
+
+# A loop that steps by two over arrays that may be one, writing behind and at its index: its copy without checks is threaded.
+
+@[NoInline]
+def pairs(x : Array(UInt64), y : Array(UInt64), from : Int32, bound : Int32) : Nil
+  i = from
+  while i < bound
+    y[i - 4] = x[i]
+    y[i] = y[i] &- (x[i] << 33)
+    i = i + 2
+  end
+end
+
+def filled : Array(UInt64)
+  Array(UInt64).new(24) { |k| k.to_u64 &* 766129526_u64 &+ 587603486_u64 }
+end
+
+def show(name : String, a : Array(UInt64)) : Nil
+  h = 7_u64
+  a.each { |v| h = h &* 31_u64 &+ v }
+  puts "#{name} #{h}"
+end
+
+def one(k : Int32) : Nil
+  a = filled
+  b = filled
+  case k
+  when 1 then pairs(a, a, 0, 1)
+  when 2 then pairs(a, b, 1, 24)
+  when 3 then pairs(a, a, 5, 20)
+  end
+  show("#{k}", a)
+  show("#{k}", b)
+end
+
+4.times { |k| one(k) }

@@ -983,7 +983,9 @@ fi
 
 # A value that lives across a call only a branch can skip is kept in a caller-saved register and saved around the call, so
 # the function saves no callee-saved register; across a call every run makes, or one in a loop every run enters, it takes a
-# callee-saved one. A loop a branch skips takes one where saving that is the cheaper of the two.
+# callee-saved one. A loop a branch skips takes one where saving that is the cheaper of the two. Behind a branch in a loop that is
+# entered at the test at its end, and on a way said to be hardly ever gone, the call is saved around too. A
+# loop that asks at its head whether it goes on makes its call every turn, and a call ahead of a loop is none that is rarely made.
 check_cold_cross() {
   local ignored=$1 exe="$WORK/cold-cross-$RANDOM$EXE" line
   if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/cold_cross.iyi")" >"$WORK/cold-cross.log" 2>&1; then
@@ -991,7 +993,7 @@ check_cold_cross() {
     return 2
   fi
   line=$("$exe" 2>&1)
-  if [ "$line" != "aarch64 0 saved 1 none 1 none 1 none amd64 0 saved 1 none 0 saved 1 none" ]; then
+  if [ "$line" != "aarch64 0 saved 1 none 1 none 1 none 1 none 0 saved 1 none 1 none amd64 0 saved 1 none 0 saved 1 none 0 saved 0 saved 1 none 1 none" ]; then
     echo "a call behind a branch did not leave the callee-saved registers alone, or a call every run makes did not use one: $line"
     return 1
   fi
@@ -1667,11 +1669,12 @@ else
 fi
 # The dead-call fixture: the trap's call sits inside each loop value's interval hull, but it never returns and no value
 # is live after it. The loop values take caller-saved registers, so the function saves no callee-saved register and
-# spills nothing. A save or a frame operation here means the hull decided the crossing, not liveness.
+# spills nothing. A save or a frame operation here means the hull decided the crossing, not liveness. In the second function
+# a value is read for the last time ahead of a call every run makes, in the block of the call: it crosses nothing either.
 check_dead_call_crossing() {
   local drv=$1 out="$WORK/dead_call_hull.mir"
   [ -x "$drv" ] || return 2
-  if ! "$drv" mir "$FIX_RA/dead_call_hull.ir" sum_to >"$out" 2>&1; then
+  if ! { "$drv" mir "$FIX_RA/dead_call_hull.ir" sum_to && "$drv" mir "$FIX_RA/dead_call_hull.ir" read_ahead; } >"$out" 2>&1; then
     echo "could not emit the dead-call fixture"
     return 2
   fi
@@ -1681,14 +1684,14 @@ import sys
 from pathlib import Path
 
 text = Path(sys.argv[1]).read_text()
-if not text.startswith("function sum_to\n"):
+if not text.startswith("function sum_to\n") or "\nfunction read_ahead\n" not in text:
     print("invalid MIR for the dead-call fixture")
     sys.exit(2)
 bad = re.findall(r"^  (?:SpStore|SpLoad|StrFrame|LdrFrame)/", text, re.M)
 if bad:
-    print(f"a value crosses a call that never returns: {len(bad)} callee-saved or frame operation(s)")
+    print(f"a value crosses a call it is not read behind: {len(bad)} callee-saved or frame operation(s)")
     sys.exit(1)
-print("dead call crossing: loop values use caller-saved registers, with no save and no frame slot")
+print("dead call crossing: values nothing reads behind the call use caller-saved registers, with no save and no frame slot")
 PY
 }
 if check_dead_call_crossing "$DRV" >"$WORK/dead_call.pristine.log" 2>&1; then
@@ -2252,8 +2255,24 @@ prove_mutation "scratch registers: a function that spills keeps the allocation t
   '    unless false # scratch-for-spills-only'
 prove_mutation "cold crossing: a block a branch guards runs as often as the block that guards it" \
   src/compiler/native/regalloc_linear.iyi check_cold_cross \
-  '        cold[s] = cold[b] + step if cold[b] + step < cold[s]' \
-  '        cold[s] = cold[b] if cold[b] < cold[s]'
+  '      cold[s] = cold[b] + step' \
+  '      cold[s] = cold[b]'
+prove_mutation "cold crossing: what a loop laid out with its test last holds counts as run every time" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  '      back = true if s <= b' \
+  '      nil'
+prove_mutation "cold crossing: a loop counts as ended more often than gone on with, when it calls" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  ' && !(depths[other] < depths[b] && depths[s] >= depths[b]) # coldness-turns, coldness-goes-on' \
+  ' # coldness-turns, coldness-goes-on'
+prove_mutation "cold crossing: a call ahead of a loop makes the loop rare" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  ' && (!turns[s] || turns[other]) && !(depths' \
+  ' && !(depths'
+prove_mutation "cold crossing: a way the program says is hardly ever gone counts as the other one" \
+  src/compiler/native/regalloc_linear.iyi check_cold_cross \
+  '      elsif s == fn.blocks[b].seldom # coldness-seldom' \
+  '      elsif false # coldness-seldom'
 prove_mutation "cold crossing: a value takes a caller-saved register across calls that run as often as the function" \
   src/compiler/native/regalloc_linear.iyi check_cold_cross \
   '      if reg < 0 && saves < @weights[iv] && saves < fresh # cheap-caller-save' \

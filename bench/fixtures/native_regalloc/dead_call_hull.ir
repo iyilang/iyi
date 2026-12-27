@@ -39,3 +39,18 @@ entry:
   %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r)
   ret i32 0
 }
+
+; Read for the last time ahead of a call every run makes, in the block of the call.
+define external i64 @read_ahead(i64 %x) {
+entry:
+  %y = mul i64 %x, 5
+  br label %next
+next:
+  %z = add i64 %y, 3
+  %r = call i64 (i64) @other(i64 %z)
+  ret i64 %r
+}
+define internal i64 @other(i64 %x) {
+entry:
+  ret i64 %x
+}

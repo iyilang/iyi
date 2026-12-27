@@ -16,8 +16,12 @@ import compiler/ir/opt/cse::{run_cse, marking_contained?}
 import compiler/ir/opt/prove::{run_prove, run_divide}
 import compiler/ir/opt/ifconv::{run_ifconv}
 import compiler/ir/opt/licm::{run_licm}
+import compiler/ir/opt/bounds::{run_bounds}
+import compiler/ir/opt/pack::{run_pack}
+import compiler/ir/opt/sink::{run_sink}
 import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
+import compiler/ir/opt/rejoin::{run_rejoin}
 import compiler/ir/opt/entry::{run_entry}
 import compiler/ir/opt/layout::{run_layout}
 import compiler/ir/opt/thread::{run_thread}
@@ -46,10 +50,14 @@ pub enum PassId
   Switch
   StackShare
   Idiom
+  Rejoin
   Entry
   Thread
   Divide
   FixedParams
+  Bounds
+  Pack
+  Sink
 end
 
 pub enum OptTier
@@ -90,10 +98,14 @@ pub def pass_name(id : PassId) : String
   when PassId::Switch       then "switch"
   when PassId::StackShare   then "stack-share"
   when PassId::Idiom        then "idiom"
+  when PassId::Rejoin       then "rejoin"
   when PassId::Entry        then "entry"
   when PassId::Thread       then "thread"
   when PassId::Divide       then "divide"
   when PassId::FixedParams  then "fixed-params"
+  when PassId::Bounds       then "bounds"
+  when PassId::Pack         then "pack"
+  when PassId::Sink         then "sink"
   else
     raise "BUG: unknown IR pass"
   end
@@ -119,10 +131,14 @@ pub def pass_named(name : String) : PassId?
   when "switch"        then PassId::Switch
   when "stack-share"   then PassId::StackShare
   when "idiom"         then PassId::Idiom
+  when "rejoin"        then PassId::Rejoin
   when "entry"         then PassId::Entry
   when "thread"        then PassId::Thread
   when "divide"        then PassId::Divide
   when "fixed-params"  then PassId::FixedParams
+  when "bounds"        then PassId::Bounds
+  when "pack"          then PassId::Pack
+  when "sink"          then PassId::Sink
   else
     nil
   end
@@ -137,9 +153,9 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
             PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
-            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom,
-            PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify,
-            PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Layout, PassId::StackShare, PassId::DeadFn]
+            PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
+            PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
+            PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Layout, PassId::StackShare, PassId::DeadFn]
   end
   [PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::CfgSimplify]
 end
@@ -169,9 +185,13 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Switch       then run_switch(mod, fn)
   when PassId::StackShare   then run_stack_share(mod, fn)
   when PassId::Idiom        then run_idiom(mod, fn)
+  when PassId::Rejoin       then run_rejoin(fn)
   when PassId::Entry        then run_entry(mod, fn)
   when PassId::Thread       then run_thread(mod, fn)
   when PassId::Divide       then run_divide(mod, fn)
+  when PassId::Bounds       then run_bounds(mod, fn)
+  when PassId::Pack         then run_pack(mod, fn)
+  when PassId::Sink         then run_sink(mod, fn)
   else
     raise "BUG: unknown IR pass"
   end
@@ -211,7 +231,7 @@ end
 def local_pass?(id : PassId, contained : Bool) : Bool
   case id
   when PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::Sroa, PassId::Switch, PassId::IfConv,
-       PassId::Prove, PassId::Thread, PassId::Licm, PassId::Divide
+       PassId::Prove, PassId::Thread, PassId::Licm, PassId::Divide, PassId::Bounds
     true
   when PassId::Cse
     contained

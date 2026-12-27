@@ -553,12 +553,16 @@ end
 
 # The union of the types every assignment in a block's body gave each local it writes, in the order typed last (hosted
 # binds every assignment of a block into the handler variables of the `defer` it stands in, not only the type the block
-# ends with). Not the procs, defs and types written in it.
+# ends with). Not the procs, defs and types written in it, nor a write to a name that is a block's own (Block#declares?): the
+# local around it of that name is another.
 pub class BlockWrites < Visitor
   getter types : LocalTable
+  @blocks : Array(Block)
 
-  def initialize(@visitor : MainVisitor)
+  def initialize(@visitor : MainVisitor, block : Block)
     @types = LocalTable.new
+    @blocks = [block]
+    block.body.accept(self)
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -567,9 +571,16 @@ pub class BlockWrites < Visitor
       expanded.accept(self)
       return false
     end
+    if node.is_a?(Block)
+      @blocks << node
+      node.body.accept(self)
+      @blocks.pop
+      return false
+    end
     if node.is_a?(Assign) && (target = node.as(Assign).target).is_a?(Var)
-      if type = @visitor.type_of?(target)
-        name = target.as(Var).name
+      name = target.as(Var).name
+      type = @blocks.any? { |block| block.declares?(name) } ? nil : @visitor.type_of?(target)
+      if type
         if held = @types[name]?
           @types[name] = @visitor.program.type_merge(held, type)
         else
@@ -11843,8 +11854,7 @@ pub class MainVisitor < TypeNodeHost
         delta[name] = left
       end
     end
-    scan = BlockWrites.new(self)
-    blk.body.accept(scan)
+    scan = BlockWrites.new(self, blk)
     tables = [] of Tuple(String, LocalTable)?
     walk.names.each { |name| tables << {name, written_table(name, owners, storage)} }
     flow = BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context, tables) : nil, scan.types, reads)
@@ -13411,10 +13421,7 @@ pub class MainVisitor < TypeNodeHost
           end
         end
       end
-      scan = BlockWrites.new(self)
-      if written_block = block
-        written_block.body.accept(scan)
-      end
+      scan = BlockWrites.new(self, block)
       ctx_vars.each do |k, new_v|
         if old_v = old_vars[k]?
           written = new_v

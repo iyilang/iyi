@@ -375,13 +375,14 @@ check("iyi-tests is required by the result and runs the ledger and the tests und
       and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"])
       and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
 selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
-check("selfbuilt is required by the result, fetches the seed, and runs its tests under the pinned stoop action",
+check("selfbuilt is read by the result, does not fail the run, fetches the seed, and runs its tests",
       "selfbuilt" in actual_jobs["result"]["needs"]
       and actual_jobs["selfbuilt"]["needs"] == ["plan"]
-      and "permissions: {contents: read, actions: read, id-token: write}" in selfbuilt_steps
+      and "\n    continue-on-error: true\n" in selfbuilt_steps
+      and "permissions: {contents: read, actions: read}" in selfbuilt_steps
       and 'bench/seed_fetch.py --host "$SELFHOST_HOST"' in selfbuilt_steps
-      and stoop_steps(selfbuilt_steps, ['bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" '
-                                        '--work "$RUNNER_TEMP/selfbuilt"']))
+      and 'run: bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" '
+          '--work "$RUNNER_TEMP/selfbuilt"' in selfbuilt_steps)
 for path in ("src/compiler/probe.iyi", "src/iyi/prelude.iyi", "src/std/bool.iyi", "bench/std_bool_test.iyi",
              "bench/selfbuilt_tests.sh", "bench/seed_fetch.py"):
     reason, selected = planned(path)
@@ -627,6 +628,8 @@ for what, selected, verdicts, passes in [
     ("a missing selected job blocks the result", ["probe"], {}, False),
     ("a skipped plan blocks the result", ["probe"], {"plan": "skipped", "probe": "success"}, False),
     ("an intentionally empty plan can pass", [], {"unused": "skipped"}, True),
+    ("the self-built tests are not required", ["probe", "selfbuilt"], {"probe": "success", "selfbuilt": "failure"}, True),
+    ("a required job beside them is", ["probe", "selfbuilt"], {"probe": "failure", "selfbuilt": "failure"}, False),
 ]:
     results = {name: {"result": verdict} for name, verdict in verdicts.items()}
     results.setdefault("plan", {"result": "success"})["outputs"] = {"jobs": json.dumps(selected)}

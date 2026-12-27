@@ -489,7 +489,8 @@
   builds and runs every test under `test/` and `bench/std_*_test.iyi` with it,
   on Linux x86_64, macOS arm64 and Windows x86_64. No Crystal compiler runs.
   A branch that needs a compiler feature the seed lacks fails with that
-  message until master keeps a newer seed (@jwaldrip).
+  message until master keeps a newer seed. The job is not required yet
+  (@jwaldrip).
 
 ### Removed
 

@@ -389,10 +389,14 @@ jobs:
   # The compiler written in iyi, built by the seed a master run kept (the fixed
   # point the self-host gates reach), builds itself and then iyi's named tests.
   # No bootstrap compiler, no hosted compiler and no external tool is involved.
+  # Not required for now: a branch may use what master's seed cannot build yet.
+  # To require it, take the next line out and `selfbuilt` out of `optional` in
+  # the job `result`.
   selfbuilt:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfbuilt') }}
-    permissions: {contents: read, actions: read, id-token: write}
+    continue-on-error: true
+    permissions: {contents: read, actions: read}
     strategy:
       fail-fast: false
       matrix:
@@ -419,15 +423,9 @@ jobs:
         run: |
           . bench/lib/host.sh
           "$PY" bench/seed_fetch.py --host "$SELFHOST_HOST" --out "$RUNNER_TEMP/seed"
-      - uses: jwaldrip/stoop@c1c11e7670c6a01b3c0164f4488a17b176ee86c2 # v0.22.7
-        with:
-          scope: selfbuilt-${{ matrix.host }}
-      - run: bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" --work "$RUNNER_TEMP/selfbuilt"
-        shell: stoop sh {0}
-        env:
-          # The seed is outside the source trace.
-          STOOP_PROBE: git hash-object "$RUNNER_TEMP/seed/iyi-compile-native"
-
+      - name: The branch's compiler from the seed, twice by itself, and the tests
+        shell: bash
+        run: bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" --work "$RUNNER_TEMP/selfbuilt"
 
   iyi:
     needs: [plan, build]
@@ -7019,6 +7017,10 @@ jobs:
               {name for name, job in results.items() if job["result"] in ("failure", "cancelled")}
               | {name for name in selected | {"plan"}
                  if results.get(name, {}).get("result") != "success"})
+          optional = [name for name in failed if name in {"selfbuilt"}]
+          failed = [name for name in failed if name not in optional]
+          if optional:
+              print("::warning::not successful, and not required: " + ", ".join(optional))
           partial = os.environ.get("PARTIAL", "")
           verdict = "not successful: " + ", ".join(failed) if failed else "every selected job passed"
           if partial:

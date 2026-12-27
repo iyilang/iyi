@@ -282,6 +282,12 @@ def scan_slot(mod : Module, slot : AggregateSlot, roots : ValueMap(AggregateSlot
     slot.area_punned = true if slot.area_derived
     if area = slot.area_type
       slot.area_punned = true if mod.layout.store_size(area) > mod.layout.store_size(slot.type.fields[1])
+      # A word of the area by its own address is the value the area holds only where it is one of the same type.
+      start = mod.layout.offset_of(slot.type, 1)
+      slot.addresses.each do |address|
+        next unless under_area?(slot, address.path) && address.path.size > 1
+        slot.area_punned = true if address.type != area || address.offset != start # area-word-of-its-type
+      end
     end
   end
   nil

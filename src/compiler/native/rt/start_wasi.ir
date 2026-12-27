@@ -1,0 +1,82 @@
+; iyi-ir 1
+module "start_wasi"
+target triple = "wasm32-wasi"
+target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+
+; The entry of a wasm32-wasi command: what wasi-libc's crt1-command.o and its __main_void do, for a program that links no
+; libc. It asks the host for the arguments, calls the program's `__main_argc_argv(argc, argv)` and leaves with its status.
+; The statuses of a host that refuses its arguments (71) and of no memory for them (70) are wasi-libc's.
+;
+; The arguments stand where the memory's first pages end: from __heap_base on nothing else is, and the prelude's
+; allocator takes only pages it has grown itself. Arguments that do not fit there have pages of their own.
+
+@__heap_base = external global i8
+
+declare external i32 @__main_argc_argv(i32, ptr)
+declare external i32 @__wasi_args_sizes_get(ptr, ptr)
+declare external i32 @__wasi_args_get(ptr, ptr)
+declare external void @__wasi_proc_exit(i32)
+declare external i32 @llvm.wasm.memory.grow.i32(i32, i32)
+
+define external void @_start() {
+entry:
+  %count = alloca i32, align 4
+  %bytes = alloca i32, align 4
+  %asked = call i32 (ptr, ptr) @__wasi_args_sizes_get(ptr %count, ptr %bytes)
+  %known = icmp eq i32 %asked, 0
+  br i1 %known, label %room, label %refused
+room:
+  %argc = load i32, ptr %count, align 4
+  %text = load i32, ptr %bytes, align 4
+  %argc64 = zext i32 %argc to i64
+  %text64 = zext i32 %text to i64
+  %words = add i64 %argc64, 1
+  %table = mul i64 %words, 4
+  %need = add i64 %table, %text64
+  %base = ptrtoint ptr @__heap_base to i32
+  %base64 = zext i32 %base to i64
+  %pages = call i32 (i32, i32) @llvm.wasm.memory.grow.i32(i32 0, i32 0)
+  %pages64 = zext i32 %pages to i64
+  %end = mul i64 %pages64, 65536
+  %left = sub i64 %end, %base64
+  %fits = icmp ule i64 %need, %left
+  br i1 %fits, label %place, label %grow
+grow:
+  %over = add i64 %need, 65535
+  %more64 = lshr i64 %over, 16
+  %possible = icmp ult i64 %more64, 65536
+  br i1 %possible, label %ask, label %full
+ask:
+  %more = trunc i64 %more64 to i32
+  %first = call i32 (i32, i32) @llvm.wasm.memory.grow.i32(i32 0, i32 %more)
+  %none = icmp eq i32 %first, -1
+  br i1 %none, label %full, label %grown
+grown:
+  %own = shl i32 %first, 16
+  br label %place
+place:
+  %at = phi i32 [ %base, label %room ], [ %own, label %grown ]
+  %argv = inttoptr i32 %at to ptr
+  %table32 = trunc i64 %table to i32
+  %strings = getelementptr i8, ptr %argv, i32 %table32
+  %got = call i32 (ptr, ptr) @__wasi_args_get(ptr %argv, ptr %strings)
+  %given = icmp eq i32 %got, 0
+  br i1 %given, label %run, label %refused
+run:
+  %last = getelementptr ptr, ptr %argv, i32 %argc
+  store ptr null, ptr %last, align 4
+  %status = call i32 (i32, ptr) @__main_argc_argv(i32 %argc, ptr %argv)
+  %well = icmp eq i32 %status, 0
+  br i1 %well, label %done, label %fail
+done:
+  ret void
+fail:
+  call void (i32) @__wasi_proc_exit(i32 %status)
+  unreachable
+refused:
+  call void (i32) @__wasi_proc_exit(i32 71)
+  unreachable
+full:
+  call void (i32) @__wasi_proc_exit(i32 70)
+  unreachable
+}

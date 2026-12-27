@@ -1,26 +1,30 @@
 #!/usr/bin/env python3
-"""Generates src/compiler/native/rt/start_wasm32_text.iyi from start_wasm32.ir (slice D5).
+"""Generates src/compiler/native/rt/NAME_text.iyi from NAME.ir, for the wasm32 runtime's two files (slice D5).
 
-The compiler embeds the runtime's IR text so it needs no file at run time. `--check` exits 1 when the
-checked-in module is out of date; the wasm gate runs it so the two cannot drift.
+start_wasm32.ir is the runtime of the corpus of IR programs, start_wasi.ir the entry of a compiled program. The
+compiler embeds the IR text so it needs no file at run time. `--check` exits 1 when a checked-in module is out of
+date; the wasm gate runs it so the two cannot drift.
 """
 import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SRC = ROOT / "src/compiler/native/rt/start_wasm32.ir"
-OUT = ROOT / "src/compiler/native/rt/start_wasm32_text.iyi"
+RT = ROOT / "src/compiler/native/rt"
+NAMES = {
+    "start_wasm32": "The wasm32-wasi runtime's",
+    "start_wasi": "The wasm32-wasi entry's",
+}
 
 
-def render() -> str:
-    lines = SRC.read_text().splitlines()
+def render(name: str) -> str:
+    lines = (RT / f"{name}.ir").read_text().splitlines()
     out = [
-        "module compiler/native/rt/start_wasm32_text",
+        f"module compiler/native/rt/{name}_text",
         "",
-        "# GENERATED from start_wasm32.ir by bench/native_wasm_gen.py: do not edit by hand.",
-        "# The wasm32-wasi runtime's IR text, one array element per line, so the compiler needs no file at run time.",
+        f"# GENERATED from {name}.ir by bench/native_wasm_gen.py: do not edit by hand.",
+        f"# {NAMES[name]} IR text, one array element per line, so the compiler needs no file at run time.",
         "",
-        "pub def start_wasm32_ir : String",
+        f"pub def {name}_ir : String",
         "  lines = [] of String",
     ]
     for line in lines:
@@ -32,17 +36,19 @@ def render() -> str:
 
 
 def main() -> int:
-    text = render()
-    if "--check" in sys.argv:
-        current = OUT.read_text() if OUT.exists() else ""
-        if current != text:
-            print(f"FAIL: {OUT.relative_to(ROOT)} is out of date; run bench/native_wasm_gen.py")
-            return 1
-        print("start_wasm32_text.iyi is in sync")
-        return 0
-    OUT.write_text(text)
-    print(f"wrote {OUT.relative_to(ROOT)}")
-    return 0
+    stale = False
+    for name in NAMES:
+        out = RT / f"{name}_text.iyi"
+        text = render(name)
+        if "--check" not in sys.argv:
+            out.write_text(text)
+            print(f"wrote {out.relative_to(ROOT)}")
+        elif not out.exists() or out.read_text() != text:
+            print(f"FAIL: {out.relative_to(ROOT)} is out of date; run bench/native_wasm_gen.py")
+            stale = True
+        else:
+            print(f"{out.name} is in sync")
+    return 1 if stale else 0
 
 
 if __name__ == "__main__":

@@ -6646,8 +6646,8 @@ mutate_compiler_source "a class variable of an imported file is the alias it is 
   -- check_port_fn imported_class_var_port
 mutate_compiler_source "the larger of two signed numbers is the smaller" \
   "$REPO/src/compiler/lower/lib_intrinsics.iyi" \
-  '  when "smax"         then larger(low, IntPredicate::SGT, x, values[1])' \
-  '  when "smax"         then larger(low, IntPredicate::SLT, x, values[1])' \
+  '  when "smax"       then larger(low, IntPredicate::SGT, x, values[1])' \
+  '  when "smax"       then larger(low, IntPredicate::SLT, x, values[1])' \
   -- check_port_fn lib_intrinsics_port
 mutate_compiler_source "the pair an overflow intrinsic gives is not stored into the tuple" \
   "$REPO/src/compiler/lower/call.iyi" \

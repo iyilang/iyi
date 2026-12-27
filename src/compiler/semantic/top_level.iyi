@@ -8217,8 +8217,8 @@ pub class SemanticProgram < NonGenericModuleType
       return known.found if known.shape == @shape_epoch && known.scope.object_id == current_type.object_id && known.imports.object_id == imports.object_id && known.import_count == imports.size
     end
     found = find_type_path?(path, current_type, walled)
-    # Most paths are looked up once.
-    if path.answer != 0 && found && walled && !@total_mode && !@private_paths_unresolved
+    # Most paths are looked up once. A type parameter is made anew by each lookup of it (GenericClassType#lookup_type), and stays so.
+    if path.answer != 0 && found && !found.is_a?(TypeParameterType) && walled && !@total_mode && !@private_paths_unresolved
       made = PathAnswer.new(path, found, current_type, imports, imports.size, @shape_epoch)
       if known
         @path_answers[path.answer - 1] = made

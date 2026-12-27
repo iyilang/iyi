@@ -1076,7 +1076,7 @@ def vector_statement(enc : AsmEncoding, mnemonic : String, given : Array(AttOper
     imm = ops[0].imm
     count = 1
     ops = ops[1, ops.size - 1]
-  elsif r.implicit? && ops.size == 3 && ops[0].vector? && ops[0].reg == 32
+  elsif r.implicit? && ops.size == 3 && ops[0].vector? && ops[0].reg == 32 && ops[0].bits == 128
     ops = ops[1, 2]
   end
   imm = 0_i64 if count == 0
@@ -1166,6 +1166,7 @@ def vector_general(enc : AsmEncoding, r : AttRow, vex : Bool, ops : Array(AttOpe
   if r.general == 2
     return false unless ops.size == 2 && src.vector? && src.bits == 128 && dst.rm?
     return false if dst.gpr? && (r.wide? ? dst.bits != 64 : dst.bits < 32)
+    return false if dst.gpr? && !r.wide? && dst.bits == 64 && r.opc == 0x16 # pextrd: a byte or a word has either name
     if vex
       put_vex(enc, false, r.wide?, r.pfx, r.map, r.opc, src, nil, dst, imm, count)
     else
@@ -1179,7 +1180,7 @@ def vector_general(enc : AsmEncoding, r : AttRow, vex : Bool, ops : Array(AttOpe
     return false if src.gpr? && (src.bits < 32 || (r.wide? && src.bits != 64) || (r.short? && src.bits != 32))
     return false if src.mem? && !r.wide? && !r.short?
     bits = src.bits if src.gpr?
-  elsif src.gpr? && (r.wide? ? src.bits != 64 : src.bits < 32)
+  elsif src.gpr? && (r.wide? ? src.bits != 64 : src.bits < 32 || (src.bits == 64 && r.opc == 0x22))
     return false
   end
   if vex

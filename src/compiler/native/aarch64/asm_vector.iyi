@@ -4,7 +4,7 @@ module compiler/native/aarch64/asm_vector
 # values are the ARM Architecture Reference Manual's (DDI 0487, C7.2); bench/fixtures/native_asm/forms.aarch64.tmpl holds
 # a statement for every form, compared with LLVM's bytes.
 
-import compiler/native/aarch64/asm_operand::{A64Operand, A64Kind}
+import compiler/native/aarch64/asm_operand::{A64Operand, A64Kind, decimal}
 import compiler/native/aarch64/asm_general::{a64_condition}
 import compiler/native/asm/rows::{rows_named, hexadecimal}
 
@@ -521,9 +521,18 @@ def number_word(m : String, ops : Array(A64Operand)) : Int64?
   0x0F000400_i64 | invert | q_bit(d) | (mode << 12) | ((value >> 5) << 16) | ((value & 31_i64) << 5) | d.number
 end
 
-# The eight bits of a floating-point number of the form (16 + n) / 16 * 2^e, or -1.
+# The eight bits of a floating-point number of the form (16 + n) / 16 * 2^e, or -1. Digits without a point are decimal
+# here, whatever they begin with, and a hexadecimal number is the eight bits themselves, as LLVM reads both.
 def float_byte(o : A64Operand) : Int64
   value = o.value
+  if o.imm?
+    text = o.text.starts_with?("#") ? o.text[1, o.text.bytesize - 1].strip : o.text
+    return value >= 0_i64 && value <= 255_i64 ? value : -1_i64 if text.starts_with?("0x") || text.starts_with?("0X")
+    minus = text.starts_with?("-")
+    value = decimal(minus ? text[1, text.bytesize - 1] : text).to_i64
+    return -1_i64 if value < 0_i64
+    value = 0_i64 - value if minus
+  end
   negative = value < 0_i64
   value = 0_i64 - value if negative
   return -1_i64 if value > 1000000000_i64
@@ -542,6 +551,12 @@ def float_byte(o : A64Operand) : Int64
     byte = byte + 1_i64
   end
   -1_i64
+end
+
+# Whether `o` is a 0 as fmov writes one: with or without a point, but no sign and no hexadecimal digits.
+def float_zero?(o : A64Operand) : Bool
+  return o.value == 0_i64 && !o.text.includes?("-") if o.kind == A64Kind::Decimal
+  o.imm? && decimal(o.text.starts_with?("#") ? o.text[1, o.text.bytesize - 1].strip : o.text) == 0
 end
 
 # dup, ins, umov, smov and mov between a register, a lane and a vector.
@@ -717,12 +732,14 @@ end
 # The word of a statement on floating-point or vector registers, or nil when it is none this file knows.
 pub def vector_word(m : String, ops : Array(A64Operand)) : Int64?
   return nil if ops.size < 2 || ops.size > 4
+  whole = ops.any? { |o| o.bits == 128 && o.lanes == 1 } # `.1q`, which pmull alone writes
   if ops.any? { |o| o.kind == A64Kind::List }
-    return list_word(m, ops)
+    return whole ? nil : list_word(m, ops)
   end
   return nil if ops.any? { |o| o.memory? }
   crypto = vector_row(VECTOR_CRYPTO, m)
   return crypto_word(crypto.as(VectorRow), ops) unless crypto.nil?
+  return nil if whole && !m.starts_with?("pmull")
   if ops.any? { |o| o.kind == A64Kind::Vector }
     if ops.size == 4
       # ext: bytes out of two registers beside each other.
@@ -739,7 +756,7 @@ pub def vector_word(m : String, ops : Array(A64Operand)) : Int64?
       zero = ops[2].value == 0_i64 ? vector_row(VECTOR_ZERO, m) : nil
       if zero
         size = size_field(zero.kind, ops[0])
-        return nil if size < 0_i64 || !same_shape?(ops[0], ops[1])
+        return nil if size < 0_i64 || !same_shape?(ops[0], ops[1]) || (zero.kind == "i" && !ops[2].imm?)
         return zero.word | q_bit(ops[0]) | size | (ops[1].number << 5) | ops[0].number
       end
       return ops[2].imm? ? shift_number_word(m, ops) : nil
@@ -751,7 +768,7 @@ pub def vector_word(m : String, ops : Array(A64Operand)) : Int64?
   return integer unless integer.nil?
   if ops.size == 2 && (m == "movi" || (m == "fmov" && !ops[1].scalar? && !ops[1].gpr?))
     # Zero is no number of the form; the register that holds it is.
-    if m == "fmov" && (ops[1].imm? || ops[1].kind == A64Kind::Decimal) && ops[1].value == 0_i64 && ops[0].scalar? && ops[0].bits >= 32 && ops[0].bits <= 64
+    if m == "fmov" && float_zero?(ops[1]) && ops[0].scalar? && ops[0].bits >= 32 && ops[0].bits <= 64
       return (ops[0].bits == 64 ? 0x9E6703E0_i64 : 0x1E2703E0_i64) | ops[0].number
     end
     return number_word(m, ops)

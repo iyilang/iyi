@@ -120,7 +120,7 @@ pub class A64Operand
   end
 end
 
-def decimal(text : String) : Int32
+pub def decimal(text : String) : Int32
   return -1 if text.bytesize == 0 || text.bytesize > 9
   n = 0
   k = 0

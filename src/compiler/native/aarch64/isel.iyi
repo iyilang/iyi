@@ -3108,7 +3108,11 @@ class Isel
         free_gprs = free_gprs + 1
       end
     end
-    in_x16 = taken.includes?(16)
+    # The encoder forms the address of a far stack slot in x16, wherever a value is reloaded, so an operand of x16 waits in
+    # another register, and the body itself moves it into x16 first and out of it last, with nothing between. A register
+    # the template writes is one it can wait in: the template begins after the first move and has ended before the last.
+    in_x16 = taken.includes?(16) # asm-x16-operand
+    operands = taken.dup
     marked = [] of Int32
     clobbers.each do |item|
       name = parse_clobber(item)
@@ -3124,16 +3128,23 @@ class Isel
       note_callee_saved(reg) unless @mf.naked
     end
     regs = @desc.regs
-    # The encoder forms the address of a far stack slot in x16. While x16 holds an operand nothing may be reloaded or
-    # spilled: every other operand has a fixed register too, x16 is written last and read first.
-    fix_gprs = in_x16 || free_gprs > regs.scratch_gprs.to_a.count { |r| !taken.includes?(r) } # asm-fixed-when-over-scratch
-    fix_fprs = in_x16 || free_fprs > regs.scratch_fprs.to_a.count { |r| !taken.includes?(r) }
     gpr_pool = regs.caller_gprs.to_a + regs.scratch_gprs.to_a + regs.callee_gprs.to_a
+    waits = -1
+    if in_x16
+      waits = marked.find { |r| gpr_pool.includes?(r) && !operands.includes?(r) } || asm_fixed_register(gpr_pool, taken)
+    end
+    if in_x16 && waits < 0
+      fail("the asm call has an operand in x16 and leaves no register it could wait in")
+      return
+    end
+    fix_gprs = free_gprs > regs.scratch_gprs.to_a.count { |r| !taken.includes?(r) } # asm-fixed-when-over-scratch
+    fix_fprs = free_fprs > regs.scratch_fprs.to_a.count { |r| !taken.includes?(r) }
     fpr_pool = regs.caller_fprs.to_a + regs.scratch_fprs.to_a + regs.callee_fprs.to_a
     k = 0
     while k < outs.size
       c = outs[k]
       reg = c.cls == ConstraintClass::Specific ? asm_register(c.register) : -1
+      reg = waits if reg == 16 && in_x16
       fp = c.cls == ConstraintClass::Vector || reg >= 32
       unless asm_type?(out_types[k], fp)
         fail("the asm output '#{c.text}' is #{out_types[k]}, which its register does not hold")
@@ -3157,11 +3168,12 @@ class Isel
       out_regs << v
       out_phys << reg
       out_fp << fp
-      texts << ""
+      texts << (reg >= 0 && reg == waits ? "x16" : "")
       bits << 64
-      names << asm_name(reg >= 0 ? reg : asm_stand_in(fp, taken, names.size))
+      names << (reg >= 0 && reg == waits ? "x16" : asm_name(reg >= 0 ? reg : asm_stand_in(fp, taken, names.size)))
       k = k + 1
     end
+    enters = false
     placed_src = [] of Int32
     placed_reg = [] of Int32
     k = 0
@@ -3182,6 +3194,7 @@ class Isel
       end
       tied = c.cls == ConstraintClass::Tied
       reg = c.cls == ConstraintClass::Specific ? asm_register(c.register) : -1
+      reg = waits if reg == 16 && in_x16
       fp = tied ? out_fp[c.tied] : (c.cls == ConstraintClass::Vector || reg >= 32)
       unless asm_type?(arg.type, fp)
         fail("the asm input '#{c.text}' is #{arg.type}, which its register does not hold")
@@ -3218,14 +3231,19 @@ class Isel
         else
           uses << vop(src)
         end
-        names << asm_name(reg >= 0 ? reg : asm_stand_in(fp, taken, names.size))
+        names << (reg >= 0 && reg == waits ? "x16" : asm_name(reg >= 0 ? reg : asm_stand_in(fp, taken, names.size)))
       end
-      texts << ""
+      entered = waits >= 0 && waits == (tied ? out_phys[c.tied] : reg)
+      texts << (entered ? "x16" : "")
+      enters = true if entered
       bits << 64
       k = k + 1
     end
-    clobbered.each { |d| defs << d }
-    encoding = AsmAssembler.new(@darwin).assemble(aux.template, names)
+    clobbered.each { |d| defs << d unless d.reg == waits && out_phys.includes?(waits) }
+    template = aux.template
+    template = "mov x16, #{asm_name(waits)}\n#{template}" if enters
+    template = "#{template}\nmov #{asm_name(waits)}, x16" if waits >= 0 && out_phys.includes?(waits)
+    encoding = AsmAssembler.new(@darwin).assemble(template, names)
     if msg = encoding.failure
       fail_asm(msg)
       return
@@ -3237,13 +3255,10 @@ class Isel
       end
     end
     pre.each do |m|
-      emit(m) unless m.defs[0].reg == 16 && m.defs[0].kind == OperandKind::Physical
-    end
-    pre.each do |m|
-      emit(m) if m.defs[0].reg == 16 && m.defs[0].kind == OperandKind::Physical # asm-x16-last
+      emit(m)
     end
     body = mop(MOp::InlineAsm)
-    body.asm = AsmBody.new(aux.template, outs.size, uses.size, @syms, @darwin, texts, bits)
+    body.asm = AsmBody.new(template, outs.size, uses.size, @syms, @darwin, texts, bits)
     defs.each do |d|
       body.defs << d
     end
@@ -3251,18 +3266,8 @@ class Isel
       body.uses << u
     end
     emit(body)
-    if out_phys.includes?(16)
-      # Out of x16 before a slot's address is formed there.
-      through = asm_fixed_register(regs.scratch_gprs.to_a, out_phys)
-      if through < 0
-        fail("the asm call has an output in x16 and in every register it could be copied through")
-        return
-      end
-      emit(asm_copy(pop(through), pop(16), false))
-      emit(asm_copy(vop(out_regs[out_phys.index(16).as(Int32)]), pop(through), false))
-    end
     post.each do |m|
-      emit(m) unless m.uses[0].reg == 16
+      emit(m)
     end
     k = 0
     while k < out_regs.size

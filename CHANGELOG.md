@@ -210,8 +210,9 @@
   is assigned after the closure is made.** `p = -> { x }; list.each { x =
   "s" }; p.call` read the string as the number `x` was. A program whose
   closure may meet a nil this way, `while line = gets; g.spawn {
-  line.size } end`, is now refused; copy the variable first. The hosted
-  compiler builds both, and the second can crash.
+  line.size } end`, is now refused: make the closure in a def that takes
+  the variable. A copy beside it is no way out in a `while`, whose turns
+  share one. The hosted compiler builds both, and the second can crash.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler

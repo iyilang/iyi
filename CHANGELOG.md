@@ -130,6 +130,11 @@
 
 ### Fixed
 
+- **A thread stopped in a function that calls nothing keeps all its objects
+  (`--release`, Linux x86-64).** The compiler may keep a value just under
+  the stack in such a function, and a collection on another thread did not
+  look there. An object named by nothing else was freed while the function
+  still read it. Release 0.22.0 has this fault.
 - **A program with several threads no longer loses an object it still uses
   (self-hosted compiler, `--release`, Linux and macOS).** A thread that
   stopped itself for a collection did not show one of the registers its

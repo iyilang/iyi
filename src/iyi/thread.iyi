@@ -1622,13 +1622,13 @@
       {% if flag?(:linux) %}
         regs = context + IYI_UC_REGS
         count = IYI_UC_COUNT
-        sp = IyiHeap.read64(context + IYI_UC_SP)
+        sp = IyiHeap.read64(context + IYI_UC_SP) &- 128_u64 # the red zone: a leaf's locals under rsp
         pc = IyiHeap.read64(context + IYI_UC_PC)
       {% else %}
         mcontext = IyiHeap.read64(context + IYI_UC_MCONTEXT)
         regs = mcontext + IYI_MC_REGS
         count = IYI_MC_COUNT
-        sp = IyiHeap.read64(mcontext + IYI_MC_SP)
+        sp = IyiHeap.read64(mcontext + IYI_MC_SP) &- 128_u64 # Apple's has one too
         pc = IyiHeap.read64(mcontext + IYI_MC_PC)
       {% end %}
       index = 0_u64

@@ -8297,7 +8297,7 @@ mutate_compiler_source "a callee typed again loses which of its locals are read 
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @nil_resets = reused_resets || Set(String).new' \
   '    @nil_resets = Set(String).new' \
-  -- check_port_fn typing_port settled_breaks
+  -- check_port_fn typing_port block_unset_locals
 mutate_compiler_source "a reused instance does not make again the writes a pass thrown away took back" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          redo_settle_writes(writes)' \

@@ -187,10 +187,10 @@ wasm_differs() {
   return "$status"
 }
 if [ -n "$WASM" ]; then
-  broken 'a wasm struct of several numbers travels as the last of them' $C_ABI \
-    '      return nil unless held.nil?' \
-    '' \
-    wasm_differs 1 6
+  broken 'a wasm struct of one number travels by its address' $C_ABI \
+    '      held = lone_scalar(type)' \
+    '      held = nil.as(IrType?)' \
+    wasm_differs 1 12
 fi
 if [ -n "$TRIPLE" ]; then
   broken 'the branch of a closure calls the C function in a proc as C' "native/$([ "$HOST_ARCH" = arm64 ] && echo aarch64 || echo amd64)/isel.iyi" \

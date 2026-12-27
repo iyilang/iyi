@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **A byte read to be widened is loaded zero-extended on AArch64.**
+  `to_unsafe[i].to_i32` was a sign-extending load, a zero extension and a
+  second sign extension; it is one `ldrb`. A loop of `String#to_i` runs 9%
+  fewer cycles, `strip`, `Int#to_s` and an `Int32`-keyed `Hash` 5 to 7%
+  fewer (self-hosted, `--release`) (@jwaldrip).
 - **A proc whose result is a large struct can be held as `-> Nil`.** A proc
   that answers a struct of more than 128 bytes writes it to memory its caller
   gives. Held as a proc of no result, as in an `Array(-> Nil)`, a property or

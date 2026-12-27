@@ -1,0 +1,9 @@
+module zload
+
+# The hosted twin of zload.ir: bytes and half-words read unsigned, and one of
+# them both ways.
+bytes = [200_u8, 128_u8, 255_u8, 0_u8]
+puts bytes[0].to_i64
+puts bytes[0].to_i64 + bytes[1].to_i64 * 256_i64
+puts bytes[2].to_i64
+puts bytes[0].to_i64 + (bytes[0].to_i64 - 256_i64)

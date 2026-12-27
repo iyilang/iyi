@@ -667,6 +667,10 @@
   (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
   in a body of the module was false for a class that includes `Worded`, and a
   def that takes a `Worded` refused it.
+- **A type read from a module's artifact has its includes in the order
+  written (self-hosted compiler).** Of a class with `include First` and
+  `include Second`, both with a `def word`, a build from the artifact called
+  the one of `First`, and from source, as it should, the one of `Second`.
 - **A kept block of a generic class answers a list of any class below the
   one it is written with (self-hosted compiler).** In `class Keeper(T)`,
   `&b : -> Array(Shape)` was a list of `Shape` alone: `b.call[0].sides` called

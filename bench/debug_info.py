@@ -259,6 +259,21 @@ def return_steps(work, gdb, lldb, *flags):
          f"{stops} stops, {len(told)} with the argument; {misread(seen, right)[:3]}")
 
 
+def widened_steps(work, gdb, lldb):
+    """Instruction by instruction through a function that makes its result where an argument stands."""
+    binary = work / "returns2" / ("optimized" + EXE)
+    words, turns = ["info args", "stepi"] if gdb else ["frame variable", "thread step-inst"], 8
+    answers = (gdb_says if gdb else lldb_says)(gdb or lldb, binary, "*widened", *words * turns)
+    seen = []
+    for k in range(turns):
+        here = values_said(answers[2 * k])
+        if "whole" not in dict(here):  # it has returned
+            break
+        seen += here
+    told = [value for name, value in seen if name == "whole" and not gone(value)]
+    step("an argument is not read where a result is half made", bool(told) and not misread(seen, {"whole": {"5"}, "part": {"4"}}), f"{seen}")
+
+
 def release_steps(work):
     """An optimized program's code is what it is without --debug, and what is told of it is right or is said to be gone."""
     told, plain = work / "told" / ("fast" + EXE), work / "plain" / ("fast" + EXE)
@@ -312,6 +327,8 @@ def release_steps(work):
     lldb = None if gdb else usable("lldb", r"C:\Program Files\LLVM\bin\lldb.exe")
     return_steps(work, gdb, lldb, "--debug")
     return_steps(work, gdb, lldb, "--debug", "--release")
+    if gdb or lldb:
+        widened_steps(work, gdb, lldb)
     if not gdb and not lldb:
         return
     if not gdb and not WINDOWS:

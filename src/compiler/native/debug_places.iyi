@@ -195,7 +195,9 @@ pub def argument_runs(fn : MFunction, arrivals : Array(DebugArrival?), starts : 
         if base && held && (slot = table.slots.index(k))
           add_run(runs[k], from, to, -1, fn.frame.offsets[slot] - base)
         elsif register = table.registers.index(k)
-          add_run(runs[k], from, inst.call ? from + 1 : to, register, 0_i64)
+          # An instruction that writes the register may be several in the code, the first of which writes it already.
+          ends = inst.call || inst.defs.any? { |written| written.kind == OperandKind::Physical && written.reg == register } ? from + 1 : to # debug-run-written
+          add_run(runs[k], from, ends, register, 0_i64)
         end
       end
       walk.step(table, inst)

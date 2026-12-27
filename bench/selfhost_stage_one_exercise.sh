@@ -457,9 +457,9 @@ check_unsupported_verb() {
   invoke_stage1 migrate "$REPO/samples/iyi"
   [ "$RC" -eq 1 ] && grep -Fq '`migrate`' "$WORK/stderr" ||
     { show_failure "migrate did not refuse by name"; return 1; }
-  invoke_stage1 run --sandbox "$REPO/samples/iyi/hello.iyi"
-  [ "$RC" -eq 1 ] && grep -Fq 'run --sandbox' "$WORK/stderr" ||
-    { show_failure "run --sandbox did not refuse by name"; return 1; }
+  IYI_WASMTIME="$WORK/none" invoke_stage1 run --sandbox "$REPO/samples/iyi/hello.iyi"
+  [ "$RC" -eq 1 ] && grep -Fq 'run --sandbox: IYI_WASMTIME is' "$WORK/stderr" ||
+    { show_failure "run --sandbox did not name the wasmtime that is not there"; return 1; }
   invoke_stage1 build --not-a-real-option
   [ "$RC" -eq 1 ] && grep -Fq -- '--not-a-real-option' "$WORK/stderr" ||
     { show_failure "unknown build option did not refuse by name"; return 1; }

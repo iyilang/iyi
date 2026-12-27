@@ -10063,6 +10063,12 @@ sentence rather than a trap code, because a sandbox whose denials cannot
 be read teaches nobody. Run in CI beside the wasi arm that already links
 and runs `hello` there.
 
+`iyi run --sandbox FILE` is the same as a verb, and wasmtime is the one tool it
+needs: the self-hosted compiler links the module itself
+(`src/compiler/native/wasm/link.iyi`, held to wasm-ld's answers by
+`bench/native_wasm_link_exercise.sh`). A program with C of its own is linked by
+wasi-sdk, and refused by name where there is none.
+
 What this is not, said plainly: it is not an argument that native iyi
 binaries are sandboxes — a native binary has the kernel — and it is not a
 capability system. When the wasm32 arm grows real IO it will grow it

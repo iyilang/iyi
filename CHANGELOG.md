@@ -606,6 +606,20 @@
 
 ### Added
 
+- **`iyi run --sandbox` needs wasmtime and nothing else (self-hosted).** The
+  compiler writes the finished WebAssembly module itself, with a linker of
+  its own: no wasi-sdk, no `clang`, no compiler built on Crystal. Only a
+  program with C of its own - a `@[Link]` that names a library, a `lib`
+  function no host module gives - is linked by wasi-sdk, found where it was
+  before (`IYI_WASI_CC`, `WASI_SDK`, `/opt/wasi-sdk`,
+  `~/.local/opt/wasi-sdk`) and named when it is missing. What stands after
+  `--` reaches the program as `iyi run` hands it: without the `--` itself.
+- **A wasm32 module holds only what the program reaches, and its backtraces
+  name files and lines (self-hosted).** `hello` is 43,069 bytes where wasi-sdk
+  links the same object to 58,484 without debug information, 26,716 for
+  39,224 with `--release`; the samples and the collector's exercise, 54
+  modules, take 20% fewer bytes and answer the same. `wasmtime` shows
+  `FILE:LINE:COLUMN` for each frame with `WASMTIME_BACKTRACE_DETAILS=1`.
 - **The self-hosted compiler keeps machine code between builds.** A build
   after an edit verifies and compiles only the functions whose code the
   edit changes, for half the processor time or less, and writes the bytes a

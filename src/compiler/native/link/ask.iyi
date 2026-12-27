@@ -1,0 +1,55 @@
+module compiler/native/link/ask
+
+# What a program asks of its link beyond its own objects, and which of it this compiler's own linkers do.
+#
+# The own linkers (link.iyi, elf_exe.iyi, pe_exe.iyi) bind what the system itself has: libSystem and two frameworks on
+# macOS, nothing at all on Linux, five DLLs on Windows. A program that names a C library of its own, gives the linker
+# flags or calls a function none of these has is linked by the platform's linker, as hosted links every program: the C
+# compiler driver (libc_link.iyi) or Microsoft's (msvc_link.iyi). That one runs only on the target's own system.
+
+import compiler/platform/target::{Target}
+
+pub class LinkAsk
+  # The used libs' ldflags, libraries and frameworks, in the order and the spelling of the platform linker's command line.
+  getter args : Array(String) = [] of String
+  # The first of `args` the own linker does not do, "" when it does them all.
+  getter beyond : String = ""
+  # The frameworks the own Mach-O linker loads.
+  getter frameworks : Array(String) = [] of String
+  # The words of `--link-flags`, and `-static` where the program is linked with no shared library.
+  property flags : Array(String) = [] of String
+  # Where libraries are looked for before the system's directories (`IYI_LIBRARY_PATH`).
+  property library_paths : Array(String) = [] of String
+  # The first `pthread_` function the program's own code calls, and its top-level `fun`s with a body.
+  property thread_call : String? = nil
+  property iyi_funs : Array(String) = [] of String
+  # Whether the program's backtraces name files and lines.
+  property debug : Bool = false
+  # Whether nothing but the own linker may link it, as the tool that compiles IR asks.
+  property own_only : Bool = false
+  # Where what is asked once a machine is kept, nil for nowhere.
+  property cache_root : String? = nil
+
+  def initialize
+  end
+
+  # Adds the words one lib gives, *own* where the own linker does what they ask. A refusal calls them *name*.
+  def add(words : Array(String), own : Bool, name : String? = nil) : Nil
+    @args.concat(words)
+    @beyond = name || words[0] if !own && @beyond.empty? && !words.empty?
+    nil
+  end
+end
+
+# Whether the platform's linker on this machine links programs of *target*.
+pub def host_links?(target : Target) : Bool
+  {% if flag?(:linux) && flag?(:x86_64) %}
+    target.architecture == "x86_64" && target.linux?
+  {% elsif flag?(:darwin) && flag?(:aarch64) %}
+    target.architecture == "aarch64" && target.darwin?
+  {% elsif flag?(:win32) && flag?(:x86_64) %}
+    target.architecture == "x86_64" && target.msvc?
+  {% else %}
+    false
+  {% end %}
+end

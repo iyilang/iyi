@@ -20,6 +20,7 @@ import compiler/semantic/inline_macros::{InlineMacroLedger, SiteTrees}
 import compiler/semantic/closured_hints::{ClosuredHints}
 import compiler/semantic/closures::{ClosureFacts, ClosureProbe}
 import compiler/semantic/late_instances::{LateInstances}
+import compiler/semantic/local_flow::{LocalFlow}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/semantic/main_visitor::{ProbeCollect}
 import compiler/exception_handlers::{refuse_exception_handlers}
@@ -52,6 +53,7 @@ import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
 import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, heap_to_stream?, note_lowered_heap, pace_from_here}
 import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, write_relocatable, link_annotations, refusal_table, lowering_table}
+import compiler/lower/survey::{UntypedStatement, survey_bodies}
 import compiler/lower/context::{Lowerer}
 import compiler/foundation/parallel::{feed_parallel, feed_threads}
 import compiler/native/driver::{NativeStream}
@@ -92,6 +94,9 @@ pub struct CompilerConfig
   # What `--link-flags` gives the C compiler driver, and whether an executable is linked with no shared library.
   property link_flags : String = ""
   property static_link : Bool = false
+  # Where a linker looks for libraries before the system's directories, and the compiler's cache directory.
+  property library_paths : Array(String) = [] of String
+  property cache_root : String? = nil
   # The program is analysed and nothing is lowered or written (`--no-codegen`, `iyi check`): Compiler#analysed holds it.
   property no_codegen : Bool = false
   # Which spawns get a note saying where they run (SpawnNotes): `none`, `fallback`, `program` or `all`; and the paths
@@ -106,6 +111,9 @@ pub struct CompilerConfig
   # has one.
   property artifact_dir : String? = nil
   property prefers_source : Bool = false
+  # Many files are read as one program that is not to be built, each statement typed whatever the others say (lower/survey):
+  # Compiler#analysed holds it and Compiler#untyped what does not type.
+  property survey : Bool = false
   # Its declarations are read and no body is typed (hosted `top_level_semantic`).
   property top_level_only : Bool = false
   # How a refused program's errors are written (Compiler#error_text): not at all, or as hosted writes them, with every
@@ -148,6 +156,7 @@ pub class Compiler
   # The program a CompilerConfig#no_codegen or #top_level_only compile ended with, and the files it read.
   getter analysed : TypedProgram? = nil
   getter analysed_modules : Array(ModuleInfo) = [] of ModuleInfo
+  getter untyped : Array(UntypedStatement) = [] of UntypedStatement
   # The program's own modules marked `@[Unsafe]`, for what is said when a run of it dies of a memory fault.
   getter unsafe_modules : String = ""
   # The imported modules as CompilerConfig#describes_modules asks for them.
@@ -168,6 +177,9 @@ pub class Compiler
   @macro_runner : MacroRunner? = nil
 
   CLOSURED_RUNS = 8
+
+  # Not a refusal: the program is typed again (closured_retry?).
+  RETYPED = "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
 
   # The compilations of this program so far (compile): a refusal a call on a generic class may have caused is followed by
   # one that makes the program's generic instances first, after one that finds them when the refused run did not
@@ -259,7 +271,7 @@ pub class Compiler
       first = @refusal
       # Another run does not take back a type that grows without end.
       break if first && (ClosuredHints.endless?(first) || @probe_errors.any? { |said| ClosuredHints.endless?(said) })
-      retyped = !first.nil? && first.as(String) == "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
+      retyped = first == RETYPED
       if ClosuredHints.in_place_used? && ClosuredHints.certain? && !retyped && !LateInstances.discovering? && !LateInstances.unsettled?
         # No body typed on the spot led to what is wrong.
         break
@@ -459,6 +471,8 @@ pub class Compiler
     made.root_package = old.root_package
     made.modules_read = old.modules_read
     made.more_entries = old.more_entries
+    made.barred = old.barred
+    made.left_out = Hash(String, String).new if old.left_out
     made.shelf = old.shelf
     made
   end
@@ -509,6 +523,7 @@ pub class Compiler
     end
     runner.end_loading if runner
     if parsed.is_a?(Panicked)
+      @loader.tell_unfinished
       return typed_refuse("parse", "none", parsed.message)
     end
     resolved_modules = parsed
@@ -566,7 +581,7 @@ pub class Compiler
 
     typed_start("link")
     output = @config.output_filename
-    refusal = link_program(mod, objects, File.basename(output), output, links, @typed_thread_call, @typed_iyi_funs, @config.link_flags, @config.static_link)
+    refusal = link_program(mod, objects, File.basename(output), output, links, @typed_thread_call, @typed_iyi_funs, @config.link_flags, @config.static_link, @config.library_paths, @config.cache_root)
     unless refusal.nil?
       return typed_refuse("link", reached, refusal.as(String))
     end
@@ -604,6 +619,26 @@ pub class Compiler
     if @config.top_level_only
       @analysed = typed
       @analysed_modules = resolved_modules
+      return nil
+    end
+    if @config.survey
+      surveyed = group do |g|
+        task = g.spawn do
+          ClosuredHints.analysis = ClosureProbe.new(typed.visitor)
+          @untyped = survey_bodies(typed)
+          ClosuredHints.analysis = nil
+        end
+        task.value
+      end
+      if surveyed.is_a?(Panicked)
+        typed_refuse("bodies", reached, surveyed.message)
+      elsif closured_retry?(typed)
+        @refusal = RETYPED
+      else
+        typed_pass("bodies")
+        @analysed = typed
+        @analysed_modules = resolved_modules
+      end
       return nil
     end
     collect = ProbeCollect.new
@@ -665,9 +700,10 @@ pub class Compiler
       return nil
     end
     reached = typed_pass("bodies")
+    puts "typed defs: #{typed.prog.typed_defs}" if @config.probe_phase
     if closured_retry?(typed)
       # Not a refusal: compile types the program again, and a probe reads the phases of that run, printed after these.
-      @refusal = "bodies: reads of a mutably closured variable are typed again with the union of its assignments"
+      @refusal = RETYPED
       return nil
     end
     # The cleanup of the typed program: a cast live code leaves impossible (hosted cleanup_transformer.cr transform(Cast)),
@@ -676,6 +712,8 @@ pub class Compiler
     casts = group do |g|
       task = g.spawn do
         typed.visitor.refuse_pending_casts
+        # For work on the typer alone: it finds a read typed too narrow, but names some that are right as well.
+        LocalFlow.verify(typed.visitor, typed.root) if flags.includes?("iyi_check_locals") && LateInstances.deferred.nil? && !@config.keep_going
         @typed_through = LateInstances.deferred.nil?
         settle_spawns(typed, root_filename)
         @typed_through = false
@@ -1035,7 +1073,9 @@ pub class Compiler
     unsafe_modules = Compiler.unsafe_modules_listed(resolved)
     TopLevelVisitor.forget_expanded_sources
     prog = SemanticProgram.new
+    SemanticProgram.declaring = nil
     prog.iyi_prelude = prelude
+    prog.surveyed = !loader.left_out.nil?
     prog.define_unsafe_modules(unsafe_modules)
     release = flags.includes?("release")
     prog.normalizer.macro_flags = flags
@@ -1072,6 +1112,7 @@ pub class Compiler
     loader.artifacts.each do |file, artifact|
       source = artifact.source_path.empty? ? file : artifact.source_path
       prog.artifact_sources[normalize_path(file)] = source
+      prog.note_artifact_reaches(normalize_path(file), artifact)
       prog.unsafe_files[source] = artifact.unsafe unless artifact.unsafe.empty?
     end
     loader.file_packages.each { |file, prefix| prog.file_packages[normalize_path(file)] = prefix }
@@ -1175,6 +1216,8 @@ pub class Compiler
     root = assemble_root(classes, libs, all_defs, funs, top_level)
     user_files = Set(String).new
     user_files.add(normalize_path(entry.filename))
+    # A survey answers for each file it was given, whoever imports it.
+    loader.more_entries.each { |file| user_files.add(normalize_path(Loader.collapse(Loader.clean_path(file)))) } if typed.prog.surveyed
     # A file a `require` loads is none of them, whatever it imports: hosted keeps its imports as the module's or the entry's
     # that requires it (iyi_module_imports), so its defs are typed where they are called.
     resolved.each do |mod_info|

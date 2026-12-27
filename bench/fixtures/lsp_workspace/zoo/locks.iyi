@@ -1,0 +1,6 @@
+module zoo/locks
+
+# The name `zoo/keys` exports a macro by: a file has one of the two, and the two in one program are no quarrel of theirs.
+pub macro turn(value)
+  {{value}}.honk
+end

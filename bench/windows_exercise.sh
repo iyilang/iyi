@@ -449,6 +449,100 @@ EOF
         "{ if (\$0 ~ /$BOUND/ && ++seen == 2) sub(/return if .*/, \"return if word < first\"); print }"
     fi
 
+    # 2a'-. Two threads map an arena at once. Windows has no aligned
+    # reservation: `map_aligned` reserves twice the size, frees it and
+    # reserves the middle, and two threads a step apart took each other's
+    # freed range turn by turn until both gave up after 64 tries, "out of
+    # memory" with gigabytes free. The copy makes that order: after each of
+    # the three calls a thread waits for the other's next one, 20 ms at most.
+    # Under the runtime lock the other cannot be there and both get an arena.
+    echo
+    echo "== Two threads that map an arena at once both get one =="
+    cat > "$WORK/turns.iyi" <<'EOF'
+@[Unsafe("the page of steps is written before a thread starts")]
+module turns
+
+steps = __iyi_mmap(4096_u64).address
+IyiHeap.steps = steps
+first = IyiThread.start do
+  IyiHeap.map_aligned
+  nil
+end
+second = IyiThread.start do
+  while IyiHeap.read64(steps + 64_u64) == 0_u64
+  end
+  IyiHeap.map_aligned
+  nil
+end
+first.join
+second.join
+puts "both have an arena"
+EOF
+    STEPS='
+/^      @\[Effect\(:collector\)\]; def self\.map_aligned : UInt64$/ {
+  inside = 1; n_def++
+  print "      @[UnsafeReach(\"a page of steps, given before a thread starts\")]"
+  print "      @@steps : UInt64 = 0_u64"
+  print ""
+  print "      def self.steps=(page : UInt64) : Nil"
+  print "        @@steps = page"
+  print "      end"
+  print ""
+  print "      # Counts this thread'"'"'s call and waits for another thread'"'"'s call of the kind that would hurt it: 0 a"
+  print "      # reservation, 1 its freeing, 2 a try for the middle."
+  print "      def self.step(mine : UInt64, other : UInt64) : Nil"
+  print "        return if @@steps == 0_u64"
+  print "        word = Pointer(Atomic(UInt64)).new(@@steps + other * 64_u64)"
+  print "        before = word.value.get"
+  print "        Pointer(Atomic(UInt64)).new(@@steps + mine * 64_u64).value.add(1_u64)"
+  print "        began = __iyi_monotonic_ns"
+  print "        while word.value.get == before && __iyi_monotonic_ns - began < 20000000_i64"
+  print "        end"
+  print "      end"
+  print ""
+}
+inside && /^          lock$/ { n_lock++; if (unlocked) next }
+inside && /^                unlock$/ { n_unlock++; if (unlocked) next }
+inside && /^              base = \(raw \+ MAP - 1_u64\)/ && !n_free { print "              step(0_u64, 2_u64)" }
+{ print }
+inside && /^              LibC\.VirtualFree\(Pointer\(Void\)\.new\(raw\)/ { n_free++; print "              step(1_u64, 0_u64)" }
+inside && /^              IyiRoots\.out_of_memory\("an arena", MAP\)/ { n_try++; print "              step(2_u64, 1_u64)" }
+inside && /^      end$/ { inside = 0 }
+END { if (n_def != 1 || n_lock != 1 || n_unlock != 1 || n_free != 1 || n_try != 1) { print "turns: matched " n_def+0 n_lock+0 n_unlock+0 n_free+0 n_try+0 ", not one each" > "/dev/stderr"; exit 3 } }
+'
+    # turns_copy DIR UNLOCKED: the probe on a prelude with the steps, and without the lock when UNLOCKED is 1.
+    turns_copy() {
+      mkdir -p "$WORK/$1/iyi"
+      cp -R "$REPO/src/iyi/." "$WORK/$1/iyi/"
+      awk -v unlocked="$2" "$STEPS" "$REPO/src/iyi/prelude.iyi" > "$WORK/$1/iyi/prelude.iyi" || { status=1; return 1; }
+      IYI_PATH="$WORK/$1${PSEP}$REPO/src" "$IYI" build -o "$WORK/$1/turns.exe" "$WORK/turns.iyi" > "$WORK/$1/build.log" 2>&1 && return 0
+      echo "  the probe on the copy $1 did not build"
+      sed -n '1,12p' "$WORK/$1/build.log"
+      status=1
+      return 1
+    }
+    if turns_copy turns 0; then
+      if "$WORK/turns/turns.exe" > "$WORK/turns/out" 2>&1 && grep -q "both have an arena" "$WORK/turns/out"; then
+        echo "  two threads in the worst order both have an arena"
+      else
+        echo "  two threads in the worst order:"
+        sed -n '1,4p' "$WORK/turns/out"
+        status=1
+      fi
+    fi
+    if turns_copy turns-unlocked 1; then
+      if "$WORK/turns-unlocked/turns.exe" > "$WORK/turns-unlocked/out" 2>&1; then
+        echo "  without the lock the probe still passed, so it does not test this"
+        status=1
+      elif ! grep -q "iyi: out of memory (an arena of 16777216 bytes, error 487)" "$WORK/turns-unlocked/out"; then
+        echo "  without the lock the probe failed some other way:"
+        sed -n '1,4p' "$WORK/turns-unlocked/out"
+        status=1
+      else
+        echo "  failure proof: without the lock the two take each other's range 64 times running"
+      fi
+    fi
+
     # 2a''. A program past its job's memory limit ends. A failed arena
     # commit was retried whatever its error, and the reservation before it
     # still succeeds once the commit charge is spent: under a 300 MB job
@@ -887,15 +981,42 @@ EOF
     else
       for probe in bigmap filler; do
         "$JOBPY" "$WORK/job.py" 300 "$(cygpath -w "$WORK/$probe.exe")" > "$WORK/$probe.streams" 2>&1 || true
-        if grep -qx "exit 1" "$WORK/$probe.streams" && grep -qx "stderr: iyi: out of memory|" "$WORK/$probe.streams" &&
+        # And which call it was, for how much, with Windows' own number: 1455 is the commit limit.
+        said='a commit of [0-9]+'
+        [ "$probe" = bigmap ] && said='a mapping of 4[0-9]{8}'
+        if grep -qx "exit 1" "$WORK/$probe.streams" && grep -Eqx "stderr: iyi: out of memory \($said bytes, error 1455\)\|" "$WORK/$probe.streams" &&
            ! grep -q "^stdout: .*out of memory" "$WORK/$probe.streams"; then
-          echo "  $probe: 'iyi: out of memory' on standard error, and none of it on standard output"
+          echo "  $probe: $(sed -n 's/^stderr: \(.*\)|$/\1/p' "$WORK/$probe.streams") on standard error, and none of it on standard output"
         else
           echo "  $probe: the sentence is not on standard error alone:"
           sed -n '1,3p' "$WORK/$probe.streams"
           status=1
         fi
       done
+      # words_broken LABEL DIR LINE: the mapping probe against a copy of the prelude without LINE still ends with status 1 and
+      # the first words, and no longer says what was refused, so the match above holds the size and the number.
+      words_broken() {
+        mkdir -p "$WORK/$2/iyi"
+        cp -R "$REPO/src/iyi/." "$WORK/$2/iyi/"
+        awk -v line="$3" '$0 == line { found++; next } { print } END { exit found != 1 }' "$REPO/src/iyi/prelude.iyi" > "$WORK/$2/iyi/prelude.iyi" || {
+          echo "  $1: the line to take out is not there once"; status=1; return; }
+        if ! IYI_PATH="$WORK/$2${PSEP}$REPO/src" "$IYI" build -o "$WORK/$2/bigmap.exe" "$WORK/bigmap.iyi" > "$WORK/$2/build.log" 2>&1; then
+          echo "  $1: the patched prelude did not build"
+          sed -n '1,12p' "$WORK/$2/build.log"
+          status=1; return
+        fi
+        "$JOBPY" "$WORK/job.py" 300 "$(cygpath -w "$WORK/$2/bigmap.exe")" > "$WORK/$2/streams" 2>&1 || true
+        if grep -qx "exit 1" "$WORK/$2/streams" && grep -q "^stderr: iyi: out of memory (a mapping of " "$WORK/$2/streams" &&
+           ! grep -Eq "a mapping of 4[0-9]{8} bytes, error 1455\)" "$WORK/$2/streams"; then
+          echo "  failure proof: $1"
+        else
+          echo "  $1: not told from the whole sentence:"
+          sed -n '1,3p' "$WORK/$2/streams"
+          status=1
+        fi
+      }
+      words_broken "the sentence leaves out the bytes asked for" words-size '          put = put_number(put, size)'
+      words_broken "the sentence leaves out Windows' error number" words-error '          put = put_number(put, error.to_i64.to_u64)'
     fi
 
     # 2h. A stopped thread whose context Windows refuses for a moment.

@@ -2,6 +2,7 @@
 # Cases of the Share boundary (hosted cleanup_transformer.cr check_share_boundary), one program each, split at the
 # `#=== name: expectation` lines by bench/selfhost_spawn_share_exercise.sh with this section in front of each:
 #   builds                  hosted compiles the case, and so must the native compiler
+#   port refuses <words>    hosted compiles the case, which races, and the native compiler refuses it with these words
 #   refuses <words>         hosted refuses the case with a message holding <words>, and the native compiler must refuse
 #                           it with a message holding the same words
 # A case opening with `@[Unsafe(...)]` and/or `module name` lines has them above the common section, as the program's
@@ -143,7 +144,7 @@ class Svc
 end
 Svc.new.go
 
-#=== new_self_keyword: builds
+#=== new_self_keyword: port refuses captures `self : Svc`, which is not Share
 class Svc
   @items = [] of Int32
 
@@ -1091,3 +1092,592 @@ end
 def each_shared(&block : -> Nil) : Nil
   block.call
 end
+
+#=== new_made_initializer: port refuses reaches `ITEMS : Array(Int32)` (not Share) through `Numbered.new` → `Numbered.fresh`
+class Numbered
+  def self.fresh : Int32
+    ITEMS[0] += 1
+  end
+
+  @id : Int32 = Numbered.fresh
+end
+
+group do |g|
+  4.times { g.spawn(unit: :new) { Numbered.new; nil } }
+end
+
+#=== new_cell_written: port refuses reaches the class variable `@@n` through `Hits.bump` → `@@n`, which is written after its initializer (in `bump`)
+class Hits
+  @@n = 0
+
+  def self.bump : Nil
+    @@n += 1
+  end
+end
+
+group do |g|
+  4.times { g.spawn(unit: :new) { Hits.bump } }
+end
+
+#=== new_cell_locked: builds
+class Hits
+  GUARD = Mutex.new { 0 }
+  @@n = 0
+
+  def self.bump : Nil
+    GUARD.lock { |_| @@n += 1 }.or_panic
+    nil
+  end
+end
+
+group do |g|
+  4.times { g.spawn(unit: :new) { Hits.bump } }
+end
+
+#=== new_cell_set_before: builds
+class Settings
+  @@level = 0
+
+  def self.level=(value : Int32) : Int32
+    @@level = value
+  end
+
+  def self.level : Int32
+    @@level
+  end
+end
+
+Settings.level = 3
+group do |g|
+  4.times { g.spawn(unit: :new) { Settings.level } }
+end
+
+#=== new_cell_pointer: builds
+@[Unsafe("a word tasks read by atomics alone")]
+class Halt
+  @@word = 0
+
+  def self.word : Pointer(Atomic(Int32))
+    Pointer(Atomic(Int32)).new(pointerof(@@word).address)
+  end
+end
+
+group do |g|
+  g.spawn(unit: :new) { Halt.word.value.get }
+  Halt.word.value.set(1)
+end
+
+#=== claim_other_name: port refuses nothing proves every thread may reach it safely
+SOURCE = [0]
+@[SafeReach("only read")]
+TABLE = SOURCE
+
+group do |g|
+  g.spawn { TABLE[0] }
+  SOURCE[0] = 5
+  nil
+end
+
+#=== claim_class_var_name: port refuses nothing proves every thread may reach it safely
+class Pool
+  @@rows = [1, 2]
+
+  def self.rows : Array(Int32)
+    @@rows
+  end
+end
+
+@[SafeReach("only read")]
+TABLE = Pool.rows
+
+group do |g|
+  g.spawn { TABLE[0] }
+  Pool.rows[0] = 5
+  nil
+end
+
+#=== claim_name_only_read: builds
+SOURCE = [0]
+@[SafeReach("only read")]
+TABLE = SOURCE
+SOURCE[0] = 5
+
+group do |g|
+  g.spawn { TABLE[0] }
+  nil
+end
+
+#=== new_module_field: port refuses captures `h : Holder`, which is not Share: Holder's field @shape : Shape is not shareable: Shape may be Counter: Counter's field @n is assigned in `up`
+module Shape
+  abstract def up : Nil
+end
+
+class Counter
+  include Shape
+  @n = 0
+
+  def up : Nil
+    @n += 1
+  end
+end
+
+class Quiet
+  include Shape
+
+  def up : Nil
+  end
+end
+
+class Holder
+  getter shape : Shape
+
+  def initialize(@shape : Shape)
+  end
+end
+
+h = Holder.new(Counter.new)
+group do |g|
+  4.times { g.spawn(unit: :new) { h.shape.up } }
+end
+
+#=== new_module_frozen: builds
+module Shape
+  abstract def area : Int32
+end
+
+class Square
+  include Shape
+
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Holder
+  getter shape : Shape
+
+  def initialize(@shape : Shape)
+  end
+end
+
+h = Holder.new(Square.new(3))
+group do |g|
+  4.times { g.spawn(unit: :new) { h.shape.area } }
+end
+
+#=== new_trait_channel: port refuses captures `ch : Channel(Shape)`, which is not Share: Channel(Shape)'s T is Shape: Shape may be Counter
+trait Shape
+  abstract def up : Nil
+end
+
+class Counter
+  @n = 0
+end
+
+impl Shape for Counter
+  def up : Nil
+    @n += 1
+  end
+end
+
+ch = Channel(Shape).new(1)
+ch.send(Counter.new)
+group do |g|
+  g.spawn(unit: :new) { ch.receive; nil }
+end
+
+#=== new_initialize_again: port refuses captures `c : Counter`, which is not Share: Counter's field @n is assigned in `initialize`, which `up` runs again
+class Counter
+  def initialize(@n : Int32 = 0)
+  end
+
+  def up : Nil
+    initialize(@n + 1)
+  end
+end
+
+c = Counter.new
+group do |g|
+  4.times { g.spawn(unit: :new) { c.up } }
+end
+
+#=== new_initialize_by_another: port refuses captures `c : Counter`, which is not Share: Counter's field @n is assigned in `initialize`, which `reset` runs again
+class Counter
+  def initialize(@n : Int32 = 0)
+  end
+end
+
+class Resetter < Counter
+  def reset(c : Counter) : Nil
+    c.initialize(5)
+  end
+end
+
+c = Counter.new
+Resetter.new.reset(c)
+group do |g|
+  4.times { g.spawn(unit: :new) { c; nil } }
+end
+
+#=== new_initialize_kept_block: port refuses captures `c : Counter`, which is not Share: Counter's field @n is assigned in a block or a proc that `initialize` hands on
+class Counter
+  getter n = 0
+
+  def initialize(hooks : Array(Proc(Nil)))
+    hooks << -> { @n += 1; nil }
+  end
+end
+
+hooks = [] of Proc(Nil)
+c = Counter.new(hooks)
+group do |g|
+  g.spawn(unit: :new) { c.n }
+  hooks[0].call
+end
+
+#=== new_initialize_self_left: port refuses captures `self : Counter`, which is not Share: Counter's field @n is assigned in `initialize` after it has handed `self` to other code
+class Counter
+  getter n = 0
+
+  def initialize(g : IyiGroup)
+    g.spawn(unit: :new) { @n }
+    100.times { @n += 1 }
+  end
+end
+
+group { |g| Counter.new(g) }
+
+#=== new_initialize_whole: builds
+class Registry
+  getter total : Int32
+  @tag : String
+  @rows : Mutex(Array(Int32))
+
+  def initialize(name : String, @capacity : Int32)
+    @rows = Mutex.new { Array(Int32).new(@capacity) }
+    @tag = tagged(name)
+    sum = 0
+    3.times { |i| sum += i + @capacity }
+    @total = sum
+  end
+
+  def tagged(name : String) : String
+    "#{name}:#{@capacity}"
+  end
+
+  def add(x : Int32) : Nil
+    @rows.lock { |rows| rows << x }
+  end
+end
+
+r = Registry.new("a", 3)
+group do |g|
+  4.times { g.spawn(unit: :new) { r.add(r.total) } }
+end
+
+#=== mutex_module_state: port refuses the block Mutex.new makes the Mutex's value in answers or keeps `ITEMS : Array(Int32)`, module state that is not Share
+def items : Array(Int32)
+  ITEMS
+end
+
+m = Mutex.new { items }
+
+#=== unit_module_state_kept: port refuses the block Unit.new makes the Unit's value in answers or keeps `ITEMS : Array(Int32)`, module state that is not Share
+def rows : Array(Array(Int32))
+  kept = [] of Array(Int32)
+  kept << ITEMS
+  kept
+end
+
+u = Unit.new { rows }
+
+#=== mutex_module_state_stored: port refuses the block Mutex#lock runs behind the Mutex's lock keeps `ITEMS : Array(Int32)`, module state that is not Share
+def items : Array(Int32)
+  ITEMS
+end
+
+m = Mutex.new { [] of Array(Int32) }
+m.lock { |rows| rows << items }
+
+#=== mutex_module_state_copied: builds
+def copied : Array(Int32)
+  ITEMS.dup
+end
+
+def table : Hash(Int32, Int32)
+  found = {} of Int32 => Int32
+  ITEMS.each { |item| found[item] = ITEMS.size }
+  found
+end
+
+def items : Array(Int32)
+  ITEMS
+end
+
+m = Mutex.new { copied }
+n = Mutex.new { table }
+m.lock { |rows| rows << items.size; items }
+m.update { |rows| copied }
+
+#=== new_late_constant: port refuses reaches `ITEMS : Array(Int32)` (not Share) through
+def fill : Int32
+  ITEMS << 4
+  ITEMS.size
+end
+
+group do |g|
+  g.spawn(unit: :new) { LATE }
+end
+LATE = fill
+
+#=== new_early_constant: builds
+def fill : Int32
+  ITEMS << 4
+  ITEMS.size
+end
+
+EARLY = fill
+group do |g|
+  g.spawn(unit: :new) { EARLY }
+end
+
+#=== in_unit_subclass: port refuses spawn(in: u) runs a task in the unit of a `Open`, which is not Share
+@[Unsafe("a Unit whose value is lent, to show it is refused")]
+class Open < Unit(Array(Int32))
+  def self.make : Open
+    new([0])
+  end
+
+  def peek : Array(Int32)
+    @value
+  end
+end
+
+u = Open.make
+group do |g|
+  g.spawn(in: u) { |rows| rows.size }
+end
+
+#=== unit_of_subclass: port refuses is not marked unsafe
+class Open < Unit(Array(Int32))
+  def self.make : Open
+    new([0])
+  end
+
+  def peek : Array(Int32)
+    @value
+  end
+end
+
+u = Open.make
+u.peek
+
+#=== mutex_field_read: port refuses reaches into `Std::Mutex::Mutex(Array(Int32))`, which crosses tasks on the word of its own module
+m = Mutex.new { [0] }
+m.@value << 1
+
+#=== array_size_assigned: port refuses is assigned outside the module of `Array(Int32)`, which measures its raw memory by it
+class Longer < Array(Int32)
+  def grow : Nil
+    @size = 1_000_000
+  end
+end
+
+Longer.new.grow
+
+#=== list_adopts_in_impl: port refuses calls a method `Std::List::List` keeps for its own module
+import std/list::{List}
+
+trait Adopting
+  abstract def adopting : Nil
+end
+
+impl Adopting for List(T) forall T
+  def adopting : Nil
+    rows = [] of T
+    List(T).owning(rows)
+    rows << self[0]
+  end
+end
+
+List(Int32).new([1]).adopting
+
+#=== shared_proc_public_method: builds
+import std/shared_proc::{SharedProc}
+
+f = SharedProc(Int32, Int32).of { |x| x + 1 }
+group do |g|
+  g.spawn(unit: :new) { f.call(1) }
+end
+
+#=== new_initialize_child: builds
+class Child
+  def initialize(@parent : Parent)
+  end
+end
+
+class Parent
+  getter n = 0
+  @child : Child?
+
+  def initialize
+    @child = nil
+    @child = Child.new(self)
+    @n = 4
+  end
+end
+
+parent = Parent.new
+group do |g|
+  g.spawn(unit: :new) { parent.n }
+end
+
+#=== new_initialize_child_handed_on: port refuses Parent's field @n is assigned in `initialize` after it has handed `self` to other code
+PARENTS = Channel(Child).new(1)
+
+class Child
+  getter parent : Parent
+
+  def initialize(@parent : Parent)
+  end
+end
+
+class Parent
+  getter n = 0
+
+  def initialize
+    PARENTS.send(Child.new(self))
+    @n = 4
+  end
+end
+
+group do |g|
+  g.spawn(unit: :new) { PARENTS.receive; nil }
+  Parent.new
+  nil
+end
+
+#=== new_initialize_shared_proc: builds
+import std/shared_proc::{SharedProc}
+
+class Adder
+  getter add : SharedProc(Int32, Int32)
+
+  def initialize(@base : Int32)
+    @add = SharedProc(Int32, Int32).of { |x| x + @base }
+  end
+end
+
+adder = Adder.new(1)
+group do |g|
+  4.times { g.spawn(unit: :new) { adder.add.call(1) } }
+end
+
+#=== new_constant_between: builds
+def fill : Int32
+  ITEMS << 4
+  ITEMS.size
+end
+
+def warm : Nil
+  group do |g|
+    g.spawn { 1 }
+  end
+end
+
+warm
+MIDDLE = fill
+
+def later : Nil
+  group do |g|
+    g.spawn(unit: :new) { MIDDLE }
+  end
+end
+
+later
+group do |g|
+  g.spawn(unit: :new) { MIDDLE }
+end
+
+#=== new_late_through_def: port refuses reaches `ITEMS : Array(Int32)` (not Share) through
+def fill : Int32
+  ITEMS << 4
+  ITEMS.size
+end
+
+def run_all : Nil
+  group do |g|
+    g.spawn(unit: :new) { LATE }
+  end
+end
+
+run_all
+LATE = fill
+
+#=== thread_local_values: builds
+enum Colour
+  Red
+  Green
+end
+
+struct Place
+  def initialize(@x : Int32, @mark : Char, @colour : Colour)
+  end
+end
+
+class Kept
+  @[ThreadLocal]
+  @@count : Int64 = 0_i64
+  @[ThreadLocal]
+  @@place : Place = Place.new(1, 'a', Colour::Green)
+  @[ThreadLocal]
+  @@pair : Tuple(Float64, Bool)? = nil
+
+  def self.step : Int64
+    @@pair = {1.5, true}
+    @@place = Place.new(2, 'b', Colour::Red)
+    @@count += 1
+  end
+end
+
+group do |g|
+  4.times { g.spawn(unit: :new) { Kept.step } }
+end
+
+#=== thread_local_string: port refuses `@@name : String` is `@[ThreadLocal]` and may hold a reference (String is a class)
+class Kept
+  @[ThreadLocal]
+  @@name : String = "a"
+
+  def self.name : String
+    @@name
+  end
+end
+
+puts Kept.name
+
+#=== thread_local_guessed: port refuses is `@[ThreadLocal]` and may hold a reference (Array(Int32) is a class)
+class Kept
+  @[ThreadLocal]
+  @@rows = [1]
+end
+
+#=== thread_local_struct: port refuses may hold a reference (Place's field @name: String is a class)
+struct Place
+  def initialize(@x : Int32, @name : String)
+  end
+end
+
+class Kept
+  @[ThreadLocal]
+  @@place : Tuple(Int32, Place)? = nil
+
+  def self.place : Tuple(Int32, Place)?
+    @@place
+  end
+end
+
+puts Kept.place.nil?

@@ -1,0 +1,264 @@
+# Who calls what over a whole workspace: every file of it read into one index by a process of its own (`iyi lsp --survey`), so
+# that a question about one file is answered meanwhile, and the memory of the typed programs is given back with it.
+#
+# The files under one root are typed as one program, which types what they share once where a program for each file types it
+# as often as it is imported. One program is not all of them side by side, though: what a macro's name finds, for one, depends on
+# every import there is. So the files that do not type there by a text that is not theirs are typed once more as a program of
+# their own, and what is still refused with other words than before by itself.
+
+module compiler/lsp/survey
+
+import compiler/collector_growth::{clear_dead_stack, collect_garbage}
+import compiler/command/analysis::{Analysis}
+import compiler/command/build_inputs::{BuildInputs}
+import compiler/command/driver::{CompilerOptions}
+import compiler/command/json_report::{JsonReport}
+import compiler/compiler::{Compiler}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/error_text::{ErrorFrame, ErrorText}
+import compiler/foundation/location::{LocationTable}
+import compiler/foundation/port_warnings::{PortWarnings}
+import compiler/loader::{IyiPath, Loader}
+import compiler/lsp/graph::{SourcePlace}
+import compiler/lsp/index::{CallIndex, CallIndexer}
+import compiler/lsp/programs::{BufferPrograms}
+import compiler/lsp/wire::{Wire}
+import compiler/macros/interpreter::{MacroInterpreter}
+import compiler/macros/trace::{MacroTrace}
+import compiler/semantic/top_level::{SemanticProgram}
+import std/file::{File}
+import std/json::{JSON}
+
+pub class WorkspaceSurvey
+  # What is read of the root at hand.
+  @index : CallIndex = CallIndex.new
+  # The files whose every def was typed in some program, by path.
+  @read : Set(String) = Set(String).new
+  # The files that are not there, which the programs are made of.
+  @made : Set(String) = Set(String).new
+  @entries : Set(String) = Set(String).new
+  # The files refused by what may be the program's fault and not theirs.
+  @doubted : Set(String) = Set(String).new
+
+  # What the process reads: the files, the text of each that the disk does not hold, and what a survey before found wrong.
+  def self.asked(files : Array(String), texts : Hash(String, String), wrong : Hash(String, String)) : String
+    "{\"files\":#{JSON.to_json(files)},\"texts\":#{table(texts)},\"wrong\":#{table(wrong)}}"
+  end
+
+  private def self.table(words : Hash(String, String)) : String
+    given = [] of String
+    words.each { |path, text| given << "#{Wire.quoted(path)}:#{Wire.quoted(text)}" }
+    "{#{given.join(",")}}"
+  end
+
+  def self.run(config_path : String?) : Int32
+    IyiWorkers.count = CompilerOptions.new.n_threads
+    MacroInterpreter.quiet = true
+    asked = JSON.parse?(STDIN.read_all)
+    listed = asked ? asked["files"]? : nil
+    texts = asked ? asked["texts"]? : nil
+    known = asked ? asked["wrong"]? : nil
+    files = listed ? listed.as_a? : nil
+    given = texts ? texts.as_h? : nil
+    wrong = known ? known.as_h? : nil
+    if files.nil? || given.nil? || wrong.nil?
+      STDERR.puts "Error: lsp --survey reads the files of a workspace on its standard input, as `iyi lsp` writes them"
+      return 1
+    end
+    given.each { |path, text| EntrySource.give(path, text.as_s) }
+    survey = WorkspaceSurvey.new(config_path)
+    wrong.each { |path, said| survey.wrong[path] = said.as_s }
+    STDOUT.write(survey.read(files.map { |file| file.as_s }))
+    STDOUT.flush
+    0
+  end
+
+  # The files that are wrong of their own, with what a survey before this one says of each.
+  getter wrong : Hash(String, String) = Hash(String, String).new
+
+  def initialize(@config_path : String?)
+  end
+
+  # A part for each root, in lines: its files, the files read or looked for with a stamp of each, the files that do not type
+  # with what they say, and its index.
+  def read(files : Array(String)) : String
+    files.each { |file| @entries.add(file) }
+    parts = [] of String
+    WorkspaceSurvey.roots(files).each do |root, under|
+      # One that another program holds was typed there.
+      wanted = under.reject { |file| @read.includes?(file) }
+      parts << part(root, wanted) unless wanted.empty?
+    end
+    parts.join
+  end
+
+  private def part(root : String, files : Array(String)) : String
+    met = Set(String).new
+    BuildInputs.met = met
+    stamps = Hash(String, UInt64).new
+    files.each { |file| stamps[file] = BufferPrograms.stamp_of(file) }
+    @index = CallIndex.new
+    refused = survey(root, files)
+    BuildInputs.met = nil
+    met.each do |file|
+      path = File.expand_path(file)
+      stamps[path] = BufferPrograms.stamp_of(path) unless stamps.has_key?(path) || @made.includes?(path)
+    end
+    String.build do |io|
+      io << files.size << '\n'
+      files.each { |file| io << file << '\n' }
+      io << stamps.size << '\n'
+      stamps.each { |path, stamp| io << stamp << ' ' << path << '\n' }
+      io << refused.size << '\n'
+      refused.each { |file, said| io << file << '\n' << said << '\n' }
+      @index.write(io)
+      io << '\n'
+    end
+  end
+
+  # The root of a program of its own.
+  ALONE = ""
+
+  # The files under each root, the one with the most first. A file whose path is not its header's is imported by nobody,
+  # and stands with those of its directory. One without a header is a program of its own: its defs are the program's.
+  def self.roots(files : Array(String), texts : Hash(String, String) = Hash(String, String).new) : Array(Tuple(String, Array(String)))
+    under = Hash(String, Array(String)).new
+    alone = [] of Tuple(String, Array(String))
+    files.each do |file|
+      text = texts[file]? || EntrySource.read?(file)
+      next if text.nil?
+      root = IyiPath.header_root_of(file, text) || (IyiPath.module_header_of(text) ? File.dirname(file) : nil)
+      if root.nil?
+        alone << {ALONE, [file]}
+      elsif known = under[root]?
+        known << file
+      else
+        under[root] = [file]
+      end
+    end
+    found = under.keys.map { |root| {root, under[root]} }
+    found.sort_in_place { |one, other| other[1].size - one[1].size }
+    found.concat(alone)
+  end
+
+  # Answers the files that are wrong of their own, with what the program of all says of each.
+  private def survey(root : String, files : Array(String)) : Hash(String, String)
+    refused = typed_together(root, files)
+    return refused if refused.size == files.size
+    doubtful = refused.reject { |file, said| @wrong[file]? == said || !@doubted.includes?(file) }
+    return refused if doubtful.empty?
+    again = typed_together(root, doubtful.keys)
+    doubtful.each do |file, said|
+      other = again[file]?
+      other = typed_together(root, [file])[file]? if other && other != said && again.size > 1
+      refused.delete(file) if other.nil?
+    end
+    refused
+  end
+
+  # Reads the program of *files* into the index, and answers what of them does not type in it, with what it says.
+  private def typed_together(root : String, files : Array(String)) : Hash(String, String)
+    refused = Hash(String, String).new
+    barred = Set(String).new
+    while barred.size < files.size
+      compiler = compile(root, files, barred)
+      if (left = compiler.loader.left_out) && barred.empty?
+        left.each { |file, said| refused[file] = words(said) }
+      elsif left
+        left.each { |file, said| doubt(refused, file, said) if said.ends_with?(Loader::LEFT_OUT) }
+      end
+      typed = compiler.analysed
+      if typed
+        reader = CallIndexer.read(typed, compiler, @index)
+        reader.read_names(@entries)
+        if own = typed.prog.user_files
+          own.each { |file| @read.add(SourcePlace.path(file)) }
+        end
+        compiler.untyped.each do |statement|
+          path = SourcePlace.path(statement.file)
+          next unless @entries.includes?(path)
+          statement.own ? (refused[path] = refused[path]? || words(statement.message)) : doubt(refused, path, statement.message)
+        end
+        break
+      end
+      # A program whose declarations do not stand has no types to go on with: the file that says so is left out.
+      culprit = blamed(compiler.error_frames, files, barred)
+      if culprit.nil?
+        rest = files.reject { |file| barred.includes?(file) }
+        return refused if rest.size < 2
+        typed_together(root, rest[0, rest.size // 2]).each { |file, said| refused[file] = said }
+        typed_together(root, rest[rest.size // 2, rest.size - rest.size // 2]).each { |file, said| refused[file] = said }
+        return refused
+      end
+      barred.add(culprit)
+      doubt(refused, culprit, compiler.refusal || "")
+    end
+    refused
+  end
+
+  private def doubt(refused : Hash(String, String), file : String, said : String) : Nil
+    @doubted.add(file)
+    refused[file] = words(said) unless refused.has_key?(file)
+  end
+
+  # As one line, which is how it is told and told again.
+  private def words(said : String) : String
+    said.tr("\n", " ")
+  end
+
+  # The one of *files* whose declarations raised, else the innermost an error is told in.
+  private def blamed(errors : Array(ErrorFrame), files : Array(String), barred : Set(String)) : String?
+    found : String? = nil
+    if raised = SemanticProgram.declaring
+      path = SourcePlace.path(raised)
+      return path if files.includes?(path) && !barred.includes?(path)
+    end
+    errors.each do |error|
+      frame : ErrorFrame? = ErrorText.unfold(error)
+      while frame
+        if (place = frame.location) && (site = JsonReport.site(place))
+          path = SourcePlace.path(site.filename)
+          found = path if files.includes?(path) && !barred.includes?(path)
+        end
+        frame = frame.inner
+      end
+      return found if found
+    end
+    found
+  end
+
+  private def compile(root : String, files : Array(String), barred : Set(String)) : Compiler
+    # What the last program made is garbage now.
+    Compiler.forget_typed_program
+    LocationTable.reset
+    MacroTrace.reset
+    clear_dead_stack
+    collect_garbage
+    entry = files[0]
+    others = files
+    unless root == ALONE
+      # The program is an empty file at the root and all those beside it.
+      entry = File.join(root, ".iyi-workspace.iyi")
+      others = [entry].concat(files.reject { |file| barred.includes?(file) })
+      EntrySource.give(entry, "")
+      @made.add(entry)
+    end
+    opts = CompilerOptions.new
+    opts.prelude = "iyi/prelude"
+    opts.no_codegen = true
+    opts.color = false
+    opts.filenames = others
+    compiler = Analysis.compiler(opts, "lsp", @config_path)
+    if compiler.is_a?(String)
+      STDERR.puts "Error: #{compiler}"
+      exit(1)
+    end
+    compiler.config.survey = true
+    compiler.loader.barred = barred
+    compiler.loader.left_out = Hash(String, String).new
+    PortWarnings.reset
+    PortWarnings.watch(true, ["lib"])
+    compiler.compile(entry)
+    compiler
+  end
+end

@@ -53,7 +53,7 @@ pub class ToolCommands
       printer = DependencyPrinter.new(modules, opts.output_format, opts.verbose, PathFilter.new(opts.includes, opts.excludes, compiler.loader.iyi_path.entries))
       printer.print(modules, modules[modules.size - 1])
     when "tool hierarchy"
-      return HierarchyTool.run(typed, opts.hierarchy_exp, json)
+      return HierarchyTool.run(typed, opts.hierarchy_exp, json, opts.color)
     when "tool types"
       TypesTool.new(typed).run
     when "tool implementations"

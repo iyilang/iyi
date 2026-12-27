@@ -454,6 +454,8 @@ roots |= {root.replace("\\", "\\\\") for root in roots}
 for root in sorted(roots, key=len, reverse=True):
     text = text.replace(root, "<REPO>")
 text = re.sub(r'Usage: crystal\b|Usage: iyi\b', 'Usage: <prog>', text)
+# The port's help says who builds a program for --debug.
+text = text.replace("Add full symbolic debug info (iyi-hosted builds it)", "Add full symbolic debug info")
 text = re.sub(r'LLVM: \S+', 'LLVM: <llvm-version>', text)
 text = re.sub(r'Default target: \S+', 'Default target: <default-target>', text)
 parts = re.split(r'(?m)^(stdout:|end stdout|stderr:|end stderr)$', text)

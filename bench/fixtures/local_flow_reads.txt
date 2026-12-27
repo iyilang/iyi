@@ -1,0 +1,21 @@
+19 v : (Int32 | String) | Int32: -, String: lacks Int32
+32 v : (Int32 | String) | Int32: lacks String, String: lacks Int32
+37 v : (Int32 | String) | Int32: lacks String, String: lacks Int32
+42 v : (Int32 | String) | Int32: lacks String, String: lacks Int32
+49 v : (Int32 | Nil) | Int32: lacks Nil, Nil: lacks Int32
+50 v : (Int32 | Nil) | Int32: -, Nil: -
+51 v : (Int32 | Nil) | Int32: -, Nil: -
+51 v : (Int32 | Nil) | Int32: -, Nil: -
+58 v : (Int32 | String | Nil) | Int32: lacks Nil, String: lacks Nil, Nil: lacks Int32
+65 v : (Int32 | String | Nil) | Int32: lacks Nil, String: lacks Nil, Nil: lacks Int32
+71 v : (Int32 | String | Nil) | Int32: lacks Nil, String: lacks Nil, Nil: lacks Int32
+85 v : (Int32 | Nil) | Int32: lacks Nil, Nil: lacks Int32
+88 v : (Int32 | Nil) | Int32: lacks Nil, Nil: lacks Int32
+93 own : (Int32 | Nil) | Int32: -, Nil: lacks Int32
+112 v : (Int32 | String) | Int32: lacks String, String: lacks Int32
+125 v : (Int32 | String) | Int32: lacks String, String: -
+137 v : (Int32 | Nil) | Int32: lacks Nil, Nil: lacks Int32
+138 now : (Int32 | Nil) | Int32: lacks (Int32 | Nil), Nil: lacks (Int32 | Nil)
+150 own : (String | Nil) | Nil: lacks String, String: lacks Nil
+156 own : (Int32 | Nil) | Int32: -, Nil: lacks Int32
+told: 'v' is read as String here, but it can hold Int32. This is a fault of the compiler, not of the program, which would have read the wrong memory: please report it with this program (https://github.com/iyilang/iyi/issues). Until it is repaired, move the block or loop that reads it into a def that takes 'v'

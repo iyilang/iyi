@@ -51,7 +51,7 @@ pub class GetCommand
     ModErrors.caught { Installer.selections(dir, root).each { |selection| previous << selection } }
     reaches = reach_lines(dir, root, previous, resolved)
     changed = Impact.new(dir, updated, @config_path).lines(previous, resolved)
-    File.write(manifest, text)
+    ModErrors.write(manifest, text)
     report(chosen, root, updated, resolved.map { |row| row[0] })
     unless reaches.empty?
       STDOUT.puts "what the change reaches:"

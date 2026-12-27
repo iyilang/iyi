@@ -70,6 +70,7 @@ def elf_type_of(kind : RelocKind, x86 : Bool) : Int64
     return 9_i64 if kind == RelocKind::X86GotPcRel
     return 10_i64 if kind == RelocKind::Abs32
     return 11_i64 if kind == RelocKind::X86Abs32S
+    return 22_i64 if kind == RelocKind::X86GotTpOff
     return 23_i64 if kind == RelocKind::X86TpOff32
     return 41_i64 if kind == RelocKind::X86GotPcRelX
     return 42_i64 if kind == RelocKind::X86RexGotPcRelX

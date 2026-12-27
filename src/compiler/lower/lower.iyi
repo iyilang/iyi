@@ -31,8 +31,9 @@ import compiler/syntax/ast::{Include, Extend}
 import compiler/syntax/ast::{ModuleHeader, UsingDecl}
 import compiler/syntax/ast::{SizeOf, TypeOf, AlignOf, InstanceSizeOf, InstanceAlignOf, OffsetOf}
 import compiler/types/types::{GenericClassInstanceType, TupleInstanceType}
+import compiler/semantic/constant_cycles::{ConstantCycles}
 import compiler/semantic/top_level::{NonGenericClassType}
-import compiler/lower/helpers::{build_string_constant}
+import compiler/lower/helpers::{build_string_constant, reads_untyped_local?}
 import compiler/lower/symbols::{emit_symbol_table, codegen_symbol}
 import compiler/lower/type_id::{LowerTypeIds}
 import compiler/ir/module::{Module}
@@ -50,17 +51,19 @@ import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/pending::{refuse_port, pending_visit_node}
-import compiler/lower/call::{codegen_call_node, codegen_lib_fun_pointer, codegen_pointerof_read_instance_var, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression, reads_untyped_local?}
+import compiler/lower/call::{codegen_call_node, codegen_lib_fun_pointer, codegen_pointerof_read_instance_var, codegen_responds_to, responds_to_value, declare_lib_var, folded_size_of?, folded_layout_of?, folded_instance_layout_of?, static_is_a, struct_address, visit_address, lower_untyped_expression}
 import compiler/lower/block::{branch_to_phi, lower_yield}
 import compiler/lower/ensure::{lower_exception_handler, execute_ensures_until, set_ensure_exception_handler}
 import compiler/lower/fun::{block_ended?, declared_or_defined_fun, function_attributes, target_def_fun, clear_fun_emission_done}
 import compiler/ir/verifier::{verify_function}
 import compiler/lower/primitives::{iyi_gc_arena?}
-import compiler/lower/primitives::{raise_cast_failed, primitive_name}
+import compiler/lower/helpers::{primitive_name}
+import compiler/lower/primitives::{raise_cast_failed}
 import compiler/lower/gc_table::{define_gc_layouts}
 import compiler/lower/proc::{lower_proc_literal}
 import compiler/lower/closure::{allocate_closure}
 import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/reach_proof::{ReachCells}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/semantic/spawn_placement::{SpawnAnalysis, SpawnTarget, spawn_call?, spawn_retarget}
 import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, clear_value_holes, downcast, match_type_id, mixed_union_type?, pointer_of_value, to_lhs, to_rhs, type_id_of_value, type_id_value, union_temp, upcast}
@@ -81,7 +84,7 @@ import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/c_abi::{c_signature}
 import compiler/lower/fun::{c_result, codegen_fun, return_indirect}
-import compiler/lower/preempt::{back_edge, finish_preemption, pool_reached?, preempt_on?}
+import compiler/lower/preempt::{back_edge, chaos?, finish_preemption, pool_reached?, preempt_on?}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{VoidType}
 import compiler/types/indirection::{TypeIndirection}
@@ -159,6 +162,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   # Hosted marks the constants code that runs reads once the program is typed (semantic.cr:78); a declaration
   # initialises only those (codegen_path_assign).
   analysed.mark_reached_constants
+  ConstantCycles.new(analysed).mark
   OwnerTables.reset
   low = Lowerer.new(m, typer, analysed)
   low.held_to_hosted = held_to_hosted
@@ -173,7 +177,7 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
     low.stubbed_defs = emitted
   end
   low.body_visitor = CoreBody.new
-  low.spawn_analysis = spawns || SpawnAnalysis.analyse(analysed, root)
+  low.spawn_analysis = spawns || SpawnAnalysis.analyse(analysed, root, ReachCells.new)
   i32 = m.types.int32
   ptr = m.types.ptr(0)
 
@@ -201,6 +205,10 @@ pub def codegen_program(root : ASTNode, analysed : MainVisitor, typer : LowerTyp
   entry_type = m.types.func([i32, ptr] of IrType, ret_ir)
 
   fn = low.begin_main_function(main_function_name(analysed), entry_type, true)
+  low.main_body = root
+  low.main_fun = fn
+  # Hosted codegen.cr:405-410: the main thread is no pool worker, but the chaos scheduler runs every task on it.
+  low.current_context.iyi_preempt = chaos?(low) && preempt_on?(low)
   low.current_context.var_unions = analysed.var_unions
   low.current_context.nil_resets = analysed.nil_resets
   fn.linkage = Linkage::Internal
@@ -1405,20 +1413,7 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     low.last = nil
     return
   end
-  if widening_read?(read_type.as(Type), v.type)
-    held = v.already_loaded ? v.pointer : to_lhs(low, v.pointer, v.type)
-    low.last = upcast(low, held, v.type, read_type.as(Type))
-    return
-  end
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
-end
-
-# Hosted iyi_widening_read?: the slot is narrower than the read, as where a `defer` reads a variable whose name a block's own
-# assignment has (hosted gives the cleanup every type assigned to the name, `[{1, 2}].each { |(a, v)| }` included).
-private def widening_read?(read : Type, slot : Type) : Bool
-  return false if read == slot || slot.is_a?(UnionType) || slot.is_a?(VirtualType) || slot.is_a?(VirtualMetaclassType)
-  return false unless read.is_a?(UnionType) || read.is_a?(VirtualType) || read.is_a?(VirtualMetaclassType)
-  slot.implements?(read)
 end
 
 # The hosted `codegen_assign` for a class variable target with a type (codegen.cr:1543-1556): the value is evaluated

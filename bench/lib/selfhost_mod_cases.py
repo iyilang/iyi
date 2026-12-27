@@ -116,18 +116,21 @@ def run(program, name, root):
     for key in ("IYI_PRIVATE", "IYI_NOPROXY", "IYI_NOSUMDB"):
         whole.pop(key, None)
     whole.update(env)
-    whole = {key: value.replace("@/", root + "/") if key.startswith("IYI_") else value for key, value in whole.items()}
+    # A URL's path begins with `/`, before a drive too.
+    placed = {"IYI_PROXY": root if root.startswith("/") else "/" + root}
+    whole = {key: value.replace("@/", placed.get(key, root) + "/") if key.startswith("IYI_") else value for key, value in whole.items()}
     ran = subprocess.run([program] + args, cwd=root + "/app", env=whole, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=300)
     left = []
     for at, dirs, names in os.walk(root):
+        at = at.replace(os.sep, "/")
         if at.startswith(root + "/proxy") or (at.startswith(cache) and not at.startswith((cache + "/mod", cache + "/sumdb"))):
             continue
         for file in names:
             path = os.path.join(at, file)
             data = b"" if os.path.islink(path) or file.endswith(".lock") else open(path, "rb").read()
-            left.append("%s %s" % (path[len(root):], hashlib.sha256(data).hexdigest()[:12]))
-        left += [os.path.join(at, empty)[len(root):] + "/" for empty in dirs if not os.listdir(os.path.join(at, empty))]
-    text = ran.stdout.decode(errors="replace").replace(root, "@")
+            left.append("%s %s" % (path.replace(os.sep, "/")[len(root):], hashlib.sha256(data).hexdigest()[:12]))
+        left += ["%s/%s/" % (at[len(root):], empty) for empty in dirs if not os.listdir(os.path.join(at, empty))]
+    text = ran.stdout.decode(errors="replace").replace("\r\n", "\n").replace(root, "@").replace(root.replace("/", os.sep), "@")
     # A name made for one run.
     pick = lambda said: re.sub(r"(fetch|module|download)-[A-Za-z0-9_.-]+", r"\1-TMP", said)
     return pick(text) + "status %d\n" % ran.returncode, sorted(set(pick(line) for line in left))
@@ -140,6 +143,8 @@ def main():
     parser.add_argument("--work", required=True)
     parser.add_argument("--only", action="append")
     asked = parser.parse_args()
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    asked.hosted, asked.port = os.path.abspath(asked.hosted), os.path.abspath(asked.port)
     names = asked.only or list(CASES)
     unknown = [name for name in names if name not in CASES]
     if unknown:
@@ -148,7 +153,7 @@ def main():
     differ = 0
     for name in names:
         # One place for both, for a path's length shows in what is said of it.
-        root = os.path.realpath(asked.work) + "/mod"
+        root = os.path.realpath(asked.work).replace(os.sep, "/") + "/mod"
         hosted, port = run(asked.hosted, name, root), run(asked.port, name, root)
         if hosted == port:
             continue

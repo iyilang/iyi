@@ -58,6 +58,8 @@ pub enum XOp
   LoadTp
   # gpr <- uses[0] + the local-exec offset of sym (lea with the TPOFF32 relocation)
   LeaTpOff
+  # gpr <- the offset of sym, another object's thread-local, from the thread pointer: the GOT entry that holds it
+  LoadGotTpOff
   # dst <- [uses[0] + imm]; size bits; signed extends into 64, else zero-extends; fp loads movss or movsd
   Load
   # [uses[1] + imm] <- uses[0]; size bits

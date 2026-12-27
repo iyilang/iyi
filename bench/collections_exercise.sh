@@ -650,7 +650,7 @@ prove_fails "a table hash that counts the order" ordered_hash hash.iyi \
 
 prove_fails "== is identity again" identity_eq hash.iyi \
   "hash: equal pairs in another order are equal" \
-  '/^  def ==(other : Hash(K, V)) : Bool$/,/^  end$/d'
+  '/^  def ==(other : Hash(L, W)) : Bool forall L, W$/,/^  end$/d'
 
 # 3. A string hashed as it was before #212: FNV-1a from a fixed start, which
 #    every key the exercise builds to collide under it then shares. `String#hash`

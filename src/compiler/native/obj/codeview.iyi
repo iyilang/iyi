@@ -1,0 +1,59 @@
+module compiler/native/obj/codeview
+
+# The names and lines of an object's functions as Microsoft's linker reads them (`.debug$S`), from which it writes the
+# program database a backtrace reads: what the own PE linker writes there itself (pdb.iyi), with a relocation for each
+# function's place.
+
+import compiler/native/emit::{SectionWriter, to_bytes}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, RelocKind, Section, SectionKind}
+import compiler/native/obj/pdb::{pdb_cstring, pdb_line_blocks, pdb_pad4, pdb_symbol_record, PdbFunction}
+
+# Adds the section to a COFF object that has functions with names.
+pub def add_codeview(obj : ObjectFile) : Nil
+  return if obj.format != ObjFormat::Coff || obj.debug_funcs.empty?
+  w = SectionWriter.new
+  w.put_le(4_i64, 4) # C13 line information
+  symbols = SectionWriter.new
+  lines = SectionWriter.new
+  files = [] of String
+  known = Hash(String, Int32).new
+  obj.debug_funcs.each do |func|
+    rows = func.rows.map do |row|
+      name = obj.debug_files[row.file]
+      index = known[name]?
+      if index.nil?
+        index = files.size
+        files << name
+        known[name] = index
+      end
+      {row.offset.to_i64, index, row.line}
+    end
+    placed = PdbFunction.new(func.display_name, 0, 0_i64, obj.symbols[func.symbol].size, rows, func.symbol)
+    pdb_symbol_record(symbols, placed)
+    next if rows.empty?
+    body = SectionWriter.new
+    pdb_line_blocks(body, placed)
+    codeview_part(lines, 0xf2_i64, body)
+  end
+  codeview_part(w, 0xf1_i64, symbols)
+  w.append(lines.bytes, lines.relocs)
+  names = SectionWriter.new
+  names.put_le(0_i64, 1)
+  checks = SectionWriter.new
+  files.each do |name|
+    checks.put_le(names.offset, 4)
+    checks.put_le(0_i64, 4) # no checksum
+    pdb_cstring(names, name)
+  end
+  codeview_part(w, 0xf4_i64, checks)
+  codeview_part(w, 0xf3_i64, names)
+  obj.sections << Section.new(".debug$S", SectionKind::Other, 4, to_bytes(w.bytes), w.offset, w.relocs)
+  nil
+end
+
+def codeview_part(sink : SectionWriter, kind : Int64, body : SectionWriter) : Nil
+  sink.put_le(kind, 4)
+  sink.put_le(body.offset, 4)
+  sink.append(body.bytes, body.relocs)
+  pdb_pad4(sink)
+end

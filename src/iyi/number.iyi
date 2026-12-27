@@ -249,9 +249,8 @@ end
 
 struct UInt32
   def hash : Int32
-    wide = 0_u64
-    pointerof(wide).as(Pointer(UInt32)).value = self
-    (wide.unsafe_shr(1) ^ (wide & 1_u64)).unsafe_to_i32
+    value = self
+    pointerof(value).as(Pointer(Int32)).value
   end
 end
 
@@ -260,18 +259,20 @@ end
     def hash : Int32
       value = self
       halves = pointerof(value).as(Pointer(UInt64))
-      mix = halves.value ^ (halves + 1).value
-      ((mix ^ mix.unsafe_shr(32)) & 2147483647_u64).unsafe_to_i32
+      return halves.value.hash if (halves + 1).value == 0_u64
+      return halves.value.unsafe_to_i64.hash if (halves + 1).value == 18446744073709551615_u64 && halves.value > 9223372036854775807_u64
+      (halves.value ^ (halves + 1).value).hash
     end
   end
 {% end %}
 
 # A 64-bit signed integer, the literal `1_i64`.
 struct Int64
-  # The halves mixed, as `UInt64`'s are: at `Object#hash`, the type, every key
-  # of a `Hash(Int64, V)` went to one slot, and two million took minutes.
+  # An `Int32`'s own, or the halves mixed as `UInt64`'s are: at `Object#hash`
+  # every key of a `Hash(Int64, V)` had one slot, two million took minutes.
   def hash : Int32
-    unsafe_to_u64.hash
+    low = unsafe_to_u64.unsafe_to_i32
+    low.to_i64 == self ? low : unsafe_to_u64.hash
   end
 
   def //(other : Int64) : Int64

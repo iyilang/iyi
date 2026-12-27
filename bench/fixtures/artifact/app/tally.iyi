@@ -1,0 +1,41 @@
+# Module state a consumer's parallel tasks reach through functions whose bodies stay here.
+module app/tally
+
+LIMITS = ["a", "b"]
+SAFE   = "fixed"
+
+pub class Tally
+  @@seen = [] of String
+  @@sums = {} of String => Int32
+
+  def self.add(name : String) : Int32
+    keep(name)
+    @@seen.size
+  end
+
+  def self.keep(name : String) : Nil
+    @@seen << name
+    nil
+  end
+
+  def self.sum(name : String) : Int32
+    @@sums[name] = 1
+    @@sums.size
+  end
+
+  def self.limit : Int32
+    LIMITS.size
+  end
+
+  def self.plain(x : Int32) : Int32
+    x + SAFE.size
+  end
+
+  def through : Int32
+    Tally.add("t")
+  end
+end
+
+pub def count(name : String) : Int32
+  Tally.add(name)
+end

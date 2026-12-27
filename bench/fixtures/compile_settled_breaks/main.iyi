@@ -76,7 +76,7 @@ end
 
 puts left_with(1, "a"), left_as(1, "a"), one_statement(1, "a")
 
-# A local the callee sets on one path only, read in a block of its own that yields nothing.
+# A local the callee sets on one path only, read in a block of its own.
 def seen_on(n : Int32, &) : Int32
   i = 0
   while i < n
@@ -86,60 +86,39 @@ def seen_on(n : Int32, &) : Int32
     end
     times(1) do |a|
       puts seen.inspect
-      a
+      yield a
     end
-    yield i
   end
   i
 end
 
-# The block's own locals: one it writes as another type in a block of its own, one it sets on one path only.
-def own_locals(k : Int32) : Int32
-  wide : Int32 | String = 1
+def callee_locals(k : Int32) : Int32
+  wide : Int32 | String = 0
   once((wide; 3)) do |g|
-    x = 1
-    pairs(3) do |n|
-      x = "own"
-      n
-    end
-    puts x.inspect
-    if k == 1
-      set = 5
-    end
-    pairs(1) do |n|
-      puts set.inspect
-      n
-    end
-    seen_on(3) do |n|
-      puts wide.inspect
-      n
-    end
+    puts seen_on(3) { |n| n }
     wide = "wide"
-    g
+    k
   end
 end
 
-# A declared local written in a loop, in a block of its own.
-def in_a_loop : Int32
-  wide : Int32 | String = 1
-  once((wide; 3)) do |g|
-    held : Int32 | String = 0
-    i = 0
-    while i < 2
-      i += 1
-      puts held.inspect
-      pairs(1) do |n|
-        held = "looped"
-        n
-      end
+puts callee_locals(1), callee_locals(2)
+
+# Two loops of blocks around a swap, and a local the outer one gives what the swap left: each pass of the inner one reads it
+# with every type it is given, whatever an earlier typing of the block kept.
+def last_of(rows : Array(Array(Int32))) : Nil
+  best : Int32? = nil
+  spare : Int32? = 9
+  last = nil
+  rows.each do |row|
+    row.each do |v|
+      puts "last #{last.inspect} v #{v}"
+      best, spare = spare, best
     end
-    puts held.inspect
-    wide = "wide"
-    g
+    last = best
   end
 end
 
-puts own_locals(1), own_locals(2), in_a_loop
+last_of([[1], [2, 3], [4]])
 
 # Locals a block declares with a type, the block taken by a restricted parameter and yielded to from a block of the callee's
 # own, beside a declared local the block writes.
@@ -185,97 +164,6 @@ def declared_in_blocks(title : String) : Int32
 end
 
 puts declared_in_blocks("t")
-
-# A block's own local, and one of that name the code around the block declares after it.
-def named_alike(k : Int32) : Int32
-  wide : Int32 | String = 1
-  once((wide; 3)) do |g|
-    once(1) do |n|
-      name = 2
-      puts name.inspect
-      n
-    end
-    name : Held = nil
-    puts name.inspect
-    wide = "wide"
-    g
-  end
-end
-
-def named_in_a_list(k : Int32) : Int32
-  wide : Int32 | String = 1
-  once(1) do |n|
-    name : Int32 = k
-    puts name, wide.inspect
-    n
-  end
-  name : String = "later"
-  puts name, wide.inspect
-  wide = "wide"
-  k
-end
-
-def named_in_a_loop(k : Int32) : Int32
-  held = nil
-  i = 0
-  while i < 2
-    i += 1
-    puts held.inspect
-    once(1) do |n|
-      name : Int32 = k
-      puts name, held.inspect
-      n
-    end
-    name : Held = nil
-    puts name.inspect
-    held = i == 1 ? "one" : i
-  end
-  i
-end
-
-def named_in_a_block(k : Int32) : Int32
-  seen : Held = nil
-  pairs(2) do |g|
-    pairs(1) do |n|
-      name : Held = k
-      name = "inner" if n == 2
-      puts name.inspect, seen.inspect
-      n
-    end
-    name : Int32 = g
-    puts name
-    seen = g == 1 ? "seen" : g
-    g
-  end
-end
-
-def named_in_a_branch(k : Int32, held : Held) : Int32
-  wide : Int32 | String = 1
-  once(1) do |g|
-    wide = "wide"
-    left = nil
-    if k == 1
-      given = once(2) do |m|
-        inner = once((held = nil; m)) do |n|
-          name : Held = k
-          name = 1
-          left = 2.5
-          n
-        end
-        inner
-      end
-      puts given.inspect, held.inspect
-    else
-      name : Int32 = k
-      puts name
-    end
-    puts left.inspect
-    g
-  end
-end
-
-puts named_in_a_block(3), named_in_a_branch(1, "a"), named_in_a_branch(2, "a")
-puts named_alike(1), named_in_a_list(4), named_in_a_loop(5)
 
 # A local the blocks of three calls deep write, each call the same def given one more: the call typed to bind `T` is typed in a
 # scope of its own, whose instances write to its tables and not to the program's.
@@ -358,3 +246,122 @@ def left_for_a_closure(k : Int32, held : Held) : Int32
 end
 
 puts left_for_a_closure(1, "a")
+
+# A block's own locals set on one path only, read in a block of its own whose write widens a variable of the def.
+def set_on_one_path(k : Int32) : Int32
+  wide = 1
+  once(3) do |g|
+    if k == 1
+      set = 5
+      txt = "abc"
+    end
+    pairs(2) do |n|
+      puts set.inspect, wide.inspect, txt.inspect
+      wide = "s"
+      n
+    end
+    g
+  end
+end
+
+puts set_on_one_path(1), set_on_one_path(2)
+
+def late_in_a_loop(k : Int32) : Nil
+  held : Int32 | String = 1
+  f = -> { held }
+  [1, 2].each do |a|
+    if a == k
+      late = "x"
+    end
+    [1].each { |b| puts late.inspect, held.inspect }
+    held = "h"
+  end
+  puts f.call
+end
+
+late_in_a_loop(1)
+late_in_a_loop(2)
+late_in_a_loop(3)
+
+# The body of a block ends with no type for a variable (a jump taken for the one it has there): the next pass over the block
+# starts with what the block came with, not with what a statement in the middle of the body wrote.
+def left_untyped(k : Int32) : Nil
+  c = "s"
+  d : String? = nil
+  [1, 2].each do |q|
+    [3, 4].each do |e|
+      puts d.inspect
+    end
+    t = c
+    c = d
+    d = t
+    break if d.is_a?(String)
+  end
+  puts c.inspect, d.inspect
+end
+
+left_untyped(1)
+
+def left_untyped_number(k : Int32) : Nil
+  c = 7
+  d : Int32? = nil
+  once(1) do |q|
+    once(2) do |e|
+      puts typeof(d), d.inspect
+      e
+    end
+    c, d = d, c
+    next q if d.is_a?(Int32)
+    k
+  end
+  puts c.inspect, d.inspect
+end
+
+left_untyped_number(1)
+
+abstract class Tone
+  abstract def hue : String
+end
+
+class Warm < Tone
+  def hue : String
+    "warm"
+  end
+end
+
+def shade(tone : Nil) : String
+  "none"
+end
+
+def shade(tone : Tone) : String
+  tone.hue
+end
+
+def left_untyped_overload(k : Int32) : Nil
+  c = Warm.new
+  d : Warm? = nil
+  [1, 2].each do |q|
+    [1].each { |e| puts shade(d) }
+    c, d = d, c
+    break if d.is_a?(Warm)
+  end
+end
+
+left_untyped_overload(1)
+
+# A block in a block reads what the outer one writes after it.
+def swapped_inside : Nil
+  a : Int32? = 1
+  b : Int32? = nil
+  d = nil
+  [1, 2].each do |q|
+    [1, 2].each do |z|
+      puts d.inspect
+      b, a = a, b
+    end
+    d = a
+  end
+  puts d.inspect
+end
+
+swapped_inside

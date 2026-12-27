@@ -321,6 +321,8 @@ pub class TypeIntersect
       return TypeQueries.virtual_type(t2)
     end
     return t1 if base.implements?(t2)
+    # Hosted's instance implements what its generic does, the generic it descends from included (GenericInstanceType#implements?).
+    return t1 if base.is_a?(GenericInstanceType) && t2.is_a?(GenericClassType) && !instance_and_generic(program, base, t2).nil?
     # Hosted type_intersect.cr 200 `type2.module?`, an uninstantiated generic module (`Named`) included.
     # A trait is a module (hosted TraitType < NonGenericModuleType): the subclasses that implement it meet it.
     if module_like?(t2) || t2.is_a?(GenericModuleType) || t2.is_a?(GenericTraitType)

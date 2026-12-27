@@ -278,6 +278,19 @@ pub def collect_before_native : Nil
   {% end %}
 end
 
+# Gives what is garbage back to the system, for a process that waits and may wait long. The first collection finds it, and its
+# sweep empties the arenas that the second lets go; the pages the last sweep keeps for the next allocation go as well.
+pub def return_memory : Nil
+  {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
+    2.times do
+      clear_dead_stack
+      IyiMark.collect
+      IyiMark.sweep
+    end
+    IyiMark.trim_idle
+  {% end %}
+end
+
 # Runs one collection now, unless the heap is small (CollectorGrowth::SMALL_HEAP). The compile calls it where a large
 # part of the heap has just become garbage: the budget of the next collection is a percentage of what survived the last
 # one, and the last one ran while that part still lived.

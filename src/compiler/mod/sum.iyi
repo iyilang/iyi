@@ -4,7 +4,7 @@ import std/file
 import std/dir::{Dir}
 import std/text
 import std/digest::{SHA1, SHA256}
-import compiler/mod/modfile::{mod_fail}
+import compiler/mod/modfile::{mod_fail, ModErrors}
 import compiler/mod/resolver::{Selection}
 import compiler/mod/cache::{ModCache}
 import compiler/mod/sumdb::{SumDBTransport}
@@ -178,7 +178,7 @@ pub class Sum
     Sum.parse(sum_path, keys, hashes)
     lines = [] of String
     keys.each_with_index { |key, index| lines << "#{key} #{hashes[index]}\n" unless dropped.includes?(key) }
-    File.write(sum_path, lines.sorted.join)
+    ModErrors.write(sum_path, lines.sorted.join)
   end
 
   def self.wanted_keys(keep : Array(Selection), manifests : Array(Selection)) : Set(String)

@@ -252,10 +252,11 @@ pub class BlockFlow
   getter reads : Array(Tuple(ClosuredMeta, Int32))
   # The hints' epoch it was typed in (ClosuredHints#epoch).
   getter epoch : Int32 = ClosuredHints.active.epoch
+  # The tables its typing wrote locals to, of the block's own names and then of the names in `yield_entry`, each with its
+  # place among them (MainVisitor#written_tables_hold?).
+  getter written : Array(Tuple(Int32, LocalTable)) = [] of Tuple(Int32, LocalTable)
   # What the block's `return`s gave the def it is written in.
   property returned : Array(Type?)? = nil
-  # Where a write to each of `names`, and to each name of the blocks its yields run, was kept (MainVisitor#written_tables).
-  property tables : Array(LocalTable) = [] of LocalTable
   # The block as written, whose nodes every typing of it shares (MainVisitor#typed_since?).
   property block : Block? = nil
 
@@ -333,6 +334,11 @@ pub class InstanceTable
 
   def each_value(& : DefInstance ->) : Nil
     @instances.each { |instance| yield instance if instance }
+  end
+
+  # Forgets the instances that typed a call on a generic class over the instances the class had then.
+  def forget_late : Nil
+    @instances.each_with_index { |instance, place| @instances[place] = nil if instance && instance.late_noted }
   end
 
   def delete(key : String) : Nil
@@ -726,6 +732,8 @@ pub class ProbeCollect
   # The refusal strict mode would raise in the probe being typed, and whether it is put off (LateInstances.defer?).
   @first : String? = nil
   @first_deferred : Bool = false
+  # Where the program is wrong by it.
+  @first_place : Location? = nil
   # The number of the probe being typed, or of the last one typed, and whether one raised.
   getter number : Int32 = -1
   property raised : Bool = false
@@ -734,6 +742,11 @@ pub class ProbeCollect
   # The probes that did not type, in order: what each said, and whether it is put off.
   getter messages : Array(String) = [] of String
   getter deferrals : Array(Bool) = [] of Bool
+  getter places : Array(Location?) = [] of Location?
+  # The number each of them has among the statements typed.
+  getter numbers : Array(Int32) = [] of Int32
+  # The statements that typed a call on a generic class, over the instances it had then (LateInstances).
+  getter late : Array(Int32) = [] of Int32
   # The instances (by key) whose typing met a refusal, with the first. Hosted keeps an instance its error left, so a later
   # probe that calls it reads its declared return type, or no type when it declares none, and is told nothing
   # (told_instance?). A refusal met after its probe's first is one hosted never reached: the next probe that calls the
@@ -759,6 +772,7 @@ pub class ProbeCollect
     @number = number
     @first = nil
     @first_deferred = false
+    @first_place = nil
     @pending_keys.clear
     @pending_marks.clear
     @pending_refusals.clear
@@ -771,6 +785,7 @@ pub class ProbeCollect
     @unsure = true if refusal.unsure
     @first = refusal.reason
     @first_deferred = deferred
+    @first_place = refusal.origin.node.location
     @told.add(refusal.origin.object_id)
     nil
   end
@@ -780,6 +795,7 @@ pub class ProbeCollect
     return nil if missing.nil? || !@first.nil?
     @unsure = true if unsure
     @first = missing
+    @first_place = at
     @told_names << at unless at.nil?
     # The instance that wrote the name failed with it, and the probe tells it.
     if met = @probe_failures.find { |refusal| refusal.reason == missing }
@@ -856,6 +872,8 @@ pub class ProbeCollect
     if said = @first
       @messages << said
       @deferrals << @first_deferred
+      @places << @first_place
+      @numbers << @number
       @first = nil
     end
   end
@@ -894,9 +912,10 @@ pub class SpeculationLedger
   # pass that took one is being typed again with neither reuse (visit(Expressions)).
   property stale_hits : Int32 = 0
   property fresh : Bool = false
-
-  # How many times a declaration of a local was typed (DeclaredLocal#met).
-  property declared_clock : Int32 = 0
+  # The defs one of whose locals took a second type, by object id, and whether one of the code outside a def did: only there can
+  # a pass have left a read with another type than the local has (LocalFlow).
+  getter widened : Set(UInt64) = Set(UInt64).new
+  property widened_top : Bool = false
 
   # No recursive frame: what was typed read no type that may still grow.
   SETTLED = 2147483647
@@ -955,7 +974,7 @@ pub class BlockOwner
   # the yielding method's receiver (hosted: `method ::f` for a block passed to `[1].each` in `f`).
   getter return_owner : Type?
   # Storage belongs to the block, including writes from its nested blocks.
-  property local_storage : LocalStorage
+  getter local_storage : LocalStorage
   # Break flow joins the caller only after every yield has been typed.
   property exits : Array(LocalTable)
   # The types the first `yield` to type the block gave its parameters (MainVisitor#yields_widened?).
@@ -1043,10 +1062,6 @@ pub class DeclaredLocal
   # The refusal count when a write first took `assigned` past `flow` in the pass typing the declaration, -1 before:
   # hosted typed every statement before that write with what the local held there, and reported what failed.
   property widened_at : Int32
-  # When it was last met (SpeculationLedger#declared_clock), and whether the pass now typing its scope has met it. One an earlier
-  # pass left is no local yet: a block before it writes a local of its own by that name (MainVisitor#forget_declared).
-  property met : Int32 = 0
-  property live : Bool = true
 
   def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
     @flow = nil
@@ -1071,8 +1086,6 @@ pub class DeclaredSettle
   property passes : Int32
   # SpeculationLedger#stale_hits when this pass started, and #fresh before the list started settling.
   property stale_mark : Int32 = 0
-  # SpeculationLedger#declared_clock when the first pass started.
-  property declared_mark : Int32 = 0
   property fresh_before : Bool = false
   # ClosuredHints#read_log's size when this pass started, and whether the list's passes settle closured reads too.
   property closured_mark : Int32 = 0
@@ -1162,7 +1175,15 @@ pub class RebindFrame
   end
 
   def rebound?(name : String) : Bool
-    return true if @all
+    @all || assigned?(name)
+  end
+
+  def rebinds? : Bool
+    @all || @names_bits != 0_u64
+  end
+
+  # Whether *name* itself was bound anew, not every variable by a loop or a call with a block.
+  def assigned?(name : String) : Bool
     return false if (@names_bits & LocalTable.name_bit(name)) == 0_u64
     (names = @names) ? names.includes?(name) : false
   end
@@ -1265,12 +1286,9 @@ pub class TypeFilters
     return truthy(name) if filters.nil?
     spec = TypeFilterSpec.new("truthy")
     nf = filters.as(TypeFilters).dup
-    if pf = and_spec(nf.pos[name]?, spec)
-      nf.pos[name] = pf
-    end
-    if negf = and_spec(nf.neg[name]?, TypeFilter.negate(spec))
-      nf.neg[name] = negf
-    end
+    # What the value says of *name* it says of what the variable held before (`x = x.is_a?(A)`).
+    nf.pos[name] = spec
+    nf.neg[name] = TypeFilter.negate(spec)
     nf
   end
 
@@ -1622,6 +1640,8 @@ pub class MainVisitor < TypeNodeHost
   # The break values of each block's call, and the def and return list each block is written in.
   property block_breaks : NodeMap(Array(Type?)) = NodeMap(Array(Type?)).new
   property block_owners : NodeMap(BlockOwner) = NodeMap(BlockOwner).new
+  # The branches and loop bodies the test before them never lets run (note_ruled_out).
+  property ruled_out : NodeMap(Bool) = NodeMap(Bool).new
   # Hosted MainVisitor#with_scope (main_visitor.cr:61, 1324): the type of the `with <scope> yield` whose block is being
   # typed, or the one of the block this block is written in. A receiverless call there is looked up in it first.
   property with_scope : Type? = nil
@@ -1701,6 +1721,10 @@ pub class MainVisitor < TypeNodeHost
   # with why a read of their value is refused: hosted reads their slot, which holds that type, as the flow's. A
   # `typeof` and the `class` of a variable of one type read nothing, so they stay. An assignment ends it.
   property misread_vars : Hash(String, String) = Hash(String, String).new
+  # What the slot of each may hold: a flow that holds it all reads it right (an `if` whose other branch adds the rest).
+  @misread_held : LocalTable = LocalTable.new
+  # The handler that noted it, which begins without it when a pass types it again.
+  @misread_from : Hash(String, UInt64) = Hash(String, UInt64).new
   @misread_class_ok : UInt64 = 0_u64
   property handler_inside_ensure : Bool = false
   property handler_inside_defer : Bool = false
@@ -1715,6 +1739,7 @@ pub class MainVisitor < TypeNodeHost
   # an array or hash literal with elements and no `of`, whose expansion types its element type with one) put another hash
   # in its place, and the writes that follow them are lost to the flow after the handler. The first one of the cleanup
   # notes the flow here; the writes of the cleanup that follow it are what hosted drops (see `hosted_drops_cleanup_write`).
+  # A `while` types its condition and body on the hash it finds, and puts another in its place where it ends.
   def note_cleanup_swap : Nil
     writes = @handler_writes.last?
     return if writes.nil?
@@ -1732,6 +1757,29 @@ pub class MainVisitor < TypeNodeHost
   def note_cleanup_renewal : Nil
     if swap = open_cleanup
       @vars.each { |name, _| swap.renewed.add(name) }
+    end
+    nil
+  end
+
+  # A pass over a loop of a cleanup is typed again: what the pass before noted of *swap* is taken back, *writes* being what the
+  # cleanup had written before the loop.
+  private def restart_cleanup_swap(swap : CleanupSwap, writes : Set(String)) : Nil
+    swap.vars = nil
+    swap.writes = nil
+    swap.later = Set(String).new
+    if held = @handler_writes.last?
+      since = [] of String
+      held.each { |name| since << name unless writes.includes?(name) }
+      since.each { |name| held.delete(name) }
+    end
+    nil
+  end
+
+  # Records a write to the handlers it is in; one in a cleanup that has put another flow in place is one hosted drops.
+  private def note_handler_write(writes : Set(String), name : String) : Nil
+    writes.add(name)
+    if (swap = @cleanup_swaps[writes.object_id]?) && swap.vars
+      swap.later.add(name)
     end
     nil
   end
@@ -1786,18 +1834,18 @@ pub class MainVisitor < TypeNodeHost
     writes.each do |name|
       next unless before_body.has_key?(name)
       actual = after_cleanup[name]?
-      expected = swapped.includes?(name) ? held[name]? : after_body[name]?
+      expected = swapped.includes?(name) || swap.renewed.includes?(name) ? held[name]? : after_body[name]?
       next if actual.nil? || expected.nil? || expected == actual
-      if swapped.includes?(name)
+      if swapped.includes?(name) && swap.later.includes?(name)
         # Hosted stores the write after the construct into a slot typed by the variable the construct left, and faults or
         # stores it where the flow's type says: the cleanup's code is not defined.
-        refuse(node, "variable '#{name}' is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: its code stores the later write as #{expected.to_s} where the variable holds #{actual.to_s}, which faults or writes outside the slot")
+        refuse(node, "variable '#{name}' is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: its code stores the later write as #{expected.to_s} where the variable holds #{actual.to_s}, which faults or writes outside the slot. Let a def answer the new value and write it once: `defer #{name} = after(#{name})`")
         return kept
       end
       kept[name] = expected
-      unless @program.type_merge(expected, actual) == expected
-        @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type"
-      end
+      @misread_held[name] = actual
+      @misread_from[name] = node.object_id
+      @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type"
     end
     kept
   end
@@ -1807,18 +1855,20 @@ pub class MainVisitor < TypeNodeHost
   # not hold (`v = 2.5; [1].each { defer [2].each { v = nil } }; puts typeof(v)` prints Float64, the variable holds a Nil).
   # The port types the flow as hosted does; a read of the variable's value there reads the slot as the flow's type, as
   # hosted does, which is refused (misread_vars), and a `typeof` is not.
-  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable, after_body : LocalTable) : Nil
+  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable) : Nil
     swap.block_writes.each do |name, type|
       next unless before_body.has_key?(name)
-      flow = after_body[name]?
-      next if flow.nil? || @program.type_merge(flow, type) == flow
+      flow = @vars[name]?
+      next if flow.nil?
+      @misread_held[name] = type
+      @misread_from[name] = node.object_id
       @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup runs a block that wrote it as #{type.full_name}, which hosted leaves out of the flow: it holds #{flow.full_name} there, and hosted reads the slot, which holds the block's value, as that type"
     end
     nil
   end
 
   def handler_assign(name : String, type : Type) : Nil
-    @handler_writes.each { |writes| writes.add(name) }
+    @handler_writes.each { |writes| note_handler_write(writes, name) }
     unless @handler_vars.empty?
       vars = @handler_vars.last
       note_settle_entry(vars, name)
@@ -1861,6 +1911,55 @@ pub class MainVisitor < TypeNodeHost
     end
     @rebind_frames << frame
     frame
+  end
+
+  # The last `&&` or `||` whose right side assigned something, and its variables where it went through that side.
+  @through_node : If? = nil
+  @through_vars : LocalTable = LocalTable.new
+
+  # What the left side of a `&&` (of a `||`: *negative*) says of its variables where the right side ran too. Of one the right
+  # side assigned it tested the value held before (`x.nil? && (x = compute)`): that variable is of the type the right side
+  # left it (*after*), and not of what it held where the right side did not run, which the merge of both joins to it. Hosted
+  # keeps the test, and the branch reads the new value as the old one's type, or as none.
+  def unassigned_filters(filters : TypeFilters?, right : ASTNode, frame : RebindFrame, negative : Bool, after : LocalTable) : TypeFilters?
+    return filters if filters.nil?
+    sides = filters.as(TypeFilters)
+    tested = negative ? sides.neg : sides.pos
+    gone = [] of String
+    tested.each_key { |name| gone << name if frame.assigned?(name) || (frame.all && assigns_local?(right, name)) }
+    return filters if gone.empty?
+    kept = tested.reject { |name, _| gone.includes?(name) }
+    # With no type the filter leaves none: where the test rules the value out, `x = x.inspect` gives x none.
+    gone.each { |name| kept[name] = TypeFilterSpec.new("is_a", after[name]?) }
+    negative ? TypeFilters.new(sides.pos, kept) : TypeFilters.new(kept, sides.neg)
+  end
+
+  # The variables where the `&&` (`||`) *node* went through its *right* side to the end. *after* are those the right side
+  # leaves; one that is a `&&` itself (`x.nil? && (n > 1 && (x = compute))`) has joined to them those of its own short way
+  # out, which this way did not take.
+  def through_right(node : If, right : ASTNode, frame : RebindFrame, after : LocalTable) : LocalTable
+    return after unless frame.rebinds?
+    while true
+      if right.is_a?(Expressions) && !right.as(Expressions).expressions.empty?
+        right = right.as(Expressions).expressions.last
+      elsif (right.is_a?(And) || right.is_a?(Or)) && (expanded = @expansions[right]?)
+        right = expanded
+      else
+        break
+      end
+    end
+    vars = after.dup
+    if (inner = @through_node) && inner.object_id == right.object_id && inner.from_and == node.from_and
+      vars = @through_vars
+    end
+    @through_node = node
+    @through_vars = vars
+  end
+
+  def assigns_local?(node : ASTNode, name : String) : Bool
+    scan = AssignedLocalScan.new(name)
+    node.accept(scan)
+    scan.found
   end
 
   def needs_type_filters? : Bool
@@ -1949,6 +2048,7 @@ pub class MainVisitor < TypeNodeHost
     end
     @literal_expander = LiteralExpander.new(@program.normalizer)
     @program.macro_fields = ->(type : Type) : Proc(Array(MacroInstanceVarFact))? { MacroBindings.fields_lookup(type) }
+    @program.macro_pointers = ->(type : Type) : Bool { MacroBindings.pointers?(type) }
     # The generated `new` methods are completed before any body is typed: the
     # declarations pass has recorded the expansions, and this consumes them. It returns
     # at once when the program's shape has not changed since its last run.
@@ -2354,7 +2454,7 @@ pub class MainVisitor < TypeNodeHost
   # (`T` is Int32 in Cell(T)'s def for `class Fixed < Cell(Int32)`). Nil when the receiver is that class's instance.
   def inherited_body_instance(owner : Type?) : GenericInstanceType?
     if cd = body_def
-      if defining = @program.def_owner(cd)
+      if defining = @program.written_owner(cd)
         return ArgRestriction.defining_instance(defining, owner)
       end
     end
@@ -2390,7 +2490,7 @@ pub class MainVisitor < TypeNodeHost
   def current_trait_instance(owner : Type?) : GenericTraitInstanceType?
     return nil if owner.nil?
     if cd = body_def
-      if defining = @program.def_owner(cd)
+      if defining = @program.written_owner(cd)
         if defining.is_a?(GenericTraitType)
           return trait_instance(owner.as(Type), defining, Set(String).new)
         end
@@ -2409,7 +2509,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if owner.nil?
     cd = body_def
     return nil if cd.nil?
-    defining = @program.def_owner(cd.as(Def))
+    defining = @program.written_owner(cd.as(Def))
     return nil unless defining.is_a?(TraitType)
     return nil if defining.is_a?(GenericTraitType)
     answers = Hash(String, Type).new
@@ -2472,7 +2572,7 @@ pub class MainVisitor < TypeNodeHost
   def current_module_instance(owner : Type?) : GenericModuleInstanceType?
     return nil if owner.nil?
     if cd = body_def
-      if defining = @program.def_owner(cd)
+      if defining = @program.written_owner(cd)
         if defining.is_a?(GenericModuleType)
           extended = ArgRestriction.extended_instance(owner.as(Type), defining)
           return extended.as(GenericModuleInstanceType) if extended.is_a?(GenericModuleInstanceType)
@@ -3413,17 +3513,23 @@ pub class MainVisitor < TypeNodeHost
     if node.values.size == 1 && (node.targets.any? { |target| target.is_a?(Splat) } || @program.normalizer.has_flag?("strict_multi_assign"))
       value = node.values[0]
       value.accept(self)
-      # A splat between two targets checks the size first and raises an IndexError, which this prelude has not.
+      # Hosted's sentences here, "undefined constant ::IndexError" and "must be an Indexable, not Array(Int32)", name what
+      # iyi has not; the port says the rule instead (SPEC.md II.1a, "What a parameter does not take").
       splat_at = node.targets.index { |target| target.is_a?(Splat) }
       if splat_at && splat_at > 0 && splat_at < node.targets.size - 1 && !@program.types.has_key?("IndexError")
-        return refuse(node, ErrorSites.at_place(nil, "undefined constant ::IndexError"))
+        return refuse(value, splat_target_rule(node.targets[splat_at], value))
       end
       # Hosted cleanup_transformer.cr transform(MultiAssign): a value whose elements are named from its end is Indexable.
       if (given = child_type(value)) && !given.is_a?(NoReturnType) && !TypeRestrictions.parent_instantiates?(given, @program.types["Indexable"], 0)
-        cleanup_refuse(value, "right-hand side of one-to-many assignment must be an Indexable, not #{shown_name(given)}")
+        cleanup_refuse(value, splat_target_rule(node.targets[splat_at || 0], value))
       end
     end
     expand_literal(node)
+  end
+
+  private def splat_target_rule(target : ASTNode, value : ASTNode) : String
+    given = child_type(value)
+    "`#{target}` takes what is left of several values, as in `x, *y = 1, 2, 3`: one value#{given ? " (#{shown_name(given)})" : ""} is not taken apart, so read its parts by index"
   end
 
   # iyi: an annotation is a sibling of the def it annotates, not an expression.
@@ -4172,7 +4278,9 @@ pub class MainVisitor < TypeNodeHost
         @vars[node.name] = t
       end
       if reason = @misread_vars[node.name]?
-        if @typeof_nest == 0 && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
+        held = @misread_held[node.name]?
+        read_right = !held.nil? && @program.type_merge(t, held) == t
+        if @typeof_nest == 0 && !read_right && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
           return refuse(node, reason)
         end
       end
@@ -5208,7 +5316,7 @@ pub class MainVisitor < TypeNodeHost
         # Hosted declares an instance variable only from a written type or a guess (type_guess_visitor.cr): no guess
         # reads this assignment's value (a call through a bare generic's name), so hosted refuses it.
         if mod_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(mod_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
-          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, mod_type))
+          return refuse(node, untyped_variable(ivar_node, "instance variable", ivar_node.name, mod_type))
         end
         if ivar = mod_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
@@ -5233,7 +5341,7 @@ pub class MainVisitor < TypeNodeHost
       elsif target_type.is_a?(GenericClassInstanceType)
         gen_type = target_type.as(GenericClassInstanceType)
         if gen_type.lookup_instance_var?(ivar_node.name).nil? && (uninferable_ivar?(gen_type, ivar_node.name) || InlineMacroLedger.def_hidden_assign?(node))
-          return refuse(node, untyped_variable(node, "instance variable", ivar_node.name, gen_type))
+          return refuse(node, untyped_variable(ivar_node, "instance variable", ivar_node.name, gen_type))
         end
         if ivar = gen_type.lookup_instance_var?(ivar_node.name)
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
@@ -5273,7 +5381,7 @@ pub class MainVisitor < TypeNodeHost
           # reads (`@@n += 1` in a subclass's body), where hosted reads the statement: not one inside an `if`, a loop, a `case`,
           # a block or a proc.
           if @scope.nil? && @body_cvar_assigns.includes?(node.object_id) && mod_type.class_vars[cvar_node.name]?.nil? && @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}")
-            return refuse(node, untyped_variable(node, "class variable", cvar_node.name, mod_type))
+            return refuse(node, untyped_variable(cvar_node, "class variable", cvar_node.name, mod_type))
           end
           val_type = assign_autocast(node.value, val_type, cvar.type, node)
           return false if val_type.nil?
@@ -5285,7 +5393,7 @@ pub class MainVisitor < TypeNodeHost
           # Hosted declares a class variable only from a written type or a guess (class_vars_initializer_visitor.cr
           # 95-97, lookup_class_var): no guess reads this value, so hosted refuses the assignment.
           if @program.uninferable_class_vars.includes?("#{mod_type.full_name} #{cvar_node.name}") || InlineMacroLedger.def_hidden_assign?(node)
-            return refuse(node, untyped_variable(node, "class variable", cvar_node.name, mod_type))
+            return refuse(node, untyped_variable(cvar_node, "class variable", cvar_node.name, mod_type))
           end
           # Only a statement of the body is an initializer: the value of an assignment in a def (`@@a = a`) is read where
           # the def runs, with its own locals.
@@ -5317,7 +5425,7 @@ pub class MainVisitor < TypeNodeHost
   def restrict_default_value(node : Assign, restriction : ASTNode, val_type : Type) : Type?
     definition = @current_def
     return val_type if definition.nil? || val_type.is_a?(NoReturnType)
-    defining = @program.def_owner(definition)
+    defining = @program.written_owner(definition)
     return val_type if defining.nil?
     bound = Hash(String, Type).new
     if free = @def_free_types[definition]?
@@ -5441,12 +5549,27 @@ pub class MainVisitor < TypeNodeHost
     end
     note_settle_entry(unions, name)
     if previous = unions[name]?
-      unions[name] = @program.type_merge(previous, type)
+      merged = @program.type_merge(previous, type)
+      unions[name] = merged
+      note_widened if merged.object_id != previous.object_id
     else
       unions[name] = type
     end
     unless ClosuredHints.active.pointers.empty?
       ClosuredHints.active.pointer_write(pointer_group(name), unions[name], @program)
+    end
+    nil
+  end
+
+  # A local of the body being typed took a second type (SpeculationLedger#widened).
+  private def note_widened : Nil
+    if owner = @current_def
+      @speculation.widened.add(owner.object_id)
+      if around = @literal_enclosing
+        @speculation.widened.add(around.object_id)
+      end
+    else
+      @speculation.widened_top = true
     end
     nil
   end
@@ -5523,23 +5646,10 @@ pub class MainVisitor < TypeNodeHost
   # The written type of local `name` in the storage being typed (hosted MetaVar#freeze_type), routed as
   # merge_var_union routes the storage.
   def declared_local(name : String) : DeclaredLocal?
-    owner = @var_owners[name]?
-    found = (owner ? owner.declared : @var_declared)[name]?
-    return nil if found.nil? || !found.live
-    found
-  end
-
-  # The entry the declaration *node* of the local *name* has, met in this pass or in an earlier one.
-  def declared_here(name : String, node : ASTNode) : DeclaredLocal?
-    owner = @var_owners[name]?
-    found = (owner ? owner.declared : @var_declared)[name]?
-    found && found.node.object_id == node.object_id ? found : nil
-  end
-
-  # A pass over statements begins: what an earlier pass over them declared, the declarations met since *mark*, is not declared yet.
-  def forget_declared(mark : Int32) : Nil
-    @var_declared.each { |name, declared| declared.live = false if declared.met >= mark }
-    nil
+    if owner = @var_owners[name]?
+      return owner.declared[name]?
+    end
+    @var_declared[name]?
   end
 
   # The local *name* is assigned *value*, which has no type: its reads report why. The type it had before does not
@@ -5556,23 +5666,19 @@ pub class MainVisitor < TypeNodeHost
   # Hosted visit(TypeDeclaration) and visit(UninitializedVar) record the written type on the MetaVar; typing the
   # same declaration again (a loop's next pass, a block's next yield) keeps the entry, as hosted visits it once.
   def declare_local(name : String, node : ASTNode, type : Type, assigned : Type?, site : ASTNode?) : Nil
-    owner = @var_owners[name]?
-    declared = owner ? owner.declared : @var_declared
-    clock = @speculation.declared_clock
-    @speculation.declared_clock = clock + 1
-    if existing = declared_here(name, node)
-      # The list it settles in now may be another than when it was met before: it is logged again.
-      existing.flow = nil unless existing.live
-      existing.met = clock
-      existing.live = true
-      if written = assigned
-        existing.assigned = (before = existing.assigned) ? @program.type_merge(before, written) : written
+    if existing = declared_local(name)
+      if existing.node.object_id == node.object_id
+        if written = assigned
+          existing.assigned = (before = existing.assigned) ? @program.type_merge(before, written) : written
+        end
+        return nil
       end
-      return nil
     end
-    made = DeclaredLocal.new(type, node, assigned, site)
-    made.met = clock
-    declared[name] = made
+    declared = @var_declared
+    if owner = @var_owners[name]?
+      declared = owner.declared
+    end
+    declared[name] = DeclaredLocal.new(type, node, assigned, site)
     nil
   end
 
@@ -5588,12 +5694,13 @@ pub class MainVisitor < TypeNodeHost
   # a local written before, cannot be declared ("variable 'x' already declared"). The declaration typed again is not
   # another one.
   def local_already_declared?(name : String, node : ASTNode) : Bool
-    owner = @var_owners[name]?
-    if existing = (owner ? owner.declared : @var_declared)[name]?
-      return false if existing.node.object_id == node.object_id
-      return true if existing.live
+    if existing = declared_local(name)
+      return existing.node.object_id != node.object_id
     end
-    unions = owner ? owner.unions : @var_unions
+    unions = @var_unions
+    if owner = @var_owners[name]?
+      unions = owner.unions
+    end
     @vars.has_key?(name) || unions.has_key?(name) || @untyped_locals.has_key?(name)
   end
 
@@ -5948,7 +6055,7 @@ pub class MainVisitor < TypeNodeHost
         # Typed again (a loop's next pass, a block's next yield, a settling pass of visit(Expressions)), the
         # declaration's reads start from every value written to the local so far, as hosted's MetaVar holds them.
         flow = stored
-        if existing = declared_here(v.name, node)
+        if (existing = declared_local(v.name)) && existing.node.object_id == node.object_id
           if before = existing.assigned
             flow = merge_flow(before, stored)
           end
@@ -6454,7 +6561,7 @@ pub class MainVisitor < TypeNodeHost
       return found
     end
     cd = body_def
-    defining = cd ? @program.def_owner(cd) : nil
+    defining = cd ? @program.written_owner(cd) : nil
     defining.is_a?(GenericTraitType) ? trait_instance(owner, defining, Set(String).new) : nil
   end
 
@@ -6600,7 +6707,6 @@ pub class MainVisitor < TypeNodeHost
           if i == settle_from && settle.nil?
             started = DeclaredSettle.new(@vars.dup, @untyped_locals.dup, @unreachable, @flow_dead, dead_here, cut_here, @dead_depth, @inert_depth, @refusals.size, @speculation.entries.size, @declared_log.size, @settle_undo.size)
             started.stale_mark = @speculation.stale_hits
-            started.declared_mark = @speculation.declared_clock
             started.fresh_before = @speculation.fresh
             started.closured = closured_from >= 0
             started.in_place = in_place_from >= 0
@@ -6702,7 +6808,6 @@ pub class MainVisitor < TypeNodeHost
           pass.stale_mark = @speculation.stale_hits
           @speculation.depth = @speculation.depth + 1
           ClosuredHints.active.truncate_log(pass.closured_mark) if pass.closured
-          forget_declared(pass.declared_mark)
           i = settle_from
           next
         end
@@ -6778,22 +6883,32 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  private def definition_probe?(statement : ASTNode) : Bool
+    statement.is_a?(If) && statement.as(If).iyi_definition_probe
+  end
+
   # Types the definition probes *statements* start with, and returns how many there are. Collected probes are typed in a task:
   # one that raises (what the type system refuses on its own) ends the task, is kept as that probe's error, and the next one
   # is typed by a visitor that holds nothing of it, so every probe is typed in this run however many do not type.
   def type_probes(statements : Array(ASTNode)) : Int32
     count = 0
     while count < statements.size
-      probe = statements[count]
-      break unless probe.is_a?(If) && probe.as(If).iyi_definition_probe
+      break unless definition_probe?(statements[count])
       count += 1
     end
-    collect = @probe_collect
-    if collect.nil? || @total
+    if @probe_collect.nil? || @total
       type_probes_from(statements, 0, count)
-      return count
+    else
+      type_apart(statements, 0, count)
     end
-    from = 0
+    count
+  end
+
+  # Types the *statements* from *from* on, up to *count*, in tasks a raise ends (ProbeCollect): definition probes, and in a
+  # survey the program's own code (lower/survey).
+  def type_apart(statements : Array(ASTNode), from : Int32, count : Int32) : Nil
+    collect = @probe_collect
+    return if collect.nil?
     worker = self
     imports = @program.current_imports
     import_defs = @program.current_import_defs
@@ -6811,7 +6926,7 @@ pub class MainVisitor < TypeNodeHost
       @program.current_import_defs = import_defs
       worker = after_raised_probe
     end
-    count
+    nil
   end
 
   def type_probes_from(statements : Array(ASTNode), from : Int32, count : Int32) : Nil
@@ -6823,8 +6938,13 @@ pub class MainVisitor < TypeNodeHost
       saved_ntf = @needs_type_filters
       @vars = @vars.dup
       @needs_type_filters = 0
-      @in_definition_probe = true
-      @reach_probing = true
+      statement = statements[i]
+      probing = definition_probe?(statement)
+      @in_definition_probe = probing
+      @reach_probing = probing
+      imports = @program.current_imports
+      import_defs = @program.current_import_defs
+      enter_file_scope(statement) unless probing
       enter_frame(nil)
       @told_name_met = false
       LateInstances.begin_root
@@ -6834,14 +6954,17 @@ pub class MainVisitor < TypeNodeHost
         @total = true
         @program.probing = true
       end
-      statements[i].accept(self)
+      statement.accept(self)
       if live = collect
         @total = false
         @program.probing = false
         live.end_probe(@program.take_probe_missing, @program.probe_missing_at, unsure_now?)
+        live.late << i if LateInstances.defer?
       end
       @in_definition_probe = false
       @reach_probing = false
+      @program.current_imports = imports
+      @program.current_import_defs = import_defs
       @vars = saved_vars
       @needs_type_filters = saved_ntf
       i += 1
@@ -7115,6 +7238,16 @@ pub class MainVisitor < TypeNodeHost
     flow
   end
 
+  # Notes whether the test before *arm*, the branch of an `if` or the body of a `while`, leaves one of its variables no type.
+  def note_ruled_out(arm : ASTNode, ruled_out : Bool) : Nil
+    if ruled_out
+      @ruled_out[arm] = true
+    elsif !@ruled_out.empty?
+      @ruled_out.delete(arm)
+    end
+    nil
+  end
+
   # Applies a TypeFilters map to @vars for the current branch.
   def filter_vars(filters : TypeFilters?) : Nil
     return nil if filters.nil?
@@ -7154,6 +7287,10 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
+    unless @misread_vars.empty?
+      told = @misread_vars.keys.select { |name| @misread_from[name]? == node.object_id }
+      told.each { |name| @misread_vars.delete(name) }
+    end
     before_body = @vars.dup
     handler_vars = @vars.dup
     @handler_vars << handler_vars
@@ -7203,12 +7340,12 @@ pub class MainVisitor < TypeNodeHost
       @vars = after_body
       unless tail_handler?(node)
         dropped = hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
-        hosted_cleanup_block_write(node, swap, before_body, after_body)
         swap.renewed.each do |name|
           if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
             @vars[name] = type
           end
         end
+        hosted_cleanup_block_write(node, swap, before_body)
         if outer = open_cleanup
           swap.renewed.each { |name| outer.renewed.add(name) }
         end
@@ -7498,6 +7635,7 @@ pub class MainVisitor < TypeNodeHost
     cleanup_mark = @cleanup_renewed.size
     filter_vars(cond_type_filters)
     then_dead = @narrowed_out
+    note_ruled_out(node.then, then_dead)
     then_frame = open_branch_frame(cond_type_filters, false)
     node.then = splice_def_body(node.then)
     # Hosted cleanup_transformer.cr:2481-2537: the branch a condition the cleanup knows never takes is not walked.
@@ -7530,6 +7668,7 @@ pub class MainVisitor < TypeNodeHost
     @cleanup_entries = cleanup_entries
     filter_vars(TypeFilters.invert(cond_type_filters))
     else_dead = @narrowed_out
+    note_ruled_out(node.else, else_dead)
     else_frame = open_branch_frame(cond_type_filters, true)
     node.else = splice_def_body(node.else)
     else_mark = @dead_refusal_nodes.size
@@ -7547,14 +7686,23 @@ pub class MainVisitor < TypeNodeHost
     else_type_filters = @type_filters
     else_unreachable = @unreachable
 
-    # The names the then branch has, asked before the merge is written into its table.
+    # The names the then branch has and what the two sides leave the variables the left one tested, asked before the merge is
+    # written into the branch's table.
     then_names = needs_type_filters? && node.from_and ? then_vars.keys : [] of String
+    left_filters = cond_type_filters
+    if needs_type_filters?
+      if node.from_and
+        left_filters = unassigned_filters(cond_type_filters, node.then, then_frame, false, through_right(node, node.then, then_frame, then_vars))
+      elsif node.from_or
+        left_filters = unassigned_filters(cond_type_filters, node.else, else_frame, true, through_right(node, node.else, else_frame, else_vars))
+      end
+    end
     merge_if_vars(cond_vars, then_vars, else_vars, then_untyped, else_untyped, then_unreachable && no_value?(node.then), else_unreachable && no_value?(node.else), then_frame, else_frame)
 
     @type_filters = nil
     if needs_type_filters?
       if node.from_and
-        and_filters = TypeFilters.and_filters(cond_type_filters, then_type_filters)
+        and_filters = TypeFilters.and_filters(left_filters, then_type_filters)
         then_names.each do |name|
           next if cond_vars.has_key?(name)
           and_filters = TypeFilters.and_filters(and_filters, TypeFilters.truthy(name))
@@ -7566,7 +7714,7 @@ pub class MainVisitor < TypeNodeHost
         end
         @type_filters = and_filters
       elsif node.from_or
-        @type_filters = TypeFilters.or_filters(cond_type_filters, else_type_filters)
+        @type_filters = TypeFilters.or_filters(left_filters, else_type_filters)
       end
     end
 
@@ -7996,7 +8144,11 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : While) : Bool
     note_cleanup_renewal
-    note_cleanup_swap
+    cleanup_swap = open_cleanup
+    cleanup_writes = Set(String).new
+    if cleanup_swap && (written = @handler_writes.last?)
+      written.each { |name| cleanup_writes.add(name) }
+    end
     note_rebind_all
     before_cond_vars_copy = @vars.dup
     before_cond_untyped = @untyped_locals.dup
@@ -8038,10 +8190,8 @@ pub class MainVisitor < TypeNodeHost
     yields_mark = (nodes = @current_yield_nodes) ? nodes.size : 0
     growth = NestGrowth.new
     endless : String? = nil
-    declared_mark = @speculation.declared_clock
     while pass < 32 && endless.nil?
       pass = pass + 1
-      forget_declared(declared_mark)
       @kept_unfalsy = false
       refusal_mark = @refusals.size
       entry_mark = @speculation.entries.size
@@ -8050,6 +8200,7 @@ pub class MainVisitor < TypeNodeHost
       pass_start_vars = @vars.dup
       head_vars = pass_start_vars
       @type_filters = nil
+      restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap
       renew_cleanup_entries
       @needs_type_filters = @needs_type_filters + 1
       node.cond.accept(self)
@@ -8060,6 +8211,7 @@ pub class MainVisitor < TypeNodeHost
       @narrowed_out = false
       filter_vars(cond_type_filters)
       body_dead = @narrowed_out
+      note_ruled_out(node.body, body_dead)
       @type_filters = nil
       @unreachable = false
       @while_break_vars.push([] of LocalTable)
@@ -8070,6 +8222,7 @@ pub class MainVisitor < TypeNodeHost
       @handler_direct_exit = false
       @dead_depth = @dead_depth + 1 if body_dead
       node.body.accept(self)
+      note_cleanup_swap if cleanup_swap
       body_unreachable = @unreachable
       @dead_depth = @dead_depth - 1 if body_dead
       @jump_whiles.pop
@@ -8790,7 +8943,6 @@ pub class MainVisitor < TypeNodeHost
       @nil_candidates = owner.local_storage.nil_candidates
       @nil_resets = owner.local_storage.nil_resets
       @var_declared = owner.local_storage.declared
-      forget_declared(0)
       if unpacked.any? { |name| @var_declared.has_key?(name) }
         @var_declared = @var_declared.dup
         unpacked.each { |name| @var_declared.delete(name) }
@@ -8928,7 +9080,6 @@ pub class MainVisitor < TypeNodeHost
     breaks_mark = (breaks = @break_types) ? breaks.size : 0
     returns_mark = (returned = @return_types) ? returned.size : 0
     closured_params(blk, blk.args)
-    declared_mark = @speculation.declared_clock
     accept_settled_body(blk.body)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
@@ -8966,13 +9117,14 @@ pub class MainVisitor < TypeNodeHost
     endless : String? = nil
     while revisit && (ctx = callee_context_vars) && passes < ctx.size * 4 + 4 && endless.nil?
       passes += 1
-      # The block starts with what its last visit did, not with the locals of its own that visit left: a block in it before one is
-      # written has a local of its own by that name.
-      blk_vars = entry_now.dup
       ctx.each do |name, before|
         base = passes <= SHRINKING_PASSES ? before : entry_now[name]? || before
         if after = @vars[name]?
           blk_vars[name] = @program.type_merge(base, after)
+        elsif !blk.declares?(name)
+          # The body's end leaves it no type (`break if d.is_a?(String)`): blk_vars, which the pass wrote to, holds what a
+          # statement before that gave it.
+          blk_vars[name] = base
         end
         @block_next_states.each do |state|
           if after = state[name]?
@@ -8980,6 +9132,9 @@ pub class MainVisitor < TypeNodeHost
           end
         end
       end
+      # The block's own locals are new in each pass, as in each call: one the pass before left here (a write in a `while`
+      # writes to blk_vars itself) would be read where nothing has set it yet, without the nil it holds there.
+      blk_vars.delete_places(blk_vars.places_where { |name| !block_entry.has_key?(name) && !ctx.has_key?(name) })
       blk.args.each do |arg|
         if arg_type = type_of?(arg)
           blk_vars[arg.name] = arg_type
@@ -9002,7 +9157,6 @@ pub class MainVisitor < TypeNodeHost
       truncate_returns(returns_mark)
       restore_blocks(held_blocks)
       truncate_yields(yields_mark)
-      forget_declared(declared_mark)
       accept_settled_body(blk.body)
       revisit = false
       ctx.each do |name, before|
@@ -9131,7 +9285,7 @@ pub class MainVisitor < TypeNodeHost
                   if free_names = cd.free_vars
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
-                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.def_owner(cd), @scope)
+                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.written_owner(cd), @scope)
                         return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")
                       end
                       @def_free_types[cd] = bound
@@ -9778,7 +9932,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if indexer.is_a?(Def)
       definition = indexer.as(Def)
-      defining = @program.def_owner(definition) || @current_type
+      defining = @program.written_owner(definition) || @current_type
       return Matches.new([Match.new(definition, arg_types, owner, defining, true)], true)
     end
     named_types : Array(NamedArgumentType)? = nil
@@ -10013,7 +10167,7 @@ pub class MainVisitor < TypeNodeHost
         old_imports = @program.current_imports
         old_defs = @program.current_import_defs
         old_type = @current_type
-        defining = @program.def_owner(definition) || mod
+        defining = @program.written_owner(definition) || mod
         @current_type = defining
         enter_file_scope(definition)
         match_owner = owner
@@ -10104,7 +10258,7 @@ pub class MainVisitor < TypeNodeHost
     end
     signature = CallSignature.new(name, arg_types, named_types, !call_node.block.nil?)
     defs.each do |definition|
-      defining = @program.def_owner(definition)
+      defining = @program.written_owner(definition)
       next if defining.nil?
       old_imports = @program.current_imports
       old_defs = @program.current_import_defs
@@ -10181,7 +10335,7 @@ pub class MainVisitor < TypeNodeHost
     # Hosted checks the names a call misses, adds or repeats before the number of arguments (call_error.cr:443-445).
     if named.nil? || named.empty? || call_named_types(call_node)
       if reason = CallError.named_arguments_message(compatible, args.size, call_named_types(call_node), written_named_types(call_node), written_count(call_node, args))
-        told_overloads(call_node, reason, OverloadsHint.new(call_node, name, diagnostic_type, candidates, args))
+        told_overloads(call_node, reason + CallError.empty_splat_rule(compatible, args.size), OverloadsHint.new(call_node, name, diagnostic_type, candidates, args))
         return nil
       end
     end
@@ -10190,7 +10344,7 @@ pub class MainVisitor < TypeNodeHost
       if wrong = CallError.wrong_number_for(method_name, args.size, compatible, candidates.size)
         hint = OverloadsHint.new(call_node, name, diagnostic_type, candidates, args)
         hint.count = true
-        told_overloads(call_node, wrong, hint)
+        told_overloads(call_node, wrong + CallError.empty_splat_rule(compatible, args.size), hint)
         return nil
       end
     end
@@ -10336,7 +10490,7 @@ pub class MainVisitor < TypeNodeHost
       # variables that its bare name leaves to the call (`Box.new(1, wide)`).
       free_bound = Hash(String, Type).new
       variables = d.free_vars
-      if generic = CallMatch.inferable_generic(@program, rec_type, @program.def_owner(d), d)
+      if generic = CallMatch.inferable_generic(@program, rec_type, @program.written_owner(d), d)
         variables = FreeBindings.merged_free(variables, generic.type_vars)
       end
       i = 0
@@ -10348,13 +10502,13 @@ pub class MainVisitor < TypeNodeHost
             # What the restriction binds before it fails is what the expected type is told by.
             told = free_bound.dup
             told_before = free_bound.dup
-            if defining = @program.def_owner(d)
+            if defining = @program.written_owner(d)
               ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, told)
             end
-            met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.def_owner(d), rec_type)
+            met = FreeBindings.bind(r, arg_t, free_names, free_bound, type_node_system(@program), @program.written_owner(d), rec_type)
             # A restriction the argument is no instance of binds nothing and says nothing: hosted asks what it leaves of the type.
             partly = false
-            if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.def_owner(d))
+            if met && (!r.is_a?(Path) || !told_before.empty?) && (defining = @program.written_owner(d))
               left = ArgRestriction.restrict_argument(ts, defining, r, arg_t, rec_type, free_names, r.is_a?(Path) ? told_before : free_bound.dup)
               if left.error.nil?
                 kept = left.type
@@ -10375,20 +10529,21 @@ pub class MainVisitor < TypeNodeHost
             next
           end
           if missing_name?(r, d)
-            left = CallMatch.restrict_by_parts(ts, (@program.def_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
-            if left.nil? || left.type.nil?
+            left = CallMatch.restrict_by_parts(ts, (@program.written_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
+            kept = left ? left.type : nil
+            if kept.nil? || (arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name)
               e_def << di
               e_key << keys[i]
               e_actual << arg_t
               e_expected << WrittenRestriction.new(@program, r.to_s)
-              e_extra << false
+              e_extra << !kept.nil?
             end
             i = i + 1
             next
           end
           exp_t = lookup_restriction_in_file(r, rec_type, d)
           # `self` in a generic module's def is told as the instance the receiver includes.
-          writer = @program.def_owner(d)
+          writer = @program.written_owner(d)
           if r.is_a?(Self) && (writer.is_a?(GenericModuleType) || writer.is_a?(GenericTraitType)) && (instance = ArgRestriction.ancestor_instance(rec_type, writer, Set(UInt64).new))
             exp_t = instance
           end
@@ -10407,7 +10562,10 @@ pub class MainVisitor < TypeNodeHost
             e_actual << arg_t
             # Hosted reads the restriction with lookup_type? (call_error.cr:967), which resolves an alias: `t : AB2`
             # of `alias AB2 = AB`, `alias AB = A | B` is named Ty, not AB2.
-            e_expected << @program.remove_alias(exp_t)
+            # A recursive alias stays (type_lookup.cr:169-176), and `Class` is told by its name, not as the class of any Object.
+            class_type = @program.types["Class"]
+            named_class = r.is_a?(Path) && r.names.size == 1 && r.names[0] == "Class" && exp_t == TypeQueries.virtual_type(class_type)
+            e_expected << (named_class ? class_type : @program.remove_alias_if_simple(exp_t))
             e_extra << (r.is_a?(Union) ? !union_keeps_none?(r.as(Union), arg_t, rec_type, d) : !ts.restrict(arg_t, exp_t).nil?)
           end
         end
@@ -10484,6 +10642,8 @@ pub class MainVisitor < TypeNodeHost
         reason = "to match a member of enum #{enums[0].to_s}.\n\n#{enum_member_hint(argument.as(SymbolLiteral).value, enums[0].as(EnumType))}"
       else
         reason = "to be #{expected_types_str}, not #{actual_type_str}"
+        # Two classes under one parent are shown as the parent: `B | C` for an `A` reads "to be A, not A".
+        reason += "\n\nThe parameter takes only the classes its overload names, and a value typed as their parent may be of another" if expected_types_str == actual_type_str
       end
       told_overloads(call_node, "expected argument #{found_key} to '#{method_disp}' #{reason}\n\n#{overloads_str}", hint)
     else
@@ -10530,20 +10690,24 @@ pub class MainVisitor < TypeNodeHost
   private def missing_name?(restriction : ASTNode, definition : Def) : Bool
     return false if restriction.is_a?(Path) || restriction.is_a?(Self)
     return true if writes_underscore?(restriction)
-    found = TypeLookup.new(type_node_system(@program).instances).lookup(@program.def_owner(definition) || @current_type, restriction)
+    found = TypeLookup.new(type_node_system(@program).instances).lookup(@program.written_owner(definition) || @current_type, restriction)
     found.is_a?(LookupError) && found.message.starts_with?("undefined constant ")
   end
 
   private def writes_underscore?(node : ASTNode) : Bool
     return node.as(Union).types.any? { |member| writes_underscore?(member) } if node.is_a?(Union)
     return node.as(Generic).type_vars.any? { |argument| writes_underscore?(argument) } if node.is_a?(Generic)
+    if node.is_a?(ProcNotation)
+      return true if (output = node.as(ProcNotation).output) && writes_underscore?(output)
+      return (inputs = node.as(ProcNotation).inputs) ? inputs.any? { |input| writes_underscore?(input) } : false
+    end
     node.is_a?(Underscore)
   end
 
   # What a refusal names a restriction by that holds a free variable (hosted compute_expected_type): the type it is with the
   # variables bound so far, else the restriction as it is written (`Set(U)`).
   private def written_restriction(restriction : ASTNode, definition : Def, rec_type : Type, free_names : Array(String), bound : Hash(String, Type)) : Type
-    owner : Type = @program.def_owner(definition) || rec_type
+    owner : Type = @program.written_owner(definition) || rec_type
     if owner.is_a?(ModuleType) && !FreeBindings.unbound?(restriction, free_names, bound)
       found = ArgRestriction.lookup_free(type_node_system(@program), owner.as(ModuleType), restriction, rec_type, bound)
       return found.as(Type) unless found.is_a?(LookupError)
@@ -10556,7 +10720,7 @@ pub class MainVisitor < TypeNodeHost
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
-    scope = @program.def_owner(definition) || @current_type
+    scope = @program.written_owner(definition) || @current_type
     taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
@@ -10571,7 +10735,7 @@ pub class MainVisitor < TypeNodeHost
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
-    scope = @program.def_owner(definition) || @current_type
+    scope = @program.written_owner(definition) || @current_type
     taken = ArgRestriction.restrict_alternatives(type_node_system(@program), scope, node, arg_t, receiver, Hash(String, Type).new)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
@@ -10586,7 +10750,7 @@ pub class MainVisitor < TypeNodeHost
     old_imports = @program.current_imports
     old_import_defs = @program.current_import_defs
     enter_file_scope(definition, true)
-    scope = @program.def_owner(definition) || @current_type
+    scope = @program.written_owner(definition) || @current_type
     taken = ArgRestriction.restrict_named(type_node_system(@program), scope, node, arg_t, allowed, receiver, CallMatch::NO_NAMES, Hash(String, Type).new, nil)
     @program.current_imports = old_imports
     @program.current_import_defs = old_import_defs
@@ -10603,7 +10767,7 @@ pub class MainVisitor < TypeNodeHost
     old_import_defs = @program.current_import_defs
     old_type = @current_type
     inherited : GenericInstanceType? = nil
-    if owner = @program.def_owner(definition)
+    if owner = @program.written_owner(definition)
       @current_type = owner
       inherited = ArgRestriction.defining_instance(owner, receiver)
     end
@@ -10615,7 +10779,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if result.nil?
       # In a trait's def an associated type is what the receiver's impl answers.
-      trait_def = (owner = @program.def_owner(definition)) ? owner.trait? : false
+      trait_def = (owner = @program.written_owner(definition)) ? owner.trait? : false
       result = trait_def ? lookup_def_return(node, receiver, definition) : lookup_under(node, receiver)
     end
     @current_type = old_type
@@ -11287,13 +11451,10 @@ pub class MainVisitor < TypeNodeHost
     return false unless flow.epoch == ClosuredHints.active.epoch && ClosuredHints.active.reads_current?(flow.reads)
     return false unless flow.storage.object_id == @var_unions.object_id || (@settle_depth > 0 && flow.names.empty?)
     return false unless block_entry_holds?(flow)
-    # A block typed again keeps its own storage, but may be typed in a scope that keeps the locals around it in other tables:
-    # a call typed to bind its def's free variable is typed in one of its own. The writes made again are for those it knew.
-    tables = written_tables(flow.names, @var_owners, @var_unions, flow.yield_entry ? @current_call_block : nil)
-    return false unless tables.size == flow.tables.size
-    tables.each_with_index { |table, index| return false unless table.object_id == flow.tables[index].object_id }
+    tables = [] of Tuple(String, LocalTable)?
+    flow.names.each { |name| tables << {name, written_table(name, @var_owners, @var_unions)} }
     if recorded = flow.yield_entry
-      now = yield_entry(@current_call_block, @current_block_context_vars)
+      now = yield_entry(@current_call_block, @current_block_context_vars, tables)
       return false unless now.size == recorded.size
       i = 0
       while i < now.size
@@ -11306,27 +11467,22 @@ pub class MainVisitor < TypeNodeHost
         i = i + 1
       end
     end
+    written_tables_hold?(flow, tables)
+  end
+
+  # Whether the instance of *flow* would write where its locals are kept now. A call typed again gives its block a new owner with
+  # a storage of its own: the writes, made again, would go to the former one, and the block's locals had no type and not
+  # the nil they start with.
+  private def written_tables_hold?(flow : BlockFlow, now : Array(Tuple(String, LocalTable)?)) : Bool
+    flow.written.each do |place, table|
+      held = now[place]?
+      return false if held.nil? || held[1].object_id != table.object_id
+    end
     true
   end
 
-  # The table a write to each of *names* is kept in, in a scope whose own locals are in *storage*; then the same for the names
-  # of `call_block`, the block its yields run, in its writer's scope, and on up while that block yields too (yield_entry).
-  def written_tables(names : Array(String), owners : Hash(String, LocalStorage)?, storage : LocalTable, call_block : Block?) : Array(LocalTable)
-    tables = [] of LocalTable
-    names.each { |name| tables << written_table(name, owners, storage) }
-    blk = call_block
-    while b = blk
-      owner = @block_owners[b]?
-      break if owner.nil?
-      walk = BlockNames.new(self)
-      b.body.accept(walk)
-      walk.names.each { |name| tables << written_table(name, owner.var_owners, owner.local_storage.unions) }
-      blk = walk.yields ? owner.call_block : nil
-    end
-    tables
-  end
-
-  def written_table(name : String, owners : Hash(String, LocalStorage)?, storage : LocalTable) : LocalTable
+  # The table a write to local *name* goes to in a scope with these *owners* and its own locals in *storage*.
+  private def written_table(name : String, owners : Hash(String, LocalStorage)?, storage : LocalTable) : LocalTable
     if owners && (owner = owners[name]?)
       return owner.unions
     end
@@ -11335,28 +11491,34 @@ pub class MainVisitor < TypeNodeHost
 
   # What the names of `call_block`, the block a yield in the def being typed runs, hold in its writer's flow
   # `context`, in order; while that block yields too, the same for its own writer's block (BlockOwner#call_block).
-  def yield_entry(call_block : Block?, context : LocalTable?) : Array(Type?)
+  # *tables* gets each name with the table it is written to, nil where it has none.
+  def yield_entry(call_block : Block?, context : LocalTable?, tables : Array(Tuple(String, LocalTable)?)) : Array(Type?)
     entry = [] of Type?
     blk = call_block
     ctx = context
     while b = blk
       walk = BlockNames.new(self)
       b.body.accept(walk)
+      owner = @block_owners[b]?
       walk.names.each do |name|
         held : Type? = nil
         if vars = ctx
           held = vars[name]?
         end
         entry << held
+        tables << (owner.nil? ? nil : {name, written_table(name, owner.var_owners, owner.local_storage.unions)})
       end
       # What its yields left the parameters of a block they give more to is a part of what typing them did.
-      b.args.each { |arg| entry << type_of?(arg) }
+      b.args.each do |arg|
+        entry << type_of?(arg)
+        # A parameter the block assigns another type is a local it writes; one it only takes is not.
+        own = owner ? owner.local_storage.unions : nil
+        tables << (own && own[arg.name]? != type_of?(arg) ? {arg.name, own} : nil)
+      end
       blk = nil
-      if walk.yields
-        if owner = @block_owners[b]?
-          blk = owner.call_block
-          ctx = owner.context_vars
-        end
+      if walk.yields && owner
+        blk = owner.call_block
+        ctx = owner.context_vars
       end
     end
     entry
@@ -11420,7 +11582,7 @@ pub class MainVisitor < TypeNodeHost
     end
     # A write made while a cleanup is typed is the enclosing handler's (its body holds the cleanup's handler); the
     # flow after the cleanup's own handler keeps the body's variable, as hosted does.
-    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }
+    writes.each_with_index { |written, index| note_handler_write(written, name) unless inside_ensure && index == writes.size - 1 }
     unless vars.empty?
       handler = vars.last
       note_settle_entry(handler, name)
@@ -11433,8 +11595,9 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # `outer_block` and `outer_context` are the caller's block and its writer's flow, which the block's yields run.
-  def capture_block_flow(blk : Block, caller_vars : LocalTable, storage : LocalTable, ctx : LocalTable, outer_block : Block?, outer_context : LocalTable?, reads : Array(Tuple(ClosuredMeta, Int32)), untyped : Hash(String, String)) : BlockFlow
+  # `outer_block` and `outer_context` are the caller's block and its writer's flow, which the block's yields run; `owners`
+  # keeps the caller's locals that are not in its own `storage`.
+  def capture_block_flow(blk : Block, caller_vars : LocalTable, owners : Hash(String, LocalStorage), storage : LocalTable, ctx : LocalTable, outer_block : Block?, outer_context : LocalTable?, reads : Array(Tuple(ClosuredMeta, Int32)), untyped : Hash(String, String)) : BlockFlow
     walk = BlockNames.new(self)
     blk.body.accept(walk)
     entry = LocalTable.new
@@ -11453,7 +11616,13 @@ pub class MainVisitor < TypeNodeHost
     end
     scan = BlockWrites.new(self)
     blk.body.accept(scan)
-    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types, reads)
+    tables = [] of Tuple(String, LocalTable)?
+    walk.names.each { |name| tables << {name, written_table(name, owners, storage)} }
+    flow = BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context, tables) : nil, scan.types, reads)
+    tables.each_with_index do |local, place|
+      flow.written << {place, local[1]} if local && local[1].has_key?(local[0])
+    end
+    flow
   end
 
   # Makes again, journaled, the writes a reused instance's typing made in a pass thrown away (DefInstance#redo).
@@ -11465,10 +11634,8 @@ pub class MainVisitor < TypeNodeHost
       elsif types = write.types
         value = write.value.as(Type)
         now = types[write.name]?
-        # Journaled where it changes nothing too: the instance being typed around this one makes the write again from its own
-        # list, over a table that may not hold it then.
-        note_settle_entry(types, write.name)
         if now.nil? || now.as(Type) != value
+          note_settle_entry(types, write.name)
           types[write.name] = now ? @program.type_merge(now.as(Type), value) : value
         end
       elsif list = write.list
@@ -11596,7 +11763,7 @@ pub class MainVisitor < TypeNodeHost
     old_current_type = @current_type
     body_receiver = rec_type
     lookup_owner : Type = rec_type
-    if owner = @program.def_owner(target_def)
+    if owner = @program.written_owner(target_def)
       if owner.iyi_unit
         body_receiver = owner
         lookup_owner = owner
@@ -11899,6 +12066,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def type_method_body_in_file(target_def : Def, rec_type : Type, args : Array(ASTNode), block : Block?, site : ASTNode?, cache_key : String?, writer_type : ModuleType, call_node : Call?, retyping : Bool) : Type?
+    @program.typed_defs = @program.typed_defs + 1
     # The value of a lib's typedef is the self of the def it is the receiver of, whose names are those of the type it stands for.
     self_type = rec_type
     rec_type = rec_type.remove_typedef
@@ -11962,7 +12130,7 @@ pub class MainVisitor < TypeNodeHost
         # A class method that binds only some of the generic's type variables (`Pair.first(1)` for `def self.first(a : A)`
         # in `Pair(A, B)`) infers no instance, but hosted binds the variables its arguments name as the match's free
         # variables, and the body reads those.
-        if (defining = @program.def_owner(target_def)) && (generic = CallMatch.inferable_generic(@program, rec_type, defining, target_def))
+        if (defining = @program.written_owner(target_def)) && (generic = CallMatch.inferable_generic(@program, rec_type, defining, target_def))
           if partial = FreeBindings.of_def(target_def, call_arg_types, type_node_system(@program), generic.type_vars, nil, rec_type)
             unless partial.empty?
               bound = @def_free_types[target_def]? || Hash(String, Type).new
@@ -11980,7 +12148,7 @@ pub class MainVisitor < TypeNodeHost
     # instance names an instance, so only a path to a generic itself, directly or through aliases of paths, is one.
     if blk = block
       if (ba = target_def.block_arg) && (notation = ba.restriction.as?(ProcNotation))
-        if (inputs = notation.inputs) && (defining = @program.def_owner(target_def))
+        if (inputs = notation.inputs) && (defining = @program.written_owner(target_def))
           free_names = target_def.free_vars
           inputs.each do |input|
             if input.is_a?(Underscore)
@@ -12036,7 +12204,7 @@ pub class MainVisitor < TypeNodeHost
                   if output = notation.output
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
+                      unless FreeBindings.bind(output, captured_block_type.as(ProcInstanceType).return_type, free_names, bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
                         refuse(call_node || blk, "expected block to return #{block_output_name(output, bound)}, not #{captured_block_type.as(ProcInstanceType).return_type.to_s}")
                         return nil
                       end
@@ -12072,17 +12240,21 @@ pub class MainVisitor < TypeNodeHost
                   end
                 end
               else
-                # Hosted call.cr 1724-1731: a splat parameter takes the inputs the others leave as one tuple.
-                if blk.splat_index
+                block_body = blk.body
+                # Hosted call.cr 1724-1731: a splat parameter takes the inputs the others leave as one tuple. The proc still takes
+                # the inputs one by one, as its caller hands them over, and its body starts with the tuple (hosted makes the proc
+                # take the tuple, and the call of it is refused).
+                splat_names : Array(String)? = nil
+                if splat_index = blk.splat_index
                   if input_types.size < blk.args.size - 1
                     refuse(blk, "too many block parameters (given #{blk.args.size - 1}+, expected maximum #{input_types.size})")
                     return nil
                   end
-                  input_types = block_parameter_types(blk, input_types)
+                  splat_names = splat_input_names(blk, splat_index, input_types.size)
+                  block_body = splat_block_body(blk, splat_index, splat_names)
                 end
                 # Hosted call.cr 1758-1768, 1813-1860: a lone tuple input goes to several parameters. The proc takes the
                 # tuple, and its body starts with an assignment of each member to the parameter's name.
-                block_body = blk.body
                 tuple_name : String? = nil
                 if input_types.size == 1 && blk.args.size > 1 && blk.splat_index.nil? && (lone = input_types[0]).is_a?(TupleInstanceType)
                   members = lone.as(TupleInstanceType).tuple_types
@@ -12092,7 +12264,7 @@ pub class MainVisitor < TypeNodeHost
                   end
                   tuple_name = @program.normalizer.new_temp_var_name
                   block_body = unpacked_block_body(blk, tuple_name)
-                elsif blk.args.size > input_types.size
+                elsif splat_names.nil? && blk.args.size > input_types.size
                   refuse(call_node || blk, "wrong number of block parameters (given #{blk.args.size}, expected #{input_types.size})")
                   return nil
                 end
@@ -12103,11 +12275,22 @@ pub class MainVisitor < TypeNodeHost
                 saved_untyped = @untyped_locals
                 @vars = @vars.dup
                 @untyped_locals = saved_untyped.dup
+                # The parameters a tuple is taken apart into are the block's own, as the others are and as a yielded block's:
+                # hosted assigns them in the body, and the write went to the writer's variable of the name.
+                own_names = tuple_name || splat_names ? blk.args.map { |arg| arg.name } : [] of String
+                own_names += blk.unpacked_names
+                own_names.each do |name|
+                  @vars.delete(name)
+                  @untyped_locals.delete(name)
+                end
                 if tuple_name
                   @vars[tuple_name] = input_types[0]
                   input_types[0].as(TupleInstanceType).tuple_types.each_with_index do |member, index|
                     set_type(blk.args[index], member) if index < blk.args.size
                   end
+                elsif names = splat_names
+                  names.each_with_index { |name, index| @vars[name] = input_types[index] }
+                  block_parameter_types(blk, input_types).each_with_index { |type, index| set_type(blk.args[index], type) }
                 else
                   blk.args.each_with_index do |arg, index|
                     if index < input_types.size
@@ -12125,13 +12308,14 @@ pub class MainVisitor < TypeNodeHost
                 literal_args = [] of Arg
                 input_types.each_with_index do |input_type, index|
                   # A name of its own: `&.abs` calls its parameter `__arg0`, `__arg1` and so on through the file.
-                  name = tuple_name || (index < blk.args.size ? blk.args[index].name : @program.normalizer.new_temp_var_name)
+                  name = tuple_name || (splat_names ? splat_names[index] : index < blk.args.size ? blk.args[index].name : @program.normalizer.new_temp_var_name)
                   literal_arg = Arg.new(name)
                   set_type(literal_arg, input_type)
                   literal_args << literal_arg
                 end
                 literal_def = Def.new("->", literal_args, block_body).at(blk)
                 literal_def.captured_block = true
+                literal_def.unpacked = own_names unless own_names.empty?
                 # Hosted types a captured block as a proc literal (main_visitor.cr:1451-1457).
                 @literal_enclosing = @literal_enclosing || @current_def
                 @literal_def = literal_def
@@ -12159,15 +12343,17 @@ pub class MainVisitor < TypeNodeHost
                 @jump_block = nil
                 # The parameters are this proc's own, whatever variables of their names a block around it routes to its writer.
                 saved_proc_var_owners = @var_owners
-                if literal_args.any? { |arg| saved_proc_var_owners.has_key?(arg.name) }
+                if literal_args.any? { |arg| saved_proc_var_owners.has_key?(arg.name) } || own_names.any? { |name| saved_proc_var_owners.has_key?(name) }
                   @var_owners = saved_proc_var_owners.dup
                   literal_args.each { |arg| @var_owners.delete(arg.name) }
+                  own_names.each { |name| @var_owners.delete(name) }
                 end
                 @var_unions = LocalTable.new
                 @nil_candidates = Set(String).new
                 @nil_resets = Set(String).new
                 # Hosted visit(ProcLiteral) types the body with `@meta_vars.dup`.
                 @var_declared = @var_declared.dup
+                own_names.each { |name| @var_declared.delete(name) }
                 @jump_whiles = [] of While
                 @next_types = proc_nexts
                 @break_types = nil
@@ -12297,7 +12483,7 @@ pub class MainVisitor < TypeNodeHost
                     end
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
-                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
+                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
                         @def_free_types[target_def] = bound unless bound.empty?
                       elsif unbound_output
                         refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")
@@ -12305,11 +12491,17 @@ pub class MainVisitor < TypeNodeHost
                       # Hosted restricts the block's type by the output (call.cr 1424-1434) and refuses only when that
                       # leaves nothing: a block type no alternative of the output takes while a name of it stays unbound
                       # (`Int32` for `Array(R)?`) is refused with hosted's message. Anything the restriction matched
-                      # stands (`Array(Int32) | String` for `Array(R)?`, `Nil` for `R?`).
-                      if unbound_output && !output.is_a?(Path) && !bt.is_a?(NoReturnType) && FreeBindings.unbound?(output, free_names, bound)
-                        unless unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)
-                          refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")
-                        end
+                      # stands (`Array(Int32) | String` for `Array(R)?`, `Nil` for `R?`); a name that was bound does not
+                      # make the rest fit (`{Int32, Int32}` for `{R, String}`).
+                      if unbound_output && !output.is_a?(Path) && !bt.is_a?(NoReturnType)
+                        fits = if FreeBindings.unbound?(output, free_names, bound)
+                                 unbound_output_takes?(output, bt, free_names, bound, rec_type, target_def)
+                               else
+                                 writer = (@program.written_owner(target_def) || @current_type).as(ModuleType)
+                                 met = ArgRestriction.restrict_argument(type_node_system(@program), writer, output, bt, rec_type, free_names, bound.dup)
+                                 !met.type.nil? || !met.error.nil?
+                               end
+                        refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}") unless fits
                       end
                     end
                   else
@@ -12529,7 +12721,7 @@ pub class MainVisitor < TypeNodeHost
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, old_var_declared)
         @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # A local declared without a value is not in @vars until its first write, which may be the block's.
-        old_var_declared.each { |name, declared| writer_owners[name] = writer_storage if declared.live && !writer_owners.has_key?(name) }
+        old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # Nor is one the branch the block is written in narrowed out, which the block can write and the branch read after.
         old_untyped_locals.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         writer_owner = BlockOwner.new(@current_def, old_return_types, old_block_call, old_block_context_vars, old_yield_nodes, old_scope, writer_type, writer_owners, old_untyped_locals, saved_jump_proc, old_return_owner, @current_in_new, old_dead_depth, @reach_owner)
@@ -12539,15 +12731,10 @@ pub class MainVisitor < TypeNodeHost
         writer_owner.typedef_self = @typedef_self
         writer_owner.inert_depth = @inert_depth
         if @settle_depth > 0 && (former = @block_owners[blk]?)
-          # The instances the callee's own blocks were typed for, taken again as they are, leave the flows of this block's
-          # `break`s, and what it writes to its own locals and reads unset, where they left them before (start_breaks). Its
-          # declarations stay with those types: an instance taken over writes them before the block is met again, and a
-          # declaration typed again is the one it was (declare_local).
+          # The instances the callee's own blocks were typed for leave the flows of this block's `break`s there again, as its
+          # values (start_breaks).
           former.exits.truncate(0, 0)
           writer_owner.exits = former.exits
-          held_locals = former.local_storage
-          held_locals.unions.clear
-          writer_owner.local_storage = LocalStorage.new(held_locals.unions, Set(String).new, held_locals.nil_resets, held_locals.declared)
         end
         @block_owners[blk] = writer_owner
         enter_block_path(blk, target_def)
@@ -12605,7 +12792,7 @@ pub class MainVisitor < TypeNodeHost
           free_names = target_def.free_vars
           if (free_names.nil? || !FreeBindings.mentions?(written, free_names)) && lookup_declared?(written, rec_type).nil?
             # Hosted reads the restriction of a parameter the call leaves to its default as well.
-            missing = TypeLookup.new(type_node_system(@program).instances).lookup(@program.def_owner(target_def) || @current_type, written)
+            missing = TypeLookup.new(type_node_system(@program).instances).lookup(@program.written_owner(target_def) || @current_type, written)
             if missing.is_a?(LookupError) && missing.as(LookupError).message.starts_with?("undefined constant ")
               refuse(call_node || site || param, missing.as(LookupError).message)
             end
@@ -12948,9 +13135,8 @@ pub class MainVisitor < TypeNodeHost
           exit_owner.exits.each { |state| merge_block_exit(ctx_vars, state, blk, old_untyped_locals) }
         end
         if cache_key && !target_def.uses_block_arg?
-          block_flow = capture_block_flow(blk, old_vars, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
+          block_flow = capture_block_flow(blk, old_vars, old_var_owners, old_var_unions, ctx_vars, old_block_call, old_block_context_vars, ClosuredHints.active.reads_since(block_read_mark), old_untyped_locals)
           block_flow.returned = start.returned if old_return_types
-          block_flow.tables = written_tables(block_flow.names, old_var_owners, old_var_unions, block_flow.yield_entry ? old_block_call : nil)
           block_flow.block = blk
           if typed_owner = @block_owners[blk]?
             typed_owner.flow = block_flow
@@ -13411,7 +13597,7 @@ pub class MainVisitor < TypeNodeHost
       # The def the block is in is called there, and has no type yet: the call waits for the next pass.
       return @speculation.blanks == blanks
     end
-    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
+    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.to_s}")
       return false
     end
@@ -13458,6 +13644,25 @@ pub class MainVisitor < TypeNodeHost
       return lone.as(TupleInstanceType).tuple_types
     end
     inputs
+  end
+
+  # The names a kept block with a splat parameter gives its proc's inputs: the parameters' own, and one of its own for each
+  # input the splat takes.
+  def splat_input_names(blk : Block, splat_index : Int32, inputs : Int32) : Array(String)
+    packed = inputs - (blk.args.size - 1)
+    names = blk.args[0, splat_index].map { |arg| arg.name }
+    packed.times { |_| names << @program.normalizer.new_temp_var_name }
+    blk.args[splat_index + 1, blk.args.size - splat_index - 1].each { |arg| names << arg.name }
+    names
+  end
+
+  # The body of a kept block whose splat parameter takes the inputs in the variables *names* of its place as one tuple.
+  def splat_block_body(blk : Block, splat_index : Int32, names : Array(String)) : ASTNode
+    splat = blk.args[splat_index]
+    members = [] of ASTNode
+    names[splat_index, names.size - (blk.args.size - 1)].each { |name| members << Var.new(name).at(splat) }
+    whole = Assign.new(Var.new(splat.name).at(splat), TupleLiteral.new(members).at(splat)).at(splat)
+    Expressions.new([whole, blk.body] of ASTNode).at(blk.body)
   end
 
   # The body of a captured block whose parameters take the tuple in the variable *tuple_name* apart: an assignment of each
@@ -13842,6 +14047,10 @@ pub class MainVisitor < TypeNodeHost
                 else
                   "::#{definition.name}"
                 end
+    # A def expanded for a call's named arguments is named after them too, `double:a`: told as it is written.
+    if expanded = definition.name.index(':')
+      reference = reference[0, reference.size - definition.name.size + expanded]
+    end
     message = "method #{reference} must return #{mismatch_type_name(held)} but it is returning #{mismatch_type_name(members)}"
     unless extra.empty?
       message += "\n#{extra.map { |member| shown_name(member) }.join(" and ")} #{extra.size == 1 ? "is" : "are"} not in the declared type"
@@ -14076,7 +14285,7 @@ pub class MainVisitor < TypeNodeHost
   def defaults_bind_splat(definition : Def, instantiated : Def, args : Array(ASTNode), node : Call, receiver : Type) : Nil
     return unless definition.splat_index || definition.double_splat
     # A class method called on the bare generic binds the class's own variables its arguments name (`Pair.first(1)`).
-    generic = CallMatch.inferable_generic(@program, receiver, @program.def_owner(definition), definition)
+    generic = CallMatch.inferable_generic(@program, receiver, @program.written_owner(definition), definition)
     class_vars = generic ? generic.type_vars : nil
     if definition.free_vars || class_vars
       # The types the match gave the arguments: a literal it cast has the free name's (`f(1, 2_i64)` for `*x : T`).
@@ -14106,7 +14315,7 @@ pub class MainVisitor < TypeNodeHost
 
   # *match* is what the call matched, when a literal was cast to what an argument before it bound a variable to.
   def infer_constructor_receiver(node : Call, owner : Type, definition : Def, match : Match? = nil) : Type?
-    defining = @program.def_owner(definition)
+    defining = @program.written_owner(definition)
     return nil if defining.nil?
     generic = CallMatch.inferable_generic(@program, owner, defining, definition)
     return nil if generic.nil?
@@ -14159,7 +14368,7 @@ pub class MainVisitor < TypeNodeHost
               end
               block_type = type_block_before_body(blk, inputs, @current_type)
               return nil if block_type.nil?
-              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.def_owner(definition), owner)
+              return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.written_owner(definition), owner)
               set_type(blk, block_type.as(Type))
             end
           end
@@ -15167,7 +15376,7 @@ pub class MainVisitor < TypeNodeHost
     if node.expansion && node.obj.nil?
       current = @current_def
       raise "BUG: expansion call outside a def" if current.nil?
-      owner = @program.def_owner(current.as(Def))
+      owner = @program.written_owner(current.as(Def))
       raise "BUG: expansion call has no defining owner" if owner.nil?
       lookup_owner = body_lookup_owner(owner.as(ModuleType), rec_type)
       # A class method's is the metaclass of the instance `class B < A(Int32)` inherits it from.
@@ -15658,9 +15867,10 @@ pub class MainVisitor < TypeNodeHost
     copied = [] of Match
     full.matches.each do |match|
       cloned = match.definition.clone
+      cloned.previous = match.definition.previous
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
-        @program.record_inherited_copy(cloned)
+        @program.record_inherited_copy(cloned, match.definition)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
@@ -16855,6 +17065,9 @@ pub class MainVisitor < TypeNodeHost
     unless protected_access?(caller.scope, visibility_instance_type(owner))
       return refuse(node, "protected method '#{definition.name}' called for #{AbstractDefChecker.label(owner)}")
     end
+    if node.name == "initialize" && !caller.in_new && node.obj && (by = @current_def)
+      @program.initialized_again[owner.object_id] = by.name.split(':').first
+    end
     true
   end
 
@@ -17448,7 +17661,7 @@ pub class MainVisitor < TypeNodeHost
     # its freeze_type, and one that already has another type refuses. Typed again (a loop's next pass), it is the
     # same declaration, which hosted visits once.
     name = var.as(Var).name
-    existing = declared_here(name, node) || declared_local(name)
+    existing = declared_local(name)
     revisit = !existing.nil? && existing.as(DeclaredLocal).node.object_id == node.object_id
     @vars.delete(name) if revisit
     unions = @var_unions
@@ -17528,6 +17741,7 @@ pub class MainVisitor < TypeNodeHost
     inner.late_narrowings = @late_narrowings
     inner.call_arguments = @call_arguments
     inner.block_owners = @block_owners
+    inner.ruled_out = @ruled_out
     inner.lib_call_targets = @lib_call_targets
     inner.proc_pointer_calls = @proc_pointer_calls
     inner.expansions = @expansions
@@ -18175,6 +18389,8 @@ end
 class CleanupSwap
   property vars : LocalTable? = nil
   property writes : Set(String)? = nil
+  # The variables written after that.
+  property later : Set(String) = Set(String).new
   # What the blocks the cleanup runs wrote to the variables of the scope.
   getter block_writes : LocalTable = LocalTable.new
   # The variables a call with a block gave new entries before that (MainVisitor#note_cleanup_renewal).

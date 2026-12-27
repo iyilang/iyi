@@ -713,14 +713,14 @@ pub class MacroInterpreter
   # name when it has one (exception.cr:46, `node.name_location || node.location`).
   # *receiver* is what a method was called on, which hosted tells the error at when it is a node of the program. A failure
   # that is not *placed* was told already, at a node inside this one.
-  def fail_at(node : ASTNode, message : String, noted : Bool = true, receiver : ASTNode? = nil, placed : Bool = true) : Nil
+  def fail_at(node : ASTNode, message : String, noted : Bool = true, receiver : ASTNode? = nil, placed : Bool = true, size : Int32 = -1) : Nil
     if @failure.nil?
       # The place inside the macro's text; a `raise` of the macro's own is told where the macro was called instead.
       if placed && ErrorTelling.on?
         if noted
           written = node.is_a?(Call) ? node.as(Call).obj : nil
           read = receiver && receiver.location && (written.is_a?(Var) || written.is_a?(Call)) ? receiver : node
-          ErrorSites.at(read, message, MacroTextHint.new(node))
+          ErrorSites.at(read, message, MacroTextHint.new(node), size)
         else
           ErrorSites.macro_raised(node, message)
         end
@@ -1052,9 +1052,8 @@ pub class MacroInterpreter
   private def warn(node : ASTNode, call : Call) : Nil
     said = raise_message(call.args)
     return if @silent || halted?
-    if place = node.location
-      PortWarnings.add(place, 1, said)
-    end
+    # The string a symbol is warned about as stands nowhere.
+    PortWarnings.add(node.is_a?(SymbolLiteral) ? nil : node.location, 1, said)
   end
 
   # The macro methods a call with no receiver names. Nil for any other name,
@@ -1567,7 +1566,7 @@ pub class MacroInterpreter
         return Nop.new
       end
       if class_name == "TypeNode" && @macro_def.nil? && (cl.name == "instance_vars" || cl.name == "has_inner_pointers?")
-        fail_at(cl, "`TypeNode##{cl.name}` cannot be called in the top-level scope: instance vars are not yet initialized")
+        fail_at(cl, "`TypeNode##{cl.name}` cannot be called in the top-level scope: instance vars are not yet initialized", size: 0)
         return Nop.new
       end
       fail_at(cl, "macro method '#{class_name}##{cl.name}' is not ported")

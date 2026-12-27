@@ -53,7 +53,9 @@ end
 def in_condition(n : Int32) : Int32
   k = n
   while found = text(k)
-    s = -> { "condition #{typeof(found)} #{found}" }
+    # The condition's own variable is compile_late_closure_reads'.
+    seen = found
+    s = -> { "condition #{typeof(seen)} #{seen}" }
     puts s.call
     k -= 1
   end

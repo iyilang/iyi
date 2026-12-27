@@ -807,6 +807,7 @@ pub trait Enumerable
       end
     end
     yield current unless current.empty?
+    nil
   end
 
   # And the same windows as an array, for a caller that wants them all.

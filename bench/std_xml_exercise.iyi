@@ -509,6 +509,20 @@ group do |g|
   0
 end
 assert_equal("a node cannot be added under itself or one of its own descendants", looped, "add_child refuses a loop")
+# Nodes made in tasks on several threads have an `id` each.
+numbered = [] of Array(Int32)
+group do |g|
+  makers = (0...4).to_a.map { |_| g.spawn { (0...20_000).to_a.map { |_| Std::Xml::Node.new_element("n").id } } }
+  makers.each do |maker|
+    made = maker.value
+    numbered << made if made.is_a?(Array(Int32))
+  end
+  0
+end
+ids = numbered.flatten.sorted
+twice = 0
+ids.each_with_index { |id, i| twice = twice + 1 if i > 0 && ids[i - 1] == id }
+assert_true(ids.size == 80_000 && twice == 0, "80000 nodes made by four tasks have an id each: #{twice} of #{ids.size} have one twice")
 # A document and a node that happen to carry one `id` are two nodes: `==`
 # compared ids, which a `Document` counts apart from a `Node`, and a
 # document handed a node of its own id refused it as itself.

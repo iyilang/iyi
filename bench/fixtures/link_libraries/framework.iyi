@@ -1,0 +1,8 @@
+# A framework that is not one of the two the compiler's own linker loads.
+@[Unsafe("calls a framework the compiler does not check")]
+@[Link(framework: "IOKit")]
+lib LibIOKit
+  fun IOServiceMatching(name : UInt8*) : Void*
+end
+
+puts LibIOKit.IOServiceMatching("IOService".to_unsafe).address != 0

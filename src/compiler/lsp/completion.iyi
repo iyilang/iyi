@@ -291,7 +291,8 @@ pub class Completion
     found = typed.prog
     parts.each { |part| found = found.is_a?(NamedType) ? found.types[part]? : nil }
     return found if found
-    brought = typed.prog.file_imports[at.path]?
+    # The front end writes a file's name with `/`.
+    brought = typed.prog.file_imports[at.path]? || typed.prog.file_imports[Workspace.posix(at.path)]?
     brought && parts.size == 1 ? brought[written]? : nil
   end
 

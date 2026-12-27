@@ -1,0 +1,9 @@
+# A warning about what a macro makes, or about a symbol, is told without a place; one about a written node, at it.
+macro warned(node)
+  {% node.id.warning "about its id" %}
+  {% node.warning "about the node" %}
+  {% :symbol.warning "about a symbol" %}
+end
+
+warned word
+warned other

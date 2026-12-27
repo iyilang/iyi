@@ -1142,6 +1142,16 @@ passing_blocks_port() {
     refusal_port "$name" "$dir" "$name.iyi" prelude || return 1
   done
 }
+# Whose a local is: what the text says, at both tiers. The shipped compiler refuses some of these forms, dies in others and prints
+# nil in more, so main.txt is written by hand.
+branch_names_port() {
+  local dir="$REPO/bench/fixtures/compile_branch_names"
+  cp "$dir/main.txt" "$WORK/out_cr_branch_names.txt"
+  prelude_port branch_names "$dir" main.iyi && prelude_port branch_names "$dir" main.iyi --release || return 1
+  printf '%s\n' "read before assignment to local variable 'x'" > "$WORK/msg_cr_branch_unset.txt"
+  printf '%s\n' "variable 'x' already declared" > "$WORK/msg_cr_branch_declared.txt"
+  refusal_port branch_unset "$dir" unset.iyi prelude && refusal_port branch_declared "$dir" declared.iyi prelude
+}
 # A block or proc literal written in a loop is in no loop of its own.
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
@@ -2577,6 +2587,13 @@ if passing_blocks_port; then
   echo "  compile_late_closure_reads/passing: the port's stdout is the shipped build's at both tiers, and the six blocks that may be kept are refused ($(tr -d '\r' < "$WORK/out_iyi_passing_blocks.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_late_closure_reads/passing: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if branch_names_port; then
+  echo "  compile_branch_names: a block in a later branch writes the name an earlier one set, at both tiers ($(wc -l < "$WORK/out_iyi_branch_names.txt" | tr -d ' ') lines)"
+else
+  echo "  FAIL: compile_branch_names: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6815,6 +6832,71 @@ mutate_compiler_source "a closure's read of a late nil is told as any" \
   '      return "#{lead}#{late_sentence(node)}" if late_member?(node, "Nil")' \
   '' \
   -- check_port_fn late_closure_reads_port
+mutate_compiler_source "a branch does not know the names the one before it set" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @vars.note_unset(before.vars)' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a block behind a branch that returns does not know its names" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    merged_vars.note_unset(then_vars)' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a block behind a loop does not know the names a turn set" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    after_while.note_unset(body_vars)' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a loop typed again forgets the names before it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      next_vars.unset = before_cond_vars_copy.unset' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a block in a later branch has a local of its own" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      hold_unset(block.body, block)' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a proc in a later branch has a local of its own" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    hold_unset(node.def.body, nil) unless @vars.unset.nil?' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a macro in a block writes no name of an earlier branch" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @macros = true if node.is_a?(Call) && @visitor.names_macro?(node)' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a block that reads a name writes it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      next unless writes.macros || writes.written?(name) || writes.declared.includes?(name)' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a name an earlier branch set is nil in every turn" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '@jump_whiles.empty? ? @program.nil_type : held' \
+  '@program.nil_type' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "the branches of an unless are typed in no order of the text" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if node.else_first && text_order_told?(node)' \
+  '    if false' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a macro's block in an unless says nothing of the order" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @names.visit_any(node) if node.is_a?(Call)' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a proc's walk takes the branches of an unless as the if has them" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    return true unless @visitor.else_first.has_key?(node)' \
+  '    return true' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a closured local a scope read finds unset has no room for nil" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '!binding.variable.type.nilable? && binding.reads_seen.any?' \
+  'false && binding.reads_seen.any?' \
+  -- check_port_fn branch_names_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \
   "$REPO/src/compiler/semantic/closures.iyi" \

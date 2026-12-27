@@ -14412,7 +14412,7 @@ pub class MainVisitor < TypeNodeHost
 
   # A generated `new` called with fewer or named arguments is expanded to forward them (hosted call.cr:1680-1686).
   def new_expansion?(node : Call, definition : Def) : Bool
-    @program.generated_new?(definition) && definition.double_splat.nil? && (!node.named_args.nil? || !definition.splat_index.nil? || node.args.size != definition.args.size)
+    @program.generated_new?(definition) && (!node.named_args.nil? || !definition.splat_index.nil? || !definition.double_splat.nil? || node.args.size != definition.args.size)
   end
 
   # Preserve the written call. The expansion takes explicit values in source

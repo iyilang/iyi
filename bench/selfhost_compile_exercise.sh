@@ -1053,6 +1053,10 @@ spawn_proc_call_port() {
 proc_literal_module_port() {
   prelude_port proc_literal_module "$REPO/bench/fixtures/compile_proc_literal_module" main.iyi
 }
+# `initialize(*b)` beside `initialize(a, **o)`: a named argument stays named on its way through `new`.
+new_double_splat_port() {
+  prelude_port new_double_splat "$REPO/bench/fixtures/compile_new_double_splat" main.iyi
+}
 # A name a module defines and imports: the import's def takes what the own one does not.
 import_beside_own_port() {
   prelude_port import_beside_own "$REPO/bench/fixtures/compile_import_beside_own" main.iyi
@@ -3260,6 +3264,15 @@ if prelude_shipped proc_literal_module "$REPO/bench/fixtures/compile_proc_litera
   echo "  compile_proc_literal_module: identical stdout ($(tr -d '\r' < "$WORK/out_cr_proc_literal_module.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_proc_literal_module diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped new_double_splat "$REPO/bench/fixtures/compile_new_double_splat" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_new_double_splat.txt")" = "$(printf 'a 1 NamedTuple()\nlist 1\nlist 2\nlist 0\na 1 NamedTuple(z: Int32)\na 1 NamedTuple(z: Int32)\na 1 NamedTuple()\nlist 1\nlist 2\nlist 0\na 1 NamedTuple(z: Int32)\npair 1 1 NamedTuple()\nmore 1 0\nmore 1 1\nmore 1 2\npair 1 5 NamedTuple(z: Int32)\na 1 NamedTuple()\nlist 2\na 1 NamedTuple(z: String)\na 1 NamedTuple()\nlist 1')" ] \
+   && new_double_splat_port; then
+  echo "  compile_new_double_splat: identical stdout ($(tr -d '\r' < "$WORK/out_cr_new_double_splat.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_new_double_splat diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6881,6 +6894,11 @@ mutate_compiler_source "what a proc literal gives is its written answer or nothi
   ' && !TypeQueries.virtual_type(@program.remove_alias(bt)).subtype_of?(@program.remove_alias(rt))' \
   '' \
   -- check_port_fn proc_literal_module_port
+mutate_compiler_source "a new with a double splat hands its named arguments on by position" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' || !definition.double_splat.nil? || node.args.size != definition.args.size)' \
+  ' || node.args.size != definition.args.size) && definition.double_splat.nil?' \
+  -- check_port_fn new_double_splat_port
 mutate_compiler_source "a module's own defs of a name hide an import's that takes the call" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    past.empty? ? found : past' \

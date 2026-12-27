@@ -760,6 +760,9 @@
 - **A proc literal may be written to answer a module (self-hosted
   compiler).** `->(k : Int32) : Told { k == 0 ? One.new : Two.new }` was
   refused as "expected Proc to return Told, not (One | Two)".
+- **`new` runs the `initialize` that takes the names it is given
+  (self-hosted compiler).** With `initialize(*b)` and
+  `initialize(a : Int32, **o)`, `Open.new(a: 1)` ran the first.
 - **A module's own def and an import's of one name are both called
   (self-hosted compiler).** With `import app/base::{f}` and a `def f` of the
   module's own, a call only the import's `f` takes was refused.

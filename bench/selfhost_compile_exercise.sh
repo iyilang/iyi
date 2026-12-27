@@ -1001,6 +1001,10 @@ bound_arguments_port() {
 block_alias_output_port() {
   prelude_port block_alias_output "$REPO/bench/fixtures/compile_block_alias_output" main.iyi
 }
+# A generic module included twice, with two arguments.
+module_twice_port() {
+  prelude_port module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3101,6 +3105,15 @@ if prelude_shipped block_alias_output "$REPO/bench/fixtures/compile_block_alias_
   echo "  compile_block_alias_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_alias_output.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_alias_output diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_module_twice.txt")" = "$(printf 'Array(Int32)\nArray(String)\ntrue\nfalse\nfalse\n4\n8\n{5, "a"}\n{"s", 1}\n6\ns!\n7\ns?\nArray(Int32)\nArray(Int32)\nbelow Array(String)\ntrue\nArray(Int32)\nArray(Array(Int32))\nArray(Int32)\nArray(String)\nArray(Int32) true\nArray(String) false\nArray(Int32)\nArray(String)\nArray(Int32)\nArray(Symbol)\nArray(String)')" ] \
+   && module_twice_port; then
+  echo "  compile_module_twice: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_twice.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_module_twice diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6555,6 +6568,21 @@ mutate_compiler_source "what a kept block answers is the class an alias names, a
   '      return TypeQueries.virtual_type(@program.remove_alias_if_simple(quiet))' \
   '      return TypeQueries.virtual_type(quiet)' \
   -- check_port_fn block_alias_output_port
+mutate_compiler_source "a def of a module included twice reads the last one's names" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '              arm.kept_bound ||= names' \
+  '              nil' \
+  -- check_port_fn module_twice_port
+mutate_compiler_source "a call on a union types one def of a module included twice once" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    level && key ? "#{key}|through=#{level.full_name}" : key' \
+  '    key' \
+  -- check_port_fn module_twice_port
+mutate_compiler_source "a class that extends a module twice asks the last one alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if level.is_a?(GenericModuleInstanceType)' \
+  '          if false && level.is_a?(GenericModuleInstanceType)' \
+  -- check_port_fn module_twice_port
 mutate_compiler_source "what a field's proc answers is the class an alias names, and none below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '          result = remove_alias_if_simple(found)' \
@@ -7083,7 +7111,7 @@ mutate_compiler_source "a macro in an enum writes code" \
   -- check_port_fn enum_macro_members_port
 mutate_compiler_source "a class method of an extended generic module reads no parameter" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          match_owner = extended if extended' \
+  '            match_owner = ArgRestriction.at_holder(level, owner)' \
   '          nil' \
   -- check_port_fn extend_generic_port
 mutate_compiler_source "a module the program extends gives it no functions" \

@@ -998,8 +998,8 @@ body_prove prove_mutation "a yielded block keeps its writer's narrowed-out branc
   "      @dead_depth = @dead_depth + owner.dead_depth" \
   "      @dead_depth = old_yield_dead_depth" -- dead_untyped_literals_at_expected || status=1
 body_prove prove_mutation "a narrowed-out if branch still refuses what it refused on typed values" "$MAIN_VISITOR" \
-  "    surface_dead_refusals(then_mark) if then_dead" \
-  "    nil" -- dead_refusal_at_expected || status=1
+  "    surface_dead_refusals(mark) if dead" \
+  "    surface_dead_refusals(mark) if dead && negative" -- dead_refusal_at_expected || status=1
 # The body of a `while` whose condition narrows a variable out is a narrowed-out body: nothing it leaves untyped is
 # refused as an untyped read, and what it refused on typed values (`1.nope`, `a.nope` before `a` widens) is the
 # program's, by the first pass's text.
@@ -1017,8 +1017,8 @@ body_prove prove_mutation "a narrowed-out while body's widened pass keeps its re
   "      discard_loop_pass(entry_mark, refusal_mark)
       drop_dead_refusals(loop_dead_mark)" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a narrowed-out else branch still refuses what it refused on typed values" "$MAIN_VISITOR" \
-  "    surface_dead_refusals(else_mark) if else_dead" \
-  "    nil" -- dead_refusal_at_expected || status=1
+  "    surface_dead_refusals(mark) if dead" \
+  "    surface_dead_refusals(mark) if dead && !negative" -- dead_refusal_at_expected || status=1
 body_prove prove_mutation "a narrowed-out branch's typeof has the type of its typed expressions" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   "  return false if types.empty? || !(complete || visitor.dead?)" \
   "  return false if types.empty? || !complete" -- dead_typed_literals_at_expected || status=1

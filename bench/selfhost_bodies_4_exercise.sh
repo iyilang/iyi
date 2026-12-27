@@ -244,15 +244,11 @@ body_prove prove_mutation "a call-site __LINE__ expands as a string" "$MAIN_VISI
   'literal = magic.expand_node(anchor.location, anchor.end_location).at(node)' \
   'literal = StringLiteral.new("?").at(node)' -- bodies_at_floor || status=1
 body_prove prove_mutation "if x narrows a truthy variable in its then branch" "$MAIN_VISITOR" \
-  "    filter_vars(cond_type_filters)
-    then_dead = @narrowed_out" \
-  "    nil
-    then_dead = @narrowed_out" -- bodies_at_floor || status=1
+  "    filter_vars(negative ? TypeFilters.invert(filters) : filters)" \
+  "    filter_vars(negative ? TypeFilters.invert(filters) : nil)" -- bodies_at_floor || status=1
 body_prove prove_mutation "if x.nil?, unless x and !x narrow the else branch" "$MAIN_VISITOR" \
-  "    filter_vars(TypeFilters.invert(cond_type_filters))
-    else_dead = @narrowed_out" \
-  "    nil
-    else_dead = @narrowed_out" -- bodies_at_floor || status=1
+  "    filter_vars(negative ? TypeFilters.invert(filters) : filters)" \
+  "    filter_vars(negative ? nil : filters)" -- bodies_at_floor || status=1
 body_prove prove_mutation "while cond narrows its variable in the loop body" "$MAIN_VISITOR" \
   "      filter_vars(cond_type_filters)" \
   "      nil" -- bodies_at_floor || status=1

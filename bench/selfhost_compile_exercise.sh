@@ -6806,14 +6806,14 @@ mutate_compiler_source "a proc literal in a proc literal keeps the types of its 
 # A branch that is a lone `if` ends as that `if` does, and one of several statements as its list does.
 mutate_compiler_source "an if whose branch ends in dead code goes on" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    then_ended = then_dead || ended_dead?(node.then)' \
-  '    then_ended = then_dead' \
+  '    ended = dead || ended_dead?(branch)' \
+  '    ended = dead || (negative && ended_dead?(branch))' \
   -- check_port_fn dead_ends_port
 # The else branch too (`unless`).
 mutate_compiler_source "an unless whose body ends in dead code goes on" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    else_ended = else_dead || ended_dead?(node.else)' \
-  '    else_ended = else_dead' \
+  '    ended = dead || ended_dead?(branch)' \
+  '    ended = dead || (!negative && ended_dead?(branch))' \
   -- check_port_fn dead_ends_port
 # What the list says.
 mutate_compiler_source "a branch of several statements never ends in dead code" \

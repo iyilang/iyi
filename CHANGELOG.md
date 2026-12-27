@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **The self-hosted compiler shifts an `Int128` by a number in one or two
+  instructions (`--release`).** `x >> 51` was the sequence that takes any
+  count.
 - **A loop that reads and writes one array element computes its address once,
   inside each access, on AArch64.** A getelementptr folded into its load or
   store only when one instruction read it, so `values[i] &+ 1` kept a

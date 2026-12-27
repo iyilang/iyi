@@ -259,10 +259,15 @@ pub def fold_range_icmp(b : Builder, predicate : Int64, lhs : Value, rhs : Value
 end
 
 pub def fold_cast(b : Builder, op : Op, value : Value, dest : IrType) : Value?
-  return nil unless value.type.int? && dest.int? && value.type.bits <= 64 && dest.bits <= 64
+  return nil unless value.type.int? && dest.int? && value.type.bits <= 64 && (dest.bits <= 64 || dest.bits == 128)
   v = int_value(value)
   return nil unless v
   source_bits = value.type.bits
+  if dest.bits == 128
+    # A shift of 128 bits by a number is told by it.
+    low = op == Op::ZExt ? u64_as_i64(unsigned_value(source_bits, v)) : signed_value(source_bits, v)
+    return b.const_wide(dest, op == Op::SExt && low < 0_i64 ? -1_i64 : 0_i64, low) # cast-wide-sign
+  end
   result = case op
            when Op::Trunc
              return nil unless dest.bits < source_bits

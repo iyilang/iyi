@@ -16,3 +16,20 @@ define internal i32 @sign_extend() {
 entry:
   ret i32 -1
 }
+
+define internal i128 @sign_extend_wide() {
+entry:
+  ret i128 -7
+}
+
+define internal i128 @zero_extend_wide() {
+entry:
+  ret i128 4294967289
+}
+
+define internal i128 @shifted(i128 %x) {
+entry:
+  %v = shl i128 %x, 77
+  ret i128 %v
+}
+

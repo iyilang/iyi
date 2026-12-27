@@ -6497,8 +6497,8 @@ mutate_compiler_source "two types that print alike have one type id" \
   -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "two tuples that print alike are one type to a variable" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)' \
-  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name' \
+  '    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType) && hierarchy_marks(false) == other.hierarchy_marks(false)' \
+  '    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType)' \
   -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "a class variable of an imported file is the class it is declared with, and no class below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

@@ -423,9 +423,10 @@ pub abstract class Type
 
   def ==(other : Type) : Bool
     return true if object_id == other.object_id
+    # Most questions are of two types of different names.
+    return false unless full_name == other.full_name
     # A type parameter is no class, module or alias of its name (hosted compares types by identity).
-    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)
-    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)
+    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType) && hierarchy_marks(false) == other.hierarchy_marks(false)
   end
 
   def type_desc : String

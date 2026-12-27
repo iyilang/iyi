@@ -209,8 +209,8 @@ prove_mutation "a rename leaves the call a macro writes" "$LSP/index.iyi" \
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "what a case is typed as has no calls" "$LSP/graph.iyi" \
-  '    return true if written.nil?' \
-  '    return true if written' \
+  '    written = @typed.visitor.expansions[node]?' \
+  '    written = nil.as(ASTNode?)' \
   -- works everywhere || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

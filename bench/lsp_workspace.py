@@ -167,6 +167,7 @@ def everywhere(session):
         expect("references of what two roots have a module of one name with", server.references("other/zoo/animal.iyi", "def feed", "feed"), ["other/use/farm.iyi:3", "other/use/farm.iyi:5", "other/zoo/animal.iyi:3"])
         expect("references of a method an import does not name", server.references("zoo/hay.iyi", "  def make_hay", "make_hay"), ["use/order.iyi:7", "zoo/hay.iyi:6"])
         expect("references of the def it does", server.references("zoo/hay.iyi", "pub def make_hay", "make_hay"), ["use/order.iyi:3", "use/order.iyi:6", "zoo/hay.iyi:11"])
+        expect("references of the other root's", server.references("other/zoo/hay.iyi", "def make_hay", "make_hay"), ["other/use/stack.iyi:3", "other/use/stack.iyi:5", "other/zoo/hay.iyi:3"])
         expect("references of one program's own", server.references("two.iyi", "def helper", "helper"), ["two.iyi:1", "two.iyi:5"])
         expect("references of the other's", server.references("one.iyi", "def helper", "helper"), ["one.iyi:3", "one.iyi:7"])
     finally:

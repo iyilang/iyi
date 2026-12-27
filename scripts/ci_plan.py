@@ -338,7 +338,8 @@ class Reach:
         reference is `bench/<directory>` as written, or the directory's name in
         quotes on a line that builds a path from the script's own place or from
         `bench` (`Path(__file__).resolve().parent / "build_speed"`,
-        `ROOT / "bench" / "build_speed" / "hello.go"`). What such a line puts
+        `ROOT / "bench" / "build_speed" / "hello.go"`), or a Python import out
+        of it (`from build_speed.rows import ROWS`). What such a line puts
         after the name is not read, so it reaches every file in the directory.
         """
         parts = path.split("/")
@@ -352,7 +353,7 @@ class Reach:
             )
             rest = "/".join(parts[2:])
             from_parts = re.compile(
-                rf"""(?:__file__|["']bench["'])[^\n]*["']{re.escape(parts[1])}["']"""
+                rf"""(?:__file__|["']bench["'])[^\n]*["']{re.escape(parts[1])}["']|^[ \t]*from {re.escape(parts[1])}\.""", re.M
             )
 
             def nested(text):

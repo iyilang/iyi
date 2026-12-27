@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **An interpolation copies each piece into its string once.** `"a#{b}c"`
+  made a new string for every piece it appended, and `String::Builder#<<`
+  wrote an integer through a string of its own. A loop that builds strings
+  both ways takes 56% fewer cycles (self-hosted, AArch64, `--release`)
+  (@jwaldrip).
 - **Looking for an ASCII character in a string compares bytes.**
   `String#index`, `split` and `starts_with?` built the `Char` as a string
   and ran a second loop at every byte; a loop of `split(',')`, `join` and

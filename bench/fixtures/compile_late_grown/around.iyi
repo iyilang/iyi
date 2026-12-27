@@ -1,0 +1,12 @@
+require "./shapes"
+
+# The side is an argument of a call whose block uses it in another one.
+def answer(s : Shape, other : Int32 | String) : String
+  text = ""
+  given(side(s)) do |held|
+    [1].each { |_one| text = same(held, other) }
+  end
+  text
+end
+
+[2, "b"].each { |other| shapes.each { |shape| puts answer(shape, other) } }

@@ -21,7 +21,7 @@ import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?}
 import compiler/semantic/type_nodes::{type_node_system}
-import compiler/syntax/ast::{ArrayLiteral, Assign, ASTNode, Call, Cast, CharLiteral, Def, DoubleSplat, Expressions, Extend, If, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, ProcLiteral, Return, Splat, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Union, Unless, Var, Visibility}
+import compiler/syntax/ast::{And, ArrayLiteral, Assign, ASTNode, Call, Cast, CharLiteral, Def, DoubleSplat, Expressions, Extend, HashLiteral, If, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, NodeMap, NumberLiteral, Or, Path, ProcLiteral, Return, Splat, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Union, Unless, Var, Visibility}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, NamedArgumentType, NamedTupleInstanceType, TupleInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
@@ -219,16 +219,57 @@ class ReturnedValues < Visitor
   end
 end
 
-# The values a body assigns to the local *name*.
-class AssignedValues < Visitor
-  getter values : Array(ASTNode) = [] of ASTNode
+# Whether *sought* stands in what is walked, or in what it is written out as.
+class Standing < Visitor
+  getter found : Bool = false
 
-  def initialize(@name : String)
+  def initialize(@sought : ASTNode, @expansions : NodeMap(ASTNode))
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    @found = true if node.object_id == @sought.object_id
+    if !@found && (written = @expansions[node]?)
+      written.accept(self)
+    end
+    !@found
+  end
+end
+
+# Where a body gives the local *name* a value: what it assigns to it, and the calls whose block has it as a parameter.
+class LocalValues < Visitor
+  getter values : Array(ASTNode) = [] of ASTNode
+  getter calls : Array(Call) = [] of Call
+
+  def initialize(@name : String, @expansions : NodeMap(ASTNode))
   end
 
   def visit(node : Assign) : Bool
     target = node.target
     @values << node.value if target.is_a?(Var) && target.name == @name
+    true
+  end
+
+  def visit(node : Call) : Bool
+    if block = node.block
+      @calls << node if block.args.any? { |arg| arg.name == @name }
+    end
+    true
+  end
+
+  # An entry that is no plain value stands in a local of the literal's own.
+  def visit(node : ArrayLiteral) : Bool
+    entries(node)
+  end
+
+  def visit(node : HashLiteral) : Bool
+    entries(node)
+  end
+
+  private def entries(literal : ASTNode) : Bool
+    if written = @expansions[literal]?
+      written.accept(self)
+      return false
+    end
     true
   end
 
@@ -400,9 +441,7 @@ pub class ErrorReport
 
   def refusal_frame(refusal : Refusal) : ErrorFrame
     node = refusal.node
-    call_frame = refusal.call_frame
-    @body = call_frame ? call_frame.definition.body : @root
-    @followed.clear
+    @body = body_around(node, refusal.call_frame)
     if site = ErrorSites.exactly(refusal.reason)
       frame = ErrorFrame.new(told(refusal.reason, site.hint) + late_value(refusal, site.hint), site.location, site.size)
       frame.edit = site.edit
@@ -425,6 +464,18 @@ pub class ErrorReport
     end
     frame = called(frame, refusal.call_frame)
     refusal.probe ? frame : ErrorReport.in_expansions(frame)
+  end
+
+  # The body *node* is written in: a block is typed inside the calls that yield to it.
+  private def body_around(node : ASTNode, call_frame : CallFrame?) : ASTNode
+    frame = call_frame
+    while frame
+      standing = Standing.new(node, @visitor.expansions)
+      frame.definition.body.accept(standing)
+      return frame.definition.body if standing.found
+      frame = frame.outer
+    end
+    @root
   end
 
   # *told* inside the calls that led to it, as a full trace shows them.
@@ -601,10 +652,15 @@ pub class ErrorReport
     type.is_a?(UnionType) ? type.as(UnionType).union_types.map { |member| member.to_s } : [type.to_s]
   end
 
-  # Whether the read *node* has the member *name* of its type only for what is assigned after the closure is made.
-  private def late_member?(node : Var, name : String) : Bool
-    held = ClosuredHints.late_held?(node)
-    held ? !held.members.includes?(name) : false
+  # The late read that gave *receiver* its type *type*, of which a member has not the method called. The first typing took
+  # what the variables held where the closures were made, and passed: whatever is refused now, a late read brought.
+  private def late_receiver(receiver : ASTNode, type : Type) : Var?
+    leaves(receiver).each do |part|
+      next unless part.is_a?(Var) && ClosuredHints.late_held?(part)
+      read = @visitor.type_of?(part)
+      return part if read && read.full_name == type.full_name
+    end
+    nil
   end
 
   # The type the late read *node* would have with what the variable held where the closure was made.
@@ -624,11 +680,9 @@ pub class ErrorReport
   private def late_argument(hint : OverloadsHint) : Var?
     if argument = hint.argument
       argument = argument.value if argument.is_a?(NamedArgument)
-      if argument.is_a?(Var) && (held = held_type(argument))
-        return argument if hint.expected.any? { |type| held.subtype_of?(type) }
-      end
+      return argument if argument.is_a?(Var) && ClosuredHints.late_held?(argument)
       actual = hint.actual
-      return actual ? late_part(answers(argument), actual.to_s, hint.expected.map { |type| type.to_s }) : nil
+      return actual ? late_part(leaves(argument), actual.to_s, hint.expected.map { |type| type.to_s }) : nil
     end
     named = hint.call.named_args
     read : Var? = nil
@@ -684,12 +738,12 @@ pub class ErrorReport
       if value.is_a?(Var) && (held = held_type(value)) && held.subtype_of?(hint.expected)
         return "\n\n#{late_sentence(value)}"
       end
-      parts = answers(value)
+      parts = leaves(value)
     elsif node.is_a?(ProcLiteral) && refusal.reason.starts_with?("expected Proc to return ")
-      parts = body_answers(node.def)
+      parts = leaves(node)
       before = " to return "
     elsif node.is_a?(Call) && (block = node.block) && refusal.reason.starts_with?("expected block to return ")
-      parts = answers(block.body)
+      parts = leaves(block.body)
       before = " to return "
     end
     return "" if parts.nil?
@@ -748,45 +802,97 @@ pub class ErrorReport
     text.gsub("(", "").gsub(")", "")
   end
 
-  # The variables and casts what a proc written as *definition* answers is made of.
-  private def body_answers(definition : Def) : Array(ASTNode)
-    parts = answers(definition.body)
-    returned = ReturnedValues.new
-    definition.body.accept(returned)
-    returned.values.each { |value| answers(value, parts) }
-    parts
+  # What *node*'s value is, or is made of: the reads, casts, literals and calls it comes from.
+  private def leaves(node : ASTNode) : Array(ASTNode)
+    @followed.clear
+    answers(node)
   end
 
-  # The variables and casts *node*'s value is, or is made of.
   private def answers(node : ASTNode, into : Array(ASTNode) = [] of ASTNode) : Array(ASTNode)
     case node
     when Var
-      if ClosuredHints.late_held?(node)
+      if ClosuredHints.late_held?(node) || @followed.includes?(node.name)
         into << node
-      elsif !@followed.includes?(node.name)
-        # What the variable was assigned, when that is one value.
+      else
         @followed << node.name
-        assigned = AssignedValues.new(node.name)
-        @body.accept(assigned)
-        answers(assigned.values[0], into) if assigned.values.size == 1
+        given = LocalValues.new(node.name, @visitor.expansions)
+        @body.accept(given)
+        if given.values.size == 1 && given.calls.empty?
+          answers(given.values[0], into)
+        elsif given.values.empty? && given.calls.size == 1 && (list = given.calls[0].obj) && holds?(list, node)
+          elements(list, into)
+        else
+          into << node
+        end
       end
-    when Cast
-      into << node
     when Expressions
       answers(node.expressions.last, into) unless node.expressions.empty?
     when Assign
       answers(node.value, into)
+    when And, Or
+      written = @visitor.expansions[node]?
+      written ? answers(written, into) : (into << node)
     when If, Unless
       answers(node.then, into)
       answers(node.else, into)
     when ProcLiteral
-      into.concat(body_answers(node.def))
-    when ArrayLiteral, TupleLiteral
+      answers(node.def.body, into)
+      returned = ReturnedValues.new
+      node.def.body.accept(returned)
+      returned.values.each { |value| answers(value, into) }
+    when ArrayLiteral
+      elements(node, into)
+    when TupleLiteral
       node.elements.each { |element| answers(element, into) }
     when Splat
       answers(node.exp, into)
+    when Call
+      picked = node.obj
+      picked = without_parentheses(picked) if picked
+      called = node.name == "call" && picked.is_a?(ProcLiteral)
+      index = node.name == "[]" && node.args.size == 1 ? node.args[0] : nil
+      if picked && called
+        answers(picked, into)
+      elsif picked.is_a?(TupleLiteral) && index.is_a?(NumberLiteral) && (element = picked.elements[index.value.to_i? || -1]?)
+        answers(element, into)
+      else
+        into << node
+      end
+    else
+      into << node
     end
     into
+  end
+
+  # Whether the collection *list* is one of *element*'s type.
+  private def holds?(list : ASTNode, element : ASTNode) : Bool
+    type = @visitor.type_of?(list)
+    if type.nil? && (written = @visitor.expansions[list]?)
+      type = @visitor.type_of?(written)
+    end
+    held = @visitor.type_of?(element)
+    return false if held.nil? || !type.is_a?(GenericInstanceType)
+    type.as(GenericInstanceType).type_args.any? { |arg| arg.full_name == held.full_name }
+  end
+
+  # What the elements of the collection *list* are made of.
+  private def elements(list : ASTNode, into : Array(ASTNode)) : Nil
+    if list.is_a?(ArrayLiteral)
+      # What is typed are copies of its elements, each stored by a call.
+      written = @visitor.expansions[list]?
+      if written.is_a?(Expressions)
+        written.expressions.each do |store|
+          answers(store.args.last, into) if store.is_a?(Call) && (store.name == "[]=" || store.name == "<<")
+        end
+      else
+        list.elements.each { |element| answers(element, into) }
+      end
+    elsif list.is_a?(Call) && (block = list.block) && holds?(list, block.body)
+      answers(block.body, into)
+    else
+      into << list
+    end
+    nil
   end
 
   # The module of the standard library whose def of the name takes this many arguments.
@@ -1115,13 +1221,13 @@ pub class ErrorReport
     text.includes?("\n") || text.size > 60 ? nil : text
   end
 
-  private def nil_receiver(node : ASTNode, name : String) : String
+  private def nil_receiver(node : ASTNode, name : String, late : Var?) : String
     lead = ""
     lead = "There is no `try`. " if name == "try"
     lead = "There is no `not_nil!`: `!` propagates an error here (SPEC.md III.1.7a). " if name == "not_nil"
+    return "#{lead}#{late_sentence(late)}" if late
     code = receiver_code(node)
     if node.is_a?(Var)
-      return "#{lead}#{late_sentence(node)}" if late_member?(node, "Nil")
       return "#{lead}#{code} can be nil here: narrow it first (`if #{code}`) or give the nil an answer (`#{code} || default`)"
     elsif node.is_a?(InstanceVar)
       return "#{lead}#{code} can be nil here: narrow it first (`if value = #{code}`) or give the nil an answer (`#{code} || default`)"
@@ -1184,11 +1290,12 @@ pub class ErrorReport
     end
     hinted = false
     if receiver && (type = @visitor.type_of?(receiver)) && type.full_name != owner.full_name
-      if receiver.is_a?(Var) && !owner.nil_type? && late_member?(receiver, owner.to_s)
-        text = "#{text}\n#{late_sentence(receiver)}"
+      late = late_receiver(receiver, type)
+      if owner.nil_type?
+        text = "#{text}\n#{nil_receiver(receiver, name, late)}"
         hinted = true
-      elsif owner.nil_type?
-        text = "#{text}\n#{nil_receiver(receiver, name)}"
+      elsif late
+        text = "#{text}\n#{late_sentence(late)}"
         hinted = true
       elsif type.is_a?(UnionType) && error_member?(owner)
         text = "#{text}\n#{error_receiver(receiver, type.as(UnionType))}"

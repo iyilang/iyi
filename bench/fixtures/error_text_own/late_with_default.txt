@@ -1,0 +1,13 @@
+Showing last frame. Use --error-trace for full trace.
+
+In late_with_default.iyi:7:22
+
+ 7 | read = -> { said(x || "none") }
+                      ^
+Error: expected argument #1 to 'said' to be String, not (String | Nil)
+
+x can be nil here: the closure reads it when it runs, and it is assigned again after the closure is made. Make the closure in a def that takes `x`, which nothing assigns again there. A copy (`value = x`) before the closure does too, but not in a `while` or `until`: its turns share one `value`, and every closure would read the last one's. In a `loop do` each turn has its own
+
+Overloads are:
+ - said(word : String)
+status 1

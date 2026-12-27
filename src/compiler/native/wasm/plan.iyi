@@ -100,7 +100,7 @@ pub class WasmPlan
   @atoms : Array(Array(WasmAtom)?)
   @live : Array(Bool)
   @inlined : Array(Bool)
-  @at : Array(Int32)     # each instruction's place in the order
+  @at : Array(Int32)      # each instruction's place in the order
   @done_at : Array(Int32) # where it is computed: its own place, or that of the instruction it is written in
   @block_of : Array(Int32)
   @starts : Array(Int32) # each block's place, before its first instruction

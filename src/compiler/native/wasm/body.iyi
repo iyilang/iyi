@@ -59,9 +59,9 @@ pub class WasmFunctionCode
   @frame_local : Int32 = -1
   @writes_pointer : Bool = false
   @clears_frame : Bool = false
-  @variadic : Int64 = -1_i64 # the frame's room for a variadic call's arguments
-  @copies : Int64 = -1_i64   # for the structs a call passes the address of a copy of
-  @wide : Int64 = -1_i64     # and for an i128 a call gives back
+  @variadic : Int64 = -1_i64  # the frame's room for a variadic call's arguments
+  @copies : Int64 = -1_i64    # for the structs a call passes the address of a copy of
+  @wide : Int64 = -1_i64      # and for an i128 a call gives back
   @roots_from : Int64 = 0_i64 # what lies behind this in the frame is those values, and what rounds the frame up
   @roots : Hash(Int32, Int64) # by local: where it is kept for the collector
   @allocas : Hash(Inst, Int64)
@@ -798,7 +798,7 @@ pub class WasmFunctionCode
 
   private def extend_sign(bits : Int32) : Nil
     case bits
-    when 8  then @code.op(WasmOp::I32_EXTEND8_S)
+    when  8 then @code.op(WasmOp::I32_EXTEND8_S)
     when 16 then @code.op(WasmOp::I32_EXTEND16_S)
     when 1
       @code.i32(31_i64)

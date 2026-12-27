@@ -279,7 +279,7 @@ for label, files, expected in [
     ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan | wasi_plan),
     ("A6: the host helper", ["bench/lib/host.sh"], selfhost_plan | wasi_plan),
     ("A16: the port's wasm32 linker", ["src/compiler/native/wasm/link.iyi"],
-     selfhost_plan | wasi_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     selfhost_plan | wasi_plan | {"format", "wasm32-collector", "wasm-freestanding"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests"}),
     ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests"}),
     ("A15: test documentation", ["test/README.md"], {"docs"}),

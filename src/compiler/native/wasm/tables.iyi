@@ -99,21 +99,21 @@ pub class WasmTables
     i64 = WasmType::I64
     shape = case name
             when "__iyi_wasm_stack_overflow"
-              { [] of UInt8, [] of UInt8 }
+              {[] of UInt8, [] of UInt8}
             when "__iyi_wasm_multiply_high"
-              { [i64, i64], [i64] }
+              {[i64, i64], [i64]}
             when "__iyi_wasm_signed_product_lost", "__iyi_wasm_unsigned_product_lost"
-              { [i64, i64, i64], [i32] }
+              {[i64, i64, i64], [i32]}
             when "__iyi_wasm_signed_wide_product_lost", "__iyi_wasm_unsigned_wide_product_lost"
-              { [i64, i64, i64, i64, i64, i64], [i32] }
+              {[i64, i64, i64, i64, i64, i64], [i32]}
             when "__iyi_native_divti3", "__iyi_native_udivti3", "__iyi_native_modti3", "__iyi_native_umodti3"
-              { [i32, i64, i64, i64, i64], [] of UInt8 }
+              {[i32, i64, i64, i64, i64], [] of UInt8}
             when "__iyi_native_floattidf", "__iyi_native_floatuntidf"
-              { [i64, i64], [WasmType::F64] }
+              {[i64, i64], [WasmType::F64]}
             when "__iyi_native_floattisf", "__iyi_native_floatuntisf"
-              { [i64, i64], [WasmType::F32] }
+              {[i64, i64], [WasmType::F32]}
             when "__iyi_native_fptosi_sat_i128", "__iyi_native_fptoui_sat_i128"
-              { [i32, WasmType::F64], [] of UInt8 }
+              {[i32, WasmType::F64], [] of UInt8}
             else
               raise "BUG: no wasm helper is called #{name}"
             end

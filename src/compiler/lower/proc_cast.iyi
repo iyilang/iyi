@@ -41,7 +41,7 @@ private def called_alike?(low : Lowerer, from : ProcInstanceType, to : ProcInsta
   return true if given == wanted
   return true if from.return_type.is_a?(NoReturnType) && low.module.target.architecture != "wasm32"
   return false if low.typer.passed_indirectly?(from.return_type) || low.typer.passed_indirectly?(to.return_type) # result-in-memory-nobody-gave
-  low.module.target.architecture != "wasm32" || given.return_type.void? == wanted.return_type.void? # wasm-calls-by-type
+  low.module.target.architecture != "wasm32" || given.return_type.void? == wanted.return_type.void?              # wasm-calls-by-type
 end
 
 private def allocator(low : Lowerer) : Function
@@ -58,7 +58,8 @@ private def adapter_function(low : Lowerer, from : ProcInstanceType, to : ProcIn
     return made
   end
   types = low.module.types
-  fn = low.module.add_function(name, low.typer.closure_function(to), CallConv::Iyi)
+  fn = low.module.define_function(name, low.typer.closure_function(to))
+  low.body_attributes.each { |attribute| fn.attrs << attribute } # the function that holds this has them: they are known
   b = Builder.new(low.module)
   entry = fn.append_basic_block("entry")
   plain = fn.append_basic_block("ctx_is_null")

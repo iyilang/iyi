@@ -7,7 +7,8 @@ one fixture tree, and compares what a person or a script can see: the exit statu
 DIR is an install: DIR/bin/iyi and DIR/share/iyi/src. The floor names each case that is not the same, `hosted` (the port leaves
 it to iyi-hosted by name) or `differs`, `@windows` or `@darwin` behind it where one system alone has it so (`same@windows`: every
 other); every case that is not there is the same. A case below its line fails, and so does one above it: the
-line is taken out in the commit that raises it. --only runs the cases of those names and takes no floor: each must be the same.
+line is taken out in the commit that raises it. `either` is a case one machine of a system answers the same and another
+differently, by the rights of who runs it. --only runs the cases of those names and takes no floor: each must be the same.
 --handed runs the floor's `hosted` cases alone, for a port with iyi-hosted beside it: each must be the same.
 """
 import argparse
@@ -143,7 +144,7 @@ def run_case(index, who, inst, case, options):
             # The same on a share, by a drive in the other case, as Git's shell writes it and by its short name.
             for spelled in (base[2:], base[2:].replace("\\", "/")):
                 text = text.replace(spelled, "<W>")
-            text = re.sub(r"\\w\\\d+[HP]-[\w~]+", r"\\w\\<W>", text)
+            text = re.sub(r"([\\/]+)w([\\/]+)\d+[HP]-[\w~]+", r"\1w\2<W>", text)
         text = re.sub(r"\binst[A-Z]\b", "inst", text)
         if sys.platform == "darwin":
             # A trace as the system prints it: the names, not where each compiler put the code.
@@ -262,8 +263,8 @@ def main():
             held, _, host = held.partition("@")
             if host and host != HOST:
                 continue
-            if held not in ("hosted", "differs") + (("same",) if host else ()) or case not in names:
-                sys.exit(f"  FAILED: {options.floor}:{number}: `hosted` or `differs`, a tab and the name of a case: {line.rstrip()!r}")
+            if held not in ("hosted", "differs", "either") + (("same",) if host else ()) or case not in names:
+                sys.exit(f"  FAILED: {options.floor}:{number}: `hosted`, `differs` or `either`, a tab and the name of a case: {line.rstrip()!r}")
             floor[case] = held
 
     chosen = [(index, case) for index, case in enumerate(CASES)
@@ -285,8 +286,9 @@ def main():
             counts[found] += 1
             rows.append(f"{found}\t{CASES[index]['group']}\t{names[index]}")
             held = floor.get(names[index], "same")
-            below = RANK[found] < RANK[held]
-            above = options.floor and RANK[found] > RANK[held]
+            either = held == "either" and found != "hosted"
+            below = not either and RANK[found] < RANK.get(held, 1)
+            above = not either and not below and options.floor and RANK[found] > RANK[held]
             if below:
                 print(f"  {'DIFFERS' if options.only else 'BELOW FLOOR'}: iyi {names[index]}: {held} -> {found}")
             elif above:

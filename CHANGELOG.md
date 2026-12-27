@@ -4,6 +4,25 @@
 
 ### Changed
 
+- **The self-hosted compiler makes faster loops over arrays with
+  `--release`** (train 23). A counted loop asks once, ahead of it, whether
+  its indexes and its counter stay in range, and then runs without asking; a
+  program that leaves an array raises at the same turn, with the same
+  message and the same writes behind it. Loops that do one thing to every
+  element, or sum integers, work on 16 bytes at a time, on x86_64 and
+  AArch64. `a[i + 1]` is one operand, a size that only the error message
+  reads is read there, and a value that lives across a rare call keeps its
+  register in the loop around it. A copy of bytes goes 32 at a time wherever
+  it begins. Over 28 programs 11% fewer instructions
+  on x86_64: a matrix product 71%, `Array#<<` 33%, a virtual call in a loop
+  27%. An executable grows by 1 to 3%.
+- **Hashes, elliptic curves and words made of bytes are faster with
+  `--release`** (train 23). On x86_64 a 32-bit result is extended only where
+  something reads all of it, and a product of 64-bit numbers in `UInt128`
+  is one instruction; bytes put together with shifts are read as one word,
+  turned round where they have to be. In instructions X25519 takes half of
+  what it took, SHA-256 two thirds, SHA-512 and Base64 a tenth to a third
+  less.
 - **A program with one thread allocating collects half as often.** The next
   collection comes after at least 8 MiB of allocation, not 4. Programs with
   little live data take up to 33% less CPU time and mostly the same wall

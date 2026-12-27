@@ -1023,12 +1023,48 @@ def block_traps?(isa : Int32, block : MBlock) : Bool
   is_role?(isa, block.insts[block.insts.size - 1], Role::Trap)
 end
 
-# How many times less often than the entry block (in quarters) each block is expected to run, from the branches
-# that guard it: of the two ways out of a conditional branch, the one that ends in a trap runs a sixteenth as often as
-# the other, and so does one that is bound for a call, when the other is not. Only edges to a later block count (a
-# loop's back edge leaves a block as often as the loop is entered, and the loop depth already weights it); a block
-# several branches reach is as often run as its most frequent way in. A block no earlier block reaches counts as hot.
-pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int32)
+# Hands how seldom a block runs on to the blocks it leads to. Whether that changed one before it.
+def pass_coldness(fn : MFunction, succs : Array(Array(Int32)), b : Int32, calls : Array(Bool), traps : Array(Bool), turns : Array(Bool), depths : Array(Int32), cold : Array(Int32)) : Bool
+  # Two ways out, and the other of either: a block may be named twice.
+  ways = succs[b]
+  first = ways.empty? ? -1 : ways[0]
+  second = -1
+  two = fn.blocks[b].eh_succs.empty?
+  ways.each do |s|
+    next if s == first
+    two = false if second >= 0 && second != s
+    second = s
+  end
+  two = false if second < 0
+  back = false
+  ways.each do |s|
+    next if s < 0 || s >= cold.size
+    step = 0
+    if two
+      other = first == s ? second : first
+      if traps[s] && !traps[other]
+        step = 2
+      elsif calls[s] && !calls[other] && !traps[other] && (!turns[s] || turns[other]) && !(depths[other] < depths[b] && depths[s] >= depths[b]) # coldness-turns, coldness-goes-on
+        step = 2
+      elsif s == fn.blocks[b].seldom # coldness-seldom
+        step = 2
+      end
+    end
+    if cold[b] + step < cold[s]
+      cold[s] = cold[b] + step
+      back = true if s <= b
+    end
+  end
+  back
+end
+
+# How many times less often than the entry block (in quarters) each block is expected to run, from the branches that guard it:
+# of the two ways out of a conditional branch, the one that ends in a trap runs a sixteenth as often as the other, and so
+# does one the program says is hardly taken, and one that is bound for a call when the other is not. That last holds neither
+# where the other leaves the loop, which goes on more often than it ends, nor where the call is ahead of a loop of its own. A
+# block several branches reach is as often run as its most frequent way in, so a loop's back edge adds nothing (the loop
+# depth already weights it).
+pub def block_coldness(fn : MFunction, succs : Array(Array(Int32)), depths : Array(Int32)) : Array(Int32)
   n = fn.blocks.size
   far = 1_000_000
   cold = int_row(n, far)
@@ -1041,44 +1077,25 @@ pub def block_coldness(fn : MFunction, succs : Array(Array(Int32))) : Array(Int3
     b = b + 1
   end
   # A way on which a call is made whatever is decided there is as rare as the call: an array's growth asks a few things first.
+  # One that leads into a loop is not: what the loop does on its turns is worth registers, whatever is called ahead of it.
+  turns = bool_row(n)
   b = n - 1
   while b >= 0
-    unless calls[b]
-      ahead = succs[b].select { |s| s > b && s < n && !traps[s] }
-      calls[b] = !ahead.empty? && ahead.all? { |s| calls[s] }
-    end
+    ahead = succs[b].select { |s| s > b && s < n && !traps[s] }
+    calls[b] = !ahead.empty? && ahead.all? { |s| calls[s] } unless calls[b]
+    turns[b] = !ahead.empty? && ahead.all? { |s| turns[s] || depths[s] > depths[b] }
     b = b - 1
   end
   cold[0] = 0 if n > 0
-  b = 0
-  while b < n
-    if cold[b] < far
-      # Two ways out, and the other of either: a block may be named twice.
-      ways = succs[b]
-      first = ways.empty? ? -1 : ways[0]
-      second = -1
-      two = fn.blocks[b].eh_succs.empty?
-      ways.each do |s|
-        next if s == first
-        two = false if second >= 0 && second != s
-        second = s
-      end
-      two = false if second < 0
-      ways.each do |s|
-        next if s <= b || s >= n
-        step = 0
-        if two
-          other = first == s ? second : first
-          if traps[s] && !traps[other]
-            step = 2
-          elsif calls[s] && !calls[other] && !traps[other]
-            step = 2
-          end
-        end
-        cold[s] = cold[b] + step if cold[b] + step < cold[s]
-      end
+  # Once through the blocks settles what lies ahead of them; a loop laid out with its test last is entered at its end.
+  again = n > 0
+  while again
+    again = false
+    b = 0
+    while b < n
+      again = true if cold[b] < far && pass_coldness(fn, succs, b, calls, traps, turns, depths, cold)
+      b = b + 1
     end
-    b = b + 1
   end
   b = 0
   while b < n
@@ -1252,7 +1269,7 @@ class LinearScan
     nest = block_loop_nest(@succs)
     @nest = nest
     depths = nest.depth
-    cold = block_coldness(@fn, @succs)
+    cold = block_coldness(@fn, @succs, depths)
     limit = spill_weight_limit
     b = 0
     while b < @fn.blocks.size
@@ -2086,7 +2103,7 @@ class LinearScan
       residents[reg].each do |u|
         break if cost >= limit
         next unless overlap?(u, v)
-        cost = @fn.vreg_wide[u] ? limit : cost + @weights[u]
+        cost = @fn.vreg_wide[u] ? limit : cost + moving_cost(u)
       end
       next if cost >= limit
       limit = cost
@@ -2108,6 +2125,20 @@ class LinearScan
     settle_in(v, found)
     residents[found] << v
     gone
+  end
+
+  # What putting a value out costs: its spill, or the saves around its calls where a caller-saved register is free for it.
+  def moving_cost(u : Int32) : Int64
+    return @weights[u] unless @crossing[u] && !@saver[u] && savable?(u)
+    saves = 2_i64 * @cross_cost[u]
+    return @weights[u] if saves >= @weights[u] # moved-aside
+    caller = @fn.vreg_classes[u] == RegClass::Fpr ? fp_allocatable_pool(regs_of(@fn)) : @caller_pool
+    pick(u, caller, false) >= 0 ? saves : @weights[u]
+  end
+
+  # Whether a value may stay in a caller-saved register across its calls, saved ahead of each and read again behind it.
+  def savable?(v : Int32) : Bool
+    @fn.eh.nil? && !@asm_cross[v] && !@fn.vreg_rematerializable[v] && @cross_cost[v] > 0_i64
   end
 
   # Whether the spans of two values meet: both lists are in position order.
@@ -2144,7 +2175,7 @@ class LinearScan
     if @crossing[iv]
       return if fp ? @pointer[iv] : @fn.vreg_rematerializable[iv]
       reg = pick(iv, callee, true)
-      savable = @fn.eh.nil? && !@asm_cross[iv] && !@fn.vreg_rematerializable[iv] && @cross_cost[iv] > 0_i64
+      savable = savable?(iv)
       saves = savable ? 2_i64 * @cross_cost[iv] : spill_weight_limit
       if reg < 0 && saves < @weights[iv] && saves < fresh # cheap-caller-save
         reg = pick(iv, caller, false)

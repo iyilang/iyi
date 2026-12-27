@@ -63,7 +63,7 @@ def same?(a : Value, b : Value) : Bool
   !x.nil? && !y.nil? && x == y
 end
 
-def inverse(pred : Int64) : Int64
+pub def inverse(pred : Int64) : Int64
   return IntPredicate::NE.value.to_i64 if pred == IntPredicate::EQ.value.to_i64
   return IntPredicate::EQ.value.to_i64 if pred == IntPredicate::NE.value.to_i64
   return IntPredicate::UGE.value.to_i64 if pred == IntPredicate::ULT.value.to_i64
@@ -638,12 +638,27 @@ class Prover
     end
   end
 
+  # A counter whose step is said not to wrap never comes back past where it starts, whatever ends its loop.
+  def one_way(phi : Inst, header : Int32) : Interval?
+    return nil unless phi.args.size == 2
+    back = @dom.dominates?(header, @cfg.index(phi.targets[0])) ? 0 : 1
+    start = phi.args[1 - back]
+    grown = phi.args[back]
+    return nil if !@cfg.reachable?(@cfg.index(phi.targets[1 - back])) || @cfg.rpo_number(@cfg.index(phi.targets[1 - back])) >= @cfg.rpo_number(header) || !@dom.dominates?(header, @cfg.index(phi.targets[back])) || indeterminate?(start)
+    return nil unless grown.is_a?(Inst) && grown.as(Inst).op == Op::Add && (grown.as(Inst).aux_int & 2_i64) != 0_i64 && grown.as(Inst).args[0] == phi # prove-one-way
+    by = int_value(grown.as(Inst).args[1])
+    entry = base(start)
+    return nil if by.nil? || by == 0_i64 || entry.lo > entry.hi
+    by > 0_i64 ? Interval.new(entry.lo, max_int(phi.type.bits)) : Interval.new(min_int(phi.type.bits), entry.hi) # prove-one-way-side
+  end
+
   def structural(inst : Inst, block : Int32) : Interval?
     return nil unless supported?(inst)
     lo = min_int(inst.type.bits)
     hi = max_int(inst.type.bits)
     if inst.op == Op::Phi
       value = induction(inst, block)
+      value = one_way(inst, block) unless value
       return value if value
       # A phi with an unvisited or retreating input cannot be bounded by the
       # inputs seen so far. Full ranges are the conservative alternative.
@@ -711,13 +726,17 @@ class Prover
       exact = arithmetic_range(inst.op, inst.args[0], inst.args[1])
       return nil unless exact
       return exact if exact.lo >= lo && exact.hi <= hi # mutation R5-wrap: the exact result must fit the type
+      # Said not to wrap, it is what of the exact range the type holds.
+      if (inst.aux_int & 2_i64) != 0_i64 && exact.lo <= hi && exact.hi >= lo # prove-said-not-to-wrap
+        return Interval.new(exact.lo < lo ? lo : exact.lo, exact.hi > hi ? hi : exact.hi)
+      end
     elsif inst.op == Op::ExtractValue && inst.aux_int == 0_i64 && inst.args[0].is_a?(Inst)
       return checked_value(inst, lo, hi)
     end
     nil
   end
 
-  # The exact range of a + b, a - b, or c * x, when no Int64 intermediate can wrap. Nil when an operand is unknown.
+  # The exact range of a + b, a - b, or a * b, when no Int64 intermediate can wrap. Nil when an operand is unknown.
   def arithmetic_range(op : Op, left : Value, right : Value) : Interval?
     return nil if indeterminate?(left) || indeterminate?(right)
     a = base(left)
@@ -729,6 +748,11 @@ class Prover
       if c.nil?
         c = int_value(left)
         x = b
+      end
+      if c.nil? && narrow?(a) && narrow?(b)
+        exact = nil.as(Interval?)
+        {a.lo * b.lo, a.lo * b.hi, a.hi * b.lo, a.hi * b.hi}.each { |corner| exact = hull(exact, Interval.new(corner, corner)) } # prove-corners
+        return exact
       end
       return nil if c.nil? || !narrow?(x) || c <= -2147483648_i64 || c >= 2147483648_i64
       p = x.lo * c
@@ -839,16 +863,26 @@ class Prover
       return if indeterminate?(left) || indeterminate?(right) || same?(left, right)
       pred = truth ? inst.aux_int : inverse(inst.aux_int)
       return if pred < 0_i64
-      fact = Fact.new(pred, left, right)
-      push_one(left, fact)
-      push_one(right, fact)
+      push_pair(pred, left, right)
       # A sign extension keeps both orders, so what holds of two extended values holds of the values.
       if sources = extended_pair(left, right)
-        inner = Fact.new(pred, sources[0], sources[1])
-        push_one(sources[0], inner)
-        push_one(sources[1], inner)
+        push_pair(pred, sources[0], sources[1])
       end
     end
+  end
+
+  # What holds of two values, and when the greater of an order without signs is not negative, the order with them: the other lies
+  # between zero and it.
+  def push_pair(pred : Int64, left : Value, right : Value) : Nil
+    fact = Fact.new(pred, left, right)
+    push_one(left, fact)
+    push_one(right, fact)
+    return unless pred >= IntPredicate::UGT.value.to_i64 && pred <= IntPredicate::ULE.value.to_i64
+    greater = range_at(pred == IntPredicate::UGT.value.to_i64 || pred == IntPredicate::UGE.value.to_i64 ? left : right)
+    return unless greater.lo >= 0_i64 && greater.lo <= greater.hi # prove-unsigned-order
+    signed = Fact.new(pred + IntPredicate::SGT.value.to_i64 - IntPredicate::UGT.value.to_i64, left, right)
+    push_one(left, signed)
+    push_one(right, signed)
   end
 
   # The two values that `left` and `right` are the sign extensions of, when both are, from one type.
@@ -1142,7 +1176,27 @@ class Prover
   # carries nsw, and its sign-extended 64-bit result is its value.
   def cannot_wrap?(inst : Inst) : Bool
     return false unless inst.args[0].type == inst.type
+    return product_fits?(inst.args[0], inst.args[1]) if inst.op == Op::Mul
     sum_fits?(inst.op == Op::Add, inst.args[0], inst.args[1])
+  end
+
+  def product_fits?(left : Value, right : Value) : Bool
+    bits = left.type.bits
+    return false unless bits == 8 || bits == 16 || bits == 32
+    return false if !supported?(left) || !supported?(right) || indeterminate?(left) || indeterminate?(right)
+    x = range_at(left)
+    y = range_at(right)
+    return false if x.lo > x.hi || y.lo > y.hi
+    [x.lo * y.lo, x.lo * y.hi, x.hi * y.lo, x.hi * y.hi].all? { |corner| corner >= min_int(bits) && corner <= max_int(bits) } # prove-product-fits
+  end
+
+  # Whether a truncation keeps the number.
+  def drops_nothing?(inst : Inst) : Bool
+    from = inst.args[0]
+    bits = inst.type.bits
+    return false unless (bits == 8 || bits == 16 || bits == 32) && supported?(from) && !indeterminate?(from)
+    range = range_at(from)
+    range.lo <= range.hi && range.lo >= min_int(bits) && range.hi <= max_int(bits) # prove-trunc-fits
   end
 
   def sum_fits?(add : Bool, left : Value, right : Value) : Bool
@@ -1237,7 +1291,9 @@ class Prover
         @unsigned_divs << inst
       elsif (inst.op == Op::SExt || inst.op == Op::ZExt) && inst.args[0].is_a?(Inst) && inst.args[0].as(Inst).op == Op::Trunc && round_trip?(canonical_value(inst.args[0].as(Inst).args[0]), inst)
         @widened << inst
-      elsif (inst.op == Op::Add || inst.op == Op::Sub) && inst.args.size == 2 && (inst.aux_int & 2_i64) == 0_i64 && cannot_wrap?(inst)
+      elsif (inst.op == Op::Add || inst.op == Op::Sub || inst.op == Op::Mul) && inst.args.size == 2 && (inst.aux_int & 2_i64) == 0_i64 && cannot_wrap?(inst)
+        @no_wrap << inst
+      elsif inst.op == Op::Trunc && (inst.aux_int & 2_i64) == 0_i64 && drops_nothing?(inst)
         @no_wrap << inst
       end
       if result >= 0
@@ -1285,13 +1341,14 @@ class Prover
     end
     result = whole
     if inst.type.bits < 64
-      result = new_inst(Op::Trunc, inst.type, [whole] of Value)
+      result = new_inst(Op::Trunc, inst.type, [whole] of Value, 2_i64)
       added << result
     end
     if inst.op == Op::SRem || inst.op == Op::URem
-      taken = new_inst(Op::Mul, inst.type, [result, inst.args[1]] of Value)
+      # As far from zero as x, or less.
+      taken = new_inst(Op::Mul, inst.type, [result, inst.args[1]] of Value, 2_i64)
       added << taken
-      result = new_inst(Op::Sub, inst.type, [x, taken] of Value)
+      result = new_inst(Op::Sub, inst.type, [x, taken] of Value, 2_i64)
       added << result
     end
     added.each { |made| editor.insert_before(inst, made) }
@@ -1367,7 +1424,7 @@ class Prover
       apply_nsw(editor, pair)
     end
     @no_wrap.each do |old|
-      flagged = Inst.new(old.op, old.type, [old.args[0], old.args[1]] of Value, old.aux_int | 2_i64, nil, [] of Block, [] of Int64, old.name)
+      flagged = Inst.new(old.op, old.type, old.args.dup, old.aux_int | 2_i64, nil, [] of Block, [] of Int64, old.name)
       editor.insert_before(old, flagged)
       editor.replace_all_uses(old, flagged)
       editor.erase(old)

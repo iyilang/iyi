@@ -7,7 +7,7 @@ entry:
   %fits = icmp ule i64 %x, 191
   br i1 %fits, label %in, label %out
 in:
-  %n = trunc i64 %x to i32
+  %n = trunc nsw i64 %x to i32
   br i1 false, label %out, label %good
 good:
   %p = getelementptr inbounds i32, ptr null, i64 %x

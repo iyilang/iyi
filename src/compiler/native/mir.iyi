@@ -1,6 +1,8 @@
 module compiler/native/mir
 
-import compiler/ir/inst::{DebugLoc}
+import compiler/ir/inst::{DebugLoc, Inst, Op, IntrinsicAux}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/opt/fold::{int_value}
 import compiler/native/obj/object::{RelocKind}
 import std/slice::{Slice}
 
@@ -163,7 +165,10 @@ pub enum MOp
   Stp        # [uses[2] + imm] <- uses[0], then uses[1]
   AddsImm    # dst <- a + imm, sets flags; size 32 or 64
   SubsImm    # dst <- a - imm, sets flags; size 32 or 64
+  Packed     # dst <- uses[0] op uses[1] on the lanes of 128 bits: imm is the instruction's word without its registers
+  PackedOne  # the same of one register, which a general one may be (dup)
   RorImm     # aarch64: dst <- a rotated right by imm; size 32 or 64
+  Rev        # dst <- the bytes of uses[0] the other way round; size 32 (the high half clear) or 64
 end
 
 pub struct Operand
@@ -316,12 +321,23 @@ pub class MBlock
   property insts : Array(MInst)
   property funclet : Int32         # -1: the function's own code; k: the Windows exception funclet k (MFunction#eh)
   property eh_succs : Array(Int32) # where control resumes after the unwinder takes it from an invoke here: liveness only
+  property seldom : Int32          # the successor the program says is hardly ever gone to, -1 for none: what is worth a register asks it
 
   def initialize(@index : Int32, @name : String)
     @insts = [] of MInst
     @funclet = -1
     @eh_succs = [] of Int32
+    @seldom = -1
   end
+end
+
+# The way of a two-way branch that llvm.expect says is not the one, or -1.
+pub def seldom_way(branch : Inst) : Int32
+  hint = branch.args[0]
+  return -1 unless hint.is_a?(Inst) && hint.as(Inst).op == Op::Intrinsic && hint.as(Inst).aux.is_a?(IntrinsicAux)
+  return -1 unless hint.as(Inst).aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+  expected = int_value(hint.as(Inst).args[1])
+  expected.nil? ? -1 : (expected == 0_i64 ? 0 : 1)
 end
 
 # Frame slots (allocas and spills), the outgoing-argument area and the saved
@@ -425,6 +441,8 @@ pub class MFunction
   property frame : FrameInfo
   property jump_tables : Array(JumpTable)
   property vreg_classes : Array(RegClass)
+  # Whether it computes with integers of two registers: a half of one may have no reader (amd64/peephole.iyi, drop_unread_halves).
+  property wide : Bool
   property vreg_home : Array(Int32)   # regalloc: physical register, or -1 for a spill slot
   property vreg_slot : Array(Int32)   # regalloc: spill slot index when vreg_home is -1
   property vreg_pointer : Array(Bool) # the vreg holds a pointer or a copy of one's bits; see mark_pointer
@@ -448,6 +466,7 @@ pub class MFunction
     @frame = FrameInfo.new
     @jump_tables = [] of JumpTable
     @vreg_classes = [] of RegClass
+    @wide = false
     @vreg_home = [] of Int32
     @vreg_slot = [] of Int32
     @vreg_pointer = [] of Bool

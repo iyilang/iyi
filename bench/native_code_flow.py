@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""native_code_flow.py WORK OPT CG LLC FIRST LAST [--passes P] [--jobs N] [--batch N] [--keep] [--known FILE] [--write] [--kind heap] [--target win64|darwin]
+"""native_code_flow.py WORK OPT CG LLC FIRST LAST [--passes P] [--jobs N] [--batch N] [--keep] [--known FILE] [--write] [--kind heap] [--target win64|darwin|wasm32]
 
 Random functions through the optimizer, the instruction selector and the register allocator together, against LLVM without
 optimization. A seed is one function of nested branches and loops, or a graph of blocks that only goes forward, over variables of i8, i16, i32, i64 and double in its frame:
@@ -22,6 +22,8 @@ the code the optimizer's and the back end's rules look for (native_rule_flow.py)
 
 With --target win64 the back end writes x86_64 Windows code, which native_win64_loader.c runs on Linux: the calls between C and the
 functions are Windows', and the registers that convention keeps are checked. --target darwin is for a Mac with arm64 and --known.
+With --target wasm32 the object is a relocatable module, WASI_SDK_PATH's clang compiles the C and links, and node runs the program;
+--simd lets the back end use the vectors of simd128.
 """
 import collections
 import concurrent.futures
@@ -44,6 +46,9 @@ target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
     "darwin": """target triple = "aarch64-apple-darwin"
 target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
 """,
+    "wasm32": """target triple = "wasm32-unknown-wasi"
+target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+""",
 }
 HEADER = """; iyi-ir 1
 source_filename = "code"
@@ -59,11 +64,21 @@ C = r"""
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include <signal.h>
 #include <unistd.h>
-#include <sys/time.h>
 #include <stdlib.h>
-#if defined(__aarch64__)
+#ifdef __wasm__
+#define SPOIL (void)0
+#define LEVEL (void)0
+/* The host calls each function, and catches what one threw to end it (bench/lib/native_flow_wasm.mjs). */
+int64_t guarded(void const *f, int64_t a, int64_t b, int32_t c, int32_t d, double g, uint8_t *m) __attribute__((import_module("host"), import_name("guarded")));
+#else
+/* A function is entered with the stack at a multiple of 16, the return address and the frame pointer pushed. */
+#include <signal.h>
+#include <sys/time.h>
+#define LEVEL ((uintptr_t)__builtin_frame_address(0) & 15 ? abort() : (void)0)
+#endif
+#if defined(__wasm__)
+#elif defined(__aarch64__)
 #define SPOIL __asm__ volatile("mov x1,#-3\nmov x2,x1\nmov x3,x1\nmov x4,x1\nmov x5,x1\nmov x6,x1\nmov x7,x1\nmov x8,x1\nmov x9,x1\nmov x10,x1\nmov x11,x1\nmov x12,x1\nmov x13,x1\nmov x14,x1\nmov x15,x1\nmov x16,x1\nmov x17,x1\n" \
   "fmov d0,x1\nfmov d1,x1\nfmov d2,x1\nfmov d3,x1\nfmov d4,x1\nfmov d5,x1\nfmov d6,x1\nfmov d7,x1\nfmov d16,x1\nfmov d17,x1\nfmov d18,x1\nfmov d19,x1\nfmov d20,x1\nfmov d21,x1\nfmov d22,x1\nfmov d23,x1\n" \
   "fmov d24,x1\nfmov d25,x1\nfmov d26,x1\nfmov d27,x1\nfmov d28,x1\nfmov d29,x1\nfmov d30,x1\nfmov d31,x1" \
@@ -74,8 +89,6 @@ C = r"""
   "movq %%rcx,%%xmm9; movq %%rcx,%%xmm10; movq %%rcx,%%xmm11; movq %%rcx,%%xmm12; movq %%rcx,%%xmm13; movq %%rcx,%%xmm14; movq %%rcx,%%xmm15" \
   ::: "rcx","rdx","rsi","rdi","r8","r9","r10","r11","xmm0","xmm1","xmm2","xmm3","xmm4","xmm5","xmm6","xmm7","xmm8","xmm9","xmm10","xmm11","xmm12","xmm13","xmm14","xmm15","cc","memory")
 #endif
-/* A function is entered with the stack at a multiple of 16, the return address and the frame pointer pushed. */
-#define LEVEL ((uintptr_t)__builtin_frame_address(0) & 15 ? abort() : (void)0)
 #ifdef WIN64ABI
 #define ABI __attribute__((ms_abi))
 #else
@@ -84,10 +97,12 @@ C = r"""
 #ifdef HELPERS
 int64_t ABI mix(int64_t a, int64_t b) { uint64_t r = ((uint64_t)a ^ 0x9e3779b97f4a7c15u) * 0xff51afd7ed558ccdu + ((uint64_t)b << 7 | (uint64_t)b >> 57); LEVEL; SPOIL; return (int64_t)r; }
 double ABI mixd(double a, int64_t b) { double r = a * 0.25 + (double)(b & 1023); double volatile kept = r; LEVEL; SPOIL; return kept; }
+#ifndef __wasm__ /* there the port's own object has them */
 /* What the port calls for a long copy or fill. A copy's ranges are apart by contract. */
 void ABI __iyi_native_memcpy(uint8_t *to, const uint8_t *from, uint64_t n) { if (to < from + n && from < to + n) abort(); for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = from[k]; LEVEL; SPOIL; }
 void ABI __iyi_native_memmove(uint8_t *to, const uint8_t *from, uint64_t n) { memmove(to, from, n); LEVEL; SPOIL; }
 void ABI __iyi_native_memset(uint8_t *to, int64_t v, uint64_t n) { for (uint64_t k = 0; k < n; k++) ((volatile uint8_t *)to)[k] = (uint8_t)v; LEVEL; SPOIL; }
+#endif
 void ABI poke(uint8_t *m, int64_t at) { m[at & 511] ^= 0x5a; m[(at * 7) & 511] += 3; LEVEL; SPOIL; }
 #else
 #ifdef WIN64ABI
@@ -101,24 +116,40 @@ static void wrong(char const *what);
 #else
 typedef int64_t (*fn)(int64_t, int64_t, int32_t, int32_t, double, uint8_t *);
 extern fn const table[];
+#ifdef __wasm__
+#define RUN(f, a, b, c, d, g, m) guarded(f, a, b, c, d, g, m)
+#else
 #define RUN(f, a, b, c, d, g, m) f(a, b, c, d, g, m)
 #endif
+#endif
 extern int const count_of, first;
-static int at; static void died(int s) { printf("%d signal %d\n", first + at, s); fflush(stdout); _exit(3); }
+static int at;
+#ifndef __wasm__
+static void died(int s) { printf("%d signal %d\n", first + at, s); fflush(stdout); _exit(3); }
+#endif
 #ifdef WIN64ABI
 static void wrong(char const *what) { printf("%d %s\n", first + at, what); fflush(stdout); _exit(3); }
 #endif
 int main(int argc, char **argv) {
   static uint8_t block[1024] __attribute__((aligned(16)));
   int only = argc > 1 ? atoi(argv[1]) - first : -1;
+#ifndef __wasm__
   signal(SIGSEGV, died); signal(SIGILL, died); signal(SIGFPE, died); signal(SIGVTALRM, died); signal(SIGBUS, died); signal(SIGTRAP, died); signal(SIGABRT, died);
+#endif
 #ifdef WIN64ABI
   load_program(object_path);
 #endif
   for (at = 0; at < count_of; at++) {
     if (only >= 0 && only != at) continue;
+#ifdef __wasm__
+    int endless = 0; /* no timer ends a function here: those known to have no end are named behind a 0 */
+    for (int k = 2; k < argc; k++) endless |= atoi(argv[k]) == first + at;
+    if (endless) continue;
+#endif
     uint64_t h = 1469598103934665603u, x = 88172645463325252u + first + at;
+#ifndef __wasm__
     setitimer(ITIMER_VIRTUAL, &(struct itimerval){{0, 0}, {20, 0}}, 0); /* of its own time: a busy host is no fault */
+#endif
     for (int turn = 0; turn < 12; turn++) {
 #define NEXT (x ^= x << 13, x ^= x >> 7, x ^= x << 17)
       for (int k = 0; k < 1024; k += 8) { uint64_t v = NEXT; if (turn & 1) v &= 0x0303030303030303u; memcpy(block + k, &v, 8); }
@@ -130,6 +161,9 @@ int main(int argc, char **argv) {
       for (int k = 0; k < 1024; k += 8) { uint64_t v; memcpy(&v, block + k, 8); h = (h ^ v) * 1099511628211u; }
     }
     printf("%d %016llx\n", first + at, (unsigned long long)h);
+#ifdef __wasm__
+    fflush(stdout); /* a trap ends the program there and then */
+#endif
   }
   return 0;
 }
@@ -798,6 +832,16 @@ def run(command, limit=300, environment=None):
     return subprocess.run([str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=limit, env={**os.environ, **(environment or {})})
 
 
+def run_wasm(command, limit):
+    """What a module prints until it ends or its time does, and how it ended: its status, or None where time did it. The two are
+    kept apart: a function LLVM's build is out of time for is compared with nothing, one that traps is."""
+    try:
+        made = run(command, limit)
+        return made.stdout, made.returncode
+    except subprocess.TimeoutExpired as late:
+        return (late.stdout if isinstance(late.stdout, str) else (late.stdout or b"").decode(errors="replace")), None
+
+
 def batch(options, first, last):
     """The seeds of one batch that differ, each with what was seen."""
     work = options["work"] / f"b{first}"
@@ -805,7 +849,9 @@ def batch(options, first, last):
     kind = options["maker"]
     text = kind.module(first, last)
     (work / "m.ir").write_text(kind.for_target(text, options["target"]))
-    (work / "m.ll").write_text(llvm_text(text))
+    # Where an address has 32 bits a number that goes through one is another: LLVM's answer is then the same target's.
+    alike = options["target"] == "wasm32"
+    (work / "m.ll").write_text(llvm_text(kind.for_target(text, "wasm32") if alike else text))
     if options["target"] == "win64":
         rows = "\n".join(f'  {{"{name}", {"&" * data}{name}, {data}}},' for name, data in kind.OUTSIDE)
         externs = "\n".join(f"extern char {name}[];" if data else f"void {name}(void);" for name, data in kind.OUTSIDE)
@@ -818,7 +864,7 @@ def batch(options, first, last):
     mark = f"{first} {last} {hashlib.sha256(text.encode()).hexdigest()[:16]}"
     if known is None:
         sides.insert(0, "llvm")
-        steps.append(["llc", [options["llc"], "-O0", "-combiner-disabled", "-filetype=obj", "-relocation-model=pic", work / "m.ll", "-o", work / "llvm.o"]])
+        steps.append(["llc", [options["llc"], "-O0", "-combiner-disabled", "-filetype=obj", *(["-mattr=+bulk-memory,+sign-ext,+nontrapping-fptoint"] if alike else []), "-relocation-model=pic", work / "m.ll", "-o", work / "llvm.o"]])
     elif known[0] != mark:
         return [(first, f"seeds {first} to {last - 1}: the generator writes another text than the file was made from")]
     else:
@@ -833,27 +879,40 @@ def batch(options, first, last):
             return [(first, f"seeds {first} to {last - 1}: the optimizer: {made.stderr.strip()[:300]}")]
         current = work / "opt.ir"
         current.write_text(made.stdout)
-    steps.append(["native_cg", [options["cg"], "obj", current, work / "port.o"]])
+    steps.append(["native_cg", [options["cg"], "obj", current, work / "port.o", *(["simd128"] if options["simd"] else [])]])
     for name, command in steps:
         made = run(command)
         if made.returncode:
             return [(first, f"seeds {first} to {last - 1}: {name}: {(made.stderr + made.stdout).strip()[:300]}")]
     for side in sides:
+        wasm = alike
         foreign = side == "port" and options["target"] == "win64"
         table = "llvm_table.c" if side == "llvm" and options["target"] == "win64" else "table.c"
-        parts = [work / table, *(options["work"] / f"{name}{'-win64' * foreign}.o" for name in ("main", "helpers"))]
-        made = run(["cc", *(["-no-pie", options["work"] / "loader.o"] if foreign else [work / f"{side}.o"]), *parts, "-o", work / side])
+        parts = [work / table, *(options["work"] / f"{name}{'-win64' * foreign}{'-wasm32' * wasm}.o" for name in ("main", "helpers"))]
+        made = run([*(options["wasm_cc"] if wasm else ["cc"]), *(["-no-pie", options["work"] / "loader.o"] if foreign else [work / f"{side}.o"]), *parts, *(["-Wl,--export-table,--export=__stack_pointer"] if wasm else []), "-o", work / side])
         if made.returncode:
             return [(first, f"seeds {first} to {last - 1}: link {side}: {made.stderr.strip()[:300]}")]
         lines = {}
-        made = run([work / side])
-        for line in made.stdout.splitlines():
-            lines[int(line.split()[0])] = line
-        if made.returncode:
-            # One function ended the program: each of the rest is run alone.
+        start = ["node", "--no-warnings", Path(__file__).with_name("lib") / "native_flow_wasm.mjs"] if wasm else []
+        if wasm:
+            endless = [seed for seed, line in seen.get("llvm", {}).items() if line.endswith(OUT_OF_TIME)]
+            printed, status = run_wasm([*start, work / side, 0, *endless], 60)
+        else:
+            endless, made = [], run([*start, work / side])
+            printed, status = made.stdout, made.returncode
+        for line in printed.splitlines():
+            if len(line.split()) > 1:
+                lines[int(line.split()[0])] = line
+        if status != 0:
+            # One function ended the program, or has no end: each of the rest is run alone.
             for seed in range(first, last):
-                if seed not in lines:
-                    alone = run([work / side, seed])
+                if seed in lines or seed in endless:
+                    continue
+                if wasm:
+                    printed, status = run_wasm([*start, work / side, seed], 20)
+                    lines[seed] = printed.strip() or f"{seed} {OUT_OF_TIME if status is None else f'status {status}'}"
+                else:
+                    alone = run([*start, work / side, seed])
                     lines[seed] = alone.stdout.strip() or f"{seed} status {alone.returncode}"
         seen[side] = lines
     if known is None:
@@ -868,10 +927,10 @@ def batch(options, first, last):
 
 
 def main():
-    arguments, options = [], {"passes": "release", "jobs": "2", "batch": "200", "keep": False, "write": False, "known": None, "kind": "code", "target": "linux"}
+    arguments, options = [], {"passes": "release", "jobs": "2", "batch": "200", "keep": False, "simd": False, "write": False, "known": None, "kind": "code", "target": "linux"}
     rest = iter(sys.argv[1:])
     for word in rest:
-        if word in ("--keep", "--write"):
+        if word in ("--keep", "--write", "--simd"):
             options[word[2:]] = True
         elif word.startswith("--"):
             options[word[2:]] = next(rest)
@@ -888,9 +947,12 @@ def main():
         import native_loop_flow
         import native_rule_flow
         options["maker"] = {"heap": native_heap_flow, "rule": native_rule_flow, "loop": native_loop_flow}[options["kind"]]
+    options["wasm_cc"] = [str(Path(os.environ.get("WASI_SDK_PATH", "/opt/wasi-sdk")) / "bin/clang"), "--target=wasm32-wasi"]
     for name, source in options["maker"].sources().items():
         (options["work"] / f"{name}.c").write_text(source)
         subprocess.run(["cc", "-O1", "-ffp-contract=off", "-c", options["work"] / f"{name}.c", "-o", options["work"] / f"{name}.o"], check=True)
+        if options["target"] == "wasm32":
+            subprocess.run([*options["wasm_cc"], "-O1", "-ffp-contract=off", "-c", options["work"] / f"{name}.c", "-o", options["work"] / f"{name}-wasm32.o"], check=True)
         if options["target"] == "win64":
             subprocess.run(["cc", "-O1", "-ffp-contract=off", "-no-pie", "-fno-pie", "-DWIN64ABI", "-c", options["work"] / f"{name}.c", "-o", options["work"] / f"{name}-win64.o"], check=True)
     if options["target"] == "win64":

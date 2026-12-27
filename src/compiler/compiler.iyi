@@ -52,12 +52,14 @@ import compiler/foundation/call_marks::{CallMarks}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
 import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, heap_to_stream?, note_lowered_heap, pace_from_here}
-import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, write_relocatable, link_annotations, refusal_table, lowering_table}
+import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_wasm_module, write_relocatable, link_annotations, refusal_table, lowering_table}
 import compiler/lower/survey::{UntypedStatement, survey_bodies}
 import compiler/lower/context::{Lowerer}
 import compiler/foundation/parallel::{feed_parallel, feed_threads}
 import compiler/native/code_cache::{CodeCache, CodeKeeper}
-import compiler/native/driver::{NativeStream}
+import compiler/native/driver::{NativeStream, wasm_target?}
+import compiler/native/wasm/program::{wasm_program}
+import compiler/native/wasm/relocatable::{wasm_relocatable}
 import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
@@ -96,6 +98,10 @@ pub struct CompilerConfig
   property links : Bool = true
   # What `--link-flags` gives the C compiler driver, and whether an executable is linked with no shared library.
   property link_flags : String = ""
+  # Whether a wasm32 program linked here is left without the DWARF its object has: a release nobody asked it for.
+  property strips_debug : Bool = false
+  # Code for wasm32 may use the vectors of `--mattr +simd128`.
+  property simd128 : Bool = false
   property static_link : Bool = false
   # Where a linker looks for libraries before the system's directories, and the compiler's cache directory.
   property library_paths : Array(String) = [] of String
@@ -170,6 +176,8 @@ pub class Compiler
   getter artifacts : Array(Artifact) = [] of Artifact
   # What the libs the program uses ask a linker for.
   getter typed_links : Array(LinkAnnotationRecord)
+  # Whether the loader of the program, a freestanding wasm one with tasks, reads and sets its stack pointer.
+  property exports_stack_pointer : Bool = false
   # The first `pthread_` function the program's own code calls (SemanticProgram#iyi_libc_thread_call), for the link.
   @typed_thread_call : String?
   # The real names of the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
@@ -323,6 +331,7 @@ pub class Compiler
       @error_text = nil
       @error_frames = [] of ErrorFrame
       @typed_links = [] of LinkAnnotationRecord
+      @exports_stack_pointer = false
       @typed_thread_call = nil
       @typed_iyi_funs = [] of String
       @loader = fresh_loader(@loader)
@@ -581,6 +590,9 @@ pub class Compiler
     end
 
     typed_start("native")
+    if wasm_target?(mod.target)
+      return build_wasm(mod, reached, resolved_modules)
+    end
     streamed = @streamed
     objects = native_objects(mod, triple, streamed)
     @streamed = nil
@@ -616,6 +628,32 @@ pub class Compiler
     CompileResult.new(output, resolved_modules)
   end
 
+  # The native phase and the link of a wasm32 program (native/wasm), which has no code cache and no objects of its host's.
+  def build_wasm(mod : Module, reached : String, resolved_modules : Array(ModuleInfo)) : CompileResult
+    # A program that can park a task exports the function its host starts one with (lower/lower.iyi codegen_fun_def).
+    @exports_stack_pointer = !mod.target.wasi? && !mod.get_function?("iyi_fiber_entry").nil?
+    objects = wasm_program(mod, @config.simd128)
+    if objects.is_a?(String)
+      return typed_refuse("native", reached, objects)
+    end
+    reached = typed_pass("native")
+    if path = @config.object_filename
+      File.write(path, String.new(wasm_relocatable(objects)))
+      return CompileResult.new(@config.output_filename, resolved_modules) unless @config.links
+    end
+    typed_start("link")
+    output = @config.output_filename
+    if refusal = link_wasm_module(mod, objects, output, @typed_links, @config.link_flags, @config.library_paths, @exports_stack_pointer, @config.strips_debug)
+      return typed_refuse("link", reached, refusal)
+    end
+    typed_pass("link")
+    if @config.probe_phase
+      puts "reached: link"
+      STDOUT.flush
+    end
+    CompileResult.new(output, resolved_modules)
+  end
+
   # The typed pipeline from the declarations to the verified IR module, and the `@[Link]` annotations of the libs the
   # program uses in `@typed_links` (link_annotations); nil after a refusal, which `typed_refuse` has recorded. The
   # typed program - the analysis, every instantiated def and the per-node tables - lives only in this frame, so it is
@@ -634,7 +672,9 @@ pub class Compiler
       task.value
     end
     if declared.is_a?(Panicked)
-      typed_refuse("declarations", reached, declared.message)
+      # Hosted ends at a top-level site it cannot expand, a `{% raise %}` among them; the declarations here went on past it.
+      failed = InlineMacroLedger.sites.find { |site| !site.reason.nil? }
+      typed_refuse("declarations", reached, (failed ? failed.reason : nil) || declared.message)
       return nil
     end
     typed = declared
@@ -854,7 +894,7 @@ pub class Compiler
 
   # The code of this program's last build, or nil where none is kept.
   def code_cache : CodeCache?
-    kept = @config.code_cache
+    kept = @config.target_triple.starts_with?("wasm32") ? nil : @config.code_cache
     kept ? CodeCache.new(kept, @config.compiler_stamp) : nil
   end
 
@@ -870,7 +910,7 @@ pub class Compiler
 
   # Whether the lowered module goes to the back end as it is: no pass runs on it, and nothing prints it.
   def direct? : Bool
-    !@emit_ir && tier_passes(@config.opt_tier).empty?
+    !@emit_ir && tier_passes(@config.opt_tier).empty? && !@config.target_triple.starts_with?("wasm32")
   end
 
   # The lowering as a task of its own, whose panic is a value.

@@ -8,7 +8,8 @@
   that answers a struct of more than 128 bytes writes it to memory its caller
   gives. Held as a proc of no result, as in an `Array(-> Nil)`, a property or
   a union, its caller gave none, and the program crashed or changed memory of
-  its own. The hosted compiler still does.
+  its own. The hosted compiler still does. On wasm32 any proc held as
+  one of another result ended the program.
 - **Array appends in a loop are faster on Apple processors.** On AArch64 a
   lone callee-saved general register is now saved and restored as a pair with
   `xzr`. With `str` and `ldr`, the append function ran up to 1.6 times as long
@@ -638,6 +639,28 @@
 
 ### Added
 
+- **The self-hosted compiler builds WebAssembly itself.** `iyi build --target
+  wasm32-wasi` and `--target wasm32-unknown-unknown`, plain and `--release`,
+  and `iyi run --sandbox` need neither LLVM nor wasi-sdk now: the code, the
+  object file and the module are the compiler's own. A program that links C
+  of its own is still linked by wasi-sdk. `--mattr +simd128` puts `UInt64x2`
+  in wasm's vectors, and a checked cast that fails on wasm32-wasi names both
+  types, as it does elsewhere. `--emit llvm-ir`, `-d` with `--release` and
+  `-O z`'s smaller code were LLVM's and are gone.
+- **`iyi run --sandbox` needs wasmtime and nothing else (self-hosted).** The
+  compiler writes the finished WebAssembly module itself, with a linker of
+  its own: no wasi-sdk, no `clang`, no compiler built on Crystal. Only a
+  program with C of its own - a `@[Link]` that names a library, a `lib`
+  function no host module gives - is linked by wasi-sdk, found where it was
+  before (`IYI_WASI_CC`, `WASI_SDK`, `/opt/wasi-sdk`,
+  `~/.local/opt/wasi-sdk`) and named when it is missing. What stands after
+  `--` reaches the program as `iyi run` hands it: without the `--` itself.
+- **A wasm32 module holds only what the program reaches, and its backtraces
+  name files and lines (self-hosted).** The linker makes 43 KB of an object of
+  `hello` that wasi-sdk links to 58 KB without debug information, and 27 KB
+  for 39 with `--release`; of the samples and the collector's exercise, 54
+  modules, it makes 20% fewer bytes, and they answer the same. `wasmtime` shows
+  `FILE:LINE:COLUMN` for each frame with `WASMTIME_BACKTRACE_DETAILS=1`.
 - **`iyi build --debug` describes a program's variables and types without
   `iyi-hosted`, on Linux and macOS (self-hosted compiler).** A debugger shows
   arguments, locals, constants and class variables with their types, and what

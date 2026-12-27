@@ -605,10 +605,11 @@ pub class CommandDriver
     The program computes and prints; everything else is refused by
     the runtime, by name.
 
-    Needs a wasi-sdk clang (IYI_WASI_CC, $WASI_SDK/bin/clang,
-    /opt/wasi-sdk/bin/clang or ~/.local/opt/wasi-sdk/bin/clang)
-    and wasmtime (IYI_WASMTIME or on PATH). Missing tools are
-    named, never worked around.
+    Needs wasmtime (IYI_WASMTIME or on PATH), and nothing else to
+    build with. Only a program with C of its own needs a wasi-sdk
+    clang too (IYI_WASI_CC, $WASI_SDK/bin/clang,
+    /opt/wasi-sdk/bin/clang or ~/.local/opt/wasi-sdk/bin/clang).
+    Missing tools are named, never worked around.
     USAGE
   end
 
@@ -1182,9 +1183,8 @@ pub class CommandDriver
     end
   end
 
-  # sandbox.cr `run --sandbox`: one file and the verb's help. Compiling it for
-  # wasm32-wasi and running it under wasmtime is the runner's; this driver has
-  # read the line and the file it names.
+  # sandbox.cr `run --sandbox`: one file, its arguments and the verb's help. Compiling it for wasm32-wasi and running it
+  # under wasmtime is SandboxCommand's.
   private def run_sandbox : Nil
     file : String? = nil
     seen_dashdash = false
@@ -1218,6 +1218,8 @@ pub class CommandDriver
       return
     end
     @subcommand_options["sandbox"] = file
+    # No argument of a process holds the byte that parts them here.
+    @subcommand_options["sandbox_arguments"] = program_args.join("\0") unless program_args.empty?
   end
 
   # init.cr `iyi_init`: a module path and a directory, either left out. The rest is InitCommand's.

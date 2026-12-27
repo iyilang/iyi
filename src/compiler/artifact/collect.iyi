@@ -334,6 +334,9 @@ pub class ModuleCollector
       if framework = written.framework
         parts << "framework: #{framework.inspect}"
       end
+      if host = written.wasm_import_module
+        parts << "wasm_import_module: #{host.inspect}"
+      end
       if dll = written.dll
         parts << "dll: #{dll.inspect}"
       end

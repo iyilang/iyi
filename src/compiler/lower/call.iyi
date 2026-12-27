@@ -2164,7 +2164,25 @@ def declared_lib_fun(low : Lowerer, node : Compiler::Syntax::Ast::Call, lib_fun 
   end
   made = low.module.add_function(callee, signature.fn_type, CallConv::C)
   made.import_library = import_from
+  name_wasm_import(low, node, made)
   made
+end
+
+# What a wasm32 program's host gives it, by module and name (hosted fun.cr:600-604); a fun of any other lib is one a linker
+# finds.
+def name_wasm_import(low : Lowerer, node : Compiler::Syntax::Ast::Call, fn : Function) : Nil
+  recv = node.obj
+  return if recv.nil? || low.module.target.architecture != "wasm32"
+  owner = low.analysed.type_of?(recv)
+  return unless owner.is_a?(LibType)
+  owner.link_annotations.each do |ann|
+    if from = ann.wasm_import_module
+      fn.attrs << Attribute.new("wasm-import-module", 0_u64, from, nil)
+      fn.attrs << Attribute.new("wasm-import-name", 0_u64, fn.name, nil)
+      return
+    end
+  end
+  nil
 end
 
 # `->LibC.free` (hosted visit(ProcPointer), codegen.cr:1166-1188): the C function itself, with no context. *call* is the

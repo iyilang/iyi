@@ -128,12 +128,7 @@ pointer_malloc_check() {
   local result=0
   "$WORK/port-n$EXE" emit "$REPO_NATIVE/bench/fixtures/lower_pointer_malloc.iyi" "$WORK_NATIVE/lower_pointer_malloc.oracle.ll" > "$WORK/ptr_malloc.ir" 2>"$WORK/ptr_malloc.err" || result=$?
   if [ "$result" -ne 0 ]; then
-    if [ -f "$WORK/ptr-malloc.baseline" ] &&
-       expected_refusal "$result" "$WORK/ptr_malloc.err" src/compiler/lower/pending.iyi '^lower: visit\(Pointer#malloc with a count that is not the size type \(hosted generic_array_malloc: builder\.mul of the size and the count\)\) \(hosted codegen\.cr\) is not ported yet$'; then
-      echo "decisive: $(refusal_note "$result" "$WORK/ptr_malloc.err")"
-      return 1
-    fi
-    echo 'INVALID: Pointer#malloc probe failed outside its expected refusal'
+    echo 'INVALID: the Pointer#malloc probe failed'
     cat "$WORK/ptr_malloc.ir" "$WORK/ptr_malloc.err"
     return 2
   fi
@@ -142,7 +137,6 @@ pointer_malloc_check() {
 echo "  Pointer(UInt8).malloc emits C malloc and memset:"
 if pointer_malloc_check; then
   echo "    yes"
-  : > "$WORK/ptr-malloc.baseline"
 else
   echo "    no"
   status=1
@@ -512,8 +506,8 @@ prove_mutation_all "a quoted name's \\HH byte is read as the code point U+00HH" 
   'io.write_byte(code.to_u8)' 'io << code.to_i32.unsafe_chr' -- linux_core_check lowcross_utf8_name || status=1
 prove_mutation "an uninitialized variable's value is the slot itself, not a load of it" "$REPO/src/compiler/lower/lower.iyi" \
   "low.last = to_lhs(low, slot.pointer, nt)" "low.last = slot.pointer" -- lower_core_check || status=1
-prove_mutation "Pointer#malloc refuses a UInt64 count by inverting the size_t check" "$REPO/src/compiler/lower/primitives.iyi" \
-  "  if count.type != low.typer.size_t" "  if count.type == low.typer.size_t" -- pointer_malloc_check || status=1
+prove_mutation "what C's malloc gives Pointer#malloc is not cleared" "$REPO/src/compiler/lower/primitives.iyi" \
+  "  unless !prog_alloc.nil? && iyi_gc_arena?(low)" "  if !prog_alloc.nil? && iyi_gc_arena?(low)" -- pointer_malloc_check || status=1
 prove_mutation "Cast nil to Pointer emits llvm_nil instead of null pointer" "$REPO/src/compiler/lower/lower.iyi" \
   "      low.last = low.builder.const_null(low.typer.llvm_type(to_type))" "      low.last = llvm_nil(low)" -- lower_core_check || status=1
 prove_mutation "a decided condition's branch keeps its own type, not the if's" "$REPO/src/compiler/lower/lower.iyi" \

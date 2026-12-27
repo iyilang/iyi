@@ -21,6 +21,7 @@ import compiler/command/mcp::{McpServer}
 import compiler/command/mod_commands::{ModCommands}
 import compiler/command/receipts::{TestRecord}
 import compiler/command/release::{ReleaseCommand}
+import compiler/command/sandbox::{SandboxCommand}
 import compiler/command/source_tools::{FlagsTool}
 import compiler/command/tool_commands::{ToolCommands}
 import compiler/artifact/write::{ArtifactWriter}
@@ -37,7 +38,6 @@ import compiler/lsp/server::{LspServer}
 import compiler/lsp/survey::{WorkspaceSurvey}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/foundation/port_warnings::{PortWarnings}
-import compiler/semantic/top_level::{LinkAnnotationRecord}
 import compiler/macros/runner::{macro_cache_root, MacroRunner}
 import compiler/mod/cache::{ModCache}
 import compiler/mod/reach::{ModReach}
@@ -114,8 +114,9 @@ pub class CommandExecutor
     if command == "check" && (affected = options["affected"]?)
       return AffectedCheck.new(affected.split('\n'), Analysis.search_path(config_path).entries).run(options["json"]? == "true")
     end
-    if command == "run" && options.has_key?("sandbox")
-      return HostedCompiler.take_over(LeftToHosted.new("run a program in a sandbox (`run --sandbox`)"))
+    if command == "run" && (sandboxed = options["sandbox"]?)
+      arguments = options["sandbox_arguments"]?
+      return SandboxCommand.run(sandboxed, arguments ? arguments.split('\0') : [] of String)
     end
     if opts = result.compiler_options
       return build(opts, config_path) if command == "build"
@@ -583,7 +584,7 @@ pub class CommandExecutor
     end
     return report_warnings(opts) if opts.no_codegen
     if opts.cross_compile
-      command = link_command(opts, output, compiler.typed_links)
+      command = link_command(opts, output, compiler)
       return fail(command.as(LinkRefusal).message) if command.is_a?(LinkRefusal)
       puts command
       return report_warnings(opts)
@@ -617,10 +618,10 @@ pub class CommandExecutor
   end
 
   # The command that links *object*, a cross-compiled program's, where its target's linker is (hosted Compiler#linker_command).
-  private def self.link_command(opts : CompilerOptions, object : String, links : Array(LinkAnnotationRecord)) : String | LinkRefusal
+  private def self.link_command(opts : CompilerOptions, object : String, compiler : Compiler) : String | LinkRefusal
     target = Analysis.target(opts).as(Target)
     annotations = [] of LinkAnnotation
-    links.each do |link|
+    compiler.typed_links.each do |link|
       library = link.library
       flags = link.ldflags
       unless target.msvc?
@@ -641,7 +642,7 @@ pub class CommandExecutor
     libraries = Linker.lib_flags(target, EnvironmentCommand.library_paths, annotations, true, opts.static_link)
     program = object.rchop(target.object_extension)
     linker = Program.env("CC") || (target.msvc? ? "cl.exe" : "cc")
-    made = Linker.linker_command(target, [object], program, opts.link_flags, libraries, true, opts.debug != "none", msvc_linker: linker, default_linker: linker)
+    made = Linker.linker_command(target, [object], program, opts.link_flags, libraries, true, opts.debug != "none", msvc_linker: linker, default_linker: linker, export_stack_pointer: compiler.exports_stack_pointer, strip_debug: opts.release && opts.debug == "default")
     objects = made.objects
     objects ? made.cmd.sub("\"${@}\"", Linker.quote_posix(objects)) : made.cmd
   end

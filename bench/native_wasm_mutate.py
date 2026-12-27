@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Applies one mutation to a file, for bench/native_wasm_exercise.sh (slice D5).
+"""Applies one mutation to a file, for bench/native_wasm_link_exercise.sh.
 
     bench/native_wasm_mutate.py <file> <old> <new>
 

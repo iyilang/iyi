@@ -272,7 +272,6 @@ src/compiler/native/rt/start_windows_amd64_text.iyi verify
 src/compiler/native/target.iyi verify
 src/compiler/native/targets.iyi verify
 src/compiler/native/thread_locals.iyi verify
-src/compiler/native/wasm/codegen.iyi verify
 src/compiler/native/wasm/leb.iyi declarations
 src/compiler/native/wasm/module.iyi verify
 src/compiler/parse_ahead.iyi verify

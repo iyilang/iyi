@@ -63,7 +63,7 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 38,186 lines, of which 4,897 are the library held to the 4,906 ceiling (7,887 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| iyi's own prelude | 38,194 lines, of which 4,897 are the library held to the 4,906 ceiling (7,895 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
 | hosted compiler | 159,142 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
@@ -88,7 +88,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 38,186 lines
+> "No standard library worth the name" is still true of iyi's own 38,194 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -270,7 +270,7 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 38,186 lines,
+**3. A deliberately tiny prelude, written in iyi. Done: 38,194 lines,
 primitives included, of which the library is 4,897.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
@@ -304,9 +304,9 @@ the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
 **4,897 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
-floor of 2,990 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
+floor of 2,998 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,887 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,895 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -508,7 +508,7 @@ where most of the 1,040 lines are.
 by hand.** Counting the lines inside a macro conditional whose condition
 names an OS, architecture or ABI flag — every arm of it, `else` included,
 since an `else` under `flag?(:linux)` is what the other platforms take and
-exists for the same reason, the platform floor measures **2,990 lines**
+exists for the same reason, the platform floor measures **2,998 lines**
 today (1,871 of the 4,803 that day), and Windows is the largest arm of it
 by a wide margin, which is what a platform whose every path, console byte
 and integer division needs its own answer costs.
@@ -1201,7 +1201,7 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 159,142 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 38,186-line own prelude + 159,293 in std |
+| Library | 8,161 lines (3,551 of it core) | 38,194-line own prelude + 159,293 in std |
 | Specs | 21,146 lines | 19,891 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -10063,6 +10063,12 @@ sentence rather than a trap code, because a sandbox whose denials cannot
 be read teaches nobody. Run in CI beside the wasi arm that already links
 and runs `hello` there.
 
+`iyi run --sandbox FILE` is the same as a verb, and wasmtime is the one tool it
+needs: the self-hosted compiler links the module itself
+(`src/compiler/native/wasm/link.iyi`, held to wasm-ld's answers by
+`bench/native_wasm_link_exercise.sh`). A program with C of its own is linked by
+wasi-sdk, and refused by name where there is none.
+
 What this is not, said plainly: it is not an argument that native iyi
 binaries are sandboxes — a native binary has the kernel — and it is not a
 capability system. When the wasm32 arm grows real IO it will grow it
@@ -10072,9 +10078,10 @@ designed before it gets built.
 #### III.12.1 The freestanding wasm32 target: the host contract
 
 `wasm32-unknown-unknown` is a freestanding WebAssembly module. Its flags are
-`wasm32`, `unknown` and `bits32`, without `wasi` or `unix`. The link command
-uses `wasm-ld --no-entry` and carries no libc, WASI runtime, startup object or
-compiler-rt. Only referenced host functions are imported, all from module
+`wasm32`, `unknown` and `bits32`, without `wasi` or `unix`. The compiler links
+it itself, and `--cross-compile` prints the `wasm-ld --no-entry` command that
+links its object; either way it carries no libc, WASI runtime, startup object
+or compiler-rt. Only referenced host functions are imported, all from module
 `iyi`:
 
 | Import | Contract |
@@ -10088,11 +10095,21 @@ compiler-rt. Only referenced host functions are imported, all from module
 | `idle(timeout_ms: i32)` | JSPI suspending import. Resume after the timeout; -1 means no deadline. |
 | `fiber_exit(next: i32, next_stack_top: i32)` | Plain import. End this fiber and schedule its successor. |
 
-On this target `--release` passes `--strip-debug` to `wasm-ld`, removing
-DWARF from the linked module while retaining its function name section for
-host stack traces. Add `-d` to keep full symbolic debug information instead.
-The same rule applies to `--release -O z`; the latter asks LLVM to optimize
-for size. Plain builds and `wasm32-wasi` keep their existing debug policy.
+A `--release` module has no DWARF (`--strip-debug` in the command
+`--cross-compile` prints) and keeps the names of its functions for a host's
+stack traces. A plain build names the files and lines of its code too.
+
+**What the code is.** A module uses wasm's bulk memory, sign extension,
+saturating conversions, several results and exported mutable globals, which
+every current host has; `--mattr +simd128` lets it use the vectors of
+`UInt64x2` as well. A function whose frame has to lie in memory keeps it on a
+shadow stack of 1 MiB below the heap, and a value a collection has to find is
+written there where it is made, since no program can read a wasm local
+(GC_DESIGN.md, Stage 10). A recursion that comes to the end of that stack says
+so and exits with 1; one that comes to the end of the host's own stack is a
+trap of the host's. A function of C and one of iyi hand each other numbers and
+structs by the tool conventions' basic C ABI: a struct of one number travels
+as the number, any other by address.
 
 The module exports `memory`, `iyi_start() -> i32`, `iyi_alloc(size: i32) ->
 i32`, and `iyi_free(ptr: i32)`. The host calls `iyi_start` before any other
@@ -14739,7 +14756,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 38,186-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 38,194-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

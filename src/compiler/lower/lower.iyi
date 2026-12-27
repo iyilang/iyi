@@ -86,7 +86,7 @@ import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/c_abi::{c_signature}
 import compiler/lower/fun::{c_result, codegen_fun, return_indirect}
-import compiler/lower/preempt::{back_edge, chaos?, finish_preemption, pool_reached?, preempt_on?}
+import compiler/lower/preempt::{back_edge, chaos?, finish_preemption, pool_reached?, preempt_on?, wasm_tasks_reached?}
 import compiler/semantic/top_level::{NoReturnType}
 import compiler/semantic/top_level::{VoidType}
 import compiler/types/indirection::{TypeIndirection}
@@ -303,6 +303,10 @@ pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
   if node.name == "__iyi_preempt" && !preempt_on?(low)
     return
   end
+  # What a wasm32 host switches tasks by goes only into a program that can park one (hosted visit(FunDef), codegen.cr:863-868).
+  if low.module.target.architecture == "wasm32" && !low.module.target.wasi? && wasm_task_fun?(node.name) && !wasm_tasks_reached?(low)
+    return
+  end
   rec_opt = low.analysed.program.lib_fun_of(node)
   if rec_opt.nil?
     pending_visit_node("visit(FunDef) #{node.name} with no record from the analysis (lib_fun_of)")
@@ -336,6 +340,10 @@ pub def codegen_fun_def(low : Lowerer, node : FunDef, well_known : Bool) : Nil
     return
   end
   emit_fun_def(low, node, rec, ret)
+end
+
+private def wasm_task_fun?(name : String) : Bool
+  name == "iyi_fiber_entry" || name == "__iyi_wasm_swap" || name == "__iyi_wasm_idle" || name == "__iyi_wasm_fiber_exit"
 end
 
 # The body of a fun definition, lowered into its function (the hosted codegen_fun of a External).
@@ -374,6 +382,11 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
     end
   else
     fn.linkage = Linkage::External
+  end
+  # A wasm32 module gives its host each fun by its name (hosted fun.cr:606-608), but for the ones there for the compiler's
+  # own use: hosted gives those too, and nothing calls them.
+  if low.module.target.architecture == "wasm32" && fn.linkage == Linkage::External && !name.starts_with?("__") && name != "memset"
+    fn.attrs << Attribute.new("wasm-export-name", 0_u64, name, nil)
   end
 end
 

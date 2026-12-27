@@ -135,13 +135,15 @@ build_wasm() {
 }
 
 echo '== native and cross-compiled sample programs =='
+# A file, not a pipe: a program that reads nothing ends before the writer has written.
+printf 'first line\nsecond line\nthird line\n' > "$WORK/build/stdin"
 for name in hello format io; do
   # wasi-sdk also ships a host linker; keep it off the native compiler's PATH.
   if ! PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin" "$IYI" build -o "$WORK/build/$name.native" "$REPO/samples/iyi/$name.iyi" >"$WORK/build/$name.native.log" 2>&1; then
     cat "$WORK/build/$name.native.log"
     exit 1
   fi
-  printf 'first line\nsecond line\nthird line\n' | "$WORK/build/$name.native" > "$WORK/$name.expected"
+  "$WORK/build/$name.native" < "$WORK/build/stdin" > "$WORK/$name.expected"
   build_wasm "$name" "$REPO/samples/iyi/$name.iyi"
 done
 

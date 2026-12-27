@@ -3489,8 +3489,8 @@ end
 
 # iyi: a `@[Link]` annotation a lib records (hosted LinkAnnotation, codegen/link.cr): the library
 # names and flags as written. The positional arguments come in the hosted order: library,
-# ldflags, static, framework. `wasm_import_module` is not recorded: a lib's wasm module is not a
-# target here. (The fields are not named `lib` or `static`: those words are keywords here.)
+# ldflags, static, framework. `wasm_import_module` is the module a wasm32 program's host gives the
+# lib's funs in. (The fields are not named `lib` or `static`: those words are keywords here.)
 pub class LinkAnnotationRecord
   property library : String? = nil
   property ldflags : String? = nil
@@ -3498,6 +3498,7 @@ pub class LinkAnnotationRecord
   property framework : String? = nil
   property pkg_config : String? = nil
   property dll : String? = nil
+  property wasm_import_module : String? = nil
 
   def self.from(ann : Annotation) : LinkAnnotationRecord
     record = LinkAnnotationRecord.new
@@ -3556,7 +3557,7 @@ pub class LinkAnnotationRecord
             raise_at(na, "'dll' link argument must not include directory separators") if s.value.includes?("/") || s.value.includes?("\\")
             record.dll = s.value
           elsif na.name == "wasm_import_module"
-            # not recorded (see above)
+            record.wasm_import_module = s.value
           else
             raise_at(na, "unknown link argument: '#{na.name}' (valid arguments are 'lib', 'ldflags', 'static', 'pkg_config', 'framework', 'wasm_import_module', and 'dll')")
           end
@@ -12501,6 +12502,7 @@ pub class TopLevelVisitor < Visitor
     end
     # iyi: the `@[Link]` annotations written before this reopening, in declaration order (the
     # hosted process_annotations of a lib); the others are not lib records.
+    annotated = [] of LinkAnnotationRecord
     annotations.each do |ann|
       # Hosted keeps every annotation of the lib on its type (`annotation` reads them), as for a class.
       if kind = annotation_type_of?(ann)
@@ -12508,6 +12510,10 @@ pub class TopLevelVisitor < Visitor
           link = LinkAnnotationRecord.from(ann)
           warn_at(ann, "specifying static linking for individual libraries is deprecated") if link.is_static
           warn_at(ann, "using non-named arguments for Link annotations is deprecated") if ann.args.size > 1
+          if link.wasm_import_module && annotated.any? { |other| !other.wasm_import_module.nil? }
+            raise_at(ann, "multiple wasm import modules specified for lib #{lib_type.full_name}")
+          end
+          annotated << link
           lib_type.link_annotations << link
         elsif kind.object_id == @program.types["CallConvention"].object_id
           raise_at(ann, "call convention already specified") unless lib_type.annotation(kind).nil?

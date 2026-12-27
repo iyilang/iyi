@@ -124,7 +124,7 @@ module CompileNative
     error_trace = false
     no_color = false
     tier_flag = ""
-    opt_tier = OptTier::None
+    opt_tier = OptTier::Default
     i = 3
     while i < args.size
       if args[i] == "--target" && i + 1 < args.size

@@ -81,6 +81,7 @@ pub class Analysis
       config.object_filename = emitted_object(opts, target)
     end
     config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"
+    config.opt_tier = OptTier::None if opts.optimization_explicit && opts.optimization_mode == "0"
     # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).
     config.release = opts.optimization_mode == "3" && opts.single_module
     # What hosted adds to the program's flags for the other switches (compiler.cr new_program).
@@ -114,7 +115,7 @@ pub class Analysis
   private def self.code_cache(opts : CompilerOptions, target : Target) : String?
     root = macro_cache_root
     return nil if root.nil? || opts.filenames.empty? || BuildInputs.compiler.nil? || Program.env("IYI_DISABLE_CODE_CACHE") == "1"
-    kind = "#{File.expand_path(opts.filenames[0])}\n#{target}\n#{opts.optimization_mode}\n#{opts.debug}\n#{opts.flags.join("\n")}"
+    kind = "#{File.expand_path(opts.filenames[0])}\n#{target}\n#{opts.optimization_explicit ? opts.optimization_mode : "default"}\n#{opts.debug}\n#{opts.flags.join("\n")}"
     File.join(root, CodeCache::PREFIX + SHA256.hexdigest(kind))
   end
 

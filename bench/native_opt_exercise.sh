@@ -358,7 +358,7 @@ fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
 # Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
-for name in copy_bytes copy_bytes_words copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
+for name in copy_bytes copy_bytes_words copy_known copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
 fixture_check entry constant changed
 fixture_check entry keep keep
@@ -1700,10 +1700,21 @@ prove_mutation 'ID14: a fill writes the byte one higher' src/compiler/ir/opt/idi
   -- mutation_check ID14 idiom fill_ones || fail 'ID14 was not caught'
 mutation_result ID14
 prove_mutation 'ID15: a copy of bytes between addresses of words is a call where registers hold sixteen' src/compiler/ir/opt/idiom.iyi \
-  '    called = !copy || size >= 8_i64 || !wide_registers? # idiom-called' \
+  '    called = !copy || size >= 8_i64 || !wide_registers? || short                     # idiom-called' \
   '    called = true # idiom-called' \
   -- mutation_check ID15 idiom copy_bytes || fail 'ID15 was not caught'
 mutation_result ID15
+
+prove_mutation 'ID21: a short copy of a known length has turns' src/compiler/ir/opt/idiom.iyi \
+  '    short = wide_registers? && !known.nil? && known.as(Int64) <= written_out // size # idiom-written-out' \
+  '    short = false # idiom-written-out' \
+  -- mutation_check ID21 idiom copy_known || fail 'ID21 was not caught'
+mutation_result ID21
+prove_mutation 'ID22: a copy too long to be written out is the call' src/compiler/ir/opt/idiom.iyi \
+  '    short = wide_registers? && !known.nil? && known.as(Int64) <= written_out // size # idiom-written-out' \
+  '    short = wide_registers? && !known.nil? # idiom-written-out' \
+  -- mutation_check ID22 idiom copy_known || fail 'ID22 was not caught'
+mutation_result ID22
 
 prove_mutation 'ID16: the last word of an unaligned copy ends one byte early' src/compiler/ir/opt/idiom.iyi \
   '@builder.sub(bytes, @builder.const_int(i64, 8_i64)) # idiom-last-word' \

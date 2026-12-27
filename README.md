@@ -116,6 +116,7 @@ Consumers have to be rebuilt: what they compile against moved.
 - `iyi check -f json` is the verdict as data, with `suggested_edit` spans; `iyi fix` applies them.
 - `iyi test --affected` runs only what an edit can reach; `iyi run --sandbox` runs generated code against a runtime holding nothing.
 - `iyi lsp` and `iyi mcp` serve the same verbs over stdio. There is no agent mode.
+- `iyi guide` is the language guide, offline in the binary, and every example in it compiles. `iyi guide skill > .claude/skills/iyi/SKILL.md` teaches a coding agent the loop.
 
 The token figures are the model's, over the runs written up in AI_FIRST.md §5:
 31–43% fewer prompt tokens, with rounds to green tied three times and lost
@@ -186,7 +187,7 @@ last release that takes `.cr` files, `--crystal` and shards.
 ## What is young, and what is not here
 
 - **The syntax is not stable.** 0.22.0 is a language still moving; SPEC.md marks what will move as PROPOSED.
-- **The library is small on purpose.** iyi's own library is 38,261 lines, and that library is 1,618 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
+- **The library is small on purpose.** iyi's own library is 38,300 lines, and that library is 1,620 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
 - **No registry.** Dependencies resolve from git tags (`iyi get`, `iyi.mod`, `iyi.sum`).
 - **Concurrency** runs on Linux, macOS arm64 and Windows x86-64, not on wasm32-wasi.
 
@@ -195,7 +196,7 @@ last release that takes `.cr` files, `--crystal` and shards.
 | | |
 |---|---|
 | [`samples/iyi`](samples/iyi) | twenty-eight programs: twenty documenting a part of it, seven being a first hour, and `calc`, a language |
-| [`src/iyi`](src/iyi) | iyi's own library, 38,261 lines |
+| [`src/iyi`](src/iyi) | iyi's own library, 38,300 lines |
 | [`src/compiler`](src/compiler) | the compiler, written in iyi. The `.cr` files beside it are the one it was translated from: the gates compare the two, and it is in no release |
 
 The design is [SPEC.md](SPEC.md), the agent runs [AI_FIRST.md](AI_FIRST.md), the

@@ -6,6 +6,8 @@
 differs	spec
 differs	eval 1
 differs	help spec
+# hosted's `guide --help` returns where every other verb's ends the run, and `help` prints its own page behind it
+differs	help guide
 # build: `--prelude empty` needs nothing of Crystal's here
 removed	build bad.txt
 removed	build cr.cr

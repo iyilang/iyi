@@ -5305,6 +5305,16 @@ jobs:
           tar -xzf .build/iyi-*-linux-x86_64.tar.gz -C /tmp/unpacked
           bash bench/tarball_alone.sh /tmp/unpacked
 
+      # `iyi guide`'s pages: every example compiles, runs and answers what the
+      # page says, every verb, topic and std module they name exists, and the
+      # command prints the page byte for byte. By the compiler people download:
+      # the guide says what it refuses, and the one built on Crystal does not.
+      - name: The language guide
+        run: |
+          export IYI=/tmp/unpacked/bin/iyi
+          python3 bench/guide.py --self-test
+          python3 bench/guide.py
+
       - name: The HTTPS helper, out of the tarball
         run: |
           fetch=/tmp/unpacked/bin/iyi-fetch
@@ -5368,6 +5378,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/unpacked"
           tar -xzf .build/iyi-*-darwin-arm64.tar.gz -C "$RUNNER_TEMP/unpacked"
           bash bench/tarball_alone.sh "$RUNNER_TEMP/unpacked"
+
+      - name: The language guide
+        run: IYI="$RUNNER_TEMP/unpacked/bin/iyi" python3 bench/guide.py
 
       # And the check has its broken copy: a program of the machine's own says
       # another version, which this must tell apart from 14.4.
@@ -5461,6 +5474,12 @@ jobs:
       - name: The weight of a program and of artifacts, with the zip's compiler
         shell: cmd
         run: python bench\size_budget.py .build\iyi-package\bin
+
+      - name: The language guide
+        shell: pwsh
+        run: |
+          $env:IYI = (Resolve-Path .build\iyi-package\bin\iyi.exe).Path
+          python bench\guide.py
 
       # What a person who downloads it does: unpack it somewhere that is not
       # this checkout and build a program out of it, with PATH cut down to

@@ -1018,7 +1018,7 @@ body_prove prove_mutation "a def of the name in the with scope does not end the 
   '          elsif ws_found == true' \
   '          elsif false' -- typecheck_at_expected bodies_with_yield_macro_scope.iyi || status=1
 body_prove prove_mutation "yields with different scopes to one block are refused by name" "$MAIN_VISITOR" \
-  '        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? || recorded.as(Type).full_name != scope_type.full_name)' \
+  '        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? || recorded.as(Type).exact_name != scope_type.exact_name)' \
   '        if false' -- typecheck_at_expected bodies_with_yield_two_scopes.iyi || status=1
 body_prove prove_mutation "a virtual self's own scope is looked up before the autocast is tried" "$MAIN_VISITOR" \
   '      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)' \

@@ -197,6 +197,12 @@ pub abstract class Type
     marks.empty? ? full_name : full_name + marks
   end
 
+  # The name by which two values a variable holds are of one type or two (`==`): a tuple's marks, no pointer's or proc's.
+  def flow_name : String
+    marks = hierarchy_marks(false)
+    marks.empty? ? full_name : full_name + marks
+  end
+
   # Which members of the tuples in this type stand for a whole hierarchy, and of the pointers and procs where *held* says so;
   # empty where none does. A pointer or a proc is of one type with another of its name to a variable, and a def reads what
   # it gives by the hierarchy or without it.

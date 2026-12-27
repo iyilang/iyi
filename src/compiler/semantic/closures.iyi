@@ -146,7 +146,7 @@ pub class ClosureBinding
   # The variable's type is the merge of its assignments the typing pass uses (program.type_merge), so a union
   # assigned one of its own members stays that union, `(Int32 | Nil)`, not `((Int32 | Nil) | Int32)`.
   def record_type(type : Type, program : SemanticProgram) : Nil
-    unless @assigned_types.any? { |item| item.full_name == type.full_name }
+    unless @assigned_types.any? { |item| item.flow_name == type.flow_name }
       @assigned_types << type
       @variable.type = program.type_merge(@assigned_types)
     end
@@ -154,10 +154,10 @@ pub class ClosureBinding
 
   def record_read(type : Type, cleanup : Bool, reader : ClosureFrame) : Nil
     unless cleanup
-      @read_types << type unless @read_types.any? { |item| item.full_name == type.full_name }
+      @read_types << type unless @read_types.any? { |item| item.flow_name == type.flow_name }
       return
     end
-    @cleanup_reads << {reader, type} unless @cleanup_reads.any? { |item| item[0].node.node_id == reader.node.node_id && item[1].full_name == type.full_name }
+    @cleanup_reads << {reader, type} unless @cleanup_reads.any? { |item| item[0].node.node_id == reader.node.node_id && item[1].flow_name == type.flow_name }
     id = reader.node.node_id
     if !@cleanup_first.has_key?(id)
       @cleanup_first[id] = type
@@ -182,7 +182,7 @@ pub class ClosureBinding
         next if ClosuredHints.active.narrows.has_key?(key)
       end
       if first = @cleanup_first[frame.node.node_id]?
-        return first if first.full_name != whole
+        return first if first.flow_name != whole
       end
     end
     nil
@@ -191,14 +191,14 @@ pub class ClosureBinding
   # A read typed other than `whole`, the union hosted types every read it binds to the variable with, that the walk says
   # hosted binds.
   def bound_odd_read?(whole : String) : Bool
-    @reads_seen.any? { |seen| (seen[2] || @ordinary) && seen[1].full_name != whole && @bound.has_key?("R|#{seen[0]}") }
+    @reads_seen.any? { |seen| (seen[2] || @ordinary) && seen[1].flow_name != whole && @bound.has_key?("R|#{seen[0]}") }
   end
 
   # A read in a `defer` cleanup's proc typed other than `whole`, the union hosted types every cleanup read with, or nil.
   def odd_cleanup_read(whole : String) : Type?
     @cleanup_reads.each do |entry|
       type = entry[1]
-      next if type.full_name == whole
+      next if type.flow_name == whole
       return type
     end
     nil
@@ -311,17 +311,17 @@ pub class ClosureFrame
         end
         if binding.variable.mutably
           binding.variable.type = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program)))
-          whole = binding.variable.type.full_name
+          whole = binding.variable.type.flow_name
           odd = binding.odd_cleanup_read(whole)
           if odd.nil?
-            odd = binding.read_types.find { |type| type.full_name != whole }
+            odd = binding.read_types.find { |type| type.flow_name != whole }
           end
           # A read in a branch whose test left the variable no type (`if v.is_a?(Nil)` of an Array) has the union too.
           if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }
             record_hints(binding)
           end
           if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil? && binding.variable.type.is_a?(UnionType)
-            @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var of every type assigned to it (#{whole}) in ways the port does not follow (hosted filter_vars, iyi_defer_read?)"
+            @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var of every type assigned to it (#{binding.variable.type.full_name}) in ways the port does not follow (hosted filter_vars, iyi_defer_read?)"
           end
           if odd
             # A read hosted binds to the variable (the walk's `bound`) is typed with the union: the program is typed again with
@@ -330,11 +330,11 @@ pub class ClosureFrame
             # closure's slot as that member of its union.
             decided = record_hints(binding)
             if !decided || binding.bound_odd_read?(whole)
-              @refusal ||= "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{whole}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
+              @refusal ||= "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{binding.variable.type.full_name}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
             elsif off = binding.narrowing_cleanup_off(whole)
               # A cleanup hosted leaves unbound narrows the variable from every value it is assigned all the same.
               record_narrows(binding)
-              @refusal ||= narrowing_refusal(name, whole, off)
+              @refusal ||= narrowing_refusal(name, binding.variable.type, off)
             end
           end
         else
@@ -346,8 +346,8 @@ pub class ClosureFrame
           end
           # A cleanup narrows a variable no write follows its capture of from the MetaVar's type, every value assigned
           # to it (hosted filter_vars with iyi_defer_read?), where the port narrows what the flow holds at the `defer`.
-          whole = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program))).full_name
-          if off = binding.narrowing_cleanup_off(whole)
+          whole = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, binding.held_types(program)))
+          if off = binding.narrowing_cleanup_off(whole.flow_name)
             record_narrows(binding)
             @refusal ||= narrowing_refusal(name, whole, off)
           end
@@ -359,8 +359,8 @@ pub class ClosureFrame
     end
   end
 
-  def narrowing_refusal(name : String, whole : String, off : Type) : String
-    "not ported: variable '#{name}' is narrowed in a defer cleanup, which hosted narrows from every type assigned to it, #{whole}; the port narrowed it from #{off.full_name} (hosted filter_vars, iyi_defer_read?)"
+  def narrowing_refusal(name : String, whole : Type, off : Type) : String
+    "not ported: variable '#{name}' is narrowed in a defer cleanup, which hosted narrows from every type assigned to it, #{whole.full_name}; the port narrowed it from #{off.full_name} (hosted filter_vars, iyi_defer_read?)"
   end
 
   # The group a variable's hints share: the position of the frame that made it, and its name; nil without a position.
@@ -386,7 +386,7 @@ pub class ClosureFrame
       next if late.empty?
       held = [read.type] of Type
       late.each { |write| held << write.type }
-      next if TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, held)).full_name == read.type.full_name
+      next if TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, held)).flow_name == read.type.flow_name
       closure = read.closure
       if key.nil? || closure.nil? || late.any? { |write| write.key.nil? }
         @refusal ||= "variable '#{binding.variable.name}' is read in a closure a macro wrote and assigned a value of another type after it: let the macro make the closure in a def that takes '#{binding.variable.name}', which nothing assigns again there"

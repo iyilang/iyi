@@ -8166,13 +8166,13 @@ pub class MainVisitor < TypeNodeHost
     held = member.type
     @speculation.lean = member.lean if member.lean < @speculation.lean
     if @speculation.ring_final
-      same = found && held && found.as(Type).full_name == held.as(Type).full_name
+      same = found && held && found.as(Type).flow_name == held.as(Type).flow_name
       @speculation.unsettled = true unless same || @speculation.met
       return nil
     end
     return nil if found.nil?
     grown = held ? merge_flow(held, found) : found
-    return nil if held && held.as(Type).full_name == grown.full_name
+    return nil if held && held.as(Type).flow_name == grown.flow_name
     if held && (growth = @speculation.growth)
       growth.note(key, held, grown)
     end
@@ -8878,7 +8878,7 @@ pub class MainVisitor < TypeNodeHost
         # or a yield with no scope beside one with a scope (hosted then passes self as the scope), is refused where the
         # block has a call the first scope answers: that call would run on a value of another type.
         recorded = @block_with_scopes[blk]?
-        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? || recorded.as(Type).full_name != scope_type.full_name)
+        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? || recorded.as(Type).exact_name != scope_type.exact_name)
           return refuse(node, "this yield's scope is not the first yield's, whose #{recorded.as(Type).full_name} answers a call of the block with no receiver: yield the scope as a block parameter instead, `yield scope`, and call its methods on that")
         end
       else
@@ -10620,7 +10620,7 @@ pub class MainVisitor < TypeNodeHost
               if left.error.nil?
                 kept = left.type
                 met = !kept.nil?
-                partly = true if kept && arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name
+                partly = true if kept && arg_t.is_a?(UnionType) && kept.flow_name != arg_t.flow_name
                 met = false if partly
               end
             end
@@ -10638,7 +10638,7 @@ pub class MainVisitor < TypeNodeHost
           if missing_name?(r, d)
             left = CallMatch.restrict_by_parts(ts, (@program.written_owner(d) || @current_type).as(ModuleType), r, arg_t, rec_type, [] of String, free_bound, nil)
             kept = left ? left.type : nil
-            if kept.nil? || (arg_t.is_a?(UnionType) && kept.full_name != arg_t.full_name)
+            if kept.nil? || (arg_t.is_a?(UnionType) && kept.flow_name != arg_t.flow_name)
               e_def << di
               e_key << keys[i]
               e_actual << arg_t
@@ -11544,7 +11544,7 @@ pub class MainVisitor < TypeNodeHost
     end
     answer = contract if answer.nil?
     if a = answer
-      frame.answers << a unless frame.answers.any? { |seen| seen.full_name == a.full_name }
+      frame.answers << a unless frame.answers.any? { |seen| seen.flow_name == a.flow_name }
     end
     answer
   end
@@ -12330,7 +12330,7 @@ pub class MainVisitor < TypeNodeHost
                     end
                     input_types.each_with_index do |input, index|
                       actual = proc_type.arg_types[index]
-                      unless actual.full_name == input.full_name
+                      unless actual.flow_name == input.flow_name
                         refuse(call_node || blk, "expected block argument's parameter ##{index + 1} to be #{input.to_s}, not #{actual.to_s}")
                         return nil
                       end
@@ -13099,7 +13099,7 @@ pub class MainVisitor < TypeNodeHost
         if final = settled_as
           # What it met stands, as in hosted, which types a declared def once: its calls had a type to read. But a def without one
           # that left itself to this frame is as unsettled in the frame around it.
-          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.full_name != final.full_name }
+          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.flow_name != final.flow_name }
           leave_settling if recursive_frame.held > 0
         end
       end
@@ -13109,14 +13109,14 @@ pub class MainVisitor < TypeNodeHost
         if first = body_type
           if return_fits?(first, contract)
             answered = retained_return(first, contract)
-            if @speculation.unsettled || recursive_frame.answers.any? { |read| read.full_name != answered.full_name }
+            if @speculation.unsettled || recursive_frame.answers.any? { |read| read.flow_name != answered.flow_name }
               declared_contract = contract
               body_type = answered
               recursive_frame.cyclic = true
               @speculation.depth = @speculation.depth + 1
             end
           end
-        elsif @speculation.unsettled || recursive_frame.answers.any? { |read| read.full_name != contract.full_name }
+        elsif @speculation.unsettled || recursive_frame.answers.any? { |read| read.flow_name != contract.flow_name }
           # A body the port cannot type (an untyped `return` value, which hosted's bindings skip) leaves the
           # def its declared type below, so a call that read the values returned so far would name another
           # instance: the body is typed once more with every recursive call reading the declared type.
@@ -13176,7 +13176,7 @@ pub class MainVisitor < TypeNodeHost
         if commit_pass
           committed = true
           body_type = next_type
-          unless contract_retype || (next_type && next_type.full_name == assumed.full_name && !@speculation.unsettled)
+          unless contract_retype || (next_type && next_type.flow_name == assumed.flow_name && !@speculation.unsettled)
             recursive_error = "recursive return type of '#{target_def.name}' changed in the final pass"
           end
           break
@@ -13194,7 +13194,7 @@ pub class MainVisitor < TypeNodeHost
                  end
         if widened
           estimate = merged
-        elsif !@speculation.unsettled && ((estimate.nil? && merged.nil?) || (estimate && merged && estimate.as(Type).full_name == merged.as(Type).full_name))
+        elsif !@speculation.unsettled && ((estimate.nil? && merged.nil?) || (estimate && merged && estimate.as(Type).flow_name == merged.as(Type).flow_name))
           estimate = merged
           settled = true
           commit_pass = true
@@ -13929,11 +13929,11 @@ pub class MainVisitor < TypeNodeHost
       if earlier = type_of?(arg)
         param_type = @program.type_merge(earlier, param_type)
       end
-      parts << param_type.full_name
+      parts << param_type.exact_name
     end
     @vars.each do |name, type|
       parts << name
-      parts << type.full_name
+      parts << type.exact_name
     end
     parts.join("|")
   end
@@ -15560,7 +15560,7 @@ pub class MainVisitor < TypeNodeHost
         # `Box.new(3, v)`: the constructors an argument chooses between, all of one instance, dispatch on that instance.
         one = matches.all? do |match|
           inferred = @program.generated_new?(match.definition) ? infer_constructor_receiver(node, rec_type, match.definition, match) : nil
-          !inferred.nil? && inferred.full_name == chosen.full_name
+          !inferred.nil? && inferred.exact_name == chosen.exact_name
         end
         unless one
           refuse_call(node, node.name == "new" ? "not ported: an argument dispatch on constructors that infer different type variables" : "not ported: an argument dispatch on a class method that infers generic type variables")
@@ -15934,7 +15934,7 @@ pub class MainVisitor < TypeNodeHost
           return nil
         end
       end
-      covered[subtype.full_name] = found.cover_all? unless found.empty?
+      covered[subtype.exact_name] = found.cover_all? unless found.empty?
       groups << found.matches unless found.empty?
     end
     copies.each { |copy| copy[0].add_def(copy[1]) }
@@ -16033,7 +16033,7 @@ pub class MainVisitor < TypeNodeHost
     end
     while parent = current
       break if parent.full_name == base.full_name
-      return true if covered[parent.full_name]?
+      return true if covered[parent.exact_name]?
       if parent.is_a?(ClassType)
         current = parent.as(ClassType).superclass
       elsif parent.is_a?(GenericClassInstanceType)
@@ -16144,10 +16144,10 @@ pub class MainVisitor < TypeNodeHost
     signature = [] of String
     block.args.each do |arg|
       type = type_of?(arg)
-      signature << (type.nil? ? "" : type.as(Type).full_name)
+      signature << (type.nil? ? "" : type.as(Type).exact_name)
     end
     result = type_of?(block)
-    signature << (result.nil? ? "" : result.as(Type).full_name)
+    signature << (result.nil? ? "" : result.as(Type).exact_name)
     signature
   end
 
@@ -16478,7 +16478,7 @@ pub class MainVisitor < TypeNodeHost
         elsif written = site.generic_receiver
           LateInstances.note(written, @program.type_clock)
           receiver = generic_class_receiver(written)
-          next if receiver.full_name == site.receiver.full_name
+          next if receiver.exact_name == site.receiver.exact_name
           seen.add(site.call.object_id)
           site.receiver = receiver
           if recalculate_subclass_call(site.call, receiver, nil, site.caller, notices[site.call.object_id]?)
@@ -16729,7 +16729,7 @@ pub class MainVisitor < TypeNodeHost
 
   # The same dispatch owner: a virtual metaclass owner is made anew by each lookup.
   def same_dispatch_owner?(a : Type, b : Type) : Bool
-    a.object_id == b.object_id || a.full_name == b.full_name
+    a.object_id == b.object_id || a.exact_name == b.exact_name
   end
 
   # Whether the call gained an arm for an owner its lookup over *receiver* now gives (an
@@ -16783,12 +16783,12 @@ pub class MainVisitor < TypeNodeHost
     # and of the generic Box), which hosted's dispatch also tests twice.
     owner_defs = Hash(String, Def).new
     arms.as(Array(Match)).each do |arm|
-      if known = owner_defs[arm.owner.full_name]?
+      if known = owner_defs[arm.owner.exact_name]?
         next if known.object_id == arm.definition.object_id
         refuse_call(node, "not ported: the call #{node.name} dispatched on an argument #{late} (hosted semantic/call.cr Call#on_new_subclass)")
         return false
       end
-      owner_defs[arm.owner.full_name] = arm.definition
+      owner_defs[arm.owner.exact_name] = arm.definition
     end
     targets = [] of DispatchTarget
     ret_types = [] of Type

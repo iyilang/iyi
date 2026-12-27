@@ -7202,7 +7202,7 @@ prove_mutation "a ring left to a def with a declared type is settled where that 
   '          leave_settling if recursive_frame.held > 0' '          nil' -- \
   prelude_mutation pipeline_recursion_ring || status=1
 prove_mutation "what a def with a declared type met before the passes of the one around it is typed again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.full_name != final.full_name }' '          leave_settling if recursive_frame.answers.any? { |read| read.full_name != final.full_name }' -- \
+  '          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.flow_name != final.flow_name }' '          leave_settling if recursive_frame.answers.any? { |read| read.flow_name != final.flow_name }' -- \
   refuses_with_mutation_check pipeline_recursion_declared_refused "method ::second must return Shape but it is returning (Shape | Nil)" || status=1
 prove_mutation "what a def of a recursion met before its passes is an error" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil if frame.cyclic

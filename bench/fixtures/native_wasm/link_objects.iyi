@@ -3,12 +3,16 @@
 #
 #   link_objects link <out.wasm> [--freestanding] [--export-stack-pointer] [--no-names] [--stack N] <in.o>...
 #   link_objects object <out.o> <in.o>...                   one object file of them all
+#   link_objects program <out.wasm> [--freestanding] [-lLIB] [FLAG...] <start.o> <in.o>...
+#                                                          as the compiler links a program: by wasi-sdk when it needs C
 #   link_objects undefined [--freestanding] <in.o>...       the names a link of them asks somebody else for
 
 module wasm_link_objects
 
+import compiler/native/link/ask::{LinkAsk}
+import compiler/native/link/wasi_link::{link_wasm_program}
 import compiler/native/wasm/leb::{read_leb}
-import compiler/native/wasm/link::{link_wasm, undefined_wasm_names, WasmLinkOptions}
+import compiler/native/wasm/link::{link_wasm, WasmLinker, WasmLinkOptions}
 import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSymbolKind, WasmReloc, WasmRelocKind, WasmSignature, WasmFunction, WasmSegment}
 import compiler/native/wasm/relocatable::{wasm_relocatable}
 import std/slice::{Bytes}
@@ -251,7 +255,7 @@ class ObjectReader
         end
       else
         s.function = @object.functions.size
-        s.export_name = @exports[at]?
+        s.export_name = @exports[at]? if (flags & 34) == 32 # wasm-ld exports no local one
         b = @bodies[at - @imported]
         @object.functions << WasmFunction.new(@object.symbols.size, b.locals, b.code, b.relocs)
       end
@@ -350,12 +354,47 @@ module LinkObjects
     bytes
   end
 
+  # `-l` and `-L` words stand for a lib's `@[Link]`, any other for --link-flags.
+  def self.program(output : String, options : WasmLinkOptions, args : Array(String)) : Nil
+    ask = LinkAsk.new
+    objects = [] of WasmObject
+    entry : WasmObject? = nil
+    args.each do |arg|
+      if arg == "--freestanding"
+        next
+      elsif arg.starts_with?("-l")
+        ask.add([arg], false)
+      elsif arg.starts_with?("-")
+        ask.flags << arg
+      elsif arg.ends_with?("start.o")
+        entry = ObjectReader.new(bytes_of(arg)).read
+      else
+        objects << ObjectReader.new(bytes_of(arg)).read
+      end
+    end
+    finish(output, link_wasm_program(objects, entry, ask, options))
+    nil
+  end
+
+  def self.finish(output : String, linked : Bytes | String) : Nil
+    if linked.is_a?(String)
+      STDERR.puts linked
+      exit(1)
+    end
+    File.write(output, String.new(linked.as(Bytes)))
+    nil
+  end
+
   def self.run : Nil
     args = Program.args
     verb = args.shift
     output = verb == "undefined" ? "" : args.shift
     options = WasmLinkOptions.new(!args.includes?("--freestanding"))
     objects = [] of WasmObject
+    if verb == "program"
+      program(output, options, args)
+      return nil
+    end
     while arg = args.shift?
       case arg
       when "--freestanding"
@@ -370,19 +409,16 @@ module LinkObjects
       end
     end
     if verb == "undefined"
-      undefined_wasm_names(objects, options).each { |name| puts name }
+      linker = WasmLinker.new(objects, options)
+      linker.reach
+      linker.undefined.each { |name| puts name }
       return nil
     end
     if verb == "object"
       File.write(output, String.new(wasm_relocatable(objects)))
       return nil
     end
-    linked = link_wasm(objects, options)
-    if linked.is_a?(String)
-      STDERR.puts linked
-      exit(1)
-    end
-    File.write(output, String.new(linked.as(Bytes)))
+    finish(output, link_wasm(objects, options))
   end
 end
 

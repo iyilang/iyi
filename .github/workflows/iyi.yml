@@ -6411,7 +6411,14 @@ jobs:
           path: ${{ runner.temp }}/arm-linux
       # The runner's kernel has 4 KiB pages: two that have longer ones run in an emulator of the whole machine.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gdb qemu-system-arm
-      - run: python3 bench/lib/arm_pages.py fetch "$RUNNER_TEMP/arm-kernels"
+      - name: Restore the two kernels
+        id: arm-kernels
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/arm-kernels
+          key: arm-kernels-${{ hashFiles('bench/lib/arm_pages.py') }}
+      - if: ${{ steps.arm-kernels.outputs.cache-hit != 'true' }}
+        run: python3 bench/lib/arm_pages.py fetch "$RUNNER_TEMP/arm-kernels"
       # What an emulator on x86-64 cannot show: a real kernel's signals and threads, and arm64's memory order.
       - name: The programs, the compiler building itself, and its broken copies
         env:

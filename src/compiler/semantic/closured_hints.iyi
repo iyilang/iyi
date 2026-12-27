@@ -35,13 +35,13 @@ pub class ClosuredMeta
   def put(place : String, type : Type, program : SemanticProgram) : Nil
     given = type
     if before = @values[place]?
-      return if before == type || before.full_name == type.full_name
+      return if before == type || before.flow_name == type.flow_name
       given = program.type_merge(before, type) if @version >= REPLACES
     end
     @values[place] = given
     merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @values.values))
     held = @merged
-    if held.nil? || held.full_name != merged.full_name
+    if held.nil? || held.flow_name != merged.flow_name
       @merged = merged
       @version = @version + 1
     end
@@ -52,7 +52,7 @@ pub class ClosuredMeta
   def put_flow(place : String, type : Type, program : SemanticProgram) : Nil
     if held = @merged
       return if held == type || (held.is_a?(UnionType) && held.union_types.any? { |member| member == type })
-      return if program.type_merge(held, type).full_name == held.full_name
+      return if program.type_merge(held, type).flow_name == held.flow_name
     end
     put(place, type, program)
   end
@@ -400,7 +400,7 @@ pub class ClosuredHints
   end
 
   def self.field_key(owner : Type, name : String) : String
-    "#{owner.full_name}|#{name}"
+    "#{owner.exact_name}|#{name}"
   end
 
   def field_member?(key : String, name : String) : Bool
@@ -523,7 +523,7 @@ pub class ClosuredHints
   # The variable `group` holds `type` now, a write later than a hinted `pointerof` of it included.
   def pointer_write(group : String, type : Type, program : SemanticProgram) : Nil
     if meta = @metas[group]?
-      meta.put_flow("W|#{type.full_name}", type, program)
+      meta.put_flow("W|#{type.flow_name}", type, program)
     end
   end
 
@@ -535,7 +535,8 @@ pub class ClosuredHints
   def self.find_widened_pointers : Nil
     @@pointer_reads.each_value do |read|
       if (key = read.key) && (left = read.unions[read.name]?)
-        @@found.pointers[key] = true unless left.subtype_of?(read.type)
+        # An object of a class below the pointer's is one more: the pointer is then to the hierarchy.
+        @@found.pointers[key] = true unless left == read.type || left.program.type_merge(read.type, left) == read.type
       end
     end
   end

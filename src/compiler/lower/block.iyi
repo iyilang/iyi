@@ -111,7 +111,7 @@ end
 
 # Passed-by-value joins use the address of the semantic join type, as hosted Phi#add does.
 pub def join_pointer(low : Lowerer, value : Value, value_type : Type, join_type : Type) : Value
-  if value.type.pointer? && TypeIndirection.remove_indirection(value_type).full_name == TypeIndirection.remove_indirection(join_type).full_name
+  if value.type.pointer? && TypeIndirection.one_form?(TypeIndirection.remove_indirection(value_type), TypeIndirection.remove_indirection(join_type))
     return value
   end
   union_temp(low, join_type, value_type, value)

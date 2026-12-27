@@ -97,7 +97,7 @@ private def slot_holds?(slot : Type, type : Type) : Bool
   return true if slot.object_id == type.object_id || type.is_a?(NoReturnType)
   # An alias that names itself is no union until it is opened.
   return true if slot.alias? || type.alias?
-  type.implements?(slot) || type.subtype_of?(slot) || type.full_name == slot.full_name
+  type.implements?(slot) || type.subtype_of?(slot) || type.flow_name == slot.flow_name
 end
 
 pub def reset_nil_slot(low : Lowerer, pointer : Value, type : Type) : Nil

@@ -2271,7 +2271,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
     prove_mutation "a block that leaves a captured variable with another type is typed again with it at its start ($fixture)" \
       "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      "          revisit = true unless after.subtype_of?(entry)" "          revisit = false" -- \
+      "          revisit = true unless entry_holds?(entry, after)" "          revisit = false" -- \
       block_entry_run_mutation_check "$fixture" || status=1
   done
   prove_mutation "a declared local is no binding of its frame, so a proc's write to it makes a local of the proc's own" \
@@ -4205,7 +4205,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   done
   prove_mutation "a union's metaclass is not stored as a member of a union that holds it" \
     "$REPO/src/compiler/lower/cast.iyi" \
-    $'  return if to.is_a?(UnionType) && to.as(UnionType).union_types.any? { |member| member.full_name == from.full_name }\n' '' -- \
+    $'  return if to.is_a?(UnionType) && to.as(UnionType).union_types.any? { |member| TypeIndirection.one_form?(member, from) }\n' '' -- \
     builds_mutation_check pipeline_union_metaclass_value "store of the union metaclass" || status=1
   prove_mutation "a union holding a union's metaclass is restricted as a whole" \
     "$REPO/src/compiler/types/restrictions.iyi" \
@@ -7202,7 +7202,7 @@ prove_mutation "a ring left to a def with a declared type is settled where that 
   '          leave_settling if recursive_frame.held > 0' '          nil' -- \
   prelude_mutation pipeline_recursion_ring || status=1
 prove_mutation "what a def with a declared type met before the passes of the one around it is typed again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.full_name != final.full_name }' '          leave_settling if recursive_frame.answers.any? { |read| read.full_name != final.full_name }' -- \
+  '          @speculation.unsettled = true if recursive_frame.answers.any? { |read| read.flow_name != final.flow_name }' '          leave_settling if recursive_frame.answers.any? { |read| read.flow_name != final.flow_name }' -- \
   refuses_with_mutation_check pipeline_recursion_declared_refused "method ::second must return Shape but it is returning (Shape | Nil)" || status=1
 prove_mutation "what a def of a recursion met before its passes is an error" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil if frame.cyclic
@@ -7690,8 +7690,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # Two calls with the same argument types and different matched types are two instances: keyed by the argument
   # types alone, `g(4, 6_i64)` after `g(4, wide)` reads the Int64 instance.
   prove_mutation "an instance is keyed by the argument types before the numeric cast" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
-    '      if false && cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
+    '      if cast.exact_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
+    '      if false && cast.exact_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
     -- prelude_mutation pipeline_autocast_free_var || status=1
   # The program a `run` names is built by the tool as hosted builds it, with the iyi prelude; asked without, the program
   # cannot be built and the compile that runs it is refused.
@@ -7891,8 +7891,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    return nil' \
     -- prelude_mutation pipeline_union_storage_dispatch || status=1
   prove_mutation "a virtual struct field's storage is compared as SB+" "$REPO/src/compiler/lower/instance_var.iyi" \
-    '  return nil unless TypeIndirection.remove_indirection(instance_var_type(owner, name)).full_name == TypeIndirection.remove_indirection(st).full_name' \
-    '  return nil unless instance_var_type(owner, name).full_name == st.full_name' \
+    '  return nil unless TypeIndirection.one_form?(TypeIndirection.remove_indirection(instance_var_type(owner, name)), TypeIndirection.remove_indirection(st))' \
+    '  return nil unless TypeIndirection.one_form?(instance_var_type(owner, name), st)' \
     -- prelude_mutation pipeline_union_storage_dispatch || status=1
   prove_mutation "a dispatched union obj.@x is a copy" "$REPO/src/compiler/lower/call.iyi" \
     '  return read_instance_var_receiver(low, obj.as(ReadInstanceVar), runtime_type) if obj.is_a?(ReadInstanceVar)' \

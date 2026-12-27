@@ -92,6 +92,7 @@ pub class Analysis
       config.flags << "simd128"
       config.simd128 = true
     end
+    config.strips_debug = opts.release && opts.debug == "default"
     config.debug_lines = opts.debug != "none"
     # A refusal is told as the hosted compiler tells it: the place, the line and the sentence.
     config.tell_errors = true

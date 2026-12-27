@@ -1291,9 +1291,11 @@ pub class WasmFunctionCode
         clear_above(to.bits)
       end
     when Op::PtrToInt
+      return refuse("an address made a number of #{to.bits} bits") if to.bits > 64
       push(inst.args[0])
       to.bits == 64 ? @code.op(WasmOp::I64_EXTEND_I32_U) : clear_above(to.bits)
     when Op::IntToPtr
+      return refuse("an address made of a number of #{from.bits} bits") if from.bits > 64
       push(inst.args[0])
       @code.op(WasmOp::I32_WRAP_I64)
     when Op::FPTrunc

@@ -238,7 +238,8 @@ pub class WasmPlan
       from = @leaves.of(inst.args[0].type)
       return false unless to.size == from.size || (inst.op == Op::ZExt && from.size == 1 && from[0][1].bits == 64) || inst.op == Op::Trunc
       return wasm_type(to[0][1]) == WasmType::I64 && wasm_type(from[0][1]) == WasmType::I64 if inst.op == Op::Trunc
-      # A narrow integer is kept with zeroes above it.
+      # A narrow integer is kept with zeroes above it, which an address has not.
+      return false if inst.op == Op::PtrToInt && inst.type.bits < 32 # narrow-from-an-address
       from.each_with_index { |leaf, k| return false unless wasm_type(leaf[1]) == wasm_type(to[k][1]) }
       true
     when Op::Intrinsic
@@ -425,13 +426,21 @@ pub class WasmPlan
         # not behind it (ir/opt/effects.iyi leaves_base?).
         place = @at[inst.number]
         next if address?(@unit_types[unit]) && @calls[block.number].any? { |call| call > place && call < target } # address-made-before-a-call
-        next if reads?(inst) && written[target - first] != written[@at[inst.number] - first + 1] # nothing-written-between
+        if reads?(inst)
+          next if written[target - first] != written[@at[inst.number] - first + 1] # nothing-written-between
+          # A struct is stored scalar by scalar: one read in the middle of it could be one that was just written.
+          next if own.size == 1 && in_parts?(block.insts[target - first]) # nothing-read-while-it-is-written
+        end
         @inlined[inst.number] = true
         own.each { |atom| @written_in[atom.unit] = inst }
         @done_at[inst.number] = target
       end
     end
     nil
+  end
+
+  private def in_parts?(inst : Inst) : Bool
+    inst.op == Op::Store && atoms(inst.args[0]).size > 1
   end
 
   # Whether an aggregate that is loaded is only stored again: the store then copies the bytes (WasmFunctionCode#store).

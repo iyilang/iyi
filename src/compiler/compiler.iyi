@@ -96,6 +96,8 @@ pub struct CompilerConfig
   property links : Bool = true
   # What `--link-flags` gives the C compiler driver, and whether an executable is linked with no shared library.
   property link_flags : String = ""
+  # Whether a wasm32 program linked here is left without the DWARF its object has: a release nobody asked it for.
+  property strips_debug : Bool = false
   # Code for wasm32 may use the vectors of `--mattr +simd128`.
   property simd128 : Bool = false
   property static_link : Bool = false
@@ -639,7 +641,7 @@ pub class Compiler
     end
     typed_start("link")
     output = @config.output_filename
-    if refusal = link_wasm_module(mod, objects, output, @typed_links, @config.link_flags, @config.library_paths, @exports_stack_pointer)
+    if refusal = link_wasm_module(mod, objects, output, @typed_links, @config.link_flags, @config.library_paths, @exports_stack_pointer, @config.strips_debug)
       return typed_refuse("link", reached, refusal)
     end
     typed_pass("link")

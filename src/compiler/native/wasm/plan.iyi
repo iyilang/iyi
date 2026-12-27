@@ -114,8 +114,12 @@ pub class WasmPlan
   getter reads : Array(Int32)
   getter written_in : Array(Inst?)
 
-  # *collects* says of an instruction whether a collection may run in it. The function has *hidden* parameters before its own.
-  def initialize(@fn : Function, @leaves : WasmLeaves, hidden : Int32, collects : Proc(Inst, Bool))
+  # Of each call that begins a collection, by its place: the units needed behind it.
+  @scans : Hash(Int32, Array(Int32))
+
+  # *collects* says of an instruction whether a collection may run in it, *scans* whether one always does. The function has
+  # *hidden* parameters before its own.
+  def initialize(@fn : Function, @leaves : WasmLeaves, hidden : Int32, collects : Proc(Inst, Bool), scans : Proc(Inst, Bool))
     @graph = WasmGraph.new(@fn)
     @values = FunctionValues.new(@fn)
     # FunctionValues numbers every instruction of the function; blocks are numbered by the graph.
@@ -137,6 +141,7 @@ pub class WasmPlan
     @starts = [] of Int32
     @ends = [] of Int32
     @calls = [] of Array(Int32)
+    @scans = Hash(Int32, Array(Int32)).new
     @from = [] of Int32
     @to = [] of Int32
     @fn.params.each { |param| @atoms[param.number] = new_units(param.type) }
@@ -151,7 +156,10 @@ pub class WasmPlan
         @at[inst.number] = place
         @done_at[inst.number] = place
         @block_of[inst.number] = block.number
-        calls << place if collects.call(inst)
+        if collects.call(inst)
+          calls << place
+          @scans[place] = [] of Int32 if scans.call(inst)
+        end
         place += 1
       end
       @calls << calls
@@ -230,7 +238,8 @@ pub class WasmPlan
       from = @leaves.of(inst.args[0].type)
       return false unless to.size == from.size || (inst.op == Op::ZExt && from.size == 1 && from[0][1].bits == 64) || inst.op == Op::Trunc
       return wasm_type(to[0][1]) == WasmType::I64 && wasm_type(from[0][1]) == WasmType::I64 if inst.op == Op::Trunc
-      # A narrow integer is kept with zeroes above it.
+      # A narrow integer is kept with zeroes above it, which an address has not.
+      return false if inst.op == Op::PtrToInt && inst.type.bits < 32 # narrow-from-an-address
       from.each_with_index { |leaf, k| return false unless wasm_type(leaf[1]) == wasm_type(to[k][1]) }
       true
     when Op::Intrinsic
@@ -417,13 +426,21 @@ pub class WasmPlan
         # not behind it (ir/opt/effects.iyi leaves_base?).
         place = @at[inst.number]
         next if address?(@unit_types[unit]) && @calls[block.number].any? { |call| call > place && call < target } # address-made-before-a-call
-        next if reads?(inst) && written[target - first] != written[@at[inst.number] - first + 1] # nothing-written-between
+        if reads?(inst)
+          next if written[target - first] != written[@at[inst.number] - first + 1] # nothing-written-between
+          # A struct is stored scalar by scalar: one read in the middle of it could be one that was just written.
+          next if own.size == 1 && in_parts?(block.insts[target - first]) # nothing-read-while-it-is-written
+        end
         @inlined[inst.number] = true
         own.each { |atom| @written_in[atom.unit] = inst }
         @done_at[inst.number] = target
       end
     end
     nil
+  end
+
+  private def in_parts?(inst : Inst) : Bool
+    inst.op == Op::Store && atoms(inst.args[0]).size > 1
   end
 
   # Whether an aggregate that is loaded is only stored again: the store then copies the bytes (WasmFunctionCode#store).
@@ -539,9 +556,27 @@ pub class WasmPlan
   # Notes that the unit is needed from the place *after* to the place *before*: a call that may collect strictly between the
   # two finds it in no one's hands but this function's.
   private def across(unit : Int32, block : Int32, after : Int32, before : Int32) : Nil
-    return if @rooted[unit]
-    @calls[block].each { |call| @rooted[unit] = true if call > after && call < before } # call-between
+    return if @rooted[unit] && @scans.empty?
+    @calls[block].each do |call|
+      next unless call > after && call < before # call-between
+      @rooted[unit] = true
+      if needed = @scans[call]?
+        needed << unit
+      end
+    end
     nil
+  end
+
+  # Whether a local, a parameter's or one behind them, holds 64 bits.
+  def wide_local?(local : Int32) : Bool
+    return @locals[local - @param_locals] == WasmType::I64 if local >= @param_locals
+    wasm_type(@unit_types[local - @param_locals + @param_units]) == WasmType::I64
+  end
+
+  # The locals needed behind a call that begins a collection, nil for any other call.
+  def needed_behind(inst : Inst) : Array(Int32)?
+    needed = @scans[@at[inst.number]]?
+    needed ? needed.map { |unit| @unit_locals[unit] } : nil
   end
 
   # ---- locals --------------------------------------------------------------------------------------------------

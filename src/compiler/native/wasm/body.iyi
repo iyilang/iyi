@@ -17,7 +17,7 @@ module compiler/native/wasm/body
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{AsmAux, Block, CallAux, DebugLoc, GepAux, Inst, IntrinsicAux, MemAux, Op}
+import compiler/ir/inst::{AsmAux, Attribute, Block, CallAux, CallConv, DebugLoc, GepAux, Inst, IntrinsicAux, MemAux, Op}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/function::{Function, Global}
 import compiler/native/const_expr::{reduce_const}
@@ -58,8 +58,11 @@ pub class WasmFunctionCode
   @frame : Int64 = 0_i64
   @frame_local : Int32 = -1
   @writes_pointer : Bool = false
+  @clears_frame : Bool = false
   @variadic : Int64 = -1_i64 # the frame's room for a variadic call's arguments
+  @copies : Int64 = -1_i64   # for the structs a call passes the address of a copy of
   @wide : Int64 = -1_i64     # and for an i128 a call gives back
+  @roots_from : Int64 = 0_i64 # what lies behind this in the frame is those values, and what rounds the frame up
   @roots : Hash(Int32, Int64) # by local: where it is kept for the collector
   @allocas : Hash(Inst, Int64)
   @scratch : Array(UInt8) = [] of UInt8
@@ -77,7 +80,7 @@ pub class WasmFunctionCode
     @code = WasmCode.new
     @hidden = @tables.returns_wide?(@fn.fn_type) ? 1 : 0
     tables = @tables
-    @plan = WasmPlan.new(@fn, @tables.leaves, @hidden, ->(inst : Inst) { tables.calls.collects?(inst) })
+    @plan = WasmPlan.new(@fn, @tables.leaves, @hidden, ->(inst : Inst) { tables.calls.collects?(inst) }, ->(inst : Inst) { tables.calls.scans?(inst) })
     count = @plan.graph.order.size
     @labels = Array(Int32).new(count, -1)
     @loops = Array(Int32).new(count, -1)
@@ -134,7 +137,9 @@ pub class WasmFunctionCode
     layout = @tables.layout
     alone = true
     wide = false
+    @clears_frame = false
     variadic = -1_i64
+    copies = 0_i64
     @plan.graph.order.each do |block|
       block.insts.each do |inst|
         if inst.op == Op::Alloca
@@ -148,20 +153,28 @@ pub class WasmFunctionCode
           end
           align = inst.alignment > 0 ? inst.alignment : layout.abi_align(type)
           return refuse("an alloca aligned to #{align} bytes: the stack is aligned to 16") if align > 16
-          @allocas[inst] = room(size, align.to_i64)
+          @allocas[inst] = room(size > 0_i64 ? size : 1_i64, align.to_i64) # a-place-of-no-bytes
           next
         end
         next unless @plan.live?(inst)
         alone = false unless alone?(inst)
+        @clears_frame = true if inst.op == Op::Intrinsic && inst.aux.as(IntrinsicAux).id == IntrinsicId::Stacksave
         wide = true if wide?(inst.type)
-        if (inst.op == Op::Call || inst.op == Op::Invoke) && (aux = inst.aux).is_a?(CallAux) && aux.fn_type.varargs?
+        next unless inst.op == Op::Call || inst.op == Op::Invoke
+        aux = inst.aux
+        next unless aux.is_a?(CallAux)
+        if aux.fn_type.varargs?
           size = variadic_size(inst, aux.fn_type.param_types.size)
           variadic = size if size > variadic
         end
+        size = aux.param_attrs.sum { |attrs| copy_size(attrs) }
+        copies = size if size > copies
       end
     end
     @variadic = room(variadic, 16_i64) if variadic >= 0_i64
+    @copies = room(copies, 16_i64) if copies > 0_i64
     @wide = room(16_i64, 16_i64) if wide
+    @roots_from = (@frame + 3_i64) // 4_i64 * 4_i64
     @plan.rooted.each_with_index do |yes, unit|
       local = yes ? @plan.local_of(unit) : -1
       next if local < 0 || @roots.has_key?(local)
@@ -212,8 +225,38 @@ pub class WasmFunctionCode
         @code.local_get(@frame_local)
         @code.global(WasmOp::GLOBAL_SET, @tables.stack_pointer)
       end
+      clear_frame if @clears_frame
     end
+    clean_parameters if @fn.cc == CallConv::C
     @fn.params.each { |param| @plan.atoms(param).each { |atom| keep(atom.unit) } }
+    nil
+  end
+
+  # What C passes in a parameter narrower than an i32 has its sign above it, or anything at all where C says nothing of it.
+  private def clean_parameters : Nil
+    @fn.params.each_with_index do |param, k|
+      next unless param.type.int? && param.type.bits < 32 && @plan.atoms(param).size == 1
+      next if k < @fn.param_attrs.size && attribute?(@fn.param_attrs[k], "zeroext")
+      local = @plan.local_of(@plan.atoms(param)[0].unit)
+      next if local < 0
+      @code.local_get(local)
+      clear_above(param.type.bits) # narrow-parameter-from-c
+      @code.local_set(local)
+    end
+    nil
+  end
+
+  # Who asks where the stack ends reads it from there, and this frame lies over what earlier calls left: a place nothing
+  # was written to yet would hold an address of theirs (stale-word-in-the-scanner's-frame).
+  private def clear_frame : Nil
+    at = 0_i64
+    while at < @frame
+      @code.local_get(@frame_local)
+      @code.i64(0_i64)
+      @code.op(WasmOp::I64_STORE)
+      @code.access(8, at)
+      at = at + 8_i64
+    end
     nil
   end
 
@@ -455,6 +498,7 @@ pub class WasmFunctionCode
           end
         else
           atoms.each { |atom| push_atom(atom) }
+          extend_sign(inst.args[0].type.bits) if attribute?(@fn.ret_attrs, "signext")
         end
       end
       leave
@@ -709,7 +753,7 @@ pub class WasmFunctionCode
       else
         @code.address(@tables.data(base.as(Global)), reduced.offset)
       end
-      @code.op(WasmOp::I64_EXTEND_I32_U) if wide
+      wide ? @code.op(WasmOp::I64_EXTEND_I32_U) : (clear_above(atom.type.bits) if atom.type.int?)
     else
       refuse("a constant of #{value.op}")
     end
@@ -1249,9 +1293,11 @@ pub class WasmFunctionCode
         clear_above(to.bits)
       end
     when Op::PtrToInt
+      return refuse("an address made a number of #{to.bits} bits") if to.bits > 64
       push(inst.args[0])
       to.bits == 64 ? @code.op(WasmOp::I64_EXTEND_I32_U) : clear_above(to.bits)
     when Op::IntToPtr
+      return refuse("an address made of a number of #{from.bits} bits") if from.bits > 64
       push(inst.args[0])
       @code.op(WasmOp::I32_WRAP_I64)
     when Op::FPTrunc
@@ -1572,6 +1618,32 @@ pub class WasmFunctionCode
     take_wide(own)
   end
 
+  private def attribute?(attrs : Array(Attribute), name : String) : Bool
+    attrs.any? { |attribute| attribute.name == name }
+  end
+
+  # The room of the copy a `byval` argument is, in whole sixteens.
+  private def copy_size(attrs : Array(Attribute)) : Int64
+    copied = attrs.find { |attribute| attribute.name == "byval" }
+    type = copied ? copied.type_value : nil
+    type ? (@tables.layout.alloc_size(type) + 15_i64) // 16_i64 * 16_i64 : 0_i64
+  end
+
+  # Copies the structs passed `byval` to the frame: the callee may write to what it is given.
+  private def store_copies(inst : Inst, attrs : Array(Array(Attribute))) : Nil
+    at = @copies
+    attrs.each_with_index do |of, k|
+      size = copy_size(of)
+      next if size == 0_i64 || k + 1 >= inst.args.size
+      push_frame(at)
+      push(inst.args[k + 1])
+      @code.i32(@tables.layout.alloc_size(of.find { |attribute| attribute.name == "byval" }.as(Attribute).type_value.as(IrType)))
+      memory_copy
+      at += size
+    end
+    nil
+  end
+
   # ---- calls ----------------------------------------------------------------------------------------------------------
 
   private def variadic_size(inst : Inst, fixed : Int32) : Int64
@@ -1625,11 +1697,22 @@ pub class WasmFunctionCode
     type = aux.fn_type
     fixed = type.param_types.size
     store_variadic(inst, fixed) if type.varargs?
+    store_copies(inst, aux.param_attrs) if @copies >= 0_i64
+    forget_roots(inst)
     push_frame(@wide) if @tables.returns_wide?(type)
     through = callee.is_a?(Function) ? nil : hold(@plan.atoms(callee)[0])
+    copied = @copies
     k = 1
     while k <= fixed && k < inst.args.size
-      @plan.atoms(inst.args[k]).each { |atom| push_atom(atom) }
+      attrs = k <= aux.param_attrs.size ? aux.param_attrs[k - 1] : [] of Attribute
+      size = attrs.empty? ? 0_i64 : copy_size(attrs)
+      if size > 0_i64
+        push_frame(copied)
+        copied += size
+      else
+        @plan.atoms(inst.args[k]).each { |atom| push_atom(atom) }
+        extend_sign(inst.args[k].type.bits) if attribute?(attrs, "signext") # narrow-argument-to-c
+      end
       k += 1
     end
     if type.varargs?
@@ -1654,6 +1737,37 @@ pub class WasmFunctionCode
     elsif through
       push_held(through)
       @code.call_indirect(@tables.type(type))
+    end
+    result = inst.type
+    ours = callee.is_a?(Function) && !callee.declaration? && !attribute?(callee.ret_attrs, "signext")
+    if result.int? && result.bits < 32 && aux.cc == CallConv::C && !ours && !attribute?(aux.ret_attrs, "zeroext")
+      clear_above(result.bits) # narrow-result-from-c
+    end
+    nil
+  end
+
+  # A collection is about to look through this frame. A place whose value is not needed any more, or not made yet, would hold
+  # an object nothing can reach, the last one a call left there among them. It is written again before it is needed.
+  private def forget_roots(inst : Inst) : Nil
+    needed = @plan.needed_behind(inst)
+    return if needed.nil?
+    kept = [] of Int64 # the words that stay
+    @roots.each do |local, at|
+      next unless needed.includes?(local) # needed-behind-the-collection
+      kept << at
+      kept << at + 4_i64 if @plan.wide_local?(local)
+    end
+    at = @roots_from
+    while at < @frame
+      unless kept.includes?(at)
+        wide = at % 8_i64 == 0_i64 && at + 8_i64 <= @frame && !kept.includes?(at + 4_i64)
+        @code.local_get(@frame_local)
+        wide ? @code.i64(0_i64) : @code.i32(0_i64)
+        @code.op(wide ? WasmOp::I64_STORE : WasmOp::I32_STORE)
+        @code.access(wide ? 8 : 4, at)
+        at += 4_i64 if wide
+      end
+      at += 4_i64
     end
     nil
   end

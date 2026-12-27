@@ -16,7 +16,6 @@ declare external i32 @__main_argc_argv(i32, ptr)
 declare external i32 @__wasi_args_sizes_get(ptr, ptr)
 declare external i32 @__wasi_args_get(ptr, ptr)
 declare external void @__wasi_proc_exit(i32)
-declare external i32 @llvm.wasm.memory.grow.i32(i32, i32)
 
 define external void @_start() {
 entry:
@@ -35,7 +34,7 @@ room:
   %need = add i64 %table, %text64
   %base = ptrtoint ptr @__heap_base to i32
   %base64 = zext i32 %base to i64
-  %pages = call i32 (i32, i32) @llvm.wasm.memory.grow.i32(i32 0, i32 0)
+  %pages = intrinsic llvm.wasm.memory.grow.i32(i32 0, i32 0)
   %pages64 = zext i32 %pages to i64
   %end = mul i64 %pages64, 65536
   %left = sub i64 %end, %base64
@@ -48,7 +47,7 @@ grow:
   br i1 %possible, label %ask, label %full
 ask:
   %more = trunc i64 %more64 to i32
-  %first = call i32 (i32, i32) @llvm.wasm.memory.grow.i32(i32 0, i32 %more)
+  %first = intrinsic llvm.wasm.memory.grow.i32(i32 0, i32 %more)
   %none = icmp eq i32 %first, -1
   br i1 %none, label %full, label %grown
 grown:

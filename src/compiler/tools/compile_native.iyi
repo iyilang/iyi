@@ -32,10 +32,7 @@ import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
 import compiler/ir/opt/pipeline::{OptTier}
 import compiler/native/driver::{link_native_program, elf_program?, pe_program?, native_runtime_text}
-import compiler/native/rt/start_wasm32_text::{start_wasm32_ir}
-import compiler/native/wasm/generate::{wasm_object}
-import compiler/native/wasm/link::{WasmLinkOptions, link_wasm}
-import compiler/native/wasm/program::{wasm_program}
+import compiler/native/wasm/standalone::{wasm_command}
 import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{clear_dead_stack, set_collector_growth}
@@ -264,15 +261,7 @@ module CompileNative
     fail("--emit ir writes the IR of a source program, and #{input} is already IR") if emit_ir
     mod = module_of(File.read(input), input)
     if target == "wasm32-wasi"
-      unless mod.target.architecture == "wasm32" && mod.target.wasi?
-        fail("#{input}: the module's target is not wasm32-wasi")
-      end
-      objects = wasm_program(mod)
-      fail("#{input}: #{objects}") if objects.is_a?(String)
-      # The entry of a program in IR, and the printf it calls.
-      runtime = wasm_object(module_of(start_wasm32_ir, "rt/start_wasm32.ir"))
-      fail("rt/start_wasm32.ir: #{runtime}") if runtime.is_a?(String)
-      built = link_wasm(objects + [runtime], WasmLinkOptions.new(true))
+      built = wasm_command(mod)
       fail("#{input}: #{built}") if built.is_a?(String)
       File.write(output, String.new(built))
       print "BUILT #{output} #{built.size}\n"

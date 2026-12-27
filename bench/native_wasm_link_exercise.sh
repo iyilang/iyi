@@ -122,7 +122,8 @@ check_hand_object() { # DIR
 # The entry as clang reads it: the dialect of IR differs from LLVM's in a few words.
 entry_object() { # IR OUT
   sed -e '/^; iyi-ir/d' -e '/^module/d' -e '/^target datalayout/d' -e 's/declare external/declare/' \
-    -e 's/define external/define/' -e '/ phi /s/label //g' "$1" >"$2.ll"
+    -e 's/define external/define/' -e '/ phi /s/label //g' -e 's/= intrinsic llvm\./= call i32 @llvm./' "$1" >"$2.ll"
+  echo 'declare i32 @llvm.wasm.memory.grow.i32(i32, i32)' >>"$2.ll"
   "$CLANG" --target=wasm32-wasi -Wno-override-module -O1 -c "$2.ll" -o "$2"
 }
 

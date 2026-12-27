@@ -393,16 +393,15 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
 end
 
 # The link phase of a wasm32 program (native/link/wasi_link.iyi): its objects become one module. *tasks*: whether the host
-# switches between the program's stacks. *strip*: the module does not name files and lines. Returns the refusal, or nil when
-# the module is written.
-pub def link_wasm_module(mod : Module, objects : Array(WasmObject), output : String, annotations : Array(LinkAnnotationRecord), link_flags : String, library_paths : Array(String), tasks : Bool, strip : Bool) : String?
+# switches between the program's stacks. Returns the refusal, or nil when the module is written.
+pub def link_wasm_module(mod : Module, objects : Array(WasmObject), output : String, annotations : Array(LinkAnnotationRecord), link_flags : String, library_paths : Array(String), tasks : Bool, stripped : Bool = false) : String?
   ask = link_ask(mod, annotations, link_flags, false, library_paths)
   return ask if ask.is_a?(String)
   entry = mod.target.wasi? ? wasm_start(mod) : nil
   return entry if entry.is_a?(String)
   options = WasmLinkOptions.new(mod.target.wasi?)
   options.export_stack_pointer = tasks
-  options.debug = !strip
+  options.debug = mod.debug_lines && !stripped
   made = link_wasm_program(objects, entry, ask, options)
   return made if made.is_a?(String)
   write_image(String.new(made), Hash(String, Bytes).new, output)

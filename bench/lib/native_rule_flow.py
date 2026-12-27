@@ -1860,6 +1860,18 @@ def for_target(text, target):
     return code.for_target(text, target)
 
 
+# wasm has no longjmp: the host ends the function (bench/lib/native_flow_wasm.mjs).
+JUMPS = """#ifdef __wasm__
+typedef int jmp_buf[1];
+void host_throw(void) __attribute__((import_module("host"), import_name("throw"), noreturn));
+#define setjmp(back) 0
+#define longjmp(back, value) host_throw()
+#else
+#include <setjmp.h>
+#endif
+"""
+
+
 def sources():
     """The C files: the list is filled anew at every run of a function, and by the functions themselves."""
     made = code.sources()
@@ -1870,6 +1882,10 @@ void ABI poke(""", 1)
     made["helpers"] = made["helpers"].replace("void ABI poke(", """static uint64_t arena[1 << 16], used;
 /* A narrow number's register holds anything above it, both ways. */
 #define NARROW(n) uint64_t ABI narrow##n(uint64_t v, uint64_t by) { v = (v & (((uint64_t)1 << n) - 1)) * 0x9e3779b97f4a7c15u + by; LEVEL; SPOIL; return v; }
+#ifdef __wasm__ /* there it is an i32 */
+#undef NARROW
+#define NARROW(n) uint32_t narrow##n(uint32_t v, uint64_t by) { return (uint32_t)((v & (((uint64_t)1 << n) - 1)) * 0x9e3779b97f4a7c15u + by); }
+#endif
 NARROW(1) NARROW(8) NARROW(16) NARROW(32)
 void ABI fail(int64_t code) { failed = (uint64_t)code * 977 + 1; longjmp(back, 1); }
 /* An i1 is one bit of its register, and the rest of it anything. */
@@ -1878,6 +1894,6 @@ void *ABI take(int64_t size, uint8_t clear, int64_t bits, int64_t type) {
   at[-1] = 0; at[-2] = (uint64_t)bits * 1000 + (uint64_t)type; memset(at, clear & 1 ? 0 : 0xab, (size_t)size); LEVEL; SPOIL; return at; }
 void ABI kept(uint64_t *at, int64_t size, uint64_t *into) { uint64_t h = at[-1] * 31 + at[-2]; for (int k = 0; k < size / 8; k++) h = h * 31 + at[k]; into[(uint64_t)h % 8] += h; LEVEL; SPOIL; }
 void ABI poke(""", 1)
-    made = {name: text.replace("#include <string.h>\n", "#include <string.h>\n#include <setjmp.h>\nextern jmp_buf back; extern uint64_t failed;\n", 1) for name, text in made.items()}
-    made["main"] = made["main"].replace("int main(int argc", "jmp_buf back; uint64_t failed;\nvoid ABI refill(void *which, int64_t n);\nint main(int argc", 1).replace("      uint64_t r = RUN(", "      refill(0, (int64_t)(x >> 5));\n      uint64_t r = setjmp(back) ? failed : RUN(", 1)
+    made = {name: text.replace("#include <string.h>\n", "#include <string.h>\n" + JUMPS + "extern jmp_buf back; extern uint64_t failed;\n", 1) for name, text in made.items()}
+    made["main"] = made["main"].replace("int main(int argc", "jmp_buf back; uint64_t failed;\n#ifdef __wasm__\n__attribute__((export_name(\"failed_value\"))) uint64_t failed_value(void) { return failed; }\n#endif\nvoid ABI refill(void *which, int64_t n);\nint main(int argc", 1).replace("      uint64_t r = RUN(", "      refill(0, (int64_t)(x >> 5));\n      uint64_t r = setjmp(back) ? failed : RUN(", 1)
     return made

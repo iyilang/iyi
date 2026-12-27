@@ -96,6 +96,10 @@ pub struct CompilerConfig
   property links : Bool = true
   # What `--link-flags` gives the C compiler driver, and whether an executable is linked with no shared library.
   property link_flags : String = ""
+  # Whether a wasm32 program linked here is left without the DWARF its object has: a release nobody asked it for.
+  property strips_debug : Bool = false
+  # Code for wasm32 may use the vectors of `--mattr +simd128`.
+  property simd128 : Bool = false
   property static_link : Bool = false
   # Where a linker looks for libraries before the system's directories, and the compiler's cache directory.
   property library_paths : Array(String) = [] of String
@@ -626,7 +630,7 @@ pub class Compiler
   def build_wasm(mod : Module, reached : String, resolved_modules : Array(ModuleInfo)) : CompileResult
     # A program that can park a task has the scheduler's functions its host calls (lower/lower.iyi codegen_fun_def).
     @exports_stack_pointer = !mod.target.wasi? && !mod.get_function?("__iyi_wasm_swap").nil?
-    objects = wasm_program(mod, @config.flags.includes?("simd128"))
+    objects = wasm_program(mod, @config.simd128)
     if objects.is_a?(String)
       return typed_refuse("native", reached, objects)
     end
@@ -637,9 +641,7 @@ pub class Compiler
     end
     typed_start("link")
     output = @config.output_filename
-    # As --cross-compile's line says it to wasm-ld (platform/linker.iyi): a browser reads no DWARF.
-    strip = @config.release && !mod.target.wasi?
-    if refusal = link_wasm_module(mod, objects, output, @typed_links, @config.link_flags, @config.library_paths, @exports_stack_pointer, strip)
+    if refusal = link_wasm_module(mod, objects, output, @typed_links, @config.link_flags, @config.library_paths, @exports_stack_pointer, @config.strips_debug)
       return typed_refuse("link", reached, refusal)
     end
     typed_pass("link")
@@ -668,7 +670,9 @@ pub class Compiler
       task.value
     end
     if declared.is_a?(Panicked)
-      typed_refuse("declarations", reached, declared.message)
+      # Hosted ends at a top-level site it cannot expand, a `{% raise %}` among them; the declarations here went on past it.
+      failed = InlineMacroLedger.sites.find { |site| !site.reason.nil? }
+      typed_refuse("declarations", reached, (failed ? failed.reason : nil) || declared.message)
       return nil
     end
     typed = declared

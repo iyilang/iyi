@@ -126,6 +126,9 @@ PY
     if [ "$label" = TH13 ] && grep -Fq 'BUG: operand use already registered' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
+    if [ "$label" = UW7 ] && grep -Fq 'a value is used but not defined' "$WORK/mut-actual.err"; then
+      printf '1\n' >"$status"; return 1
+    fi
     if [ "$label" = TH15 ] && grep -Fq 'Cast from Nil to Int32 failed' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
@@ -463,6 +466,7 @@ fixture_check simplify words changed
 fixture_check simplify small_forms changed
 fixture_check sroa aggregate_phi changed
 fixture_check sroa union_words changed
+fixture_check sroa area_word changed
 fixture_check sroa slot_phi_written changed
 
 echo '== 2e. inliner chain decisions and callee cache invalidation'
@@ -2967,6 +2971,11 @@ prove_mutation 'UW6: a field of a phi of structs is given for the wrong way in' 
   '        scalar[0].add_incoming(ways[phi.targets[0]], from) # aggregate-phi-way' \
   -- mutation_check UW6 sroa aggregate_phi || fail 'UW6 was not caught'
 mutation_result UW6
+prove_mutation 'UW7: a word of an area kept as another type is read as if it were of its own' src/compiler/ir/opt/sroa.iyi \
+  '        slot.area_punned = true if address.type != area || address.offset != start # area-word-of-its-type' \
+  '        slot.area_punned = true if address.type != area && address.offset != start # area-word-of-its-type' \
+  -- mutation_check UW7 sroa area_word || fail 'UW7 was not caught'
+mutation_result UW7
 prove_mutation 'KB1: what a shift may set is what its operand may' src/compiler/ir/opt/simplify.iyi \
   '    inst.op == Op::Shl ? from.unsafe_shl(k.as(Int64).to_i32) & all : from.unsafe_shr(k.as(Int64).to_i32) # possible-shift' \
   '    inst.op == Op::Shl ? from : from.unsafe_shr(k.as(Int64).to_i32) # possible-shift' \

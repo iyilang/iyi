@@ -20,6 +20,7 @@ import compiler/lower/program::{TypedProgram}
 import compiler/macros/runner::{MacroRunBuild, macro_cache_root}
 import compiler/native/code_cache::{CodeCache}
 import compiler/foundation/port_warnings::{PortWarnings}
+import compiler/platform/cpu_features::{CpuFeatures}
 import compiler/platform/target::{Target}
 import compiler/syntax/parser::{Parser}
 import std/digest::{SHA256}
@@ -87,6 +88,11 @@ pub class Analysis
     config.flags = opts.flags.dup
     config.flags << "debug" unless opts.debug == "none"
     config.flags << "static" if opts.static_link
+    if CpuFeatures.simd128?(opts.mattr, target.to_s)
+      config.flags << "simd128"
+      config.simd128 = true
+    end
+    config.strips_debug = opts.release && opts.debug == "default"
     config.debug_lines = opts.debug != "none"
     # A refusal is told as the hosted compiler tells it: the place, the line and the sentence.
     config.tell_errors = true

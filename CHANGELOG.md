@@ -698,6 +698,11 @@
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.
+- **A module's class variable holds what its class's children are
+  (self-hosted compiler).** With `@@shape : Shape = Shape.new` in a file
+  another one imports, `@@shape = Square.new` was kept and
+  `@@shape.sides` still called the method of `Shape`. One declared with an
+  alias of a generic type, `@@table : Table`, was refused.
 
 ### Removed
 

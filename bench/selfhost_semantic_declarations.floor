@@ -485,14 +485,14 @@ src/iyi/io.iyi 56
 # every file that lists IyiIO's instance variables (src/std/io.iyi and src/std/slice.iyi below).
 src/iyi/io.iyi@windows 58
 src/iyi/macros.iyi 1
-src/iyi/number.iyi 42
+src/iyi/number.iyi 44
 src/iyi/object.iyi 28
 # file shrank: the file holds 57 declarations and every one agrees; this row was 58 while the file held more
 src/iyi/prelude.iyi 61
 src/iyi/primitives.iyi 36
 src/iyi/range.iyi 18
 src/iyi/set.iyi 15
-src/iyi/string.iyi 84
+src/iyi/string.iyi 85
 src/iyi/testing.iyi 16
 src/iyi/thread.iyi 0
 src/std/acme.iyi 146

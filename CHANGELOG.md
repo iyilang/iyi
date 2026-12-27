@@ -12,6 +12,10 @@
   now refuses both as it does without the union, and names the member it is
   about: ask which it is first (`is_a?`), and give each a block of its own.
   The hosted compiler builds them.
+- **A variable a proc closes over and a loop widens is no longer refused.**
+  `2.times { x = [y]; p = -> { x = [2.5]; nil }; puts x; y = "s" }` ended in
+  "not ported: variable 'x' is captured by a proc literal": the type `x` had
+  before `y` was a `String` too stayed among its types.
 - **A local an `out` argument defines holds what C writes and nothing else.**
   `C.f(out x)` in a branch and a read of `x` behind it built with the
   self-hosted compiler and crashed, `x = "s"` after it made the first read

@@ -8466,6 +8466,7 @@ pub class MainVisitor < TypeNodeHost
       @kept_unfalsy = false
       refusal_mark = @refusals.size
       entry_mark = @speculation.entries.size
+      reads_mark = ClosuredHints.active.read_log.size
       @speculation.depth = @speculation.depth + 1
       @loop_speculation = @loop_speculation + 1
       pass_start_vars = @vars.dup
@@ -8583,6 +8584,7 @@ pub class MainVisitor < TypeNodeHost
         earlier_refusals << r unless earlier_refusals.any? { |e| e.node.node_id == r.node.node_id && e.reason == r.reason }
         i = i + 1
       end
+      ClosuredHints.active.truncate_log(reads_mark)
       discard_loop_pass(entry_mark, refusal_mark)
       restore_blocks(held_blocks)
       truncate_yields(yields_mark)
@@ -9364,6 +9366,7 @@ pub class MainVisitor < TypeNodeHost
     closured_params(blk, blk.args)
     misread_mark = @misread_vars.size
     @misread_path << blk.object_id
+    reads_mark = ClosuredHints.active.read_log.size
     accept_settled_body(blk.body)
     @misread_path.pop
     # A yield in a loop can observe writes made by earlier invocations of
@@ -9438,6 +9441,9 @@ pub class MainVisitor < TypeNodeHost
       @block_next_states = [] of LocalTable
       # The jumps of the pass before are typed again with the rest of it.
       @next_types = [] of Type?
+      # The reads of a closed-over variable are typed again with the rest of it: what the last pass read is no sign that the
+      # variable has widened since (ClosuredHints#widened_since?).
+      ClosuredHints.active.truncate_log(reads_mark)
       truncate_exits(exits_mark, breaks_mark)
       truncate_returns(returns_mark)
       restore_blocks(held_blocks)

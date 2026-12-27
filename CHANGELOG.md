@@ -131,6 +131,12 @@
 
 ### Fixed
 
+- **A program for musl keeps what its variables hold (self-hosted
+  compiler).** `--target x86_64-linux-musl` wrote a class variable or a
+  constant where the collector does not look on musl. A program that
+  collected stopped with "the static data span is not a range", or, linked
+  by `cc`, read memory given to something else. Such variables take no room
+  in a Linux executable now.
 - **CI builds iyi with the compiler written in iyi, from the last seed.** The
   new `selfbuilt` job takes the fixed-point compiler master's self-host gates
   kept, has it build the branch's compile tool twice to identical bytes, and

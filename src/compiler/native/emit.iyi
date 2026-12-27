@@ -131,6 +131,21 @@ pub def global_bytes(layout : DataLayout, index : Hash(String, Int32), g : Globa
   w
 end
 
+# Whether an initializer is zero in every byte.
+pub def zero_initializer?(value : Value?) : Bool
+  return true if value.nil?
+  return false unless value.is_a?(Inst)
+  i = value.as(Inst)
+  case i.op
+  when Op::ConstNull, Op::ConstUndef, Op::ConstPoison, Op::ConstZero then true
+  when Op::ConstFloat                                                then i.aux_int == 0_i64
+  when Op::ConstInt
+    i.type.bits > 64 ? i.int_words(i.type.bits).all? { |word| word == 0_i64 } : i.aux_int == 0_i64
+  when Op::ConstAggregate, Op::ConstBytes then i.args.all? { |a| zero_initializer?(a) }
+  else                                         false
+  end
+end
+
 # Writes one initializer of type `t` at `at` in `w`, recording a pointer relocation where it names a symbol.
 # `index` maps a symbol name to its index in the object's table. With `coff`, an image-relative address (a symbol
 # less `__ImageBase`, const_expr.iyi) is a 32-bit field with an IMAGE_REL_AMD64_ADDR32NB relocation.

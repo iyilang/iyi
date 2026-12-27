@@ -9,7 +9,8 @@
 #      `--cross-compile` an object, in both modes; a program that calls C beyond the C subset is refused by a sentence that
 #      names the target.
 #   2. On x86-64 Linux every fixture the pipeline gate runs, the std exercises and the runtime's own (threads, stops, the
-#      collector, tasks across cores, a panic's frames) are built for both processors by bench/lib/native_arm_linux.py. With
+#      collector, tasks across cores, a panic's frames) are built for both processors by bench/lib/native_arm_linux.py, three
+#      of them for musl too, where the collector finds the variables in .bss alone: the x86-64 ones run here. With
 #      an emulator (QEMU_AARCH64, or qemu-aarch64 on PATH) the runtime's and the fixtures run in it and must do as on x86-64.
 #   3. With SELFHOST_ARTIFACT_DIR set they are left there with the compiler built for arm64 Linux, for the run on a real
 #      kernel: an emulator on x86-64 shows no fault of memory order and few of signals.
@@ -102,6 +103,21 @@ answers() {
 broken_answers() { # broken_answers <flags...>: `answers` of the compiler built from the tree as it is now
   "$PORT" build -o "$WORK_NATIVE/broken$EXE" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/broken.log" 2>&1 || { cat "$WORK/broken.log"; return 2; }
   answers "$WORK/broken$EXE" "$@"
+}
+
+# static_roots <compiler>: whether what this host's musl program keeps in its variables outlives a collection. The musl
+# program of a compiler that puts a variable anywhere but in .bss ends in a panic or prints what took the place.
+static_roots() {
+  local out="$WORK_NATIVE/roots" said
+  "$1" build --target "$(uname -m)-linux-musl" -o "$out" "$REPO_NATIVE/bench/fixtures/static_roots.iyi" > "$WORK/roots.log" 2>&1 || { cat "$WORK/roots.log"; return 2; }
+  said="$(timeout 120 "$out" 2>&1 | tail -n 12 | tr '\n' '|')"
+  [ "$said" = 'node 42 < second 42 < third 42|pair 42|42|text first 42|number first 42|list 42|called 42|early 1 and 42|name 0,name 42|constant 1 < under it 1|constant pair 1|42 kept|' ] ||
+    { echo "  the variables of a musl program: $said"; return 1; }
+}
+
+broken_roots() {
+  "$PORT" build -o "$WORK_NATIVE/broken$EXE" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/broken.log" 2>&1 || { cat "$WORK/broken.log"; return 2; }
+  static_roots "$WORK/broken$EXE"
 }
 
 if [ -z "$FROM" ]; then
@@ -221,6 +237,12 @@ else
   fi
 fi
 
+if [ "$status" -eq 0 ]; then
+  static_roots "$PORT" || fail 'a musl program loses what its variables hold'
+  prove_mutation 'a variable that starts as zero lies in .data, where a musl program looks for no root' "$REPO/src/compiler/native/driver.iyi" \
+    '    zero_variable = desc.object_format == ObjFormat::Elf && !g.constant && zero_initializer?(g.initializer) # zero-variables-in-bss' \
+    '    zero_variable = false' -- broken_roots || status=1
+fi
 if [ "$runs" -ne 1 ]; then
   host_limited 'arm64 Linux: the broken copies are run in the job selfhost-linux-arm64'
 elif [ "$status" -eq 0 ]; then

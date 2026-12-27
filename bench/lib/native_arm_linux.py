@@ -42,11 +42,17 @@ RUNTIME = {
     "stack_root": ("bench/fixtures/native_stack_root.iyi", [], [], 0, "every register's object is still there", True),
     # A thread-local read hoisted out of a loop is the fault `migrate` looks for: it has to be seen.
     "hoisted": ("bench/parallel_migrate.iyi", ["-Dparallel_hoisted_tls"], ["loops"], 1, "named another thread than the one the task was on", True),
+    # On musl the collector finds a class variable in .bss alone.
+    "static_roots": ("bench/fixtures/static_roots.iyi", [], [], 0, "\n".join([
+        "node 42 < second 42 < third 42", "pair 42", "42", "text first 42", "number first 42", "list 42", "called 42", "early 1 and 42",
+        "name 0,name 42", "constant 1 < under it 1", "constant pair 1", "42 kept"]), True),
     # Starts itself, which an emulator registered with nothing cannot follow.
     "process": ("bench/std_process_exercise.iyi", [], [], 0, "ALL CHECKS PASSED", False),
     # Reads in /proc/self/smaps a flag an emulator does not pass on.
     "arena": ("bench/arena_exercise.iyi", [], [], 0, "every check passed", False),
 }
+# What is built and run for musl too. There the x86-64 program is held to the same sentence.
+MUSL = ("static_roots", "threads", "parallel")
 # These keep files beside their source, where the tree was when they were built.
 IN_PLACE = ("std.std_eiy_exercise", "std.std_html_exercise", "std.std_io_exercise")
 # These print the machine's name or the user's: their last line and their status are compared.
@@ -64,7 +70,8 @@ def programs(kind):
     if kind == "all":
         return [program for one in ("corpus", "std", "runtime") for program in programs(one)]
     if kind == "runtime":
-        return [("runtime." + name, row[0], row[1], name) for name, row in RUNTIME.items()]
+        gnu = [("runtime." + name, row[0], row[1], name) for name, row in RUNTIME.items()]
+        return gnu + [("musl." + name, RUNTIME[name][0], RUNTIME[name][1], name) for name in MUSL]
     if kind == "std":
         directory = os.path.join(ROOT, "bench")
         sources = sorted(f"bench/{name}" for name in os.listdir(directory) if re.fullmatch(r"std_\w+_exercise\.iyi", name))
@@ -113,10 +120,11 @@ def build_one(options, program, mode):
             prelude = ["--prelude", "iyi/prelude"]
             env["IYI_PATH"] = os.path.join(ROOT, "bench", "fixtures", "lowglob_abi") + os.pathsep + env["IYI_PATH"]
     known = options.known.get(key) if options.known else None
+    musl = name.startswith("musl.")
     said = {"x86_64": None}
     for target in ("aarch64",) if known else ("x86_64", "aarch64"):
         out = os.path.join(options.out, f"{key}.{target}")
-        status, stdout, stderr = run([options.port, "build", "--no-color", *prelude, *flags, *MODES[mode], "--target", target + "-linux-gnu", "-o", out, source], ROOT, 900, env)
+        status, stdout, stderr = run([options.port, "build", "--no-color", *prelude, *flags, *MODES[mode], "--target", target + ("-linux-musl" if musl else "-linux-gnu"), "-o", out, source], ROOT, 900, env)
         told = (stdout + stderr).decode(errors="replace").replace(target, "ARCH")
         said[target] = None if status == 0 else f"{status}: {told[-400:]}"
     if said["x86_64"] != said["aarch64"]:
@@ -128,11 +136,15 @@ def build_one(options, program, mode):
         return key, dict(known, root=ROOT), None
     # A panic names its source files, where they were as the program was built.
     kept = {"program": key + ".aarch64", "runtime": runtime, "root": ROOT}
-    if runtime is None:
-        status, stdout, stderr = run_program([host], os.path.join(options.out, key + ".d"), 300, ROOT)
-        kept.update(status=status, stdout=stdout, stderr=stderr)
+    fault = None
+    if runtime is None or musl:
+        status, stdout, stderr = run_program([host, *(RUNTIME[runtime][2] if runtime else [])], os.path.join(options.out, key + ".d"), 300, ROOT)
+        if musl:
+            fault = judge(key, kept, status, stdout, stderr)[0]
+        else:
+            kept.update(status=status, stdout=stdout, stderr=stderr)
     os.remove(host)
-    return key, kept, None
+    return key, kept, fault and "on x86-64: " + fault
 
 
 def build(options):

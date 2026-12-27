@@ -27,7 +27,7 @@ import compiler/native/regalloc::{allocate}
 import compiler/native/amd64/peephole::{peephole_function, drop_repeated_tests, drop_unread_halves}
 import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
-import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, data_section_name, EncodedFunction, EncodeError}
+import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, zero_initializer?, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
 import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, CodeKeeper, EntryRows, entry_of, foreign?}
 import std/slice::{Slice, Bytes}
@@ -781,12 +781,17 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
     index = syms[g.name]
     next if g.initializer.nil? && g.linkage == Linkage::External
     align = g.alignment > 0 ? g.alignment.to_i64 : layout.abi_align(g.value_type).to_i64
-    if g.initializer.nil?
+    # On musl the collector's static roots are .bss alone (prelude.iyi, `LibIyiImage`), so a variable that starts as
+    # zero must lie there on ELF: in .data what it comes to hold would be freed under it. Mach-O and PE scan both.
+    zero_variable = desc.object_format == ObjFormat::Elf && !g.constant && zero_initializer?(g.initializer) # zero-variables-in-bss
+    if zero_variable || g.initializer.nil?
       bss_align = align if align > bss_align # bss-section-alignment
       bss_size = ((bss_size + align - 1_i64) // align) * align
+      size = layout.alloc_size(g.value_type)
       obj.symbols[index].section = 3
       obj.symbols[index].value = bss_size
-      bss_size = bss_size + layout.alloc_size(g.value_type)
+      obj.symbols[index].size = size
+      bss_size = bss_size + size
       next
     end
     written = global_bytes(layout, syms, g, desc.object_format == ObjFormat::Coff)

@@ -249,7 +249,11 @@ prove_fails_prelude() {
 }
 
 prove_fails_prelude "string equality tail shifted" string_eq_shift "string equality: difference" \
-  's/(bytesize - 8)/(bytesize - 9)/g'
+  's/(bytesize &- 8)/(bytesize \&- 9)/g'
+prove_fails_prelude "string equality of four to seven bytes reads the first four only" string_eq_four "string equality: difference" \
+  's/(a + (bytesize &- 4))/a/; s/(b + (bytesize &- 4))/b/'
+prove_fails_prelude "string equality of one to three bytes skips the last" string_eq_short "string equality: difference" \
+  's/ && a\[bytesize &- 1\] == b\[bytesize &- 1\]$//'
 
 # 8. Multi-byte char to_s encoding broken, in the prelude
 # A string built without its count is counted by `size`; answering the

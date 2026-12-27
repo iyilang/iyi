@@ -4,6 +4,38 @@
 
 ### Changed
 
+- **A loop that reads and writes one array element computes its address once,
+  inside each access, on AArch64.** A getelementptr folded into its load or
+  store only when one instruction read it, so `values[i] &+ 1` kept a
+  multiply and an add in a register each turn. Every access of an address
+  only loads and stores read now names the base and scaled index, or the base
+  and constant offset; a power-of-two stride shifts instead of multiplying;
+  and a truncation back to a value's own width emits nothing (@jwaldrip).
+- **A buffer reached only from its end stays alive.** With
+  `last = finish + -1` and nothing else holding the buffer, a load or a
+  store of `last.value` behind a call was made from `finish`, which points
+  past the buffer, so a collection in the call freed what `last` pointed
+  into, and a store landed in somebody else's buffer. An address that can
+  lie outside its base's object is now held itself over a call, on x86-64
+  and AArch64. Only modules marked `@[Unsafe]` can write one.
+- **An AArch64 load or store close behind its base is one instruction.** A
+  distance of -256 to 255 that is not a multiple of the width, or below
+  zero, took three; every question for an object's type is such a load.
+- **`x % 2 == 0` is a bit test in `--release`.** A signed remainder by a power
+  of two that is only compared with zero was six instructions; it is now a
+  mask, so a loop asking it twice an item runs 42% fewer instructions and 12%
+  fewer cycles (self-hosted, AArch64) (@jwaldrip).
+- **String comparisons in a loop are inline in `--release`.** `String#==` was
+  a few instructions over the size a loop takes a copy of, so every
+  comparison was a call. Shorter, it is copied in: a loop of comparisons runs
+  29% fewer instructions and 32% fewer cycles, and a string-keyed `Hash`
+  loop 18% fewer cycles (self-hosted, AArch64), with no change to the
+  compiler's size (@jwaldrip).
+- **The self-hosted AArch64 back end no longer sign-extends a bitwise or
+  arithmetic-shift result.** An `and`, `or`, `xor` or `>>` of canonical
+  values is already canonical, as the amd64 selector knows. A string- or
+  object-keyed `Hash` loop runs 5% to 6% fewer instructions, and 8% or 3%
+  fewer cycles (`--release`, Apple silicon) (@jwaldrip).
 - **The self-hosted compiler makes faster loops over arrays with
   `--release`** (train 23). A counted loop asks once, ahead of it, whether
   its indexes and its counter stay in range, and then runs without asking; a

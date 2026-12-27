@@ -4,7 +4,8 @@
 
 usage: native_release_diff.py WORK HOSTED TOOL REPO --target TRIPLE [--exe .exe] [--tiers a,b,c] [--jobs N] [--list FILE] [--report FILE] PROGRAM...
 A program the hosted compiler refuses, or that does not finish or does not repeat its own output when run twice, is
-set aside and counted. A program the port refuses is counted and listed: a refusal is legal, a difference is not, and neither is a panic.
+set aside and counted. A program with a .out beside it is held to that text instead: the hosted compiler's own build has the fault it is
+about. A program the port refuses is counted and listed: a refusal is legal, a difference is not, and neither is a panic.
 Exit 0 when nothing differs, 1 when any build's output or status differs from the hosted program's."""
 import concurrent.futures
 import hashlib
@@ -146,18 +147,22 @@ def process(task):
     ref_exe = os.path.join(work, "exe", name + ".hosted" + SUFFIX)
     os.makedirs(os.path.dirname(ref_exe), exist_ok=True)
     rows = []
-    try:
-        built = subprocess.run([hosted, "build", program, "-o", ref_exe], stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, env=clean, timeout=300)
-    except subprocess.TimeoutExpired:
-        return [("set-aside", program, "hosted build timed out")]
-    if built.returncode != 0 or not os.path.exists(ref_exe):
-        return [("set-aside", program, "hosted refuses")]
-    reference = run(ref_exe, 20)
-    again = run(ref_exe, 20) if isinstance(reference, tuple) else None
-    if again is None or again != reference:
-        os.remove(ref_exe)
-        return [("set-aside", program, "hosted program does not finish or does not repeat itself")]
+    if os.path.exists(program[:-4] + ".out"):
+        with open(program[:-4] + ".out", "rb") as text:
+            reference = (text.read().replace(b"\r\n", b"\n"), "", 0)
+    else:
+        try:
+            built = subprocess.run([hosted, "build", program, "-o", ref_exe], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, env=clean, timeout=300)
+        except subprocess.TimeoutExpired:
+            return [("set-aside", program, "hosted build timed out")]
+        if built.returncode != 0 or not os.path.exists(ref_exe):
+            return [("set-aside", program, "hosted refuses")]
+        reference = run(ref_exe, 20)
+        again = run(ref_exe, 20) if isinstance(reference, tuple) else None
+        if again is None or again != reference:
+            os.remove(ref_exe)
+            return [("set-aside", program, "hosted program does not finish or does not repeat itself")]
     for tier in tiers:
         exe = os.path.join(work, "exe", f"{name}.{tier}{SUFFIX}")
         try:
@@ -184,7 +189,8 @@ def process(task):
         else:
             rows.append(("equal", program, f"[{tier}]"))
         os.remove(exe)
-    os.remove(ref_exe)
+    if os.path.exists(ref_exe):
+        os.remove(ref_exe)
     return rows
 
 

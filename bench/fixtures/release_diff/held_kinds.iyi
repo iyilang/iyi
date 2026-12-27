@@ -1,0 +1,144 @@
+@[Unsafe("addresses in a buffer that nothing else holds, across a collection")]
+# A buffer reached only through an address made from its end: `finish + -1`, `finish + by`. The end lies past the buffer, so what is
+# kept over a call has to be the address itself; the parts of it named in each load leave the buffer to the collector.
+import std/gc::{GC}
+import std/int
+
+@[NoInline]
+def filled(size : Int32, value : Int64) : Pointer(Int64)
+  start = Pointer(Int64).malloc(size.to_u64)
+  i = 0
+  while i < size
+    start[i] = value
+    i += 1
+  end
+  start + size
+end
+
+# A collection, and as many buffers of the size as take the place of one it freed.
+@[NoInline]
+def reuse(size : Int32) : Int64
+  GC.collect
+  sum = 0_i64
+  i = 0
+  while i < 200
+    sum &+= filled(size, 9_i64)[-1]
+    i += 1
+  end
+  sum
+end
+
+@[NoInline]
+def keep(x : Int64) : Int64
+  x &+ 0_i64
+end
+
+# finish lives over one call, last over the next
+@[NoInline]
+def after_a_call(size : Int32) : Int64
+  finish = filled(size, 41_i64)
+  k = keep(size.to_i64)
+  last = finish + -1
+  sum = reuse(size)
+  last.value &+ sum &+ k &- size.to_i64
+end
+
+@[NoInline]
+def after_calls(size : Int32) : Int64
+  finish = filled(size, 41_i64)
+  k = keep(size.to_i64)
+  k &+= keep(1_i64)
+  last = finish + -1
+  last.value = last.value &+ 1_i64
+  sum = reuse(size)
+  last.value = last.value &+ 1_i64
+  last.value &+ sum &+ k &- size.to_i64 &- 3_i64
+end
+
+# the address of a number
+@[NoInline]
+def by_number(size : Int32) : Int64
+  last = Pointer(Int64).new(filled(size, 41_i64).address &- 8_u64)
+  sum = reuse(size)
+  last.value &+ sum
+end
+
+@[NoInline]
+def by_number_branch(size : Int32, ask : Int32) : Int64
+  last = Pointer(Int64).new(filled(size, 41_i64).address &- 8_u64)
+  if ask > 3
+    sum = reuse(size)
+    return last.value &+ sum
+  end
+  last.value
+end
+
+@[NoInline]
+def by_number_seldom(size : Int32, at : UInt32, count : UInt32) : Int64
+  last = Pointer(Int64).new(filled(size, 41_i64).address &- 8_u64)
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    last.value &+ sum
+  end
+end
+
+# a pointer made of a number, and then a place ahead of it
+@[NoInline]
+def number_then_ahead(size : Int32) : Int64
+  last = Pointer(Int64).new(filled(size, 41_i64).address) + -1
+  sum = reuse(size)
+  last.value &+ sum
+end
+
+@[NoInline]
+def before(size : Int32) : Pointer(Int64)
+  filled(size, 41_i64) + (0 - size - 1)
+end
+
+# a base that lies ahead of the buffer
+@[NoInline]
+def from_ahead(size : Int32) : Int64
+  first = before(size) + 1
+  sum = reuse(size)
+  first.value &+ sum
+end
+
+@[NoInline]
+def from_ahead_seldom(size : Int32, at : UInt32, count : UInt32) : Int64
+  first = before(size) + 1
+  sum = reuse(size)
+  if at < count
+    sum &+ 41_i64
+  else
+    first.value &+ sum
+  end
+end
+
+# two steps: the first may leave, the second is a step back in
+@[NoInline]
+def step_back_in(size : Int32, by : Int32) : Int64
+  place = filled(size, 41_i64) + by + 1
+  sum = reuse(size)
+  place.value &+ sum
+end
+
+# a word put together from bytes, read behind the call
+@[NoInline]
+def word_of_bytes(size : Int32) : Int64
+  last = (filled(size, 41_i64) + -1).as(Pointer(UInt8))
+  sum = reuse(size)
+  low = last[0].to_u32 | (last[1].to_u32 << 8) | (last[2].to_u32 << 16) | (last[3].to_u32 << 24)
+  low.to_i64 &+ sum
+end
+
+def tell(name : String, wrong : Int32) : Nil
+  puts "#{name}: #{wrong} of 30 lost"
+end
+
+{% for call in ["after_a_call(6)", "after_calls(6)", "by_number(6)", "by_number_branch(6, lost + 5)", "by_number_seldom(6, lost.to_u32 + 9_u32, 5_u32)", "number_then_ahead(6)", "from_ahead(6)", "from_ahead_seldom(6, lost.to_u32 + 9_u32, 5_u32)", "step_back_in(6, -7)", "word_of_bytes(6)"] %}
+  lost = 0
+  30.times { lost += 1 if {{call.id}} < 1800_i64 + 41_i64 || {{call.id}} > 1800_i64 + 82_i64 }
+  tell({{call}}, lost)
+{% end %}

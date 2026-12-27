@@ -382,8 +382,10 @@ pub class LocMark
     return nil if positions.empty?
     starts = [0]
     at = 0
-    while at < source.bytesize
-      starts << at + 1 if source.byte_at(at) == 10_u8
+    bytes = source.to_unsafe
+    size = source.bytesize
+    while at < size
+      starts << at + 1 if bytes[at] == 10_u8
       at = at + 1
     end
     origins = Array(Int32).new(starts.size + 1, 0)

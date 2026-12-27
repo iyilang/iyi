@@ -45,11 +45,14 @@ pub class EncodedFunction
   # How the frame record comes and goes, for the unwinder's tables: pushed, set as the frame pointer, popped by a
   # return. Empty for a function with no frame record.
   property frame_events : Array(FrameEvent)
+  # Windows: the function's UNWIND_INFO, once it has been made (native/driver `describe_unwind`). Empty for any other.
+  property unwind : Array(UInt8)
 
   def initialize(@bytes : Array(UInt8), @relocs : Array(Reloc), @block_offsets : Array(Int64))
     @calls = [] of {Int64, Int64, Int32, Int32}
     @rows = [] of {Int32, Int32}
     @frame_events = [] of FrameEvent
+    @unwind = [] of UInt8
   end
 end
 

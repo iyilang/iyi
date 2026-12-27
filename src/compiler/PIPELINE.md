@@ -32,7 +32,9 @@ but its own. `bench/native_parallel_exercise.sh` holds this.
 The files are parsed on several threads too (`compiler/parse_ahead`), before the loader reads them: the files the program
 names are guessed from the lines that import and require, a long one is parsed in pieces of 16 KB and more, and the loader
 takes the tree of a file it reaches when text, name and package are the ones it was parsed with. It parses the file itself
-otherwise, and every refusal is the loader's own. `bench/selfhost_parse_ahead_exercise.sh` compares the trees with whole parses.
+otherwise, and every refusal is the loader's own. A type of more than 64 KB is a piece with gaps, and the runs of its members
+that belong there are pieces too. What an inline macro of the top level writes is parsed the same way from 32 KB on: the
+prelude's heap is one such text. `bench/selfhost_parse_ahead_exercise.sh` compares the trees with whole parses.
 
 A build that runs no optimizer pass and writes no IR, and whose heap is under 768 MiB when its program is typed
 (`CollectorGrowth::STREAM_HEAP`), does not wait for the lowering to end: the lowering, which stays on
@@ -42,6 +44,24 @@ thread reads no table that grows meanwhile: it numbers the symbols it meets itse
 table of its own. A function whose code depends on what the lowering may still do (it takes the address of a symbol the
 module has only declared, or gets a check when its call cycle is known) is compiled when the module is whole. The `verify`
 and `native` phases then only gather. `bench/native_stream_exercise.sh` holds the output to the one thread's.
+
+The command keeps the machine code of a program's functions in the cache directory from one build to the next
+(`compiler/native/code_cache.iyi`): a file `code-…` for each program, target and kind of build, which `build`, `run` and
+`test` share. A function is looked up by a digest of its final IR, of what the selector asks of the functions and globals it
+names, of the target and of the compiler, and one that is there is neither verified nor compiled. The program is still
+lowered whole, so a layout, a type id or an inlined body that another file changed is in the digest; a symbol and a source
+line are not, and are taken from the build at hand, so code whose lines moved is kept. A file that is damaged, of another
+compiler or not there is as good as an empty one. The files take 256 MiB at the most, and the least lately used go first.
+`iyi build --stats` says how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds without them. An optimizing
+build looks its functions up after the passes. `bench/native_code_cache_exercise.sh` holds the digest and the file, and
+`bench/code_cache_edits.py` compares builds of a program edited at random with builds that start from nothing.
+
+What the up-to-date check goes by (`compiler/command/build_inputs.iyi`) is each file's bytes, and for a file of the program's
+own that nothing but the parser read, its code: the lexer notes where the comments begin, the record holds their lines and
+columns and a digest of the text without their words (`SourceCode`), and a file with other words there is the same program.
+The environment counts but for what a shell or a terminal says of itself (`SESSION`), unless a macro asked for it.
+`iyi run` keeps its program in the cache under the same rules (`ran-…`, one for each directory and command line without the
+program's own arguments). `bench/up_to_date_typed.sh` holds the check, and `bench/selfhost_parse_ahead_exercise.sh` that no tree depends on a comment.
 
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints

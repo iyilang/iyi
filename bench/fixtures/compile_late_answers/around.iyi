@@ -1,0 +1,12 @@
+require "./shapes"
+
+# The answer is an argument of a call whose block uses it in another one.
+def answer(s : Shape) : Int32
+  sum = 0
+  given(side(s)) do |held|
+    [1].each { |one| sum = held * one }
+  end
+  sum
+end
+
+puts answer(Tile.new(3))

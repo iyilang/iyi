@@ -262,9 +262,11 @@ pub class CommandExecutor
       last = Removed.target?(target) ? ". iyi 0.22.0 is the last release that builds for that one" : ""
       return "iyi does not build for #{target}: it builds for #{native_program_targets}#{last}"
     end
-    # The debug information here is the lines of the code and the names of its functions.
-    if opts.debug == "all"
-      return "this compiler does not write the variables and types --debug asks for yet: a build without it has the lines a breakpoint and a backtrace need"
+    # What a debugger shows is written as DWARF, and of code no optimizer pass has changed: a pass takes a variable out of its
+    # place. Windows' debuggers read CodeView, which has the lines and the functions' names here.
+    if opts.debug == "all" && (target.windows? || opts.optimization_mode != "0")
+      where = target.windows? ? "for Windows" : "of an optimized program (-O, --release)"
+      return "iyi does not write the variables and types --debug asks for #{where}: a build without it has the lines a breakpoint and a backtrace need"
     end
     if features = opts.mattr
       if reason = CpuFeatures.refusal(features, target.to_s)
@@ -535,7 +537,11 @@ pub class CommandExecutor
   def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil) : Int32
     compiler = Analysis.compiler(opts, output, config_path)
     return fail(compiler) if compiler.is_a?(String)
-    build_program(compiler, opts, output)
+    status = build_program(compiler, opts, output)
+    if status == 0 && opts.debug == "all" && !opts.no_codegen && !opts.cross_compile && Analysis.target(opts).as(Target).darwin?
+      bundle_debug_file(output)
+    end
+    status
   end
 
   private def self.build_program(compiler : Compiler, opts : CompilerOptions, output : String) : Int32
@@ -567,6 +573,19 @@ pub class CommandExecutor
     return true if config.no_codegen
     kept = config.code_cache
     !kept.nil? && config.opt_tier == OptTier::None && File.exists?(kept)
+  end
+
+  # lldb looks for what describes a program in a bundle beside it, `<program>.dSYM`: a link in it stands for the `.dwarf` the
+  # backtraces read too.
+  private def self.bundle_debug_file(program : String) : Nil
+    {% unless flag?(:win32) %}
+      name = File.basename(program)
+      dir = "#{program}.dSYM/Contents/Resources/DWARF"
+      return if File.symlink?("#{dir}/#{name}") || File.file?("#{program}.dSYM")
+      Dir.mkdir_p(dir)
+      File.delete?("#{dir}/#{name}")
+      File.symlink("../../../../#{name}.dwarf", "#{dir}/#{name}")
+    {% end %}
   end
 
   # The command that links *object*, a cross-compiled program's, where its target's linker is (hosted Compiler#linker_command).

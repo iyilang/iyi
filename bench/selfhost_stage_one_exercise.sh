@@ -521,7 +521,7 @@ check_unsupported_options() {
   # (check_accepted_options builds with --static there).
   if [ "$HOST_OS" = darwin ]; then refuse_build --static --static || failed=1; fi
   refuse_build --iyi-keep --iyi-keep Test || failed=1
-  refuse_build --debug --debug || failed=1
+  refuse_build --debug --debug --release || failed=1
   refuse_build --use-iyimod --use-iyimod "$WORK/mods-in" || failed=1
   printf 'puts 1\n' >"$WORK/foreign.cr"
   invoke_stage1 build -o "$WORK/out/refused" "$WORK/foreign.cr"

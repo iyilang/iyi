@@ -131,6 +131,17 @@
 
 ### Fixed
 
+- **`install.sh` over an older install removes its links to directories too.**
+  They stayed, and with them the directories they were in.
+- **The self-hosted compiler takes the common `asm` instructions.** On x86-64:
+  `rdtsc`, `rdtscp`, `popcnt`, `lzcnt`, `tzcnt`, `bswap`, the fences, `lock`,
+  `crc32`, shifts, 8-, 16- and 32-bit operations, SSE to SSE4.1, AES, SHA,
+  `pclmulqdq`, AVX2 and FMA. On arm64: `mrs` of the clock and the other system
+  registers, `dmb` and `dsb`, `clz`, `rbit`, exclusive and atomic accesses,
+  `prfm`, floating point and NEON. A register may have any of its names
+  (`={eax}`, `"cl"`), `$0` follows the operand's type, `${0:w}` and `i`
+  constants work, and an `asm` that names every scratch register compiles.
+  Only the system calls and what the library writes were known before.
 - **CI builds iyi with the compiler written in iyi, from the last seed.** The
   new `selfbuilt` job takes the fixed-point compiler master's self-host gates
   kept, has it build the branch's compile tool twice to identical bytes, and
@@ -616,6 +627,15 @@
 
 ### Added
 
+- **`iyi build --debug` describes a program's variables and types without
+  `iyi-hosted`, on Linux and macOS (self-hosted compiler).** A debugger shows
+  arguments, locals, constants and class variables with their types, and what
+  a closure captured. Each block has names of its own, a union says which of
+  its members it holds, and a `String` prints its text. A breakpoint on a def
+  stops where its arguments can be read, and a variable of up to 256 bytes is
+  zero or nil until its first assignment. On macOS the program has a `.dSYM`
+  beside it, where lldb looks. Windows, and `--release` or `-O` with
+  `--debug`, still go to `iyi-hosted`, and a line on standard error says so.
 - **The self-hosted compiler keeps machine code between builds.** A build
   after an edit verifies and compiles only the functions whose code the
   edit changes, for half the processor time or less, and writes the bytes a

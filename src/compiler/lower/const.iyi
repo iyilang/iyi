@@ -22,6 +22,7 @@ import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVars, MarkEvent, MarkRecord, MarkStep}
 import compiler/lower/helpers::{build_string_constant, float_constant, int1, llvm_nil, load_aligned, mark_caller, raise_union, record_step, store_aligned, value_calls_mark, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
+import compiler/lower/debug::{describe_global}
 import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/globals::{ConstState}
@@ -347,7 +348,7 @@ pub def initialize_simple_const(low : Lowerer, const : Compiler::Semantic::TopLe
   name = program_const_name(const)
   st = low.globals.const_state(name)
   ir = const_value_ir(low, const)
-  global = declare_const_global(low, name, ir, st)
+  global = declare_const_global(low, name, ir, st, low.analysed.type_of?(const.value))
   st.no_init_flag = true
   if float_const?(const)
     global.initializer = float_constant(low, ir, const.value.as(NumberLiteral).value)
@@ -361,7 +362,7 @@ pub def initialize_simple_const(low : Lowerer, const : Compiler::Semantic::TopLe
 end
 
 # The value global of a constant, declared once (hosted `declare_const`, internal linkage).
-pub def declare_const_global(low : Lowerer, name : String, ir : IrType, st : ConstState) : Global
+pub def declare_const_global(low : Lowerer, name : String, ir : IrType, st : ConstState, type : Type?) : Global
   if g = st.global
     return g.as(Global)
   end
@@ -371,6 +372,7 @@ pub def declare_const_global(low : Lowerer, name : String, ir : IrType, st : Con
   end
   g = low.module.add_global(name, ir)
   g.linkage = Linkage::Internal
+  describe_global(low, name, name, type) if type
   st.global = g
   g
 end
@@ -508,7 +510,7 @@ pub def initialize_const(low : Lowerer, const : Compiler::Semantic::TopLevel::Co
   st.no_init_flag = !st.read && !const.needs_itself
   ir = const_ir_type(low, const)
   check_const_type(low, const, ir)
-  global = declare_const_global(low, name, ir, st)
+  global = declare_const_global(low, name, ir, st, low.analysed.type_of?(const.value))
   flag = declare_const_flag(low, name, st)
   if st.initializer
     return

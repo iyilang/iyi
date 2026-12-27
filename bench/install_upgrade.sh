@@ -174,7 +174,10 @@ daemon_settled "a daemon of an install with no file list does not stay"
 # install's own `tar -tzf` would have recorded.
 plant
 echo old > "$prefix/bin/iyi-daemon"
-printf '%s\n' "$stale_path" bin/iyi-daemon >> "$prefix/share/iyi/installed-files"
+gone_dir=share/iyi/gone_in_the_next_release
+mkdir -p "$prefix/$gone_dir"
+ln -s .. "$prefix/$gone_dir/link"
+printf '%s\n' "$stale_path" bin/iyi-daemon "$gone_dir/" "$gone_dir/link" >> "$prefix/share/iyi/installed-files"
 install_again "$work/third.log"
 
 if [ -e "$prefix/$stale_path" ]; then
@@ -186,6 +189,12 @@ else
 fi
 
 daemon_settled "nor one the last release shipped"
+
+if [ -e "$prefix/$gone_dir" ]; then
+  step "nor a directory that held a link to a directory" "FAIL" "$gone_dir is still there"
+else
+  step "nor a directory that held a link to a directory" "ok" "gone with its link"
+fi
 
 # What the list must *not* do: reach outside the prefix or take a file no
 # install of iyi's ever wrote.

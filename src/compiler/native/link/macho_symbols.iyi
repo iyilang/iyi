@@ -4,7 +4,7 @@ module compiler/native/link/macho_symbols
 
 import std/slice::{Bytes}
 
-def macho_word(image : Bytes, at : Int64, width : Int32) : Int64
+pub def macho_word(image : Bytes, at : Int64, width : Int32) : Int64
   return 0_i64 if at < 0_i64 || at + width.to_i64 > image.size.to_i64
   value = 0_i64
   i = width - 1

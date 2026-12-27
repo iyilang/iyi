@@ -89,6 +89,8 @@ pub struct CompilerConfig
   # A program that panics prints the frames it was in, by the unwind tables and the line tables it carries: the hosted
   # default. `--no-debug` keeps the first and drops the second.
   property debug_lines : Bool = true
+  # The program tells a debugger of its variables and types too (`--debug`): only where no optimizer pass runs.
+  property debug_info : Bool = false
   # Where the program's object is written for another linker, nil for nowhere, and whether the program is linked here.
   property object_filename : String? = nil
   property links : Bool = true
@@ -790,18 +792,17 @@ pub class Compiler
     end
 
     typed_start("lower")
-    name = Compiler.module_name_from_path(root_filename)
     lower_context = [] of Lowerer
     # With no pass to run on the module and no text of it to write, each function is verified and compiled beside the
     # lowering, as soon as it is lowered, unless the heap is large already.
     threads = direct? && heap_to_stream? ? feed_threads : 0
     if threads > 0
       beside = LowerStream.new(threads, code_cache)
-      lowered = feed_parallel(beside.feed, threads) { lower_typed(typed, triple, name, stub_defs, stubbed_defs, lower_context, beside) }
+      lowered = feed_parallel(beside.feed, threads) { lower_typed(typed, triple, root_filename, stub_defs, stubbed_defs, lower_context, beside) }
       beside.settle(lower_context[0]) if lowered.is_a?(Module)
       @streamed = beside.native
     else
-      lowered = lower_typed(typed, triple, name, stub_defs, stubbed_defs, lower_context, nil)
+      lowered = lower_typed(typed, triple, root_filename, stub_defs, stubbed_defs, lower_context, nil)
     end
     if lowered.is_a?(Panicked)
       message = lowered.message
@@ -873,9 +874,11 @@ pub class Compiler
   end
 
   # The lowering as a task of its own, whose panic is a value.
-  def lower_typed(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String), stubbed_defs : Hash(String, String), lower_context : Array(Lowerer), stream : LowerStream?) : Module | Panicked
+  def lower_typed(typed : TypedProgram, triple : String, root_filename : String, stub_defs : Hash(String, String), stubbed_defs : Hash(String, String), lower_context : Array(Lowerer), stream : LowerStream?) : Module | Panicked
+    name = Compiler.module_name_from_path(root_filename)
+    described = @config.debug_info ? File.expand_path(root_filename) : nil
     group do |g|
-      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines, stream, !direct?) }
+      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines, stream, !direct?, described) }
       task.value
     end
   end

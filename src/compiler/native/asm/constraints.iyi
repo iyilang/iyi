@@ -1,20 +1,26 @@
 module compiler/native/asm/constraints
 
-# LLVM's inline asm constraint grammar for the forms the tree uses (SPEC 2.2,
-# C4): `=r`, `={reg}`, `{reg}`, `r`, `x`, `=x`, tied operands by number,
-# clobbers `memory`, `cc` and register names (also in LLVM's `~{name}` form),
-# the options `volatile`, `alignstack`, `intel` and `can_throw`, and the
-# template references `$N` and `$$`. Anything else is refused by name.
+# LLVM's inline asm constraint grammar (SPEC 2.2, C4) without operands in
+# memory: a register of the processor's choice (`r`, `x`, `w`), one by name
+# (`{rax}`), an integer constant (`i`, `n`), several of these letters (`ri`),
+# the register of an output by its number, each behind `=` for an output, or
+# `=&` for one written before the inputs are read (both back ends keep every
+# output apart from the inputs); clobbers by name (also in LLVM's `~{name}`
+# form), the options `volatile`, `alignstack`, `intel` and `can_throw`, and the
+# template references `$N`, `${N}`, `${N:letter}` and `$$`. Anything else is
+# refused by name.
 
 # What follows a refusal of an instruction, a register or a form of `asm` that LLVM's assembler has.
 pub ASM_ELSEWHERE = "write it in C or in an assembly file and link its object with `--link-flags`"
 
 # How an operand is allowed into a register.
 pub enum ConstraintClass
-  Gpr      # r: any general register
-  Vector   # x: an SSE or FP/SIMD register
-  Specific # {reg}: the named register
-  Tied     # N: the same register as output N
+  Gpr       # r: any general register
+  Vector    # x or w: an SSE or FP/SIMD register
+  Specific  # {reg}: the named register
+  Tied      # N: the same register as output N
+  Immediate # i or n: an integer constant, which the template holds as a number
+  Either    # i or n beside r: an integer constant, else a general register
 end
 
 # One operand constraint, as written in the source.
@@ -105,14 +111,15 @@ pub def parse_operand(item : String, output : Bool, count : Int32) : OperandCons
   elsif output
     return ConstraintError.new("'#{text}': an output constraint must start with '='")
   end
-  if body == "r"
-    return OperandConstraint.new(output, ConstraintClass::Gpr, "", -1, text)
+  if output && body.bytesize > 0 && body.byte_at(0).to_i32 == 38
+    body = body[1, body.bytesize - 1]
   end
-  if body == "x"
-    return OperandConstraint.new(output, ConstraintClass::Vector, "", -1, text)
+  letters = letters_class(body)
+  if letters && !(output && (letters == ConstraintClass::Immediate || letters == ConstraintClass::Either))
+    return OperandConstraint.new(output, letters, "", -1, text)
   end
   if body.bytesize >= 2 && body.byte_at(0).to_i32 == 123 && body.byte_at(body.bytesize - 1).to_i32 == 125
-    name = body[1, body.bytesize - 2]
+    name = body[1, body.bytesize - 2].downcase
     unless register_name?(name)
       return ConstraintError.new("'#{text}': '#{name}' is not a register name")
     end
@@ -132,21 +139,43 @@ pub def parse_operand(item : String, output : Bool, count : Int32) : OperandCons
     end
     return OperandConstraint.new(false, ConstraintClass::Tied, "", tied, text)
   end
-  if body.byte_at(0).to_i32 == 38
-    return ConstraintError.new("'#{text}': an early-clobber constraint ('&') is not supported")
-  end
   if body.byte_at(0).to_i32 == 43
     return ConstraintError.new("'#{text}': a read-write constraint ('+') is not supported")
   end
-  ConstraintError.new("'#{text}': the constraint is not one of =r, ={reg}, {reg}, r, x, =x, or a tied operand number")
+  ConstraintError.new("'#{text}': the constraint is not one of r, x, w, i, n, {reg} or the number of an output")
 end
 
-# Parses one clobber: `memory`, `cc`, a register name, or LLVM's `~{name}` form.
+# The class of a constraint of letters: `m` and `rm` are a register where they
+# allow one. nil when a letter is none of these, or memory is all it allows.
+def letters_class(body : String) : ConstraintClass?
+  register = false
+  constant = false
+  i = 0
+  while i < body.bytesize
+    b = body.byte_at(i).to_i32
+    if b == 114 # r
+      register = true
+    elsif b == 105 || b == 110 # i, n
+      constant = true
+    elsif (b == 120 || b == 119) && body.bytesize == 1 # x, w
+      return ConstraintClass::Vector
+    elsif b != 109 # m
+      return nil
+    end
+    i += 1
+  end
+  return register ? ConstraintClass::Either : ConstraintClass::Immediate if constant
+  register ? ConstraintClass::Gpr : nil
+end
+
+# Parses one clobber: `memory`, `cc`, a register name, or LLVM's `~{name}` form,
+# in lower case.
 pub def parse_clobber(item : String) : String | ConstraintError
   text = unquoted(item)
   if text.starts_with?("~{") && text.byte_at(text.bytesize - 1).to_i32 == 125
     text = text[2, text.bytesize - 3]
   end
+  text = text.downcase
   return text if text == "memory" || text == "cc"
   return text if register_name?(text)
   ConstraintError.new("clobber '#{item}' is not memory, cc or a register name")
@@ -160,10 +189,10 @@ pub def parse_option(item : String) : String | ConstraintError
 end
 
 # Expands the template references of an asm template: `$$` is a literal `$`,
-# `$N` is the N-th operand's register from `registers` (outputs first). An
-# operand modifier such as `${0:w}` or `$0:w` is refused, since no encoder in
-# the tree accepts one.
-pub def expand_template(template : String, registers : Array(String)) : String | ConstraintError
+# `$N` and `${N}` are the N-th operand's text from `registers` (outputs first),
+# and `${N:w}` is what the block makes of that text and the letter, nil for a
+# letter the processor's assembler has no meaning for.
+pub def expand_template(template : String, registers : Array(String), &modified : (String, UInt8) -> String?) : String | ConstraintError
   acc = String::Builder.new
   i = 0
   n = template.bytesize
@@ -175,18 +204,15 @@ pub def expand_template(template : String, registers : Array(String)) : String |
     elsif i + 1 < n && template.byte_at(i + 1).to_i32 == 36
       acc << "$"
       i += 2
-    elsif i + 1 < n && template.byte_at(i + 1).to_i32 == 123
-      return ConstraintError.new("operand modifier '${' is not supported")
     else
+      braced = i + 1 < n && template.byte_at(i + 1).to_i32 == 123
+      i += 1 if braced
       j = i + 1
       while j < n && template.byte_at(j).to_i32 >= 48 && template.byte_at(j).to_i32 <= 57
         j += 1
       end
       if j == i + 1
         return ConstraintError.new("a '$' in the template is neither '$$' nor an operand reference")
-      end
-      if j < n && template.byte_at(j).to_i32 == 58
-        return ConstraintError.new("operand modifier '$N:' is not supported")
       end
       # Nine digits fit an Int32; a longer index names no operand, and is not converted.
       digits = template[i + 1, j - i - 1]
@@ -197,9 +223,57 @@ pub def expand_template(template : String, registers : Array(String)) : String |
       if index >= registers.size
         return ConstraintError.new("operand $#{index} has no register; there are #{registers.size} operands")
       end
-      acc << registers[index]
+      text = registers[index]
+      if braced
+        if j + 2 < n && template.byte_at(j).to_i32 == 58 && template.byte_at(j + 2).to_i32 == 125
+          letter = yield text, template.byte_at(j + 1)
+          if letter.nil?
+            return ConstraintError.new("operand modifier '${#{index}:#{template[j + 1, 1]}}' is not one this operand has")
+          end
+          text = letter.as(String)
+          j += 2
+        elsif j >= n || template.byte_at(j).to_i32 != 125
+          return ConstraintError.new("operand modifier '${#{index}' is not supported")
+        end
+        j += 1
+      end
+      acc << text
       i = j
     end
   end
+  acc.to_s
+end
+
+# `text` without its comments: `/* */`, and from `//` or the byte `hash` to the
+# line's end. A line end stays.
+pub def without_comments(text : String, hash : UInt8) : String
+  acc = String::Builder.new
+  n = text.bytesize
+  start = 0
+  i = 0
+  while i < n
+    b = text.byte_at(i)
+    after = i + 1 < n ? text.byte_at(i + 1) : 0_u8
+    if b == 47_u8 && after == 42_u8
+      acc << text[start, i - start]
+      acc << " "
+      i += 2
+      while i + 1 < n && !(text.byte_at(i) == 42_u8 && text.byte_at(i + 1) == 47_u8)
+        i += 1
+      end
+      i = i + 2 < n ? i + 2 : n
+      start = i
+    elsif b == hash || (b == 47_u8 && after == 47_u8)
+      acc << text[start, i - start]
+      while i < n && text.byte_at(i) != 10_u8
+        i += 1
+      end
+      start = i
+    else
+      i += 1
+    end
+  end
+  return text if start == 0
+  acc << text[start, n - start]
   acc.to_s
 end

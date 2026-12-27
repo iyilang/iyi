@@ -42,6 +42,7 @@ import compiler/semantic/abstract_def_checker::{check_abstract_defs}
 import compiler/semantic/deprecations::{DeprecationCheck}
 import compiler/semantic/unsafe_check::{UnsafeCheck}
 import compiler/loader::{ModuleInfo}
+import compiler/ir/debug::{DebugInfo}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{LayoutError}
 import compiler/platform/target::{Target}
@@ -223,12 +224,14 @@ end
 
 # The lowering phase: the program's IR module for the target, with its entry and the rest of the program. *stream* makes what
 # takes its functions as they are lowered (native/driver NativeStream). *value_names*: whether anything prints the module.
-pub def lower_program(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, unwind : Bool = false, lines : Bool = false, stream : LowerStream? = nil, value_names : Bool = true) : Module
+# *described*: the program's file, where a debugger is told of its variables and types.
+pub def lower_program(typed : TypedProgram, triple : String, name : String, stub_defs : Hash(String, String)? = nil, stubbed_defs : Hash(String, String)? = nil, context_out : Array(Lowerer)? = nil, unwind : Bool = false, lines : Bool = false, stream : LowerStream? = nil, value_names : Bool = true, described : String? = nil) : Module
   made = Module.for_target(name, Target.new(triple))
   raise made.as(LayoutError).to_s if made.is_a?(LayoutError)
   m = made.as(Module)
   m.unwind_tables = unwind
   m.debug_lines = unwind && lines
+  m.debug = DebugInfo.new(described) if described
   m.value_names = value_names
   typer = LowerTyper.new(m.types, m.layout, iyi_object_layout?(typed.prog))
   sink = stream ? stream.open(m) : nil

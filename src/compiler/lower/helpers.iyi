@@ -9,6 +9,7 @@ module compiler/lower/helpers
 # Helpers the core does not call yet (the call and cast families, the string and
 # symbol constants) are not here: each is ported by the slice that reads it.
 
+import compiler/ir/debug::{DebugBody}
 import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, DebugLoc}
 import compiler/foundation/error_text::{KeptNames}
 import compiler/foundation/location::{Location}
@@ -83,10 +84,12 @@ pub def debug_loc_of(low : Lowerer, loc : Location) : DebugLoc
   file = debug_file_of(low, loc)
   line = loc.expanded_line
   column = loc.expanded_column
+  context = low.context
+  scope = context ? context.debug_scope : 0
   if here = low.builder.debug_loc
-    return here if here.file == file && here.line == line && here.column == column
+    return here if here.file == file && here.line == line && here.column == column && here.scope == scope
   end
-  DebugLoc.new(file, line, column)
+  DebugLoc.new(file, line, column, scope)
 end
 
 def debug_file_of(low : Lowerer, loc : Location) : Int32
@@ -96,6 +99,7 @@ def debug_file_of(low : Lowerer, loc : Location) : Int32
   index = files[name]?
   if index.nil?
     named = loc.pragma_file ? name : (HostNames.recorded(name) || host_filename(name, windows_host?))
+    named = "??" if named.empty? && low.module.debug # an empty name ends the line table's list of files
     index = low.module.file_index(named)
     files[name] = index.as(Int32)
   end
@@ -111,6 +115,7 @@ end
 pub def set_debug_location(low : Lowerer, node : ASTNode) : Nil
   return unless low.module.debug_lines
   loc = node.location
+  return if low.module.debug && (loc.nil? || loc.filename.empty?) # what is written nowhere is a part of what is around it
   low.builder.set_debug_loc(loc.nil? ? nil : debug_loc_of(low, loc.as(Location)))
 end
 
@@ -121,6 +126,7 @@ pub def describe_function(low : Lowerer, fn : Function, display : String, place 
   if loc = place
     here = debug_loc_of(low, loc)
     fn.subprogram = DebugSubprogram.new(display, fn.name, here.file, here.line)
+    fn.debug = DebugBody.new if low.module.debug
   end
 end
 
@@ -135,6 +141,7 @@ pub def describe_internal_function(low : Lowerer, fn : Function, place : Locatio
   else
     unknown = low.module.file_index("??")
     fn.subprogram = DebugSubprogram.new(fn.name, fn.name, unknown, 0)
+    fn.debug = DebugBody.new if low.module.debug
     low.builder.set_debug_loc(DebugLoc.new(unknown, 0, 0))
   end
 end
@@ -143,6 +150,7 @@ end
 pub def set_debug_place(low : Lowerer, loc : Location?) : Nil
   return unless low.module.debug_lines
   return if loc.nil? # hosted set_current_debug_location(location) keeps what is set when it has none
+  return if low.module.debug && loc.filename.empty?
   low.builder.set_debug_loc(debug_loc_of(low, loc.as(Location)))
 end
 

@@ -1,0 +1,686 @@
+module compiler/native/aarch64/asm_general
+
+# The aarch64 inline asm statements on general registers, memory and the system (asm.iyi), each as the one word it is.
+# The values are the ARM Architecture Reference Manual's (DDI 0487, C6.2); bench/fixtures/native_asm/forms.aarch64.tmpl
+# holds a statement for every form, compared with LLVM's bytes.
+
+import compiler/native/aarch64/asm_operand::{A64Operand, A64Kind, a64_integer}
+import compiler/native/aarch64/fold::{logical_immediate}
+import compiler/native/asm/rows::{rows_named}
+
+# The bit that says the operands have 64 bits.
+def sf(o : A64Operand) : Int64
+  o.x? ? 0x80000000_i64 : 0_i64
+end
+
+# Whether the operands are general registers of one size, none of them the stack pointer.
+def plain_registers?(ops : Array(A64Operand), count : Int32) : Bool
+  k = 0
+  while k < count
+    return false unless ops[k].plain? && ops[k].bits == ops[0].bits
+    k = k + 1
+  end
+  true
+end
+
+def index_in(names : Array(String), name : String) : Int32
+  k = 0
+  while k < names.size
+    return k if names[k] == name
+    k = k + 1
+  end
+  -1
+end
+
+# The four bits of a condition's name, or -1.
+pub def a64_condition(name : String) : Int32
+  return 2 if name == "hs"
+  return 3 if name == "lo"
+  index_in(["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al", "nv"], name)
+end
+
+# The number of a system register in bits 5 to 20 of mrs and msr, by its name or as S3_3_C14_C0_2, or -1.
+def system_register(name : String) : Int64
+  rows = rows_named(A64_REGISTERS, name)
+  unless rows.empty?
+    f = rows[0]
+    return (f[1].to_i.to_i64 << 14) | (f[2].to_i.to_i64 << 11) | (f[3].to_i.to_i64 << 7) | (f[4].to_i.to_i64 << 3) | f[5].to_i.to_i64
+  end
+  parts = name.split('_')
+  return -1_i64 unless parts.size == 5 && parts[0].starts_with?("s") && parts[2].starts_with?("c") && parts[3].starts_with?("c")
+  fields = [parts[0][1, parts[0].bytesize - 1], parts[1], parts[2][1, parts[2].bytesize - 1], parts[3][1, parts[3].bytesize - 1], parts[4]]
+  limits = [3_i64, 7_i64, 15_i64, 15_i64, 7_i64]
+  widths = [2, 3, 4, 4, 3]
+  value = 0_i64
+  k = 0
+  while k < 5
+    n = a64_integer(fields[k])
+    return -1_i64 if n.nil? || n.as(Int64) < 0_i64 || n.as(Int64) > limits[k]
+    value = (value << widths[k]) | n.as(Int64)
+    k = k + 1
+  end
+  value < 0x8000_i64 ? -1_i64 : value
+end
+
+# name op0 op1 CRn CRm op2
+A64_REGISTERS = "cntvct_el0 3 3 14 0 2
+cntfrq_el0 3 3 14 0 0
+cntpct_el0 3 3 14 0 1
+cntv_ctl_el0 3 3 14 3 1
+cntv_cval_el0 3 3 14 3 2
+cntv_tval_el0 3 3 14 3 0
+cntp_ctl_el0 3 3 14 2 1
+cntp_cval_el0 3 3 14 2 2
+cntp_tval_el0 3 3 14 2 0
+cntkctl_el1 3 0 14 1 0
+tpidr_el0 3 3 13 0 2
+tpidrro_el0 3 3 13 0 3
+tpidr_el1 3 0 13 0 4
+fpcr 3 3 4 4 0
+fpsr 3 3 4 4 1
+nzcv 3 3 4 2 0
+daif 3 3 4 2 1
+dit 3 3 4 2 5
+ssbs 3 3 4 2 6
+ctr_el0 3 3 0 0 1
+dczid_el0 3 3 0 0 7
+rndr 3 3 2 4 0
+rndrrs 3 3 2 4 1
+midr_el1 3 0 0 0 0
+mpidr_el1 3 0 0 0 5
+id_aa64isar0_el1 3 0 0 6 0
+id_aa64isar1_el1 3 0 0 6 1
+id_aa64pfr0_el1 3 0 0 4 0
+id_aa64pfr1_el1 3 0 0 4 1
+id_aa64mmfr0_el1 3 0 0 7 0
+id_aa64mmfr1_el1 3 0 0 7 1
+id_aa64mmfr2_el1 3 0 0 7 2
+id_aa64dfr0_el1 3 0 0 5 0
+currentel 3 0 4 2 2
+sp_el0 3 0 4 1 0
+elr_el1 3 0 4 0 1
+spsr_el1 3 0 4 0 0
+esr_el1 3 0 5 2 0
+far_el1 3 0 6 0 0
+vbar_el1 3 0 12 0 0
+sctlr_el1 3 0 1 0 0
+cpacr_el1 3 0 1 0 2
+tcr_el1 3 0 2 0 2
+ttbr0_el1 3 0 2 0 0
+ttbr1_el1 3 0 2 0 1
+mair_el1 3 0 10 2 0
+pmccntr_el0 3 3 9 13 0
+pmcr_el0 3 3 9 12 0
+pmcntenset_el0 3 3 9 12 1
+pmuserenr_el0 3 3 9 14 0
+"
+
+# The hints, the barriers, the exceptions, mrs and msr, the cache maintenance and prfm.
+def system_word(m : String, ops : Array(A64Operand)) : Int64?
+  if ops.size == 0
+    k = index_in(["nop", "yield", "wfe", "wfi", "sev", "sevl"], m)
+    return 0xD503201F_i64 | (k.to_i64 << 5) if k >= 0
+    hint = -1_i64
+    hint = 7_i64 if m == "xpaclri"
+    hint = 16_i64 if m == "esb"
+    hint = 20_i64 if m == "csdb"
+    hint = 25_i64 if m == "paciasp"
+    hint = 29_i64 if m == "autiasp"
+    hint = 32_i64 if m == "bti"
+    return 0xD503201F_i64 | (hint << 5) if hint >= 0_i64
+    return 0xD5033FDF_i64 if m == "isb"
+    return 0xD5033F5F_i64 if m == "clrex"
+    return 0xD50330FF_i64 if m == "sb"
+    return 0xD503309F_i64 if m == "ssbb"
+    return 0xD503349F_i64 if m == "pssbb"
+    return 0xD69F03E0_i64 if m == "eret"
+    return nil
+  end
+  o = ops[0]
+  if ops.size == 1
+    if o.imm? && o.value >= 0_i64 && o.value <= 0xffff_i64
+      codes = ["svc", "hvc", "smc", "brk", "hlt"]
+      words = [0xD4000001_i64, 0xD4000002_i64, 0xD4000003_i64, 0xD4200000_i64, 0xD4400000_i64]
+      k = index_in(codes, m)
+      return words[k] | (o.value << 5) if k >= 0
+      return o.value if m == "udf"
+      return 0xD503201F_i64 | (o.value << 5) if m == "hint" && o.value < 128_i64
+    end
+    if m == "bti" && o.kind == A64Kind::Name
+      k = index_in(["c", "j", "jc"], o.name)
+      return k < 0 ? nil : 0xD503245F_i64 + (k.to_i64 << 6)
+    end
+    base = 0_i64
+    base = 0xD50330BF_i64 if m == "dmb"
+    base = 0xD503309F_i64 if m == "dsb"
+    base = 0xD50330DF_i64 if m == "isb"
+    base = 0xD503305F_i64 if m == "clrex"
+    return nil if base == 0_i64
+    if o.imm?
+      return o.value >= 0_i64 && o.value <= 15_i64 ? base | (o.value << 8) : nil
+    end
+    return m == "isb" && o.name == "sy" ? 0xD5033FDF_i64 : nil if m == "isb" || m == "clrex"
+    k = index_in(["", "oshld", "oshst", "osh", "", "nshld", "nshst", "nsh", "", "ishld", "ishst", "ish", "", "ld", "st", "sy"], o.name)
+    return k <= 0 ? nil : base | (k.to_i64 << 8)
+  end
+  return nil if ops.size != 2
+  second = ops[1]
+  if m == "mrs"
+    n = system_register(second.name)
+    return o.plain? && o.x? && n >= 0_i64 ? 0xD5300000_i64 | (n << 5) | o.number : nil
+  end
+  if m == "msr"
+    n = system_register(o.name)
+    return second.plain? && second.x? && n >= 0_i64 ? 0xD5100000_i64 | (n << 5) | second.number : nil
+  end
+  if (m == "dc" || m == "ic") && second.plain? && second.x?
+    return m == "ic" && o.name == "ivau" ? 0xD50B7520_i64 | second.number : nil if m == "ic"
+    base = 0_i64
+    base = 0xD50B7420_i64 if o.name == "zva"
+    base = 0xD50B7A20_i64 if o.name == "cvac"
+    base = 0xD50B7B20_i64 if o.name == "cvau"
+    base = 0xD50B7C20_i64 if o.name == "cvap"
+    base = 0xD50B7E20_i64 if o.name == "civac"
+    base = 0xD5087620_i64 if o.name == "ivac"
+    return base == 0_i64 ? nil : base | second.number
+  end
+  nil
+end
+
+# What a shifted register adds to a word: the shift's kind in bits 22 and 23 and the amount in 10 to 15, or -1.
+def shift_field(o : A64Operand, bits : Int32, rotate : Bool) : Int64
+  return -1_i64 unless o.kind == A64Kind::Shift && o.value >= 0_i64 && o.value < bits.to_i64
+  k = index_in(["lsl", "lsr", "asr", "ror"], o.name)
+  return -1_i64 if k < 0 || (k == 3 && !rotate)
+  (k.to_i64 << 22) | (o.value << 10)
+end
+
+# add, sub, adds and subs of `d`, `n` and the operands behind them: an immediate, or a register shifted or extended.
+def sum_word(subtract : Bool, flags : Bool, d : A64Operand, n : A64Operand, rest : Array(A64Operand)) : Int64?
+  return nil if rest.size == 0 || rest.size > 2 || !d.gpr? || !n.gpr? || d.bits != n.bits
+  third = rest[0]
+  base = sf(d) | (flags ? 0x20000000_i64 : 0_i64) | (n.number << 5) | d.number
+  if third.imm?
+    # Register 31 is the stack pointer here, but the zero register where the flags are the result.
+    return nil if (n.reg == 31 && !n.sp) || (d.reg == 31 && d.sp == flags)
+    value = third.value
+    if value < 0_i64
+      return nil if value == (1_i64 << 63)
+      value = 0_i64 - value
+      subtract = !subtract
+    end
+    high = 0_i64
+    if rest.size == 2
+      return nil unless rest[1].name == "lsl" && (rest[1].value == 0_i64 || rest[1].value == 12_i64)
+      high = rest[1].value == 12_i64 ? 0x400000_i64 : 0_i64
+    elsif value > 4095_i64 && value & 4095_i64 == 0_i64
+      value = value >> 12
+      high = 0x400000_i64
+    end
+    return nil if value > 4095_i64
+    return base | (subtract ? 0x51000000_i64 : 0x11000000_i64) | high | (value << 10)
+  end
+  return nil unless third.plain?
+  base = base | (subtract ? 0x4B000000_i64 : 0x0B000000_i64) | (third.number << 16)
+  extended = d.sp || n.sp || (rest.size == 2 && rest[1].kind == A64Kind::Shift && rest[1].name.bytesize == 4)
+  unless extended
+    return nil if third.bits != d.bits
+    return base if rest.size == 1
+    field = shift_field(rest[1], d.bits, false)
+    return field < 0_i64 ? nil : base | field
+  end
+  return nil if (n.reg == 31 && !n.sp) || (d.reg == 31 && d.sp == flags)
+  option = d.x? ? 3 : 2
+  amount = 0_i64
+  if rest.size == 2
+    amount = rest[1].value
+    return nil if rest[1].kind != A64Kind::Shift || amount < 0_i64 || amount > 4_i64
+    if rest[1].name != "lsl"
+      option = index_in(["uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"], rest[1].name)
+      return nil if option < 0
+    end
+  end
+  return nil if third.bits != (d.x? && (option & 3) == 3 ? 64 : 32)
+  base | 0x200000_i64 | (option.to_i64 << 13) | (amount << 10)
+end
+
+# N, immr and imms of a bit mask, in bits 10 to 22, or -1.
+def mask_field(value : Int64, bits : Int32) : Int64
+  v = value
+  if bits == 32
+    return -1_i64 if v < -2147483648_i64 || v > 4294967295_i64
+    v = v & 0xffffffff_i64
+    v = v | v.unsafe_shl(32_i64)
+  end
+  field = logical_immediate(v)
+  field.nil? ? -1_i64 : field.as(Int64)
+end
+
+# and, orr, eor and ands (0 to 3), with the second source inverted or not.
+def logical_word(op : Int32, invert : Bool, d : A64Operand, n : A64Operand, rest : Array(A64Operand)) : Int64?
+  return nil if rest.size == 0 || rest.size > 2 || !d.gpr? || !n.plain? || d.bits != n.bits
+  base = sf(d) | (op.to_i64 << 29) | (n.number << 5) | d.number
+  third = rest[0]
+  if third.imm?
+    return nil if rest.size == 2 || (d.reg == 31 && d.sp == (op == 3))
+    value = invert ? (third.value ^ -1_i64) : third.value
+    value = value & 0xffffffff_i64 if d.bits == 32 && (invert || value < 0_i64) && value >= -4294967296_i64
+    field = mask_field(value, d.bits)
+    return field < 0_i64 ? nil : base | 0x12000000_i64 | field
+  end
+  return nil unless third.plain? && third.bits == d.bits && !d.sp
+  base = base | 0x0A000000_i64 | (invert ? 0x200000_i64 : 0_i64) | (third.number << 16)
+  return base if rest.size == 1
+  field = shift_field(rest[1], d.bits, true)
+  field < 0_i64 ? nil : base | field
+end
+
+def move_word(d : A64Operand, s : A64Operand) : Int64?
+  return nil unless d.gpr?
+  if s.gpr?
+    return nil if s.bits != d.bits
+    return sf(d) | 0x11000000_i64 | (s.number << 5) | d.number if (d.sp && s.base?) || (s.sp && d.base?)
+    return d.sp || s.sp ? nil : sf(d) | 0x2A0003E0_i64 | (s.number << 16) | d.number
+  end
+  return nil unless s.imm?
+  value = s.value
+  if d.bits == 32
+    return nil if value < -2147483648_i64 || value > 4294967295_i64
+    value = value & 0xffffffff_i64
+  end
+  limit = d.x? ? 4 : 2
+  unless d.sp
+    # One 16-bit part with zeros around it, then one with ones around it.
+    [value, d.x? ? value ^ -1_i64 : (value ^ 0xffffffff_i64)].each_with_index do |v, inverted|
+      k = 0
+      while k < limit
+        if v == (v & 0xffff_i64.unsafe_shl((k * 16).to_i64))
+          part = v.unsafe_shr((k * 16).to_i64) & 0xffff_i64
+          return sf(d) | (inverted == 1 ? 0x12800000_i64 : 0x52800000_i64) | (k.to_i64 << 21) | (part << 5) | d.number
+        end
+        k = k + 1
+      end
+    end
+  end
+  return nil if d.reg == 31 && !d.sp
+  field = mask_field(value, d.bits)
+  field < 0_i64 ? nil : sf(d) | 0x320003E0_i64 | field | d.number
+end
+
+# sbfm, bfm and ubfm (0 to 2) of two registers with the two positions.
+def field_word(op : Int32, d : A64Operand, n : A64Operand, r : Int64, s : Int64) : Int64
+  sf(d) | (d.x? ? 0x400000_i64 : 0_i64) | 0x13000000_i64 | (op.to_i64 << 29) | (r << 16) | (s << 10) | (n.number << 5) | d.number
+end
+
+# The shifts, the bit fields and the extensions.
+def shift_word(m : String, ops : Array(A64Operand)) : Int64?
+  return nil unless ops.size >= 2 && ops[0].plain? && ops[1].plain?
+  d = ops[0]
+  n = ops[1]
+  bits = d.bits.to_i64
+  if ops.size == 2
+    k = index_in(["sxtb", "sxth", "sxtw", "uxtb", "uxth"], m)
+    return nil if k < 0 || n.x? || (k == 2 && !d.x?) || (k > 2 && d.x?)
+    return field_word(k < 3 ? 0 : 2, d, n, 0_i64, [7_i64, 15_i64, 31_i64, 7_i64, 15_i64][k])
+  end
+  return nil if n.bits != d.bits
+  if ops.size == 3
+    k = index_in(["lsl", "lsr", "asr", "ror"], m)
+    return nil if k < 0
+    third = ops[2]
+    if third.gpr?
+      return third.plain? && third.bits == d.bits ? sf(d) | 0x1AC02000_i64 | (k.to_i64 << 10) | (third.number << 16) | (n.number << 5) | d.number : nil
+    end
+    return nil unless third.imm? && third.value >= 0_i64 && third.value < bits
+    c = third.value
+    return field_word(2, d, n, (bits - c) & (bits - 1_i64), bits - 1_i64 - c) if k == 0
+    return field_word(k == 1 ? 2 : 0, d, n, c, bits - 1_i64) if k < 3
+    return sf(d) | (d.x? ? 0x400000_i64 : 0_i64) | 0x13800000_i64 | (n.number << 16) | (c << 10) | (n.number << 5) | d.number
+  end
+  return nil unless ops.size == 4 && ops[3].imm? && ops[3].value >= 0_i64 && ops[3].value <= 64_i64
+  if m == "extr"
+    third = ops[2]
+    return nil unless third.plain? && third.bits == d.bits && ops[3].value < bits
+    return sf(d) | (d.x? ? 0x400000_i64 : 0_i64) | 0x13800000_i64 | (third.number << 16) | (ops[3].value << 10) | (n.number << 5) | d.number
+  end
+  return nil unless ops[2].imm? && ops[2].value >= 0_i64 && ops[2].value < bits
+  low = ops[2].value
+  width = ops[3].value
+  k = index_in(["sbfm", "bfm", "ubfm"], m)
+  return width < bits ? field_word(k, d, n, low, width) : nil if k >= 0
+  return nil if width == 0_i64 || low + width > bits
+  k = index_in(["sbfx", "bfxil", "ubfx"], m)
+  return field_word(k, d, n, low, low + width - 1_i64) if k >= 0
+  k = index_in(["sbfiz", "bfi", "ubfiz"], m)
+  k < 0 ? nil : field_word(k, d, n, (bits - low) & (bits - 1_i64), width - 1_i64)
+end
+
+# Arithmetic, logic, moves, products, counts and selections.
+def integer_word(m : String, ops : Array(A64Operand)) : Int64?
+  return nil if ops.size < 1 || !ops[0].gpr?
+  d = ops[0]
+  zero = A64Operand.new(A64Kind::Gpr, "")
+  zero.reg = 31
+  zero.bits = d.bits
+  if ops.size == 2
+    return move_word(d, ops[1]) if m == "mov"
+  end
+  if ops.size >= 2
+    k = index_in(["add", "sub", "adds", "subs"], m)
+    return sum_word(k & 1 == 1, k > 1, d, ops[1], ops[2, ops.size - 2]) if k >= 0
+    k = index_in(["cmn", "cmp"], m)
+    return sum_word(k == 1, true, zero, d, ops[1, ops.size - 1]) if k >= 0
+    k = index_in(["neg", "negs"], m)
+    return sum_word(true, k == 1, d, zero, ops[1, ops.size - 1]) if k >= 0 && ops[1].plain?
+    k = index_in(["and", "orr", "eor", "ands"], m)
+    return logical_word(k, false, d, ops[1], ops[2, ops.size - 2]) if k >= 0
+    k = index_in(["bic", "orn", "eon", "bics"], m)
+    return logical_word(k, true, d, ops[1], ops[2, ops.size - 2]) if k >= 0
+    return logical_word(3, false, zero, d, ops[1, ops.size - 1]) if m == "tst"
+    return logical_word(1, true, d, zero, ops[1, ops.size - 1]) if m == "mvn" && ops[1].plain?
+    k = index_in(["movn", "", "movz", "movk"], m)
+    if k >= 0
+      return nil unless d.plain? && ops.size <= 3 && ops[1].imm? && ops[1].value >= 0_i64 && ops[1].value <= 0xffff_i64
+      shift = 0_i64
+      if ops.size == 3
+        shift = ops[2].value
+        return nil unless ops[2].name == "lsl" && shift % 16_i64 == 0_i64 && shift >= 0_i64 && shift < d.bits.to_i64
+      end
+      return sf(d) | 0x12800000_i64 | (k.to_i64 << 29) | ((shift // 16_i64) << 21) | (ops[1].value << 5) | d.number
+    end
+  end
+  return nil unless ops.size >= 2 && d.plain?
+  word = shift_word(m, ops)
+  return word unless word.nil?
+  if ops.size == 2
+    n = ops[1]
+    if n.kind == A64Kind::Name
+      k = index_in(["cset", "csetm"], m)
+      condition = a64_condition(n.name)
+      return nil if k < 0 || condition < 0 || condition > 13
+      return sf(d) | (k == 0 ? 0x1A9F07E0_i64 : 0x5A9F03E0_i64) | ((condition ^ 1).to_i64 << 12) | d.number
+    end
+    return nil unless n.plain? && n.bits == d.bits
+    opcode = -1_i64
+    opcode = 0_i64 if m == "rbit"
+    opcode = 1_i64 if m == "rev16"
+    opcode = 2_i64 if (m == "rev" && !d.x?) || (m == "rev32" && d.x?)
+    opcode = 3_i64 if (m == "rev" || m == "rev64") && d.x?
+    opcode = 4_i64 if m == "clz"
+    opcode = 5_i64 if m == "cls"
+    return sf(d) | 0x5AC00000_i64 | (opcode << 10) | (n.number << 5) | d.number if opcode >= 0_i64
+    k = index_in(["ngc", "ngcs"], m)
+    return k < 0 ? nil : sf(d) | (k == 0 ? 0x5A0003E0_i64 : 0x7A0003E0_i64) | (n.number << 16) | d.number
+  end
+  n = ops[1]
+  if ops.size == 3
+    third = ops[2]
+    if third.kind == A64Kind::Name
+      # cinc, cinv and cneg: a selection between a register and what is made of it.
+      k = index_in(["cinc", "cinv", "cneg"], m)
+      condition = a64_condition(third.name)
+      return nil if k < 0 || condition < 0 || condition > 13 || !n.plain? || n.bits != d.bits
+      return sf(d) | [0x1A800400_i64, 0x5A800000_i64, 0x5A800400_i64][k] | (n.number << 16) | ((condition ^ 1).to_i64 << 12) | (n.number << 5) | d.number
+    end
+    return nil unless n.plain? && third.plain?
+    fields = (third.number << 16) | (n.number << 5) | d.number
+    k = index_in(["crc32b", "crc32h", "crc32w", "crc32x", "crc32cb", "crc32ch", "crc32cw", "crc32cx"], m)
+    if k >= 0
+      return nil if d.x? || n.x? || third.x? != (k & 3 == 3)
+      return (k & 3 == 3 ? 0x80000000_i64 : 0_i64) | 0x1AC04000_i64 | (k.to_i64 << 10) | fields
+    end
+    k = index_in(["smull", "umull", "smnegl", "umnegl"], m)
+    if k >= 0
+      return d.x? && !n.x? && !third.x? ? [0x9B207C00_i64, 0x9BA07C00_i64, 0x9B20FC00_i64, 0x9BA0FC00_i64][k] | fields : nil
+    end
+    return nil unless n.bits == d.bits && third.bits == d.bits
+    k = index_in(["mul", "mneg", "udiv", "sdiv", "adc", "adcs", "sbc", "sbcs", "lslv", "lsrv", "asrv", "rorv"], m)
+    if k >= 0
+      return sf(d) | [0x1B007C00_i64, 0x1B00FC00_i64, 0x1AC00800_i64, 0x1AC00C00_i64, 0x1A000000_i64, 0x3A000000_i64, 0x5A000000_i64, 0x7A000000_i64, 0x1AC02000_i64, 0x1AC02400_i64, 0x1AC02800_i64, 0x1AC02C00_i64][k] | fields
+    end
+    k = index_in(["smulh", "umulh"], m)
+    return k < 0 || !d.x? ? nil : (k == 0 ? 0x9B407C00_i64 : 0x9BC07C00_i64) | fields
+  end
+  return nil unless ops.size == 4
+  last = ops[3]
+  if m == "ccmp" || m == "ccmn"
+    # The flags of a comparison where the condition holds, else the four bits given.
+    condition = a64_condition(last.name)
+    return nil unless ops[2].imm? && ops[2].value >= 0_i64 && ops[2].value <= 15_i64 && last.kind == A64Kind::Name && condition >= 0
+    base = sf(d) | (m == "ccmp" ? 0x7A400000_i64 : 0x3A400000_i64) | (condition.to_i64 << 12) | (d.number << 5) | ops[2].value
+    return base | (n.number << 16) if n.plain? && n.bits == d.bits
+    return n.imm? && n.value >= 0_i64 && n.value <= 31_i64 ? base | 0x800_i64 | (n.value << 16) : nil
+  end
+  return nil unless n.plain? && ops[2].plain?
+  fields = (ops[2].number << 16) | (n.number << 5) | d.number
+  if last.kind == A64Kind::Name
+    k = index_in(["csel", "csinc", "csinv", "csneg"], m)
+    condition = a64_condition(last.name)
+    return nil if k < 0 || condition < 0 || n.bits != d.bits || ops[2].bits != d.bits
+    return sf(d) | [0x1A800000_i64, 0x1A800400_i64, 0x5A800000_i64, 0x5A800400_i64][k] | (condition.to_i64 << 12) | fields
+  end
+  return nil unless last.plain? && last.bits == d.bits
+  fields = fields | (last.number << 10)
+  k = index_in(["madd", "msub"], m)
+  return n.bits == d.bits && ops[2].bits == d.bits ? sf(d) | (k == 0 ? 0x1B000000_i64 : 0x1B008000_i64) | fields : nil if k >= 0
+  k = index_in(["smaddl", "smsubl", "umaddl", "umsubl"], m)
+  return nil if k < 0 || !d.x? || n.x? || ops[2].x?
+  [0x9B200000_i64, 0x9B208000_i64, 0x9BA00000_i64, 0x9BA08000_i64][k] | fields
+end
+
+# The exclusive, acquiring and releasing accesses and the atomic operations, on `[xN]` alone.
+def exclusive_word(m : String, ops : Array(A64Operand)) : Int64?
+  return nil if ops.size < 2
+  mem = ops[ops.size - 1]
+  return nil unless mem.memory? && mem.index.nil? && !mem.pre
+  base = mem.number << 5
+  size = 2_i64
+  name = m
+  if name.ends_with?("b") || name.ends_with?("h")
+    size = name.ends_with?("b") ? 0_i64 : 1_i64
+    name = name[0, name.bytesize - 1]
+  end
+  t = ops[0]
+  return nil unless t.plain?
+  if size < 2_i64
+    return nil if t.x?
+  end
+  k = index_in(["ldxr", "ldaxr", "ldar", "ldlar", "stlr", "stllr"], name)
+  if k >= 0
+    return nil if ops.size != 2
+    size = 3_i64 if t.x?
+    return [0x085F7C00_i64, 0x085FFC00_i64, 0x08DFFC00_i64, 0x08DF7C00_i64, 0x089FFC00_i64, 0x089F7C00_i64][k] | (size << 30) | base | t.number
+  end
+  if name == "ldapr"
+    return nil if ops.size != 2
+    size = 3_i64 if t.x?
+    return 0x38BFC000_i64 | (size << 30) | base | t.number
+  end
+  k = index_in(["stxr", "stlxr"], name)
+  if k >= 0
+    return nil unless ops.size == 3 && !t.x? && ops[1].plain? && !(size < 2_i64 && ops[1].x?)
+    return nil if t.reg == ops[1].reg || (t.reg == mem.reg && t.reg != 31)
+    size = 3_i64 if ops[1].x?
+    return (k == 0 ? 0x08007C00_i64 : 0x0800FC00_i64) | (size << 30) | (t.number << 16) | base | ops[1].number
+  end
+  k = index_in(["ldxp", "ldaxp"], m)
+  if k >= 0
+    return nil unless ops.size == 3 && ops[1].plain? && ops[1].bits == t.bits
+    return (k == 0 ? 0x887F0000_i64 : 0x887F8000_i64) | (t.x? ? 0x40000000_i64 : 0_i64) | (ops[1].number << 10) | base | t.number
+  end
+  k = index_in(["stxp", "stlxp"], m)
+  if k >= 0
+    return nil unless ops.size == 4 && !t.x? && ops[1].plain? && ops[2].plain? && ops[1].bits == ops[2].bits
+    return nil if t.reg == ops[1].reg || t.reg == ops[2].reg || (t.reg == mem.reg && t.reg != 31)
+    return (k == 0 ? 0x88200000_i64 : 0x88208000_i64) | (ops[1].x? ? 0x40000000_i64 : 0_i64) | (t.number << 16) | (ops[2].number << 10) | base | ops[1].number
+  end
+  # cas, swp and ld<op>, st<op>: `a` acquires, `l` releases.
+  acquire = 0_i64
+  release = 0_i64
+  stem = name
+  store = stem.starts_with?("st")
+  names = ["add", "clr", "eor", "set", "smax", "smin", "umax", "umin"]
+  op = operation(stem, store ? "st" : "ld", names)
+  if op < 0 && stem != "cas" && stem != "swp" && stem != "casp"
+    if stem.ends_with?("al") && !store
+      acquire = 1_i64
+      release = 1_i64
+      stem = stem[0, stem.bytesize - 2]
+    elsif stem.ends_with?("a") && !store
+      acquire = 1_i64
+      stem = stem[0, stem.bytesize - 1]
+    elsif stem.ends_with?("l")
+      release = 1_i64
+      stem = stem[0, stem.bytesize - 1]
+    end
+    op = operation(stem, store ? "st" : "ld", names)
+  end
+  if stem == "casp"
+    return nil unless ops.size == 5 && m == name && plain_registers?(ops, 4) && ops[0].reg & 1 == 0 && ops[2].reg & 1 == 0 && ops[1].reg == ops[0].reg + 1 && ops[3].reg == ops[2].reg + 1
+    return 0x08207C00_i64 | (t.x? ? 0x40000000_i64 : 0_i64) | (acquire << 22) | (release << 15) | (t.number << 16) | base | ops[2].number
+  end
+  if store
+    return nil unless op >= 0 && ops.size == 2
+    size = 3_i64 if t.x?
+    return 0x3820001F_i64 | (size << 30) | (release << 22) | (op.to_i64 << 12) | (t.number << 16) | base
+  end
+  return nil unless ops.size == 3 && ops[1].plain? && ops[1].bits == t.bits
+  size = 3_i64 if t.x?
+  fields = (size << 30) | (t.number << 16) | base | ops[1].number
+  return 0x08A07C00_i64 | (acquire << 22) | (release << 15) | fields if stem == "cas"
+  return 0x38208000_i64 | (acquire << 23) | (release << 22) | fields if stem == "swp"
+  op < 0 ? nil : 0x38200000_i64 | (acquire << 23) | (release << 22) | (op.to_i64 << 12) | fields
+end
+
+def operation(stem : String, prefix : String, names : Array(String)) : Int32
+  stem.starts_with?(prefix) ? index_in(names, stem[2, stem.bytesize - 2]) : -1
+end
+
+# ldr, str and their kin, ldp and stp, ldur and stur, and prfm.
+def access_word(m : String, ops : Array(A64Operand)) : Int64?
+  return nil if ops.size < 2
+  load = m.starts_with?("ld")
+  t = ops[0]
+  pair = index_in(["stp", "ldp", "stnp", "ldnp", "ldpsw"], m)
+  if pair >= 0
+    return nil unless ops.size >= 3 && ops.size <= 4 && ops[2].memory? && ops[1].kind == t.kind && ops[1].bits == t.bits && (t.plain? || (t.scalar? && t.bits >= 32)) && !ops[1].sp
+    mem = ops[2]
+    return nil if !mem.index.nil? && !mem.index.as(A64Operand).imm?
+    offset = mem.value
+    mode = pair == 2 || pair == 3 ? 0_i64 : 2_i64
+    if ops.size == 4
+      return nil unless ops[3].imm? && mem.index.nil? && !mem.pre && mode == 2_i64
+      offset = ops[3].value
+      mode = 1_i64
+    elsif mem.pre
+      return nil if mode == 0_i64
+      mode = 3_i64
+    end
+    # The base cannot be moved and loaded or stored at once, and two loads need two registers.
+    return nil if mode & 1_i64 == 1_i64 && t.gpr? && mem.reg != 31 && (t.reg == mem.reg || ops[1].reg == mem.reg)
+    return nil if load && t.reg == ops[1].reg
+    bytes = t.bits.to_i64 // 8_i64
+    opc = t.x? ? 2_i64 : 0_i64
+    if pair == 4
+      return nil unless t.plain? && t.x?
+      bytes = 4_i64
+      opc = 1_i64
+    end
+    if t.scalar?
+      opc = t.bits == 32 ? 0_i64 : (t.bits == 64 ? 1_i64 : 2_i64)
+    end
+    return nil if offset % bytes != 0_i64 || offset < -64_i64 * bytes || offset > 63_i64 * bytes
+    word = 0x28000000_i64 | (opc << 30) | (t.scalar? ? 0x04000000_i64 : 0_i64) | (mode << 23) | (load ? 0x400000_i64 : 0_i64)
+    return word | (((offset // bytes) & 127_i64) << 15) | (ops[1].number << 10) | (mem.number << 5) | t.number
+  end
+  # The access: its size in the word and in bytes, and the two bits of its kind.
+  shift = 0_i64
+  opc = load ? 1_i64 : 0_i64
+  unscaled = false
+  first = t.number
+  vector = 0_i64
+  if m == "prfm" || m == "prfum"
+    unscaled = m == "prfum"
+    shift = 3_i64
+    opc = 2_i64
+    if t.imm?
+      return nil if t.value < 0_i64 || t.value > 31_i64
+      first = t.value
+    else
+      name = t.name
+      return nil unless t.kind == A64Kind::Name && name.bytesize == 9
+      kind = index_in(["pld", "pli", "pst"], name[0, 3])
+      level = index_in(["l1", "l2", "l3"], name[3, 2])
+      keep = index_in(["keep", "strm"], name[5, 4])
+      return nil if kind < 0 || level < 0 || keep < 0
+      first = (kind.to_i64 << 3) | (level.to_i64 << 1) | keep.to_i64
+    end
+  else
+    return nil unless load || m.starts_with?("st")
+    tail = m[2, m.bytesize - 2]
+    unscaled = tail.starts_with?("ur")
+    return nil unless unscaled || tail.starts_with?("r")
+    kind = index_in(["", "b", "h", "sb", "sh", "sw"], tail[unscaled ? 2 : 1, tail.bytesize - (unscaled ? 2 : 1)])
+    return nil if kind < 0
+    if t.scalar?
+      return nil if kind != 0
+      vector = 0x04000000_i64
+      shift = t.size
+      opc = opc | 2_i64 if shift == 4_i64
+    else
+      return nil unless t.plain?
+      if kind == 0
+        shift = t.x? ? 3_i64 : 2_i64
+      elsif kind < 3
+        return nil if t.x?
+        shift = kind.to_i64 - 1_i64
+      else
+        return nil unless load && (kind != 5 || t.x?)
+        shift = kind.to_i64 - 3_i64
+        opc = t.x? ? 2_i64 : 3_i64
+      end
+    end
+  end
+  mem = ops[1]
+  return nil unless mem.memory? && ops.size <= 3
+  return nil if t.gpr? && t.reg == mem.reg && t.reg != 31 && (mem.pre || ops.size == 3)
+  word = 0x38000000_i64 | ((shift & 3_i64) << 30) | vector | (opc << 22) | (mem.number << 5) | first
+  if ops.size == 3
+    return nil unless ops[2].imm? && mem.index.nil? && !mem.pre && !unscaled && m != "prfm"
+    return nil if ops[2].value < -256_i64 || ops[2].value > 255_i64
+    return word | 0x400_i64 | ((ops[2].value & 511_i64) << 12)
+  end
+  if index = mem.index
+    unless index.imm?
+      return nil if unscaled
+      option = index.x? ? 3_i64 : 2_i64
+      scaled = 0_i64
+      if by = mem.shift
+        k = index_in(["", "", "uxtw", "lsl", "", "", "sxtw", "sxtx"], by.name)
+        return nil if k < 0 || (k & 1 == 1) != index.x?
+        option = k.to_i64
+        return nil unless by.value == shift || by.value == 0_i64
+        scaled = 0x1000_i64 if by.written && by.value == shift
+      elsif !index.x?
+        return nil
+      end
+      return word | 0x200800_i64 | (index.number << 16) | (option << 13) | scaled
+    end
+  end
+  offset = mem.value
+  if mem.pre
+    return nil if unscaled || m == "prfm" || offset < -256_i64 || offset > 255_i64
+    return word | 0xC00_i64 | ((offset & 511_i64) << 12)
+  end
+  bytes = 1_i64 << shift.to_i32
+  if !unscaled && offset >= 0_i64 && offset % bytes == 0_i64 && offset // bytes <= 4095_i64
+    return word | 0x01000000_i64 | ((offset // bytes) << 10)
+  end
+  return nil if m == "prfm" || offset < -256_i64 || offset > 255_i64
+  word | ((offset & 511_i64) << 12)
+end
+
+# The word of a statement on general registers, memory or the system, or nil when it is none this file knows.
+pub def general_word(m : String, ops : Array(A64Operand)) : Int64?
+  system_word(m, ops) || integer_word(m, ops) || access_word(m, ops) || exclusive_word(m, ops)
+end

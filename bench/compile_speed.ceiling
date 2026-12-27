@@ -1,0 +1,29 @@
+# Compile time ratios: self-built / iyi 0.22.0, recorded with the compiler this script builds (10 runs an arm).
+# Instruction counts are reported, not gated: the collector's mark helpers spin, and counts move with them.
+# CPU ceilings may only fall. The gate permits 10% measurement noise and refuses noisy CPU samples.
+noise wall 0.10
+noise cpu 0.10
+hello default_cold cpu 0.87
+hello default_comment_edit cpu 1.63
+hello default_code_edit cpu 1.61
+hello default_unchanged cpu 0.07
+hello release_cold cpu 0.44
+hello release_comment_edit cpu 3.31
+hello release_code_edit cpu 0.42
+hello release_unchanged cpu 0.09
+std_text default_cold cpu 0.86
+std_text default_comment_edit cpu 1.48
+std_text default_code_edit cpu 1.46
+std_text default_unchanged cpu 0.08
+std_text release_cold cpu 0.50
+std_text release_comment_edit cpu 4.44
+std_text release_code_edit cpu 0.50
+std_text release_unchanged cpu 0.10
+pipeline_declared_chain default_cold cpu 0.94
+pipeline_declared_chain default_comment_edit cpu 1.59
+pipeline_declared_chain default_code_edit cpu 1.22
+pipeline_declared_chain default_unchanged cpu 0.08
+pipeline_declared_chain release_cold cpu 0.47
+pipeline_declared_chain release_comment_edit cpu 3.59
+pipeline_declared_chain release_code_edit cpu 0.44
+pipeline_declared_chain release_unchanged cpu 0.10

@@ -108,8 +108,8 @@ change the signature a call names
 - call i64 (i64) @near(i64 %h)
 + call i64 (i64, ...) @near(i64 %h)
 change the convention a call names
-- call i64 (i64) @near(i64 %h)
-+ call iyicc i64 (i64) @near(i64 %h)
+- call iyicc i64 (i64) @helper(i64 %sum)
++ call i64 (i64) @helper(i64 %sum)
 change whether a call is a tail call
 - %n = call i64
 + %n = tail call i64

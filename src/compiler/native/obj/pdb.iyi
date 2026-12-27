@@ -16,7 +16,7 @@ module compiler/native/obj/pdb
 # place, which lasts until the next. The reader asks for a return address less one, and that is inside a call.
 
 import compiler/native/emit::{SectionWriter}
-import compiler/native/obj/object::{RelocKind}
+import compiler/native/obj/object::{DebugFrame, DebugFunc, RelocKind}
 import std/slice::{Bytes, Slice}
 
 # A function of the image, by its place: the 1-based section it is in and its offset there. `rows` are the calls with a
@@ -29,9 +29,52 @@ pub class PdbFunction
   getter rows : Array({Int64, Int32, Int32})
   # In an object (codeview.iyi), whose functions have no place yet: the symbol whose place the linker writes, else -1.
   getter symbol : Int32
+  # With `--debug`, its variables and where they are; by `rows`, whether a debugger may stop at a row and the inlined function its
+  # code is of (LineRow); and by the scopes that are inlined functions, the file and the line each was called at.
+  property frame : DebugFrame? = nil
+  getter stops : Array(Bool) = [] of Bool
+  getter sites : Array(Int32) = [] of Int32
+  getter calls : Hash(Int32, {Int32, Int32}) = Hash(Int32, {Int32, Int32}).new
+  getter defs : Hash(Int32, {Int32, Int32}) = Hash(Int32, {Int32, Int32}).new # where each of these begins
 
   def initialize(@name : String, @section : Int32, @offset : Int64, @size : Int64, @rows : Array({Int64, Int32, Int32}), @symbol : Int32 = -1)
   end
+end
+
+# The files the lines of a database are of, each once.
+pub class PdbFiles
+  getter names : Array(String) = [] of String
+  @known = Hash(String, Int32).new
+
+  def initialize
+  end
+
+  def number(name : String) : Int32
+    if index = @known[name]?
+      return index
+    end
+    @known[name] = @names.size
+    @names << name
+    @names.size - 1
+  end
+end
+
+# The function *func* of an object whose rows name *sources*.
+pub def pdb_function(func : DebugFunc, sources : Array(String), files : PdbFiles, section : Int32, offset : Int64, size : Int64, symbol : Int32 = -1) : PdbFunction
+  rows = func.rows.map { |row| {row.offset.to_i64, files.number(sources[row.file]), row.line} }
+  made = PdbFunction.new(func.display_name, section, offset, size, rows, symbol)
+  if frame = func.frame
+    made.frame = frame
+    func.rows.each do |row|
+      made.stops << row.stop
+      made.sites << row.scope
+    end
+    frame.body.inlined.each do |scope, inlined|
+      made.calls[scope] = {files.number(sources[inlined.place.file]), inlined.place.line}
+      made.defs[scope] = {files.number(sources[inlined.file]), inlined.line}
+    end
+  end
+  made
 end
 
 BLOCK = 4096_i64
@@ -52,7 +95,7 @@ pub def pdb_cstring(w : SectionWriter, text : String) : Nil
 end
 
 # The hash of a name in both tables: the format's first string hash.
-def pdb_hash(text : String) : Int64
+pub def pdb_hash(text : String) : Int64
   hash = 0_i64
   i = 0
   while i < text.bytesize # whole words, then a half, then a byte
@@ -70,7 +113,7 @@ def pdb_hash(text : String) : Int64
 end
 
 # Stream 1: version, signature, age, the GUID, and the named streams: `/names` is stream 5.
-def pdb_info_stream(guid : Array(UInt8), age : Int64) : Array(UInt8)
+pub def pdb_info_stream(guid : Array(UInt8), age : Int64) : Array(UInt8)
   w = SectionWriter.new
   w.put_le(20000404_i64, 4)
   w.put_le(0_i64, 4)
@@ -113,7 +156,7 @@ def pdb_empty_type_stream(version : Int64) : Array(UInt8)
   w.bytes
 end
 
-def pdb_names_stream(files : Array(String), offsets : Array(Int64)) : Array(UInt8)
+pub def pdb_names_stream(files : Array(String), offsets : Array(Int64)) : Array(UInt8)
   strings = SectionWriter.new
   strings.put_le(0_i64, 1)
   files.each do |name|
@@ -140,10 +183,10 @@ def pdb_names_stream(files : Array(String), offsets : Array(Int64)) : Array(UInt
   w.bytes
 end
 
-# Where a function is: its offset in its section, then the section's number.
-def pdb_place(w : SectionWriter, f : PdbFunction) : Nil
-  w.reloc(RelocKind::CoffSecRel32, f.symbol, 0_i64) if f.symbol >= 0
-  w.put_le(f.offset, 4)
+# Where a function's byte *at* is: its offset in its section, then the section's number.
+pub def pdb_place(w : SectionWriter, f : PdbFunction, at : Int64 = 0_i64) : Nil
+  w.reloc(RelocKind::CoffSecRel32, f.symbol, at) if f.symbol >= 0
+  w.put_le(f.symbol >= 0 ? 0_i64 : f.offset + at, 4)
   w.reloc(RelocKind::CoffSection, f.symbol, 0_i64) if f.symbol >= 0
   w.put_le(f.section.to_i64, 2)
 end
@@ -170,7 +213,7 @@ pub def pdb_symbol_record(w : SectionWriter, f : PdbFunction) : Nil
   w.put_le(f.symbol >= 0 ? 6_i64 : 0x114f_i64, 2) # S_END in an object, S_PROC_ID_END
 end
 
-def pdb_subsection(sink : SectionWriter, kind : Int64, body : SectionWriter) : Nil
+pub def pdb_subsection(sink : SectionWriter, kind : Int64, body : SectionWriter) : Nil
   sink.put_le(kind, 4)
   sink.put_le(body.offset, 4)
   body.bytes.each { |b| sink.put_le(b.to_i64, 1) }
@@ -303,8 +346,19 @@ pub def write_pdb(guid : Array(UInt8), functions : Array(PdbFunction), files : A
   streams << pdb_empty_type_stream(20040203_i64)
   streams << names
   streams << module_stream
+  write_msf(streams)
+end
+
+# The block that follows *block* and is none of a free block map's.
+def msf_block_after(block : Int64) : Int64
+  following = block + 1_i64
+  following % BLOCK == 1_i64 ? following + 2_i64 : following
+end
+
+# The container of *streams*.
+pub def write_msf(streams : Array(Array(UInt8))) : Bytes
   # The blocks: the superblock and the two free block maps, each stream's blocks in turn, the directory, and the
-  # block that lists the directory's blocks.
+  # block that lists the directory's blocks. The two maps have a block each in every BLOCK blocks.
   next_block = 3_i64
   stream_blocks = [] of Array(Int64)
   streams.each do |s|
@@ -313,7 +367,7 @@ pub def write_pdb(guid : Array(UInt8), functions : Array(PdbFunction), files : A
     k = 0_i64
     while k < count
       held << next_block
-      next_block = next_block + 1_i64
+      next_block = msf_block_after(next_block)
       k = k + 1_i64
     end
     stream_blocks << held
@@ -327,7 +381,7 @@ pub def write_pdb(guid : Array(UInt8), functions : Array(PdbFunction), files : A
   k = 0_i64
   while k < count
     directory_blocks << next_block
-    next_block = next_block + 1_i64
+    next_block = msf_block_after(next_block)
     k = k + 1_i64
   end
   map_block = next_block
@@ -345,18 +399,22 @@ pub def write_pdb(guid : Array(UInt8), functions : Array(PdbFunction), files : A
   pdb_poke(image, 0x28_i64, next_block, 4)
   pdb_poke(image, 0x2c_i64, directory.offset, 4)
   pdb_poke(image, 0x34_i64, map_block, 4)
-  # The free block map: a set bit is a free block; the blocks in use are clear.
+  # The free block map: a set bit is a free block; the blocks in use are clear. Its blocks hold it in turn.
   fpm = 1_i64
   while fpm <= 2_i64
     at = fpm * BLOCK
-    j = 0_i64
-    while j < BLOCK
-      image[(at + j).to_i32] = 255_u8
-      j = j + 1_i64
+    while at < next_block * BLOCK
+      j = 0_i64
+      while j < BLOCK
+        image[(at + j).to_i32] = 255_u8
+        j = j + 1_i64
+      end
+      at = at + BLOCK * BLOCK
     end
     used = 0_i64
     while used < next_block
-      byte = (at + used // 8_i64).to_i32
+      part = used // (8_i64 * BLOCK)
+      byte = ((part * BLOCK + fpm) * BLOCK + used // 8_i64 % BLOCK).to_i32
       image[byte] = (image[byte].to_i32 & ~(1 << (used % 8_i64).to_i32)).to_u8
       used = used + 1_i64
     end

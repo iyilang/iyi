@@ -1,0 +1,412 @@
+module compiler/native/obj/codeview_symbols
+
+# The functions, variables and scopes of a `--debug` program as CodeView's symbol records: in the module's stream of a program
+# database, where a record that opens a scope says where the one that closes it is, and in the `.debug$S` of an object, where
+# Microsoft's linker fills that in and each place is a relocation.
+#
+# A variable lives in a slot of the frame, which rbp finds everywhere behind the prologue: in the function's own code, in the
+# exception funclets, which are run in frames of their own, and in the frames under a stop, where the unwinder gives it.
+
+import compiler/native/emit::{SectionWriter}
+import compiler/native/obj/codeview_types::{CodeViewTypes, codeview_length, codeview_name}
+import compiler/native/obj/object::{DebugFrame, DebugRun}
+import compiler/native/obj/pdb::{PdbFunction, pdb_pad4, pdb_place}
+import std/file::{File}
+
+# The most code one place of a variable is told for: its length has 16 bits.
+LONGEST_RANGE = 0xf000_i64
+RBP           =    334_i64
+# The most inlined functions one record lists: its length has 16 bits too.
+MOST_CALLEES = 0x3000
+
+pub class CodeViewSymbols
+  # The records of the functions, in an object without the section's own heading and in a database behind the stream's.
+  getter records : SectionWriter
+  # The lines the inlined functions begin at, for the section of theirs.
+  getter inlinees : SectionWriter = SectionWriter.new
+  @inlined = Hash(Int64, Bool).new
+  # Where each function's record is, by the functions given.
+  getter functions : Array(Int64) = [] of Int64
+
+  def initialize(@records : SectionWriter, @types : CodeViewTypes, @files : Array(String), @linked : Bool)
+    @inlinees.put_le(0_i64, 4)
+  end
+
+  private def record(kind : Int64, & : SectionWriter -> Nil) : Int64
+    codeview_record(@records, kind) { |w| yield w }
+  end
+
+  # What the unit is: compiled from *source*, in a language whose names a debugger reads as C++'s, as DWARF's says it.
+  def unit(source : String) : Nil
+    record(0x1101_i64) do |w| # S_OBJNAME
+      w.put_le(0_i64, 4)
+      codeview_name(w, source)
+    end
+    record(0x113c_i64) do |w| # S_COMPILE3
+      w.put_le(1_i64, 4)      # C++
+      w.put_le(0xd0_i64, 2)   # x86-64
+      w.put_le(0_i64, 8)      # the versions of a front end and a back end
+      w.put_le(0_i64, 8)
+      codeview_name(w, "iyi")
+    end
+    nil
+  end
+
+  def function(f : PdbFunction) : Nil
+    frame = f.frame
+    type = 0_i64
+    if frame
+      body = frame.body
+      takes = body.variables.select { |variable| variable.argument && variable.scope == 0 }.map { |variable| variable.type }
+      # A value that goes by the internal convention is not where a debugger looks for it.
+      type = @types.function(body.plain_result ? body.result : -1, takes)
+    end
+    begins = frame ? frame.begins.to_i64 : 0_i64
+    start = record(0x1110_i64) do |w| # S_GPROC32
+      w.put_le(0_i64, 4)              # in no other's scope
+      w.put_le(0_i64, 4)              # its end, set below
+      w.put_le(0_i64, 4)
+      w.put_le(f.size, 4)
+      w.put_le(begins, 4)
+      w.put_le(f.size, 4)
+      w.put_le(type, 4)
+      pdb_place(w, f)
+      w.put_le(frame ? 0x80_i64 : 0_i64, 1) # what is told of the variables is told of optimized code
+      codeview_name(w, f.name)
+    end
+    @functions << start
+    scope(f, frame, start) if frame
+    close(start)
+  end
+
+  private def scope(f : PdbFunction, frame : DebugFrame, start : Int64) : Nil
+    body = frame.body
+    record(0x1012_i64) do |w| # S_FRAMEPROC
+      w.put_le(frame.size, 4)
+      w.put_le(0_i64, 4)
+      w.put_le(0_i64, 4)
+      w.put_le(0_i64, 4)
+      w.put_le(0_i64, 4)
+      w.put_le(0_i64, 2)
+      w.put_le((2_i64 << 14) | (2_i64 << 16), 4) # rbp for the locals and for the arguments
+    end
+    children = Array(Array(Int32)).new(body.scopes.size) { [] of Int32 }
+    body.scopes.each_with_index { |parent, k| children[parent] << k if parent >= 0 }
+    held = Array(Array(Int32)).new(body.scopes.size) { [] of Int32 }
+    body.variables.each_with_index { |variable, k| held[variable.scope] << k }
+    callees(f, frame, held)
+    tells = Array(Bool).new(body.scopes.size) { |k| !held[k].empty? || body.inlined.has_key?(k) }
+    # A scope lies in one with a lower number.
+    k = body.scopes.size - 1
+    while k > 0
+      tells[body.scopes[k]] = true if tells[k]
+      k -= 1
+    end
+    contents(f, frame, 0, start, frame.starts.to_i64, f.size, children, held, tells)
+  end
+
+  # The inlined functions of a function, each once: Microsoft's debugger shows their frames by this list alone.
+  private def callees(f : PdbFunction, frame : DebugFrame, held : Array(Array(Int32))) : Nil
+    seen = Hash(Int64, Bool).new
+    frame.body.inlined.each_key { |site| seen[callee(f, frame, held, site)] = true unless frame.ranges[site].empty? }
+    numbers = seen.keys
+    first = 0
+    while first < numbers.size
+      count = numbers.size - first < MOST_CALLEES ? numbers.size - first : MOST_CALLEES
+      record(0x1168_i64) do |w| # S_INLINEES
+        w.put_le(count.to_i64, 4)
+        count.times { |k| w.put_le(numbers[first + k], 4) }
+      end
+      first += count
+    end
+  end
+
+  # The number of the function inlined at *site*.
+  private def callee(f : PdbFunction, frame : DebugFrame, held : Array(Array(Int32)), site : Int32) : Int64
+    takes = held[site].select { |k| frame.body.variables[k].argument }.map { |k| frame.body.variables[k].type }
+    place = f.defs[site]
+    @types.inlined(frame.body.inlined[site].name, @types.function(-1, takes), place, "#{File.basename(@files[place[0]])}:#{place[1]}")
+  end
+
+  # The variables of a scope, visible from *from* to *to*, then the scopes in it. A block has one run of code: a scope in
+  # several pieces is a block for each. An inlined function tells of its pieces itself, those that lie in the block around it, and
+  # what lies in the blocks inside it it tells of as its own. They come in the code's order: Microsoft's debugger looks no further
+  # than the first that begins behind the place it asks for.
+  private def contents(f : PdbFunction, frame : DebugFrame, scope : Int32, parent : Int64, from : Int64, to : Int64, children : Array(Array(Int32)), held : Array(Array(Int32)), tells : Array(Bool)) : Nil
+    held[scope].each { |k| variable(f, frame, k, from, to) }
+    pieces = [] of {Int64, Int64, Int32}
+    children[scope].each { |inner| add_pieces(pieces, frame, inner, from, to) if tells[inner] }
+    pieces.sort_in_place_by { |piece| piece[0] }
+    pieces.each do |start, finish, inner|
+      if frame.body.inlined.has_key?(inner)
+        inlined(f, frame, inner, parent, from, to, children, held, tells)
+        next
+      end
+      at = record(0x1103_i64) do |w| # S_BLOCK32
+        w.put_le(@linked ? parent : 0_i64, 4)
+        w.put_le(0_i64, 4)
+        w.put_le(finish - start, 4)
+        pdb_place(w, f, start)
+        w.put_le(0_i64, 1)
+      end
+      contents(f, frame, inner, at, start, finish, children, held, tells)
+      close(at)
+    end
+  end
+
+  # A function's code where it was called: what it is, the lines of its code, its variables and what was called in it in turn.
+  private def inlined(f : PdbFunction, frame : DebugFrame, site : Int32, parent : Int64, from : Int64, to : Int64, children : Array(Array(Int32)), held : Array(Array(Int32)), tells : Array(Bool)) : Nil
+    # The first code of the function is told of as its own, wherever it is from.
+    return unless f.sites.any? { |scope| within(frame, scope, site) >= 0 }
+    number = callee(f, frame, held, site)
+    begins = f.defs[site]
+    unless @inlined.has_key?(number)
+      @inlined[number] = true
+      @inlinees.put_le(number, 4)
+      @inlinees.put_le(begins[0].to_i64 * 8_i64, 4) # the file's entry in the list of checksums
+      @inlinees.put_le(begins[1].to_i64, 4)
+    end
+    at = record(0x114d_i64) do |w| # S_INLINESITE
+      w.put_le(@linked ? parent : 0_i64, 4)
+      w.put_le(0_i64, 4)
+      w.put_le(number, 4)
+      site_lines(w, f, frame, site, from, to, begins)
+    end
+    inside(f, frame, site, at, from, to, children, held, tells)
+    close(at, 0x114e_i64) # S_INLINESITE_END
+  end
+
+  private def inside(f : PdbFunction, frame : DebugFrame, site : Int32, parent : Int64, from : Int64, to : Int64, children : Array(Array(Int32)), held : Array(Array(Int32)), tells : Array(Bool)) : Nil
+    calls = [] of {Int64, Int64, Int32}
+    around = [site]
+    while scope = around.pop?
+      held[scope].each { |k| variable(f, frame, k, from, to) }
+      children[scope].reverse_each do |inner|
+        next unless tells[inner]
+        if frame.body.inlined.has_key?(inner)
+          add_pieces(calls, frame, inner, from, to)
+        else
+          around << inner
+        end
+      end
+    end
+    calls.sort_in_place_by { |piece| piece[0] }
+    calls.each { |piece| inlined(f, frame, piece[2], parent, from, to, children, held, tells) }
+  end
+
+  # The code of *scope* between *from* and *to*, piece by piece, and of an inlined function, all of whose pieces are one record,
+  # the first.
+  private def add_pieces(pieces : Array({Int64, Int64, Int32}), frame : DebugFrame, scope : Int32, from : Int64, to : Int64) : Nil
+    frame.ranges[scope].each do |run|
+      start = run[0].to_i64 > from ? run[0].to_i64 : from
+      finish = run[1].to_i64 < to ? run[1].to_i64 : to
+      next if start >= finish
+      pieces << {start, finish, scope}
+      return if frame.body.inlined.has_key?(scope)
+    end
+  end
+
+  # The code of an inlined function and its lines, each step from the one before (the format's "binary annotations"). Code of
+  # another file, a def its lowering put in, is at the line ahead of it: the step to another file is read as another number by
+  # lldb, and Microsoft's debugger leaves out a function that has one.
+  private def site_lines(w : SectionWriter, f : PdbFunction, frame : DebugFrame, site : Int32, from : Int64, to : Int64, begins : {Int32, Int32}) : Nil
+    file, line = begins
+    at = 0_i64
+    open = false
+    f.rows.each_with_index do |row, k|
+      start = row[0] > from ? row[0] : from
+      place = codeview_place(f, frame, k, site)
+      next if k + 1 < f.rows.size && f.rows[k + 1][0] <= from
+      if place.nil? || start >= to
+        if open
+          finish = start < to ? start : to
+          site_step(w, 4_i64, finish - at) # the length of the code that ends here
+          at = finish
+          open = false
+        end
+        next
+      end
+      on = place[0] == file ? place[1].to_i64 - line.to_i64 : 0_i64
+      next if open && on == 0_i64
+      unless on == 0_i64
+        site_step(w, 6_i64, on < 0_i64 ? (-on << 1) | 1_i64 : on << 1) # as many lines on
+      end
+      site_step(w, 3_i64, start - at) # as many bytes on
+      line = place[1] if place[0] == file
+      at = start
+      open = true
+    end
+    site_step(w, 4_i64, (f.size < to ? f.size : to) - at) if open
+    nil
+  end
+
+  private def site_step(w : SectionWriter, kind : Int64, value : Int64) : Nil
+    w.put_le(kind, 1)
+    if value < 0x80_i64
+      w.put_le(value, 1)
+    elsif value < 0x4000_i64
+      w.put_le((value >> 8) | 0x80_i64, 1)
+      w.put_le(value & 255_i64, 1)
+    else
+      w.put_le((value >> 24) | 0xc0_i64, 1)
+      w.put_le((value >> 16) & 255_i64, 1)
+      w.put_le((value >> 8) & 255_i64, 1)
+      w.put_le(value & 255_i64, 1)
+    end
+  end
+
+  private def variable(f : PdbFunction, frame : DebugFrame, k : Int32, from : Int64, to : Int64) : Nil
+    variable = frame.body.variables[k]
+    place = frame.places[k]
+    runs = frame.runs[k]? || [] of DebugRun
+    runs = runs.select { |run| run.to.to_i64 > from && run.from.to_i64 < to }
+    gone = place == DebugFrame::NOWHERE && runs.empty?
+    # An argument is one by its function's type too, so one that would be read at the wrong place is told of as a local.
+    flags = variable.argument && !@types.passed_by_address?(variable.type) ? 1_i64 : 0_i64
+    record(0x113e_i64) do |w| # S_LOCAL
+      w.put_le(@types.number(variable.type), 4)
+      w.put_le(gone ? flags | 0x100_i64 : flags, 2) # optimized out
+      codeview_name(w, variable.name)
+    end
+    return if gone
+    unless runs.empty?
+      runs.each do |run|
+        start = run.from.to_i64 > from ? run.from.to_i64 : from
+        finish = run.to.to_i64 < to ? run.to.to_i64 : to
+        run.register < 0 ? slot_places(f, run.place, variable.indirect, start, finish) : register_places(f, run.register, variable.indirect, start, finish)
+      end
+      return
+    end
+    slot_places(f, place, variable.indirect, from, to)
+  end
+
+  # The slot *place* from rbp, which holds the variable or its address.
+  private def slot_places(f : PdbFunction, place : Int64, indirect : Bool, from : Int64, to : Int64) : Nil
+    while from < to
+      size = to - from > LONGEST_RANGE ? LONGEST_RANGE : to - from
+      record(indirect ? 0x1177_i64 : 0x1145_i64) do |w| # S_DEFRANGE_REGISTER_REL_INDIR, S_DEFRANGE_REGISTER_REL
+        w.put_le(RBP, 2)
+        w.put_le(0_i64, 2)
+        w.put_le(place, 4)
+        w.put_le(0_i64, 4) if indirect # from the address held there
+        pdb_place(w, f, from)
+        w.put_le(size, 2)
+      end
+      from += size
+    end
+  end
+
+  private def register_places(f : PdbFunction, register : Int32, indirect : Bool, from : Int64, to : Int64) : Nil
+    while from < to
+      size = to - from > LONGEST_RANGE ? LONGEST_RANGE : to - from
+      record(indirect ? 0x1145_i64 : 0x1141_i64) do |w| # S_DEFRANGE_REGISTER_REL, S_DEFRANGE_REGISTER
+        w.put_le(codeview_register(register), 2)
+        w.put_le(0_i64, 2)
+        w.put_le(0_i64, 4) if indirect
+        pdb_place(w, f, from)
+        w.put_le(size, 2)
+      end
+      from += size
+    end
+  end
+
+  # Closes what the record at *start* opened, which in a database says where that is.
+  private def close(start : Int64, kind : Int64 = 6_i64) : Nil
+    finish = record(kind) { |_| nil } # S_END
+    return unless @linked
+    at = (start + 8_i64).to_i32
+    4.times { |k| @records.bytes[at + k] = ((finish >> (8 * k)) & 255_i64).to_u8 }
+  end
+end
+
+# Of the inlined functions code of *scope* lies in, the one called in *site* itself, or *site* for its own code; -1 for code
+# outside of it.
+def within(frame : DebugFrame, scope : Int32, site : Int32) : Int32
+  found = scope
+  current = scope
+  while current > site
+    found = current if frame.body.inlined.has_key?(current)
+    current = frame.body.scopes[current]
+  end
+  current == site ? (scope == site ? site : found) : -1
+end
+
+# The file and the line of a row as code of the inlined function *site* sees it, 0 for the function's own: of what was called in
+# it, the line of the call. nil for code outside of it.
+def codeview_place(f : PdbFunction, frame : DebugFrame, k : Int32, site : Int32) : {Int32, Int32}?
+  row = f.rows[k]
+  called = within(frame, f.sites[k], site)
+  return nil if called < 0
+  called == site ? {row[1], row[2]} : f.calls[called]
+end
+
+# The lines of a function (`DEBUG_S_LINES`), a block for each run of code of one file, in the code's order: a line lasts until the
+# next of its block. Code of an inlined function is at the line that called it, which tells of its own lines itself.
+pub def codeview_lines(body : SectionWriter, f : PdbFunction) : Nil
+  frame = f.frame
+  places = [] of {Int64, Int32, Int32, Bool}
+  f.rows.each_with_index do |row, k|
+    place = frame ? codeview_place(f, frame, k, 0) : nil
+    file, line = place || {row[1], row[2]}
+    stop = frame ? f.stops[k] : true
+    unless places.empty?
+      last = places[places.size - 1]
+      next if last[1] == file && last[2] == line && (last[3] || !stop)
+    end
+    places << {row[0], file, line, stop}
+  end
+  pdb_place(body, f)
+  body.put_le(0_i64, 2)
+  body.put_le(f.size, 4)
+  k = 0
+  while k < places.size
+    file = places[k][1]
+    finish = k
+    while finish < places.size && places[finish][1] == file
+      finish += 1
+    end
+    body.put_le(file.to_i64 * 8_i64, 4) # the file's entry in the list of checksums
+    body.put_le((finish - k).to_i64, 4)
+    body.put_le(12_i64 + (finish - k).to_i64 * 8_i64, 4)
+    while k < finish
+      body.put_le(places[k][0], 4)
+      body.put_le(places[k][2].to_i64 & 0xffffff_i64 | (places[k][3] ? 0x80000000_i64 : 0_i64), 4)
+      k += 1
+    end
+  end
+end
+
+# CodeView's number of an x86_64 register, all of its bits.
+def codeview_register(register : Int32) : Int64
+  return (register < 40 ? 154 + register - 32 : 252 + register - 40).to_i64 if register >= 32
+  return 336_i64 + register.to_i64 - 8_i64 if register >= 8
+  [328_i64, 330_i64, 331_i64, 329_i64, 335_i64, 334_i64, 332_i64, 333_i64][register]
+end
+
+# One record of *kind*, and where it begins.
+pub def codeview_record(w : SectionWriter, kind : Int64, & : SectionWriter -> Nil) : Int64
+  start = w.offset
+  w.put_le(0_i64, 2)
+  w.put_le(kind, 2)
+  yield w
+  pdb_pad4(w)
+  codeview_length(w, start, w.offset - start - 2_i64)
+  start
+end
+
+# A constant or a class variable, whose place the block writes.
+pub def codeview_global(w : SectionWriter, name : String, type : Int64, & : SectionWriter -> Nil) : Int64
+  codeview_record(w, 0x110d_i64) do |record| # S_GDATA32
+    record.put_le(type, 4)
+    yield record
+    codeview_name(record, name)
+  end
+end
+
+# The name a debugger finds a described type by.
+pub def codeview_type_name(w : SectionWriter, name : String, type : Int64) : Int64
+  codeview_record(w, 0x1108_i64) do |record| # S_UDT
+    record.put_le(type, 4)
+    codeview_name(record, name)
+  end
+end

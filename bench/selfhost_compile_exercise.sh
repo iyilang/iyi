@@ -3138,7 +3138,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_module_twice.txt")" = "$(printf 'Array(Int32)\nArray(String)\ntrue\nfalse\nfalse\n4\n8\n{5, "a"}\n{"s", 1}\n6\ns!\n7\ns?\nArray(Int32)\nArray(Int32)\nbelow Array(String)\ntrue\nArray(Int32)\nArray(Array(Int32))\nArray(Int32)\nArray(String)\nArray(Int32) true\nArray(String) false\nArray(Int32)\nArray(String)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_module_twice.txt")" = "$(printf 'Array(Int32)\nArray(String)\ntrue\nfalse\nfalse\n4\n8\n{5, "a"}\n{"s", 1}\n6\ns!\n7\ns?\nArray(Int32)\nArray(Int32)\nbelow Array(String)\ntrue\nArray(Int32)\nArray(Array(Int32))\nArray(Int32)\nArray(String)\nArray(Int32) true\nArray(String) false\nArray(Int32)\nArray(String)\nArray(Int32)\nArray(Symbol)\nArray(String)')" ] \
    && module_twice_port; then
   echo "  compile_module_twice: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_twice.txt" | tr '\n' ' '))"
 else
@@ -6609,18 +6609,18 @@ mutate_compiler_source "a call on a union types one def of a module included twi
   -- check_port_fn module_twice_port
 mutate_compiler_source "a class that extends a module twice asks the last one alone" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        if owner.is_a?(MetaclassType) && !level.is_a?(GenericModuleInstanceType)' \
-  '        if owner.is_a?(MetaclassType)' \
+  '          if level.is_a?(GenericModuleInstanceType)' \
+  '          if false && level.is_a?(GenericModuleInstanceType)' \
   -- check_port_fn module_twice_port
 mutate_compiler_source "what a field's proc answers is the class an alias names, and none below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '          members << remove_alias_if_simple(lookup_type_node(output, current_type))' \
-  '          members << lookup_type_node(output, current_type)' \
+  '          result = remove_alias_if_simple(found)' \
+  '          result = found' \
   -- check_port_fn block_alias_output_port
 mutate_compiler_source "the class object of an alias of a class is refused in a declaration" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '        base = remove_alias_if_simple(named)' \
-  '        base = named' \
+  '      base = remove_alias_if_simple(lookup_type_node(m.name, current_type))' \
+  '      base = lookup_type_node(m.name, current_type)' \
   -- check_port_fn block_alias_output_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
@@ -7205,7 +7205,7 @@ mutate_compiler_source "a macro in an enum writes code" \
   -- check_port_fn enum_macro_members_port
 mutate_compiler_source "a class method of an extended generic module reads no parameter" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          match_owner = extended if extended' \
+  '            match_owner = ArgRestriction.at_holder(level, owner)' \
   '          nil' \
   -- check_port_fn extend_generic_port
 mutate_compiler_source "a module the program extends gives it no functions" \

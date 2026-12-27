@@ -10588,10 +10588,14 @@ pub class MainVisitor < TypeNodeHost
         enter_file_scope(definition)
         match_owner = owner
         match_owner = level if level.is_a?(GenericTraitInstanceType) || level.is_a?(GenericModuleInstanceType)
-        if owner.is_a?(MetaclassType) && !level.is_a?(GenericModuleInstanceType)
-          # A class method of a generic module the class extends reads the module's own parameters.
-          extended = defining.is_a?(GenericModuleType) ? ArgRestriction.extended_instance(owner, defining) : nil
-          match_owner = extended if extended
+        if owner.is_a?(MetaclassType)
+          # A class method of a generic module the class extends reads the module's own parameters: of the one it was found
+          # in, with the arguments of a generic class's instance put in.
+          if level.is_a?(GenericModuleInstanceType)
+            match_owner = ArgRestriction.at_holder(level, owner)
+          elsif defining.is_a?(GenericModuleType) && (extended = ArgRestriction.extended_instance(owner, defining))
+            match_owner = extended
+          end
         end
         # `self` in a restriction is the receiver, not the module or trait instance its def is written in (hosted
         # restrictions.cr 866-869, `context.instantiated_type.instance_type`).
@@ -10610,9 +10614,9 @@ pub class MainVisitor < TypeNodeHost
           if match_owner != owner
             arm = Match.new(match.definition, match.arg_types, owner, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
             arm.kept_bound = match.kept_bound
-            if names = other_include_names(match, level, call_node.super? ? @scope || owner : owner)
+            if names = other_include_names(match, match_owner, call_node.super? ? @scope || owner : owner)
               arm.kept_bound ||= names
-              arm.through = level
+              arm.through = match_owner
             end
           end
           considered << arm if casting

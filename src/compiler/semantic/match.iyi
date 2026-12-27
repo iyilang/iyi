@@ -389,7 +389,7 @@ pub class CallMatch
           node = (named_nodes && k < named_nodes.size) ? named_nodes[k] : nil
           verdict = CallMatch.cast_one(ts, defining, owner, self_type, restriction.as(ASTNode), type, node, free, bound, ambiguous)
           return nil if verdict.nil?
-          if verdict.as(Type).full_name != type.full_name
+          if verdict.as(Type).flow_name != type.flow_name
             type = verdict.as(Type)
             changed = true
           end
@@ -432,7 +432,7 @@ pub class CallMatch
           bound[names[0]] = type
           return type
         end
-        return type if existing.full_name == type.full_name || ts.restrict(type, existing)
+        return type if existing.flow_name == type.flow_name || ts.restrict(type, existing)
         return nil if node.nil?
         return existing if NumericAutocast.accepts?(node, type, existing)
         return nil unless existing.is_a?(UnionType)

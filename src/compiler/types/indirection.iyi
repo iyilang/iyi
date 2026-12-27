@@ -1,7 +1,7 @@
 module compiler/types/indirection
 
 import compiler/semantic/top_level::{AliasType, FileModule, GenericClassType, GenericModuleType, GenericTraitType, LibType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType}
-import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType, TypeQueries, VirtualType}
+import compiler/types/types::{GenericModuleInstanceType, GenericTraitInstanceType, MixedUnionType, NamedTupleInstanceType, TupleInstanceType, TypeQueries, VirtualType}
 import compiler/types/intersect::{TypeIntersect}
 
 # Port of the hosted remove_indirection (src/compiler/iyi/types.cr). Each class
@@ -25,6 +25,14 @@ import compiler/types/intersect::{TypeIntersect}
 # aliased type. Every alias the port models names one (`process_value` resolves
 # it), so the flag never clears here.
 pub class TypeIndirection
+  # Whether a value of one type is kept as one of the other is. Two tuples that print alike may differ in whether a member
+  # stands for its hierarchy, and a union keeps the type id of the one it holds: the value is then stored as the other.
+  def self.one_form?(type : Type, other : Type) : Bool
+    return false unless type.full_name == other.full_name
+    return true unless type.is_a?(TupleInstanceType) || type.is_a?(NamedTupleInstanceType) || type.is_a?(MixedUnionType)
+    type.flow_name == other.flow_name
+  end
+
   def self.remove_indirection(type : Type) : Type
     if type.is_a?(AliasType)
       return remove_indirection(type.as(AliasType).process_value)
@@ -105,7 +113,7 @@ pub class TypeIndirection
     decided : Bool? = nil
     if filtered.nil?
       decided = false
-    elsif filtered.as(Type).full_name == ot.full_name
+    elsif filtered.as(Type).flow_name == ot.flow_name
       decided = true
     end
     answers[tested.object_id] = decided.nil? ? -1 : (decided ? 1 : 0)

@@ -2376,9 +2376,10 @@ pub def headed_byte(low : Lowerer, t : Type) : Value
 end
 
 # The global `@"<name>:headed"`, an internal constant, created on first use with no initialiser.
+# One for each type that has an id of its own, so by the name an id is kept under (LowerTypeIds#id_key).
 # `define_headed_bytes` writes the census byte once every def is lowered.
 pub def headed_global(low : Lowerer, t : Type) : Global
-  name = "#{t.full_name}:headed"
+  name = "#{t.flow_name}:headed"
   existing = low.module.get_global?(name)
   return existing.as(Global) unless existing.nil?
   made = low.module.add_global(name, low.module.types.int8)

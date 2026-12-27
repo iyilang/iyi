@@ -1,2 +1,0 @@
-module lone_save
-puts "42"

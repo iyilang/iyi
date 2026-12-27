@@ -5,10 +5,11 @@
 ### Changed
 
 - **Looking for an ASCII character in a string compares bytes.**
-  `String#index`, `split` and `starts_with?` built the `Char` as a string
-  and ran a second loop at every byte; a loop of `split(',')`, `join` and
-  `index` runs 23% fewer instructions and 17% fewer cycles (self-hosted,
-  AArch64, `--release`) (@jwaldrip).
+  `String#index` and `split` built the `Char` as a string and ran a second
+  loop over it at every byte. A one-byte search now compares bytes, for a
+  `String` needle too; a loop of `split(',')`, `join` and `index` runs 19%
+  fewer instructions and 18% fewer cycles (self-hosted, AArch64,
+  `--release`) (@jwaldrip).
 - **A loop that reads and writes one array element computes its address once,
   inside each access, on AArch64.** A getelementptr folded into its load or
   store only when one instruction read it, so `values[i] &+ 1` kept a
@@ -34479,7 +34480,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,264-line library and nothing else. Every other
+  written against iyi's own 38,244-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

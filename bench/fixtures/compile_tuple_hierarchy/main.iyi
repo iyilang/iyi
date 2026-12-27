@@ -164,3 +164,34 @@ end
   else                           puts "neither"
   end
 end
+
+# A list, or an object, of each beside one of a third class: the type is asked of the object as the program runs, and none is nil.
+class Leaf < Named
+end
+
+class Boxed(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+end
+
+def any(k : Int32) : Named
+  k == 0 ? Leaf.new : Named.new
+end
+
+def beside(k : Int32) : Nil
+  above = Boxed.new({any(k), 1})
+  alone = Boxed.new({Named.new, 2})
+  third = k > 5 ? above : Boxed.new({Leaf.new, 3})
+  puts third.v[1], third.is_a?(Boxed(Tuple(Named, Int32))), alone.v[1]
+  more = [{any(k), 1}]
+  exact = [{Named.new, 2}]
+  other = k > 5 ? more : [{Leaf.new, 3}]
+  puts other[0][1], other.nil?, exact[0][1]
+  perhaps = k > 5 ? above : nil
+  puts perhaps.nil?, perhaps ? perhaps.v[1] : 0
+end
+
+beside(0)
+beside(8)

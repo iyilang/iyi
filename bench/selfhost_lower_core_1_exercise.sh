@@ -396,9 +396,9 @@ instance_sizeof_run_check() {
   echo "decisive: the mutated program prints $(tr -d '\r\n' < "$WORK/sizeof-mut.out"), hosted $(tr -d '\r\n' < "$WORK/sizeof-host.out")"
   return 1
 }
-prove_mutation "an instance_sizeof of a typeof operand is measured without the header word" "$REPO/src/compiler/lower/lower.iyi" \
-  '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type)' \
-  '  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type) + 1_i64' -- instance_sizeof_run_check || status=1
+prove_mutation "an instance_sizeof of a typeof operand is measured without the header word" "$REPO/src/compiler/lower/layouts.iyi" \
+  '    return measure.instance_align? ? typer.align_of(held).to_i64 : typer.size_of(held)' \
+  '    return measure.instance_align? ? typer.align_of(held).to_i64 : typer.size_of(held) + 1_i64' -- instance_sizeof_run_check || status=1
 
 # pointerof of a call is hosted's error, and the port's typing says the same sentence (a lowering driver does not read it,
 # so the compile tool is the one asked): hosted refuses pointerof_call_refused, and so does compile_native.

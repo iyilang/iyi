@@ -58,7 +58,8 @@ build looks its functions up after the passes. `bench/native_code_cache_exercise
 
 What the up-to-date check goes by (`compiler/command/build_inputs.iyi`) is each file's bytes, and for a file of the program's
 own that nothing but the parser read, its code: the lexer notes where the comments begin, the record holds their lines and
-columns and a digest of the text without their words (`SourceCode`), and a file with other words there is the same program.
+columns and a digest of the code without their words (`SourceCode`), and a file with other words there, or with other
+comments and blank lines after its last line of code, is the same program.
 The environment counts but for what a shell or a terminal says of itself (`SESSION`), unless a macro asked for it.
 `iyi run` keeps its program in the cache under the same rules (`ran-…`, one for each directory and command line without the
 program's own arguments). `bench/up_to_date_typed.sh` holds the check, and `bench/selfhost_parse_ahead_exercise.sh` that no tree depends on a comment.

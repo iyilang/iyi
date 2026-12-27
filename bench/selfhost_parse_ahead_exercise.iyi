@@ -150,13 +150,18 @@ def ask_codes : Nil
   text = "module app # one\n\nx = 1 # a\ny = 2\n# last\n"
   Parser.marks_comments = true
   stamp = SourceCode.stamp(text, marks_of("codes.iyi", text, [] of String)) || ""
-  same = ["module app #\n\nx = 1 # é #<\ny = 2\n#", "module app # one\n\nx = 1 # a\ny = 2\n# last\n"]
+  # Comments and blank lines after the code move nothing.
+  same = [
+    "module app #\n\nx = 1 # é #<\ny = 2\n#", "module app # one\n\nx = 1 # a\ny = 2\n# last\n",
+    text.gsub("# last\n", ""), text.gsub("# last\n", "# last"), text + "# more\n", text + "\n\n  # indented\n\t\r\n",
+  ]
   same[0] += "\n"
   same.each { |other| print "differs: #{other.inspect} is said to be other code\n" unless SourceCode.same?(other, stamp) }
   others = [
     text.gsub("x = 1", "x = 2"), text.gsub("y = 2", "y = 2 # b"), text.gsub(" # a", ""), text.gsub(" # a", "  # a"),
-    text.gsub("\n\n", "\n"), text.gsub("y = 2", "\ny = 2"), text.gsub("# last\n", ""), text.gsub("# last\n", "# last"),
-    text.gsub("# a", "#<loc:\"b.iyi\",7,1>"), text.gsub("# a", "# \u0000"), text.gsub("# a", "# {% a"), text.gsub("# a", "# " + String.new([0xff_u8])), text + "# more\n", "",
+    text.gsub("\n\n", "\n"), text.gsub("y = 2", "\ny = 2"),
+    text.gsub("# a", "#<loc:\"b.iyi\",7,1>"), text.gsub("# a", "# \u0000"), text.gsub("# a", "# {% a"), text.gsub("# a", "# " + String.new([0xff_u8])), "",
+    text + "y = 3\n", text + "# {% a %}\n", text + "#<loc:\"b.iyi\",7,1>\n", text + "# \u0000\n",
   ]
   others.each { |other| print "differs: #{other.inspect} is said to be the same code\n" if SourceCode.same?(other, stamp) }
   # What names the file to who reads its first line is no comment there.

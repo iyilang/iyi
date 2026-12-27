@@ -59,5 +59,32 @@ puts "u64 #{d.asked} #{d.wrong}"
 e = Runs(Float64).new
 e.all { |i| i * 1.5 }
 puts "f64 #{e.asked} #{e.wrong}"
+
+# Runs of a length the source says, up to the longest one that is copied without turns and a little past it.
+def known(block : Pointer(T), told : Pointer(T), &) : Int32 forall T
+  wrong = 0
+  {% for n in [4, 7, 8, 9, 31, 32, 33, 64, 65, 100, 127, 128, 129, 255, 256, 257, 300] %}
+    size = {{n}}
+    [{0, 330}, {330, 0}, {0, 1}, {1, 0}, {0, size}, {size, 0}, {3, 2 + size}].each do |(from, to)|
+      8.times do |shift|
+        700.times do |i|
+          block[i] = yield i
+          told[i] = block[i]
+        end
+        (block + to).copy_from(block + from + shift, {{n}})
+        k = 0
+        while k < size
+          told[to + k] = told[from + shift + k]
+          k += 1
+        end
+        700.times { |i| wrong += 1 if block[i] != told[i] }
+      end
+    end
+  {% end %}
+  wrong
+end
+
+puts "known u8 #{known(Pointer(UInt8).malloc(700), Pointer(UInt8).malloc(700)) { |i| (i &* 7 &+ 3).unsafe_to_u8 }}"
+puts "known i16 #{known(Pointer(Int16).malloc(700), Pointer(Int16).malloc(700)) { |i| (i &* 777).unsafe_to_i16 }}"
 long = "0123456789abcdef" * 200000
 puts (long + "x" + long).bytesize, (long + "y").hash == (long + "y").hash

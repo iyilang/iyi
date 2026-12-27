@@ -287,6 +287,24 @@ def branch_cases(enabled : Bool) : Nil
   require_contract(near.target == (enabled ? 4 : 2), "thread target")
   require_contract(busy.target == 3, "thread past work")
 
+  # So does the branch of a loop of one block that goes round through a jump.
+  fn = MFunction.new("thread_back")
+  k = 0
+  while k < 3
+    fn.blocks << MBlock.new(k, "b#{k}")
+    k = k + 1
+  end
+  again = ins(MOp::Bcond)
+  again.target = 2
+  fn.blocks[0].insts << ins(MOp::Mov)
+  fn.blocks[0].insts << again
+  fn.blocks[1].insts << ins(MOp::Mov)
+  jump = ins(MOp::B)
+  jump.target = 0
+  fn.blocks[2].insts << jump
+  elide_fallthrough(fn)
+  require_contract(again.target == (enabled ? 0 : 2), "thread back to its own block")
+
   # The branch does not go to the block after the jump block: it is left alone.
   fn = MFunction.new("skip_far")
   blocks = [] of MBlock
@@ -1093,6 +1111,10 @@ prove_clean_mutation "thread: a branch to a jump stops at it" \
   src/compiler/native/mir_clean.iyi \
   '      inst.target = over.insts[0].target # thread-jump' \
   '      nil # thread-jump' contract
+prove_clean_mutation "thread: a loop of one block goes round through a jump" \
+  src/compiler/native/mir_clean.iyi \
+  '      next if over.insts[0].target == block.index && block.insts.size == 1' \
+  '      next if over.insts[0].target == block.index' contract
 prove_clean_mutation "thread: a branch goes past a block that does more than jump" \
   src/compiler/native/mir_clean.iyi \
   '      next unless over.insts.size == 1 && is_role?(fn.isa, over.insts[0], Role::Branch) && over.funclet' \

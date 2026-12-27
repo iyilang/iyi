@@ -252,6 +252,7 @@ ALIKE = {
     "tag-loop": "cost: later passes know a loop by the test at its head",
     "idiom-aligned": "cost: either way copies right",
     "idiom-called": "cost: either way copies right",
+    "idiom-written-out": "cost: either way copies right",
     "thread-copied": "cost: a call copied to two ways runs on one of them",
     "thread-run-copied": "cost: a call copied to two ways runs on one of them",
     "thread-jump": "cost: a jump to a jump",

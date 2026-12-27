@@ -356,6 +356,9 @@
   more.** What a proc or a kept block assigned it stayed in the closure, and
   the def read nil. After a loop whose body never runs it was refused: "the
   value of 'c' cannot be typed".
+- **The compiler says so when it has made a local's place too small.** It is
+  its own fault, and the program would have gone on with a wrong value; now
+  the error names the local and asks for the program.
 - **`getter if : Int32` compiles with the self-hosted compiler.** A declared
   name could not be `if`, `unless`, `while`, `until` or `case`, in `getter`,
   `property`, `record` or a macro's arguments: "unexpected token ':'".

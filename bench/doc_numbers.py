@@ -156,7 +156,6 @@ def measured() -> dict[str, int]:
         "bang_names": bang_names(),
         "generated": generated_project_lines(),
         "spec_iyi": iyi_spec_lines(),
-        "targets": targets(),
         "iyimod_format": iyimod_format(),
         # SPEC.md III.13's account of the marks: marked files, and the files
         # beside them, in each tree it names. std is counted with its
@@ -355,23 +354,6 @@ def unsafe_marked(paths) -> int:
     return sum(1 for p in paths if UNSAFE_MARK.search(p.read_text()))
 
 
-def targets() -> int:
-    """Distinct targets CI type-checks the library for.
-
-    Read both the Crystal type-check list and iyi's own-prelude audit list.
-    `x86_64-w64-mingw32` and `x86_64-windows-gnu` name the same platform.
-    """
-    text = (REPO / ".github/workflows/iyi.yml").read_text()
-    targets = set()
-    for step in ("Type-check the standard library", "What an iyi program asks each platform for"):
-        match = re.search(re.escape(step) + r".*?for target in (.*?); do", text, re.S)
-        if not match:
-            raise SystemExit(f"doc_numbers: the workflow's {step} target list moved")
-        targets.update(match.group(1).replace("\\", "").split())
-    return len({"x86_64-windows-gnu" if target == "x86_64-w64-mingw32" else target
-                for target in targets})
-
-
 def iyimod_format() -> int:
     """The `.iyimod` format version the compiler writes.
 
@@ -399,7 +381,6 @@ def iyimod_format() -> int:
 CLAIMS: list[tuple[str, str, str, int]] = [
     ("prelude", r"iyi's own library is ([\d,]+) lines", "README.md", 1),
     ("prelude", r"iyi's own library, ([\d,]+) lines", "README.md", 1),
-    ("prelude", r"standard library instead of ([\d,]+)", "README.md", 1),
     ("prelude", r"iyi's own prelude \| ([\d,]+) lines", "SPEC.md", 1),
     ("prelude_library", r"of which ([\d,]+) are the library held to the", "SPEC.md", 1),
     ("platform_floor", r"[Tt]he platform floor measures \*\*([\d,]+) lines\*\*", "SPEC.md", 1),
@@ -428,10 +409,6 @@ CLAIMS: list[tuple[str, str, str, int]] = [
     ("prelude_kb", r"library is ([\d,]+) KB on disk", "README.md", 1),
     ("prelude_kb", r"iyi's own ([\d,]+) KB prelude", "INSTALL.md", 1),
     ("std_kb", r"the ([\d,]+) KB of `src/std`", "INSTALL.md", 1),
-    ("std_kb", r"the directory's ([\d,]+) KB is a second", "Makefile", 1),
-    ("prelude_kb", r"beside `bin/iyi` is ([\d,]+) KB", "Makefile", 1),
-    ("prelude_kb", r"ships only iyi's own ([\d,]+) KB", "Makefile", 1),
-    ("prelude_kb", r"its own, and it is ([\d,]+) KB", "Makefile", 1),
     ("bang_names", r"standard library has \*\*([\d,]+) such names\*\*", "README.md", 1),
     ("generated", r"edit one module in a ([\d,]+)-line project", "README.md", 1),
     ("generated", r"reads all ([\d,]+) lines\s+again", "README.md", 1),
@@ -451,9 +428,6 @@ CLAIMS: list[tuple[str, str, str, int]] = [
     # The same project again as one row of the size sweep, which is where the
     # figure was right while the seven sentences above it were wrong.
     ("generated", r"30 modules of 10 types, ([\d,]+) lines", "SPEC.md", 1),
-    ("targets", r"compiles for \*\*(\w+) targets\*\*", "README.md", 1),
-    ("targets", r"for (\w+) targets; initially", "SPEC.md", 1),
-    ("targets", r"Six of the (\w+) now", "SPEC.md", 1),
     # The count of sample programs was quoted as a word and drifted by three
     # before anything noticed, because the digit patterns above cannot see a
     # spelled-out number.

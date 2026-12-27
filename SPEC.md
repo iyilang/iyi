@@ -4,10 +4,10 @@
 Performance, and Efficiency.** This document is the design under that sentence:
 one rule — a module is compiled against its dependencies' declarations, never
 their bodies — and what every other part of a language has to become for it to
-hold. iyi is compatible with Crystal — the same compiler builds `.cr` files and
-an iyi program can require a shard — and it is its own language, because the
-rules below are ones Crystal does not have and cannot have. The compiler being
-built on Crystal's is a fact about provenance rather than about the language.
+hold. iyi began as a fork of Crystal and is its own language, because the rules
+below are ones Crystal does not have and cannot have. The compiler is written in
+iyi, translated from Crystal's: a fact about provenance rather than about the
+language.
 
 **Status: draft for discussion. Parts of it are built. Each section says which,
 and a heading that does not say so is a heading to distrust.** The current
@@ -24,6 +24,17 @@ Decisions are marked:
 - **SETTLED**: follows from measurement or from a rule already accepted.
 - **PROPOSED**: my recommendation, with reasoning; yours to accept or reject.
 - **OPEN**: genuinely undecided, needs a call.
+
+**What left with 0.23.0.** Up to 0.22.0 the compiler was a Crystal program that
+wrote its code with LLVM. 0.23.0 is written in iyi and writes its own code
+(B.2a), and what only the other one could do is gone from the command line, each
+refused by name: Crystal's sources and library (`--crystal`), `iyi bind` and
+`iyi migrate`, `iyi daemon`, LLVM's output (`--emit asm`, `llvm-ir` and
+`llvm-bc`, `--ll`), `--mcmodel`, the heaps that are not iyi's collector
+(`-Dgc_none`, `-Dgc_boehm`, `-Dheap_partitions`), and x86-64 macOS, MinGW and
+Android as targets. The sections that tell how those were built and measured are
+kept as they were written, with a line that says so where a section is about one
+of them alone. A number measured with one of them is a number of its day.
 
 ---
 
@@ -6733,7 +6744,7 @@ alias; `bench/chaos_exercise.sh` holds a `Unit` under seeds (III.4.17);
 `bench/lsp_session.py` steps 23s and 23u hold the hints, the definition
 in their tooltips, and the hovers on `Unit` and `spawn(in:)`.
 
-#### III.4.19 Heaps per unit: **EXPERIMENTAL — a prototype behind `-Dheap_partitions`, default off**
+#### III.4.19 Heaps per unit: **EXPERIMENTAL — a prototype behind `-Dheap_partitions`, which 0.23.0's compiler refuses**
 
 Every unit allocates in one shared heap today, and a collection marks it
 whole while the program stops. The prototype gives each pool unit
@@ -7067,7 +7078,11 @@ and so is the cycle refusal R-1 asserted and the compiler did not perform.
 Rule 5 is the one with a real cost and no measurement behind it yet, and it is
 the one to be suspicious of.
 
-### III.6 Crystal interoperation: **BUILT as an artifact — `iyi bind`; the `extern module` spelling below is not**
+### III.6 Crystal interoperation: **BUILT as an artifact — `iyi bind`; REMOVED in 0.23.0**
+
+**Read this section as history.** 0.22.0 is the last release that builds
+Crystal's sources, and with them went `--crystal`, `iyi bind`, `iyi tool bind`
+and `iyi migrate`. What follows is how they worked and what they cost.
 
 The question, asked as "how does iyi use a shard without rebuilding it every
 build, the way Gleam uses an Elixir package?"
@@ -9091,10 +9106,10 @@ the floor next — allocate, never free, kept on purpose and documented
 loudly (Appendix B #23) — until GC_DESIGN.md's collector was built,
 gated, and measured against it (`bench/gc_default.py`). Now the owned
 collector is the default: same floor, plus collection. `-Dgc_none`
-selects the bump pointer for a program that wants the last nanosecond
-and accepts unbounded memory; `-Dgc_boehm` restores libgc, the four
-`GC_*` symbols and all, and is the third door, kept so nothing that
-passes it breaks.
+selected the bump pointer for a program that wanted the last nanosecond
+and accepted unbounded memory; `-Dgc_boehm` restored libgc, the four
+`GC_*` symbols and all. Both doors closed with 0.23.0, whose compiler
+refuses them by name: the owned collector is the heap of every program.
 
 #### The collector is not hygiene, it is R-4
 
@@ -10332,7 +10347,7 @@ it in pieces, allocating nothing.
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-108 marked programs of 252, and none of `samples/iyi`'s 28 programs
+108 marked programs of 251, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -11707,7 +11722,7 @@ The other honest limit: codegen's own prelude cost is untouched: 0.7 s of the
 2.2 s build, now the dominant term, and reducing it is the object-code
 section's job, which Crystal's existing `.o` reuse already does part of.
 
-### IV.1d The daemon. The measurement, shipped, and then outlived
+### IV.1d The daemon. The measurement, shipped, outlived, and REMOVED in 0.23.0
 
 **Read this section knowing how it ends.** The daemon was built to hold
 Crystal's 107,719-line prelude analysed between builds, and it did, and then
@@ -14504,8 +14519,8 @@ Named honestly, so nobody mistakes this draft for complete.
     source has to be.
 
 12c. **Portability, moved from compiled to run.** An iyi program compiles
-    for ten targets; initially it was tested on one. Six of the ten now
-    run in CI: x86-64 glibc natively, x86-64 musl in an Alpine container,
+    for ten targets; initially it was tested on one. Then six ran
+    in CI: x86-64 glibc natively, x86-64 musl in an Alpine container,
     aarch64 under emulation, wasm32-wasi under wasmtime, freestanding wasm in
     Node and headless Chrome, and aarch64-darwin natively. The wasm checks
     compare output with the same program's native output.
@@ -14513,6 +14528,9 @@ Named honestly, so nobody mistakes this draft for complete.
     A cross-compile emits the object and prints its link command. Native targets
     use their platform toolchain, WASI uses its C driver, and freestanding wasm
     uses `wasm-ld`. The default collector is part of iyi's runtime.
+
+    Since 0.23.0 the compiler links native programs itself, and three of the
+    ten are gone: arm-linux-gnueabihf, x86-64 macOS and MinGW.
 
     **Windows cost more than that, and what it cost is a lesson about the
     audit.** A Windows runner has the linker and the runtime this workflow was
@@ -15854,6 +15872,13 @@ compiler builds itself, and the result builds itself again to the same
 bytes. The first release cut from that binary is what every later build
 starts from, and the Crystal-hosted compiler is deleted after it, when the
 same fixed point holds on every host iyi runs on.
+
+**Where it stands (27 December 2026).** 0.23.0 is that first release. No
+Crystal and no LLVM is in its packages or asked for by its build, whose rule is
+the Makefile's: a seed builds the compiler, that one builds it again, and a
+package is made only when a third build is the second one's bytes. The seed is
+the release `seed.lock` names, with its checksum. The Crystal-hosted compiler is
+in the repository as the oracle alone (`make hosted=1`), and 0.24.0 deletes it.
 
 **What was decided.** One decision: that iyi becomes a self-hosting project,
 which reverses Appendix B #10. The order it arrives in is part of the

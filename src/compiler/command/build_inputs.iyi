@@ -10,22 +10,26 @@ import std/text
 import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
 import compiler/mod/zip::{ModZip}
 
-# What a source file says to the compiler: its text without its comments. The lexer reads from the left, so a text that is the
-# same up to a comment, has another comment there and goes on the same on the next line is read into the same tokens at the
-# same places, and nothing of a compile that keeps no docs reads a comment.
+# What a source file says to the compiler: its code, without the words of its comments and without what follows its last
+# line of code but blank lines and comments. The lexer reads from the left, so a text that is the same up to a comment, has
+# another comment there and goes on the same on the next line is read into the same tokens at the same places; lines added
+# after the code that hold nothing but comments move no token; and nothing of a compile that keeps no docs reads a comment.
 #
-# The stamp is a digest of the text with each comment cut off after its `#`, and the comments' places: how many lines after
-# the one before, and the column.
+# The stamp is a digest of the code with each comment cut off after its `#`, how many lines the code has, and the places of
+# its comments: how many lines after the one before, and the column.
 pub class SourceCode
-  # The stamp of *text*, whose comments begin at *marks* (Lexer#comment_marks), or nil when it has none to tell apart.
+  # The stamp of *text*, whose comments begin at *marks* (Lexer#comment_marks), or nil when it cannot tell them apart.
   def self.stamp(text : String, marks : Array(Int32)) : String?
-    kept = String::Builder.new(text.bytesize)
+    sorted = marks.sorted
+    code = code_end(text, sorted)
+    kept = String::Builder.new(code)
     places = String::Builder.new
     row = 0
     taken = 0
     lines = 0
     last = -1
-    marks.sorted.each do |mark|
+    sorted.each do |mark|
+      break if mark >= code
       next if mark == last
       # Inside the comment before it: the lexer went back in a way that is not known here.
       return nil if mark < taken
@@ -42,37 +46,113 @@ pub class SourceCode
       places << lines << '.' << mark - row
       lines = 0
     end
-    return nil if places.empty?
-    kept << text[taken, text.bytesize - taken]
-    "#{XXH64.hexdigest(kept.to_s)} #{places}"
+    kept << text[taken, code - taken]
+    count = code == 0 ? 0 : 1
+    at = 0
+    while at < code
+      count += 1 if text.byte_at(at) == 10_u8
+      at += 1
+    end
+    head = "#{XXH64.hexdigest(kept.to_s)} #{count}"
+    places.empty? ? head : "#{head} #{places}"
   end
 
-  # Whether *text* has the code of the text *stamp* was made of, and in the places of its comments comments.
+  # Whether *text* has the code of the text *stamp* was made of, comments in the places of its comments, and after the code
+  # nothing but blank lines and comments.
   def self.same?(text : String, stamp : String) : Bool
-    digest, _, places = stamp.partition(' ')
-    return false if places.empty? || !ModZip.malformed_at(text).nil?
-    kept = String::Builder.new(text.bytesize)
+    digest, _, rest = stamp.partition(' ')
+    counted, _, places = rest.partition(' ')
+    count = counted.to_i?
+    return false if count.nil? || !ModZip.malformed_at(text).nil?
+    code = 0
+    if count > 0
+      from = 0
+      (count - 1).times do
+        from = line_end(text, from) + 1
+        return false if from > text.bytesize
+      end
+      code = line_end(text, from)
+    end
+    kept = String::Builder.new(code)
     row = 0
     taken = 0
-    places.split(',').each do |place|
-      down, _, column = place.partition('.')
-      lines = down.to_i?
-      at = column.to_i?
-      return false if lines.nil? || at.nil?
-      lines.times do
-        row = line_end(text, row) + 1
-        return false if row > text.bytesize
+    unless places.empty?
+      places.split(',').each do |place|
+        down, _, column = place.partition('.')
+        lines = down.to_i?
+        at = column.to_i?
+        return false if lines.nil? || at.nil?
+        lines.times do
+          row = line_end(text, row) + 1
+          return false if row > text.bytesize
+        end
+        mark = row + at
+        return false unless mark < code
+        stop = line_end(text, row)
+        return false unless mark < stop && text.byte_at(mark) == 35_u8 && comment_at?(text, row, mark, stop)
+        # A NUL ends a comment, and is refused there.
+        return false if text[mark, stop - mark].includes?("\0")
+        kept << text[taken, mark + 1 - taken]
+        taken = stop
       end
-      mark = row + at
-      stop = line_end(text, row)
-      return false unless mark < stop && text.byte_at(mark) == 35_u8 && comment_at?(text, row, mark, stop)
-      # A NUL ends a comment, and is refused there.
-      return false if text[mark, stop - mark].includes?("\0")
-      kept << text[taken, mark + 1 - taken]
-      taken = stop
     end
-    kept << text[taken, text.bytesize - taken]
-    XXH64.hexdigest(kept.to_s) == digest
+    # The line break behind these two is part of them: without it the text is refused.
+    return false if taken < code && code == text.bytesize && (text.byte_at(code - 1) == 92_u8 || text.byte_at(code - 1) == 13_u8)
+    kept << text[taken, code - taken]
+    XXH64.hexdigest(kept.to_s) == digest && comments_alone?(text, count == 0 ? 0 : code + 1)
+  end
+
+  # Where the code of *text* ends: the end of its last line with more on it than spaces and a comment of *marks* (sorted), or
+  # 0 when no line has any.
+  private def self.code_end(text : String, marks : Array(Int32)) : Int32
+    stop = text.bytesize
+    mark = marks.size - 1
+    loop do
+      row = stop
+      while row > 0 && text.byte_at(row - 1) != 10_u8
+        row -= 1
+      end
+      first = first_word(text, row, stop)
+      if first < stop
+        while mark >= 0 && marks[mark] > first
+          mark -= 1
+        end
+        return stop unless mark >= 0 && marks[mark] == first && comment_at?(text, row, first, stop)
+      end
+      return 0 if row == 0
+      stop = row - 1
+    end
+  end
+
+  # Whether every line of *text* from *from* on is blank or one comment, read as the lexer would.
+  private def self.comments_alone?(text : String, from : Int32) : Bool
+    row = from
+    while row < text.bytesize
+      stop = line_end(text, row)
+      first = first_word(text, row, stop)
+      if first < stop
+        return false unless text.byte_at(first) == 35_u8 && comment_at?(text, row, first, stop)
+        # A NUL ends a comment, and is refused there.
+        return false if text[first, stop - first].includes?("\0")
+      end
+      row = stop + 1
+    end
+    true
+  end
+
+  # Where the first byte of the line from *row* to *stop* that is no space stands, or *stop*.
+  private def self.first_word(text : String, row : Int32, stop : Int32) : Int32
+    at = row
+    while at < stop && space?(text, at)
+      at += 1
+    end
+    at
+  end
+
+  # A carriage return is one ahead of its line feed alone; anywhere else the lexer refuses it.
+  private def self.space?(text : String, at : Int32) : Bool
+    byte = text.byte_at(at)
+    byte == 32_u8 || byte == 9_u8 || (byte == 13_u8 && at + 1 < text.bytesize && text.byte_at(at + 1) == 10_u8)
   end
 
   # Where the line that *from* is in ends: its line break, or the text's end.

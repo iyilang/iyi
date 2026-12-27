@@ -190,7 +190,7 @@ comments_check() {
   local threads
   read_ahead "$1" 1 --codes || return 1
   grep '^differs' "$WORK/run.out" && return 1
-  grep -q '^asked 18 texts' "$WORK/run.out" || { cat "$WORK/run.out"; return 1; }
+  grep -q '^asked 27 texts' "$WORK/run.out" || { cat "$WORK/run.out"; return 1; }
   for threads in 1 8; do
     read_ahead "$1" "$threads" --comments "$(native_path "$WORK/hashes.iyi")" src/iyi/*.iyi || return 1
     grep '^differs' "$WORK/run.out" && return 1
@@ -257,6 +257,14 @@ proof "bytes that are no characters are words of a comment" "$INPUTS" \
   ' || !ModZip.malformed_at(text).nil?' '' -- mutant_check comments_check "$MUTANT"
 proof "the code around the comments is not compared" "$INPUTS" \
   '    XXH64.hexdigest(kept.to_s) == digest' '    true' -- mutant_check comments_check "$MUTANT"
+proof "what follows the code is not read" "$INPUTS" \
+  $'        return false unless text.byte_at(first) == 35_u8 && comment_at?(text, row, first, stop)\n' '' -- mutant_check comments_check "$MUTANT"
+proof "a NUL is a word of a comment after the code" "$INPUTS" \
+  $'        return false if text[first, stop - first].includes?("\\0")\n' '' -- mutant_check comments_check "$MUTANT"
+proof "a carriage return alone is a blank" "$INPUTS" \
+  '(byte == 13_u8 && at + 1 < text.bytesize && text.byte_at(at + 1) == 10_u8)' 'byte == 13_u8' -- mutant_check comments_check "$MUTANT"
+proof "a line may lose the end it needs" "$INPUTS" \
+  '    return false if taken < code && code == text.bytesize &&' '    return false if false &&' -- mutant_check comments_check "$MUTANT"
 proof "a refused piece ends its worker" "$AHEAD" \
   $'    group do |g|\n      task = g.spawn { piece.parse }\n      task.value\n    end' '    piece.parse' -- mutant_check refused_check "$MUTANT"
 

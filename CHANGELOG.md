@@ -609,7 +609,9 @@
   build or check a program again.** What says that a program is up to date
   goes by the code of the program's own files: a comment that changed where
   it stands leaves the output as it was, in 12 ms for hello world and 30 for
-  a web app. A comment added or taken away still builds, and so
+  a web app. Comments and blank lines added or taken away after a file's
+  last line of code build nothing either: no line of the program moves. A
+  comment added or taken away above code still builds, and so
   does any change to a file a macro reads. A `cd` or another terminal
   window builds nothing again either: what a shell and a terminal say of
   themselves in the environment counts where a macro asks for it.

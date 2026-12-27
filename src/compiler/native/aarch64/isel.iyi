@@ -3646,7 +3646,9 @@ class Isel
       emit(m)
     end
     body = mop(MOp::InlineAsm)
-    body.asm = AsmBody.new(template, outs.size, uses.size, @syms, @darwin, texts, bits)
+    statement = AsmBody.new(template, outs.size, uses.size, @syms, @darwin, texts, bits)
+    statement.quiet = !aux.side_effects && !aux.unwind && !clobbers.any? { |item| item.includes?("memory") }
+    body.asm = statement
     defs.each do |d|
       body.defs << d
     end

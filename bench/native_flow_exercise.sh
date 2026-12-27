@@ -141,6 +141,9 @@ if runs_code; then
   prove_mutation 'selector: a field of a global is written at its first' src/compiler/native/amd64/isel.iyi \
     'direct[0], direct[1] + flat[k][0], lt)' 'direct[0], flat[k][0], lt)' \
     -- changes_a_function native_cg float || fail "the floats' code does not see a global's field written"
+  prove_mutation 'selector: what an asm statement writes over is not said' src/compiler/native/amd64/isel.iyi \
+    '    clobbered.each { |d| defs << d }' '    nil' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a statement's registers"
   prove_mutation 'selector: a magnitude has its sign' src/compiler/native/amd64/isel.iyi \
     'sign ? 6_i64 : 2_i64' '6_i64' \
     -- changes_a_function native_cg float || fail "the floats' code does not see a sign"

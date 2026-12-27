@@ -17,7 +17,23 @@ import native_code_flow as code
 HEADER, OUTSIDE = code.HEADER + """%F = type { double, float, [5 x double], [6 x float] }
 @shared = internal global %F zeroinitializer, align 8
 """, code.OUTSIDE
-for_target, sources = code.for_target, code.sources
+sources = code.sources
+# Two statements of the processor's own: one that rounds down, and one that adds one and writes over registers beside.
+STATEMENTS = {
+    "roundsd $$9, $1, $0": "frintm ${0:d}, ${1:d}",
+    '"=x,x"': '"=w,w"',
+    "movq $$7, %rbx\\0Amovq $$9, %rdx\\0Amovq %rbx, %xmm2\\0Amovq %rdx, %xmm5\\0Aaddq $$1, %rax": "mov x19, #7\\0Amov x2, #9\\0Afmov d2, x19\\0Afmov d5, x2\\0Aadd x0, x0, #1",
+    '"={rax},{rax},~{rbx},~{rdx},~{xmm2},~{xmm5}"': '"={x0},{x0},~{x19},~{x2},~{d2},~{d5}"',
+}
+
+
+def for_target(text, target):
+    if target in ("arm", "darwin"):
+        for intel, arm in STATEMENTS.items():
+            text = text.replace(intel, arm)
+    return code.for_target(text, target)
+
+
 ORDERS = ["oeq", "ogt", "oge", "olt", "ole", "one", "ord", "ueq", "ugt", "uge", "ult", "ule", "une", "uno"]
 WIDE = {"double": (52, 1023, 64), "float": (23, 127, 32)}  # bits of the fraction, the exponent of 1.0, bits of the whole
 
@@ -30,6 +46,9 @@ def spelled(kind, number):
             return f"0x{(number >> 31) << 63 | 0x7ff << 52 | (number & 0x7fffff) << 29:016X}"
         number = struct.unpack("<Q", struct.pack("<d", value))[0]
     return f"0x{number:016X}"
+
+
+ROUND, _, WRITE_OVER, WRITTEN = STATEMENTS
 
 
 class FloatFunction(code.Function):
@@ -93,7 +112,9 @@ class FloatFunction(code.Function):
             return self.make(f"intrinsic llvm.fabs.f{WIDE[kind][2]}({kind} {self.fp(kind, depth - 1)})")
         if roll < .915:
             return self.make(f"load {kind}, ptr {self.place(kind)}, align {WIDE[kind][2] // 8}")
-        if roll < .925:
+        if roll < .935 and kind == "double":
+            return self.pin(kind, self.make(f'call double (double) asm "{ROUND}", "=x,x"(double {self.fp(kind, depth - 1)})'))
+        if roll < .94:
             return self.make(f"intrinsic llvm.copysign.f{WIDE[kind][2]}({kind} {self.fp(kind, depth - 1)}, {kind} {self.fp(kind, depth - 1)})")
         if roll < .955:
             return self.make(f"fneg {kind} {self.fp(kind, depth - 1)}")
@@ -217,6 +238,9 @@ class FloatFunction(code.Function):
             self.emit(f"store {kind} {self.fp(kind, 2)}, ptr {self.place(kind)}, align {WIDE[kind][2] // 8}")
         elif roll < .6:
             self.called()
+        elif roll < .62:
+            made = self.make(f'call i64 (i64) asm "{WRITE_OVER}", {WRITTEN}(i64 {self.integer(64, 1)})')
+            self.emit(f"store i64 {made}, ptr {self.slot('i64')}, align 8")
         elif roll < .7:
             self.carried()
         elif roll < .8:

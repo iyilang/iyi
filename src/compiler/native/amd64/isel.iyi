@@ -4730,7 +4730,9 @@ class X64Isel
       k = k + 1
     end
     body = xop(XOp::InlineAsm)
-    body.asm = AsmBody.new(aux.template, outs.size, uses.size, @syms, false, texts, bits)
+    statement = AsmBody.new(aux.template, outs.size, uses.size, @syms, false, texts, bits)
+    statement.quiet = !aux.side_effects && !aux.unwind && !clobbers.any? { |item| item.includes?("memory") } # asm-quiet
+    body.asm = statement
     defs.each do |d|
       body.defs << d
     end

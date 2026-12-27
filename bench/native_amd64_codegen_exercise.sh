@@ -698,6 +698,20 @@ sys.exit(1 if wrong else 0)
 PY
 }
 
+# check_quiet_asm DRV: a float that lives over an asm statement goes to the frame where the statement touches memory or has an effect of its
+# own, and stays in its register where it writes its output alone.
+check_quiet_asm() {
+  local drv=$1 fn want got rc=0
+  for fn in quiet:0 loud:1 effect:1; do
+    want=${fn#*:} fn=${fn%:*}
+    "$drv" mir "$(native_path "$XFIX/quiet_asm.ir")" "$fn" >"$WORK/s.quiet.txt" 2>&1 && grep -q "^function $fn" "$WORK/s.quiet.txt" || { cat "$WORK/s.quiet.txt"; return 124; }
+    got=$(grep -c 'StoreFrame' "$WORK/s.quiet.txt")
+    echo "$fn: $got stores into the frame"
+    [ $((got > 0)) -eq "$want" ] || rc=1
+  done
+  return "$rc"
+}
+
 # check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
 # a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and
 # sub, an xchg for each exchange and each seq_cst store, an mfence for each seq_cst fence, and no cmpxchg or xadd
@@ -1111,6 +1125,8 @@ if [ "$runs" -eq 1 ]; then
   echo "== 8d. an instruction that writes the low part of an xmm register finds the register cleared"
   check_partial_write "$DRV" || fail "a partial write waits for what its register held"
 
+  check_quiet_asm "$DRV" || fail "what lives over an asm statement is in the wrong place"
+
   echo "== 9. differential run: generated programs print what the Python reference computed"
   SEEDS="1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765 10946 17711 28657 46368 75025"
   generated=0
@@ -1462,6 +1478,14 @@ prove_mutation "partial writes: a statement's register is cleared though it read
   ' && !inst.uses.any? { |u| u.reg == inst.defs[0].reg }' \
   '' \
   check_partial_write
+prove_mutation "asm: every statement is taken for a call" "$ISEL" \
+  '    statement.quiet = !aux.side_effects' \
+  '    statement.quiet = false && !aux.side_effects' \
+  check_quiet_asm
+prove_mutation "asm: a statement that touches memory is taken for none" "$ISEL" \
+  ' && !clobbers.any? { |item| item.includes?("memory") }' \
+  '' \
+  check_quiet_asm
 prove_mutation "switch search: the lower half is taken on greater, not on less" "$ISEL" \
   '    branch_if(cc_l, below.index)' \
   '    branch_if(cc_g, below.index)' \

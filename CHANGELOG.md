@@ -19,8 +19,13 @@
   ahead of `to_i`. The compares are now branched on themselves.
 - **A float constant is read from memory where it is used** in `--release`
   builds, instead of being built in a general register at every use, and on
-  x86-64 a float kept in the frame is an operand of its operation. With the
-  changes above iyi-metric's Noise runs 12% fewer instructions.
+  x86-64 a float kept in the frame is an operand of its operation.
+- **Rounding a float down leaves the others in their registers.** On x86-64
+  `floor` and `ceil` are an asm statement, and the self-hosted compiler took
+  any for a call: every float that lived over one was kept in memory. One with
+  no effect but its output is now an instruction like another. iyi-metric's
+  Noise takes 0.15 s where it took 0.23 s, with the changes above
+  (`--release`; 0.14 s with 0.22.0).
 - **An interpolation copies each piece into its string once.** `"a#{b}c"`
   made a new string for every piece it appended, and `String::Builder#<<`
   wrote an integer through a string of its own. A loop that builds strings

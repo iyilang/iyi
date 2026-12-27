@@ -197,6 +197,9 @@ pub class AsmBody
   getter macho : Bool
   getter texts : Array(String)
   getter bits : Array(Int32)
+  # Whether it does no more than write its outputs and the registers it names: it has no side effect and leaves memory alone. The
+  # allocator then takes it for an instruction like any other, and for a call where it does more.
+  property quiet : Bool = false
 
   def initialize(@template : String, @outputs : Int32, @inputs : Int32, @syms : Hash(String, Int32), @macho : Bool, @texts : Array(String), @bits : Array(Int32))
   end

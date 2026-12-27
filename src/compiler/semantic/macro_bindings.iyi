@@ -127,7 +127,7 @@ pub class MacroBindings
     reach = reaching_owners(owner)
     written = [] of InstanceVarInitializer
     program.instance_var_initializers.each do |entry|
-      written << entry if entry.name == name && reach.includes?(entry.owner.object_id)
+      written << entry if entry.name.bytesize == name.bytesize && entry.name == name && reach.includes?(entry.owner.object_id)
     end
     return IvarInitial.new(written.empty? ? nil : written[0].value, true) if written.size <= 1
     # Several values written by one type are copied in the order written, so the first is the one hosted finds.

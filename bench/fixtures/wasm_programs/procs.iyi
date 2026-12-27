@@ -56,6 +56,10 @@ wides = [] of -> Wide
 wides << -> { wide(count.to_i64) }
 puts wides[0].call.a
 
+mixed = [5, -> { count += 1; wide(count.to_i64) }, -> { count += 1; "text" }] of Int32 | Proc(Nil)
+mixed.each { |one| one.call if one.is_a?(Proc(Nil)) }
+puts count
+
 answers = [] of -> Int32
 answers << -> { count }
 answers << -> { raise "the last proc has no answer" }

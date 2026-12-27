@@ -1,0 +1,19 @@
+# Two variables 5 GB apart: no code reaches both, and each linker says so (bench/native_arm_linux_exercise.sh).
+module arm_linux_far_data
+
+import std/static_array
+
+class Far
+  @@low : Int64 = 0_i64
+  @@room : StaticArray(Int64, 625000000) = StaticArray(Int64, 625000000).new
+  @@high : Int64 = 0_i64
+
+  def self.sum : Int64
+    @@low = 5_i64
+    @@room[7] = 0_i64
+    @@high = 37_i64
+    @@room[7] + @@low + @@high
+  end
+end
+
+puts Far.sum

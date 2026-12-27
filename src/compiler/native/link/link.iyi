@@ -52,6 +52,7 @@ class LinkConst
   IMM12_MASK         =         0x3ffc00_i64
   IMM26_MASK         =        0x3ffffff_i64
   BRANCH_REACH       =        134217728_i64
+  ADRP_REACH         =      0x100000000_i64
 end
 
 # A link that cannot finish. The message names the symbol, section or object.
@@ -958,8 +959,12 @@ class Linker
         return
       end
       target = addr_of(code) + r.addend
-      imm = (page_of(target) - page_of(p)).unsafe_shr(12_i64)
-      write_num(bytes, off, patch_adrp(read_u32(bytes, off), imm), 4)
+      delta = page_of(target) - page_of(p)
+      if delta < 0_i64 - LinkConst::ADRP_REACH || delta >= LinkConst::ADRP_REACH
+        fail("an address in #{sec.label} is #{delta} bytes away, past the 4 GiB an adrp spans")
+        return
+      end
+      write_num(bytes, off, patch_adrp(read_u32(bytes, off), delta.unsafe_shr(12_i64)), 4)
     elsif kind == RelocKind::A64AddLo12 || kind == RelocKind::A64Ldst8Lo12 || kind == RelocKind::A64Ldst16Lo12 || kind == RelocKind::A64Ldst32Lo12 || kind == RelocKind::A64Ldst64Lo12 || kind == RelocKind::A64Ldst128Lo12
       if code < 0
         fail("#{sec.label} addresses the import #{import_name(code)} with a page offset; it must go through the GOT")

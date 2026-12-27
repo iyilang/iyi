@@ -137,6 +137,9 @@
 
 ### Fixed
 
+- **An arm64 program whose variables lie more than 4 GiB apart is refused
+  (self-hosted compiler).** It was linked with an address cut short, on
+  macOS too, and crashed.
 - **A program for musl keeps what its variables hold (self-hosted
   compiler).** `--target x86_64-linux-musl` wrote a class variable or a
   constant where the collector does not look on musl. A program that

@@ -731,6 +731,10 @@ class ElfExe
         t = @gaddr[ExeConst::G_GOT.to_i32] + @got_slot[(f).to_i32] * 8_i64 + a
       end
       imm = (exe_page(t, 4096_i64) - exe_page(p, 4096_i64)) // 4096_i64
+      unless fits_signed?(imm, 21_i64)
+        fail("#{sec_name} reaches #{name} out of the 4 GiB an adrp spans")
+        return
+      end
       word = exe_get(image, site, 4)
       immlo = imm & 3_i64
       immhi = imm.unsafe_shr(2_i64) & 0x7ffff_i64

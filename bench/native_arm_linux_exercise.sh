@@ -115,6 +115,24 @@ static_roots() {
     { echo "  the variables of a musl program: $said"; return 1; }
 }
 
+# far_data <compiler>: whether it refuses a program whose variables lie farther apart than an address reaches, by a sentence
+# that says so, on Linux and on macOS.
+far_data() {
+  local target
+  for target in "$TARGET" aarch64-darwin; do
+    if "$1" build --target "$target" -o "$WORK_NATIVE/far-data" "$REPO_NATIVE/bench/fixtures/arm_linux_far_data.iyi" > "$WORK/far-data.log" 2>&1; then
+      echo "  $target: a program with two variables 5 GB apart was linked"
+      return 1
+    fi
+    grep -Eq '^Error: .*(reaches ArmLinuxFarData::Far::high out of|bytes away, past) the 4 GiB an adrp spans' "$WORK/far-data.log" || { cat "$WORK/far-data.log"; return 2; }
+  done
+}
+
+broken_far_data() {
+  "$PORT" build -o "$WORK_NATIVE/broken$EXE" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/broken.log" 2>&1 || { cat "$WORK/broken.log"; return 2; }
+  far_data "$WORK/broken$EXE"
+}
+
 broken_roots() {
   "$PORT" build -o "$WORK_NATIVE/broken$EXE" "$REPO_NATIVE/src/compiler/stage1.iyi" > "$WORK/broken.log" 2>&1 || { cat "$WORK/broken.log"; return 2; }
   static_roots "$WORK/broken$EXE"
@@ -155,6 +173,7 @@ PY
     cat "$WORK/log"
     fail 'the refusal does not name the function and the target'
   fi
+  far_data "$PORT" || fail 'variables 5 GB apart are not refused'
   [ "$status" -ne 0 ] || echo '  static images and objects, for gnu and musl, default and --release'
 
   if [ "$HOST_ID" != linux-x86_64 ]; then
@@ -248,6 +267,10 @@ if [ "$status" -eq 0 ]; then
   prove_mutation 'a variable that starts as zero lies in .data, where a musl program looks for no root' "$REPO/src/compiler/native/driver.iyi" \
     '    zero_variable = desc.object_format == ObjFormat::Elf && !g.constant && zero_initializer?(g.initializer) # zero-variables-in-bss' \
     '    zero_variable = false' -- broken_roots || status=1
+  prove_mutation 'the page an adrp names is written without asking whether it reaches' "$REPO/src/compiler/native/link/elf_exe.iyi" \
+    '      unless fits_signed?(imm, 21_i64)' '      if false' -- broken_far_data || status=1
+  prove_mutation 'nor does the macOS linker ask' "$REPO/src/compiler/native/link/link.iyi" \
+    '      if delta < 0_i64 - LinkConst::ADRP_REACH || delta >= LinkConst::ADRP_REACH' '      if false' -- broken_far_data || status=1
 fi
 if [ "$runs" -ne 1 ]; then
   host_limited 'arm64 Linux: the broken copies are run in the job selfhost-linux-arm64'

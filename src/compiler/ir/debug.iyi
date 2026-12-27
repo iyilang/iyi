@@ -61,10 +61,11 @@ pub struct DebugGlobal
 end
 
 pub class DebugInfo
+  getter source : String # the program's own file
   getter types : Array(DebugType) = [] of DebugType
   getter globals : Array(DebugGlobal) = [] of DebugGlobal
 
-  def initialize
+  def initialize(@source : String)
   end
 
   def add_type : Int32

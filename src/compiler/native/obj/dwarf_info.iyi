@@ -211,8 +211,8 @@ pub class DebugSections
     @info.put_le(8_i64, 1) # address size
     entry(Dw::UNIT)
     text("iyi")
-    @info.put_le(4_i64, 2)                         # DW_LANG_C_plus_plus, as hosted's: what a debugger reads `a.b` and `Foo::BAR` by
-    text(files.find { |file| file != "??" } || "") # the program's own file is the first the lowering meets
+    @info.put_le(4_i64, 2) # DW_LANG_C_plus_plus, as hosted's: what a debugger reads `a.b` and `Foo::BAR` by
+    text(debug.source)
     offset("line", line_at)
     address(funcs[first].symbol, addresses ? starts[first] : nil)
     @info.put_le(finish - starts[first], 4)

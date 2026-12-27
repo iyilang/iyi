@@ -130,7 +130,7 @@ def described(work, binary):
     DWARF in the program on Linux and in a `.dwarf` on darwin, CodeView in
     a `.pdb` on Windows."""
     data = b"".join(path.read_bytes() for path in sorted(work.iterdir())
-                    if path.stem == binary and path.suffix not in (".iyi", ".ll"))
+                    if path.is_file() and path.stem == binary and path.suffix not in (".iyi", ".ll"))
     return [name[:-1].decode() for name in NAMED if name in data]
 
 
@@ -176,6 +176,7 @@ def described_steps(dwarf, unit):
     def typed(entry):
         return {child.name: dwarf.spelled(dwarf.type_of(child)) for child in entry.children if child.tag in ("argument", "variable")}
 
+    step("the unit is named by the program's own file", unit.name == str(FEATURES), unit.name)
     kinds = {entry.name: dwarf.fields(entry) for entry in unit.named("function", "tour").direct("variable")}
     said = typed(unit.named("function", "tour"))
     wanted = {"text": "String*", "color": "Color", "point": "Point", "none": "(Int32 | String | Nil)", "beast": "Animal*",

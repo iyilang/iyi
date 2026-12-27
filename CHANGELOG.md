@@ -4,6 +4,24 @@
 
 ### Changed
 
+- **Array appends in a loop are faster on Apple processors.** On AArch64 a
+  lone callee-saved general register is now saved and restored as a pair with
+  `xzr`. With `str` and `ldr`, the append function ran up to 1.6 times as long
+  on an M5 Max (self-hosted): a loop appending to an array now takes 21% fewer
+  cycles, and `map`/`select` loops over 100,000 numbers 32% less time
+  (@jwaldrip).
+- **A loop counter's product with sums on it is a counter of its own in
+  `--release`.** `i &* k &- b &+ c`, with `i` stepping by a constant and
+  `k`, `b` and `c` the same every turn, now steps by `step &* k` instead of
+  multiplying each turn. A loop of divisions of such a value runs 9% fewer
+  instructions and 20% fewer cycles (self-hosted, M5) (@jwaldrip).
+- **A 64-bit `and`, `or` or `xor` in the self-hosted AArch64 back end takes a
+  rotate as its second register.** `eor x0, x1, x2, ror #n` is one
+  instruction where a rotate and an `eor` were two, and each SipHash round
+  of `String#hash` has four. A loop of string hashes runs 11% fewer
+  instructions and cycles (M5, `--release`), about 5% less wall time on an
+  M1. It is never folded beside a value a loop carries, where the fused
+  instruction would double the chain (@jwaldrip).
 - **An error in a program that calls into generic classes no longer has the
   self-hosted compiler type it four times.** A wrong name in a handler of an
   iyi-web program with dependencies was put off, for a generic instance made

@@ -1,0 +1,225 @@
+module compiler/ir/opt/reduce
+
+# Strength reduction of a loop counter's multiplication: `i * k + b + c` in a loop whose counter `i` steps by a constant,
+# with `k`, `b` and `c` the same every turn, is a second counter that steps by `step * k`. Sums and products wrap, so the
+# two stay equal whatever the values are.
+
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/builder::{Builder}
+import compiler/ir/numbering::{ValueInts}
+import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
+import compiler/ir/opt/fold::{canonical, int_value}
+import compiler/ir/opt/edit::{Editor, new_inst, new_phi}
+
+# One counter to step beside `counter`: the last of `spine`, which is the product and each sum or difference on top of it.
+class Reduction
+  getter counter : Inst
+  getter step : Value
+  getter next : Inst
+  getter header : Block
+  getter preheader : Block
+  getter latch : Block
+  getter spine : Array(Inst)
+  # Which operand of each of `spine` does not change while the loop runs. The operand itself is read when the counter is made:
+  # by then it can be another counter, of a loop around this one or before it.
+  getter sides : Array(Int32)
+
+  def initialize(@counter : Inst, @step : Value, @next : Inst, @header : Block, @preheader : Block, @latch : Block, @spine : Array(Inst), @sides : Array(Int32))
+  end
+end
+
+class Reducer
+  def initialize(@mod : Module, @fn : Function, @cfg : Cfg, @dom : DomTree)
+    @places = ValueInts.new
+    @fn.blocks.each_with_index do |block, b|
+      block.insts.each { |inst| @places[inst] = b }
+    end
+    @found = [] of Reduction
+    # The loop looked at, by its header, and for each block the last loop it was found in.
+    @loop = -1
+    @loops = Array(Int32).new(@cfg.size, -1)
+    @du = KeptTables.uses(@fn)
+  end
+
+  # The product, read by `sides[0]`, and the sums and differences on top of it while each reads the one below alone.
+  def chain(product : Inst, side : Int32) : Tuple(Array(Inst), Array(Int32))
+    value = product
+    spine = [product]
+    sides = [side]
+    loop do
+      uses = @du.uses(value)
+      break unless uses.size == 1
+      user = uses[0].user
+      at = @places[user]?
+      break if at.nil? || !inside?(at.as(Int32))
+      break unless (user.op == Op::Add || user.op == Op::Sub) && user.type == value.type
+      index = uses[0].index
+      break if user.op == Op::Sub && index != 0 # reduce-taken-from
+      break unless invariant?(user.args[1 - index])
+      spine << user
+      sides << 1 - index
+      value = user
+    end
+    {spine, sides}
+  end
+
+  def inside?(b : Int32) : Bool
+    @loops[b] == @loop
+  end
+
+  # The blocks of the loop `latch` closes on `header`, or none when one of them calls: a call saves what the loop carries
+  # around it, which costs more than the multiply it would save.
+  def body(header : Int32, latch : Int32) : Array(Int32)
+    @loop = header
+    @loops[header] = header
+    blocks = [header]
+    blocks << latch unless inside?(latch)
+    @loops[latch] = header
+    k = 0
+    while k < blocks.size
+      at = blocks[k]
+      k = k + 1
+      return [] of Int32 if @cfg.block(at).insts.any? { |inst| inst.op == Op::Call || inst.op == Op::Invoke } # reduce-call
+      next if at == header
+      @cfg.preds(at).each do |pred|
+        next if inside?(pred) || !@cfg.reachable?(pred)
+        @loops[pred] = header
+        blocks << pred
+      end
+    end
+    blocks.sorted
+  end
+
+  # A value that does not change while the loop runs.
+  def invariant?(value : Value) : Bool
+    return true unless value.is_a?(Inst)
+    at = @places[value.as(Inst)]?
+    at.nil? || !inside?(at.as(Int32)) # reduce-invariant
+  end
+
+  # A factor worth a counter of its own: a shift already does a power of two, and `-1` is one instruction.
+  def worth?(factor : Value) : Bool
+    known = int_value(factor)
+    return true if known.nil?
+    k = known.as(Int64)
+    k != -1_i64 && (k <= 0_i64 ? k != 0_i64 : k & (k &- 1_i64) != 0_i64)
+  end
+
+  # The step of `phi` when its value from the latch is `phi + step` or `phi - step` for a constant step.
+  def step_of(phi : Inst, next_value : Value) : Value?
+    return nil unless next_value.is_a?(Inst)
+    inst = next_value.as(Inst)
+    args = inst.args
+    if inst.op == Op::Add
+      return args[1] if args[0] == phi && !int_value(args[1]).nil?
+      return args[0] if args[1] == phi && !int_value(args[0]).nil?
+    elsif inst.op == Op::Sub && args[0] == phi
+      by = int_value(args[1])
+      return Builder.new(@mod).const_int(inst.type, canonical(inst.type.bits, 0_i64 &- by.as(Int64))) unless by.nil?
+    end
+    nil
+  end
+
+  def scan(header : Int32) : Nil
+    latch = -1
+    entry = -1
+    @cfg.preds(header).each do |pred|
+      if @dom.dominates?(header, pred)
+        return if latch >= 0
+        latch = pred
+      else
+        return if entry >= 0
+        entry = pred
+      end
+    end
+    return if latch < 0 || entry < 0 || !@cfg.reachable?(entry)
+    before = @cfg.block(entry)
+    return unless before.terminated? && before.terminator.op == Op::Br
+    products = [] of Inst
+    body(header, latch).each do |b|
+      # A product a turn may skip is cheaper left where it is than as a counter stepped every turn.
+      next unless @dom.dominates?(b, latch) # reduce-every-turn
+      @cfg.block(b).insts.each { |inst| products << inst if inst.op == Op::Mul }
+    end
+    return if products.empty?
+    top = @cfg.block(header)
+    last = @cfg.block(latch)
+    taken = 0
+    top.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      next unless phi.type.int? && phi.args.size == 2
+      back = phi.targets[0] == last ? 0 : 1
+      next unless phi.targets[back] == last && phi.targets[1 - back] == before
+      step = step_of(phi, phi.args[back])
+      next if step.nil?
+      products.each do |product|
+        side = product.args[0] == phi ? 1 : 0
+        next unless product.args[1 - side] == phi
+        factor = product.args[side]
+        next unless factor != phi && invariant?(factor) && worth?(factor)
+        # The back end makes a product, or a product and one sum, in one instruction, and a counter costs one too, so
+        # only a longer chain saves anything.
+        spine, sides = chain(product, side)
+        next if spine.size < 3 # reduce-worth
+        # Each new counter is a value the loop holds in a register, so a loop gets two at most.
+        return if taken == 2
+        taken = taken + 1
+        @found << Reduction.new(phi, step.as(Value), phi.args[back].as(Inst), top, before, last, spine, sides)
+      end
+    end
+  end
+
+  def apply : Bool
+    return false if @found.empty?
+    editor = Editor.new(@fn, @du)
+    @found.each do |r|
+      type = r.counter.type
+      from = r.counter.args[r.counter.targets[0] == r.preheader ? 0 : 1]
+      factor = r.spine[0].args[r.sides[0]]
+      start = from
+      r.spine.each_with_index do |inst, k|
+        start = new_inst(inst.op, type, [start, inst.args[r.sides[k]]] of Value) # reduce-link
+        editor.insert_before(r.preheader.terminator, start)
+      end
+      stride = new_inst(Op::Mul, type, [r.step, factor] of Value) # reduce-stride
+      editor.insert_before(r.preheader.terminator, stride)
+      counter = new_phi(type)
+      editor.add_phi(r.header, counter)
+      after = new_inst(Op::Add, type, [counter, stride] of Value)
+      # `next` is in a block of the loop, before at least its terminator.
+      list = @cfg.block(@places[r.next]? || 0).insts
+      editor.insert_before(list[(list.index(r.next) || 0) + 1], after)
+      editor.add_incoming(counter, start, r.preheader)
+      editor.add_incoming(counter, after, r.latch)
+      editor.replace_all_uses(r.spine[r.spine.size - 1], counter)
+      # Each of the others was read by the one above it alone.
+      k = r.spine.size - 1
+      while k >= 0
+        editor.erase(r.spine[k])
+        k = k - 1
+      end
+    end
+    editor.flush
+    true
+  end
+
+  def run : Bool
+    @cfg.rpo.each do |b|
+      latched = false
+      @cfg.preds(b).each { |pred| latched = true if @dom.dominates?(b, pred) }
+      scan(b) if latched
+    end
+    apply
+  end
+end
+
+pub def run_reduce(mod : Module, fn : Function) : Bool
+  return false if fn.declaration? || fn.blocks.size < 2
+  return false unless fn.blocks.any? { |block| block.insts.any? { |inst| inst.op == Op::Mul } }
+  cfg = KeptTables.cfg(fn)
+  dom = KeptTables.dom(fn)
+  Reducer.new(mod, fn, cfg, dom).run
+end

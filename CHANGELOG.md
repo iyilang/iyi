@@ -608,6 +608,13 @@
   `powi`, `fmuladd`, `minimum`, `maximum` and the bit intrinsics of 128 bits
   were refused. `sin`, `exp`, `pow` and their like are calls into libm, as
   before: such a lib says `@[Link("m")]`.
+- **Any object with a `to_unsafe` may be given to C (self-hosted
+  compiler).** An array, an object of a generic class, one of several
+  classes, and one whose `to_unsafe` declares no type were refused as
+  arguments of a `fun`, and every object was as the value of a C struct's
+  field: `stream.next_in = text` stores the text's address. As before, a
+  struct's field does not keep the object alive: hold it for as long as C
+  reads it.
 
 ### Removed
 

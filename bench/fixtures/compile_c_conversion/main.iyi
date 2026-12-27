@@ -1,0 +1,115 @@
+# An object given to C is what its `to_unsafe` returns, as an argument and as the value of a C struct's field: an array, an
+# object of a generic, virtual or union type, one whose `to_unsafe` declares no type, and a struct.
+@[Unsafe("binds C functions and a C struct to convert objects for them")]
+module main
+
+import std/gc::{GC}
+
+lib LibC
+  struct Pair
+    count : Int32
+    text : UInt8*
+    items : Int32*
+    call : Int32 -> Void
+  end
+
+  fun abs(n : Int32) : Int32
+  fun strcmp(a : UInt8*, b : UInt8*) : Int32
+  fun memcmp(a : Void*, b : Void*, n : UInt64) : Int32
+  fun bsearch(key : Void*, base : Void*, n : UInt64, size : UInt64, compare : (Void*, Void*) -> Int32) : Void*
+end
+
+class Held(T)
+  @value : T
+
+  def initialize(@value : T)
+  end
+
+  def to_unsafe
+    @value
+  end
+end
+
+class Shape
+  def to_unsafe
+    -3
+  end
+end
+
+class Square < Shape
+  def to_unsafe
+    -4
+  end
+end
+
+class Other
+  def to_unsafe : Int32
+    -5
+  end
+end
+
+struct Wide
+  def initialize(@a : Int64, @b : Int64, @n : Int32)
+  end
+
+  def to_unsafe
+    @n
+  end
+end
+
+class Counter
+  @@made = 0
+
+  def self.made : Int32
+    @@made
+  end
+
+  def self.next : Shape
+    @@made += 1
+    @@made > 1 ? Square.new : Shape.new
+  end
+end
+
+def zero(n : Int32 = 0) : Int32
+  n
+end
+
+def absolute(x : T) : Int32 forall T
+  LibC.abs(x)
+end
+
+def fill(pair : LibC::Pair*, shape : Shape) : Nil
+  pair.value.count = shape
+end
+
+# Arguments.
+puts LibC.memcmp([1, 2], [1, 2], 8_u64)
+puts LibC.abs(Held.new(-2))
+puts LibC.abs(Counter.next), LibC.abs(Counter.next), Counter.made
+puts LibC.abs(zero > 0 ? Shape.new : Other.new)
+puts LibC.abs(Wide.new(1_i64, 2_i64, -6))
+puts absolute(Square.new), absolute(Held.new(-8))
+
+# A struct's fields.
+pair = LibC::Pair.new
+pair.count = Held.new(11)
+pair.text = "twelve"
+pair.items = [13, 14]
+pair.call = ->(n : Int32) { n + 1 }
+puts pair.count, LibC.strcmp(pair.text, "twelve"), pair.items[1]
+fill(pointerof(pair), Square.new)
+puts pair.count
+fill(pointerof(pair), Shape.new)
+puts pair.count
+pair.count = zero > 0 ? Shape.new : Other.new
+puts pair.count
+puts typeof(pair.text = "fifteen")
+puts LibC.strcmp(LibC::Pair.new(text: "sixteen").text, "sixteen")
+
+# The array only the call holds is there for as long as C reads it.
+found = LibC.bsearch([21], [7, 14, 21], 3_u64, 4_u64, ->(a : Void*, b : Void*) {
+  GC.collect
+  64.times { |n| Array(Int32).new(4, n) }
+  a.as(Int32*).value - b.as(Int32*).value
+})
+puts found.address == 0_u64

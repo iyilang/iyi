@@ -31,3 +31,32 @@ line = String.new(33) do |bytes|
   LibFormat.snprintf(bytes, 34, "%d %.1f %d %.1f %d %.1f %d %.1f %d", -1_i8, 0.5_f32, 255_u8, 1.5, -2_i16, 2.5_f32, 65535_u16, 3.5_f32, true)
 end
 puts line
+
+# An object is what its `to_unsafe` returns, whatever that method declares.
+class Held(T)
+  def initialize(@value : T)
+  end
+
+  def to_unsafe
+    @value
+  end
+end
+
+class Shape
+  def to_unsafe
+    3
+  end
+end
+
+class Square < Shape
+  def to_unsafe
+    4
+  end
+end
+
+shape = Shape.new
+2.times do
+  puts text("%d", shape)
+  shape = Square.new
+end
+puts text("%.1f", Held.new(2.5))

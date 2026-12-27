@@ -412,9 +412,9 @@ class Array(T)
   end
 
   # Sorts this array, and `sorted` is the one that leaves it alone.
-  # Spelled out for who comes from Crystal (SPEC.md III.1.7a): its pair is
-  # `sort!` and `sort`, so a plain `sort` that mutated here would be a known
-  # call with another meaning, and no error. A stable merge
+  # Spelled out for who comes from a language whose pair is `sort!` and
+  # `sort` (SPEC.md III.1.7a): a plain `sort` that mutated here would be a
+  # known call with another meaning, and no error. A stable merge
   # sort over runs of SORT_RUN, equal elements keep their order, and a NaN
   # sorts after every number. A block that changes the array is stopped: the
   # slot of an element taken out holds none.

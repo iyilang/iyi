@@ -143,6 +143,10 @@
 
 ### Fixed
 
+- **A type's own import is kept in its module's artifact (self-hosted
+  compiler).** Read back from an `.iyimod`, a class with
+  `import a/b::{name}` in its body took the module's own `name` instead, or
+  did not compile.
 - **A local not every path sets is nil in the self-hosted compiler too.** One
   a block reads inside a loop, where what the call answers goes to a variable
   whose type grows (`while ...; a = once { puts x.inspect; a ? 2.5 : 1 }`),

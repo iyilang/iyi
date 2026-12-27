@@ -7051,8 +7051,8 @@ mutate_compiler_source "a local an out defines takes any value" \
   -- check_port_fn out_locals_port
 mutate_compiler_source "an out defines a name an earlier branch has" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if @vars[name]? || (unset && unset.includes?(name))' \
-  '    if @vars[name]?' \
+  '    if @vars.written?(name) || (unset && unset.includes?(name))' \
+  '    if @vars.written?(name)' \
   -- check_port_fn out_locals_port
 mutate_compiler_source "a proc that writes an out local has one of its own" \
   "$REPO/src/compiler/semantic/closures.iyi" \

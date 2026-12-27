@@ -5,6 +5,7 @@ import compiler/syntax/ast::{ASTNode, Assign, Block, ClassDef, ClassVar, Def, Ex
 import compiler/parse_ahead::{AheadFile, AheadSite, ParseAhead, SITE_SHARE}
 import compiler/syntax/parser::{Parser}
 import compiler/foundation/location::{Location, LocMark, MacroTexts}
+import compiler/foundation/text_scan::{TextScan}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/engine::{MacroEngine, MacroOrigin}
@@ -268,7 +269,7 @@ pub class SiteTrees
     return nil if kept.nil?
     @@trees.delete(site)
     return nil unless kept.text == text && kept.file == file && kept.locals == locals && kept.origins.size == marks.size
-    return nil if in_type && text.includes?("require")
+    return nil if in_type && TextScan.includes?(text, "require", 2)
     i = 0
     while i < marks.size
       mine = kept.origins[i]

@@ -271,16 +271,23 @@ pub class MathInterpreter
     elsif text.bytesize > 0 && text.byte_at(0) == 43_u8
       start = 1
     end
-    invalid = MathError.new("invalid #{kind_name(kind)}: #{text}")
     if start >= text.bytesize
-      return invalid
+      return invalid_literal(text, kind)
     end
-    magnitude = 0_u128
     beyond = false
     i = start
+    # Eighteen digits are below 2**64, and need no 128-bit division.
+    small = 0_u64
+    while i < text.bytesize && i - start < 18
+      b = text.byte_at(i)
+      return invalid_literal(text, kind) if b < 48_u8 || b > 57_u8
+      small = small * 10_u64 + (b - 48_u8).to_u64
+      i += 1
+    end
+    magnitude = small.to_u128
     while i < text.bytesize
       b = text.byte_at(i)
-      return invalid if b < 48_u8 || b > 57_u8
+      return invalid_literal(text, kind) if b < 48_u8 || b > 57_u8
       digit = (b - 48_u8).to_u128
       unless beyond
         if magnitude > (umax - digit) // 10_u128
@@ -291,9 +298,13 @@ pub class MathInterpreter
       end
       i += 1
     end
-    return invalid if beyond
-    return invalid unless literal_fits(kind, negative, magnitude)
+    return invalid_literal(text, kind) if beyond
+    return invalid_literal(text, kind) unless literal_fits(kind, negative, magnitude)
     from_sign(negative, magnitude, kind)
+  end
+
+  private def self.invalid_literal(text : String, kind : NumberKind) : MathResult
+    MathError.new("invalid #{kind_name(kind)}: #{text}")
   end
 
   def self.quotient(left : MathValue, right : MathValue) : MathResult

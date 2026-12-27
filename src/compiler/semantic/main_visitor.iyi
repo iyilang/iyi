@@ -1278,7 +1278,9 @@ end
 # variable at a loop or at a call with a block (hosted wraps each in a fresh MetaVar there). `start` holds the types the
 # branch's own filter gave its variables.
 pub class RebindFrame
-  # Both nil until a name goes in: most branches rebind nothing and filter nothing.
+  # All nil until a name goes in: most branches rebind nothing and filter nothing. The names are read as a list (LocalTable.place_in),
+  # and a set holds them too from the time they are more than FEW.
+  @few : Array(String)? = nil
   @names : Set(String)? = nil
   @start : LocalTable? = nil
   property all : Bool = false
@@ -1287,10 +1289,19 @@ pub class RebindFrame
   @names_bits : UInt64 = 0_u64
   @start_bits : UInt64 = 0_u64
 
+  FEW = 24
+
   def rebind(name : String) : Nil
+    return nil if assigned?(name)
     @names_bits = @names_bits | LocalTable.name_bit(name)
-    names = @names ||= Set(String).new
-    names.add(name)
+    few = @few ||= [] of String
+    few << name
+    if names = @names
+      names.add(name)
+    elsif few.size > FEW
+      @names = names = Set(String).new
+      few.each { |known| names.add(known) }
+    end
     nil
   end
 
@@ -1317,7 +1328,10 @@ pub class RebindFrame
   # Whether *name* itself was bound anew, not every variable by a loop or a call with a block.
   def assigned?(name : String) : Bool
     return false if (@names_bits & LocalTable.name_bit(name)) == 0_u64
-    (names = @names) ? names.includes?(name) : false
+    if names = @names
+      return names.includes?(name)
+    end
+    (few = @few) ? LocalTable.place_in(few, name) >= 0 : false
   end
 
   # Whether the branch surely neither filtered nor rebound *name*: told from its bit alone.
@@ -15136,9 +15150,12 @@ pub class MainVisitor < TypeNodeHost
     return false if node.obj.nil? || node.args.size != 1 || node.named_args || node.block || node.block_arg
     # Every name but an operator begins with a letter, a `_` or a `[`.
     return false if node.name.empty? || node.name.byte_at(0) >= 65_u8 && node.name.byte_at(0) != 94_u8 && node.name.byte_at(0) != 124_u8
+    return false unless @program.integer_rule
+    # `<`, `=`, `>` and `!` begin comparisons, and no name has three marks.
+    first = node.name.byte_at(0)
+    return false if node.name.bytesize > 2 || (first >= 60_u8 && first <= 62_u8) || first == 33_u8
     case node.name
     when "+", "-", "*", "/", "//", "%", "**", "&+", "&-", "&*", "&", "|", "^"
-      return false unless @program.integer_rule
       loc = node.location
       !loc.nil? && loc.filename.ends_with?(".iyi")
     else

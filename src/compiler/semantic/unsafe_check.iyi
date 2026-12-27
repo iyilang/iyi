@@ -870,12 +870,21 @@ pub class UnsafeCheck < Visitor
     found = written_at(node)
     return nil if found.nil?
     file = found.filename
-    return nil if file.empty? || !file.ends_with?(".iyi")
-    file = canonical(file)
-    return found unless @marked.includes?(file)
-    @used.add(file)
-    nil
+    # The places of one file hold one string, and most operations are in the file of the one before.
+    if file.object_id != @last_file.object_id
+      @last_file = file
+      @last_told = false
+      return nil if file.empty? || !file.ends_with?(".iyi")
+      file = canonical(file)
+      @last_told = !@marked.includes?(file)
+      @used.add(file) unless @last_told
+    end
+    @last_told ? found : nil
   end
+
+  # The file told_place was asked about last, and whether it is one whose operations are told.
+  @last_file : String = ""
+  @last_told : Bool = false
 
   # *reason* is what `iyi fix` writes into the mark.
   def note(node : ASTNode, what : String, hint : String, reason : String) : Nil

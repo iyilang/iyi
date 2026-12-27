@@ -628,10 +628,17 @@ pub class ShareReach
 
   # Hosted ShareReach#std_at?: a file in a directory, or under one, that holds `iyi/prelude.iyi`.
   def std_file?(file : String) : Bool
+    # The places of one file hold one string, and most questions are of the file asked about last.
+    return @last_std if (last = @last_file) && last.object_id == file.object_id
     known = @std_files[file]?
-    return known unless known.nil?
-    @std_files[file] = std_dir?(File.dirname(File.expand_path(file)))
+    known = @std_files[file] = std_dir?(File.dirname(File.expand_path(file))) if known.nil?
+    @last_file = file
+    @last_std = known
+    known
   end
+
+  @last_file : String? = nil
+  @last_std : Bool = false
 
   def std_dir?(dir : String) : Bool
     known = @std_dirs[dir]?

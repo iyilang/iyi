@@ -130,11 +130,18 @@ done:
   ret void
 }
 
-; The object is what the address made here lies in; what it is made of lies outside.
+define internal i32 @below(i32 %v) noinline {
+entry:
+  %r = sub i32 %v, 64
+  ret i32 %r
+}
+
+; The object is what the address made here lies in; what it is made of lies outside. That comes out of a call: made here, it could
+; itself be made behind the collection, of the very number that is looked for.
 define internal void @made_before() noinline {
 entry:
   %n = call i32 () @fresh()
-  %outside = sub i32 %n, 64
+  %outside = call i32 (i32) @below(i32 %n)
   %b = inttoptr i32 %outside to ptr
   %t = call i64 (i32) @turn(i32 %n)
   %p = getelementptr i8, ptr %b, i64 64

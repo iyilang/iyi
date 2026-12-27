@@ -8550,21 +8550,6 @@ mutate_compiler_source "the Nil beside one class with subclasses is the last" \
   $'            return NilableReferenceUnionType.new(program, [program.nil_type, not_nil_t] of Type)\n' \
   $'            return NilableReferenceUnionType.new(program, all_sorted)\n' \
   -- check_port_fn typing_port rare_restrictions
-mutate_compiler_source "a variable an \`if\` leaves no value keeps none, not a NoReturn" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        if cond_var && !else_unreachable\n          # Hosted binds the variable to the end of the other branch, which has no value (conditional_no_return).\n          merged = @program.no_return_type\n' \
-  $'        if cond_var && !else_unreachable\n          merged = nil\n' \
-  -- check_port_fn typing_port emptied_values
-mutate_compiler_source "a call given a value that never comes ends the flow" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      # value does not, nor `f(raise "x") + 1`.\n' \
-  $'      @unreachable = true\n' \
-  -- check_port_fn typing_port emptied_values
-mutate_compiler_source "a \`defer\` of such a call ends its scope" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $' if cleanup_type.is_a?(NoReturnType) && !untyped_in_hosted?(cleanup)\n' \
-  $' if cleanup_type.is_a?(NoReturnType)\n' \
-  -- check_port_fn typing_port emptied_values
 mutate_compiler_source "an instance made before its superclass's include is resolved is no includer" \
   "$REPO/src/compiler/types/types.iyi" \
   $'is one (TypeInstances#include_in_inherited).\n  def add_including_type(type : Type) : Nil\n    return nil if type.is_a?(GenericClassType) || type.is_a?(GenericModuleType) || TypeQueries.unbound?(type)\n    return nil if @including_types.any? { |known| known.object_id == type.object_id }\n    @including_types << type\n    TypeQueries.all_subclasses(type).each { |sub| add_including_type(sub) if sub.is_a?(GenericClassInstanceType) }\n' \

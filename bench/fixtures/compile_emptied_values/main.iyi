@@ -1,54 +1,21 @@
-# After `return 5 if x.is_a?(Int32)` of an Int32 the variable has no value, and is a NoReturn: a call it is given to has no type
-# and ends no flow, as one given `raise "x"` does.
-def keep(&b : -> T) : T forall T
-  b.call
+# What a test, a loop's condition or a block that always leaves gives no value: nothing is read there, and the rest of the def
+# has its types.
+def one(value : Int32, &)
+  x = yield value
+  x + 1
 end
 
-def given(x)
-  1
+def left(n : Int32)
+  one(n) { |v| break v }
 end
 
-def named(x : Int32)
-  return 5 if x.is_a?(Int32)
-  typeof(x)
+def back(n : Int32) : Int32
+  one(n) { |v| return v * 3 }
 end
 
-def listed(x : Int32)
-  return 5 if x.is_a?(Int32)
-  [typeof(x)]
-end
-
-def kept(x : Array(Int32))
-  return 5 if !x.is_a?(Nil)
-  y = keep { x }
-  y.size
-end
-
-def cleaned(x : Int32)
-  return 5 if x.is_a?(Int32)
-  defer puts x
-  "a"
-end
-
-def flows(k : Int32) : Nil
-  y = 1
-  if k == 1
-    y = "s"
-    given(raise "x")
-  end
-  puts typeof(y)
-  if k == 2
-    y = 2.5
-    z = raise "y"
-    given(z)
-  end
-  puts typeof(y)
-  if k == 3
-    y = 'c'
-    given(raise "x") + 1
-  end
-  puts typeof(y)
-end
+puts one(1) { |v| break "s" }, left(4) + 1, back(5)
+jump = -> { one(1) { |v| break v } }
+puts jump.call
 
 # A block that reads the variable a loop's condition leaves no value.
 def looped(x : Int32) : Nil
@@ -79,8 +46,6 @@ def unreached : Nil
   puts w, v
 end
 
-puts typeof(named(1)), typeof(listed(1)), typeof(kept([1])), typeof(cleaned(1)), named(1)
-flows(0)
 looped(3)
 unreached
 

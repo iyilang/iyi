@@ -7359,7 +7359,7 @@ pub class MainVisitor < TypeNodeHost
       # handler NoReturn whatever its body's type.
       if cleanup = node.ensure
         cleanup_type = child_type(cleanup)
-        type = cleanup_type if cleanup_type.is_a?(NoReturnType) && !untyped_in_hosted?(cleanup)
+        type = cleanup_type if cleanup_type.is_a?(NoReturnType)
       end
       set_type(node, type)
     end
@@ -7474,8 +7474,7 @@ pub class MainVisitor < TypeNodeHost
     elsif then_var
       if then_unreachable
         if cond_var && !else_unreachable
-          # Hosted binds the variable to the end of the other branch, which has no value (conditional_no_return).
-          merged = @program.no_return_type
+          # Narrowed to empty in else; keep nothing here
         elsif cond_var
           merged = cond_var
         elsif !else_unreachable && !else_untyped.has_key?(name)
@@ -7502,8 +7501,7 @@ pub class MainVisitor < TypeNodeHost
     elsif else_var
       if else_unreachable
         if cond_var && !then_unreachable
-          # Hosted binds the variable to the end of the other branch, which has no value (conditional_no_return).
-          merged = @program.no_return_type
+          # Narrowed to empty in then
         elsif cond_var
           merged = cond_var
         elsif !then_unreachable && !then_untyped.has_key?(name)
@@ -15148,9 +15146,8 @@ pub class MainVisitor < TypeNodeHost
       @call_receivers.delete(node)
       @call_target_defs.delete(node)
       @call_dispatch_targets.delete(node)
-      # The flow is what the operand visited last left (visit_any): `f(raise "x")` ends it, `f(z)` with a `z` that never got a
-      # value does not, nor `f(raise "x") + 1`.
       set_type(node, @program.no_return_type)
+      @unreachable = true
       @type_filters = nil
       return false
     end

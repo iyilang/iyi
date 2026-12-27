@@ -51,11 +51,11 @@ def lib_intrinsic_signature(low : Lowerer, named : NamedIntrinsic) : {IrType, Ar
     end
   else
     case named.family
-    when "fmuladd"                         then {t, [t, t, t]}
-    when "minimum", "maximum"              then {t, [t, t]}
+    when "fmuladd"                          then {t, [t, t, t]}
+    when "minimum", "maximum"               then {t, [t, t]}
     when "canonicalize", "tan", "nearbyint" then {t, [t]}
-    when "ldexp"                           then {t, [t, types.int32]}
-    else                                        nil
+    when "ldexp"                            then {t, [t, types.int32]}
+    else                                         nil
     end
   end
 end
@@ -81,7 +81,13 @@ pub def lib_intrinsic(low : Lowerer, name : String, params : Array(IrType), valu
   when "umin"         then larger(low, IntPredicate::ULT, x, values[1])
   when "abs"          then b.select(b.icmp(IntPredicate::SLT, x, b.const_int(x.type, 0)), b.sub(b.const_int(x.type, 0), x), x)
   when "bitreverse"   then reversed_bits(low, x)
-  when "fmuladd"      then b.fadd(b.fmul(x, values[1]), values[2])
+  when "fmuladd"
+    # One instruction on arm64, rounded once, as LLVM makes it there; two on the x86-64 baseline.
+    if low.module.target.architecture == "aarch64"
+      b.intrinsic(IntrinsicId::Fma, [x.type] of IrType, values)
+    else
+      b.fadd(b.fmul(x, values[1]), values[2])
+    end
   when "minimum"      then ordered_extreme(low, x, values[1], false)
   when "maximum"      then ordered_extreme(low, x, values[1], true)
   when "canonicalize" then b.fmul(x, b.const_float(x.type, 1.0))

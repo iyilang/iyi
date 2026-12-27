@@ -5399,8 +5399,9 @@ pub class MainVisitor < TypeNodeHost
   # Hosted PointerOf#map_type (bindings.cr 388-430): a pointer to a local types what the local holds, so a local given a value
   # that holds its own pointer's type would grow without end.
   private def pointer_stays?(name : String, given : Type) : Bool
+    scope = pointer_scope_id
     @pointers_taken.each do |taken|
-      next unless taken.name == name && taken.scope_id == pointer_scope_id
+      next unless taken.scope_id == scope && taken.name == name
       pointer = taken.pointer
       next unless holds_type?(given, pointer)
       grown = @program.type_merge(pointer.element_type, given)

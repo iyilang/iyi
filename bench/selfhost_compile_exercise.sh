@@ -1108,7 +1108,13 @@ late_closure_reads_port() {
   prelude_port late_closure_reads "$REPO/bench/fixtures/compile_late_closure_reads" main.iyi \
     && refusal_port late_closure_refused "$REPO/bench/fixtures/compile_late_closure_reads" refused.iyi prelude || return 1
   (cd "$REPO/bench/fixtures/compile_late_closure_reads" && "$COMPILE" refused.iyi -o "$WORK_NATIVE/iyi_late_closure_hint$EXE" --target "$PORT_TARGET" --prelude --hosted-errors --no-color) > "$WORK/iyi_late_closure_hint.log" 2>&1 || true
-  grep -q '^line can be nil here: the closure reads it when it runs' "$WORK/iyi_late_closure_hint.log" && return 0
+  # What it advises is in advised.iyi, which prints the same at both tiers.
+  if grep -q '^line can be nil here: the closure reads it when it runs, .* Make the closure in a def that takes `line`, .* not in a `while`' "$WORK/iyi_late_closure_hint.log"; then
+    cp "$REPO/bench/fixtures/compile_late_closure_reads/advised.expected" "$WORK/out_cr_late_closure_advised.txt"
+    prelude_port late_closure_advised "$REPO/bench/fixtures/compile_late_closure_reads" advised.iyi \
+      && prelude_port late_closure_advised "$REPO/bench/fixtures/compile_late_closure_reads" advised.iyi --release
+    return
+  fi
   printf '%s\n' "the refusal does not say why line can be nil: $(cat "$WORK/iyi_late_closure_hint.log")" > "$WORK/why"
   return 1
 }

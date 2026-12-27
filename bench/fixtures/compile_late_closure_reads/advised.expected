@@ -1,0 +1,7 @@
+while [1, 2, 3]
+until [1, 2, 3]
+loop [1, 2, 3]
+block [1, 2, 3]
+one copy [3, 3, 3]
+top level [3]
+tasks 6

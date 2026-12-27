@@ -859,7 +859,7 @@ pub class ErrorReport
     code = receiver_code(node)
     if node.is_a?(Var)
       if ClosuredHints.late_read?(node)
-        return "#{lead}#{code} can be nil here: the closure reads it when it runs, and it is assigned again after the closure is made. Copy it first (`value = #{code}`) and read `value` in the closure"
+        return "#{lead}#{code} can be nil here: the closure reads it when it runs, and it is assigned again after the closure is made. Make the closure in a def that takes `#{code}`, which nothing assigns again there. A copy (`value = #{code}`) before the closure does too, but not in a `while` or `until`: its turns share one `value`, and every closure would read the last one's. In a `loop do` each turn has its own"
       end
       return "#{lead}#{code} can be nil here: narrow it first (`if #{code}`) or give the nil an answer (`#{code} || default`)"
     elsif node.is_a?(InstanceVar)

@@ -195,7 +195,9 @@
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler
-  still does.
+  still does. Where the branch runs, `x` is what was assigned and nothing it
+  held before, so `x.size` after `!x && (x = "none")` compiles with
+  `x : Int32 | String | Nil` too.
 - **The self-hosted compiler keeps a kept block's parameters apart from the
   variables around it.** `b = "outer"; on { |(a, b)| ... }` left the
   block's `b` in the outer one; the hosted compiler still does. A kept

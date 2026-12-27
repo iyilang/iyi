@@ -1906,10 +1906,11 @@ pub class MainVisitor < TypeNodeHost
     frame
   end
 
-  # What the left side of a `&&` (of a `||`: *negative*) says of its variables where the right side ran too, without those
-  # the right side assigned: it tested the value they held before (`x.nil? && (x = compute)`). Hosted keeps it, and the
-  # branch reads the new value as the old one's type, or as none.
-  def unassigned_filters(filters : TypeFilters?, right : ASTNode, frame : RebindFrame, negative : Bool) : TypeFilters?
+  # What the left side of a `&&` (of a `||`: *negative*) says of its variables where the right side ran too. Of one the right
+  # side assigned it tested the value held before (`x.nil? && (x = compute)`): that variable is of the type the right side
+  # left it (*after*), and not of what it held where the right side did not run, which the merge of both joins to it. Hosted
+  # keeps the test, and the branch reads the new value as the old one's type, or as none.
+  def unassigned_filters(filters : TypeFilters?, right : ASTNode, frame : RebindFrame, negative : Bool, after : LocalTable) : TypeFilters?
     return filters if filters.nil?
     sides = filters.as(TypeFilters)
     tested = negative ? sides.neg : sides.pos
@@ -1917,6 +1918,11 @@ pub class MainVisitor < TypeNodeHost
     tested.each_key { |name| gone << name if frame.assigned?(name) || (frame.all && assigns_local?(right, name)) }
     return filters if gone.empty?
     kept = tested.reject { |name, _| gone.includes?(name) }
+    gone.each do |name|
+      if type = after[name]?
+        kept[name] = TypeFilterSpec.new("is_a", type)
+      end
+    end
     negative ? TypeFilters.new(sides.pos, kept) : TypeFilters.new(kept, sides.neg)
   end
 
@@ -7652,14 +7658,23 @@ pub class MainVisitor < TypeNodeHost
     else_type_filters = @type_filters
     else_unreachable = @unreachable
 
-    # The names the then branch has, asked before the merge is written into its table.
+    # The names the then branch has and what the two sides leave the variables the left one tested, asked before the merge is
+    # written into the branch's table.
     then_names = needs_type_filters? && node.from_and ? then_vars.keys : [] of String
+    left_filters = cond_type_filters
+    if needs_type_filters?
+      if node.from_and
+        left_filters = unassigned_filters(cond_type_filters, node.then, then_frame, false, then_vars)
+      elsif node.from_or
+        left_filters = unassigned_filters(cond_type_filters, node.else, else_frame, true, else_vars)
+      end
+    end
     merge_if_vars(cond_vars, then_vars, else_vars, then_untyped, else_untyped, then_unreachable && no_value?(node.then), else_unreachable && no_value?(node.else), then_frame, else_frame)
 
     @type_filters = nil
     if needs_type_filters?
       if node.from_and
-        and_filters = TypeFilters.and_filters(unassigned_filters(cond_type_filters, node.then, then_frame, false), then_type_filters)
+        and_filters = TypeFilters.and_filters(left_filters, then_type_filters)
         then_names.each do |name|
           next if cond_vars.has_key?(name)
           and_filters = TypeFilters.and_filters(and_filters, TypeFilters.truthy(name))
@@ -7671,7 +7686,7 @@ pub class MainVisitor < TypeNodeHost
         end
         @type_filters = and_filters
       elsif node.from_or
-        @type_filters = TypeFilters.or_filters(unassigned_filters(cond_type_filters, node.else, else_frame, true), else_type_filters)
+        @type_filters = TypeFilters.or_filters(left_filters, else_type_filters)
       end
     end
 

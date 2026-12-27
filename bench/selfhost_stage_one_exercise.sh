@@ -689,17 +689,15 @@ IYI
 }
 
 # A used lib's library that is not libSystem: only a used lib's `@[Link]` is linked, as hosted links it. On Linux and
-# macOS it goes on the C compiler's link line as `-lz`, so the executable needs libz and runs; Windows has no z.lib, so
-# the library is refused by its name, and nothing is written. bench/selfhost_link_libraries_exercise.sh links libraries
-# on all three.
+# macOS it goes on the C compiler's link line as `-lz`, so the executable needs libz and runs; on Windows the program
+# names a library that is nowhere (Crystal's package brings a z.lib), so it is refused by its name, and nothing is
+# written. bench/selfhost_link_libraries_exercise.sh links libraries on all three.
 check_link_annotation() {
-  cat >"$WORK/library.iyi" <<'IYI'
-@[Link("z")]
-lib LibZ
-  fun zlibVersion : UInt8*
-end
-LibZ.zlibVersion
-IYI
+  if [ "$HOST_OS" = windows ]; then
+    printf '@[Link("nosuchzork")]\nlib LibZork\n  fun zork_answer : Int32\nend\nLibZork.zork_answer\n' >"$WORK/library.iyi"
+  else
+    printf '@[Link("z")]\nlib LibZ\n  fun zlibVersion : UInt8*\nend\nLibZ.zlibVersion\n' >"$WORK/library.iyi"
+  fi
   rm -f "$WORK/out/library"
   STAGE1_PATH="$ORIGINAL_PATH" invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"
   if [ "$HOST_OS" = linux ]; then
@@ -709,7 +707,7 @@ IYI
     [ "$RC" -eq 0 ] && [ -x "$WORK/out/library" ] && otool -L "$WORK/out/library" | grep -q '/libz\.' ||
       { show_failure 'the library annotation was not linked as -lz'; return 1; }
   else
-    [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/library" ] && grep -Fq 'the program links with z.lib, and z.lib is not found' "$WORK/stderr" ||
+    [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/library" ] && grep -Fq 'the program links with nosuchzork.lib, and nosuchzork.lib is not found' "$WORK/stderr" ||
       { show_failure 'the library that is nowhere was not refused by its name'; return 1; }
     return 0
   fi

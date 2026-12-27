@@ -1,0 +1,232 @@
+module compiler/lower/lib_intrinsics
+
+# The LLVM intrinsics a lib may bind (`fun larger = "llvm.smax.i32"(a : Int32, b : Int32) : Int32`) that the IR has no
+# instruction for: each is written as the instructions it stands for, or as the call of the C function LLVM makes of it.
+
+import compiler/ir/inst::{Block, CallConv, Inst, IntPredicate, Op, RealPredicate}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/lower/context::{Lowerer}
+
+# What the name of an intrinsic says: `smax` at the type i32 for `llvm.smax.i32`.
+class NamedIntrinsic
+  getter family : String
+  getter type : IrType
+
+  def initialize(@family : String, @type : IrType)
+  end
+end
+
+# The family and the type a name spells, nil where the type is none this compiler computes with.
+def named_intrinsic(low : Lowerer, name : String) : NamedIntrinsic?
+  parts = name.split('.')
+  return nil if parts.size < 3
+  # `llvm.ldexp.f64.i32`, `llvm.lround.i64.f64`: the last part is the second type.
+  parts.pop if parts.size == 4 && parts[1] == "ldexp" && parts[3] == "i32"
+  spelled = parts[parts.size - 1]
+  bits = spelled[1, spelled.size - 1].to_i?
+  return nil if bits.nil?
+  types = low.module.types
+  type = nil.as(IrType?)
+  if spelled.starts_with?("i") && (bits == 8 || bits == 16 || bits == 32 || bits == 64 || bits == 128)
+    type = types.int(bits)
+  elsif spelled.starts_with?("f") && (bits == 32 || bits == 64)
+    type = types.float(bits)
+  end
+  return nil if type.nil?
+  NamedIntrinsic.new(parts[1, parts.size - 2].join("."), type)
+end
+
+# The result and the parameters LLVM gives the family, nil for a family that is not here.
+def lib_intrinsic_signature(low : Lowerer, named : NamedIntrinsic) : {IrType, Array(IrType)}?
+  t = named.type
+  types = low.module.types
+  if t.int?
+    case named.family
+    when "smax", "smin", "umax", "umin", "sadd.sat", "uadd.sat", "ssub.sat", "usub.sat" then {t, [t, t]}
+    when "abs"                                                                          then {t, [t, types.int1]}
+    when "bitreverse"                                                                   then {t, [t]}
+    else                                                                                     nil
+    end
+  else
+    case named.family
+    when "fmuladd"                         then {t, [t, t, t]}
+    when "minimum", "maximum"              then {t, [t, t]}
+    when "canonicalize", "tan", "nearbyint" then {t, [t]}
+    when "ldexp"                           then {t, [t, types.int32]}
+    else                                        nil
+    end
+  end
+end
+
+# The call of the intrinsic *name* on *values*, nil for one that is not here. A String is why the lib's declaration is not
+# the intrinsic's.
+pub def lib_intrinsic(low : Lowerer, name : String, params : Array(IrType), values : Array(Value), result : IrType) : Inst | String | Nil
+  # Says only that a loop without an effect is meant to be there.
+  return low.builder.intrinsic(IntrinsicId::Donothing, [] of IrType, [] of Value) if name == "llvm.sideeffect" && params.empty? && result == low.module.types.void
+  named = named_intrinsic(low, name)
+  return prefetch(low, name, params, result) if named.nil?
+  signature = lib_intrinsic_signature(low, named)
+  return nil if signature.nil?
+  unless params == signature[1] && result == signature[0]
+    return "#{signature[0]} (#{signature[1].map { |t| t.to_s }.join(", ")})"
+  end
+  b = low.builder
+  x = values[0]
+  case named.family
+  when "smax"         then larger(low, IntPredicate::SGT, x, values[1])
+  when "smin"         then larger(low, IntPredicate::SLT, x, values[1])
+  when "umax"         then larger(low, IntPredicate::UGT, x, values[1])
+  when "umin"         then larger(low, IntPredicate::ULT, x, values[1])
+  when "abs"          then b.select(b.icmp(IntPredicate::SLT, x, b.const_int(x.type, 0)), b.sub(b.const_int(x.type, 0), x), x)
+  when "bitreverse"   then reversed_bits(low, x)
+  when "fmuladd"      then b.fadd(b.fmul(x, values[1]), values[2])
+  when "minimum"      then ordered_extreme(low, x, values[1], false)
+  when "maximum"      then ordered_extreme(low, x, values[1], true)
+  when "canonicalize" then b.fmul(x, b.const_float(x.type, 1.0))
+  when "tan", "ldexp", "nearbyint"
+    c_math_call(low, named.family, params, values, result)
+  else
+    saturated(low, named.family, x, values[1])
+  end
+end
+
+# A hint to the processor's cache: nothing depends on it, and the arguments are evaluated as for any call.
+def prefetch(low : Lowerer, name : String, params : Array(IrType), result : IrType) : Inst | String | Nil
+  return nil unless name == "llvm.prefetch.p0" || name == "llvm.prefetch"
+  types = low.module.types
+  wanted = [types.ptr(0), types.int32, types.int32, types.int32] of IrType
+  return "void (#{wanted.map { |t| t.to_s }.join(", ")})" unless params == wanted && result == types.void
+  low.builder.intrinsic(IntrinsicId::Donothing, [] of IrType, [] of Value)
+end
+
+# The functions of C's mathematics LLVM calls for the intrinsics no processor has an instruction for, by the family's name.
+pub def c_math_function?(id : IntrinsicId) : String?
+  case id
+  when IntrinsicId::Sin   then "sin"
+  when IntrinsicId::Cos   then "cos"
+  when IntrinsicId::Exp   then "exp"
+  when IntrinsicId::Exp2  then "exp2"
+  when IntrinsicId::Log   then "log"
+  when IntrinsicId::Log2  then "log2"
+  when IntrinsicId::Log10 then "log10"
+  when IntrinsicId::Pow   then "pow"
+  when IntrinsicId::Fma   then "fma"
+  else                         nil
+  end
+end
+
+# The call of C's *name* at the width of *result* (`sinf` for a Float32), as LLVM's back end makes it: a program that links
+# no library with the function fails to link, there as here.
+pub def c_math_call(low : Lowerer, name : String, params : Array(IrType), values : Array(Value), result : IrType) : Inst
+  spelled = result.bits == 32 ? "#{name}f" : name
+  fn_type = low.module.types.func(params, result)
+  callee = low.module.get_function?(spelled) || low.module.add_function(spelled, fn_type, CallConv::C)
+  low.builder.call(fn_type, callee, values)
+end
+
+def larger(low : Lowerer, predicate : IntPredicate, a : Value, b : Value) : Inst
+  low.builder.select(low.builder.icmp(predicate, a, b), a, b)
+end
+
+# A sum or a difference that stops at the type's bounds.
+def saturated(low : Lowerer, family : String, x : Value, y : Value) : Inst
+  b = low.builder
+  type = x.type
+  zero = b.const_int(type, 0)
+  ones = b.const_int(type, -1)
+  if family == "uadd.sat"
+    sum = b.add(x, y)
+    return b.select(b.icmp(IntPredicate::ULT, sum, x), ones, sum)
+  end
+  return b.select(b.icmp(IntPredicate::ULT, x, y), zero, b.sub(x, y)) if family == "usub.sat"
+  adds = family == "sadd.sat"
+  made = adds ? b.add(x, y) : b.sub(x, y)
+  # The sign is wrong where the result's differs from x's, and y's is what lets it: equal to x's for a sum, not for a
+  # difference.
+  other = adds ? b.binop(Op::Xor, made, y) : b.binop(Op::Xor, x, y)
+  wrong = b.icmp(IntPredicate::SLT, b.binop(Op::And, b.binop(Op::Xor, made, x), other), zero)
+  # The largest value, or the smallest where x is negative.
+  top = b.const_int(type, type.bits - 1)
+  largest = b.lshr(ones, b.const_int(type, 1))
+  b.select(wrong, b.binop(Op::Xor, b.ashr(x, top), largest), made)
+end
+
+# The bits of *x* from the last to the first: the halves change places, then the halves of each, down to single bits.
+def reversed_bits(low : Lowerer, x : Value) : Inst
+  swapped_halves(low, x, 1)
+end
+
+# The halves of *x* in each other's place, then the halves of each half, down to pieces of *least* bits.
+pub def swapped_halves(low : Lowerer, x : Value, least : Int32) : Inst
+  b = low.builder
+  width = x.type.bits
+  half = width // 2
+  while half >= least
+    mask = lower_halves(low, x.type, half)
+    by = b.const_int(x.type, half)
+    x = b.binop(Op::Or, b.shl(b.binop(Op::And, x, mask), by), b.binop(Op::And, b.lshr(x, by), mask))
+    half = half // 2
+  end
+  x.as(Inst)
+end
+
+# *half* set bits, *half* clear ones and so on, from the lowest, as a constant of *type*.
+def lower_halves(low : Lowerer, type : IrType, half : Int32) : Inst
+  return low.builder.const_wide(type, 0_i64, -1_i64) if half == 64
+  width = type.bits == 128 ? 64 : type.bits
+  value = 0_i64
+  at = 0
+  while at < width
+    value = value | (1_i64 << at) if (at // half) % 2 == 0
+    at = at + 1
+  end
+  type.bits == 128 ? low.builder.const_wide(type, value, value) : low.builder.const_int(type, value)
+end
+
+# The smaller or the larger of two floats where a NaN on either side is the answer and -0.0 is below 0.0, unlike
+# minnum and maxnum.
+def ordered_extreme(low : Lowerer, x : Value, y : Value, largest : Bool) : Inst
+  b = low.builder
+  word = low.module.types.int(x.type.bits)
+  a = b.bit_cast(x, word)
+  c = b.bit_cast(y, word)
+  # Of two equal floats only the zeros have different bits: with both signs `or` gives -0.0 and `and` gives 0.0.
+  same = b.binop(largest ? Op::And : Op::Or, a, c)
+  picked = b.select(b.fcmp(largest ? RealPredicate::OGT : RealPredicate::OLT, x, y), a, c)
+  chosen = b.select(b.fcmp(RealPredicate::OEQ, x, y), same, picked)
+  # A NaN plus anything is a NaN.
+  sum = b.bit_cast(b.fadd(x, y), word)
+  b.bit_cast(b.select(b.fcmp(RealPredicate::UNO, x, y), sum, chosen), x.type)
+end
+
+# `llvm.powi`: *x* to the power of an Int32, by squaring, as the compiler's runtime (`__powidf2`) LLVM calls does it.
+pub def integer_power(low : Lowerer, x : Value, n : Value) : Inst
+  b = low.builder
+  int = n.type
+  zero = b.const_int(int, 0)
+  one = b.const_float(x.type, 1.0)
+  before = b.insert_block.as(Block)
+  again = low.new_block("powi")
+  done = low.new_block("powi_done")
+  b.br(again)
+  b.position_at_end(again)
+  left = b.phi(int)
+  square = b.phi(x.type)
+  product = b.phi(x.type)
+  odd = b.icmp(IntPredicate::NE, b.binop(Op::And, left, b.const_int(int, 1)), zero)
+  made = b.select(odd, b.fmul(product, square), product)
+  # Halved towards zero: a negative power counts down through the same bits.
+  half = b.sdiv(left, b.const_int(int, 2))
+  next_square = b.fmul(square, square)
+  b.cond_br(b.icmp(IntPredicate::EQ, half, zero), done, again)
+  left.add_incoming(n, before)
+  left.add_incoming(half, again)
+  square.add_incoming(x, before)
+  square.add_incoming(next_square, again)
+  product.add_incoming(one, before)
+  product.add_incoming(made, again)
+  b.position_at_end(done)
+  b.select(b.icmp(IntPredicate::SLT, n, zero), b.fdiv(one, made), made)
+end

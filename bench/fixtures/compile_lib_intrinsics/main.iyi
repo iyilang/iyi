@@ -1,0 +1,59 @@
+# LLVM's intrinsics bound by a lib.
+@[Unsafe("binds LLVM's intrinsics to call them")]
+module main
+import std/int
+
+lib LibIntrinsics
+  fun powi = "llvm.powi.f64.i32"(x : Float64, n : Int32) : Float64
+  fun fmuladd = "llvm.fmuladd.f64"(a : Float64, b : Float64, c : Float64) : Float64
+  fun minimum = "llvm.minimum.f64"(a : Float64, b : Float64) : Float64
+  fun maximum = "llvm.maximum.f64"(a : Float64, b : Float64) : Float64
+  fun bswap128 = "llvm.bswap.i128"(x : UInt128) : UInt128
+  fun ctpop128 = "llvm.ctpop.i128"(x : UInt128) : UInt128
+  fun ctlz128 = "llvm.ctlz.i128"(x : UInt128, zero_is_poison : Bool) : UInt128
+  fun cttz128 = "llvm.cttz.i128"(x : UInt128, zero_is_poison : Bool) : UInt128
+  fun reverse32 = "llvm.bitreverse.i32"(x : UInt32) : UInt32
+  fun abs32 = "llvm.abs.i32"(x : Int32, min_is_poison : Bool) : Int32
+  fun smax32 = "llvm.smax.i32"(a : Int32, b : Int32) : Int32
+  fun smin32 = "llvm.smin.i32"(a : Int32, b : Int32) : Int32
+  fun umax32 = "llvm.umax.i32"(a : UInt32, b : UInt32) : UInt32
+  fun umin32 = "llvm.umin.i32"(a : UInt32, b : UInt32) : UInt32
+  fun sadd_sat = "llvm.sadd.sat.i32"(a : Int32, b : Int32) : Int32
+  fun uadd_sat = "llvm.uadd.sat.i8"(a : UInt8, b : UInt8) : UInt8
+  fun ssub_sat = "llvm.ssub.sat.i16"(a : Int16, b : Int16) : Int16
+  fun usub_sat = "llvm.usub.sat.i32"(a : UInt32, b : UInt32) : UInt32
+  fun sadd_over = "llvm.sadd.with.overflow.i32"(a : Int32, b : Int32) : {Int32, Bool}
+  fun umul_over = "llvm.umul.with.overflow.i64"(a : UInt64, b : UInt64) : {UInt64, Bool}
+  fun ssub_over = "llvm.ssub.with.overflow.i8"(a : Int8, b : Int8) : {Int8, Bool}
+end
+
+def zero(n : Int32 = 0) : Int32
+  n
+end
+
+two = 2.0 + zero
+puts LibIntrinsics.powi(two, 10), LibIntrinsics.powi(two, -3), LibIntrinsics.powi(two, zero)
+puts LibIntrinsics.fmuladd(two, 3.0, 4.0)
+puts LibIntrinsics.minimum(two, -1.0), LibIntrinsics.maximum(two, -1.0)
+puts LibIntrinsics.minimum(-0.0, 0.0), LibIntrinsics.maximum(-0.0, 0.0)
+not_a_number = 0.0 / zero
+low = LibIntrinsics.minimum(not_a_number, two)
+high = LibIntrinsics.maximum(two, not_a_number)
+puts low == low, high == high
+wide = 5902958103587056517120_u128
+puts LibIntrinsics.bswap128(wide), LibIntrinsics.ctpop128(wide)
+puts LibIntrinsics.ctlz128(wide, false), LibIntrinsics.cttz128(wide, false)
+none = [wide, 0_u128][1]
+puts LibIntrinsics.ctlz128(none, false), LibIntrinsics.cttz128(none, false)
+small = [1_u32, 0x12345678_u32, 4000000000_u32, 3_u32, 4_u32]
+puts LibIntrinsics.reverse32(small[0]), LibIntrinsics.reverse32(small[1])
+signed = [-7, 3, -2147483648, 2147483647, 1, -1]
+puts LibIntrinsics.abs32(signed[0], false), LibIntrinsics.abs32(signed[2], false)
+puts LibIntrinsics.smax32(signed[0], signed[1]), LibIntrinsics.smin32(signed[0], signed[1])
+puts LibIntrinsics.umax32(small[2], small[3]), LibIntrinsics.umin32(small[2], small[3])
+puts LibIntrinsics.sadd_sat(signed[3], signed[4]), LibIntrinsics.sadd_sat(signed[2], signed[5]), LibIntrinsics.sadd_sat(signed[1], signed[4])
+puts LibIntrinsics.uadd_sat(250_u8, 9_u8), LibIntrinsics.ssub_sat(-32000_i16, 1000_i16), LibIntrinsics.usub_sat(small[3], small[4])
+puts LibIntrinsics.sadd_over(signed[3], signed[4]), LibIntrinsics.sadd_over(signed[1], signed[4])
+large = [4294967296_u64, 3_u64]
+puts LibIntrinsics.umul_over(large[0], large[0]), LibIntrinsics.umul_over(large[1], large[1])
+puts LibIntrinsics.ssub_over(-128_i8, 1_i8), LibIntrinsics.ssub_over(3_i8, 1_i8)

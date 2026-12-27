@@ -993,6 +993,10 @@ tuple_hierarchy_port() {
 imported_class_var_port() {
   prelude_port imported_class_var "$REPO/bench/fixtures/compile_imported_class_var" main.iyi
 }
+# LLVM's intrinsics a lib binds that the IR has no instruction for.
+lib_intrinsics_port() {
+  prelude_port lib_intrinsics "$REPO/bench/fixtures/compile_lib_intrinsics" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3067,6 +3071,15 @@ if prelude_shipped imported_class_var "$REPO/bench/fixtures/compile_imported_cla
   echo "  compile_imported_class_var: identical stdout ($(tr -d '\r' < "$WORK/out_cr_imported_class_var.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_imported_class_var diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped lib_intrinsics "$REPO/bench/fixtures/compile_lib_intrinsics" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt")" = "$(printf '1024.0\n0.125\n1.0\n10.0\n-1.0\n2.0\n-0.0\n0.0\nfalse\nfalse\n4611967493404098560\n2\n55\n70\n128\n128\n2147483648\n510274632\n7\n-2147483648\n3\n-7\n4000000000\n3\n2147483647\n-2147483648\n4\n255\n-32768\n0\n{-2147483648, true}\n{4, false}\n{0, true}\n{9, false}\n{127, true}\n{2, false}')" ] \
+   && lib_intrinsics_port; then
+  echo "  compile_lib_intrinsics: identical stdout ($(tr -d '\r' < "$WORK/out_cr_lib_intrinsics.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_lib_intrinsics diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6510,6 +6523,16 @@ mutate_compiler_source "a class variable of an imported file is the alias it is 
   '      resolved = declared_ivar_type?(dc.restriction, dc.owner, true) || lookup_type_node(dc.restriction, dc.owner)' \
   '      resolved = lookup_type_node(dc.restriction, dc.owner)' \
   -- check_port_fn imported_class_var_port
+mutate_compiler_source "the larger of two signed numbers is the smaller" \
+  "$REPO/src/compiler/lower/lib_intrinsics.iyi" \
+  '  when "smax"         then larger(low, IntPredicate::SGT, x, values[1])' \
+  '  when "smax"         then larger(low, IntPredicate::SLT, x, values[1])' \
+  -- check_port_fn lib_intrinsics_port
+mutate_compiler_source "the pair an overflow intrinsic gives is not stored into the tuple" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  $'    store_aligned(low, low.builder.extract_value(pair, i), field)\n' \
+  '' \
+  -- check_port_fn lib_intrinsics_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

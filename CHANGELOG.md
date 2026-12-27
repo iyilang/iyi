@@ -708,6 +708,12 @@
   another one imports, `@@shape = Square.new` was kept and
   `@@shape.sides` still called the method of `Shape`. One declared with an
   alias of a generic type, `@@table : Table`, was refused.
+- **A `lib` may bind more of LLVM's intrinsics (self-hosted compiler).** The
+  larger and smaller of two integers, saturating sums, the operations that
+  tell whether they overflowed (`: {Int32, Bool}`), `abs`, `bitreverse`,
+  `powi`, `fmuladd`, `minimum`, `maximum` and the bit intrinsics of 128 bits
+  were refused. `sin`, `exp`, `pow` and their like are calls into libm, as
+  before: such a lib says `@[Link("m")]`.
 
 ### Removed
 

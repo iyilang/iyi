@@ -1622,13 +1622,13 @@
       {% if flag?(:linux) %}
         regs = context + IYI_UC_REGS
         count = IYI_UC_COUNT
-        sp = IyiHeap.read64(context + IYI_UC_SP)
+        sp = IyiHeap.read64(context + IYI_UC_SP) &- 128_u64 # the red zone: a leaf's locals under rsp
         pc = IyiHeap.read64(context + IYI_UC_PC)
       {% else %}
         mcontext = IyiHeap.read64(context + IYI_UC_MCONTEXT)
         regs = mcontext + IYI_MC_REGS
         count = IYI_MC_COUNT
-        sp = IyiHeap.read64(mcontext + IYI_MC_SP)
+        sp = IyiHeap.read64(mcontext + IYI_MC_SP) &- 128_u64 # Apple's has one too
         pc = IyiHeap.read64(mcontext + IYI_MC_PC)
       {% end %}
       index = 0_u64
@@ -1693,8 +1693,8 @@
              stp x27, x28, [$0, #64]
              stp x29, x30, [$0, #80]" :: "{x0}"(spill) : "memory" : "volatile")
       {% end %}
-      here = uninitialized UInt64
-      IyiHeap.write64(line + IYI_TL_SP, pointerof(here).address)
+      # Not a local's address: what this frame saved may lie below it.
+      IyiHeap.write64(line + IYI_TL_SP, IyiRoots.stack_pointer)
       IyiHeap.write64(line + IYI_TL_PC, 0_u64)
       park(line)
     end

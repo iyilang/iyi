@@ -8438,8 +8438,13 @@ require "./file"
             if word & IyiHeap::FREE_FLAG == 0
               freed = freed &+ (word & IyiHeap::HEADED_FLAG != 0 ? chunk &- IyiHeap::HEADER : chunk)
               swept = swept &+ 1_u64
-              IyiHeap.write8(byte, word | IyiHeap::FREE_FLAG)
             end
+            # This epoch's, as every chunk on a list is, so the next sweep
+            # takes it for dead again. With the parity it died with it read
+            # as listed in the next one and closed the run beside it: a
+            # page whose chunks died in two collections in turn never went
+            # back.
+            IyiHeap.write8(byte, (word - (word & IyiHeap::EPOCH_FLAG)) | IyiHeap::FREE_FLAG | epoch)
             # White, whatever a mark left it: `IyiHeap.free` whitens a
             # chunk, but a helper that had it grayed and queued before the
             # free blackened it after, and relinked black it was born black

@@ -21,10 +21,10 @@
 # number of pages - 7,168, 10,240 and 14,336 bytes on four-kilobyte pages,
 # 28,672, 40,960 and 57,344 on darwin's sixteen - because only such a
 # chunk has its head on one page and whole pages of its own after it. The
-# gaps are 3, 5 and 7: a chunk the sweep freed and no cache took wears the
-# parity of the epoch after next, so the sweep links it again an odd
-# number of collections on, and it is that second linking that found idle
-# bits under the chunk. Before `IyiMark.close_run` took them off, on
+# gaps are 3, 5 and 7: a chunk the sweep freed and no cache took is linked
+# again by the next sweep, and it is that second linking that found idle
+# bits under the chunk; it came an odd number of collections on while such
+# a chunk kept the parity it died with. Before `IyiMark.close_run` took them off, on
 # four-kilobyte pages five of the nine passes read live blocks back as
 # zero - the 7,000-byte class at every gap, the other two at gap 3 - and
 # every pass found counts off.

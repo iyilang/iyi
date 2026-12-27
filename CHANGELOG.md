@@ -26,6 +26,11 @@
   or a word left on the stack of the thread that ran it, kept the block and
   everything it named. `iyi lsp` held a whole typed program so, 212 MB for one
   file of iyi-web, for as long as the editor was idle.
+- **Memory that died in two collections goes back to the system.** A page
+  whose objects were freed by different collections was never handed back
+  while one object of its 16 MB block lived, since every second sweep took the
+  chunks freed before for ones in use. With both changes `iyi lsp` falls from
+  about 700 MB to 85 once it gives its programs up; it fell to about 290.
 - **Concurrent marking asks for fewer helper threads.** A single-threaded
   program now asks for two marking helpers and one more for every 8 MiB of
   live data, instead of the whole pool. Three programs that allocate took 11
@@ -34419,7 +34424,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,146-line library and nothing else. Every other
+  written against iyi's own 38,150-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

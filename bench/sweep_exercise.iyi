@@ -646,6 +646,57 @@
   raise "idle class: the #{count(FIRST_EPOCH_SIZE)}-byte class, allocated in only before the first collection, still maps #{count(first_after)} empty arenas a second and four epochs on" if first_after != 0_u64
   puts "    idle class: #{count(idle_short)} pages of a class the program stopped allocating in still warm four short epochs on, and #{count(first_short)} arenas of one allocated in only before the first collection still mapped; a second and four epochs on, none warm and none of either's arenas mapped, #{count(IyiHeap.pages_released - released_before)} pages handed back cold, #{count(IyiHeap.arenas_mapped - mapped_before)} arenas mapped"
 
+  # 6d. A page whose chunks died in two collections goes back like one
+  # whose chunks died in one: the first collection frees every other
+  # chunk, the second the rest. A freed chunk no cache took kept the
+  # parity it died with and read as listed in the second sweep, which cut
+  # every run at one chunk, and so did each sweep after it.
+  def every_other(size : UInt64, count : Int32, held : Array(Pointer(UInt8))) : Nil
+    index = 0
+    while index < count
+      block = Pointer(UInt8).new(fresh(size))
+      held << block if index.odd?
+      index = index + 1
+    end
+  end
+
+  mixed_size = 104_u64
+  mixed_index = IyiHeap.class_index(mixed_size)
+  raise "mixed: the #{count(mixed_size)}-byte class has arenas already, so its pages are not these chunks'" if class_arenas(mixed_index) != 0_u64
+  mixed_held = Array(Pointer(UInt8)).new(8192)
+  every_other(mixed_size, 16384, mixed_held)
+  IyiMark.collect
+  IyiMark.sweep
+  # One in 256 stays, or the arena goes back whole.
+  index = 0
+  while index < mixed_held.size
+    mixed_held[index] = Pointer(UInt8).new(0_u64) if index % 256 != 0
+    index = index + 1
+  end
+  IyiMark.collect
+  IyiMark.sweep
+  mixed_arena = IyiHeap.arena_of(mixed_held[0].address)
+  mixed_first = IyiHeap.arena_first(mixed_arena)
+  mixed_pages = (IyiHeap.arena_high(mixed_arena) - mixed_first).unsafe_div(IyiHeap::PAGE)
+  mixed_idle = IyiHeap.read64(mixed_arena + IyiHeap::OFF_IDLE) + IyiHeap.read64(mixed_arena + IyiHeap::OFF_LISTED)
+  raise "mixed: #{count(mixed_idle)} of #{count(mixed_pages)} pages idle or listed whole after the two collections their chunks died in" if mixed_idle * 2_u64 < mixed_pages
+  puts "    mixed: #{count(mixed_idle)} of #{count(mixed_pages)} pages whose chunks died in two collections, every other one in each, are idle or listed whole after the second"
+
+  # And idle pages between pages in use are stepped over: once the warm
+  # ones have aged, a collection hands none back a second time.
+  index = 0
+  while index < 6
+    IyiMark.collect
+    IyiMark.sweep
+    index = index + 1
+  end
+  released_before = IyiHeap.pages_released
+  IyiMark.collect
+  IyiMark.sweep
+  again = IyiHeap.pages_released - released_before
+  raise "stepped over: a seventh collection with nothing allocated handed #{count(again)} pages back, of #{count(mixed_pages)} between chunks in use" if again * 4_u64 > mixed_pages
+  puts "    stepped over: a seventh collection with nothing allocated handed #{count(again)} pages back"
+
   # 7. A carve takes a page's worth of chunks: the first is the object,
   # the rest go onto the cache's list stamped free and this epoch's, so
   # the next allocations are pops rather than carves. A 120-byte class

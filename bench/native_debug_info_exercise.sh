@@ -131,6 +131,8 @@ prove_mutation 'a scope does not say where it ends' "$NATIVE/obj/codeview_symbol
   '    at = (start + 8_i64).to_i32' '    at = (start + 12_i64).to_i32' -- database_tells || status=1
 prove_mutation 'the blocks are not in the order of their code' "$NATIVE/obj/codeview_symbols.iyi" \
   'pieces.sort_in_place_by { |piece| piece[0] }' 'pieces.sort_in_place_by { |piece| -piece[0] }' -- database_tells || status=1
+prove_mutation 'code of an inlined function is ahead of its first line' "$NATIVE/obj/codeview_symbols.iyi" \
+  '      unless told && on == 0_i64' '      unless on == 0_i64' -- database_tells || status=1
 prove_mutation 'a struct is told of as an argument' "$NATIVE/obj/codeview_symbols.iyi" \
   'variable.argument && !@types.passed_by_address?(variable.type) ?' 'variable.argument ?' -- database_tells || status=1
 prove_mutation 'an inlined function has the code of the block around it' "$NATIVE/obj/codeview_symbols.iyi" \

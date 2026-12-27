@@ -317,7 +317,7 @@ class CodeView(Dwarf):
     @staticmethod
     def annotated(data, function):
         """The code of an inlined function and its lines from the first one on, by the steps that tell of it."""
-        at, offset, spans, start, line, lines = 0, 0, [], None, 0, set()
+        at, offset, spans, start, line, lines = 0, 0, [], None, None, set()
 
         def value():
             nonlocal at
@@ -329,6 +329,8 @@ class CodeView(Dwarf):
 
         while at < len(data) and data[at]:
             step = value()
+            if step == 3 and line is None:
+                raise ValueError(f"an inlined function in {function.name} has code ahead of its first line, which lldb counts wrongly")
             if step == 3:
                 offset += value()
                 start = offset if start is None else start
@@ -339,7 +341,7 @@ class CodeView(Dwarf):
                 start = None
             elif step == 6:
                 on = value()
-                line = line + (-(on >> 1) if on & 1 else on >> 1)
+                line = (line or 0) + (-(on >> 1) if on & 1 else on >> 1)
             else:
                 raise ValueError(f"an inlined function's code has a step {step}")
         if start is not None or any(a >= b or b > function.low + function.high for a, b in spans) or not spans:

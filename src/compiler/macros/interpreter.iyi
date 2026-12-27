@@ -1572,7 +1572,13 @@ pub class MacroInterpreter
         fail_at(cl, "`TypeNode##{cl.name}` cannot be called in the top-level scope: instance vars are not yet initialized", size: 0)
         return Nop.new
       end
-      fail_at(cl, "macro method '#{class_name}##{cl.name}' is not ported")
+      instead = case cl.name
+                when "superclass", "ancestors", "instance_vars", "type_vars"
+                  ": ask it of `@type` in a method, whose macros are expanded when the program's types are known"
+                when "includers"
+                  ": a `macro included` in the module is expanded in each type that includes it, as `@type`"
+                end
+      fail_at(cl, "macro method '#{class_name}##{cl.name}' is not ported#{instead}")
       return Nop.new
     end
 

@@ -3969,7 +3969,7 @@ fi
 prove_mutation "a narrowed-out lib call whose argument has no type uses its lib" \
   "$REPO/src/compiler/semantic/lib_call.iyi" \
   '    if target.error.nil? && !target.untyped_args' '    if target.error.nil?' -- \
-  builds_mutation_check pipeline_dead_lib_call "the program links the library iyi_dead_call_absent" || status=1
+  builds_mutation_check pipeline_dead_lib_call "the program links with -liyi_dead_call_absent" || status=1
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   if closure_run_check "$WORK/tool$EXE" pipeline_dead_lib_call; then
     echo "  pipeline_dead_lib_call runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_dead_lib_call.runcheck.typed.out")"

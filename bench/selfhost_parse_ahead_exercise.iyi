@@ -162,13 +162,19 @@ def ask_codes : Nil
     text.gsub("\n\n", "\n"), text.gsub("y = 2", "\ny = 2"),
     text.gsub("# a", "#<loc:\"b.iyi\",7,1>"), text.gsub("# a", "# \u0000"), text.gsub("# a", "# {% a"), text.gsub("# a", "# " + String.new([0xff_u8])), "",
     text + "y = 3\n", text + "# {% a %}\n", text + "#<loc:\"b.iyi\",7,1>\n", text + "# \u0000\n",
+    text + "\r", text + "\r # c\n",
   ]
   others.each { |other| print "differs: #{other.inspect} is said to be the same code\n" if SourceCode.same?(other, stamp) }
+  # A line that goes on, and one that ends in both characters, need the end they have.
+  ["x = 1 \\\n", "x = 1\r\n"].each do |ended|
+    stamp = SourceCode.stamp(ended, marks_of("ended.iyi", ended, [] of String)) || ""
+    print "differs: #{ended.inspect} is the same without its end\n" if SourceCode.same?(ended[0, ended.bytesize - 1], stamp) || !SourceCode.same?(ended + "# c\n", stamp)
+  end
   # What names the file to who reads its first line is no comment there.
   header = "module app#one\n# two\n"
   stamp = SourceCode.stamp(header, marks_of("header.iyi", header, [] of String)) || ""
   print "differs: a header's word is a comment\n" if SourceCode.same?("module app#on e\n# two\n", stamp) || !SourceCode.same?("module app#one\n# 2\n", stamp)
-  print "asked #{same.size + others.size + 2} texts\n"
+  print "asked #{same.size + others.size + 4} texts\n"
 end
 
 if Program.args[0]? == "--comments"

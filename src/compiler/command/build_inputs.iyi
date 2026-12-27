@@ -96,6 +96,8 @@ pub class SourceCode
         taken = stop
       end
     end
+    # The line break behind these two is part of them: without it the text is refused.
+    return false if taken < code && code == text.bytesize && (text.byte_at(code - 1) == 92_u8 || text.byte_at(code - 1) == 13_u8)
     kept << text[taken, code - taken]
     XXH64.hexdigest(kept.to_s) == digest && comments_alone?(text, count == 0 ? 0 : code + 1)
   end
@@ -141,14 +143,16 @@ pub class SourceCode
   # Where the first byte of the line from *row* to *stop* that is no space stands, or *stop*.
   private def self.first_word(text : String, row : Int32, stop : Int32) : Int32
     at = row
-    while at < stop && space?(text.byte_at(at))
+    while at < stop && space?(text, at)
       at += 1
     end
     at
   end
 
-  private def self.space?(byte : UInt8) : Bool
-    byte == 32_u8 || byte == 9_u8 || byte == 13_u8
+  # A carriage return is one ahead of its line feed alone; anywhere else the lexer refuses it.
+  private def self.space?(text : String, at : Int32) : Bool
+    byte = text.byte_at(at)
+    byte == 32_u8 || byte == 9_u8 || (byte == 13_u8 && at + 1 < text.bytesize && text.byte_at(at + 1) == 10_u8)
   end
 
   # Where the line that *from* is in ends: its line break, or the text's end.

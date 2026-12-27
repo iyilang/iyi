@@ -1071,8 +1071,8 @@ writer_owner_check() {
 if writer_owner_check; then
   : > "$WORK/writer-owner.baseline"
   prove_mutation "a fun visitor loses block writer ownership" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    inner.block_owners = @block_owners' \
-    '    inner.block_owners = NodeMap(BlockOwner).new' -- writer_owner_check || status=1
+    '@block_owners = outer ? outer.block_owners : ' \
+    '@block_owners = ' -- writer_owner_check || status=1
 else
   echo 'FAIL: via_fun block writer ownership baseline was not recorded'
   status=1

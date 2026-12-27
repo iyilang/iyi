@@ -229,6 +229,9 @@ same the numbers of the files
 + !loc(1, 10, 3)
 - !loc(1, 4, 1)
 + !loc(0, 4, 1)
+same whether a function called by C's convention has a body
+- declare external dso_local i64 @near(i64)
++ define external dso_local i64 @near(i64 %x) {\nentry:\n  ret i64 %x\n}
 same the body of the function called
 - add i64 %x, 5
 + mul i64 %x, 5

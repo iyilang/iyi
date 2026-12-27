@@ -7,7 +7,7 @@ import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibil
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{TypeHierarchyMarks, AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
-import compiler/semantic/top_level::{MacroTypeLinks, NonGenericModuleType, UnionMetaclassType}
+import compiler/semantic/top_level::{InstanceVarWalk, MacroTypeLinks, NonGenericModuleType, UnionMetaclassType}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -591,8 +591,31 @@ pub class GenericClassInstanceType < GenericInstanceType
     all
   end
 
+  # As all_instance_vars holds it (ModuleType#instance_var_of_table).
   def lookup_instance_var?(var_name : String) : MetaTypeVar?
-    all_instance_vars[var_name]?
+    instance_var_of_table(var_name, InstanceVarWalk.new)
+  end
+
+  def instance_var_of_table(name : String, walk : InstanceVarWalk) : MetaTypeVar?
+    place = walk.place_of(object_id)
+    return walk.found[place] if place >= 0
+    held : MetaTypeVar? = nil
+    if sc = @superclass
+      if sc.is_a?(ModuleType)
+        held = sc.as(ModuleType).instance_var_of_table(name, walk)
+      elsif sc.is_a?(GenericClassInstanceType)
+        held = sc.as(GenericClassInstanceType).instance_var_of_table(name, walk)
+      end
+    end
+    included_modules.each do |parent|
+      above = parent.is_a?(ModuleType) ? parent.as(ModuleType).instance_var_of_table(name, walk) : parent.lookup_instance_var?(name)
+      held = above if above
+    end
+    if own = instance_vars[name]?
+      held = own
+    end
+    walk.add(object_id, held)
+    held
   end
 
   def all_instance_vars? : Hash(String, MetaTypeVar)?

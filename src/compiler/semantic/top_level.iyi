@@ -440,9 +440,10 @@ pub abstract class Type
 
   def ==(other : Type) : Bool
     return true if object_id == other.object_id
+    # Most questions are of two types of different names.
+    return false unless full_name == other.full_name
     # A type parameter is no class, module or alias of its name (hosted compares types by identity).
-    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)
-    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)
+    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType) && hierarchy_marks(false) == other.hierarchy_marks(false)
   end
 
   def type_desc : String
@@ -773,6 +774,23 @@ pub class MetaTypeVar
   end
 end
 
+# The types one walk for an instance variable has asked, and what each answered (ModuleType#instance_var_of_table): a module two
+# parents include is asked once.
+pub class InstanceVarWalk
+  @asked : Array(UInt64) = [] of UInt64
+  getter found : Array(MetaTypeVar?) = [] of MetaTypeVar?
+
+  def place_of(id : UInt64) : Int32
+    @asked.index(id) || -1
+  end
+
+  def add(id : UInt64, answer : MetaTypeVar?) : Nil
+    @asked << id
+    @found << answer
+    nil
+  end
+end
+
 pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
   # Where the file of the unit writes its `module` header (hosted ModuleType#iyi_unit_file). The places of the type begin
@@ -888,6 +906,37 @@ pub abstract class ModuleType < NamedType
       end
     end
     nil
+  end
+
+  # What all_instance_vars holds under *name*, found without the tables. The walk is the same, to its end: each generic instance on
+  # the way takes its generic type's variables when it always did, and a later table's entry stands before an earlier one's.
+  def instance_var_of_table(name : String, walk : InstanceVarWalk) : MetaTypeVar?
+    place = walk.place_of(object_id)
+    return walk.found[place] if place >= 0
+    superclass : Type? = nil
+    inherited : MetaTypeVar? = nil
+    if self.is_a?(ClassType)
+      superclass = self.as(ClassType).superclass
+      if sc = superclass
+        inherited = sc.is_a?(ModuleType) ? sc.as(ModuleType).instance_var_of_table(name, walk) : sc.lookup_instance_var?(name)
+      end
+    end
+    held = inherited
+    @parents.each do |parent|
+      above = if walked_superclass?(superclass, parent)
+                inherited
+              elsif parent.is_a?(ModuleType)
+                parent.as(ModuleType).instance_var_of_table(name, walk)
+              else
+                parent.lookup_instance_var?(name)
+              end
+      held = above if above
+    end
+    if own = @instance_vars[name]?
+      held = own
+    end
+    walk.add(object_id, held)
+    held
   end
 
   def lookup_class_var?(var_name : String) : MetaTypeVar?

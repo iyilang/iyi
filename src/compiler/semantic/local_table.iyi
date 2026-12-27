@@ -19,6 +19,8 @@ pub class LocalTable
   @types_shared : Bool = false
   # A bit for each name (name_bit), so most names that are not there are told without a look at the list.
   @bits : UInt64 = 0_u64
+  # Another bit for each, of other bytes of it (name_mark): a def with thirty locals has half of @bits set.
+  @marks : UInt64 = 0_u64
   # Each name's place, in a table of more than SCANNED names; it goes with @names.
   @places : Hash(String, Int32)? = nil
   # The slots of a block's body typed ahead of its call to learn what it answers (type_block_before_body), which nothing keeps.
@@ -32,7 +34,7 @@ pub class LocalTable
     @types = [] of Type
   end
 
-  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @places : Hash(String, Int32)?, @unset : Array(String)?)
+  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @marks : UInt64, @places : Hash(String, Int32)?, @unset : Array(String)?)
     @names_shared = true
     @types_shared = true
   end
@@ -40,13 +42,19 @@ pub class LocalTable
   def self.name_bit(name : String) : UInt64
     size = name.bytesize
     return 1_u64 if size == 0
-    1_u64 << ((name.byte_at(0).to_i32 + name.byte_at(size - 1).to_i32 * 5 + size * 11) & 63)
+    1_u64.unsafe_shl(((name.byte_at(0).to_i32 + name.byte_at(size - 1).to_i32 * 5 + size * 11) & 63).to_u64)
+  end
+
+  def self.name_mark(name : String) : UInt64
+    size = name.bytesize
+    return 1_u64 if size == 0
+    1_u64.unsafe_shl(((name.byte_at(size // 2).to_i32 * 7 + name.byte_at(size - 1 - size // 4).to_i32 * 3 + name.byte_at(size > 1 ? 1 : 0).to_i32) & 63).to_u64)
   end
 
   def dup : LocalTable
     @names_shared = true
     @types_shared = true
-    LocalTable.new(@names, @types, @bits, @places, @unset)
+    LocalTable.new(@names, @types, @bits, @marks, @places, @unset)
   end
 
   # Notes the names *branch* had, or knew of, that this table lacks: the text goes on behind that branch.
@@ -102,7 +110,7 @@ pub class LocalTable
 
   # The place of *name*, -1 when it is not there.
   def place_of(name : String) : Int32
-    return -1 if (@bits & LocalTable.name_bit(name)) == 0_u64
+    return -1 if (@bits & LocalTable.name_bit(name)) == 0_u64 || (@marks & LocalTable.name_mark(name)) == 0_u64
     if places = @places
       return places[name]? || -1
     end
@@ -157,12 +165,20 @@ pub class LocalTable
       @names << name
       @types << type
       @bits = @bits | LocalTable.name_bit(name)
+      @marks = @marks | LocalTable.name_mark(name)
       find_places if @names.size == SCANNED + 1
-    elsif @types[place].object_id != type.object_id
-      own_types # locals-copied-on-write
-      @types[place] = type
+    else
+      set_type_at(place, type)
     end
     type
+  end
+
+  # Gives the local at *place* another type.
+  def set_type_at(place : Int32, type : Type) : Nil
+    return nil if @types[place].object_id == type.object_id
+    own_types # locals-copied-on-write
+    @types[place] = type
+    nil
   end
 
   def delete(name : String) : Type?
@@ -186,6 +202,7 @@ pub class LocalTable
     names = Array(String).new(@names.size)
     types = Array(Type).new(@names.size)
     @bits = 0_u64
+    @marks = 0_u64
     next_out = 0
     each do |name, type|
       if next_out < places.size && places[next_out] == names.size + next_out
@@ -194,6 +211,7 @@ pub class LocalTable
         names << name
         types << type
         @bits = @bits | LocalTable.name_bit(name)
+        @marks = @marks | LocalTable.name_mark(name)
       end
     end
     @names = names
@@ -209,6 +227,7 @@ pub class LocalTable
     @names_shared = false
     @types_shared = false
     @bits = 0_u64
+    @marks = 0_u64
     @places = nil
   end
 

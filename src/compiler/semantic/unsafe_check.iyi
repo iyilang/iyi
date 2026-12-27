@@ -271,6 +271,7 @@ pub class UnsafeCheck < Visitor
   end
 
   def visit(node : UninitializedVar) : Bool
+    return false if told_place(node).nil?
     note(node, "`uninitialized #{node.declared_type}` is a value nothing has written, and a reference read from it points anywhere", "give it a value, or make it nilable, ", "reads `uninitialized #{node.declared_type}`")
     false
   end

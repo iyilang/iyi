@@ -5690,7 +5690,7 @@ mutate_compiler_source "a require a macro writes in a type is read as one at the
 # The loader reads the same text without type_nest, so the declarations do not take the tree it kept (SiteTrees).
 mutate_compiler_source "the loader's tree of a text with a require is taken for a type's body" \
   "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  '    return nil if in_type && text.includes?("require")' \
+  '    return nil if in_type && TextScan.includes?(text, "require", 2)' \
   '    nil' \
   -- check_require_again_refused
 
@@ -6497,8 +6497,8 @@ mutate_compiler_source "two types that print alike have one type id" \
   -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "two tuples that print alike are one type to a variable" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)' \
-  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name' \
+  '    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType) && hierarchy_marks(false) == other.hierarchy_marks(false)' \
+  '    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType)' \
   -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "a class variable of an imported file is the class it is declared with, and no class below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8570,8 +8570,8 @@ mutate_compiler_source "a closure taken again as it was typed writes nothing" \
   -- check_port_fn typing_port slot_of_passes
 mutate_compiler_source "a closure typed again has lists of its own for the values of breaks" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    inner.block_breaks = @block_breaks' \
-  '    nil' \
+  '@block_breaks = outer ? outer.block_breaks : ' \
+  '@block_breaks = ' \
   -- check_port_fn typing_port writes_made_again
 mutate_compiler_source "a read that begins the slot of a local gives it nothing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

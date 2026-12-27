@@ -264,8 +264,8 @@ body_prove prove_mutation "early exit in then branch narrows the rest of the bod
 union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
 # The branches of an `if` share the table from before it until one of them writes (LocalTable#dup).
 body_prove prove_mutation "a branch writes a local's type in the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
-  "      own_types # locals-copied-on-write" \
-  "      nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "    own_types # locals-copied-on-write" \
+  "    nil" -- typed_fixture_at_floor "$union_fixture" || status=1
 # Here a write to a local that is there copies both lists, so tables that share one share both: their sizes agree and the mutant types on.
 body_prove prove_mutation "a branch adds a local to the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
   "      own_names
@@ -276,19 +276,22 @@ body_prove prove_mutation "a branch adds a local to the table from before the if
       @names << name
       @types << type
       @bits = @bits | LocalTable.name_bit(name)
+      @marks = @marks | LocalTable.name_mark(name)
       find_places if @names.size == SCANNED + 1
-    elsif @types[place].object_id != type.object_id
-      own_types # locals-copied-on-write" \
+    else
+      set_type_at(place, type)" \
   "      if places = @places
         places[name] = @names.size
       end
       @names << name
       @types << type
       @bits = @bits | LocalTable.name_bit(name)
+      @marks = @marks | LocalTable.name_mark(name)
       find_places if @names.size == SCANNED + 1
     elsif @types[place].object_id != type.object_id
       own_names
-      own_types" -- typed_fixture_at_floor "$union_fixture" || status=1
+      own_types
+      @types[place] = type" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
   "      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
   "      elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1

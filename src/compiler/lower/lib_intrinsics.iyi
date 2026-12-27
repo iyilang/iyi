@@ -75,12 +75,12 @@ pub def lib_intrinsic(low : Lowerer, name : String, params : Array(IrType), valu
   b = low.builder
   x = values[0]
   case named.family
-  when "smax"         then larger(low, IntPredicate::SGT, x, values[1])
-  when "smin"         then larger(low, IntPredicate::SLT, x, values[1])
-  when "umax"         then larger(low, IntPredicate::UGT, x, values[1])
-  when "umin"         then larger(low, IntPredicate::ULT, x, values[1])
-  when "abs"          then b.select(b.icmp(IntPredicate::SLT, x, b.const_int(x.type, 0)), b.sub(b.const_int(x.type, 0), x), x)
-  when "bitreverse"   then reversed_bits(low, x)
+  when "smax"       then larger(low, IntPredicate::SGT, x, values[1])
+  when "smin"       then larger(low, IntPredicate::SLT, x, values[1])
+  when "umax"       then larger(low, IntPredicate::UGT, x, values[1])
+  when "umin"       then larger(low, IntPredicate::ULT, x, values[1])
+  when "abs"        then b.select(b.icmp(IntPredicate::SLT, x, b.const_int(x.type, 0)), b.sub(b.const_int(x.type, 0), x), x)
+  when "bitreverse" then reversed_bits(low, x)
   when "fmuladd"
     # One instruction on arm64, rounded once, as LLVM makes it there; two on the x86-64 baseline.
     if low.module.target.architecture == "aarch64"

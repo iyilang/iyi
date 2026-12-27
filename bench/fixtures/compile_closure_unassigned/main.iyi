@@ -12,6 +12,7 @@ def turns(k : Int32) : Nil
     end
   end
 end
+
 turns(0)
 turns(1)
 turns(2)
@@ -25,6 +26,7 @@ def once(k : Int32) : Nil
   end
   pr.call
 end
+
 once(0)
 once(1)
 
@@ -35,5 +37,6 @@ def straight(k : Int32) : Nil
   puts x, typeof(x)
   pr.call
 end
+
 straight(0)
 straight(1)

@@ -9,6 +9,7 @@ def behind : Nil
   end
   puts held, typeof(held)
 end
+
 behind
 
 def each_turn : Nil
@@ -19,6 +20,7 @@ def each_turn : Nil
   end
   puts held
 end
+
 each_turn
 
 def in_a_loop : Nil
@@ -30,6 +32,7 @@ def in_a_loop : Nil
     defer held = ["loop"]
   end
 end
+
 in_a_loop
 
 def over_a_next : Nil
@@ -41,6 +44,7 @@ def over_a_next : Nil
     puts turn
   end
 end
+
 over_a_next
 
 def after_an_if(flag : Bool) : Nil
@@ -55,6 +59,7 @@ def after_an_if(flag : Bool) : Nil
   end
   puts held, typeof(held)
 end
+
 after_an_if(true)
 
 def twice : Nil
@@ -68,6 +73,7 @@ def twice : Nil
   end
   puts held
 end
+
 twice
 
 def by_a_block(times : Int32) : Nil
@@ -77,6 +83,7 @@ def by_a_block(times : Int32) : Nil
   end
   puts held.nil?, typeof(held)
 end
+
 by_a_block(1)
 by_a_block(0)
 
@@ -89,6 +96,7 @@ def left_by_return(last : Int32) : Int32
   end
   9
 end
+
 puts left_by_return(1)
 
 # Read where a path never assigned it, and written by the cleanup.
@@ -99,6 +107,7 @@ def unassigned(flag : Bool) : Nil
   defer held = 3
   puts typeof(held)
 end
+
 unassigned(false)
 unassigned(true)
 
@@ -119,6 +128,7 @@ def passes(times : Int32) : Nil
   end
   puts held, typeof(held)
 end
+
 passes(0)
 passes(1)
 passes(3)

@@ -3333,7 +3333,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_module_twice.txt")" = "$(printf 'Array(Int32)\nArray(String)\ntrue\nfalse\nfalse\n4\n8\n{5, "a"}\n{"s", 1}\n6\ns!\n7\ns?\nArray(Int32)\nArray(Int32)\nbelow Array(String)\ntrue\nArray(Int32)\nArray(Array(Int32))\nArray(Int32)\nArray(String)\nArray(Int32) true\nArray(String) false\nArray(Int32)\nArray(String)\nArray(Int32)\nArray(Symbol)\nArray(String)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_module_twice.txt")" = "$(printf 'Array(Int32)\nArray(String)\ntrue\nfalse\nfalse\n4\n8\n{5, "a"}\n{"s", 1}\n6\ns!\n7\ns?\nArray(Int32)\nArray(Int32)\nbelow Array(String)\ntrue\nArray(Int32)\nArray(Array(Int32))\nArray(Int32)\nArray(String)\nArray(Int32) true\nArray(String) false\nArray(Int32)\nArray(String)\nArray(Int32)\nArray(Symbol)\nArray(String)\nArray(Array(Int32))\nArray(Symbol)\nArray(Int32)\nArray(Symbol)\nArray(Array(Int32))')" ] \
    && module_twice_port; then
   echo "  compile_module_twice: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_twice.txt" | tr '\n' ' '))"
 else

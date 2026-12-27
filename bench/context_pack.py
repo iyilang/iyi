@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -71,6 +72,9 @@ def main() -> int:
     arguments = parser.parse_args()
 
     failures = []
+    stated = re.findall(r"exact surface of every import at \*\*(\d+)–(\d+)%\*\*", (REPO / "README.md").read_text(encoding="utf-8"))
+    if len(stated) != 1:
+        failures.append(f"README.md states the pack's share of the sources {len(stated)} times, expected 1")
     print(f"{'target':<28} {'pack':>7} {'raw':>7} {'ratio':>6}")
     for entry, closure in TARGETS.items():
         pack = pack_for(entry)
@@ -81,6 +85,9 @@ def main() -> int:
 
         if ratio > THRESHOLD:
             failures.append(f"{entry}: the pack is {ratio:.0%} of raw, over the {THRESHOLD:.0%} line")
+        for low, high in stated:
+            if not int(low) <= round(100 * ratio) <= int(high):
+                failures.append(f"{entry}: the pack is {ratio:.0%} of raw, README.md says {low} to {high}%")
         marker = BODY_MARKERS[entry]
         closure_text = "".join((REPO / source).read_text() for source in closure)
         if marker not in closure_text:

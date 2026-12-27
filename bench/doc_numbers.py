@@ -512,6 +512,35 @@ def version_pins() -> list[str]:
     return problems
 
 
+# What `hello` weighs is held under a bound by bench/size_budget.py, which builds it in CI. README's sizes are held to those
+# bounds: 36 KB stood there from August to December while the program grew to 443 KB, because nothing compared the two.
+# A pattern has one group for each host of size_budget.py's BOUNDS, in the order they are named here.
+SIZES = (
+    (1, r"`hello` is \*\*([\d,]+) KB\*\* on Linux, ([\d,]+) KB on macOS and ([\d,]+) KB on Windows"),
+    (2, r"\(([\d,]+), ([\d,]+) and ([\d,]+) KB with `--release`\)"),
+)
+SIZE_HOSTS = ("linux-x86_64", "darwin-arm64", "windows-x86_64")
+
+
+def stated_sizes() -> list[str]:
+    sys.path.insert(0, str(REPO / "bench"))
+    from size_budget import BOUNDS
+
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    problems: list[str] = []
+    for index, pattern in SIZES:
+        hits = re.findall(pattern, readme)
+        if len(hits) != 1:
+            problems.append(f"README.md: /{pattern}/ appears {len(hits)} time(s), expected 1, so nothing checks what hello weighs")
+            continue
+        for host, raw in zip(SIZE_HOSTS, hits[0]):
+            bound = BOUNDS[host][index]
+            # A bound is what was measured and a tenth more.
+            if not bound * 0.8 <= int(raw.replace(",", "")) <= bound:
+                problems.append(f"README.md: says {raw} KB for {host}, bench/size_budget.py's bound is {bound:,}: measure it again")
+    return problems
+
+
 def main() -> int:
     show_all = "--list" in sys.argv
     if missing := upstream_missing():
@@ -565,6 +594,7 @@ def main() -> int:
     # The version literals in the command driver are copies of the version
     # files, not measurements of the tree, so they are checked against them.
     wrong.extend(version_pins())
+    wrong.extend(stated_sizes())
 
     # The ceiling itself, which was prose and a habit until Windows walked
     # 508 lines over it and nothing failed. SPEC.md I.4 holds the library -

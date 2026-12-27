@@ -394,7 +394,7 @@ check("a release waits for the formatter and iyi's own tests, which ran in the i
       {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
 check("a release comes of a tag's push alone, not of a dispatch that names shards",
       re.search(r"^    if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)$", actual_jobs["release"]["text"], re.M))
-# With `native=1` the archives' `iyi` is the compiler written in iyi, and a release that did not wait for its gates would
+# The archives' `iyi` is the compiler the self-host gates are about, and a release that did not wait for them would
 # publish it with one of them red. The builds and the reference job come before a gate that needs them.
 judged = set(actual_jobs["result"]["needs"]) - {"plan", "vscode", "build", "darwin-build", "selfhost-build-linux",
                                                 "selfhost-build-windows", "selfhost-ir-oracle"}

@@ -133,6 +133,11 @@ env:
 # `lsp_session.py` step. A hundred-odd such opens in `bench/` read the
 # same on every runner this way.
   PYTHONUTF8: "1"
+# What `make` builds in every job but those that make the archives: the
+# compiler written in Crystal, which the gates compare iyi with and build it
+# by. The archives are built by an iyi (seed.lock), with no Crystal and no LLVM
+# on the machine, and their jobs take this back.
+  hosted: "1"
 
 permissions: {}
 
@@ -3260,7 +3265,7 @@ jobs:
   # the same commit: 6 minutes of each job on a six-core M5 Pro (job
   # 141241487991) and 22 on GitHub's three-core macos-15, where the eight
   # shards of a fork's pull request spent about half their minutes building.
-  # It is built here once, in release mode as `iyi-tarball` builds it, and
+  # It is built here once, in release mode, and
   # handed on as an artifact, the way the Linux `build` job hands on its
   # compiler. The jobs that build a debug `iyi` (darwin-std, darwin-heap22,
   # the siblings shards and the stale jobs) still build their own.
@@ -3307,10 +3312,8 @@ jobs:
           LLVM_CACHE_HIT: ${{ steps.llvm-cache.outputs.cache-hit }}
           LLVM_RECIPE_HASH: ${{ hashFiles('scripts/build-static-llvm.sh') }}
         run: bash bench/ci_darwin_llvm.sh
-      # What `iyi-tarball` builds before it packages: both binaries in
-      # release mode, and the guard that refuses an unoptimised one.
       - name: Build `iyi`, its daemon and fetch helper in release mode
-        run: make iyi iyi-daemon iyi-fetch iyi-native check_iyi_is_release release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
+        run: make iyi iyi-daemon iyi-fetch iyi-native release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: iyi-release-darwin-arm64
@@ -3331,11 +3334,7 @@ jobs:
   # panics, III.9's floor — the darwin floor being "libSystem and nothing
   # else", which bench/dependency_floor.sh holds as an exact symbol list —
   # and the thread floor, whose darwin arm is the pthreads price by name.
-  # And darwin is a ship target too: the job packages the same relocatable
-  # tarball the Linux `binary` job does and proves it the same way, because
-  # the first darwin package shipped Crystal's library flattened into one
-  # directory (BSD cp's trailing-slash reading of `src/*/`) and only
-  # unpacking it somewhere else could have caught that.
+  # The archive a Mac downloads is `darwin-package`'s.
   darwin:
     needs: [plan, darwin-build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin') }}
@@ -3504,16 +3503,6 @@ jobs:
           touch .build/iyi
           touch .build/iyi-daemon .build/iyi-fetch .build/iyi-native
           make -q .build/iyi .build/iyi-daemon .build/iyi-fetch .build/iyi-native release=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
-
-      # `iyi-tarball` takes `iyi` and its daemon as built, refuses an
-      # unoptimised binary (`check_iyi_is_release`), and packages them, so
-      # every gate below runs against the compiler people would actually
-      # download. The package script then reads the
-      # direction off the binary: a static-LLVM compiler must ship no
-      # libLLVM, and `otool -L` must name nothing outside the package but
-      # `/usr/lib` and `/System`.
-      - name: The tarball, from that compiler
-        run: make iyi-tarball native=1 LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config"
 
       - name: Manifest and tree checksum specs
         run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" ./bin/crystal spec spec/compiler/mod_sum_spec.cr
@@ -3740,115 +3729,6 @@ jobs:
       # `lsp_session.py` and `lsp_soak.py` above run here for that. It was
       # measured here before it was moved out — 2m20s at stride 600 — so
       # this is a choice about repetition, not about the clock.
-
-      # What a person who downloads it does: unpack it somewhere else and run
-      # programs — iyi's own prelude with its kqueue runtime, `--crystal` with
-      # Crystal's library, and the daemon serving builds. Nothing here may
-      # need this checkout, a IYI_PATH, or a Crystal on the machine.
-      # Somewhere else is the job's own temporary directory, not /tmp: the
-      # project's Mac keeps /tmp between jobs, and three runners share it -
-      # a socket a cancelled job left at /tmp/iyi.sock passed the wait below
-      # before this job's daemon listened (job 134256482927).
-      - name: Unpack the tarball somewhere else and run from it
-        run: |
-          mkdir -p "$RUNNER_TEMP/unpacked"
-          tar -xzf .build/iyi-*-darwin-*.tar.gz -C "$RUNNER_TEMP/unpacked"
-          cd "$RUNNER_TEMP"
-          env -u IYI_PATH -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" run "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi"
-          env -u IYI_PATH -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" version
-          test -x "$RUNNER_TEMP/unpacked/bin/iyi-fetch"
-          "$RUNNER_TEMP/unpacked/bin/iyi-fetch" --version | grep -Fx "iyi-fetch contract 1"
-          ! "$RUNNER_TEMP/unpacked/bin/iyi-fetch" --version | grep -q "not built in release mode"
-          rc=0; "$RUNNER_TEMP/unpacked/bin/iyi-fetch" --contract 1 --output "$RUNNER_TEMP/fetch-output" --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x || rc=$?
-          test "$rc" -eq 2 && test ! -e "$RUNNER_TEMP/fetch-output"
-          printf 'order = ""\nch = Channel(Int32).new\ngroup do |g|\n  g.spawn do\n    value = ch.receive\n    order = order + (value.is_a?(Int32) ? value.to_s : "?")\n    0\n  end\n  g.spawn do\n    sleep(10)\n    order = order + "a"\n    ch.send(7)\n    0\n  end\nend\nputs order\n' > conc.iyi
-          test "$(env -u IYI_PATH -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" run conc.iyi)" = "a7"
-          echo "the kqueue runtime runs out of the tarball"
-
-      # Built for the floor, and the check has its broken copy: the same
-      # sample built without the deployment target says the runner's own
-      # version, which this check must tell apart from 14.4.
-      - name: The tarball runs on macOS 14.4
-        run: |
-          minos() { otool -l "$1" | awk '$1 == "minos" { print $2; exit }'; }
-          for bin in iyi iyi-hosted iyi-daemon iyi-fetch; do
-            [ "$bin" = iyi ] || [ "$bin" = iyi-fetch ] || [ -e "$RUNNER_TEMP/unpacked/bin/$bin" ] || continue
-            got=$(minos "$RUNNER_TEMP/unpacked/bin/$bin")
-            [ "$got" = "$MACOSX_DEPLOYMENT_TARGET" ] || { echo "bin/$bin says minos '$got', not $MACOSX_DEPLOYMENT_TARGET"; exit 1; }
-            echo "bin/$bin runs on macOS $got and later"
-          done
-          cd "$RUNNER_TEMP"
-          # With the hosted compiler: the one written in iyi writes 14.4 where no target is named.
-          env -u MACOSX_DEPLOYMENT_TARGET -u IYI_PATH -u CRYSTAL_PATH \
-            "$RUNNER_TEMP/unpacked/bin/iyi-hosted" build -o "$RUNNER_TEMP/host_minos" "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi"
-          got=$(minos "$RUNNER_TEMP/host_minos")
-          [ -n "$got" ] && [ "$got" != "$MACOSX_DEPLOYMENT_TARGET" ] || { echo "a build without the target says minos '$got': the check above tells nothing apart"; exit 1; }
-          echo "a build without the target says minos $got, which the check refuses"
-
-      # The native standard library, out of the same tarball. `import std/text`
-      # is a line a program writes, so it has to resolve from what was
-      # downloaded and from nothing else — and on darwin especially, because
-      # this is the platform whose `cp` semantics shipped a library flattened
-      # into one directory once already. The gate moves the shipped directory
-      # aside and requires the failure, so a package that carries std twice
-      # cannot pass by accident.
-      - name: The native standard library, out of the tarball
-        run: bash bench/tarball_std.sh "$RUNNER_TEMP/unpacked"
-
-      - name: The compiler written in iyi, out of the tarball
-        run: bash bench/tarball_native.sh "$RUNNER_TEMP/unpacked"
-
-      - name: The weight of a program and of artifacts, out of the tarball
-        run: python3 bench/size_budget.py "$RUNNER_TEMP/unpacked/bin"
-
-      - name: The hand-over, out of the tarball
-        run: python3 bench/lib/selfhost_handover.py --port "$RUNNER_TEMP/unpacked" --work "$RUNNER_TEMP/handover"
-
-      - name: The other library, out of the tarball
-        run: |
-          env -u IYI_PATH -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" run --crystal \
-            "$RUNNER_TEMP/unpacked/share/iyi/samples/crystal/stdlib.iyi"
-
-      # The daemon, out of the same tarball, serving two builds from another
-      # directory — the shape everything broken about it was about (IV.1d),
-      # and on darwin also the binary whose `c/poll` was missing until the
-      # port supplied it.
-      - name: The daemon, out of the tarball
-        run: |
-          # An archive made with native=1 has none, which bench/tarball_native.sh asks.
-          if [ -e "$RUNNER_TEMP/unpacked"/bin/iyi-hosted ]; then echo "no daemon in this archive"; exit 0; fi
-          cd "$RUNNER_TEMP/unpacked"
-          env -u CRYSTAL_PATH ./bin/iyi daemon start --socket "$RUNNER_TEMP/iyi.sock" &
-          for _ in $(seq 1 120); do [ -S "$RUNNER_TEMP/iyi.sock" ] && break; sleep 1; done
-          mkdir -p "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
-          cp "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi" .
-          env -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" daemon build \
-            --socket "$RUNNER_TEMP/iyi.sock" -o served hello.iyi
-          ./served > served.txt
-          env -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" build -o normal hello.iyi
-          ./normal > normal.txt
-          diff normal.txt served.txt
-          env -u CRYSTAL_PATH "$RUNNER_TEMP/unpacked/bin/iyi" daemon build \
-            --socket "$RUNNER_TEMP/iyi.sock" -o served2 hello.iyi
-          echo "the daemon served two builds from another directory"
-
-      # Staged out of `.build` for the reason the linux job's own copy
-      # records: a wildcard under a hidden directory uploads nothing,
-      # quietly. `error` makes the next one loud.
-      - name: Stage the tarball for the release job
-        run: mkdir -p dist && cp .build/iyi-*-darwin-*.tar.gz dist/
-
-      # As the clean room does with the Linux tarball: install.sh, and an
-      # install over an install.
-      - name: Installing over an install leaves one install
-        run: bash bench/install_upgrade.sh "$PWD/dist"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: iyi-darwin-arm64
-          path: dist/
-          if-no-files-found: error
-          retention-days: 7
 
   # Every module's own exercise on darwin, in four shards
   # (bench/std_siblings.sh), each building its own compiler from the same
@@ -4312,11 +4192,10 @@ jobs:
   #
   # It ran every Windows gate in one job, one after another, and at a median
   # of 105 minutes it was the run's critical path: everything else had
-  # finished and the run still waited on it. The gates that do not feed the
-  # zip are now `windows-native-gates` and `windows-native-surfaces`, beside
-  # it, each building the compiler for itself (2.5 minutes of 30 to 36).
-  # Seventy-five minutes each: the steps left here took 33 in run
-  # 42144468184, the release build at its end 9 of them.
+  # finished and the run still waited on it. Most of its gates are now
+  # `windows-native-gates` and `windows-native-surfaces`, beside it, each
+  # building the compiler for itself (2.5 minutes of 30 to 36), and the zip
+  # is `windows-package`'s.
   windows-native:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-native') }}
@@ -4499,180 +4378,6 @@ jobs:
       - name: A project, from nothing, on Windows
         shell: bash
         run: bash bench/init_project.sh
-
-
-      # The package a Windows person downloads, built and judged by the run
-      # that builds the compiler. Kept inside this job rather than given its
-      # own: a second job would check the tree out again and build
-      # the compatibility binary before it could build `iyi` at all, which is
-      # this job's minutes, to save the one release build below — the only
-      # work here that is actually new.
-      #
-      # `-B` is that guard working rather than a way around it: the steps
-      # above built an ordinary `iyi`, make finds it up to date by file
-      # times, and `check_iyi_is_release` refuses to package an unoptimised
-      # compiler. `-B` is what rebuilds it with `--release`.
-      - name: Build the zip a Windows person downloads
-        shell: cmd
-        run: make -f Makefile.win -B iyi-zip release=1 native=1
-
-      - name: The weight of a program and of artifacts, with the zip's compilers
-        shell: cmd
-        run: python bench\size_budget.py .build
-
-      # What a person who downloads it does: unpack it somewhere that is not
-      # this checkout and build a program out of it, with PATH cut down to
-      # Windows' own directories so that nothing this job installed — the
-      # the bootstrap compiler, its LLVM, the MSVC prompt — can answer for the
-      # zip. The script's header says what that proves and what it does not.
-      #
-      # Unpacked beside the checkout, in a directory whose name starts with
-      # the checkout's: that is not inside it, and the script's bare
-      # StartsWith refused it once - every run of this step on a machine
-      # whose TEMP sat in a sibling named so (tssh, 2026-11-05). And one
-      # under `.build`, which is inside and must still be refused, in a
-      # process of its own because the refusal exits.
-      - name: The zip, unpacked elsewhere with PATH trimmed, starts the helper
-        shell: pwsh
-        run: |
-          .\scripts\package-windows.ps1 -WorkDir "$((Get-Location).Path)-zip-gate"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $refusal = pwsh -NoProfile -File .\scripts\package-windows.ps1 -WorkDir (Join-Path (Get-Location).Path '.build\zip-gate') 2>&1 | Out-String
-          if ($LASTEXITCODE -eq 0 -or $refusal -notmatch 'is inside the checkout') {
-            Write-Host $refusal
-            throw "a -WorkDir under the checkout was not refused"
-          }
-          Write-Host "a -WorkDir under the checkout is refused, and one beside it whose name begins with the checkout's is not"
-          exit 0
-
-      # The one-liner, against the zip this run built and before a release
-      # exists for it: -ReleaseUrl points the installer at a directory
-      # holding the zip and the SHA256SUMS `iyi-zip` wrote, which is the file
-      # the release job publishes beside it. The install runs under Windows
-      # PowerShell 5.1, because that is the PowerShell somebody pasting the
-      # one-liner has, and the refusal runs under PowerShell 7, so both hosts
-      # are covered. Then the same directory with one hex digit wrong, which
-      # has to be refused with nothing unpacked — an installer that verifies
-      # is only worth having if this step can fail.
-      - name: install.ps1 installs that zip, and refuses a wrong checksum
-        shell: pwsh
-        run: |
-          $dist = Join-Path $env:RUNNER_TEMP 'dist'
-          New-Item -ItemType Directory -Force -Path $dist | Out-Null
-          Copy-Item .build\iyi-*-windows-x86_64.zip -Destination $dist
-          Copy-Item .build\SHA256SUMS -Destination $dist
-          $zip = Get-ChildItem (Join-Path $dist 'iyi-*-windows-x86_64.zip')
-          if ($zip.Name -notmatch '^iyi-(.+)-windows-x86_64\.zip$') {
-            throw "unexpected asset name $($zip.Name)"
-          }
-          $version = $Matches[1]
-          $prefix = Join-Path $env:RUNNER_TEMP 'installed'
-
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 `
-            -ReleaseUrl $dist -Version $version -Prefix $prefix
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed with $LASTEXITCODE" }
-
-          # The PATH edit, because the install is only useful if `iyi` is a
-          # word the next terminal knows. It is the user's PATH in HKCU, so
-          # nothing here needs administrator and the runner is thrown away.
-          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-          if ($userPath -notlike "*$(Join-Path $prefix 'bin')*") {
-            throw "install.ps1 did not add its bin to the user PATH: $userPath"
-          }
-
-          # The installed copy, run from a directory that is neither the
-          # checkout nor the prefix, which is where a person's own project is.
-          $work = Join-Path $env:RUNNER_TEMP 'project'
-          New-Item -ItemType Directory -Force -Path $work | Out-Null
-          Push-Location $work
-          & (Join-Path $prefix 'bin\iyi.exe') run (Join-Path $prefix 'share\iyi\samples\hello.iyi')
-          if ($LASTEXITCODE -ne 0) { throw 'the installed iyi cannot run hello.iyi' }
-          Pop-Location
-
-          # And the whole install under PowerShell 7, into a prefix of its
-          # own: the two hosts report a redirect's destination differently
-          # and disagree about `-UseBasicParsing`, so the install is run by
-          # both rather than the refusal alone. `-NoPath` because the PATH
-          # edit is already proven above and the second one would only find
-          # its own entry.
-          $seven = Join-Path $env:RUNNER_TEMP 'installed-pwsh'
-          pwsh -NoProfile -File .\install.ps1 -ReleaseUrl $dist -Version $version -Prefix $seven -NoPath
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 under PowerShell 7 failed with $LASTEXITCODE" }
-          & (Join-Path $seven 'bin\iyi.exe') version
-          if ($LASTEXITCODE -ne 0) { throw 'the copy PowerShell 7 installed does not start' }
-
-          # And over an install. `bench/install_upgrade.sh` holds this for
-          # the tarball — a file an older release shipped and this one does
-          # not survived the upgrade and was still *required* by a glob in
-          # the library — and nothing held it for the zip, whose installer
-          # takes a different route: it replaces `share\iyi` whole. Two
-          # things are planted first, a stale file and a poisoned prelude,
-          # and the poison is what proves the check can fail: `check` has
-          # to break before the upgrade for its passing after to mean
-          # anything.
-          $installedExe = Join-Path $seven 'bin\iyi.exe'
-          $stale = Join-Path $seven 'share\iyi\crystal\crystal\dwarf\gone_in_the_next_release.cr'
-          New-Item -ItemType Directory -Force -Path (Split-Path $stale) | Out-Null
-          [IO.File]::WriteAllText($stale, "module Crystal::DWARF`n  record LeftBehind, format : A_CONSTANT_THAT_IS_NOT_THERE`nend`n")
-          $prelude = Join-Path $seven 'share\iyi\src\iyi\prelude.iyi'
-          if (-not (Test-Path -LiteralPath $prelude)) { throw "the installed library has no prelude at $prelude" }
-          [IO.File]::AppendAllText($prelude, "`nthis is not iyi`n")
-          $probe = Join-Path $env:RUNNER_TEMP 'upgrade-probe'
-          New-Item -ItemType Directory -Force -Path $probe | Out-Null
-          [IO.File]::WriteAllText((Join-Path $probe 'main.iyi'), "puts 1`n")
-          & $installedExe check (Join-Path $probe 'main.iyi') 2>$null
-          if ($LASTEXITCODE -eq 0) { throw 'a poisoned prelude still checked a program, so the upgrade check is watching nothing' }
-          pwsh -NoProfile -File .\install.ps1 -ReleaseUrl $dist -Version $version -Prefix $seven -NoPath
-          if ($LASTEXITCODE -ne 0) { throw "install.ps1 over an install failed with $LASTEXITCODE" }
-          if (Test-Path -LiteralPath $stale) { throw 'a file the release does not ship survived the upgrade' }
-          & $installedExe check (Join-Path $probe 'main.iyi')
-          if ($LASTEXITCODE -ne 0) { throw 'the upgraded library does not check a program' }
-          Write-Host 'an install over an install leaves one install: the stale file is gone and the prelude is whole'
-
-          # One hex digit wrong. `-RedirectStandardError`, because the
-          # refusal is written to the process's own stderr and a `2>` inside
-          # PowerShell only redirects PowerShell's error stream, which is how
-          # this check first passed while capturing nothing.
-          $sums = Join-Path $dist 'SHA256SUMS'
-          $text = [IO.File]::ReadAllText($sums)
-          $first = if ($text[0] -eq '0') { 'f' } else { '0' }
-          [IO.File]::WriteAllText($sums, $first + $text.Substring(1))
-          $tampered = Join-Path $env:RUNNER_TEMP 'tampered'
-          $refusal = Join-Path $env:RUNNER_TEMP 'refusal.txt'
-          $child = Start-Process -FilePath 'pwsh' -RedirectStandardError $refusal -NoNewWindow -Wait -PassThru `
-            -ArgumentList @('-NoProfile', '-File', '.\install.ps1', '-ReleaseUrl', "`"$dist`"",
-                            '-Version', $version, '-Prefix', "`"$tampered`"", '-NoPath')
-          $message = [IO.File]::ReadAllText($refusal)
-          Write-Host $message
-          if ($child.ExitCode -eq 0) { throw 'a zip that does not match SHA256SUMS was installed' }
-          if ($message -notmatch "does not match the release's SHA256SUMS") {
-            throw 'the refusal did not say why'
-          }
-          if (Test-Path (Join-Path $tampered 'bin\iyi.exe')) { throw 'something was unpacked anyway' }
-
-      - name: The hand-over, out of the installed zip
-        shell: cmd
-        run: python bench\lib\selfhost_handover.py --port "%RUNNER_TEMP%\installed" --work "%RUNNER_TEMP%\handover"
-
-      # The zip the steps above proved is the artifact a release
-      # attaches — built once, here, never rebuilt on somebody's laptop.
-      # Staged out of `.build` first, and that is the whole bug the copy
-      # exists for: upload-artifact excludes hidden paths by default, so a
-      # wildcard under `.build/` matches nothing and the step says so in a
-      # warning and passes. `error` is the rest of it: a release asset that
-      # silently does not exist is worth a step to catch.
-      - name: Stage the zip for the release job
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item .build\iyi-*-windows-x86_64.zip -Destination dist
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: iyi-windows-x86_64
-          path: dist/
-          if-no-files-found: error
-          retention-days: 7
 
   # The runtime's exercises and the gates that carry Windows code, out of
   # `windows-native` so that they run beside it: 10, 4 and 20 minutes of
@@ -5877,133 +5582,57 @@ jobs:
   # 24.04 binary and cannot start here. The bootstrap is Crystal's own
   # static Linux release, the one that image unpacks into `/usr`, and the
   # fork's compiler is built from it here before `iyi` is.
+  # The archive a Linux machine downloads, made by the iyi before it: the seed
+  # `seed.lock` names, fetched and checked. The room is a bare Ubuntu 20.04 with
+  # no Crystal and no LLVM, and no other job hands it a compiler. `make
+  # iyi-tarball` lets the seed build iyi, lets that one build it again, and
+  # packages only when a third build is the second one's bytes.
+  #
+  # `gcc` is the first seed's: 0.22.0, the last release that was a Crystal
+  # program, links through `cc`. A seed of 0.23.0 or later asks for none.
   binary:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'binary') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 90
     container:
       image: ubuntu:20.04
     name: "The iyi binary and its tarball"
-    # The gates below build `--crystal` programs out of the tarball, and
-    # Crystal's library links `-lgc`: 20.04's libgc-dev is bdwgc 7.6, which
-    # lacks `GC_get_my_stackbottom` and `GC_set_stackbottom`, so `-lgc`
-    # resolves to the 8.x `libgc.a` Crystal's bootstrap put in
-    # `/usr/lib/crystal`, as the 24.04 image's libgc-dev answered it before.
     env:
-      LIBRARY_PATH: /usr/lib/crystal
+      hosted: ""
     steps:
       # Before the checkout, so it is a git checkout: without git on the
       # PATH `actions/checkout` downloads a snapshot, and the Makefile reads
-      # the commit and SOURCE_DATE_EPOCH out of git. `lld` because the
-      # Makefile links with `ld.lld` when there is one, as the 24.04 image
-      # did: GNU ld drops the `-lstdc++` Crystal names before LLVM's
-      # archives (`--as-needed`, nothing needs it yet) and then cannot
-      # resolve `operator new` for them. `pkg-config` and `libyaml-dev` are
-      # for the `--crystal` sample's `require "yaml"`. Crystal's tarball
-      # is saved and checked against the SHA-256 written beside its URL
-      # before it is unpacked over `/usr`: the compiler it holds builds the
-      # one the tarball ships.
-      - name: The floor's toolchain and Crystal's bootstrap
+      # the commit and SOURCE_DATE_EPOCH out of git.
+      - name: What a build of iyi needs
         run: |
           apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            build-essential lld git curl ca-certificates xz-utils \
-            pkg-config libyaml-dev > /dev/null
-          curl -fsSL -o /tmp/bootstrap.tar.gz \
-            https://github.com/crystal-lang/crystal/releases/download/1.21.0/crystal-1.21.0-1-linux-x86_64.tar.gz
-          echo "744561ee3cee1b06d106cf9ae99b8064b4e017518ac414d6dd23cfafe36560c9  /tmp/bootstrap.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/bootstrap.tar.gz -C /usr --strip-components=1
-          rm /tmp/bootstrap.tar.gz
-          crystal --version
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq make git curl ca-certificates gcc libc6-dev python3 > /dev/null
+          for tool in crystal llvm-config clang opt llc ld.lld; do
+            if command -v "$tool"; then echo "$tool is here, and this job is about its absence"; exit 1; fi
+          done
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # The workflow's `GIT_CONFIG_COUNT` does not reach this job's git:
-      # 20.04 ships git 2.25.1, and that variable arrived in 2.31. So git
-      # refused the checkout here ("detected dubious ownership"), the
-      # Makefile's reads of the commit and SOURCE_DATE_EPOCH came back
-      # empty, and the tarball named no commit (`IYI_CONFIG_BUILD_COMMIT=""`
-      # in this job's build lines on master). Nothing stopped, because
-      # nothing here needed git's answer. `scripts/crystal-upstream.sh`
-      # does: it asks git which files the checkout tracks before it puts
-      # Crystal's unchanged files in place, and `make` stops when git
-      # refuses. The global config is where a git this old reads
-      # `safe.directory`.
-      - name: Let the floor's git read the checkout
+      # The checkout is the runner's and this shell is root: git refuses it
+      # until it is named, and the Makefile's commit would be empty.
+      - name: Let git read the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # The tarball's LLVM is the static minimal one, built by
-      # `scripts/build-static-llvm.sh` — Crystal's own recipe (0.6.0's
-      # Learned entry, collected), but built `Release` rather than
-      # `MinSizeRel`: BUILD_SHARED_LIBS=OFF, the five targets the compiler
-      # reaches, every optional dependency OFF — so the 179 MB closure the
-      # package used to carry (libLLVM and its libedit, libxml2, libicu,
-      # libncursesw, libzstd) never comes into existence, and `lib/` is
-      # libstdc++ alone. Built here, in this container,
-      # because a static archive must be linked by the glibc it was compiled
-      # against — an archive built on a newer machine is a link error or a
-      # silent binary-for-newer-glibc on this one. Cached on the recipe
-      # file's own hash, the runner's platform and this job's image: editing
-      # the recipe is what invalidates the cache, the platform token keeps a
-      # darwin archive from ever being restored here (keys are
-      # repository-wide, not per runner), and the image token keeps the
-      # archive 24.04 built — GLIBC_2.38 in every object — from being
-      # restored onto the floor. The image is written twice, here and in
-      # `container:`, because a container's image cannot read `env`. The
-      # roughly-an-hour build is paid once per recipe change, not per push.
-      - name: Restore the static LLVM
-        id: llvm-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: /tmp/llvm-static
-          key: llvm-static-${{ runner.os }}-${{ runner.arch }}-ubuntu20.04-${{ hashFiles('scripts/build-static-llvm.sh') }}
-      # 20.04's cmake is 3.16 and LLVM 20 asks for 3.20: Kitware's own
-      # build, which runs on any glibc this old, and only on a miss. LLVM's
-      # cmake also wants python3, which the bare image does not have. The
-      # SHA-256 is the one Kitware's `cmake-3.31.9-SHA-256.txt` lists.
-      - name: Build the static LLVM (cache miss)
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
-        run: |
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 > /dev/null
-          mkdir -p /opt/cmake
-          curl -fsSL -o /tmp/cmake.tar.gz \
-            https://github.com/Kitware/CMake/releases/download/v3.31.9/cmake-3.31.9-linux-x86_64.tar.gz
-          echo "312d78e0b7c5c9b4a97a87a46c3e525aa84895fe8135c238c4616bba73dc9518  /tmp/cmake.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/cmake.tar.gz -C /opt/cmake --strip-components=1
-          rm /tmp/cmake.tar.gz
-          PATH="/opt/cmake/bin:$PATH" bash scripts/build-static-llvm.sh /tmp/llvm-static
+      - name: Build iyi from the seed to its fixed point, and package it
+        run: make iyi-tarball threads=4
 
-      - name: Build the compiler on the floor
-        run: make crystal LLVM_CONFIG=/tmp/llvm-static/bin/llvm-config
-
-      # `iyi-tarball` alone, and the missing word is the whole of it. The target
-      # carries `release := 1` and make applies that to what it builds *for this
-      # goal* — so naming `iyi` first built an ordinary one, and the tarball then
-      # found it up to date by file times and refused to package it. Which is
-      # the guard working: an unoptimised release is what it was added to stop.
-      - name: Build `iyi` and package it
-        run: make iyi-tarball native=1 LLVM_CONFIG=/tmp/llvm-static/bin/llvm-config
-
-      # What a person who downloads it does: unpack it somewhere else and run a
-      # program. Nothing here may need this checkout, a IYI_PATH, or a
-      # Crystal on the machine.
-      - name: Unpack the tarball somewhere else and compile with it
+      - name: The archive, unpacked elsewhere, is all there is to it
         run: |
           mkdir -p /tmp/unpacked
-          tar -xzf .build/iyi-*-linux-*.tar.gz -C /tmp/unpacked
-          cd /tmp
-          # Both names unset, not just iyi's: the compiler falls back to
-          # `CRYSTAL_PATH` so `crystal` keeps working, which means a stray one
-          # in the environment would answer for the tarball and this would stop
-          # proving the tarball is self-contained.
-          env -u IYI_PATH -u CRYSTAL_PATH /tmp/unpacked/bin/iyi run /tmp/unpacked/share/iyi/samples/hello.iyi
-          env -u IYI_PATH -u CRYSTAL_PATH /tmp/unpacked/bin/iyi version
-          test -x /tmp/unpacked/bin/iyi-fetch
-          /tmp/unpacked/bin/iyi-fetch --version | grep -Fx "iyi-fetch contract 1"
-          ! /tmp/unpacked/bin/iyi-fetch --version | grep -q "not built in release mode"
-          rc=0; /tmp/unpacked/bin/iyi-fetch --contract 1 --output /tmp/fetch-output --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x || rc=$?
+          tar -xzf .build/iyi-*-linux-x86_64.tar.gz -C /tmp/unpacked
+          bash bench/tarball_alone.sh /tmp/unpacked
+
+      - name: The HTTPS helper, out of the tarball
+        run: |
+          fetch=/tmp/unpacked/bin/iyi-fetch
+          "$fetch" --version | grep -Fx "iyi-fetch contract 1"
+          rc=0; "$fetch" --contract 1 --output /tmp/fetch-output --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x || rc=$?
           test "$rc" -eq 2 && test ! -e /tmp/fetch-output
           cache=$(mktemp -d)
           if IYI_PROXY=https://127.0.0.1:9 IYI_CACHE_DIR="$cache" /tmp/unpacked/bin/iyi mod download -json example.test/m@v1.0.0 > /tmp/fetch-check 2>&1; then exit 1; fi
@@ -6013,80 +5642,14 @@ jobs:
           if IYI_PROXY=https://127.0.0.1:9 IYI_CACHE_DIR="$cache" /tmp/nofetch/bin/iyi mod download -json example.test/m@v1.0.0 > /tmp/nofetch-check 2>&1; then exit 1; fi
           grep -q 'iyi-fetch fetches https://' /tmp/nofetch-check
 
-      # The library a program opts into, out of the tarball: every `src/std/`
-      # module under its own name in `share/iyi/src/std`, each one imported and
-      # run with both path variables unset. 0.11.0 shipped none of it and said
-      # "can't find module 'std/enumerable'" to everybody who downloaded it,
-      # and `hello.iyi` passed that release.
-      - name: The native standard library, out of the tarball
-        run: bash bench/tarball_std.sh /tmp/unpacked
+      - name: What it no longer does, it refuses by name
+        run: python3 bench/lib/selfhost_removed.py --port /tmp/unpacked --work /tmp/removed
 
-      - name: The compiler written in iyi, out of the tarball
-        run: bash bench/tarball_native.sh /tmp/unpacked
-
-      # Both libraries, because a tarball that ships one of them answers
-      # `require "json"` with "can't find file" — the headline feature failing
-      # in the thing people download, which is how this was found.
-      - name: The other library, out of the tarball
-        run: |
-          env -u IYI_PATH -u CRYSTAL_PATH /tmp/unpacked/bin/iyi run --crystal \
-            /tmp/unpacked/share/iyi/samples/crystal/stdlib.iyi
-
-      # And all of it, which is what "ships the library" has to mean. The
-      # standard library requires `compiler/crystal/syntax` through its own
-      # syntax highlighter, that was not shipped, and so `require "kemal"` —
-      # this README's headline example — could not be built from the tarball
-      # anybody downloaded. A sample cannot catch it: none of them requires a
-      # shard. So the shard is made here.
-      - name: A shard, out of the tarball
-        run: |
-          mkdir -p /tmp/shard/lib/page/src
-          printf 'require "crystal/syntax_highlighter/html"\n' \
-            > /tmp/shard/lib/page/src/page.cr
-          printf 'module Page\n  def self.highlight(code : String) : String\n' \
-            >> /tmp/shard/lib/page/src/page.cr
-          printf '    Crystal::SyntaxHighlighter::HTML.highlight!(code)\n  end\nend\n' \
-            >> /tmp/shard/lib/page/src/page.cr
-          printf 'module main\n\nrequire "page"\n\nputs Page.highlight("1 + 1")\n' \
-            > /tmp/shard/app.iyi
-          cd /tmp/shard
-          env -u CRYSTAL_PATH /tmp/unpacked/bin/iyi run --crystal app.iyi
-
-      # The daemon, out of the same tarball: started somewhere else, serving a
-      # build in the shard project above. Everything about it that was broken
-      # was about those two being different directories (SPEC.md IV.1d).
-      - name: The daemon, out of the tarball
-        run: |
-          # An archive made with native=1 has none, which bench/tarball_native.sh asks.
-          if [ -e /tmp/unpacked/bin/iyi-hosted ]; then echo "no daemon in this archive"; exit 0; fi
-          cd /tmp/unpacked
-          env -u CRYSTAL_PATH ./bin/iyi daemon start --socket /tmp/iyi.sock &
-          for _ in $(seq 1 120); do [ -S /tmp/iyi.sock ] && break; sleep 1; done
-          cd /tmp/shard
-          env -u CRYSTAL_PATH /tmp/unpacked/bin/iyi daemon build \
-            --socket /tmp/iyi.sock --crystal -o served app.iyi
-          ./served > served.txt
-          env -u CRYSTAL_PATH /tmp/unpacked/bin/iyi build --crystal -o normal app.iyi
-          ./normal > normal.txt
-          diff normal.txt served.txt
-          # Twice, because the daemon used to die after serving one build from
-          # a directory that was not its own.
-          env -u CRYSTAL_PATH /tmp/unpacked/bin/iyi daemon build \
-            --socket /tmp/iyi.sock --crystal -o served app.iyi
-
-      # The tarball the gates above just proved is the artifact a release
-      # attaches — built once, here, never rebuilt on somebody's laptop.
-      #
-      # Staged out of `.build` first, and that is the whole bug this line
-      # exists for: upload-artifact v4 excludes hidden paths by default,
-      # so a *wildcard* under `.build/` matched nothing and the step said
-      # so in a warning and passed. `.build/crystal` kept working because
-      # a literal path makes its own directory the artifact root. So the
-      # copy is not decoration, and `error` is the rest of it: a release
-      # asset that silently does not exist is the failure mode worth
-      # spending a step on.
+      # The tarball the steps above proved is the artifact a release
+      # attaches: built once, here, and never again. Out of `.build` first,
+      # because upload-artifact skips hidden paths and says so in a warning.
       - name: Stage the tarball for the release job
-        run: mkdir -p dist && cp .build/iyi-*-linux-*.tar.gz dist/
+        run: mkdir -p dist && cp .build/iyi-*-linux-x86_64.tar.gz dist/
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -6095,20 +5658,301 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The gate whose absence let every release before this one ship a
-  # `bin/iyi` that could not start. Every other proof of the tarball runs
-  # in the environment that built it — where the libLLVM it linked against
-  # is exactly the one it needs, so "unpack somewhere else and run" proved
-  # the library path and nothing about the loader. This unpacks it in a
-  # bare `ubuntu:20.04` with a C toolchain and nothing else: no LLVM, no
-  # no bootstrap compiler, no iyi. If the package lacks what the loader wants,
-  # this is where it says so. 20.04 because it is the glibc the `binary` job
-  # promises (2.31): 0.18.0 passed this room on 24.04 and could not start
-  # on 22.04, every symbol it asked for being one 24.04 has.
-  #
-  # `gcc` is installed on purpose and it is the honest prerequisite: iyi
-  # links through `cc`, so a machine that cannot compile C cannot finish
-  # an iyi build. Everything else comes out of the tarball.
+  # The archive a Mac downloads, made as the Linux one is: by the seed, with no
+  # Crystal and no LLVM. The project's Macs have both, so what they are asked is
+  # denied by name: a build that reaches for one of them fails.
+  darwin-package:
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-package') }}
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why).
+    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
+    timeout-minutes: 90
+    name: "The iyi binary and its tarball for darwin arm64"
+    env:
+      hosted: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build iyi from the seed to its fixed point, and package it
+        run: |
+          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
+          . bench/lib/tripwire.sh
+          TRIPWIRE_TOOLS="crystal shards llvm-config opt llc ld.lld ld64.lld"
+          tripwire_setup "$RUNNER_TEMP/deny" "$RUNNER_TEMP/asked"
+          PATH="$TRIPWIRE_PATH:$PATH" make iyi-tarball threads=4
+          if tripwire_fired "$RUNNER_TEMP/asked"; then cat "$RUNNER_TEMP/asked"; exit 1; fi
+
+      - name: The archive, unpacked elsewhere, is all there is to it
+        run: |
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xzf .build/iyi-*-darwin-arm64.tar.gz -C "$RUNNER_TEMP/unpacked"
+          bash bench/tarball_alone.sh "$RUNNER_TEMP/unpacked"
+
+      # And the check has its broken copy: a program of the machine's own says
+      # another version, which this must tell apart from 14.4.
+      - name: The tarball runs on macOS 14.4
+        run: |
+          minos() { otool -l "$1" | awk '$1 == "minos" { print $2; exit }'; }
+          for bin in iyi iyi-fetch; do
+            got=$(minos "$RUNNER_TEMP/unpacked/bin/$bin")
+            [ "$got" = 14.4 ] || { echo "bin/$bin says minos '$got', not 14.4"; exit 1; }
+            echo "bin/$bin runs on macOS $got and later"
+          done
+          got=$(minos /bin/ls)
+          [ -n "$got" ] && [ "$got" != 14.4 ] || { echo "/bin/ls says minos '$got': the check above tells nothing apart"; exit 1; }
+
+      - name: The HTTPS helper, out of the tarball
+        run: |
+          fetch="$RUNNER_TEMP/unpacked/bin/iyi-fetch"
+          "$fetch" --version | grep -Fx "iyi-fetch contract 1"
+          rc=0; "$fetch" --contract 1 --output "$RUNNER_TEMP/fetch-output" --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x || rc=$?
+          test "$rc" -eq 2 && test ! -e "$RUNNER_TEMP/fetch-output"
+
+      - name: The kqueue runtime, out of the tarball
+        run: |
+          cd "$RUNNER_TEMP"
+          printf 'order = ""\nch = Channel(Int32).new\ngroup do |g|\n  g.spawn do\n    value = ch.receive\n    order = order + (value.is_a?(Int32) ? value.to_s : "?")\n    0\n  end\n  g.spawn do\n    sleep(10)\n    order = order + "a"\n    ch.send(7)\n    0\n  end\nend\nputs order\n' > conc.iyi
+          test "$("$RUNNER_TEMP/unpacked/bin/iyi" run conc.iyi)" = "a7"
+
+      - name: The weight of a program and of artifacts, out of the tarball
+        run: python3 bench/size_budget.py "$RUNNER_TEMP/unpacked/bin"
+
+      - name: What it no longer does, it refuses by name
+        run: python3 bench/lib/selfhost_removed.py --port "$RUNNER_TEMP/unpacked" --work "$RUNNER_TEMP/removed"
+
+      - name: Stage the tarball for the release job
+        run: mkdir -p dist && cp .build/iyi-*-darwin-arm64.tar.gz dist/
+
+      # As the clean room does with the Linux tarball: install.sh, and an
+      # install over an install.
+      - name: Installing over an install leaves one install
+        run: bash bench/install_upgrade.sh "$PWD/dist"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iyi-darwin-arm64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The archive a Windows machine downloads, made as the Linux one is: by the
+  # seed, with no Crystal and no LLVM. The Visual C++ build tools the image has
+  # are the first seed's, 0.22.0's, which links through them.
+  windows-package:
+    needs: plan
+    if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-package') }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    name: "The iyi binary and its zip"
+    env:
+      hosted: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # When the image has no `make`, Chocolatey's is pinned to a version
+      # and the `make.exe` it unpacked is checked against a hash, here and
+      # in every Windows job that builds: package 4.4.1 carries the binary
+      # inside itself and runs no install script, so `choco install
+      # --checksum` has no download to check, and the file is checked
+      # after the unpack and before anything runs it. The SHA-256 is of
+      # `tools/install/bin/make.exe` in the 407,912-byte `make.4.4.1.nupkg`
+      # community.chocolatey.org served, whose own SHA-256 is
+      # 8b2dec73ed4c84163c4a4f9bfe658553b1e3d1fdfa8930d2aa438e030ff21f9d.
+      - name: make, where the image has none
+        shell: pwsh
+        run: |
+          if (-not (Get-Command make -ErrorAction SilentlyContinue)) {
+            choco install make --version 4.4.1 --no-progress -y
+            if ($LASTEXITCODE -ne 0) { throw "choco could not install make 4.4.1" }
+            $make = Join-Path $env:ChocolateyInstall 'lib\make\tools\install\bin\make.exe'
+            $hash = (Get-FileHash -Algorithm SHA256 $make).Hash.ToLower()
+            if ($hash -ne 'cc6dc291113dcbcc7735835acbfc23c52ed037e4e124ff2d7a0aeae6df563a9f') {
+              throw "Chocolatey's make.exe is not the one pinned here: $hash"
+            }
+          }
+
+      - name: Build iyi from the seed to its fixed point, and package it
+        shell: cmd
+        run: make -f Makefile.win iyi-zip threads=4
+
+      - name: The weight of a program and of artifacts, with the zip's compiler
+        shell: cmd
+        run: python bench\size_budget.py .build\iyi-package\bin
+
+      # What a person who downloads it does: unpack it somewhere that is not
+      # this checkout and build a program out of it, with PATH cut down to
+      # Windows' own directories so that nothing of this machine's can answer
+      # for the zip. The script's header says what that proves and what it does
+      # not.
+      #
+      # Unpacked beside the checkout, in a directory whose name starts with
+      # the checkout's: that is not inside it, and the script's bare
+      # StartsWith refused it once - every run of this step on a machine
+      # whose TEMP sat in a sibling named so (tssh, 2026-11-05). And one
+      # under `.build`, which is inside and must still be refused, in a
+      # process of its own because the refusal exits.
+      - name: The zip, unpacked elsewhere with PATH trimmed, starts the helper
+        shell: pwsh
+        run: |
+          .\scripts\package-windows.ps1 -WorkDir "$((Get-Location).Path)-zip-gate"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $refusal = pwsh -NoProfile -File .\scripts\package-windows.ps1 -WorkDir (Join-Path (Get-Location).Path '.build\zip-gate') 2>&1 | Out-String
+          if ($LASTEXITCODE -eq 0 -or $refusal -notmatch 'is inside the checkout') {
+            Write-Host $refusal
+            throw "a -WorkDir under the checkout was not refused"
+          }
+          Write-Host "a -WorkDir under the checkout is refused, and one beside it whose name begins with the checkout's is not"
+          exit 0
+
+      # The one-liner, against the zip this run built and before a release
+      # exists for it: -ReleaseUrl points the installer at a directory
+      # holding the zip and the SHA256SUMS `iyi-zip` wrote, which is the file
+      # the release job publishes beside it. The install runs under Windows
+      # PowerShell 5.1, because that is the PowerShell somebody pasting the
+      # one-liner has, and the refusal runs under PowerShell 7, so both hosts
+      # are covered. Then the same directory with one hex digit wrong, which
+      # has to be refused with nothing unpacked — an installer that verifies
+      # is only worth having if this step can fail.
+      - name: install.ps1 installs that zip, and refuses a wrong checksum
+        shell: pwsh
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP 'dist'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item .build\iyi-*-windows-x86_64.zip -Destination $dist
+          Copy-Item .build\SHA256SUMS -Destination $dist
+          $zip = Get-ChildItem (Join-Path $dist 'iyi-*-windows-x86_64.zip')
+          if ($zip.Name -notmatch '^iyi-(.+)-windows-x86_64\.zip$') {
+            throw "unexpected asset name $($zip.Name)"
+          }
+          $version = $Matches[1]
+          $prefix = Join-Path $env:RUNNER_TEMP 'installed'
+
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 `
+            -ReleaseUrl $dist -Version $version -Prefix $prefix
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 failed with $LASTEXITCODE" }
+
+          # The PATH edit, because the install is only useful if `iyi` is a
+          # word the next terminal knows. It is the user's PATH in HKCU, so
+          # nothing here needs administrator and the runner is thrown away.
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          if ($userPath -notlike "*$(Join-Path $prefix 'bin')*") {
+            throw "install.ps1 did not add its bin to the user PATH: $userPath"
+          }
+
+          # The installed copy, run from a directory that is neither the
+          # checkout nor the prefix, which is where a person's own project is.
+          $work = Join-Path $env:RUNNER_TEMP 'project'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          Push-Location $work
+          & (Join-Path $prefix 'bin\iyi.exe') run (Join-Path $prefix 'share\iyi\samples\hello.iyi')
+          if ($LASTEXITCODE -ne 0) { throw 'the installed iyi cannot run hello.iyi' }
+          Pop-Location
+
+          # And the whole install under PowerShell 7, into a prefix of its
+          # own: the two hosts report a redirect's destination differently
+          # and disagree about `-UseBasicParsing`, so the install is run by
+          # both rather than the refusal alone. `-NoPath` because the PATH
+          # edit is already proven above and the second one would only find
+          # its own entry.
+          $seven = Join-Path $env:RUNNER_TEMP 'installed-pwsh'
+          pwsh -NoProfile -File .\install.ps1 -ReleaseUrl $dist -Version $version -Prefix $seven -NoPath
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 under PowerShell 7 failed with $LASTEXITCODE" }
+          & (Join-Path $seven 'bin\iyi.exe') version
+          if ($LASTEXITCODE -ne 0) { throw 'the copy PowerShell 7 installed does not start' }
+
+          # And over an install. `bench/install_upgrade.sh` holds this for
+          # the tarball — a file an older release shipped and this one does
+          # not must not survive the upgrade, where an import would still find
+          # it — and nothing held it for the zip, whose installer
+          # takes a different route: it replaces `share\iyi` whole. Two
+          # things are planted first, a stale file and a poisoned prelude,
+          # and the poison is what proves the check can fail: `check` has
+          # to break before the upgrade for its passing after to mean
+          # anything.
+          $installedExe = Join-Path $seven 'bin\iyi.exe'
+          $stale = Join-Path $seven 'share\iyi\src\std\gone_in_the_next_release.iyi'
+          New-Item -ItemType Directory -Force -Path (Split-Path $stale) | Out-Null
+          [IO.File]::WriteAllText($stale, "module std/gone_in_the_next_release`n`nputs A_CONSTANT_THAT_IS_NOT_THERE`n")
+          $prelude = Join-Path $seven 'share\iyi\src\iyi\prelude.iyi'
+          if (-not (Test-Path -LiteralPath $prelude)) { throw "the installed library has no prelude at $prelude" }
+          [IO.File]::AppendAllText($prelude, "`nthis is not iyi`n")
+          $probe = Join-Path $env:RUNNER_TEMP 'upgrade-probe'
+          New-Item -ItemType Directory -Force -Path $probe | Out-Null
+          [IO.File]::WriteAllText((Join-Path $probe 'main.iyi'), "puts 1`n")
+          & $installedExe check (Join-Path $probe 'main.iyi') 2>$null
+          if ($LASTEXITCODE -eq 0) { throw 'a poisoned prelude still checked a program, so the upgrade check is watching nothing' }
+          pwsh -NoProfile -File .\install.ps1 -ReleaseUrl $dist -Version $version -Prefix $seven -NoPath
+          if ($LASTEXITCODE -ne 0) { throw "install.ps1 over an install failed with $LASTEXITCODE" }
+          if (Test-Path -LiteralPath $stale) { throw 'a file the release does not ship survived the upgrade' }
+          & $installedExe check (Join-Path $probe 'main.iyi')
+          if ($LASTEXITCODE -ne 0) { throw 'the upgraded library does not check a program' }
+          Write-Host 'an install over an install leaves one install: the stale file is gone and the prelude is whole'
+
+          # One hex digit wrong. `-RedirectStandardError`, because the
+          # refusal is written to the process's own stderr and a `2>` inside
+          # PowerShell only redirects PowerShell's error stream, which is how
+          # this check first passed while capturing nothing.
+          $sums = Join-Path $dist 'SHA256SUMS'
+          $text = [IO.File]::ReadAllText($sums)
+          $first = if ($text[0] -eq '0') { 'f' } else { '0' }
+          [IO.File]::WriteAllText($sums, $first + $text.Substring(1))
+          $tampered = Join-Path $env:RUNNER_TEMP 'tampered'
+          $refusal = Join-Path $env:RUNNER_TEMP 'refusal.txt'
+          $child = Start-Process -FilePath 'pwsh' -RedirectStandardError $refusal -NoNewWindow -Wait -PassThru `
+            -ArgumentList @('-NoProfile', '-File', '.\install.ps1', '-ReleaseUrl', "`"$dist`"",
+                            '-Version', $version, '-Prefix', "`"$tampered`"", '-NoPath')
+          $message = [IO.File]::ReadAllText($refusal)
+          Write-Host $message
+          if ($child.ExitCode -eq 0) { throw 'a zip that does not match SHA256SUMS was installed' }
+          if ($message -notmatch "does not match the release's SHA256SUMS") {
+            throw 'the refusal did not say why'
+          }
+          if (Test-Path (Join-Path $tampered 'bin\iyi.exe')) { throw 'something was unpacked anyway' }
+
+      - name: What it no longer does, it refuses by name
+        shell: cmd
+        run: python bench\lib\selfhost_removed.py --port "%RUNNER_TEMP%\installed" --work "%RUNNER_TEMP%\removed"
+
+      # The installed compiler builds its own source, and what it writes is
+      # itself, byte for byte.
+      - name: The installed iyi builds itself
+        shell: bash
+        run: |
+          installed="$(cygpath -m "$RUNNER_TEMP")/installed/bin/iyi.exe"
+          sh scripts/stage.sh "$installed" .build/again/iyi.exe src/compiler/stage1.iyi
+          cmp "$installed" .build/again/iyi.exe
+          echo "the same, byte for byte"
+
+      # The zip the steps above proved is the artifact a release
+      # attaches — built once, here, never rebuilt on somebody's laptop.
+      # Staged out of `.build` first, and that is the whole bug the copy
+      # exists for: upload-artifact excludes hidden paths by default, so a
+      # wildcard under `.build/` matches nothing and the step says so in a
+      # warning and passes. `error` is the rest of it: a release asset that
+      # silently does not exist is worth a step to catch.
+      - name: Stage the zip for the release job
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item .build\iyi-*-windows-x86_64.zip -Destination dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iyi-windows-x86_64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Every other proof of the tarball runs in the environment that built it.
+  # This unpacks it in a bare `ubuntu:20.04` with nothing added: no C compiler,
+  # no LLVM, no bootstrap compiler, no iyi. Early releases could not start on
+  # such a machine, for a library they were linked against and did not carry.
   clean-room:
     needs: [plan, binary]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'clean-room') }}
@@ -6131,45 +5975,20 @@ jobs:
       - name: The tarball names nothing it does not carry
         run: |
           mkdir -p room && tar -xzf dist/*.tar.gz -C room
-          bash scripts/bundle-runtime-libs.sh room --verify-only
+          sh scripts/package-closed.sh room
 
-      # What `hello` and a project's artifacts weigh with the compilers people
+      # What `hello` and a project's artifacts weigh with the compiler people
       # download: each under a bound that says why it is there.
       - name: The weight of a program and of artifacts, out of the tarball
         run: python3 bench/size_budget.py room/bin
 
-      # The C toolchain's packages are cached whole, the .debs and the package
-      # lists, and installed from the cache when it is there: this step used to
-      # `apt-get update` and fetch gcc every run, and run 44514733307 lost it
-      # to Ubuntu's archives not answering for 3 minutes (the shard job's curl
-      # install lost 11 to the same). The first run, or one whose key changed,
-      # fetches them and fills the cache.
-      - name: The C toolchain's packages, from the cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/focal-gcc
-          key: focal-gcc-1
-
       - name: Unpack it in a bare image and build a program there
         run: |
-          mkdir -p "$HOME/focal-gcc/archives" "$HOME/focal-gcc/lists"
           printf 'module hi\n\nputs "hello from a machine with nothing on it"\n' \
             > room/hi.iyi
-          docker run --rm -v "$PWD/room:/iyi" \
-            -v "$HOME/focal-gcc/archives:/var/cache/apt/archives" \
-            -v "$HOME/focal-gcc/lists:/var/lib/apt/lists" ubuntu:20.04 sh -c '
+          docker run --rm --network none -v "$PWD/room:/iyi" ubuntu:20.04 sh -c '
             set -e
-            # The image deletes what it downloads, and its lists.
-            rm -f /etc/apt/apt.conf.d/docker-clean
-            echo "APT::Keep-Downloaded-Packages \"true\";" > /etc/apt/apt.conf.d/keep
-            apt-get install -y -qq gcc > /dev/null 2>&1 || {
-              echo "gcc is not in the cache: fetching it"
-              apt-get update -qq && apt-get install -y -qq gcc > /dev/null
-            }
-            # apt ran as root: the cache is saved by the runner user, who
-            # cannot read its `partial` directories or lock files.
-            rm -rf /var/cache/apt/archives/partial /var/lib/apt/lists/partial
-            chmod -R a+rwX /var/cache/apt/archives /var/lib/apt/lists
+            ! command -v cc
             /iyi/bin/iyi version
             test -x /iyi/bin/iyi-fetch
             rc=0; /iyi/bin/iyi-fetch --contract 1 --output /tmp/fetch-output --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x || rc=$?
@@ -6211,24 +6030,15 @@ jobs:
       # And the install *every machine that already has iyi* takes. The
       # step above unpacks into an empty directory, which only a
       # first-time user does; unpacking over an install used to leave
-      # every file the release had deleted behind, and
-      # `share/iyi/crystal` is a library whose `dwarf.cr` requires
-      # `./dwarf/**` — so a file from an older release was still
-      # *required*, and on a machine that had upgraded in place every
-      # `--crystal` build died on a constant it mentioned. This installs,
-      # plants that shape, installs again, and asks for the file to be
-      # gone and the build to work.
+      # every file the release had deleted behind, where an import still
+      # found it. This installs, plants such a file, installs again, and asks
+      # for the file to be gone and a build to work.
       - name: Installing over an install leaves one install
         run: bash bench/install_upgrade.sh "$PWD/dist"
 
-      # What `bin/iyi` leaves to `bin/iyi-hosted` beside it, and what it says
-      # where that one or the build daemon is missing.
-      - name: The hand-over, out of the tarball
-        run: python3 bench/lib/selfhost_handover.py --port "$PWD/room" --work "$RUNNER_TEMP/handover"
-
   # A release is a tag, and nothing else is manual: push `v*` and this
-  # job collects the two tarballs the platform jobs built and *proved* —
-  # unpacked somewhere else, samples run, daemon served — and attaches
+  # job collects the archives the package jobs built and *proved* —
+  # unpacked somewhere else, a program built, itself rebuilt — and attaches
   # them. The notes come from the annotated tag's own message, so the
   # sentence a release opens with is written where the version is named.
   #
@@ -6244,7 +6054,7 @@ jobs:
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     # The self-host gates too: `iyi` in the archives is the compiler they are about.
-    needs: [binary, darwin, darwin-std, darwin-std-siblings, clean-room, format, iyi, iyi-tests, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
+    needs: [binary, darwin-package, windows-package, darwin, darwin-std, darwin-std-siblings, clean-room, format, iyi, iyi-tests, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
             stale-darwin, stale-darwin-gates, stale-darwin-fresh, stale-windows, stale-windows-gates, stale-windows-fresh, compiler-specs, stdlib-specs,
             samples, samples-surfaces, lsp-positions, std, std-siblings, std-platforms, targets, cross-objects, cross-run,
             npm-recipe, wasi-run, windows-probe, windows-collector, windows-runtime, windows-native,
@@ -7018,7 +6828,7 @@ jobs:
             darwin-std-siblings, darwin-std, windows-probe, windows-collector, windows-runtime,
             windows-native, windows-native-gates, windows-native-surfaces, windows-std,
             windows-std-platforms, windows-std-siblings, windows-gates, windows-compiler-specs,
-            npm-recipe, wasi-run, wasm32-collector, wasm-freestanding, binary, clean-room, vscode, heap22, darwin-heap22, windows-heap22,
+            npm-recipe, wasi-run, wasm32-collector, wasm-freestanding, binary, darwin-package, windows-package, clean-room, vscode, heap22, darwin-heap22, windows-heap22,
             selfhost, selfhost-ir-oracle, selfhost-darwin, selfhost-windows, selfhost-linux-arm64, darwin-build,
             selfhost-build-linux, selfhost-build-windows]
     if: ${{ always() }}

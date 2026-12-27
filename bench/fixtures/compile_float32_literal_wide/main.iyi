@@ -1,0 +1,44 @@
+# A Float32 literal given to a Float64 parameter is the double of that single, and one that sets a default or a variable is the
+# decimal itself.
+import std/int
+
+def wide(x : Float64) : Float64
+  x
+end
+
+def either(x : Float64 | String) : String
+  x.to_s
+end
+
+def kept(x : Float64 = 0.1_f32) : Float64
+  x
+end
+
+class Holder
+  property held : Float64 = 0.1_f32
+
+  def told(x : Float64) : Float64
+    x
+  end
+end
+
+class Below < Holder
+  def told(x : Float64) : Float64
+    x + 1
+  end
+end
+
+puts wide(0.1_f32), wide(-0.1_f32), wide(x: 0.7_f32), wide(16777217_f32), wide(3.4028235e38_f32), wide(0.1), wide(16777217)
+puts wide(1.00000005960464477539062500001_f32), wide(0.0_f32), wide(0.5_f32)
+puts either(0.3_f32), kept, kept(0.1_f32)
+holder = Holder.new
+puts holder.held
+holder.held = 0.1_f32
+puts holder.held
+[Holder.new, Below.new].each { |each| puts each.told(0.1_f32) }
+local : Float64 = 0.1_f32
+puts local
+list = [] of Float64
+list << 0.1_f32
+puts list[0]
+puts 2147483647 <=> 2147483600.0_f32

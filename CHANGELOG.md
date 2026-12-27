@@ -730,6 +730,13 @@
   (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
   in a body of the module was false for a class that includes `Worded`, and a
   def that takes a `Worded` refused it.
+- **A type read from a module's artifact has its includes in the order
+  written (self-hosted compiler).** Of a class with `include First` and
+  `include Second`, both with a `def word`, a build from the artifact called
+  the one of `First`, and from source, as it should, the one of `Second`.
+- **A Float32 literal given to a Float64 parameter has the value of that
+  single (self-hosted compiler).** `wide(0.1_f32)` with
+  `def wide(x : Float64)` got 0.1 instead of 0.10000000149011612.
 - **A kept block of a generic class answers a list of any class below the
   one it is written with (self-hosted compiler).** In `class Keeper(T)`,
   `&b : -> Array(Shape)` was a list of `Shape` alone: `b.call[0].sides` called
@@ -34844,7 +34851,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,300-line library and nothing else. Every other
+  written against iyi's own 38,301-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

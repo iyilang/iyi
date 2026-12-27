@@ -124,11 +124,14 @@ cmp -s "$WORK/hosted.out" "$WORK/port.out" && [ ! -s "$WORK/port.err" ] || fail 
 
 echo '== 6. Every named case'
 while IFS= read -r file; do
+  counted=()
+  # `iyi test` gives a test of allocations the build that counts them.
+  grep -q '^import std/budget' "$file" && counted=(-Diyi_count_allocs)
   for compiler in hosted port; do
     if [ "$compiler" = hosted ]; then
-      run_hosted build "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
+      run_hosted build ${counted[@]+"${counted[@]}"} "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
     else
-      run_port build "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
+      run_port build ${counted[@]+"${counted[@]}"} "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
     fi
     rc=$?
     if [ "$rc" -ne 0 ]; then cat "$WORK/$compiler.build"; fail "$compiler could not build $file"; fi

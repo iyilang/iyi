@@ -724,15 +724,16 @@ pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, 
   end
   if kind == "bool"
     bits = low.typer.size_of(area) * 8
-    field = union_value_ptr(low, struct_ir, union_pointer)
     if low.module.target.architecture == "wasm32" && bits > 32 && bits % 64 != 0
       # An area of an odd count of 4-byte words is no whole number of wasm's: zeroes, and the Bool in the first.
+      field = union_value_ptr(low, struct_ir, union_pointer)
       store_aligned(low, low.builder.const_zero(area), field)
       store_aligned(low, bool_widened(low, value, low.module.types.int(32)), field)
       clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(area))
       return
     end
     widened = bool_widened(low, value, low.module.types.int(bits.to_i32))
+    field = union_value_ptr(low, struct_ir, union_pointer)
     stored = store_aligned(low, widened, field)
     stored.alignment = low.typer.pointer_size.to_i32
     clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(area))

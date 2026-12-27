@@ -1081,6 +1081,10 @@ class_object_hierarchy_port() {
 module_twice_port() {
   prelude_port module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi
 }
+# A Float32 literal given to a Float64 parameter.
+float32_literal_wide_port() {
+  prelude_port float32_literal_wide "$REPO/bench/fixtures/compile_float32_literal_wide" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3351,6 +3355,15 @@ if prelude_shipped module_twice "$REPO/bench/fixtures/compile_module_twice" main
   echo "  compile_module_twice: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_twice.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_module_twice diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped float32_literal_wide "$REPO/bench/fixtures/compile_float32_literal_wide" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_float32_literal_wide.txt")" = "$(printf '0.10000000149011612\n-0.10000000149011612\n0.699999988079071\n16777216.0\n3.4028234663852886e+38\n0.1\n16777217.0\n1.0000001192092896\n0.0\n0.5\n0.30000001192092896\n0.1\n0.10000000149011612\n0.1\n0.10000000149011612\n0.10000000149011612\n1.1000000014901161\n0.1\n0.10000000149011612\n-1')" ] \
+   && float32_literal_wide_port; then
+  echo "  compile_float32_literal_wide: identical stdout ($(tr -d '\r' < "$WORK/out_cr_float32_literal_wide.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_float32_literal_wide diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7035,6 +7048,11 @@ mutate_compiler_source "the class object of an alias of a class is refused in a 
   '      base = remove_alias_if_simple(lookup_type_node(m.name, current_type))' \
   '      base = lookup_type_node(m.name, current_type)' \
   -- check_port_fn block_alias_output_port
+mutate_compiler_source "a Float32 literal given to a Float64 parameter is the double nearest its text" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '      return low.builder.const_float(ir, double_for_single(node.value).to_f32.to_f).as(Value)' \
+  '      return low.builder.const_float(ir, node.value.to_f).as(Value)' \
+  -- check_port_fn float32_literal_wide_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \
@@ -8535,8 +8553,8 @@ mutate_compiler_source "a narrow offset is taken with its top bit as a sign" \
 # A Float32 literal is read as a single, not as a double rounded once more.
 mutate_compiler_source "a Float32 literal is rounded to a double first" \
   "$REPO/src/compiler/lower/helpers.iyi" \
-  '  if ir.float32? && value != 0.0' \
-  '  if false && ir.float32? && value != 0.0' \
+  '  return value if value == 0.0' \
+  '  return value' \
   -- check_port_fn float32_literal_port
 # The traits an impl gave a type are its parents at the impl's arguments.
 mutate_compiler_source "a trait an impl gave a type is a generic parent not ported" \

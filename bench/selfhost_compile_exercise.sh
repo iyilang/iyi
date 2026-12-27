@@ -2997,7 +2997,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt")" = "$(printf '3\n3\n3\n4\n4\n4\nTuple(Shape, Int32)\n3\n4\nshape\nsquare\n3\n4\n4\n4\n(Array(Tuple(Shape, Int32)) | Array(Tuple(Shape, Int32)))\n3\n3\n4\n4\n3\n4\n3\n4\n4\n4\n3\n4\n4\n[{other, 1}]\nfalse\nnamed\nfalse\nnil\nother\nfalse\nother\nnamed\nother\n2')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt")" = "$(printf '3\n3\n3\n4\n4\n4\nTuple(Shape, Int32)\n3\n4\nshape\nsquare\n3\n4\n4\n4\n(Array(Tuple(Shape, Int32)) | Array(Tuple(Shape, Int32)))\n3\n3\n4\n4\n3\n4\n3\n4\n4\n4\n3\n4\n4\n[{other, 1}]\nfalse\nnamed\nfalse\nnil\nother\nfalse\nother\nnamed\nother\n2\n3\nfalse\n2\n3\nfalse\n2\ntrue\n0\n1\ntrue\n2\n1\nfalse\n2\nfalse\n1')" ] \
    && tuple_hierarchy_port; then
   echo "  compile_tuple_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt" | tr '\n' ' '))"
 else
@@ -6419,6 +6419,11 @@ mutate_compiler_source "a union that holds a tuple of a class is copied where it
   "$REPO/src/compiler/types/indirection.iyi" \
   '    type.flow_name == other.flow_name' \
   '    true' \
+  -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "two types that print alike share the byte that says where an object has its type id" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  name = "#{t.flow_name}:headed"' \
+  '  name = "#{t.full_name}:headed"' \
   -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "two types that print alike have one type id" \
   "$REPO/src/compiler/lower/type_id.iyi" \

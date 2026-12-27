@@ -71,3 +71,21 @@ body:
 done:
   ret void
 }
+; What the product is taken from is no sum on top of it.
+define external void @taken_from(i32 %n, i32 %k, ptr %out) {
+entry:
+  br label %head
+head:
+  %iv = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %iv, %n
+  br i1 %more, label %body, label %done
+body:
+  %scaled = mul i32 %iv, %k
+  %first = sub i32 %n, %scaled
+  %second = add i32 %first, 5
+  store i32 %second, ptr %out, align 4
+  %next = add i32 %iv, 1
+  br label %head
+done:
+  ret void
+}

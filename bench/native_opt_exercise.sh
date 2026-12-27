@@ -3038,30 +3038,37 @@ prove_mutation 'GL4: a value of the head is read where two ways out meet' src/co
   -- mutation_check GL4 licm guard_keep || fail 'GL4 was not caught'
 mutation_result GL4
 prove_mutation 'RD1: a factor that changes in the loop is taken for one that does not' src/compiler/ir/opt/reduce.iyi \
-  '    at.nil? || !inside[at.as(Int32)] # reduce-invariant' \
+  '    at.nil? || !inside?(at.as(Int32)) # reduce-invariant' \
   '    true # reduce-invariant' \
   -- mutation_check RD1 reduce keep || fail 'RD1 was not caught'
 mutation_result RD1
-prove_mutation 'RD2: a sum on top of the product is lost' src/compiler/ir/opt/reduce.iyi \
-  '      links << {user.op, other} # reduce-link' \
-  '      nil # reduce-link' \
+prove_mutation 'RD2: a difference on top of the product is taken for a sum' src/compiler/ir/opt/reduce.iyi \
+  '        start = new_inst(inst.op, type,' \
+  '        start = new_inst(inst.op == Op::Sub ? Op::Add : inst.op, type,' \
   -- mutation_check RD2 reduce linear || fail 'RD2 was not caught'
 mutation_result RD2
 prove_mutation 'RD3: a loop that calls gets a counter' src/compiler/ir/opt/reduce.iyi \
-  '        return if @cfg.block(k).insts.any? { |inst| inst.op == Op::Call || inst.op == Op::Invoke } # reduce-call' \
-  '        return if false # reduce-call' \
+  '      return [] of Int32 if @cfg.block(at).insts.any? { |inst| inst.op == Op::Call || inst.op == Op::Invoke } # reduce-call
+' \
+  '' \
   -- mutation_check RD3 reduce keep || fail 'RD3 was not caught'
 mutation_result RD3
 prove_mutation 'RD5: a counter that saves no instruction is made' src/compiler/ir/opt/reduce.iyi \
-  '            next if links.size < 2 # reduce-worth' \
-  '            next if false # reduce-worth' \
+  '        next if spine.size < 3 # reduce-worth' \
+  '        next if spine.size < 2 # reduce-worth' \
   -- mutation_check RD5 reduce keep || fail 'RD5 was not caught'
 mutation_result RD5
 prove_mutation 'RD4: the counter steps by the step alone' src/compiler/ir/opt/reduce.iyi \
-  '      stride = new_inst(Op::Mul, type, [r.step, r.factor] of Value) # reduce-stride' \
+  '      stride = new_inst(Op::Mul, type, [r.step, factor] of Value) # reduce-stride' \
   '      stride = new_inst(Op::Mul, type, [r.step, r.step] of Value) # reduce-stride' \
   -- mutation_check RD4 reduce product || fail 'RD4 was not caught'
 mutation_result RD4
+prove_mutation 'RD6: what a product is taken from is taken from it' src/compiler/ir/opt/reduce.iyi \
+  '      break if user.op == Op::Sub && index != 0 # reduce-taken-from
+' \
+  '' \
+  -- mutation_check RD6 reduce keep || fail 'RD6 was not caught'
+mutation_result RD6
 prove_mutation 'DV1: a multiplier is taken for an exact one before its error is small enough' src/compiler/ir/opt/prove.iyi \
   '    if over * most < power # divide-exact' \
   '    if over * (most >> 3) < power # divide-exact' \

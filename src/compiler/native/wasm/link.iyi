@@ -45,24 +45,14 @@ end
 pub def link_wasm(objects : Array(WasmObject), options : WasmLinkOptions) : Bytes | String
   linker = WasmLinker.new(objects, options)
   linker.reach
-  if refusal = linker.refusal
-    return refusal
-  end
   linker.finish
-end
-
-# The names the program reaches that neither an object nor this linker defines: what a program with C of its own asks
-# of wasi-sdk's linker.
-pub def undefined_wasm_names(objects : Array(WasmObject), options : WasmLinkOptions) : Array(String)
-  linker = WasmLinker.new(objects, options)
-  linker.reach
-  linker.undefined
 end
 
 # Functions are numbered through all objects (WasmTogether). One that is not in an object (an import, or the empty
 # __wasm_call_ctors) is numbered after them when it is reached.
-class WasmLinker
-  # The names no object defines, in the order they are reached.
+pub class WasmLinker
+  # The names the program reaches that neither an object nor this linker defines, once `reach` has run: what a program
+  # with C of its own asks of another linker.
   getter undefined : Array(String) = [] of String
   @refusals : Array(String)
   @all : WasmTogether
@@ -259,8 +249,11 @@ class WasmLinker
     all
   end
 
-  # The module's bytes, once `reach` found no fault.
+  # The module's bytes, or why there is none, once `reach` has run.
   def finish : Bytes | String
+    if reason = refusal
+      return reason
+    end
     placed = order
     @index = Array(Int32).new(@function_count, -1)
     @slot = Array(Int32).new(@function_count, 0)

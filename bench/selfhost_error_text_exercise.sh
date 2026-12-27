@@ -363,6 +363,10 @@ prove_mutation "a closure's late read is no reason for what is made of it" "$SEM
   '      return read if fits' \
   '      nil' \
   -- told_own late_tuple late_block_answer || status=1
+prove_mutation "a closure's late read is not followed into a block's parameter" "$SEMANTIC/error_report.iyi" \
+  '          elements(list, into)' \
+  '          into << node' \
+  -- told_own late_through_block late_through_list || status=1
 prove_mutation "no claim on module state is proven" "$SEMANTIC/spawn_notes.iyi" \
   '    ReachProof.run(visitor, root, analysis)' \
   '    nil' \

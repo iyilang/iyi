@@ -178,6 +178,9 @@ pub class DebugFrame
   getter places : Array(Int64)
   # Of optimized code, by the same, the runs of code a variable with no place of its own has one in.
   property runs : Array(Array(DebugRun)) = [] of Array(DebugRun)
+  # The code in which places are told of by the base: where it is a register that holds this function's, and where the slots
+  # hold the arguments. nil for all of the code.
+  property framed : Array({Int32, Int32})? = nil
   # By DebugBody#scopes, the runs of code that belong to the scope: where each starts and ends in the function.
   getter ranges : Array(Array({Int32, Int32}))
   # Where the function's own statements begin, its arguments being stored: 0 when it has none.

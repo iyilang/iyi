@@ -27,6 +27,28 @@
   second sign extension; it is one `ldrb`. A loop of `String#to_i` runs 9%
   fewer cycles, `strip`, `Int#to_s` and an `Int32`-keyed `Hash` 5 to 7%
   fewer (self-hosted, `--release`) (@jwaldrip).
+- **A call on a union is asked what each member's method crosses.** `lock`
+  on a `Mutex | Open` runs its block behind the lock when the value is the
+  `Mutex`, and `spawn(unit: :new)` on a union with a task group runs it on
+  another thread, but neither was checked: the block could hand out the list
+  the lock guards, or write one two threads share. The self-hosted compiler
+  now refuses both as it does without the union. The hosted compiler builds
+  them.
+- **A local an `out` argument defines holds what C writes and nothing else.**
+  `C.f(out x)` in a branch and a read of `x` behind it built with the
+  self-hosted compiler and crashed, `x = "s"` after it made the first read
+  print another number, and a proc that wrote `x` wrote one of its own. The
+  first two are refused as the hosted compiler refuses them, "type must be
+  Int32, not (Int32 | Nil)", and the proc's write is seen.
+- **`exit` in a task ends no other task's group early.** While the exiting
+  task's `defer` waited, every other group's end let go at once, tasks or no
+  tasks: a loop round a group went on to its next turn, the tasks of the last
+  one read what the loop had written since, and the program could crash or
+  print a wrong value instead of ending with its status. Only the groups the
+  exiting task has open itself end without a wait now, and an owner of the
+  exiting task, whose group cannot end any more, lets go of what it holds and
+  runs nothing after it. A group a cleanup opens after `exit` waits for its
+  tasks, so what it saves is saved.
 - **A block writes the local an earlier branch set.** `if i == 1; c = "one";
   else; list.each { |s| c = s }; end; puts c` printed nil with the
   self-hosted compiler: the block had a `c` of its own. A name is a local of
@@ -716,6 +738,12 @@
 
 ### Added
 
+- **A step by instruction shows no value of another frame.** Before its first
+  statement a function's arguments are not stored yet, and on macOS and
+  Windows its frame is the caller's again at the return: there a `--debug`
+  program says that a variable is not available. An object that
+  `--cross-compile` writes for macOS has nothing for a debugger, and
+  `--debug` says so.
 - **`--debug` with `--release` or `-O` changes no code of the program.** The
   code is byte for byte that of the same build without `--debug`. A backtrace
   names the functions a pass put in where they were called. An argument is

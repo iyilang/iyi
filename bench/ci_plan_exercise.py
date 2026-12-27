@@ -278,7 +278,8 @@ for label, files, expected in [
     ("A3: a self-host gate", ["bench/selfhost_parser_exercise.sh"], selfhost_plan),
     ("A4: the self-host weights", ["bench/selfhost_gates.weights"], selfhost_plan),
     ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan | wasi_plan),
-    ("A6: the host helper", ["bench/lib/host.sh"], port_source_plan | wasi_plan),
+    # bench/debug_info.py takes its reader of DWARF from bench/lib, so what runs it reads that directory.
+    ("A6: the host helper", ["bench/lib/host.sh"], port_source_plan | wasi_plan | {"samples", "samples-surfaces", "windows-gates"}),
     ("A16: the port's wasm32 linker", ["src/compiler/native/wasm/link.iyi"],
      port_source_plan | wasi_plan | {"format", "wasm32-collector", "wasm-freestanding"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests", "selfbuilt"}),

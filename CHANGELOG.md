@@ -655,6 +655,10 @@
 - **A kept block may answer a class by its alias (self-hosted compiler).**
   With `alias Any = Shape` and `&b : -> Any`, a `Square` was refused, or taken
   for a `Shape`: its own methods were not called.
+- **A generic module may be included twice with other arguments (self-hosted
+  compiler).** With `include Has(Int32)` and `include Has(String)`, a def of
+  `Has(T)` that took an `Int32` read `T` as `String`: `y.is_a?(T)`,
+  `sizeof(T)` and `typeof([] of T)` were of the wrong type.
 - **A kept block of a generic class answers a list of any class below the
   one it is written with (self-hosted compiler).** In `class Keeper(T)`,
   `&b : -> Array(Shape)` was a list of `Shape` alone: `b.call[0].sides` called

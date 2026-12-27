@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lsp_session import process_binary  # noqa: E402
 
 IYI = os.path.abspath(os.environ.get("IYI", "./bin/iyi"))
+GUIDE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "compiler", "command", "guide")
 
 # How long the restore waits for Windows to let go of the set-aside image.
 RESTORE_WAIT_SECONDS = 10.0
@@ -904,7 +905,7 @@ def main():
     rpc("notifications/initialized")
     tools = [t["name"] for t in rpc("tools/list", None, 2)["result"]["tools"]]
     step("mcp lists the loop's tools",
-         tools == ["check", "fix", "context", "test", "doc"], f"{tools}")
+         tools == ["check", "fix", "context", "test", "doc", "guide"], f"{tools}")
     reply = rpc("tools/call", {"name": "check", "arguments": {"file": "app.iyi"}}, 3)
     step("mcp check answers [] on the clean file",
          json.loads(reply["result"]["content"][0]["text"]) == [], "")
@@ -941,6 +942,18 @@ def main():
     missing_type = reply["result"]
     step("mcp says isError for a type the prelude has not",
          missing_type["isError"] is True, repr(missing_type)[:90])
+    reply = rpc("tools/call", {"name": "guide", "arguments": {"topic": "errors"}}, 13)
+    page = reply["result"]
+    with open(os.path.join(GUIDE, "errors.md"), encoding="utf-8") as source:
+        errors_page = source.read()
+    step("mcp guide answers a page",
+         page["isError"] is False and page["content"][0]["text"] == errors_page,
+         repr(page["content"][0]["text"])[:90])
+    reply = rpc("tools/call", {"name": "guide", "arguments": {"topic": "modulez"}}, 14)
+    no_page = reply["result"]
+    step("mcp says isError for a page the guide has not",
+         no_page["isError"] is True and "modules" in no_page["content"][0]["text"],
+         repr(no_page["content"][0]["text"])[:90])
     # And nothing in a payload an agent parses is meant for a terminal: the
     # compiler colourised three error paths whatever they were writing into,
     # so `\x1b[31;1mError: ` reached this JSON.

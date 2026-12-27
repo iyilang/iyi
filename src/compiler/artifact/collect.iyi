@@ -29,8 +29,9 @@ pub class ModuleCollector
   # The reach claims on the class variables those bodies read, by IyiMod.claim_key.
   getter held_claims : Hash(String, String) = {} of String => String
 
-  # *file* is the module's source, as TopLevelVisitor.expanded_source names it, and *unit* its type.
-  def initialize(@program : SemanticProgram, @travel : Travel, @share : ShareFacts, @written : WrittenIndex, @module_name : String, @file : String, @unit : ModuleType?, holds : Bool)
+  # *file* is the module's source, as TopLevelVisitor.expanded_source names it, *key* as the program's tables name it, and
+  # *unit* its type.
+  def initialize(@program : SemanticProgram, @travel : Travel, @share : ShareFacts, @written : WrittenIndex, @module_name : String, @file : String, @key : String, @unit : ModuleType?, holds : Bool)
     @held = {} of String => String if holds
   end
 
@@ -209,7 +210,7 @@ pub class ModuleCollector
       # The storage type's `@type_id` is the compiler's, which refuses to be given one.
       fields: storage ? [] of {String, String, String} : fields_of(type), class_vars: class_vars_of(holder), methods: by_name(methods),
       visibility: "pub", types: carried_types(holder, nil, name), macros: macros_on(holder), annotations: annotations,
-      doc: type.doc || "", superclass: superclass_name(type))
+      doc: type.doc || "", superclass: superclass_name(type), usings: type_usings(type))
   end
 
   # An enum's members travel with their numbers, and what the compiler makes from them does not. *travels* is for one
@@ -251,13 +252,14 @@ pub class ModuleCollector
         declarations << TypeDecl.new(name: name, kind: declared.type_desc, class_vars: class_vars_of(inner),
           annotations: read_annotations(declared), methods: carried_methods(container, inner), visibility: hidden,
           types: carried_types(inner, nil, container), macros: macros_on(inner), extends_self: extends_self?(inner),
-          includes: included_modules(declared), doc: declared.doc || "")
+          includes: included_modules(declared), doc: declared.doc || "", usings: type_usings(declared))
       elsif declared.is_a?(ClassType)
         inner = declared.as(ModuleType)
         declarations << TypeDecl.new(name: name, kind: kind_of(declared), type_parameters: type_parameters(declared),
           fields: fields_of(declared), class_vars: class_vars_of(inner), annotations: share_marker(declared) + read_annotations(declared),
           methods: carried_methods(container, inner), visibility: hidden, types: carried_types(inner, nil, container),
-          macros: macros_on(inner), superclass: superclass_name(declared), includes: included_modules(declared), doc: declared.doc || "")
+          macros: macros_on(inner), superclass: superclass_name(declared), includes: included_modules(declared), doc: declared.doc || "",
+          usings: type_usings(declared))
       end
     end
     declarations.sorted { |a, b| a.name <=> b.name }
@@ -657,8 +659,8 @@ pub class ModuleCollector
     places.all? { |place| written_here?(place) }
   end
 
-  # The names an import written inside the type's body brings, for a type reopened under a foreign name.
+  # The names an import written inside the type's body brings: the text of its methods reads them there.
   private def type_usings(type : Type) : Array(String)
-    @program.type_import_names["#{type.object_id} #{@file}"]? || [] of String
+    @program.type_import_names["#{type.object_id} #{@key}"]? || [] of String
   end
 end

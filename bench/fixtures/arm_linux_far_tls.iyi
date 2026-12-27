@@ -1,0 +1,82 @@
+# Built with no prelude, where a thread-local class variable is reached through its accessor: the accessor adds the high and
+# the low half of the variable's offset from the thread pointer, and these lie more than a page into the thread's block
+# (bench/native_arm_linux_exercise.sh). One that landed near the block's start would show in the second number there. Ends with 104.
+struct Eight
+  def initialize
+    @a = 0_i64
+    @b = 0_i64
+    @c = 0_i64
+    @d = 0_i64
+    @e = 0_i64
+    @f = 0_i64
+    @g = 0_i64
+    @h = 0_i64
+  end
+end
+
+struct Block
+  def initialize
+    @a = Eight.new
+    @b = Eight.new
+    @c = Eight.new
+    @d = Eight.new
+    @e = Eight.new
+    @f = Eight.new
+    @g = Eight.new
+    @h = Eight.new
+  end
+end
+
+struct Page
+  def initialize
+    @a = Block.new
+    @b = Block.new
+    @c = Block.new
+    @d = Block.new
+    @e = Block.new
+    @f = Block.new
+    @g = Block.new
+    @h = Block.new
+  end
+end
+
+struct Room
+  def initialize
+    @a = Page.new
+    @b = Page.new
+    @c = Page.new
+    @d = Page.new
+    @e = Page.new
+    @f = Page.new
+    @g = Page.new
+    @h = Page.new
+  end
+end
+
+class Far
+  @[ThreadLocal]
+  @@room : Room = Room.new
+  @[ThreadLocal]
+  @@last = 0
+  @[ThreadLocal]
+  @@more = 0
+
+  def self.second : Int64
+    room = @@room
+    room.@a.@a.@a.@b
+  end
+
+  def self.step : Int32
+    @@last = @@last &+ 5
+    @@more = @@more &+ 2
+    @@last &* 10 &+ @@more
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+Far.step
+status = Far.step
+LibC.exit(Far.second == 0_i64 ? status : 1)

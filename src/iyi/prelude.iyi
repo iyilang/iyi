@@ -1911,6 +1911,27 @@ require "./file"
 # library has it. There are four call sites and all of them are in this file,
 # so the module would buy nothing but a frame on every allocation of a build
 # that is not optimised.
+{% if flag?(:iyi_count_allocs) %}
+  # Every block the allocator hands out, counted for std/budget. Built in only
+  # when asked: without the flag no allocation pays for it.
+  class IyiAllocations
+    @@count = Atomic(UInt64).new(0_u64)
+    @@bytes = Atomic(UInt64).new(0_u64)
+
+    def self.record(size : UInt64) : Nil
+      @@count.add(1_u64)
+      @@bytes.add(size)
+    end
+
+    def self.count : UInt64
+      @@count.get
+    end
+
+    def self.bytes : UInt64
+      @@bytes.get
+    end
+  end
+{% end %}
 {% if flag?(:gc_boehm) %}
   # `pkg_config: "bdw-gc"` is how Crystal's own `gc/boehm.cr` names the
   # library, and it is what lets a homebrew-installed collector link on
@@ -1948,15 +1969,18 @@ require "./file"
   # block libgc handed out; the program's pointer is an interior one, which
   # libgc follows by default.
   fun __iyi_malloc64(size : UInt64) : Void*
+    {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
     LibGC.malloc(size + 8_u64) + 8_i64
   end
 
   fun __iyi_malloc_atomic64(size : UInt64) : Void*
+    {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
     LibGC.malloc_atomic(size + 8_u64) + 8_i64
   end
 
   fun __iyi_realloc64(pointer : Void*, size : UInt64) : Void*
     return __iyi_malloc64(size) if pointer.address == 0
+    {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
     LibGC.realloc(Pointer(Void).new(pointer.address - 8_u64), size + 8_u64) + 8_i64
   end
 {% else %}
@@ -2261,9 +2285,9 @@ require "./file"
         __iyi_madvise(address, length, 15_i64)
       end
 
-      # Pages back to the kernel, the mapping kept: they read as zero when
-      # touched again, and the touch is what makes them resident again.
+      # Pages back to the kernel, the mapping kept: they read as zero when touched again, and are resident again then.
       fun __iyi_release_pages(address : UInt64, length : UInt64) : Nil
+        {% if flag?(:aarch64) %} address, length = IyiKernelPage.whole(address, length) {% end %}
         __iyi_madvise(address, length, 4_i64)
       end
 
@@ -3326,6 +3350,7 @@ require "./file"
       # copies into; atomicity is the `bits`' to say, `alloc_atomic`
       # clearing too.
       @[Effect(:collector)]; def self.take(size : UInt64, clear : Bool, bits : UInt64, type_id : UInt64) : UInt64
+        {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
         table = cache
         # The arithmetic on the way in and out is wrapping, addresses
         # included: a counter on a page cannot overflow, nor can an offset
@@ -5720,7 +5745,7 @@ require "./file"
         @[Effect(:collector)]; def self.stack_end_by_page(probe : UInt64) : UInt64
           page = probe - probe % 4096_u64
           asked = 0_i64
-          while asked == 0
+          while asked == 0{% if flag?(:aarch64) %} || asked == -22{% end %} # EINVAL: no start of a longer page
             page = page + 4096_u64
             asked = __iyi_conc_syscall3(IYI_SYS_MSYNC, page.to_i64, 4096_i64, 1_i64)
           end
@@ -10222,6 +10247,7 @@ require "./file"
       @@left : UInt64 = 0_u64
 
       def self.alloc(size : UInt64) : Void*
+        {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
         bytes = size.to_i64
         remainder = bytes % 8
         bytes = bytes + (8 - remainder) if remainder > 0
@@ -10365,16 +10391,19 @@ require "./file"
     # Every mode leaves the object header word under the pointer, for the
     # type id codegen stores in its high half.
     fun __iyi_malloc64(size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       pointer = LibC.malloc(size + 8_u64)
       LibC.memset(pointer, 0, size + 8_u64)
       pointer + 8_i64
     end
 
     fun __iyi_malloc_atomic64(size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       LibC.malloc(size + 8_u64) + 8_i64
     end
 
     fun __iyi_realloc64(pointer : Void*, size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       return __iyi_malloc64(size) if pointer.address == 0
       LibC.realloc(Pointer(Void).new(pointer.address - 8_u64), size + 8_u64) + 8_i64
     end
@@ -10416,14 +10445,17 @@ require "./file"
     # Every mode leaves the object header word under the pointer, for the
     # type id codegen stores in its high half.
     fun __iyi_malloc64(size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       LibC.HeapAlloc(LibC.GetProcessHeap, 0x8_u32, size + 8_u64) + 8_i64
     end
 
     fun __iyi_malloc_atomic64(size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       LibC.HeapAlloc(LibC.GetProcessHeap, 0_u32, size + 8_u64) + 8_i64
     end
 
     fun __iyi_realloc64(pointer : Void*, size : UInt64) : Void*
+      {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
       if pointer.address == 0
         LibC.HeapAlloc(LibC.GetProcessHeap, 0x8_u32, size + 8_u64) + 8_i64
       else
@@ -10640,6 +10672,7 @@ require "./file"
         end
 
         @[Effect(:collector)]; def self.take(size : UInt64, clear : Bool, bits : UInt64, type_id : UInt64) : UInt64
+          {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
           init_if_needed
           size = 8_u64 if size == 0_u64
           remainder = size.to_i64 % 8_i64
@@ -11186,6 +11219,7 @@ require "./file"
         @@left : UInt64 = 0_u64
 
         def self.alloc(size : UInt64) : Void*
+          {% if flag?(:iyi_count_allocs) %} IyiAllocations.record(size) {% end %}
           bytes = size.to_i64
           remainder = bytes % 8
           bytes = bytes + (8 - remainder) if remainder > 0
@@ -12825,6 +12859,11 @@ end
       IyiThread.lower_stopper
     {% end %}
   {% end %}
+  {% if (std = @top_level.constant("Std")) && std.has_constant?("Property") && !flag?(:wasm32) %}
+    # A program that imports std/property alone asks: the values a property
+    # tries panic by the hundred, and only the one it keeps is printed.
+    IyiScheduler.panic_current(message) if Std::Property.trying?
+  {% end %}
   space = uninitialized StaticArray(UInt8, 4096)
   room = pointerof(space).as(Pointer(UInt8))
   fill = __iyi_say(room, __iyi_say(room, 0, "iyi: panic: "), message)
@@ -13737,5 +13776,57 @@ end
 
   fun iyi_free(pointer : Int32) : Nil
     IyiWasmRuntime.free(pointer)
+  end
+{% end %}
+
+{% if flag?(:linux) && flag?(:aarch64) %}
+  # An arm64 kernel's page is 4 KiB, 16 (the Raspberry Pi 5's, Asahi's) or 64
+  # (RHEL's and Ubuntu's `64k`); the heap's is 4 (`IyiHeap::PAGE`). `madvise`
+  # rounds a length up to the kernel's page and refuses a start that is not
+  # one's. A run of the heap's pages handed back took the live objects behind
+  # it along - 40 of 5,200 read zero after a collection on a 16 KiB kernel -
+  # or stayed, with bytes where the carve reads zeroes. Here, past the code
+  # every platform has, so that no line of it moves.
+  class IyiKernelPage
+    @@bytes : UInt64 = 0_u64
+
+    # Read once, from the auxiliary vector (`IyiClock.find` says where that
+    # is): AT_PAGESZ is 6. The longest page there is where `__iyi_main` has
+    # not run or the vector names none.
+    def self.bytes : UInt64
+      return @@bytes if @@bytes != 0_u64
+      return 65536_u64 if ARGV_UNSAFE.address == 0_u64
+      at = ARGV_UNSAFE.as(Pointer(UInt64)) + (ARGC_UNSAFE.to_i64 + 1_i64)
+      while at.value != 0_u64
+        at = at + 1_i64
+      end
+      at = at + 1_i64
+      while at.value != 0_u64 && at.value != 6_u64
+        at = at + 2_i64
+      end
+      @@bytes = at.value == 6_u64 ? at[1] : 65536_u64
+    end
+
+    # The kernel's pages inside *length* bytes at *address*, whose others are
+    # cleared here: they read as zero either way.
+    @[Effect(:collector)]
+    def self.whole(address : UInt64, length : UInt64) : Tuple(UInt64, UInt64)
+      page = bytes
+      return {address, length} if page == 4096_u64
+      stop = address &+ length
+      low = (address &+ page &- 1_u64) & (0_u64 &- page)
+      high = stop & (0_u64 &- page)
+      low = high = stop if low >= high # kernel-page-none-whole
+      clear(address, low)
+      clear(high, stop)
+      {low, high &- low}
+    end
+
+    private def self.clear(low : UInt64, high : UInt64) : Nil
+      while low < high
+        Pointer(UInt64).new(low).value = 0_u64
+        low = low &+ 8_u64
+      end
+    end
   end
 {% end %}

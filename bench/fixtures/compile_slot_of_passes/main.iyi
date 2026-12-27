@@ -96,3 +96,37 @@ def around_kept : Nil
 end
 
 around_kept
+
+# The reads a declaration reaches start from every type a pass wrote, and the last one may not write them all: *a* is read with the
+# String `turned` gave the first, which has no place in memory and needs none.
+class Node
+  def initialize(@n : Int32)
+  end
+end
+
+class Leaf < Node
+end
+
+def turned(x : Int32) : String
+  "t#{x}"
+end
+
+def turned(x) : Nil
+end
+
+def read_wider(k : Int32, &) : Nil
+  a : Int32 | String | Float64 | Node | Nil = 2.5
+  b = Leaf.new(4)
+  i = 0
+  while i < k
+    i += 1
+    a = (b || 2)
+  end
+  if a
+    a = yield
+  end
+  a = turned(a)
+  puts a.nil?
+end
+
+read_wider(3) { nil }

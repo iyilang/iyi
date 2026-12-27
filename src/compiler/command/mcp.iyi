@@ -64,6 +64,15 @@ pub class McpServer
           "properties": {"target": {"type": "string", "description": "path to a .iyi module or .iyimod artifact, a prelude type's name, or `prelude` for the list of them"}},
           "required": ["target"]
         }
+      },
+      {
+        "name": "guide",
+        "description": "The language guide, offline: one page per topic (start, syntax, types, errors, modules, tests, concurrency, unsafe, std, from-ruby-crystal, tools, skill). With no topic, the list. Every example in it compiles. Text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {"topic": {"type": "string", "description": "a topic from the list"}},
+          "required": []
+        }
       }
     ]
     JSON
@@ -167,6 +176,9 @@ pub class McpServer
       target = text(arguments, "target")
       return told(id, "doc needs a target: a .iyi module, a .iyimod artifact, or a prelude type's name", true) if target.nil?
       command = ["doc", target]
+    when "guide"
+      topic = text(arguments, "topic")
+      command = topic ? ["guide", topic] : ["guide"]
     else
       return told(id, "unknown tool: #{name}. This server has #{@names.join(", ")}", true)
     end
@@ -186,7 +198,7 @@ pub class McpServer
   # Whether *said* is an answer and not a refusal. The status does not say: `check` and `test` end with 1 for what they
   # found. A verb that answers in JSON refuses in a sentence, and `check` in a frame with no line.
   private def answered?(name : String, said : String, success : Bool) : Bool
-    return success if name == "doc"
+    return success if name == "doc" || name == "guide"
     parsed = JSON.parse?(said)
     return false if parsed.nil?
     frames = name == "check" ? parsed.as_a? : nil

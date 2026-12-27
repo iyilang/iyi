@@ -1,0 +1,5 @@
+module app/scope
+
+pub def name : String
+  "scope"
+end

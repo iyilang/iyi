@@ -52,6 +52,7 @@ class Iyi::Command
         init                     generate a new project
         get                      add a requirement to iyi.mod, or move one; -u brings all up to date
         doc                      print a module's exported surface, docs included
+        guide                    print the language guide, a page at a time
         build                    build an executable
         clear_cache              clear the compiler cache
         check                    type-check only: no codegen, no binary; errors are the exit code
@@ -168,6 +169,10 @@ class Iyi::Command
       # Exact: `d` would be ambiguous with `daemon` and `deps`.
       options.shift
       doc
+    when command == "guide"
+      # Exact: `g` stays `get`'s.
+      options.shift
+      guide
     when command == "test"
       # Exact, like `doc`: `t` stays `tool`'s.
       options.shift

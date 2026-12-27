@@ -99,6 +99,8 @@ pub class RunEffects
     return unless @@asked
     # What runs a named case is a task of its own and writes the runner's report. The case itself is a proc the program made.
     return if (target.name == "test" || target.name == "assert_panics") && library?(low, target, "iyi/testing.iyi") # harness
+    # So is what tries a property's value: the property and its generator are procs too.
+    return if target.name == "attempt" && library?(low, target, "std/property.iyi") # property-harness
     @@tables.add(target.object_id) if target.name == "slot_for" && library?(low, target, "iyi/hash.iyi")
     caller = here(low)
     if called = @@calls[caller]?

@@ -3664,27 +3664,43 @@ prove_mutation "a cleanup nothing follows in its def is refused too" \
 # as hosted does. A read of the value there reads the slot as the flow's type (pipeline_closure_defer_block_misread_refused),
 # which the port refuses by name; pipeline_closure_defer_later_write's block_in_cleanup, whose write the flow holds, is built.
 CLOSURE_CLEANUP_BLOCK='is read after a `defer` whose cleanup runs a block that wrote it as'
-if ! gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_block_misread_refused.hosted$EXE" \
-     "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_block_misread_refused.iyi" > "$WORK/closure_defer_block_misread.hosted" 2>&1; then
-  echo "  FAIL: hosted did not build pipeline_closure_defer_block_misread_refused"
-  cat "$WORK/closure_defer_block_misread.hosted"
-  status=1
-elif port_refuses_with "$WORK/tool$EXE" pipeline_closure_defer_block_misread_refused "$CLOSURE_CLEANUP_BLOCK"; then
-  echo "  pipeline_closure_defer_block_misread_refused built by hosted, refused by native: $CLOSURE_CLEANUP_BLOCK"
-else
-  echo "  FAIL: the port did not refuse pipeline_closure_defer_block_misread_refused"
-  status=1
-fi
+for fixture in pipeline_closure_defer_block_misread_refused pipeline_closure_defer_block_first_refused pipeline_closure_defer_block_branch_refused; do
+  if ! gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" \
+       "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/closure_defer_block_misread.hosted" 2>&1; then
+    echo "  FAIL: hosted did not build $fixture"
+    cat "$WORK/closure_defer_block_misread.hosted"
+    status=1
+  elif port_refuses_with "$WORK/tool$EXE" "$fixture" "$CLOSURE_CLEANUP_BLOCK"; then
+    echo "  $fixture built by hosted, refused by native: $CLOSURE_CLEANUP_BLOCK"
+  else
+    echo "  FAIL: the port did not refuse $fixture"
+    status=1
+  fi
+done
 prove_mutation "a block a cleanup runs writes a type the flow after the defer lacks, unmarked" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      flow = @vars[name]?
-      next if flow.nil?' '      next' -- \
+  '    swap.block_writes.each do |name, type|
+      flow = @vars[name]?' '    swap.block_writes.each do |name, type|
+      next
+      flow = @vars[name]?' -- \
   refuses_with_mutation_check pipeline_closure_defer_block_misread_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
+# So is one whose first write in the flow stands behind the `defer`: the port asked only of those the body began with, and
+# pipeline_closure_defer_block_first_refused read a String as an Int32.
+prove_mutation "a block a cleanup runs writes a variable first set behind the defer, unmarked" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        hosted_cleanup_block_write(node, swap)' \
+  '        swap.block_writes.each { |name, _type| hosted_cleanup_block_write(node, swap) if before_body.has_key?(name) }' -- \
+  refuses_with_mutation_check pipeline_closure_defer_block_first_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
+# And one an assignment in another branch would have ended the note of.
+prove_mutation "an assignment in one branch ends what a cleanup left in the other" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return unless at[i] == @misread_path[i]' '      break unless at[i] == @misread_path[i]' -- \
+  refuses_with_mutation_check pipeline_closure_defer_block_branch_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
 
 # The flow after a `defer` is hosted's, which keeps the body's variable where the cleanup's write follows an `if` (swap_if) or
 # comes from a block the cleanup runs (block_write): `typeof` of the variable is typed and run as hosted's.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for fixture in pipeline_closure_defer_swap_if pipeline_closure_defer_block_write; do
+  for fixture in pipeline_closure_defer_swap_if pipeline_closure_defer_block_write pipeline_closure_defer_kept_unset; do
     if closure_run_check "$WORK/tool$EXE" "$fixture"; then
       echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
     else
@@ -3700,6 +3716,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
     $'      @vars = after_body\n      unless tail_handler?(node)' $'      @vars = after_cleanup\n      unless tail_handler?(node)' -- \
     closure_run_mutation_check pipeline_closure_defer_block_write || status=1
+  prove_mutation "a local set on one way through the body is set on all" \
+    "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '            @vars[name] = left ? @program.type_merge(left, type) : type' '            @vars[name] = type' -- \
+    closure_run_mutation_check pipeline_closure_defer_kept_unset || status=1
 else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_swap_if and pipeline_closure_defer_block_write need a host that runs the programs they build"
 fi

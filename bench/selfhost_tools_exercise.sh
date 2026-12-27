@@ -495,6 +495,11 @@ prove_mutation "a table's key is not asked what its hash does" "$REPO/src/compil
   -- asks_receipts "in a key's hash" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what tries a property's value counts" "$REPO/src/compiler/lower/run_effects.iyi" \
+  'if target.name == "attempt" &&' 'if false &&' \
+  -- asks_receipts "a property" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the environment is no part of a receipt" "$COMMAND/receipts.iyi" \
   'BuildInputs.environment}' '""}' \
   -- asks_receipts "the environment is another" || status=1

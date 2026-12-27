@@ -485,6 +485,9 @@ class Signatures:
     def __init__(self, text, triple, calls):
         self.arm = triple.startswith(("aarch64", "arm64"))
         self.windows = "windows" in triple
+        # AAPCS64 leaves the high bits of a narrow argument to whoever reads them; Apple's variant and the others have the
+        # caller extend it. The port extends on both sides everywhere, which AAPCS64 allows.
+        self.told = not (self.arm and "linux" in triple)
         self.types = {name.replace('"', ""): body for name, body in re.findall(r'^(%"[^"]+"|%[^\s"=]+) = type (.*)$', text, re.M)}
         self.found = {}
         for line in text.split("\n"):
@@ -606,7 +609,7 @@ class Signatures:
         if body == "i128":
             # Win64 passes one by address; its result, in xmm0, is the native back end's.
             return ["I"] if self.windows and not result else ["I", "I"]
-        return [leaves[0][1] + (":" + extended[1] if extended else "")]
+        return [leaves[0][1] + (":" + extended[1] if extended and self.told else "")]
 
     def places(self, result, parameters):
         """The registers each argument is in; System V also says where the ones left over are on the stack."""

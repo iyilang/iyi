@@ -57,6 +57,7 @@
 native_aarch64_peephole_exercise             45    # linux 8 (n=7); windows 15 (n=7); darwin 30 (n=2)
 native_alloc_check_exercise                  200   # estimated: 60 to 100 s on a loaded Linux machine, six builds of two tools (n=0)
 native_amd64_codegen_exercise                449   # linux 449 (n=7); windows 57 (n=7); darwin 10 (n=2)
+native_arm_linux_exercise                    3000  # an estimate: 4 builds of stage one and 1,400 programs for each of two processors on Linux
 native_asm_exercise                          65    # linux 21 (n=7); windows 54 (n=7); darwin 21 (n=2)
 native_backend_select_exercise               113   # linux 64 (n=7); windows 94 (n=6); darwin 32 (n=2)
 native_backtrace_exercise                    178   # linux 128 (n=7); windows 20 (n=7); darwin 119 (n=2)

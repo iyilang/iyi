@@ -28,6 +28,7 @@ module ObjElfTool
       RelocKind::A64Ldst8Lo12, RelocKind::A64Ldst16Lo12, RelocKind::A64Ldst32Lo12,
       RelocKind::A64Ldst64Lo12, RelocKind::A64Ldst128Lo12, RelocKind::A64GotPage21,
       RelocKind::A64GotLo12, RelocKind::A64TprelMovwG1, RelocKind::A64TprelMovwG0Nc,
+      RelocKind::A64TprelHi12, RelocKind::A64TprelLo12Nc,
     ]
   end
 

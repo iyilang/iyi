@@ -84,6 +84,7 @@
 # gate MB
 native_aarch64_peephole_exercise 900
 native_amd64_codegen_exercise 1081
+native_arm_linux_exercise 7129
 native_asm_exercise 829
 native_backend_select_exercise 4681
 native_backtrace_exercise 6146

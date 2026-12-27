@@ -9508,12 +9508,13 @@ artifact's hashing needs no libcrypto. The pattern to notice is that both were
 cheap and both removed a dependency permanently.
 
 **A syscall-backed C subset is not a libc, and links nothing (decided by the
-owner, 2026-12-01).** The self-hosted native backend writes an x86_64 Linux
-program as a static executable with no interpreter, no dynamic section and no
+owner, 2026-12-01).** The self-hosted native backend writes a Linux
+program (x86_64, and aarch64 since 2026-12-27) as a static executable with no interpreter, no dynamic section and no
 library. A program built with an empty prelude that calls C itself (the
 pipeline's fixtures: `exit`, `malloc`, `putchar`, ...) was refused there by
 the function's name. It now takes those functions from
-`src/compiler/native/rt/libc_linux_x86_64.ir`, a named C subset (`exit`,
+`src/compiler/native/rt/libc_linux_x86_64.ir`, or its twin
+`libc_linux_aarch64.ir`, a named C subset (`exit`,
 `malloc`, `free`, `calloc`, `realloc`, `putchar`, `puts`, `getpid`, `time`,
 `strchr`, `memset`, `memcmp`, `abs`, `labs`) written in IR on raw system calls
 and compiled into the executable, each function only when the program leaves

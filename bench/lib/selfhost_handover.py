@@ -53,7 +53,7 @@ LEFT = [
     ("build -Dgc_none a.iyi", "-Dgc_none"),
     ("build --debug a.iyi", "--debug"),
     ("run -d a.iyi", "--debug"),
-    ("build --cross-compile --target aarch64-unknown-linux-gnu a.iyi", "aarch64-unknown-linux-gnu"),
+    ("build --cross-compile --target arm-unknown-linux-gnueabihf a.iyi", "arm-unknown-linux-gnueabihf"),
 ]
 # What is said as a line is handed over: a user who asks for more than this compiler writes learns who wrote it.
 NOTE = "Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug. A build without it has the lines and the backtraces, and none of the variables and types.\n"

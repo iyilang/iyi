@@ -620,6 +620,15 @@
 
 ### Added
 
+- **The self-hosted compiler builds for arm64 Linux.** `iyi build --target
+  aarch64-linux-gnu` (or `-musl`) writes a static executable from any host,
+  with no C tool: threads, tasks across cores, preemption, the collector and
+  the frames of a panic as on x86-64. `--cross-compile` writes the object and
+  prints the command that links it there. A program that needs a C library is
+  linked on an x86-64 Linux host when `CC` names a compiler for arm64
+  (`CC=aarch64-linux-gnu-gcc`), and by `cc` on arm64 Linux itself, where the
+  compiler now runs too. It left this target to the compiler built on
+  Crystal before.
 - **The self-hosted compiler keeps machine code between builds.** A build
   after an edit verifies and compiles only the functions whose code the
   edit changes, for half the processor time or less, and writes the bytes a

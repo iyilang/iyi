@@ -6567,13 +6567,26 @@ jobs:
           elf=$(bash bench/selfhost_gates.sh --list | awk '$3 == "native_link_exercise" { print $1 }')
           test -n "$elf"
           echo "owns=$([ "$elf" = '${{ matrix.shard }}' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          programs=$(bash bench/selfhost_gates.sh --list | awk '$3 == "native_arm_linux_exercise" { print $1 }')
+          test -n "$programs"
+          echo "programs=$([ "$programs" = '${{ matrix.shard }}' ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Preserve the AArch64 ELF image and provenance
         if: ${{ steps.elf_shard.outputs.owns == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selfhost-elf-aarch64
-          path: ${{ runner.temp }}/selfhost-elf
+          path: ${{ runner.temp }}/selfhost-elf/elf-aarch64*
+          if-no-files-found: error
+          retention-days: 7
+
+      # The arm64 programs with what they answer on x86-64, and the compiler for arm64 Linux.
+      - name: Preserve the arm64 Linux programs and compiler
+        if: ${{ steps.elf_shard.outputs.programs == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: selfhost-arm-linux
+          path: ${{ runner.temp }}/selfhost-elf/arm-linux.tar.gz
           if-no-files-found: error
           retention-days: 7
 
@@ -6870,10 +6883,10 @@ jobs:
     needs: [plan, selfhost]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-linux-arm64') }}
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 5
+    timeout-minutes: 90
     env:
       SELFHOST_HOST: linux-arm64
-    name: "The native ELF image, on Linux arm64"
+    name: "Programs and the compiler, on Linux arm64"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -6887,6 +6900,16 @@ jobs:
           bash bench/native_elf_run.sh \
             "$RUNNER_TEMP/selfhost-elf/elf-aarch64" \
             "$RUNNER_TEMP/selfhost-elf/elf-aarch64.json"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: selfhost-arm-linux
+          path: ${{ runner.temp }}/arm-linux
+      # What an emulator on x86-64 cannot show: a real kernel's signals and threads, and arm64's memory order.
+      - name: The programs, the compiler building itself, and its broken copies
+        run: |
+          tar -C "$RUNNER_TEMP/arm-linux" -xzf "$RUNNER_TEMP/arm-linux/arm-linux.tar.gz"
+          rm "$RUNNER_TEMP/arm-linux/arm-linux.tar.gz"
+          bash bench/native_arm_linux_exercise.sh "$RUNNER_TEMP/arm-linux"
 
   # The editor client is the only artifact here that is published somewhere
   # else, so it is proven the same way as the rest: every run packages it,

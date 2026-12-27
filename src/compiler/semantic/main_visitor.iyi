@@ -65,7 +65,7 @@ import compiler/semantic/call_memo::{CallMemo}
 import compiler/semantic/cover::{CallCover}
 import compiler/semantic/call::{CallRecalculation}
 import compiler/semantic/call_error::{CallError, CallFailure}
-import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
+import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, ValueHint, VariableTypeHint}
 import compiler/foundation/error_text::{ErrorEdit}
 import compiler/semantic/error_sites::{CallFrame, ErrorSites}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
@@ -5418,7 +5418,8 @@ pub class MainVisitor < TypeNodeHost
           # Hosted bind (bindings.cr 212-214) checks the value against the frozen type before binding it, and names
           # the value's type alone.
           unless field_takes?(ivar, val_type)
-            return refuse(ivar_node, "instance variable '#{ivar_node.name}' of #{ivar_owner_label(mod_type, ivar_node.name)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}")
+            message = "instance variable '#{ivar_node.name}' of #{ivar_owner_label(mod_type, ivar_node.name)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}"
+            return refuse(ivar_node, ErrorSites.at(ivar_node, message, ValueHint.new(node.value, ivar.type)))
           end
           if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)
             return refuse(node, message)
@@ -5441,7 +5442,8 @@ pub class MainVisitor < TypeNodeHost
           val_type = assign_autocast(node.value, val_type, ivar.type, node)
           return false if val_type.nil?
           unless field_takes?(ivar, val_type)
-            return refuse(ivar_node, "instance variable '#{ivar_node.name}' of #{shown_name(gen_type)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}")
+            message = "instance variable '#{ivar_node.name}' of #{shown_name(gen_type)} must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}"
+            return refuse(ivar_node, ErrorSites.at(ivar_node, message, ValueHint.new(node.value, ivar.type)))
           end
           if message = block_first_ivar_assign?(node, ivar_node, ivar, gen_type.full_name)
             return refuse(node, message)
@@ -5816,7 +5818,7 @@ pub class MainVisitor < TypeNodeHost
     end
     merged = (before = declared.assigned) ? @program.type_merge(before, written) : written
     unless merged.subtype_of?(frozen)
-      refuse(target, "type must be #{shown_name(frozen)}, not #{shown_name(merged)}")
+      refuse(target, ErrorSites.at(target, "type must be #{shown_name(frozen)}, not #{shown_name(merged)}", ValueHint.new(value, frozen)))
       return nil
     end
     if (flow = declared.flow) && declared.widened_at < 0 && merged != flow
@@ -6124,7 +6126,9 @@ pub class MainVisitor < TypeNodeHost
           return refuse(node, "instance variable '#{node.var.as(InstanceVar).name}' of #{target_type.to_s} must be #{decl_type.to_s}, not #{seen}")
         end
         # Hosted type_assign: the fresh MetaVar's type is the value's (bindings.cr raise_frozen_type).
-        return refuse(node.var, "type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}") if node.var.is_a?(Var)
+        if node.var.is_a?(Var)
+          return refuse(node.var, ErrorSites.at(node.var, "type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}", ValueHint.new(val, decl_type)))
+        end
         if node.var.is_a?(ClassVar)
           return refuse(node, class_var_mismatch(val, node.var.as(ClassVar).name, class_var_home(@scope || @current_type), decl_type, val_type, node.var))
         end
@@ -8659,7 +8663,7 @@ pub class MainVisitor < TypeNodeHost
     if declared && value.is_a?(NilLiteral)
       return ErrorSites.at_place(declared.location, "class variable '#{name}' of #{owner} is not nilable (it's #{expected}) so it must have an initializer", name.size)
     end
-    ErrorSites.at(value, "class variable '#{name}' of #{owner} must be #{shown_name(expected)}, not #{shown_name(got)}")
+    ErrorSites.at(value, "class variable '#{name}' of #{owner} must be #{shown_name(expected)}, not #{shown_name(got)}", ValueHint.new(value, expected))
   end
 
   # Hosted check_class_var_initializers tells it at the variable's declaration, and with no place for a guessed one.

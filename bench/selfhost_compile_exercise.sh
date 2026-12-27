@@ -1118,6 +1118,17 @@ late_closure_reads_port() {
   printf '%s\n' "the refusal does not say why line can be nil: $(cat "$WORK/iyi_late_closure_hint.log")" > "$WORK/why"
   return 1
 }
+# A block the standard library runs before the call returns reads what the loop's variable holds there, as the shipped build
+# says at both tiers. Any other block that may outlive its call reads every later value, and is refused for the nil.
+passing_blocks_port() {
+  local dir="$REPO/bench/fixtures/compile_late_closure_reads" name
+  prelude_shipped passing_blocks "$dir" passing.iyi || { set_why "the shipped compiler does not build or run passing.iyi"; return 1; }
+  prelude_port passing_blocks "$dir" passing.iyi && prelude_port passing_blocks "$dir" passing.iyi --release || return 1
+  for name in kept_own kept_shared kept_listed kept_union kept_inside kept_task; do
+    printf '%s\n' "undefined method 'size' for Nil (compile-time type is (String | Nil))" > "$WORK/msg_cr_$name.txt"
+    refusal_port "$name" "$dir" "$name.iyi" prelude || return 1
+  done
+}
 # A block or proc literal written in a loop is in no loop of its own.
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
@@ -2546,6 +2557,13 @@ if closure_carried_port; then
   echo "  compile_closure_carried: the port's own stdout ($(tr -d '\r' < "$WORK/out_iyi_closure_carried.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_closure_carried: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if passing_blocks_port; then
+  echo "  compile_late_closure_reads/passing: the port's stdout is the shipped build's at both tiers, and the six blocks that may be kept are refused ($(tr -d '\r' < "$WORK/out_iyi_passing_blocks.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_late_closure_reads/passing: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6691,10 +6709,30 @@ mutate_compiler_source "what a loop assigns above a closure in it does not come 
   '    @closed || @order > made.order || repeats_with?(made, depth)' \
   '    @closed || @order > made.order' \
   -- check_port_fn late_closure_reads_port
+mutate_compiler_source "a block that is gone when its call returns reads what is assigned after it" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    return @closed if made.passing' \
+  '' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "a program's own def is held not to keep its block" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '!place.nil? && ShareReach.std_place?(place.filename) && GivenBlock' \
+  '!place.nil? && GivenBlock' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "a block the standard library keeps is held to be gone" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  ' && GivenBlock.passes?(@visitor, target)' \
+  '' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "a block a list keeps is held to be gone" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    @kept = true if it?(node) || node.is_a?(Primitive)' \
+  '    @kept = true if it?(node)' \
+  -- check_port_fn passing_blocks_port
 mutate_compiler_source "a closure's read of a late nil is told as any" \
   "$REPO/src/compiler/semantic/error_report.iyi" \
-  '      if ClosuredHints.late_read?(node)' \
-  '      if false' \
+  '      return "#{lead}#{late_sentence(node)}" if late_member?(node, "Nil")' \
+  '' \
   -- check_port_fn late_closure_reads_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \

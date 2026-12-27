@@ -1,0 +1,9 @@
+# `SharedProc.of` keeps the block.
+import std/shared_proc::{SharedProc}
+
+words = ["a", "bcd"]
+sizes = [] of SharedProc(Int32, Int32)
+while word = words.shift?
+  sizes << SharedProc(Int32, Int32).of { |i| i + word.size }
+end
+puts sizes[0].call(1)

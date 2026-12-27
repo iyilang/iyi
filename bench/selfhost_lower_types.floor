@@ -18,7 +18,7 @@ src/compiler/collector_growth.iyi 3
 src/compiler/command/affected_check.iyi 3
 src/compiler/command/analysis.iyi 2
 # file shrank: the file declares 3 types and every one is identical; this row was 4 while the file declared more
-src/compiler/command/build_inputs.iyi 3
+src/compiler/command/build_inputs.iyi 4
 src/compiler/command/clean.iyi 2
 src/compiler/command/context.iyi 3
 src/compiler/command/coverage_report.iyi 3
@@ -86,14 +86,18 @@ src/compiler/ir/numbering.iyi 8
 # file shrank: the file declares 8 types and every one is identical; this row was 10 while the file declared more
 src/compiler/ir/opt/analysis.iyi 10
 src/compiler/ir/opt/barrier.iyi 7
+src/compiler/ir/opt/bounds.iyi 7
+src/compiler/ir/opt/bytes.iyi 4
 # file shrank: the file declares 2 types and every one is identical; this row was 3 while the file declared more
 src/compiler/ir/opt/callgraph.iyi 2
 src/compiler/ir/opt/cfg_simplify.iyi 5
+src/compiler/ir/opt/copies.iyi 1
 src/compiler/ir/opt/cse.iyi 9
 src/compiler/ir/opt/dce.iyi 1
 src/compiler/ir/opt/deadfn.iyi 1
 src/compiler/ir/opt/edit.iyi 2
-src/compiler/ir/opt/effects.iyi 2
+# file shrank: the file declares 1 types and every one is identical; this row was 2 while the file declared more
+src/compiler/ir/opt/effects.iyi 1
 src/compiler/ir/opt/entry.iyi 2
 src/compiler/ir/opt/escape.iyi 14
 src/compiler/ir/opt/fold.iyi 2
@@ -103,9 +107,13 @@ src/compiler/ir/opt/inline.iyi 3
 src/compiler/ir/opt/layout.iyi 2
 src/compiler/ir/opt/licm.iyi 2
 src/compiler/ir/opt/mem2reg.iyi 3
+src/compiler/ir/opt/pack.iyi 4
 src/compiler/ir/opt/pipeline.iyi 5
 src/compiler/ir/opt/prove.iyi 6
+src/compiler/ir/opt/reduce.iyi 3
+src/compiler/ir/opt/rejoin.iyi 2
 src/compiler/ir/opt/simplify.iyi 2
+src/compiler/ir/opt/sink.iyi 2
 src/compiler/ir/opt/sroa.iyi 5
 src/compiler/ir/opt/stack_share.iyi 5
 src/compiler/ir/opt/switch.iyi 3
@@ -239,11 +247,13 @@ src/compiler/native/amd64/win64.iyi 1
 src/compiler/native/amd64/win64_eh.iyi 6
 src/compiler/native/asm/constraints.iyi 7
 src/compiler/native/asm/inventory.iyi 9
+src/compiler/native/code_cache.iyi 11
 src/compiler/native/const_expr.iyi 3
 src/compiler/native/driver.iyi 5
 src/compiler/native/emit.iyi 4
 src/compiler/native/frame.iyi 1
 src/compiler/native/function_values.iyi 5
+src/compiler/native/held_addresses.iyi 2
 src/compiler/native/jump_table.iyi 2
 src/compiler/native/link/ask.iyi 4
 src/compiler/native/link/codesign.iyi 5
@@ -285,7 +295,7 @@ src/compiler/native/thread_locals.iyi 1
 src/compiler/native/wasm/codegen.iyi 3
 src/compiler/native/wasm/leb.iyi 5
 src/compiler/native/wasm/module.iyi 7
-src/compiler/parse_ahead.iyi 5
+src/compiler/parse_ahead.iyi 6
 src/compiler/platform/cpu_features.iyi 4
 src/compiler/platform/cpu_names.iyi 4
 src/compiler/platform/flags.iyi 2
@@ -349,7 +359,7 @@ src/compiler/stage1.iyi 1
 src/compiler/syntax/ast.iyi 120
 src/compiler/syntax/lexer.iyi 3
 # file shrank: the file declares 9 types and every one is identical; this row was 10 while the file declared more
-src/compiler/syntax/parser.iyi 9
+src/compiler/syntax/parser.iyi 10
 src/compiler/syntax/token.iyi 10
 src/compiler/syntax/transformer.iyi 3
 src/compiler/syntax/visitor.iyi 4

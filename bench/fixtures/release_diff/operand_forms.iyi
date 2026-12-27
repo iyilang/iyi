@@ -209,6 +209,29 @@ def walked(p : Pointer(Int64), n : Int64) : Int64
   sum
 end
 
+# Between the load and the sum that takes it the register of its address, or of its index, gets another number.
+@[NoInline]
+def read_then_moved(p : Pointer(Int64), i : Int64, w : Int64) : Int64
+  x = (p + i).value
+  i = i &* 5_i64 &+ 3_i64
+  (w &- x) ^ i
+end
+
+@[NoInline]
+def read_then_masked(at : UInt64, w : Int64) : Int64
+  x = Pointer(Int64).new(at).value
+  at = at & 7_u64
+  (w ^ x) &+ at.unsafe_to_i64
+end
+
+@[NoInline]
+def read_then_added(p : Pointer(Int64), at : Int64, by : Int64, w : Int64) : Int64
+  x = (p + at).value
+  at = at &+ by
+  w = w &+ x
+  w &* at
+end
+
 @[NoInline]
 def float_sums(p : Pointer(Float64), n : Int32, scale : Float64) : Float64
   sum = 0.5
@@ -291,6 +314,7 @@ puts memory_sums(longs, n)
 puts taken_before_store(longs, 77_i64, n.to_i64)
 puts taken_before_store(longs, n.to_i64 &* 3_i64, 5_i64)
 puts longs[0]
+8.times { |i| puts read_then_moved(longs, i.to_i64, 1000_i64), read_then_masked((longs + i).address, 99_i64), read_then_added(longs, i.to_i64, 7_i64 &- i.to_i64, 3_i64) }
 puts walked(longs, n.to_i64)
 puts float_sums(floats, n, 1.5)
 puts quotient128(170141183460469231731687303715884105727_i128, 12345678901_i128)

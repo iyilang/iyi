@@ -1,0 +1,11 @@
+Showing last frame. Use --error-trace for full trace.
+
+In plain_two_arguments.iyi:8:17
+
+ 8 | read = -> { many(x, 1) }
+                 ^---
+Error: no overload matches 'many' with types String, Int32
+
+Overloads are:
+ - many(*words : String)
+status 1

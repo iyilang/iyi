@@ -139,6 +139,14 @@
 
 ### Fixed
 
+- **CI builds iyi with the compiler written in iyi, from the last seed.** The
+  new `selfbuilt` job takes the fixed-point compiler master's self-host gates
+  kept, has it build the branch's compile tool twice to identical bytes, and
+  builds and runs every test under `test/` and `bench/std_*_test.iyi` with it,
+  on Linux x86_64, macOS arm64 and Windows x86_64. No Crystal compiler runs.
+  A branch that needs a compiler feature the seed lacks fails with that
+  message until master keeps a newer seed. The job is not required yet
+  (@jwaldrip).
 - **A thread stopped in a function that calls nothing keeps all its objects
   (`--release`, Linux x86-64).** The compiler may keep a value just under
   the stack in such a function, and a collection on another thread did not
@@ -316,7 +324,13 @@
   closure may meet a nil this way, `while line = gets; g.spawn {
   line.size } end`, is now refused: make the closure in a def that takes
   the variable. A copy beside it is no way out in a `while`, whose turns
-  share one. The hosted compiler builds both, and the second can crash.
+  share one. The error says so wherever the variable stands: as an
+  argument, an operand, a cast, or what a proc or a block answers, and not
+  only where a method is called on it. The hosted compiler builds both, and
+  the second can crash. A block the standard library runs before the call
+  returns and keeps nowhere, `Mutex#lock`'s, reads the variable as it is
+  there: `while (job = jobs.receive).is_a?(Int32); sums.lock { |l| l << job
+  }; end` builds.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler

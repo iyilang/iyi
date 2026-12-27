@@ -3085,7 +3085,7 @@ prove_mutation 'RD6: what a product is taken from is taken from it' src/compiler
   -- mutation_check RD6 reduce keep || fail 'RD6 was not caught'
 mutation_result RD6
 prove_mutation 'RD7: a counter whose sum takes a sign extension is made' src/compiler/ir/opt/reduce.iyi \
-  '      next unless phi.type.bits == 64 || @narrow # reduce-narrow
+  '      next unless phi.type.bits >= @least # reduce-narrow
 ' \
   '' \
   -- mutation_check RD7 reduce narrow || fail 'RD7 was not caught'

@@ -89,3 +89,23 @@ body:
 done:
   ret void
 }
+; A sum of 16 bits is two instructions here.
+define external void @short(i32 %n, i16 %k, ptr %out) {
+entry:
+  br label %head
+head:
+  %iv = phi i16 [ 0, label %entry ], [ %next, label %body ]
+  %turn = phi i32 [ 0, label %entry ], [ %after, label %body ]
+  %more = icmp slt i32 %turn, %n
+  br i1 %more, label %body, label %done
+body:
+  %scaled = mul i16 %iv, %k
+  %first = add i16 %scaled, %k
+  %second = add i16 %first, 5
+  store i16 %second, ptr %out, align 2
+  %next = add i16 %iv, 1
+  %after = add i32 %turn, 1
+  br label %head
+done:
+  ret void
+}

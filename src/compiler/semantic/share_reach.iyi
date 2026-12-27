@@ -636,10 +636,18 @@ pub class ShareReach
   def std_dir?(dir : String) : Bool
     known = @std_dirs[dir]?
     return known unless known.nil?
-    parent = File.dirname(dir)
-    answer = File.exists?(File.join(dir, "iyi", "prelude.iyi")) || (parent != dir && std_dir?(parent))
-    @std_dirs[dir] = answer
-    answer
+    @std_dirs[dir] = ShareReach.std_place?(dir)
+  end
+
+  # Whether *path* stands in a directory, or under one, that holds `iyi/prelude.iyi`, or is one.
+  def self.std_place?(path : String) : Bool
+    at = File.expand_path(path)
+    while true
+      return true if File.exists?(File.join(at, "iyi", "prelude.iyi"))
+      parent = File.dirname(at)
+      return false if parent == at
+      at = parent
+    end
   end
 
   # Hosted ShareReach#prelude_at?: the prelude's own directory.

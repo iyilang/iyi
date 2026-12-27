@@ -69,6 +69,17 @@ pub class PointerRead
   end
 end
 
+# What a variable held where a closure that reads it late was made: the type's text, and each of its members'.
+pub class LateHeld
+  getter text : String
+  getter members : Array(String)
+
+  def initialize(type : Type)
+    @text = type.to_s
+    @members = type.is_a?(UnionType) ? type.as(UnionType).union_types.map { |member| member.to_s } : [type.to_s]
+  end
+end
+
 # The closure analysis of one typed body, for ClosuredHints.adopt_in_place: what it finds goes to ClosuredHints.found.
 pub abstract class ClosureAnalysis
   abstract def walk(def_node : Def?, self_type : Type?, root : ASTNode) : Nil
@@ -118,6 +129,9 @@ pub class ClosuredHints
   # Position of an assignment that may run once a closure over its variable is made -> the late groups of the closure's reads
   # hosted leaves with the type the variable had there (ClosureFrame#record_late); the value joins each.
   getter late_assigns : Hash(String, Array(String)) = Hash(String, Array(String)).new
+  # The position of a read of a late group -> what the variable held where the closure was made, for the error the union
+  # leads to (ErrorReport).
+  getter late_held : Hash(String, LateHeld) = Hash(String, LateHeld).new
   # A `defer` cleanup's position and a variable it narrows -> the variable's group: hosted narrows the cleanup's entry of it
   # from the MetaVar, every value the scope assigns, whatever the flow holds at the `defer` (filter_vars).
   getter narrows : Hash(String, String)
@@ -342,6 +356,7 @@ pub class ClosuredHints
     other.reads.each { |key, group| @reads[key] = group }
     other.assigns.each { |key, group| @assigns[key] = group }
     other.late_assigns.each { |key, groups| groups.each { |group| add_late(key, group) } }
+    other.late_held.each { |key, held| @late_held[key] = held unless @late_held.has_key?(key) }
     other.narrows.each { |key, group| @narrows[key] = group }
     other.bound_assigns.each_key { |key| @bound_assigns[key] = true }
     other.declared.each_key { |key| @declared[key] = true }
@@ -366,11 +381,13 @@ pub class ClosuredHints
     group.starts_with?("late:")
   end
 
-  # Whether *node* is a read in a closure that was given what is assigned after the closure is made.
-  def self.late_read?(node : Var) : Bool
+  # What the variable of *node* held where the closure was made, when *node* is a read in a closure that was given what is
+  # assigned after that.
+  def self.late_held?(node : Var) : LateHeld?
+    return nil if @@active.late_held.empty?
     key = ClosuredHints.key(node, node.name)
     group = key ? @@active.reads[key]? : nil
-    group ? late_group?(group) : false
+    group && late_group?(group) ? @@active.late_held[key.as(String)]? : nil
   end
 
   def next_epoch : Nil

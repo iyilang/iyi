@@ -2177,7 +2177,8 @@ pub class MainVisitor < TypeNodeHost
     gone = [] of String
     tested.each_key { |name| gone << name if frame.assigned?(name) || (frame.all && assigns_local?(right, name)) }
     return filters if gone.empty?
-    kept = tested.reject { |name, _| gone.includes?(name) }
+    kept = FilterTable.new
+    tested.each { |name, spec| kept[name] = spec unless gone.includes?(name) }
     # With no type the filter leaves none: where the test rules the value out, `x = x.inspect` gives x none.
     gone.each { |name| kept[name] = TypeFilterSpec.new("is_a", after[name]?) }
     negative ? TypeFilters.new(sides.pos, kept) : TypeFilters.new(kept, sides.neg)
@@ -7731,7 +7732,9 @@ pub class MainVisitor < TypeNodeHost
     # the `if` around this one (note_rebind), unless a loop or a block made it one there already.
     told = @rebind_frames.empty? || @rebind_frames[-1].all
     if (told || (then_frame.quiet? && else_frame.quiet?)) && then_vars.same_table?(cond_vars) && else_vars.same_table?(cond_vars) && then_untyped.empty? && else_untyped.empty?
-      @vars = merged_vars
+      # A branch that ends may have set a name all the same: the text goes on behind it. The table has the then branch's.
+      then_vars.note_unset(else_vars)
+      @vars = then_vars
       @untyped_locals = merged_untyped
       return nil
     end

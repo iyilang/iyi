@@ -400,3 +400,23 @@ later2 [] of String
 [1, 2].each { |k| written(k) }
 [1, 2].each { |k| early2(k) }
 [1, 2].each { |k| early3(k) }
+
+# Neither branch changes a variable: what the else branch set goes with its return.
+def left_early(first : Bool, inner : Bool, list : Array(Int32)) : String
+  if first
+    print "first "
+  else
+    if inner
+      last = 7
+      return "early #{last}"
+    end
+    print "second "
+  end
+  list.each { |n| last = n }
+  "last #{last.inspect}"
+end
+
+puts left_early(false, true, [1, 2])
+puts left_early(false, false, [1, 2])
+puts left_early(true, false, [3])
+puts left_early(true, false, [] of Int32)

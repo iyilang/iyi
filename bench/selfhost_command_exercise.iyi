@@ -77,7 +77,6 @@ module BenchSelfhostCommandExercise
     vectors << ["build", "-O", "invalid"]
     vectors << ["build", "--threads", "not_a_num"]
     vectors << ["build", "--frame-pointers", "invalid"]
-    vectors << ["build", "--x86-asm-syntax", "invalid"]
     vectors << ["build", "--emit", "invalid"]
     vectors << ["build", "--warnings", "invalid"]
     vectors << ["build", "-f", "invalid"]

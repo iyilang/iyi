@@ -6,6 +6,7 @@ import re
 
 GONE = [
     r"(?m)^    (?:bind|migrate|daemon) {5,}.*\n",
+    r"(?m)^    (?:eval {5,}eval code from args|spec {5,}build and run specs).*\n",
     r"(?m)^ +--(?:x86-asm-syntax|ll|mcmodel|crystal|iyi-keep|emit-bind|stale-[\w-]+)\b.*\n(?: {30,}\S.*\n)*",
     r"(?m)^ +\[--(?:import-index|list-imports)\b.*\n",
     r"(?m)^`--import-index NS=FILE`.*\n(?:.+\n)*?(?=These take the runner's)",

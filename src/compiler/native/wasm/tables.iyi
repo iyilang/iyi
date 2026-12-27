@@ -18,11 +18,13 @@ pub class WasmTables
   getter layout : DataLayout
   getter leaves : WasmLeaves
   getter calls : WasmCalls
+  @module : Module
   getter debug_lines : Bool
   getter int32 : IrType
   getter int64 : IrType
 
   def initialize(mod : Module, @object : WasmObject, simd : Bool)
+    @module = mod
     @layout = mod.layout
     @leaves = WasmLeaves.new(@layout, simd)
     @calls = WasmCalls.new(mod)
@@ -83,6 +85,15 @@ pub class WasmTables
 
   def stack_pointer : Int32
     @object.symbol?("__stack_pointer") || @object.add_symbol(WasmSymbol.new("__stack_pointer", WasmSymbolKind::Global))
+  end
+
+  # Where the runtime keeps how far the running task's stack ends above that place (IyiFiber.stack_end in concurrency.iyi), nil in a
+  # program that has no tasks.
+  def task_stack_end : Int32?
+    return nil if @module.get_function?("iyi_fiber_entry").nil?
+    global = @module.get_global?("IyiFiber::stack_end")
+    raise "the program has tasks, and its library does not say where their stacks end (IyiFiber.stack_end)" if global.nil?
+    data(global)
   end
 
   # The linker's: where the program's data ends and the stack's room begins.

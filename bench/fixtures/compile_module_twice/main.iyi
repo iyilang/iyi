@@ -26,6 +26,14 @@ module Has(T)
   end
 end
 
+module Around(T)
+  include Has(Array(T))
+end
+
+class Boxed(V)
+  extend Around(V)
+end
+
 class Both
   include Has(Int32)
   include Has(String)
@@ -53,6 +61,13 @@ class Kept(V)
   extend Has(Symbol)
 end
 
+# The arguments are of the class that wrote the `extend`, whatever the name of its parameter below.
+class Lists(V) < Kept(Array(V))
+end
+
+class Numbers < Kept(Int32)
+end
+
 class Named
   extend Has(Int32)
   extend Has(String)
@@ -73,3 +88,5 @@ puts Named.list(5), Named.list("s")
 [4, "s"].each { |value| puts "#{both.list(value)} #{both.same(value, 6)}" }
 [4, "s"].each { |value| puts Named.list(value) }
 puts Kept(Int32).list(1), Kept(Int32).list(:a), Kept(String).list("s")
+puts Lists(Int32).list([1]), Lists(Int32).list(:a), Numbers.list(1), Numbers.list(:b)
+puts Boxed(Int32).list([1])

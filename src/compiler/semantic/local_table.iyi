@@ -200,8 +200,17 @@ pub class LocalTable
     true
   end
 
+  # Whether both are copies of one table neither was written since.
+  def same_table?(other : LocalTable) : Bool
+    @names.object_id == other.names_id && @types.object_id == other.types_id
+  end
+
   protected def names_id : UInt64
     @names.object_id
+  end
+
+  protected def types_id : UInt64
+    @types.object_id
   end
 
   private def own_names : Nil

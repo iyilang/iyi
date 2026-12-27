@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **The self-hosted compiler types a large program in less time.** A call
+  on an abstract class asks the subclasses that declare the method, an `if`
+  the variables its branches touched, and what a path, a type or a list of
+  statements was asked before is kept. Programs of a few hundred lines gain
+  little; the compiler's own source is typed in two thirds of the time.
 - **The self-hosted compiler builds a very long function faster.** Where to
   save registers in a `--release` build was found with a search that grew with
   the cube of the function's length. A function of 3,500 lines now takes the

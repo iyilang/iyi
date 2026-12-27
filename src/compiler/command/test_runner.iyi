@@ -37,6 +37,8 @@ pub class TestOptions
   # The first seed and the number of runs of `--chaos`; no runs without it.
   property chaos_seed : UInt64 = 0_u64
   property chaos_runs : Int32 = 0
+  # The seed `--seed random` drew for the properties of every test (std/property).
+  property drawn_seed : String? = nil
   # `--cached` answers with a test's receipt while it holds and writes one for a test that passed; `--fresh` only writes.
   property cached : Bool = false
   property fresh : Bool = false
@@ -274,9 +276,13 @@ pub class TestRunner
       seed = verdict.seed
       STDOUT.puts "#{verdict.file}: #{verdict.status}#{seed ? " (chaos seed #{seed}, run #{verdict.run} of #{@options.chaos_runs})" : ""}"
       verdict.output.each_line { |line| STDOUT.puts "  #{line}" }
-      next if seed.nil?
       # With the flags the test was built with, or the seed reruns another program.
       flags = @options.build_flags.map { |flag| " " + flag }.join
+      # A property names its seed as it fails, and none does when the test hung or its process died.
+      if (drawn = @options.drawn_seed) && verdict.status != "pass" && verdict.status != "does not build" && !verdict.output.includes?("--seed #{drawn}")
+        STDOUT.puts "  --seed random drew #{drawn}: iyi test --seed #{drawn}#{flags} #{verdict.file}"
+      end
+      next if seed.nil?
       STDOUT.puts "  reproduce: iyi test --chaos=#{seed}#{flags} #{verdict.file}"
       if @workers != "1"
         STDOUT.puts "  (IYI_WORKERS=#{@workers}: the pool's threads are real, and the seed does not name one schedule)"
@@ -316,6 +322,7 @@ pub class TestRunner
     if @options.chaos_runs > 0
       text += ",\"chaos\":{\"first_seed\":#{@options.chaos_seed},\"runs\":#{@options.chaos_runs},\"workers\":#{JSON.to_json(@workers)}}"
     end
+    text += ",\"seed\":#{JSON.to_json(@options.drawn_seed || "")}" if @options.drawn_seed
     text += json_names("affected_not_found", @missing)
     text += json_names("affected_manifest", @manifests)
     text += json_names("affected_not_imported", @unimported)

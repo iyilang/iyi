@@ -12840,11 +12840,6 @@ end
 {% end %}
 
 @[Effect(:panic_backtrace)]; def raise(message : String, file : String = __FILE__, line : Int32 = __LINE__) : NoReturn
-  {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
-    # A quiet task's panic goes to its boundary unprinted (`quiet_panics`).
-    fiber = IyiScheduler.current?
-    IyiScheduler.panic_current(message) if fiber && fiber.quiet_panics
-  {% end %}
   {% if flag?(:darwin) %}
     callstack = uninitialized Void*[64]
     count = LibC.backtrace(pointerof(callstack).as(Void**), 64)
@@ -12876,6 +12871,11 @@ end
     {% if !flag?(:gc_none) && !flag?(:gc_boehm) %}
       IyiThread.lower_stopper
     {% end %}
+  {% end %}
+  {% if (std = @top_level.constant("Std")) && std.has_constant?("Property") && !flag?(:wasm32) %}
+    # A program that imports std/property alone asks: the values a property
+    # tries panic by the hundred, and only the one it keeps is printed.
+    IyiScheduler.panic_current(message) if Std::Property.trying?
   {% end %}
   space = uninitialized StaticArray(UInt8, 4096)
   room = pointerof(space).as(Pointer(UInt8))

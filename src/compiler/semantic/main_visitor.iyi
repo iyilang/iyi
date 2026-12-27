@@ -7440,7 +7440,7 @@ pub class MainVisitor < TypeNodeHost
       end
       # A block the cleanup runs may have written the variable, or may not have run.
       swap.block_writes.each do |name, type|
-        if before_body.has_key?(name) && (flow = @vars[name]?)
+        if flow = @vars[name]?
           @vars[name] = @program.type_merge(flow, type)
         end
       end

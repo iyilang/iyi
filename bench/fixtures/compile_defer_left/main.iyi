@@ -133,3 +133,34 @@ passes(0)
 passes(1)
 passes(3)
 passes(5)
+
+# A block of the cleanup writes a variable first set behind the `defer`.
+def once(&)
+  yield 1
+end
+
+def set_behind(k : Int32) : Nil
+  if k > 0
+    defer begin
+      once { x = "abc" }
+    end
+    x = k
+  end
+  puts x.inspect
+  [1].each do |n|
+    defer once { w = "own" }
+    w = n
+    puts w + 1
+  end
+  i = 0
+  while i < 2
+    i += 1
+    defer once { y = "own" }
+    y = i
+    puts y + 10
+  end
+  puts y
+end
+
+set_behind(0)
+set_behind(2)

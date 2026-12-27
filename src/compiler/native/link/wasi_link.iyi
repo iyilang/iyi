@@ -106,6 +106,7 @@ def link_with_wasi_sdk(objects : Array(WasmObject), ask : LinkAsk, why : String,
     args << "-z"
     args << "stack-size=#{options.stack_bytes}"
     args << "--export=__stack_pointer" if options.export_stack_pointer
+    args << "--strip-debug" unless options.debug
   end
   args.concat(ask.flags)
   ask.library_paths.each { |searched| args << "-L#{searched}" if Dir.exists?(searched) }

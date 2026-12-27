@@ -96,6 +96,11 @@ pub class WasmTogether
     s.segment < 0 ? -1 : @segment_base[@symbol_object[at]] + s.segment
   end
 
+  # The number of the symbol that defines a function.
+  def symbol_number(function : Int32) : Int32
+    symbol(@function_object[function], @functions[function].symbol)
+  end
+
   # The symbol of a function's own object that defines it.
   def symbol_of(function : Int32) : WasmSymbol
     @objects[@function_object[function]].symbols[@functions[function].symbol]

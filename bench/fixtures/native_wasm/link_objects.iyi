@@ -1,11 +1,14 @@
 # The two writers of compiler/native/wasm over object files another compiler wrote: clang's, or the hosted compiler's.
 # Each file is read into a WasmObject, the form our own code generator answers, and written again.
 #
-#   link_objects link <out.wasm> [--freestanding] [--export-stack-pointer] [--no-names] [--stack N] <in.o>...
+#   link_objects link <out.wasm> [--freestanding] [--export-stack-pointer] [--no-names] [--no-debug] [--stack N] <in.o>...
 #   link_objects object <out.o> <in.o>...                   one object file of them all
 #   link_objects program <out.wasm> [--freestanding] [-lLIB] [FLAG...] <start.o> <in.o>...
 #                                                          as the compiler links a program: by wasi-sdk when it needs C
 #   link_objects undefined [--freestanding] <in.o>...       the names a link of them asks somebody else for
+
+# With --lines the k-th call of the f-th function of each object, both from 1, is at column k of line 100 * f + k of
+# /made/up/NAME, what stands before the first call at line 100 * f, and what follows a call at the call's.
 
 module wasm_link_objects
 
@@ -13,7 +16,7 @@ import compiler/native/link/ask::{LinkAsk}
 import compiler/native/link/wasi_link::{link_wasm_program}
 import compiler/native/wasm/leb::{read_leb}
 import compiler/native/wasm/link::{link_wasm, WasmLinker, WasmLinkOptions}
-import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSymbolKind, WasmReloc, WasmRelocKind, WasmSignature, WasmFunction, WasmSegment}
+import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSymbolKind, WasmReloc, WasmRelocKind, WasmSignature, WasmFunction, WasmSegment, WasmLine}
 import compiler/native/wasm/relocatable::{wasm_relocatable}
 import std/slice::{Bytes}
 import std/text
@@ -93,6 +96,21 @@ class ObjectReader
 
   def initialize(@bytes : Array(UInt8))
     @object = WasmObject.new
+  end
+
+  # Makes up the lines --lines says.
+  def number_lines(name : String) : Nil
+    @object.files << {name, "/made/up"}
+    @object.functions.each_with_index do |f, k|
+      calls = 0
+      f.lines << WasmLine.new(0, 0, 100 * (k + 1), 0)
+      f.relocs.each do |r|
+        next unless r.kind == WasmRelocKind::FunctionIndexLeb || r.kind == WasmRelocKind::TypeIndexLeb
+        calls = calls + 1
+        f.lines << WasmLine.new(r.offset - 1, 0, 100 * (k + 1) + calls, calls)
+      end
+    end
+    nil
   end
 
   def read : WasmObject
@@ -360,20 +378,27 @@ module LinkObjects
     objects = [] of WasmObject
     entry : WasmObject? = nil
     args.each do |arg|
-      if arg == "--freestanding"
+      if arg == "--freestanding" || arg == "--lines"
         next
       elsif arg.starts_with?("-l")
         ask.add([arg], false)
       elsif arg.starts_with?("-")
         ask.flags << arg
       elsif arg.ends_with?("start.o")
-        entry = ObjectReader.new(bytes_of(arg)).read
+        entry = object_at(arg)
       else
-        objects << ObjectReader.new(bytes_of(arg)).read
+        objects << object_at(arg)
       end
     end
     finish(output, link_wasm_program(objects, entry, ask, options))
     nil
+  end
+
+  def self.object_at(path : String) : WasmObject
+    reader = ObjectReader.new(bytes_of(path))
+    object = reader.read
+    reader.number_lines(File.basename(path)) if Program.args.includes?("--lines")
+    object
   end
 
   def self.finish(output : String, linked : Bytes | String) : Nil
@@ -397,15 +422,17 @@ module LinkObjects
     end
     while arg = args.shift?
       case arg
-      when "--freestanding"
+      when "--freestanding", "--lines"
       when "--export-stack-pointer"
         options.export_stack_pointer = true
+      when "--no-debug"
+        options.debug = false
       when "--no-names"
         options.names = false
       when "--stack"
         options.stack_bytes = args.shift.to_i64
       else
-        objects << ObjectReader.new(bytes_of(arg)).read
+        objects << object_at(arg)
       end
     end
     if verb == "undefined"

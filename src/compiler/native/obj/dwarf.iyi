@@ -203,15 +203,16 @@ end
 
 # The line table's program for one function: its sequence of rows, each at the first byte of a call. The sequence starts
 # at `address` when the function's place is known (a linked image's), else at the function's symbol, by a relocation.
-def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : Array(Int32), rows : Array(LineRow), address : Int64?) : Nil
+# Here and below an address has `width` bytes.
+def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : Array(Int32), rows : Array(LineRow), address : Int64?, width : Int32) : Nil
   w.put_le(0_i64, 1) # DW_LNE_set_address
-  put_uleb(w, 9_i64)
+  put_uleb(w, 1_i64 + width.to_i64)
   w.put_le(2_i64, 1)
   if known = address
-    w.put_le(known, 8)
+    w.put_le(known, width)
   else
-    w.reloc(RelocKind::Abs64, func.symbol, 0_i64)
-    w.put_le(0_i64, 8)
+    w.reloc(width == 4 ? RelocKind::Abs32 : RelocKind::Abs64, func.symbol, 0_i64)
+    w.put_le(0_i64, width)
   end
   addr = 0_i64
   file = 1
@@ -260,7 +261,7 @@ end
 # then a sequence for each function that has rows. A function's size is `sizes[k]` and, for an image whose functions
 # have their places, its address is `addresses[k]`; with no addresses each sequence starts at its function's symbol by
 # a relocation, in the object that holds them.
-pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files : Array(String), sizes : Array(Int64), addresses : Array(Int64)?) : Nil
+pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files : Array(String), sizes : Array(Int64), addresses : Array(Int64)?, width : Int32 = 8) : Nil
   # The file table of the line program: a file is numbered the first time a row names it, from 1, and its directory
   # likewise.
   numbers = Array(Int32).new(files.size, 0)
@@ -308,19 +309,19 @@ pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files :
   patch32(line, start + 6_i64, line.offset - start - 10_i64)
   funcs.each_with_index do |func, at|
     next if func.rows.empty?
-    line_sequence(line, func, sizes[at], numbers, func.rows, addresses ? addresses.as(Array(Int64))[at] : nil)
+    line_sequence(line, func, sizes[at], numbers, func.rows, addresses ? addresses.as(Array(Int64))[at] : nil, width)
   end
   patch32(line, start, line.offset - start - 4_i64)
 end
 
 # `.debug_line`, `.debug_abbrev`, `.debug_str` and `.debug_info`. `files` is the module's file table, which a row's
 # file indexes; a function's size is its symbol's. Appends the four sections to `obj`.
-pub def add_debug_tables(obj : ObjectFile, files : Array(String)) : Nil
+pub def add_debug_tables(obj : ObjectFile, files : Array(String), width : Int32 = 8) : Nil
   return if obj.debug_funcs.empty?
   sizes = [] of Int64
   obj.debug_funcs.each { |func| sizes << obj.symbols[func.symbol].size }
   line = SectionWriter.new
-  build_line_table(line, obj.debug_funcs, files, sizes, nil)
+  build_line_table(line, obj.debug_funcs, files, sizes, nil, width)
 
   # The abbreviations: 1 a compile unit with children (its line table), 2 a subprogram (name, low pc, length).
   abbrev = SectionWriter.new
@@ -358,7 +359,7 @@ pub def add_debug_tables(obj : ObjectFile, files : Array(String)) : Nil
   info.put_le(4_i64, 2) # version
   info.reloc(RelocKind::Abs32, abbrev_symbol, 0_i64)
   info.put_le(0_i64, 4)
-  info.put_le(8_i64, 1) # address size
+  info.put_le(width.to_i64, 1) # address size
   put_uleb(info, 1_i64)
   info.reloc(RelocKind::Abs32, line_symbol, 0_i64)
   info.put_le(0_i64, 4)
@@ -373,8 +374,8 @@ pub def add_debug_tables(obj : ObjectFile, files : Array(String)) : Nil
     put_uleb(info, 2_i64)
     info.reloc(RelocKind::Abs32, str_symbol, at.as(Int64))
     info.put_le(0_i64, 4)
-    info.reloc(RelocKind::Abs64, func.symbol, 0_i64)
-    info.put_le(0_i64, 8)
+    info.reloc(width == 4 ? RelocKind::Abs32 : RelocKind::Abs64, func.symbol, 0_i64)
+    info.put_le(0_i64, width)
     info.put_le(obj.symbols[func.symbol].size, 4)
   end
   info.put_le(0_i64, 1) # the end of the unit's children

@@ -344,7 +344,8 @@
   the second can crash. A block the standard library runs before the call
   returns and keeps nowhere, `Mutex#lock`'s, reads the variable as it is
   there: `while (job = jobs.receive).is_a?(Int32); sums.lock { |l| l << job
-  }; end` builds.
+  }; end` builds. So does a literal called where it is written,
+  `-> { line.size }.call`.
 - **What a turn of a `while` leaves in a variable is there in the next turn
   and behind the loop, in the self-hosted compiler.** A variable first
   assigned inside the loop was read there without the type an earlier turn or

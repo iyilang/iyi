@@ -1,0 +1,10 @@
+# The literal called at once answers one that is called later.
+def feed(rows : Array(String)) : String?
+  rows.shift?
+end
+
+rows = ["one", "three"]
+while row = feed(rows)
+  later = -> { -> { puts row.size } }.call
+end
+later.call if later

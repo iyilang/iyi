@@ -58,13 +58,13 @@ class Project:
         with open(self.path(name), "w", encoding="utf-8", newline="\n") as out:
             out.write(text)
 
-    def start(self, *argv, cache=None, **kw):
+    def start(self, *argv, cache=None, extra={}, **kw):
         tmp = os.path.join(self.root, "tmp")
-        env = dict({key: value for key, value in os.environ.items() if not key.startswith("IYI_")}, IYI_CACHE_DIR=cache or self.cache, TMPDIR=tmp, TMP=tmp, TEMP=tmp)
+        env = dict({key: value for key, value in os.environ.items() if not key.startswith("IYI_")}, IYI_CACHE_DIR=cache or self.cache, TMPDIR=tmp, TMP=tmp, TEMP=tmp, **extra)
         return subprocess.Popen([os.path.join(self.port, "bin", "iyi" + EXE), *argv], cwd=self.dir, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kw)
 
-    def iyi(self, *argv, status=0):
-        said = self.start(*argv)
+    def iyi(self, *argv, status=0, extra={}):
+        said = self.start(*argv, extra=extra)
         out = said.communicate(timeout=300)[0].decode("utf-8", "replace")
         hold(said.returncode == status, f"iyi {' '.join(argv)} ended {said.returncode}, not {status}: {out}")
         return out
@@ -186,7 +186,7 @@ for what in ("serve.exe", "serve.pdb"):
 
 @case("a program that ran is held", windows=True)
 def _(p):
-    # The runner's own program, and a test's: held the moment it is there, past its end.
+    # A run's own program, where none is kept for the next run, and a test's: held the moment it is there, past its end.
     p.write("hi.iyi", 'puts "hi"\n')
     p.write("hi_test.iyi", 'puts "ok"\n')
     met, over = [], threading.Event()
@@ -201,7 +201,7 @@ def _(p):
     scanner = threading.Thread(target=scan)
     scanner.start()
     try:
-        hold(p.iyi("run", "hi.iyi").strip() == "hi", "the run says more than its program")
+        hold(p.iyi("run", "hi.iyi", extra={"IYI_DISABLE_BUILD_RECORD": "1"}).strip() == "hi", "the run says more than its program")
         said = p.iyi("test", "hi_test.iyi")
         hold("1 passed, 0 failed" in said and "panic" not in said, said)
     finally:
@@ -210,6 +210,19 @@ def _(p):
     hold(len(met) >= 2, f"nothing was held: {met}")
     left = glob.glob(os.path.join(p.cache, "iyi-run-*")) + os.listdir(os.path.join(p.root, "tmp"))
     hold(not left, f"left: {left}")
+
+
+@case("the program a run keeps is held", windows=True)
+def _(p):
+    p.write("hi.iyi", 'puts "one"\n')
+    hold(p.iyi("run", "hi.iyi").strip() == "one", "the run says more than its program")
+    kept = glob.glob(os.path.join(p.cache, "ran-*.exe"))
+    hold(len(kept) == 1, f"one program is kept, not {kept}")
+    with held(kept[0]):
+        hold(p.iyi("run", "hi.iyi").strip() == "one", "the kept program is not started while it is held")
+        p.write("hi.iyi", 'puts "two"\n')
+        hold(p.iyi("run", "hi.iyi").strip() == "two", "the new source is not run while the old program is held")
+    hold(p.iyi("run", "hi.iyi").strip() == "two", "the old program is run once it is let go")
 
 
 @case("what a run that was killed left")

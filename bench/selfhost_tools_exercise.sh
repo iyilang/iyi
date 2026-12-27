@@ -198,6 +198,11 @@ if [ "$HOST_OS" = windows ]; then
   prove_mutation "a new database stays beside the old program" "$OUTPUTS" \
     '        OutputFiles.put_back(made[done], outputs[done])' '        nil' \
     -- asks_held "serve.exe held for good" || status=1
+
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "a run builds over a kept program that is held" "$COMMAND/execute.iyi" \
+    'return nil unless inputs.forget && clear_kept(kept)' 'return nil unless inputs.forget' \
+    -- asks_held "the program a run keeps is held" || status=1
 fi
 [ "$HOST_OS" = linux ] || finish
 

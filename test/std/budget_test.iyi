@@ -1,6 +1,7 @@
 module std/budget_test
 
 import std/budget::{assert_max_allocs, count_allocs}
+import std/gc::{GC}
 
 class Node
   def initialize(@value : Int32)
@@ -71,4 +72,36 @@ test "nothing allocated is zero" do
   total = 0
   assert_max_allocs(0) { 100.times { |i| total += i } }
   assert_eq(4950, total)
+end
+
+class Link
+  getter below : Link?
+
+  def initialize(@below : Link?)
+  end
+end
+
+def chain(length : Int32) : Int32
+  top = nil
+  length.times { top = Link.new(top) }
+  top ? length : 0
+end
+
+test "a collection in the block changes no count" do
+  chain(10)
+  GC.collect
+  assert_eq(20_i64, count_allocs { chain(10); GC.collect; chain(10) }.count)
+  assert_eq(0_i64, count_allocs { GC.collect }.count)
+end
+
+test "what tasks on other cores allocate is counted" do
+  4.times do
+    used = count_allocs do
+      group do |g|
+        4.times { g.spawn(unit: :new) { chain(10_000) } }
+      end
+    end
+    # The tasks themselves are the rest.
+    assert(used.count >= 40_000_i64 && used.count < 40_200_i64, "counted #{used.count}")
+  end
 end

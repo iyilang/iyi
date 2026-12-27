@@ -14521,6 +14521,8 @@ pub def finished_scope_node(scope : ModuleType, expansion : ASTNode) : ASTNode
   if scope.is_a?(NonGenericClassType)
     return ClassDef.new(path, expansion, nil, nil, false, scope.struct?)
   end
+  return ClassDef.new(path, expansion) if scope.is_a?(EnumType)
+  return TraitDef.new(path, expansion) if scope.is_a?(TraitType)
   if scope.is_a?(GenericModuleType)
     return ModuleDef.new(path, expansion, scope.as(GenericModuleType).type_vars, scope.as(GenericModuleType).splat_index)
   end

@@ -729,6 +729,8 @@
   alias of a generic instance, and overloads whose parameters are aliases may
   differ in a computed size, in a splat's arguments, in `Array(Int32).class`
   and in a generic module one class includes twice.
+- **`macro finished` may be written in an enum and in a trait** (self-hosted
+  compiler).
 
 ### Removed
 

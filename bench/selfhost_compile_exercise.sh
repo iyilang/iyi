@@ -1009,6 +1009,10 @@ measured_arguments_port() {
 alias_parents_port() {
   prelude_port alias_parents "$REPO/bench/fixtures/compile_alias_parents" main.iyi
 }
+# `macro finished` in an enum and in a trait.
+nested_finished_port() {
+  prelude_port nested_finished "$REPO/bench/fixtures/compile_nested_finished" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3119,6 +3123,15 @@ if prelude_shipped alias_parents "$REPO/bench/fixtures/compile_alias_parents" ma
   echo "  compile_alias_parents: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_parents.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_alias_parents diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped nested_finished "$REPO/bench/fixtures/compile_nested_finished" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_nested_finished.txt")" = "$(printf 'Red Blue\n16')" ] \
+   && nested_finished_port; then
+  echo "  compile_nested_finished: identical stdout ($(tr -d '\r' < "$WORK/out_cr_nested_finished.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_nested_finished diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6597,6 +6610,11 @@ mutate_compiler_source "every include of a generic module is the first one writt
   'pending[pending.size - 1 - later].node' \
   'pending[0].node' \
   -- check_port_fn alias_parents_port
+mutate_compiler_source "macro finished in an enum has no scope to be read in" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'  return ClassDef.new(path, expansion) if scope.is_a?(EnumType)\n' \
+  '' \
+  -- check_port_fn nested_finished_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

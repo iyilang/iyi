@@ -126,6 +126,9 @@ PY
     if [ "$label" = TH13 ] && grep -Fq 'BUG: operand use already registered' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
+    if [ "$label" = TH15 ] && grep -Fq 'Cast from Nil to Int32 failed' "$WORK/mut-actual.err"; then
+      printf '1\n' >"$status"; return 1
+    fi
     echo "mutant $label could not be run (status $rc)" >&2
     cat "$WORK/mut-actual.err" >&2
     return 2

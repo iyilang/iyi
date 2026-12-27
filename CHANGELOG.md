@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **A proc whose result is a large struct can be held as `-> Nil`.** A proc
+  that answers a struct of more than 128 bytes writes it to memory its caller
+  gives. Held as a proc of no result, as in an `Array(-> Nil)`, a property or
+  a union, its caller gave none, and the program crashed or changed memory of
+  its own. The hosted compiler still does. On wasm32 any proc held as
+  one of another result ended the program.
 - **Array appends in a loop are faster on Apple processors.** On AArch64 a
   lone callee-saved general register is now saved and restored as a pair with
   `xzr`. With `str` and `ldr`, the append function ran up to 1.6 times as long
@@ -137,6 +143,23 @@
   collected stopped with "the static data span is not a range", or, linked
   by `cc`, read memory given to something else. Such variables take no room
   in a Linux executable now.
+- **A task on wasm32-unknown-unknown ends at its stack's end.** A recursion
+  too deep for a task's 256 KiB says `iyi: panic: stack overflow`; it wrote
+  into the arrays that lay below, and the program went on with other values.
+  32 KiB of the stack are kept free, so a task reaches about 10% less depth.
+- **`install.sh` over an older install removes its links to directories too.**
+  They stayed, and with them the directories they were in.
+- **The self-hosted compiler takes the common `asm` instructions.** On x86-64:
+  `rdtsc`, `rdtscp`, `popcnt`, `lzcnt`, `tzcnt`, `bswap`, the fences, `lock`,
+  `crc32`, shifts, 8-, 16- and 32-bit operations, SSE to SSE4.1, AES, SHA,
+  `pclmulqdq`, AVX2 and FMA. On arm64: `mrs` of the clock and the other system
+  registers, `dmb` and `dsb`, `clz`, `rbit`, exclusive and atomic accesses,
+  `prfm`, floating point and NEON. A register may have any of its names
+  (`={eax}`, `"cl"`), `$0` follows the operand's type, `${0:w}` and `i`
+  constants work, and an `asm` that names every scratch register compiles.
+  Only the system calls and what the library writes were known before. An
+  instruction that is still unknown is refused by name, and `.byte` (x86-64) or
+  `.inst` (arm64) writes it by its bytes.
 - **CI builds iyi with the compiler written in iyi, from the last seed.** The
   new `selfbuilt` job takes the fixed-point compiler master's self-host gates
   kept, has it build the branch's compile tool twice to identical bytes, and
@@ -199,8 +222,7 @@
 - **The self-hosted compiler no longer ignores a `-D` switch of the
   compiler's own.** `-Dstrict_multi_assign` is read.
   `-Dno_number_autocast`, `-Dpreview_overload_order` and, on Windows,
-  `-Dpreempt_check_accessor` go to `iyi-hosted`, or are refused by name
-  where it is not installed.
+  `-Dpreempt_check_accessor` are refused by name.
 - **`iyi lsp` of the self-hosted compiler answers while it looks through a
   workspace.** References, renames and incoming calls are read by processes of
   their own; hover, completion and diagnostics go on beside them, and
@@ -244,8 +266,8 @@
   said nothing; without one the program was refused, `undefined constant
   Zone`. `previous_def` in such a method is found too.
 - **The self-hosted compiler starts no command that `ldflags:` names.** It
-  refuses the program and names the ways out: `pkg_config:` for a library's
-  flags, or `iyi-hosted build`, which runs the command as 0.22.0 does.
+  refuses the program and names the way out: `pkg_config:` for a library's
+  flags.
 - **The self-hosted compiler links a program's own C libraries on macOS and
   Windows.** `@[Link("sqlite3")]`, another framework, `ldflags:`,
   `--link-flags` or a Windows system function it did not know was refused
@@ -257,7 +279,7 @@
   found, and a C library's thread-local variable was refused.
 - **The self-hosted compiler names a missing library or linker and says what
   to install.** An `asm` instruction it does not know is refused with the way
-  out, `iyi-hosted build`.
+  out: `.byte` writes any instruction by its bytes.
 - **`iyi check` in the self-hosted compiler reads what an artifact says its
   functions reach.** With `--no-codegen --use-iyimod`, a `spawn(unit: :new)`
   that reached a class variable or a constant through a function of a module
@@ -615,6 +637,26 @@
 
 ### Removed
 
+- **iyi is no longer built on Crystal.** The compiler of this release is
+  written in iyi and built by iyi 0.22.0. No Crystal and no LLVM is in the
+  archives, or needed to build one: `make` fetches the release `seed.lock`
+  names, checks it, builds iyi with it twice, and packages when a third
+  build is the second one byte for byte. A program needs no C compiler and
+  no linker, unless it binds a C library.
+- **What only the compiler built on Crystal did is gone, and each is refused
+  by name.** 0.22.0 is the last release that has it:
+  - Crystal's sources and library: `--crystal`, `.cr` files, `--prelude
+    prelude`, `iyi bind`, `iyi tool bind`, `iyi migrate`;
+  - LLVM's output: `--emit asm`, `llvm-ir` and `llvm-bc`, `--ll`,
+    `--x86-asm-syntax`; `--emit obj` and `objdump -d` show the instructions;
+  - `iyi daemon`: `iyi build` compiles without one. The archives have no
+    `iyi-daemon`, and an update removes the one an older release brought;
+  - the other heaps, `-Dgc_none`, `-Dgc_boehm` and `-Dheap_partitions`;
+    `-Dno_number_autocast`, `-Dpreview_overload_order`, and
+    `-Dpreempt_check_accessor` on Windows; `--mcmodel`;
+  - the targets x86_64-darwin, x86_64-windows-gnu and aarch64-linux-android;
+  - the switches of the compiler's own tests, `--stale-key` and the like, and
+    `iyi test --import-index` and `--export-index`.
 - **The self-hosted compiler's codegen pipeline.** `iyi-compile-native`
   builds a source program through the typed pipeline by default, the
   pipeline `iyi build` in the self-hosted compiler already used; the
@@ -633,8 +675,49 @@
   prints the command that links it there. A program that needs a C library is
   linked on an x86-64 Linux host when `CC` names a compiler for arm64
   (`CC=aarch64-linux-gnu-gcc`), and by `cc` on arm64 Linux itself, where the
-  compiler now runs too. It left this target to the compiler built on
-  Crystal before.
+  compiler now runs too.
+- **`--debug` with `--release` or `-O` changes no code of the program.** The
+  code is byte for byte that of the same build without `--debug`. A backtrace
+  names the functions a pass put in where they were called. An argument is
+  shown while a register or the stack holds it; every other variable says
+  that it is optimized out, and none shows a value it does not have. A
+  breakpoint stops only where no code of a later line has run.
+- **The self-hosted compiler builds WebAssembly itself.** `iyi build --target
+  wasm32-wasi` and `--target wasm32-unknown-unknown`, plain and `--release`,
+  and `iyi run --sandbox` need neither LLVM nor wasi-sdk now: the code, the
+  object file and the module are the compiler's own. A program that links C
+  of its own is still linked by wasi-sdk. `--mattr +simd128` puts `UInt64x2`
+  in wasm's vectors, and a checked cast that fails on wasm32-wasi names both
+  types, as it does elsewhere. `--emit llvm-ir`, `-d` with `--release` and
+  `-O z`'s smaller code were LLVM's and are gone.
+- **`iyi run --sandbox` needs wasmtime and nothing else (self-hosted).** The
+  compiler writes the finished WebAssembly module itself, with a linker of
+  its own: no wasi-sdk, no `clang`, no compiler built on Crystal. Only a
+  program with C of its own - a `@[Link]` that names a library, a `lib`
+  function no host module gives - is linked by wasi-sdk, found where it was
+  before (`IYI_WASI_CC`, `WASI_SDK`, `/opt/wasi-sdk`,
+  `~/.local/opt/wasi-sdk`) and named when it is missing. What stands after
+  `--` reaches the program as `iyi run` hands it: without the `--` itself.
+- **A wasm32 module holds only what the program reaches, and its backtraces
+  name files and lines (self-hosted).** The linker makes 43 KB of an object of
+  `hello` that wasi-sdk links to 58 KB without debug information, and 27 KB
+  for 39 with `--release`; of the samples and the collector's exercise, 54
+  modules, it makes 20% fewer bytes, and they answer the same. `wasmtime` shows
+  `FILE:LINE:COLUMN` for each frame with `WASMTIME_BACKTRACE_DETAILS=1`.
+  `--debug` keeps the lines in a `--release` module too, and says that a
+  module gets no variables and types.
+- **`iyi build --debug` describes a program's variables and types without
+  `iyi-hosted`, on Linux, macOS and Windows, and with `--release`
+  (self-hosted compiler).** A debugger shows arguments, locals, constants and
+  class variables with their types, and what a closure captured. Each block
+  has names of its own, a union says which of its members it holds, and a
+  `String` prints its text. A breakpoint on a def stops where its arguments
+  can be read, and a variable of up to 256 bytes is zero or nil until its
+  first assignment. On macOS the program has a `.dSYM` beside it, where lldb
+  looks. On Windows the `.pdb` serves lldb, WinDbg and cdb. A `String`
+  prints by `dx text` in WinDbg with the formatter in `etc/msvc`, and by
+  `p (char*)text->c` in lldb, which finds a class variable by its last name:
+  `target variable made`.
 - **The self-hosted compiler keeps machine code between builds.** A build
   after an edit verifies and compiles only the functions whose code the
   edit changes, for half the processor time or less, and writes the bytes a
@@ -667,12 +750,6 @@
   that has unsafe modules of its own, is built each time as before. The
   programs take 256 MiB of the cache directory at the most. On Windows,
   where one that is running cannot be replaced, it is set aside for the next.
-- **`--debug` in the self-hosted compiler describes the program's variables
-  and types.** It took the flag and wrote the lines of a plain build: a
-  debugger stopped where it was told to and had no variable to show. `build
-  --debug` and `run --debug` now go to `iyi-hosted`, which writes them, and
-  one line on standard error says so. A plain build keeps the lines and the
-  names that a breakpoint and a backtrace need.
 - **The self-hosted compiler's Windows link knows C's library and the
   Win32 functions programs declare.** A lib of a program's own that
   declares `strlen`, `qsort`, `atoi`, `GetTickCount64` or `FreeConsole`
@@ -680,25 +757,7 @@
   and 127 were listed. Every other was `undefined symbol`, where the
   hosted compiler's link finds it.
 
-- **The release archives carry the compiler written in iyi beside the
-  hosted one.** `make iyi-native` builds it. The archives have it as
-  `iyi-native`, and `iyi` stays the hosted compiler; with `native=1` it is
-  `iyi`, and the hosted one is `iyi-hosted`. It reads the same library and
-  cache, needs no LLVM and no C compiler, and hands what it does not do to
-  the other. `bench/tarball_native.sh` runs both out of an unpacked archive
-  and imports every std module with it. An archive made with `native=1` has
-  no `iyi-daemon`, which is 52 MB of the 125 on Linux: `iyi daemon` says so
-  in one sentence, `IYI_DAEMON_SOCKET` changes no build, and an update
-  removes the server of the release before.
 
-- **The self-hosted compiler hands what it does not do to the hosted one
-  beside it.** A file named `iyi-hosted` in its directory gets the same
-  command line for `bind`, `tool bind`, `migrate`, `daemon`, `run
-  --sandbox`, Crystal sources and `--crystal`, LLVM's output, targets
-  without a native back end and the receipts of other machines. The
-  streams, the exit status and a signal are that program's. It has to be of
-  the same version; where there is none, one sentence says what is needed
-  and where to put it.
 
 - **`iyi test --cached` in the self-hosted compiler.** A test that passed
   is not built or run again while everything its build read, the compiler,
@@ -34584,7 +34643,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,186-line library and nothing else. Every other
+  written against iyi's own 38,209-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

@@ -41,6 +41,7 @@ import compiler/ir/inst::{Attribute, Inst, IntPredicate, Op, CallConv, Ordering}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{BodyVisit, LowerContext, Lowerer, LowerVar, LowerVars}
+import compiler/lower/debug::{describe_global}
 import compiler/lower/helpers::{llvm_nil, load_aligned, store_aligned, thread_local_accessor, describe_internal_function, set_debug_location}
 import compiler/lower/locals::{prepare_initializer}
 import compiler/lower/pending::{refuse_port}
@@ -321,6 +322,8 @@ pub def declare_cvar_global(low : Lowerer, cvar : MetaTypeVar, name : String, ir
   if cvar.thread_local
     # Hosted declare_thread_local (class_var.cr:27-34).
     g.tls = cvar_tls_model(low)
+  else
+    describe_global(low, name, name, cvar.type)
   end
   st.global = g
   g

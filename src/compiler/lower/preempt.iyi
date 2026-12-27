@@ -23,7 +23,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{LowerContext, Lowerer}
 import compiler/lower/globals::{cvar_global_name, cvar_key}
 import compiler/lower/helpers::{at_terminator?, thread_local_accessor}
-import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, Type}
+import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, SemanticProgram, Type}
 
 # ---- whether the program checks ---------------------------------------------------------------------------------
 
@@ -103,6 +103,24 @@ pub def pool_start?(low : Lowerer, definition : Def, self_type : Type?) : Bool
     end
   end
   false
+end
+
+# Hosted `Program#iyi_wasm_tasks_reached?` (cleanup_transformer.cr:849-862): whether the kept code of a freestanding wasm32
+# program can park a task. Only then has the module the functions its host switches stacks by, and imports the host's.
+pub def wasm_tasks_reached?(low : Lowerer) : Bool
+  target = low.module.target
+  return false if target.architecture != "wasm32" || target.wasi?
+  low.analysed.typed_instances.any? do |inst|
+    name = inst.definition.name
+    owner = inst.self_type || low.analysed.program.def_owner(inst.definition)
+    if name == "group"
+      owner.nil? || owner.is_a?(SemanticProgram)
+    elsif name == "make_stacks_with" || name == "sleep_current" || name == "suspend"
+      owner.is_a?(MetaclassType) && owner.instance_type.to_s == "IyiScheduler"
+    else
+      false
+    end
+  end
 end
 
 # ---- which defs check ---------------------------------------------------------------------------------------------

@@ -15,6 +15,15 @@ copyright and licensing information.
   `sanitize` went with the documentation generator, `reply` with the
   interpreter.
 
+## The compiler
+
+iyi's compiler (`src/compiler/**/*.iyi`) is derived from the Crystal compiler,
+translated into iyi, and its library (`src/iyi`, `src/std`) has parts derived
+from Crystal's standard library: the copyright and the licence above are theirs
+too. It links none of the libraries below. They belong to the compiler written
+in Crystal (`src/compiler/**/*.cr`) and to Crystal's standard library, which are
+in this repository and in no release since 0.23.0.
+
 ## External libraries information
 
 Crystal compiler links the following libraries, which have their own license:
@@ -46,10 +55,10 @@ Crystal standard library uses the following libraries, which have their own lice
 iyi's compiler source includes:
 
 - [golang.org/x/mod v0.29.0](https://pkg.go.dev/golang.org/x/mod@v0.29.0/sumdb)
-  (`src/compiler/iyi/mod/sumdb/client.cr`, `note.cr`, and `tlog.cr`),
-  adapted from its note and transparency log packages. Copyright 2019 The
-  Go Authors - [BSD-3][]. The license is kept in
-  `src/compiler/iyi/mod/sumdb/GO_LICENSE`.
+  (`src/compiler/mod/sumdb.iyi`, and `client.cr`, `note.cr` and `tlog.cr` in
+  `src/compiler/iyi/mod/sumdb`), adapted from its note and transparency log
+  packages. Copyright 2019 The Go Authors - [BSD-3][]. The license is kept in
+  `src/compiler/mod/GO_LICENSE`, and beside this file in a release.
 
 iyi's own standard library includes code derived from, and its benches a
 port of:

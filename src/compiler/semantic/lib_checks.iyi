@@ -76,6 +76,9 @@ pub class LibChecks
   # Refuses *type*, written *node* in a lib, when C has no such value.
   def self.check(program : SemanticProgram, node : ASTNode, type : Type) : Nil
     return nil if allowed?(type)
+    if type.remove_typedef.full_name == "UInt64x2"
+      raise_at(node, "UInt64x2 has no C ABI and cannot be used in a fun or lib declaration.")
+    end
     text = "only primitive types, pointers, structs, unions, enums and tuples are allowed in lib declarations, not #{type.to_s}"
     text = "#{text} (did you mean LibC::Int?)" if type == program.types["Int"]?
     text = "#{text} (did you mean LibC::Float?)" if type == program.types["Float"]?

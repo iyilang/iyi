@@ -61,6 +61,7 @@ native_arm_linux_exercise                    3000  # an estimate: 4 builds of st
 native_asm_exercise                          65    # linux 21 (n=7); windows 54 (n=7); darwin 21 (n=2)
 native_backend_select_exercise               113   # linux 64 (n=7); windows 94 (n=6); darwin 32 (n=2)
 native_backtrace_exercise                    178   # linux 128 (n=7); windows 20 (n=7); darwin 119 (n=2)
+native_debug_info_exercise                   1100  # an estimate: 26 builds of the native tool on Linux, 21 on darwin, 20 on Windows
 native_c_abi_exercise                        922   # linux 25 (n=6); windows 663 (n=3); darwin 615 (n=1)
 native_code_cache_exercise                   600   # linux 166 (n=1, 2026-12-25, on a box at load 15); darwin 300 (n=0, estimate); windows 500 (n=0, estimate): the driver built 76 times, a copy without a part of the digest or a check each time
 native_codegen_exercise                      322   # linux 47 (n=7); windows 160 (n=7); darwin 215 (n=2)
@@ -78,6 +79,7 @@ native_amd64_codegen_exercise                449   # linux 449 (n=7); windows 57
 native_asm_exercise                          65    # linux 21 (n=7); windows 54 (n=7); darwin 21 (n=2)
 native_backend_select_exercise               113   # linux 64 (n=7); windows 94 (n=6); darwin 32 (n=2)
 native_backtrace_exercise                    178   # linux 128 (n=7); windows 20 (n=7); darwin 119 (n=2)
+native_debug_info_exercise                   1100  # an estimate: 26 builds of the native tool on Linux, 21 on darwin, 20 on Windows
 native_codegen_exercise                      322   # linux 47 (n=7); windows 160 (n=7); darwin 215 (n=2)
 native_coff_exercise                         145   # linux 38 (n=7); windows 121 (n=7); darwin 37 (n=2)
 native_copy_fill_exercise                    45    # linux 13 (n=7); windows 26 (n=6); darwin 30 (n=2)
@@ -107,6 +109,7 @@ native_speed_exercise                        940   # linux 0 (n=7); windows 1 (n
 native_stack_root_exercise                   120   # estimated from native_naked_source's build of the same tool, and one proof: linux 90, windows 100, darwin 40
 native_stream_exercise                       192   # linux 105 (n=7); windows 160 (n=7); darwin 70 (n=2)
 native_wasm_exercise                         54    # linux 22 (n=7); windows 45 (n=7); darwin 15 (n=2)
+native_wasm_link_exercise                    30    # estimated: two small tools, and nothing more where wasmtime is missing
 native_whole_program_exercise                2145  # linux 1027 (n=7); windows 838 (n=7); darwin 1430 (n=2)
 native_win64_codegen_exercise                518   # linux 45 (n=7); windows 432 (n=7); darwin 35 (n=3)
 native_win64_eh_exercise                     241   # linux 45 (n=7); windows 201 (n=6); darwin 40 (n=2)
@@ -128,7 +131,6 @@ selfhost_command_exercise                    154   # linux 80 (n=7); windows 128
 selfhost_compile_exercise                    13200 # raised for the 41 proofs train 23 adds to 764 in the three parts, by its seconds: linux 6696, windows 10475, darwin 3156
 selfhost_compile_2_exercise                  13200 # raised for the 41 proofs train 23 adds, by its seconds: linux 5226, darwin 3251, windows 9784
 selfhost_compile_3_exercise                  11000 # raised for the 41 proofs train 23 adds, by its seconds: linux 5298, windows 8700, darwin 2936
-selfhost_daemon_exercise                     94    # linux 75 (n=7); windows 78 (n=6); darwin 30 (n=2)
 selfhost_default_values_exercise             1681  # linux 739 (n=7); windows 1401 (n=7); darwin 518 (n=3)
 selfhost_diagnostic_total_exercise           17    # linux 10 (n=7); windows 14 (n=7); darwin 6 (n=2)
 selfhost_enum_primitive_exercise             156   # linux 76 (n=7); windows 130 (n=7); darwin 57 (n=2)

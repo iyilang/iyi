@@ -268,15 +268,20 @@ fast_jobs = set(planner.FAST)
 selfhost_jobs = set(planner.SELFHOST)
 selfhost_plan = selfhost_jobs | {"build", "darwin-build", "docs"}
 port_source_plan = selfhost_plan | {"selfbuilt"}
+# The job with wasi-sdk and wasmtime runs a native gate of its own, of the tarball's compiler.
+wasi_plan = {"wasi-run", "binary", "cross-objects"}
 for label, files, expected in [
     ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"],
-     port_source_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | {"binary", "format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A2: the native IR runtime", ["src/compiler/native/rt/builtins.ir"],
-     port_source_plan | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | {"binary"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A3: a self-host gate", ["bench/selfhost_parser_exercise.sh"], selfhost_plan),
     ("A4: the self-host weights", ["bench/selfhost_gates.weights"], selfhost_plan),
-    ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan),
-    ("A6: the host helper", ["bench/lib/host.sh"], port_source_plan),
+    ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan | wasi_plan),
+    # bench/debug_info.py takes its reader of DWARF from bench/lib, so what runs it reads that directory.
+    ("A6: the host helper", ["bench/lib/host.sh"], port_source_plan | wasi_plan | {"samples", "samples-surfaces", "windows-gates"}),
+    ("A16: the port's wasm32 linker", ["src/compiler/native/wasm/link.iyi"],
+     port_source_plan | wasi_plan | {"format", "wasm32-collector", "wasm-freestanding"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests", "selfbuilt"}),
     ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests", "selfbuilt"}),
     ("A15: test documentation", ["test/README.md"], {"docs"}),
@@ -392,6 +397,14 @@ for path in ("README.md", "src/compiler/iyi/parser.cr", "bench/selfhost_gates.we
     check(f"{path} does not select the self-built tests", "selfbuilt" not in selected, f"{reason}: {sorted(selected)}")
 check("a release waits for the formatter and iyi's own tests, which ran in the iyi job before they moved",
       {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
+check("a release comes of a tag's push alone, not of a dispatch that names shards",
+      re.search(r"^    if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)$", actual_jobs["release"]["text"], re.M))
+# The archives' `iyi` is the compiler the self-host gates are about, and a release that did not wait for them would
+# publish it with one of them red. The builds and the reference job come before a gate that needs them.
+judged = set(actual_jobs["result"]["needs"]) - {"plan", "vscode", "build", "darwin-build", "selfhost-build-linux",
+                                                "selfhost-build-windows", "selfhost-ir-oracle"}
+check("a release waits for every gate the result waits for", judged <= set(actual_jobs["release"]["needs"]),
+      str(sorted(judged - set(actual_jobs["release"]["needs"]))))
 for label, path in [("a hosted compiler source", "src/compiler/iyi/parser.cr"),
                     ("a spec, which the test ledger reads", "spec/compiler/semantic/iyi_spec.cr"),
                     ("a library module a test imports", "src/std/process.iyi")]:
@@ -573,7 +586,7 @@ check("V3: comments and scratch program strings do not trip either declaration",
       and not fast_port_violations(indirect_jobs, clean_bench, ()))
 check("V3: V2 rejects a Crystal source reading the port",
       bool(fast_port_violations(probe_jobs("true"), {}, [("src/probe.cr", 'File.read("src/compiler/probe.iyi")')])))
-changed_make = make_text.replace("src/IYI_VERSION", "src/IYI_VERSION test/probe.iyi", 1)
+changed_make = make_text.replace("src/VERSION src/IYI_VERSION", "src/VERSION src/IYI_VERSION test/probe.iyi", 1)
 check("V3: V2 rejects additional hosted compiler prerequisites",
       changed_make != make_text and bool(fast_port_violations(probe_jobs("true"), {}, (), changed_make)))
 added_assignment = make_text + "\nSOURCES += src/compiler/probe.iyi\n"

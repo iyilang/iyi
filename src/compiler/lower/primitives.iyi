@@ -49,6 +49,7 @@ import compiler/lower/c_call::{c_arguments, c_call_result, c_value}
 import compiler/lower/c_proc::{call_raise, proc_from_c, proc_function_for_c}
 import compiler/lower/context::{Lowerer, LowerVar, LowerVars}
 import compiler/lower/fun::{visit_node, visit_node_address}
+import compiler/lower/debug::{debug_scope}
 import compiler/lower/helpers::{abi_name, call_or_invoke, function_aux, int1, llvm_nil, raise_overflow_name, set_debug_place, set_debug_location, describe_internal_function}
 import compiler/lower/helpers::{build_string_constant, host_location_text, lib_number_value, numeric_literal_autocast?, primitive_name, windows_host?}
 import compiler/lower/pending::{pending_visit_node}
@@ -383,7 +384,54 @@ pub def lower_primitive_with_values(low : Lowerer, node : Call, target : Def, na
     lower_pointer_primitive_with_values(low, name, t1, values, arg_types)
     return
   end
+  if name.starts_with?("uint64x2_")
+    low.last = codegen_primitive_vector(low, name, values)
+    return
+  end
   pending_visit_node("primitive #{name} (hosted codegen_primitive, primitives.cr)")
+end
+
+# What a `UInt64x2` does (hosted primitives.cr 29-58). The receiver is the first of *values*: the metaclass for `new`,
+# `splat` and `load`. Memory it lies in is a multiple of eight and no more.
+def codegen_primitive_vector(low : Lowerer, name : String, values : Array(Value)) : Value
+  b = low.builder
+  type = low.module.types.vector_of(low.module.types.int64, 2)
+  pair = ->(first : Value, second : Value) : Value {
+    b.insert_value(b.insert_value(b.const_undef(type), first, 0), second, 1)
+  }
+  case name
+  when "uint64x2_new"
+    pair.call(values[1], values[2])
+  when "uint64x2_splat"
+    b.splat(type, values[1])
+  when "uint64x2_load"
+    loaded = b.load(type, values[1])
+    loaded.alignment = 8
+    loaded
+  when "uint64x2_store"
+    b.store(values[0], values[1]).alignment = 8
+    llvm_nil(low)
+  when "uint64x2_low"
+    b.extract_value(values[0], 0)
+  when "uint64x2_high"
+    b.extract_value(values[0], 1)
+  when "uint64x2_not"
+    b.binop(Op::Xor, values[0], b.splat(type, b.const_int(low.module.types.int64, -1_i64)))
+  when "uint64x2_shl", "uint64x2_shr"
+    amount = b.zext(b.binop(Op::And, values[1], b.const_int(low.module.types.int32, 63_i64)), low.module.types.int64)
+    b.binop(name == "uint64x2_shl" ? Op::Shl : Op::LShr, values[0], b.splat(type, amount))
+  else
+    op = case name
+         when "uint64x2_xor" then Op::Xor
+         when "uint64x2_and" then Op::And
+         when "uint64x2_or"  then Op::Or
+         when "uint64x2_add" then Op::Add
+         when "uint64x2_sub" then Op::Sub
+         when "uint64x2_mul" then Op::Mul
+         else                     return pending_visit_node("primitive #{name}")
+         end
+    b.binop(op, values[0], values[1])
+  end
 end
 
 pub def primitive_metaclass_id(low : Lowerer, tid : Value) : Value
@@ -855,6 +903,7 @@ end
 pub def atomic_ordering(node : ASTNode) : Ordering
   raise "BUG: atomic ordering must be a symbol literal" unless node.is_a?(SymbolLiteral)
   case node.as(SymbolLiteral).value
+  when "not_atomic"              then Ordering::NotAtomic
   when "unordered"               then Ordering::Unordered
   when "monotonic"               then Ordering::Monotonic
   when "acquire"                 then Ordering::Acquire
@@ -951,13 +1000,14 @@ def lower_pointer_primitive_with_values(low : Lowerer, name : String, ptr_type :
   end
   elem = pointer_element_of(ptr_type)
   if name == "pointer_diff"
-    lhs = low.builder.ptr_to_int(values[0], low.typer.size_t)
-    rhs = low.builder.ptr_to_int(values[1], low.typer.size_t)
+    # An Int64 on every target.
+    lhs = low.builder.ptr_to_int(values[0], low.module.types.int64)
+    rhs = low.builder.ptr_to_int(values[1], low.module.types.int64)
     bytes = low.builder.sub(lhs, rhs)
     zero = low.builder.const_null_pointer
     one = low.builder.const_int(low.module.types.int32, 1_i64)
     offset = low.builder.const_gep(low.typer.llvm_embedded_type(elem), zero, [one] of Value, true)
-    size = low.builder.const_cast(Op::PtrToInt, offset, low.typer.size_t)
+    size = low.builder.const_cast(Op::PtrToInt, offset, low.module.types.int64)
     low.last = low.builder.exact_sdiv(bytes, size)
     return
   end
@@ -1041,29 +1091,25 @@ end
 # (codegen.cr 2884-2906): takes the element's size times the count, selects the program's
 # `malloc64` when `has_inner_pointers?(elem)` or `malloc_atomic64` otherwise (falling back to C
 # `malloc` when that entry does not exist), and zeroes the block unless a program allocator was
-# used under `iyi_gc_arena?`. The count is the UInt64 argument, which is the size type; any other
-# width is refused.
+# used under `iyi_gc_arena?`. The count is the UInt64 argument.
 pub def pointer_malloc_value(low : Lowerer, elem : Type, count : Value) : Value
-  if count.type != low.typer.size_t
-    pending_visit_node("Pointer#malloc with a count that is not the size type (hosted generic_array_malloc: builder.mul of the size and the count)")
-    return low.builder.const_null_pointer
-  end
   size = elements_size(low, elem, count)
   suffix = has_inner_pointers?(elem) ? "malloc64" : "malloc_atomic64"
   prog_alloc = program_allocator(low, suffix)
   callee = prog_alloc.nil? ? c_malloc_function(low) : prog_alloc.as(Function)
-  ptr = low.builder.call(callee.fn_type, callee, [size] of Value, "")
+  ptr = low.builder.call(callee.fn_type, callee, [size_as(low, size, callee.fn_type.param_types[0])] of Value, "")
   unless !prog_alloc.nil? && iyi_gc_arena?(low)
     memset_size(low, ptr, size)
   end
   ptr
 end
 
-# The bytes of *count* elements: hosted's `builder.mul type.size, count`, which LLVM folds for a count of zero or one.
+# The bytes of *count* elements, in the count's 64 bits also where a size has 32: hosted's `builder.mul type.size, count`,
+# which LLVM folds for a count of zero or one.
 def elements_size(low : Lowerer, elem : Type, count : Value) : Value
-  bytes = sizeof_expr(low, low.typer.llvm_embedded_type(elem))
+  bytes = sizeof_expr(low, low.typer.llvm_embedded_type(elem), count.type)
   if count.is_a?(Inst) && count.as(Inst).op == Op::ConstInt
-    return low.builder.const_int(low.typer.size_t, 0_i64) if count.as(Inst).aux_int == 0_i64
+    return low.builder.const_int(count.type, 0_i64) if count.as(Inst).aux_int == 0_i64
     return bytes if count.as(Inst).aux_int == 1_i64
   end
   low.builder.mul(bytes, count)
@@ -1071,8 +1117,7 @@ end
 
 # The hosted `codegen_primitive_pointer_forget` (primitives.cr): nothing when the element's type holds no pointer; one
 # element a store of its type's zero, which opt/cse.iyi classes as an array's element when it is a pointer, where it takes
-# a memset for a write of anything; a memset of one that travels through memory, or of *count* of them. The count is the
-# Int64 argument, which is as wide as the size type; any other width is refused.
+# a memset for a write of anything; a memset of one that travels through memory, or of *count* of them, the Int64 argument.
 def pointer_forget_elements(low : Lowerer, elem : Type, ptr : Value, count : Value?) : Nil
   return unless has_inner_pointers?(elem)
   elem_ir = low.typer.llvm_embedded_type(elem)
@@ -1084,28 +1129,19 @@ def pointer_forget_elements(low : Lowerer, elem : Type, ptr : Value, count : Val
     end
     return
   end
-  if count.type != low.typer.size_t
-    pending_visit_node("Pointer#forget_run with a count that is not the size type (hosted codegen_primitive_pointer_forget: size_t of the product)")
-    return
-  end
   memset_size(low, ptr, elements_size(low, elem, count))
 end
 
 # The hosted `codegen_primitive_pointer_realloc` (primitives.cr 951-958) and `realloc` (codegen.cr 3352): the count times
 # the size of the element's type (`llvm_size`, the sizeof constant of `llvm_type`, which is not the embedded type), passed
 # to the program's `realloc64` when it has one, and to C `realloc` when it does not. The pointer casts of the hosted code
-# are no instructions between opaque pointers. The count is the UInt64 argument, which is the size type; any other width
-# is refused.
+# are no instructions between opaque pointers. The count is the UInt64 argument.
 pub def pointer_realloc_value(low : Lowerer, elem : Type, ptr : Value, count : Value) : Value
-  if count.type != low.typer.size_t
-    pending_visit_node("Pointer#realloc with a count that is not the size type (hosted codegen_primitive_pointer_realloc: builder.mul of the count and the size)")
-    return ptr
-  end
   # The embedded type, as in elements_size: a Pointer(Void) counts bytes.
-  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_embedded_type(elem)))
+  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_embedded_type(elem), count.type))
   prog_alloc = program_allocator(low, "realloc64")
   callee = prog_alloc.nil? ? c_realloc_function(low) : prog_alloc.as(Function)
-  low.builder.call(callee.fn_type, callee, [ptr, size] of Value, "")
+  low.builder.call(callee.fn_type, callee, [ptr, size_as(low, size, callee.fn_type.param_types[1])] of Value, "")
 end
 
 # The analysed type of a receiver. A primitive's owner is the type its receiver has (the
@@ -2203,7 +2239,7 @@ pub def allocate_arena_class(low : Lowerer, t : Type) : Value
     flags = low.builder.build_or(flags, low.builder.const_int(low.module.types.int(64), 2_i64))
   end
   tid = low.builder.zext(type_id_value(low, t), low.module.types.int(64))
-  size = sizeof_expr(low, struct_ir)
+  size = sizeof_expr(low, struct_ir, low.module.types.int64)
   new_fn = iyi_new_function(low)
   ptr = low.builder.call(new_fn.fn_type, new_fn, [size, tid, flags] of Value, "")
   zero_memory(low, ptr, struct_ir) unless pointerful
@@ -2220,7 +2256,7 @@ pub def allocate_malloc_class(low : Lowerer, t : Type) : Value
   prog_alloc = program_allocator(low, suffix)
   callee = prog_alloc.nil? ? c_malloc_function(low) : prog_alloc.as(Function)
   struct_ir = low.typer.llvm_struct_type(t)
-  ptr = low.builder.call(callee.fn_type, callee, [sizeof_expr(low, struct_ir)] of Value, "")
+  ptr = low.builder.call(callee.fn_type, callee, [sizeof_expr(low, struct_ir, callee.fn_type.param_types[0])] of Value, "")
   if low.typer.iyi_layout
     # The header layout (hosted codegen.cr 2790-2793, 2797-2807 with iyi_object_layout?): the memset, then the
     # type id a u32 at P-4 (the high half of the header word at P-8), and no store at field 0.
@@ -2264,6 +2300,7 @@ pub def run_instance_vars_initializers(low : Lowerer, real : Type, ptr : Value) 
       low.context = LowerContext.new(cur.fun, cur.fun_type, owner, LowerVars.new)
       low.current_context.definition = cur.definition
       low.current_context.inherit_preempt(cur)
+      low.current_context.debug_scope = debug_scope(low, cur.debug_scope)
       prepare_initializer(low, init.value)
       low.needs_value = true
       low.body_visitor.as(BodyVisit).visit_body(low, init.value)
@@ -2354,7 +2391,7 @@ end
 pub def c_malloc_function(low : Lowerer) : Function
   existing = low.module.get_function?("malloc")
   return existing.as(Function) unless existing.nil?
-  fn_type = low.module.types.func([low.module.types.int(64)] of IrType, low.module.types.ptr(0))
+  fn_type = low.module.types.func([low.typer.size_t] of IrType, low.module.types.ptr(0))
   low.module.add_function("malloc", fn_type, CallConv::C)
 end
 
@@ -2363,7 +2400,7 @@ end
 pub def c_realloc_function(low : Lowerer) : Function
   existing = low.module.get_function?("realloc")
   return existing.as(Function) unless existing.nil?
-  fn_type = low.module.types.func([low.module.types.ptr(0), low.module.types.int(64)] of IrType, low.module.types.ptr(0))
+  fn_type = low.module.types.func([low.module.types.ptr(0), low.typer.size_t] of IrType, low.module.types.ptr(0))
   low.module.add_function("realloc", fn_type, CallConv::C)
 end
 
@@ -2428,14 +2465,28 @@ pub def memset_size(low : Lowerer, ptr : Value, count : Value) : Nil
   volatile = int1(low, 0_i64)
   align_ptr = Attribute.new("align", 4_u64, nil, nil)
   param_attrs = [[align_ptr] of Attribute, [] of Attribute, [] of Attribute, [] of Attribute] of Array(Attribute)
-  low.builder.intrinsic_with(IntrinsicId::Memset, [low.module.types.ptr(0), low.typer.size_t] of IrType, [ptr, byte, count, volatile] of Value, param_attrs)
+  low.builder.intrinsic_with(IntrinsicId::Memset, [low.module.types.ptr(0), low.typer.size_t] of IrType, [ptr, byte, size_as(low, count, low.typer.size_t), volatile] of Value, param_attrs)
 end
 
-# The LLVM sizeof of a struct as the size type: `ptrtoint (ptr getelementptr (T, ptr null, i32 1) to
+# A size as another integer: the prelude's allocators take 64 bits on every target, C's and `llvm.memset` the target's size
+# type, which has 32 on wasm32. What is cut off there is of a size no memory has: the allocation before it has failed.
+def size_as(low : Lowerer, size : Value, type : IrType) : Value
+  return size if size.type == type
+  if size.is_a?(Inst) && size.op == Op::ConstInt
+    return low.builder.const_int(type, size.aux_int)
+  end
+  wider = size.type.bits > type.bits
+  if size.is_a?(Inst) && size.op == Op::ConstExpr
+    return low.builder.const_cast(wider ? Op::Trunc : Op::ZExt, size, type)
+  end
+  wider ? low.builder.trunc(size, type) : low.builder.zext(size, type)
+end
+
+# The LLVM sizeof of a struct, as the size type or as *type*: `ptrtoint (ptr getelementptr (T, ptr null, i32 1) to
 # i64)`, the constant expression the hosted codegen passes as size_t(struct_type.size).
-pub def sizeof_expr(low : Lowerer, struct_ir : IrType) : Value
+pub def sizeof_expr(low : Lowerer, struct_ir : IrType, type : IrType = low.typer.size_t) : Value
   null_ptr = low.builder.const_null_pointer
   one = low.builder.const_int(low.module.types.int32, 1_i64)
   elem = low.builder.const_gep(struct_ir, null_ptr, [one] of Value)
-  low.builder.const_cast(Op::PtrToInt, elem, low.typer.size_t)
+  low.builder.const_cast(Op::PtrToInt, elem, type)
 end

@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""What a program and a project's artifacts weigh, held under a bound per host and compiler.
+"""What a program and a project's artifacts weigh, held under a bound per host.
 
     python3 bench/size_budget.py /tmp/unpacked/bin
-
-The directory holds both compilers: `iyi` and `iyi-native`, or as `native=1` packs them `iyi-hosted` and `iyi`.
 
 Why there is a bound: on 7 September 2026 `raise` learned to print the file and line it was called from (b79f890a8d, a dozen
 lines of prelude). An artifact carries its own copy of what its code calls in the prelude, `raise` is in every one of them, and the
@@ -36,15 +34,11 @@ from generate_project import write_project  # noqa: E402
 EXE = ".exe" if os.name == "nt" else ""
 
 # KB of 1,000 bytes: (the artifacts, `hello`, `hello` with --release). Each is what the compiler of 6163b46e1f made and a tenth
-# more, which leaves room for another linker or LLVM and not for the proof's heavier library. hosted copies the prelude's functions
-# into every module's artifact and native does not, which is why theirs are so far apart.
+# more, which leaves room for an ordinary change and not for the proof's heavier library.
 BOUNDS = {
-    ("linux-x86_64", "hosted"): (15_900, 502, 619),
-    ("linux-x86_64", "native"): (479, 373, 258),
-    ("darwin-arm64", "hosted"): (13_400, 424, 272),
-    ("darwin-arm64", "native"): (482, 286, 237),
-    ("windows-x86_64", "hosted"): (17_600, 249, 186),
-    ("windows-x86_64", "native"): (480, 239, 193),
+    "linux-x86_64": (479, 373, 258),
+    "darwin-arm64": (482, 286, 237),
+    "windows-x86_64": (480, 239, 193),
 }
 
 RAISE = 'fill = __iyi_say(room, __iyi_say(room, 0, "iyi: panic: "), message)'
@@ -83,12 +77,9 @@ def weigh(iyi, library, work, types=10):
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: size_budget.py DIRECTORY")
-    held = pathlib.Path(sys.argv[1]).resolve()
-    hosted, native = ("iyi-hosted", "iyi") if (held / f"iyi-hosted{EXE}").exists() else ("iyi", "iyi-native")
-    compilers = {"hosted": held / f"{hosted}{EXE}", "native": held / f"{native}{EXE}"}
-    absent = [str(path) for path in compilers.values() if not path.exists()]
-    if absent:
-        sys.exit(f"  FAIL: no {' and no '.join(absent)}")
+    iyi = pathlib.Path(sys.argv[1]).resolve() / f"iyi{EXE}"
+    if not iyi.exists():
+        sys.exit(f"  FAIL: no {iyi}")
     names = ("30 modules' artifacts", "hello", "hello --release")
     failed = False
     scratch = pathlib.Path(tempfile.mkdtemp(prefix="iyi-size-")).resolve()
@@ -103,24 +94,20 @@ def main():
             sys.exit("  FAIL: src/iyi/prelude.iyi has not the line of `raise` the proof makes heavier; point RAISE at it")
         prelude.write_text(text.replace(RAISE, HEAVIER), encoding="utf-8")
 
-        for name, iyi in compilers.items():
-            bounds = BOUNDS.get((host(), name))
-            sizes = weigh(iyi, REPO / "src", scratch / name)
-            print(f"{name} on {host()}")
-            if bounds is None:
-                print(f"  FAIL: no bound is written for it; it makes {', '.join(f'{size:,}' for size in sizes)} KB")
+        bounds = BOUNDS.get(host())
+        sizes = weigh(iyi, REPO / "src", scratch / "plain")
+        if bounds is None:
+            sys.exit(f"  FAIL: no bound is written for {host()}; it makes {', '.join(f'{size:,}' for size in sizes)} KB")
+        for what, size, bound in zip(names, sizes, bounds):
+            over = size > bound
+            failed |= over
+            print(f"  {'FAIL: ' if over else ''}{what}: {size:,} KB, bound {bound:,}{', over it' if over else ''}")
+        for what, size, bound in zip(names, weigh(iyi, heavier, scratch / "heavier", 13), bounds):
+            if size > bound:
+                print(f"  caught: the heavier library and project, {what} {size:,} KB")
+            else:
                 failed = True
-                continue
-            for what, size, bound in zip(names, sizes, bounds):
-                over = size > bound
-                failed |= over
-                print(f"  {'FAIL: ' if over else ''}{what}: {size:,} KB, bound {bound:,}{', over it' if over else ''}")
-            for what, size, bound in zip(names, weigh(iyi, heavier, scratch / f"{name}-heavier", 13), bounds):
-                if size > bound:
-                    print(f"  caught: the heavier library and project, {what} {size:,} KB")
-                else:
-                    failed = True
-                    print(f"  FAIL: the heavier library and project were not caught: {what} {size:,} KB, bound {bound:,}")
+                print(f"  FAIL: the heavier library and project were not caught: {what} {size:,} KB, bound {bound:,}")
     finally:
         # Windows may still hold a program that was just written.
         shutil.rmtree(scratch, ignore_errors=True)

@@ -333,6 +333,31 @@ pub def amd64_bitwise_gpr_value?(inst : MInst) : Bool
   op == XOp::MovFromF || op == XOp::Cmov
 end
 
+# How many of the low bits of its first input the instruction leaves as they are in the register or the slot it writes, 0 for one
+# that computes.
+pub def amd64_copied_bits(inst : MInst) : Int32
+  case amd64_op(inst.opcode)
+  when XOp::Mov, XOp::MovF
+    64
+  when XOp::Movsx, XOp::Movzx
+    inst.imm.to_i32
+  when XOp::AndImm
+    low_ones(inst.imm)
+  when XOp::LoadFrame, XOp::StoreFrame
+    inst.size
+  else
+    0
+  end
+end
+
+pub def low_ones(value : Int64) : Int32
+  count = 0
+  while count < 64 && (value >> count) & 1_i64 == 1_i64
+    count += 1
+  end
+  count
+end
+
 pub def amd64_integer_literal?(inst : MInst) : Bool
   inst.opcode == XOp::MovImm.value.to_i32
 end

@@ -46,27 +46,20 @@ job recorded attestations has none, and `gh` says so. The installers check
 the checksum and not the attestation, which needs `gh`.
 
 The tarball is relocatable and carries every library a program can ask for:
-iyi's own 1,615 KB prelude, the 6,126 KB of `src/std` that `import std/...`
-resolves to, and Crystal's standard library for `--crystal`. `bin/iyi` finds
-all three beside itself, so there is nothing to configure. LLVM is inside the
-binary — a static minimal build from `scripts/build-static-llvm.sh` — so `lib/`
-holds only libstdc++ on Linux and nothing on darwin. The one thing the tarball
-does not bring is a C toolchain, because iyi links through `cc`. CI unpacks it
-in a bare Ubuntu 20.04 image with nothing but `gcc` and builds a program there.
-The archive also carries `bin/iyi-native`, the compiler written in iyi, to try
-beside `bin/iyi`: it reads the same library and cache, takes the same command
-line, and needs no LLVM and no C compiler. What it does not do (Crystal
-sources and `--crystal`, LLVM's output, `--debug`, `daemon`, `bind`, `migrate`,
-`run --sandbox`, and the test receipts of other machines) it hands to `iyi`
-beside it. Of these `--debug` says so on standard error: a plain build has the
-lines a breakpoint and a backtrace need, and none of the variables and types,
-and a `--debug` build links through the C toolchain, as every build of the
-other compiler does. An archive made with `make iyi-tarball native=1` has the
-names the other way round: `bin/iyi` is the one written in iyi, and
-`bin/iyi-hosted` the other.
-That archive has no build daemon, which serves only the other compiler:
-`iyi daemon` says so, and an update removes the `iyi-daemon` of an earlier
-release. `make iyi-daemon` still builds one from source.
+iyi's own 1,616 KB prelude and the 6,126 KB of `src/std` that `import std/...`
+resolves to. `bin/iyi` finds both beside itself, so there is nothing to
+configure. `bin/iyi` is written in iyi and built by iyi. It writes a program's
+machine code and links it itself, so building one asks for no C compiler and no
+LLVM; a program that binds a C library is linked by `cc` on Linux and macOS, and
+by Microsoft's linker on Windows. CI unpacks the archive in a bare Ubuntu 20.04
+image with nothing added to it and builds a program there.
+
+Up to 0.22.0 `iyi` was a compiler built on Crystal. What only that one did is
+gone, and a command line that asks for it is refused by name: Crystal's sources
+and `--crystal`, `iyi bind`, `iyi migrate`, `iyi daemon`, LLVM's output,
+`--mcmodel`, `-Dgc_none`, `-Dgc_boehm` and `-Dheap_partitions`. An update takes
+away the `iyi-daemon` and the library of Crystal's an earlier release brought.
+
 The archive also carries `bin/iyi-fetch`, the HTTPS helper, beside `bin/iyi`.
 It verifies certificates with `std/tls` against the platform's roots, or
 `SSL_CERT_FILE` and `SSL_CERT_DIR` when either is set, and has no way to turn
@@ -78,8 +71,8 @@ redirects are. Its `--deadline-ms` bounds everything but DNS resolution,
 which `std/socket` does not bound. Its error lines may name a proxy's host
 and port, never its credentials.
 
-**Linux** needs glibc 2.31 or newer (Ubuntu 20.04, Debian 11, RHEL 9 and
-later), because the tarball is built on Ubuntu 20.04.
+**Linux** needs an x86-64 kernel and nothing else: `iyi` and `iyi-fetch` are
+static executables, which load no libc, glibc or musl.
 
 **macOS** 14.4 is the floor for the compiler and for every program it builds:
 the collector's helper threads sleep on the public futex API that release
@@ -104,93 +97,83 @@ Expand-Archive iyi-0.22.0-windows-x86_64.zip -DestinationPath "$env:LOCALAPPDATA
 & "$env:LOCALAPPDATA\Programs\iyi\bin\iyi.exe" run "$env:LOCALAPPDATA\Programs\iyi\share\iyi\samples\hello.iyi"
 ```
 
-You need the Visual C++ build tools: the MSVC toolset and the Windows SDK, e.g.
-Visual Studio Build Tools with "Desktop development with C++". iyi links with
-Microsoft's linker and finds it, and the SDK's libraries, through the registry, so no
-developer prompt and nothing on `PATH` is needed.
+`iyi.exe` links a program itself and needs nothing else, unless the program
+binds a C library. That one is linked with the Visual C++ build tools: the MSVC
+toolset and the Windows SDK, e.g. Visual Studio Build Tools with "Desktop
+development with C++". iyi finds Microsoft's linker and the SDK's libraries
+through the registry, so no developer prompt and nothing on `PATH` is needed.
 
-The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, `bin\iyi-native.exe`, the `LLVM-C.dll` the
-compiler loads, iyi's prelude and `src/std`. It does not carry Crystal's standard library, whose
-`.lib` files on Windows only come with Crystal's own package, so `--crystal`
-there needs a checkout of this repository on `IYI_PATH` and that package's
-`lib` on `CRYSTAL_LIBRARY_PATH`. It does not carry the daemon either, which is
-POSIX-only (`poll(2)` and `fork`).
+The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, iyi's prelude and `src/std`.
 
 ## From source
 
-Building it needs Git, LLVM and a Crystal compiler to bootstrap from. CI
-bootstraps with Crystal 1.21, and the Linux and macOS releases link LLVM 20.1;
-`src/llvm/ext/llvm-versions.txt` lists every LLVM the build accepts.
-
-The build writes the files in `crystal-upstream.lock` into `src/` and `spec/`.
-A full clone has their pinned commit locally. GitHub's generated source archives
-do not include those files or git history, so the build needs a fetch or a
-local source.
-For an offline build, set `IYI_CRYSTAL_UPSTREAM_SOURCE` to a repository holding
-the pinned commit, or `IYI_CRYSTAL_UPSTREAM_CACHE` to a populated cache.
-In a Git checkout the default cache is `crystal-upstream/objects.git` under
-the Git common directory, shared by its worktrees and retained by `make clean`.
-In a source archive it is `.build/crystal-upstream/objects.git`.
+iyi is built by an iyi: an earlier release, the *seed*. No Crystal and no LLVM is
+needed, only Git, `make` and `curl`, and to begin with iyi 0.22.0, as this source
+does, a C compiler, because that release links through one, and 9 GB of memory.
 
 ```console
-$ make                                  # the compiler, `iyi` and `iyi-fetch`
+$ make                                  # `iyi` and `iyi-fetch`
 $ ./bin/iyi run samples/iyi/hello.iyi   # run it out of the checkout
 $ sudo make install_iyi                 # or install it, PREFIX=/usr/local
 ```
 
-`make` also builds the same compiler under Crystal's name, as `./bin/crystal`,
-which compiles `.cr` files and is what the specs and the benches use. On
-Windows it is `make -f Makefile.win crystal` then `make -f Makefile.win iyi`,
-with Crystal's own Windows package and the Visual C++ build tools.
-`make iyi-native` builds the compiler written in iyi with the `iyi` just built.
-To build only the HTTPS helper from source, use `make iyi-fetch` (on Windows,
-`make -f Makefile.win iyi-fetch`).
+`seed.lock` names the release and the SHA-256 of its archives. `make` fetches it
+and refuses one that is not that archive. `make seed=/path/to/bin/iyi` takes a
+compiler that is on the machine already, and `IYI_SEED_ARCHIVE=FILE` an archive
+that was fetched before, for a build without a network. On Windows it is
+`make -f Makefile.win` with the same words, and Git for Windows for its shell.
+
+The seed compiles this source, and the compiler that comes out compiles it once
+more: that second one is `iyi`. `make fixed_point` has it compile the source a
+third time and compares the two byte for byte, and a release is made no other
+way. So whatever seed you begin with, the compiler you end with is the same.
+
+Where it began: 0.22.0 and every release before it was a Crystal program, built
+by Crystal and LLVM. That compiler built the first iyi written in iyi, once, and
+every one since is built by the one before.
+
+On a system no release is made for, build a compiler for it where one runs,
+`iyi build --target TRIPLE -o iyi src/compiler/stage1.iyi`, copy that over and
+give it to `make` as the seed.
+
+The compiler written in Crystal is still in the repository: the gates in
+`bench/` compare the two. `make hosted=1` builds it, with Git, LLVM and Crystal
+1.21 (`src/llvm/ext/llvm-versions.txt` lists every LLVM it accepts), and writes
+the files in `crystal-upstream.lock` into `src/` and `spec/` first. It is no
+part of iyi, is in no release, and goes with 0.24.0.
 
 ## Targets
 
-An iyi program produces code for `x86_64-linux-gnu`, `x86_64-linux-musl`,
-`aarch64-linux-gnu`, `arm-linux-gnueabihf`, `x86_64-darwin`, `aarch64-darwin`,
-`x86_64-w64-mingw32`, `x86_64-windows-msvc`, `wasm32-wasi`, and
-`wasm32-unknown-unknown`. CI type-checks Crystal's library on the first nine
-and audits iyi's own-prelude objects for eight targets, including the
-freestanding one. CI runs programs on x86-64 glibc, x86-64 musl, aarch64
-under emulation, wasm32-wasi under wasmtime, freestanding wasm in Node and
-headless Chrome, and aarch64-darwin natively. Windows x86-64 is also built
-and tested natively.
+An iyi program is built for `x86_64-linux-gnu`, `x86_64-linux-musl`,
+`aarch64-linux-gnu`, `aarch64-linux-musl`, `aarch64-darwin`,
+`x86_64-windows-msvc`, `wasm32-wasi`, and `wasm32-unknown-unknown`, on any of the
+systems the compiler runs on: `iyi build --target TRIPLE` writes the program, and
+with `--cross-compile` its object, and the command that links it there.
 
-A wasm32-wasi program links with a WASI toolchain's `cc` (CI uses wasi-sdk's
-clang). A `wasm32-unknown-unknown` build links directly with `wasm-ld` on
-`PATH`, without libc or WASI. Its ES-module loader is installed at
+The compiler links a wasm32 program itself. One with C of its own is linked by
+wasi-sdk (`WASI_SDK`, or `/opt/wasi-sdk`): its clang for wasm32-wasi, its
+`wasm-ld` for `wasm32-unknown-unknown`, which has neither libc nor WASI. The
+ES-module loader for the latter is installed at
 `share/iyi/src/iyi/wasm/iyi.mjs`. The import and export contract is in
 SPEC.md III.12.1. Freestanding tasks need JSPI for a park; wasm32-wasi has
 no concurrency runtime.
 
 For a browser release, `--release` omits DWARF but keeps function names for
-stack traces. Add `-d` to retain full debugging information. The optional
-`-O z` mode produces smaller code but, in the wasm collector exercises,
-retained objects those exercises expected to reclaim. Use the default release
-mode when the collector's precision matters.
+stack traces.
 
 ## What a program depends on
 
-A plain build with iyi's own prelude links the platform's C library and
-nothing else from the thirteen libraries Crystal's published list requires:
-no libgc, no libevent, no openssl, no zlib. On Linux the object
-itself asks libc for nothing, since the prelude issues its own syscalls; the
-linked executable still references the C toolchain's startup objects. On macOS
-it links `libSystem`, Apple's only supported interface. The collector is iyi's
-own and adds no library; `-Dgc_boehm` swaps in bdw-gc and `-Dgc_none` a bump
-allocator that never frees. `bench/dependency_floor.sh` holds all of this, on
-own-prelude builds; a `--crystal` build links Crystal's library and whatever
-its shards pull.
+On Linux nothing: a program is one static executable that loads no library, asks
+the kernel directly and can be copied to any Linux of its processor, with
+`--static` or without. On macOS it links `libSystem`, Apple's only supported
+interface, and on Windows the system's own DLLs: `kernel32` and `ucrtbase`, and
+`ws2_32` or `advapi32` where it uses sockets or entropy. A wasm32 build is one
+self-contained module. The collector is iyi's own and adds no library.
+`iyi` itself is such a
+program, and no archive is made of one that loads more (`scripts/package-closed.sh`).
 
-**On Linux the binary can travel as one file.** `iyi build --static` passes
-`-static` to the C toolchain and the result has no dynamic loader at all: copy
-it to a bare Linux and run it. macOS has no static libc, so there the default
-build links `libSystem` alone and still copies to another Mac. A Windows build
-imports `kernel32` (plus `advapi32` and `ws2_32` for entropy or sockets), the
-dynamic Visual C++ runtime and five UCRT façades; `--static` changes nothing
-there. A wasm32 build is one self-contained module already.
+A program that binds a C library itself (`lib`, `@[Link]`) loads that library,
+and on Linux the libc it needs.
 
 ## Shipping a program through npm
 
@@ -221,11 +204,6 @@ publishing path has not been exercised by this recipe.
 
 ## What the compiler depends on
 
-The compiler links LLVM, the C++ runtime and libc. On the released Linux
-binary LLVM is inside it, and the loader is asked for libstdc++ (shipped in
-`lib/`), libgcc_s, libm and libc. pcre2 is gone: macro-level regex runs on
-iyi's own engine, and `bench/dependency_floor.sh` forbids `libpcre` outright.
-
-On macOS, `iyi-fetch` links CoreFoundation, Security and libSystem; on Linux
-(a build on Ubuntu 26.04, `ldd`) libc and the loader alone. Its Windows
-dependencies have not been measured here.
+What any iyi program does: nothing on Linux, `libSystem` on macOS, and Windows'
+own DLLs there. No LLVM is in it and none is asked for. On macOS `iyi-fetch`
+also links CoreFoundation and Security, for the system's certificates.

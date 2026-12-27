@@ -282,9 +282,20 @@ def scan_slot(mod : Module, slot : AggregateSlot, roots : ValueMap(AggregateSlot
     slot.area_punned = true if slot.area_derived
     if area = slot.area_type
       slot.area_punned = true if mod.layout.store_size(area) > mod.layout.store_size(slot.type.fields[1])
+      # A word of the area by its own address is the value the area holds only where it is one of the same type.
+      start = mod.layout.offset_of(slot.type, 1)
+      slot.addresses.each do |address|
+        next unless under_area?(slot, address.path) && address.path.size > 1
+        slot.area_punned = true if address.type != area || address.offset != start # area-word-of-its-type
+      end
     end
   end
   nil
+end
+
+# The bytes of a word of a union's payload: 8, or 4 where nothing in the union needs more than a wasm32 pointer's alignment.
+def word_bytes(slot : AggregateSlot) : Int64
+  (slot.type.fields[1].element_type.bits // 8).to_i64
 end
 
 # The most words of a union's payload that are kept as values.
@@ -303,8 +314,9 @@ def on_words?(mod : Module, slot : AggregateSlot, type : IrType, offset : Int64,
       return stored && offset >= mod.layout.store_size(slot.type.fields[0]) && offset + size <= area # words-padding
     end
     return false if type.int? && type.bits != 1 && type.bits != 8 && type.bits != 16 && type.bits != 32 && type.bits != 64
-    at = (offset - area) % 8_i64
-    return at + size <= 8_i64 && offset + size <= mod.layout.alloc_size(slot.type) # words-one-word
+    word = word_bytes(slot)
+    at = (offset - area) % word
+    return at + size <= word && offset + size <= mod.layout.alloc_size(slot.type) # words-one-word
   end
   return false if type.struct? && type.opaque?
   count = type.struct? ? type.fields.size.to_i64 : type.count
@@ -319,12 +331,12 @@ def on_words?(mod : Module, slot : AggregateSlot, type : IrType, offset : Int64,
   true
 end
 
-# A union read and written as more than one type, or whole as well as by its parts: the payload becomes 64-bit words, and an access
+# A union read and written as more than one type, or whole as well as by its parts: the payload becomes words, and an access
 # of a part of one a shift and a mask. The addresses into the slot, or nil when one is used for anything else.
 def scan_words(mod : Module, slot : AggregateSlot, roots : ValueMap(AggregateSlot), du : DefUse, positions : FunctionIndex, cfg : Cfg, dependencies : Array(Inst)) : Hash(Value, Int64)?
   payload = slot.type.fields[1]
-  return nil unless payload.element_type.bits == 64 && payload.count > 0_i64 && payload.count <= most_words
-  return nil unless mod.layout.offset_of(slot.type, 1) % 8_i64 == 0_i64
+  return nil unless (payload.element_type.bits == 64 || payload.element_type.bits == 32) && payload.count > 0_i64 && payload.count <= most_words # words-of-a-target
+  return nil unless mod.layout.offset_of(slot.type, 1) % word_bytes(slot) == 0_i64
   size = mod.layout.alloc_size(slot.type)
   found = Hash(Value, Int64).new
   found[slot.alloca] = 0_i64
@@ -442,7 +454,8 @@ end
 # The slot of the payload word that holds `offset`, and the bits below that byte in it.
 def word_of(mod : Module, slot : AggregateSlot, offset : Int64) : {Inst, Int64}
   at = offset - mod.layout.offset_of(slot.type, 1)
-  {slot.fields[1 + (at // 8_i64).to_i32].slot, at % 8_i64 * 8_i64}
+  word = word_bytes(slot)
+  {slot.fields[1 + (at // word).to_i32].slot, at % word * 8_i64}
 end
 
 # What a load of `type` at `offset` of a union kept as words gives: the tag, or the bits of a word.
@@ -467,14 +480,15 @@ def read_words(mod : Module, builder : Builder, slot : AggregateSlot, type : IrT
     return tag
   end
   place = word_of(mod, slot, offset)
-  value = new_inst(Op::Load, mod.types.int64, [place[0]] of Value, 0_i64, MemAux.new)
+  word = slot.type.fields[1].element_type
+  value = new_inst(Op::Load, word, [place[0]] of Value, 0_i64, MemAux.new)
   output << value
   if place[1] > 0_i64
-    value = new_inst(Op::LShr, mod.types.int64, [value, builder.const_int(mod.types.int64, place[1])] of Value) # words-read-shift
+    value = new_inst(Op::LShr, word, [value, builder.const_int(word, place[1])] of Value) # words-read-shift
     output << value
   end
   bits = type.int? ? type.bits : (mod.layout.store_size(type) * 8_i64).to_i32
-  if bits < 64
+  if bits < word.bits
     value = new_inst(Op::Trunc, mod.types.int(bits), [value] of Value)
     output << value
   end
@@ -505,27 +519,29 @@ def write_words(mod : Module, builder : Builder, slot : AggregateSlot, value : V
     output << new_inst(Op::Store, mod.types.void, [value, slot.fields[0].slot] of Value, 0_i64, MemAux.new) if offset == 0_i64
     return
   end
-  i64 = mod.types.int64
+  word = slot.type.fields[1].element_type
   size = mod.layout.store_size(type)
   bits = value
   unless type.int?
     bits = new_inst(type.pointer? ? Op::PtrToInt : Op::BitCast, mod.types.int((size * 8_i64).to_i32), [value] of Value)
     output << bits.as(Inst)
   end
-  if bits.type.bits < 64
-    bits = new_inst(Op::ZExt, i64, [bits] of Value)
+  if bits.type.bits < word.bits
+    bits = new_inst(Op::ZExt, word, [bits] of Value)
     output << bits.as(Inst)
   end
   place = word_of(mod, slot, offset)
-  if size < 8_i64
+  if size < word_bytes(slot)
     mask = (1_i64.unsafe_shl((size * 8_i64).to_i32) &- 1_i64).unsafe_shl(place[1].to_i32)
     if place[1] > 0_i64
-      bits = new_inst(Op::Shl, i64, [bits, builder.const_int(i64, place[1])] of Value)
+      bits = new_inst(Op::Shl, word, [bits, builder.const_int(word, place[1])] of Value)
       output << bits.as(Inst)
     end
-    old = new_inst(Op::Load, i64, [place[0]] of Value, 0_i64, MemAux.new)
-    kept = new_inst(Op::And, i64, [old, builder.const_int(i64, mask ^ -1_i64)] of Value) # words-kept
-    bits = new_inst(Op::Or, i64, [kept, bits] of Value)
+    old = new_inst(Op::Load, word, [place[0]] of Value, 0_i64, MemAux.new)
+    others = mask ^ -1_i64
+    others = (others << 32) >> 32 if word.bits == 32                                # a constant's sign goes on above its width
+    kept = new_inst(Op::And, word, [old, builder.const_int(word, others)] of Value) # words-kept
+    bits = new_inst(Op::Or, word, [kept, bits] of Value)
     output << old << kept << bits.as(Inst)
   end
   output << new_inst(Op::Store, mod.types.void, [bits, place[0]] of Value, 0_i64, MemAux.new)

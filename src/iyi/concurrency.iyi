@@ -1130,6 +1130,20 @@ class IyiFiber
   end
 
   {% if flag?(:wasm32) %}
+    # How far the end of the running fiber's stack lies above the end of the
+    # main one, where the program's data ends. The self-hosted compiler reads
+    # it by its name, in what it writes ahead of a frame that may be one too
+    # many (native/wasm/body.iyi, `check_room`).
+    @[UnsafeReach("written at a switch, on wasm's one thread")]
+    @@stack_end : Int32 = 0
+
+    # Said before the switch into this fiber: nothing between the two looks.
+    def enter_stack : Nil
+      base = @wasm_stack.address
+      base = pointerof(LibSymbols.__data_end).address if base == 0_u64
+      @@stack_end = (base &- pointerof(LibSymbols.__data_end).address).unsafe_to_i32
+    end
+
     def check_stack : Nil
       base = @wasm_stack.address
       return if base == 0_u64
@@ -3334,6 +3348,7 @@ class IyiScheduler
     {% if flag?(:wasm32) %}
       previous.check_stack
       fiber.check_stack
+      fiber.enter_stack
       st.current = fiber
       target = fiber.sp_slot.address.unsafe_to_i32
       top = fiber.stack_top.unsafe_to_i32

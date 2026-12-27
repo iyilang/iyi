@@ -77,9 +77,7 @@ module BenchSelfhostCommandExercise
     vectors << ["build", "-O", "invalid"]
     vectors << ["build", "--threads", "not_a_num"]
     vectors << ["build", "--frame-pointers", "invalid"]
-    vectors << ["build", "--x86-asm-syntax", "invalid"]
     vectors << ["build", "--emit", "invalid"]
-    vectors << ["build", "--mcmodel", "invalid"]
     vectors << ["build", "--warnings", "invalid"]
     vectors << ["build", "-f", "invalid"]
     # Each reaches a source or output refusal before the hosted compiler runs.
@@ -92,23 +90,6 @@ module BenchSelfhostCommandExercise
     vectors << ["build", "-o", "samples/iyi/hello.iyi", "samples/iyi/hello.iyi"]
     # The stale outputs belong to build only. Both value spellings must be
     # accepted before the missing source is refused, and missing values named.
-    vectors << ["build", "--stale-key", "key", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-accept", "accept", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-block", "block", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-dump-elements", "elements", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-inputs", "inputs", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-key=key", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-accept=accept", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-block=block", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-dump-elements=elements", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-inputs=inputs", "nonexistent_source_xyz.iyi"]
-    vectors << ["build", "--stale-key"]
-    vectors << ["build", "--stale-accept"]
-    vectors << ["build", "--stale-block"]
-    vectors << ["build", "--stale-dump-elements"]
-    vectors << ["build", "--stale-inputs"]
-    vectors << ["run", "--stale-key", "key", "nonexistent_source_xyz.iyi"]
-    vectors << ["check", "--stale-inputs", "inputs", "nonexistent_source_xyz.iyi"]
 
     # Deps
     vectors << ["deps"]
@@ -120,14 +101,12 @@ module BenchSelfhostCommandExercise
     vectors << ["env", "--help"]
 
     # Eval
-    vectors << ["eval", "--help"]
 
     # Run
     vectors << ["run"]
     vectors << ["run", "--help"]
 
     # Spec
-    vectors << ["spec", "--help"]
 
     # Doc
     vectors << ["doc"]
@@ -208,10 +187,6 @@ module BenchSelfhostCommandExercise
     vectors << ["test", "--explain", "--help"]
     vectors << ["test", "--shard", "1/2", "--help"]
     vectors << ["test", "--shard"]
-    vectors << ["test", "--import-index"]
-    vectors << ["test", "--export-index"]
-    vectors << ["test", "--import-index", "ns=file", "--help"]
-    vectors << ["test", "--export-index", "ns=file", "--help"]
     vectors << ["test", "--cached", "--fresh"]
     vectors << ["test", "--cached", "--run", "case", "missing_dir_xyz"]
     vectors << ["test", "--fresh", "--release", "missing_dir_xyz"]
@@ -220,8 +195,6 @@ module BenchSelfhostCommandExercise
     vectors << ["test", "--fresh", "--chaos", "missing_dir_xyz"]
     vectors << ["test", "--explain", "--chaos", "missing_dir_xyz"]
     vectors << ["test", "--shard", "1/2", "--chaos", "missing_dir_xyz"]
-    vectors << ["test", "--import-index", "ns=file", "--chaos", "missing_dir_xyz"]
-    vectors << ["test", "--export-index", "ns=file", "--chaos", "missing_dir_xyz"]
     vectors << ["test", "--cached", "missing_dir_xyz"]
     vectors << ["test", "--fresh", "missing_dir_xyz"]
 
@@ -269,12 +242,6 @@ module BenchSelfhostCommandExercise
     # Fix, migrate, bind, daemon: flags and refusals.
     vectors << ["fix", "--json"]
     vectors << ["fix", "--bogus"]
-    vectors << ["migrate", "--bogus"]
-    vectors << ["migrate", "-v", "--help"]
-    vectors << ["migrate", "--check", "--help"]
-    vectors << ["migrate", "--annotate", "--help"]
-    vectors << ["migrate", "--verbose", "--help"]
-    vectors << ["bind", "--bogus"]
     # Daemon start and build are not vectored: the hosted driver answers them
     # from this machine's compilers and sockets before it reads the flags.
     vectors << ["mod", "dump", "--json"]
@@ -296,7 +263,6 @@ module BenchSelfhostCommandExercise
     vectors << ["lsp", "--worker", "--help"]
     vectors << ["clear_cache", "--verbose", "--help"]
     vectors << ["build", "--force", "--help"]
-    vectors << ["migrate", "-h"]
     vectors << ["mod", "release", "1.0.0", "--help"]
 
     # Mod: the subcommands the corpus did not reach (tidy, reach, graph,
@@ -343,14 +309,8 @@ module BenchSelfhostCommandExercise
     vectors << ["fix", "-h"]
 
     # Bind
-    vectors << ["bind", "--help"]
-    vectors << ["bind", "--mods"]
-    vectors << ["bind", "--lib"]
 
     # Migrate
-    vectors << ["migrate"]
-    vectors << ["migrate", "--help"]
-    vectors << ["migrate", "--out"]
 
     # LSP / MCP
     vectors << ["lsp", "--help"]
@@ -368,7 +328,6 @@ module BenchSelfhostCommandExercise
     vectors << ["tool", "format", "--help"]
     vectors << ["tool", "e"]
     vectors << ["tool", "expand", "--help"]
-    vectors << ["tool", "bind", "--help"]
     vectors << ["tool", "h"]
     vectors << ["tool", "hierarchy", "--help"]
     vectors << ["tool", "d"]
@@ -387,8 +346,6 @@ module BenchSelfhostCommandExercise
     vectors << ["clear_cache", "--help"]
 
     # Daemon
-    vectors << ["daemon", "--help"]
-    vectors << ["daemon", "unknown_sub"]
 
     # Mod
     vectors << ["m"]
@@ -434,39 +391,15 @@ module BenchSelfhostCommandExercise
     vectors << ["clear_cache", "--bogus-flag", "--help"]
     vectors << ["clear_cache", "stray", "--bogus-flag"]
     vectors << ["init", "bogus", "--bogus-flag"]
-    vectors << ["eval", "--bogus-flag", "--help"]
-    vectors << ["spec", "--bogus-flag", "--help"]
 
     vectors
-  end
-
-  def self.check_stale_options : Nil
-    argv = ["build", "--no-codegen"]
-    argv << "--stale-key=first"
-    argv << "--stale-key"
-    argv << "key path"
-    argv << "--stale-accept"
-    argv << "accept path"
-    argv << "--stale-block=block path"
-    argv << "--stale-dump-elements"
-    argv << "elements path"
-    argv << "--stale-inputs=inputs path"
-    argv << "samples/iyi/hello.iyi"
-    result = CommandDriver.new(argv).run
-    opts = result.compiler_options
-    raise "stale options were refused" unless result.exit_code.nil? && opts
-    raise "stale key was not retained" unless opts.stale_key == "key path"
-    raise "stale accept was not retained" unless opts.stale_accept == "accept path"
-    raise "stale block was not retained" unless opts.stale_block == "block path"
-    raise "stale elements were not retained" unless opts.stale_dump_elements == "elements path"
-    raise "stale inputs were not retained" unless opts.stale_inputs == "inputs path"
   end
 
   def self.check_iyi_help : Nil
     CommandDriver.program_name = "iyi"
     help = CommandDriver.new(["build", "--help"]).run
-    unless help.stdout_output.includes?("Dump ll to Crystal's cache directory")
-      raise "iyi build help differs from the hosted compiler"
+    unless help.stdout_output.starts_with?("Usage: iyi build ")
+      raise "iyi build help names another program"
     end
     CommandDriver.program_name = "crystal"
   end
@@ -474,7 +407,6 @@ module BenchSelfhostCommandExercise
   def self.run
     CommandDriver.program_name = "crystal"
     CommandDriver.version_description = "Crystal 1.22.0-dev\n\nThe compiler was not built in release mode.\n\nLLVM: 22.1.8\nDefault target: aarch64-apple-darwin25.5.0\n"
-    check_stale_options
     check_iyi_help
 
     corpus.each_with_index do |argv, idx|

@@ -18,6 +18,8 @@ module compiler/lower/c_abi
 #   - x86_64 Windows: 1, 2, 4 or 8 bytes travel as an integer of that size, any other by address.
 #   - aarch64 (AAPCS64, and Apple's): up to four floats of one size travel in floating-point registers, any other of at
 #     most 16 bytes in one or two integer registers, and a larger one by address.
+#   - wasm32 (the tool conventions' Basic C ABI): an aggregate whose one member is a number or an address, or such an
+#     aggregate again, travels as that; any other by address.
 
 import compiler/ir/inst::{Attribute, CallAux, CallConv}
 import compiler/ir/types::{IrType, TypeTable}
@@ -88,12 +90,14 @@ private enum Abi
   SysV
   Win64
   AArch64
+  Wasm32
   Other # numbers and pointers alone
 end
 
 private def abi_of(target : Target) : Abi
   return target.windows? ? Abi::Win64 : Abi::SysV if target.architecture == "x86_64"
   return Abi::AArch64 if target.architecture == "aarch64" || target.architecture == "arm64"
+  return Abi::Wasm32 if target.architecture == "wasm32"
   Abi::Other
 end
 
@@ -244,6 +248,10 @@ private class Shapes
     case @abi
     when Abi::Other
       pending_visit_node("a C struct passed by value on this target (hosted codegen/abi.cr)")
+    when Abi::Wasm32
+      held = lone_scalar(type)
+      return nil if held.nil? || @typer.size_of(held) != size # wasm32-one-scalar-and-no-padding
+      [held]
     when Abi::Win64
       return nil unless size == 1 || size == 2 || size == 4 || size == 8 # win64-register-sizes
       [@types.int(size.to_i32 * 8)]
@@ -259,6 +267,31 @@ private class Shapes
       return nil if size > 16
       eightbytes(leaves_of(type), size, @typer.align_of(ir))
     end
+  end
+
+  # The number or address that is all the aggregate holds, members of no bytes aside; nil when it has several members.
+  private def lone_scalar(type : Type) : IrType?
+    current = TypeIndirection.remove_indirection(type).remove_typedef
+    members = [] of Type
+    if TypeQueries.extern?(current)
+      current.as(ModuleType).all_instance_vars.each { |_, field| members << field.type }
+    elsif current.is_a?(TupleInstanceType)
+      members.concat(current.tuple_types)
+    elsif current.is_a?(StaticArrayInstanceType)
+      return nil unless current.size_int == 1
+      members << current.element_type
+    else
+      ir = @typer.llvm_embedded_c_type(current)
+      return ir.struct? || ir.array? ? nil : ir
+    end
+    held = nil.as(IrType?)
+    members.each do |member|
+      next if @typer.size_of(@typer.llvm_embedded_c_type(member)) == 0
+      return nil unless held.nil?
+      held = lone_scalar(member)
+      return nil if held.nil?
+    end
+    held
   end
 
   # Up to four floats of one size that cover the aggregate, each `float` or `double`; nil for any other (AAPCS64, a

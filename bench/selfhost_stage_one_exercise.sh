@@ -457,20 +457,15 @@ check_unsupported_verb() {
   invoke_stage1 migrate "$REPO/samples/iyi"
   [ "$RC" -eq 1 ] && grep -Fq '`migrate`' "$WORK/stderr" ||
     { show_failure "migrate did not refuse by name"; return 1; }
-  invoke_stage1 run --sandbox "$REPO/samples/iyi/hello.iyi"
-  [ "$RC" -eq 1 ] && grep -Fq 'run --sandbox' "$WORK/stderr" ||
-    { show_failure "run --sandbox did not refuse by name"; return 1; }
+  IYI_WASMTIME="$WORK/none" invoke_stage1 run --sandbox "$REPO/samples/iyi/hello.iyi"
+  [ "$RC" -eq 1 ] && grep -Fq 'run --sandbox: IYI_WASMTIME is' "$WORK/stderr" ||
+    { show_failure "run --sandbox did not name the wasmtime that is not there"; return 1; }
   invoke_stage1 build --not-a-real-option
   [ "$RC" -eq 1 ] && grep -Fq -- '--not-a-real-option' "$WORK/stderr" ||
     { show_failure "unknown build option did not refuse by name"; return 1; }
   invoke_stage1 build
   [ "$RC" -eq 1 ] && grep -Fq 'Usage: iyi build' "$WORK/stderr" ||
     { show_failure "missing source did not print build usage"; return 1; }
-}
-
-# Whether *file* is the one sentence that leaves *what* to iyi-hosted, which is not beside stage one here.
-left_to_hosted() {
-  [ "$(wc -l <"$2")" -eq 1 ] && grep -Fq "Error: this compiler does not $1; iyi-hosted, the one built on Crystal, does, and " "$2"
 }
 
 refuse_build() {
@@ -488,28 +483,13 @@ check_unsupported_options() {
   refuse_build --crystal --crystal || failed=1
   refuse_build --prelude --prelude prelude || failed=1
   refuse_build "can't find file 'other'" --prelude other || failed=1
-  # The code generator has a description for the MSVC environment and no other Windows triple.
   refuse_build x86_64-pc-windows-gnu --target x86_64-pc-windows-gnu || failed=1
-  refuse_build aarch64-unknown-linux-gnu --target aarch64-unknown-linux-gnu || failed=1
+  refuse_build aarch64-unknown-linux-android --target aarch64-linux-android || failed=1
   refuse_build "Invalid target triple: zz" --target zz || failed=1
   refuse_build --emit --emit llvm-ir || failed=1
   refuse_build --emit --emit llvm-bc || failed=1
   refuse_build --emit --emit asm || failed=1
   refuse_build --ll --ll || failed=1
-  local flag flag_file
-  for flag in stale-key stale-accept stale-block stale-dump-elements stale-inputs; do
-    flag_file="$WORK/out/$flag"
-    rm -f "$WORK/out/refused" "$WORK/out/refused.o" "$flag_file"
-    invoke_stage1 build -o "$WORK/out/refused" "--$flag" "$flag_file" "$REPO/samples/iyi/hello.iyi"
-    if [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] &&
-       [ ! -e "$WORK/out/refused" ] && [ ! -e "$WORK/out/refused.o" ] && [ ! -e "$flag_file" ] &&
-       left_to_hosted "take --$flag" "$WORK/stderr"; then
-      echo "  --$flag refused without creating output"
-    else
-      show_failure "--$flag did not refuse exactly or created output (exit $RC)"
-      failed=1
-    fi
-  done
   refuse_build --mattr --mattr +test || failed=1
   local needed=sse2
   [ "$HOST_OS" = darwin ] && needed=neon
@@ -521,7 +501,6 @@ check_unsupported_options() {
   # (check_accepted_options builds with --static there).
   if [ "$HOST_OS" = darwin ]; then refuse_build --static --static || failed=1; fi
   refuse_build --iyi-keep --iyi-keep Test || failed=1
-  refuse_build --debug --debug || failed=1
   refuse_build --use-iyimod --use-iyimod "$WORK/mods-in" || failed=1
   printf 'puts 1\n' >"$WORK/foreign.cr"
   invoke_stage1 build -o "$WORK/out/refused" "$WORK/foreign.cr"
@@ -1090,28 +1069,6 @@ check_test_windows_exits() {
     { echo "  the hosted report lacks an exit status's sentence"; cat "$WORK/base/winexit.out"; return 1; }
 }
 
-check_test_refusal() {
-  local token="$1" expected rc
-  shift
-  run_stage_at "$WORK/tests" "$WORK/tmp" test "$@" runs/r_plain_test.iyi >"$WORK/port.out" 2>"$WORK/port.err"
-  rc=$?
-  [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && left_to_hosted "take \`test $token\`" "$WORK/port.err" && empty_tmp ||
-    { echo "decisive: refusal for $token differed"; cat "$WORK/port.err"; return 1; }
-}
-
-check_test_receipts_refusal() { check_test_refusal --import-index --import-index ns=file; }
-
-check_test_refusals() {
-  check_test_receipts_refusal &&
-  check_test_refusal --export-index --export-index ns=file || return 1
-  local action rc
-  for action in --list-imports --clear-imports; do
-    run_stage_at "$WORK/tests" "$WORK/tmp" test "$action" >"$WORK/port.out" 2>"$WORK/port.err"
-    rc=$?
-    [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && left_to_hosted "take \`test $action\`" "$WORK/port.err" && empty_tmp || return 1
-  done
-}
-
 # The options of the environment stand before the command line's own.
 check_options_variable() {
   local variable rc
@@ -1209,7 +1166,6 @@ if [ "$STAGE1_FLOOR" = run ]; then
     else
       case_run "test reports a test that exits with an abnormal status" check_test_windows_exits
     fi
-    case_run "test leaves the receipts of other machines to iyi-hosted" check_test_refusals
     case_run "the options of the environment" check_options_variable
     if check_define_flag; then
       touch "$WORK/base/define.ok"
@@ -1390,12 +1346,6 @@ check_test_mutant() {
   return "$rc"
 }
 
-check_refusal_mutant() {
-  [ -f "$WORK/base/walk_plain.ok" ] || return 2
-  build_mutant || return 2
-  check_test_receipts_refusal
-}
-
 check_define_mutant() {
   [ -f "$WORK/base/define.ok" ] || return 2
   build_mutant || return 2
@@ -1527,9 +1477,6 @@ if [ "$STAGE1_FLOOR" = run ]; then
   prove_test_mutation "default test deadline changed" "$DRIVER" \
     '    timeout = 60.0' '    timeout = 1.0' \
     -- check_test_mutant hung "$WORK/tests" hung/h_test.iyi
-  prove_test_mutation "test receipts refusal omitted" "$DRIVER" \
-    '      if option.in?("--import-index",' '      if option.in?("--not-an-index",' \
-    -- check_refusal_mutant
   third=dups/../dups/d_test.iyi
   [ "$HOST_OS" = windows ] || third=dups/alias.iyi
   prove_test_mutation "test path deduplication omitted" "$DRIVER" \

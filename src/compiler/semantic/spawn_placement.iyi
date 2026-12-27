@@ -626,6 +626,9 @@ class SpawnSiteCollector < Visitor
       if symbol == "same"
         return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "`unit: :same` keeps it there (SPEC.md III.4.16)", site)
       elsif symbol == "new"
+        if @visitor.program.normalizer.has_flag?("wasm32")
+          return SpawnVerdict.new(SpawnTarget::Refused, placement, "`unit: :new` is not available on wasm32-unknown-unknown: it needs threads, and this target runs tasks on one thread (SPEC.md III.4.12a)", site)
+        end
         unless @threads
           return SpawnVerdict.new(SpawnTarget::Refused, placement, "`unit: :new` needs threads, and a build under -Dgc_none or -Dgc_boehm has none: a thread would race the bump pointer, or be one Boehm never heard of (SPEC.md III.4.13)", site)
         end
@@ -641,6 +644,9 @@ class SpawnSiteCollector < Visitor
       return SpawnVerdict.new(SpawnTarget::Refused, placement, "`unit: #{value}` names no unit: `unit: :same` keeps the task in its spawner's unit, and `unit: :new` runs it in a unit of its own; or leave it out and let the compiler place the task (SPEC.md III.4.16)", site)
     end
 
+    if !@threads && @visitor.program.normalizer.has_flag?("wasm32")
+      return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "a wasm32 program has one thread (SPEC.md III.4.12a)", site)
+    end
     unless @threads
       return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "a build under -Dgc_none or -Dgc_boehm has no threads (SPEC.md III.4.13)", site)
     end

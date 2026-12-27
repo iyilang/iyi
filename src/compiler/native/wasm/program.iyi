@@ -1,0 +1,61 @@
+module compiler/native/wasm/program
+
+# A wasm32 program's objects: its own code, and of the native runtime what that code calls.
+
+import compiler/ir/module::{Module}
+import compiler/ir/parser::{parse, IrParseError}
+import compiler/ir/verifier::{verify}
+import compiler/native/driver::{text_for_target_of}
+import compiler/native/rt/builtins_text::{builtins_ir}
+import compiler/native/rt/helpers_wasm32_text::{helpers_wasm32_ir}
+import compiler/native/rt/overflow_host_text::{overflow_host_ir}
+import compiler/native/rt/overflow_wasi_text::{overflow_wasi_ir}
+import compiler/native/rt/start_wasi_text::{start_wasi_ir}
+import compiler/native/wasm/generate::{wasm_object}
+import compiler/native/wasm/object::{WasmObject, WasmSymbolKind}
+
+# The objects of the program *mod*, its own first, or why it has none.
+pub def wasm_program(mod : Module, simd : Bool = false) : Array(WasmObject) | String
+  program = wasm_object(mod, simd)
+  return program if program.is_a?(String)
+  objects = [program]
+  # What a runtime's functions call is in a text further down.
+  texts = [{"rt/helpers_wasm32.ir", helpers_wasm32_ir}, {"rt/builtins.ir", builtins_ir}]
+  texts << (mod.target.wasi? ? {"rt/overflow_wasi.ir", overflow_wasi_ir} : {"rt/overflow_host.ir", overflow_host_ir})
+  texts.each do |text|
+    next unless lacks_runtime?(objects)
+    made = runtime_object(text[0], text_for_target_of(text[1], mod))
+    return made if made.is_a?(String)
+    objects << made
+  end
+  objects
+end
+
+# The entry of a WASI command, which only the own linker is given: wasi-libc, which wasi-sdk's linker adds, has its own.
+pub def wasm_start(mod : Module) : WasmObject | String
+  runtime_object("rt/start_wasi.ir", text_for_target_of(start_wasi_ir, mod))
+end
+
+# Whether an object names a function of the native runtime that none has.
+private def lacks_runtime?(objects : Array(WasmObject)) : Bool
+  objects.any? do |object|
+    object.symbols.any? do |symbol|
+      symbol.kind == WasmSymbolKind::Function && !symbol.defined? && (symbol.name.starts_with?("__iyi_native_") || symbol.name.starts_with?("__iyi_wasm_")) &&
+        symbol.import_module.nil? && !objects.any? { |other| defines?(other, symbol.name) }
+    end
+  end
+end
+
+private def defines?(object : WasmObject, name : String) : Bool
+  at = object.symbol?(name)
+  at ? object.symbols[at].defined? : false
+end
+
+private def runtime_object(name : String, text : String) : WasmObject | String
+  parsed = parse(text)
+  return "#{name}: #{parsed}" if parsed.is_a?(IrParseError)
+  errors = verify(parsed)
+  return "#{name}: the IR is not well formed: #{errors[0].message}" unless errors.empty?
+  made = wasm_object(parsed)
+  made.is_a?(String) ? "#{name}: #{made}" : made
+end

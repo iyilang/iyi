@@ -295,44 +295,53 @@ start code, has slid them. A hole in the range is an entry for the default.
 
 ## Inline asm and naked functions
 
-The dialect is AT&T. `amd64/asm.iyi` assembles the statements the tree's own
-templates are written in on x86_64 Linux, which `asm/inventory.iyi` lists
-(the system calls, the fiber context switch, the stack and thread pointer
-reads, the register spill, the signal return and thread trampolines, the
-processor tests and the SSE4.1 and FMA statements of `float.iyi`):
+The dialect is AT&T. `amd64/asm.iyi` assembles a template to the bytes LLVM's
+assembler writes for it: the shortest immediate, displacement and jump.
+`bench/fixtures/native_asm/forms.x86_64.tmpl` holds a statement for every
+instruction it knows, and `bench/native_asm_exercise.sh` compares each with
+the hosted compiler's.
 
-| Statements | Operands |
+| Statements | Which |
 |---|---|
-| `syscall` `ret` `retq` `hlt` `int3` `ud2` `nop` `pause` `mfence` `cpuid` `xgetbv` | none |
-| `movq` | two 64-bit registers; an immediate or a register to a register or to memory; memory to a register |
-| `movb` | an immediate or a byte register to memory; memory to a byte register |
-| `leaq` | memory to a register |
-| `pushq` `popq` | a 64-bit register |
-| `addq` `subq` `andq` `orq` `xorq` `cmpq` | an immediate or a register, to a register |
-| `testq` | two registers, or a register and memory |
-| `call` `callq` `jmp` | a symbol (rel32 with the branch relocation), or `*%reg` |
-| `jmp` and the conditional jumps | a numeric local label, `1f` or `1b`; `1:` defines one, alone or in front of a statement |
-| `movups` | memory to an xmm register, or an xmm register to memory |
-| `roundsd` | an immediate and two xmm registers |
-| `vfmadd213sd` `vfmadd213ss` | three xmm registers |
+| general registers | `mov` `movabs` `lea`, the eight ALU operations, `test`, `inc` `dec` `not` `neg` `mul` `imul` `div` `idiv`, shifts, rotates, `shld` `shrd`, `bt*`, `bsf` `bsr` `popcnt` `lzcnt` `tzcnt` `bswap`, `movz*` `movs*`, `set*` `cmov*`, `xchg` `xadd` `cmpxchg` `cmpxchg8b` `cmpxchg16b`, `push` `pop`, `crc32`, `rdrand` `rdseed`, and BMI's `andn` `mulx` `pdep` `pext` `bzhi` `bextr` `shlx` `shrx` `sarx` |
+| no operands | `syscall` `cpuid` `xgetbv` `rdtsc` `rdtscp` `pause` `lfence` `mfence` `sfence` `serialize`, the string moves, the sign extensions, the flag instructions, `ret` `int3` `ud2` `hlt` `nop` and more (`ATT_PLAIN` in `asm_table.iyi`) |
+| on memory | the prefetches, `clflush` `clflushopt` `clwb`, `ldmxcsr` `stmxcsr` |
+| prefixes | `lock` and `rep*`, in front of a statement or alone |
+| control | `call` and `jmp` to a symbol (rel32 with the branch relocation), `*%reg` or `*memory`; `jmp` and the conditional jumps to a label of the template, `1f`, `1b` or a name |
+| vector registers | the rows of `ATT_ROWS` in `asm_table.iyi`: SSE to SSE4.1, AES, SHA, PCLMULQDQ on xmm registers; with a `v`, their AVX and AVX2 forms on xmm and ymm registers, and FMA |
+| data | `.byte` `.short` `.long` `.quad` |
 
-Memory is `disp(%base)`, `symbol(%rip)` (a pc-relative relocation),
-`disp(%rip)`, `%fs:disp` or `%gs:disp`.
+An integer statement has its size suffix or a register that says the size.
+A number is decimal, or octal behind `0`, binary behind `0b`, hexadecimal
+behind `0x`, as LLVM reads it.
+Memory is `disp(%base,%index,scale)` with any part left out, `symbol(%rip)`
+(a pc-relative relocation), `disp(%rip)` or a bare address, each behind
+`%fs:` or `%gs:` or not. `#`, `//` and `/* */` are comments. AVX-512, the x87
+registers and what only a kernel may run are refused by name.
 
 | Operand constraint | What the selector does |
 |---|---|
-| `{reg}`, a general or an xmm register | an input is moved in before the template, an output out after it |
-| `r`, `x` | a virtual register of the instruction; the encoder writes the register the allocator chose into the template (`$N`) |
+| `{reg}`, a general or an xmm register by any of its names | an input is moved in before the template, an output out after it |
+| `r`, `x` | a virtual register of the instruction; the encoder writes the register the allocator chose into the template |
+| `i`, `n` | the constant itself, `$5`; `${N:c}` is 5 and `${N:n}` is -5 |
 | a number | the input is copied into that output's register first |
+| `{ah}` `{bh}` `{ch}` `{dh}` | refused: an operand is a whole register |
+| the option `alignstack` | the function keeps its frame record, so rsp is a multiple of 16 at the statement |
 | `~{reg}` | a physical definition with no value; a callee-saved one is saved by the frame |
-| `~{memory}` `~{cc}` `~{dirflag}` `~{fpsr}` `~{flags}` | nothing |
+| `~{memory}`, `~{cc}`, another flag's name, a name LLVM does not know either | nothing |
+
+`$N` is the register's name at the size of the operand's type, `%eax` for an
+`Int32`, and `${N:q}` `${N:k}` `${N:w}` `${N:b}` `${N:h}` give the other
+names, `${N:t}` a ymm register's. A float in a general register and an
+integer in a vector one go through a copy of the bits. An output never shares
+a register with an input, so `=&r` is `=r`.
 
 A spilled `r` or `x` operand is reloaded through a scratch register, and
 there are two of each class. A template with more `r` or more `x` operands
-than that gives each one a fixed caller-saved register that no constraint
-and no clobber of the call names, so nothing is left to spill
-(`vfmadd213sd $3, $2, $0` has three). A naked function is its template and
-nothing else: no prologue, no epilogue, no operands.
+than scratch registers its clobbers leave gives each one a fixed register
+that no constraint and no clobber of the call names, so nothing is left to
+spill (`vfmadd213sd $3, $2, $0` has three). A naked function is its template
+and nothing else: no prologue, no epilogue, no operands.
 
 ## Rounding, minnum and maxnum, and the saturating conversions
 
@@ -361,10 +370,10 @@ Each is refused by name, with the function, and no object is written.
 | a thread-local whose model is not local-exec | `thread-local tv has the InitialExec model; x86_64 Linux lowers only the local-exec model` |
 | `threadpointer` of another target's register | `threadpointer 1 is not read on this target: x86_64 Linux reads %fs` |
 | a load or store of a width that is not 8, 16, 32 or 64 bits | `a load of i24 is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits` |
-| an asm statement outside the list above (every aarch64 template is one) | `inline asm statement 'yield' is not assembled for x86_64` |
-| an asm operand the assembler does not read | `inline asm statement 'add x0, x0, #7' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads` |
-| an asm constraint or clobber that names no x86_64 register | `clobber 'x19' is not an x86_64 register the native backend maps` |
-| an asm operand over 64 bits, or in the other register file from its value | `the asm output '=x' is in the other register file from its value` |
+| an asm statement outside the list above (every aarch64 template is one) | `inline asm statement 'yield' is not assembled for x86_64; `.byte` writes any instruction by its bytes`; the ending follows the two rows below too |
+| an asm operand the assembler does not read | `inline asm statement 'mov x0, sp' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads` |
+| an asm constraint that names no x86_64 register, or an operand in memory (`m`) | `'x19' is not an x86_64 register the native backend maps` |
+| an asm operand over 64 bits | `the asm output '=r' is i128: an output is a scalar of at most 64 bits` |
 | the Intel asm dialect; asm that may unwind | `the Intel asm dialect is not lowered for x86_64 yet` |
 | any access through `%gs` (address space 256), and any through `%fs` (257) but a load: a store, `cmpxchg`, `atomicrmw`, `memset`, `memcpy`, `memmove`, the copy of a byval argument | `atomicrmw through a pointer in address space 256 is not lowered for x86_64` |
 | a global, a thread-local or a function aligned past a page (4096 bytes) | `over: an alignment of 32768 bytes is more than a page of the target, which is 4096: an image is loaded on a page boundary, and nothing in it is placed on a larger one` |
@@ -521,7 +530,7 @@ exception handling", and what LLVM emits for the target.
 
 rdi and rsi are callee-saved here and volatile under System V, so nothing in
 the selector names them: the registers an inline asm operand may be fixed to
-are the description's volatile ones.
+are the description's, the volatile ones first.
 
 ### The C convention (`win64_assign_call`, `win64_assign_return`)
 
@@ -862,8 +871,8 @@ What is refused, by name and with nothing written:
 | a call of a function no object defines and the table lists under no DLL | `undefined symbol Beep, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor` |
 | imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name | the same text, with the symbol's name |
 | a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`) that is not a DLL of the floor; one that is (`kernel32`) adds nothing and is accepted | `the program links the library z, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll only: the dependency floor` |
-| another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
-| the same, asked of stage one on any host | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu and x86_64-pc-windows-msvc, and x86_64-pc-windows-gnu was asked for` |
+| another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-msvc, wasm32-wasi and wasm32-unknown-unknown only, and x86_64-pc-windows-gnu was asked for` |
+| the same, asked of stage one on any host | `iyi does not build for x86_64-pc-windows-gnu: it builds for aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-msvc, wasm32-wasi and wasm32-unknown-unknown. iyi 0.22.0 is the last release that builds for that one` |
 | a module of another target, asked for this one | `the module's target is not x86_64-pc-windows-msvc` |
 | a funclet the back end does not lower: a block shared by two funclets, a value or a phi across a funclet's boundary (LLVM's preparation demotes those to memory, and this back end does not), a phi ahead of a pad in its block, a `ret` inside a funclet, a pad for another personality than `__CxxFrameHandler3`, a catchpad without a type descriptor, adjectives and an alloca | each by name, for example `block %b is reached from two funclets: a block of one funclet is not shared` or `a pad is not the first instruction of block %rescue` |
 | a variadic function's own body (`va_start`) | as on Linux: the intrinsic is outside the list this selector lowers |

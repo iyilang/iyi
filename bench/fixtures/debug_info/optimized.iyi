@@ -1,0 +1,62 @@
+# What bench/debug_info.py asks a debugger about in an optimized program: the arguments of functions that are not inlined, which
+# are read where they are or are said to be gone, and a class variable at a line whose own work is done ahead of the loop.
+class Tally
+  @@made = 0
+
+  def self.made : Int32
+    @@made
+  end
+
+  def self.add : Nil
+    @@made += 1
+  end
+end
+
+class Shelf
+  getter name : String
+  getter width : Int32
+
+  def initialize(@name : String, @width : Int32)
+  end
+
+  @[NoInline]
+  def fits(depth : Int64, ratio : Float64, firm : Bool, mark : Char) : Int32
+    told(1) # at-entry
+    held = @width.to_i64 * depth
+    told(2)
+    told(held.to_i32 + (firm ? 1 : 0) + mark.ord + ratio.to_i) # at-end
+  end
+end
+
+@[NoInline]
+def passed(n : Int32, twice : Int32, more : Int32, share : Float64) : Int32
+  n &+ (share > 1000.0 ? twice &+ more : 0)
+end
+
+# What it keeps over a call, and what it passes on, is in the registers its caller's arguments were in.
+@[NoInline]
+def told(n : Int32) : Int32
+  twice = n &+ n
+  more = twice &* n
+  back = passed(n, twice, more, more * 0.25)
+  Tally.add if back < 0 # in-told
+  more &- twice &+ passed(back, more, twice, 0.5) &* 2
+end
+
+@[NoInline]
+def counted(times : Int32, by : Int32) : Int32
+  sum = 0
+  i = 0
+  while i < times
+    Tally.add
+    sum += by &* by &* 3 # at-hoisted
+    told(sum)            # at-turn
+    i += 1
+  end
+  sum
+end
+
+shelf = Shelf.new("oak", 7)
+puts shelf.fits(6_i64, 2.5, true, 'K') + shelf.fits(1_i64, 1.0, false, 'A')
+puts counted(3, 5) + counted(1, 2)
+puts Tally.made

@@ -679,7 +679,7 @@ check_windows_triple() {
   cp "$FIX/windows_main.ir" "$d/p.ir"
   "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/main.exe")" --target x86_64-pc-windows-gnu >"$d/log" 2>&1
   rc=$?
-  if [ "$rc" -eq 1 ] && [ ! -e "$d/main.exe" ] && [ "$(tr -d '\r' <"$d/log")" = "iyi-compile-native: the native backend builds aarch64-apple-darwin, $LINUX_TARGET, aarch64-unknown-linux-gnu, $WINDOWS_TARGET and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for" ]; then
+  if [ "$rc" -eq 1 ] && [ ! -e "$d/main.exe" ] && [ "$(tr -d '\r' <"$d/log")" = "iyi-compile-native: the native backend builds aarch64-apple-darwin, $LINUX_TARGET, aarch64-unknown-linux-gnu, $WINDOWS_TARGET, wasm32-wasi and wasm32-unknown-unknown only, and x86_64-pc-windows-gnu was asked for" ]; then
     return 0
   fi
   echo "decisive: x86_64-pc-windows-gnu was not refused by name (exit $rc): $(head -n 1 "$d/log" | tr -d '\r')"

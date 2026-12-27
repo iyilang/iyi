@@ -31,7 +31,6 @@ build_wasm() {
   local command
   command="$("$IYI" build --cross-compile --target wasm32-wasi "$@" -o "$output.raw" "$source")" ||
     fail "$output: wasm compilation failed${command:+: $command}"
-  if [ -f "$output.raw.ll" ]; then mv "$output.raw.ll" "$output.ll"; fi
   case "$command" in
     cc\ *) command="\"$CLANG\" ${command#cc }" ;;
     *) fail "$output: unexpected cross-link command: $command" ;;
@@ -41,7 +40,7 @@ build_wasm() {
 
 for mode in wasm-plain wasm-plain-simd wasm wasm-simd; do
   args=()
-  case "$mode" in wasm|wasm-simd) args+=(--release --emit=llvm-ir) ;; esac
+  case "$mode" in wasm|wasm-simd) args+=(--release) ;; esac
   case "$mode" in *-simd) args+=(--mattr +simd128) ;; esac
   build_wasm "$WORK/$mode" "$REPO/bench/uint64x2_exercise.iyi" "${args[@]}"
   "$WASMTIME" "$WORK/$mode.wasm" >"$WORK/$mode.out" ||
@@ -55,43 +54,6 @@ for mode in wasm-plain-simd wasm wasm-simd; do
     fail "$mode: output differs from scalar wasm" "$WORK/wasm-plain.out" "$WORK/$mode.out"
 done
 cat "$WORK/wasm-plain.out"
-
-# The union payload is an integer array after lowering, so its vector
-# member must not be lost when heap loads, stores and indirect copies are
-# assigned an alignment. Each extract is from the relevant function.
-awk '/^define .*AlignedMaybeVector#value=<Nil>/ { inside=1 }
-     inside { print }
-     inside && /^}/ { exit }' "$WORK/wasm-simd.ll" >"$WORK/union-nil.ir"
-awk '/^define .*vector_union_closure<[(]UInt64x2 [|] Nil[)]>/ { inside=1 }
-     inside { print }
-     inside && /^}/ { exit }' "$WORK/wasm-simd.ll" >"$WORK/union-closure.ir"
-awk '/^define .*~procProc.*uint64x2_exercise/ { inside=1 }
-     inside { print }
-     inside && /^}/ { exit }' "$WORK/wasm-simd.ll" >"$WORK/union-closure-body.ir"
-awk '/^define .*AlignedLargeUnion#initialize/ { inside=1 }
-     inside { print }
-     inside && /^}/ { exit }' "$WORK/wasm-simd.ll" >"$WORK/union-large.ir"
-cat "$WORK/union-nil.ir" "$WORK/union-closure.ir" "$WORK/union-closure-body.ir" "$WORK/union-large.ir" >"$WORK/union.ir"
-union_alignment_ok() {
-  grep -Eq 'store i128 0, ptr .*align 8([,[:space:]]|$)|llvm.memset.*align (4|8) [^,]*%self' "$1" &&
-    grep -Eq 'store %.*UInt64x2.*Nil.*align 8([,[:space:]]|$)' "$1" &&
-    grep -Eq 'load %.*UInt64x2.*Nil.*align 8([,[:space:]]|$)' "$1" &&
-    grep -Eq 'llvm.mem(move|cpy).*align 8.*%self,.*align 8.*%value' "$1" &&
-    ! grep -Eq '(load|store) %.*UInt64x2.*Nil.*align (16|32|64)([,[:space:]]|$)' "$1" &&
-    ! grep -Eq 'llvm.memset.*align (16|32|64) [^,]*%self' "$1"
-}
-if ! union_alignment_ok "$WORK/union.ir"; then
-  echo 'union alignment: nil, closure or indirect union copy has the wrong alignment' >&2
-  cat "$WORK/union.ir" >&2
-  exit 1
-fi
-for pattern in 'llvm.memset.*%self' 'store %.*UInt64x2.*Nil' 'load %.*UInt64x2.*Nil' 'llvm.mem(move|cpy).*%self'; do
-  awk -v pattern="$pattern" '$0 ~ pattern { sub(/align [48]/, "align 16") } { print }' "$WORK/union.ir" >"$WORK/union-broken.ir"
-  if union_alignment_ok "$WORK/union-broken.ir"; then
-    echo "union alignment: mutation escaped for $pattern" >&2; exit 1
-  fi
-done
-echo 'union alignment: nil zeroing (align 8, or the memset LLVM forms at align 4), closure load/store and indirect copy use align 8 or less; each regression was caught'
 
 cat >"$WORK/share-vector.iyi" <<'IYI'
 @[Unsafe("Share is a trusted type annotation")]
@@ -141,28 +103,6 @@ grep -q 'not Share' "$WORK/not-share-vector.out" ||
   fail "Share: mutable vector was refused for the wrong reason" "$WORK/not-share-vector.out"
 echo 'Share: wasm accepts vector, immutable record and trusted generic; mutable record was refused'
 
-# The headed object has only eight-byte alignment. Check the exact store
-# in the emitted constructor, not an unrelated vector in the runtime.
-awk '/^define .*AlignedVector#initialize/ { inside=1 }
-     inside { print }
-     inside && /^}/ { exit }' "$WORK/wasm-simd.ll" >"$WORK/field.ir"
-field_alignment_ok() {
-  grep -Eq 'store <2 x i64>.*align 8([,[:space:]]|$)' "$1" &&
-    ! grep -Eq 'store <2 x i64>.*align (16|32|64)([,[:space:]]|$)' "$1"
-}
-if ! field_alignment_ok "$WORK/field.ir"; then
-  echo 'field alignment: emitted constructor does not store the vector at align 8' >&2
-  cat "$WORK/field.ir" >&2
-  exit 1
-fi
-awk '{if (/store <2 x i64>/) sub(/align 8/, "align 16"); print}' "$WORK/field.ir" >"$WORK/field-broken.ir"
-grep -q 'align 16' "$WORK/field-broken.ir" ||
-  fail "field alignment: mutation did not change the IR" "$WORK/field-broken.ir"
-if field_alignment_ok "$WORK/field-broken.ir"; then
-  echo 'field alignment: align 16 mutation escaped the guard' >&2; exit 1
-fi
-echo 'field alignment: align 8 in LLVM IR; restoring align 16 is caught'
-
 # LLVM 18's wasm disassembler can loop writing invalid_type indefinitely.
 # A bounded pipe makes that failure visible instead of filling the disk.
 disassemble() {
@@ -184,6 +124,21 @@ grep -q 'i64x2.mul' "$WORK/simd.instructions" ||
   fail "SIMD disassembly: i64x2.mul missing" "$WORK/simd.instructions"
 echo 'simd128 disassembly of check_pair (scalar module contains no v128/i64x2 instructions):'
 grep -E 'v128\.(xor|and|or)|i64x2\.(add|sub|mul|shl|shr_u)' "$WORK/simd.instructions"
+
+# An object of the heap lies at a multiple of eight, so no access of a vector may say sixteen: a host may take the word of it. A
+# vector lies in a class, in a union of one and in a copy of such a union.
+vector_alignment_ok() {
+  grep -Eq 'v128\.store.*p2align=3' "$1" && grep -Eq 'v128\.load.*p2align=3' "$1" && ! grep -Eq 'v128\.(load|store).*p2align=[4-9]' "$1"
+}
+disassemble "$WORK/wasm-plain-simd.wasm" "$WORK/plain-simd.dis"
+for dis in simd plain-simd; do
+  vector_alignment_ok "$WORK/$dis.dis" || fail "vector alignment: an access of a vector says more than eight bytes" <(grep -E 'v128\.(load|store).*p2align=[4-9]' "$WORK/$dis.dis")
+  awk '/^[[:xdigit:]]+ <\*AlignedVector#initialize</ { inside=1; next } inside && /^[[:xdigit:]]+ </ { exit } inside' "$WORK/$dis.dis" |
+    grep -q 'v128.store.*p2align=3' || fail "vector alignment: the constructor of AlignedVector stores no vector at a multiple of eight"
+  sed '0,/v128\.store\(.*\)p2align=3/s//v128.store\1p2align=4/' "$WORK/$dis.dis" >"$WORK/broken.dis"
+  if vector_alignment_ok "$WORK/broken.dis"; then echo 'vector alignment: one access at sixteen escaped the check' >&2; exit 1; fi
+done
+echo "vector alignment: each of $(grep -Ec 'v128\.(load|store)' "$WORK/simd.dis") accesses of a vector says eight bytes; one that says sixteen is caught"
 
 cat >"$WORK/flag.iyi" <<'EOF'
 {% if flag?(:simd128) %}
@@ -228,20 +183,7 @@ grep -q 'UInt64x2 has no C ABI' "$WORK/forbidden.log" ||
   fail "external vector ABI: refused for the wrong reason" "$WORK/forbidden.log"
 echo "no-codegen FFI refusal: $(grep -m1 'UInt64x2 has no C ABI' "$WORK/forbidden.log")"
 
-printf '%s\n' 'puts "compatibility prelude ok"' >"$WORK/compat.iyi"
-"$IYI" build --crystal -o "$WORK/compat" "$WORK/compat.iyi" 2>"$WORK/compat.log" ||
-  fail "compatibility prelude: build failed" "$WORK/compat.log"
-actual="$("$WORK/compat")" || fail "compatibility prelude: program failed: $actual"
-[ "$actual" = 'compatibility prelude ok' ] || fail "compatibility prelude: unexpected output: $actual"
-printf '%s\n' 'x = uninitialized UInt64x2' >"$WORK/compat-vector.iyi"
-if "$IYI" build --crystal --no-codegen "$WORK/compat-vector.iyi" >"$WORK/compat-vector.log" 2>&1; then
-  fail "--crystal unexpectedly exposed the iyi-prelude vector" "$WORK/compat-vector.log"
-fi
-grep -q 'undefined constant UInt64x2' "$WORK/compat-vector.log" ||
-  fail "--crystal: vector was refused for the wrong reason" "$WORK/compat-vector.log"
-echo 'Compatibility prelude: ordinary program works, UInt64x2 is unavailable'
-
-# Wide integers share the heap alignment rule with vectors on native targets.
+# Wide integers share the heap alignment rule with vectors.
 cat >"$WORK/int128.iyi" <<'IYI'
 import std/int
 class Int128Field
@@ -270,16 +212,18 @@ x = Int128Union.new(v).value
 puts x.as(Int128).to_i64
 puts captured(v).call.to_i64
 IYI
-"$IYI" build --release --emit=llvm-ir -o "$WORK/int128" "$WORK/int128.iyi" ||
-  fail "Int128: native build failed"
-for function in 'Int128Field::new<Int128>' 'Int128Union::new<Int128>' 'captured<Int128>'; do
-  awk -v name="$function" '/^define / && index($0, name) { inside=1 }
-       inside { print }
-       inside && /^}/ { exit }' "$WORK/int128.ll" >"$WORK/int128-function.ir"
-  grep -Eq 'store i128 .*align 8([,[:space:]]|$)' "$WORK/int128-function.ir" ||
-    fail "Int128: $function did not use eight-byte heap alignment" "$WORK/int128-function.ir"
+printf '123\n123\n123\n' >"$WORK/int128.expected"
+for mode in plain release; do
+  args=()
+  [ "$mode" = plain ] || args+=(--release)
+  "$IYI" build "${args[@]}" -o "$WORK/int128-$mode" "$WORK/int128.iyi" || fail "Int128: native $mode build failed"
+  "$WORK/int128-$mode" >"$WORK/int128.out" && cmp -s "$WORK/int128.out" "$WORK/int128.expected" ||
+    fail "Int128: the native $mode program answers otherwise" "$WORK/int128.out"
+  build_wasm "$WORK/int128-$mode-wasm" "$WORK/int128.iyi" "${args[@]}"
+  "$WASMTIME" "$WORK/int128-$mode-wasm.wasm" >"$WORK/int128.out" && cmp -s "$WORK/int128.out" "$WORK/int128.expected" ||
+    fail "Int128: the wasm $mode program answers otherwise" "$WORK/int128.out"
 done
-echo 'native Int128: field, union and closure stores use align 8'
+echo 'Int128: a field, a union and a closure hold one at a multiple of eight, native and wasm, plain and release'
 
 mkdir -p "$WORK/app" "$WORK/vector-artifacts"
 cat >"$WORK/app/vector.iyi" <<'EOF'

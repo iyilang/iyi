@@ -28,8 +28,7 @@ differs@windows	read-only: a cache below it
 differs@windows	busy: clean while a program runs
 # Windows: CON.exe is a name as any other on Windows 11
 differs@windows	spelled: build -o CON hello.iyi
-# Windows: no daemon in the package; hosted ends a source that is typed with 259
-differs@windows	console: help
+# Windows: hosted ends a source that is typed with 259
 differs@windows	console: a source typed
 # macOS: hosted leaves no line tables beside a program built with a temporary directory of these names
 differs@darwin	home: a temporary directory with a space

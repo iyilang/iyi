@@ -118,6 +118,7 @@ native_source_exercise 5963
 native_speed_exercise 11
 native_stream_exercise 6156
 native_wasm_exercise 5955
+native_wasm_link_exercise 1500
 native_whole_program_exercise 7517
 native_win64_codegen_exercise 879
 native_win64_eh_exercise 861
@@ -138,7 +139,6 @@ selfhost_command_exercise 7129
 selfhost_compile_2_exercise 6156
 selfhost_compile_3_exercise 6157
 selfhost_compile_exercise 6157
-selfhost_daemon_exercise 6367
 selfhost_default_values_exercise 6547
 selfhost_diagnostic_total_exercise 2975
 selfhost_enum_primitive_exercise 7281

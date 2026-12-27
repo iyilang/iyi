@@ -26,7 +26,7 @@ class DwLine
   OPCODE = 13
 end
 
-def put_uleb(w : SectionWriter, value : Int64) : Nil
+pub def put_uleb(w : SectionWriter, value : Int64) : Nil
   v = value
   while true
     byte = (v & 127_i64).to_i32
@@ -39,7 +39,7 @@ def put_uleb(w : SectionWriter, value : Int64) : Nil
   end
 end
 
-def put_sleb(w : SectionWriter, value : Int64) : Nil
+pub def put_sleb(w : SectionWriter, value : Int64) : Nil
   v = value
   while true
     byte = (v & 127_i64).to_i32
@@ -53,7 +53,7 @@ def put_sleb(w : SectionWriter, value : Int64) : Nil
   end
 end
 
-def put_string(w : SectionWriter, text : String) : Nil
+pub def put_string(w : SectionWriter, text : String) : Nil
   i = 0
   while i < text.bytesize
     w.put_le(text.byte_at(i).to_i64, 1)
@@ -63,7 +63,7 @@ def put_string(w : SectionWriter, text : String) : Nil
 end
 
 # Writes `value` at `at` in the section's bytes, over what is there.
-def patch32(w : SectionWriter, at : Int64, value : Int64) : Nil
+pub def patch32(w : SectionWriter, at : Int64, value : Int64) : Nil
   i = 0
   while i < 4
     w.bytes[(at + i.to_i64).to_i32] = ((value >> (i * 8)) & 255_i64).to_u8
@@ -72,7 +72,7 @@ def patch32(w : SectionWriter, at : Int64, value : Int64) : Nil
 end
 
 # A section symbol for the section about to be added at index `index`, so a relocation in another section can name it.
-def section_symbol(obj : ObjectFile, name : String, index : Int32) : Int32
+pub def section_symbol(obj : ObjectFile, name : String, index : Int32) : Int32
   obj.symbols << Symbol.new(name, SymbolKind::Section, SymbolBinding::Local, index, 0_i64)
   obj.symbols.size - 1
 end
@@ -203,20 +203,24 @@ end
 
 # The line table's program for one function: its sequence of rows, each at the first byte of a call. The sequence starts
 # at `address` when the function's place is known (a linked image's), else at the function's symbol, by a relocation.
-def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : Array(Int32), rows : Array(LineRow), address : Int64?) : Nil
+# Here and below an address has `width` bytes.
+def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : Array(Int32), rows : Array(LineRow), address : Int64?, width : Int32) : Nil
   w.put_le(0_i64, 1) # DW_LNE_set_address
-  put_uleb(w, 9_i64)
+  put_uleb(w, 1_i64 + width.to_i64)
   w.put_le(2_i64, 1)
   if known = address
-    w.put_le(known, 8)
+    w.put_le(known, width)
   else
-    w.reloc(RelocKind::Abs64, func.symbol, 0_i64)
-    w.put_le(0_i64, 8)
+    w.reloc(width == 4 ? RelocKind::Abs32 : RelocKind::Abs64, func.symbol, 0_i64)
+    w.put_le(0_i64, width)
   end
   addr = 0_i64
   file = 1
   line = 1
   column = 0
+  stop = true
+  frame = func.frame
+  begins = frame ? frame.begins : 0
   rows.each do |row|
     number = numbers[row.file]
     if number != file
@@ -228,6 +232,14 @@ def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : A
       w.put_le(5_i64, 1) # DW_LNS_set_column
       put_uleb(w, row.column.to_i64)
       column = row.column
+    end
+    if row.stop != stop
+      w.put_le(6_i64, 1) # DW_LNS_negate_stmt
+      stop = row.stop
+    end
+    if begins > 0 && row.offset == begins
+      w.put_le(10_i64, 1) # DW_LNS_set_prologue_end
+      begins = 0
     end
     advance = row.offset.to_i64 - addr
     delta = row.line - line
@@ -259,8 +271,8 @@ end
 # The line table of `funcs` as one unit: its header with the files its rows name (`files` is the file table they index),
 # then a sequence for each function that has rows. A function's size is `sizes[k]` and, for an image whose functions
 # have their places, its address is `addresses[k]`; with no addresses each sequence starts at its function's symbol by
-# a relocation, in the object that holds them.
-pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files : Array(String), sizes : Array(Int64), addresses : Array(Int64)?) : Nil
+# a relocation, in the object that holds them. Returns the number each of `files` has in the table, 0 for one no row names.
+pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files : Array(String), sizes : Array(Int64), addresses : Array(Int64)?, width : Int32 = 8) : Array(Int32)
   # The file table of the line program: a file is numbered the first time a row names it, from 1, and its directory
   # likewise.
   numbers = Array(Int32).new(files.size, 0)
@@ -269,11 +281,18 @@ pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files :
   dir_of = [] of Int32
   names = [] of String
   funcs.each do |func|
-    func.rows.each do |row|
-      next if numbers[row.file] != 0
-      order << row.file
-      numbers[row.file] = order.size
-      split = split_path(files[row.file])
+    # With a debugger to tell, the files its functions, variables and calls are in too.
+    named = func.rows.map { |row| row.file }
+    if frame = func.frame
+      named << frame.file
+      frame.body.variables.each { |variable| named << variable.file if variable.file >= 0 }
+      frame.body.inlined.each_value { |inlined| named << inlined.place.file }
+    end
+    named.each do |held|
+      next if numbers[held] != 0
+      order << held
+      numbers[held] = order.size
+      split = split_path(files[held])
       at = dirs.index(split[0])
       if at.nil?
         dirs << split[0]
@@ -308,19 +327,20 @@ pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files :
   patch32(line, start + 6_i64, line.offset - start - 10_i64)
   funcs.each_with_index do |func, at|
     next if func.rows.empty?
-    line_sequence(line, func, sizes[at], numbers, func.rows, addresses ? addresses.as(Array(Int64))[at] : nil)
+    line_sequence(line, func, sizes[at], numbers, func.rows, addresses ? addresses.as(Array(Int64))[at] : nil, width)
   end
   patch32(line, start, line.offset - start - 4_i64)
+  numbers
 end
 
 # `.debug_line`, `.debug_abbrev`, `.debug_str` and `.debug_info`. `files` is the module's file table, which a row's
 # file indexes; a function's size is its symbol's. Appends the four sections to `obj`.
-pub def add_debug_tables(obj : ObjectFile, files : Array(String)) : Nil
+pub def add_debug_tables(obj : ObjectFile, files : Array(String), width : Int32 = 8) : Nil
   return if obj.debug_funcs.empty?
   sizes = [] of Int64
   obj.debug_funcs.each { |func| sizes << obj.symbols[func.symbol].size }
   line = SectionWriter.new
-  build_line_table(line, obj.debug_funcs, files, sizes, nil)
+  build_line_table(line, obj.debug_funcs, files, sizes, nil, width)
 
   # The abbreviations: 1 a compile unit with children (its line table), 2 a subprogram (name, low pc, length).
   abbrev = SectionWriter.new
@@ -358,7 +378,7 @@ pub def add_debug_tables(obj : ObjectFile, files : Array(String)) : Nil
   info.put_le(4_i64, 2) # version
   info.reloc(RelocKind::Abs32, abbrev_symbol, 0_i64)
   info.put_le(0_i64, 4)
-  info.put_le(8_i64, 1) # address size
+  info.put_le(width.to_i64, 1) # address size
   put_uleb(info, 1_i64)
   info.reloc(RelocKind::Abs32, line_symbol, 0_i64)
   info.put_le(0_i64, 4)
@@ -373,8 +393,8 @@ pub def add_debug_tables(obj : ObjectFile, files : Array(String)) : Nil
     put_uleb(info, 2_i64)
     info.reloc(RelocKind::Abs32, str_symbol, at.as(Int64))
     info.put_le(0_i64, 4)
-    info.reloc(RelocKind::Abs64, func.symbol, 0_i64)
-    info.put_le(0_i64, 8)
+    info.reloc(width == 4 ? RelocKind::Abs32 : RelocKind::Abs64, func.symbol, 0_i64)
+    info.put_le(0_i64, width)
     info.put_le(obj.symbols[func.symbol].size, 4)
   end
   info.put_le(0_i64, 1) # the end of the unit's children
@@ -427,7 +447,7 @@ pub def macho_dwarf_file(line : Array(UInt8)) : Bytes
 end
 
 # `text` in a field of `width` bytes, NUL-padded.
-def put_fixed(w : SectionWriter, text : String, width : Int32) : Nil
+pub def put_fixed(w : SectionWriter, text : String, width : Int32) : Nil
   i = 0
   while i < width
     w.put_le(i < text.bytesize ? text.byte_at(i).to_i64 : 0_i64, 1)

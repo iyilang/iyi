@@ -24,6 +24,7 @@ import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Arg, Asm, Assign, Call, ClassDef, Def, ModuleDef, PointerOf, ProcLiteral, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/collector_growth::{settle_growth}
+import compiler/ir/debug::{DebugBody}
 import compiler/ir/function::{Function, Linkage}
 import compiler/ir/inst::{Attribute, Block, CallConv}
 import compiler/ir/types::{IrType}
@@ -35,12 +36,14 @@ import compiler/lower/c_abi::{CSignature}
 import compiler/lower/c_call::{c_parameter, c_returned}
 import compiler/lower/c_proc::{proc_from_c, proc_function_for_c}
 import compiler/lower/context::{BodyVisit, DefFun, Lowerer, LowerContext, LowerSavedState, LowerVar, LowerVars}
+import compiler/lower/debug::{describe_result, describe_variables}
+import compiler/foundation/location::{Location}
 import compiler/lower/locals::{preallocate_locals}
 import compiler/lower/closure::{allocate_closure, closure_self_type, setup_closure_vars}
 import compiler/semantic/closures::{ClosureFacts, ClosureFrame}
 import compiler/lower/pending::{refuse_port}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, unique_global_name, describe_function, set_debug_location}
+import compiler/lower/helpers::{load_aligned, settle_pending_invokes, store_aligned, unique_global_name, describe_function, set_debug_location, set_debug_place}
 import compiler/lower/instance_var::{self_by_pointer?}
 import compiler/lower/typer::{passed_by_value?}
 import compiler/lower/preempt::{chaos?, hand_over, preempt_fun, preempt_on?, preemptible?, runtime_copy?, runtime_def?}
@@ -435,7 +438,7 @@ end
 # back afterwards (hosted `old_position`, `old_alloca_block`, `old_needs_value`).
 # A `fun` (*external*, hosted External) never checks for preemption; a `$runtime` copy (*runtime_copy*) neither, and the
 # library defs it calls are copies too (hosted fun.cr:329-330).
-pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil, runtime_copy : Bool = false, external : Bool = false, signature : CSignature? = nil) : Function
+pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type?, arg_types : Array(Type), fn_type : IrType, ret_ir : IrType, ret : Type, class_owner : Type? = nil, closure_source : LowerContext? = nil, runtime_copy : Bool = false, external : Bool = false, signature : CSignature? = nil, naked : Bool = false) : Function
   settle_growth
   fn = declared_or_defined_fun(low, name, fn_type)
   low.emitting[name] = true
@@ -519,6 +522,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   low.new_entry_block
   # Hosted fun.cr:468-471: the def is named in the debug tables at its own place, and its code is at it.
   describe_function(low, fn, target.name, target.location)
+  fn.debug = nil if naked # its body is its asm alone
   set_debug_location(low, target)
   # Hosted fun.cr:489-492: a function that checks at its back-edges, for the recursion pass (preempt.iyi
   # `recursive_functions`). Asking for the slow half names the word, as the hosted call does here.
@@ -588,7 +592,7 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
       param = proc_from_c(low, arg_type, param) if arg_type.is_a?(ProcInstanceType)
     end
     raise "BUG: argument #{arg.name} of #{name} has no parameter" if param.nil?
-    create_local_copy_of_arg(low, arg.name, arg_type, param, assigned.includes?(arg.name))
+    create_local_copy_of_arg(low, arg.name, arg_type, param, assigned.includes?(arg.name), arg.location)
     i += 1
   end
   # A captured block is the last parameter (hosted fun.cr:626-629, 912-928).
@@ -600,9 +604,17 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
     param = fn.param(first + target.args.size)
     create_local_copy_of_arg(low, block_arg.as(Arg).name, block_type.as(Type), param, assigned.includes?(block_arg.as(Arg).name))
   end
+  if fn.debug
+    describe_variables(low, low.current_context.vars, 0, arguments: params)
+    describe_result(low, ret)
+    # The body's places are other objects, though a macro's whole def is at one place.
+    fn.debug.as(DebugBody).entry = low.builder.debug_loc
+    low.builder.set_debug_loc(nil)
+  end
 
   low.needs_value = true
   visit_node(low, target.body)
+  set_debug_place(low, target.end_location) if fn.debug
   codegen_fun_return(low, ret_ir, target.body)
   low.finish_main_function
   low.leave_main(saved)
@@ -841,7 +853,7 @@ end
 # The hosted `create_local_copy_of_arg` (fun.cr:945-1043) for a def parameter: allocates a local
 # slot and copies the parameter into it when assigned inside the body or passed by value (or widened
 # into a variable union); otherwise reads the parameter directly (`already_loaded = true`).
-pub def create_local_copy_of_arg(low : Lowerer, name : String, arg_type : Type, param : Value, assigned_to : Bool) : Nil
+pub def create_local_copy_of_arg(low : Lowerer, name : String, arg_type : Type, param : Value, assigned_to : Bool, place : Location? = nil) : Nil
   return if name == "_"
   var_type = arg_type
   if vu = low.current_context.var_unions
@@ -866,7 +878,7 @@ pub def create_local_copy_of_arg(low : Lowerer, name : String, arg_type : Type, 
   needs_copy = assigned_to || var_type.full_name != arg_type.full_name
   if needs_copy
     pointer = low.alloca(low.typer.llvm_type(var_type), name)
-    low.current_context.vars[name] = LowerVar.new(pointer, var_type, false)
+    low.current_context.vars[name] = LowerVar.new(pointer, var_type, false, place)
     val = param
     if passed_by_value?(arg_type) && !in_memory
       pointer2 = low.alloca(low.typer.llvm_type(arg_type), "")
@@ -894,8 +906,8 @@ pub def create_local_copy_of_arg(low : Lowerer, name : String, arg_type : Type, 
     else
       store_aligned(low, param, pointer)
     end
-    low.current_context.vars[name] = LowerVar.new(pointer, var_type, false)
+    low.current_context.vars[name] = LowerVar.new(pointer, var_type, false, place)
     return
   end
-  low.current_context.vars[name] = LowerVar.new(param, var_type, true)
+  low.current_context.vars[name] = LowerVar.new(param, var_type, true, place)
 end

@@ -3798,7 +3798,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_metaclass_proc_union || status=1
   prove_mutation "a proc is upcast to another proc type as it is" \
     "$REPO/src/compiler/lower/cast.iyi" \
-    '  return value if t.is_a?(ProcInstanceType) && f.is_a?(ProcInstanceType)' '  nil' -- \
+    '  return proc_as(low, value, f, t) if t.is_a?(ProcInstanceType) && f.is_a?(ProcInstanceType)' '  nil' -- \
     closure_run_mutation_check pipeline_metaclass_proc_union || status=1
   prove_mutation "a dispatch arm on a plain metaclass is a class method call" \
     "$REPO/src/compiler/lower/call.iyi" \
@@ -6112,8 +6112,8 @@ prelude_mutation_no_binds() {
 }
 # Fixtures whose hosted output is undefined behaviour (hosted frees what a ReferenceStorage field's object points at): the
 # port is memory-safe, so each prints bench/fixtures/NAME.expected, never hosted's output.
-# pipeline_large_static_array ends hosted with signal 11.
-EXPECTED_RUNS="pipeline_reference_storage_holder pipeline_large_static_array"
+# pipeline_large_static_array and pipeline_proc_large_result end hosted with signal 11.
+EXPECTED_RUNS="pipeline_reference_storage_holder pipeline_large_static_array pipeline_proc_large_result"
 # expected_run TOOL FIXTURE: 0 when TOOL's executable of FIXTURE exits 0 printing bench/fixtures/FIXTURE.expected; 1 when TOOL
 # refuses it by name, its executable ends by a signal or prints otherwise; 2 when either fails another way.
 expected_run() {
@@ -7551,6 +7551,14 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage?' \
     '    if field_type.is_a?(GenericClassInstanceType) && field_type.as(GenericClassInstanceType).reference_storage? && false' \
     -- expected_mutation pipeline_reference_storage_holder || status=1
+  prove_mutation "a proc of a large struct is called as one of no result" "$REPO/src/compiler/lower/proc_cast.iyi" \
+    '  return false if low.typer.passed_indirectly?(from.return_type) || low.typer.passed_indirectly?(to.return_type) # result-in-memory-nobody-gave' \
+    '  return true if low.typer.passed_indirectly?(from.return_type) || low.typer.passed_indirectly?(to.return_type) # result-in-memory-nobody-gave' \
+    -- expected_mutation pipeline_proc_large_result || status=1
+  prove_mutation "a proc of a large struct kept in a union is that of no result it is not" "$REPO/src/compiler/lower/cast.iyi" \
+    '      return store_in_union(low, target, pointer, held, proc_as(low, to_rhs(low, value, value_type), value_type, held))' \
+    '      return store_in_union(low, target, pointer, held, to_rhs(low, value, value_type))' \
+    -- expected_mutation pipeline_proc_large_result || status=1
   prove_mutation "the value a program ends with is made and returned" "$REPO/src/compiler/lower/lower.iyi" \
     '  valueless = typer.passed_indirectly?(program_type) && typer.moved_whole?(typer.llvm_type(program_type))' \
     '  valueless = false' \

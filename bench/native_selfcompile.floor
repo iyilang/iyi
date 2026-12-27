@@ -23,7 +23,6 @@ src/compiler/command/clean.iyi verify
 src/compiler/command/context.iyi verify
 src/compiler/command/coverage_report.iyi verify
 src/compiler/command/cursor.iyi verify
-src/compiler/command/daemon.iyi verify
 src/compiler/command/dependencies.iyi verify
 src/compiler/command/diagnostic.iyi verify
 src/compiler/command/doc.iyi verify
@@ -37,7 +36,6 @@ src/compiler/command/format.iyi verify
 src/compiler/command/front.iyi verify
 src/compiler/command/get.iyi verify
 src/compiler/command/hierarchy.iyi verify
-src/compiler/command/hosted.iyi verify
 src/compiler/command/impact.iyi verify
 src/compiler/command/imports.iyi verify
 src/compiler/command/init.iyi verify
@@ -47,6 +45,7 @@ src/compiler/command/mod_commands.iyi verify
 src/compiler/command/path_filter.iyi verify
 src/compiler/command/receipts.iyi verify
 src/compiler/command/release.iyi verify
+src/compiler/command/removed.iyi verify
 src/compiler/command/source_tools.iyi verify
 src/compiler/command/surface.iyi verify
 src/compiler/command/surface_build.iyi verify
@@ -207,6 +206,9 @@ src/compiler/mod/sumdb.iyi verify
 src/compiler/mod/zip.iyi verify
 src/compiler/native/aarch64/abi.iyi verify
 src/compiler/native/aarch64/asm.iyi verify
+src/compiler/native/aarch64/asm_general.iyi verify
+src/compiler/native/aarch64/asm_operand.iyi verify
+src/compiler/native/aarch64/asm_vector.iyi verify
 src/compiler/native/aarch64/encode.iyi verify
 src/compiler/native/aarch64/fold.iyi verify
 src/compiler/native/aarch64/isel.iyi verify
@@ -215,6 +217,7 @@ src/compiler/native/aarch64/peephole.iyi verify
 src/compiler/native/aarch64/regs.iyi verify
 src/compiler/native/amd64/abi.iyi verify
 src/compiler/native/amd64/asm.iyi verify
+src/compiler/native/amd64/asm_table.iyi verify
 src/compiler/native/amd64/encode.iyi verify
 src/compiler/native/amd64/encode_fn.iyi verify
 src/compiler/native/amd64/isel.iyi verify
@@ -225,6 +228,7 @@ src/compiler/native/amd64/win64.iyi verify
 src/compiler/native/amd64/win64_eh.iyi verify
 src/compiler/native/asm/constraints.iyi verify
 src/compiler/native/asm/inventory.iyi verify
+src/compiler/native/asm/rows.iyi verify
 src/compiler/native/const_expr.iyi verify
 src/compiler/native/driver.iyi verify
 src/compiler/native/emit.iyi verify
@@ -267,7 +271,6 @@ src/compiler/native/rt/start_windows_amd64_text.iyi verify
 src/compiler/native/target.iyi verify
 src/compiler/native/targets.iyi verify
 src/compiler/native/thread_locals.iyi verify
-src/compiler/native/wasm/codegen.iyi verify
 src/compiler/native/wasm/leb.iyi declarations
 src/compiler/native/wasm/module.iyi verify
 src/compiler/parse_ahead.iyi verify

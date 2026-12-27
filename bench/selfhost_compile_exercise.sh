@@ -7743,8 +7743,8 @@ mutate_compiler_source "a number a pointer's instruction takes keeps its own wid
   -- check_port_fn pointer_numbers_port
 mutate_compiler_source "a realloc of untyped memory asks the size of a void" \
   "$REPO/src/compiler/lower/primitives.iyi" \
-  '  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_embedded_type(elem)))' \
-  '  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_type(elem)))' \
+  '  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_embedded_type(elem), count.type))' \
+  '  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_type(elem), count.type))' \
   -- check_port_fn pointer_numbers_port
 mutate_compiler_source "a narrow offset is taken with its top bit as a sign" \
   "$REPO/src/compiler/lower/primitives.iyi" \

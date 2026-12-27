@@ -1,0 +1,18 @@
+; iyi-ir 1
+module "overflow_host"
+target triple = "wasm32-unknown-unknown"
+target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+
+; As overflow_wasi.ir, by the functions the host of a freestanding program gives it (src/iyi/wasm/iyi.mjs).
+
+declare void @iyi_wasm_overflow_exit(i32) ["wasm-import-module"="iyi", "wasm-import-name"="exit"]
+declare i32 @iyi_wasm_overflow_write(i32, ptr, i32) ["wasm-import-module"="iyi", "wasm-import-name"="write"]
+
+@iyi_wasm_overflow_text = internal constant [88 x i8] c"iyi: panic: stack overflow: the stack ran out, which is infinite or very deep recursion\0A"
+
+define void @__iyi_wasm_stack_overflow() {
+entry:
+  %done = call i32 (i32, ptr, i32) @iyi_wasm_overflow_write(i32 2, ptr @iyi_wasm_overflow_text, i32 88)
+  call void (i32) @iyi_wasm_overflow_exit(i32 1)
+  unreachable
+}

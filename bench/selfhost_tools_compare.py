@@ -4,11 +4,11 @@ one fixture tree, and compares what a person or a script can see: the exit statu
 
   selfhost_tools_compare.py --hosted DIR --port DIR --work DIR [--floor FILE] [--only NAME]... [-j N] [-v] [-o TSV]
 
-DIR is an install: DIR/bin/iyi and DIR/share/iyi/src. The floor names each case that is not the same, `hosted` (the port leaves
-it to iyi-hosted by name) or `differs`, `@windows` or `@darwin` behind it where one system alone has it so (`same@windows`: every
-other); every case that is not there is the same. A case below its line fails, and so does one above it: the
-line is taken out in the commit that raises it. --only runs the cases of those names and takes no floor: each must be the same.
---handed runs the floor's `hosted` cases alone, for a port with iyi-hosted beside it: each must be the same.
+DIR is an install: DIR/bin/iyi and DIR/share/iyi/src. The floor names each case that is not the same, `removed` (the port says
+that 0.23.0 removed what the line asks for; bench/lib/selfhost_removed.py holds each sentence) or `differs`, `@windows` or
+`@darwin` behind it where one system alone has it so (`same@windows`: every other); every case that is not there is the same.
+A case below its line fails, and so does one above it: the line is taken out in the commit that raises it. --only runs the
+cases of those names and takes no floor: each must be the same.
 """
 import argparse
 import difflib
@@ -22,6 +22,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import selfhost_gone  # noqa: E402
 import selfhost_tools_cases  # noqa: E402
 
 CASES, TREE = selfhost_tools_cases.CASES, selfhost_tools_cases.TREE
@@ -31,7 +32,7 @@ EXE = ".exe" if WINDOWS else ""
 HOST = "windows" if WINDOWS else sys.platform
 # What `iyi foo` runs when there is an `iyi-foo` on PATH: a program, which Windows wants.
 EXTENSION = 'puts "ext #{Program.args.join(" ")}"\nputs (Program.env("IYI_EXEC_PATH") || "").split("inst").last[1, 9]\nexit(4)\n'
-RANK = {"hosted": 0, "differs": 1, "same": 2}
+RANK = {"removed": 0, "differs": 1, "same": 2}
 SHELL = next((path for path in ("C:/Program Files/Git/bin/bash.exe", "/bin/sh") if os.path.exists(path)), "sh")
 
 
@@ -160,11 +161,10 @@ def run_case(index, who, inst, case, options):
         text = re.sub(r"ld: warning: object file .* was built for newer .*\n", "", text)
         # The linker hosted finds on this machine and asks the C compiler driver for.
         text = re.sub(r" -fuse-ld=\w+", "", text)
-        # What the port says of --debug: who builds such a program, in its help and as it hands the line over.
-        text = text.replace("Add full symbolic debug info (iyi-hosted builds it)", "Add full symbolic debug info")
-        text = re.sub(r"Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug\..*\n", "", text)
-        # The commit, the date and whether the build was a release's are the build's own.
-        text = re.sub(r"(built on \S+ [\w.-]+)( \[\w+\])?( \([\d-]+\))?\)", r"\1)", text)
+        if who == "H" and "\nUsage: iyi" in "\n" + text:
+            text = selfhost_gone.without(text)
+        # What it was built on, the commit and the date are the build's own.
+        text = re.sub(r"(?m)^(iyi \d+\.\d+\.\d+[\w.-]*) \(.*\)$", r"\1", text)
         # The default triple's vendor is the LLVM build's.
         text = text.replace("x86_64-pc-linux-gnu", "x86_64-unknown-linux-gnu")
         return text.replace("\n\nThe compiler was not built in release mode.", "")
@@ -203,8 +203,8 @@ def run_case(index, who, inst, case, options):
 def verdict(hosted, port):
     if hosted == port:
         return "same"
-    if "iyi-hosted, the one built on Crystal" in port:
-        return "hosted"
+    if re.search(r"removed (?:on Windows )?in 0\.23\.0|is no \.iyi file, and iyi builds no other since 0\.23\.0", port):
+        return "removed"
     return "differs"
 
 
@@ -215,7 +215,6 @@ def main():
     parser.add_argument("--work", required=True)
     parser.add_argument("--floor")
     parser.add_argument("--only", action="append", default=[])
-    parser.add_argument("--handed", action="store_true")
     parser.add_argument("--match", nargs="+", default=[], help="the cases whose name holds this text, for work by hand")
     parser.add_argument("-j", type=int, default=2)
     parser.add_argument("-n", type=int, default=20, help="lines of a difference to show")
@@ -262,22 +261,19 @@ def main():
             held, _, host = held.partition("@")
             if host and host != HOST:
                 continue
-            if held not in ("hosted", "differs") + (("same",) if host else ()) or case not in names:
-                sys.exit(f"  FAILED: {options.floor}:{number}: `hosted` or `differs`, a tab and the name of a case: {line.rstrip()!r}")
+            if held not in ("removed", "differs") + (("same",) if host else ()) or case not in names:
+                sys.exit(f"  FAILED: {options.floor}:{number}: `removed` or `differs`, a tab and the name of a case: {line.rstrip()!r}")
             floor[case] = held
 
     chosen = [(index, case) for index, case in enumerate(CASES)
               if (not options.only or names[index] in options.only)
-              and (not options.handed or floor.get(names[index]) == "hosted")
               and (not options.match or any(text in names[index] for text in options.match))]
 
     def both(item):
         index, case = item
         return index, run_case(index, "H", hosted, case, options), run_case(index, "P", port, case, options)
 
-    if options.handed:
-        floor = {}
-    counts = {"same": 0, "differs": 0, "hosted": 0}
+    counts = {"same": 0, "differs": 0, "removed": 0}
     rows, bad = [], 0
     with ThreadPoolExecutor(options.j) as pool:
         for index, one, other in pool.map(both, chosen):
@@ -300,7 +296,7 @@ def main():
                 for line in diff[2:2 + options.n]:
                     print("      " + line[:240])
             sys.stdout.flush()
-    print(f"  {counts['same']} same, {counts['differs']} differ, {counts['hosted']} left to iyi-hosted, of {len(chosen)}")
+    print(f"  {counts['same']} same, {counts['differs']} differ, {counts['removed']} removed in 0.23.0, of {len(chosen)}")
     shutil.rmtree(os.path.join(options.work, "w"), ignore_errors=True)
     if options.o:
         with open(options.o, "w", encoding="utf-8") as out:

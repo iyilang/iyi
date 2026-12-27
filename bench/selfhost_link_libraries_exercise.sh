@@ -199,7 +199,7 @@ case_flags() { same "a library in ldflags" flags "$WITH_LIBS" --; }
 case_system() { same "a system function the own linker does not know" system --; }
 case_lines() { same "the lines of a panic's frames" lines "$WITH_LIBS" --; }
 # Each compiler builds over what the other one left under the same name, and the program that comes out is its own, with
-# its lines: a refusal of the self-hosted compiler sends the user to `iyi-hosted build`.
+# its lines: a person who updates from 0.22.0 has the hosted compiler's programs and caches.
 case_over() {
   local name who compiler
   for name in over lines; do
@@ -309,13 +309,10 @@ case_missing() { refused "a library that is nowhere" missing "the program links 
 case_no_linker() { refused "no linker" named "so the C compiler no-such-linker links it, which could not be started" "$WITH_LIBS" CC=no-such-linker --; }
 [ "$HOST_OS" != windows ] || case_no_linker() { refused "no linker" named "so no-such-linker links it, which could not be started: install the Visual Studio Build Tools" "$WITH_LIBS" CC=no-such-linker --; }
 case_command() {
-  local way
   refused "a command in ldflags" command "is refused" "$WITH_LIBS" -- || return
-  for way in 'pkg_config: "NAME"' 'iyi-hosted build'; do
-    grep -Fq "$way" "$WORK/out/own.txt" && continue
-    echo "decisive: the refusal of a command in ldflags does not name $way: $(cat "$WORK/out/own.txt")"
-    return 1
-  done
+  grep -Fq 'pkg_config: "NAME"' "$WORK/out/own.txt" && return
+  echo "decisive: the refusal of a command in ldflags does not name what does its work: $(cat "$WORK/out/own.txt")"
+  return 1
 }
 case_package_name() {
   [ "$HOST_OS" != windows ] || return 0

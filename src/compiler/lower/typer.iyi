@@ -43,8 +43,8 @@ pub def primitive_kind(type : Type) : String
 end
 
 private def named_kind(name : String) : String
-  # The longest of the names below has seven bytes; most classes asked about are none of them.
-  return "" if name.bytesize > 7
+  # The longest of the names below has eight bytes; most classes asked about are none of them.
+  return "" if name.bytesize > 8
   if name == "Int8" || name == "UInt8" || name == "Int16" || name == "UInt16" || name == "Int32" || name == "UInt32" || name == "Int64" || name == "UInt64" || name == "Int128" || name == "UInt128"
     return "int"
   end
@@ -60,6 +60,10 @@ private def named_kind(name : String) : String
   if name == "Symbol"
     return "symbol"
   end
+  # wasm32's two lanes, a value as a number is (hosted UInt64x2Type).
+  if name == "UInt64x2"
+    return "vector"
+  end
   ""
 end
 
@@ -70,7 +74,7 @@ pub def primitive_bytes(type : Type) : Int32
   return 2 if name == "Int16" || name == "UInt16"
   return 4 if name == "Char" || name == "Symbol" || name == "Float32" || name == "Int32" || name == "UInt32"
   return 8 if name == "Float64" || name == "Int64" || name == "UInt64"
-  return 16 if name == "Int128" || name == "UInt128"
+  return 16 if name == "Int128" || name == "UInt128" || name == "UInt64x2"
   raise "BUG: no byte size for builtin #{name}"
 end
 
@@ -260,6 +264,15 @@ pub class LowerTyper
     made
   end
 
+  # The IR type of a value of *type*, and the struct of its fields, where the program's lowering has asked for it already.
+  def known_type?(type : Type) : IrType?
+    @cache[type.full_name]?
+  end
+
+  def known_struct?(type : Type) : IrType?
+    @struct_cache[type.full_name]?
+  end
+
   # The hosted `llvm_embedded_type`: the type a value has as a field or an element.
   # A void or a noreturn is stored as one byte.
   def llvm_embedded_type(type : Type, wants_size : Bool = false) : IrType
@@ -332,6 +345,9 @@ pub class LowerTyper
     end
     if kind == "int"
       return @table.int(8 * primitive_bytes(type))
+    end
+    if kind == "vector"
+      return @table.vector_of(@table.int64, 2)
     end
     if kind == "float"
       return primitive_bytes(type) == 4 ? @table.float(32) : @table.float(64)
@@ -711,7 +727,7 @@ pub class LowerTyper
     named = @table.named_struct("closure_#{@closure_counter}")
     fields = [] of IrType
     vars.each do |v|
-      fields << llvm_type(v)
+      fields << llvm_embedded_type(v) # a variable whose value never comes has a place all the same
     end
     fields << @table.ptr if parent_present
     unless self_type.nil?
@@ -745,9 +761,10 @@ pub class LowerTyper
 
   # The hosted `needs_heap_align8?` (llvm_typer.cr): an arena object may start at an eight-byte
   # boundary, so an integer wider than 64 bits, or an aggregate holding one, is accessed at most
-  # eight-aligned. (The hosted rule also names a two-lane UInt64 vector; this IR has no vectors.)
+  # eight-aligned, and so is a vector.
   def needs_heap_align8?(t : IrType) : Bool
     return t.int_width > 64 if t.int?
+    return true if t.vector?
     return needs_heap_align8?(t.element_type) if t.array?
     t.struct_element_types.any? { |element| needs_heap_align8?(element) }
   end

@@ -20,6 +20,7 @@ import compiler/lower/program::{TypedProgram}
 import compiler/macros/runner::{MacroRunBuild, macro_cache_root}
 import compiler/native/code_cache::{CodeCache}
 import compiler/foundation/port_warnings::{PortWarnings}
+import compiler/platform/cpu_features::{CpuFeatures}
 import compiler/platform/target::{Target}
 import compiler/syntax/parser::{Parser}
 import std/digest::{SHA256}
@@ -89,7 +90,13 @@ pub class Analysis
     config.flags = opts.flags.dup
     config.flags << "debug" unless opts.debug == "none"
     config.flags << "static" if opts.static_link
+    if CpuFeatures.simd128?(opts.mattr, target.to_s)
+      config.flags << "simd128"
+      config.simd128 = true
+    end
+    config.strips_debug = opts.release && opts.debug == "default"
     config.debug_lines = opts.debug != "none"
+    config.debug_info = opts.debug == "all" && !opts.no_codegen
     # A refusal is told as the hosted compiler tells it: the place, the line and the sentence.
     config.tell_errors = true
     config.error_trace = opts.error_trace
@@ -112,10 +119,11 @@ pub class Analysis
   end
 
   # The file the code of the program's functions is kept in: one for each program, target and kind of build, which a `run`, a
-  # `test` and a `build` of it share. Nil without a cache directory, and for a compiler nothing names.
+  # `test` and a `build` of it share. Nil without a cache directory, for a compiler nothing names, and for `--debug`: where a
+  # function's variables stand is not kept with its code.
   private def self.code_cache(opts : CompilerOptions, target : Target) : String?
     root = macro_cache_root
-    return nil if root.nil? || opts.filenames.empty? || BuildInputs.compiler.nil? || Program.env("IYI_DISABLE_CODE_CACHE") == "1"
+    return nil if root.nil? || opts.filenames.empty? || opts.debug == "all" || BuildInputs.compiler.nil? || Program.env("IYI_DISABLE_CODE_CACHE") == "1"
     kind = "#{File.expand_path(opts.filenames[0])}\n#{target}\n#{opts.optimization_mode}\n#{opts.debug}\n#{opts.flags.join("\n")}"
     File.join(root, CodeCache::PREFIX + SHA256.hexdigest(kind))
   end

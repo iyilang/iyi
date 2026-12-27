@@ -54,7 +54,6 @@ src/compiler/command/clean.iyi 19
 src/compiler/command/context.iyi 94
 src/compiler/command/coverage_report.iyi 46
 src/compiler/command/cursor.iyi 151
-src/compiler/command/daemon.iyi 87
 src/compiler/command/dependencies.iyi 36
 src/compiler/command/diagnostic.iyi 31
 src/compiler/command/doc.iyi 84
@@ -70,7 +69,6 @@ src/compiler/command/format.iyi 61
 src/compiler/command/front.iyi 32
 src/compiler/command/get.iyi 41
 src/compiler/command/hierarchy.iyi 73
-src/compiler/command/hosted.iyi 25
 src/compiler/command/impact.iyi 51
 src/compiler/command/imports.iyi 28
 src/compiler/command/init.iyi 25
@@ -269,7 +267,11 @@ src/compiler/mod/sum.iyi 45
 src/compiler/mod/sumdb.iyi 149
 src/compiler/mod/zip.iyi 68
 src/compiler/native/aarch64/abi.iyi 10
-src/compiler/native/aarch64/asm.iyi 73
+# file shrank: the file holds 60 nodes and every one matches; this row was 73 while the file held more
+src/compiler/native/aarch64/asm.iyi 60
+src/compiler/native/aarch64/asm_general.iyi 28
+src/compiler/native/aarch64/asm_operand.iyi 47
+src/compiler/native/aarch64/asm_vector.iyi 43
 # file shrank: the file holds 56 nodes and every one matches; this row was 65 while the file held more
 src/compiler/native/aarch64/encode.iyi 58
 src/compiler/native/aarch64/fold.iyi 19
@@ -289,7 +291,7 @@ src/compiler/native/amd64/regs.iyi 39
 # file shrank: the file holds 36 nodes and every one matches; this row was 37 while the file held more
 src/compiler/native/amd64/win64.iyi 42
 src/compiler/native/amd64/win64_eh.iyi 59
-src/compiler/native/asm/constraints.iyi 25
+src/compiler/native/asm/constraints.iyi 26
 src/compiler/native/asm/inventory.iyi 75
 src/compiler/native/code_cache.iyi 190
 src/compiler/native/const_expr.iyi 22
@@ -339,7 +341,6 @@ src/compiler/native/rt/start_windows_amd64_text.iyi 4
 src/compiler/native/target.iyi 69
 src/compiler/native/targets.iyi 30
 src/compiler/native/thread_locals.iyi 13
-src/compiler/native/wasm/codegen.iyi 108
 src/compiler/native/wasm/leb.iyi 13
 src/compiler/native/wasm/module.iyi 67
 src/compiler/parse_ahead.iyi 85
@@ -447,7 +448,7 @@ src/compiler/tools/link_pe.iyi 30
 src/compiler/tools/mod.iyi 11
 # file shrank: the file holds 38 nodes and every one matches; this row was 39 while the file held more
 src/compiler/tools/native_amd64.iyi 38
-src/compiler/tools/native_asm.iyi 61
+src/compiler/tools/native_asm.iyi 64
 # file shrank: the file holds 58 nodes and every one matches; this row was 59 while the file held more
 src/compiler/tools/native_cg.iyi 62
 src/compiler/tools/obj_coff.iyi 37

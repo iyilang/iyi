@@ -57,10 +57,6 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
     (r"^scripts/", "generators that emit Crystal's stdlib tables"),
     # Drives the compatibility binary by the name a user types.
     (r"^spec/compiler-cli/", "compatibility binary's CLI specs"),
-    # `tool bind` runs under `crystal`, on Crystal source, against Crystal's
-    # library: it is how a shard is bound for an iyi consumer to import. The
-    # bench drives that binary and names it throughout.
-    (r"^bench/bind_speed\.py$", "a bench that drives the compatibility binary"),
     (r"^bench/spec_census\.py$", "compares examples against the original source names"),
     (r"^bench/spec_census\.ceiling$", "per-file paths include the compatibility binary's CLI specs"),
     # crystal-metric's port: each note beside a changed line says what the
@@ -72,7 +68,6 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
     (r"^NOTICE\.md$", "Crystal's copyright"),
     # The compatibility binary, shipped so `.cr` sources still build.
     (r"^bin/crystal", "the compatibility binary"),
-    (r"^samples/crystal/", "programs that exist to use Crystal's library"),
     # Upstream's manual pages, artwork, and editor integration keyed on
     # Crystal's own type names.
     (r"^doc/man/crystal", "upstream's manual pages"),
@@ -278,7 +273,13 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     (r"Crystal::(LLVM_VERSION|VERSION|DESCRIPTION|ABI)", "constants the bootstrap injects"),
     (r"Crystal\.format|\bmodule Crystal\b", "Crystal's own API, called or reopened"),
     (r"```crystal", "a fenced code block's language tag"),
-    (r"samples/crystal/", "programs that exist to use Crystal's library"),
+    # What a build and a package of iyi are without: the archives' jobs and gate and the makefile say so, and deny it.
+    (r"no Crystal and no LLVM|No Crystal and no LLVM|LLVM (?:and|or) Crystal", "a toolchain a build of iyi does not have"),
+    (r"TRIPWIRE_TOOLS=", "programs a build may not start"),
+    (r"Crystal sources are there", "files a package may not hold"),
+    # A switch 0.22.0 had, and the words help may not hold now.
+    (r"mcmodel\|crystal\||word for word in \(.Crystal", "a switch and words that are gone"),
+    (r"samples/crystal/", "programs an older release had, for Crystal's library"),
     (r"src/crystal/", "a path inside Crystal's standard library"),
     (r"name: crystal\b", "the CI artifact holding that binary"),
     (r"sdogruyol/gcry|gcry", "Crystal's collector, cited as prior art"),
@@ -407,7 +408,7 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     # 0.2.0 ships Crystal's standard library inside the tarball so `--crystal`
     # works in what people download. It installs under `share/iyi/crystal`,
     # which names the library it holds.
-    (r"share/iyi/crystal|/iyi/crystal|samples/crystal", "where Crystal's library ships inside the tarball"),
+    (r"share/iyi/crystal|/iyi/crystal", "where an older release put Crystal's library"),
     (r"\$\(O\)/crystal", "the compatibility binary the build compares against"),
     (r'compiler/crystal/syntax', "the shim path Crystal's stdlib requires"),
     (r"Compatible with Crystal", "what the shard manifest says iyi is compatible with"),

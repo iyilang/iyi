@@ -40,8 +40,11 @@ pub class EncodedFunction
   # Windows exception funclets: each call's start and end offsets, its state (-1 for a call that is no invoke's)
   # and its funclet (-1 for the function's own code), in order. Empty for every other function and target.
   property calls : Array({Int64, Int64, Int32, Int32})
-  # Each call that has a source place: the offset of its first byte and its place in MFunction#locs.
+  # Each instruction that has a source place, a call where no debugger is told of more: the offset of its first byte and its
+  # place in MFunction#locs, or below -1 a quiet one.
   property rows : Array({Int32, Int32})
+  # Of optimized code a debugger is told of, the offset of each instruction, in the order of the blocks.
+  property starts : Array(Int32) = [] of Int32
   # How the frame record comes and goes, for the unwinder's tables: pushed, set as the frame pointer, popped by a
   # return. Empty for a function with no frame record.
   property frame_events : Array(FrameEvent)

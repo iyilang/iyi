@@ -406,6 +406,7 @@ def insert_epilogues(fn : MFunction, block : MBlock, index : Int32, wrap : Array
   acc = [] of MInst
   block.insts.each do |inst|
     if is_role?(fn.isa, inst, Role::Return)
+      first = acc.size
       i = 0
       while i < f.callee_saved.size
         if restored_on_return?(wrap, idom, i, index)
@@ -426,6 +427,7 @@ def insert_epilogues(fn : MFunction, block : MBlock, index : Int32, wrap : Array
         sp_adjust(fn.isa, acc, f.frame_size)
       end
       acc << new_inst(fn.isa, Role::PopRecord) unless fn.no_frame_record
+      acc[first].loc = inst.loc if acc.size > first # a debugger stops at the return's line while there is a frame
     end
     acc << inst
   end

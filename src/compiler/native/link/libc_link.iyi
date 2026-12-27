@@ -21,6 +21,7 @@ import compiler/native/link/ask::{LinkAsk}
 import compiler/native/link/link::{LinkedImage}
 import compiler/native/link/macho_symbols::{defined_addresses}
 import compiler/native/obj/dwarf::{build_line_table, macho_dwarf_file}
+import compiler/native/obj/dwarf_info::{DebugSections, macho_debug_file}
 import compiler/native/obj/merge::{object_bytes}
 import compiler/native/obj/object::{DebugFunc, ObjectFile, ObjFormat}
 import std/dir::{Dir}
@@ -160,7 +161,7 @@ end
 # The line of a failed link's output that says why: the linker's first error (an undefined or a multiply defined
 # symbol, a library it cannot find, or the driver's own `error:`), not a warning that precedes it (GNU ld warns of an
 # object with no `.note.GNU-stack` section before every error). The first line when none names an error.
-def link_failure_line(detail : String) : String
+pub def link_failure_line(detail : String) : String
   lines = detail.split('\n')
   lines.each do |line|
     if line.includes?("undefined reference") || line.includes?("multiple definition") || line.includes?("cannot find") || line.includes?(", referenced from:") || line.includes?("duplicate symbol") || line.includes?("error:")
@@ -221,6 +222,7 @@ end
 def placed_line_tables(objects : Array(ObjectFile), executable : Bytes) : Bytes?
   placed = defined_addresses(executable)
   line = SectionWriter.new
+  told : DebugSections? = nil
   objects.each do |obj|
     funcs = [] of DebugFunc
     sizes = [] of Int64
@@ -233,7 +235,17 @@ def placed_line_tables(objects : Array(ObjectFile), executable : Bytes) : Bytes?
       sizes << symbol.size
       addresses << address
     end
-    build_line_table(line, funcs, obj.debug_files, sizes, addresses) unless funcs.empty?
+    next if funcs.empty?
+    if debug = obj.debug
+      globals = Hash(String, Int64).new
+      debug.globals.each { |global| (address = placed["_" + global.symbol]?) && (globals[global.symbol] = address) }
+      sections = told || DebugSections.new
+      sections.add_unit(obj, debug, funcs, obj.debug_files, addresses, globals)
+      told = sections
+    else
+      build_line_table(line, funcs, obj.debug_files, sizes, addresses)
+    end
   end
+  return macho_debug_file(told, executable) if told
   line.bytes.empty? ? nil : macho_dwarf_file(line.bytes)
 end

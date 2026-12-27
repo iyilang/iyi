@@ -3,8 +3,9 @@
 **Status:** Stages 1 to 7 and 9 built, and **the collector is the
 default allocator on POSIX**: a plain build allocates from the arena,
 collects under its own allocation-pressure trigger, and hands memory back.
-The flip followed the measurement below. `-Dgc_none` opts out to the bump
-pointer, `-Dgc_boehm` to libgc. Stage 4 is the stop-the-world over kernel
+The flip followed the measurement below. `-Dgc_none` opted out to the bump
+pointer, `-Dgc_boehm` to libgc; the compiler of 0.23.0 refuses both, and
+`-Dheap_partitions`, by name. Stage 4 is the stop-the-world over kernel
 threads the runtime has (`src/iyi/thread.iyi`, the section below); Stage 7
 is the parallel marker on helper threads; Stage 9 is the mark beside the
 program, on the compiler's write barrier, with two stops of tens of

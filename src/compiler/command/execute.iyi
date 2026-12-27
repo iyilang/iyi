@@ -14,13 +14,14 @@ import compiler/command/endings::{Endings}
 import compiler/command/environment::{EnvironmentCommand}
 import compiler/command/fix::{FixCommand}
 import compiler/command/get::{GetCommand}
-import compiler/command/hosted::{HostedCompiler, LeftToHosted}
 import compiler/command/init::{InitCommand}
 import compiler/command/json_report::{JsonReport}
 import compiler/command/mcp::{McpServer}
 import compiler/command/mod_commands::{ModCommands}
 import compiler/command/receipts::{TestRecord}
 import compiler/command/release::{ReleaseCommand}
+import compiler/command/sandbox::{SandboxCommand}
+import compiler/command/removed::{Removed}
 import compiler/command/source_tools::{FlagsTool}
 import compiler/command/tool_commands::{ToolCommands}
 import compiler/artifact/write::{ArtifactWriter}
@@ -37,7 +38,6 @@ import compiler/lsp/server::{LspServer}
 import compiler/lsp/survey::{WorkspaceSurvey}
 import compiler/semantic/spawn_notes::{SpawnNotes}
 import compiler/foundation/port_warnings::{PortWarnings}
-import compiler/semantic/top_level::{LinkAnnotationRecord}
 import compiler/macros/runner::{macro_cache_root, MacroRunner}
 import compiler/mod/cache::{ModCache}
 import compiler/mod/reach::{ModReach}
@@ -114,32 +114,31 @@ pub class CommandExecutor
     if command == "check" && (affected = options["affected"]?)
       return AffectedCheck.new(affected.split('\n'), Analysis.search_path(config_path).entries).run(options["json"]? == "true")
     end
-    if command == "run" && options.has_key?("sandbox")
-      return HostedCompiler.take_over(LeftToHosted.new("run a program in a sandbox (`run --sandbox`)"))
+    if command == "run" && (sandboxed = options["sandbox"]?)
+      arguments = options["sandbox_arguments"]?
+      return SandboxCommand.run(sandboxed, arguments ? arguments.split('\0') : [] of String)
     end
     if opts = result.compiler_options
       return build(opts, config_path) if command == "build"
       return run(opts, config_path) if command == "run"
       return check(opts, config_path) if command == "check"
       if ToolCommands.runs?(command)
-        left = other_language(opts)
-        return left ? HostedCompiler.take_over(left) : ToolCommands.run(command, opts, config_path)
+        reason = removed(opts)
+        return reason ? refuse(reason, opts) : ToolCommands.run(command, opts, config_path)
       end
     end
     if command == "tool flags"
       paths = options["paths"]?
       return FlagsTool.run(paths ? paths.split('\n') : [] of String)
     end
-    # The daemon keeps the hosted compiler's analysed prelude: a build here reads it again, and needs no daemon to work.
-    aside = command == "daemon" ? ", which a build of .iyi files does not need" : ""
-    HostedCompiler.take_over(LeftToHosted.new("run `#{command}`#{aside}"))
+    fail("BUG: nothing runs `#{command}`")
   end
 
   # `iyi check`: the program typed and nothing built; the verdict is the exit code. A program that passed with nothing to say
   # passes again while all that was read for it is as it was.
   def self.check(opts : CompilerOptions, config_path : String?) : Int32
     if reason = unsupported(opts)
-      return refuse(reason)
+      return refuse(reason, opts)
     end
     read_stdin(opts)
     cache_root = macro_cache_root
@@ -161,7 +160,7 @@ pub class CommandExecutor
     # As for a build: what the command line's own checks looked at is looked at again while it is written down.
     if reason = unsupported(opts)
       BuildInputs.current = nil
-      return refuse(reason)
+      return refuse(reason, opts)
     end
     result = compile(opts, "check", config_path)
     BuildInputs.current = nil
@@ -177,15 +176,14 @@ pub class CommandExecutor
     1
   end
 
-  # Ends a command line this compiler does not do. Nothing of standard input has been read by then: iyi-hosted gets all of it.
-  private def self.refuse(reason : String | LeftToHosted, output : String? = nil) : Int32
-    reason.is_a?(LeftToHosted) ? HostedCompiler.take_over(reason, output) : fail(reason)
+  # Ends a command line this compiler does not do, with a frame of its own under `-f json`.
+  private def self.refuse(reason : String, opts : CompilerOptions) : Int32
+    return fail(reason) unless opts.output_format == "json"
+    STDERR.puts JsonReport.array([JsonReport.message(reason)])
+    1
   end
 
   def self.test(result : CommandResult, config_path : String?) : Int32
-    unless result.test_unsupported.empty?
-      return HostedCompiler.take_over(LeftToHosted.new("take `test #{result.test_unsupported[0]}`"))
-    end
     if reason = host_refusal
       return fail(reason)
     end
@@ -231,73 +229,44 @@ pub class CommandExecutor
     nil
   end
 
-  # What of *opts* this compiler does not do, or nil: a sentence, or what iyi-hosted does.
-  def self.unsupported(opts : CompilerOptions) : String | LeftToHosted | Nil
-    if reason = host_refusal
+  # Why this compiler does not do what *opts* ask, or nil when it does.
+  def self.unsupported(opts : CompilerOptions) : String?
+    if reason = host_refusal || removed(opts)
       return reason
     end
-    if left = other_language(opts)
-      return left
+    return nil if opts.no_codegen
+    unwritten(opts, Analysis.target(opts).as(Target))
+  end
+
+  # What of *opts* was removed with the compiler built on Crystal, whatever is done with the program: a source in its language,
+  # its library, or a -D switch that read by nothing would be ignored without a word.
+  def self.removed(opts : CompilerOptions) : String?
+    if source = opts.filenames.find { |file| !file.ends_with?(".iyi") }
+      return Removed.source(source)
     end
-    # The typer's switches this compiler has not: read by nothing here, each would be ignored without a word.
-    if switch = opts.flags.find { |flag| flag == "no_number_autocast" || flag == "preview_overload_order" }
-      return LeftToHosted.new("type a program under other rules (-D#{switch})")
-    end
+    return Removed.option("--prelude prelude") if opts.prelude == "prelude"
     target = Analysis.target(opts)
     return "Invalid target triple: #{opts.target_triple}" if target.nil?
-    unless opts.no_codegen
-      if reason = unwritten(opts, target)
+    opts.flags.each do |flag|
+      if reason = Removed.define(flag, target)
         return reason
       end
     end
-    return LeftToHosted.new("keep the methods a bound shard's object code needs (--iyi-keep)") if opts.iyi_keep
-    stale = {"--stale-key" => opts.stale_key, "--stale-accept" => opts.stale_accept, "--stale-block" => opts.stale_block, "--stale-dump-elements" => opts.stale_dump_elements, "--stale-inputs" => opts.stale_inputs}
-    stale.each { |switch, asked| return LeftToHosted.new("take #{switch}") if asked }
     nil
-  end
-
-  # What of *opts* is Crystal's: its library, or a source in its language.
-  def self.other_language(opts : CompilerOptions) : LeftToHosted?
-    return LeftToHosted.new("build with Crystal's library (--crystal)") if opts.compatibility_prelude
-    if source = opts.filenames.find { |file| !file.ends_with?(".iyi") }
-      return LeftToHosted.new("build Crystal sources, and #{source} is no .iyi file")
-    end
-    opts.prelude == "prelude" ? LeftToHosted.new("build with Crystal's library (--prelude prelude)") : nil
   end
 
   # What of *opts* the back end or the linker of *target* does not do, or nil. No -O flag and -O 0 run no optimizer pass;
   # every other level selects the one tier there is, and --release alone also sets the `release` compile-time flag
   # (Analysis.compiler). The code is the target's baseline, which every CPU --mcpu names runs.
-  private def self.unwritten(opts : CompilerOptions, target : Target) : String | LeftToHosted | Nil
+  private def self.unwritten(opts : CompilerOptions, target : Target) : String?
     unless native_target?(target)
-      return LeftToHosted.new("build for #{target}, but for #{native_program_targets}")
-    end
-    # The prelude's other allocators and its partitioned heap: their C library, their entry points and what they ask of types
-    # are written for LLVM's back end.
-    if allocator = opts.flags.find { |flag| flag == "gc_none" || flag == "gc_boehm" || flag == "heap_partitions" }
-      return LeftToHosted.new("build with another heap than the collector's (-D#{allocator})")
-    end
-    # The debug information here is the lines of the code and the names of its functions.
-    if opts.debug == "all"
-      told = opts.output_format == "json" ? nil : "Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug. A build without it has the lines and the backtraces, and none of the variables and types."
-      return LeftToHosted.new("write the variables and types a debugger shows (--debug), only the lines and the backtraces a build without it has", told)
-    end
-    # The runtime then keeps the preemption word in a thread-local, and the checks here read the thread's own block.
-    if target.windows? && opts.flags.includes?("preempt_check_accessor")
-      return LeftToHosted.new("check for preemption through a call (-Dpreempt_check_accessor)")
-    end
-    named = opts.emit_targets.reject { |kind| kind == "obj" }.map { |kind| "--emit #{kind}" }
-    named << "--ll" if opts.dump_ll
-    if switch = named.first?
-      return LeftToHosted.new("use LLVM, whose output #{switch} writes")
+      last = Removed.target?(target) ? ". iyi 0.22.0 is the last release that builds for that one" : ""
+      return "iyi does not build for #{target}: it builds for #{native_program_targets}#{last}"
     end
     if features = opts.mattr
       if reason = CpuFeatures.refusal(features, target.to_s)
         return reason
       end
-    end
-    if model = opts.mcmodel
-      return LeftToHosted.new("write code of another model than the small one (--mcmodel #{model})") unless model == "default" || model == "small"
     end
     # The object of a cross-compile is linked by the command it prints, which has the flags.
     return nil if opts.cross_compile
@@ -306,10 +275,19 @@ pub class CommandExecutor
     nil
   end
 
+  # What of *opts* is done in part, said once for a command line, a program that is up to date or not.
+  private def self.note_partial(opts : CompilerOptions) : Nil
+    return if opts.debug != "all" || opts.no_codegen || opts.output_format == "json"
+    return unless Analysis.target(opts).as(Target).architecture == "wasm32"
+    STDERR.puts "Note: --debug writes no variables and types for wasm32: the module has the names of its functions and their lines"
+    STDERR.flush
+  end
+
   def self.build(opts : CompilerOptions, config_path : String? = nil) : Int32
     if reason = unsupported(opts)
-      return refuse(reason, opts.output_filename)
+      return refuse(reason, opts)
     end
+    note_partial(opts)
     read_stdin(opts)
     output = opts.output_filename.as(String)
     if path = Program.env(TestRecord::VARIABLE)
@@ -358,7 +336,7 @@ pub class CommandExecutor
     # again so creating a workspace changes the next build's verdict.
     if reason = unsupported(opts)
       BuildInputs.current = nil
-      return refuse(reason, opts.output_filename)
+      return refuse(reason, opts)
     end
     result = compile(opts, output, config_path)
     BuildInputs.current = nil
@@ -418,8 +396,9 @@ pub class CommandExecutor
 
   def self.run(opts : CompilerOptions, config_path : String? = nil) : Int32
     if reason = unsupported(opts)
-      return refuse(reason, opts.specified_output ? opts.output_filename : nil)
+      return refuse(reason, opts)
     end
+    note_partial(opts)
     read_stdin(opts)
     if opts.specified_output || opts.no_codegen
       return compile(opts, opts.output_filename.as(String), config_path)
@@ -563,7 +542,11 @@ pub class CommandExecutor
   def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil) : Int32
     compiler = Analysis.compiler(opts, output, config_path)
     return fail(compiler) if compiler.is_a?(String)
-    build_program(compiler, opts, output)
+    status = build_program(compiler, opts, output)
+    if status == 0 && opts.debug == "all" && !opts.no_codegen && !opts.cross_compile && Analysis.target(opts).as(Target).darwin?
+      bundle_debug_file(output)
+    end
+    status
   end
 
   private def self.build_program(compiler : Compiler, opts : CompilerOptions, output : String) : Int32
@@ -577,7 +560,7 @@ pub class CommandExecutor
     end
     return report_warnings(opts) if opts.no_codegen
     if opts.cross_compile
-      command = link_command(opts, output, compiler.typed_links)
+      command = link_command(opts, output, compiler)
       return fail(command.as(LinkRefusal).message) if command.is_a?(LinkRefusal)
       puts command
       return report_warnings(opts)
@@ -597,11 +580,24 @@ pub class CommandExecutor
     !kept.nil? && config.opt_tier == OptTier::None && File.exists?(kept)
   end
 
+  # lldb looks for what describes a program in a bundle beside it, `<program>.dSYM`: a link in it stands for the `.dwarf` the
+  # backtraces read too.
+  private def self.bundle_debug_file(program : String) : Nil
+    {% unless flag?(:win32) %}
+      name = File.basename(program)
+      dir = "#{program}.dSYM/Contents/Resources/DWARF"
+      return if File.symlink?("#{dir}/#{name}") || File.file?("#{program}.dSYM")
+      Dir.mkdir_p(dir)
+      File.delete?("#{dir}/#{name}")
+      File.symlink("../../../../#{name}.dwarf", "#{dir}/#{name}")
+    {% end %}
+  end
+
   # The command that links *object*, a cross-compiled program's, where its target's linker is (hosted Compiler#linker_command).
-  private def self.link_command(opts : CompilerOptions, object : String, links : Array(LinkAnnotationRecord)) : String | LinkRefusal
+  private def self.link_command(opts : CompilerOptions, object : String, compiler : Compiler) : String | LinkRefusal
     target = Analysis.target(opts).as(Target)
     annotations = [] of LinkAnnotation
-    links.each do |link|
+    compiler.typed_links.each do |link|
       library = link.library
       flags = link.ldflags
       unless target.msvc?
@@ -622,7 +618,7 @@ pub class CommandExecutor
     libraries = Linker.lib_flags(target, EnvironmentCommand.library_paths, annotations, true, opts.static_link)
     program = object.rchop(target.object_extension)
     linker = Program.env("CC") || (target.msvc? ? "cl.exe" : "cc")
-    made = Linker.linker_command(target, [object], program, opts.link_flags, libraries, true, opts.debug != "none", msvc_linker: linker, default_linker: linker)
+    made = Linker.linker_command(target, [object], program, opts.link_flags, libraries, true, opts.debug != "none", msvc_linker: linker, default_linker: linker, export_stack_pointer: compiler.exports_stack_pointer, strip_debug: opts.release && opts.debug == "default")
     objects = made.objects
     objects ? made.cmd.sub("\"${@}\"", Linker.quote_posix(objects)) : made.cmd
   end

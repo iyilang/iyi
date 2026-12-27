@@ -126,6 +126,9 @@ PY
     if [ "$label" = TH13 ] && grep -Fq 'BUG: operand use already registered' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
+    if [ "$label" = UW7 ] && grep -Fq 'a value is used but not defined' "$WORK/mut-actual.err"; then
+      printf '1\n' >"$status"; return 1
+    fi
     if [ "$label" = TH15 ] && grep -Fq 'Cast from Nil to Int32 failed' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
@@ -463,6 +466,8 @@ fixture_check simplify words changed
 fixture_check simplify small_forms changed
 fixture_check sroa aggregate_phi changed
 fixture_check sroa union_words changed
+fixture_check sroa area_word changed
+fixture_check sroa words_wasm32 changed
 fixture_check sroa slot_phi_written changed
 
 echo '== 2e. inliner chain decisions and callee cache invalidation'
@@ -2943,18 +2948,18 @@ prove_mutation 'UW1: a read of the bytes between a union'\''s tag and its payloa
   -- mutation_check UW1 sroa union_words || fail 'UW1 was not caught'
 mutation_result UW1
 prove_mutation 'UW2: a read over two payload words is taken for one of the first' src/compiler/ir/opt/sroa.iyi \
-  '    return at + size <= 8_i64 && offset + size <= mod.layout.alloc_size(slot.type) # words-one-word' \
+  '    return at + size <= word && offset + size <= mod.layout.alloc_size(slot.type) # words-one-word' \
   '    return offset + size <= mod.layout.alloc_size(slot.type) # words-one-word' \
   -- mutation_check UW2 sroa union_words || fail 'UW2 was not caught'
 mutation_result UW2
 prove_mutation 'UW3: the high half of a payload word is read as the low one' src/compiler/ir/opt/sroa.iyi \
-  '    value = new_inst(Op::LShr, mod.types.int64, [value, builder.const_int(mod.types.int64, place[1])] of Value) # words-read-shift' \
-  '    value = new_inst(Op::LShr, mod.types.int64, [value, builder.const_int(mod.types.int64, 0_i64)] of Value) # words-read-shift' \
+  '    value = new_inst(Op::LShr, word, [value, builder.const_int(word, place[1])] of Value) # words-read-shift' \
+  '    value = new_inst(Op::LShr, word, [value, builder.const_int(word, 0_i64)] of Value) # words-read-shift' \
   -- mutation_check UW3 sroa union_words || fail 'UW3 was not caught'
 mutation_result UW3
 prove_mutation 'UW4: a narrow write leaves the bits it writes over set' src/compiler/ir/opt/sroa.iyi \
-  '    kept = new_inst(Op::And, i64, [old, builder.const_int(i64, mask ^ -1_i64)] of Value) # words-kept' \
-  '    kept = new_inst(Op::And, i64, [old, builder.const_int(i64, -1_i64)] of Value) # words-kept' \
+  '    kept = new_inst(Op::And, word, [old, builder.const_int(word, others)] of Value) # words-kept' \
+  '    kept = new_inst(Op::And, word, [old, builder.const_int(word, -1_i64)] of Value) # words-kept' \
   -- mutation_check UW4 sroa union_words || fail 'UW4 was not caught'
 mutation_result UW4
 prove_mutation 'UW5: a load through a phi of slots goes ahead of a store to one of them' src/compiler/ir/opt/sroa.iyi \
@@ -2967,6 +2972,16 @@ prove_mutation 'UW6: a field of a phi of structs is given for the wrong way in' 
   '        scalar[0].add_incoming(ways[phi.targets[0]], from) # aggregate-phi-way' \
   -- mutation_check UW6 sroa aggregate_phi || fail 'UW6 was not caught'
 mutation_result UW6
+prove_mutation 'UW7: a word of an area kept as another type is read as if it were of its own' src/compiler/ir/opt/sroa.iyi \
+  '        slot.area_punned = true if address.type != area || address.offset != start # area-word-of-its-type' \
+  '        slot.area_punned = true if address.type != area && address.offset != start # area-word-of-its-type' \
+  -- mutation_check UW7 sroa area_word || fail 'UW7 was not caught'
+mutation_result UW7
+prove_mutation 'UW8: the payload of a union of 32-bit words stays in memory' src/compiler/ir/opt/sroa.iyi \
+  'payload.element_type.bits == 64 || payload.element_type.bits == 32)' \
+  'payload.element_type.bits == 64 || payload.element_type.bits == 16)' \
+  -- mutation_check UW8 sroa words_wasm32 || fail 'UW8 was not caught'
+mutation_result UW8
 prove_mutation 'KB1: what a shift may set is what its operand may' src/compiler/ir/opt/simplify.iyi \
   '    inst.op == Op::Shl ? from.unsafe_shl(k.as(Int64).to_i32) & all : from.unsafe_shr(k.as(Int64).to_i32) # possible-shift' \
   '    inst.op == Op::Shl ? from : from.unsafe_shr(k.as(Int64).to_i32) # possible-shift' \

@@ -32,9 +32,7 @@ import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
 import compiler/ir/opt/pipeline::{OptTier}
 import compiler/native/driver::{link_native_program, elf_program?, pe_program?, native_runtime_text}
-import compiler/native/rt/start_wasm32_text::{start_wasm32_ir}
-import compiler/native/wasm/codegen::{compile_wasm}
-import compiler/native/emit::{to_bytes}
+import compiler/native/wasm/standalone::{wasm_command}
 import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{clear_dead_stack, set_collector_growth}
@@ -114,6 +112,7 @@ module CompileNative
     prelude = false
     emit_ir = false
     no_debug = false
+    full_debug = false
     print_backend = false
     asked_llvm = false
     pipeline_named = false
@@ -178,6 +177,9 @@ module CompileNative
       elsif args[i] == "--no-debug"
         no_debug = true
         i = i + 1
+      elsif args[i] == "--debug"
+        full_debug = true
+        i = i + 1
       elsif args[i] == "--emit" && i + 1 < args.size && args[i + 1] == "ir"
         emit_ir = true
         i = i + 2
@@ -213,8 +215,9 @@ module CompileNative
     end
     windows = target == WINDOWS_TARGET || target == WINDOWS_TARGET_HOSTED
     linux = target == LINUX_TARGET || target == LINUX_ARM_TARGET
-    unless target == TARGET || linux || windows || target == "wasm32-wasi"
-      fail("the native backend builds #{TARGET}, #{LINUX_TARGET}, #{LINUX_ARM_TARGET}, #{WINDOWS_TARGET} and wasm32-wasi only, and #{target} was asked for")
+    wasm = target == "wasm32-wasi" || target == "wasm32-unknown-unknown"
+    unless target == TARGET || linux || windows || wasm
+      fail("the native backend builds #{TARGET}, #{LINUX_TARGET}, #{LINUX_ARM_TARGET}, #{WINDOWS_TARGET}, wasm32-wasi and wasm32-unknown-unknown only, and #{target} was asked for")
     end
     unless File.exists?(input)
       fail("no such file: #{input}")
@@ -222,9 +225,6 @@ module CompileNative
     if input.ends_with?(".iyi")
       # Source mode: the typed pipeline runs with the native back end, so the build links no LLVM. A refusal is
       # recorded by name, before the output is written.
-      unless target == TARGET || linux || windows
-        fail("source programs build for #{TARGET}, #{LINUX_TARGET}, #{LINUX_ARM_TARGET} and #{WINDOWS_TARGET} with the native backend, and #{target} was asked for")
-      end
       config = CompilerConfig.new(output, target, probe)
       config.keep_going = keep_going
       config.stub_refused = stub_refused
@@ -232,6 +232,7 @@ module CompileNative
       config.opt_tier = opt_tier
       config.release = opt_tier == OptTier::Release && single_module
       config.debug_lines = !no_debug
+      config.debug_info = full_debug
       config.tell_errors = hosted_errors
       ErrorTelling.on = hosted_errors
       config.error_trace = error_trace
@@ -267,17 +268,10 @@ module CompileNative
     fail("--emit ir writes the IR of a source program, and #{input} is already IR") if emit_ir
     mod = module_of(File.read(input), input)
     if target == "wasm32-wasi"
-      unless mod.target.architecture == "wasm32" && mod.target.wasi?
-        fail("#{input}: the module's target is not wasm32-wasi")
-      end
-      runtime = module_of(start_wasm32_ir, "rt/start_wasm32.ir")
-      built = compile_wasm(mod, runtime)
-      if built.is_a?(String)
-        fail("#{input}: #{built.as(String)}")
-      end
-      bytes = built.as(Array(UInt8))
-      File.write(output, String.new(to_bytes(bytes)))
-      print "BUILT #{output} #{bytes.size}\n"
+      built = wasm_command(mod)
+      fail("#{input}: #{built}") if built.is_a?(String)
+      File.write(output, String.new(built))
+      print "BUILT #{output} #{built.size}\n"
       return nil
     end
     # The module is built for the target asked for, which is darwin's when none is: IR for another is refused.

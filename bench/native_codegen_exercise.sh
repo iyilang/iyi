@@ -1092,8 +1092,8 @@ prove_mutation "call: an argument widened for one call stays widened where that 
   check_narrow_argreuse
 prove_mutation "asm: leave a narrow result uncanonicalised" \
   src/compiler/native/aarch64/isel.iyi \
-  '      out_regs[k] = canon(out_regs[k], out_types[k])' \
-  '      out_regs[k] = out_regs[k]' \
+  '      out_regs[k] = canon(v, out_types[k])' \
+  '      out_regs[k] = v' \
   check_narrow_asm
 prove_mutation "cmpxchg: compare the zero-extended exclusive load" \
   src/compiler/native/aarch64/isel.iyi \
@@ -1236,9 +1236,9 @@ prove_mutation "threadpointer: the darwin read drops the low-bit mask" \
   '      m.imm = 0xf0_i64' \
   check_tp_mask
 prove_mutation "asm: each output's register is read from the input operands" \
-  src/compiler/native/aarch64/encode.iyi \
-  '      names << reg_name(inst.defs[k].reg)' \
-  '      names << reg_name(inst.uses[k].reg)' \
+  src/compiler/native/mir.iyi \
+  '        acc << (yield inst.defs[k].reg, @bits[k])' \
+  '        acc << (yield inst.uses[k].reg, @bits[k])' \
   check_bind
 prove_mutation "asm: a naked body is given a prologue and epilogue" \
   src/compiler/native/driver.iyi \
@@ -1247,7 +1247,7 @@ prove_mutation "asm: a naked body is given a prologue and epilogue" \
   check_naked
 prove_mutation "asm: a register clobber is ignored" \
   src/compiler/native/aarch64/isel.iyi \
-  '      defs << pop(reg)
+  '      clobbered << pop(reg)
       note_callee_saved(reg) unless @mf.naked' \
   '      note_callee_saved(reg) unless @mf.naked' \
   check_clobber

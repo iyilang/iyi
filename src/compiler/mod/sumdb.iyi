@@ -13,7 +13,7 @@ import compiler/mod/cache::{ModCache}
 
 # Verifies a new fact against the signed checksum log before iyi.sum can contain it (hosted src/compiler/iyi/mod/sumdb/*).
 # Checkpoint and record framing follow golang.org/x/mod/sumdb/tlog and note (Copyright 2019 The Go Authors, see
-# src/compiler/iyi/mod/sumdb/GO_LICENSE). RFC 6962 proofs and the Go sumdb height-8 tile layout. This security boundary has
+# src/compiler/mod/GO_LICENSE). RFC 6962 proofs and the Go sumdb height-8 tile layout. This security boundary has
 # not had independent review. Tile bytes are untrusted until checked against the signed checkpoint, including hashes not
 # needed for a particular proof.
 #

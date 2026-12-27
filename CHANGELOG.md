@@ -118,6 +118,29 @@
 
 ### Fixed
 
+- **A program with several threads no longer loses an object it still uses
+  (self-hosted compiler, `--release`, Linux and macOS).** A thread that
+  stopped itself for a collection did not show one of the registers its
+  callers were using. An object held only there was freed, and its memory
+  given out a second time. The compiler built by itself crashed on it in
+  most of its runs. Programs built by the shipped compiler were not
+  affected (#455, @jwaldrip).
+- **`--release` no longer stops on two tests of one condition with a value
+  handed on between them, in the self-hosted compiler.** The optimizer asked
+  a block for a way that does not lead to it, and the build ended with
+  "Cast from Nil to Int32 failed". No program was built wrong.
+- **`SIGUSR1` is the program's, and a server that is sent it no longer
+  hangs.** The runtime stopped its threads for a collection with that
+  signal. A program that waited for it (`Signal.wait(Signal::USR1)`),
+  ignored it, or was sent `kill -USR1` from outside, as some log rotations
+  do, hung for good at its next collection with a second thread. The stop
+  is `SIGURG` now, and one the runtime did not send parks no thread.
+  **What changes for a server: a `USR1` it does not name ends it**, the
+  system's default. If a log rotation sends one, name it: `Signal.each(
+  Signal::USR1) { ... }` to act on it, `Signal.ignore(Signal::USR1)` to
+  drop it. One task waits for signals at a time in a program, so beside a
+  framework that waits for `INT` and `TERM`, ignoring it is the way. Linux
+  and macOS.
 - **A macro compares a type a `lib` names in the self-hosted compiler.**
   `{% if T < Number %}` with `type Num = Int32` for `T` was refused as not
   ported; such a type has the parents of the one it names.
@@ -258,8 +281,9 @@
   is assigned after the closure is made.** `p = -> { x }; list.each { x =
   "s" }; p.call` read the string as the number `x` was. A program whose
   closure may meet a nil this way, `while line = gets; g.spawn {
-  line.size } end`, is now refused; copy the variable first. The hosted
-  compiler builds both, and the second can crash.
+  line.size } end`, is now refused: make the closure in a def that takes
+  the variable. A copy beside it is no way out in a `while`, whose turns
+  share one. The hosted compiler builds both, and the second can crash.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler
@@ -34473,7 +34497,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,264-line library and nothing else. Every other
+  written against iyi's own 38,304-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

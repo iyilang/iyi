@@ -389,7 +389,7 @@ pub class ClosureFrame
       next if TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, held)).full_name == read.type.full_name
       closure = read.closure
       if key.nil? || closure.nil? || late.any? { |write| write.key.nil? }
-        @refusal ||= "variable '#{binding.variable.name}' is read in a closure a macro wrote and assigned a value of another type after it: assign it to a variable of its own first, and read that in the closure"
+        @refusal ||= "variable '#{binding.variable.name}' is read in a closure a macro wrote and assigned a value of another type after it: let the macro make the closure in a def that takes '#{binding.variable.name}', which nothing assigns again there"
         next
       end
       group = ClosuredHints.late_group(closure, binding.variable.name)

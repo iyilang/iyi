@@ -6634,6 +6634,16 @@ mutate_compiler_source "a generic object given to C has no to_unsafe" \
   $'    type = type.generic_type if type.is_a?(GenericInstanceType)\n' \
   '' \
   -- check_port_fn c_conversion_port
+mutate_compiler_source "a size read as a type argument is not asked again" \
+  "$REPO/src/compiler/compiler.iyi" \
+  $'        typed.visitor.refuse_grown_sizes\n' \
+  '' \
+  -- check_port_fn measured_arguments_port
+mutate_compiler_source "a sizeof in a variable's declared type is taken" \
+  "$REPO/src/compiler/semantic/instance_vars.iyi" \
+  $'        program.refuse_written_sizes(pi.restriction)\n' \
+  '' \
+  -- check_port_fn measured_arguments_port
 mutate_compiler_source "the size of an object as a type argument is a reference's" \
   "$REPO/src/compiler/semantic/type_nodes.iyi" \
   'exp, measure = node.exp, TypeMeasure::InstanceSize' \

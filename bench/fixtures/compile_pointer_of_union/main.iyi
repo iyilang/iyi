@@ -95,3 +95,22 @@ plain
 generic(1)
 generic("a")
 generic(S.new(2))
+
+# To a variable that takes an object of a subclass later: it is to the class and those below it.
+class Shape
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+end
+
+shape = Shape.new
+to_shape = pointerof(shape)
+puts to_shape.value.sides
+shape = Square.new
+puts to_shape.value.sides

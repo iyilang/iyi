@@ -81,7 +81,7 @@ pub class TypeUnification
       already = false
       j = 0
       while j < unique.size
-        if unique[j] == t || unique[j].full_name == t.full_name
+        if unique[j] == t || unique[j].exact_name == t.exact_name
           already = true
           break
         end
@@ -142,7 +142,7 @@ pub class TypeUnification
     end
     deduped = [] of Type
     unique.each do |t|
-      deduped << t unless deduped.any? { |kept| kept.full_name == t.full_name }
+      deduped << t unless deduped.any? { |kept| kept.exact_name == t.exact_name }
     end
     unique = deduped
     non_nil = [] of Type

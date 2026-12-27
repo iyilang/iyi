@@ -105,7 +105,7 @@ pub class TypeIndirection
     decided : Bool? = nil
     if filtered.nil?
       decided = false
-    elsif filtered.as(Type).full_name == ot.full_name
+    elsif filtered.as(Type).flow_name == ot.flow_name
       decided = true
     end
     answers[tested.object_id] = decided.nil? ? -1 : (decided ? 1 : 0)

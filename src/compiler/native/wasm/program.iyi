@@ -10,6 +10,7 @@ import compiler/native/rt/builtins_text::{builtins_ir}
 import compiler/native/rt/helpers_wasm32_text::{helpers_wasm32_ir}
 import compiler/native/rt/overflow_host_text::{overflow_host_ir}
 import compiler/native/rt/overflow_wasi_text::{overflow_wasi_ir}
+import compiler/native/rt/start_wasi_text::{start_wasi_ir}
 import compiler/native/wasm/generate::{wasm_object}
 import compiler/native/wasm/object::{WasmObject, WasmSymbolKind}
 
@@ -28,6 +29,11 @@ pub def wasm_program(mod : Module, simd : Bool = false) : Array(WasmObject) | St
     objects << made
   end
   objects
+end
+
+# The entry of a WASI command, which only the own linker is given: wasi-libc, which wasi-sdk's linker adds, has its own.
+pub def wasm_start(mod : Module) : WasmObject | String
+  runtime_object("rt/start_wasi.ir", text_for_target_of(start_wasi_ir, mod))
 end
 
 # Whether an object names a function of the native runtime that none has.

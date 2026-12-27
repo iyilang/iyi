@@ -12,6 +12,7 @@ RT = ROOT / "src/compiler/native/rt"
 # Each text, and what it is.
 TEXTS = {
     "start_wasm32": "The wasm32-wasi runtime's IR text",
+    "start_wasi": "The IR text of a wasm32-wasi command's entry",
     "helpers_wasm32": "The IR text of the helpers a wasm32 program calls where wasm has no instruction",
     "overflow_wasi": "The IR text of how a wasm32-wasi program ends when its stack has run out",
     "overflow_host": "The IR text of how a freestanding wasm32 program ends when its stack has run out",

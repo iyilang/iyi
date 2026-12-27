@@ -1,0 +1,513 @@
+module compiler/native/wasm/link
+
+# The own linker for wasm32: the objects the code generator answers (object.iyi) become one finished module, with no
+# wasm-ld, no clang and no wasi-sdk.
+#
+# What is reached from the entry, the exports and, through relocations, from what they reach is in the module, and
+# nothing else: a function or a global nothing names is left out, and so is an import nothing calls. Every field the
+# objects keep five bytes for is written in its shortest form.
+#
+# Memory is laid out as wasm-ld lays it out, because the prelude's collector reads it by the names wasm-ld defines: the
+# data from 1024 on (read-only, then written, then zero), `__data_end` after it, then the stack, which grows down from
+# `__heap_base` to the data. The rest, to the end of the last page and beyond by memory.grow, is the program's.
+
+import compiler/native/emit::{to_bytes}
+import compiler/native/wasm/leb::{uleb, sleb, uleb_i}
+import compiler/native/wasm/module::{wasm_name, wasm_section, i32_const_expr}
+import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSymbolKind, WasmReloc, WasmRelocKind, WasmSignature, WasmFunction}
+import compiler/native/wasm/symbols::{WasmTogether, wasm_segment_group, align_address, append_range, put_address, put_wasm_locals}
+import std/slice::{Bytes}
+
+pub class WasmLinkOptions
+  # A wasi command, entered at `_start`. Otherwise a module with no entry, which is what its exports are.
+  getter wasi : Bool
+  property stack_bytes : Int64 = 1048576_i64
+  # Whether the host reads and sets the stack pointer, as the loader of a program with tasks does.
+  property export_stack_pointer : Bool = false
+  # Whether the module names its functions, for a host's backtrace.
+  property names : Bool = true
+
+  def initialize(@wasi : Bool)
+  end
+end
+
+class WasmLayout
+  DATA_START  =  1024_i64
+  STACK_ALIGN =    16_i64
+  PAGE        = 65536_i64
+  # The largest address a wasm32 memory has, and one more.
+  ADDRESSES = 4294967296_i64
+  # A run of zeroes at least this long costs more bytes than the header of the data segment after it.
+  ZERO_RUN = 12
+end
+
+# The module *objects* make, or the reason there is none. Every name no object defines is in the reason.
+pub def link_wasm(objects : Array(WasmObject), options : WasmLinkOptions) : Bytes | String
+  linker = WasmLinker.new(objects, options)
+  linker.reach
+  if refusal = linker.refusal
+    return refusal
+  end
+  linker.finish
+end
+
+# The names the program reaches that neither an object nor this linker defines: what a program with C of its own asks
+# of wasi-sdk's linker.
+pub def undefined_wasm_names(objects : Array(WasmObject), options : WasmLinkOptions) : Array(String)
+  linker = WasmLinker.new(objects, options)
+  linker.reach
+  linker.undefined
+end
+
+# Functions are numbered through all objects (WasmTogether). One that is not in an object (an import, or the empty
+# __wasm_call_ctors) is numbered after them when it is reached.
+class WasmLinker
+  # The names no object defines, in the order they are reached.
+  getter undefined : Array(String) = [] of String
+  @refusals : Array(String)
+  @all : WasmTogether
+  @reached_function : Array(Bool)
+  @reached_segment : Array(Bool)
+  @in_table : Array(Bool)
+  # Functions and segments that are reached and whose relocations were not followed yet.
+  @functions_left : Array(Int32) = [] of Int32
+  @segments_left : Array(Int32) = [] of Int32
+  # For a symbol no object defines: the number of its function once reached, -1 before.
+  @outside : Array(Int32)
+  @import_places : Hash(String, Int32) = Hash(String, Int32).new
+  @imports : Array(Int32) = [] of Int32 # the symbols, in the order of the import section
+  @import_functions : Array(Int32) = [] of Int32
+  @constructors : Int32 = -1 # the number of the empty __wasm_call_ctors
+  @function_count : Int32
+  # Name and function of each export.
+  @exports : Array({String, Int32}) = [] of {String, Int32}
+  # The index in the module of each function, its place in the table, and the address of each segment.
+  @index : Array(Int32) = [] of Int32
+  @slot : Array(Int32) = [] of Int32
+  @address : Array(Int64) = [] of Int64
+  @data_end : Int64 = 0_i64
+  @heap_base : Int64 = 0_i64
+  @calls_table : Bool = false
+
+  def initialize(objects : Array(WasmObject), @options : WasmLinkOptions)
+    @all = WasmTogether.new(objects)
+    @refusals = @all.clashes
+    @reached_function = Array(Bool).new(@all.functions.size, false)
+    @reached_segment = Array(Bool).new(@all.segments.size, false)
+    @in_table = Array(Bool).new(@all.functions.size, false)
+    @outside = Array(Int32).new(@all.symbols.size, -1)
+    @function_count = @all.functions.size
+  end
+
+  # Why there is no module, nil when there is one.
+  def refusal : String?
+    reasons = @refusals.dup
+    reasons << "no object defines #{@undefined.join(", ")}" unless @undefined.empty?
+    reasons.empty? ? nil : reasons.join("; ")
+  end
+
+  # Marks what the module holds.
+  def reach : Nil
+    if @options.wasi
+      entry = @all.symbols.index { |s| s.name == "_start" && !s.local && s.kind == WasmSymbolKind::Function && s.defined? }
+      if entry.nil?
+        @undefined << "_start"
+      else
+        export("_start", entry)
+      end
+    end
+    @all.symbols.each_with_index do |s, k|
+      name = s.export_name
+      next if name.nil?
+      if s.kind != WasmSymbolKind::Function || !s.defined?
+        @refusals << "#{name} is exported, and no object defines a function #{s.name}" if @all.stands_for[k] == k
+        next
+      end
+      export(name, k)
+    end
+    until @functions_left.empty? && @segments_left.empty?
+      if f = @functions_left.pop?
+        follow(@all.function_object[f], @all.functions[f].relocs)
+      elsif g = @segments_left.pop?
+        follow(@all.segment_object[g], @all.segments[g].relocs)
+      end
+    end
+    nil
+  end
+
+  def export(name : String, symbol : Int32) : Nil
+    f = function_of(symbol)
+    return if @exports.any? { |e| e[0] == name && e[1] == f }
+    if name == "memory" || name == "__stack_pointer" || @exports.any? { |e| e[0] == name }
+      @refusals << "two exports are called #{name}"
+      return
+    end
+    @exports << {name, f}
+    nil
+  end
+
+  # What the relocations of one function or segment name is reached too.
+  def follow(object : Int32, relocs : Array(WasmReloc)) : Nil
+    relocs.each do |r|
+      case r.kind
+      when WasmRelocKind::TypeIndexLeb
+        @calls_table = true
+      when WasmRelocKind::GlobalIndexLeb
+        name = @all.symbols[@all.symbol(object, r.symbol)].name
+        refuse_undefined(name) unless name == "__stack_pointer"
+      when WasmRelocKind::FunctionIndexLeb
+        function_of(@all.symbol(object, r.symbol))
+      when WasmRelocKind::TableIndexSleb, WasmRelocKind::TableIndexI32
+        f = function_of(@all.symbol(object, r.symbol))
+        @in_table[f] = true if f >= 0
+      else
+        reach_data(@all.symbol(object, r.symbol))
+      end
+    end
+    nil
+  end
+
+  def refuse_undefined(name : String) : Nil
+    @undefined << name unless @undefined.includes?(name)
+    nil
+  end
+
+  def reach_data(symbol : Int32) : Nil
+    g = @all.segment(symbol)
+    if g < 0
+      name = @all.symbols[symbol].name
+      refuse_undefined(name) unless linker_defined?(name)
+    elsif !@reached_segment[g]
+      @reached_segment[g] = true
+      @segments_left << g
+    end
+    nil
+  end
+
+  def linker_defined?(name : String) : Bool
+    name == "__data_end" || name == "__heap_base" || name == "__heap_end" || name == "__global_base" || name == "__stack_low" || name == "__stack_high"
+  end
+
+  # The number of the function a symbol names and which was reached.
+  def function_at(symbol : Int32) : Int32
+    f = @all.function(symbol)
+    f < 0 ? @outside[@all.stands_for[symbol]] : f
+  end
+
+  # The same of one that is reached now; -1 after noting a name nothing defines.
+  def function_of(symbol : Int32) : Int32
+    k = @all.stands_for[symbol]
+    if k != symbol && @all.signature(symbol).key != @all.signature(k).key
+      reason = "#{@all.symbols[k].name} is called with another signature than it is defined with"
+      @refusals << reason unless @refusals.includes?(reason)
+    end
+    f = @all.function(symbol)
+    if f >= 0
+      unless @reached_function[f]
+        @reached_function[f] = true
+        @functions_left << f
+      end
+      return f
+    end
+    @outside[k] = outside_function(k, @all.symbols[k]) if @outside[k] < 0
+    @outside[k]
+  end
+
+  # Where an import comes from: the host module the program names, or wasi's own.
+  def host_name(s : WasmSymbol) : {String, String}?
+    if host = s.import_module
+      return {host, s.import_name || s.name}
+    end
+    return nil unless @options.wasi && s.name.starts_with?("__wasi_")
+    {"wasi_snapshot_preview1", s.name[7, s.name.size - 7]}
+  end
+
+  def outside_function(symbol : Int32, s : WasmSymbol) : Int32
+    if from = host_name(s)
+      key = "#{from[0]}\n#{from[1]}\n#{@all.signature(symbol).key}"
+      known = @import_places[key]?
+      return known unless known.nil?
+      f = new_function
+      @import_places[key] = f
+      @imports << symbol
+      @import_functions << f
+      return f
+    end
+    if s.name == "__wasm_call_ctors"
+      @constructors = new_function if @constructors < 0
+      return @constructors
+    end
+    refuse_undefined(s.name)
+    -1
+  end
+
+  def new_function : Int32
+    @in_table << false
+    @function_count = @function_count + 1
+    @function_count - 1
+  end
+
+  # The functions of the module in its order: the imports, the constructors' and then the objects'.
+  def order : Array(Int32)
+    all = @import_functions.dup
+    all << @constructors if @constructors >= 0
+    f = 0
+    while f < @reached_function.size
+      all << f if @reached_function[f]
+      f = f + 1
+    end
+    all
+  end
+
+  # The module's bytes, once `reach` found no fault.
+  def finish : Bytes | String
+    placed = order
+    @index = Array(Int32).new(@function_count, -1)
+    @slot = Array(Int32).new(@function_count, 0)
+    table = [] of Int32
+    placed.each_with_index do |f, at|
+      @index[f] = at
+      next unless @in_table[f]
+      table << at
+      @slot[f] = table.size # the first place stays empty: it is the null function pointer
+    end
+    place_segments
+    if @heap_base > WasmLayout::ADDRESSES
+      return "the program's data and stack end at #{@heap_base}, and a wasm32 memory at #{WasmLayout::ADDRESSES}"
+    end
+
+    imports = [] of UInt8
+    uleb_i(imports, @imports.size)
+    @imports.each { |k| put_import(imports, k) }
+    declared = [] of UInt8
+    uleb_i(declared, placed.size - @imports.size)
+    code = [] of UInt8
+    uleb_i(code, placed.size - @imports.size)
+    body = [] of UInt8
+    placed.each_with_index do |f, at|
+      next if at < @imports.size
+      if f == @constructors
+        uleb_i(declared, @all.type_place(WasmSignature.new([] of UInt8, [] of UInt8)))
+        code.concat([2_u8, 0_u8, 11_u8])
+        next
+      end
+      object = @all.function_object[f]
+      function = @all.functions[f]
+      uleb_i(declared, @all.object_type(object, @all.symbol_of(f).type))
+      body.clear
+      put_wasm_locals(body, function.locals)
+      put_code(body, object, function)
+      uleb_i(code, body.size)
+      code.concat(body)
+    end
+
+    dst = [0_u8, 97_u8, 115_u8, 109_u8, 1_u8, 0_u8, 0_u8, 0_u8]
+    # The type section stands first and is known last: types are numbered as the code names them.
+    wasm_section(dst, 1_u8, @all.type_section) unless @all.types.empty?
+    wasm_section(dst, 2_u8, imports) unless @imports.empty?
+    wasm_section(dst, 3_u8, declared) if placed.size > @imports.size
+    if @calls_table || !table.empty?
+      places = [1_u8, 112_u8, 1_u8]
+      uleb_i(places, table.size + 1)
+      uleb_i(places, table.size + 1)
+      wasm_section(dst, 4_u8, places)
+    end
+    pages = [1_u8, 0_u8]
+    uleb(pages, ((@heap_base + WasmLayout::PAGE - 1_i64) // WasmLayout::PAGE).to_u64)
+    wasm_section(dst, 5_u8, pages)
+    stack_pointer = [1_u8, 127_u8, 1_u8, 65_u8]
+    sleb(stack_pointer, signed(@heap_base))
+    stack_pointer << 11_u8
+    wasm_section(dst, 6_u8, stack_pointer)
+    wasm_section(dst, 7_u8, export_section)
+    unless table.empty?
+      elements = [1_u8, 0_u8]
+      elements.concat(i32_const_expr(1))
+      uleb_i(elements, table.size)
+      table.each { |at| uleb_i(elements, at) }
+      wasm_section(dst, 9_u8, elements)
+    end
+    wasm_section(dst, 10_u8, code) if placed.size > @imports.size
+    data = data_section
+    wasm_section(dst, 11_u8, data) unless data.empty?
+    wasm_section(dst, 0_u8, name_section(placed)) if @options.names
+    features = @all.feature_section
+    wasm_section(dst, 0_u8, features) unless features.empty?
+    to_bytes(dst)
+  end
+
+  # Gives every reached segment its address, and the memory its bounds.
+  def place_segments : Nil
+    @address = Array(Int64).new(@all.segments.size, 0_i64)
+    at = WasmLayout::DATA_START
+    group = 0
+    while group < 3
+      @all.segments.each_with_index do |s, g|
+        next unless @reached_segment[g] && wasm_segment_group(s) == group
+        at = align_address(at, s.align.to_i64)
+        @address[g] = at
+        at = at + s.size
+      end
+      group = group + 1
+    end
+    @data_end = at
+    @heap_base = align_address(align_address(at, WasmLayout::STACK_ALIGN) + @options.stack_bytes, WasmLayout::STACK_ALIGN)
+    nil
+  end
+
+  # An address as the i32 it is in the code.
+  def signed(address : Int64) : Int64
+    address >= 2147483648_i64 ? address - WasmLayout::ADDRESSES : address
+  end
+
+  def address_of(symbol : Int32) : Int64
+    g = @all.segment(symbol)
+    s = @all.definition(symbol)
+    return @address[g] + s.offset if g >= 0
+    case s.name
+    when "__data_end"
+      @data_end
+    when "__global_base"
+      WasmLayout::DATA_START
+    when "__stack_low"
+      align_address(@data_end, WasmLayout::STACK_ALIGN)
+    when "__heap_end"
+      align_address(@heap_base, WasmLayout::PAGE)
+    else # __heap_base and __stack_high
+      @heap_base
+    end
+  end
+
+  # What a relocation's field becomes.
+  def value_of(object : Int32, r : WasmReloc) : Int64
+    case r.kind
+    when WasmRelocKind::TypeIndexLeb
+      @all.object_type(object, r.symbol).to_i64
+    when WasmRelocKind::GlobalIndexLeb
+      0_i64
+    when WasmRelocKind::FunctionIndexLeb
+      @index[function_at(@all.symbol(object, r.symbol))].to_i64
+    when WasmRelocKind::TableIndexSleb, WasmRelocKind::TableIndexI32
+      @slot[function_at(@all.symbol(object, r.symbol))].to_i64
+    else
+      # Addresses wrap around as the machine's do: one under a global is an addend below zero.
+      (address_of(@all.symbol(object, r.symbol)) + r.addend) & (WasmLayout::ADDRESSES - 1_i64)
+    end
+  end
+
+  # A function's instructions with every field of five bytes in its shortest form.
+  def put_code(dst : Array(UInt8), object : Int32, function : WasmFunction) : Nil
+    code = function.code
+    at = 0
+    function.relocs.each do |r|
+      append_range(dst, code, at, r.offset)
+      value = value_of(object, r)
+      case r.kind
+      when WasmRelocKind::TableIndexSleb
+        sleb(dst, value)
+      when WasmRelocKind::MemoryAddrSleb
+        sleb(dst, signed(value))
+      else
+        uleb(dst, value.to_u64)
+      end
+      at = r.offset + 5
+    end
+    append_range(dst, code, at, code.size)
+    nil
+  end
+
+  def put_import(dst : Array(UInt8), symbol : Int32) : Nil
+    from = host_name(@all.symbols[symbol]).as({String, String})
+    wasm_name(dst, from[0])
+    wasm_name(dst, from[1])
+    dst << 0_u8
+    uleb_i(dst, @all.object_type(@all.symbol_object[symbol], @all.symbols[symbol].type))
+    nil
+  end
+
+  def export_section : Array(UInt8)
+    dst = [] of UInt8
+    uleb_i(dst, @exports.size + (@options.export_stack_pointer ? 2 : 1))
+    wasm_name(dst, "memory")
+    dst << 2_u8
+    dst << 0_u8
+    @exports.each do |e|
+      wasm_name(dst, e[0])
+      dst << 0_u8
+      uleb_i(dst, @index[e[1]])
+    end
+    if @options.export_stack_pointer
+      wasm_name(dst, "__stack_pointer")
+      dst << 3_u8
+      dst << 0_u8
+    end
+    dst
+  end
+
+  # The data that is not zero, in as many segments as there are stretches between long runs of zeroes: a module's
+  # memory is zero where no segment is. Empty when there is none.
+  def data_section : Array(UInt8)
+    image = [] of UInt8
+    @all.segments.each_with_index do |s, g|
+      next unless @reached_segment[g] && !s.zero?
+      start = (@address[g] - WasmLayout::DATA_START).to_i32
+      # Read-only data stands before written data, whatever their order in the objects.
+      while image.size < start + s.bytes.size
+        image << 0_u8
+      end
+      s.bytes.each_with_index { |b, k| image[start + k] = b }
+      s.relocs.each { |r| put_address(image, start + r.offset, value_of(@all.segment_object[g], r)) }
+    end
+    dst = [] of UInt8
+    count = 0
+    at = 0
+    while at < image.size
+      if image[at] == 0_u8
+        at = at + 1
+        next
+      end
+      stop = at + 1 # after the last byte of this stretch that is not zero
+      k = stop
+      while k < image.size && k - stop < WasmLayout::ZERO_RUN
+        stop = k + 1 if image[k] != 0_u8
+        k = k + 1
+      end
+      dst << 0_u8
+      dst << 65_u8
+      sleb(dst, WasmLayout::DATA_START + at.to_i64)
+      dst << 11_u8
+      uleb_i(dst, stop - at)
+      append_range(dst, image, at, stop)
+      count = count + 1
+      at = stop
+    end
+    return dst if count == 0
+    section = [] of UInt8
+    uleb_i(section, count)
+    section.concat(dst)
+    section
+  end
+
+  # The names of the functions and of the stack pointer, which a host's backtrace shows.
+  def name_section(placed : Array(Int32)) : Array(UInt8)
+    names = [] of UInt8
+    uleb_i(names, placed.size)
+    placed.each_with_index do |f, at|
+      uleb_i(names, at)
+      if at < @imports.size
+        wasm_name(names, @all.symbols[@imports[at]].name)
+      elsif f == @constructors
+        wasm_name(names, "__wasm_call_ctors")
+      else
+        wasm_name(names, @all.symbol_of(f).name)
+      end
+    end
+    globals = [1_u8, 0_u8]
+    wasm_name(globals, "__stack_pointer")
+    dst = [] of UInt8
+    wasm_name(dst, "name")
+    wasm_section(dst, 1_u8, names)
+    wasm_section(dst, 7_u8, globals)
+    dst
+  end
+end

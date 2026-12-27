@@ -66,6 +66,7 @@ import compiler/native/link/link::{LinkedImage}
 import compiler/native/link/libc_link::{shell_words}
 import compiler/native/wasm/link::{WasmLinkOptions, link_wasm}
 import compiler/native/wasm/object::{WasmObject}
+import compiler/native/wasm/program::{wasm_start}
 import compiler/backend/native::{NativeBackend}
 import std/file
 import std/slice::{Bytes}
@@ -395,6 +396,11 @@ end
 pub def link_wasm_program(mod : Module, objects : Array(WasmObject), output : String, tasks : Bool) : String?
   options = WasmLinkOptions.new(mod.target.wasi?)
   options.export_stack_pointer = tasks
+  if options.wasi
+    start = wasm_start(mod)
+    return start if start.is_a?(String)
+    objects = objects + [start]
+  end
   made = link_wasm(objects, options)
   return made if made.is_a?(String)
   write_image(String.new(made), Hash(String, Bytes).new, output)

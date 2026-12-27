@@ -44,6 +44,12 @@ pub class LocalTable
     LocalTable.new(@names, @types, @bits, @places)
   end
 
+  # The table itself, with none of *names*.
+  def without(names : Array(String)) : LocalTable
+    names.each { |name| delete(name) }
+    self
+  end
+
   def size : Int32
     @names.size
   end

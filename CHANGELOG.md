@@ -200,6 +200,12 @@
   closure may meet a nil this way, `while line = gets; g.spawn {
   line.size } end`, is now refused; copy the variable first. The hosted
   compiler builds both, and the second can crash.
+- **What a turn of a `while` leaves in a variable is there in the next turn
+  and behind the loop, in the self-hosted compiler.** A variable first
+  assigned inside the loop was read there without the type an earlier turn or
+  a `next` gave it, and the program printed a wrong value or died. It prints
+  the value now, and `typeof` names its type. A program that calls a method
+  such a value lacks is refused. The hosted compiler still reads it wrongly.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler

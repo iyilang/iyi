@@ -291,6 +291,29 @@ def tiers(base : String, dir : String) : Nil
   print "tiers ok\n"
 end
 
+# The first build of a program over a directory that holds other programs' packs.
+def borrowed(base : String, dir : String) : Nil
+  text = File.read(base)
+  line = "  %r = add i64 %x, 5"
+  fail("the base has no `#{line}`") unless text.includes?(line)
+  other = text.sub(line, "  %r = mul i64 %x, 5").gsub("!loc(1, 40, 2)", "!loc(1, 41, 2)").sub("%sum = add", "%sum = sub")
+  whole = load(text, base).functions.count { |fn| !fn.declaration? }
+  over(text, base, File.join(dir, "code-lin-older"))
+  over(other, base, File.join(dir, "code-lin-newer"))
+  over(text, base, File.join(dir, "code-win-newest"))
+  File.touch(File.join(dir, "code-lin-older"), 1700000000_i64)
+  File.touch(File.join(dir, "code-lin-newer"), 1700000100_i64)
+  own = File.join(dir, "code-lin-own")
+  made, found = over(text, base, own)
+  fail("the first build over other programs' packs writes another object") unless made == alone(text, base)
+  # `helper` and `f` are other functions in the newer pack, `late` is the same one.
+  fail("the first build found #{found} of #{whole} functions in the newest pack of its kind, not 1") unless found == 1
+  made, found = over(text, base, File.join(dir, "code-win-second"))
+  fail("the first build found #{found} of #{whole} functions in the pack of the same module") unless found == whole
+  fail("the pack of another program was taken for the program's own") unless File.exists?(File.join(dir, "code-win-second"))
+  print "borrowed ok\n"
+end
+
 def damage(path : String, dir : String, step : Int32) : Nil
   text = File.read(path)
   want = alone(text, path)
@@ -346,6 +369,7 @@ when "digests"  then digests(args[1], args[2], args[3])
 when "shared"   then shared(args[1])
 when "object"   then object(args[1], args[2], args[3], args[4].to_i)
 when "streamed" then streamed(args[1], args[2])
+when "borrowed" then borrowed(args[1], args[2])
 when "tiers"    then tiers(args[1], args[2])
 when "damage"   then damage(args[1], args[2], args[3].to_i)
 when "seed"     then print digest_of(CodeCache.new("none", "a compiler"), load(File.read(args[1]), args[1])) + "\n"

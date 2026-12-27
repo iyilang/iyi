@@ -634,7 +634,9 @@
   build from nothing writes. A function is found by its lowered form, so an
   edit that changes a layout, an inlined method or a macro's text compiles
   whoever has it in its code, and one that only moves lines compiles
-  nothing. `iyi run` and `iyi test` use what `iyi build` left. The files
+  nothing. `iyi run` and `iyi test` use what `iyi build` left. The first
+  build of a program takes what the last one built the same way has in
+  common with it, most of the library's code. The files
   lie in the cache directory and take 256 MiB at the most; `--stats` says
   how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds
   without them. `bench/native_code_cache_exercise.sh` changes a function in

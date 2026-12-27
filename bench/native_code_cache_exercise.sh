@@ -10,6 +10,7 @@
 # 3. A module of 60 functions for x86_64 Linux, aarch64 darwin and x86_64 Windows, at one thread and at eight: the second and
 #    third build over one cache take every function from it, and write the bytes of the build without one. The same with the
 #    default tier's passes run on each function (CACHE_PASSES=default), whose code is no other tier's.
+#    A program without a pack reads the newest one of another program built the same way, and leaves one of its own.
 # 4. A pack with a byte changed or its end cut off is as good as none. The least lately used packs go first.
 # 5. The proofs: each part of the digest and each check of the pack left out in turn.
 #
@@ -110,6 +111,12 @@ streamed() {
   IYI_COMPILER_THREADS=2 driver "$1" streamed "$(native_path "$FIX/base.ir")" "$(native_path "$WORK/packs")"
 }
 
+borrowed() {
+  rm -rf "$WORK/packs"
+  mkdir -p "$WORK/packs"
+  driver "$1" borrowed "$(native_path "$FIX/base.ir")" "$(native_path "$WORK/packs")"
+}
+
 damage() {
   rm -rf "$WORK/packs"
   mkdir -p "$WORK/packs"
@@ -190,6 +197,8 @@ objects "$DRV" || fail "the object depends on the cache"
 with_passes objects "$DRV" || fail "the object depends on the cache when the default tier runs"
 streamed "$DRV" || fail "the object depends on what the module had when the cache was asked"
 with_passes streamed "$DRV" || fail "the object depends on what the module had when the default tier runs"
+
+borrowed "$DRV" || fail "a first build does not take what other programs left, or takes what is not its own"
 
 echo "== 4. a damaged pack, and the room packs take"
 damage "$DRV" || fail "the object depends on a damaged pack"
@@ -348,6 +357,9 @@ proof "a pack's table is read without its check" "$CACHE" '    return nil unless
 proof "a pack that is cut off is read" "$CACHE" '    return nil unless text.bytesize.to_u64 == HEADER.to_u64 + slots * SLOT.to_u64 + size # pack-whole
 ' '' -- caught_by damage_told
 proof "another compiler's pack is read" "$CACHE" ' && words[1] == writer.high && words[2] == writer.low' '' -- caught_by damage
+proof "a first build reads a pack of another kind" "$CACHE" ' || !name.starts_with?(kind)' '' -- caught_by borrowed
+proof "a first build reads the oldest pack" "$CACHE" 'info.modification_time > time)' 'info.modification_time < time)' -- caught_by borrowed
+proof "a first build that found every function leaves no pack" "$CACHE" '    if !@borrowed && entries.all?' '    if entries.all?' -- caught_by borrowed
 proof "the most lately used packs go first" "$CACHE" '    packs.sort_in_place_by { |pack| pack[0] }' '    packs.sort_in_place_by { |pack| -pack[0] }' -- caught_by trimmed
 proof "a pack just written may go" "$CACHE" ' unless name == newest' '' -- caught_by trimmed
 

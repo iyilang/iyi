@@ -168,6 +168,8 @@ pub class Compiler
   getter artifacts : Array(Artifact) = [] of Artifact
   # What the libs the program uses ask a linker for.
   getter typed_links : Array(LinkAnnotationRecord)
+  # Whether the loader of the program, a freestanding wasm one with tasks, reads and sets its stack pointer.
+  property exports_stack_pointer : Bool = false
   # The first `pthread_` function the program's own code calls (SemanticProgram#iyi_libc_thread_call), for the link.
   @typed_thread_call : String?
   # The real names of the program's top-level `fun`s with a body: iyi code, which the link never takes for C.
@@ -321,6 +323,7 @@ pub class Compiler
       @error_text = nil
       @error_frames = [] of ErrorFrame
       @typed_links = [] of LinkAnnotationRecord
+      @exports_stack_pointer = false
       @typed_thread_call = nil
       @typed_iyi_funs = [] of String
       @loader = fresh_loader(@loader)

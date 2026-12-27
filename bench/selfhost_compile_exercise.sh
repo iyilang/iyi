@@ -6847,6 +6847,11 @@ mutate_compiler_source "a branch does not know the names the one before it set" 
   -- check_port_fn branch_names_port
 mutate_compiler_source "a block behind a branch that returns does not know its names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    merged_vars.note_unset(else_vars)' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a block behind an else branch of an unless that returns does not know its names" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    merged_vars.note_unset(then_vars)' \
   '' \
   -- check_port_fn branch_names_port

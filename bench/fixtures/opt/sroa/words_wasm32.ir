@@ -1,0 +1,39 @@
+; iyi-ir 1
+source_filename = "sroa-words_wasm32"
+target triple = "wasm32-unknown-wasi"
+target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+; A union of a pointer and a number has a payload of 32-bit words where an address has 32 bits.
+%U = type { i32, [2 x i32] }
+define external i32 @pointer_as_number(ptr %p) {
+entry:
+  %u = alloca %U, align 4
+  %tag = getelementptr inbounds %U, ptr %u, i32 0, i32 0
+  store i32 7, ptr %tag, align 4
+  %area = getelementptr inbounds %U, ptr %u, i32 0, i32 1
+  store ptr %p, ptr %area, align 4
+  %word = getelementptr inbounds %U, ptr %u, i32 0, i32 1, i32 0
+  %n = load i32, ptr %word, align 4
+  %t = load i32, ptr %tag, align 4
+  %r = add i32 %n, %t
+  ret i32 %r
+}
+
+; A byte of the upper word, and what is beside it.
+define external i32 @byte_of_a_word(i32 %a, i32 %b, i8 %c) {
+entry:
+  %u = alloca %U, align 4
+  %one = getelementptr inbounds %U, ptr %u, i32 0, i32 1, i32 0
+  store i32 %a, ptr %one, align 4
+  %two = getelementptr inbounds %U, ptr %u, i32 0, i32 1, i32 1
+  store i32 %b, ptr %two, align 4
+  %byte = getelementptr inbounds i8, ptr %u, i32 11
+  store i8 %c, ptr %byte, align 1
+  %half = getelementptr inbounds i8, ptr %u, i32 10
+  %h = load i16, ptr %half, align 2
+  %w = load i32, ptr %two, align 4
+  %x = load i32, ptr %one, align 4
+  %z = zext i16 %h to i32
+  %s = add i32 %z, %w
+  %r = add i32 %s, %x
+  ret i32 %r
+}

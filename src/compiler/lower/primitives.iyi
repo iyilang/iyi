@@ -902,6 +902,7 @@ end
 pub def atomic_ordering(node : ASTNode) : Ordering
   raise "BUG: atomic ordering must be a symbol literal" unless node.is_a?(SymbolLiteral)
   case node.as(SymbolLiteral).value
+  when "not_atomic"              then Ordering::NotAtomic
   when "unordered"               then Ordering::Unordered
   when "monotonic"               then Ordering::Monotonic
   when "acquire"                 then Ordering::Acquire

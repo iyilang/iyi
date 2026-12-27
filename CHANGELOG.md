@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Added
+
+- **The self-hosted compiler builds WebAssembly itself.** `iyi build --target
+  wasm32-wasi` and `--target wasm32-unknown-unknown`, plain and `--release`,
+  and `iyi run --sandbox` need neither LLVM nor wasi-sdk now: the code, the
+  object file and the module are the compiler's own. A program that links C
+  of its own is still linked by wasi-sdk. `--mattr +simd128` puts `UInt64x2`
+  in wasm's vectors, and a checked cast that fails on wasm32-wasi names both
+  types, as it does elsewhere. `--emit llvm-ir`, `-d` with `--release` and
+  `-O z`'s smaller code were LLVM's and are gone.
+
 ### Changed
 
 - **Array appends in a loop are faster on Apple processors.** On AArch64 a

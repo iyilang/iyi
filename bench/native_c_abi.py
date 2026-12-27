@@ -11,7 +11,7 @@ variables. Both sides print every number they receive.
       argument's registers and bytes are, and whether a narrow number is extended
   native_c_abi.py run WORK TOOL DRIVER CLANG TRIPLE FIRST LAST [TIER...]
       the programs, compiled for this host by the tool (`--emit ir`) and the object driver, linked with clang's C at -O2,
-      print what they must; a TIER is `default` or `release`
+      print what they must; a TIER is `default` or `release`. For TRIPLE wasm32-wasi CLANG is wasi-sdk's and WASMTIME runs them
 
 Exit status: 0 when all agree, 1 when one differs, 2 when nothing could be compared.
 """
@@ -92,8 +92,9 @@ def registers(kind):
 class Program:
     """The C file, the iyi program and the lines both print, for one seed."""
 
-    def __init__(self, seed):
+    def __init__(self, seed, address_bits=64):
         self.seed = seed
+        self.address_bits = address_bits
         self.random = random.Random(seed)
         self.records = []
         self.temporaries = 0
@@ -101,8 +102,8 @@ class Program:
             "#include <stdint.h>", "#include <stdbool.h>", "#include <stdarg.h>",
             "extern int printf(const char*, ...); extern int fflush(void*); extern void *memset(void*, int, __SIZE_TYPE__);",
             # A frame the caller did not leave on a 16-byte boundary shows here.
-            'void out(long long x) { if (((unsigned long long)__builtin_frame_address(0)) & 15) printf("ALIGN\\n");'
-            ' printf("%lld\\n", x); fflush(0); }',
+            "#ifdef __wasm__\n#define MISPLACED 0\n#else\n#define MISPLACED (((unsigned long long)__builtin_frame_address(0)) & 15)\n#endif",
+            'void out(long long x) { if (MISPLACED) printf("ALIGN\\n"); printf("%lld\\n", x); fflush(0); }',
             "volatile long long ints[12] = {1,2,3,4,5,6,7,8,9,10,11,12};",
             "volatile double doubles[12] = {1,2,3,4,5,6,7,8,9,10,11,12};",
         ]
@@ -168,7 +169,7 @@ class Program:
         if name == "bool":
             return r.randrange(2)
         if name == "ptr":
-            return r.randrange(1, 2**47)
+            return r.randrange(1, 2**47) % 2**self.address_bits
         if name == "i128":
             return r.randrange(-2**62, 2**62)
         bits = min(SCALARS[name][2] * 8, 62)
@@ -685,11 +686,15 @@ def run(work, tool, driver, clang, triple, seeds, tiers):
         link = ["-fuse-ld=lld", "-Wl,/stack:8388608"] + [f"-l{name}" for name in ("kernel32", "ws2_32", "advapi32", "crypt32")]
     else:
         link = libraries.get(sys.platform, [])
+    wasm = triple == "wasm32-wasi"
+    for_c, start = ["-funwind-tables"], []
+    if wasm:
+        for_c, link, start = ["--target=wasm32-wasi"], ["--target=wasm32-wasi"], [os.environ.get("WASMTIME", "wasmtime")]
     for seed in seeds:
         base = os.path.join(work, f"p{seed}")
-        program = Program(seed)
+        program = Program(seed, 32 if wasm else 64)
         program.write(base)
-        subprocess.run([clang, "-w", "-O2", "-funwind-tables", "-c", base + ".c", "-o", base + ".c.o"], check=True)
+        subprocess.run([clang, "-w", "-O2", *for_c, "-c", base + ".c", "-o", base + ".c.o"], check=True)
         for tier in tiers:
             runs += 1
             why = compile_ir(tool, triple, base + ".iyi", base + ".ir", tier == "release")
@@ -701,7 +706,7 @@ def run(work, tool, driver, clang, triple, seeds, tiers):
                 why = "link: " + done.stderr.strip()[:300] if done.returncode else None
             if not why:
                 try:
-                    done = subprocess.run([base + ".exe"], capture_output=True, text=True, errors="replace", timeout=60, stdin=subprocess.DEVNULL)
+                    done = subprocess.run([*start, base + ".exe"], capture_output=True, text=True, errors="replace", timeout=60, stdin=subprocess.DEVNULL)
                     lines = done.stdout.split("\n")[:-1]
                     if done.returncode or lines != program.want:
                         at = next((n for n, pair in enumerate(zip(lines, program.want)) if pair[0] != pair[1]), min(len(lines), len(program.want)))

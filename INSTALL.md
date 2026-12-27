@@ -157,18 +157,16 @@ under emulation, wasm32-wasi under wasmtime, freestanding wasm in Node and
 headless Chrome, and aarch64-darwin natively. Windows x86-64 is also built
 and tested natively.
 
-A wasm32-wasi program links with a WASI toolchain's `cc` (CI uses wasi-sdk's
-clang). A `wasm32-unknown-unknown` build links directly with `wasm-ld` on
-`PATH`, without libc or WASI. Its ES-module loader is installed at
+The compiler links a wasm32 program itself. One with C of its own is linked by
+wasi-sdk (`WASI_SDK`, or `/opt/wasi-sdk`): its clang for wasm32-wasi, its
+`wasm-ld` for `wasm32-unknown-unknown`, which has neither libc nor WASI. The
+ES-module loader for the latter is installed at
 `share/iyi/src/iyi/wasm/iyi.mjs`. The import and export contract is in
 SPEC.md III.12.1. Freestanding tasks need JSPI for a park; wasm32-wasi has
 no concurrency runtime.
 
 For a browser release, `--release` omits DWARF but keeps function names for
-stack traces. Add `-d` to retain full debugging information. The optional
-`-O z` mode produces smaller code but, in the wasm collector exercises,
-retained objects those exercises expected to reclaim. Use the default release
-mode when the collector's precision matters.
+stack traces.
 
 ## What a program depends on
 

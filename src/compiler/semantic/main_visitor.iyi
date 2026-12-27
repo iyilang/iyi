@@ -3646,6 +3646,22 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Whether the value is a call whose receiver or one of whose arguments never comes: hosted gives it no type (call.cr 78-114).
+  private def never_called?(value : ASTNode) : Bool
+    if value.is_a?(Assign)
+      return never_called?(value.value)
+    elsif value.is_a?(Expressions)
+      return value.expressions.size == 1 && never_called?(value.expressions[0])
+    end
+    return false unless value.is_a?(Call)
+    if receiver = value.obj
+      return true if child_type(receiver).is_a?(NoReturnType)
+    end
+    return true if value.args.any? { |arg| child_type(arg).is_a?(NoReturnType) }
+    named = value.named_args
+    !named.nil? && named.any? { |arg| child_type(arg.value).is_a?(NoReturnType) }
+  end
+
   # Hosted check_error_union_operand (main_visitor.cr 2193-2283): `expr!`, `.or` and `.or_panic`
   # expand to an `is_a?(::Error)` (the normalizer marks it with its construct), and their operand is
   # judged here. The refusal of an operand with no error member, of a `!` whose enclosing def's
@@ -3655,6 +3671,7 @@ pub class MainVisitor < TypeNodeHost
     typed = child_type(node.obj)
     return nil if typed.nil?
     type = typed.as(Type)
+    return nil if type.is_a?(NoReturnType) && never_called?(node.obj)
     error_type = @program.types["Error"]?
     return nil if error_type.nil?
     error = error_type.as(Type)

@@ -57,6 +57,13 @@ build_wasm honest
 "$WASMTIME" honest > honest.txt 2>&1 || { cat honest.txt; exit 1; }
 grep -qx '55' honest.txt || { echo "wrong answer through the boundary:"; cat honest.txt; exit 1; }
 
+# wasi-libc comes with wasi-sdk's linker, and its malloc with it: a module without it is our own linker's.
+step "a program without C of its own needs no wasi-sdk"
+"$IYI" build --target wasm32-wasi -o own honest.iyi > own.txt 2>&1 || { cat own.txt; exit 1; }
+"$WASMTIME" own > own.txt 2>&1 && grep -qx '55' own.txt || { echo "wrong answer from the module linked here:"; cat own.txt; exit 1; }
+grep -q dlmalloc own && { echo "wasi-libc is in it"; exit 1; }
+grep -q dlmalloc honest || { echo "wasi-sdk's link has no dlmalloc either, so that proves nothing"; exit 1; }
+
 step "a theft dies named, and empty-handed"
 printf 'secret = File.read("/etc/passwd")\nputs secret\n' > theft.iyi
 build_wasm theft

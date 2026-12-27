@@ -18,8 +18,8 @@ module compiler/lower/c_abi
 #   - x86_64 Windows: 1, 2, 4 or 8 bytes travel as an integer of that size, any other by address.
 #   - aarch64 (AAPCS64, and Apple's): up to four floats of one size travel in floating-point registers, any other of at
 #     most 16 bytes in one or two integer registers, and a larger one by address.
-#   - wasm32 (the tool conventions' Basic C ABI): an aggregate that holds one number or address, however deep, travels as
-#     that; any other by address. A union is never one.
+#   - wasm32 (the tool conventions' Basic C ABI): an aggregate whose one member is a number or an address, or such an
+#     aggregate again, travels as that; any other by address.
 
 import compiler/ir/inst::{Attribute, CallAux, CallConv}
 import compiler/ir/types::{IrType, TypeTable}
@@ -269,12 +269,11 @@ private class Shapes
     end
   end
 
-  # The number or address that is all the aggregate holds, members of no bytes aside; nil when there are several, or a union.
+  # The number or address that is all the aggregate holds, members of no bytes aside; nil when it has several members.
   private def lone_scalar(type : Type) : IrType?
     current = TypeIndirection.remove_indirection(type).remove_typedef
     members = [] of Type
     if TypeQueries.extern?(current)
-      return nil if TypeQueries.extern_union?(current) # wasm32-union-in-memory
       current.as(ModuleType).all_instance_vars.each { |_, field| members << field.type }
     elsif current.is_a?(TupleInstanceType)
       members.concat(current.tuple_types)

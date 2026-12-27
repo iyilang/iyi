@@ -6871,8 +6871,8 @@ mutate_compiler_source "a cleanup with a block forgets the path that leaves a va
   -- check_port_fn defer_left_port
 mutate_compiler_source "a variable first set behind a defer has not what a block of the cleanup wrote" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        if flow = @vars[name]?\n          @vars[name] = @program.type_merge(flow, type)' \
-  $'        if before_body.has_key?(name) && (flow = @vars[name]?)\n          @vars[name] = @program.type_merge(flow, type)' \
+  $'      swap.block_writes.each do |name, type|\n        if flow = @vars[name]?' \
+  $'      swap.block_writes.each do |name, type|\n        next unless before_body.has_key?(name)\n        if flow = @vars[name]?' \
   -- check_port_fn defer_left_port
 mutate_compiler_source "a variable only a block of the cleanup sets on this path is nil behind it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

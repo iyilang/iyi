@@ -723,6 +723,9 @@
   `class Down(T) < Base(Array(T))`, `Down(Int32).take([1])` read `Maker`'s `T`
   as `Int32`. An `extend` written a second time counted as another one, and
   what a generic module extends was not found.
+- **A local may hold the class object of a generic class, then of one below
+  it (self-hosted compiler).** `kind = Box(Int32)`, then `kind = Wide(Int32)`,
+  was refused, and so was a class method that reads `T` called on it.
 - **What an exported type includes is kept in its module's artifact
   (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
   in a body of the module was false for a class that includes `Worded`, and a

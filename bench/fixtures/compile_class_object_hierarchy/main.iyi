@@ -1,0 +1,53 @@
+# A local that holds the class object of a generic class, then of one below it, has room for each, and a class method called
+# on it reads the type parameters of the class that wrote it.
+class Cell(T)
+  def self.told : String
+    "Cell #{T}"
+  end
+
+  def self.width : Int32
+    sizeof(T)
+  end
+end
+
+class Wide(T) < Cell(T)
+  def self.told : String
+    "Wide #{T}"
+  end
+end
+
+class Words < Wide(String)
+end
+
+class Pair(K, V) < Cell(Array(V))
+end
+
+def pick(below : Bool) : Nil
+  kind = Cell(Int32)
+  kind = Wide(Int32) if below
+  puts kind.told, kind.width
+  kind = below ? Wide(String) : Cell(String)
+  kind = Words if below
+  puts kind.told
+  maybe = Wide(Int8) if below
+  puts maybe ? maybe.told : "none"
+end
+
+pick(true)
+pick(false)
+
+turn = 0
+kind = Cell(String)
+while turn < 2
+  puts kind.told
+  kind = turn == 0 ? Wide(String) : Words
+  turn += 1
+end
+puts kind.told
+
+kind = Cell(Int32)
+puts kind.told
+kind = Pair(Int8, Int32)
+puts kind.told, kind.width
+kind = Wide(Symbol)
+puts kind.told

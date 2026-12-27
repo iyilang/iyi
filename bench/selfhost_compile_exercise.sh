@@ -1073,6 +1073,10 @@ bound_arguments_port() {
 block_alias_output_port() {
   prelude_port block_alias_output "$REPO/bench/fixtures/compile_block_alias_output" main.iyi
 }
+# The class object of a generic class or of one below it, in one local.
+class_object_hierarchy_port() {
+  prelude_port class_object_hierarchy "$REPO/bench/fixtures/compile_class_object_hierarchy" main.iyi
+}
 # A generic module included twice, with two arguments.
 module_twice_port() {
   prelude_port module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi
@@ -3329,6 +3333,15 @@ if prelude_shipped block_alias_output "$REPO/bench/fixtures/compile_block_alias_
   echo "  compile_block_alias_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_alias_output.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_alias_output diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_object_hierarchy "$REPO/bench/fixtures/compile_class_object_hierarchy" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_hierarchy.txt")" = "$(printf 'Wide Int32\n4\nWide String\nWide Int8\nCell Int32\n4\nCell String\nnone\nCell String\nWide String\nWide String\nCell Int32\nCell Array(Int32)\n8\nWide Symbol')" ] \
+   && class_object_hierarchy_port; then
+  echo "  compile_class_object_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_object_hierarchy.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_object_hierarchy diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7002,6 +7015,16 @@ mutate_compiler_source "an instance of a generic module has not what the module 
   $'    parents.clear\n    parents << instance_type.generic_type.as(ModuleType).metaclass\n  end\n\n  def generic_instance_type : GenericModuleInstanceType' \
   $'  end\n\n  def generic_instance_type : GenericModuleInstanceType' \
   -- check_port_fn module_twice_port
+mutate_compiler_source "a local of a class object has no room for that of a generic class below" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  'if slot.is_a?(VirtualMetaclassType) && TypeQueries.metaclass?(type)' \
+  'if false && slot.is_a?(VirtualMetaclassType)' \
+  -- check_port_fn class_object_hierarchy_port
+mutate_compiler_source "a class method called on one class object of several reads no type parameter" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    TypeQueries.instance_type(owner).devirtualize.as?(GenericInstanceType)' \
+  '    (owner.is_a?(VirtualMetaclassType) ? owner : TypeQueries.instance_type(owner)).devirtualize.as?(GenericInstanceType)' \
+  -- check_port_fn class_object_hierarchy_port
 mutate_compiler_source "what a field's proc answers is the class an alias names, and none below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '          result = remove_alias_if_simple(found)' \

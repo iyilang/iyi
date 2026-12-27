@@ -2478,19 +2478,10 @@ pub class MainVisitor < TypeNodeHost
 
   # The generic instance a body or signature is typed under: the receiver, or the
   # instance a metaclass stands for (`Pointer(UInt64).new` binds `T` to UInt64), or the
-  # instance under a virtual receiver (`A(Int32)+`, a call dispatched over its subclasses).
+  # instance under a virtual receiver (`A(Int32)+`, a call dispatched over its subclasses) or under its class object's.
   def receiver_instance(owner : Type?) : GenericInstanceType?
-    o : Type? = owner
-    if o.is_a?(MetaclassType)
-      o = o.as(MetaclassType).instance_type
-    end
-    if o.is_a?(VirtualType)
-      o = o.as(VirtualType).base_type
-    end
-    if o.is_a?(GenericInstanceType)
-      return o.as(GenericInstanceType)
-    end
-    nil
+    return nil if owner.nil?
+    TypeQueries.instance_type(owner).devirtualize.as?(GenericInstanceType)
   end
 
   # The generic instance a body's written types bind in when the def's generic class is inherited: hosted reads them

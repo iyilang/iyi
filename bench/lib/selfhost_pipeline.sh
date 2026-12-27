@@ -8598,7 +8598,7 @@ if [ "$generic_parent_baseline" -eq 1 ]; then
   # (`T`, `Inner`). A restriction or declared local over the virtual receiver binds through its instance
   # (restrictions.iyi lookup_bound; lower_generic_parent_dispatch below).
   prove_mutation "a virtual receiver's generic instance does not bind the body's type parameters" "$SEMANTIC_MAIN_SRC" \
-    $'    if o.is_a?(VirtualType)\n      o = o.as(VirtualType).base_type\n    end\n' '' \
+    'TypeQueries.instance_type(owner).devirtualize.as?(GenericInstanceType)' 'TypeQueries.instance_type(owner).as?(GenericInstanceType)' \
     -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
   prove_mutation "a virtual receiver's body keeps the caller's scope" "$SEMANTIC_MAIN_SRC" \
     $'    if owner.is_a?(VirtualType)\n      owner = owner.as(VirtualType).base_type\n    end\n' '' \

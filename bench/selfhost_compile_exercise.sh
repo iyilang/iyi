@@ -8094,6 +8094,11 @@ mutate_compiler_source "a block typed again keeps its own locals of the pass bef
   '      blk_vars.delete_places(blk_vars.places_where { |name| !block_entry.has_key?(name) && !ctx.has_key?(name) })' \
   '' \
   -- check_port_fn typing_port block_own_locals
+mutate_compiler_source "a reused block instance ignores its writer storage" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return false unless flow.storage.object_id == @var_unions.object_id' \
+  '    return false unless true' \
+  -- check_port_fn typing_port block_own_locals
 mutate_compiler_source "an instance is taken over whose writes go to a table nothing reads" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false if held.nil? || held[1].object_id != table.object_id' \

@@ -22,7 +22,7 @@ import compiler/lower/preempt::{hand_over}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, OffsetOf, ProcLiteral, Self, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{ModuleType, NilType, NoReturnType, GenericClassType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{EnumType, MetaclassType, ModuleType, NilType, NoReturnType, GenericClassType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
 import compiler/types/types::{GenericClassInstanceMetaclassType, ProcInstanceType}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import compiler/types/rendering::{TypeRenderer, symbol_text}
@@ -82,7 +82,7 @@ private def proc_literal_symbol(low : Lowerer, count : Int32, rest : String) : S
 end
 
 # Collect the literal's references, receiverless calls and unsupported forms.
-# Self and instance variables are permitted when its context carries self.
+# Self and instance variables are permitted when its context carries self; the self of a class method needs no carrying.
 pub class ProcScan < Visitor
   getter referenced : Array(String)
   getter assigned : Array(String)
@@ -96,6 +96,14 @@ pub class ProcScan < Visitor
     @receiverless_calls = [] of Call
     @refused = nil
     @self_use = nil
+  end
+
+  # Whether *node* is the self of a class method. The value is known from its type, so no proc closes over it
+  # (ClosureWalk#capture_self, hosted passed_as_self?), and the literal's body makes it as the def's does (codegen_var). The
+  # self of a method several subclasses share is a VirtualMetaclassType: that one is carried. An untyped one never runs.
+  def class_self?(node : ASTNode) : Bool
+    type = @analysed.type_of?(node)
+    type.nil? || type.is_a?(MetaclassType)
   end
 
   def visit_any(node : ASTNode) : Bool
@@ -130,7 +138,7 @@ pub class ProcScan < Visitor
     @receiverless_calls << node if node.is_a?(Call) && node.obj.nil?
     if node.is_a?(Var)
       if node.as(Var).name == "self"
-        @self_use = "self read by a proc literal (hosted closure over self)" if @self_use.nil?
+        @self_use = "self read by a proc literal (hosted closure over self)" if @self_use.nil? && !class_self?(node)
         return false
       end
       @referenced << node.as(Var).name
@@ -186,7 +194,7 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
 
   class_owner : Type? = nil
   frame = low.current_context.type
-  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
+  if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType) || frame.is_a?(EnumType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
     class_owner = frame
   end
   # A generic class's method runs on its instance's metaclass, which is passed as self: the literal has no self of its

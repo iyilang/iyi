@@ -130,6 +130,10 @@
 
 ### Fixed
 
+- **`self` in a proc of a class method (self-hosted compiler).** `self.hit`,
+  `self.new(n)` or `self` alone in a proc literal, `spawn`, `defer` or kept block of a class
+  method, or of a module with `extend self`, was refused with "self read by a proc literal". It is
+  the class the method was called on, for an inherited method the heir.
 - **A build on macOS links without a warning for every object again (the
   compiler built on Crystal).** Its objects asked for the SDK's version, 26.5,
   where `cc` links for the system's as the kernel has it, 26.0: 49 warnings for

@@ -1437,7 +1437,7 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     return
   end
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
-  check_slot(node, v.type, read_type.as(Type), false) unless v.already_loaded
+  check_slot(low, node, v.type, read_type.as(Type), false) unless v.already_loaded
 end
 
 # The hosted `codegen_assign` for a class variable target with a type (codegen.cr:1543-1556): the value is evaluated
@@ -1529,7 +1529,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
     store_aligned(low, stored, v_var.pointer)
     clear_value_holes(low, v_var.pointer, vt)
   end
-  check_slot(target, v_var.type, vt, true)
+  check_slot(low, target, v_var.type, vt, true)
   low.last = v
 end
 

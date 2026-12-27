@@ -108,6 +108,18 @@ pub class OutputFiles
     nil
   end
 
+  # What a build finds at *output*, which it has just written. On Windows another build of the same output may have moved that
+  # aside and not yet put its own there.
+  def self.written(output : String) : File::Info?
+    waited = 0
+    while (info = File.info?(output)).nil?
+      return nil if waited >= WAIT || !{{ flag?(:win32) }}
+      sleep(20)
+      waited += 20
+    end
+    info
+  end
+
   # Undoes `put`: *made* has its own name again, and what was at *output* is there.
   def self.put_back(made : String, output : String) : Nil
     aside = OutputFiles.aside(made)

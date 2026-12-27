@@ -569,7 +569,7 @@ pub class CommandExecutor
       end
       return report_warnings(opts)
     end
-    made = File.info?(output)
+    made = OutputFiles.written(output)
     return fail("the build ended without writing #{output}") unless made && made.file?
     if previous && previous.same_file?(made)
       return fail("the build did not replace #{output} with a new executable")

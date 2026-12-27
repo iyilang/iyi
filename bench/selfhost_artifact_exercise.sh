@@ -111,6 +111,9 @@ cd ..
 # Its own program: the lowered body names temporaries, which the two compilers number apart.
 "$PORT" build -o "$WORK/from_source" app/leaves.iyi || fail "the program with cleanups did not build from source"
 "$WORK/from_source" >"$WORK/left"
+"$PORT" build -o "$WORK/from_source" app/scoped.iyi || fail "the program whose types import did not build from source"
+"$WORK/from_source" >"$WORK/scoped"
+printf 'scope\nscope, scope in, scope, scopes\n' | diff "$WORK/scoped" - || fail "what a type imports for itself, from source"
 emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with cleanups was not described"
 # What the functions of a module reach of module state, and those of a module that calls it.
 emit "$HOSTED" "$WORK/hosted.tallied" app/tallied.iyi && emit "$PORT" "$WORK/port.tallied" app/tallied.iyi || fail "the program with module state was not described"
@@ -127,7 +130,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -159,6 +162,13 @@ leaves_alone() {
   "$WORK/second" 2>&1 | diff "$WORK/left" -
 }
 if leaves_alone "$PORT"; then echo "  and a body that travels keeps its cleanups"; else fail "a build from an artifact whose body defers"; fi
+# scoped_alone TOOL: what a type's own body imports, which its methods read, from the artifacts TOOL writes.
+scoped_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/scopes" -o "$WORK/first" app/scoped.iyi) || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/scopes" -o "$WORK/second" app/scoped.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/scoped" -
+}
+if scoped_alone "$PORT"; then echo "  and a type keeps what its body imports"; else fail "a build from an artifact whose types import"; fi
 (cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"
 # shares_alone TOOL: `@[Share]` in an artifact is what the producer found of the types it knew. The program that adds none to
 # them builds; one that adds an includer that counts, and one whose `impl` writes a field, are refused.
@@ -240,6 +250,11 @@ reads_alone() {
 cleans_alone() {
   mutant || return 2
   leaves_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# scopes_alone: what a type's own body imports.
+scopes_alone() {
+  mutant || return 2
+  scoped_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # shares_again: what is Share in an artifact, of what the program adds.
 shares_again() {
@@ -324,6 +339,9 @@ prove "a \`defer\` that travelled is a written \`ensure\`" "$SOURCE/artifact/dec
 prove "the cleanup of a \`defer\` that travelled is any closure" "$SOURCE/artifact/declarations.iyi" \
   '      cleanup.def.iyi_defer = true' '      nil' \
   -- cleans_alone
+prove "what a type imports for itself stays behind" "$SOURCE/artifact/collect.iyi" \
+  '    @program.type_import_names["#{type.object_id} #{@key}"]? || [] of String' '    [] of String' \
+  -- scopes_alone
 prove "the claim on a class variable stays behind" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)' '    if claim = nil.as(String?)' \
   -- cleans_alone

@@ -388,6 +388,40 @@ check("selfbuilt is read by the result, does not fail the run, fetches the seed,
       and 'bench/seed_fetch.py --host "$SELFHOST_HOST"' in selfbuilt_steps
       and 'run: bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" '
           '--work "$RUNNER_TEMP/selfbuilt"' in selfbuilt_steps)
+# The seeds of the hosts may stand in several runs: IYI_SEED_RUN names them with commas, and the first that has the wanted one
+# is taken. Runs 1 and 2 are done, 1 without a seed; 3 still runs; there is no 9.
+def seed_of(named, broken=None):
+    source = (ROOT / "bench" / "seed_fetch.py").read_text(encoding="utf-8")
+    if broken:
+        assert source.count(broken[0]) == 1, broken
+        source = source.replace(*broken)
+    fetch = {"__name__": "seed_fetch_under_test"}
+    exec(compile(source, "seed_fetch.py", "exec"), fetch)
+
+    def answer(url, headers):
+        run = int(url.split("/runs/")[1].split("/")[0])
+        if "/artifacts?" in url:
+            kept = [{"name": "iyi-seed-probe", "expired": False, "id": 20 + run}] if run == 2 else []
+            return {"total_count": len(kept), "artifacts": kept}
+        if run > 3:
+            raise fetch["FetchError"]("API request failed: HTTP Error 404: Not Found")
+        return {"id": run, "path": fetch["WORKFLOW"], "repository": {"full_name": "o/r"}, "event": "workflow_dispatch", "head_branch": "b",
+                "head_sha": "c", "created_at": "d", "status": "in_progress" if run == 3 else "completed"}
+    fetch["api_json"] = answer
+    try:
+        found = fetch["choose_seed"]("http://api", "o/r", fetch["named_runs"](named), "iyi-seed-probe", {})
+        return found[0]["id"] if found else None
+    except fetch["FetchError"] as why:
+        return str(why)
+
+
+seeds = {"2": 2, "1,2": 2, "2,1": 2, "1": None, "1,1": None, "2,9": "API request failed: HTTP Error 404: Not Found",
+         "2,3": "run 3 is not completed", "1,": "run must be a positive numeric id, or several with commas between them"}
+check("the seed comes from the first run named that has it, and a wrong run in the list is an error",
+      {named: seed_of(named) for named in seeds} == seeds, str({named: seed_of(named) for named in seeds}))
+passed_over = ("            if artifact:\n                return run, artifact\n        return None\n\n    query",
+               "            return (run, artifact) if artifact else None\n        return None\n\n    query")
+check("a copy that stops at a run without the seed is caught", seed_of("1,2", passed_over) != 2)
 for path in ("src/compiler/probe.iyi", "src/iyi/prelude.iyi", "src/std/bool.iyi", "bench/std_bool_test.iyi",
              "bench/selfbuilt_tests.sh", "bench/seed_fetch.py"):
     reason, selected = planned(path)

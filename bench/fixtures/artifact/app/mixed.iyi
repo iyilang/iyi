@@ -1,0 +1,7 @@
+module app/mixed
+
+import app/mixes::{Both, Plain, asked, listed}
+
+puts asked(Both.new), asked(Plain.new)
+puts Both.new.worded
+puts listed(Both.new)

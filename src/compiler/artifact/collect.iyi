@@ -186,6 +186,10 @@ pub class ModuleCollector
     return enum_declaration(type.as(EnumType), name, "pub", name) if type.is_a?(EnumType)
 
     holder = type.as(ModuleType)
+    # Not in the declaration, which is the hosted compiler's byte for byte and leaves them out.
+    if @held && !(modules = included_modules(type)).empty?
+      @held_claims[IyiMod.claim_key(name, IyiMod::INCLUDED)] = modules.join("\n")
+    end
     travels = generic?(type) || type.is_a?(TraitType)
     methods = [] of Signature
     # Both sides: a `def self.` is on the metaclass, and its signature's receiver says so.
@@ -247,9 +251,9 @@ pub class ModuleCollector
         declarations << enum_declaration(declared.as(EnumType), name, hidden, container)
       elsif declared.is_a?(LibType)
         declarations << lib_declaration(declared.as(LibType), name, container)
-      elsif declared.is_a?(NonGenericModuleType) || (declared.is_a?(TraitType) && !declared.is_a?(GenericTraitType))
+      elsif declared.is_a?(NonGenericModuleType) || declared.is_a?(GenericModuleType) || (declared.is_a?(TraitType) && !declared.is_a?(GenericTraitType))
         inner = declared.as(ModuleType)
-        declarations << TypeDecl.new(name: name, kind: declared.type_desc, class_vars: class_vars_of(inner),
+        declarations << TypeDecl.new(name: name, kind: declared.type_desc, type_parameters: type_parameters(declared), class_vars: class_vars_of(inner),
           annotations: read_annotations(declared), methods: carried_methods(container, inner), visibility: hidden,
           types: carried_types(inner, nil, container), macros: macros_on(inner), extends_self: extends_self?(inner),
           includes: included_modules(declared), doc: declared.doc || "", usings: type_usings(declared))

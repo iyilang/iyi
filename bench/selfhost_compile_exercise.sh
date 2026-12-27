@@ -997,6 +997,14 @@ imported_class_var_port() {
 bound_arguments_port() {
   prelude_port bound_arguments "$REPO/bench/fixtures/compile_bound_arguments" main.iyi
 }
+# A kept block whose answer is written as an alias of a class.
+block_alias_output_port() {
+  prelude_port block_alias_output "$REPO/bench/fixtures/compile_block_alias_output" main.iyi
+}
+# A generic module included twice, with two arguments.
+module_twice_port() {
+  prelude_port module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3069,6 +3077,24 @@ if prelude_shipped bound_arguments "$REPO/bench/fixtures/compile_bound_arguments
   echo "  compile_bound_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_bound_arguments.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_bound_arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_alias_output "$REPO/bench/fixtures/compile_block_alias_output" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_alias_output.txt")" = "$(printf '3\n4\n4\n4\n4\n44\n34\n44\n4')" ] \
+   && block_alias_output_port; then
+  echo "  compile_block_alias_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_alias_output.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_alias_output diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_module_twice.txt")" = "$(printf 'Array(Int32)\nArray(String)\ntrue\nfalse\nfalse\n4\n8\n{5, "a"}\n{"s", 1}\n6\ns!\n7\ns?\nArray(Int32)\nArray(Int32)\nbelow Array(String)\ntrue\nArray(Int32)\nArray(Array(Int32))\nArray(Int32)\nArray(String)')" ] \
+   && module_twice_port; then
+  echo "  compile_module_twice: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_twice.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_module_twice diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6518,6 +6544,26 @@ mutate_compiler_source "a class that is a generic's argument in a generic class'
             args << TypeQueries.virtual_type(arg.as(Type))' \
   '            args << arg.as(Type)' \
   -- check_port_fn bound_arguments_port
+mutate_compiler_source "what a kept block answers is the class an alias names, and none below it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return TypeQueries.virtual_type(@program.remove_alias_if_simple(quiet))' \
+  '      return TypeQueries.virtual_type(quiet)' \
+  -- check_port_fn block_alias_output_port
+mutate_compiler_source "a def of a module included twice reads the last one's names" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            arm.kept_bound = match.kept_bound || other_include_names(match, level, call_node.super? ? @scope || owner : owner)' \
+  '            arm.kept_bound = match.kept_bound' \
+  -- check_port_fn module_twice_port
+mutate_compiler_source "a class that extends a module twice asks the last one alone" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if owner.is_a?(MetaclassType) && !level.is_a?(GenericModuleInstanceType)' \
+  '        if owner.is_a?(MetaclassType)' \
+  -- check_port_fn module_twice_port
+mutate_compiler_source "what a field's proc answers is the class an alias names, and none below it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '          members << remove_alias_if_simple(lookup_type_node(output, current_type))' \
+  '          members << lookup_type_node(output, current_type)' \
+  -- check_port_fn block_alias_output_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

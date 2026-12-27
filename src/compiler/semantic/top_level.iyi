@@ -7746,11 +7746,11 @@ pub class SemanticProgram < NonGenericModuleType
         if inputs = notation.inputs
           inputs.each do |input|
             return hook.resolve_node(node, current_type) if input.is_a?(Splat)
-            members << lookup_type_node(input, current_type)
+            members << remove_alias_if_simple(lookup_type_node(input, current_type))
           end
         end
         if output = notation.output
-          members << lookup_type_node(output, current_type)
+          members << remove_alias_if_simple(lookup_type_node(output, current_type))
         else
           members << nil_type
         end
@@ -7915,14 +7915,14 @@ pub class SemanticProgram < NonGenericModuleType
           inputs.each do |input|
             found = lookup_type_node?(input, current_type)
             return nil unless found
-            args << found
+            args << remove_alias_if_simple(found)
           end
         end
         result : Type = nil_type
         if output = notation.output
           found = lookup_type_node?(output, current_type)
           return nil unless found
-          result = found
+          result = remove_alias_if_simple(found)
         end
         args << result
         return hook.instantiate_type(proc_type, args)

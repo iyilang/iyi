@@ -114,6 +114,9 @@ cd ..
 "$PORT" build -o "$WORK/from_source" app/scoped.iyi || fail "the program whose types import did not build from source"
 "$WORK/from_source" >"$WORK/scoped"
 printf 'scope\nscope, scope in, scope, scopes\n' | diff "$WORK/scoped" - || fail "what a type imports for itself, from source"
+"$PORT" build -o "$WORK/from_source" app/mixed.iyi || fail "the program whose types include modules did not build from source"
+"$WORK/from_source" >"$WORK/mixed"
+printf 'true\nfalse\nworded\nworded [4] true\n' | diff "$WORK/mixed" - || fail "the modules an exported type includes, from source"
 emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with cleanups was not described"
 "$PORT" build -o "$WORK/from_source" app/ordered.iyi || fail "the program with overloads did not build from source"
 "$WORK/from_source" >"$WORK/ordered"
@@ -133,7 +136,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -179,6 +182,13 @@ ordered_alone() {
   "$WORK/second" 2>&1 | diff "$WORK/ordered" -
 }
 if ordered_alone "$PORT"; then echo "  and overloads keep their order"; else fail "a build from an artifact with overloads"; fi
+# mixed_alone TOOL: the modules an exported type includes, which the bodies of its module ask for.
+mixed_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/mixes" -o "$WORK/first" app/mixed.iyi) || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/mixes" -o "$WORK/second" app/mixed.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/mixed" -
+}
+if mixed_alone "$PORT"; then echo "  and an exported type includes what it did"; else fail "a build from an artifact whose exported type includes a module"; fi
 (cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"
 # shares_alone TOOL: `@[Share]` in an artifact is what the producer found of the types it knew. The program that adds none to
 # them builds; one that adds an includer that counts, and one whose `impl` writes a field, are refused.
@@ -271,6 +281,11 @@ orders_alone() {
   mutant || return 2
   ordered_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
+# mixes_alone: the modules an exported type includes.
+mixes_alone() {
+  mutant || return 2
+  mixed_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
 # shares_again: what is Share in an artifact, of what the program adds.
 shares_again() {
   mutant || return 2
@@ -360,6 +375,9 @@ prove "what a type imports for itself stays behind" "$SOURCE/artifact/collect.iy
 prove "an artifact's overloads are placed anew" "$SOURCE/semantic/top_level.iyi" \
   '    at = @program.placed_by_artifact(l, a_def)' '    at = 0' \
   -- orders_alone
+prove "what an exported type includes stays behind" "$SOURCE/artifact/iyimod.iyi" \
+  '        declaration.includes = modules.split("\n") if modules' '        nil' \
+  -- mixes_alone
 prove "the claim on a class variable stays behind" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)' '    if claim = nil.as(String?)' \
   -- cleans_alone

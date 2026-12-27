@@ -2841,7 +2841,8 @@ pub class MainVisitor < TypeNodeHost
       return found.as(Type) unless found.is_a?(LookupError)
     end
     if quiet = @program.lookup_type_node?(node, @current_type)
-      return TypeQueries.virtual_type(quiet)
+      # An alias is the type it names, of a class its hierarchy.
+      return TypeQueries.virtual_type(@program.remove_alias_if_simple(quiet))
     end
     if answers = supertrait_answers(owner)
       if bound = free
@@ -2850,7 +2851,7 @@ pub class MainVisitor < TypeNodeHost
       found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, owner, answers)
       return found.as(Type) unless found.is_a?(LookupError)
     end
-    TypeQueries.virtual_type(@program.lookup_type_node(node, @current_type))
+    TypeQueries.virtual_type(@program.remove_alias_if_simple(@program.lookup_type_node(node, @current_type)))
   end
 
   # iyi: a class variable that is replaced keeps the @[ThreadLocal] flag of the one it replaces (hosted
@@ -10400,6 +10401,18 @@ pub class MainVisitor < TypeNodeHost
     exact
   end
 
+  # The names *match* bound and those of *level*, the module's instance its def was found in, when *receiver* includes the
+  # module more than once and the body would read them in another (current_module_instance).
+  private def other_include_names(match : Match, level : Type, receiver : Type) : Hash(String, Type)?
+    return nil unless level.is_a?(GenericModuleInstanceType)
+    generic = level.generic_type
+    known = ArgRestriction.extended_instance(receiver, generic) || included_module_instance(receiver, generic, Set(UInt64).new)
+    return nil if known.nil? || known.object_id == level.object_id
+    names = level.type_vars.dup
+    match.bound.each { |name, type| names[name] = type }
+    names
+  end
+
   def lookup_arm_levels(levels : Array(Type), owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, signature : CallSignature) : Matches
     matches = [] of Match
     # With the literals cast every def of a level is tried, as hosted tries them, for the ambiguity of a literal two of
@@ -10441,7 +10454,7 @@ pub class MainVisitor < TypeNodeHost
         enter_file_scope(definition)
         match_owner = owner
         match_owner = level if level.is_a?(GenericTraitInstanceType) || level.is_a?(GenericModuleInstanceType)
-        if owner.is_a?(MetaclassType)
+        if owner.is_a?(MetaclassType) && !level.is_a?(GenericModuleInstanceType)
           # A class method of a generic module the class extends reads the module's own parameters.
           extended = defining.is_a?(GenericModuleType) ? ArgRestriction.extended_instance(owner, defining) : nil
           match_owner = extended if extended
@@ -10462,6 +10475,7 @@ pub class MainVisitor < TypeNodeHost
           arm = match
           if match_owner != owner
             arm = Match.new(match.definition, match.arg_types, owner, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
+            arm.kept_bound = match.kept_bound || other_include_names(match, level, call_node.super? ? @scope || owner : owner)
           end
           considered << arm if casting
           next if taken_whole

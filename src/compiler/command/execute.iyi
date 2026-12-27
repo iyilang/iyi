@@ -275,10 +275,19 @@ pub class CommandExecutor
     nil
   end
 
+  # What of *opts* is done in part, said once for a command line, a program that is up to date or not.
+  private def self.note_partial(opts : CompilerOptions) : Nil
+    return if opts.debug != "all" || opts.no_codegen || opts.output_format == "json"
+    return unless Analysis.target(opts).as(Target).architecture == "wasm32"
+    STDERR.puts "Note: --debug writes no variables and types for wasm32: the module has the names of its functions and their lines"
+    STDERR.flush
+  end
+
   def self.build(opts : CompilerOptions, config_path : String? = nil) : Int32
     if reason = unsupported(opts)
       return refuse(reason, opts)
     end
+    note_partial(opts)
     read_stdin(opts)
     output = opts.output_filename.as(String)
     if path = Program.env(TestRecord::VARIABLE)
@@ -389,6 +398,7 @@ pub class CommandExecutor
     if reason = unsupported(opts)
       return refuse(reason, opts)
     end
+    note_partial(opts)
     read_stdin(opts)
     if opts.specified_output || opts.no_codegen
       return compile(opts, opts.output_filename.as(String), config_path)

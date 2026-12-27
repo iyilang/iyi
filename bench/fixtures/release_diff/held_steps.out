@@ -1,0 +1,9 @@
+checked_seldom(6, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost
+checked_seldom_two(6, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost
+checked_behind(6): 0 of 30 lost
+wrapped_seldom(6, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost
+masked_seldom(6, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost
+masked_checked(6, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost
+one_of_two(6, lost + 5, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost
+one_of_two_numbers(6, lost + 5, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost
+byte_number(6, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost

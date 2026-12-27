@@ -123,6 +123,11 @@ adds w0, w1, #42
 subs w0, w1, #4095
 movn x0, #0
 movn x0, #1 ; movk x0, #0xfffe, lsl #16
+ldursw x1, [x2, #-4]
+ldur x1, [x2, #255]
+ldursb x1, [x2, #-256]
+stur x1, [x2, #-8]
+movn x16, #256 ; add x16, x2, x16 ; ldr x1, [x16]
 FORMS
 
 echo "== 3. the oracle: every form in one naked function, built by the hosted compiler"

@@ -5,6 +5,8 @@ import compiler/ir/inst::{Op, Inst, MemAux, CallAux, IntrinsicAux, AsmAux, Order
 import compiler/ir/function::{Function, Global}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/module::{Module}
+import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/analysis::{DefUse}
 
 pub def returns_twice_call?(inst : Inst) : Bool
   return false unless inst.op == Op::Call || inst.op == Op::Invoke
@@ -130,6 +132,43 @@ end
 pub def pure?(i : Inst) : Bool
   return false if i.op == Op::Alloca || i.op == Op::Freeze || i.op == Op::Phi
   !has_side_effects?(i) && !reads_memory?(i) && !writes_memory?(i) && !opaque?(i)
+end
+
+# Whether an address may lie in an object that its base is not in: `finish + -1`, where `finish` is the end of a buffer, `ahead + 1`, an
+# element at a number the program computes. The collector keeps what a register or the stack points into, and such a base points past
+# the object. Where a load behind a call names the base and the distance, or the address is made only there, nothing holds the object over
+# the call. A field lies in the object its struct is in, a frame and a global need nobody to hold them, and a type's id (the one distance
+# of 32 bits) lies ahead of the object the base is.
+# This is about a collection the thread itself asks for: one another thread starts can still stop this one between an address and its load.
+pub def leaves_base?(gep : Inst) : Bool
+  base = gep.args[0]
+  return false if base.is_a?(Global)
+  return false if base.is_a?(Inst) && (base.as(Inst).op == Op::Alloca || base.as(Inst).op == Op::ThreadLocalAddr)
+  first = gep.args[1]
+  return false if int_value(first) == 0_i64                                # held-first
+  !(gep.args.size == 2 && first.type.bits == 32 && !int_value(first).nil?) # held-type-id
+end
+
+# The collector's own functions. What they address is its tables and its pages, which no collection frees, and every allocation and
+# every mark runs them: the rule of held addresses costs there and holds nothing.
+pub def collectors_own?(fn : Function) : Bool
+  fn.name.starts_with?("*IyiHeap::") || fn.name.starts_with?("*IyiMark::")
+end
+
+# Whether a value is an address, or the number one is made of, that is lost to the collector when only its parts are held.
+pub def held_itself?(inst : Inst, uses : DefUse) : Bool
+  return leaves_base?(inst) if inst.op == Op::Gep
+  return true if inst.op == Op::IntToPtr # held-number
+  number_of_address?(inst, uses, 4)      # held-sum
+end
+
+# Whether an address is made of a number, by at most so many more steps.
+private def number_of_address?(inst : Inst, uses : DefUse, steps : Int32) : Bool
+  return false unless inst.type.int? && inst.type.bits == 64
+  uses.uses(inst).any? do |use|
+    user = use.user
+    user.op == Op::IntToPtr || (steps > 0 && !has_side_effects?(user) && number_of_address?(user, uses, steps - 1)) # held-steps
+  end
 end
 
 pub def runtime_entry?(f : Function) : Bool

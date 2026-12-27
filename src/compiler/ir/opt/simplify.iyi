@@ -279,6 +279,24 @@ class Simplifier
     opposite
   end
 
+  # `x % 2^k == 0` and `!= 0` ask only the low k bits, whatever the sign of x or of the divisor. A remainder nothing
+  # else reads becomes a mask: one instruction, where a signed remainder by a power of two is six.
+  def remainder_is_zero(inst : Inst) : Value?
+    return nil unless inst.aux_int == IntPredicate::EQ.value.to_i64 || inst.aux_int == IntPredicate::NE.value.to_i64
+    return nil unless int_value(inst.args[1]) == 0_i64 && inst.args[0].is_a?(Inst)
+    rem = inst.args[0].as(Inst)
+    return nil unless rem.op == Op::SRem && rem.type.int? && rem.type.bits <= 64 && @du.use_count(rem) == 1
+    by = int_value(rem.args[1])
+    return nil if by.nil?
+    magnitude = by.as(Int64) < 0_i64 ? 0_i64 &- by.as(Int64) : by.as(Int64)
+    return nil unless magnitude > 1_i64 && magnitude & (magnitude &- 1_i64) == 0_i64 # power-of-two-remainder
+    mask = new_inst(Op::And, rem.type, [rem.args[0], @builder.const_int(rem.type, magnitude &- 1_i64)] of Value)
+    insert_before(inst, mask)
+    compared = new_inst(Op::ICmp, inst.type, [mask, @builder.const_int(rem.type, 0_i64)] of Value, inst.aux_int)
+    insert_before(inst, compared)
+    compared
+  end
+
   # Twice a float is the float added to itself, with no constant to make.
   def doubled_float(inst : Inst) : Value?
     two = inst.type.float32? ? 1073741824_i64 : 4611686018427387904_i64 # float-two
@@ -702,6 +720,7 @@ class Simplifier
       value = fold_range_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1]) unless value
       value = fold_bounded_icmp(inst) unless value
       value = compare_of_choice(inst) unless value
+      value = remainder_is_zero(inst) unless value
       if !value && inst.args[0].type.int? && !wide_constant_pair?(inst.args[0], inst.args[1]) && same_value?(inst.args[0], inst.args[1]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])
         value = reflexive_icmp(@builder, inst.aux_int)
       end

@@ -351,6 +351,9 @@ fixture_check simplify fold_bounded changed
 fixture_check simplify fold_bounded_keep keep
 fixture_check simplify drop_mask changed
 fixture_check simplify drop_mask_keep keep
+# A signed remainder by a power of two that is only compared with zero is a mask of the low bits.
+fixture_check simplify remainder_zero changed
+fixture_check simplify remainder_zero_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
@@ -1458,6 +1461,11 @@ prove_mutation 'NR2: the predicates of the two compares are not looked at' src/c
   'return nil unless low.aux_int >= 0_i64' \
   -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
 mutation_result NR2
+prove_mutation 'RZ1: any divisor is a mask of the bits under it' src/compiler/ir/opt/simplify.iyi \
+  'return nil unless magnitude > 1_i64 && magnitude & (magnitude &- 1_i64) == 0_i64 # power-of-two-remainder' \
+  'return nil unless magnitude > 1_i64 # power-of-two-remainder' \
+  -- mutation_check RZ1 simplify remainder_zero_keep || fail 'RZ1 was not caught'
+mutation_result RZ1
 prove_mutation 'TH1: the head of a loop goes twice' src/compiler/ir/opt/thread.iyi \
   '    return if block.preds.any? { |p| @dom.dominates?(at, place(p)) } || branch.targets.any? { |t| t.loop_id != 0 || @dom.dominates?(place(t), at) } # thread-loop' \
   '    nil # thread-loop' \
@@ -3179,6 +3187,20 @@ prove_mutation 'SK2: a value is made behind the phi that reads it' src/compiler/
   '    return to if @cfg.preds(@to).size == 1 # sink-ahead-of-phi' \
   -- mutation_check SK2 sink raise || fail 'SK2 was not caught'
 mutation_result SK2
+prove_mutation 'SK3: an address that leaves its base is made behind the call it is held over' src/compiler/ir/opt/sink.iyi \
+  '        next if called && held_itself?(inst, @uses) # sink-held' \
+  '        nil # sink-held' \
+  -- mutation_check SK3 sink held_keep || fail 'SK3 was not caught'
+mutation_result SK3
+prove_mutation 'SK4: the number an address is made of is made behind the call' src/compiler/ir/opt/effects.iyi \
+  '  number_of_address?(inst, uses, 4)      # held-sum' \
+  '  false                                  # held-sum' \
+  -- mutation_check SK4 sink held_keep || fail 'SK4 was not caught'
+mutation_result SK4
+prove_mutation 'SK5: a number an address is made of by one more step is made behind the call' src/compiler/ir/opt/effects.iyi \
+  '(steps > 0 && !has_side_effects?(user)' '(steps > 9 && !has_side_effects?(user)' \
+  -- mutation_check SK5 sink held_steps_keep || fail 'SK5 was not caught'
+mutation_result SK5
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

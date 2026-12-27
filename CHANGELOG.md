@@ -13,6 +13,14 @@
 - **A division by a power of two is a multiplication.** `x / 2.0` becomes
   `x * 0.5` in self-hosted `--release` builds, bit for bit the same, wherever
   the divisor and its reciprocal are normal numbers.
+- **A branch on floats is one branch.** On AArch64 a compare of floats was
+  made a number and that number tested; on x86-64 this was so for `==` and
+  `!=`, and on both for two tests joined with `||` or `&&`, as in the check
+  ahead of `to_i`. The compares are now branched on themselves.
+- **A float constant is read from memory where it is used** in `--release`
+  builds, instead of being built in a general register at every use, and on
+  x86-64 a float kept in the frame is an operand of its operation. With the
+  changes above iyi-metric's Noise runs 12% fewer instructions.
 - **An interpolation copies each piece into its string once.** `"a#{b}c"`
   made a new string for every piece it appended, and `String::Builder#<<`
   wrote an integer through a string of its own. A loop that builds strings

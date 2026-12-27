@@ -736,7 +736,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds pack sink reduce; do
+for pass in bounds pack sink reduce pool; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -804,7 +804,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -3036,6 +3036,26 @@ prove_mutation 'FN2: a float less a zero below zero is itself' src/compiler/ir/o
   '              when Op::FSub then below # float-less-zero' \
   -- mutation_check FN2 simplify float_neutral_keep || fail 'FN2 was not caught'
 mutation_result FN2
+prove_mutation 'PL1: a NaN is no operand like another' src/compiler/ir/opt/pool.iyi \
+  ' ? nil : value.as(Inst) # pool-nan' \
+  ' ? value.as(Inst) : value.as(Inst) # pool-nan' \
+  -- mutation_check PL1 pool x86 || fail 'PL1 was not caught'
+mutation_result PL1
+prove_mutation 'PL2: AArch64 reads what one instruction makes' src/compiler/ir/opt/pool.iyi \
+  '  steps > 1 # pool-steps' \
+  '  steps > 0 # pool-steps' \
+  -- mutation_check PL2 pool arm || fail 'PL2 was not caught'
+mutation_result PL2
+prove_mutation 'PL3: a target with floats in its instructions reads them from memory' src/compiler/ir/opt/pool.iyi \
+  '  return false unless machine == "x86_64" || machine == "aarch64" # pool-targets' \
+  '  # pool-targets' \
+  -- mutation_check PL3 pool wasm_keep || fail 'PL3 was not caught'
+mutation_result PL3
+prove_mutation 'PL4: the constant stays the first operand' src/compiler/ir/opt/pool.iyi \
+  ' && !float_constant(inst.args[1]) # pool-second' \
+  ' && false # pool-second' \
+  -- mutation_check PL4 pool x86 || fail 'PL4 was not caught'
+mutation_result PL4
 prove_mutation 'TG1: a side entered from elsewhere takes a known tag'\''s way' src/compiler/ir/opt/cfg_simplify.iyi \
   '    return false if sides.any? { |side| side == block || side.preds.size != 1 } # tag-one-way-in' \
   '    return false if sides.any? { |side| side == block } # tag-one-way-in' \

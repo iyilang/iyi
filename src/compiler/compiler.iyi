@@ -637,7 +637,9 @@ pub class Compiler
     end
     typed_start("link")
     output = @config.output_filename
-    if refusal = link_wasm_module(mod, objects, output, @typed_links, @config.link_flags, @config.library_paths, @exports_stack_pointer)
+    # As --cross-compile's line says it to wasm-ld (platform/linker.iyi): a browser reads no DWARF.
+    strip = @config.release && !mod.target.wasi?
+    if refusal = link_wasm_module(mod, objects, output, @typed_links, @config.link_flags, @config.library_paths, @exports_stack_pointer, strip)
       return typed_refuse("link", reached, refusal)
     end
     typed_pass("link")

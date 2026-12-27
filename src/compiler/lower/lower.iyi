@@ -1413,7 +1413,7 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     low.last = nil
     return
   end
-  check_slot(node, v.type, read_type.as(Type), false)
+  check_slot(node, v.type, read_type.as(Type), false) unless v.already_loaded
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
 end
 

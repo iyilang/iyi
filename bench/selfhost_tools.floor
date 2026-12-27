@@ -77,9 +77,9 @@ differs@windows	build --cross-compile hello.iyi
 differs@windows	an object of a program is linked by the host's linker
 differs@windows	an object brings the runtime its program calls
 differs@windows	objects of other targets
-# Windows: the port links a Linux program by itself, where hosted finds no `cc`; Microsoft's linker is not run (t23-link-libraries does)
+# Windows: the port links a Linux program by itself, where hosted finds no `cc`; it does not print Microsoft's linker's warning of a flag that is ignored
 differs@windows	build --target x86_64-unknown-linux-gnu hello.iyi
-hosted@windows	build --link-flags -s hello.iyi
+differs@windows	build --link-flags -s hello.iyi
 # Windows: hosted finds its linker with no PATH too
 same@windows	run hello.iyi [PATH=/nonexistent]
 # macOS: hosted hands these to Apple's linker, which refuses the first two; the port says why, and links a Linux program by itself

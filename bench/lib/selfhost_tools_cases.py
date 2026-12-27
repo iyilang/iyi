@@ -81,7 +81,7 @@ def g(group, *argvs, **kw):
         c.update(kw); CASES.append(c)
 def r(group, *runs, **kw):
     CASES.append(dict(group=group, runs=[x.split(" ") if isinstance(x, str) else x for x in runs], **kw))
-VERBS = "init get build run mod doc test vet check fmt fix lsp mcp env clear_cache tool version help".split()
+VERBS = "init get build run mod doc guide test vet check fmt fix lsp mcp env clear_cache tool version help".split()
 g("top", "", "--help", "-h", "help", "h", "version", "--version", "-v", "version extra", "help nonesuch", "help spec", "nonesuch", "nonesuch.iyi", "nonesuch.cr", "spec", "eval 1", "repl", "play", "docs", "deps", "b hello.iyi", "t", "m", ["" ], "--nonesuch", "adir", "ext a b")
 g("help", *[f"{v} --help" for v in VERBS if v not in ("version", "help")]); g("help", *[f"{v} -h" for v in VERBS if v not in ("version", "help")])
 g("help", *[f"help {v}" for v in VERBS])
@@ -603,6 +603,9 @@ ASKED = r"""{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVer
 {"id":17,"method":"tools/call","params":{"name":"doc","arguments":{"target":"Int32"}}}
 {"id":18,"method":"tools/call","params":{"name":"doc","arguments":{"target":"Nonesuch"}}}
 {"id":19,"method":"tools/call","params":{"name":"doc"}}
+{"id":22,"method":"tools/call","params":{"name":"guide"}}
+{"id":23,"method":"tools/call","params":{"name":"guide","arguments":{"topic":"errors"}}}
+{"id":24,"method":"tools/call","params":{"name":"guide","arguments":{"topic":"modulez"}}}
 {"id":20,"method":"shutdown"}
 {"id":21,"method":"ping"}
 """

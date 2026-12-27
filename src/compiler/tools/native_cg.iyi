@@ -1,8 +1,7 @@
 # The native backend driver used by bench/native_encode_exercise.sh and bench/native_codegen_exercise.sh.
 #
 #   native_cg obj IN.ir OUT.o   parse IN.ir, compile it for its target, write the object: Mach-O for darwin, ELF for
-#                               x86_64 Linux, COFF for x86_64 Windows, a relocatable module for wasm32 (an aarch64 Linux module is compiled and not
-#                               written)
+#                               Linux, COFF for x86_64 Windows, a relocatable module for wasm32
 #   native_cg wasm IN.ir OUT    a wasm32-wasi module with its runtime and an entry, linked: what wasmtime runs
 #   native_cg mir IN.ir FUNC    print FUNC's machine IR after allocation and frame layout
 #   native_cg layout IN.ir      x86_64 Windows: print each defined function's blocks as "NAME<TAB>BLOCK<TAB>OFFSET",
@@ -826,12 +825,10 @@ module NativeCg
       obj = result.as(ObjectFile)
       if darwin
         File.write(args[2], String.new(macho_bytes(obj)))
-      elsif mod.target.architecture == "x86_64" && mod.target.linux?
-        File.write(args[2], String.new(write_object(obj)))
       elsif obj.format == ObjFormat::Coff
         File.write(args[2], String.new(coff_bytes(obj))) # coff-object-written
       else
-        STDOUT.puts "linux: #{obj.sections.size} sections, #{obj.symbols.size} symbols, not written: the ELF writer is a later slice"
+        File.write(args[2], String.new(write_object(obj)))
       end
     elsif command == "wasm"
       linked = wasm_command(load(args[1]), args.size > 3 && args[3] == "simd128")

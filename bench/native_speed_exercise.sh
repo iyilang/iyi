@@ -556,10 +556,10 @@ prove_mutation "a row without a ceiling is reported, not failed" "$HELPER" \
   '                failure = verdict not in ("PASS", "NO CEILING")' \
   '                failure = verdict != "PASS"' -- check_missing_row || fail "missing-row mutation was not proven"
 prove_mutation "the writer adds instruction rows only" "$HELPER" \
-  '        if key not in ceilings and item["metric"] != "instructions":' \
+  '        if key not in ceilings and item["metric"] != "instructions" and not args.allow_time_rows:' \
   '        if False:' -- check_instruction_writer || fail "instruction-only mutation was not proven"
 prove_mutation "a new row needs counts that repeat" "$HELPER" \
-  '        elif key not in ceilings and not repeats(row):' \
+  '        elif key not in ceilings and item["metric"] == "instructions" and not repeats(row):' \
   '        elif False:' -- check_instruction_writer || fail "repeat mutation was not proven"
 prove_mutation "instruction ratchet checks the first five runs" "$HELPER" \
   '                noisy = noisy or instruction_five_run_noisy(row)' \

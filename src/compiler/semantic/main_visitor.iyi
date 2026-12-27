@@ -1871,6 +1871,40 @@ pub class MainVisitor < TypeNodeHost
   # The handler that noted it, which begins without it when a pass types it again.
   @misread_from : Hash(String, UInt64) = Hash(String, UInt64).new
   @misread_class_ok : UInt64 = 0_u64
+  # The branches, loops and blocks being typed, outermost first, and where each note was made: an assignment ends a note only
+  # where it runs whenever the note's `defer` did, in the same place or one around it.
+  @misread_path : Array(UInt64) = [] of UInt64
+  @misread_at : Hash(String, Array(UInt64)) = Hash(String, Array(UInt64)).new
+
+  # A note is of a local of one def.
+  private def misread_key(name : String) : String
+    definition = @current_def
+    "#{definition ? definition.object_id : 0_u64}|#{name}"
+  end
+
+  private def note_misread(node : ASTNode, name : String, held : Type, reason : String) : Nil
+    key = misread_key(name)
+    before = @misread_vars.has_key?(key) ? @misread_held[key]? : nil
+    @misread_held[key] = before ? @program.type_merge(before, held) : held
+    @misread_from[key] = node.object_id
+    @misread_at[key] = @misread_path.dup
+    @misread_vars[key] = reason
+    nil
+  end
+
+  private def end_misread(name : String) : Nil
+    key = misread_key(name)
+    return unless @misread_vars.has_key?(key)
+    at = @misread_at[key]
+    return if @misread_path.size > at.size
+    i = 0
+    while i < @misread_path.size
+      return unless at[i] == @misread_path[i]
+      i += 1
+    end
+    @misread_vars.delete(key)
+    nil
+  end
   property handler_inside_ensure : Bool = false
   property handler_inside_defer : Bool = false
   property handler_direct_exit : Bool = false
@@ -1988,9 +2022,7 @@ pub class MainVisitor < TypeNodeHost
         return kept
       end
       kept[name] = expected
-      @misread_held[name] = actual
-      @misread_from[name] = node.object_id
-      @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type"
+      note_misread(node, name, actual, "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type")
     end
     kept
   end
@@ -1999,15 +2031,11 @@ pub class MainVisitor < TypeNodeHost
   # and the flow after the `defer` keeps the variable of the body, so a type only the block wrote is a type that flow does
   # not hold (`v = 2.5; [1].each { defer [2].each { v = nil } }; puts typeof(v)` prints Float64, the variable holds a Nil).
   # The port types the flow as hosted does; a read of the variable's value there reads the slot as the flow's type, as
-  # hosted does, which is refused (misread_vars), and a `typeof` is not.
-  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable) : Nil
+  # hosted does, which is refused (misread_vars), and a `typeof` is not. The variable may be first set behind the `defer`.
+  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap) : Nil
     swap.block_writes.each do |name, type|
-      next unless before_body.has_key?(name)
       flow = @vars[name]?
-      next if flow.nil?
-      @misread_held[name] = type
-      @misread_from[name] = node.object_id
-      @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup runs a block that wrote it as #{type.full_name}, which hosted leaves out of the flow: it holds #{flow.full_name} there, and hosted reads the slot, which holds the block's value, as that type"
+      note_misread(node, name, type, "variable '#{name}' is read after a `defer` whose cleanup runs a block that wrote it as #{type.full_name}, which hosted leaves out of the flow: it holds #{flow ? flow.full_name : "nothing"} there, and hosted reads the slot, which holds the block's value, as that type")
     end
     nil
   end
@@ -4444,8 +4472,8 @@ pub class MainVisitor < TypeNodeHost
         t = closured
         @vars[node.name] = t
       end
-      if reason = @misread_vars[node.name]?
-        held = @misread_held[node.name]?
+      if !@misread_vars.empty? && (reason = @misread_vars[misread_key(node.name)]?)
+        held = @misread_held[misread_key(node.name)]?
         read_right = !held.nil? && @program.type_merge(t, held) == t
         if @typeof_nest == 0 && !read_right && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
           return refuse(node, reason)
@@ -5311,7 +5339,7 @@ pub class MainVisitor < TypeNodeHost
     if (target = node.target).is_a?(Var) && (late_here? || (LateInstances.flow > flow && !made_by_name?(node.value)))
       @late_locals.add(target.name)
     end
-    @misread_vars.delete(node.target.as(Var).name) if node.target.is_a?(Var) && !@misread_vars.empty?
+    end_misread(node.target.as(Var).name) if node.target.is_a?(Var) && !@misread_vars.empty?
     if !@init_found_self
       value = node.value
       if value.is_a?(Var) && value.as(Var).name == "self" && initialize_scope?
@@ -7548,10 +7576,12 @@ pub class MainVisitor < TypeNodeHost
         dropped = hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
         swap.renewed.each do |name|
           if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
-            @vars[name] = type
+            # One first set in the body can be unset on a path through it, which `assigned` does not say.
+            left = before_body.has_key?(name) ? nil : @vars[name]?
+            @vars[name] = left ? @program.type_merge(left, type) : type
           end
         end
-        hosted_cleanup_block_write(node, swap, before_body)
+        hosted_cleanup_block_write(node, swap)
         if outer = open_cleanup
           swap.renewed.each { |name| outer.renewed.add(name) }
         end
@@ -7941,6 +7971,7 @@ pub class MainVisitor < TypeNodeHost
     note_ruled_out(branch, dead)
     frame = open_branch_frame(filters, negative)
     branch = splice_def_body(branch)
+    @misread_path << (negative ? node.object_id + 1_u64 : node.object_id)
     if negative
       node.else = branch
     else
@@ -7951,6 +7982,7 @@ pub class MainVisitor < TypeNodeHost
     @inert_depth = @inert_depth + 1 if ruled
     @flow_dead = false
     branch.accept(self)
+    @misread_path.pop
     ended = dead || ended_dead?(branch)
     @inert_depth = @inert_depth - 1 if ruled
     @dead_depth = @dead_depth - 1 if dead
@@ -8442,6 +8474,8 @@ pub class MainVisitor < TypeNodeHost
       restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap
       renew_cleanup_entries
       @needs_type_filters = @needs_type_filters + 1
+      misread_mark = @misread_vars.size
+      @misread_path << node.object_id
       node.cond.accept(self)
       @needs_type_filters = @needs_type_filters - 1
       cond_type_filters = @type_filters
@@ -8472,7 +8506,9 @@ pub class MainVisitor < TypeNodeHost
       @speculation.depth = @speculation.depth - 1
       @loop_speculation = @loop_speculation - 1
 
-      changed = false
+      @misread_path.pop
+      # What a cleanup of this turn left is there in the next one.
+      changed = @misread_vars.size > misread_mark
       kept_unfalsy = true if @kept_unfalsy
       # Hosted binds one variable's head at a time, in the order they were first written, and a binding types again at once
       # what read it. A type kept only for want of a falsy member is then gone before the next variable is bound to it.
@@ -9326,7 +9362,10 @@ pub class MainVisitor < TypeNodeHost
     breaks_mark = (breaks = @break_types) ? breaks.size : 0
     returns_mark = (returned = @return_types) ? returned.size : 0
     closured_params(blk, blk.args)
+    misread_mark = @misread_vars.size
+    @misread_path << blk.object_id
     accept_settled_body(blk.body)
+    @misread_path.pop
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
     # its entry flow, like hosted's loop-carried variable bindings.
@@ -9335,7 +9374,7 @@ pub class MainVisitor < TypeNodeHost
     # writes): a read before the block's own write sees the entry type joined with what the block leaves, in a def
     # that yields once as in one that yields in a loop. A block that leaves a captured name with another type is
     # revisited too.
-    revisit = false
+    revisit = @misread_vars.size > misread_mark
     if ctx = callee_context_vars
       ctx.each do |name, before|
         next if blk.declares?(name)
@@ -9403,7 +9442,9 @@ pub class MainVisitor < TypeNodeHost
       truncate_returns(returns_mark)
       restore_blocks(held_blocks)
       truncate_yields(yields_mark)
+      @misread_path << blk.object_id
       accept_settled_body(blk.body)
+      @misread_path.pop
       revisit = false
       ctx.each do |name, before|
         next if blk.declares?(name)
@@ -12658,7 +12699,9 @@ pub class MainVisitor < TypeNodeHost
                 captured_refusals = @refusals.size
                 captured_blanks = @speculation.blanks
                 closured_params(literal_def, literal_def.args)
+                @misread_path << blk.object_id
                 accept_settled_body(block_body)
+                @misread_path.pop
                 @late_mark = late_mark
                 @init_block_depth = @init_block_depth - 1
                 @init_found_self = saved_init_found_self
@@ -14044,7 +14087,9 @@ pub class MainVisitor < TypeNodeHost
     @init_used_ivars = nil
     @init_block_depth = @init_block_depth + 1
     closured_params(blk, blk.args)
+    @misread_path << blk.object_id
     accept_settled_body(blk.body)
+    @misread_path.pop
     @init_block_depth = @init_block_depth - 1
     @init_found_self = saved_init_found_self
     @init_used_ivars = saved_init_used_ivars

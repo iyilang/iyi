@@ -4,7 +4,7 @@
 # in lib calls (some variadic), in procs, in the program's own `fun`s and in external variables.
 #
 #   1. the hosted compiler builds the port's tool and the object driver
-#   2. for x86_64 Linux, x86_64 Windows and arm64 darwin, on every host: each signature in the IR the port writes is the one
+#   2. for x86_64 and arm64 Linux, x86_64 Windows and arm64 darwin, on every host: each signature in the IR the port writes is the one
 #      clang writes, register by register
 #   3. the programs, linked with clang's C at -O2, print what they must on this host, at both tiers, and as wasm32-wasi
 #      modules under wasmtime, where there is a wasi-sdk (WASI_SDK_PATH, WASMTIME)
@@ -34,6 +34,7 @@ DRIVER="$WORK/driver$EXE"
 LINUX=x86_64-unknown-linux-gnu
 WINDOWS=x86_64-pc-windows-msvc
 DARWIN=aarch64-apple-darwin
+ARM_LINUX=aarch64-unknown-linux-gnu
 case "$HOST_ID" in
   linux-x86_64) TRIPLE=$LINUX ;;
   darwin-arm64) TRIPLE=$DARWIN ;;
@@ -87,7 +88,7 @@ programs() {
 }
 
 echo '== 2. signatures as clang writes them'
-for triple in $(only_wasm || echo $LINUX $WINDOWS $DARWIN); do
+for triple in $(only_wasm || echo $LINUX $WINDOWS $DARWIN $ARM_LINUX); do
   signatures "$TOOL" "$triple" 1 40 || fail "a C signature for $triple differs from clang's"
 done
 

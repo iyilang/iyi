@@ -806,8 +806,8 @@ else
 fi
 
 
-# Linux target encoding is in memory only. No ELF object is written or run.
-echo "== 5. aarch64-linux-gnu variant of each fixture encodes in memory"
+# The objects are read back, not run: bench/native_arm_linux_exercise.sh runs programs of that target.
+echo "== 5. aarch64-linux-gnu variant of each fixture is written as an arm64 ELF object"
 linux_count=0
 for ir in "$FIX"/*.ir; do
   [ -f "$ir" ] || continue
@@ -816,16 +816,15 @@ for ir in "$FIX"/*.ir; do
       -e 's/^target datalayout = .*/target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32"/' \
       "$ir" >"$WORK/$base.linux.ir"
   if "$DRV" obj "$(native_path "$WORK/$base.linux.ir")" "$(native_path "$WORK/$base.linux.o")" >"$WORK/$base.linux.log" 2>&1 \
-      && grep -q 'not written: the ELF writer is a later slice' "$WORK/$base.linux.log" \
-      && [ ! -e "$WORK/$base.linux.o" ]; then
+      && "$LLVM_OBJDUMP" -f "$(native_path "$WORK/$base.linux.o")" 2>>"$WORK/$base.linux.log" | grep -q 'elf64-littleaarch64'; then
     linux_count=$((linux_count + 1))
   else
     cat "$WORK/$base.linux.log"
-    fail "$base: the Linux variant did not encode in memory as expected"
+    fail "$base: the Linux variant is not written as an arm64 ELF object"
   fi
 done
-[ "$linux_count" -eq "$fixture_total" ] || fail "not every Linux variant encoded in memory"
-echo "encoded $linux_count of $fixture_total Linux variants in memory; no ELF file was written or executed"
+[ "$linux_count" -eq "$fixture_total" ] || fail "not every Linux variant was written"
+echo "wrote $linux_count of $fixture_total Linux variants; none was run"
 
 # A detector returns 0 for a match, 1 for a real mismatch, 124 for an
 # invalid setup or inspection, and 125 for a failed executable signature.
@@ -1283,7 +1282,7 @@ prove_mutation "sections: a function that asks for an alignment starts on the ta
   '    text.pad_to(desc.code_align) # function-alignment' \
   check_sect_align
 prove_mutation "objects: the ELF executable linker's symbols are declared in every target's object" src/compiler/native/driver.iyi \
-  '  if mod.target.architecture == "x86_64" && mod.target.linux?
+  '  if elf_program?(mod)
     exe_link_names.each do |name|' \
   '  if true
     exe_link_names.each do |name|' \

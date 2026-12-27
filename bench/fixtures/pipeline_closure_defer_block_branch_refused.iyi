@@ -1,0 +1,17 @@
+# The block a cleanup runs writes a local in one branch, and an assignment in the other says nothing of that one: behind both, the
+# slot holds the block's nil where the flow has an Int32 or a String. Hosted prints nil.
+def once(&)
+  yield 1
+end
+
+def read_behind(k : Int32) : Nil
+  if k == 1
+    defer once { x = nil }
+    x = 1
+  else
+    x = "abc"
+  end
+  puts x.inspect
+end
+
+read_behind(1)

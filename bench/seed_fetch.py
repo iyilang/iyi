@@ -99,13 +99,26 @@ def artifacts_for_run(api_base, repo, run_id, wanted, headers):
     return found[0] if found else None
 
 
-def choose_seed(api_base, repo, run_id, wanted, headers):
-    if run_id:
-        run = checked_run(api_json(f"{api_base}/repos/{repo}/actions/runs/{run_id}", headers), repo, run_id)
-        if run["status"] != "completed":
-            raise FetchError(f"run {run_id} is not completed")
-        artifact = artifacts_for_run(api_base, repo, run["id"], wanted, headers)
-        return (run, artifact) if artifact else None
+def named_runs(text):
+    """The ids of *text*, `ID` or `ID,ID`: one run need not have built the seed of every host."""
+    ids = text.split(",") if text else []
+    if any(not one.isascii() or not one.isdigit() or int(one) <= 0 for one in ids):
+        raise FetchError("run must be a positive numeric id, or several with commas between them")
+    return ids
+
+
+def choose_seed(api_base, repo, run_ids, wanted, headers):
+    if run_ids:
+        # Every run named is checked, one behind the seed's own too: a wrong id is told before the day its seed is wanted.
+        runs = [checked_run(api_json(f"{api_base}/repos/{repo}/actions/runs/{run_id}", headers), repo, run_id) for run_id in run_ids]
+        for run in runs:
+            if run["status"] != "completed":
+                raise FetchError(f"run {run['id']} is not completed")
+        for run in runs:
+            artifact = artifacts_for_run(api_base, repo, run["id"], wanted, headers)
+            if artifact:
+                return run, artifact
+        return None
 
     query = parse.urlencode({"branch": "master", "status": "completed", "per_page": 50})
     data = api_json(f"{api_base}/repos/{repo}/actions/workflows/iyi.yml/runs?{query}", headers)
@@ -210,7 +223,8 @@ def main():
     parser.add_argument("--host", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--repo")
-    parser.add_argument("--run", default=os.environ.get("IYI_SEED_RUN", ""))
+    parser.add_argument("--run", default=os.environ.get("IYI_SEED_RUN", ""),
+                        help="the run to take the seed from, or several with commas: the first that has this host's")
     args = parser.parse_args()
     try:
         repo = args.repo or repository()
@@ -218,8 +232,7 @@ def main():
             raise FetchError("repository must be owner/name")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", args.host):
             raise FetchError("host is not a valid artifact suffix")
-        if args.run and (not args.run.isascii() or not args.run.isdigit() or int(args.run) <= 0):
-            raise FetchError("run must be a positive numeric id")
+        run_ids = named_runs(args.run)
         api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
         parsed = parse.urlsplit(api_base)
         if parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or parsed.password:
@@ -229,10 +242,10 @@ def main():
         if token:
             headers["Authorization"] = f"Bearer {token}"
         wanted = f"iyi-seed-{args.host}"
-        selection = choose_seed(api_base, repo, args.run, wanted, headers)
+        selection = choose_seed(api_base, repo, run_ids, wanted, headers)
         if selection is None:
             if args.run:
-                print(f"NO SEED: completed run {args.run} in {repo} has no non-expired artifact {wanted}.")
+                print(f"NO SEED: no completed run of {args.run} in {repo} has a non-expired artifact {wanted}.")
             else:
                 print(f"NO SEED: no completed master run of {WORKFLOW} in {repo} among the newest 50 has a non-expired artifact {wanted}. A full run on master makes one; or name a run with IYI_SEED_RUN.")
             return 1

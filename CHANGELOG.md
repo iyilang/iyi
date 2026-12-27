@@ -183,6 +183,25 @@
 
 ### Fixed
 
+- **An arm64 Linux program whose variables lie more than 4 GiB apart is
+  refused (self-hosted compiler).** It was linked with an address cut short,
+  and crashed.
+- **On arm64 Linux with 16 KiB or 64 KiB pages a program keeps its
+  objects.** That is the Raspberry Pi 5's kernel, Asahi's, and the `64k`
+  kernels of RHEL and Ubuntu. A collection could set live objects to zero
+  there, and hand out memory that was not zero. iyi 0.22.0 does it too:
+  build such programs again. Without `/proc` they stopped with
+  "/proc/self/maps unreadable".
+- **A program for musl keeps what its variables hold (self-hosted
+  compiler).** `--target x86_64-linux-musl` wrote a class variable or a
+  constant where the collector does not look on musl. A program that
+  collected stopped with "the static data span is not a range", or, linked
+  by `cc`, read memory given to something else. Such variables take no room
+  in a Linux executable now.
+- **A type's own import is kept in its module's artifact (self-hosted
+  compiler).** Read back from an `.iyimod`, a class with
+  `import a/b::{name}` in its body took the module's own `name` instead, or
+  did not compile.
 - **A local not every path sets is nil in the self-hosted compiler too.** One
   a block reads inside a loop, where what the call answers goes to a variable
   whose type grows (`while ...; a = once { puts x.inspect; a ? 2.5 : 1 }`),
@@ -738,6 +757,33 @@
 
 ### Added
 
+- **`iyi guide`, the language guide in the binary.** Pages on getting started,
+  syntax, types, errors, modules, tests, concurrency, unsafe code, the standard
+  library, coming from Ruby or Crystal, and the tools, printed with no network
+  and no source tree, plus `iyi guide skill`, a skill file for coding agents.
+  `iyi mcp` serves the pages as a `guide` tool, and `bench/guide.py` compiles
+  and runs every example in them.
+- **Property tests: `std/property`.** `for_all "name", Gen.array(Gen.int32) do
+  |xs| ... end` is a named test case run on generated values; a failing one is
+  printed with the `iyi test --seed N FILE` that reproduces it, and shrunk to
+  the smallest value that still fails. Values come from a seed derived from the
+  property's name, so a run repeats, on every system, and its pass can be reused
+  by `--cached`. A property whose generator panics, or whose filter refuses the
+  values of every case, checked nothing and fails. `counterexample` answers the
+  smallest value instead of failing. `iyi test --seed N` picks another seed and
+  `--seed random` a new one, which it prints when a test fails.
+- **Allocation budgets: `std/budget`.** `assert_max_allocs(3) { ... }` fails a
+  block that allocates more often than it promised, `bytes:` bounds the bytes
+  too, and `count_allocs { ... }` answers both. `iyi test` builds a test that
+  imports it with the counters, `-Diyi_count_allocs`; no other program has them.
+- **The self-hosted compiler builds for arm64 Linux.** `iyi build --target
+  aarch64-linux-gnu` (or `-musl`) writes a static executable from any host,
+  with no C tool: threads, tasks across cores, preemption, the collector and
+  the frames of a panic as on x86-64. `--cross-compile` writes the object and
+  prints the command that links it there. A program that needs a C library is
+  linked on an x86-64 Linux host when `CC` names a compiler for arm64
+  (`CC=aarch64-linux-gnu-gcc`), and by `cc` on arm64 Linux itself, where the
+  compiler now runs too.
 - **A step by instruction shows no value of another frame.** Before its first
   statement a function's arguments are not stored yet, and on macOS and
   Windows its frame is the caller's again at the return: there a `--debug`
@@ -34711,7 +34757,8 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,214-line library and nothing else. Every other
+  written against iyi's own 38,305-line library and nothing else. Every other
+  written against iyi's own 38,305-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

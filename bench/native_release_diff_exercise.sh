@@ -630,7 +630,7 @@ mutation 'idiom: a choice by bits is made with the wrong word' src/compiler/ir/o
   '      return {mask, set.args[1 - s], clear.args[c]} if set.args[s] == mask # choose-same-mask' release word_forms
 mutation 'sink: the flag of a checked sum is asked one number off' src/compiler/ir/opt/sink.iyi \
   '      left = Builder.new(@mod).const_int(type, -1_i64 - by.as(Int64)) # ask-what-is-left' \
-  '      left = Builder.new(@mod).const_int(type, 0_i64 - by.as(Int64)) # ask-what-is-left' release raise_ways
+  '      left = Builder.new(@mod).const_int(type, 0_i64 - by.as(Int64)) # ask-what-is-left' release word_forms
 mutation 'bytes: bytes read from places that are not in a row are one word' src/compiler/ir/opt/bytes.iyi \
   '      return nil unless here.base == first.as(Spot).base && here.index == first.as(Spot).index && here.offset == first.as(Spot).offset + step * k.to_i64 # bytes-in-a-row' \
   '      return nil unless here.base == first.as(Spot).base && here.index == first.as(Spot).index # bytes-in-a-row' release word_forms

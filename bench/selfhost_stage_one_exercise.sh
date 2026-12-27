@@ -485,7 +485,7 @@ check_unsupported_options() {
   refuse_build --prelude --prelude prelude || failed=1
   refuse_build "can't find file 'other'" --prelude other || failed=1
   refuse_build x86_64-pc-windows-gnu --target x86_64-pc-windows-gnu || failed=1
-  refuse_build aarch64-unknown-linux-gnu --target aarch64-unknown-linux-gnu || failed=1
+  refuse_build aarch64-unknown-linux-android --target aarch64-linux-android || failed=1
   refuse_build "Invalid target triple: zz" --target zz || failed=1
   refuse_build --emit --emit llvm-ir || failed=1
   refuse_build --emit --emit llvm-bc || failed=1

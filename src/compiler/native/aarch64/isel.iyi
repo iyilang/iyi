@@ -479,6 +479,27 @@ class Isel
   # one (`load ptr, ptr @g` on a `thread_local` global): each such use computes the address afresh, so no
   # address outlives a call that may have moved the fiber to another thread.
   def thread_local_address(g : Global) : Int32
+    if @desc.tls == TlsForm::LocalExec && g.initializer.nil? && g.linkage == Linkage::External && g.tls == TlsModel::GeneralDynamic
+      # C's, in an object or a library of the program's own: the linker or the loader writes its offset (initial-exec,
+      # which a library loaded with the program allows).
+      tp = gpr
+      m = mop(MOp::Mrs)
+      m.imm = 0_i64
+      m.defs << vop(tp)
+      emit(m)
+      offset = gpr
+      m = mop(MOp::LoadGotTprel)
+      m.sym = symbol_index(g.name)
+      m.defs << vop(offset)
+      emit(m)
+      address = gpr
+      m = mop(MOp::Add)
+      m.defs << vop(address)
+      m.uses << vop(tp) # initial-exec-address
+      m.uses << vop(offset)
+      emit(m)
+      return address
+    end
     if @desc.tls == TlsForm::LocalExec && g.tls != TlsModel::LocalExec
       fail("thread-local #{g.name} has the #{g.tls} model; Linux lowers only the local-exec model in this slice")
       return gpr
@@ -3114,11 +3135,12 @@ class Isel
     @mf
   end
 
-  # The symbol constraint `s`, for the one template the prelude writes with it: the address of a thread-local
-  # global's TLV descriptor on darwin (`adrp $0, ${1:c}@TLVPPAGE` then `ldr $0, [$0, ${1:c}@TLVPPAGEOFF]`, with
-  # constraints `=r,s`). That pair is what LoadTlvp emits, with the same two relocations. Any other template with
-  # a symbol operand is refused by name.
-  def lower_asm_tlv_descriptor(i : Inst, aux : AsmAux) : Nil
+  # The symbol constraint `s`, for the one template of each system the lowering writes with it (constraints `=r,s`): on
+  # darwin the address of a thread-local global's TLV descriptor (`adrp $0, ${1:c}@TLVPPAGE` then `ldr $0, [$0,
+  # ${1:c}@TLVPPAGEOFF]`), which LoadTlvp emits with the same two relocations; on Linux its offset from the thread
+  # pointer (`movz $0, #:tprel_g1:${1:c}` then `movk $0, #:tprel_g0_nc:${1:c}`), TprelOffset. Any other template with a
+  # symbol operand is refused by name.
+  def lower_asm_thread_local(i : Inst, aux : AsmAux) : Nil
     # The template with each run of blanks, tabs and line ends as one blank.
     words = String.build do |io|
       gap = false
@@ -3135,25 +3157,30 @@ class Isel
         k = k + 1
       end
     end
-    unless words == "adrp $0, ${1:c}@TLVPPAGE ldr $0, [$0, ${1:c}@TLVPPAGEOFF]"
-      fail("inline asm with a symbol operand ('s') is lowered only for the TLV descriptor load; this template is not it")
+    offset = words == "movz $0, #:tprel_g1:${1:c} movk $0, #:tprel_g0_nc:${1:c}"
+    unless offset || words == "adrp $0, ${1:c}@TLVPPAGE ldr $0, [$0, ${1:c}@TLVPPAGEOFF]"
+      fail("inline asm with a symbol operand ('s') is lowered only for the TLV descriptor load and the local-exec offset; this template is neither")
       return
     end
-    unless @darwin
-      fail("the TLV descriptor load is a darwin form")
+    if offset == @darwin # thread-local-asm-system
+      fail(offset ? "the local-exec offset is a Linux form" : "the TLV descriptor load is a darwin form")
       return
     end
     target = i.args.size == 2 ? i.args[1] : nil
     unless target.is_a?(Global) && target.as(Global).tls != TlsModel::None
-      fail("the TLV descriptor load names a value that is not a thread-local global")
+      fail("the #{offset ? "local-exec offset" : "TLV descriptor load"} names a value that is not a thread-local global")
       return
     end
-    desc = gpr
-    m = mop(MOp::LoadTlvp)
+    if offset && target.as(Global).tls != TlsModel::LocalExec
+      fail("thread-local #{target.as(Global).name} has the #{target.as(Global).tls} model; Linux lowers only the local-exec model")
+      return
+    end
+    made = gpr
+    m = mop(offset ? MOp::TprelOffset : MOp::LoadTlvp)
     m.sym = symbol_index(target.as(Global).name)
-    m.defs << vop(desc)
+    m.defs << vop(made)
     emit(m)
-    bind_result(i, [desc])
+    bind_result(i, [made])
   end
 
   # The constraint items of an asm call, split at their commas. An empty constraint string has none.
@@ -3297,7 +3324,7 @@ class Isel
       return
     end
     if aux.constraints == "=r,s"
-      lower_asm_tlv_descriptor(i, aux)
+      lower_asm_thread_local(i, aux)
       return
     end
     items = asm_items(aux.constraints)

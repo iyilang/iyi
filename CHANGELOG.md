@@ -25,9 +25,10 @@
 - **Concurrent marking asks for fewer helper threads.** A single-threaded
   program now asks for four marking helpers and one more for every 8 MiB of
   live data, instead of the whole pool, and no more are started. Five
-  programs that allocate take 9 to 31% less CPU time on a ten-core Mac, in
-  the same wall time. A program running threads of its own still gets the
-  whole pool (#430, @jwaldrip).
+  programs that allocate take 22 to 42% less CPU time on a 16-thread Linux
+  machine and 9 to 31% less on a ten-core Mac, in the same wall time or
+  less. A program running threads of its own still gets the whole pool
+  (#430, @jwaldrip).
 
 - **The self-hosted compiler shifts an `Int128` by a number in one or two
   instructions (`--release`).** `x >> 51` was the sequence that takes any

@@ -143,6 +143,10 @@
 
 ### Fixed
 
+- **Overloads read from a module's artifact keep their order (self-hosted
+  compiler).** With `def pick(x : Shape)` and `def pick(x : Square)` in a
+  module whose `Square` is a `Shape`, a build with `--use-iyimod` called the
+  first one for a `Square`.
 - **A type's own import is kept in its module's artifact (self-hosted
   compiler).** Read back from an `.iyimod`, a class with
   `import a/b::{name}` in its body took the module's own `name` instead, or
@@ -652,6 +656,10 @@
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.
+- **A kept block of a generic class answers a list of any class below the
+  one it is written with (self-hosted compiler).** In `class Keeper(T)`,
+  `&b : -> Array(Shape)` was a list of `Shape` alone: `b.call[0].sides` called
+  the method of `Shape` for a `Square`.
 - **A module's class variable holds what its class's children are
   (self-hosted compiler).** With `@@shape : Shape = Shape.new` in a file
   another one imports, `@@shape = Square.new` was kept and

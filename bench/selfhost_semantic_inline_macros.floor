@@ -496,9 +496,9 @@ src/iyi/range.iyi 16
 src/iyi/set.iyi 13
 src/iyi/string.iyi 76
 src/iyi/testing.iyi 18
-src/iyi/thread.iyi 93
-src/iyi/thread.iyi@linux 111
-src/iyi/thread.iyi@windows 88
+src/iyi/thread.iyi 96
+src/iyi/thread.iyi@linux 114
+src/iyi/thread.iyi@windows 90
 src/std/acme.iyi 146
 src/std/aead.iyi 104
 src/std/annotations.iyi 8

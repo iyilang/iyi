@@ -126,6 +126,9 @@ PY
     if [ "$label" = TH13 ] && grep -Fq 'BUG: operand use already registered' "$WORK/mut-actual.err"; then
       printf '1\n' >"$status"; return 1
     fi
+    if [ "$label" = TH15 ] && grep -Fq 'Cast from Nil to Int32 failed' "$WORK/mut-actual.err"; then
+      printf '1\n' >"$status"; return 1
+    fi
     echo "mutant $label could not be run (status $rc)" >&2
     cat "$WORK/mut-actual.err" >&2
     return 2
@@ -452,6 +455,7 @@ fixture_check licm float_constants changed
 fixture_check thread run changed
 fixture_check thread run_keep keep
 fixture_check thread run_twice changed
+fixture_check thread run_phi changed
 fixture_check thread run_after_copy changed
 # A second run finds the middle test, whose sides are no copies to it, and copies that one too.
 unroll_fixture_check thread run_behind_copy thread
@@ -3201,6 +3205,11 @@ prove_mutation 'SK5: a number an address is made of by one more step is made beh
   '(steps > 0 && !has_side_effects?(user)' '(steps > 9 && !has_side_effects?(user)' \
   -- mutation_check SK5 sink held_steps_keep || fail 'SK5 was not caught'
 mutation_result SK5
+prove_mutation 'TH15: a block inside a run is asked for the way into the run' src/compiler/ir/opt/thread.iyi \
+  'inst.targets.index(n == 0 ? pred : run[n - 1])' \
+  'inst.targets.index(pred)' \
+  -- mutation_check TH15 thread run_phi || fail 'TH15 was not caught'
+mutation_result TH15
 # The runs of section 4c catch a broken copy with no golden at all: a store counted as having no effect is deleted,
 # and the programs print other bytes.
 optimized_mutation_check() {

@@ -1,0 +1,445 @@
+# A local a block sets on one path only, from a variable around the block that a proc behind the call keeps: it is nil at the
+# start of each call of the block. Fifteen forms: what the block goes through, how the variable starts, who keeps it.
+def two(&)
+  [1, 2].each { |x| yield x }
+end
+
+def once(&)
+  yield 1
+end
+
+def twice(&)
+  yield 1
+  yield 2
+end
+
+def given_on(k : Int32) : Nil
+  a = nil
+  two do |x|
+    if a
+      b = a
+      a = "s"
+    end
+    puts b.inspect
+  end
+  f = -> { a.inspect }
+  puts f.call
+end
+
+def given_to_each(k : Int32) : Nil
+  a = nil
+  [1, 2].each do |x|
+    if a
+      b = a
+      a = "s"
+    end
+    puts b.inspect
+  end
+  f = -> { a.inspect }
+  puts f.call
+end
+
+def given_to_times(k : Int32) : Nil
+  a = nil
+  2.times do |x|
+    if a
+      b = a
+      a = "s"
+    end
+    puts b.inspect
+  end
+  f = -> { a.inspect }
+  puts f.call
+end
+
+def without_proc(k : Int32) : Nil
+  a = nil
+  two do |x|
+    if a
+      b = a
+      a = "s"
+    end
+    puts b.inspect
+  end
+  puts a.inspect
+end
+
+def given_to_each_without_proc(k : Int32) : Nil
+  a = nil
+  [1, 2].each do |x|
+    if a
+      b = a
+      a = "s"
+    end
+    puts b.inspect
+  end
+  puts a.inspect
+end
+
+def from_a_value(k : Int32) : Nil
+  a = k == 5 ? "z" : nil
+  two do |x|
+    if a
+      b = a
+      a = "s"
+    end
+    puts b.inspect
+  end
+  f = -> { a.inspect }
+  puts f.call
+end
+
+def yielded_once(k : Int32) : Nil
+  a = nil
+  once do |x|
+    if a
+      b = a
+      a = "s"
+    end
+    puts b.inspect
+  end
+  f = -> { a.inspect }
+  puts f.call
+end
+
+def yielded_twice(k : Int32) : Nil
+  a = nil
+  twice do |x|
+    if a
+      b = a
+      a = "s"
+    end
+    puts b.inspect
+  end
+  f = -> { a.inspect }
+  puts f.call
+end
+
+def written_after(k : Int32) : Nil
+  a = nil
+  two do |x|
+    if a
+      b = a
+    end
+    puts b.inspect
+    a = "s"
+  end
+  f = -> { a.inspect }
+  puts f.call
+end
+
+def with_a_written_type(k : Int32) : Nil
+  a : String? = nil
+  two do |x|
+    if a
+      b = a
+      a = "s"
+    end
+    puts b.inspect
+  end
+  f = -> { a.inspect }
+  puts f.call
+end
+
+def the_one_before(k : Int32) : Nil
+  prev = nil
+  two do |x|
+    if prev
+      gap = prev
+    end
+    puts gap.inspect
+    prev = "n#{x}" if k == 1
+  end
+  f = -> { prev.inspect }
+  puts f.call
+end
+
+def kept_by_defer(k : Int32) : Nil
+  prev = nil
+  defer puts(prev.inspect)
+  two do |x|
+    if prev
+      gap = prev
+    end
+    puts gap.inspect
+    prev = "n#{x}"
+  end
+end
+
+def kept_by_a_task(k : Int32) : Nil
+  prev = nil
+  two do |x|
+    if prev
+      gap = prev
+    end
+    puts gap.inspect
+    prev = "n#{x}"
+  end
+  group { |g| g.spawn(unit: :same) { puts prev.inspect; 0 } }
+end
+
+def read_on_no_path(k : Int32) : Nil
+  b = "c"
+  two do |x|
+    c = b if k == 2
+    puts c.inspect
+    b = true if k == 3
+  end
+  f = -> { b.inspect }
+  puts f.call
+end
+
+given_on(1)
+given_to_each(1)
+given_to_times(1)
+without_proc(1)
+given_to_each_without_proc(1)
+from_a_value(1)
+yielded_once(1)
+yielded_twice(1)
+written_after(1)
+with_a_written_type(1)
+the_one_before(1)
+the_one_before(2)
+kept_by_defer(1)
+kept_by_a_task(1)
+read_on_no_path(1)
+
+a = nil
+two do |x|
+  if a
+    b = a
+    a = "s"
+  end
+  puts b.inspect
+end
+f = -> { a.inspect }
+puts f.call
+
+# Eight programs of a generator that works its answers out by itself, made small.
+class Node
+  def initialize(@n : Int32)
+  end
+
+  def inspect : String
+    "node#{@n}"
+  end
+end
+
+def deep(&)
+  two { |x| once { |y| yield x } }
+end
+
+def held(&b : ->) : Nil
+  b.call
+end
+
+def pick(k : Int32) : Int32 | String | Nil
+  k == 1 ? 1 : k == 2 ? "p" : nil
+end
+
+def swapped_in_a_proc(k : Int32) : Nil
+  c = 1
+  p1 = -> {
+    deep do
+      if k == 1
+        a = pick(3)
+        b = 2
+      end
+      puts b.nil?
+      a, b = b, a
+    end
+    c = pick(2)
+  }
+  p1.call
+  puts c.inspect
+end
+
+def set_in_a_condition(k : Int32) : Nil
+  b = 1
+  a = Node.new(1)
+  held do
+    b = pick(3)
+  end
+  deep do
+    if a
+      a, b = b, a
+    else
+      if c = pick(3)
+      end
+    end
+    deep do
+      puts c.inspect
+    end
+  end
+end
+
+def read_behind_a_case(k : Int32) : Nil
+  b = 'c'
+  held do
+    deep do
+      if k == 2
+        c = b
+      end
+      case c
+      else
+        b = nil
+      end
+      puts c.inspect
+    end
+  end
+  puts b.inspect
+end
+
+def swapped_behind_a_case(k : Int32) : Nil
+  l0 = [] of -> Nil
+  a = nil
+  two do
+    c = Node.new(1)
+    a ||= pick(3)
+    case c
+    when Int32
+      b = Node.new(1)
+    else
+      a, c = c, a
+    end
+    puts b.inspect
+    b = a
+  end
+  l0 << -> {
+    puts a.inspect
+  }
+end
+
+def kept_in_a_list(k : Int32) : Nil
+  l1 = [] of -> Nil
+  c = [1]
+  two do
+    c = pick(k)
+    if c
+    else
+      a = pick(3)
+    end
+    puts a.nil?
+  end
+  l1 << -> {
+    c = pick(3)
+  }
+  l1.each { |g| g.call }
+end
+
+def swapped_by_a_proc(k : Int32) : Nil
+  a = 'c'
+  c = 2
+  [1, 2, 3].each do
+    two do
+      if c
+        case c
+        end
+      else
+        b = 2
+        b = Node.new(1)
+      end
+      puts b.inspect
+    end
+    p8 = -> {
+      c, a = a, c
+    }
+  end
+end
+
+def set_beside_the_block(k : Int32) : Nil
+  c = nil
+  a = 1
+  p7 = -> {
+    if k < 3
+      b = pick(2)
+    end
+    deep do
+      puts b.inspect
+    end
+    puts a.inspect
+  }
+  p7.call
+  case c
+  when Int32
+    a = pick(2)
+  end
+end
+
+def read_behind_a_break(k : Int32) : Nil
+  l0 = [] of -> Nil
+  l1 = [] of -> Nil
+  c = 1
+  c = [1]
+  puts c.nil?
+  held do
+    case c
+    when Int32
+      puts 0
+    when String, Nil
+      puts 0
+    else
+      puts 0
+    end
+    two do |x2|
+      puts x2.inspect
+      i3 = 0
+      i3 += 1
+      if pick(k)
+        b = pick(3)
+        break if c
+      else
+        next if k == 1
+      end
+      case c
+      when Int32
+        c = 1
+      when String, Nil
+        c = 2
+      else
+        puts b.inspect
+      end
+      a = c
+      b = pick(2)
+      if pick(k)
+        c = 2.5
+      else
+        b = 'c'
+      end
+    end
+    nil
+  end
+  a = 2
+  puts a.inspect
+  puts c.inspect
+  l0.each { |g| g.call }
+  l1.each { |g| g.call }
+  puts a.inspect
+  puts c.inspect
+end
+
+swapped_in_a_proc(1)
+swapped_in_a_proc(2)
+swapped_in_a_proc(3)
+set_in_a_condition(1)
+set_in_a_condition(2)
+set_in_a_condition(3)
+read_behind_a_case(1)
+read_behind_a_case(2)
+read_behind_a_case(3)
+swapped_behind_a_case(1)
+swapped_behind_a_case(2)
+swapped_behind_a_case(3)
+kept_in_a_list(1)
+kept_in_a_list(2)
+kept_in_a_list(3)
+swapped_by_a_proc(1)
+swapped_by_a_proc(2)
+swapped_by_a_proc(3)
+set_beside_the_block(1)
+set_beside_the_block(2)
+set_beside_the_block(3)
+read_behind_a_break(1)
+read_behind_a_break(2)
+read_behind_a_break(3)

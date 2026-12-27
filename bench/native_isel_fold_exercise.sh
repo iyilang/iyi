@@ -600,7 +600,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_fold_mutation "rotate: shifts of two values are a rotate" src/compiler/native/aarch64/isel.iyi 'left.args[0] == right.args[0] # rotate-source' 'true # rotate-source' rotate
   prove_fold_mutation "rotated operand: the amount turned the other way" src/compiler/native/aarch64/isel.iyi 'm.imm = amount # rotated-amount' 'm.imm = 64_i64 - amount # rotated-amount' rotate
   prove_shape_mutation "rotated operand: a rotate with another reader is folded into one" 'single_local_use?(value, block) && !@deferred.has_key?(value) # rotated-one-reader' '!@deferred.has_key?(value) # rotated-one-reader'
-  prove_shape_mutation "rotated operand: the loop's carried value takes a rotated operand" '(is_const_op?(other.as(Inst).op) || other.as(Inst).op == Op::Phi) # rotated-carried' 'is_const_op?(other.as(Inst).op) # rotated-carried'
+  prove_shape_mutation "rotated operand: the loop's carried value takes a rotated operand" '(is_const_op?(other.as(Inst).op) || other.as(Inst).op == Op::Phi)' 'is_const_op?(other.as(Inst).op)'
   prove_fold_mutation "select: exchange conditional arms" src/compiler/native/aarch64/isel.iyi '        regs << csel_cond(tv[k], fv[k], cond) # select-arms' '        regs << csel_cond(fv[k], tv[k], cond) # select-arms' select
   prove_fold_mutation "pair: accept the wrong second offset" src/compiler/native/aarch64/isel.iyi '    return false unless high == low + scale # pair-adjacent-offset' '    return false unless high == low + scale * 2_i64 # pair-adjacent-offset' pairs
   prove_fold_mutation "narrow overflow: branch on the wrong flag" src/compiler/native/aarch64/isel.iyi 'cond = cond_vs # narrow-overflow-cond' 'cond = cond_vc # narrow-overflow-cond' narrow

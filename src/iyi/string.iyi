@@ -602,11 +602,15 @@ class String
   end
 
   def self.interpolation(*values : *T) : String forall T
-    result = ""
-    {% for index in 0...T.size %}
-      result = result + interpolation(values[{{ index }}])
+    {% for i in 0...T.size %}
+      part{{ i }} = interpolation(values[{{ i }}])
     {% end %}
-    result
+    String.new({{ (0...T.size).map { |i| "part#{i}.bytesize" }.join(" + ").id }}) do |buffer|
+      {% for i in 0...T.size %}
+        buffer.copy_from(part{{ i }}.to_unsafe, part{{ i }}.bytesize)
+        buffer = buffer + part{{ i }}.bytesize.to_i64
+      {% end %}
+    end
   end
 end
 
@@ -734,6 +738,18 @@ class String::Builder
   # string of its own.
   def <<(char : Char) : self
     char.each_byte { |byte| write_byte(byte) }
+    self
+  end
+
+  # An integer's digits written in place, not through a string of its own.
+  def <<(number : Int32 | Int64) : self
+    wide = number.to_i64
+    negative = wide < 0_i64
+    magnitude = negative ? 0_u64 &- wide.unsafe_to_u64 : wide.unsafe_to_u64
+    length = magnitude.__iyi_length(10_u64, negative)
+    reserve(length)
+    magnitude.__iyi_write(@buffer + @bytesize.to_i64, length, 10_u64, negative)
+    @bytesize = @bytesize + length
     self
   end
 

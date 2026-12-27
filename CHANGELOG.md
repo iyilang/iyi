@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **Building a string allocates it once.** `"a#{b}c"` made a new string for
+  every piece it appended, and `String::Builder#<<` wrote an integer through a
+  string of its own. A loop of interpolations takes 55% fewer cycles, and one
+  that appends integers to a `String.build` 53% fewer (self-hosted, AArch64,
+  `--release`) (@jwaldrip).
 - **Looking for an ASCII character in a string compares bytes.**
   `String#index` and `split` built the `Char` as a string and ran a second
   loop over it at every byte. A one-byte search now compares bytes, for a
@@ -34480,7 +34485,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,244-line library and nothing else. Every other
+  written against iyi's own 38,269-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

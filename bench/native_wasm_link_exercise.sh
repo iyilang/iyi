@@ -96,6 +96,8 @@ check_own_hand() { # DIR
     return 1
   fi
   hand_runs "$1/hand.wasm" || return 1
+  WASMTIME_BACKTRACE_DETAILS=0 "$WASMTIME" --invoke crash "$1/hand.wasm" 2>&1 | grep -q -- '- hand!crash$' ||
+    { wrong "the module does not say its own name"; return 1; }
   local case want got
   got=$("./$1/link_hand$EXE" freestanding)
   [ "$got" = "exports memory answer crash __stack_pointer, 0 imports" ] || { wrong "without an entry: $got"; return 1; }

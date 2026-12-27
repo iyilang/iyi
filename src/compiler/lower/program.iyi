@@ -401,6 +401,7 @@ pub def link_wasm_module(mod : Module, objects : Array(WasmObject), output : Str
   return entry if entry.is_a?(String)
   options = WasmLinkOptions.new(mod.target.wasi?)
   options.export_stack_pointer = tasks
+  options.module_name = File.basename(output, ".wasm")
   options.debug = mod.debug_lines && !stripped
   made = link_wasm_program(objects, entry, ask, options)
   return made if made.is_a?(String)

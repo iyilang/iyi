@@ -6,18 +6,16 @@
 #
 # Steps, in order:
 #   1. the back end's tool (native_cg) and the optimizer's build, and the embedded runtime text is in sync with its source;
-#   2. the module writer and the reader: a hand-built module validates and runs under wasmtime, and the reader
-#      lists what the writer wrote;
-#   3. every fixture under bench/fixtures/native_wasm/ compiles to a module the reader accepts (imports only
+#   2. every fixture under bench/fixtures/native_wasm/ compiles to a module the reader accepts (imports only
 #      wasi_snapshot_preview1, no producers section), runs under wasmtime, and matches its .expected stdout and
 #      its .exit status. roots.ir is what a collection finds of the values a function holds, narrow.ir what C and this
 #      code hand each other, deep.ir a recursion past the end of the stack;
-#   4. the native_cg corpus under a wasm retarget: each program is built and valid, or refused by name;
-#   5. random functions do what LLVM's wasm of them does, optimized and not, and with simd128 (bench/native_code_flow.py);
-#   6. mutations of the back end are each caught;
-#   7. the identity floor.
+#   3. the native_cg corpus under a wasm retarget: each program is built and valid, or refused by name;
+#   4. random functions do what LLVM's wasm of them does, optimized and not, and with simd128 (bench/native_code_flow.py);
+#   5. mutations of the back end are each caught;
+#   6. the identity floor.
 #
-# wasmtime runs the modules: found on PATH, or set WASMTIME. Step 5 needs Linux, node and a wasi-sdk (WASI_SDK_PATH). What a host
+# wasmtime runs the modules: found on PATH, or set WASMTIME. Step 4 needs Linux, node and a wasi-sdk (WASI_SDK_PATH). What a host
 # lacks is reported as host-limited, never as passed. The whole programs are other gates': bench/wasm32_exercise.sh and
 # bench/wasm_*_exercise.sh, and the linker's bench/native_wasm_link_exercise.sh.
 set -u
@@ -99,34 +97,11 @@ for tool in native_cg ir_opt; do
     exit 1
   fi
 done
-"$IYI" build -o "$WORK_NATIVE/hand_add$EXE" "$REPO_NATIVE/$FIX/hand_add.iyi" >"$WORK/build_hand.log" 2>&1 || { cat "$WORK/build_hand.log"; fail "hand_add does not build"; }
 "$IYI" build -o "$WORK_NATIVE/inspect$EXE" "$REPO_NATIVE/$FIX/inspect.iyi" >"$WORK/build_inspect.log" 2>&1 || { cat "$WORK/build_inspect.log"; fail "inspect does not build"; }
 "$PY" "$REPO_NATIVE/bench/native_wasm_gen.py" --check || fail "the embedded runtime text is out of date"
 
-# ---- 2. the writer and the reader ------------------------------------------------------------------------
-echo "== 2. the module writer and reader"
-"$WORK/hand_add$EXE" "$WORK_NATIVE/hand.wasm" >/dev/null || fail "hand_add did not write its module"
-"$WORK/inspect$EXE" "$WORK_NATIVE/hand.wasm" >"$WORK/hand.inspect" || fail "the reader failed on the hand-built module"
-if grep -q '^export add kind=0 index=0$' "$WORK/hand.inspect" && grep -q '^export memory kind=2 index=0$' "$WORK/hand.inspect"; then
-  echo "the reader lists the exports the writer wrote"
-else
-  cat "$WORK/hand.inspect"
-  fail "the reader does not list the hand-built exports"
-fi
-if [ -z "$WASMTIME" ]; then
-  host_limited "wasm hand-built module execution requires wasmtime"
-else
-  got=$("$WASMTIME" run --invoke add "$WORK_NATIVE/hand.wasm" 2 3 2>/dev/null)
-  if [ "$got" = "5" ]; then
-    passed_modules=$((passed_modules + 1))
-    echo "hand-built add(2, 3) = 5 under wasmtime"
-  else
-    fail "hand-built add(2, 3) printed '$got', not 5"
-  fi
-fi
-
-# ---- 3. the fixtures ----------------------------------------------------------------------------------------
-echo "== 3. every fixture runs as its expected output says"
+# ---- 2. the fixtures ----------------------------------------------------------------------------------------
+echo "== 2. every fixture runs as its expected output says"
 if [ -z "$WASMTIME" ]; then
   host_limited "wasm fixture output and exit checks require wasmtime"
 fi
@@ -169,8 +144,8 @@ for f in $FIXTURES; do
 done
 echo "fixtures equal to expected: $passed_fixtures of $(echo $FIXTURES | wc -w | tr -d ' ')"
 
-# ---- 4. the native_cg corpus under a wasm retarget ---------------------------------------------------------
-echo "== 4. the native_cg corpus, retargeted to wasm32-wasi"
+# ---- 3. the native_cg corpus under a wasm retarget ---------------------------------------------------------
+echo "== 3. the native_cg corpus, retargeted to wasm32-wasi"
 "$PY" - "$REPO_NATIVE/$CG_FIX" "$WORK_NATIVE/cg" <<'PY'
 import pathlib, sys
 src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
@@ -209,10 +184,10 @@ for f in "$WORK"/cg/*.ir; do
 done
 echo "native_cg: $native_cg_built built and valid, $native_cg_refused refused by name"
 
-# ---- 5. random functions against LLVM's wasm ---------------------------------------------------------------
+# ---- 4. random functions against LLVM's wasm ---------------------------------------------------------------
 # The answers are LLVM's of the same functions built for wasm32 (bench/native_code_flow.py --write), except where an address'
 # width decides nothing: those are the ones every other target is held to.
-echo "== 5. random functions, optimized and not, do what LLVM's do"
+echo "== 4. random functions, optimized and not, do what LLVM's do"
 KNOWN="$REPO/bench/fixtures/native_flow"
 FUNCTIONS=2001
 LOOPS=801
@@ -239,8 +214,8 @@ else
   host_limited 'random functions against LLVM need Linux, node and WASI_SDK_PATH'
 fi
 
-# ---- 6. mutations -----------------------------------------------------------------------------------------
-echo "== 6. each mutation of the back end is caught"
+# ---- 5. mutations -----------------------------------------------------------------------------------------
+echo "== 5. each mutation of the back end is caught"
 # 1 when the mutant answers a check otherwise: KIND is a kind of random functions, or a fixture.
 differs() {
   local kind=$1 rc=0
@@ -321,8 +296,8 @@ mutation control 'a branch goes one block too few out' body.iyi \
 '
 if [ "$mutations_checked" != "$mutations_caught" ]; then fail "not every mutation is caught"; fi
 
-# ---- 7. the identity floor -------------------------------------------------------------------------------
-echo "== 7. the identity floor"
+# ---- 6. the identity floor -------------------------------------------------------------------------------
+echo "== 6. the identity floor"
 if "$PY" "$REPO_NATIVE/bench/identity_floor.py" >"$WORK/identity.log" 2>&1; then
   echo "identity floor: ok"
 else

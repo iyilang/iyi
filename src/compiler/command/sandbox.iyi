@@ -10,7 +10,6 @@ module compiler/command/sandbox
 import compiler/command/endings::{Endings}
 import compiler/foundation/output_files::{OutputFiles}
 import compiler/loader::{IyiPath}
-import compiler/macros/runner::{macro_cache_root}
 import std/dir::{Dir}
 import std/file::{File}
 import std/process::{ChildProcess, Process, ProcessError, ProcessResult}
@@ -28,11 +27,14 @@ pub class SandboxCommand
     compiler = Process.executable
     return fail("run --sandbox: this program's own file is not found, and it builds the program") if compiler.nil?
 
-    directory = macro_cache_root || Dir.tempdir
-    program = File.join(directory, "iyi-run-#{File.basename(file)}-#{Process.pid}.wasm")
-    OutputFiles.sweep(directory, "iyi-run-")
-    OutputFiles.remove(program)
-    defer OutputFiles.remove(program)
+    # A backtrace calls the module by its file, so that has the program's name in a directory of its own.
+    directory = File.join(Dir.tempdir, "iyi-sandbox-#{Process.pid}")
+    Dir.mkdir_p(directory)
+    program = File.join(directory, "#{File.basename(file, ".iyi")}.wasm")
+    defer begin
+      OutputFiles.remove(program)
+      Dir.delete?(directory)
+    end
     built = Process.run(compiler, ["build", "--target", "wasm32-wasi", "-o", program, file], env: {"IYI_DISABLE_BUILD_RECORD" => "1"})
     return fail(built.message) if built.is_a?(ProcessError)
     return fail("the build was cancelled") unless built.is_a?(ProcessResult)

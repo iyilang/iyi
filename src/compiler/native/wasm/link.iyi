@@ -27,6 +27,8 @@ pub class WasmLinkOptions
   property export_stack_pointer : Bool = false
   # Whether the module names its functions, for a host's backtrace.
   property names : Bool = true
+  # What a backtrace calls the module itself, "" for nothing.
+  property module_name : String = ""
   # Whether it names their files and lines, where the objects have them.
   property debug : Bool = true
 
@@ -500,7 +502,7 @@ pub class WasmLinker
     section
   end
 
-  # The names of the functions and of the stack pointer, which a host's backtrace shows.
+  # The names of the module, its functions and the stack pointer, which a host's backtrace shows.
   def name_section(placed : Array(Int32)) : Array(UInt8)
     names = [] of UInt8
     uleb_i(names, placed.size)
@@ -518,6 +520,11 @@ pub class WasmLinker
     wasm_name(globals, "__stack_pointer")
     dst = [] of UInt8
     wasm_name(dst, "name")
+    unless @options.module_name.empty?
+      module_name = [] of UInt8
+      wasm_name(module_name, @options.module_name)
+      wasm_section(dst, 0_u8, module_name)
+    end
     wasm_section(dst, 1_u8, names)
     wasm_section(dst, 7_u8, globals)
     dst

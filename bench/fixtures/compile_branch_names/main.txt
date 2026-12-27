@@ -129,3 +129,23 @@ nil
 1
 then
 "late"
+1
+two!
+3.5
+c
+[5]
+six
+7
+true
+{9, "nine"}
+["ten"]
+1
+two
+4.0
+c
+[5, 1]
+six
+7
+true
+{9, "nine"}
+

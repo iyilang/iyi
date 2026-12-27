@@ -1207,21 +1207,26 @@ end
 # branch's own filter gave its variables.
 pub class RebindFrame
   # All nil until a name goes in: most branches rebind nothing and filter nothing. The names are read as a list (LocalTable.place_in),
-  # and a set holds them too from the time they are more than FEW.
+  # and a set holds them too from the time they are more than FEW. Then the place in the list of the string bound last is kept
+  # (LocalTable.near_slot), since a def binds the same few again and again.
   @few : Array(String)? = nil
+  @near : Array(Int32)? = nil
   @names : Set(String)? = nil
   @start : LocalTable? = nil
   property all : Bool = false
   # A bit for each name in the tables (name_bit): where an `if` ends every local of the def is asked about, and a branch
   # touches few of them, so most names are told from their bit and not hashed.
   @names_bits : UInt64 = 0_u64
+  @names_marks : UInt64 = 0_u64
   @start_bits : UInt64 = 0_u64
 
   FEW = 24
 
-  def rebind(name : String) : Nil
-    return nil if assigned?(name)
+  # Notes the name; false when it was bound anew here before, or every variable was.
+  def rebind(name : String) : Bool
+    return false if rebound?(name)
     @names_bits = @names_bits | LocalTable.name_bit(name)
+    @names_marks = @names_marks | LocalTable.name_mark(name)
     few = @few ||= [] of String
     few << name
     if names = @names
@@ -1229,8 +1234,12 @@ pub class RebindFrame
     elsif few.size > FEW
       @names = names = Set(String).new
       few.each { |known| names.add(known) }
+      @near = Array(Int32).new(LocalTable::NEARS, 0)
     end
-    nil
+    if near = @near
+      near[LocalTable.near_slot(name)] = few.size - 1
+    end
+    true
   end
 
   def start_at(name : String, type : Type) : Nil
@@ -1255,9 +1264,9 @@ pub class RebindFrame
 
   # Whether *name* itself was bound anew, not every variable by a loop or a call with a block.
   def assigned?(name : String) : Bool
-    return false if (@names_bits & LocalTable.name_bit(name)) == 0_u64
-    if names = @names
-      return names.includes?(name)
+    return false if (@names_bits & LocalTable.name_bit(name)) == 0_u64 || (@names_marks & LocalTable.name_mark(name)) == 0_u64
+    if (names = @names) && (near = @near) && (few = @few)
+      return few[near[LocalTable.near_slot(name)]].object_id == name.object_id || names.includes?(name)
     end
     (few = @few) ? LocalTable.place_in(few, name) >= 0 : false
   end
@@ -2066,8 +2075,7 @@ pub class MainVisitor < TypeNodeHost
   # A binding goes to every frame there is, so where the innermost frame that has it is found, the ones around it have it.
   def note_rebind(name : String) : Nil
     k = @rebind_frames.size - 1
-    while k >= 0 && !@rebind_frames[k].rebound?(name)
-      @rebind_frames[k].rebind(name)
+    while k >= 0 && @rebind_frames[k].rebind(name)
       k = k - 1
     end
     nil

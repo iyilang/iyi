@@ -6890,6 +6890,11 @@ mutate_compiler_source "a closure's read of a late nil is told as any" \
   '    return "#{lead}#{late_sentence(late)}" if late' \
   '' \
   -- check_port_fn late_closure_reads_port
+mutate_compiler_source "a table takes the place a name was guessed at without a look" \
+  "$REPO/src/compiler/semantic/local_table.iyi" \
+  ' && @names[guess].object_id == name.object_id # near-is-a-guess' \
+  '' \
+  -- check_port_fn branch_names_port
 mutate_compiler_source "a branch does not know the names the one before it set" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      @vars.note_unset(before.vars)' \

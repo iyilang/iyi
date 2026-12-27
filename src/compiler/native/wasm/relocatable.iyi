@@ -9,6 +9,8 @@ module compiler/native/wasm/relocatable
 # names hold what they would in a module of this object alone, as the ones LLVM writes do: linkers compare them.
 
 import compiler/native/emit::{to_bytes}
+import compiler/native/obj/object::{Reloc, Section}
+import compiler/native/wasm/debug::{WasmDebug}
 import compiler/native/wasm/leb::{sleb, uleb_i}
 import compiler/native/wasm/module::{wasm_name, wasm_section, i32_const_expr}
 import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSymbolKind, WasmReloc, WasmRelocKind, WasmSegment}
@@ -51,6 +53,7 @@ class WasmObjectWriter
   @table : Array(Int32) = [] of Int32
   @slots : Hash(Int32, Int32) = Hash(Int32, Int32).new
   @address : Array(Int64) = [] of Int64
+  @symbol_count : Int32 = 0
   @calls_table : Bool = false
   @moves_stack : Bool = false
   @sections : Int32 = 0
@@ -137,6 +140,17 @@ class WasmObjectWriter
     nil
   end
 
+  # The same in a section of the debug information: the address of a function's body (8), or a place in another of those
+  # sections (9), whose symbols stand from *first* on.
+  def put_debug_reloc(dst : Array(UInt8), debug : WasmDebug, r : Reloc, first : Int32) : Nil
+    table = debug.section_named(r.symbol)
+    uleb_i(dst, table < 0 ? 8 : 9)
+    uleb_i(dst, r.offset.to_i32)
+    uleb_i(dst, table < 0 ? @place[@all.symbol_number(debug.functions[r.symbol])] : first + table)
+    sleb(dst, r.addend)
+    nil
+  end
+
   def write : Bytes
     @all.functions.each_with_index { |f, k| note(@all.function_object[k], f.relocs) }
     @all.segments.each_with_index { |s, k| note(@all.segment_object[k], s.relocs) }
@@ -163,6 +177,7 @@ class WasmObjectWriter
     code_relocs = [] of UInt8
     code_reloc_count = 0
     head = [] of UInt8
+    debug = WasmDebug.new(@all)
     @all.functions.each_with_index do |f, k|
       object = @all.function_object[k]
       uleb_i(declared, @all.object_type(object, @all.symbol_of(k).type))
@@ -171,6 +186,7 @@ class WasmObjectWriter
       uleb_i(code, head.size + f.code.size)
       code.concat(head)
       start = code.size
+      debug.add(k, (start - head.size).to_i64, head.size + f.code.size, f.lines.map { |line| head.size + line.offset })
       at = 0
       f.relocs.each do |r|
         append_range(code, f.code, at, r.offset)
@@ -205,14 +221,31 @@ class WasmObjectWriter
     data_reloc_count = 0
     @all.segments.each { |s| data_reloc_count = data_reloc_count + s.relocs.size }
 
+    # Each section of the debug information is a symbol too: the others name places in it.
+    tables = debug.functions.empty? ? [] of Section : debug.sections
+    first_table = @symbol_count
+    tables.each do |s|
+      symbols << 3_u8
+      uleb_i(symbols, WasmSymbolFlag::LOCAL)
+      uleb_i(symbols, section(0_u8, debug.content(s)))
+      @symbol_count = @symbol_count + 1
+    end
+    table = [] of UInt8
+    uleb_i(table, @symbol_count)
+    table.concat(symbols)
     linking = [] of UInt8
     wasm_name(linking, "linking")
     linking << 2_u8
-    wasm_section(linking, 8_u8, symbols)
+    wasm_section(linking, 8_u8, table)
     wasm_section(linking, 5_u8, segment_table) unless @all.segments.empty?
     section(0_u8, linking)
     reloc_section("reloc.CODE", code_section, code_reloc_count, code_relocs)
     reloc_section("reloc.DATA", data_section, data_reloc_count, data_relocs)
+    tables.each_with_index do |s, k|
+      entries = [] of UInt8
+      s.relocs.each { |r| put_debug_reloc(entries, debug, r, first_table) }
+      reloc_section("reloc.#{s.name}", code_section + (data_section < 0 ? 1 : 2) + k, s.relocs.size, entries)
+    end
     features = @all.feature_section
     section(0_u8, features) unless features.empty?
     to_bytes(@dst)
@@ -319,20 +352,16 @@ class WasmObjectWriter
     dst
   end
 
-  # The symbols: every definition, and of the others those a relocation names.
+  # The symbols, without their count: every definition, and of the others those a relocation names.
   def symbol_table : Array(UInt8)
     dst = [] of UInt8
-    count = 0
     @all.symbols.each_with_index do |s, k|
       next unless @all.stands_for[k] == k && (s.defined? || @named[k])
-      @place[k] = count
-      count = count + 1
+      @place[k] = @symbol_count
+      @symbol_count = @symbol_count + 1
       put_symbol(dst, k, s)
     end
-    table = [] of UInt8
-    uleb_i(table, count)
-    table.concat(dst)
-    table
+    dst
   end
 
   def put_symbol(dst : Array(UInt8), k : Int32, s : WasmSymbol) : Nil

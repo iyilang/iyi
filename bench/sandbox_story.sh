@@ -99,6 +99,30 @@ build_wasm told
 [ "$(cat told.txt)" = "told first" ] || { echo "the hook was not told once:"; cat told.txt told.err; exit 1; }
 grep -q 'panic: the hook broke' told.err && grep -q 'panic: second' told.err || { echo "a later panic was not printed:"; cat told.err; exit 1; }
 
+# The verb: the same three facts with no command of ours between them.
+export IYI_WASI_CC="$WASI_SDK/bin/clang" IYI_WASMTIME="$WASMTIME"
+step "run --sandbox runs the program, with its arguments and its exit code"
+printf 'puts Program.args.join(",")\nexit(Program.args.size)\n' > told_args.iyi
+"$IYI" run --sandbox told_args.iyi -- one "two words" > verb.txt 2> verb.err
+status=$?
+# The hosted compiler, whose sandbox needs a clang, hands the program the `--` too.
+want="2 one,two words"
+"$IYI" run --sandbox --help | grep -q 'Needs a wasi-sdk clang' && want="3 --,one,two words"
+[ "$status $(cat verb.txt)" = "$want" ] || { echo "run --sandbox answered $status:"; cat verb.txt verb.err; exit 1; }
+
+step "run --sandbox refuses the theft by name"
+"$IYI" run --sandbox theft.iyi > verb.txt 2>&1 && { echo "the theft exited 0:"; cat verb.txt; exit 1; }
+grep -q 'root:' verb.txt && { echo "the host's file leaked through:"; cat verb.txt; exit 1; }
+grep -q 'File is not available on wasm32-wasi' verb.txt || { echo "the refusal is unnamed:"; cat verb.txt; exit 1; }
+
+step "run --sandbox fails as the build does, and names a wasmtime that is not there"
+printf 'puts 1 + "a"\n' > wrong.iyi
+"$IYI" run --sandbox wrong.iyi > verb.txt 2>&1 && { echo "a program that does not compile exited 0"; exit 1; }
+grep -q 'wrong.iyi:1' verb.txt || { echo "the build's error is not told:"; cat verb.txt; exit 1; }
+IYI_WASMTIME="$WORK/none" "$IYI" run --sandbox honest.iyi > verb.txt 2>&1 && { echo "it ran without wasmtime:"; cat verb.txt; exit 1; }
+grep -qF "run --sandbox: IYI_WASMTIME is $WORK/none, and there is no file there. Point it at wasmtime, or unset it" verb.txt ||
+  { echo "the missing wasmtime is not named:"; cat verb.txt; exit 1; }
+
 echo "workdir $WORK"
 echo "sandbox gate: every step held"
 exit 0

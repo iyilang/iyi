@@ -12,6 +12,7 @@ module compiler/native/wasm/link
 # `__heap_base` to the data. The rest, to the end of the last page and beyond by memory.grow, is the program's.
 
 import compiler/native/emit::{to_bytes}
+import compiler/native/wasm/debug::{WasmDebug}
 import compiler/native/wasm/leb::{uleb, sleb, uleb_i}
 import compiler/native/wasm/module::{wasm_name, wasm_section, i32_const_expr}
 import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSymbolKind, WasmReloc, WasmRelocKind, WasmSignature, WasmFunction}
@@ -26,6 +27,8 @@ pub class WasmLinkOptions
   property export_stack_pointer : Bool = false
   # Whether the module names its functions, for a host's backtrace.
   property names : Bool = true
+  # Whether it names their files and lines, where the objects have them.
+  property debug : Bool = true
 
   def initialize(@wasi : Bool)
   end
@@ -277,6 +280,8 @@ pub class WasmLinker
     code = [] of UInt8
     uleb_i(code, placed.size - @imports.size)
     body = [] of UInt8
+    debug = @options.debug ? WasmDebug.new(@all) : nil
+    lines = [] of Int32
     placed.each_with_index do |f, at|
       next if at < @imports.size
       if f == @constructors
@@ -288,9 +293,11 @@ pub class WasmLinker
       function = @all.functions[f]
       uleb_i(declared, @all.object_type(object, @all.symbol_of(f).type))
       body.clear
+      lines.clear
       put_wasm_locals(body, function.locals)
-      put_code(body, object, function)
+      put_code(body, object, function, lines)
       uleb_i(code, body.size)
+      debug.add(f, code.size.to_i64, body.size, lines) if debug
       code.concat(body)
     end
 
@@ -323,6 +330,7 @@ pub class WasmLinker
     wasm_section(dst, 10_u8, code) if placed.size > @imports.size
     data = data_section
     wasm_section(dst, 11_u8, data) unless data.empty?
+    debug.sections.each { |s| wasm_section(dst, 0_u8, debug.content(s)) } if debug && !debug.functions.empty?
     wasm_section(dst, 0_u8, name_section(placed)) if @options.names
     features = @all.feature_section
     wasm_section(dst, 0_u8, features) unless features.empty?
@@ -388,11 +396,13 @@ pub class WasmLinker
     end
   end
 
-  # A function's instructions with every field of five bytes in its shortest form.
-  def put_code(dst : Array(UInt8), object : Int32, function : WasmFunction) : Nil
+  # A function's instructions with every field of five bytes in its shortest form. *lines* is given the place each of the
+  # function's lines has in *dst*.
+  def put_code(dst : Array(UInt8), object : Int32, function : WasmFunction, lines : Array(Int32)) : Nil
     code = function.code
     at = 0
     function.relocs.each do |r|
+      put_lines(lines, function, r.offset, dst.size - at)
       append_range(dst, code, at, r.offset)
       value = value_of(object, r)
       case r.kind
@@ -405,7 +415,16 @@ pub class WasmLinker
       end
       at = r.offset + 5
     end
+    put_lines(lines, function, code.size, dst.size - at)
     append_range(dst, code, at, code.size)
+    nil
+  end
+
+  # The lines that begin before *stop* in the function's code and are not placed yet: each *moved* from where it was.
+  def put_lines(lines : Array(Int32), function : WasmFunction, stop : Int32, moved : Int32) : Nil
+    while lines.size < function.lines.size && function.lines[lines.size].offset < stop
+      lines << function.lines[lines.size].offset + moved
+    end
     nil
   end
 

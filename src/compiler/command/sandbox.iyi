@@ -42,12 +42,10 @@ pub class SandboxCommand
     end
 
     # wasmtime's defaults, untouched: no directory opened for the program and nothing of the environment. That absence is
-    # the sandbox.
+    # the sandbox. What follows the module is the program's, a `--` too: the hosted compiler puts one there, and its
+    # programs find it before their first argument.
     command = [program]
-    unless arguments.empty?
-      command << "--"
-      command.concat(arguments)
-    end
+    command.concat(arguments)
     Endings.share
     child = Process.spawn(wasmtime, command)
     return fail(child.message) if child.is_a?(ProcessError)

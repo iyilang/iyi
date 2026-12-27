@@ -118,6 +118,9 @@ PORT_ONLY = {
 READ_BY = [
     ("a .cr or .iyi file, which the formatter checks", lambda p: p.endswith((".cr", ".iyi")), ["format"]),
     ("the compiler written in iyi", PORT_ONLY["the compiler written in iyi"], SELFHOST),
+    ("the port's wasm32 back end, whose modules run where wasi-sdk and wasmtime are",
+     lambda p: p.startswith("src/compiler/native/wasm/") or p.startswith("src/compiler/native/link/wasi_")
+     or (p.startswith("src/compiler/native/rt/") and "wasi" in p) or p == "src/compiler/command/sandbox.iyi", ["wasi-run"]),
     ("a self-host path, read by the self-host gates", lambda p: is_selfhost(p), SELFHOST),
     ("this script, which bench/selfhost_formatter_compare.py imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
     ("iyi's own tests, read by the hosted test job", PORT_ONLY["iyi's own tests"], ["iyi-tests"]),

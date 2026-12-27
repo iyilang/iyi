@@ -219,9 +219,9 @@ pub class WasmPlan
   # Whether the instruction's scalars are its operands', or addresses in the frame.
   private def passes_on?(inst : Inst) : Bool
     case inst.op
-    when Op::Alloca, Op::InsertValue, Op::Freeze, Op::AddrSpaceCast
+    when Op::Alloca, Op::Freeze, Op::AddrSpaceCast
       true
-    when Op::ExtractValue
+    when Op::ExtractValue, Op::InsertValue
       !(@leaves.simd && inst.args[0].type.vector?)
     when Op::Splat
       !@leaves.simd
@@ -413,6 +413,10 @@ pub class WasmPlan
           next
         end
         target = @done_at[reader[unit]]
+        # An address stands for the object it lies in. What it is made of may lie outside, so it is made before a collection,
+        # not behind it (ir/opt/effects.iyi leaves_base?).
+        place = @at[inst.number]
+        next if address?(@unit_types[unit]) && @calls[block.number].any? { |call| call > place && call < target } # address-made-before-a-call
         next if reads?(inst) && written[target - first] != written[@at[inst.number] - first + 1] # nothing-written-between
         @inlined[inst.number] = true
         own.each { |atom| @written_in[atom.unit] = inst }

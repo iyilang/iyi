@@ -365,8 +365,6 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
   if ret.is_a?(NoReturnType)
     fn.attrs << Attribute.new("noreturn", 0_u64, nil, nil)
   end
-  # A wasm32 module gives its host every fun by its name (hosted fun.cr:606-608).
-  fn.attrs << Attribute.new("wasm-export-name", 0_u64, name, nil) if low.module.target.architecture == "wasm32"
   # The hosted codegen_fun (fun.cr:763): a `__crystal_` or `__iyi_` name is internal (the optimiser may remove it), except
   # the names asm refers to (`asm_referenced_fun?`), the personality on darwin (fun.cr:781), and `__iyi_new`, which the
   # allocation declares and which stays external in the hosted module. Any other fun is external.
@@ -378,6 +376,11 @@ pub def emit_fun_def(low : Lowerer, node : FunDef, rec : LibFun, ret : Type) : N
     end
   else
     fn.linkage = Linkage::External
+  end
+  # A wasm32 module gives its host each fun by its name (hosted fun.cr:606-608), but for the ones there for the compiler's
+  # own use: hosted gives those too, and nothing calls them.
+  if low.module.target.architecture == "wasm32" && fn.linkage == Linkage::External && !name.starts_with?("__") && name != "memset"
+    fn.attrs << Attribute.new("wasm-export-name", 0_u64, name, nil)
   end
 end
 

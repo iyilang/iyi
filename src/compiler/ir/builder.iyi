@@ -750,6 +750,11 @@ pub class Builder
     emit(Op::InsertValue, agg.type, [agg, value] of Value, index.to_i64, nil, nil, nil, name)
   end
 
+  # A vector whose every lane is *value*.
+  def splat(type : IrType, value : Value, name : String = "") : Inst
+    emit(Op::Splat, type, [value] of Value, 0_i64, nil, nil, nil, name)
+  end
+
   def freeze(value : Value, name : String = "") : Inst
     emit(Op::Freeze, value.type, [value] of Value, 0_i64, nil, nil, nil, name)
   end
@@ -862,7 +867,7 @@ pub class Builder
       raise "index #{index} is out of range for #{agg}" if index < 0 || index >= fields.size
       return fields[index]
     end
-    if agg.array?
+    if agg.array? || agg.vector?
       return agg.element_type
     end
     raise "extractvalue needs an aggregate, not #{agg}"

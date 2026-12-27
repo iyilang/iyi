@@ -64,7 +64,8 @@ import compiler/native/code_cache::{CodeCache}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}
 import compiler/native/link/libc_link::{shell_words}
-import compiler/native/wasm/link::{WasmLinkOptions, link_wasm}
+import compiler/native/link/wasi_link::{link_wasm_program}
+import compiler/native/wasm/link::{WasmLinkOptions}
 import compiler/native/wasm/object::{WasmObject}
 import compiler/native/wasm/program::{wasm_start}
 import compiler/backend/native::{NativeBackend}
@@ -391,17 +392,16 @@ pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : Str
   nil
 end
 
-# The link phase of a wasm32 program: its objects become one module, by the own linker (native/wasm/link.iyi). *tasks*:
-# whether the host switches between the program's stacks. Returns the refusal, or nil when the module is written.
-pub def link_wasm_program(mod : Module, objects : Array(WasmObject), output : String, tasks : Bool) : String?
+# The link phase of a wasm32 program (native/link/wasi_link.iyi): its objects become one module. *tasks*: whether the host
+# switches between the program's stacks. Returns the refusal, or nil when the module is written.
+pub def link_wasm_module(mod : Module, objects : Array(WasmObject), output : String, annotations : Array(LinkAnnotationRecord), link_flags : String, library_paths : Array(String), tasks : Bool) : String?
+  ask = link_ask(mod, annotations, link_flags, false, library_paths)
+  return ask if ask.is_a?(String)
+  entry = mod.target.wasi? ? wasm_start(mod) : nil
+  return entry if entry.is_a?(String)
   options = WasmLinkOptions.new(mod.target.wasi?)
   options.export_stack_pointer = tasks
-  if options.wasi
-    start = wasm_start(mod)
-    return start if start.is_a?(String)
-    objects = objects + [start]
-  end
-  made = link_wasm(objects, options)
+  made = link_wasm_program(objects, entry, ask, options)
   return made if made.is_a?(String)
   write_image(String.new(made), Hash(String, Bytes).new, output)
 end

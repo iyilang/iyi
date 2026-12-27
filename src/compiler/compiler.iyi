@@ -52,7 +52,7 @@ import compiler/foundation/call_marks::{CallMarks}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
 import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, heap_to_stream?, note_lowered_heap, pace_from_here}
-import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_wasm_program, write_relocatable, link_annotations, refusal_table, lowering_table}
+import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_wasm_module, write_relocatable, link_annotations, refusal_table, lowering_table}
 import compiler/lower/survey::{UntypedStatement, survey_bodies}
 import compiler/lower/context::{Lowerer}
 import compiler/foundation/parallel::{feed_parallel, feed_threads}
@@ -624,6 +624,8 @@ pub class Compiler
 
   # The native phase and the link of a wasm32 program (native/wasm), which has no code cache and no objects of its host's.
   def build_wasm(mod : Module, reached : String, resolved_modules : Array(ModuleInfo)) : CompileResult
+    # A program that can park a task has the scheduler's functions its host calls (lower/lower.iyi codegen_fun_def).
+    @exports_stack_pointer = !mod.target.wasi? && !mod.get_function?("__iyi_wasm_swap").nil?
     objects = wasm_program(mod, @config.flags.includes?("simd128"))
     if objects.is_a?(String)
       return typed_refuse("native", reached, objects)
@@ -634,10 +636,8 @@ pub class Compiler
       return CompileResult.new(@config.output_filename, resolved_modules) unless @config.links
     end
     typed_start("link")
-    # A program that can park a task has the scheduler's functions its host calls (lower/lower.iyi codegen_fun_def).
-    tasks = !mod.target.wasi? && !mod.get_function?("__iyi_wasm_swap").nil?
     output = @config.output_filename
-    if refusal = link_wasm_program(mod, objects, output, tasks)
+    if refusal = link_wasm_module(mod, objects, output, @typed_links, @config.link_flags, @config.library_paths, @exports_stack_pointer)
       return typed_refuse("link", reached, refusal)
     end
     typed_pass("link")

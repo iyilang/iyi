@@ -1034,6 +1034,11 @@ pub class WasmFunctionCode
       push(inst.args[0])
       @code.simd(29)
       @code.op(inst.aux_int == 0_i64 ? 0_u8 : 1_u8)
+    when Op::InsertValue
+      push(inst.args[0])
+      push(inst.args[1])
+      @code.simd(30)
+      @code.op(inst.aux_int == 0_i64 ? 0_u8 : 1_u8)
     when Op::Splat
       push(inst.args[0])
       @code.simd(18)
@@ -1613,8 +1618,8 @@ pub class WasmFunctionCode
   private def call(inst : Inst) : Nil
     callee = inst.args[0]
     aux = inst.aux
-    if aux.is_a?(AsmAux) || (callee.is_a?(Inst) && callee.aux.is_a?(AsmAux))
-      return refuse("inline assembly is not written for wasm32")
+    if callee.is_a?(Inst) && (written = callee.aux).is_a?(AsmAux)
+      return assembly(inst, written)
     end
     return refuse("a call with no signature") unless aux.is_a?(CallAux)
     type = aux.fn_type
@@ -1636,15 +1641,32 @@ pub class WasmFunctionCode
     end
     if callee.is_a?(Function)
       # The types are checked by the engine, not by the linker: one that differs would be a module no host takes.
-      unless callee.fn_type == type || @tables.signature(callee.fn_type).key == @tables.signature(type).key
-        return refuse("a call of #{callee.name} as #{type}, which it is not: it is #{callee.fn_type}")
+      if callee.fn_type == type || @tables.signature(callee.fn_type).key == @tables.signature(type).key
+        @code.call(@tables.function(callee))
+      elsif callee.declaration?
+        refuse("a call of #{callee.name} as #{type}, which it is not: it is #{callee.fn_type}")
+      else
+        # What a proc's call is with a context, once the optimizer knows the proc and that it has none: it never runs.
+        # Through the table the host would end it there.
+        @code.function_address(@tables.function(callee))
+        @code.call_indirect(@tables.type(type))
       end
-      @code.call(@tables.function(callee))
     elsif through
       push_held(through)
       @code.call_indirect(@tables.type(type))
     end
     nil
+  end
+
+  # Assembly with no text, which only says that something reads its operands. All of a frame is in memory here, and nothing is
+  # taken out of it, so there is nothing to write; the one output it may have is its first operand.
+  private def assembly(inst : Inst, written : AsmAux) : Nil
+    return refuse("inline assembly is not written for wasm32") unless written.template.strip.empty?
+    return if inst.type.void?
+    unless inst.args.size == 2 && written.constraints.starts_with?("=r,0")
+      return refuse("inline assembly with outputs is not written for wasm32")
+    end
+    push(inst.args[1])
   end
 
   # ---- atomics: there is one thread --------------------------------------------------------------------------------------

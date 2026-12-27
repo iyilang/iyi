@@ -104,13 +104,13 @@ pub def allocate_closure(low : Lowerer, frame : ClosureFrame, parent : LowerCont
     end
     allocator = low.module.get_function?("malloc")
     if allocator.nil?
-      fn_type = low.module.types.func([low.module.types.int64] of IrType, low.module.types.ptr(0))
+      fn_type = low.module.types.func([low.typer.size_t] of IrType, low.module.types.ptr(0))
       allocator = low.module.add_function("malloc", fn_type, CallConv::C)
     end
   end
   one = low.builder.const_int(low.module.types.int32, 1_i64)
   endpoint = low.builder.const_gep(layout, low.builder.const_null_pointer, [one] of Value)
-  size = low.builder.const_cast(Op::PtrToInt, endpoint, low.typer.size_t)
+  size = low.builder.const_cast(Op::PtrToInt, endpoint, allocator.fn_type.param_types[0])
   ptr = low.builder.call(allocator.fn_type, allocator, [size] of Value, "")
   context.closure_ptr = ptr
   setup_closure_vars(low, context, ptr, true, false)

@@ -6425,7 +6425,7 @@ jobs:
   # of its host's job limit (bench/selfhost_gates.weights), the parts' from the
   # last run alone: by them no Windows lane holds two gates of more than 4,000
   # s and the longest shard is 139 minutes on Linux and 134 on Windows.
-  # The limits here are 240 minutes on Linux and Windows and 180 on darwin, so
+  # The limits here are 240 minutes on Linux and Windows and 330 on darwin, so
   # the longest shards projected above, 139 minutes on Linux and 134 on
   # Windows, have 1.7 and 1.8 times their time. Those runs had master's limits
   # of 180 minutes on Linux and 150 on Windows.
@@ -6553,9 +6553,13 @@ jobs:
     # its shard 1 was cut off at the old limit of 120 minutes with two of its
     # nine gates left (job 152448546150 of run 49474354729). Seven gates took
     # 107 minutes, the pipeline gate 4,803 s where
-    # bench/selfhost_gates.weights had 2,427 for a median runner. The limit is
-    # 180; the comment above the Linux job has the measurements.
-    timeout-minutes: 180
+    # bench/selfhost_gates.weights had 2,427 for a median runner. The limit was
+    # then 180, and shard 8 outgrew it there: 164 and 177 minutes where it
+    # finished (runs 51997303396 and 51997300650) and cut off at 180 on a third
+    # head (job 160777901717), against 128 on the project's Mac (run
+    # 51672095643). The limit is 330, nearly 1.9 times the slowest finished one
+    # and under GitHub's 360; the comment above the Linux job has the rest.
+    timeout-minutes: 330
     strategy:
       fail-fast: false
       matrix:

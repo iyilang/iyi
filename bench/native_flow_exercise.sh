@@ -111,6 +111,10 @@ if runs_code; then
     '      offset = offset + sum[1] # index-sum' \
     '      offset = offset - sum[1] # index-sum' \
     -- changes_a_function native_cg loop || fail "the loops' code does not see an index"
+  prove_mutation 'optimizer: a negative divisor turns no sign' src/compiler/ir/opt/simplify.iyi \
+    '    inverse = (bits & (1_i64 << (inst.type.float32? ? 31 : 63))) | ((top - 1_i64 - exponent) << fraction)' \
+    '    inverse = (top - 1_i64 - exponent) << fraction' \
+    -- changes_a_function ir_opt float || fail "the floats' code does not see a quotient"
   prove_mutation 'encoder: a register is cleared though the instruction behind reads it' src/compiler/native/amd64/encode_fn.iyi \
     '    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared' \
     '    put(sse(0, 0x57, false, d, d)) # partial-write-cleared' \

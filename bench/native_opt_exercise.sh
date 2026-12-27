@@ -464,6 +464,8 @@ fixture_check thread run_after_copy changed
 unroll_fixture_check thread run_behind_copy thread
 fixture_check simplify words changed
 fixture_check simplify small_forms changed
+fixture_check simplify reciprocal changed
+fixture_check simplify reciprocal_keep keep
 fixture_check sroa aggregate_phi changed
 fixture_check sroa union_words changed
 fixture_check sroa area_word changed
@@ -3012,6 +3014,16 @@ prove_mutation 'KB7: times a half is a sum of the value with itself' src/compile
   '    two = inst.type.float32? ? 1073741824_i64 : 4602678819172646912_i64 # float-two' \
   -- mutation_check KB7 simplify small_forms || fail 'KB7 was not caught'
 mutation_result KB7
+prove_mutation 'RC1: every divisor has an exact reciprocal' src/compiler/ir/opt/simplify.iyi \
+  '    return nil unless bits & ((1_i64 << fraction) &- 1_i64) == 0_i64 # float-power-of-two' \
+  '    return nil unless bits & 1_i64 == 0_i64 # float-power-of-two' \
+  -- mutation_check RC1 simplify reciprocal_keep || fail 'RC1 was not caught'
+mutation_result RC1
+prove_mutation 'RC2: the reciprocal of 2^1023 is taken for zero' src/compiler/ir/opt/simplify.iyi \
+  '    return nil unless exponent >= 1_i64 && exponent <= top - 2_i64 # float-normal-reciprocal' \
+  '    return nil unless exponent >= 1_i64 && exponent <= top - 1_i64 # float-normal-reciprocal' \
+  -- mutation_check RC2 simplify reciprocal_keep || fail 'RC2 was not caught'
+mutation_result RC2
 prove_mutation 'TG1: a side entered from elsewhere takes a known tag'\''s way' src/compiler/ir/opt/cfg_simplify.iyi \
   '    return false if sides.any? { |side| side == block || side.preds.size != 1 } # tag-one-way-in' \
   '    return false if sides.any? { |side| side == block } # tag-one-way-in' \

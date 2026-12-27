@@ -10,6 +10,9 @@
   before had left in it, often a division. The self-hosted compiler clears the
   register ahead, as LLVM does. iyi-metric's Spectralnorm takes 0.39 s where it
   took 2.50 s, with the next change (`--release`).
+- **A division by a power of two is a multiplication.** `x / 2.0` becomes
+  `x * 0.5` in self-hosted `--release` builds, bit for bit the same, wherever
+  the divisor and its reciprocal are normal numbers.
 - **An interpolation copies each piece into its string once.** `"a#{b}c"`
   made a new string for every piece it appended, and `String::Builder#<<`
   wrote an integer through a string of its own. A loop that builds strings

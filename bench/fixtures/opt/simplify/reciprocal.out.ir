@@ -1,0 +1,46 @@
+; iyi-ir 1
+source_filename = "simplify-reciprocal"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external double @half(double %x) {
+entry:
+  %0 = fmul double %x, 0x3fe0000000000000
+  ret double %0
+}
+
+define external double @negative(double %x) {
+entry:
+  %0 = fmul double %x, 0xbfc0000000000000
+  ret double %0
+}
+
+define external double @smallest(double %x) {
+entry:
+  %0 = fmul double %x, 0x7fd0000000000000
+  ret double %0
+}
+
+define external double @largest(double %x) {
+entry:
+  %0 = fmul double %x, 0x0010000000000000
+  ret double %0
+}
+
+define external float @half_small(float %x) {
+entry:
+  %0 = fmul float %x, 0x3f000000
+  ret float %0
+}
+
+define external float @negative_small(float %x) {
+entry:
+  %0 = fmul float %x, 0xc0800000
+  ret float %0
+}
+
+define external float @largest_small(float %x) {
+entry:
+  %0 = fmul float %x, 0x00800000
+  ret float %0
+}
+

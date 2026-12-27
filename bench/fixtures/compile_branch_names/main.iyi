@@ -60,6 +60,18 @@ def early(k : Int32) : Nil
   puts e.inspect
 end
 
+def early3(k : Int32) : Nil
+  if k == 2
+    puts "then"
+  else
+    e = 1
+    puts e
+    return
+  end
+  once { |i| e = "late" }
+  puts e.inspect
+end
+
 def early2(k : Int32) : Nil
   unless k == 1
     once { |i| first = 1; puts first }
@@ -387,3 +399,4 @@ later2 [] of String
 [1, 2].each { |k| widened(k) }
 [1, 2].each { |k| written(k) }
 [1, 2].each { |k| early2(k) }
+[1, 2].each { |k| early3(k) }

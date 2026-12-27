@@ -175,8 +175,10 @@ def process(task):
         if built.returncode != 0 or not os.path.exists(exe):
             text = built.stdout.decode("utf-8", "replace").strip().splitlines()
             # A tool that stops in the middle has refused nothing: it says no to a program in a sentence of its own.
-            if text and text[-1].startswith("iyi: panic: "):
-                rows.append(("differs", program, f"[{tier}] {text[-1][:200]}"))
+            # Behind the panic comes where it was, and on a Mac the calls that led there.
+            said = [line for line in text if line.startswith(("iyi: panic: ", "iyi-compile-native: "))]
+            if said and said[-1].startswith("iyi: panic: "):
+                rows.append(("differs", program, f"[{tier}] {said[-1][:200]}"))
                 continue
             rows.append(("port-refuses", program, f"[{tier}] " + (text[-1][:200] if text else "no output")))
             continue

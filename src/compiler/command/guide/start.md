@@ -1,7 +1,8 @@
 # Getting started
 
-iyi is a compiled language with Crystal's syntax, stricter module rules, and
-errors as values. A program is a `.iyi` file that starts with its module name.
+iyi is a compiled language with a syntax close to Ruby's and Crystal's, stricter
+module rules, and errors as values. A program is a `.iyi` file that starts with
+its module name. `iyi` builds and links it alone: no C compiler and no LLVM.
 
 ## A first program
 

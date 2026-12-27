@@ -58,7 +58,9 @@ mixed = [1, "two"]                 # Array(Int32 | String)
 mixed.map { |m| m.is_a?(Int32) ? m * 2 : m.size }  # => [2, 3]
 ```
 
-`case ... in` must be exhaustive: leave a member out and it does not compile.
+A test may assign what it tests: after `if user = find(id)`, `user` is not nil
+inside. `case ... in` must be exhaustive: leave a member out and it does not
+compile.
 `maybe.as(String)` asserts a type and panics if it is wrong.
 
 ## Enums

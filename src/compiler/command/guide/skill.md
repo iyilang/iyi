@@ -5,8 +5,8 @@ description: Write, check and test iyi code (.iyi files). Use whenever editing a
 
 # iyi
 
-A compiled language with Crystal's syntax, module rules of its own, and errors
-as values. It is not Ruby or Crystal: check names before using them.
+A compiled language with a syntax close to Crystal's, module rules of its own,
+and errors as values. It is not Ruby or Crystal: check names before using them.
 
 ## The loop
 
@@ -35,6 +35,10 @@ unsafe, std, from-ruby-crystal, tools.
 - No method names end in `!`. Use `sorted` and `sort_in_place`, not `sort!`.
 - `split` takes a `Char` or a `String`: `line.split('/')`.
 - `case ... in` must cover every member of the union.
+- Two integer types do not mix: `sum += n.to_i64` when `sum` is an `Int64`.
+- A task must not read a variable a `while` assigns again: start it in a method
+  that takes the value, or loop with `loop do`. A copy inside the `while` is the
+  same mistake.
 - No bare `spawn`: tasks start in `group do |g| g.spawn { ... } end`, and the
   `end` waits for them. `channel.receive` answers the value, `ChannelClosed` or
   `Cancelled`.

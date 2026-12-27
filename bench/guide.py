@@ -16,8 +16,7 @@ Fences, per page:
   * ```iyi error: a program that must not compile; each line of the ```text
     block after it is in the message.
 
-And: `iyi guide TOPIC` prints each page byte for byte (and so does the
-self-hosted compiler, when $IYI_SELFHOST names one); every verb and topic a
+And: `iyi guide TOPIC` prints each page byte for byte; every verb and topic a
 page names exists; std.md names every std module and no missing one; the
 skill file stays small enough to be read whole.
 """
@@ -25,7 +24,6 @@ skill file stays small enough to be read whole.
 from __future__ import annotations
 
 import argparse
-import os
 import pathlib
 import re
 import shutil
@@ -214,14 +212,14 @@ def check_binary(binary: str, pages: list[pathlib.Path], problems: list[str]) ->
                         f"{missing.returncode}: {missing.stderr.decode(errors='replace')}")
 
 
-def run(directory: pathlib.Path, binaries: list[str]) -> tuple[list[str], int]:
+def run(directory: pathlib.Path, binary: str | None) -> tuple[list[str], int]:
     pages = sorted(directory.glob("*.md"))
     problems: list[str] = []
     if not pages:
         return [f"no pages in {directory}"], 0
     check_references(pages, problems)
     examples = check_examples(pages, problems)
-    for binary in binaries:
+    if binary:
         check_binary(binary, pages, problems)
     return problems, examples
 
@@ -249,8 +247,8 @@ def self_test() -> int:
                 failed += 1
                 continue
             (directory / page).write_text(text.replace(old, new, 1))
-            problems, _ = run(directory, [])
-            caught = [problem for problem in problems if page.removesuffix(".md") in problem.replace("-", "_")]
+            problems, _ = run(directory, None)
+            caught = [problem for problem in problems if page[: -len(".md")] in problem.replace("-", "_")]
             if not caught:
                 print(f"  self-test: {name} was not caught; problems: {problems}")
                 failed += 1
@@ -264,10 +262,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.self_test:
         return self_test()
-    binaries = [std_docs.compiler()]
-    if os.environ.get("IYI_SELFHOST"):
-        binaries.append(os.environ["IYI_SELFHOST"])
-    problems, examples = run(PAGES, binaries)
+    problems, examples = run(PAGES, std_docs.compiler())
     for problem in problems:
         print(problem)
     print(f"guide: {examples} examples, {len(problems)} problems")

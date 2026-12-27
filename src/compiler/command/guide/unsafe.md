@@ -51,4 +51,11 @@ puts LibC.abs(-3)
 3
 ```
 
-Link another library with `@[Link("name")]` above the `lib`.
+Link another library with `@[Link("name")]` above the `lib`, or with
+`@[Link(pkg_config: "name")]` for the flags pkg-config has. `ldflags:` takes
+flags, no command in backquotes and no `$VARIABLE`. A program that names a
+library is linked by the system's `cc`, or Microsoft's linker on Windows; every
+other program `iyi` links itself.
+
+`asm` takes x86-64 and arm64 instructions; what the compiler does not know can be
+written by its bytes, with `.byte` or `.inst`.

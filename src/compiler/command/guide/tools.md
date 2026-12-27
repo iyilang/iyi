@@ -24,14 +24,17 @@ iyi guide errors                 # this guide, offline
 
 | Verb | Does |
 | --- | --- |
-| `iyi run --sandbox FILE` | run code against a runtime that holds nothing |
+| `iyi run --sandbox FILE` | run code as WebAssembly that reaches nothing; needs `wasmtime` |
 | `iyi build --release` | optimised binary |
+| `iyi build --debug` | variables and types for a debugger |
+| `iyi build --target TRIPLE` | a program for another system |
 | `iyi fmt [--check]` | format files |
 | `iyi vet` | report unreachable code |
 | `iyi mod dump FILE.iyimod` | print a compiled module's interface |
 | `iyi lsp` | language server over stdio |
 | `iyi mcp` | these verbs as Model Context Protocol tools |
-| `iyi daemon` | keep the library analysed between builds |
+| `iyi doctor` | where the library and the cache are, and whether a program builds |
+| `iyi env` | the paths and settings in use |
 
 ## Agents
 

@@ -59,5 +59,7 @@ no exceptions to rescue
 - Import std modules before use: `import std/json::{JSON}`.
 - A method you expect may live in a std module (`std/text`, `std/enumerable`,
   `std/time`); `iyi doc std/text` lists them.
-- `--crystal` builds a program against Crystal's standard library instead, where
-  `require` and shards work as in Crystal.
+- `iyi` builds `.iyi` files and no Crystal source, and shards are not iyi modules:
+  look in `iyi guide std` first.
+- Two integer types do not mix in one operation, a symbol prints with its colon
+  (`{:a => 1}`), and `infinite?` answers true or false.

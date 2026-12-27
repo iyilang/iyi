@@ -1,7 +1,7 @@
 # Syntax
 
-The syntax is Crystal's, which is Ruby's with types. Every statement below
-runs as written.
+The syntax is close to Ruby's, with types. Every statement below runs as
+written.
 
 ## Values and variables
 
@@ -17,7 +17,31 @@ maybe : String? = nil
 maybe                # => nil
 ```
 
-Arithmetic that overflows panics; it never wraps silently.
+Arithmetic that overflows panics; it never wraps silently. Two integer types
+do not mix in one operation: convert one of them. A number written without a
+suffix takes the other side's type by itself.
+
+```iyi
+sizes = [1, 2, 3]
+sum = 0_i64
+sizes.each { |n| sum += n.to_i64 }
+sum                  # => 6
+sum + 1              # => 7
+```
+
+```iyi error
+module main
+
+big = 5_000_000_000_i64
+puts big + [1, 2].size
+```
+
+```text
+integer operands of different types
+```
+
+Comparing two number types asks for their module: `import std/int`, or
+`std/float` for `Float32`. Collections compare by value: `[1] == [1_i64]` is true.
 
 ## Strings and characters
 
@@ -90,6 +114,43 @@ add.call(1, 2)             # => 3
 
 Parameter and return types may be left out inside a module; `pub` methods
 must write them (see `iyi guide modules`).
+
+A block's parameters are its own, unpacked ones too: they never write a
+variable of the same name around the block. Any other variable a block assigns
+is the one around it. A block that ends without `break` leaves the call's own
+answer.
+
+```iyi
+b = "out"
+pairs = [{1, "in"}]
+pairs.each { |(a, b)| a + b.size }
+b                                    # => "out"
+
+count = 0
+[1, 2].each { |x| count += x }
+count                                # => 3
+```
+
+A default value is worked out at each call that leaves the argument out, and a
+def written twice with the same parameters is the later one.
+
+```iyi
+class Ids
+  @@last : Int32 = 0
+
+  def self.next : Int32
+    @@last += 1
+  end
+end
+
+def label(id : Int32 = Ids.next) : String
+  "item #{id}"
+end
+
+label                                # => "item 1"
+label                                # => "item 2"
+label(9)                             # => "item 9"
+```
 
 ## Control flow
 

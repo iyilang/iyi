@@ -56,6 +56,49 @@ end
 
 A failure shows the expression, both values and the line.
 
+## Properties
+
+`std/property` runs a test on values it makes, and shrinks one that fails to the
+smallest that still does.
+
+```iyi test
+module reverse_test
+
+import std/property::{counterexample, for_all, Gen}
+
+for_all "reversing twice changes nothing", Gen.array(Gen.int32) do |xs|
+  assert_eq(xs.reversed.reversed, xs)
+end
+
+test "a property that does not hold has a smallest counterexample" do
+  assert_eq(counterexample("small", Gen.int32) { |n| assert(n < 1000) }, 1000)
+end
+```
+
+The values are the same in every run, on every system. A failure prints
+`iyi test --seed N FILE`, which repeats it; `iyi test --seed random` tries others.
+A property whose generator panics, or whose filter refuses everything, fails.
+
+## Allocation budgets
+
+`std/budget` fails a block that allocates more than it promised. `iyi test`
+builds such a test so that it counts; `iyi run` and `iyi build` take
+`-Diyi_count_allocs`. What other tasks allocate meanwhile is counted too.
+
+```iyi test
+module join_test
+
+import std/budget::{assert_max_allocs}
+
+def greeting(name : String) : String
+  "hello, " + name
+end
+
+test "a greeting is one allocation" do
+  assert_max_allocs(1) { greeting("ada") }
+end
+```
+
 ## Running
 
 ```sh

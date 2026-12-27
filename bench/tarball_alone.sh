@@ -59,6 +59,13 @@ holds "tests" 0 "1 passed" test app_test.iyi
 holds "checks" 1 "undefined method 'sise'" check wrong.iyi
 holds "formats" 0 "" fmt loose.iyi
 [ "$(cat "$WORK/loose.iyi")" = "puts 1" ] || fail "fmt wrote: $(cat "$WORK/loose.iyi")"
+for page in errors skill; do
+  if [ "$(alone guide "$page")" = "$(cat "$REPO/src/compiler/command/guide/$page.md")" ]; then
+    echo "  has the guide's page $page"
+  else
+    fail "iyi guide $page does not print the page"
+  fi
+done
 holds "looks at itself" 0 "Native build: OK" doctor
 holds "refuses a Crystal source" 1 "other.cr is no .iyi file" run other.cr
 

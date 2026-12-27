@@ -23,7 +23,8 @@ end
 results            # => [42, 4]
 ```
 
-A task's `value` is what its block answered, or `Panicked` if it panicked.
+A task's `value` is what its block answered, or `Panicked` if it panicked. A
+panic nobody reads that way is raised again where the group ends.
 
 ## A group as a value
 
@@ -105,10 +106,103 @@ end
 total              # => 30
 ```
 
+## Tasks in a loop
+
+A task reads a variable when it runs, and a `while` has one copy of its
+variables for all its turns. A task that would read one the loop changes is
+refused:
+
+```iyi error
+module main
+
+jobs = Channel(Int32).new(4)
+group do |g|
+  g.spawn { 3.times { |i| jobs.send(i) }; jobs.close }
+  while (job = jobs.receive).is_a?(Int32)
+    g.spawn { puts job * 2 }
+  end
+end
+```
+
+```text
+the closure reads it when it runs
+```
+
+Copying the variable inside the `while` does not help: the copy is one for all
+turns too. Start the task in a method that takes the value, or loop with a
+block (`loop do`, `each`, `times`), whose variables are new each turn.
+
+```iyi
+def twice(g, job : Int32, results : Channel(Int32)) : Nil
+  g.spawn { results.send(job * 2) }
+end
+
+jobs = Channel(Int32).new(4)
+results = Channel(Int32).new(4)
+sum = 0
+
+group do |g|
+  g.spawn { 3.times { |i| jobs.send(i) }; jobs.close }
+  while (job = jobs.receive).is_a?(Int32)
+    twice(g, job, results)
+  end
+  3.times do
+    value = results.receive
+    sum += value if value.is_a?(Int32)
+  end
+  0
+end
+
+sum                # => 6
+```
+
 ## Parallel tasks and shared state
 
-`g.spawn` runs tasks concurrently on the group's thread. `g.spawn(unit: :new)`
-may run one in parallel; what it reaches in module state must be safe to share
-(`@[Share]`, `Mutex(T)`, `Atomic(T)`, `std/list`), or the program does not
-compile. `std/parallel` maps and reduces collections across every core, and
+`g.spawn` may run a task on another core when everything the block uses is safe
+to share, and keeps it on its spawner's thread when not: such tasks take turns
+and need no lock. `iyi check --explain-spawn FILE` says which and why.
+`g.spawn(unit: :new)` asks for a task that may, and a block that is not safe
+to share does not compile then. Safe to share are values, strings,
+`Atomic(T)`, `Channel(T)`, `Mutex(T)` from `std/mutex` and the lists of `std/list`.
+
+```iyi error
+module main
+
+class Counter
+  @@hits : Int32 = 0
+
+  def self.hit : Nil
+    @@hits += 1
+  end
+end
+
+group { |g| g.spawn(unit: :new) { Counter.hit } }
+```
+
+```text
+reaches the class variable `@@hits`
+```
+
+```iyi
+import std/mutex::{Mutex}
+
+hits = Atomic(Int32).new(0)
+names = Mutex.new { [] of String }
+
+group do |g|
+  4.times do |i|
+    g.spawn(unit: :new) do
+      hits.add(1)
+      names.lock { |list| list << "task #{i}" }
+      0
+    end
+  end
+  0
+end
+
+hits.get                                # => 4
+names.get { |list| list.size }          # => 4
+```
+
+`std/parallel` maps and reduces collections across every core, and
 `iyi test --chaos` shuffles scheduling to flush out races.

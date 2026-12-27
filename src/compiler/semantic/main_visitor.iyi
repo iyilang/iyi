@@ -1049,6 +1049,15 @@ pub class LocalStorage
   end
 end
 
+# A read in a loop that can find its local unassigned, and the table the local's type is kept in.
+struct TurnRead
+  getter node : Var
+  getter unions : LocalTable
+
+  def initialize(@node : Var, @unions : LocalTable)
+  end
+end
+
 # A local with a written type (`c : Int32 = 1`, `c = uninitialized Int32`): hosted MetaVar#freeze_type
 # (main_visitor.cr visit(TypeDeclaration), visit(UninitializedVar)). `assigned` is the hosted MetaVar's type, the
 # union of the values written to it, which an assignment must keep inside `type` (bindings.cr set_type,
@@ -1971,6 +1980,7 @@ pub class MainVisitor < TypeNodeHost
   # A new binding of *name*: no enclosing `if` branch keeps the variable it had before.
   # A binding goes to every frame there is, so where the innermost frame that has it is found, the ones around it have it.
   def note_rebind(name : String) : Nil
+    @turn_kept.delete(name) unless @turn_kept.empty?
     k = @rebind_frames.size - 1
     while k >= 0 && !@rebind_frames[k].rebound?(name)
       @rebind_frames[k].rebind(name)
@@ -4383,7 +4393,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       set_type(node, t)
-      observe_nil_if_read(node.name, t)
+      observe_nil_if_read(node, t)
       if needs_type_filters?
         @type_filters = TypeFilters.truthy(node.name)
       end
@@ -5737,9 +5747,25 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The reads in the loops being typed that can find their local unassigned. A pass thrown away leaves its own here: a block a
+  # later pass does not visit again was read in it.
+  @turn_reads : Array(TurnRead) = [] of TurnRead
+  # The locals the table holds only for what a loop's last turn left in them: no write of them stands before this place, so to
+  # a block, a proc, a macro or a declaration the name is not there yet (written_vars).
+  @turn_kept : Array(String) = [] of String
+  # The locals a turn of each loop keeps for the next one (kept_for_next_turn?).
+  @kept_turns : NodeMap(Set(String)) = NodeMap(Set(String)).new
+
   def merge_nil_if_read(name : String) : Nil
     @nil_candidates.add(name)
     nil
+  end
+
+  # The locals that are there by the text: a copy for code with a scope of its own.
+  def written_vars : LocalTable
+    vars = @vars.dup
+    @turn_kept.each { |name| vars.delete(name) }
+    vars
   end
 
   # The written type of local `name` in the storage being typed (hosted MetaVar#freeze_type), routed as
@@ -5836,7 +5862,8 @@ pub class MainVisitor < TypeNodeHost
     @var_owners[name]?
   end
 
-  def observe_nil_if_read(name : String, flow : Type) : Nil
+  def observe_nil_if_read(node : Var, flow : Type) : Nil
+    name = node.name
     return unless flow.nilable?
     # Hosted binds the MetaVar to Nil where a read finds the local unassigned on a path (nil_if_read): a written
     # type without Nil refuses that at the MetaVar's location, its first written target.
@@ -5859,8 +5886,53 @@ pub class MainVisitor < TypeNodeHost
     end
     # One whose assignments so far stand in code that never runs has no slot yet (merge_if_vars): this read begins it.
     give_type(unions, name, @program.nil_type) if unions.has_key?(name) || candidates.includes?(name)
-    resets.add(name) if candidates.includes?(name)
+    if candidates.includes?(name)
+      resets.add(name)
+      @turn_reads << TurnRead.new(node, unions) if @loop_hint_depth > 0
+    end
     nil
+  end
+
+  # What a turn of a loop leaves in the locals it is the first to set: at the body's end and at each `next`. A `while` is no
+  # scope, so they hold it in the next turn and behind the loop. The locals from before the loop are there as the body leaves them.
+  def first_set_in_turn(before : LocalTable, before_untyped : Hash(String, String), body_end : LocalTable, next_states : Array(LocalTable)) : LocalTable
+    return body_end if next_states.empty?
+    left = body_end.dup
+    next_states.each do |state|
+      state.each do |name, type|
+        next if before.has_key?(name) || before_untyped.has_key?(name)
+        held = left[name]?
+        left[name] = held ? @program.type_merge(held, type) : type
+      end
+    end
+    left
+  end
+
+  # Whether *loop* starts its next turn with what this one left (*left*) in the local *name*, which nothing binds before it: a
+  # read after *mark* can find it unassigned in its turn, and lacks that type. A `while` is no scope: the value is there in the
+  # next turn. Hosted types the read without it and reads the wrong memory.
+  def kept_for_next_turn?(loop : While, name : String, left : Type, mark : Int32) : Bool
+    # Said once, it holds when the loop is typed again: a call then can stand with its block, and the reads in it, unvisited.
+    if (kept = @kept_turns[loop]?) && kept.includes?(name)
+      return true
+    end
+    # A def the body calls is typed on the way, and has locals of its own by that name.
+    owner = @var_owners[name]?
+    unions = owner ? owner.unions : @var_unions
+    i = mark
+    while i < @turn_reads.size
+      read = @turn_reads[i]
+      i += 1
+      next unless read.unions.object_id == unions.object_id && read.node.name == name
+      if type = type_of?(read.node)
+        next if @program.type_merge(type, left) == type
+        names = @kept_turns[loop]? || Set(String).new
+        names.add(name)
+        @kept_turns[loop] = names
+        return true
+      end
+    end
+    false
   end
 
   # The hosted check_automatic_cast (main_visitor.cr 1171-1181) of a declaration's value: a number literal that is
@@ -7892,7 +7964,7 @@ pub class MainVisitor < TypeNodeHost
     !type.nil_type? && type != @program.bool_type && !TypeQueries.pointer?(type)
   end
 
-  def merge_while_vars(endless : Bool, before_cond_vars : LocalTable, after_cond_vars : LocalTable, body_vars : LocalTable, break_vars_list : Array(LocalTable), before_untyped : Hash(String, String)) : Nil
+  def merge_while_vars(endless : Bool, before_cond_vars : LocalTable, after_cond_vars : LocalTable, body_vars : LocalTable, break_vars_list : Array(LocalTable), before_untyped : Hash(String, String), first_set : LocalTable) : Nil
     after_while = LocalTable.new
     if endless
       if !break_vars_list.empty?
@@ -7900,6 +7972,7 @@ pub class MainVisitor < TypeNodeHost
         break_vars_list.each do |bv|
           bv.each_key { |k| keys << k unless keys.includes?(k) }
         end
+        first_set.each_key { |k| keys << k unless keys.includes?(k) || before_cond_vars.has_key?(k) }
         keys.each do |name|
           merged : Type? = nil
           all_have = true
@@ -7916,6 +7989,11 @@ pub class MainVisitor < TypeNodeHost
               merge_nil_if_read(name)
             end
             after_while[name] = mt
+          end
+          # A `break` before the name's write in its turn leaves with what the last turn left.
+          if !all_have && !before_cond_vars.has_key?(name) && !before_untyped.has_key?(name) && (left = first_set[name]?)
+            merge_nil_if_read(name) if merged.nil?
+            after_while[name] = @program.type_merge(after_while[name]? || @program.nil_type, left)
           end
         end
       else
@@ -7936,10 +8014,11 @@ pub class MainVisitor < TypeNodeHost
       before_cond_vars.each_key { |k| keys << k unless keys.includes?(k) }
       after_cond_vars.each_key { |k| keys << k unless keys.includes?(k) }
       body_vars.each_key { |k| keys << k unless keys.includes?(k) }
+      first_set.each_key { |k| keys << k unless keys.includes?(k) }
       keys.each do |name|
         bcv = before_cond_vars[name]?
         acv = after_cond_vars[name]?
-        wv = body_vars[name]?
+        wv = bcv ? body_vars[name]? : first_set[name]? || body_vars[name]?
         if acv && bcv != acv
           after_while[name] = acv
         elsif bcv && wv
@@ -7964,13 +8043,13 @@ pub class MainVisitor < TypeNodeHost
           end
         end
       end
-      # Assigned only a value with no type, in a body that never runs: Nil after the loop, as after an `if` (merge_if_vars).
-      left = @untyped_locals.reject { |name, _| after_while.has_key?(name) || before_cond_vars.has_key?(name) || before_untyped.has_key?(name) }
-      left.each_key do |name|
-        @untyped_locals.delete(name)
-        after_while[name] = @program.nil_type
-        merge_nil_if_read(name)
-      end
+    end
+    # Assigned only where no type gets to in the body, it is behind the loop what a branch leaves it after an `if` (merge_if_vars).
+    unset = @untyped_locals.keys.reject { |name| before_untyped.has_key?(name) || before_cond_vars.has_key?(name) || after_while.has_key?(name) }
+    unset.each do |name|
+      @untyped_locals.delete(name)
+      after_while[name] = @program.nil_type
+      merge_nil_if_read(name)
     end
     @vars = after_while
     nil
@@ -8271,6 +8350,7 @@ pub class MainVisitor < TypeNodeHost
     cond_type_filters : TypeFilters? = nil
     after_cond_vars = before_cond_vars_copy
     body_vars = before_cond_vars_copy
+    first_set = body_vars
     break_vars_list = [] of LocalTable
     body_unreachable = false
 
@@ -8297,6 +8377,9 @@ pub class MainVisitor < TypeNodeHost
     kept_unfalsy = false
     held_blocks = hold_blocks
     yields_mark = (nodes = @current_yield_nodes) ? nodes.size : 0
+    turns_mark = @turn_reads.size
+    outer_turn_kept = @turn_kept
+    turn_names = [] of String
     growth = NestGrowth.new
     endless : String? = nil
     while pass < 32 && endless.nil?
@@ -8308,6 +8391,7 @@ pub class MainVisitor < TypeNodeHost
       @loop_speculation = @loop_speculation + 1
       pass_start_vars = @vars.dup
       head_vars = pass_start_vars
+      @turn_kept = turn_names.empty? && outer_turn_kept.empty? ? outer_turn_kept : outer_turn_kept + turn_names
       @type_filters = nil
       restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap
       renew_cleanup_entries
@@ -8376,6 +8460,19 @@ pub class MainVisitor < TypeNodeHost
           changed = true
         end
       end
+      first_set = first_set_in_turn(before_cond_vars_copy, before_cond_untyped, body_vars, next_states)
+      if @turn_reads.size > turns_mark || @kept_turns[node]?
+        first_set.each do |name, end_t|
+          next if next_vars.has_key?(name)
+          if kept_for_next_turn?(node, name, end_t, turns_mark)
+            next_vars[name] = @program.type_merge(end_t, @program.nil_type)
+            # In the first turn it is not there yet.
+            merge_nil_if_read(name)
+            turn_names << name
+            changed = true
+          end
+        end
+      end
       # Next carries its own flow back to the loop head (hosted bind_vars).
       next_states.each do |state|
         state.each do |name, next_t|
@@ -8433,6 +8530,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     close_loop_hint(node.object_id, head_vars)
+    @turn_reads.clear if @loop_hint_depth == 0
     @loop_hints.delete(node.object_id) if kept_unfalsy
     @kept_unfalsy = outer_kept_unfalsy || kept_unfalsy
     @break_types = old_break_types
@@ -8441,6 +8539,8 @@ pub class MainVisitor < TypeNodeHost
     # A body that ends the flow does not end it after the loop: the condition may not have held once.
     @flow_dead = false
     @unreachable = old_while_unreachable
+    # What the body writes is written behind the loop.
+    @turn_kept = outer_turn_kept.empty? ? outer_turn_kept : outer_turn_kept.select { |name| @turn_kept.includes?(name) }
     unless settled
       drop_dead_refusals(loop_dead_mark)
       @vars = before_cond_vars_copy
@@ -8456,7 +8556,7 @@ pub class MainVisitor < TypeNodeHost
     end
 
     endless_while = endless_while_cond?(node.cond)
-    merge_while_vars(endless_while, before_cond_vars_copy, after_cond_vars, body_vars, break_vars_list, before_cond_untyped)
+    merge_while_vars(endless_while, before_cond_vars_copy, after_cond_vars, body_vars, break_vars_list, before_cond_untyped, first_set)
 
     renew_cleanup_entries
     if break_vars_list.empty?
@@ -8971,6 +9071,8 @@ pub class MainVisitor < TypeNodeHost
   # block parameters named in `unbound` take no value: hosted binds none to them, so a read of one has no type.
   def type_yielded_block(node : ASTNode, blk : Block, yielded : Array(Type?), unbound : Array(String)? = nil) : Bool
     old_vars = @vars
+    old_turn_kept = @turn_kept
+    @turn_kept = [] of String unless old_turn_kept.empty?
     old_scope = @scope
     old_typedef_self = @typedef_self
     old_with_scope = @with_scope
@@ -9374,6 +9476,7 @@ pub class MainVisitor < TypeNodeHost
     @reach_owner = old_reach_owner
     @jump_proc = old_jump_proc
     @vars = old_vars
+    @turn_kept = old_turn_kept
     @scope = old_scope
     @typedef_self = old_typedef_self
     @with_scope = old_with_scope
@@ -12402,7 +12505,9 @@ pub class MainVisitor < TypeNodeHost
                 saved_imports = @program.current_imports
                 saved_import_defs = @program.current_import_defs
                 saved_untyped = @untyped_locals
-                @vars = @vars.dup
+                saved_turn_kept = @turn_kept
+                @vars = written_vars
+                @turn_kept = [] of String unless saved_turn_kept.empty?
                 @untyped_locals = saved_untyped.dup
                 # The parameters a tuple is taken apart into are the block's own, as the others are and as a yielded block's:
                 # hosted assigns them in the body, and the write went to the writer's variable of the name.
@@ -12551,6 +12656,7 @@ pub class MainVisitor < TypeNodeHost
                 @handler_inside_ensure = saved_proc_handler_inside_ensure
                 @handler_inside_defer = saved_proc_handler_inside_defer
                 @vars = saved_vars
+                @turn_kept = saved_turn_kept
                 @untyped_locals = saved_untyped
                 record_closure_typing(blk, block_body, saved_vars, captured_read_mark, captured_refusals)
                 @current_type = saved_type
@@ -12773,6 +12879,8 @@ pub class MainVisitor < TypeNodeHost
     end
     block_read_mark = ClosuredHints.active.read_log.size
     old_vars = @vars
+    old_turn_kept = @turn_kept
+    @turn_kept = [] of String unless old_turn_kept.empty?
     old_handler_vars = @handler_vars
     old_handler_writes = @handler_writes
     old_rebind_frames = @rebind_frames
@@ -12852,12 +12960,13 @@ pub class MainVisitor < TypeNodeHost
 
     if block
       # A yielded block also sees the names narrowed out in its writer's flow.
-      @current_block_context_vars = @vars.dup
+      block_context = old_turn_kept.empty? ? @vars.dup : @vars.dup.without(old_turn_kept)
+      @current_block_context_vars = block_context
       @current_yield_nodes = [] of Yield
       if blk = block
         writer_owners = old_var_owners.dup
         writer_storage = LocalStorage.new(old_var_unions, old_nil_candidates, old_nil_resets, old_var_declared)
-        @vars.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
+        block_context.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # A local declared without a value is not in @vars until its first write, which may be the block's.
         old_var_declared.each_key { |name| writer_owners[name] = writer_storage unless writer_owners.has_key?(name) }
         # Nor is one the branch the block is written in narrowed out, which the block can write and the branch read after.
@@ -13330,6 +13439,7 @@ pub class MainVisitor < TypeNodeHost
     @next_types = old_next_types
     @return_types = old_return_types
     @vars = old_vars
+    @turn_kept = old_turn_kept
     @handler_vars = old_handler_vars
     @handler_writes = old_handler_writes
     @rebind_frames = old_rebind_frames
@@ -13829,7 +13939,7 @@ pub class MainVisitor < TypeNodeHost
         return known
       end
     end
-    block_vars = @vars.dup
+    block_vars = written_vars
     blk.unpacked_names.each { |name| block_vars.delete(name) }
     blk.args.each_with_index do |arg, index|
       if index < input_types.size
@@ -17463,7 +17573,7 @@ pub class MainVisitor < TypeNodeHost
     refusal_mark = @refusals.size
     def_node = node.def
     ClosuredHints.note_closure(@current_def)
-    fun_vars = @vars.dup
+    fun_vars = written_vars
     arg_types = [] of Type
     i = 0
     while i < def_node.args.size

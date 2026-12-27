@@ -136,6 +136,12 @@
 
 ### Fixed
 
+- **What a turn of a `while` leaves in a variable is there in the next turn
+  and behind the loop, in the self-hosted compiler.** A variable first
+  assigned inside the loop was read there without the type an earlier turn or
+  a `next` gave it, and the program printed a wrong value or died. It prints
+  the value now, and `typeof` names its type. A program that calls a method
+  such a value lacks is refused. The hosted compiler still reads it wrongly.
 - **CI builds iyi with the compiler written in iyi, from the last seed.** The
   new `selfbuilt` job takes the fixed-point compiler master's self-host gates
   kept, has it build the branch's compile tool twice to identical bytes, and

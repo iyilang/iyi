@@ -27,7 +27,7 @@ import compiler/ir/module::{Module}
 import compiler/ir/opt/pipeline::{OptTier, PassId, tier_passes}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry}
+import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, CodePack}
 import compiler/native/driver::{NativeStream, compile_module, macho_bytes}
 import compiler/native/obj/object::{ObjectFile, ObjFormat}
 import compiler/native/obj/elf::{write_object}
@@ -334,6 +334,8 @@ def damage(path : String, dir : String, step : Int32) : Nil
       tried += 1
     end
     File.write(pack, whole[0, at])
+    # Read past its end, it may well find the bytes of the pack before it in memory.
+    fail("cut off at #{at} of #{bytes.size}: the pack is read") unless CodePack.read(pack, "a compiler").nil?
     fail("cut off at #{at} of #{bytes.size}: another object") unless over(text, path, pack, false)[0] == want
     tried += 1
     at += step

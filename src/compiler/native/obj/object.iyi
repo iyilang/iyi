@@ -66,10 +66,10 @@ pub enum RelocKind
   A64PointerToGot # Mach-O POINTER_TO_GOT: 32-bit pc-relative to a GOT entry
   A64TlvpPage21   # Mach-O TLV descriptor
   A64TlvpLo12
-  A64TprelHi12 # ELF local-exec
-  A64TprelLo12Nc
-  CoffAddr32Nb # image-relative (.pdata)
-  CoffSecRel32 # TLS offset in .tls
+  A64TprelHi12   # ELF R_AARCH64_TLSLE_ADD_TPREL_HI12 (local-exec, add with LSL 12)
+  A64TprelLo12Nc # ELF R_AARCH64_TLSLE_ADD_TPREL_LO12_NC (local-exec, add)
+  CoffAddr32Nb   # image-relative (.pdata)
+  CoffSecRel32   # TLS offset in .tls
   CoffSection
   Sub64 # Mach-O SUBTRACTOR pairs and differences
   WasmFuncIndexLeb
@@ -80,13 +80,15 @@ pub enum RelocKind
   WasmMemAddrI32
   WasmTypeIndexLeb
   WasmGlobalIndexLeb
-  X86Abs32S        # ELF R_X86_64_32S
-  X86GotPcRelX     # ELF R_X86_64_GOTPCRELX (a GOT entry, relaxable)
-  X86RexGotPcRelX  # ELF R_X86_64_REX_GOTPCRELX (a GOT entry, relaxable with a REX prefix)
-  A64TprelMovwG1   # ELF R_AARCH64_TLSLE_MOVW_TPREL_G1 (local-exec, movz with LSL 16)
-  A64TprelMovwG0Nc # ELF R_AARCH64_TLSLE_MOVW_TPREL_G0_NC (local-exec, movk)
-  X86GotTpOff      # ELF R_X86_64_GOTTPOFF (initial-exec: the GOT entry that holds the %fs offset)
-  PcRel64          # 64-bit pc-relative: ELF R_AARCH64_PREL64 and R_X86_64_PC64 (eh_frame)
+  X86Abs32S         # ELF R_X86_64_32S
+  X86GotPcRelX      # ELF R_X86_64_GOTPCRELX (a GOT entry, relaxable)
+  X86RexGotPcRelX   # ELF R_X86_64_REX_GOTPCRELX (a GOT entry, relaxable with a REX prefix)
+  A64TprelMovwG1    # ELF R_AARCH64_TLSLE_MOVW_TPREL_G1 (local-exec, movz with LSL 16)
+  A64TprelMovwG0Nc  # ELF R_AARCH64_TLSLE_MOVW_TPREL_G0_NC (local-exec, movk)
+  X86GotTpOff       # ELF R_X86_64_GOTTPOFF (initial-exec: the GOT entry that holds the %fs offset)
+  A64GotTprelPage21 # ELF R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 (initial-exec: the GOT entry that holds the tpidr_el0 offset, its page)
+  A64GotTprelLo12   # ELF R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC (the same, its place in the page)
+  PcRel64           # 64-bit pc-relative: ELF R_AARCH64_PREL64 and R_X86_64_PC64 (eh_frame)
 end
 
 pub struct Reloc

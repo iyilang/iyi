@@ -7645,8 +7645,8 @@ pub class MainVisitor < TypeNodeHost
         merged = merge_if_var(name, then_value, else_value, i < cond_count ? cond_vars.type_at(i) : nil, merged_untyped, then_untyped, else_untyped, then_unreachable, else_unreachable, then_frame, else_frame)
         if merged.nil?
           dropped << i # dropped-by-the-merge
-        elsif merged.as(Type).object_id != then_value.object_id
-          merged_vars[name] = merged.as(Type)
+        else
+          merged_vars.set_type_at(i, merged.as(Type))
         end
         i = i + 1
       end

@@ -1,7 +1,7 @@
 module compiler/semantic/lib_call
 
 import compiler/syntax/ast::{ASTNode, Call, NumberLiteral, Out}
-import compiler/semantic/top_level::{EnumType, LibFun, LibType, ModuleType, NilType, NonGenericClassType, SemanticProgram, Type, TypeDefType, UnionType, VoidType}
+import compiler/semantic/top_level::{ClassType, EnumType, LibFun, LibType, ModuleType, NilType, NonGenericClassType, SemanticProgram, Type, TypeDefType, UnionType, VoidType}
 import compiler/types/types::{GenericInstanceType, PointerInstanceType, ProcInstanceType, VirtualType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/type_system::{TypeSystem}
@@ -322,28 +322,34 @@ pub class LibCall
     false
   end
 
-  # Whether a value of *type* has a `to_unsafe`: of a union each member, of a class with subclasses the class.
+  # Whether a value of *type* has a `to_unsafe`: of a union each member, of a class with subclasses the class, or where it is
+  # abstract each class below it.
   def self.answers_to_unsafe?(type : Type) : Bool
     return type.union_types.all? { |member| answers_to_unsafe?(member) } if type.is_a?(UnionType)
     type = type.base_type if type.is_a?(VirtualType)
     type = type.generic_type if type.is_a?(GenericInstanceType)
-    type.is_a?(ModuleType) && MethodLookup.defines?(type, "to_unsafe")
+    return false unless type.is_a?(ModuleType)
+    return true if MethodLookup.defines?(type, "to_unsafe")
+    type.is_a?(ClassType) && type.abstract? && !type.subclasses.empty? && type.subclasses.all? { |below| answers_to_unsafe?(below) }
   end
 
   # What the `to_unsafe` of the argument *node* answers, nil when its type *actual* has none (hosted
   # Conversions.try_to_unsafe, which types the call; a lookup that finds a declared answer tells the same).
   def self.unsafe_answer(node : ASTNode, actual : Type, ts : TypeSystem, host : TypeNodeHost?) : UnsafeAnswer?
     return nil unless answers_to_unsafe?(actual)
+    if host
+      # Its body tells more than the type it declares: `: UInt8* | Nil` may answer a pointer alone.
+      call = Call.new(node.clone, "to_unsafe").at(node)
+      call.accept(host)
+      return UnsafeAnswer.new(host.child_type(call), call)
+    end
     if actual.is_a?(ModuleType)
       lookup = CallRecalculation.recalculate_signature(actual, ts, CallSignature.new("to_unsafe", [] of Type, nil, false), false)
       if lookup.error.nil? && (declared = lookup.declared_return)
         return UnsafeAnswer.new(declared, nil)
       end
     end
-    return UnsafeAnswer.new(nil, nil, "the to_unsafe of #{actual.to_s} is not typed here") if host.nil?
-    call = Call.new(node.clone, "to_unsafe").at(node)
-    call.accept(host)
-    UnsafeAnswer.new(host.child_type(call), call)
+    UnsafeAnswer.new(nil, nil, "the to_unsafe of #{actual.to_s} is not typed here")
   end
 
   # The argument of a fixed parameter: the error line, or nil when it checks. A number

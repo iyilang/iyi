@@ -1,0 +1,1 @@
+^(a block in a loop-yielding def is typed again whatever it left a captured variable|a block in a loop-yielding def is typed again, and its variables start from the first typing's)$

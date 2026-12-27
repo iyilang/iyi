@@ -857,7 +857,7 @@ def through_address(lea : MInst, lop : XOp, user : MInst) : MInst?
   m.scale = lea.size // 8 if indexed && user.size != lea.size # address-scale
   m.imm = packed ? store_imm_operand(imm, store_imm_value(user.imm)) : imm
   m.loc = user.loc
-  m.uses = [] of Operand
+  m.uses.clear
   user.uses.each_with_index do |use, n|
     if n == at
       lea.uses.each { |part| m.uses << part }

@@ -67,8 +67,8 @@ entry:
   %0 = icmp ule i64 %x, 255
   br i1 %0, label %in, label %out
 in:
-  %either = or i1 %low, %high
-  ret i1 %either
+  %1 = icmp ugt i64 %x, 255
+  ret i1 %1
 out:
   ret i1 true
 }

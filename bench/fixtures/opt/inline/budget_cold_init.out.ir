@@ -4,202 +4,202 @@ target triple = "aarch64-apple-darwin"
 target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
 define external i64 @init00() {
 entry:
-  ret i64 4
+  ret i64 49
 }
 
 define external i64 @init01() {
 entry:
-  ret i64 1
+  ret i64 18
 }
 
 define external i64 @init02() {
 entry:
-  ret i64 2
+  ret i64 31
 }
 
 define external i64 @init03() {
 entry:
-  ret i64 15
+  ret i64 168
 }
 
 define external i64 @init04() {
 entry:
-  ret i64 8
+  ret i64 93
 }
 
 define external i64 @init05() {
 entry:
-  ret i64 21
+  ret i64 238
 }
 
 define external i64 @init06() {
 entry:
-  ret i64 22
+  ret i64 251
 }
 
 define external i64 @init07() {
 entry:
-  ret i64 19
+  ret i64 212
 }
 
 define external i64 @init08() {
 entry:
-  ret i64 28
+  ret i64 313
 }
 
 define external i64 @init09() {
 entry:
-  ret i64 25
+  ret i64 282
 }
 
 define external i64 @init10() {
 entry:
-  ret i64 26
+  ret i64 295
 }
 
 define external i64 @init11() {
 entry:
-  ret i64 39
+  ret i64 432
 }
 
 define external i64 @init12() {
 entry:
-  ret i64 32
+  ret i64 357
 }
 
 define external i64 @init13() {
 entry:
-  ret i64 45
+  ret i64 502
 }
 
 define external i64 @init14() {
 entry:
-  ret i64 46
+  ret i64 515
 }
 
 define external i64 @init15() {
 entry:
-  ret i64 43
+  ret i64 476
 }
 
 define external i64 @init16() {
 entry:
-  ret i64 52
+  ret i64 577
 }
 
 define external i64 @init17() {
 entry:
-  ret i64 49
+  ret i64 546
 }
 
 define external i64 @init18() {
 entry:
-  ret i64 50
+  ret i64 559
 }
 
 define external i64 @init19() {
 entry:
-  ret i64 63
+  ret i64 696
 }
 
 define external i64 @init20() {
 entry:
-  ret i64 56
+  ret i64 621
 }
 
 define external i64 @init21() {
 entry:
-  ret i64 69
+  ret i64 766
 }
 
 define external i64 @init22() {
 entry:
-  ret i64 70
+  ret i64 779
 }
 
 define external i64 @init23() {
 entry:
-  ret i64 67
+  ret i64 740
 }
 
 define external i64 @init24() {
 entry:
-  ret i64 76
+  ret i64 841
 }
 
 define external i64 @init25() {
 entry:
-  ret i64 73
+  ret i64 810
 }
 
 define external i64 @init26() {
 entry:
-  ret i64 74
+  ret i64 823
 }
 
 define external i64 @init27() {
 entry:
-  ret i64 87
+  ret i64 960
 }
 
 define external i64 @init28() {
 entry:
-  ret i64 80
+  ret i64 885
 }
 
 define external i64 @init29() {
 entry:
-  ret i64 93
+  ret i64 1030
 }
 
 define external i64 @init30() {
 entry:
-  ret i64 94
+  ret i64 1043
 }
 
 define external i64 @init31() {
 entry:
-  ret i64 91
+  ret i64 1004
 }
 
 define external i64 @init32() {
 entry:
-  ret i64 100
+  ret i64 1105
 }
 
 define external i64 @init33() {
 entry:
-  ret i64 97
+  ret i64 1074
 }
 
 define external i64 @init34() {
 entry:
-  ret i64 98
+  ret i64 1087
 }
 
 define external i64 @init35() {
 entry:
-  ret i64 111
+  ret i64 1224
 }
 
 define external i64 @init36() {
 entry:
-  ret i64 104
+  ret i64 1149
 }
 
 define external i64 @init37() {
 entry:
-  ret i64 117
+  ret i64 1294
 }
 
 define external i64 @init38() {
 entry:
-  ret i64 118
+  ret i64 1307
 }
 
 define external i64 @init39() {
 entry:
-  ret i64 115
+  ret i64 1268
 }
 
 define external i64 @user(i64 %n) {
@@ -211,7 +211,10 @@ loop:
   %0 = mul i64 %i, 7
   %1 = add i64 %0, 2
   %2 = xor i64 %1, 9
-  %sum = add i64 %s, %2
+  %3 = mul i64 %2, 11
+  %4 = add i64 %3, 6
+  %5 = xor i64 %4, 3
+  %sum = add i64 %s, %5
   %next = add i64 %i, 1
   %done = icmp eq i64 %next, %n
   br i1 %done, label %exit, label %loop

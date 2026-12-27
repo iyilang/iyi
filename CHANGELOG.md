@@ -529,6 +529,11 @@
 
 ### Added
 
+- **The self-hosted compiler, built by itself, builds programs faster.** A
+  debug build runs 8 to 11 % fewer instructions and takes 3 to 8 % less
+  time than before; it had run a sixth more than the same compiler built by
+  LLVM, and now runs 7 to 10 % more. A `--release` build of a program as
+  large as the compiler takes as long as it did.
 - **`--debug` in the self-hosted compiler describes the program's variables
   and types.** It took the flag and wrote the lines of a plain build: a
   debugger stopped where it was told to and had no variable to show. `build

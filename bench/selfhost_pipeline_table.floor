@@ -2,4 +2,4 @@
 hello 1021 1021 829 829
 # parse went from 8960 and 7832 with 51f1327d2a: the 422 lines of the parser's second macro scanner, which nothing called, are gone. No def is refused.
 parse 8997 8997 7865 7865
-compile_native 88766 88766 80619 80619
+compile_native 88775 88775 80628 80628

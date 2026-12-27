@@ -318,7 +318,11 @@
   the variable. A copy beside it is no way out in a `while`, whose turns
   share one. The error says so wherever the variable stands: as an
   argument, an operand, a cast, or what a proc or a block answers, and not
-  only where a method is called on it. The hosted compiler builds both, and the second can crash.
+  only where a method is called on it. The hosted compiler builds both, and
+  the second can crash. A block the standard library runs before the call
+  returns and keeps nowhere, `Mutex#lock`'s, reads the variable as it is
+  there: `while (job = jobs.receive).is_a?(Int32); sums.lock { |l| l << job
+  }; end` builds.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler

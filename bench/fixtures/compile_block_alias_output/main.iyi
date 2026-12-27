@@ -45,8 +45,15 @@ end
 class Plain
   @gives : -> Any
   @asks : Any -> Int32
+  @kind : Any.class = Shape
 
   def initialize(@gives : -> Any, @asks : Any -> Int32)
+  end
+
+  def made : Int32
+    before = @kind.new.sides
+    @kind = Square
+    before * 10 + @kind.new.sides
   end
 
   def told : Int32
@@ -63,3 +70,4 @@ puts Plain.new(-> : Any { Square.new }, ->(x : Any) { x.sides }).told
 procs = [] of -> Any
 procs << -> : Any { Square.new }
 puts procs[0].call.sides
+puts Plain.new(-> : Any { Square.new }, ->(x : Any) { x.sides }).made

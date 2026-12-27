@@ -1141,7 +1141,9 @@ passing_blocks_port() {
   local dir="$REPO/bench/fixtures/compile_late_closure_reads" name
   prelude_shipped passing_blocks "$dir" passing.iyi || { set_why "the shipped compiler does not build or run passing.iyi"; return 1; }
   prelude_port passing_blocks "$dir" passing.iyi && prelude_port passing_blocks "$dir" passing.iyi --release || return 1
-  for name in kept_own kept_shared kept_listed kept_union kept_inside kept_task; do
+  # Nor does a literal called where it is written.
+  prelude_shipped called_literals "$dir" called.iyi && prelude_port called_literals "$dir" called.iyi || return 1
+  for name in kept_own kept_shared kept_listed kept_union kept_inside kept_task called_inside called_answer called_other; do
     printf '%s\n' "undefined method 'size' for Nil (compile-time type is (String | Nil))" > "$WORK/msg_cr_$name.txt"
     refusal_port "$name" "$dir" "$name.iyi" prelude || return 1
   done
@@ -2608,7 +2610,7 @@ else
 fi
 rm -f "$WORK/why"
 if passing_blocks_port; then
-  echo "  compile_late_closure_reads/passing: the port's stdout is the shipped build's at both tiers, and the six blocks that may be kept are refused ($(tr -d '\r' < "$WORK/out_iyi_passing_blocks.txt" | tr '\n' ' '))"
+  echo "  compile_late_closure_reads/passing: the port's stdout is the shipped build's at both tiers, and the six blocks and three literals that may be kept are refused ($(tr -d '\r' < "$WORK/out_iyi_passing_blocks.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_late_closure_reads/passing: $(cat "$WORK/why" 2>/dev/null)"
   status=1
@@ -6983,6 +6985,16 @@ mutate_compiler_source "what a loop read in a pass thrown away says its variable
   $'      ClosuredHints.active.truncate_log(reads_mark)\n      discard_loop_pass(' \
   '      discard_loop_pass(' \
   -- check_port_fn typing_port closured_passes
+mutate_compiler_source "a literal called where it is written is kept" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    elsif (called = call.obj).is_a?(ProcLiteral) && call.name == "call"' \
+  '    elsif (called = call.obj).is_a?(ProcLiteral) && false' \
+  -- check_port_fn passing_blocks_port
+mutate_compiler_source "any method of a literal calls it" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '(called = call.obj).is_a?(ProcLiteral) && call.name == "call"' \
+  '(called = call.obj).is_a?(ProcLiteral)' \
+  -- check_port_fn passing_blocks_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \
   "$REPO/src/compiler/semantic/closures.iyi" \

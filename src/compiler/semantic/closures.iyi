@@ -1319,15 +1319,19 @@ pub class ClosureFacts
   def note_given(call : Call) : Nil
     if (block = call.block) && (literal = block.fun_literal).is_a?(ProcLiteral) && literal.def.captured_block?
       @given[literal.def] = call
+    elsif (called = call.obj).is_a?(ProcLiteral) && call.name == "call"
+      @given[called.def] = call
     end
     nil
   end
 
   # Whether *frame* is a block given to a def of the standard library that runs it before it returns and keeps it nowhere
-  # (`Mutex#lock`). A program's own def keeps the right to keep its block.
+  # (`Mutex#lock`), or a literal called where it is written (`-> { line.size }.call`). A program's own def keeps the right to
+  # keep its block.
   def gone_with_its_call?(frame : ClosureFrame) : Bool
     call = @given[frame.node]?
     return false if call.nil?
+    return true if call.block.nil?
     targets = GivenBlock.targets(@visitor, call)
     !targets.empty? && targets.all? { |target| passes?(target) }
   end

@@ -475,13 +475,12 @@ pub class ClosuredHints
   # The read at `key`, in the typing of the def `instance` (nil: top-level code), takes the union of its group there, with
   # the type the flow gave it (`flow`, nil when none) joined to it.
   def read_type(key : String, flow : Type?, program : SemanticProgram, instance : Def?, param : Type?) : Type?
-    group = @reads[key]?
-    if group.nil?
-      if flow && flow.nilable? && (open = @open_reads[key]?)
-        meta(open, instance, param, program).put("nil", program.nil_type, program)
-      end
-      return nil
+    # A read that takes only the late writes of its closure says the same of the variable.
+    if flow && flow.nilable? && (open = @open_reads[key]?)
+      meta(open, instance, param, program).put("nil", program.nil_type, program)
     end
+    group = @reads[key]?
+    return nil if group.nil?
     meta = meta(group.as(String), instance, param, program)
     if seen = flow
       meta.put_flow("R|#{key}", seen, program)

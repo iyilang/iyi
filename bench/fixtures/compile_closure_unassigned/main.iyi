@@ -40,3 +40,21 @@ end
 
 straight(0)
 straight(1)
+
+# A write that leaves the def stands behind the closure's read.
+def left(k : Int32) : Nil
+  x = "a" if k > 0
+  [1, 2].each do |turn|
+    told = -> { puts x.inspect; nil }
+    told.call
+    if turn == k
+      x = 5
+      puts x
+      return
+    end
+  end
+end
+
+left(0)
+left(1)
+left(2)

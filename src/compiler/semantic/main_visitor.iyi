@@ -669,6 +669,39 @@ class BranchWrites < DeclaredWrites
   end
 end
 
+# The locals a condition writes whichever way it goes: not the ones behind an `&&`, an `||` or in one branch alone.
+class CertainWrites < Visitor
+  getter names : Set(String)
+
+  def initialize(@visitor : MainVisitor)
+    @names = Set(String).new
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if expanded = @visitor.expansions[node]? || (node.is_a?(Call) ? node.expanded : nil)
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(If)
+      node.cond.accept(self)
+      in_both(node.then, node.else)
+      return false
+    elsif node.is_a?(Assign) && (target = node.target).is_a?(Var)
+      @names.add(target.name)
+    end
+    !(node.is_a?(Block) || node.is_a?(ProcLiteral) || node.is_a?(While) || node.is_a?(Until) || node.is_a?(Case) || node.is_a?(Unless) || node.is_a?(And) || node.is_a?(Or))
+  end
+
+  private def in_both(first : ASTNode, second : ASTNode) : Nil
+    one = CertainWrites.new(@visitor)
+    first.accept(one)
+    return if one.names.empty?
+    other = CertainWrites.new(@visitor)
+    second.accept(other)
+    one.names.each { |name| @names.add(name) if other.names.includes?(name) }
+  end
+end
+
 # What the blocks and proc literals of a tree write, not the tree itself.
 class InnerWrites < Visitor
   getter names : BranchWrites
@@ -8241,6 +8274,35 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # A local the condition is the first to set, in a part of it that need not run (`i < 2 && (x = 1)`), is behind the loop what the
+  # last turn left it where that part did not run. Hosted binds it so by MetaVar#nil_if_read.
+  def keep_condition_locals(cond : ASTNode, before : LocalTable, before_untyped : Hash(String, String), after_cond : LocalTable, body_end : LocalTable, next_states : Array(LocalTable)) : Nil
+    certain : CertainWrites? = nil
+    after_cond.each do |name, type|
+      next if before.has_key?(name) || before_untyped.has_key?(name) || @program.type_merge(type, @program.nil_type) != type
+      left = type
+      if ended = body_end[name]?
+        left = @program.type_merge(left, ended)
+      end
+      next_states.each do |state|
+        if ended = state[name]?
+          left = @program.type_merge(left, ended)
+        end
+      end
+      next if left == type
+      writes = certain
+      if writes.nil?
+        writes = CertainWrites.new(self)
+        cond.accept(writes)
+        certain = writes
+      end
+      next if writes.names.includes?(name)
+      held = @vars[name]?
+      @vars[name] = held ? @program.type_merge(held, left) : left
+    end
+    nil
+  end
+
   # The type a captured variable enters the block being typed with, given what the last pass left: *before* and what the block's
   # end and each of its `next`s hold.
   def block_entry_bound(name : String, before : Type) : Type
@@ -8538,6 +8600,7 @@ pub class MainVisitor < TypeNodeHost
     body_vars = before_cond_vars_copy
     first_set = body_vars
     break_vars_list = [] of LocalTable
+    next_states = [] of LocalTable
     body_unreachable = false
 
     # Hosted types the body once and widens its variables through bindings, raising the first error any
@@ -8748,6 +8811,7 @@ pub class MainVisitor < TypeNodeHost
 
     endless_while = endless_while_cond?(node.cond)
     merge_while_vars(endless_while, before_cond_vars_copy, after_cond_vars, body_vars, break_vars_list, before_cond_untyped, first_set)
+    keep_condition_locals(node.cond, before_cond_vars_copy, before_cond_untyped, after_cond_vars, body_vars, next_states) unless endless_while
 
     renew_cleanup_entries
     if break_vars_list.empty?

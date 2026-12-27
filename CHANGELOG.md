@@ -83,6 +83,13 @@
   program with two or more threads allocating keeps the budget it had, 4 MiB
   a thread.
 
+### Fixed
+
+- **A finished task lets go of what its block captured.** The task's handle,
+  or a word left on the stack of the thread that ran it, kept the block and
+  everything it named. `iyi lsp` held a whole typed program so, 212 MB for one
+  file of iyi-web, for as long as the editor was idle.
+
 ## 0.23.0
 
 **`iyi` is written in iyi.** The compiler of this release is a program in its

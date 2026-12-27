@@ -97,7 +97,7 @@ build_and_run "plain" weak-plain
 
 echo
 echo "== every section reported"
-phrases=("== a reference that is held" "== a reference whose target is gone" "== the memory reused" \
+phrases=("== a reference that is held" "== a reference whose target is gone" "== what a finished task was given" "== the memory reused" \
   "== the table forgets dead references" "== what nothing frees")
 # The thread section is where the program has threads (the exercise says
 # which targets), and every runner this gate trusts is one of them.
@@ -268,7 +268,8 @@ fi
 echo
 echo "== proving the checks fail when the collector's side is broken"
 # patch <dir> <old> <new>: a copy of the prelude's directory with one site
-# of prelude.iyi changed, which must be there exactly once. The directory
+# of prelude.iyi, or of the file FILE names, changed, which must be there
+# exactly once. The directory
 # whole, because the prelude requires the files beside it.
 patch() {
   mkdir -p "$WORK/$1"
@@ -277,7 +278,7 @@ patch() {
 }
 # replace <dir> <old> <new>: one more site of a copy `patch` made.
 replace() {
-  SRC="$WORK/$1/iyi/prelude.iyi" OLD="$2" NEW="$3" "$PY" - <<'PY'
+  SRC="$WORK/$1/iyi/${FILE:-prelude.iyi}" OLD="$2" NEW="$3" "$PY" - <<'PY'
 import os
 from pathlib import Path
 path = Path(os.environ["SRC"])
@@ -348,6 +349,11 @@ else
     '        base = IyiRoots.base_of(address)
         return false if base == 0_u64' \
     'a literal is never cleared'
+  FILE=concurrency.iyi breaks "a finished task's block kept with its handle" kept_block \
+    '      fiber.group = nil
+      fiber.proc = nil
+' '' \
+    "what a finished task's block captured is let go while its handle is held"
   # The target written before the cell is on the table, as it was until
   # 0.23.0: --release inlines `register`, nothing holds the address across
   # the table's growth, and the reference answers a freed chunk. A run

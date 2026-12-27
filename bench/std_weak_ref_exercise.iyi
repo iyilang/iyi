@@ -113,6 +113,42 @@ cleared_ref = refs[i]
 check(cleared_ref.to_s == "#<WeakRef(#{Thing}) cleared>", "a cleared reference's to_s (#{cleared_ref.to_s})")
 puts "  #{cleared} of 500 targets nothing held were cleared; #{reached} a conservative root still reached, each intact"
 
+puts "== what a finished task was given"
+
+# The handle of a task outlives it, and answers its value; what its block captured goes with the task.
+def finish(count : Int32, refs : Array(WeakRef(Thing))) : Array(IyiTask(Int32))
+  tasks = [] of IyiTask(Int32)
+  group do |g|
+    i = 0
+    while i < count
+      tasks << hand(g, i, refs)
+      i = i + 1
+    end
+  end
+  tasks
+end
+
+def hand(g : IyiGroup, id : Int32, refs : Array(WeakRef(Thing))) : IyiTask(Int32)
+  thing = Thing.new(id)
+  refs << WeakRef.new(thing)
+  g.spawn { thing.intact?(id) ? id : -1 }
+end
+
+given = [] of WeakRef(Thing)
+tasks = finish(200, given)
+3.times { GC.collect }
+answers = 0
+let_go = 0
+i = 0
+while i < 200
+  answers = answers + 1 if tasks[i].value == i
+  let_go = let_go + 1 if given[i].value.nil?
+  i = i + 1
+end
+check(answers == 200, "a finished task's handle answers its value (#{answers} of 200 did)")
+check(let_go >= 190, "what a finished task's block captured is let go while its handle is held (#{let_go} of 200 were)")
+puts "  200 handles answered, and #{let_go} of 200 captured objects were cleared"
+
 puts "== the memory reused"
 
 # The dead targets' chunks go back to the size class, and Things made now

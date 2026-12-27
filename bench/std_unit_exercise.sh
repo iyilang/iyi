@@ -215,7 +215,7 @@ caught spawnerthread 'ran on the spawner'"'"'s thread on a pool of one' '' main 
 # check). With the body naming the value instead, as it did, the units die
 # while their kept bodies name their values, which only `-Dheap_verify`
 # sees (`keptbody`, its report at the unit's death).
-KEEPPROC='/^        fiber\.proc = nil$/ { kept++; next }'
+KEEPPROC='/^      fiber\.proc = nil$/ { kept++; next }'
 KEEPEND='{ print } END { if (kept != 1) exit 3 }'
 step "failure proof: a Unit task's body kept after it finished names the Unit's handle"
 if [ "$PARTITIONS" = 1 ]; then

@@ -101,7 +101,20 @@ downloads --port "$WORK/instP/bin/iyi$EXE" || status=1
 
 echo
 echo "== 6. Where a project is, and how its paths, lines and shells are written"
-places() { compare --table selfhost_host_cases "$@"; }
+# A container's root writes what may not be written, and nothing read-only is asked about. Without these two capabilities it
+# is refused as a person is.
+PERSON=(env)
+if [ "$HOST_OS" = linux ] && [ "$(id -u)" = 0 ]; then
+  PERSON=(setpriv --inh-caps=-dac_override,-dac_read_search --bounding-set=-dac_override,-dac_read_search)
+fi
+: >"$WORK/read-only" && chmod a-w "$WORK/read-only" || exit 1
+if "${PERSON[@]}" sh -c ': >"$1"' sh "$WORK/read-only" 2>/dev/null || ! "${PERSON[@]}" true; then
+  echo "  FAILED: this user cannot be kept from writing a read-only file, so what a refused write says is not asked"
+  status=1
+fi
+places() {
+  "${PERSON[@]}" "$PY" "$REPO/bench/selfhost_tools_compare.py" --hosted "$WORK/instH" --work "$WORK/run" -j "${SELFHOST_TOOLS_JOBS:-2}" --table selfhost_host_cases "$@"
+}
 places --port "$WORK/instP" --floor "$REPO/bench/selfhost_places.floor" || status=1
 
 echo
@@ -114,12 +127,6 @@ echo "== 8. Mutation proofs"
 # asks NAME...: the cases of those names under a stage one built from the source as it stands; 1 when one differs.
 asks() {
   local names=() one code
-  if ! "$REPO/bin/iyi" build -o "$WORK/mutant" "$ENTRY" >"$WORK/mutant.log" 2>&1; then
-    echo "  INVALID MUTANT: stage one did not build"
-    tail -20 "$WORK/mutant.log"
-    return 2
-  fi
-  local names=() one
   if ! "$REPO/bin/iyi" build -o "$WORK/mutant$EXE" "$(native_path "$ENTRY")" >"$WORK/mutant.log" 2>&1; then
     echo "  INVALID MUTANT: stage one did not build"
     tail -20 "$WORK/mutant.log"

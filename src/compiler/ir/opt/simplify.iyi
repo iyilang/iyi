@@ -313,6 +313,26 @@ class Simplifier
     sum
   end
 
+  # A float less zero, plus a zero below zero, times one or by one is itself, a zero of either sign and an infinity among them. Plus zero
+  # is not: -0.0 + 0.0 is 0.0.
+  def float_identity(inst : Inst) : Value?
+    return nil unless inst.type.float32? || inst.type.double?
+    single = inst.type.float32?
+    below = single ? 2147483648_i64 : (1_i64 << 63)
+    neutral = case inst.op
+              when Op::FSub then 0_i64 # float-less-zero
+              when Op::FAdd then below # float-plus-zero
+              else               single ? 1065353216_i64 : 4607182418800017408_i64
+              end
+    return inst.args[0] if float_is?(inst.args[1], neutral)
+    return inst.args[1] if (inst.op == Op::FAdd || inst.op == Op::FMul) && float_is?(inst.args[0], neutral)
+    nil
+  end
+
+  def float_is?(value : Value, bits : Int64) : Bool
+    value.is_a?(Inst) && value.as(Inst).op == Op::ConstFloat && value.as(Inst).aux_int == bits
+  end
+
   # A quotient by a power of two is the product with its reciprocal, bit for bit: both are the one real number rounded once. Only where
   # divisor and reciprocal are normal numbers: that of 2^1023 is not, and that of one below 2^-1022 may be no number at all.
   def inverted_divisor(inst : Inst) : Value?
@@ -726,6 +746,7 @@ class Simplifier
       value = outside_narrow_range(inst) if !value && inst.op == Op::Or
       value = simplify_word(inst) if !value && inst.op == Op::And
       value = inverted_compare(inst) if !value && inst.op == Op::Xor
+      value = float_identity(inst) if !value && (inst.op == Op::FAdd || inst.op == Op::FSub || inst.op == Op::FMul || inst.op == Op::FDiv)
       value = doubled_float(inst) if !value && inst.op == Op::FMul
       value = inverted_divisor(inst) if !value && inst.op == Op::FDiv
       replace(inst, value) if value

@@ -51,7 +51,7 @@ class FloatFunction(code.Function):
             return sign | top << fraction
         if roll < .68 and nan:
             return sign | top << fraction | 1 << (fraction - 1) | rng.getrandbits(fraction - 1)
-        value = rng.choice([1.0, 2.0, 3.0, 0.5, 0.1, 6.0, 10.0, 1e10, 1 / 3, rng.uniform(-100, 100)])
+        value = rng.choice([1.0, 1.0, -1.0, 2.0, 3.0, 0.5, 0.1, 6.0, 10.0, 1e10, 1 / 3, rng.uniform(-100, 100)])
         return struct.unpack("<Q", struct.pack("<d", value))[0] if kind == "double" else struct.unpack("<I", struct.pack("<f", value))[0]
 
     def usual(self, kind, bits):

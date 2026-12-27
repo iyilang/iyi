@@ -466,6 +466,8 @@ fixture_check simplify words changed
 fixture_check simplify small_forms changed
 fixture_check simplify reciprocal changed
 fixture_check simplify reciprocal_keep keep
+fixture_check simplify float_neutral changed
+fixture_check simplify float_neutral_keep keep
 fixture_check sroa aggregate_phi changed
 fixture_check sroa union_words changed
 fixture_check sroa area_word changed
@@ -3024,6 +3026,16 @@ prove_mutation 'RC2: the reciprocal of 2^1023 is taken for zero' src/compiler/ir
   '    return nil unless exponent >= 1_i64 && exponent <= top - 1_i64 # float-normal-reciprocal' \
   -- mutation_check RC2 simplify reciprocal_keep || fail 'RC2 was not caught'
 mutation_result RC2
+prove_mutation 'FN1: a float plus zero is itself' src/compiler/ir/opt/simplify.iyi \
+  '              when Op::FAdd then below # float-plus-zero' \
+  '              when Op::FAdd then 0_i64 # float-plus-zero' \
+  -- mutation_check FN1 simplify float_neutral_keep || fail 'FN1 was not caught'
+mutation_result FN1
+prove_mutation 'FN2: a float less a zero below zero is itself' src/compiler/ir/opt/simplify.iyi \
+  '              when Op::FSub then 0_i64 # float-less-zero' \
+  '              when Op::FSub then below # float-less-zero' \
+  -- mutation_check FN2 simplify float_neutral_keep || fail 'FN2 was not caught'
+mutation_result FN2
 prove_mutation 'TG1: a side entered from elsewhere takes a known tag'\''s way' src/compiler/ir/opt/cfg_simplify.iyi \
   '    return false if sides.any? { |side| side == block || side.preds.size != 1 } # tag-one-way-in' \
   '    return false if sides.any? { |side| side == block } # tag-one-way-in' \

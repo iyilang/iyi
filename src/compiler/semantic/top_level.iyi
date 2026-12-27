@@ -12854,15 +12854,20 @@ pub class TopLevelVisitor < Visitor
       raise_at(node.name, "can only include C struct, not #{found.type_desc}")
     end
     base = found.as(NonGenericClassType)
-    if base.namespace.as(ModuleType).object_id != type.namespace.as(ModuleType).object_id
-      refuse_port("include in a C struct of a struct of another lib is not ported yet")
-    end
+    base_lib = base.namespace.as(ModuleType)
+    other_lib = base_lib.object_id != type.namespace.as(ModuleType).object_id
     c_fields_of(base).each do |field|
       field_name = field.name[1, field.name.bytesize - 1]
       if c_field_declared?(type, field.name)
         raise_at(node, "struct #{base.to_s} has a field named '#{field_name}', which #{type.to_s} already defines")
       end
-      declare_c_field(type, field_name, field.restriction, field.location || node.location)
+      written = field.restriction
+      if other_lib
+        # The field's type is named as the other lib reads it.
+        written = @program.closed_names(written, base_lib, base, [] of AliasType)
+        raise_at(node, "#{type.to_s} includes #{base.to_s}, whose field '#{field_name}' has a type declared below it: write `lib #{base_lib.to_s}` with that type above the struct") if written.nil?
+      end
+      declare_c_field(type, field_name, written, field.location || node.location)
     end
     nil
   end

@@ -3,6 +3,7 @@
 # kept over a call has to be the address itself; the parts of it named in each load leave the buffer to the collector.
 import std/gc::{GC}
 import std/int
+import std/static_array
 
 @[NoInline]
 def filled(size : Int32, value : Int64) : Pointer(Int64)
@@ -77,11 +78,38 @@ def ahead_of_number_far(size : Int32) : Int64
   last.value &+ sum &+ k &- 6_i64
 end
 
+# The number of a place far ahead of a buffer, made by a call: what comes back is a number, and the sum behind it the buffer's last word.
+@[NoInline]
+def far_ahead(size : Int32) : UInt64
+  filled(size, 41_i64).address &- 4096_u64
+end
+
+# Writes over the words the calls before left on the stack, a pointer into the buffer among them.
+@[NoInline]
+def swept(count : Int32) : Int32
+  words = StaticArray(Int64, 512).new
+  i = 0
+  while i < count
+    words[i & 511] = i.to_i64
+    i += 1
+  end
+  words[count & 511].to_i32
+end
+
+# Asks the collector whether the buffer is still its: the chunk may wait long before it is given out again.
+@[NoInline]
+def number_moved(size : Int32) : Int64
+  last = far_ahead(size) &+ 4088_u64
+  swept(512)
+  GC.collect
+  Pointer(Int64).new(last).value &+ (GC.is_heap_ptr(Pointer(Void).new(last)) ? 1800_i64 : 0_i64)
+end
+
 def tell(name : String, wrong : Int32) : Nil
   puts "#{name}: #{wrong} of 30 lost"
 end
 
-{% for call in ["number_checked(6)", "number_checked_branch(6, lost + 5)", "number_from_ahead(6)", "number_wrapping_add(6, lost + 5)", "ahead_of_number_far(6)"] %}
+{% for call in ["number_checked(6)", "number_checked_branch(6, lost + 5)", "number_from_ahead(6)", "number_wrapping_add(6, lost + 5)", "ahead_of_number_far(6)", "number_moved(6)"] %}
   lost = 0
   30.times { lost += 1 if {{call.id}} < 1800_i64 + 41_i64 || {{call.id}} > 1800_i64 + 82_i64 }
   tell({{call}}, lost)

@@ -2,6 +2,7 @@
 source_filename = "place_behind_keep"
 target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare external i64 @mix(i64, i64)
 ; The access adds a base, an index and a constant at once.
 define external i64 @element(i64 %table, i64 %k) {
 entry:
@@ -27,4 +28,25 @@ entry:
   %p = inttoptr i32 %at to ptr
   %v = load i64, ptr %p, align 8
   ret i64 %v
+}
+; Over the call the sum may be all that holds an object: the base can lie outside it.
+define external i64 @held(i64 %ahead) {
+entry:
+  %at = add i64 %ahead, 48
+  %sum = call i64 (i64, i64) @mix(i64 1, i64 2)
+  %p = inttoptr i64 %at to ptr
+  %v = load i64, ptr %p, align 8
+  %r = add i64 %v, %sum
+  ret i64 %r
+}
+define external i64 @held_past(i64 %ahead, i1 %c) {
+entry:
+  %at = add i64 %ahead, 48
+  br i1 %c, label %yes, label %no
+yes:
+  %p = inttoptr i64 %at to ptr
+  %v = load i64, ptr %p, align 8
+  ret i64 %v
+no:
+  ret i64 0
 }

@@ -1474,6 +1474,11 @@ prove_mutation 'PB2: a pointer is moved on the wrong way' src/compiler/ir/opt/si
   '@builder.const_int(sum.type, 0_i64 - offset.as(Int64))]' \
   -- mutation_check PB2 simplify place_behind || fail 'PB2 was not caught'
 mutation_result PB2
+prove_mutation 'PB3: the constant of an address goes behind the call the address is held over' src/compiler/ir/opt/simplify.iyi \
+  'return nil unless collectors_own?(@fn) || beside?(sum, inst) # place-over-call' \
+  'nil # place-over-call' \
+  -- mutation_check PB3 simplify place_behind_keep || fail 'PB3 was not caught'
+mutation_result PB3
 prove_mutation 'NR1: the range check one past the upper edge is taken for the narrowing check' src/compiler/ir/opt/simplify.iyi \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range' \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) # narrow-range' \

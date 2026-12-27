@@ -7,9 +7,9 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
-import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
+import compiler/ir/numbering::{Numbering, ValueSet, ValueMap, ValueInts}
 import compiler/ir/opt/analysis::{DefUse, local_value?, KeptTables}
-import compiler/ir/opt/effects::{opaque?}
+import compiler/ir/opt/effects::{opaque?, collectors_own?}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_overflow, value_bound, unsigned_value}
 
@@ -155,6 +155,7 @@ class Simplifier
   def initialize(@mod : Module, @fn : Function)
     @builder = Builder.new(@mod)
     @du = KeptTables.uses(@fn)
+    @homes = nil.as(ValueInts?)
     @work = Array(Inst).new(Numbering.value_count)
     @queued = ValueSet.new
     @removed = ValueSet.new
@@ -414,16 +415,40 @@ class Simplifier
 
   # The pointer of an address and a constant is the address's own pointer moved on: a load or a store names the constant itself,
   # wherever it stands, and two of them tell their places apart. An address that is a sum of its own stays: the access adds the three.
+  # So does one a call may stand behind: over it the sum may be all that holds an object, and what it is made of may lie outside
+  # (ir/opt/effects.iyi, `leaves_base?`).
   def place_behind(inst : Inst, sum : Inst) : Value?
     offset = int_value(sum.args[1])
     from = sum.args[0]
     return nil if offset.nil? || inst.type.address_space != 0 || !int_value(from).nil? || (from.is_a?(Inst) && from.as(Inst).op == Op::Add) # place-sum-stays
     return nil unless offset.as(Int64) > -1073741824_i64 && offset.as(Int64) < 1073741824_i64
+    return nil unless collectors_own?(@fn) || beside?(sum, inst) # place-over-call
     base = new_inst(Op::IntToPtr, inst.type, [from] of Value)
     insert_before(inst, base)
     place = new_inst(Op::Gep, inst.type, [base.as(Value), @builder.const_int(sum.type, offset.as(Int64))] of Value, 0_i64, GepAux.new(@mod.types.int8)) # place-offset
     insert_before(inst, place)
     place
+  end
+
+  # Whether two instructions stand in one block with no call between them.
+  def beside?(first : Inst, second : Inst) : Bool
+    homes = @homes ||= homes_of
+    home = homes[second]?
+    return false if home.nil? || homes[first]? != home
+    insts = @fn.blocks[home.as(Int32)].insts
+    k = (insts.index(first) || 0) + 1
+    while k < insts.size && insts[k] != second
+      return false if insts[k].op == Op::Call || insts[k].op == Op::Invoke
+      k = k + 1
+    end
+    true
+  end
+
+  # Each instruction's block.
+  def homes_of : ValueInts
+    homes = ValueInts.new
+    @fn.blocks.each_with_index { |block, b| block.insts.each { |inst| homes[inst] = b } }
+    homes
   end
 
   def insert_before(anchor : Inst, inst : Inst) : Nil

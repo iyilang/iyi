@@ -6054,7 +6054,7 @@ jobs:
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     # The self-host gates too: `iyi` in the archives is the compiler they are about.
-    needs: [binary, darwin-package, windows-package, darwin, darwin-std, darwin-std-siblings, clean-room, format, iyi, iyi-tests, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
+    needs: [binary, darwin-package, windows-package, darwin, darwin-std, darwin-std-siblings, clean-room, format, iyi, iyi-tests, selfbuilt, stale-rg3, stale-callpath, stale-equivalence, stale-fresh,
             stale-darwin, stale-darwin-gates, stale-darwin-fresh, stale-windows, stale-windows-gates, stale-windows-fresh, compiler-specs, stdlib-specs,
             samples, samples-surfaces, lsp-positions, std, std-siblings, std-platforms, targets, cross-objects, cross-run,
             npm-recipe, wasi-run, windows-probe, windows-collector, windows-runtime, windows-native,

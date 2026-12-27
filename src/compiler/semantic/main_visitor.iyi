@@ -1836,7 +1836,7 @@ pub class MainVisitor < TypeNodeHost
       actual = after_cleanup[name]?
       expected = swapped.includes?(name) || swap.renewed.includes?(name) ? held[name]? : after_body[name]?
       next if actual.nil? || expected.nil? || expected == actual
-      if swapped.includes?(name) && swap.later.includes?(name)
+      if swapped.includes?(name) && swap.later.includes?(name) && !swap.by_loop
         # Hosted stores the write after the construct into a slot typed by the variable the construct left, and faults or
         # stores it where the flow's type says: the cleanup's code is not defined.
         refuse(node, "variable '#{name}' is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: its code stores the later write as #{expected.to_s} where the variable holds #{actual.to_s}, which faults or writes outside the slot")
@@ -8223,6 +8223,7 @@ pub class MainVisitor < TypeNodeHost
       @dead_depth = @dead_depth + 1 if body_dead
       node.body.accept(self)
       note_cleanup_swap if cleanup_swap
+      cleanup_swap.by_loop = true if cleanup_swap
       body_unreachable = @unreachable
       @dead_depth = @dead_depth - 1 if body_dead
       @jump_whiles.pop
@@ -18390,6 +18391,7 @@ class CleanupSwap
   property vars : LocalTable? = nil
   property writes : Set(String)? = nil
   # The variables written after that.
+  property by_loop : Bool = false
   property later : Set(String) = Set(String).new
   # What the blocks the cleanup runs wrote to the variables of the scope.
   getter block_writes : LocalTable = LocalTable.new

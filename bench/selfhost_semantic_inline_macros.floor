@@ -468,7 +468,8 @@ src/iyi/array.iyi 107
 src/iyi/atomic.iyi 9
 src/iyi/chaos.iyi 65
 src/iyi/chaos_points.iyi 7
-src/iyi/concurrency.iyi 731
+# file shrank: the file holds 728 declarations and every one agrees; this row was 731 while the file held more
+src/iyi/concurrency.iyi 728
 src/iyi/concurrency.iyi@darwin 721
 src/iyi/concurrency.iyi@windows 748
 src/iyi/enum.iyi 16
@@ -487,7 +488,7 @@ src/iyi/io.iyi@windows 49
 src/iyi/macros.iyi 1
 src/iyi/number.iyi 67
 src/iyi/object.iyi 28
-src/iyi/prelude.iyi 765
+src/iyi/prelude.iyi 769
 src/iyi/prelude.iyi@darwin 777
 src/iyi/prelude.iyi@windows 873
 src/iyi/primitives.iyi 587

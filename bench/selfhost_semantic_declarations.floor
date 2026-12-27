@@ -466,7 +466,8 @@ src/iyi/array.iyi 111
 src/iyi/atomic.iyi 11
 src/iyi/chaos.iyi 79
 src/iyi/chaos_points.iyi 7
-src/iyi/concurrency.iyi 630
+# file shrank: the file holds 627 declarations and every one agrees; this row was 630 while the file held more
+src/iyi/concurrency.iyi 627
 # Windows takes the `{% if flag?(:win32) %}` arm of IyiSchedulerState that declares
 # `@deadline_timer` and `stdin_waiter`: two more instance variables, both agreeing.
 # CI's Windows host (x86-64) measures 623 of 623 (Tuntii/iyi run 51010633848).
@@ -487,7 +488,7 @@ src/iyi/macros.iyi 1
 src/iyi/number.iyi 42
 src/iyi/object.iyi 28
 # file shrank: the file holds 57 declarations and every one agrees; this row was 58 while the file held more
-src/iyi/prelude.iyi 57
+src/iyi/prelude.iyi 61
 src/iyi/primitives.iyi 36
 src/iyi/range.iyi 18
 src/iyi/set.iyi 15

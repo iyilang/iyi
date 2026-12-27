@@ -409,7 +409,8 @@ src/compiler/semantic/typed.iyi 198
 # file shrank: the file holds 79 nodes and every one matches; this row was 81 while the file held more
 src/compiler/semantic/unsafe_check.iyi 191
 src/compiler/stage1.iyi 21
-src/compiler/syntax/ast.iyi 1435
+# file shrank: the file holds 1433 nodes and every one matches; this row was 1435 while the file held more
+src/compiler/syntax/ast.iyi 1433
 # file shrank: the file holds 307 nodes and every one matches; this row was 314 while the file held more
 src/compiler/syntax/lexer.iyi 307
 # file shrank: the file holds 520 nodes and every one matches; this row was 537 while the file held more
@@ -478,7 +479,7 @@ src/iyi/io.iyi 73
 src/iyi/macros.iyi 7
 src/iyi/number.iyi 47
 src/iyi/object.iyi 33
-src/iyi/prelude.iyi 176
+src/iyi/prelude.iyi 186
 src/iyi/primitives.iyi 45
 src/iyi/range.iyi 16
 src/iyi/set.iyi 14

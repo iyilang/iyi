@@ -92,13 +92,13 @@ fi
 
 echo
 echo "== every check reported"
-for phrase in quiet trigger bounded_or_budget fiber scavenge pauses threads floor; do
+for phrase in quiet least trigger bounded_or_budget fiber scavenge pauses threads floor; do
   case "$phrase" in
     bounded_or_budget) grep -q "budget:" "$WORK/trigger.out" || { echo "  MISSING: budget"; status=1; } ;;
     *) grep -q "$phrase:" "$WORK/trigger.out" || { echo "  MISSING: $phrase"; status=1; } ;;
   esac
 done
-[ "$status" -eq 0 ] && echo "  quiet, trigger, budget, fiber, scavenge, pauses, threads and floor all reported"
+[ "$status" -eq 0 ] && echo "  quiet, least, trigger, budget, fiber, scavenge, pauses, threads and floor all reported"
 if [ "$PARTITIONS" -eq 1 ] && ! grep -q "partitions:" "$WORK/trigger.out"; then
   echo "  MISSING: partitions"
   status=1
@@ -273,6 +273,13 @@ prove_fails() {
 prove_fails "nothing triggers" notrigger "trigger:" \
   '{ sub(/IyiMark\.pressure\(slice\)/, "# removed"); print }'
 
+# The least budget gone from either place it stands: a program starts on a
+# thread's 4 MiB, or a collection leaves it.
+prove_fails "a program starts on a thread's budget" firstbudget "least: the program began" \
+  '{ if (sub(/budget == 0 \? LEAST_BUDGET : budget/, "budget == 0 ? MIN_BUDGET : budget")) found = 1; print } END { if (!found) exit 3 }'
+prove_fails "a collection leaves a thread's budget" leastfloor "least: a collection" \
+  '{ if (/^        floor = LEAST_BUDGET if floor < LEAST_BUDGET$/) { found = 1; next } print } END { if (!found) exit 3 }'
+
 # The budget pinned at the floor: the live set stops mattering, and the same
 # churn buys the same collections either way. Under partitions the floor
 # is the partition branch's, `SHARED_MIN`, and the copy pins it there.
@@ -281,7 +288,7 @@ if [ "$PARTITIONS" -eq 1 ]; then
     "{ if (sub(/$SHARED_RETURN/, \"return IyiHeap::SHARED_MIN\")) found = 1; print } END { if (!found) exit 3 }"
 else
   prove_fails "budget never grows" nogrow "budget:" \
-    '{ sub(/IyiStat\.set\(IyiStat::BUDGET, next_budget\(.*\)\)/, "IyiStat.set(IyiStat::BUDGET, MIN_BUDGET)"); print }'
+    '{ sub(/IyiStat\.set\(IyiStat::BUDGET, next_budget\(.*\)\)/, "IyiStat.set(IyiStat::BUDGET, LEAST_BUDGET)"); print }'
 fi
 
 # The scavenge disabled: sweeps keep reclaiming chunks, mappings never go
@@ -339,8 +346,8 @@ if [ "$PARTITIONS" -eq 1 ]; then
     "{ if (sub(/$SHARED_RETURN/, \"return grown_shared < IyiHeap::SHARED_MIN * IyiThread.program_threads ? IyiHeap::SHARED_MIN * IyiThread.program_threads : grown_shared\")) found = 1; print } END { if (!found) exit 3 }"
 
   # The shared heap's rule from the program's start: a program with no
-  # partition yet has its budget floored at `SHARED_MIN` rather than a
-  # thread's, and step 1c names the collection that left it.
+  # partition yet has its budget floored at `SHARED_MIN` rather than at
+  # what its four allocating threads set, and step 1c names it.
   prove_fails "the shared rule before any partition" sharedfirst "partitions:" \
     '{ if (sub(/if IyiHeap\.partitions_made\?$/, "if true")) found = 1; print } END { if (!found) exit 3 }'
 

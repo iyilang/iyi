@@ -62,6 +62,7 @@ pub class WasmFunctionCode
   @variadic : Int64 = -1_i64 # the frame's room for a variadic call's arguments
   @copies : Int64 = -1_i64   # for the structs a call passes the address of a copy of
   @wide : Int64 = -1_i64     # and for an i128 a call gives back
+  @roots_from : Int64 = 0_i64 # what lies behind this in the frame is those values, and what rounds the frame up
   @roots : Hash(Int32, Int64) # by local: where it is kept for the collector
   @allocas : Hash(Inst, Int64)
   @scratch : Array(UInt8) = [] of UInt8
@@ -173,6 +174,7 @@ pub class WasmFunctionCode
     @variadic = room(variadic, 16_i64) if variadic >= 0_i64
     @copies = room(copies, 16_i64) if copies > 0_i64
     @wide = room(16_i64, 16_i64) if wide
+    @roots_from = (@frame + 3_i64) // 4_i64 * 4_i64
     @plan.rooted.each_with_index do |yes, unit|
       local = yes ? @plan.local_of(unit) : -1
       next if local < 0 || @roots.has_key?(local)
@@ -751,7 +753,7 @@ pub class WasmFunctionCode
       else
         @code.address(@tables.data(base.as(Global)), reduced.offset)
       end
-      @code.op(WasmOp::I64_EXTEND_I32_U) if wide
+      wide ? @code.op(WasmOp::I64_EXTEND_I32_U) : (clear_above(atom.type.bits) if atom.type.int?)
     else
       refuse("a constant of #{value.op}")
     end
@@ -1749,13 +1751,23 @@ pub class WasmFunctionCode
   private def forget_roots(inst : Inst) : Nil
     needed = @plan.needed_behind(inst)
     return if needed.nil?
+    kept = [] of Int64 # the words that stay
     @roots.each do |local, at|
-      next if needed.includes?(local) # needed-behind-the-collection
-      wide = @plan.wide_local?(local)
-      @code.local_get(@frame_local)
-      wide ? @code.i64(0_i64) : @code.i32(0_i64)
-      @code.op(wide ? WasmOp::I64_STORE : WasmOp::I32_STORE)
-      @code.access(wide ? 8 : 4, at)
+      next unless needed.includes?(local) # needed-behind-the-collection
+      kept << at
+      kept << at + 4_i64 if @plan.wide_local?(local)
+    end
+    at = @roots_from
+    while at < @frame
+      unless kept.includes?(at)
+        wide = at % 8_i64 == 0_i64 && at + 8_i64 <= @frame && !kept.includes?(at + 4_i64)
+        @code.local_get(@frame_local)
+        wide ? @code.i64(0_i64) : @code.i32(0_i64)
+        @code.op(wide ? WasmOp::I64_STORE : WasmOp::I32_STORE)
+        @code.access(wide ? 8 : 4, at)
+        at += 4_i64 if wide
+      end
+      at += 4_i64
     end
     nil
   end

@@ -144,7 +144,9 @@
   `prfm`, floating point and NEON. A register may have any of its names
   (`={eax}`, `"cl"`), `$0` follows the operand's type, `${0:w}` and `i`
   constants work, and an `asm` that names every scratch register compiles.
-  Only the system calls and what the library writes were known before.
+  Only the system calls and what the library writes were known before. An
+  instruction that is still unknown is refused by name, and `.byte` (x86-64) or
+  `.inst` (arm64) writes it by its bytes.
 - **`iyi check` in the self-hosted compiler reads what an artifact says its
   functions reach.** With `--no-codegen --use-iyimod`, a `spawn(unit: :new)`
   that reached a class variable or a constant through a function of a module

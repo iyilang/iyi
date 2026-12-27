@@ -1,0 +1,68 @@
+# What the image of an arm64 Linux program has to get right before the program's own code can (bench/native_arm_linux_exercise.sh):
+# a table of a dense `case`, whose entries the start code relocates; thread-local variables whose offsets from the thread
+# pointer need more than 16 bits, with a first value and without; and a table of addresses in the data.
+module arm_linux_image
+
+import std/static_array
+
+class Far
+  @[ThreadLocal]
+  @@room : StaticArray(Int64, 10000) = StaticArray(Int64, 10000).new
+  @[ThreadLocal]
+  @@first : Int64 = 41_i64
+  @[ThreadLocal]
+  @@last : Int64 = 0_i64
+
+  def self.fill : Nil
+    index = 0
+    while index < 9999
+      @@room[index] = 1_i64
+      index += 1
+    end
+  end
+
+  # 9999 while no other variable stands in the block's place.
+  def self.sum : Int64
+    index = 0
+    sum = 0_i64
+    while index < 9999
+      sum += @@room[index]
+      index += 1
+    end
+    sum
+  end
+
+  def self.step(by : Int64) : Int64
+    @@room[9999] = @@room[9999] + by
+    @@last = @@last + @@room[9999]
+    @@first = @@first + 1_i64
+    @@first * 1000_i64 + @@last
+  end
+end
+
+def named(n : Int32) : String
+  case n
+  when 0 then "nought"
+  when 1 then "one"
+  when 2 then "two"
+  when 3 then "three"
+  when 4 then "four"
+  when 5 then "five"
+  when 6 then "six"
+  else        "many"
+  end
+end
+
+puts (0..7).map { |n| named(n) }.join(" ")
+Far.fill
+puts Far.step(3_i64)
+puts Far.step(4_i64)
+seen = Atomic(Int64).new(0_i64)
+thread = IyiThread.start do
+  seen.add(Far.step(5_i64))
+  nil
+end
+thread.join
+puts seen.get
+puts Far.step(0_i64)
+puts Far.sum

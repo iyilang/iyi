@@ -425,6 +425,16 @@ pub class Encoder
     elsif op == MOp::AddTprelLo
       reloc(RelocKind::A64TprelLo12Nc, inst.sym)
       word(0x91000000_i64 | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::TprelOffset
+      reloc(RelocKind::A64TprelMovwG1, inst.sym)
+      word(0xD2A00000_i64 | field(inst.defs[0].reg))
+      reloc(RelocKind::A64TprelMovwG0Nc, inst.sym)
+      word(0xF2800000_i64 | field(inst.defs[0].reg))
+    elsif op == MOp::LoadGotTprel
+      reloc(RelocKind::A64GotTprelPage21, inst.sym)
+      word(0x90000000_i64 | field(inst.defs[0].reg))
+      reloc(RelocKind::A64GotTprelLo12, inst.sym)
+      word(0xF9400000_i64 | (field(inst.defs[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::InlineAsm
       emit_asm(inst)
     else

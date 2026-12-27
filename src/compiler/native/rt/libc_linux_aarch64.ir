@@ -1,0 +1,488 @@
+; iyi-ir 1
+source_filename = "libc_linux_aarch64"
+target triple = "aarch64-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32"
+
+; The C subset of a static aarch64 Linux executable. It is the x86_64 file's twin (libc_linux_x86_64.ir, whose head says
+; what each function answers and what glibc's does otherwise): the same functions, by aarch64's system calls. What differs:
+; - time: aarch64 has no time system call. clock_gettime of CLOCK_REALTIME_COARSE gives the seconds that call gives.
+; - pthread_create: the thread's TLS block is variant I. The thread pointer names a 16-byte control block and the block
+;   lies above it at its own alignment. The clone is the runtime's own (IyiThread, __iyi_thread_clone).
+
+@iyi_libc_lock = internal global i32 0, align 4
+@iyi_libc_cur = internal global i64 0, align 8
+@iyi_libc_end = internal global i64 0, align 8
+@__ehdr_start = external hidden global i8
+@__iyi_tdata_start = external hidden global i8
+@__iyi_tdata_end = external hidden global i8
+
+define internal i64 @iyi_libc_syscall(i64 %nr, i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5) {
+entry:
+  %r = call i64 (i64, i64, i64, i64, i64, i64, i64) asm sideeffect "svc #0", "={x0},0,{x1},{x2},{x3},{x4},{x5},{x8},~{memory}"(i64 %a0, i64 %a1, i64 %a2, i64 %a3, i64 %a4, i64 %a5, i64 %nr)
+  ret i64 %r
+}
+
+; write(2) of all n bytes, retrying a short write and EINTR. 0 when every byte went out, -1 otherwise.
+define internal i32 @iyi_libc_write_all(ptr %buf, i64 %n) {
+entry:
+  %b0 = ptrtoint ptr %buf to i64
+  br label %head
+head:
+  %p = phi i64 [ %b0, label %entry ], [ %p2, label %wrote ], [ %p, label %again ]
+  %left = phi i64 [ %n, label %entry ], [ %left2, label %wrote ], [ %left, label %again ]
+  %more = icmp sgt i64 %left, 0
+  br i1 %more, label %body, label %done
+body:
+  %w = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 64, i64 1, i64 %p, i64 %left, i64 0, i64 0, i64 0)
+  %eintr = icmp eq i64 %w, -4
+  br i1 %eintr, label %again, label %check
+again:
+  br label %head
+check:
+  %ok = icmp sgt i64 %w, 0
+  br i1 %ok, label %wrote, label %fail
+wrote:
+  %p2 = add i64 %p, %w
+  %left2 = sub i64 %left, %w
+  br label %head
+fail:
+  ret i32 -1
+done:
+  ret i32 0
+}
+
+define internal i64 @iyi_libc_strlen(ptr %s) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %next ]
+  %cp = getelementptr i8, ptr %s, i64 %i
+  %c = load i8, ptr %cp, align 1
+  %end = icmp eq i8 %c, 0
+  br i1 %end, label %done, label %next
+next:
+  %i2 = add i64 %i, 1
+  br label %head
+done:
+  ret i64 %i
+}
+
+; The allocation itself. A block is a 16-byte header, whose first word holds the size asked for, and then the bytes.
+define internal ptr @iyi_libc_alloc(i64 %n) {
+entry:
+  %big = icmp ugt i64 %n, 4611686018427387904
+  br i1 %big, label %nomem, label %lock
+lock:
+  %was = atomicrmw xchg ptr @iyi_libc_lock, i32 1, align 4 seq_cst
+  %held = icmp ne i32 %was, 0
+  br i1 %held, label %lock, label %locked
+locked:
+  %n15 = add i64 %n, 15
+  %rounded = and i64 %n15, -16
+  %need = add i64 %rounded, 16
+  %cur = load i64, ptr @iyi_libc_cur, align 8
+  %end = load i64, ptr @iyi_libc_end, align 8
+  %room = sub i64 %end, %cur
+  %fits = icmp ule i64 %need, %room
+  br i1 %fits, label %take, label %grow
+grow:
+  %large = icmp ugt i64 %need, 1048576
+  %want = select i1 %large, i64 %need, i64 1048576
+  %want4 = add i64 %want, 4095
+  %size = and i64 %want4, -4096
+  %m = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 222, i64 0, i64 %size, i64 3, i64 34, i64 -1, i64 0)
+  %bad = icmp ugt i64 %m, -4096
+  br i1 %bad, label %unlock_nomem, label %mapped
+mapped:
+  %mend = add i64 %m, %size
+  store i64 %mend, ptr @iyi_libc_end, align 8
+  br label %take
+take:
+  %base = phi i64 [ %cur, label %locked ], [ %m, label %mapped ]
+  %next = add i64 %base, %need
+  store i64 %next, ptr @iyi_libc_cur, align 8
+  %unlocked = atomicrmw xchg ptr @iyi_libc_lock, i32 0, align 4 seq_cst
+  %hp = inttoptr i64 %base to ptr
+  store i64 %n, ptr %hp, align 8
+  %user = add i64 %base, 16
+  %up = inttoptr i64 %user to ptr
+  ret ptr %up
+unlock_nomem:
+  %unlocked2 = atomicrmw xchg ptr @iyi_libc_lock, i32 0, align 4 seq_cst
+  br label %nomem
+nomem:
+  ret ptr null
+}
+
+define void @exit(i32 %status) {
+entry:
+  %st = sext i32 %status to i64
+  %r = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 94, i64 %st, i64 0, i64 0, i64 0, i64 0, i64 0)
+  unreachable
+}
+
+define ptr @malloc(i64 %n) {
+entry:
+  %p = call ptr (i64) @iyi_libc_alloc(i64 %n)
+  ret ptr %p
+}
+
+define void @free(ptr %p) {
+entry:
+  ret void
+}
+
+define ptr @calloc(i64 %count, i64 %size) {
+entry:
+  %zero = icmp eq i64 %size, 0
+  br i1 %zero, label %fits, label %check
+check:
+  %max = udiv i64 -1, %size
+  %over = icmp ugt i64 %count, %max
+  br i1 %over, label %nomem, label %fits
+fits:
+  %n = mul i64 %count, %size
+  %p = call ptr (i64) @iyi_libc_alloc(i64 %n)
+  ret ptr %p
+nomem:
+  ret ptr null
+}
+
+; realloc(NULL, n) is malloc(n). realloc(p, 0) frees p and gives null, as glibc's does (REALLOC_ZERO_BYTES_FREES):
+; free is a no-op here, so it only gives null. Otherwise a new block, with min(old, new) bytes copied.
+define ptr @realloc(ptr %old, i64 %n) {
+entry:
+  %none = icmp eq ptr %old, null
+  br i1 %none, label %fresh, label %sized
+fresh:
+  %f = call ptr (i64) @iyi_libc_alloc(i64 %n)
+  ret ptr %f
+sized:
+  %empty = icmp eq i64 %n, 0
+  br i1 %empty, label %nomem, label %move
+move:
+  %p = call ptr (i64) @iyi_libc_alloc(i64 %n)
+  %failed = icmp eq ptr %p, null
+  br i1 %failed, label %nomem, label %copy
+copy:
+  %o = ptrtoint ptr %old to i64
+  %ho = sub i64 %o, 16
+  %hop = inttoptr i64 %ho to ptr
+  %had = load i64, ptr %hop, align 8
+  %less = icmp ult i64 %had, %n
+  %len = select i1 %less, i64 %had, i64 %n
+  br label %head
+head:
+  %i = phi i64 [ 0, label %copy ], [ %i2, label %body ]
+  %more = icmp ult i64 %i, %len
+  br i1 %more, label %body, label %done
+body:
+  %sp = getelementptr i8, ptr %old, i64 %i
+  %b = load i8, ptr %sp, align 1
+  %dp = getelementptr i8, ptr %p, i64 %i
+  store i8 %b, ptr %dp, align 1
+  %i2 = add i64 %i, 1
+  br label %head
+done:
+  ret ptr %p
+nomem:
+  ret ptr null
+}
+
+define i32 @putchar(i32 %c) {
+entry:
+  %slot = alloca i8, align 1
+  %b = trunc i32 %c to i8
+  store i8 %b, ptr %slot, align 1
+  %w = call i32 (ptr, i64) @iyi_libc_write_all(ptr %slot, i64 1)
+  %ok = icmp eq i32 %w, 0
+  %u = and i32 %c, 255
+  %r = select i1 %ok, i32 %u, i32 -1
+  ret i32 %r
+}
+
+define i32 @puts(ptr %s) {
+entry:
+  %slot = alloca i8, align 1
+  %len = call i64 (ptr) @iyi_libc_strlen(ptr %s)
+  %w = call i32 (ptr, i64) @iyi_libc_write_all(ptr %s, i64 %len)
+  %ok = icmp eq i32 %w, 0
+  br i1 %ok, label %newline, label %fail
+newline:
+  store i8 10, ptr %slot, align 1
+  %w2 = call i32 (ptr, i64) @iyi_libc_write_all(ptr %slot, i64 1)
+  %ok2 = icmp eq i32 %w2, 0
+  br i1 %ok2, label %done, label %fail
+done:
+  %n1 = add i64 %len, 1
+  %capped = icmp ugt i64 %n1, 2147483647
+  %n2 = select i1 %capped, i64 2147483647, i64 %n1
+  %r = trunc i64 %n2 to i32
+  ret i32 %r
+fail:
+  ret i32 -1
+}
+
+define i32 @getpid() {
+entry:
+  %r = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 172, i64 0, i64 0, i64 0, i64 0, i64 0, i64 0)
+  %p = trunc i64 %r to i32
+  ret i32 %p
+}
+
+define i64 @time(ptr %out) {
+entry:
+  %now = alloca [2 x i64], align 8
+  %at = ptrtoint ptr %now to i64
+  %r = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 113, i64 5, i64 %at, i64 0, i64 0, i64 0, i64 0)
+  %t = load i64, ptr %now, align 8
+  %none = icmp eq ptr %out, null
+  br i1 %none, label %done, label %store
+store:
+  store i64 %t, ptr %out, align 8
+  br label %done
+done:
+  ret i64 %t
+}
+
+define ptr @strchr(ptr %s, i32 %c) {
+entry:
+  %want = trunc i32 %c to i8
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %next ]
+  %cp = getelementptr i8, ptr %s, i64 %i
+  %ch = load i8, ptr %cp, align 1
+  %hit = icmp eq i8 %ch, %want
+  br i1 %hit, label %found, label %miss
+miss:
+  %end = icmp eq i8 %ch, 0
+  br i1 %end, label %none, label %next
+next:
+  %i2 = add i64 %i, 1
+  br label %head
+found:
+  ret ptr %cp
+none:
+  ret ptr null
+}
+
+define ptr @memset(ptr %dst, i32 %c, i64 %n) {
+entry:
+  %b = trunc i32 %c to i8
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %body ]
+  %more = icmp ult i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %dp = getelementptr i8, ptr %dst, i64 %i
+  store i8 %b, ptr %dp, align 1
+  %i2 = add i64 %i, 1
+  br label %head
+done:
+  ret ptr %dst
+}
+
+define i32 @memcmp(ptr %a, ptr %b, i64 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %same ]
+  %more = icmp ult i64 %i, %n
+  br i1 %more, label %body, label %equal
+body:
+  %ap = getelementptr i8, ptr %a, i64 %i
+  %av = load i8, ptr %ap, align 1
+  %bp = getelementptr i8, ptr %b, i64 %i
+  %bv = load i8, ptr %bp, align 1
+  %eq = icmp eq i8 %av, %bv
+  br i1 %eq, label %same, label %differ
+same:
+  %i2 = add i64 %i, 1
+  br label %head
+differ:
+  %a32 = zext i8 %av to i32
+  %b32 = zext i8 %bv to i32
+  %d = sub i32 %a32, %b32
+  ret i32 %d
+equal:
+  ret i32 0
+}
+
+define i32 @abs(i32 %x) {
+entry:
+  %neg = icmp slt i32 %x, 0
+  %m = sub i32 0, %x
+  %r = select i1 %neg, i32 %m, i32 %x
+  ret i32 %r
+}
+
+define i64 @labs(i64 %x) {
+entry:
+  %neg = icmp slt i64 %x, 0
+  %m = sub i64 0, %x
+  %r = select i1 %neg, i64 %m, i64 %x
+  ret i64 %r
+}
+
+define i32 @pthread_attr_init(ptr %attr) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %i2, label %body ]
+  %more = icmp ult i64 %i, 64
+  br i1 %more, label %body, label %done
+body:
+  %p = getelementptr i8, ptr %attr, i64 %i
+  store i64 0, ptr %p, align 8
+  %i2 = add i64 %i, 8
+  br label %head
+done:
+  ret i32 0
+}
+
+define i32 @pthread_attr_setstack(ptr %attr, ptr %stack, i64 %size) {
+entry:
+  %base = ptrtoint ptr %stack to i64
+  store i64 %base, ptr %attr, align 8
+  %szp = getelementptr i8, ptr %attr, i64 8
+  store i64 %size, ptr %szp, align 8
+  ret i32 0
+}
+
+define i32 @pthread_attr_destroy(ptr %attr) {
+entry:
+  ret i32 0
+}
+
+; The stack's top, from high to low: the 64-byte control block (the tid word first), the TLS block, the thread pointer's
+; 16 bytes, then the thread's stack.
+define i32 @pthread_create(ptr %thread, ptr %attr, ptr %start, ptr %arg) {
+entry:
+  %noattr = icmp eq ptr %attr, null
+  br i1 %noattr, label %inval, label %read
+read:
+  %base = load i64, ptr %attr, align 8
+  %szp = getelementptr i8, ptr %attr, i64 8
+  %size = load i64, ptr %szp, align 8
+  %nostack = icmp eq i64 %size, 0
+  br i1 %nostack, label %inval, label %phdrs
+phdrs:
+  %ehdr = ptrtoint ptr @__ehdr_start to i64
+  %phoffp = add i64 %ehdr, 32
+  %phoffpp = inttoptr i64 %phoffp to ptr
+  %phoff = load i64, ptr %phoffpp, align 8
+  %phnump = add i64 %ehdr, 56
+  %phnumpp = inttoptr i64 %phnump to ptr
+  %phnum16 = load i16, ptr %phnumpp, align 2
+  %phnum = zext i16 %phnum16 to i64
+  %phdr0 = add i64 %ehdr, %phoff
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %phdrs ], [ %i2, label %loopbody ]
+  %memsz = phi i64 [ 0, label %phdrs ], [ %memsz2, label %loopbody ]
+  %align = phi i64 [ 1, label %phdrs ], [ %align2, label %loopbody ]
+  %more = icmp ult i64 %i, %phnum
+  br i1 %more, label %loopbody, label %found
+loopbody:
+  %scaled = mul i64 %i, 56
+  %ph = add i64 %phdr0, %scaled
+  %phpp = inttoptr i64 %ph to ptr
+  %type = load i32, ptr %phpp, align 4
+  %is_tls = icmp eq i32 %type, 7
+  %mempp = add i64 %ph, 40
+  %memptr = inttoptr i64 %mempp to ptr
+  %mem_here = load i64, ptr %memptr, align 8
+  %alpp = add i64 %ph, 48
+  %alptr = inttoptr i64 %alpp to ptr
+  %al_here = load i64, ptr %alptr, align 8
+  %memsz2 = select i1 %is_tls, i64 %mem_here, i64 %memsz
+  %align2 = select i1 %is_tls, i64 %al_here, i64 %align
+  %i2 = add i64 %i, 1
+  br label %loop
+found:
+  %top = add i64 %base, %size
+  %top64 = and i64 %top, -64
+  %ctl = sub i64 %top64, 64
+  %ctlp = inttoptr i64 %ctl to ptr
+  store i64 0, ptr %ctlp, align 8
+  %big = icmp ugt i64 %align, 64
+  %tpalign = select i1 %big, i64 %align, i64 64
+  %tpneg = sub i64 0, %tpalign
+  %a1 = sub i64 %align, 1
+  %aneg = sub i64 0, %align
+  %asize0 = add i64 %memsz, %a1
+  %asize = and i64 %asize0, %aneg
+  %head0 = add i64 16, %a1
+  %head16 = and i64 %head0, %aneg
+  %under0 = sub i64 %ctl, %asize
+  %under = sub i64 %under0, %head16
+  %tp = and i64 %under, %tpneg
+  %block = add i64 %tp, %head16
+  %src = ptrtoint ptr @__iyi_tdata_start to i64
+  %srce = ptrtoint ptr @__iyi_tdata_end to i64
+  %fsz = sub i64 %srce, %src
+  br label %copyhead
+copyhead:
+  %k = phi i64 [ 0, label %found ], [ %k2, label %copystore ]
+  %kmore = icmp ult i64 %k, %memsz
+  br i1 %kmore, label %copybody, label %copydone
+copybody:
+  %init = icmp ult i64 %k, %fsz
+  %sk = add i64 %src, %k
+  %skp = inttoptr i64 %sk to ptr
+  br i1 %init, label %copyread, label %copyzero
+copyread:
+  %v = load i8, ptr %skp, align 1
+  br label %copystore
+copyzero:
+  br label %copystore
+copystore:
+  %byte = phi i8 [ %v, label %copyread ], [ 0, label %copyzero ]
+  %dk = add i64 %block, %k
+  %dkp = inttoptr i64 %dk to ptr
+  store i8 %byte, ptr %dkp, align 1
+  %k2 = add i64 %k, 1
+  br label %copyhead
+copydone:
+  %sp = and i64 %tp, -16
+  %entry_word = ptrtoint ptr %start to i64
+  %arg_word = ptrtoint ptr %arg to i64
+  %r = call i64 (i64, i64, i64, i64, i64) asm sideeffect "sub x1, x19, #16\0Astp x20, x21, [x1]\0Amov x0, #0x0f00\0Amovk x0, #0x013d, lsl #16\0Amov x2, x22\0Amov x3, x23\0Amov x4, x22\0Amov x8, #220\0Asvc #0\0Acbnz x0, 1f\0Aldp x9, x0, [sp], #16\0Ablr x9\0Amov x8, #93\0Amov x0, #0\0Asvc #0\0A1:", "={x0},{x19},{x20},{x21},{x22},{x23},~{x1},~{x2},~{x3},~{x4},~{x8},~{x9},~{x30},~{memory},~{cc}"(i64 %sp, i64 %entry_word, i64 %arg_word, i64 %ctl, i64 %tp)
+  %failed = icmp slt i64 %r, 0
+  br i1 %failed, label %fail, label %made
+made:
+  store i64 %ctl, ptr %thread, align 8
+  ret i32 0
+fail:
+  %err = sub i64 0, %r
+  %err32 = trunc i64 %err to i32
+  ret i32 %err32
+inval:
+  ret i32 22
+}
+
+; Waits on the tid word the kernel clears and wakes at the thread's end (CLONE_CHILD_CLEARTID). A futex wait that
+; finds the word changed, or is interrupted, comes back and the word is read again.
+define i32 @pthread_join(ptr %thread, ptr %value) {
+entry:
+  %addr = ptrtoint ptr %thread to i64
+  br label %head
+head:
+  %tid = atomicrmw or ptr %thread, i32 0, align 4 seq_cst
+  %ended = icmp eq i32 %tid, 0
+  br i1 %ended, label %done, label %wait
+wait:
+  %tid64 = zext i32 %tid to i64
+  %w = call i64 (i64, i64, i64, i64, i64, i64, i64) @iyi_libc_syscall(i64 98, i64 %addr, i64 0, i64 %tid64, i64 0, i64 0, i64 0)
+  br label %head
+done:
+  %novalue = icmp eq ptr %value, null
+  br i1 %novalue, label %out, label %store
+store:
+  store ptr null, ptr %value, align 8
+  br label %out
+out:
+  ret i32 0
+}

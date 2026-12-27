@@ -41,10 +41,12 @@ pub class LinkAsk
   end
 end
 
-# Whether the platform's linker on this machine links programs of *target*.
+# Whether the platform's linker on this machine links programs of *target*. A Linux host's C compiler driver links for its
+# own processor; one for another processor's Linux (`CC=aarch64-linux-gnu-gcc`) is another program, which `CC` names.
 pub def host_links?(target : Target) : Bool
-  {% if flag?(:linux) && flag?(:x86_64) %}
-    target.architecture == "x86_64" && target.linux?
+  {% if flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64)) %}
+    return false unless target.linux?
+    target.architecture == {{ flag?(:x86_64) ? "x86_64" : "aarch64" }} || !(Program.env("CC") || "").empty? # cc-named-for-target
   {% elsif flag?(:darwin) && flag?(:aarch64) %}
     target.architecture == "aarch64" && target.darwin?
   {% elsif flag?(:win32) && flag?(:x86_64) %}

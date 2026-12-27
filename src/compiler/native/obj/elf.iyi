@@ -93,6 +93,10 @@ def elf_type_of(kind : RelocKind, x86 : Bool) : Int64
   return 312_i64 if kind == RelocKind::A64GotLo12
   return 545_i64 if kind == RelocKind::A64TprelMovwG1
   return 548_i64 if kind == RelocKind::A64TprelMovwG0Nc
+  return 549_i64 if kind == RelocKind::A64TprelHi12
+  return 551_i64 if kind == RelocKind::A64TprelLo12Nc
+  return 541_i64 if kind == RelocKind::A64GotTprelPage21
+  return 542_i64 if kind == RelocKind::A64GotTprelLo12
   return 260_i64 if kind == RelocKind::PcRel64
   -1_i64
 end
@@ -129,6 +133,8 @@ def elf_kind_code(type : Int64, x86 : Bool) : Int64
   return 24_i64 if type == 545_i64
   return 25_i64 if type == 548_i64
   return 26_i64 if type == 260_i64
+  return 27_i64 if type == 549_i64
+  return 28_i64 if type == 551_i64
   -1_i64
 end
 
@@ -208,6 +214,12 @@ def elf_kind_of_code(code : Int64) : RelocKind
   end
   if code == 9_i64 || code == 26_i64
     return RelocKind::PcRel64
+  end
+  if code == 27_i64
+    return RelocKind::A64TprelHi12
+  end
+  if code == 28_i64
+    return RelocKind::A64TprelLo12Nc
   end
   RelocKind::A64TprelMovwG0Nc
 end

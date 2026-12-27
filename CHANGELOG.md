@@ -166,6 +166,21 @@
 
 ### Fixed
 
+- **An arm64 Linux program whose variables lie more than 4 GiB apart is
+  refused (self-hosted compiler).** It was linked with an address cut short,
+  and crashed.
+- **On arm64 Linux with 16 KiB or 64 KiB pages a program keeps its
+  objects.** That is the Raspberry Pi 5's kernel, Asahi's, and the `64k`
+  kernels of RHEL and Ubuntu. A collection could set live objects to zero
+  there, and hand out memory that was not zero. iyi 0.22.0 does it too:
+  build such programs again. Without `/proc` they stopped with
+  "/proc/self/maps unreadable".
+- **A program for musl keeps what its variables hold (self-hosted
+  compiler).** `--target x86_64-linux-musl` wrote a class variable or a
+  constant where the collector does not look on musl. A program that
+  collected stopped with "the static data span is not a range", or, linked
+  by `cc`, read memory given to something else. Such variables take no room
+  in a Linux executable now.
 - **A type's own import is kept in its module's artifact (self-hosted
   compiler).** Read back from an `.iyimod`, a class with
   `import a/b::{name}` in its body took the module's own `name` instead, or
@@ -725,6 +740,14 @@
 
 ### Added
 
+- **The self-hosted compiler builds for arm64 Linux.** `iyi build --target
+  aarch64-linux-gnu` (or `-musl`) writes a static executable from any host,
+  with no C tool: threads, tasks across cores, preemption, the collector and
+  the frames of a panic as on x86-64. `--cross-compile` writes the object and
+  prints the command that links it there. A program that needs a C library is
+  linked on an x86-64 Linux host when `CC` names a compiler for arm64
+  (`CC=aarch64-linux-gnu-gcc`), and by `cc` on arm64 Linux itself, where the
+  compiler now runs too.
 - **A step by instruction shows no value of another frame.** Before its first
   statement a function's arguments are not stored yet, and on macOS and
   Windows its frame is the caller's again at the return: there a `--debug`
@@ -34698,7 +34721,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,209-line library and nothing else. Every other
+  written against iyi's own 38,261-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

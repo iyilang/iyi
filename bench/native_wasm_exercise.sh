@@ -297,8 +297,8 @@ mutation maths 'the smaller of a number and a NaN is the first of the two' body.
   'WasmOp::F32_NE) # the-other-number-for-a-nan' \
   'WasmOp::F32_EQ) # the-other-number-for-a-nan'
 mutation maths 'cases further apart than an i64 counts are taken to be close' body.iyi \
-  '      span = cases[high - 1][0] &- least #' \
-  '      span = (cases[high - 1][0] &- least) \& 15_i64 #'
+  '      span = cases[high - 1][0] &- least' \
+  '      span = (cases[high - 1][0] &- least).abs % 16_i64'
 mutation deep 'a place of no bytes has no address' body.iyi \
   'room(size > 0_i64 ? size : 1_i64, align.to_i64) # a-place-of-no-bytes' \
   'room(size, align.to_i64) # a-place-of-no-bytes'

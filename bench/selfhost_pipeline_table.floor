@@ -1,5 +1,5 @@
 # selfhost pipeline table floor: <root> <defs reached by the body typer> <defs typed with no refusal> <defs lowered with no refusal> <defs the lowering probes>. A count may only rise. Raise with SELFHOST_PIPELINE_RAISE=1 bash bench/lib/selfhost_pipeline.sh.
-hello 1018 1018 826 826
+hello 1019 1019 827 827
 # parse went from 8960 and 7832 with 51f1327d2a: the 422 lines of the parser's second macro scanner, which nothing called, are gone. No def is refused.
-parse 8941 8941 7814 7814
-compile_native 85180 85180 77330 77330
+parse 8942 8942 7815 7815
+compile_native 85181 85181 77331 77331

@@ -1045,6 +1045,10 @@ tuple_class_refused_port() {
 spawn_folded_loop_port() {
   prelude_port spawn_folded_loop "$REPO/bench/fixtures/compile_spawn_folded_loop" main.iyi
 }
+# A name a module defines and imports: the import's def takes what the own one does not.
+import_beside_own_port() {
+  prelude_port import_beside_own "$REPO/bench/fixtures/compile_import_beside_own" main.iyi
+}
 # The variable of a closure is Nil too where a path left it unassigned.
 closure_unassigned_port() {
   prelude_port closure_unassigned "$REPO/bench/fixtures/compile_closure_unassigned" main.iyi
@@ -3230,6 +3234,15 @@ if prelude_shipped spawn_folded_loop "$REPO/bench/fixtures/compile_spawn_folded_
   echo "  compile_spawn_folded_loop: identical stdout ($(tr -d '\r' < "$WORK/out_cr_spawn_folded_loop.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_spawn_folded_loop diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped import_beside_own "$REPO/bench/fixtures/compile_import_beside_own" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_import_beside_own.txt")" = "$(printf 'own s\nbase 3\nblock 5\nclass 1.5, base 6, own s, base true 1\nbase 5\nbase 1\nbase 9')" ] \
+   && import_beside_own_port; then
+  echo "  compile_import_beside_own: identical stdout ($(tr -d '\r' < "$WORK/out_cr_import_beside_own.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_import_beside_own diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6832,6 +6845,11 @@ mutate_compiler_source "a task's loop that no value enters is asked for its type
   '        if cleanup_status(@visitor, loop_node.cond) == -1' \
   '        if false' \
   -- check_port_fn spawn_folded_loop_port
+mutate_compiler_source "a module's own defs of a name hide an import's that takes the call" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    past.empty? ? found : past' \
+  '    found' \
+  -- check_port_fn import_beside_own_port
 mutate_compiler_source "a read that finds a closure's variable unassigned does not give it Nil" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '    if flow && flow.nilable? && (open = @open_reads[key]?)' \

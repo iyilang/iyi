@@ -9624,8 +9624,9 @@ pub class MainVisitor < TypeNodeHost
 
   # iyi: what a call with no receiver finds when the type it is written in has no such def: the
   # defs its file imported by name (`import a/b::{parse}`), then the program's own (hosted
-  # Call#lookup_matches: `lookup_matches_in_type(program)` after the scope).
-  def collect_scope_defs(rec_type : Type, name : String, result : Array(Def), visited : Set(String)) : Nil
+  # Call#lookup_matches: `lookup_matches_in_type(program)` after the scope). *past* is a module whose own defs of the name took
+  # none of the call's arguments: what its file imported comes next.
+  def collect_scope_defs(rec_type : Type, name : String, result : Array(Def), visited : Set(String), past : Type? = nil) : Nil
     # The hosted call lookup walks lexical unit owners before imported and top-level defs.
     lexical : Type? = @current_type
     in_unit = false
@@ -9635,7 +9636,7 @@ pub class MainVisitor < TypeNodeHost
       mod = current.as(ModuleType)
       if mod.iyi_unit
         in_unit = true
-        collect_candidate_defs(mod, name, result, Set(String).new)
+        collect_candidate_defs(mod, name, result, Set(String).new) unless past && past.object_id == mod.object_id
         break unless result.empty?
       end
       if !@program.body_imports.empty? && (table = @program.body_imports[mod.object_id]?) && (imported = table.defs[name]?)
@@ -10444,6 +10445,15 @@ pub class MainVisitor < TypeNodeHost
     if candidates.empty? && call_node.obj.nil?
       collect_scope_defs(rec_type, name, candidates, visited)
       if owner = (candidates.empty? ? nil : @program.def_owner(candidates.first))
+        diagnostic_type = owner
+      end
+    end
+    # A module's own defs of the name and an import's, none of which take the call: hosted tells the import's.
+    if among.nil? && call_node.obj.nil? && (own = candidates.first?) && (unit = @program.def_owner(own)) && unit.is_a?(ModuleType) && unit.iyi_unit
+      imported = [] of Def
+      collect_scope_defs(rec_type, name, imported, Set(String).new, unit)
+      if (owner = imported.empty? ? nil : @program.def_owner(imported.first)) && owner.is_a?(ModuleType) && owner.iyi_unit
+        candidates = imported
         diagnostic_type = owner
       end
     end
@@ -16033,7 +16043,15 @@ pub class MainVisitor < TypeNodeHost
     collect_scope_defs(owner, node.name, scoped, Set(String).new)
     around : Type = @program
     around = @program.def_owner(scoped[0]) || around unless scoped.empty?
-    lookup_call_arms(around, around, node.name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+    found = lookup_call_arms(around, around, node.name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+    return found unless found.empty? && found.error.nil? && around.is_a?(ModuleType) && around.iyi_unit
+    # The module's own defs of the name take none of it: an import's may (hosted Call#lookup_matches walks on to those).
+    scoped.clear
+    collect_scope_defs(owner, node.name, scoped, Set(String).new, around)
+    beyond = scoped.empty? ? nil : @program.def_owner(scoped[0])
+    return found if beyond.nil? || beyond.object_id == around.object_id
+    past = lookup_call_arms(beyond, beyond, node.name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+    past.empty? ? found : past
   end
 
   # The `initialize`s of *type* or, when it writes none, of a module it includes (hosted lookup_defs_with_modules).

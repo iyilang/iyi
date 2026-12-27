@@ -1,0 +1,13 @@
+# With a String for `x` the call would match no more than it does.
+def many(*words : String) : Int32
+  words.size
+end
+
+def run(list : Array(String)) : Nil
+  while x = list.pop?
+    read = -> { many(x, 1) }
+    puts read.call
+  end
+end
+
+run(["a", "b"])

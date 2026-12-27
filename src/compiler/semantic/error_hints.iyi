@@ -41,6 +41,15 @@ pub class AnswerHint < ErrorHint
   end
 end
 
+# *value*, whose type is not *expected*, the one of what it is given to.
+pub class ValueHint < ErrorHint
+  getter value : ASTNode
+  getter expected : Type
+
+  def initialize(@value : ASTNode, @expected : Type)
+  end
+end
+
 # A variable no declaration and no guess gives a type to: *kind* is "instance variable" or "class variable".
 pub class VariableTypeHint < ErrorHint
   getter kind : String

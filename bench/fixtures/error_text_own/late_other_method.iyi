@@ -1,0 +1,8 @@
+def run : Nil
+  x = "s"
+  read = -> { x.upcase }
+  [1].each { |n| x = n }
+  puts read.call
+end
+
+run

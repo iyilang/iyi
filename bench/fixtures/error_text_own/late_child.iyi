@@ -1,0 +1,15 @@
+# The variable's own type is a child of the one that is asked for.
+class Animal
+end
+
+class Cat < Animal
+end
+
+def run(cats : Array(Cat)) : Nil
+  while x = cats.pop?
+    read = -> { y : Animal = x; y.class }
+    puts read.call
+  end
+end
+
+run([Cat.new])

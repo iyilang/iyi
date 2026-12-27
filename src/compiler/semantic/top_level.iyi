@@ -12510,7 +12510,7 @@ pub class TopLevelVisitor < Visitor
           link = LinkAnnotationRecord.from(ann)
           warn_at(ann, "specifying static linking for individual libraries is deprecated") if link.is_static
           warn_at(ann, "using non-named arguments for Link annotations is deprecated") if ann.args.size > 1
-          if link.wasm_import_module && annotated.any? { |other| other.wasm_import_module }
+          if link.wasm_import_module && annotated.any? { |other| !other.wasm_import_module.nil? }
             raise_at(ann, "multiple wasm import modules specified for lib #{lib_type.full_name}")
           end
           annotated << link

@@ -33,8 +33,9 @@ import compiler/ir/verifier::{verify}
 import compiler/ir/opt/pipeline::{OptTier}
 import compiler/native/driver::{link_native_program, elf_program?, pe_program?, native_runtime_text}
 import compiler/native/rt/start_wasm32_text::{start_wasm32_ir}
-import compiler/native/wasm/codegen::{compile_wasm}
-import compiler/native/emit::{to_bytes}
+import compiler/native/wasm/generate::{wasm_object}
+import compiler/native/wasm/link::{WasmLinkOptions, link_wasm}
+import compiler/native/wasm/program::{wasm_program}
 import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
 import compiler/collector_growth::{clear_dead_stack, set_collector_growth}
@@ -266,14 +267,15 @@ module CompileNative
       unless mod.target.architecture == "wasm32" && mod.target.wasi?
         fail("#{input}: the module's target is not wasm32-wasi")
       end
-      runtime = module_of(start_wasm32_ir, "rt/start_wasm32.ir")
-      built = compile_wasm(mod, runtime)
-      if built.is_a?(String)
-        fail("#{input}: #{built.as(String)}")
-      end
-      bytes = built.as(Array(UInt8))
-      File.write(output, String.new(to_bytes(bytes)))
-      print "BUILT #{output} #{bytes.size}\n"
+      objects = wasm_program(mod)
+      fail("#{input}: #{objects}") if objects.is_a?(String)
+      # The entry of a program in IR, and the printf it calls.
+      runtime = wasm_object(module_of(start_wasm32_ir, "rt/start_wasm32.ir"))
+      fail("rt/start_wasm32.ir: #{runtime}") if runtime.is_a?(String)
+      built = link_wasm(objects + [runtime], WasmLinkOptions.new(true))
+      fail("#{input}: #{built}") if built.is_a?(String)
+      File.write(output, String.new(built))
+      print "BUILT #{output} #{built.size}\n"
       return nil
     end
     # The module is built for the target asked for, which is darwin's when none is: IR for another is refused.

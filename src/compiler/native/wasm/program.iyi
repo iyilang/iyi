@@ -41,9 +41,14 @@ private def lacks_runtime?(objects : Array(WasmObject)) : Bool
   objects.any? do |object|
     object.symbols.any? do |symbol|
       symbol.kind == WasmSymbolKind::Function && !symbol.defined? && (symbol.name.starts_with?("__iyi_native_") || symbol.name.starts_with?("__iyi_wasm_")) &&
-        symbol.import_module.nil? && !objects.any? { |other| (at = other.symbol?(symbol.name)) && other.symbols[at].defined? }
+        symbol.import_module.nil? && !objects.any? { |other| defines?(other, symbol.name) }
     end
   end
+end
+
+private def defines?(object : WasmObject, name : String) : Bool
+  at = object.symbol?(name)
+  at ? object.symbols[at].defined? : false
 end
 
 private def runtime_object(name : String, text : String) : WasmObject | String

@@ -89,7 +89,7 @@ hosted_module() {
     output="$out.o"
   fi
   case "$name" in
-    lowglob_cvar_lazy*)
+    lowglob_cvar_lazy* | cvar_tls_start)
       built_in=$("$IYI" env | awk -F= '/^IYI_PATH=/ { print substr($0, index($0, "=") + 1); exit }')
       if [ "$HOST_OS" = windows ]; then path_sep=';'; else path_sep=':'; fi
       IYI_PATH="$REPO_NATIVE/bench/fixtures/lowglob_abi${path_sep}${built_in}" "$IYI" build ${target[@]+"${target[@]}"} --prelude iyi/prelude --emit llvm-ir --no-debug -o "$(native_path "$output")" "$(native_path "$fixture")" > "$log" 2>&1
@@ -114,6 +114,19 @@ hosted_once_check() {
     return 2
   fi
   [ "$result" -eq 1 ]
+}
+
+# A thread-local class variable's first value, where the port parts from hosted on purpose: the comparison of the two
+# modules, function by function, is the one bench/fixtures/lowglob_own/cvar_tls_start.txt holds. Its module-level lines
+# hold whole modules and are left out: the flag they differ by stands in the differing call of @__iyi_main.
+tls_start_check() {
+  "$1" lower "$REPO_NATIVE/bench/fixtures/lowglob_own/cvar_tls_start.iyi" "$WORK_NATIVE/cvar_tls_start.oracle.ll" > "$WORK/tls_start.out" 2> "$WORK/tls_start.err" || {
+    echo 'INVALID: cvar_tls_start did not lower'
+    cat "$WORK/tls_start.err"
+    return 2
+  }
+  tr -d '\r' < "$WORK/tls_start.out" | awk '/^  module-level/ { skip = 1; next } /^  @/ { skip = 0 } !skip && !/^SUMMARY/' > "$WORK/tls_start.txt"
+  tr -d '\r' < "$REPO/bench/fixtures/lowglob_own/cvar_tls_start.txt" | diff - "$WORK/tls_start.txt"
 }
 
 echo
@@ -169,6 +182,14 @@ for fixture in "$REPO"/bench/fixtures/lowglob_*.iyi; do
     diverged=$((diverged + 1))
   fi
 done
+if hosted_module cvar_tls_start "$REPO/bench/fixtures/lowglob_own/cvar_tls_start.iyi" "$WORK/cvar_tls_start" "$WORK/cvar_tls_start.log" &&
+   awk "$CALL_TYPES" "$WORK/cvar_tls_start.ll" > "$WORK/cvar_tls_start.oracle.ll" && tls_start_check "$WORK/port$EXE"; then
+  echo "  cvar_tls_start: the port parts from the hosted module where it is meant to, and nowhere else"
+else
+  echo "  FAIL: cvar_tls_start: not the difference bench/fixtures/lowglob_own/cvar_tls_start.txt holds"
+  cat "$WORK/cvar_tls_start.log"
+  diverged=$((diverged + 1))
+fi
 lazy_host="$WORK/lowglob_cvar_lazy$EXE"
 if [ "$HOST_ID" != darwin-arm64 ]; then
   if ! hosted_module lowglob_cvar_lazy "$REPO/bench/fixtures/lowglob_cvar_lazy.iyi" "$WORK/lazy-runtime" "$WORK/lazy-runtime.log" native; then
@@ -453,6 +474,17 @@ prove_mutation "a subclass's copy of a thread-local class variable is a plain gl
 # declaration) and Sub's copy (lowglob_cvar_lazy_tls). A plain flag tells a second thread its slot is initialised.
 prove_mutation "a thread-local class variable's initialised flag is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \
   "  f.tls = cvar_tls_model(low) if cvar.thread_local" "  f.tls = TlsModel::None" -- lowglob_check || status=1
+# Declared before every read, each thread still computes it: hosted's one call at the declaration runs on one thread.
+tls_start_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/port_m$EXE" "$REPO_NATIVE/bench/selfhost_lower_globals_exercise.iyi" > "$WORK/port_m.build.log" 2>&1; then
+    echo "INVALID PROOF: global-lowering driver did not compile"
+    cat "$WORK/port_m.build.log"
+    return 2
+  fi
+  tls_start_check "$WORK/port_m$EXE"
+}
+prove_mutation "a thread-local class variable declared before its reads starts on the program's first thread alone" "$REPO/src/compiler/lower/class_var.iyi" \
+  "  if st.read || each_thread_initializes?(low, cvar)" "  if st.read" -- tls_start_mutant || status=1
 # A guessed class variable assigned only in a def is nilable (Late's `@@x`), so it needs no initializer.
 prove_mutation "a class variable guessed only in a def is not nilable" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "      var.var_type = program.type_merge(var.type, program.nil_type) unless og.class_outside.includes?(name)" \

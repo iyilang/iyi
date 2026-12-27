@@ -297,7 +297,7 @@ body_prove prove_mutation "a variable no branch rebinds keeps its type from befo
   "      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
   "      elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "an assignment in a branch rebinds its variable" "$MAIN_VISITOR" \
-  "      note_rebind(v.name)
+  "      note_write(v.name)
       handler_assign(v.name, val_type)" \
   "      nil
       handler_assign(v.name, val_type)" -- typed_fixture_at_floor "$union_fixture" || status=1
@@ -319,6 +319,6 @@ body_prove prove_mutation "a variable one branch's filter left no type keeps its
 # ucol_untyped: an assignment whose value has no type still rebinds `t`, so the outer `if` folds the union as hosted.
 body_prove prove_mutation "an assignment of a value with no type rebinds its variable" "$MAIN_VISITOR" \
   "    @untyped_locals[name] = leaf_call_below?(value) ? LEAF_CALL_REASON : \"the value of '#{name}' cannot be typed\"
-    note_rebind(name)" \
+    note_write(name)" \
   "    @untyped_locals[name] = leaf_call_below?(value) ? LEAF_CALL_REASON : \"the value of '#{name}' cannot be typed\"" -- typed_fixture_at_floor "$union_fixture" || status=1
 bodies_verdict

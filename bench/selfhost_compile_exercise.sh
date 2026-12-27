@@ -1285,6 +1285,28 @@ constant_cycle_port() {
     fi
   done
 }
+# What a turn of a `while` leaves in a local first bound in it is there in the next turn. The shipped compiler types a read of
+# it without that and reads the wrong memory, so the port is held to what it answers with each local declared before its loop,
+# and where the local is another one by the text, or a `next` leaves the turn, to the written answer.
+kept_turns_port() {
+  local fixtures="$REPO/bench/fixtures/compile_kept_turns" name
+  mkdir -p "$WORK/kept_turns"
+  awk '{ if ($0 == "  k = 0") print "  late = nil"; print }' "$fixtures/main.iyi" > "$WORK/kept_turns/declared.iyi"
+  prelude_shipped kept_turns "$WORK/kept_turns" declared.iyi || { set_why "the shipped compiler does not build or run the declared form"; return 1; }
+  prelude_port kept_turns "$fixtures" main.iyi || return 1
+  for name in by_text drawn_139 drawn_1724; do
+    cp "$fixtures/$name.txt" "$WORK/out_cr_kept_$name.txt"
+    prelude_port "kept_$name" "$fixtures" "$name.iyi" || return 1
+  done
+  # The shipped compiler's wrong answer, beside the right one: when it mends this, the two need no telling apart.
+  prelude_shipped kept_apart "$fixtures" hosted_apart.iyi || return 1
+  printf '(String | Nil)\n(String | Nil)\n' | cmp -s - "$WORK/out_cr_kept_apart.txt" || {
+    printf '%s\n' "the shipped compiler no longer answers (String | Nil) for hosted_apart.iyi: $(cat "$WORK/out_cr_kept_apart.txt")" > "$WORK/why"
+    return 1
+  }
+  printf '(Int32 | String | Nil)\n(Int32 | String | Nil)\n' > "$WORK/out_cr_kept_apart.txt"
+  prelude_port kept_apart "$fixtures" hosted_apart.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -2677,6 +2699,13 @@ if nil_answer_apart_port; then
   echo "  compile_nil_answer/hosted_apart: the port answers nil where the shipped build takes what the def ends in"
 else
   echo "  FAIL: compile_nil_answer/hosted_apart: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if kept_turns_port; then
+  echo "  compile_kept_turns: the port's stdout is the shipped build's with the locals declared before their loops ($(tr -d '\r' < "$WORK/out_iyi_kept_turns.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_kept_turns: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6827,6 +6856,61 @@ mutate_compiler_source "a block a list keeps is held to be gone" \
   '    @kept = true if it?(node) || node.is_a?(Primitive)' \
   '    @kept = true if it?(node)' \
   -- check_port_fn passing_blocks_port
+mutate_compiler_source "a turn of a while forgets what the one before left in a local first bound in it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if kept_for_next_turn?(node, name, end_t, turns_mark)' \
+  '          if false' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "what a next leaves in a local first bound in a while is forgotten" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return body_end if next_states.empty?' \
+  '    return body_end' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a loop typed again asks again what its turns keep" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if (kept = @kept_turns[loop]?) && kept.includes?(name)' \
+  '    if false' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a break leaves a loop without what the last turn left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if !all_have && !before_cond_vars.has_key?(name) && ' \
+  'if false && ' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a local no turn gets to has no type behind the loop" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    unset.each do |name|' \
+  '    ([] of String).each do |name|' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a block's own local is the one the last turn left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      block_context = @vars.written' \
+  '      block_context = @vars.dup' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a kept block's own local is the one the last turn left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                @vars = @vars.written' \
+  '                @vars = @vars.dup' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a local a turn has written stays the last turn's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @vars.wrote(name)' \
+  '' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "what an inner loop writes stays the last turn's behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    after_while.release(body_vars)' \
+  '' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "what a branch writes stays the last turn's in the other" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @vars.release(before.vars)' \
+  '' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a copy of the locals forgets what is the last turn's alone" \
+  "$REPO/src/compiler/semantic/local_table.iyi" \
+  'LocalTable.new(@names, @types, @bits, @places, @unset, @kept)' \
+  'LocalTable.new(@names, @types, @bits, @places, @unset, nil)' \
+  -- check_port_fn kept_turns_port
 mutate_compiler_source "a closure's read of a late nil is told as any" \
   "$REPO/src/compiler/semantic/error_report.iyi" \
   '      return "#{lead}#{late_sentence(node)}" if late_member?(node, "Nil")' \

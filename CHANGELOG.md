@@ -10,6 +10,11 @@
   on an M5 Max (self-hosted): a loop appending to an array now takes 21% fewer
   cycles, and `map`/`select` loops over 100,000 numbers 32% less time
   (@jwaldrip).
+- **A loop counter's product with sums on it is a counter of its own in
+  `--release`.** `i &* k &- b &+ c`, with `i` stepping by a constant and
+  `k`, `b` and `c` the same every turn, now steps by `step &* k` instead of
+  multiplying each turn. A loop of divisions of such a value runs 9% fewer
+  instructions and 20% fewer cycles (self-hosted, M5) (@jwaldrip).
 - **A loop that reads and writes one array element computes its address once,
   inside each access, on AArch64.** A getelementptr folded into its load or
   store only when one instruction read it, so `values[i] &+ 1` kept a

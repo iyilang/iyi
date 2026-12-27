@@ -1,0 +1,73 @@
+; iyi-ir 1
+source_filename = "keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare void @print(i32)
+define external void @power_of_two(i32 %n, ptr %out) {
+entry:
+  br label %head
+head:
+  %iv = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %iv, %n
+  br i1 %more, label %body, label %done
+body:
+  %scaled = mul i32 %iv, 8
+  %first = add i32 %scaled, %n
+  %second = add i32 %first, 5
+  store i32 %second, ptr %out, align 4
+  %next = add i32 %iv, 1
+  br label %head
+done:
+  ret void
+}
+define external void @calls(i32 %n) {
+entry:
+  br label %head
+head:
+  %iv = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %iv, %n
+  br i1 %more, label %body, label %done
+body:
+  %scaled = mul i32 %iv, 7
+  %first = add i32 %scaled, %n
+  %second = add i32 %first, 5
+  call void (i32) @print(i32 %second)
+  %next = add i32 %iv, 1
+  br label %head
+done:
+  ret void
+}
+define external void @changing_factor(i32 %n, ptr %factor, ptr %out) {
+entry:
+  br label %head
+head:
+  %iv = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %iv, %n
+  br i1 %more, label %body, label %done
+body:
+  %k = load i32, ptr %factor, align 4
+  %scaled = mul i32 %iv, %k
+  %first = add i32 %scaled, %n
+  %second = add i32 %first, 5
+  store i32 %second, ptr %out, align 4
+  %next = add i32 %iv, 1
+  br label %head
+done:
+  ret void
+}
+define external void @one_sum(i32 %n, i32 %k, ptr %out) {
+entry:
+  br label %head
+head:
+  %iv = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %iv, %n
+  br i1 %more, label %body, label %done
+body:
+  %scaled = mul i32 %iv, %k
+  %first = add i32 %scaled, %n
+  store i32 %first, ptr %out, align 4
+  %next = add i32 %iv, 1
+  br label %head
+done:
+  ret void
+}

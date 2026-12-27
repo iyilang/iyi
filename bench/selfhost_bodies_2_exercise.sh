@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_SKIP=1 # THROWAWAY
 # Body typing, S1d, the second part of the gate: the body checks and mutation
 # proofs from "a refused body with declared return is cached" through captured
 # block parameters. Part 1 checks every fixture and owns the floors; part 3

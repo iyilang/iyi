@@ -55,7 +55,7 @@ bench/std_lazy_exercise.iyi	passes
 bench/std_levenshtein_exercise.iyi	passes
 bench/std_log_exercise.iyi	passes
 bench/std_mail_exercise.iyi	passes
-bench/std_math_exercise.iyi	passes
+bench/std_math_exercise.iyi	passes	without the generated math oracle and inputs
 bench/std_mime_exercise.iyi	passes
 bench/std_mlkem_exercise.iyi	passes
 bench/std_mutex_exercise.iyi	passes

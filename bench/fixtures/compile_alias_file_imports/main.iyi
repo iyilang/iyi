@@ -1,7 +1,7 @@
 import std/slice::{Bytes}
 import lib/value::{Value, values}
 
-# A recursive alias stays an alias inside `Array(Value)`, so the argument of `Array#==` is restricted by the alias's value
+# A recursive alias stays an alias inside `Array(Value)`, so an argument written `Array(T)` is restricted by the alias's value
 # read where the alias was written: the `Bytes` of the file that imported it (hosted types.cr:3209-3214), whichever file
 # names the alias and whatever scope it is met from.
 alias Local = Nil | String | Int32 | Bytes | Array(Local)
@@ -14,10 +14,20 @@ def local : Array(Local)
   all
 end
 
-puts values == ["a", 1, nil]
-puts local == ["a", 1, nil]
-puts values == ["a", 2, nil]
-puts local == ["a"]
-puts ["a", 1, nil] == values
-puts values == values
-puts local == local
+class ::Array(T)
+  def alike?(other : Array(T)) : Bool
+    self == other
+  end
+
+  def alike?(other : Object) : Bool
+    false
+  end
+end
+
+puts values.alike?(["a", 1, nil])
+puts local.alike?(["a", 1, nil])
+puts values.alike?(["a", 2, nil])
+puts local.alike?(["a"])
+puts ["a", 1, nil].alike?(values)
+puts values.alike?(values)
+puts local.alike?(local)

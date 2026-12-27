@@ -5,6 +5,7 @@ import compiler/syntax/ast::{ASTNode, Alias, And, Arg, ArrayLiteral, Assign, Blo
 import compiler/syntax/transformer::{SourceTransformer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/target_flags::{MacroTargetFlags}
+import compiler/macros/type_facts::{MacroTypeFacts}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner}
 import std/digest
@@ -47,11 +48,9 @@ pub class NormalizerProgram
   # program a `run` names (macros/engine.iyi `adopt`). Nil: refused by name.
   property macro_confinement : MacroConfinement? = nil
   property macro_runner : MacroRunner? = nil
-  # Whether the program's own `types` table has a name, for `@top_level.has_constant?`
-  # in an inline macro (hosted interpreter.cr 739-740 and methods.cr 2758-2760: a
-  # TypeNode of the program, answered from `program.types`). Nil when no semantic
-  # program is behind this normalizer, and `@top_level` then answers nothing.
-  property top_level_names : Proc(String, Bool)? = nil
+  # What the program's own TypeNode answers, for `@top_level` in an inline macro (hosted interpreter.cr 739-740). Nil
+  # when no semantic program is behind this normalizer, and `@top_level` then answers nothing.
+  property program_facts : Proc(MacroTypeFacts)? = nil
   @temp_vars : Hash(String, Int32)
   @flags : Array(String)
   @host_flags : Array(String)? = nil
@@ -76,14 +75,16 @@ pub class NormalizerProgram
     @host_flags = flags
   end
 
-  # Flags the program was built with, read the way the hosted program's
-  # `has_flag?` reads them. The port starts with none; a driver sets the ones
-  # its fixtures need.
+  # A flag of the program's beside `macro_flags`, for a driver that analyses without a target.
   def set_flag(name : String) : Nil
     @flags << name
   end
 
+  # Hosted `Program#has_flag?`: whether the program is built with *name*, the target's flags and each `-D` among them.
   def has_flag?(name : String) : Bool
+    if (built_with = @macro_flags) && built_with.any? { |flag| flag == name }
+      return true
+    end
     @flags.any? { |flag| flag == name }
   end
 

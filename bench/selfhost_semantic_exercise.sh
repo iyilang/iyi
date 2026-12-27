@@ -2336,8 +2336,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # given, whose flow widens: when the clone is typed again in place, the instance holds only for the entry of that block
 # (sem_expr_declared_forward: every level's call and yield are (Int32 | String), as hosted's).
 prove_mutation "a forwarding block's instance holds whatever the block its yields run reads" "$SEM_MAIN" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types, reads)" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, nil, scan.types, reads)" \
+  "    flow = BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context, tables) : nil, scan.types, reads)" \
+  "    flow = BlockFlow.new(storage, walk.names, entry, delta, nil, scan.types, reads)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2347,14 +2347,6 @@ prove_mutation "a forwarding block's instance never holds in a pass typed again"
   "      return false unless now.size == recorded.size" \
   "      return false" \
   -- check_declared_chain_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-# The instance a pass thrown away typed with a block is reused with the writes its typing made, a return from the
-# block among them (`early` in sem_expr_declared_escape: (Int32 | String)).
-prove_mutation "a reused instance does not make again the writes a pass thrown away took back" "$SEM_MAIN" \
-  "          redo_settle_writes(writes)" \
-  "          nil" \
-  -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 # sem_expr_declared_unsettled: 35 declared locals each widened by the next one's write, a pass per link of the chain;

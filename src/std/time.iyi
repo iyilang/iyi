@@ -129,6 +129,7 @@ module std/time
 
 import std/traits::{Comparable}
 import std/env::{ENV}
+import std/lazy::{Lazy}
 import std/list::{List}
 
 # A day of the week, Monday 1 to Sunday 7 as ISO 8601 counts them.
@@ -978,7 +979,8 @@ pub class Location
 
   UTC = Location.new("UTC", [Zone.new("UTC", 0, false)], [] of Int64, [] of Int32, nil)
 
-  @@local : Location? = nil
+  @[UnsafeReach("built whole in the shared heap by its first reader (std/lazy), kept once and marked; read only after the mark; then only read")]
+  @@local = Lazy(Location).new
 
   # An offset of *offset* seconds east of UTC and nothing else, named as
   # the offset is written: `+05:30`. Less than a day either way.
@@ -1106,12 +1108,7 @@ pub class Location
 
   # The machine's zone; see the type's comment for where it comes from.
   def self.local : Location
-    if cached = @@local
-      return cached
-    end
-    found = read_local
-    @@local = found
-    found
+    @@local.get { read_local }
   end
 
   private def self.read_local : Location

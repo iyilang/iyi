@@ -9,8 +9,10 @@ Exit 0 when nothing differs, 1 when any build's output or status differs from th
 import concurrent.futures
 import hashlib
 import os
+import signal
 import subprocess
 import sys
+import time
 
 TARGET = []  # set from --target: the triple the port's tool builds for (its default is aarch64-apple-darwin everywhere)
 SUFFIX = ""  # ".exe" on Windows
@@ -27,10 +29,49 @@ TIER_FLAGS = {"default": [], "O0": ["-O0"], "release": ["--release"]}
 # runner has: three Windows shards with this gate lost their runner and every log. A program here needs under 300 MB.
 MEMORY_LIMIT = 2 << 30
 JOB = None
+# It may start threads without end as well, and then no process of the runner starts another: "Cannot fork" ended two gates of
+# the other lane (run 51834756164, Linux shard 7), which a runner's root is not held from by RLIMIT_NPROC. A program here has
+# a few threads for each core. It is given this many, its children's among them, and is ended when it is seen with more.
+CROWD_LIMIT = 1000
+
+
+def crowd(process):
+    """How many threads PROCESS and the processes it started have: Linux by session, Windows the process's own."""
+    count = 0
+    if sys.platform == "linux":
+        for pid in os.listdir("/proc"):
+            if pid.isdigit():
+                try:
+                    with open(f"/proc/{pid}/stat") as stat:
+                        fields = stat.read().rpartition(")")[2].split()
+                except OSError:
+                    continue
+                if int(fields[3]) == process.pid:  # its session
+                    count += int(fields[17])
+    elif os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class Entry(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("thread", wintypes.DWORD),
+                        ("owner", wintypes.DWORD), ("base", wintypes.LONG), ("delta", wintypes.LONG), ("flags", wintypes.DWORD)]
+
+        k = ctypes.WinDLL("kernel32")
+        k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k.Thread32First.argtypes = k.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        snapshot = k.CreateToolhelp32Snapshot(4, 0)  # TH32CS_SNAPTHREAD
+        entry = Entry(size=ctypes.sizeof(Entry))
+        more = k.Thread32First(snapshot, ctypes.byref(entry))
+        while more:
+            count += entry.owner == process.pid
+            more = k.Thread32Next(snapshot, ctypes.byref(entry))
+        k.CloseHandle(snapshot)
+    return count
 
 
 def memory_job():
-    """A Windows job object that lets no process in it commit more than MEMORY_LIMIT."""
+    """A Windows job object that lets no process in it commit more than MEMORY_LIMIT, nor start more than CROWD_LIMIT."""
     import ctypes
     from ctypes import wintypes
 
@@ -52,7 +93,8 @@ def memory_job():
     k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     job = k.CreateJobObjectW(None, None)
     limits = Extended()
-    limits.Basic.LimitFlags = 0x100  # JOB_OBJECT_LIMIT_PROCESS_MEMORY
+    limits.Basic.LimitFlags = 0x100 | 0x8  # JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+    limits.Basic.ActiveProcessLimit = CROWD_LIMIT
     limits.ProcessMemoryLimit = MEMORY_LIMIT
     if not job or not k.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
         raise ctypes.WinError(ctypes.get_last_error())
@@ -65,19 +107,29 @@ def memory_job():
 
 
 def run(path, limit):
+    """What a program prints, says first on stderr and ends with; a word for it when it is ended instead, None when it cannot run."""
     try:
         process = subprocess.Popen([path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                   cwd=os.path.dirname(path))
+                                   cwd=os.path.dirname(path), start_new_session=os.name != "nt")
     except OSError:
         return None
     with process:
         if JOB:
             JOB(process)
-        try:
-            out, err = process.communicate(timeout=limit)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            return None
+        end = time.monotonic() + limit
+        while True:
+            try:
+                out, err = process.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                late = time.monotonic() >= end
+                threads = 0 if late else crowd(process)
+                if late or threads > CROWD_LIMIT:
+                    if os.name == "nt":
+                        process.kill()
+                    else:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    return "did not finish" if late else f"had {threads} threads"
     err = err.decode("utf-8", "replace").splitlines()
     return out, (err[0] if err else ""), process.returncode
 
@@ -102,8 +154,8 @@ def process(task):
     if built.returncode != 0 or not os.path.exists(ref_exe):
         return [("set-aside", program, "hosted refuses")]
     reference = run(ref_exe, 20)
-    again = run(ref_exe, 20) if reference is not None else None
-    if reference is None or again != reference:
+    again = run(ref_exe, 20) if isinstance(reference, tuple) else None
+    if again is None or again != reference:
         os.remove(ref_exe)
         return [("set-aside", program, "hosted program does not finish or does not repeat itself")]
     for tier in tiers:
@@ -125,7 +177,7 @@ def process(task):
             continue
         got = run(exe, 20)
         if got != reference:
-            detail = "did not finish" if got is None else (
+            detail = (got or "cannot be run") if not isinstance(got, tuple) else (
                 f"status {got[2]} (hosted {reference[2]}), stderr {got[1]!r} (hosted {reference[1]!r}), "
                 f"stdout {'equal' if got[0] == reference[0] else 'differs'}")
             rows.append(("differs", program, f"[{tier}] {detail}"))

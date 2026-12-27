@@ -26,7 +26,7 @@ module compiler/semantic/abstract_def_checker
 
 import compiler/foundation/errors::{raise}
 import compiler/semantic/error_sites::{raise_at, raise_at_place}
-import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, NamedArgument, Path, ProcNotation, Self, Union}
+import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, NamedArgument, Path, ProcNotation, Union}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{ClassType, GenericClassType, GenericModuleType, MetaclassType, ImplScope, ModuleType, NamedType, SemanticProgram, TopLevelVisitor, TraitType, Type, TypeHook, TypeParameterType, UnionType}
 import compiler/semantic/top_level::{hosted_module?}
@@ -216,13 +216,11 @@ pub class AbstractDefChecker
   end
 
   # The abstract def as *target* reads it: a generic base's parameters replaced by what
-  # the target's instance of it gives them, and `self` in an abstract class as that
-  # class (a trait's `self` is the implementer, which the impl comparison reads). Nil
-  # when a parameter's argument is not one this pass writes back as a type.
+  # the target's instance of it gives them (`self` is the comparison's to read). What a replaced restriction said is kept for
+  # the comparison (TopLevelVisitor#impl_written). Nil when a parameter's argument is not one this pass writes back as a type.
   def method_for(target : ModuleType, base : ModuleType, method : Def) : Def?
     instance = base_nodes(target, base)
-    return method if instance.nil? && base.is_a?(TraitType)
-    return method if instance.nil? && !mentions_self?(method)
+    return method if instance.nil?
     copy = method.clone
     ok = true
     copy.args.each do |arg|
@@ -230,16 +228,13 @@ pub class AbstractDefChecker
         replaced = replace_restriction(restriction, base, instance)
         if replaced.nil?
           ok = false
-        else
+        elsif replaced.object_id != restriction.object_id
+          @top_level.impl_written[replaced] = restriction
           arg.restriction = replaced
         end
       end
     end
     ok ? copy : nil
-  end
-
-  def mentions_self?(method : Def) : Bool
-    method.args.any? { |arg| (r = arg.restriction) ? r.to_s.includes?("self") : false }
   end
 
   # What *target* gives the parameters of the generic *base*, each as the restriction that names it: the argument a class
@@ -357,11 +352,6 @@ pub class AbstractDefChecker
   end
 
   def replace_restriction(node : ASTNode, base : ModuleType, instance : Hash(String, ASTNode)?) : ASTNode?
-    if node.is_a?(Self)
-      return node if base.is_a?(TraitType)
-      return nil unless base.generic_type_vars.nil?
-      return type_node(base)
-    end
     if node.is_a?(Path)
       path = node.as(Path)
       if inst = instance

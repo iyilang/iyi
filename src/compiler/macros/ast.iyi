@@ -84,6 +84,8 @@ pub class TypeNode < ASTNode
   property facts : MacroTypeFacts? = nil
   # Per type argument, the facts `[]` gives the member's node; empty when none were supplied.
   property member_facts : Array(MacroTypeFacts) = [] of MacroTypeFacts
+  # The instance an alias stands for, as code: the program that is asked for the name holds its generic alone.
+  property written : ASTNode? = nil
 
   def initialize(@name : String, @type_args : Array(String) = [] of String, @sized : Bool = false)
   end

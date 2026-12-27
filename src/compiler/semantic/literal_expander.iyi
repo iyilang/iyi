@@ -1077,10 +1077,10 @@ pub class LiteralExpander < Transformer
   # at its end, after `_select_action`, as the hosted select_action_name does.
   def select_action_name(name : String) : String
     if name.ends_with?("!")
-      return name[0, name.size - 1] + "_select_action!"
+      return name[0, name.bytesize - 1] + "_select_action!"
     end
     if name.ends_with?("?")
-      return name[0, name.size - 1] + "_select_action?"
+      return name[0, name.bytesize - 1] + "_select_action?"
     end
     name + "_select_action"
   end

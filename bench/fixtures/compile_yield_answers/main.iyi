@@ -222,3 +222,39 @@ end
 
 through_a_block { |b| b }
 puts kept_of
+
+# A `return` in a block that reads nothing of the loop it stands in: the loop is typed again, for `v`, and the block is not.
+def left_by_block(k : Int32)
+  v = "x"
+  i = 0
+  while i < 1
+    i += 1
+    [4].each { |b| return b if k < 1 }
+    v = 7_u32
+  end
+  v
+end
+
+def left_by_inner_block(k : Int32)
+  v = nil
+  w = 'c'
+  [1, 2].each do |a|
+    [2.5].each { |b| [k].each { |c| return {a, b} if c < 1 } }
+    v = w
+    w = "s" if k > 1
+  end
+  v
+end
+
+def left_bare(k : Int32)
+  v = "x"
+  2.times do
+    [4].each { |b| return if k < b }
+    v = 7_u32
+  end
+  v
+end
+
+puts typeof(left_by_block(0)), left_by_block(0), left_by_block(2)
+puts typeof(left_by_inner_block(0)), left_by_inner_block(0), left_by_inner_block(1), left_by_inner_block(2)
+puts typeof(left_bare(0)), left_bare(0).nil?, left_bare(5)

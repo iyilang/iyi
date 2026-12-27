@@ -12,6 +12,7 @@ import argparse
 import fnmatch
 import json
 import os
+import pathlib
 import re
 import shutil
 import statistics
@@ -21,7 +22,14 @@ import tempfile
 import threading
 import queue
 import time
+import urllib.parse
 
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+# As VS Code writes a file's URI: the drive in lower case and its colon escaped, and more letters escaped than need be.
+CODE = False
+# Lines end in CR LF, on the disk and in the buffers.
+CRLF = False
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURES = os.path.join(HERE, "fixtures", "lsp")
 # Requests at a place, and what they take beside it.
@@ -30,6 +38,29 @@ PLACED = ["hover", "definition", "typeDefinition", "implementation", "documentHi
 WHOLE = ["documentSymbol", "foldingRange", "semanticTokens/full", "documentLink", "codeLens", "formatting", "inlayHint",
          "codeAction", "diagnostic"]
 NAME = re.compile(r"@{0,2}[^\W\d]\w*[?!]?")
+
+
+def uri_of(path):
+    """The URI an editor sends for *path*."""
+    path = os.path.abspath(path).replace("\\", "/") if WINDOWS else os.path.abspath(path)
+    if CODE:
+        path = path[0].lower() + path[1:] if WINDOWS else path
+        return "file://" + ("/" if WINDOWS else "") + urllib.parse.quote(path, safe="/")
+    return pathlib.Path(path).as_uri()
+
+
+def path_of(uri):
+    path = urllib.parse.unquote(uri.removeprefix("file://"))
+    return path[1:] if re.match(r"/[A-Za-z]:", path) else path
+
+
+def spellings(root):
+    """The ways an answer writes the workspace's directory, the longest first."""
+    posix = root.replace("\\", "/") if WINDOWS else root
+    found = {root, posix, posix[0].lower() + posix[1:], root[0].lower() + root[1:]}
+    for one in (pathlib.Path(root).as_uri(), uri_of(root)):
+        found.add(one.removeprefix("file://"))
+    return sorted(found, key=len, reverse=True)
 
 
 class Server:
@@ -43,7 +74,7 @@ class Server:
         threading.Thread(target=self.listen, daemon=True).start()
         self.root = root
         self.hello = self.ask("initialize", {
-            "processId": os.getpid(), "rootUri": "file://" + root,
+            "processId": os.getpid(), "rootUri": uri_of(root),
             "capabilities": {"workspace": {"didChangeWatchedFiles": {"dynamicRegistration": True}},
                              "textDocument": {"completion": {"completionItem": {"snippetSupport": True}}}}})
         self.tell("initialized", {})
@@ -117,12 +148,16 @@ class Server:
 
 def plain(answer, root):
     """*answer* as data two servers can be compared by."""
-    return shaped(json.loads(LIBRARY.sub("/LIBRARY/", json.dumps(answer))), root)
+    return shaped(json.loads(LIBRARY.sub("/LIBRARY/", json.dumps(answer))), spellings(root))
 
 
 # Each server reads the library beside its own executable.
 TEMPORARY = re.compile(r"__temp_\d+")
-LIBRARY = re.compile(r"/[^\" :]*/share/iyi/src/")
+LIBRARY = re.compile(r"(?:/?[A-Za-z](?::|%3A))?[\\/]+[^\" :]*[\\/]+share[\\/]+iyi[\\/]+src[\\/]+")
+
+
+# The answers that point at the name of a def or of its call.
+NAMED = ("references", "rename", "documentHighlight", "prepareCallHierarchy", "callHierarchy/incomingCalls", "callHierarchy/outgoingCalls")
 
 
 def shaped(answer, root):
@@ -131,7 +166,7 @@ def shaped(answer, root):
         for key, value in answer.items():
             if key in ("resultId", "data") and key != "error" and not isinstance(value, list):
                 continue
-            kept[key.replace(root, "ROOT") if isinstance(key, str) else key] = shaped(value, root)
+            kept[rooted(key, root)] = shaped(value, root)
         if "error" in kept:
             return {"error": kept["error"].get("code"), "message": kept["error"].get("message")}
         return kept
@@ -142,8 +177,42 @@ def shaped(answer, root):
             return [seen[key] for key in sorted(seen)]
         return items
     if isinstance(answer, str):
-        return TEMPORARY.sub("__temp_", answer.replace(root, "ROOT"))
+        return TEMPORARY.sub("__temp_", rooted(answer, root))
     return answer
+
+
+def rooted(text, roots):
+    for one in roots:
+        text = text.replace(one, "ROOT")
+    return text
+
+
+def utf16(text, start, end):
+    return text.encode("utf-16-le")[start * 2:end * 2].decode("utf-16-le", "ignore")
+
+
+def at_names(answer, path):
+    """Hosted's *answer* about a file with a def it shows at the `def` keyword shown at the name it has there, and a setter's name at
+    a call without the `=` it is not written with: hosted takes the def that fills a default in, or a splat, as written at
+    the keyword, and its rename writes there."""
+    if isinstance(answer, list):
+        return [at_names(item, path) for item in answer]
+    if not isinstance(answer, dict):
+        return answer
+    path = answer.get("uri", path)
+    kept = {key: at_names(value, key if key.startswith("file:") else path) for key, value in answer.items()}
+    key = "selectionRange" if "selectionRange" in kept else "range"
+    if path and isinstance(kept.get(key), dict) and kept[key]["start"]["line"] == kept[key]["end"]["line"]:
+        with open(path_of(path) if path.startswith("file:") else path, encoding="utf-8") as source:
+            line = (source.read().split("\n") + [""] * (kept[key]["start"]["line"] + 1))[kept[key]["start"]["line"]]
+        start, end = kept[key]["start"]["character"], kept[key]["end"]["character"]
+        met = re.match(r"def (self\.)?(?=\w)", utf16(line, start, len(line) * 2))
+        if met and utf16(line, start + met.end(), len(line) * 2).startswith(kept.get("name", "")):
+            start, end = start + met.end(), end + met.end()
+        if re.fullmatch(r"\w+[ =]", utf16(line, start, end)) and re.match(r" ?=", utf16(line, end - 1, len(line) * 2)):
+            end -= 1
+        kept[key] = {"start": {"line": kept[key]["start"]["line"], "character": start}, "end": {"line": kept[key]["end"]["line"], "character": end}}
+    return kept
 
 
 def places(text):
@@ -192,18 +261,23 @@ def ranges(selection):
 def offers_more(request, hosted, port):
     """Whether the port says all hosted does and more: hosted offers no name of the module where nothing has a type, and
     leaves out the declaration of a def with a block and the place of a `{% for %}`; where it says nothing of a place, it did
-    not find the program's type for it."""
-    if request in ("hover", "definition", "typeDefinition"):
+    not find the program's type for it; and it misses the calls in what is typed as something else than is written: a
+    `case`, an `||`, an interpolation, a list, what a macro is called with."""
+    if request in ("hover", "definition", "typeDefinition", "prepareRename", "prepareCallHierarchy"):
         return hosted is None
     if request == "completion":
         hosted, port = (hosted or {}).get("items"), (port or {}).get("items")
     elif request == "rename":
         # Hosted's worker is replaced as its memory grows, and the last program of a buffer another file broke goes with it.
+        if "nothing renameable" in str(hosted.get("message")):
+            return True
         hosted, port = [[(file, edit) for file, edits in one.get("changes", {}).items() for edit in edits] for one in (hosted, port)]
         return bool(hosted) and all(item in port for item in hosted)
     elif request == "selectionRange":
         hosted, port = ranges(hosted[0]), ranges(port[0])
-    elif request not in ("references", "callHierarchy/outgoingCalls"):
+    elif request == "callHierarchy/incomingCalls":
+        hosted, port = [[(one["from"], place) for one in calls or [] for place in one["fromRanges"]] for calls in (hosted, port)]
+    elif request not in ("references", "documentHighlight", "callHierarchy/outgoingCalls"):
         return False
     return bool(port) and all(item in port for item in hosted or [])
 
@@ -213,7 +287,8 @@ class Report:
         self.root, self.rows, self.differences = root, {}, []
 
     def met(self, request, name, hosted, port, times):
-        one, other = plain(hosted, self.root), plain(port, self.root)
+        named = request in NAMED and hosted and "error" not in hosted
+        one, other = plain(at_names(hosted, os.path.join(self.root, name.split(":")[0])) if named else hosted, self.root), plain(port, self.root)
         row = self.rows.setdefault(request, {"asked": 0, "more": 0, "differ": 0, "hosted": [], "port": []})
         row["asked"] += 1
         row["hosted"].append(times[0])
@@ -236,9 +311,9 @@ def both(servers, request, asked):
 
 def sweep(servers, report, root, files, wanted):
     for name in files:
-        with open(os.path.join(root, name), encoding="utf-8") as source:
+        with open(os.path.join(root, name), encoding="utf-8", newline="") as source:
             text = source.read()
-        uri = "file://" + os.path.join(root, name)
+        uri = uri_of(os.path.join(root, name))
         opened, times = [], []
         for server in servers:
             began = time.monotonic()
@@ -280,7 +355,7 @@ def texts(servers, report, files):
     for path in files:
         with open(path, encoding="utf-8", errors="replace") as source:
             text = source.read()
-        uri = "file://" + os.path.abspath(path)
+        uri = uri_of(path)
         for request in ("documentSymbol", "foldingRange", "semanticTokens/full", "codeLens", "formatting"):
             answers, times = both(servers, "textDocument/" + request, whole(request, uri, text))
             report.met(request, path, *answers, times)
@@ -301,11 +376,18 @@ def session(servers, report, root, path):
     name = os.path.basename(path)
     with open(path, encoding="utf-8") as source:
         steps = [json.loads(line) for line in source if line.strip()]
+    if CRLF:
+        for step in steps:
+            for key in ("text", "mark"):
+                if key in step:
+                    step[key] = step[key].replace("\n", "\r\n")
+            if "edit" in step:
+                step["edit"] = [text.replace("\n", "\r\n") for text in step["edit"]]
     for number, step in enumerate(steps, 1):
         label = f"{name}:{number}"
         if "ask" in step:
             file = step["file"]
-            uri = "file://" + os.path.join(root, file)
+            uri = uri_of(os.path.join(root, file))
             text = texts[file]
             at = text.index(step["mark"]) + step.get("after", 0)
             before = text[:at]
@@ -319,9 +401,9 @@ def session(servers, report, root, path):
             report.met(step["ask"], label, *answers, times)
             continue
         file = step.get("open") or step["file"]
-        uri = "file://" + os.path.join(root, file)
+        uri = uri_of(os.path.join(root, file))
         if "open" in step:
-            with open(os.path.join(root, file), encoding="utf-8") as source:
+            with open(os.path.join(root, file), encoding="utf-8", newline="") as source:
                 texts[file] = step.get("text") or source.read()
         else:
             assert step["edit"][0] in texts[file], (label, step["edit"][0])
@@ -347,14 +429,31 @@ def main():
     parser.add_argument("--no-sessions", action="store_true")
     parser.add_argument("--floor", default=os.path.join(HERE, "selfhost_lsp.floor"))
     parser.add_argument("-v", action="store_true")
+    parser.add_argument("--code", action="store_true", help="write every URI as VS Code does")
+    parser.add_argument("--crlf", action="store_true", help="end every line in CR LF")
+    parser.add_argument("--root", default="ws", help="the name of the workspace's directory")
     chosen = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="iyi-lsp-") as scratch:
-        root = os.path.join(os.path.realpath(scratch), "ws")
+    global CODE, CRLF
+    CODE, CRLF = chosen.code, chosen.crlf
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    # A file Windows still holds is left. Only Python 3.10 and later can be told so, and a Mac's own is 3.9.
+    leftovers = {"ignore_cleanup_errors": True} if sys.platform == "win32" else {}
+    with tempfile.TemporaryDirectory(prefix="iyi-lsp-", **leftovers) as scratch:
+        root = os.path.join(os.path.realpath(scratch), chosen.root)
         shutil.copytree(chosen.files, root)
-        files = sorted(os.path.relpath(os.path.join(at, name), root) for at, _, names in os.walk(root) for name in names if name.endswith(".iyi"))
+        if CRLF:
+            for at, _, names in os.walk(root):
+                for name in names:
+                    path = os.path.join(at, name)
+                    with open(path, "rb") as source:
+                        data = source.read()
+                    if name.endswith(".iyi"):
+                        with open(path, "wb") as out:
+                            out.write(data.replace(b"\n", b"\r\n"))
+        files = sorted(os.path.relpath(os.path.join(at, name), root).replace(os.sep, "/") for at, _, names in os.walk(root) for name in names if name.endswith(".iyi"))
         sessions = sorted(os.path.join(root, name) for name in os.listdir(root) if name.endswith(".session"))
         report = Report(root)
-        binaries = [os.path.join(os.path.abspath(one), "bin", "iyi") for one in (chosen.hosted, chosen.port)]
+        binaries = [os.path.join(os.path.abspath(one), "bin", "iyi" + EXE) for one in (chosen.hosted, chosen.port)]
         servers = [Server(binary, root) for binary in binaries]
         report.met("initialize", "", servers[0].hello, servers[1].hello, [0, 0])
         if chosen.texts:

@@ -75,3 +75,24 @@ def one_first(x : Holds(_))
 end
 
 puts any_first(One.new), one_first(One.new)
+
+# The includers are one union, in its order: the free variable is bound by the first of them, not by the first one made.
+module Marked
+end
+
+class Tag(T)
+  include Marked
+
+  def initialize(@v : T)
+  end
+end
+
+def tag(x : Tag)
+  "bare #{typeof(x)}"
+end
+
+def tag(x : Tag(T)) forall T
+  "of #{T}"
+end
+
+puts tag(Tag.new('c').as(Marked)), tag(Tag.new(true).as(Marked)), tag(Tag.new(5).as(Marked))

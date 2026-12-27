@@ -187,8 +187,8 @@ static_array_return_at_floor() {
   [ "$matched" -ge "${floor:-0}" ]
 }
 body_prove prove_mutation "a static array return annotation is typed as the bare StaticArray(T, N)" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "hook.resolve_node?(node, current_type)" \
-  "hook.resolve_node?(g.name, current_type)" -- type_lookup_at_expected || status=1
+  "if resolved = hook.resolve_node?(node, current_type)" \
+  "if resolved = hook.resolve_node?(g.name, current_type)" -- type_lookup_at_expected || status=1
 body_prove prove_mutation "a static array prints its element's virtual type" "$REPO/src/compiler/types/types.iyi" \
   '"StaticArray(#{@element_type.devirtualize.arg_full_name}, #{size_text})"' \
   '"StaticArray(#{@element_type.full_name}, #{size_text})"' -- static_array_return_at_floor || status=1

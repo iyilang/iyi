@@ -97,9 +97,9 @@ on:
         description: "PARTIAL run: only these job ids (comma-separated) and what they need; empty runs the full set"
         type: string
         default: ""
-      # The matrix shards of the Linux and Windows self-host jobs, as a comma-separated list such as `2, 4`; empty: all twelve.
+      # The matrix shards of the Linux and Windows self-host jobs, as a comma-separated list such as `2, 4`; empty: all fifteen.
       shards:
-        description: "PARTIAL run: only these shards of selfhost and selfhost-windows (comma-separated); empty runs all twelve"
+        description: "PARTIAL run: only these shards of selfhost and selfhost-windows (comma-separated); empty runs all fifteen"
         type: string
         default: ""
       # Seconds a self-host gate may take (bench/selfhost_gates.sh): a number for every gate, or `gate=seconds,gate=seconds`
@@ -2670,6 +2670,13 @@ jobs:
       - name: The mark beside the program
         run: bash bench/concurrent_mark.sh
 
+      # A server at its limit: a program that has taken every descriptor
+      # `ulimit -n 64` leaves it spawns 2,000 tasks, and the pool goes on
+      # with the workers it has; and a first collection without one for
+      # /proc/self/maps. Broken copies of both end the program.
+      - name: A pool that grows without a descriptor left
+        run: bash bench/descriptors_gone.sh
+
   # Ninety minutes: it took 50 and 52 on master, 59 on integration/0.20
   # with its new modules, and was cut off at sixty there (job
   # 119218729131). It had grown to 75 to 77 of the ninety (jobs
@@ -3574,6 +3581,9 @@ jobs:
       - name: The mark beside the program (GC_DESIGN.md Stage 9)
         run: bash bench/concurrent_mark.sh
 
+      - name: A pool that grows without a descriptor left
+        run: bash bench/descriptors_gone.sh
+
       # The race, for the record: the same three programs under iyi's
       # collector, Boehm and Go on this runner, so darwin's numbers are in
       # every log the way Linux's are in GC_DESIGN.md. A shared runner is
@@ -3746,6 +3756,9 @@ jobs:
 
       - name: The compiler written in iyi, out of the tarball
         run: bash bench/tarball_native.sh "$RUNNER_TEMP/unpacked"
+
+      - name: The weight of a program and of artifacts, out of the tarball
+        run: python3 bench/size_budget.py "$RUNNER_TEMP/unpacked/bin"
 
       - name: The other library, out of the tarball
         run: |
@@ -4454,6 +4467,10 @@ jobs:
         shell: cmd
         run: make -f Makefile.win -B iyi-zip release=1
 
+      - name: The weight of a program and of artifacts, with the zip's compilers
+        shell: cmd
+        run: python bench\size_budget.py .build
+
       # What a person who downloads it does: unpack it somewhere that is not
       # this checkout and build a program out of it, with PATH cut down to
       # Windows' own directories so that nothing this job installed — the
@@ -4701,13 +4718,14 @@ jobs:
           # These CLI probes need the fixtures and search paths supplied by
           # selfhost_arg_arms_exercise.sh and selfhost_bodies_{1,2,3,4}_exercise.sh,
           # and native_parallel_exercise.iyi the arguments native_parallel_exercise.sh gives it.
+          # descriptors_gone.iyi runs out of POSIX descriptors, which bench/descriptors_gone.sh limits.
           $skip = @(
             "std_http_server.iyi", "arena_large_probe.iyi", "wasm32_exercise.iyi",
             "wasm_freestanding_exercise.iyi", "wasm_tasks_exercise.iyi", "uint64x2_exercise.iyi",
             "stdin_park.iyi", "std_debug_cross.iyi", "wasm_aead_speed.iyi", "selfhost_llvm_exercise.iyi",
             "selfhost_abstract_requirement_probe.iyi", "selfhost_arg_arms_probe.iyi",
             "selfhost_bodies_atomic_probe.iyi", "selfhost_proc_scope_probe.iyi", "selfhost_program_owner_probe.iyi",
-            "selfhost_recursion_target_probe.iyi", "native_parallel_exercise.iyi"
+            "selfhost_recursion_target_probe.iyi", "native_parallel_exercise.iyi", "descriptors_gone.iyi"
           )
           $env:TEST_SANDBOX = Join-Path $env:RUNNER_TEMP "sandbox"
           $env:IYI_FILE_SANDBOX = Join-Path $env:RUNNER_TEMP "filesandbox"
@@ -5169,7 +5187,8 @@ jobs:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'windows-gates') }}
     runs-on: windows-2025
-    timeout-minutes: 90
+    # 71 minutes on a usual runner; one a third slower was cut at 90 with every gate green so far.
+    timeout-minutes: 120
     name: "The language and collector gates, on Windows"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -6060,6 +6079,11 @@ jobs:
           mkdir -p room && tar -xzf dist/*.tar.gz -C room
           bash scripts/bundle-runtime-libs.sh room --verify-only
 
+      # What `hello` and a project's artifacts weigh with the compilers people
+      # download: each under a bound that says why it is there.
+      - name: The weight of a program and of artifacts, out of the tarball
+        run: python3 bench/size_budget.py room/bin
+
       # The C toolchain's packages are cached whole, the .debs and the package
       # lists, and installed from the cache when it is there: this step used to
       # `apt-get update` and fetch gcc every run, and run 44514733307 lost it
@@ -6242,7 +6266,7 @@ jobs:
 
 
   # The Windows shards need only the same-head Linux LLVM references, not all
-  # twelve Linux shards. The native IR gate took 59 s in run 46292421629.
+  # the Linux shards. The native IR gate took 59 s in run 46292421629.
   # Build the same compiler in the same container and export its references
   # here so Windows can start as soon as they are ready.
   selfhost-ir-oracle:
@@ -6301,7 +6325,7 @@ jobs:
 
 
   # The hosted compiler the Linux self-host gates build their tools with, built once a run in release mode and handed to
-  # the twelve shards (scripts/selfhost_hosted.sh says what each takes). A shard built its own debug one (100 to 178 s
+  # the shards (scripts/selfhost_hosted.sh says what each takes). A shard built its own debug one (100 to 178 s
   # in run 50869514963), and every gate builds its tools with it: a release one does each build in a third of the time
   # (bench/selfhost_gates.weights' rows are the debug compiler's). The darwin shards take darwin-build's the same way.
   selfhost-build-linux:
@@ -6351,8 +6375,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The self-host gates, twelve shards on each host (bench/selfhost_gates.sh
-  # --shard K/12): one job per shard, so no job holds every gate. PR #217's
+  # The self-host gates, fifteen shards on each host (bench/selfhost_gates.sh
+  # --shard K/15): one job per shard, so no job holds every gate. PR #217's
   # Linux job ran 17 of its 22 gates in 86 minutes and was cancelled at its
   # 90-minute limit. semantic_calls alone took 2,151.5 s of that: its mutation
   # proofs each rebuild the port driver. The dealer puts each gate, heaviest
@@ -6407,6 +6431,9 @@ jobs:
   # the longest shards projected above, 139 minutes on Linux and 134 on
   # Windows, have 1.7 and 1.8 times their time. Those runs had master's limits
   # of 180 minutes on Linux and 150 on Windows.
+  # With train 22's gates a Windows lane of the twelve was cut in runs 51964628804 and 51994105945, and train 23 brings
+  # more; at fifteen shards the longest Windows lane is 192 minutes, error_text's alone, of the 255 the gates of a
+  # Windows job may use now (SELFHOST_JOB_SECONDS), and every other one at most 184 by the largest seconds of nine runs.
   # ci_plan_exercise holds each host to the driver's one shard count.
   selfhost:
     needs: [plan, build, selfhost-build-linux]
@@ -6416,12 +6443,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]') }}
+        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
     env:
       SELFHOST_HOST: linux-x86_64
     container:
       image: crystallang/crystal:1.21.0-build
-    name: "The self-host gates, on Linux, shard ${{ matrix.shard }} of 12"
+    name: "The self-host gates, on Linux, shard ${{ matrix.shard }} of 15"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -6479,7 +6506,7 @@ jobs:
           SELFHOST_GATE_PEAKS: "1"
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
-          LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+          LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
 
       # Keep the compiler this run built. A cached verdict cannot supply its bytes.
       # A shard that skipped the stages for lack of memory has no seed to upload.
@@ -6539,8 +6566,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
-    name: "The self-host gates, on darwin arm64, shard ${{ matrix.shard }} of 12"
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    name: "The self-host gates, on darwin arm64, shard ${{ matrix.shard }} of 15"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -6621,7 +6648,7 @@ jobs:
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES_DARWIN || '1' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           LC_ALL: C
-        run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+        run: LLVM_CONFIG="$LLVM_STATIC/bin/llvm-config" LLVM_MC="$LLVM_STATIC/bin/llvm-mc" LLVM_OBJDUMP="$LLVM_STATIC/bin/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
 
       - *keep_fixed_point_seed
 
@@ -6704,14 +6731,15 @@ jobs:
     needs: [plan, selfhost-ir-oracle, selfhost-build-windows]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-windows') }}
     runs-on: windows-2025
-    timeout-minutes: 240
+    # 300 since error_text alone takes 159 to 190 minutes here and grows with train 23: run 52025384177's shard 8 took 198.
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]') }}
+        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
     env:
       SELFHOST_HOST: windows-x86_64
-    name: "The self-host gates, on Windows x86_64, shard ${{ matrix.shard }} of 12"
+    name: "The self-host gates, on Windows x86_64, shard ${{ matrix.shard }} of 15"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -6780,11 +6808,11 @@ jobs:
           SELFHOST_LANES: ${{ vars.SELFHOST_LANES || '2' }}
           SELFHOST_LANE_ROOT: ${{ runner.temp }}/selfhost-lanes
           # What a gate may take is its own limit (bench/selfhost_gates.sh gate_limit), no more than what the job has left:
-          # 240 minutes, less the setup before the gates (a generous 40) is 12,000 s. A gate that hangs is killed, named and
+          # 300 minutes, less the setup before the gates (a generous 40) is 15,600 s. A gate that hangs is killed, named and
           # its log printed, before the job's own limit cancels it and loses every log.
-          SELFHOST_JOB_SECONDS: "12000"
+          SELFHOST_JOB_SECONDS: "15600"
           SELFHOST_GATE_LIMIT: ${{ inputs.gate_limit }}
-        run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/12
+        run: bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15
 
       - *keep_fixed_point_seed
 

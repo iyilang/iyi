@@ -1,0 +1,14 @@
+module use/farm
+
+import zoo/animal::*
+import zoo/cage::*
+import use/a_early::*
+
+dog = Dog.new("rex")
+dog.feed("bone", times: 2)
+dog.feed("bone")
+dog.weight = 3
+kept = [Cage.new(dog)] of Keeper
+kept.each { |one| let_out(one) }
+puts dog.speak, dog.weight, dog + dog
+puts dog.move(3)

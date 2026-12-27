@@ -65,3 +65,39 @@ a.put(->(x : Int32) { x })
 Box.all(->(x : Int32) { "s" })
 puts a.show, Last.last
 puts Kept.new(->(x : Int32) { x }).types
+
+# `self` in the written type of a generic class's field is the instance over its own parameters.
+class Ring(T)
+  @next : self | Nil = nil
+  @all = [] of self
+  @pair : {self, Int32} | Nil = nil
+  @kind : self.class | Nil = nil
+
+  def initialize(@held : T)
+  end
+
+  def join(other : self) : Int32
+    @next = other
+    @all << other
+    @pair = {other, 1}
+    @all.size
+  end
+
+  def told : String
+    "#{typeof(@next)} #{typeof(@all)} #{typeof(@pair)} #{typeof(@kind)}"
+  end
+end
+
+module Chain(T)
+  @first : self? = nil
+
+  def told : String
+    typeof(@first).to_s
+  end
+end
+
+class Rope
+  include Chain(Int32)
+end
+
+puts Ring.new(1).join(Ring.new(2)), Ring.new("s").told, Rope.new.told

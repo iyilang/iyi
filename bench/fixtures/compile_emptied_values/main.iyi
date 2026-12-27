@@ -1,0 +1,87 @@
+# What a test, a loop's condition or a block that always leaves gives no value: nothing is read there, and the rest of the def
+# has its types.
+def one(value : Int32, &)
+  x = yield value
+  x + 1
+end
+
+def left(n : Int32)
+  one(n) { |v| break v }
+end
+
+def back(n : Int32) : Int32
+  one(n) { |v| return v * 3 }
+end
+
+puts one(1) { |v| break "s" }, left(4) + 1, back(5)
+jump = -> { one(1) { |v| break v } }
+puts jump.call
+
+# A block that reads the variable a loop's condition leaves no value.
+def looped(x : Int32) : Nil
+  i = 0
+  while i < 3 && x.is_a?(String)
+    i += 1
+    [{"a", 1}].each { |a| puts typeof(x) }
+    [1].each { |a| puts "#{x}", {x, a} }
+  end
+  puts i
+end
+
+# A block nothing yields to that gives a variable its parameter, and another one a new type.
+def empty_yield(x : Int32, &) : Nil
+  if x.is_a?(String)
+    yield x
+  end
+end
+
+def unreached : Nil
+  v = 1
+  w = "a"
+  v = empty_yield(3) do |b|
+    puts typeof(w)
+    w = b
+    v = 5_u32
+  end
+  puts w, v
+end
+
+looped(3)
+unreached
+
+# What a def's `yield` leaves is what the block does: nothing, in a loop no value reaches.
+def shown(&) : Nil
+  puts yield 1
+end
+
+def handed(&) : Nil
+  shown { |a| yield a }
+end
+
+def emptied : Nil
+  v = "a"
+  while v.nil?
+    shown { |b| v }
+    handed { |b| v }
+  end
+  shown { |b| b }
+  handed { |b| v }
+end
+
+emptied
+
+# And a def that has a value of its own after the yield, its block ending in a call on the variable.
+def counted(k : Int32, &)
+  puts yield k
+  k
+end
+
+def numbered : Nil
+  v = "a"
+  while v.nil?
+    puts counted(1) { |a| v.size }
+  end
+  puts counted(2) { |a| v.size }
+end
+
+numbered

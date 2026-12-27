@@ -10,7 +10,8 @@
 # A build that generates code differs, because the hosted compiler puts the module's machine code in the file and the port
 # has none that another program could link: it holds the bodies that machine code would answer for, in a section hosted goes
 # past. The program builds from such artifacts alone and runs as it does from source, hosted refuses to link one by name, and
-# the port refuses to link hosted's.
+# the port refuses to link hosted's. The samples and the declarations of bench/samples_roundtrip.sh, which the hosted compiler
+# runs in a job of its own, are built twice here too: from source, and from artifacts with every module's source gone.
 #
 #   bash bench/selfhost_artifact_exercise.sh
 set -uo pipefail
@@ -111,15 +112,33 @@ cd ..
 "$PORT" build -o "$WORK/from_source" app/leaves.iyi || fail "the program with cleanups did not build from source"
 "$WORK/from_source" >"$WORK/left"
 emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with cleanups was not described"
+# What the functions of a module reach of module state, and those of a module that calls it.
+emit "$HOSTED" "$WORK/hosted.tallied" app/tallied.iyi && emit "$PORT" "$WORK/port.tallied" app/tallied.iyi || fail "the program with module state was not described"
+compare -v "$WORK/hosted.tallied" "$WORK/port.tallied" || fail "the artifacts of the program with module state are not the hosted compiler's"
+
+# late_told COMPILER ARTIFACTS: a constant the task makes itself reaches what its initializer calls behind an artifact, and one
+# made before the task starts does not. The hosted compiler has no such rule.
+late_told() {
+  (cd "$WORK/alone" && "$1" build --no-codegen --target "$TRIPLE" --use-iyimod "$2" app/late_early.iyi) >"$WORK/said.late" 2>&1 || return 1
+  if (cd "$WORK/alone" && "$1" build --no-codegen --target "$TRIPLE" --use-iyimod "$2" app/late_far.iyi) >"$WORK/said.late" 2>&1; then return 1; fi
+  grep -q 'through `size` → `Tally.add` → `@@seen.size`.*whose artifact recorded it' "$WORK/said.late"
+}
 
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
+cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
 cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
   alike "a wrong program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/wrong.iyi
   alike "a link against the $written compiler's declarations" build --target "$TRIPLE" --use-iyimod "$WORK/$written" -o "$WORK/none" app/main.iyi
+  # A task that may run on another thread reaches module state through a function whose body stayed in its module.
+  for racing in app/races_*.iyi; do
+    alike "$racing against the $written compiler's artifacts" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/$written.tallied" "$racing"
+  done
+  grep -q "whose artifact recorded it" "$WORK/said.port" || fail "$racing is not refused for what the artifact recorded"
+  late_told "$PORT" "$WORK/$written.tallied" || fail "a constant declared late, against the $written compiler's artifacts: $(cat "$WORK/said.late")"
 done
 # Hosted refuses its own here: the cleanup of a `defer` it reads back takes a variable's type from it.
 "$PORT" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/hosted.left" app/leaves.iyi || fail "a body with a \`defer\` against the hosted compiler's artifacts"
@@ -140,6 +159,17 @@ leaves_alone() {
   "$WORK/second" 2>&1 | diff "$WORK/left" -
 }
 if leaves_alone "$PORT"; then echo "  and a body that travels keeps its cleanups"; else fail "a build from an artifact whose body defers"; fi
+(cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"
+# shares_alone TOOL: `@[Share]` in an artifact is what the producer found of the types it knew. The program that adds none to
+# them builds; one that adds an includer that counts, and one whose `impl` writes a field, are refused.
+shares_alone() {
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/holds.iyi && [ "$("$WORK/second")" = 0 ]) || return 1
+  (cd "$WORK/alone" && ! "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/includes.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "Shape may be App::Includes::Counter: App::Includes::Counter's field @n is assigned in \`up\`" "$WORK/refused" || return 1
+  (cd "$WORK/alone" && ! "$1" build --use-iyimod "$WORK/held" -o "$WORK/second" app/writes.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "Tally's field @n is assigned in \`bump\`" "$WORK/refused"
+}
+if shares_alone "$PORT"; then echo "  and what is Share there is asked again of what the program adds"; else fail "a class that is Share in its module's artifact"; fi
 "$HOSTED" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/coded" app/main.iyi || fail "the hosted compiler reads the declarations of a build's artifacts"
 if "$HOSTED" build --target "$TRIPLE" --use-iyimod "$WORK/coded" -o "$WORK/none" app/main.iyi >"$WORK/refused" 2>&1; then
   fail "the hosted compiler linked an artifact with no machine code"
@@ -159,7 +189,16 @@ else
 fi
 
 echo
-echo "== 5. Mutation proofs"
+echo "== 5. The samples and what travels, from artifacts with the modules' sources gone"
+if ROUNDTRIP_PORT=1 IYI="$PORT" bash "$REPO/bench/samples_roundtrip.sh" >"$WORK/roundtrip" 2>&1; then
+  echo "  $(grep -c "" "$WORK/roundtrip") cases answer as from source"
+else
+  fail "a program built from its modules' artifacts"
+  cat "$WORK/roundtrip"
+fi
+
+echo
+echo "== 6. Mutation proofs"
 cd "$REPO" || exit 1
 mutant() {
   if ! "$HOSTED" build -o "$WORK/mutant" "$ENTRY" >"$WORK/mutant.log" 2>&1; then
@@ -167,6 +206,23 @@ mutant() {
     tail -20 "$WORK/mutant.log"
     return 2
   fi
+}
+# races_alike: the tasks that reach module state behind an artifact, under a stage one built from the source as it stands; 1
+# when one is not told as hosted tells it.
+races_alike() {
+  mutant || return 2
+  local racing
+  for racing in "$FIXTURE"/app/races_*.iyi; do
+    racing="app/$(basename "$racing")"
+    (cd "$WORK/alone" && "$HOSTED" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/hosted.tallied" "$racing") >"$WORK/said.hosted" 2>&1
+    (cd "$WORK/alone" && "$WORK/mutant" build --no-codegen --explain-spawn --target "$TRIPLE" --use-iyimod "$WORK/hosted.tallied" "$racing") >"$WORK/said.port" 2>&1
+    cmp -s "$WORK/said.hosted" "$WORK/said.port" || return 1
+  done
+}
+# late_alike: late_told of a stage one built from the source as it stands.
+late_alike() {
+  mutant || return 2
+  late_told "$WORK/mutant" "$WORK/port.tallied"
 }
 # writes_alike: the program's artifacts under a stage one built from the source as it stands; 1 when one differs.
 writes_alike() {
@@ -185,6 +241,11 @@ cleans_alone() {
   mutant || return 2
   leaves_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
+# shares_again: what is Share in an artifact, of what the program adds.
+shares_again() {
+  mutant || return 2
+  shares_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
 # refuses_stale: an artifact of a module whose source changed.
 refuses_stale() {
   mutant || return 2
@@ -201,8 +262,32 @@ prove() {
   prove_mutation "$@" || status=1
 }
 
+prove "what an artifact recorded its functions reach is not read" "$SOURCE/semantic/share_reach.iyi" \
+  '      if a_def.header_only' '      if false' \
+  -- races_alike
+prove "a late constant's initializer is not followed into an artifact" "$SOURCE/semantic/share_reach.iyi" \
+  '      initialized_by(inner, late, seen, from, queue, made)
+    end
+    enqueue(facts, from, queue)' '      initialized_by(inner, late, seen, from, queue, made)
+    end' \
+  -- late_alike
+prove "a state an artifact recorded refuses no parallel block" "$SOURCE/semantic/spawn_placement.iyi" \
+  '        next if record.kind.empty?' '        next' \
+  -- races_alike
 prove "a block's body stays behind" "$SOURCE/artifact/travel.iyi" \
   '    return true if item.block_arg || DeclarationOrder.block_arity(item)' '    nil' \
+  -- writes_alike
+prove "a type's name is letters of ASCII" "$SOURCE/artifact/iyimod.iyi" \
+  '            if Lexer.ident_part?(chars[ending])' '            if chars[ending].ascii_alphanumeric?' \
+  -- writes_alike
+prove "a named tuple's key is taken for a type" "$SOURCE/artifact/iyimod.iyi" \
+  " && chars[ending]? != ':'" '' \
+  -- writes_alike
+prove "a named tuple's key in quotes is read for types" "$SOURCE/artifact/iyimod.iyi" \
+  "        if chars[at] == '\"'" "        if chars[at] == '\\0'" \
+  -- writes_alike
+prove "a spawn's block is hashed from a byte, not a character" "$SOURCE/artifact/write.iyi" \
+  'ErrorText.first_chars(line, start.expanded_column - 1)' 'line[0, start.expanded_column - 1]' \
   -- writes_alike
 prove "a body that asks an open set stays behind" "$SOURCE/artifact/travel.iyi" \
   '      if facts.open_dispatch' '      if false' \
@@ -227,6 +312,9 @@ prove "a claim proven for this program holds for every importer" "$SOURCE/semant
 prove "a comment is lost" "$SOURCE/syntax/lexer.iyi" \
   '      @token.doc = line_doc' '      @token.doc = nil' \
   -- writes_alike
+prove "a member that came with an artifact has no value" "$SOURCE/lower/const.iyi" \
+  ' || literal_of_type(low, member.value, enum_type.as(EnumType).base_type)' '' \
+  -- reads_alone
 prove "a module's own bodies are not in a build's artifact" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && body.nil?' '    if false && body.nil?' \
   -- reads_alone
@@ -248,6 +336,9 @@ prove "a macro that travelled runs the program beside the artifact" "$SOURCE/mac
 prove "a block's type in parentheses is not the type inside them" "$SOURCE/syntax/transformer.iyi" \
   '    block_arg.transform(self) if block_arg' '    nil' \
   -- reads_alone
+prove "what is Share in an artifact is Share whatever the program adds" "$SOURCE/semantic/share.iyi" \
+  '    return true if places.nil? || places.empty?' '    return true' \
+  -- shares_again
 prove "an artifact is read whatever its module's source says" "$SOURCE/artifact/shelf.iyi" \
   'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
   -- refuses_stale

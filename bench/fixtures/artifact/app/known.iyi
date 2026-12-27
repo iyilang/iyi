@@ -1,0 +1,34 @@
+module app/known
+
+# A class that is Share by its fields as this module knows them: a program that reads the artifact may add an includer of
+# `Shape`, or an `impl` that writes `Tally`'s field.
+pub trait Shape
+  abstract def up : Nil
+end
+
+pub class Still
+end
+
+impl Shape for Still
+  pub def up : Nil
+  end
+end
+
+pub class Holder
+  @shape : Shape
+
+  pub def initialize(@shape : Shape)
+  end
+
+  pub def up : Nil
+    @shape.up
+  end
+end
+
+pub class Tally
+  @n = 0
+
+  pub def n : Int32
+    @n
+  end
+end

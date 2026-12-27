@@ -65,6 +65,35 @@ test "getter and property still read and write a field" do
   assert_eq "u", node.title
 end
 
+class BlockDefaults
+  getter odd : Array(Int32) = [1, 2, 3].reject { |n| n == 2 }
+  property grid : Array(Array(Int32)) = Array.new(2) { |y| Array.new(2) { |x| x * y } }
+  property names : String = [1, 2].map { |n| "n#{n}" }.join(","), last : Int32 = 4
+  property counts : Hash(String, Int32) = Hash(String, Int32).new { |h, k| k.size }
+  property step : Proc(Int32, Int32) = ->(n : Int32) do
+    n * 2
+  end
+  property found : Int32? = [1, 2].find { |n| n > 1 }
+  property? any : Bool = [1, 2].any? { |n| n > 1 }
+  property? none : Bool = [[1], [2]].all? { |l| l.any? { |n| n > 2 } }, late : Int32 = 5
+end
+
+test "a default that takes a block keeps it" do
+  node = BlockDefaults.new
+  assert_eq [1, 3], node.odd
+  assert_eq [[0, 0], [0, 1]], node.grid
+  assert_eq "n1,n2", node.names
+  assert_eq 4, node.last
+  assert_eq 3, node.counts["abc"]
+  assert_eq 8, node.step.call(4)
+  assert_eq 2, node.found
+  assert_eq true, node.any?
+  assert_eq false, node.none?
+  assert_eq 5, node.late?
+  node.grid = [[5]]
+  assert_eq [[5]], node.grid
+end
+
 test "getter? with a nilable type reads nil before the field is set" do
   assert_nil MigratedNode.new.label?
 end

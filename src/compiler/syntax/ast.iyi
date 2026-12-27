@@ -1820,7 +1820,8 @@ pub class Path < ASTNode
   property global : Bool
   property iyi_synthetic : Bool = false
   # The written type a macro's `resolve` asks for in place of the name, which the lookup of the names a macro reads answers
-  # (SemanticProgram#macro_path_lookup). Set only on the path made for the question.
+  # (SemanticProgram#macro_path_lookup). Set only on the path made for the question, and to the path itself where an alias
+  # stands in its own value.
   property written_type : ASTNode? = nil
 
   def initialize(@names : Array(String) = [] of String, @global : Bool = false)
@@ -3825,7 +3826,7 @@ def print_command(written : ASTNode, sb : StringBuilder) : Nil
     held = StringBuilder.new
     written.to_s(held)
     text = held.to_s
-    sb << text[1, text.size - 2].gsub("`", "\\`")
+    sb << text[1, text.bytesize - 2].gsub("`", "\\`")
   else
     sb << "#" << "{"
     written.to_s(sb)
@@ -3933,6 +3934,7 @@ pub class Call < ASTNode
       @iyi_group,
       clone_node(@expanded),
     )
+    copy.args_in_brackets = @args_in_brackets
     copy.iyi_synthetic = @iyi_synthetic
     copy.with_scope_receiver = @with_scope_receiver
     copy.expansion = @expansion
@@ -4072,7 +4074,7 @@ pub class Call < ASTNode
 
   def write_name_and_args(sb : StringBuilder, short_block_call : Call?) : Nil
     if @name.size > 1 && @name.ends_with?("=") && call_name_ident?(@name)
-      sb << @name[0, @name.size - 1]
+      sb << @name[0, @name.bytesize - 1]
       sb << " = "
       i = 0
       while i < @args.size
@@ -4440,9 +4442,6 @@ pub class Def < ASTNode
   property yields_found : Bool = false
   # The body holds a `yield`, written or in macro text (hosted block_arity on a def without a block parameter).
   property yields : Bool = false
-  # The bounds of `forall T : Greet` and of `where Elem : Cmp`, as written.
-  property free_var_bounds : Hash(String, ASTNode)? = nil
-  property where_bounds : Hash(String, ASTNode)? = nil
   property no_inline : Bool = false
   property always_inline : Bool = false
   # `@[Share]` on a def that keeps a block (hosted `iyi_share_block?`): the block it keeps may run on other threads.
@@ -4468,11 +4467,11 @@ pub class Def < ASTNode
   # A derive wrote this def, through the macros its expansion called (hosted `Def#iyi_from_derive?`): a macro in its body
   # is the derive's code as well, and `run` is not available to it. A clone keeps it.
   property from_derive : Bool = false
-  # The def this one replaced, and the def that replaced this one.
   # The bounds a `forall` gives this def's own type parameters, and those a `where` gives an associated type of the trait
   # it is written in (SPEC.md II.6, II.7). A clone keeps them: no pass rewrites a bound.
   property free_var_bounds : Hash(String, ASTNode)? = nil
   property where_bounds : Hash(String, ASTNode)? = nil
+  # The def this one replaced, and the def that replaced this one.
   # Hosted `Def#previous` is a DefWithMetadata; the port keeps the def itself.
   property previous : Def? = nil
   property next : Def? = nil
@@ -4482,6 +4481,9 @@ pub class Def < ASTNode
   property origin : Def? = nil
   # Set on the `->` def of a captured block's literal (hosted semantic/ast.cr 151). A clone does not carry it.
   property captured_block : Bool = false
+  # The names a captured block's parameters take a tuple apart into: its own, though its body assigns them and the code
+  # around it may have variables of those names. A clone does not carry it.
+  property unpacked : Array(String)? = nil
   # The `->` def of the proc a `defer` registers under the iyi prelude (hosted syntax/ast.cr 1658): it runs
   # only when its frame will never resume.
   property iyi_defer : Bool = false

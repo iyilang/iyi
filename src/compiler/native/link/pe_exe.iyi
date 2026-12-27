@@ -702,6 +702,7 @@ class PeExe
           elsif @floor_key.has_key?(name)
             use_import(f, @floor_key[name], PeConst::R_THUNK)
           else
+            name = name[6, name.bytesize - 6] if name.starts_with?("__imp_") # another image's data
             fail("undefined symbol #{name}, referenced from object #{o}: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor")
           end
         end

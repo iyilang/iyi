@@ -293,7 +293,7 @@ cross_module_check() {
   CROSS_MODULE=1 cross_core_check "$@"
 }
 prove_mutation "an MSVC target's second proc of a name is counted before the escaping" "$REPO/src/compiler/lower/proc.iyi" \
-  '    return name[0, 5] + count.to_s + name[5, name.size - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
+  '    return name[0, 5] + count.to_s + name[5, name.bytesize - 5]' '    return safe_mangling(low.module.target, "~proc" + count.to_s + rest)' -- cross_core_check lower_proc_same_line || status=1
 prove_mutation "an MSVC target's exception handler leaves its function without the personality" "$REPO/src/compiler/lower/ensure.iyi" \
   '    low.current_context.fun.personality = windows_personality_fun(low)' '    windows_personality_fun(low)' -- cross_core_check $msvc_handlers || status=1
 prove_mutation "an MSVC target's exception handler writes only its normal exits" "$REPO/src/compiler/lower/ensure.iyi" \
@@ -371,9 +371,9 @@ prove_mutation "a yielding def that raises by itself marks its caller before its
   '  set_ensure_exception_handler(low, node)' '  set_ensure_exception_handler(low, node)
   note_raises(low, 1) if def_raises?(low, def_node)' -- cross_core_check lowcross_defer_cycleorder || status=1
 prove_mutation "a raising primitive marks its caller before its receiver is lowered" "$REPO/src/compiler/lower/call.iyi" \
-  '    lower_primitive_call(low, node, def_node, trait_class_receiver)
+  '    lower_primitive_call(low, node, def_node)
     note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)' '    note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
-    lower_primitive_call(low, node, def_node, trait_class_receiver)' -- cross_core_check lowcross_defer_cycleorder || status=1
+    lower_primitive_call(low, node, def_node)' -- cross_core_check lowcross_defer_cycleorder || status=1
 # A call with a block on an MSVC target replays the cleanup's walk when it ends: the block first, then the yielding
 # def's body as a def of its own (lowcross_defer_yieldorder: show_a reads full_a after the block's checked add, show_b
 # before each_b's reaches full_b, the cycles are entered where the block enters them, the block reads VALUE_E first).

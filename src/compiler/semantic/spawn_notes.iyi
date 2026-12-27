@@ -8,14 +8,15 @@ module compiler/semantic/spawn_notes
 
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/location::{Location}
-import compiler/foundation/error_text::{ErrorEdit}
+import compiler/foundation/error_text::{ErrorEdit, ErrorText}
 import compiler/foundation/errors::{raise}
 import compiler/loader::{IyiPath}
 import compiler/lower/proc::{relative_filename}
 import compiler/semantic/error_sites::{ErrorSites, raise_at, raise_at_place}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/reach_proof::{ReachProof, ReachState}
+import compiler/semantic/reach_proof::{ReachCells, ReachProof, ReachState}
 import compiler/semantic/spawn_placement::{ReachedState, SpawnAnalysis, SpawnTarget, SpawnVerdict}
+import compiler/semantic/thread_locals::{ThreadLocals}
 import compiler/semantic/top_level::{MetaclassType, SemanticProgram, TopLevelVisitor, Type}
 import compiler/syntax/ast::{AnnotationDef, ASTNode, Block, Call, Def, If, Macro, ProcLiteral, TypeOf}
 import compiler/syntax/visitor::{Visitor}
@@ -96,17 +97,31 @@ pub class SpawnNotes < Visitor
   # paths whose warnings are not shown.
   def self.settle(visitor : MainVisitor, root : ASTNode, level : String, own : String, std : Array(String), excluded : Array(String), packages : Array(Tuple(String, String))) : SpawnAnalysis
     @@notes = [] of SpawnNote
-    analysis = SpawnAnalysis.analyse(visitor, root)
+    ThreadLocals.refuse(visitor) if visitor.program.iyi_prelude?
+    analysis = SpawnAnalysis.analyse(visitor, root, ReachCells.new)
     walk = SpawnNotes.new(visitor, analysis, root, packages)
     root.accept(walk)
     visitor.instance_var_initializer_lists.each_value do |entries|
       entries.each { |entry| entry.value.accept(walk) }
     end
     walk.refuse_reached
+    refuse_shared_value(visitor, root, analysis)
     ReachProof.run(visitor, root, analysis)
     @@sites = walk.sites
     walk.report(level, own, std, excluded) unless level == "none"
     analysis
+  end
+
+  # Refuses a value behind a lock that module state is too: two locks on it, or the state's own name, do not exclude each
+  # other.
+  private def self.refuse_shared_value(visitor : MainVisitor, root : ASTNode, analysis : SpawnAnalysis) : Nil
+    return unless found = ReachProof.shared_value(visitor, root, analysis)
+    owned, label = found
+    item = owned.reached.find { |reached| reached.named.label == label }
+    typed = item ? "`#{label} : #{TypeRenderer.type_name(item.named.type)}`" : "`#{label}`"
+    verb = owned.answers ? "answers or keeps" : "keeps"
+    at = owned.call.block
+    raise_at_place (at ? at.location : owned.call.location), "#{owned.subject} #{verb} #{typed}, module state that is not Share and that other code reaches by its name, so the lock does not guard it. Make the value in the block, or a copy of its own (SPEC.md III.4.4)"
   end
 
   # Refuses *call* as hosted does: about what its block names, the option its placement was written with, the call, or the
@@ -216,9 +231,10 @@ pub class SpawnNotes < Visitor
   # make the one edit that is safe there: a claim that would be proven (hosted report_share_reach).
   def refuse_reached : Nil
     return if @gathered.empty?
-    states = @gathered.map { |refusal| ReachState.new(refusal.state.named.key, refusal.state.named.label, refusal.state.named.type, nil) }
+    declared = @gathered.select { |refusal| refusal.state.record.nil? }
+    states = declared.map { |refusal| ReachState.new(refusal.state.named.key, refusal.state.named.label, refusal.state.named.type, nil, refusal.state.named.owner) }
     verdicts = ReachProof.provable(@visitor, @root, @analysis, states)
-    fixable = @gathered.find { |refusal| !verdicts.has_key?(refusal.state.named.key) && !fix_edit(refusal).nil? }
+    fixable = declared.find { |refusal| !verdicts.has_key?(refusal.state.named.key) && !fix_edit(refusal).nil? }
     chosen = fixable || @gathered[0]
     named = chosen.state.named
     others = chosen.blocks.size - 1
@@ -226,7 +242,9 @@ pub class SpawnNotes < Visitor
     message = "#{chosen.state.head}#{count}#{owned_tail(chosen)}"
     refusal = verdicts[named.key]?
     edit = refusal ? nil : fix_edit(chosen)
-    if refusal
+    if chosen.state.record
+      # The declaration is in the module the artifact is of, and so is the claim.
+    elsif refusal
       message += ". A claim here would not be proven, so `iyi fix` leaves it to a hand: #{refusal}"
     elsif edit
       message += ". Nothing writes it once a parallel task may start, so a claim is proven: `iyi fix` adds `#{SAFE_REACH_FIX}`"
@@ -236,6 +254,9 @@ pub class SpawnNotes < Visitor
     rest = @gathered.reject { |other| other.state.named.key == named.key }
     unless rest.empty?
       listed = rest.map do |other|
+        if record = other.state.record
+          next "`#{record.label} : #{record.type}`"
+        end
         label = "`#{other.state.named.label} : #{other.state.named.type}`"
         !verdicts.has_key?(other.state.named.key) && fix_edit(other) ? "#{label} (`iyi fix` claims it)" : label
       end
@@ -275,7 +296,7 @@ pub class SpawnNotes < Visitor
     stripped = line.lstrip
     return nil if stripped.empty?
     indent = line.bytesize - stripped.bytesize
-    ErrorEdit.new(at.line_number, indent + 1, 1, "#{SAFE_REACH_FIX}\n#{line[0, indent]}#{stripped[0]}")
+    ErrorEdit.new(at.line_number, indent + 1, 1, "#{SAFE_REACH_FIX}\n#{line[0, indent]}#{ErrorText.first_chars(stripped, 1)}")
   end
 
   private def reach(target : Def) : Nil

@@ -214,7 +214,7 @@ RUNTIME_FILES = {
 
 
 def prelude_library_lines() -> int:
-    """The figure SPEC.md holds to the 4,906-line ceiling: the library
+    """The figure SPEC.md holds to `CEILING` lines: the library
     without any platform's floor.
 
     Everything under `src/iyi/` except two things. First, what Crystal's
@@ -604,6 +604,23 @@ def main() -> int:
             f"over the {CEILING:,} ceiling (SPEC.md I.4). What enters the library moves something "
             f"out of it first, or moves to `src/std/`, which this figure does not count"
         )
+
+    # And the ceiling SPEC.md names is that one. The count beside it may be the
+    # same number, and an edit of the count once took the ceiling with it.
+    spec = (REPO / "SPEC.md").read_text()
+    named = list(re.finditer(r"are the library held to the ([\d,]+) ceiling", spec))
+    if len(named) != 1:
+        wrong.append(
+            f"SPEC.md: the sentence that holds the library to its ceiling appears {len(named)} "
+            f"time(s), expected 1, so nothing compares the ceiling it names"
+        )
+    for m in named:
+        if as_number(m.group(1)) != CEILING:
+            line = spec[: m.start()].count("\n") + 1
+            wrong.append(
+                f"SPEC.md:{line}  names a ceiling of {m.group(1)} lines, CEILING in this script is "
+                f"{CEILING:,}. It is the owner's number: a new one is set in both"
+            )
 
     if show_all:
         for f in found:

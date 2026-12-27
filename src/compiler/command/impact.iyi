@@ -4,6 +4,7 @@
 
 module compiler/command/impact
 
+import compiler/syntax/lexer::{Lexer}
 import compiler/command/imports::{SourceImports}
 import compiler/command/surface::{SurfaceLine}
 import compiler/command/surface_build::{PackageSurface}
@@ -136,7 +137,7 @@ pub class Impact
   private def word(line : SurfaceLine) : String?
     name = line.name
     return nil if name.nil? || name.empty?
-    name[0].letter? || name[0] == '_' ? name : nil
+    Lexer.ident?(name) ? name : nil
   end
 
   # `file:line` for each line of *files* that writes *name* as a word, comments aside.
@@ -170,6 +171,6 @@ pub class Impact
   end
 
   private def word_char?(char : Char?, inside : Bool) : Bool
-    inside && !char.nil? && (char.alphanumeric? || char == '_')
+    inside && !char.nil? && Lexer.ident_part?(char)
   end
 end

@@ -10,6 +10,7 @@ import compiler/command/using_rewrite::{FixEdit, UsingRewrite}
 import compiler/foundation/error_text::{ErrorEdit, ErrorText}
 import compiler/foundation/suggestions::{Suggestions}
 import compiler/foundation/working_dir::{hosted_current_dir, HostNames, relative_to}
+import compiler/mod/modfile::{ModErrors}
 import compiler/mod/zip::{ModZip}
 import compiler/foundation/port_warnings::{PortWarnings}
 import std/dir::{Dir}
@@ -49,7 +50,7 @@ pub class FixCommand
       if ModZip.valid_utf8?(text)
         rewrite = UsingRewrite.new(text)
         if rewritten = rewrite.rewrite(text, File.expand_path(file))
-          File.write(file, rewritten)
+          ModErrors.write(File.expand_path(file), rewritten)
           made = rewrite.edits
         end
       end
@@ -89,7 +90,7 @@ pub class FixCommand
 
   # Edits *file* until it is clean, and answers whether it is; nil when it is no source.
   private def fix(file : String, applied : Array(FixEdit), single : Bool) : Bool?
-    path = File.expand_path(file)
+    path = File.expand_path(CommandDriver.stored_name(file))
     remaining : Diagnostic? = nil
     capped = false
     while true
@@ -109,7 +110,7 @@ pub class FixCommand
       made = FixCommand.edited(text, edit)
       break if made.nil?
       applied << FixEdit.new(edit.line, edit.column, made[1], edit.replacement)
-      File.write(path, made[0])
+      ModErrors.write(path, made[0])
     end
     cause = remaining ? remaining.related.reversed.find { |frame| frame.file != path && !library?(frame.file) } : nil
     @json ? write_json(path, applied, remaining, cause, capped) : write_text(file, applied, remaining, cause, capped, single)

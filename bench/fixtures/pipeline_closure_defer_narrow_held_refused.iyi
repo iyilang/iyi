@@ -1,0 +1,17 @@
+# A `defer` cleanup narrows a variable of several types that an ordinary proc literal writes after the `defer`. Hosted builds
+# it, the cleanup's branch reading every value assigned; the port refuses it by name.
+def told(x) : String
+  "#{typeof(x)} #{x.inspect}"
+end
+
+def run(k : Int32) : Nil
+  v0 = 1
+  if k > 0
+    puts "in"
+    defer puts(v0.is_a?(Int32) ? told(v0) : "other " + told(v0))
+  end
+  pr = -> { v0 = "s" }
+  pr.call
+end
+
+run(1)

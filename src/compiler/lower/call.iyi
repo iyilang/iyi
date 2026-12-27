@@ -52,6 +52,7 @@ import compiler/ir/inst::{Attribute, CallAux, CallConv, Inst, IntPredicate, Op}
 import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, intrinsic_signature}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
+import compiler/lower/argument_order::{address_again?, argument_as_written}
 import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer, lower_never_made_operand}
 import compiler/lower/locals::{LocalOrder, reset_nil_slot, reset_nilable_locals}
 import compiler/lower/closure::{allocate_closure}
@@ -61,10 +62,11 @@ import compiler/lower/cast::{assign, clear_value_holes, copy_value, to_rhs, type
 import compiler/lower/ensure::{set_ensure_exception_handler}
 import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
-import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_raises_itself?, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned}
+import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_raises_itself?, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned, reads_untyped_local?, untyped_operands, written_operands}
 import compiler/lower/const::{fun_const_mark, replay_folded_read, symbol_enum_member_value, unsettle_fun_consts}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
+import compiler/lower/preempt::{runtime_chaos_point?}
 import compiler/lower/c_abi::{CSignature, c_aggregate?, c_signature}
 import compiler/lower/c_call::{c_arguments, c_call_result, c_value}
 import compiler/lower/c_proc::{proc_from_c}
@@ -72,10 +74,11 @@ import compiler/lower/typer::{passed_by_value?, primitive_bytes, primitive_kind}
 import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast?, set_debug_location, describe_internal_function}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{codegen_pointerof_instance_var, instance_var_pointer, self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
-import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, Not, RangeLiteral, StringInterpolation, TupleLiteral}
+import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, StringInterpolation, TupleLiteral}
 import compiler/semantic/top_level::{AliasType, MetaTypeVar}
 import compiler/lower/run_effects::{RunEffects}
-import compiler/lower/primitives::{primitive_name, lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
+import compiler/lower/helpers::{primitive_name}
+import compiler/lower/primitives::{lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
 import compiler/types/types::{MixedUnionType, NilableType, NilableReferenceUnionType, NilableProcType, ProcInstanceType, VirtualType, VirtualMetaclassType, GenericClassInstanceType, GenericClassInstanceMetaclassType, IntegerType, FloatType}
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/lib_call::{LibCallTarget}
@@ -237,54 +240,6 @@ def lower_unanswered_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   end
 end
 
-# The arguments of *node* as it was written, a named one with its name.
-def written_operands(node : Compiler::Syntax::Ast::Call) : Array(ASTNode)
-  operands = [] of ASTNode
-  if obj = node.obj
-    operands << obj
-  end
-  node.args.each { |arg| operands << arg }
-  if named = node.named_args
-    named.each { |arg| operands << arg }
-  end
-  operands
-end
-
-# True when the expression has no type and reads a local that has none. A local read in code that can run
-# always has a type, or its def is refused, so this is the witness of a branch a type filter emptied:
-# `t1 == t2` under `if t2.is_a?(AliasType)` in the instance where `t2` is a VirtualType.
-# So is a call typing left with no type, for its receiver has no value (MainVisitor#leaf_call_untyped?).
-pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
-  return false unless low.analysed.type_of?(node).nil?
-  return true if node.is_a?(Var) || low.analysed.leaf_call?(node)
-  return true if untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
-  # A call that answers what its block does: `twice(2) { v }`.
-  block = node.is_a?(Compiler::Syntax::Ast::Call) ? node.block : nil
-  !block.nil? && reads_untyped_local?(low, block.body)
-end
-
-# What decides whether *node* has a type: the values it is made of, for the nodes a branch a type filter emptied leaves
-# without one.
-private def untyped_operands(node : ASTNode) : Array(ASTNode)
-  case node
-  when TypeOf                      then node.expressions
-  when Compiler::Syntax::Ast::Call then written_operands(node).map { |operand| operand.is_a?(NamedArgument) ? operand.value : operand }
-  when Assign                      then [node.value]
-  when TupleLiteral                then node.elements
-  when NamedTupleLiteral           then node.entries.map(&.value)
-  when ArrayLiteral                then node.elements
-  when HashLiteral                 then node.entries.flat_map { |entry| [entry.key, entry.value] }
-  when If                          then [node.then, node.else]
-  when StringInterpolation         then node.expressions
-  when Generic                     then node.type_vars
-  when Expressions                 then node.expressions
-  when Not                         then [node.exp] of ASTNode
-  when Splat                       then [node.exp] of ASTNode
-  when RangeLiteral                then [node.from, node.to] of ASTNode
-  else                                  [] of ASTNode
-  end
-end
-
 # Whether hosted's cleanup replaces *node*, which has no type, by a `raise` of its own (untyped_expression).
 private def raises_untyped?(node : ASTNode) : Bool
   case node
@@ -401,6 +356,10 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   target = low.analysed.target_def?(retarget || node)
   raise "BUG: the call to #{node.name} has no target def (hosted call.cr: visit(Call))" if target.nil?
   def_node = single_dispatch ? single_dispatch.as(DispatchTarget).definition : target.as(Def)
+  if runtime_chaos_point?(low, def_node)
+    low.last = llvm_nil(low)
+    return
+  end
   arguments = call_args(low, retarget || node)
 
   # Only an implementer answers an abstract call; its Nop body must never inline nil.
@@ -416,12 +375,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
     pending_visit_node("super to the primitive #{primitive} (hosted call.cr: codegen_primitive with the scope as owner)")
   end
   # `class` on a module-typed value of one includer is that includer's metaclass id (hosted type_id(type.metaclass) of
-  # the one lookup match); the receiver is still evaluated. The other primitives read the value as the module's.
-  trait_class_receiver : Type? = nil
+  # the one lookup match), which lower_primitive_call reads off the module. The other primitives read the value as the module's.
   if single_dispatch && !primitive.nil? && !single_dispatch.as(DispatchTarget).receiver.is_a?(VirtualType) && !single_dispatch.as(DispatchTarget).receiver.is_a?(VirtualMetaclassType)
-    if primitive == "class" && node.obj
-      trait_class_receiver = single_dispatch.as(DispatchTarget).receiver
-    else
+    unless primitive == "class" && node.obj
       pending_visit_node("a primitive dispatched on trait receiver #{single_dispatch.as(DispatchTarget).receiver.full_name} (hosted call.cr: trait dispatch)")
     end
   end
@@ -460,7 +416,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       return
     end
     # The receiver and arguments are lowered first: the hosted cleanup transforms them before it marks the caller.
-    lower_primitive_call(low, node, def_node, trait_class_receiver)
+    lower_primitive_call(low, node, def_node)
     note_raises(low, 1) if def_raises?(low, def_node) && call_kept?(low, node)
     return
   end
@@ -496,6 +452,8 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   # `new` after the bare generic class whose method called it, while the body allocates the inferred instance).
   name_owner : Type? = nil
   program_target = false
+  # Whether self is the address of a struct's storage.
+  placed = false
   unless node.obj.nil?
     recv_type = single_dispatch ? single_dispatch.as(DispatchTarget).receiver : receiver_owner(low, node)
     if single_dispatch && !recv_type.is_a?(VirtualType)
@@ -549,6 +507,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
           self_value = low.builder.const_zero(low.typer.nil_type)
         else
           self_value = struct_address(low, node.obj.as(ASTNode), self_type.as(Type))
+          placed = self_by_pointer?(self_type)
         end
       end
     end
@@ -630,6 +589,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
 
   if block = node.block
     arg_types, values = lower_args(low, node, def_node, arguments)
+    if placed && !block_ended?(low) && address_again?(low, node.obj.as(ASTNode), arguments)
+      self_value = struct_address(low, node.obj.as(ASTNode), self_type.as(Type))
+    end
     # Hosted `visit(Call)`: an argument that never returns leaves the block ended, and the call is not made.
     if block_ended?(low)
       low.last = llvm_nil(low)
@@ -656,6 +618,9 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
   end
 
   arg_types, values = lower_args(low, node, def_node, arguments)
+  if placed && !block_ended?(low) && address_again?(low, node.obj.as(ASTNode), arguments)
+    self_value = struct_address(low, node.obj.as(ASTNode), self_type.as(Type))
+  end
   if block_ended?(low)
     low.last = llvm_nil(low)
     return
@@ -873,7 +838,8 @@ def virtual_arm_owner(low : Lowerer, node : Compiler::Syntax::Ast::Call, concret
       return level if dispatch_owned_by?(targets, level)
       converts = !low.analysed.unconverted_calls.includes?(node.object_id)
       found = low.analysed.lookup_call_arms(lookup_in, owner, node.name, node.args, node, ArmWalk::Modules, false, false, converts)
-      return level unless found.matches.empty?
+      # A copy of the inherited def, made for another call, is what the call runs above this level.
+      return level unless found.matches.all? { |match| low.analysed.program.inherited_copy?(match.definition) }
     end
     if level.is_a?(ClassType)
       current = level.as(ClassType).superclass
@@ -1030,12 +996,18 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     end
     value = low.last
     raise "BUG: dispatched argument left no value" if value.nil?
-    raw = value.as(Value)
+    raw = argument_as_written(low, value.as(Value), arg_types[i], arguments, i)
     if arg_types[i].is_a?(MixedUnionType)
       raw = pointer_of_value(low, arg, raw, arg_types[i])
     end
     arg_tids << type_id_of_value(low, arg, raw, arg_types[i])
     values << (arg_types[i].is_a?(NilType) ? low.builder.const_zero(low.typer.nil_type).as(Value) : raw)
+  end
+  # A receiver in a thread-local is that of the thread that goes on after the arguments, and so is its type.
+  if (receiver_node = obj) && receiver && !block_ended?(low) && passed_by_value?(runtime_type) && address_again?(low, receiver_node, arguments)
+    low.needs_value = wants
+    receiver = receiver_dynamic ? pointer_of_value(low, receiver_node, lower_receiver(low, node, true).as(Value), runtime_type) : struct_address(low, receiver_node, runtime_type)
+    tid = runtime_type.is_a?(MixedUnionType) ? mixed_type_id_of_pointer(low, receiver.as(Value), runtime_type) : type_id_of_value(low, receiver_node, receiver.as(Value), runtime_type)
   end
   phi_wants = wants && !ret.is_a?(NilType) && !ret.is_a?(VoidType) && !ret.is_a?(NoReturnType)
   phi_type : IrType? = nil
@@ -1506,6 +1478,12 @@ pub def call_arguments(self_value : Value?, values : Array(Value)) : Array(Value
   out
 end
 
+# Whether the def is written to answer Nil.
+private def answers_nil?(definition : Def) : Bool
+  written = definition.return_type
+  written.is_a?(Path) && written.names.size == 1 && written.names[0] == "Nil"
+end
+
 # Hosted Phi#add emits unreachable for a NoReturn body or call result. Its
 # builder makes that a no-op when the current block already has a terminator.
 pub def finish_block_call_body(low : Lowerer, phi : LowerPhi, body_t : Type, ret : Type) : Nil
@@ -1547,9 +1525,9 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     pending_visit_node("a block call of type void (hosted codegen_call_with_block, the void result)")
   end
   body_t = low.analysed.type_of?(def_node.body)
-  if body_t.nil? && low.analysed.leaf_call_below?(block.body)
-    # The block ends in a call on an abstract type no concrete class descends from, and the def's value is made of what it
-    # yields: no such object exists, so the call is never reached.
+  if body_t.nil? && (low.analysed.leaf_call_below?(block.body) || reads_untyped_local?(low, block.body))
+    # The block ends in a call on an abstract type no concrete class descends from, or in a variable the tests around it
+    # left no value, and the def's value is made of what it yields: the call is never reached.
     lower_untyped_expression(low, node)
     return
   end
@@ -1667,7 +1645,14 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   else
     visit_node(low, def_node.body)
   end
-  finish_block_call_body(low, phi, body_t.as(Type), ret)
+  given = body_t.as(Type)
+  if !noreturn && !block_ended?(low) && !given.is_a?(NoReturnType) && answers_nil?(def_node)
+    # What a def that says `: Nil` ends in is not its value. Hosted takes it where a `break` gives the call another type: a value of
+    # that type as it is, and of any other type the wrong memory.
+    given = low.analysed.program.nil_type
+    low.last = llvm_nil(low)
+  end
+  finish_block_call_body(low, phi, given, ret)
   close_block_marks(low, block, window)
   low.context = caller
   note_raises(low, 1) if def_raises?(low, def_node)
@@ -1946,12 +1931,7 @@ end
 
 # Contract 6b (hosted `import_library`): the library a fun of this lib is imported from. It is the framework
 # the lib's first `@[Link]` names, else its library, else nil for a lib with no `@[Link]`. A lib with several
-# annotations takes the first that names one. Its `ldflags:`, `pkg_config:`, `dll:` and `static:` arguments
-# are refused by name: the hosted link line is not ported. Two forms of `ldflags:` are not refused here. For an
-# MSVC target, words that each name an import library (`msvcrt.lib ucrt.lib vcruntime.lib`, which the prelude's
-# LibC names for the C runtime's entry): the native PE linker reads no import library, it binds each import by its
-# own table (native/link/pe_imports.iyi) and refuses a name outside it, and its start code is the entry. For an x86_64
-# Linux target, any: they go on the program's libc link line (lower/program.iyi `link_program`).
+# annotations takes the first that names one. What else they say is the link's (lower/program.iyi `link_ask`).
 pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : String?
   recv = node.obj
   # No receiver: the lib call record names a top-level fun with a body (`__iyi_main` and the like, the hosted External
@@ -1961,28 +1941,11 @@ pub def lib_import_library(low : Lowerer, node : Compiler::Syntax::Ast::Call) : 
   raise "BUG: the analysed program has no type for the lib of #{node.name} (hosted call.cr: codegen_extern_call)" if t.nil?
   owner_lib = t.as(Type)
   raise "BUG: the receiver of #{node.name} is not a lib (hosted call.cr: codegen_extern_call)" unless owner_lib.is_a?(LibType)
-  name : String? = nil
-  target = low.module.target
-  elf = target.linux? && target.architecture == "x86_64"
   owner_lib.as(LibType).link_annotations.each do |ann|
-    flags = ann.ldflags
-    libs_only = target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags
-
-    libs_only = true if elf # elf-ldflags-linked
-    if (!flags.nil? && !libs_only) || !ann.pkg_config.nil? || !ann.dll.nil? || ann.is_static
-      pending_visit_node("a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)")
-    end
-    if name.nil?
-      name = ann.framework || ann.library
-    end
+    named = ann.framework || ann.library
+    return named if named
   end
-  name
-end
-
-# True when every word of an `ldflags:` argument names an import library (`name.lib`), and there is at least one.
-pub def import_libraries_only?(flags : String) : Bool
-  words = flags.split(' ').reject { |word| word.empty? }
-  !words.empty? && words.all? { |word| word.ends_with?(".lib") && !word.starts_with?("-") && !word.starts_with?("/") }
+  nil
 end
 
 # Declare the C storage shared by a lib variable's getter, setter and pointerof.
@@ -1999,6 +1962,7 @@ pub def declare_lib_var(low : Lowerer, lib_fun : LibFun, node : Compiler::Syntax
   made = low.module.add_global(lib_fun.real_name, storage)
   made.tls = TlsModel::GeneralDynamic if lib_fun.thread_local
   made.import_library = lib_import_library(low, node)
+  made.dll_import = low.module.target.windows? && !low.analysed.program.normalizer.has_flag?("static") && !lib_fun.thread_local && !lib_fun.real_name.starts_with?("__iyi_") # dll-variable-imported
   made
 end
 

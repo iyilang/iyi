@@ -76,7 +76,7 @@ end
 private def proc_literal_symbol(low : Lowerer, count : Int32, rest : String) : String
   name = safe_mangling(low.module.target, "~proc" + rest)
   if count > 1
-    return name[0, 5] + count.to_s + name[5, name.size - 5]
+    return name[0, 5] + count.to_s + name[5, name.bytesize - 5]
   end
   name
 end
@@ -201,7 +201,8 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
       next if owner.nil? || owner.is_a?(SemanticProgram)
       # Unit functions are independent of the current instance (call.iyi:225-230).
       next if owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit
-      if class_owner.nil? && carried.nil?
+      # The program is no self: a def of a module it extends is called from its code as its own defs are.
+      if class_owner.nil? && carried.nil? && !frame.nil? && !frame.is_a?(SemanticProgram)
         refuse_port("proc literal calls #{call.name} with an implicit self or class context that is not carried by the capture-free proc (hosted closure)")
       end
     end

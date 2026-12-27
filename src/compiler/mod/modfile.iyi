@@ -1,5 +1,8 @@
 module compiler/mod/modfile
 
+import compiler/foundation/output_files::{OutputFiles}
+import std/dir::{Dir}
+import std/file::{File, IOError}
 import std/text
 import std/file_utils::{FileUtils}
 import std/semantic_version::{SemanticVersion}
@@ -22,6 +25,10 @@ end
 # What a verb does with a refusal that is not the end of the program (hosted `rescue Mod::ModError`): it names itself in
 # front of it, or tries something else.
 pub class ModErrors
+  # The system's numbers for a directory that takes no file and for a file where a directory should be.
+  DENIED          = {{ flag?(:win32) ? 5 : 13 }}
+  NOT_A_DIRECTORY = {{ flag?(:win32) ? 267 : 20 }}
+
   @@depth : Int32 = 0
   # What a fetch has half made: files and directories no refusal may leave in the cache.
   @@unsettled : Array(String) = [] of String
@@ -46,6 +53,42 @@ pub class ModErrors
     paths = @@unsettled
     @@unsettled = [] of String
     paths.each { |path| FileUtils.rm_rf(path) }
+  end
+
+  # What the system says of *error*, as hosted writes it: a sentence with a capital.
+  def self.reason(error : IOError) : String
+    text = error.reason
+    {% if flag?(:win32) %}
+      if named = text.index(": ")
+        text = text[named + 2, text.bytesize - named - 2] + "."
+      end
+    {% end %}
+    text[0].upcase.to_s + text[1, text.bytesize - 1]
+  end
+
+  # Writes *text* into *path*, or ends the program with what the system says of it. No verb puts its name in front of that
+  # (hosted: a File::Error is no Mod::ModError).
+  def self.write(path : String, text : String) : Nil
+    refused = File.write?(path, text)
+    return if refused.nil?
+    ModErrors.discard_all
+    STDOUT.flush
+    STDERR.puts "Error: #{path}: #{ModErrors.reason(refused)}"
+    exit(1)
+  end
+
+  # Makes the directory *path* and those missing above it; what the system would say of it when it may not.
+  def self.mkdir_p(path : String) : String?
+    above = path
+    until File.exists?(above)
+      parent = File.dirname(above)
+      break if parent == above
+      above = parent
+    end
+    return ModErrors.reason(IOError.new("open", path, NOT_A_DIRECTORY)) unless File.directory?(above)
+    return ModErrors.reason(IOError.new("open", path, DENIED)) unless above == path || OutputFiles.writable_directory?(above)
+    Dir.mkdir_p(path)
+    nil
   end
 
   def self.catching? : Bool

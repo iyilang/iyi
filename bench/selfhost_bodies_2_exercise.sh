@@ -206,8 +206,10 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     end
     return false unless expand_call_splats(node)" -- bodies_at_floor || status=1
 body_prove prove_mutation "a proc literal inherits its enclosing scope" "$MAIN_VISITOR" \
-  "    inner.scope = @scope" \
-  "    inner.scope = @program" -- bodies_at_floor || status=1
+  "    inner.scope = @scope
+    inner.typedef_self = @typedef_self" \
+  "    inner.scope = @program
+    inner.typedef_self = @typedef_self" -- bodies_at_floor || status=1
 body_prove prove_mutation "unit definitions resolve in their lexical scope" "$MAIN_VISITOR" \
   "      if mod.iyi_unit" \
   "      if false" -- bodies_at_floor || status=1
@@ -253,8 +255,10 @@ ensure_at_floor() {
   [ "$matched" -ge "${floor:-0}" ]
 }
 body_prove prove_mutation "ensure assignments reach following code" "$MAIN_VISITOR" \
-  "          @vars[name] = type" \
-  "          nil" -- ensure_at_floor || status=1
+  "        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
+          @vars[name] = type" \
+  "        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
+          nil" -- ensure_at_floor || status=1
 
 # The oracle and port both normalize this fixture with the iyi prelude mode.
 defer_at_floor() {
@@ -410,7 +414,7 @@ macro_empty_at_floor() {
   [ "$matched" -ge 18 ]
 }
 body_prove prove_mutation "an empty def-body macro is dropped, so the preceding expression types the def" "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  "        out << n if keep_empty" \
+  "        out << Nop.new.at(n) if keep_empty" \
   "        nil" -- macro_empty_at_floor || status=1
 macro_uninitialized_at_floor() {
   "$IYI" build -o "$WORK_NATIVE/macro_uninitialized$EXE" "$REPO_NATIVE/bench/selfhost_macro_uninitialized_exercise.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return 2; }
@@ -462,9 +466,9 @@ captured_free_output_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "captured block output binds its callee's free variable" "$MAIN_VISITOR" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
                         @def_free_types[target_def] = bound unless bound.empty?" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def), rec_type)
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
                         nil" -- captured_free_output_at_floor || status=1
 captured_wildcard_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }

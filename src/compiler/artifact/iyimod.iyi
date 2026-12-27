@@ -7,6 +7,8 @@ import std/process::{Process}
 import std/json::{Builder}
 import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{Annotation, ASTNode, Def, Arg, Path, Nop, Visibility}
+import compiler/syntax/lexer::{Lexer}
+import std/text
 
 # iyi: `.iyimod`, the module artifact — SPEC.md Part IV.
 #
@@ -2168,15 +2170,12 @@ pub class IyiMod
   # The name a call writes: `twice` for `pub macro twice(x)`.
   def self.macro_name(source : String) : String
     rest = drop_prefix(drop_prefix(macro_line(source), "pub "), "macro ").strip
-    res = ""
-    i = 0
-    while i < rest.bytesize
-      c = rest.byte_at(i).unsafe_chr
-      break if c.whitespace? || c == '('
-      res = res + c.to_s
-      i = i + 1
+    ending = 0
+    rest.each_char do |char|
+      break if char.whitespace? || char == '('
+      ending += char.bytesize
     end
-    res
+    rest[0, ending]
   end
 
   # A carried macro's doc comment, as `Signature#doc` holds a def's.
@@ -2276,83 +2275,49 @@ pub class IyiMod
     res
   end
 
-  # Whether the byte at *index* of *text* is an ASCII capital letter.
-  def self.upper_at?(text : String, index : Int32) : Bool
-    byte = text.byte_at(index)
-    byte >= 65_u8 && byte <= 90_u8
-  end
-
   # A resolved type's name, written so that it names that type wherever it is
   # read: each path in it is made global, `::Tuple(::Int32)`, except a single
   # name that is one of the type parameters in scope. A path already global is
   # kept as it is.
   def self.absolute_type(text : String, parameters : Array(String)) : String
     return text if text.empty? || text == "?"
-    res = ""
-    i = 0
-    n = text.bytesize
-    while i < n
-      c = text.byte_at(i).unsafe_chr
-      prev = i > 0 ? text.byte_at(i - 1).unsafe_chr : ' '
-      starts_path = upper_at?(text, i) && !prev.alphanumeric? && prev != '_' && prev != ':'
-      unless starts_path
-        res = res + c.to_s
-        i = i + 1
-        next
-      end
-
-      j = i
-      while j < n
-        d = text.byte_at(j).unsafe_chr
-        if d.alphanumeric? || d == '_'
-          j = j + 1
-        elsif d == ':' && j + 2 < n && text.byte_at(j + 1) == 58_u8 && upper_at?(text, j + 2)
-          j = j + 2
-        else
-          break
+    chars = text.chars
+    String.build(text.bytesize + 16) do |io|
+      at = 0
+      while at < chars.size
+        ending = at + 1
+        if chars[at] == '"'
+          # A named tuple's key that is no name.
+          while ending < chars.size && chars[ending] != '"'
+            ending += chars[ending] == '\\' ? 2 : 1
+          end
+          ending += 1
+        elsif Lexer.ident_start?(chars[at])
+          path = false
+          while ending < chars.size
+            if Lexer.ident_part?(chars[ending])
+              ending += 1
+            elsif chars[ending] == ':' && ending + 2 < chars.size && chars[ending + 1] == ':' && Lexer.ident_start?(chars[ending + 2])
+              path = true
+              ending += 3
+            else
+              break
+            end
+          end
+          # `Name: Type` in a named tuple is a key.
+          named = Lexer.constant_start?(chars[at]) && chars[ending]? != ':' && (at == 0 || chars[at - 1] != ':')
+          io << "::" if named && (path || !parameters.includes?(chars[at, ending - at].join))
         end
+        chars[at, ending - at].each { |char| io << char }
+        at = ending
       end
-      path = text[i, j - i]
-      if !path.includes?("::") && parameters.includes?(path)
-        res = res + path
-      else
-        res = res + "::" + path
-      end
-      i = j
     end
-    res
   end
 
-  # The part of *text* before its first *stop* byte, or all of it.
+  # The part of *text* before its first *stop*, or all of it.
   def self.text_before(text : String, stop : Char) : String
-    res = ""
-    i = 0
-    while i < text.bytesize
-      c = text.byte_at(i).unsafe_chr
-      break if c == stop
-      res = res + c.to_s
-      i = i + 1
-    end
-    res
-  end
-
-  # The segments of a path written `A::B::C`.
-  def self.path_segments(text : String) : Array(String)
-    out = [] of String
-    current = ""
-    i = 0
-    while i < text.bytesize
-      if text.byte_at(i) == 58_u8 && i + 1 < text.bytesize && text.byte_at(i + 1) == 58_u8
-        out << current
-        current = ""
-        i = i + 2
-      else
-        current = current + text.byte_at(i).unsafe_chr.to_s
-        i = i + 1
-      end
-    end
-    out << current
-    out
+    at = text.index(stop)
+    at ? text[0, at] : text
   end
 
   # An impl's declaration line, `impl Enumerable for List(T) forall T`. The trait
@@ -2440,19 +2405,16 @@ pub class IyiMod
   # Every name in a piece of declaration text, `Foo::Bar` counted whole.
   def self.iyi_names_in(text : String) : Array(String)
     names = [] of String
-    current = ""
-    i = 0
-    while i < text.bytesize
-      c = text.byte_at(i).unsafe_chr
-      if c.alphanumeric? || c == '_' || c == ':'
-        current = current + c.to_s
-      else
-        names << current unless current.empty?
-        current = ""
+    from = 0
+    at = 0
+    text.each_char do |char|
+      unless Lexer.ident_part?(char) || char == ':'
+        names << text[from, at - from] if at > from
+        from = at + char.bytesize
       end
-      i = i + 1
+      at += char.bytesize
     end
-    names << current unless current.empty?
+    names << text[from, at - from] if at > from
     names
   end
 
@@ -2512,7 +2474,7 @@ pub class IyiMod
       names = iyi_names_in(aliased[a])
       n_idx = 0
       while n_idx < names.size
-        segments = path_segments(drop_prefix(names[n_idx], "::"))
+        segments = drop_prefix(names[n_idx], "::").split("::")
         s_idx = 0
         while s_idx < segments.size
           segment = segments[s_idx]

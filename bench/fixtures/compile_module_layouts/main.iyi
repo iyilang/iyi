@@ -135,3 +135,38 @@ class Farm
 end
 
 puts Farm.new(Cat.new).first.class, Farm.new(Cow.new).first.class, holder.held.class
+
+# A module that extends itself is a value of its own type, beside what includes it.
+module Doubling
+  extend self
+
+  def twice(n : Int64) : Int64
+    n &* 2_i64
+  end
+end
+
+struct Inch
+  include Doubling
+  getter z : Int64
+
+  def initialize(@z : Int64)
+  end
+end
+
+class Drawer
+  property held : Doubling
+  property after : Int64 = 7_i64
+  property maybe : Doubling?
+  property last : Int32 = 8
+
+  def initialize(@held : Doubling)
+  end
+end
+
+drawer = Drawer.new(Inch.new(9_i64))
+drawer.maybe = Inch.new(11_i64)
+puts drawer.held.twice(3_i64), drawer.after, drawer.last, drawer.maybe.nil?
+drawer.held = Doubling
+puts drawer.held.twice(4_i64), drawer.held.is_a?(Inch), drawer.after, drawer.last
+puts sizeof(Doubling), instance_sizeof(Drawer)
+[Inch.new(1_i64), Doubling].each { |one| puts one.twice(5_i64) }

@@ -78,3 +78,86 @@ end
 
 parameters 1
 puts value, (value -1), block
+
+# A value of a class with subclasses is of the type `Tree+`: a macro asks it for a def, an annotation or a variable's value
+# and finds none, while the class it is printed as has them.
+annotation Planted; end
+
+@[Planted]
+class Tree
+  @height = 1
+
+  def grow
+  end
+
+  def self.seed
+  end
+end
+
+class Oak < Tree
+end
+
+class Stone
+  def grow
+  end
+end
+
+def asked(value : T) : Nil forall T
+  puts {{T.stringify}}, {{T.has_method?("grow")}}, {{T.has_method?(:to_s)}}, {{T.annotation(Planted).stringify}}, {{T.annotations.size}}
+  puts {{T.methods.size}}, {{T.all_methods.map(&.name.stringify).includes?("grow")}}, {{T.ancestors.stringify}}, {{T.subclasses.stringify}}
+  puts {{T.instance_vars.map { |var| "#{var.name} #{var.default_value} #{var.has_default_value?}" }.stringify}}
+  puts {{T.class.stringify}}, {{T.class.has_method?("seed")}}, {{T.class.has_method?("new")}}, {{T.class.methods.size}}, {{T.class.superclass.stringify}}, {{T.class.ancestors.stringify}}
+  puts {{T.union_types.map(&.has_method?("grow")).stringify}}, {{T.type_vars.map { |held| held.has_method?("grow") }.stringify}}
+end
+
+def variables(value : T) : Nil forall T
+  puts {{T.instance_vars.map { |var| "#{var.name} #{var.type}" }.stringify}}, {{T.class.methods.map(&.name).stringify}}
+end
+
+class Grove
+  @first : Tree
+  @all : Array(Tree)
+
+  def initialize(@first, @all)
+  end
+
+  def told
+    puts {{@type.instance_vars.map { |var| "#{var.type} #{var.type.has_method?("grow")} #{var.type.annotation(Planted)}" }.stringify}}
+  end
+end
+
+asked(Oak.new.as(Tree))
+asked(Tree.new)
+asked(Oak.new)
+asked([Tree.new])
+asked(true ? Tree.new : Stone.new)
+variables(StaticArray(Int32, 2).new)
+Grove.new(Tree.new, [Tree.new]).told
+
+# A name of an alias is the type the alias writes, read where the alias stands: an instance with its arguments, a proc, a
+# union that holds one, and one that stands in its own value by its name.
+module Orchard
+  class Fruit
+  end
+
+  alias Fruits = Array(Fruit)
+  alias Picked = Fruit -> Fruits
+  alias Maybe = Fruits | Nil
+end
+
+class Fruit
+end
+
+alias Basket = Orchard::Fruits
+alias Pair = {Int32, String}
+alias Tree2 = Array(Tree2) | Int32
+alias Rows = Array(Tree2)
+
+macro aliased(*list)
+  {% for name in list %}
+    puts {{name.resolve.stringify}}, {{name.resolve.type_vars.stringify}}, {{name.resolve.name(generic_args: false).stringify}}, {{name.resolve?.class_name}}
+  {% end %}
+end
+
+aliased(Orchard::Fruits, Orchard::Picked, Orchard::Maybe, Basket, Pair, Tree2, Rows)
+puts {{Basket == Array(Orchard::Fruit)}}, {{Basket.has_method?("push")}}, {{Array(Basket).stringify}}, {{Basket}}.new.size

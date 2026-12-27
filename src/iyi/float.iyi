@@ -101,11 +101,13 @@ end
 {% end %}
 
 struct Float32
-  # As `Float64`'s: `0.0_f32` and `-0.0_f32` hash alike.
+  # The `Float64`'s it equals.
   def hash : Int32
-    bits = 0_u64
-    pointerof(bits).as(Pointer(Float32)).value = self == 0.0_f32 ? 0.0_f32 : self
-    ((bits & 2147483647_u64) ^ bits.unsafe_shr(31)).unsafe_to_i32
+    widened.hash
+  end
+
+  @[::Primitive(:convert)]
+  def widened : Float64
   end
 end
 
@@ -115,12 +117,20 @@ struct Float64
     IyiFloatText.text(bits)
   end
 
-  # `-0.0 == 0.0`, so they hash alike. It was `std/float`'s, and a
-  # `Hash(Float64, V)` without that import put every key in one slot.
+  # A whole one hashes as the integer it equals, `-0.0` as 0.
   def hash : Int32
-    bits = IyiFloatText.bits_of(self == 0.0 ? 0.0 : self)
-    mix = bits ^ bits.unsafe_shr(32_u64)
-    (mix & 2147483647_u64).to_i32 ^ (mix.unsafe_shr(31_u64) & 1_u64).to_i32
+    if self >= -9223372036854775808.0 && self < 9223372036854775808.0
+      whole = unsafe_to_i64
+      return whole.hash if whole.to_f64 == self
+    elsif self > -3.402823669209385e38 && self < 3.402823669209385e38
+      # Whole, as every float this far out: its halves, as `Int128#hash` has them.
+      size = self < 0.0 ? 0.0 - self : self
+      high = (size * 5.421010862427522e-20).unsafe_to_u64
+      low = (size - high.to_f64 * 18446744073709551616.0).unsafe_to_u64
+      return (high ^ low).hash if self > 0.0
+      return ((0_u64 &- high &- (low == 0_u64 ? 0_u64 : 1_u64)) ^ (0_u64 &- low)).hash
+    end
+    IyiFloatText.bits_of(self).hash
   end
 
   # A whole power by squaring in double-double - the power and the base each

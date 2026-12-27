@@ -276,6 +276,8 @@ pub class Global < Value
   property import_library : String?
   property visibility : Visibility
   property dso_local : Bool
+  # C's data in another image of a Windows program (hosted `dllimport`): its address is read from the import table.
+  property dll_import : Bool = false
 
   def initialize(name : String, @value_type : IrType, ptr_type : IrType)
     super(ptr_type, name)

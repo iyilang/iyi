@@ -84,3 +84,57 @@ class Odd < Maker(String)
 end
 
 puts Ints.make(7_u8), Ints.make(7.5_f32, 1), Odd.make(3)
+
+# `self` in what a def reached by `super` takes is the class that `super` looks in; without `super` it is the receiver.
+class Shape
+  def same(o : self) : String
+    "same"
+  end
+
+  def same(o) : String
+    "other"
+  end
+end
+
+class Round < Shape
+  def same(o : Shape) : String
+    "round " + super
+  end
+end
+
+class Plain < Shape
+end
+
+puts Round.new.same(Shape.new), Round.new.same(Round.new), Plain.new.same(Shape.new), Plain.new.same(Plain.new)
+
+# So it is in the call a default argument is filled in by, which is looked up in the class that wrote the def too. What it
+# calls has the receiver as its self.
+class Mark
+  def pair(o : self, n = 1) : String
+    "own #{typeof(o)}"
+  end
+
+  def pair(o : Mark, n = 1) : String
+    "mark #{typeof(o)}"
+  end
+
+  def told(o, n = 1) : String
+    "any #{typeof(o)} #{typeof(self)}"
+  end
+
+  def told(o : Int32, n : Int32) : String
+    "int #{typeof(self)}"
+  end
+end
+
+class Star < Mark
+end
+
+class Dot < Mark
+  def pair(o) : String
+    "dot " + super
+  end
+end
+
+puts Star.new.pair(Mark.new), Star.new.pair(Star.new), Dot.new.pair(Mark.new), Dot.new.pair(Dot.new)
+puts Star.new.told(Program.args.size > 5 ? "s" : 5), Star.new.told(Program.args.size > 5 ? 5 : "s")

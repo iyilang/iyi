@@ -31,7 +31,7 @@ normalised (`Movsx`, or `AndImm 1` for i1).
 | Group | Opcodes |
 |---|---|
 | copies and constants | `Mov` `MovF` `MovToF` `MovFromF` `MovImm` |
-| addresses | `Lea` `LeaFrame` `LeaOutgoing` `LeaSym` `LoadGot` `LoadTp` `LeaTpOff` |
+| addresses | `Lea` `LeaFrame` `LeaOutgoing` `LeaSym` `LoadGot` `LoadTp` `LeaTpOff` `LoadGotTpOff` |
 | memory | `Load` `Store` `LoadFrame` `StoreFrame` `StoreOutgoing` |
 | frame | `PushFp` `MovFp` `SpAdjust` `ProbeSp` `SpStore` `SpLoad` `PopFp` |
 | tied integer | `Add` `Sub` `And` `Or` `Xor` `Imul` `Adc` `Sbb`, the `Imm` forms, `Shl` `Shr` `Sar` and their `Imm` forms, `Shld` `Shrd`, `Neg` `Not` |
@@ -408,15 +408,9 @@ A program is three objects, and a fourth when it calls C, linked in memory by
 
 The executable is a static ELF that loads nothing: no interpreter, no dynamic
 section, no libc. The prelude issues raw system calls on Linux (SPEC III.9),
-so there is nothing to link. Two things follow, and both are refusals by
-name, with nothing written:
-
-- a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`)
-  is refused: `the program links the library z, and an x86_64 Linux program
-  links none: it is a static executable with no libc`;
-- a program that calls a C function outside the C subset is refused at the
-  link by the function's name: `undefined symbol getppid, referenced from
-  object 1`.
+so there is nothing to link. A program that names a library (`@[Link]`, or a
+line of `<p.ir>.imports`) or calls a C function outside the C subset is linked
+with libc instead ("The libc link" below).
 
 **The C subset**, decided by the owner on 2026-12-01. Before, every C call
 was refused here, as "the dependency floor, not a gap to close by linking
@@ -448,10 +442,14 @@ or whose own code calls a `pthread_` function, is linked with glibc instead,
 as Go links a program that uses cgo and as the hosted compiler links every
 Linux program: the program's and the runtime's objects are written as ELF
 relocatable objects and the host's C compiler driver (`$CC` or `cc`) links
-them, `-rdynamic` and the libs' ldflags and `-l` libraries after them, the
-ldflags and `$CC` split into words as the shell splits hosted's line
-(`link/libc_link.iyi` `shell_words`; the decision is `driver.iyi`
-`link_native_objects`). The start code and the subset take no part: crt1
+them, `-rdynamic`, `-L` for each directory of `IYI_LIBRARY_PATH` and the libs'
+ldflags and libraries after them, the ldflags and `$CC` split into words as the
+shell splits hosted's line (`link/libc_link.iyi` `shell_words`). A library is
+what pkg-config says of it (`link/pkg_config.iyi`), else `-l` and its name. The
+decision is `driver.iyi` `link_native_objects`, by what `link/ask.iyi` holds. A
+C library's thread-local variable is read by its offset in the GOT
+(`LoadGotTpOff`, `R_X86_64_GOTTPOFF`), which that link fills in. The start code
+and the subset take no part: crt1
 calls `main`, ld.so relocates, glibc makes the main thread's TLS from the
 executable's PT_TLS, and the code's local-exec thread-locals and PIC
 addressing are what a PIE executable takes. The subset's five thread
@@ -835,12 +833,23 @@ under those names and stay refused by name. The table also lists `_write`,
 with which a `--stub-refused` build's stub of a refused def writes its
 message, since ucrtbase has no POSIX `write`.
 
+**A program that needs another library is linked by Microsoft's linker**, as the
+hosted compiler links every Windows program (`link/msvc_link.iyi`): one that
+names a library that is no DLL of the floor, gives linker flags, or calls a
+function the table does not list. The objects get the records the linker makes
+the program database from (`obj/codeview.iyi`), the C runtime's start code
+calls `main`, and the own start object takes no part. A C variable is another
+image's data: its address is the import table's slot, `__imp_` and its name.
+`iyi-compile-native`, which compiles IR, never asks that linker, so the first
+three rows below are its refusals, and stage one's where it builds for Windows
+on another host.
+
 What is refused, by name and with nothing written:
 
 | Construct | Refusal |
 |---|---|
 | a call of a function no object defines and the table lists under no DLL | `undefined symbol Beep, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor` |
-| imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name, and none is reached through `__imp_` | the same text, with the symbol's name |
+| imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name | the same text, with the symbol's name |
 | a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`) that is not a DLL of the floor; one that is (`kernel32`) adds nothing and is accepted | `the program links the library z, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll only: the dependency floor` |
 | another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
 | the same, asked of stage one on any host | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc, and x86_64-pc-windows-gnu was asked for` |

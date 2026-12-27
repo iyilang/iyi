@@ -1,0 +1,72 @@
+# What a block leaves binds the output of the def it is given to. A local declared with a union is typed by what it was given
+# last, until a later write widens what was read before it: the block's answer is worked out again with it.
+def keep(x : T, & : T -> U) : U forall T, U
+  yield x
+end
+
+def kept(x : T, &b : T -> U) : Array(U) forall T, U
+  [b.call(x)]
+end
+
+def all(*x : T, & : T -> U) : Array(U) forall T, U
+  [yield(x[0]), yield(x[1])]
+end
+
+def named(x : T, y : V = nil, & : T -> U) : U forall T, U, V
+  yield x
+end
+
+def written : Nil
+  now : Int32 | String = 1
+  first = now
+  now = "s"
+  puts keep(3) { |b| first }, kept(3) { |b| first }, all(3, 4) { |b| first }
+  puts named(3) { |b| first }, named(y: 2, x: 3) { |b| first }
+  puts [1, 2].map { |b| first }, [1, 2].map { |b| [3].map { |c| {first, c} } }
+  puts typeof(keep(3) { |b| first }), typeof([1, 2].map { |b| now })
+end
+
+def emptied : Nil
+  last : String? = nil
+  before = last
+  last = "x"
+  puts [1, 2].map { |b| before }, [1, 2].map { |b| last }
+end
+
+def swapped : Nil
+  a : Int32 | String = 1
+  b : Int32 | String = "q"
+  t = a
+  a = b
+  b = t
+  puts keep(1) { |z| t }, keep(1) { |z| a }, keep(1) { |z| b }
+end
+
+class Shelf(T)
+  getter held : T
+
+  def initialize(@held : T)
+  end
+
+  def map(& : T -> U) : Shelf(U) forall U
+    Shelf.new(yield @held)
+  end
+end
+
+def shelved : Nil
+  now : Int32 | String = 1
+  first = now
+  now = "s"
+  shelf = Shelf.new(1).map { |x| first }
+  puts typeof(shelf), shelf.held
+end
+
+written
+emptied
+swapped
+shelved
+
+now : Int32 | String = 1
+first = now
+now = "s"
+puts keep(3) { |b| first }

@@ -8,6 +8,5 @@
 cg_call_on_call iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_macro_site iyi-compile-native: bodies: undefined method 'bytesize' for String
 cg_macro_target iyi-compile-native: bodies: undefined method 'bytesize' for String
-cg_nil_local iyi-compile-native: lower: lower: visit(assign Box to Nil (hosted assign_distinct, not ported)) (hosted codegen.cr) is not ported yet
 cg_splat_loop iyi-compile-native: bodies: undefined method 'size' for Tuple(Int32)
 cg_undefined_raise iyi-compile-native: bodies: undefined method 'raise' for top-level

@@ -66,16 +66,16 @@ struct Int32
     0 - self
   end
 
-  # Shifts, and the magnitude: what a bit of arithmetic past the four
-  # operators asks for first. A shift by the width or more answers zero (the
-  # sign, for a negative shifted right), which the processor does not
-  # promise, and a negative count shifts the other way, as `8 >> -2` is 32.
+  # Shifts, and the magnitude. A shift by the width or more answers zero (the
+  # sign, for a negative shifted right), which the processor does not promise,
+  # and a negative count shifts the other way, as `8 >> -2` is 32: in the def
+  # itself, as two that called each other were never copied into a caller.
   def <<(count : Int32) : Int32
-    count < 0 ? self >> (0 - count) : (count >= 32 ? 0 : unsafe_shl(count))
+    count >= 0 && count < 32 ? unsafe_shl(count) : (count >= 0 ? 0 : (0 - count >= 32 ? (self < 0 ? -1 : 0) : unsafe_shr(0 - count)))
   end
 
   def >>(count : Int32) : Int32
-    count < 0 ? self << (0 - count) : (count >= 32 ? (self < 0 ? -1 : 0) : unsafe_shr(count))
+    count >= 0 && count < 32 ? unsafe_shr(count) : (count >= 0 ? (self < 0 ? -1 : 0) : (0 - count >= 32 ? 0 : unsafe_shl(0 - count)))
   end
 
   def abs : Int32
@@ -249,9 +249,8 @@ end
 
 struct UInt32
   def hash : Int32
-    wide = 0_u64
-    pointerof(wide).as(Pointer(UInt32)).value = self
-    (wide.unsafe_shr(1) ^ (wide & 1_u64)).unsafe_to_i32
+    value = self
+    pointerof(value).as(Pointer(Int32)).value
   end
 end
 
@@ -260,18 +259,20 @@ end
     def hash : Int32
       value = self
       halves = pointerof(value).as(Pointer(UInt64))
-      mix = halves.value ^ (halves + 1).value
-      ((mix ^ mix.unsafe_shr(32)) & 2147483647_u64).unsafe_to_i32
+      return halves.value.hash if (halves + 1).value == 0_u64
+      return halves.value.unsafe_to_i64.hash if (halves + 1).value == 18446744073709551615_u64 && halves.value > 9223372036854775807_u64
+      (halves.value ^ (halves + 1).value).hash
     end
   end
 {% end %}
 
 # A 64-bit signed integer, the literal `1_i64`.
 struct Int64
-  # The halves mixed, as `UInt64`'s are: at `Object#hash`, the type, every key
-  # of a `Hash(Int64, V)` went to one slot, and two million took minutes.
+  # An `Int32`'s own, or the halves mixed as `UInt64`'s are: at `Object#hash`
+  # every key of a `Hash(Int64, V)` had one slot, two million took minutes.
   def hash : Int32
-    unsafe_to_u64.hash
+    low = unsafe_to_u64.unsafe_to_i32
+    low.to_i64 == self ? low : unsafe_to_u64.hash
   end
 
   def //(other : Int64) : Int64
@@ -299,11 +300,11 @@ struct Int64
   end
 
   def <<(count : Int32) : Int64
-    count < 0 ? self >> (0 - count) : (count >= 64 ? 0_i64 : unsafe_shl(count.to_i64))
+    count >= 0 && count < 64 ? unsafe_shl(count.to_i64) : (count >= 0 ? 0_i64 : (0 - count >= 64 ? (self < 0_i64 ? -1_i64 : 0_i64) : unsafe_shr((0 - count).to_i64)))
   end
 
   def >>(count : Int32) : Int64
-    count < 0 ? self << (0 - count) : (count >= 64 ? (self < 0_i64 ? -1_i64 : 0_i64) : unsafe_shr(count.to_i64))
+    count >= 0 && count < 64 ? unsafe_shr(count.to_i64) : (count >= 0 ? (self < 0_i64 ? -1_i64 : 0_i64) : (0 - count >= 64 ? 0_i64 : unsafe_shl((0 - count).to_i64)))
   end
 
   def abs : Int64

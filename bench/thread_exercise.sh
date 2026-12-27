@@ -4050,7 +4050,7 @@ first_prelude_copy() {
       print "          IyiThread.first_snapshot(wanted)"
       next
     }
-    due && /^          start_helpers\(wanted\)$/ {
+    due && /^          start_helpers\(helpers_asked\(wanted\)\)$/ {
       starts++
       print
       print "          IyiThread.first_started(@@helpers)"

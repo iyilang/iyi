@@ -3605,17 +3605,16 @@ else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_shared need a host that runs the programs it builds"
 fi
 
-# A cleanup whose write comes after an array literal's `typeof` in it, in a `defer` nothing follows in its def. What the code
-# behind other such cleanups reads is in the compile gate (compile_defer_left), whose hosted answers are not defined.
+# A local first set behind a `defer` whose cleanup keeps a block, and not on every way: nil on the others.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_swap; then
-    echo "  pipeline_closure_defer_swap runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_swap.runcheck.typed.out")"
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_kept_unset; then
+    echo "  pipeline_closure_defer_kept_unset runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_kept_unset.runcheck.typed.out")"
   else
-    echo "  FAIL: pipeline_closure_defer_swap does not run as hosted's"
+    echo "  FAIL: pipeline_closure_defer_kept_unset does not run as hosted's"
     status=1
   fi
 else
-  host_limited "selfhost_pipeline: the run check of pipeline_closure_defer_swap needs a host that runs the programs it builds"
+  host_limited "selfhost_pipeline: the run check of pipeline_closure_defer_kept_unset needs a host that runs the programs it builds"
 fi
 
 # A macro a def calls writes a declared local after it was read (sem_local_declared_macro_write refuses it in the typing

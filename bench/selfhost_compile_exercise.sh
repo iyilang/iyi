@@ -6807,7 +6807,7 @@ mutate_compiler_source "a pointer to a local of a generic class is to that class
   -- check_port_fn pointer_hierarchy_port
 mutate_compiler_source "a pointer to a class object is to that class alone" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return whole.is_a?(VirtualType) && !type.is_a?(VirtualMetaclassType) ? whole.metaclass : type\n' \
+  $'      return whole.is_a?(VirtualType) && whole.object_id != type.instance_type.object_id ? whole.metaclass : type\n' \
   $'      return type\n' \
   -- check_port_fn pointer_hierarchy_port
 mutate_compiler_source "a tuple that takes no class below its own is refused by the compiler's own names" \

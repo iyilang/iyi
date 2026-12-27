@@ -646,6 +646,12 @@
   has none were refused, and the types that include `Source(Int32)` were
   listed the last one first, or left out where they are instances of a
   generic class: those are refused by name.
+- **A tuple that holds an object of a subclass calls that object's methods
+  (self-hosted compiler).** `{Shape.new, 1}` and the same tuple with a
+  `Square` in it print alike, and the second took a def, or a variable in a
+  loop, that had been typed for the first: `pair[0].sides` answered for
+  `Shape`. The same held for pointers to such variables. Arrays of both in
+  one program were refused.
 
 ### Removed
 

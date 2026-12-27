@@ -11067,16 +11067,16 @@ pub class MainVisitor < TypeNodeHost
   # (hosted's NumberAutocastType) is typed as that width in the instance: `g(4, wide)` and `g(4, 6_i64)` of
   # `g(a : T, b : T)` have the same argument types and different instances (Int64 and Int32).
   def keyed_arg_name(type : Type, call_node : Call?, index : Int32) : String
-    name = type.full_name
+    name = type.exact_name
     if call_node && (matched = @matched_call_args[call_node]?) && index < matched.size
       cast = matched[index]
       return name if cast.object_id == type.object_id
       # A value held as a module is, as a `Cell`, what includes the module by then: a Cell(Char) made since is one more, and one
       # more typed def.
-      return name + ">" + cast.full_name if may_grow?(type) && cast.full_name != name
+      return name + ">" + cast.exact_name if may_grow?(type) && cast.exact_name != name
       # A symbol the match cast to an enum is that enum in the instance (`f(:b)` and `f(:c)` of `f(a : E | F)`).
-      if cast.full_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))
-        return name + ">" + cast.full_name
+      if cast.exact_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))
+        return name + ">" + cast.exact_name
       end
     end
     name
@@ -11086,7 +11086,7 @@ pub class MainVisitor < TypeNodeHost
   # A captured forwarded proc is identified by its component types instead.
   def instance_key(rec_type : Type, target_def : Def, args : Array(ASTNode), block : Block?, call_node : Call?) : String
     key = String::Builder.new(256)
-    key << rec_type.full_name << "#" << target_def.name << "("
+    key << rec_type.exact_name << "#" << target_def.name << "("
     args.each_with_index do |a, index|
       key << "," if index > 0
       if at = child_type(a)
@@ -11202,7 +11202,7 @@ pub class MainVisitor < TypeNodeHost
       key_owner = owner if owner.iyi_unit
     end
     key = String::Builder.new(128)
-    key << origin.node_id << "|" << key_owner.full_name << "("
+    key << origin.node_id << "|" << key_owner.exact_name << "("
     i = 0
     while i < call_node.args.size
       at = child_type(call_node.args[i])
@@ -11263,10 +11263,10 @@ pub class MainVisitor < TypeNodeHost
   def proc_key(type : ProcInstanceType) : String
     parts = [] of String
     type.arg_types.each do |arg_type|
-      text = arg_type.full_name
+      text = arg_type.exact_name
       parts << "#{text.bytesize}:#{text}"
     end
-    text = type.return_type.full_name
+    text = type.return_type.exact_name
     parts << "#{text.bytesize}:#{text}"
     "&proc(" + parts.join(",") + ")"
   end

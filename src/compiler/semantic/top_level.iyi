@@ -190,6 +190,25 @@ pub abstract class Type
     full_name
   end
 
+  # The name a table keeps this type under. `Tuple(Shape, Int32)` is what a tuple of a Shape and one of any Shape print, two
+  # types with bodies of their own (hosted compares types by identity): the marks tell them apart.
+  def exact_name : String
+    marks = hierarchy_marks(true)
+    marks.empty? ? full_name : full_name + marks
+  end
+
+  # Which members of the tuples in this type stand for a whole hierarchy, and of the pointers and procs where *held* says so;
+  # empty where none does. A pointer or a proc is of one type with another of its name to a variable, and a def reads what
+  # it gives by the hierarchy or without it.
+  def hierarchy_marks(held : Bool) : String
+    ""
+  end
+
+  # Whether it stands for a class and those below it, or for the metaclasses of such.
+  def hierarchy? : Bool
+    virtual?
+  end
+
   # The type with a virtual wrapper removed. The hosted printer calls this unless
   # it is printing an IR name. A type that is not virtual is itself.
   def devirtualize : Type
@@ -405,7 +424,7 @@ pub abstract class Type
     return true if object_id == other.object_id
     # A type parameter is no class, module or alias of its name (hosted compares types by identity).
     return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)
-    full_name == other.full_name
+    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)
   end
 
   def type_desc : String
@@ -3152,6 +3171,10 @@ pub class MetaclassType < ClassType
   getter instance_type : Type
 
   # Hosted MetaclassType delegates generic_nest to its instance type (types.cr 3310).
+  def hierarchy_marks(held : Bool) : String
+    @instance_type.hierarchy_marks(held)
+  end
+
   def generic_nest : Int32
     @instance_type.generic_nest
   end
@@ -4170,11 +4193,34 @@ pub class TypeDefType < NamedType
   @metaclass : MetaclassType? = nil
 end
 
+# The marks that tell apart two types that print alike (Type#exact_name).
+pub class TypeHierarchyMarks
+  # A `+` and the place of each of *members* that is a hierarchy, where *own* says the type prints it as its class, and the
+  # marks of each in brackets behind its place.
+  def self.of(members : Array(Type), own : Bool, held : Bool) : String
+    marks : String::Builder? = nil
+    members.each_with_index do |member, i|
+      inner = member.hierarchy_marks(held)
+      above = own && member.hierarchy?
+      next unless above || !inner.empty?
+      out = marks || String::Builder.new
+      marks = out
+      out << (above ? "+" : "-") << i
+      out << "[" << inner << "]" unless inner.empty?
+    end
+    (made = marks) ? made.to_s : ""
+  end
+end
+
 pub class UnionType < Type
   getter union_types : Array(Type)
   @cached_union_members : Array(String)? = nil
   @cached_union_arg : String? = nil
   @cached_union_full : String? = nil
+
+  def hierarchy_marks(held : Bool) : String
+    TypeHierarchyMarks.of(@union_types, false, held)
+  end
 
   # Hosted UnionType#implements? (types.cr:3618-3621): the same union, or every member implements it.
   def macro_implements?(other : Type) : Bool?
@@ -4296,7 +4342,7 @@ pub class UnionType < Type
 
   def ==(other : Type) : Bool
     if other.union?
-      full_name == other.full_name
+      full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)
     else
       false
     end

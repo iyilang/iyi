@@ -1,0 +1,99 @@
+# A tuple of a Shape and a tuple of a Shape or a Square print alike and are two types: a def called with both, an array of
+# each and a variable that holds one after the other call the object's own method.
+@[Unsafe("takes the address of a local to hand a def a pointer to it")]
+class Shape
+  def self.word : String
+    "shape"
+  end
+
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def self.word : String
+    "square"
+  end
+
+  def sides : Int32
+    4
+  end
+end
+
+class Counter
+  def of(pair) : Int32
+    pair[0].sides
+  end
+end
+
+class Kept(T)
+  getter value : T
+
+  def initialize(@value : T)
+  end
+end
+
+def some(n : Int32 = 0) : Int32
+  n
+end
+
+def of(pair) : Int32
+  pair[0].sides
+end
+
+def of_named(pair) : Int32
+  pair[:shape].sides
+end
+
+def handed_on(pair)
+  pair
+end
+
+def first(pairs) : Int32
+  pairs[0][0].sides
+end
+
+def through(pointer) : Int32
+  pointer.value.sides
+end
+
+def word(pair) : String
+  pair[0].word
+end
+
+pair = {Shape.new, 1}
+puts of(pair), Counter.new.of(pair), handed_on(pair)[0].sides
+pair = {Square.new, 2} if some == 0
+puts of(pair), Counter.new.of(pair), handed_on(pair)[0].sides, typeof(pair)
+
+named = {shape: Shape.new, n: 1}
+puts of_named(named)
+named = {shape: Square.new, n: 2} if some == 0
+puts of_named(named)
+
+classes = {Shape, 1}
+puts word(classes)
+classes = {Square, 1} if some == 0
+puts word(classes)
+
+puts first([{Shape.new, 1}]), first([{Square.new, 1}]), first([{Square.new, 1}, {Shape.new, 1}])
+one = [{Shape.new, 1}]
+either = [{Square.new, 1}, {Shape.new, 1}]
+held = some == 0 ? either : one
+puts held[0][0].sides, typeof(held)
+
+nested = { {Shape.new, 1}, {shape: Shape.new} }
+turn = 0
+while turn < 2
+  puts nested[0][0].sides, nested[1][:shape].sides
+  nested = { {Square.new, 1}, {shape: Square.new} }
+  turn += 1
+end
+
+plain = Shape.new
+puts through(pointerof(plain))
+any = some == 0 ? Square.new : Shape.new
+puts through(pointerof(any))
+
+puts Kept.new({Shape.new, 1}).value[0].sides, Kept.new({some == 0 ? Square.new : Shape.new, 1}).value[0].sides

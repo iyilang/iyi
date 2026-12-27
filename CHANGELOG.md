@@ -20,12 +20,6 @@
   gives. Held as a proc of no result, as in an `Array(-> Nil)`, a property or
   a union, its caller gave none, and the program crashed or changed memory of
   its own. The hosted compiler still does.
-- **Array appends in a loop are faster on Apple processors.** On AArch64 a
-  lone callee-saved general register is now saved and restored as a pair with
-  `xzr`. With `str` and `ldr`, the append function ran up to 1.6 times as long
-  on an M5 Max (self-hosted): a loop appending to an array now takes 21% fewer
-  cycles, and `map`/`select` loops over 100,000 numbers 32% less time
-  (@jwaldrip).
 - **A loop counter's product with sums on it is a counter of its own in
   `--release`.** `i &* k &- b &+ c`, with `i` stepping by a constant and
   `k`, `b` and `c` the same every turn, now steps by `step &* k` instead of

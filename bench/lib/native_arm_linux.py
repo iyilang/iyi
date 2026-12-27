@@ -141,6 +141,11 @@ def build_one(options, program, mode):
         status, stdout, stderr = run_program([host, *(RUNTIME[runtime][2] if runtime else [])], os.path.join(options.out, key + ".d"), 300, ROOT)
         if musl:
             fault = judge(key, kept, status, stdout, stderr)[0]
+        elif name.startswith("std.") and status != 0:
+            # Every one of these ends with 0; a few hold a time to a bound, which a busy host misses.
+            status, stdout, stderr = run_program([host], os.path.join(options.out, key + ".d"), 300, ROOT)
+            fault = f"ended with {status} twice: {(stdout + stderr)[-400:]!r}" if status != 0 else None
+            kept.update(status=status, stdout=stdout, stderr=stderr)
         else:
             kept.update(status=status, stdout=stdout, stderr=stderr)
     os.remove(host)

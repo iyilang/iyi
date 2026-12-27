@@ -140,6 +140,12 @@
 - **An arm64 program whose variables lie more than 4 GiB apart is refused
   (self-hosted compiler).** It was linked with an address cut short, on
   macOS too, and crashed.
+- **On arm64 Linux with 16 KiB or 64 KiB pages a program keeps its
+  objects.** That is the Raspberry Pi 5's kernel, Asahi's, and the `64k`
+  kernels of RHEL and Ubuntu. A collection could set live objects to zero
+  there, and hand out memory that was not zero. iyi 0.22.0 does it too:
+  build such programs again. Without `/proc` they stopped with
+  "/proc/self/maps unreadable".
 - **A program for musl keeps what its variables hold (self-hosted
   compiler).** `--target x86_64-linux-musl` wrote a class variable or a
   constant where the collector does not look on musl. A program that
@@ -34646,7 +34652,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,209-line library and nothing else. Every other
+  written against iyi's own 38,261-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

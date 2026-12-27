@@ -20,6 +20,8 @@
 #      Its programs work with C compiled by `cc`: random signatures (bench/native_c_abi.py), a shared library by its name,
 #      that library's thread-local variable, and glibc from threads of the runtime's. gdb reads its variables after --debug.
 #   6. Broken copies of the compiler are caught by the two programs made for it (fixtures/arm_linux_*.iyi) and by 5.
+#   7. A program keeps its objects on a kernel whose pages are longer than 4 KiB, 16 and 64: qemu-system-aarch64
+#      (QEMU_SYSTEM_AARCH64) starts the kernels in ARM_LINUX_KERNELS (bench/lib/arm_pages.py fetch), on x86-64 too.
 # With an emulator the broken copies run on x86-64 Linux too.
 set -u
 
@@ -302,6 +304,27 @@ elif [ "$status" -eq 0 ]; then
       '        gpr_next = gpr_next + 1 if wide && !desc.darwin && gpr_next % 2 == 1 # even-register-pair' '' -- broken_halves || status=1
   else
     host_limited 'arm64 Linux: the broken copy of the C convention needs a C compiler of the target'
+  fi
+fi
+if [ -z "${QEMU_SYSTEM_AARCH64:-}" ] || [ -z "${ARM_LINUX_KERNELS:-}" ]; then
+  host_limited 'arm64 Linux: no kernels of longer pages here (QEMU_SYSTEM_AARCH64, ARM_LINUX_KERNELS); the job selfhost-linux-arm64 has them'
+elif [ "$status" -eq 0 ]; then
+  echo '== 7. Kernels of 16 KiB and 64 KiB pages'
+  longer_pages() { # longer_pages <flags...>: the program that is all of the machine, built with the prelude as it is now
+    "$PORT" build "$@" -o "$WORK_NATIVE/pages" "$REPO_NATIVE/bench/fixtures/arm_pages.iyi" > "$WORK/pages.log" 2>&1 || { cat "$WORK/pages.log"; return 2; }
+    "$PY" "$REPO_NATIVE/bench/lib/arm_pages.py" run "$QEMU_SYSTEM_AARCH64" "$ARM_LINUX_KERNELS" "$WORK/pages"
+  }
+  longer_pages --target aarch64-linux-gnu || fail 'a program loses objects, or its stacks, where the pages are longer'
+  longer_pages --release --target aarch64-linux-musl || fail 'a --release program for musl does, where the pages are longer'
+  if [ "$status" -eq 0 ]; then
+    prove_mutation 'the kernel is handed a run of the heap'"'"'s pages as it is, and rounds its length up' "$REPO/src/iyi/prelude.iyi" \
+      '      return {address, length} if page == 4096_u64' '      return {address, length}' -- longer_pages --target aarch64-linux-gnu || status=1
+    prove_mutation 'what is left of a run beside the kernel'"'"'s pages is not cleared' "$REPO/src/iyi/prelude.iyi" \
+      '      clear(high, stop)' '      clear(stop, stop)' -- longer_pages --target aarch64-linux-gnu || status=1
+    prove_mutation 'a run that holds no page of the kernel'"'"'s is taken for one' "$REPO/src/iyi/prelude.iyi" \
+      '      low = high = stop if low >= high # kernel-page-none-whole' '      return {address, length} if low >= high' -- longer_pages --target aarch64-linux-gnu || status=1
+    prove_mutation 'the end of the stack is asked for at a page that does not start there, with no /proc' "$REPO/src/iyi/prelude.iyi" \
+      '          while asked == 0{% if flag?(:aarch64) %} || asked == -22{% end %} # EINVAL: no start of a longer page' '          while asked == 0' -- longer_pages --target aarch64-linux-gnu || status=1
   fi
 fi
 [ "$status" -eq 0 ] && echo 'ALL CHECKS PASSED'

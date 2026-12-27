@@ -208,11 +208,13 @@ pub class CodeViewSymbols
 
   # The code of an inlined function and its lines, each step from the one before (the format's "binary annotations"). Code of
   # another file, a def its lowering put in, is at the line ahead of it: the step to another file is read as another number by
-  # lldb, and Microsoft's debugger leaves out a function that has one.
+  # lldb, and Microsoft's debugger leaves out a function that has one. The first code
+  # has its line told of where that is none on too: lldb counts no code ahead of the first line, and what follows wrongly.
   private def site_lines(w : SectionWriter, f : PdbFunction, frame : DebugFrame, site : Int32, from : Int64, to : Int64, begins : {Int32, Int32}) : Nil
     file, line = begins
     at = 0_i64
     open = false
+    told = false
     f.rows.each_with_index do |row, k|
       start = row[0] > from ? row[0] : from
       place = codeview_place(f, frame, k, site)
@@ -228,9 +230,10 @@ pub class CodeViewSymbols
       end
       on = place[0] == file ? place[1].to_i64 - line.to_i64 : 0_i64
       next if open && on == 0_i64
-      unless on == 0_i64
+      unless told && on == 0_i64
         site_step(w, 6_i64, on < 0_i64 ? (-on << 1) | 1_i64 : on << 1) # as many lines on
       end
+      told = true
       site_step(w, 3_i64, start - at) # as many bytes on
       line = place[1] if place[0] == file
       at = start
@@ -277,7 +280,12 @@ pub class CodeViewSymbols
       end
       return
     end
-    slot_places(f, place, variable.indirect, from, to)
+    # While the function has its frame: behind that rbp is the caller's.
+    (frame.framed || [] of {Int32, Int32}).each do |start, finish|
+      start = from.to_i32 if start.to_i64 < from
+      finish = to.to_i32 if finish.to_i64 > to
+      slot_places(f, place, variable.indirect, start.to_i64, finish.to_i64)
+    end
   end
 
   # The slot *place* from rbp, which holds the variable or its address.

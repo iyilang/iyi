@@ -559,7 +559,7 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
       enc.emit(inst)
       after_call = inst.call if enc.here > start
       calls << {start, enc.here, inst.eh_state, b.funclet} if eh && inst.call
-      starts << start.to_i32 if fn.debug_optimized
+      starts << start.to_i32 unless fn.debug_homes.nil?
       rows << {start.to_i32, inst.loc} if inst.loc != -1
       code = inst.opcode
       if code == push_code

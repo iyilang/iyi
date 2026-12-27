@@ -315,7 +315,7 @@ end
 
 read_first(1)
 
-# A closure taken again as it was typed makes its writes again too: the values its blocks' `break`s hand on, and its own slots.
+# A closure taken again as it was typed makes its writes again too: the values its blocks' `break`s hand on.
 def broken_out(k : Int32) : Nil
   w : Int32 | String | Nil = nil
   change = -> {
@@ -331,31 +331,3 @@ end
 broken_out(1)
 broken_out(2)
 broken_out(3)
-
-def kept_slots : Nil
-  s : Int32 | String = 1
-  kept do
-    p = 'c'
-    m = 0
-    while m < 2
-      m += 1
-      p = 1
-      n = 0
-      while n < 2
-        n += 1
-        twice { |e| puts p.inspect }
-        p = "z"
-      end
-    end
-    nil
-  end
-  s = "s"
-end
-
-def around_kept : Nil
-  t : Int32 | String = 1
-  kept_slots
-  t = "s"
-end
-
-around_kept

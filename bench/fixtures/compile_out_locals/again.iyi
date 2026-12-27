@@ -1,0 +1,17 @@
+# A name an earlier branch has is defined.
+@[Unsafe("frexp writes the exponent through the pointer it is given")]
+lib LibParts
+  fun frexp(value : Float64, exponent : Int32*) : Float64
+end
+
+def f(k : Int32) : Nil
+  if k == 1
+    LibParts.frexp(8.0, out x)
+  else
+    LibParts.frexp(16.0, out x)
+  end
+  puts x
+end
+
+f 1
+f 2

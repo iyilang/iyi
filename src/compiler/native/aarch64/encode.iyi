@@ -666,7 +666,7 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
       b.insts.each do |inst|
         start = enc.here
         enc.emit(inst)
-        starts << start.to_i32 if fn.debug_optimized
+        starts << start.to_i32 unless fn.debug_homes.nil?
         rows << {start.to_i32, inst.loc} if inst.loc != -1
         code = inst.opcode
         if code == push_code

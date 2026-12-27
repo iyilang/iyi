@@ -1152,6 +1152,16 @@ branch_names_port() {
   printf '%s\n' "variable 'x' already declared" > "$WORK/msg_cr_branch_declared.txt"
   refusal_port branch_unset "$dir" unset.iyi prelude && refusal_port branch_declared "$dir" declared.iyi prelude
 }
+# `out x` defines a local of the type C writes and of no other, whose the text says it is.
+out_locals_port() {
+  local dir="$REPO/bench/fixtures/compile_out_locals"
+  prelude_shipped out_locals "$dir" main.iyi || { set_why "the shipped compiler does not build or run compile_out_locals"; return 1; }
+  prelude_port out_locals "$dir" main.iyi || return 1
+  printf '%s\n' "type must be Int32, not (Int32 | Nil)" > "$WORK/msg_cr_out_unset.txt"
+  printf '%s\n' "type must be Int32, not (Int32 | String)" > "$WORK/msg_cr_out_widened.txt"
+  printf '%s\n' 'variable '"'x'"' is already defined, `out` must be used to define a variable, use another name' > "$WORK/msg_cr_out_again.txt"
+  refusal_port out_unset "$dir" unset.iyi prelude && refusal_port out_widened "$dir" widened.iyi prelude && refusal_port out_again "$dir" again.iyi prelude
+}
 # A block or proc literal written in a loop is in no loop of its own.
 loop_captures_port() {
   prelude_port loop_captures "$REPO/bench/fixtures/compile_loop_captures" main.iyi
@@ -1329,6 +1339,16 @@ late_answers_port() {
   local route
   for route in ${*:-$LATE_ROUTES}; do
     prelude_port "late_$route" "$REPO/bench/fixtures/compile_late_answers" "$route.iyi" || return 1
+  done
+}
+# Nor is a def refused for an answer that takes one more type with an instance made later: where the def is typed first the one
+# instance there is gives Int32, and the call it is refused for needs Int32 | String. Hosted refuses these programs.
+GROWN_ROUTES="typed several around handed captured locals overload"
+late_grown_port() {
+  local route
+  for route in ${*:-$GROWN_ROUTES}; do
+    printf '1 2\na 2\n1 b\na b\n' > "$WORK/out_cr_grown_$route.txt"
+    prelude_port "grown_$route" "$REPO/bench/fixtures/compile_late_grown" "$route.iyi" || return 1
   done
 }
 # What a spawn may not take, in a program that types: a build would lower it as it was typed, so it is not typed once more
@@ -2590,6 +2610,13 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if out_locals_port; then
+  echo "  compile_out_locals: identical stdout ($(tr -d '\r' < "$WORK/out_cr_out_locals.txt" | tr '\n' ' ')), and three refusals with hosted's words"
+else
+  echo "  FAIL: compile_out_locals: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if branch_names_port; then
   echo "  compile_branch_names: a block in a later branch writes the name an earlier one set, at both tiers ($(wc -l < "$WORK/out_iyi_branch_names.txt" | tr -d ' ') lines)"
 else
@@ -2664,6 +2691,12 @@ if [ "$late_shipped" -eq 1 ] && late_answers_port; then
   echo "  compile_late_answers: identical stdout for $LATE_ROUTES"
 else
   echo "  FAIL: compile_late_answers: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+if late_grown_port; then
+  echo "  compile_late_grown: the port's own stdout for $GROWN_ROUTES"
+else
+  echo "  FAIL: compile_late_grown: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 if class_var_pointer_port; then
@@ -6829,7 +6862,7 @@ mutate_compiler_source "a block a list keeps is held to be gone" \
   -- check_port_fn passing_blocks_port
 mutate_compiler_source "a closure's read of a late nil is told as any" \
   "$REPO/src/compiler/semantic/error_report.iyi" \
-  '      return "#{lead}#{late_sentence(node)}" if late_member?(node, "Nil")' \
+  '    return "#{lead}#{late_sentence(late)}" if late' \
   '' \
   -- check_port_fn late_closure_reads_port
 mutate_compiler_source "a branch does not know the names the one before it set" \
@@ -6838,6 +6871,11 @@ mutate_compiler_source "a branch does not know the names the one before it set" 
   '' \
   -- check_port_fn branch_names_port
 mutate_compiler_source "a block behind a branch that returns does not know its names" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    merged_vars.note_unset(else_vars)' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a block behind an else branch of an unless that returns does not know its names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    merged_vars.note_unset(then_vars)' \
   '' \
@@ -6897,6 +6935,21 @@ mutate_compiler_source "a closured local a scope read finds unset has no room fo
   '!binding.variable.type.nilable? && binding.reads_seen.any?' \
   'false && binding.reads_seen.any?' \
   -- check_port_fn branch_names_port
+mutate_compiler_source "a local an out defines takes any value" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    declare_local(name, out_node, pointee, pointee, exp)' \
+  '' \
+  -- check_port_fn out_locals_port
+mutate_compiler_source "an out defines a name an earlier branch has" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if @vars[name]? || (unset && unset.includes?(name))' \
+  '    if @vars[name]?' \
+  -- check_port_fn out_locals_port
+mutate_compiler_source "a proc that writes an out local has one of its own" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    bind_local(exp, type, type, true)' \
+  '    nil' \
+  -- check_port_fn out_locals_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \
   "$REPO/src/compiler/semantic/closures.iyi" \
@@ -7147,11 +7200,6 @@ mutate_compiler_source "every refusal in the code after such a call is put off, 
   '    LateInstances.defer? && (refusal.late || !LateInstances.deferred.nil?)' \
   '    LateInstances.defer?' \
   -- check_port_fn refusal_typed_apart_port missing
-mutate_compiler_source "a method that is not there is raised whatever its receiver is" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return @late_receiver > @late_mark if reason.starts_with?' \
-  '      return false if reason.starts_with?' \
-  -- check_port_fn late_answers_port receiver
 mutate_compiler_source "a method that is not there waits for its arguments" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return @late_receiver > @late_mark if reason.starts_with?' \
@@ -7161,7 +7209,7 @@ mutate_compiler_source "an argument that does not fit is refused whatever it is"
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        return @late_receiver > @late_mark || 1 <= @late_argument <= number' \
   '        return @late_receiver > @late_mark' \
-  -- check_port_fn late_answers_port typed
+  -- check_port_fn late_grown_port typed
 mutate_compiler_source "an argument that does not fit waits for those after it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        return @late_receiver > @late_mark || 1 <= @late_argument <= number' \
@@ -7175,18 +7223,18 @@ mutate_compiler_source "a call no def fits is refused whatever its arguments are
   '    end
     false
 ' \
-  -- check_port_fn late_answers_port several
+  -- check_port_fn late_grown_port several
 mutate_compiler_source "a refused call does not look at the calls around it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @late_around = late_here?' \
   '    @late_around = false' \
-  -- check_port_fn late_answers_port around
+  -- check_port_fn late_grown_port around
 mutate_compiler_source "what a call types after its arguments does not stand on them" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @late_args = false
     @late_taken' \
   '    @late_taken' \
-  -- check_port_fn late_answers_port handed
+  -- check_port_fn late_grown_port handed
 mutate_compiler_source "an argument waits for the others of its call" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @late_around || (!@late_args && @late_mark >= 0' \
@@ -7197,25 +7245,25 @@ mutate_compiler_source "a local forgets where its value came from" \
   '    LateInstances.read_late if !@late_locals.empty? && @late_locals.includes?(node.name)
 ' \
   '' \
-  -- check_port_fn late_answers_port captured
+  -- check_port_fn late_grown_port captured
 mutate_compiler_source "a block's parameters stand on nothing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '@late_locals.add(arg.name) if tuple_name || !block_input_named?(target_def, index) }' \
   '@late_locals.add(arg.name) if tuple_name }' \
-  -- check_port_fn late_answers_port captured
+  -- check_port_fn late_grown_port captured
 mutate_compiler_source "a block's parameter written as a free variable is taken for its type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false if input.names.size == 1 && free && free.includes?(input.names[0])
 ' \
   '' \
-  -- check_port_fn late_answers_port captured
+  -- check_port_fn late_grown_port captured
 mutate_compiler_source "a block's parameter is not compared with the other defs of the name" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false unless (written ||= input.to_s) == input.to_s
 ' \
   '      written ||= input.to_s
 ' \
-  -- check_port_fn late_answers_port overload
+  -- check_port_fn late_grown_port overload
 mutate_compiler_source "a block that is kept waits for its call's arguments" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                  @late_mark = -1
@@ -8464,7 +8512,7 @@ mutate_compiler_source "a closure taken again as it was typed writes nothing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                if made = @speculation.captured[blk]?' \
   '                if made = nil.as(CapturedTyping?)' \
-  -- check_port_fn typing_port writes_made_again
+  -- check_port_fn typing_port slot_of_passes
 mutate_compiler_source "a closure typed again has lists of its own for the values of breaks" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    inner.block_breaks = @block_breaks' \

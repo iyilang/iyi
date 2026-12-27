@@ -32,7 +32,7 @@ import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
 import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
-import compiler/native/debug_places::{argument_runs}
+import compiler/native/debug_places::{argument_runs, frame_runs}
 import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, CodeKeeper, EntryRows, entry_of, foreign?}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
@@ -285,7 +285,7 @@ pub class NativeWork < ParallelWork
     made = function_mir(@mod, @fns[at], @syms, @darwin, @desc, @layouts[worker])
     if made.is_a?(MFunction) && made.jump_tables.empty? # tables-need-symbols
       @encoded[at] = encode_mir(made)
-      made.blocks = [] of MBlock unless @desc.object_format == ObjFormat::Coff || made.debug_optimized # the encoded bytes are all the loop reads
+      made.blocks = [] of MBlock unless @desc.object_format == ObjFormat::Coff || made.debug_homes # the encoded bytes are all the loop reads
     end
     @mfs[at] = made # function-slot
     nil
@@ -479,7 +479,7 @@ pub class NativePiece < ParallelPiece
       return nil if described.is_a?(String)
       encoded.unwind = described
     end
-    made.blocks = [] of MBlock unless made.debug_optimized # the encoded bytes are all the loop reads
+    made.blocks = [] of MBlock unless made.debug_homes # the encoded bytes are all the loop reads
     @encoded[at] = encoded
     @mfs[at] = made
     keep(digest, made, encoded) if digest
@@ -957,10 +957,15 @@ def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugB
   end
   places = homes.map { |slot| slot < 0 ? DebugFrame::NOWHERE : frame.offsets[slot] - above }
   told = DebugFrame.new(body, sp.file, sp.line, places, ranges, begins, starts, frame.frame_size)
+  # The base is a register, which is the caller's again before the function returns, anywhere but on Linux for x86_64. And a slot
+  # holds its argument from the function's first statement on: before it the arguments are stored.
+  register = windows || mf.isa != isa_amd64
+  framed = frame_runs(mf, enc.starts, begins > starts ? begins : starts, size)
+  told.framed = framed if (register || !mf.debug_optimized) && !mf.omit_frame_pointer
   if mf.debug_optimized
-    # The caller's outgoing area begins at the base on Linux, and above a frame record of 16 bytes there anywhere else.
-    incoming = mf.isa == isa_amd64 && !windows ? 0_i64 : 16_i64
-    told.runs = argument_runs(mf, mf.debug_arrivals, enc.starts, starts, size, mf.omit_frame_pointer ? nil : above, incoming)
+    # The caller's outgoing area begins at the CFA, and above a frame record of 16 bytes at a register.
+    area = register ? framed : [{starts, size}]
+    told.runs = argument_runs(mf, mf.debug_arrivals, enc.starts, size, mf.omit_frame_pointer ? nil : above, framed, area, register ? 16_i64 : 0_i64)
   end
   DebugFunc.new(index, name, rows, told)
 end

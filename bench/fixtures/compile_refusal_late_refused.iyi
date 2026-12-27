@@ -32,4 +32,4 @@ end
 shapes = [Tile.new(3), Tile.new(4)] of Shape
 peek(shapes[0])
 puts twice(shapes[1])
-puts 1.zork
+puts side(shapes[0]).zork

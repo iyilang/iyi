@@ -56,6 +56,8 @@ class Dw
   # The body of a function where it was called, in one piece of code and in more.
   INLINED      = 33
   INLINED_RUNS = 34
+  # The functions, FUNCTION and the two behind it, whose frame has its base in a part of their code.
+  FUNCTION_FRAMED = 35
 
   NAME     = {0x03, 0x0e} # DW_AT_name, DW_FORM_strp
   TYPE     = {0x49, 0x13} # DW_AT_type, DW_FORM_ref4
@@ -66,6 +68,7 @@ class Dw
   PLACE    = {0x02, 0x18} # DW_AT_location, DW_FORM_exprloc
   PLACES   = {0x02, 0x17} # DW_AT_location, DW_FORM_sec_offset: into `.debug_loc`
   BASE_AT  = {0x40, 0x18} # DW_AT_frame_base, DW_FORM_exprloc
+  BASES_AT = {0x40, 0x17} # DW_AT_frame_base, DW_FORM_sec_offset
   EXTERNAL = {0x3f, 0x19} # DW_AT_external, DW_FORM_flag_present
   SIZE     = {0x0b, 0x0f} # DW_AT_byte_size, DW_FORM_udata
 
@@ -106,6 +109,9 @@ class Dw
       {0x34, false, [NAME, TYPE, PLACES]},
       {0x1d, true, [NAME, {0x58, 0x0f}, {0x59, 0x0f}, LOW, HIGH]}, # DW_AT_call_file, DW_AT_call_line
       {0x1d, true, [NAME, {0x58, 0x0f}, {0x59, 0x0f}, {0x55, 0x17}]},
+      {0x2e, true, [NAME, FILE, LINE, LOW, HIGH, BASES_AT, EXTERNAL]},
+      {0x2e, true, [NAME, FILE, LINE, LOW, HIGH, BASES_AT, EXTERNAL, TYPE]},
+      {0x2e, true, [NAME, FILE, LINE, LOW, HIGH, BASES_AT, EXTERNAL, TYPE, {0x36, 0x0b}]},
     ]
   end
 end
@@ -382,14 +388,29 @@ pub class DebugSections
     end
     body = frame.body
     code = body.result < 0 ? Dw::FUNCTION : (body.plain_result ? Dw::FUNCTION_VALUE : Dw::FUNCTION_INWARD)
-    entry(code)
+    # A base that is a register is told of where it holds this function's. The CFA is there in all of the code, and what the
+    # function's own scope has is told of where it is filled: gdb takes a function with no base in a place for an error.
+    framed = aarch64 ? frame.framed : nil
+    entry(framed ? code - Dw::FUNCTION + Dw::FUNCTION_FRAMED : code)
     text(func.display_name)
     number(numbers[frame.file].to_i64)
     number(frame.line.to_i64)
     address(func.symbol, at)
     @info.put_le(size, 4)
-    number(1_i64)
-    @info.put_le(aarch64 ? 0x6d_i64 : 0x9c_i64, 1) # DW_OP_reg29, DW_OP_call_frame_cfa
+    base = aarch64 ? 0x6d_i64 : 0x9c_i64 # DW_OP_reg29, DW_OP_call_frame_cfa
+    if framed
+      begin_places
+      framed.each do |from, to|
+        @places.put_le(from_unit + from.to_i64, 8)
+        @places.put_le(from_unit + to.to_i64, 8)
+        @places.put_le(1_i64, 2)
+        @places.put_le(base, 1)
+      end
+      2.times { @places.put_le(0_i64, 8) }
+    else
+      number(1_i64)
+      @info.put_le(base, 1)
+    end
     type(body.result) if code != Dw::FUNCTION
     @info.put_le(3_i64, 1) if code == Dw::FUNCTION_INWARD # DW_CC_nocall
     children = Array(Array(Int32)).new(body.scopes.size) { [] of Int32 }
@@ -403,15 +424,17 @@ pub class DebugSections
   # What lies in a scope: its variables, then the scopes in it. One with no code of its own, or no variable and no function
   # anywhere in it, is left out.
   private def add_scope(symbol : Int32, frame : DebugFrame, scope : Int32, at : Int64?, from_unit : Int64, numbers : Array(Int32), children : Array(Array(Int32)), held : Array(Array(Int32)), aarch64 : Bool) : Nil
+    framed = scope == 0 && !aarch64 ? frame.framed : nil
     held[scope].each do |k|
       variable = frame.body.variables[k]
       file = variable.file < 0 ? 0 : numbers[variable.file]
       gone = frame.places[k] == DebugFrame::NOWHERE
+      listed = gone || !framed.nil?
       if file == 0
-        entry(gone ? (variable.argument ? Dw::ARGUMENT_GIVEN_AT : Dw::VARIABLE_GIVEN_AT) : (variable.argument ? Dw::ARGUMENT_GIVEN : Dw::VARIABLE_GIVEN))
+        entry(listed ? (variable.argument ? Dw::ARGUMENT_GIVEN_AT : Dw::VARIABLE_GIVEN_AT) : (variable.argument ? Dw::ARGUMENT_GIVEN : Dw::VARIABLE_GIVEN))
         text(variable.name)
       else
-        entry(gone ? (variable.argument ? Dw::ARGUMENT_AT : Dw::VARIABLE_AT) : (variable.argument ? Dw::ARGUMENT : Dw::VARIABLE))
+        entry(listed ? (variable.argument ? Dw::ARGUMENT_AT : Dw::VARIABLE_AT) : (variable.argument ? Dw::ARGUMENT : Dw::VARIABLE))
         text(variable.name)
         number(file.to_i64)
         number(variable.line.to_i64)
@@ -420,6 +443,9 @@ pub class DebugSections
       if gone
         runs = frame.runs[k]?
         add_places(runs || [] of DebugRun, variable.indirect, from_unit, aarch64)
+      elsif framed
+        runs = framed.map { |from, to| DebugRun.new(from, to, -1, frame.places[k]) }
+        add_places(runs, variable.indirect, from_unit, aarch64)
       else
         add_place(frame.places[k], variable.indirect)
       end
@@ -463,11 +489,20 @@ pub class DebugSections
     !held[scope].empty? || frame.body.inlined.has_key?(scope) || children[scope].any? { |inner| tells?(frame, inner, children, held) }
   end
 
-  # The list of the places a variable has, by the code each holds for. The one with no code in it is the first.
-  private def add_places(runs : Array(DebugRun), indirect : Bool, from_unit : Int64, aarch64 : Bool) : Nil
+  # Refers to the list that is written next. The one with no code in it is the first.
+  private def begin_places : Nil
     2.times { @places.put_le(0_i64, 8) } if @places.offset == 0_i64
-    offset("loc", runs.empty? ? 0_i64 : @places.offset)
-    return if runs.empty?
+    offset("loc", @places.offset)
+  end
+
+  # The list of the places a variable has, by the code each holds for.
+  private def add_places(runs : Array(DebugRun), indirect : Bool, from_unit : Int64, aarch64 : Bool) : Nil
+    if runs.empty?
+      2.times { @places.put_le(0_i64, 8) } if @places.offset == 0_i64
+      offset("loc", 0_i64)
+      return
+    end
+    begin_places
     runs.each do |run|
       @places.put_le(from_unit + run.from.to_i64, 8)
       @places.put_le(from_unit + run.to.to_i64, 8)

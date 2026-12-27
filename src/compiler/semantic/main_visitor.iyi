@@ -14265,18 +14265,21 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The variable an `out` argument names takes the parameter's pointee type. As the hosted pass
-  # does, a name the body already has is refused: `out` defines a variable.
+  # does, a name the body already has, by the text (LocalTable#unset), is refused: `out` defines a variable. It holds that type
+  # alone, since C writes there.
   def declare_out(out_node : Out, pointee : Type) : Nil
     exp = out_node.exp
     return nil unless exp.is_a?(Var)
     name = exp.as(Var).name
-    if @vars[name]?
+    unset = @vars.unset
+    if @vars[name]? || (unset && unset.includes?(name))
       refuse(exp, "variable '#{name}' is already defined, `out` must be used to define a variable, use another name")
       return nil
     end
     @vars[name] = pointee
     note_rebind(name)
     merge_var_union(name, pointee)
+    declare_local(name, out_node, pointee, pointee, exp)
     set_type(exp, pointee)
     set_type(out_node, pointee)
     nil

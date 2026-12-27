@@ -31,3 +31,8 @@ differs@windows	spelled: build -o CON hello.iyi
 # Windows: no daemon in the package; hosted ends a source that is typed with 259
 differs@windows	console: help
 differs@windows	console: a source typed
+# macOS: hosted leaves no line tables beside a program built with a temporary directory of these names
+differs@darwin	home: a temporary directory with a space
+differs@darwin	home: a temporary directory that is not there
+# macOS: Apple's linker, which hosted runs, writes over no file that may only be read; the port puts a new one there, as both do on Linux
+differs@darwin	read-only: an output

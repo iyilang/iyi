@@ -602,18 +602,13 @@ class String
   end
 
   def self.interpolation(*values : *T) : String forall T
-    {% for index in 0...T.size %}
-      part{{ index }} = interpolation(values[{{ index }}])
+    {% for i in 0...T.size %}
+      part{{ i }} = interpolation(values[{{ i }}])
     {% end %}
-    size = 0
-    {% for index in 0...T.size %}
-      size = size + part{{ index }}.bytesize
-    {% end %}
-    String.new(size) do |buffer|
-      at = 0
-      {% for index in 0...T.size %}
-        (buffer + at.to_i64).copy_from(part{{ index }}.to_unsafe, part{{ index }}.bytesize)
-        at = at + part{{ index }}.bytesize
+    String.new({{ (0...T.size).map { |i| "part#{i}.bytesize" }.join(" + ").id }}) do |buffer|
+      {% for i in 0...T.size %}
+        buffer.copy_from(part{{ i }}.to_unsafe, part{{ i }}.bytesize)
+        buffer = buffer + part{{ i }}.bytesize.to_i64
       {% end %}
     end
   end
@@ -747,31 +742,14 @@ class String::Builder
   end
 
   # An integer's digits written in place, not through a string of its own.
-  def <<(number : Int32) : self
-    self << number.to_i64
-  end
-
-  def <<(number : Int64) : self
-    negative = number < 0_i64
-    rest = negative ? 0_u64 &- number.unsafe_to_u64 : number.unsafe_to_u64
-    length = negative ? 2 : 1
-    bound = 10_u64
-    while rest >= bound
-      length = length &+ 1
-      break if bound > 1844674407370955161_u64
-      bound = bound &* 10_u64
-    end
+  def <<(number : Int32 | Int64) : self
+    wide = number.to_i64
+    negative = wide < 0_i64
+    magnitude = negative ? 0_u64 &- wide.unsafe_to_u64 : wide.unsafe_to_u64
+    length = magnitude.__iyi_length(10_u64, negative)
     reserve(length)
-    at = @bytesize &+ length
-    while true
-      at = at &- 1
-      quotient = rest.unsafe_div(10_u64)
-      @buffer[at] = (rest &- quotient &* 10_u64).unsafe_to_u8 &+ 48_u8
-      rest = quotient
-      break if rest == 0_u64
-    end
-    @buffer[@bytesize] = 45_u8 if negative
-    @bytesize = @bytesize &+ length
+    magnitude.__iyi_write(@buffer + @bytesize.to_i64, length, 10_u64, negative)
+    @bytesize = @bytesize + length
     self
   end
 

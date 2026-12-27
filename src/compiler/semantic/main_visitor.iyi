@@ -1839,7 +1839,7 @@ pub class MainVisitor < TypeNodeHost
       if swapped.includes?(name) && swap.later.includes?(name)
         # Hosted stores the write after the construct into a slot typed by the variable the construct left, and faults or
         # stores it where the flow's type says: the cleanup's code is not defined.
-        refuse(node, "variable '#{name}' is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: its code stores the later write as #{expected.to_s} where the variable holds #{actual.to_s}, which faults or writes outside the slot")
+        refuse(node, "variable '#{name}' is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: its code stores the later write as #{expected.to_s} where the variable holds #{actual.to_s}, which faults or writes outside the slot. Let a def answer the new value and write it once: `defer #{name} = after(#{name})`")
         return kept
       end
       kept[name] = expected

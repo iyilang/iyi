@@ -96,6 +96,8 @@ check_own_hand() { # DIR
     return 1
   fi
   hand_runs "$1/hand.wasm" || return 1
+  WASMTIME_BACKTRACE_DETAILS=0 "$WASMTIME" --invoke crash "$1/hand.wasm" 2>&1 | grep -q -- '- hand!crash$' ||
+    { wrong "the module does not say its own name"; return 1; }
   local case want got
   got=$("./$1/link_hand$EXE" freestanding)
   [ "$got" = "exports memory answer crash __stack_pointer, 0 imports" ] || { wrong "without an entry: $got"; return 1; }
@@ -253,7 +255,17 @@ broken() {
   rm -rf "$WORK/broken"
   mkdir -p "$WORK/broken/src/$(dirname "$file")"
   cp "$REPO/src/$file" "$WORK/broken/src/$file"
-  if ! "$PY" "$REPO_NATIVE/bench/native_wasm_mutate.py" "$WORK_NATIVE/broken/src/$file" "$old" "$new"; then
+  if ! "$PY" - "$WORK_NATIVE/broken/src/$file" "$old" "$new" <<'PY'
+import sys
+path, old, new = sys.argv[1:]
+with open(path, encoding="utf-8", newline="") as source:
+    text = source.read()
+if old == new or text.count(old) != 1:
+    sys.exit(f"the text occurs {text.count(old)} times, not once: {old!r}")
+with open(path, "w", encoding="utf-8", newline="") as copy:
+    copy.write(text.replace(old, new))
+PY
+  then
     fail "$label: the copy cannot be broken as written"
     return
   fi

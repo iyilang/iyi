@@ -302,7 +302,9 @@ module LinkHand
       puts "exports #{info.exports.map { |e| e.name }.join(" ")}, #{info.imports.size} imports"
     when "link", "refusal"
       objects = args[0] == "link" ? [program, runtime] : refused(args[1])
-      linked = link_wasm(objects, WasmLinkOptions.new(true))
+      options = WasmLinkOptions.new(true)
+      options.module_name = "hand"
+      linked = link_wasm(objects, options)
       if linked.is_a?(String)
         puts linked
         exit(1)

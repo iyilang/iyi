@@ -231,6 +231,9 @@ pub class ClosureFrame
   # The names a yielded block's parameters take a tuple apart into (Block#unpacked_names): its own, though its body
   # assigns them.
   property unpacked : Array(String)? = nil
+  # The locals whose first assignment here has a value of no type, in code that never runs: a closure's assignment or read of
+  # the name is of this frame's variable all the same (hosted has its MetaVar from that assignment on).
+  getter awaited : Array(String)? = nil
   # For a proc literal or a kept block: when the walk met it, and the innermost loop or block around it (ClosureMoment).
   property made_order : Int32 = 0
   property made_region : ClosureRegion? = nil
@@ -277,6 +280,23 @@ pub class ClosureFrame
   def owns?(name : String) : Bool
     names = @unpacked
     names.nil? ? false : names.includes?(name)
+  end
+
+  def await(name : String) : Nil
+    names = @awaited || (@awaited = [] of String)
+    names << name
+    nil
+  end
+
+  # The frame, this one or one around it, whose variable *name* is though no value is bound to it yet.
+  def awaiting?(name : String) : ClosureFrame?
+    current : ClosureFrame? = self
+    while frame = current
+      return frame if (names = frame.awaited) && names.includes?(name)
+      return nil if frame.owns?(name)
+      current = frame.parent
+    end
+    nil
   end
 
   def resolve?(name : String) : ClosureBinding?
@@ -639,10 +659,15 @@ pub class ClosureWalk < Visitor
       hosted_assign(binding, target, true)
       note_write(binding, target, value)
     elsif type = fresh
-      bound = @frame.bind(ClosureBinding.new(ClosureVar.new(name, type)))
+      home = @frame.awaiting?(name) || @frame
+      bound = home.bind(ClosureBinding.new(ClosureVar.new(name, type)))
       bound.variable.mutably = true if @h_while
-      hosted_assign(bound, target, false) if assigns
+      outside = home.object_id != @frame.object_id
+      capture(name, true) if outside
+      hosted_assign(bound, target, outside) if assigns
       note_write(bound, target, value) if assigns
+    elsif assigns && @frame.awaiting?(name).nil?
+      @frame.await(name)
     end
   end
 
@@ -876,6 +901,9 @@ pub class ClosureWalk < Visitor
     else
       read_type = @visitor.type_of?(node)
       own = own_cleanup_read?(node)
+      if read_type && (home = @frame.awaiting?(node.name)) && @frame.resolve?(node.name).nil?
+        home.bind(ClosureBinding.new(ClosureVar.new(node.name, read_type)))
+      end
       if binding = capture(node.name, false, own ? nil : read_type)
         counted = hosted_read(binding, node, own)
         if counted && read_type.nil? && @visitor.narrowed_out_read?(node)

@@ -3506,7 +3506,7 @@ else
 fi
 prove_mutation "a block's write is not seen from the ensure of the handler its call stands in" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    unless vars.empty?' '    if false' -- \
+  '    give_type(vars.last, name, type) unless vars.empty?' '    nil' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 prove_mutation "a block's writes before its last are not the cleanup's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -9867,6 +9867,8 @@ if python3 "$REPO/bench/lib/typed_defs.py" "$WORK_NATIVE/tool$EXE" "$WORK_NATIVE
   echo "    unmutated: pass"
   prove_mutation "a pass that takes no other entry's typings types every call again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '        LateInstances.take_noted if latest.late_noted' '        return nil if @speculation.fresh' -- typed_defs_mutation_check || status=1
+  prove_mutation "a call keeps every write its typing made, not one of each place" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        if place = names[undo.name]?' '        if place = nil.as(Int32?)' -- typed_defs_mutation_check || status=1
 else
   echo "    unmutated: FAIL"
   status=1

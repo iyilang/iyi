@@ -136,6 +136,20 @@
 
 ### Fixed
 
+- **A local not every path sets is nil in the self-hosted compiler too.** One
+  a block reads inside a loop, where what the call answers goes to a variable
+  whose type grows (`while ...; a = once { puts x.inspect; a ? 2.5 : 1 }`),
+  printed what an earlier call had left there, or the program ended with
+  signal 11 or 4. Others of the kind were refused: "downcast Int32 to (Int32 |
+  Nil) ... is not ported yet", or a `break` of a block in a proc whose nil was
+  lost ("assign Nil to (Int32 | String): not a member").
+- **A variable first assigned in code that never runs is the closure's own no
+  more.** What a proc or a kept block assigned it stayed in the closure, and
+  the def read nil. After a loop whose body never runs it was refused: "the
+  value of 'c' cannot be typed".
+- **The compiler says so when it has made a local's place too small.** It is
+  its own fault, and the program would have gone on with a wrong value; now
+  the error names the local and asks for the program.
 - **A block that gives an outer variable an object of a subclass reads that
   object the next time it runs (self-hosted compiler).** In
   `2.times do puts shape.sides; shape = Square.new end` with

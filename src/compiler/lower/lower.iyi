@@ -45,7 +45,7 @@ import compiler/lower/typer::{LowerTyper, passed_by_value?}
 import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar, LowerContext, LowerVars}
-import compiler/lower/locals::{preallocate_locals}
+import compiler/lower/locals::{check_slot, preallocate_locals}
 import compiler/lower/helpers::{abi_name, float_constant, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
@@ -1414,6 +1414,7 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     return
   end
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
+  check_slot(node, v.type, read_type.as(Type), false) unless v.already_loaded
 end
 
 # The hosted `codegen_assign` for a class variable target with a type (codegen.cr:1543-1556): the value is evaluated
@@ -1505,6 +1506,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
     store_aligned(low, stored, v_var.pointer)
     clear_value_holes(low, v_var.pointer, vt)
   end
+  check_slot(target, v_var.type, vt, true)
   low.last = v
 end
 

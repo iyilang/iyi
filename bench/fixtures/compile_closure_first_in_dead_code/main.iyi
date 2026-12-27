@@ -1,0 +1,89 @@
+# The first assignment of a local stands in code that never runs, and a closure assigns or reads it: the variable is the
+# writer's all the same, one with the closure's. It was the closure's own, and the writer read nil, or what stood there.
+def held(&b : ->) : Nil
+  b.call
+end
+
+def twice(&)
+  yield
+  yield
+end
+
+def after_if(k : Int32) : Nil
+  a = k == 2 ? "s" : nil
+  if a.is_a?(Float64)
+    c = a
+  end
+  held do
+    c = "t"
+    puts c.inspect
+  end
+  puts c.inspect
+end
+
+after_if(0)
+after_if(2)
+
+def or_assigned(k : Int32) : Nil
+  a = k == 2 ? "s" : nil
+  c = a if a.is_a?(Float64)
+  twice do
+    held { c ||= k }
+  end
+  puts c.inspect
+  c = "u" if k == 2
+  puts c.inspect
+end
+
+or_assigned(1)
+or_assigned(2)
+
+def in_a_proc(k : Int32) : Nil
+  a = k == 2 ? "s" : 1
+  case a
+  when Int32, String
+    puts a
+  else
+    c = a
+  end
+  show = -> { puts c.inspect }
+  show.call
+  change = -> { c = k == 1 ? 7 : "u" }
+  change.call
+  show.call
+  puts c.inspect
+end
+
+in_a_proc(1)
+in_a_proc(2)
+
+def after_loop(k : Int32) : Nil
+  a = k == 2 ? "s" : nil
+  while a.is_a?(Float64)
+    c = a
+  end
+  puts c.inspect
+  twice do
+    c = "t"
+    puts c.inspect
+  end
+  c = 7 if k == 1
+  puts c.inspect
+end
+
+after_loop(0)
+after_loop(1)
+
+def kept_after_loop(k : Int32) : Nil
+  a = k == 2 ? "s" : nil
+  while a.is_a?(Float64)
+    c = a
+  end
+  held do
+    puts c.inspect
+    c = k
+  end
+  puts c.inspect
+end
+
+kept_after_loop(3)

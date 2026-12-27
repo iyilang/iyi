@@ -1,0 +1,42 @@
+module wide_shifts
+
+import std/int
+
+# 128 bits shifted by every number the source can say: a word is taken from the other, or both from one.
+
+@[NoInline]
+def signed(x : Int128) : Int128
+  sum = 0_i128
+  {% for n in 0..127 %}
+    sum = sum &* 31_i128 &+ (x >> {{n}})
+    sum = sum &* 31_i128 ^ (x << {{n}})
+  {% end %}
+  sum
+end
+
+@[NoInline]
+def unsigned(x : UInt128) : UInt128
+  sum = 0_u128
+  {% for n in 0..127 %}
+    sum = sum &* 31_u128 &+ (x >> {{n}})
+    sum = sum &* 31_u128 ^ (x << {{n}})
+  {% end %}
+  sum
+end
+
+# The low word alone, the high one alone, and a count that is not said.
+@[NoInline]
+def parts(x : UInt128, y : Int128, n : Int32) : UInt64
+  low = (x >> 51).unsafe_to_u64 ^ (y >> 64).unsafe_to_u64 ^ (y >> 127).unsafe_to_u64 ^ (x << 64).unsafe_to_u64
+  high = ((x << 13) >> 64).unsafe_to_u64 ^ ((x << 100) >> 64).unsafe_to_u64
+  low &* 3_u64 &+ high &* 5_u64 &+ (x >> n).unsafe_to_u64 &+ (y << n).unsafe_to_u64
+end
+
+words = [0_u64, 1_u64, 18446744073709551615_u64, 9223372036854775808_u64, 11400714819323198485_u64, 4294967296_u64]
+words.each do |a|
+  words.each do |b|
+    x = a.to_u128.unsafe_shl(64) | b.to_u128
+    puts unsigned(x), signed(x.unsafe_to_i128)
+    [0, 1, 63, 64, 65, 127].each { |n| puts parts(x, x.unsafe_to_i128, n) }
+  end
+end

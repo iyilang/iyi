@@ -119,6 +119,9 @@ repaired (see Fixed).
 - **A shift by a variable count is copied into its caller.** `<<` and `>>` did a
   negative count by calling each other, so neither was; each does both itself
   now. The answers are the same for every width and count.
+- **A 128-bit shift by a number is one instruction in `--release`.** The number
+  is an extension of a constant there, and was not known to be one, so the shift
+  took the form that takes any count.
 - **The self-hosted compiler builds a very long function faster.** Where to save
   registers in a `--release` build was found with a search that grew with the
   cube of the function's length. A function of 3,500 lines took the native back

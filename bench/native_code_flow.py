@@ -141,6 +141,11 @@ int main(int argc, char **argv) {
 #endif
   for (at = 0; at < count_of; at++) {
     if (only >= 0 && only != at) continue;
+#ifdef __wasm__
+    int endless = 0; /* no timer ends a function here: those known to have no end are named behind a 0 */
+    for (int k = 2; k < argc; k++) endless |= atoi(argv[k]) == first + at;
+    if (endless) continue;
+#endif
     uint64_t h = 1469598103934665603u, x = 88172645463325252u + first + at;
 #ifndef __wasm__
     setitimer(ITIMER_VIRTUAL, &(struct itimerval){{0, 0}, {20, 0}}, 0); /* of its own time: a busy host is no fault */
@@ -827,6 +832,16 @@ def run(command, limit=300, environment=None):
     return subprocess.run([str(c) for c in command], capture_output=True, text=True, errors="replace", timeout=limit, env={**os.environ, **(environment or {})})
 
 
+def run_wasm(command, limit):
+    """What a module prints until it ends or its time does, and how it ended: its status, or None where time did it. The two are
+    kept apart: a function LLVM's build is out of time for is compared with nothing, one that traps is."""
+    try:
+        made = run(command, limit)
+        return made.stdout, made.returncode
+    except subprocess.TimeoutExpired as late:
+        return (late.stdout if isinstance(late.stdout, str) else (late.stdout or b"").decode(errors="replace")), None
+
+
 def batch(options, first, last):
     """The seeds of one batch that differ, each with what was seen."""
     work = options["work"] / f"b{first}"
@@ -879,13 +894,24 @@ def batch(options, first, last):
             return [(first, f"seeds {first} to {last - 1}: link {side}: {made.stderr.strip()[:300]}")]
         lines = {}
         start = ["node", "--no-warnings", Path(__file__).with_name("lib") / "native_flow_wasm.mjs"] if wasm else []
-        made = run([*start, work / side])
-        for line in made.stdout.splitlines():
-            lines[int(line.split()[0])] = line
-        if made.returncode:
-            # One function ended the program: each of the rest is run alone.
+        if wasm:
+            endless = [seed for seed, line in seen.get("llvm", {}).items() if line.endswith(OUT_OF_TIME)]
+            printed, status = run_wasm([*start, work / side, 0, *endless], 60)
+        else:
+            endless, made = [], run([*start, work / side])
+            printed, status = made.stdout, made.returncode
+        for line in printed.splitlines():
+            if len(line.split()) > 1:
+                lines[int(line.split()[0])] = line
+        if status != 0:
+            # One function ended the program, or has no end: each of the rest is run alone.
             for seed in range(first, last):
-                if seed not in lines:
+                if seed in lines or seed in endless:
+                    continue
+                if wasm:
+                    printed, status = run_wasm([*start, work / side, seed], 20)
+                    lines[seed] = printed.strip() or f"{seed} {OUT_OF_TIME if status is None else f'status {status}'}"
+                else:
                     alone = run([*start, work / side, seed])
                     lines[seed] = alone.stdout.strip() or f"{seed} status {alone.returncode}"
         seen[side] = lines

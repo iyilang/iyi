@@ -7049,8 +7049,8 @@ mutate_compiler_source "what a branch writes stays the last turn's in the other"
   -- check_port_fn kept_turns_port
 mutate_compiler_source "a copy of the locals forgets what is the last turn's alone" \
   "$REPO/src/compiler/semantic/local_table.iyi" \
-  'LocalTable.new(@names, @types, @bits, @places, @unset, @kept)' \
-  'LocalTable.new(@names, @types, @bits, @places, @unset, nil)' \
+  'LocalTable.new(@names, @types, @bits, @marks, @places, @near, @unset, @kept)' \
+  'LocalTable.new(@names, @types, @bits, @marks, @places, @near, @unset, nil)' \
   -- check_port_fn kept_turns_port
 mutate_compiler_source "a closure's read of a late nil is told as any" \
   "$REPO/src/compiler/semantic/error_report.iyi" \

@@ -438,6 +438,9 @@ pub class ClosureFrame
         found.bound_assigns[key[2, key.bytesize - 2]] = true
       end
     end
+    binding.reads_seen.each do |seen|
+      found.open_reads[seen[0]] = group.as(String) if seen[1].nilable? && !binding.bound.has_key?("R|#{seen[0]}")
+    end
     true
   end
 

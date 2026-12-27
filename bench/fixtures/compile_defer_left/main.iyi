@@ -101,3 +101,25 @@ def unassigned(flag : Bool) : Nil
 end
 unassigned(false)
 unassigned(true)
+
+# Written by the cleanup's loop, which may not run: hosted leaves out what the variable held then.
+def passes(times : Int32) : Nil
+  held = 'c'
+  next_one = true
+  if times < 5
+    defer begin
+      turn = 0
+      while turn < times
+        turn += 1
+        held = next_one
+        next_one = 2.5
+      end
+    end
+    held = "s"
+  end
+  puts held, typeof(held)
+end
+passes(0)
+passes(1)
+passes(3)
+passes(5)

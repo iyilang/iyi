@@ -124,6 +124,9 @@ pub class ClosuredHints
 
   # Read position -> the variable's group (its owner's position and name).
   getter reads : Hash(String, String)
+  # The position of a read hosted leaves unbound that found the variable unassigned on a path -> its group: the read keeps the
+  # flow's type, and the variable holds Nil as well (hosted nil_if_read binds the MetaVar to Nil).
+  getter open_reads : Hash(String, String) = Hash(String, String).new
   # Position of every assignment to a hinted variable -> its group; the value joins the union.
   getter assigns : Hash(String, String)
   # Position of an assignment that may run once a closure over its variable is made -> the late groups of the closure's reads
@@ -328,6 +331,7 @@ pub class ClosuredHints
     found = @@found
     active = @@active
     return true if found.reads.any? { |key, group| active.reads[key]? != group }
+    return true if found.open_reads.any? { |key, group| active.open_reads[key]? != group }
     return true if found.assigns.any? { |key, group| active.assigns[key]? != group }
     return true if found.late_assigns.any? { |key, groups| (known = active.late_assigns[key]?).nil? || groups.any? { |group| !known.includes?(group) } }
     return true if found.narrows.any? { |key, group| active.narrows[key]? != group }
@@ -354,6 +358,7 @@ pub class ClosuredHints
 
   def adopt_from(other : ClosuredHints) : Nil
     other.reads.each { |key, group| @reads[key] = group }
+    other.open_reads.each { |key, group| @open_reads[key] = group }
     other.assigns.each { |key, group| @assigns[key] = group }
     other.late_assigns.each { |key, groups| groups.each { |group| add_late(key, group) } }
     other.late_held.each { |key, held| @late_held[key] = held unless @late_held.has_key?(key) }
@@ -466,7 +471,12 @@ pub class ClosuredHints
   # the type the flow gave it (`flow`, nil when none) joined to it.
   def read_type(key : String, flow : Type?, program : SemanticProgram, instance : Def?, param : Type?) : Type?
     group = @reads[key]?
-    return nil if group.nil?
+    if group.nil?
+      if flow && flow.nilable? && (open = @open_reads[key]?)
+        meta(open, instance, param, program).put("nil", program.nil_type, program)
+      end
+      return nil
+    end
     meta = meta(group.as(String), instance, param, program)
     if seen = flow
       meta.put_flow("R|#{key}", seen, program)

@@ -167,12 +167,6 @@ pub class ClosureBinding
     end
   end
 
-  # A `defer` cleanup that reads the variable narrows it (its conditions name it).
-  def narrowed_in_cleanup? : Bool
-    name = @variable.name
-    @cleanup_reads.any? { |entry| entry[0].narrowed.includes?(name) }
-  end
-
   # The type the first read in a cleanup that narrows the variable was given, when it is not `whole`, the union of all
   # the values assigned: hosted narrows the cleanup's entries from the MetaVar, whatever the flow held at the `defer`.
   # One this run narrowed from the MetaVar's type already (ClosuredHints#narrows) is not off.
@@ -342,9 +336,6 @@ pub class ClosureFrame
           # A read in a branch whose test left the variable no type (`if v.is_a?(Nil)` of an Array) has the union too.
           if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }
             record_hints(binding)
-          end
-          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil? && binding.variable.type.is_a?(UnionType)
-            @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var of every type assigned to it (#{binding.variable.type.full_name}) in ways the port does not follow (hosted filter_vars, iyi_defer_read?)"
           end
           if odd
             # A read hosted binds to the variable (the walk's `bound`) is typed with the union: the program is typed again with

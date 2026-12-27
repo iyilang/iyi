@@ -9549,11 +9549,6 @@ mutate_compiler_source "a module's own includes are not looked at" \
   '      return true if includes_through?(entry.base, arguments, included, written)' \
   '      nil' \
   -- check_port_fn defs_alike_port
-mutate_compiler_source "a variable of one type narrowed in a cleanup is refused for the proc that holds it" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  ' && binding.variable.type.is_a?(UnionType)' \
-  '' \
-  -- check_port_fn closure_carried_port
 mutate_compiler_source "a cleanup closed before the variable is written again is refused" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   '            if !decided || binding.bound_odd_read?(whole)' \

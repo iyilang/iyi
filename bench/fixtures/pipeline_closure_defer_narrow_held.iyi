@@ -1,0 +1,69 @@
+# A `defer` cleanup narrows a variable that an ordinary proc literal closes over as well: every read of it is of every value it
+# is assigned, in the cleanup's branches too, whatever the proc wrote before the cleanup runs.
+def told(x) : String
+  "#{typeof(x)} #{x.inspect}"
+end
+
+def branch(k : Int32) : Nil
+  v0 = 1
+  if k > 0
+    puts "in"
+    defer puts(v0.is_a?(Int32) ? told(v0) : "other " + told(v0))
+  end
+  pr = -> { v0 = "s" }
+  pr.call
+end
+
+def each_turn(k : Int32) : Nil
+  x = 5
+  defer puts(x ? told(x) : "f " + told(x))
+  2.times do |t|
+    x = nil if t < k
+    pr = -> { puts x ? told(x) : "f" }
+    pr.call
+  end
+end
+
+def both(k : Int32) : Nil
+  x = 5
+  defer puts(x && k > 0 ? told(x) : "f " + told(x))
+  pr = -> { x = nil }
+  pr.call if k > 0
+end
+
+def written(k : Int32) : Nil
+  x = 5
+  defer begin
+    if x
+      puts told(x)
+      x = nil
+    end
+    puts told(x)
+  end
+  pr = -> { x = "s" if k > 0 }
+  pr.call
+end
+
+def tested(k : Int32) : Nil
+  x = 5
+  defer begin
+    case x
+    when Int32 then puts told(x)
+    when Nil   then puts "nil"
+    else            puts told(x)
+    end
+  end
+  pr = -> { x = k > 0 ? "s" : nil }
+  pr.call
+end
+
+branch(0)
+branch(1)
+each_turn(0)
+each_turn(1)
+both(0)
+both(1)
+written(0)
+written(1)
+tested(0)
+tested(1)

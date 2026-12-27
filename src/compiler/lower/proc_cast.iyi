@@ -41,7 +41,12 @@ private def called_alike?(low : Lowerer, from : ProcInstanceType, to : ProcInsta
   return true if given == wanted
   return true if from.return_type.is_a?(NoReturnType) && low.module.target.architecture != "wasm32"
   return false if low.typer.passed_indirectly?(from.return_type) || low.typer.passed_indirectly?(to.return_type) # result-in-memory-nobody-gave
-  low.module.target.architecture != "wasm32" || given.return_type.void? == wanted.return_type.void?              # wasm-calls-by-type
+  low.module.target.architecture != "wasm32" || gives_nothing?(low, given) == gives_nothing?(low, wanted)        # wasm-calls-by-type
+end
+
+# Whether a function of the type has no result: void, or Nil's struct of no fields.
+private def gives_nothing?(low : Lowerer, type : IrType) : Bool
+  type.return_type.void? || low.typer.size_of(type.return_type) == 0_i64
 end
 
 private def allocator(low : Lowerer) : Function
@@ -77,14 +82,21 @@ private def adapter_function(low : Lowerer, from : ProcInstanceType, to : ProcIn
   b.cond_br(b.icmp(IntPredicate::EQ, context, b.const_null_pointer), plain, closure)
   b.position_at_end(plain)
   b.call_aux(CallAux.new(low.typer.proc_function(from), CallConv::Iyi), function, arguments)
-  give_nothing(b, fn)
+  finish(low, b, fn)
   b.position_at_end(closure)
   b.call_aux(CallAux.new(low.typer.closure_function(from), CallConv::Iyi), function, [context.as(Value)] + arguments)
-  give_nothing(b, fn)
+  finish(low, b, fn)
   fn
 end
 
-private def give_nothing(b : Builder, fn : Function) : Nil
-  fn.fn_type.return_type.void? ? b.ret_void : b.unreachable
+private def finish(low : Lowerer, b : Builder, fn : Function) : Nil
+  result = fn.fn_type.return_type
+  if result.void?
+    b.ret_void
+  elsif gives_nothing?(low, fn.fn_type)
+    b.ret(b.const_undef(result))
+  else
+    b.unreachable # what *from* never comes back to
+  end
   nil
 end

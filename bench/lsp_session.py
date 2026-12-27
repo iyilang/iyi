@@ -1009,7 +1009,10 @@ def fuzz_steps(c, work):
         "textDocument": {"uri": uri}, "position": {"line": 6, "character": 8}, "newName": "setup"})
     edits = [span_text(getters, e["range"])
              for e in (reply.get("result") or {}).get("changes", {}).get(uri, [])]
-    step("52m", "renaming initialize touches its name and nothing else", edits == ["initialize"], str(edits))
+    # The compiler written in iyi refuses: `new` calls an `initialize` by that name, and no program is left that compiles.
+    # bench/lsp_workspace.py holds it to that.
+    refused = "called by the language itself" in reply.get("error", {}).get("message", "")
+    step("52m", "renaming initialize touches its name and nothing else, or is refused", refused or edits == ["initialize"], str(edits))
 
     # 52n. Signature help counted every `,` walking back to the `(`:
     # inside a string, an array, a hash. `pair(1, "x, y"` was on the

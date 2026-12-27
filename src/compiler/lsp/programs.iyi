@@ -6,7 +6,7 @@
 
 module compiler/lsp/programs
 
-import compiler/collector_growth::{clear_dead_stack, collect_garbage}
+import compiler/collector_growth::{clear_dead_stack, collect_garbage, return_memory}
 import compiler/command/analysis::{Analysis}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/command/diagnostic::{Diagnostic}
@@ -16,10 +16,11 @@ import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/location::{LocationTable}
 import compiler/foundation/working_dir::{HostNames}
-import compiler/loader::{IyiPath}
 import compiler/lower/program::{TypedProgram}
+import compiler/lsp/index::{CallIndexer}
+import compiler/lsp/outline::{Syntax}
 import compiler/lsp/text::{WireText}
-import compiler/lsp/workspace::{Workspace}
+import compiler/lsp/workspace::{OpenDocument, Workspace}
 import compiler/macros/trace::{MacroTrace}
 import compiler/mod/modfile::{ModErrors}
 import compiler/semantic/spawn_notes::{SpawnNote, SpawnNotes}
@@ -51,14 +52,16 @@ class HeldProgram
   getter stamps : Hash(String, UInt64)
   # Where each of its own spawns runs.
   getter spawns : Array(SpawnNote)
+  # Who calls what in it, once something asked.
+  property calls : CallIndexer? = nil
 
   def initialize(@text : String, @typed : TypedProgram, @compiler : Compiler, @stamps : Hash(String, UInt64), @spawns : Array(SpawnNote))
   end
 end
 
 pub class BufferPrograms
-  # The programs are held for a question over the workspace, which asks for one after the other, until this many bytes
-  # live; a small one keeps some 20 MB. They are given up together, with the tables their places are read through, and
+  # The programs of the buffers are held, which a hover in one after the other asks for, until this many bytes live; a
+  # small one keeps some 20 MB. They are given up together, with the tables their places are read through, and
   # after so many compiles, since those tables only grow: but for the last program of a buffer that does not type-check,
   # which cannot be made again.
   LIVE     = 268435456_u64
@@ -67,6 +70,7 @@ pub class BufferPrograms
   @held : Hash(String, HeldProgram) = Hash(String, HeldProgram).new
   # The program the last answer was asked of.
   @compiler : Compiler? = nil
+  @answered : HeldProgram? = nil
   getter spawns : Array(SpawnNote) = [] of SpawnNote
   @compiles : Int32 = 0
   @verdicts : Hash(String, Verdict) = Hash(String, Verdict).new
@@ -86,24 +90,47 @@ pub class BufferPrograms
     @verdicts.delete(path)
     @held.delete(path)
     @compiler = nil
+    @answered = nil
   end
 
   # Makes room for the next program.
   private def give_up : Nil
-    @compiler = nil
     @compiles += 1
     full = IyiStat.get(IyiStat::LAST_MARKED) >= LIVE
-    if full || @compiles >= COMPILES
-      kept = Hash(String, HeldProgram).new
-      @held.each { |path, held| kept[path] = held if last_of_broken?(path) } unless full
-      @held = kept
-      @compiles = 0
-      if kept.empty?
-        LocationTable.reset
-        MacroTrace.reset
-      end
+    full || @compiles >= COMPILES ? drop(!full) : release
+    collect
+  end
+
+  # Gives up every program that can be made again, once the client has asked nothing for a while. The verdicts are kept, so
+  # the first question after it costs one compile.
+  def rest : Nil
+    drop(true)
+    Compiler.forget_typed_program
+    return_memory
+  end
+
+  # What a program is given up in is no part of the frame its memory is collected in, which a slot of it would hold.
+  @[NoInline]
+  private def drop(broken : Bool) : Nil
+    release
+    kept = Hash(String, HeldProgram).new
+    @held.each { |path, held| kept[path] = held if last_of_broken?(path) } if broken
+    @held = kept
+    @compiles = 0
+    if kept.empty?
+      LocationTable.reset
+      MacroTrace.reset
     end
-    # What the last compile made is garbage now, or held.
+  end
+
+  @[NoInline]
+  private def release : Nil
+    @compiler = nil
+    @answered = nil
+  end
+
+  # What the last compile made is garbage now, or held.
+  private def collect : Nil
     Compiler.forget_typed_program
     clear_dead_stack
     collect_garbage
@@ -119,19 +146,27 @@ pub class BufferPrograms
     if known = @fresh[path]?
       return known
     end
-    made = 0_u64
-    if text = EntrySource.given(path)
-      made = 14695981039346656037_u64
-      text.each_byte { |byte| made = (made ^ byte.to_u64) &* 1099511628211_u64 }
-    elsif info = File.info?(path)
-      made = info.size.to_u64 &* 1099511628211_u64 &+ info.modification_time.to_u64 &+ 1_u64
-    end
+    made = BufferPrograms.stamp_of(path)
     @fresh[path] = made
     made
   end
 
+  def self.text_stamp(text : String) : UInt64
+    made = 14695981039346656037_u64
+    text.each_byte { |byte| made = (made ^ byte.to_u64) &* 1099511628211_u64 }
+    made
+  end
+
+  def self.stamp_of(path : String) : UInt64
+    if text = EntrySource.given(path)
+      return BufferPrograms.text_stamp(text)
+    end
+    info = File.info?(path)
+    info ? info.size.to_u64 &* 1099511628211_u64 &+ info.modification_time.to_u64 &+ 1_u64 : 0_u64
+  end
+
   # Whether the files *stamps* are of stand as they did.
-  private def current?(stamps : Hash(String, UInt64)) : Bool
+  def current?(stamps : Hash(String, UInt64)) : Bool
     stamps.each { |path, was| return false unless stamp(path) == was }
     true
   end
@@ -168,7 +203,29 @@ pub class BufferPrograms
     answer(held)
   end
 
+  # The text of a buffer the questions over a workspace are asked of: as it stands when it parses, else as `answering` has it.
+  def offered(document : OpenDocument) : String
+    text = document.text
+    known = kept(document.path, text)
+    return text if (known && known.clean?) || Syntax.of(text, document.path)
+    good = document.clean
+    good ? WireText.rebase(good, text) : text
+  end
+
+  # Who calls what in the program answered from last.
+  def calls : CallIndexer?
+    held = @answered
+    return nil if held.nil?
+    if known = held.calls
+      return known
+    end
+    made = CallIndexer.read(held.typed, held.compiler)
+    held.calls = made
+    made
+  end
+
   private def answer(held : HeldProgram?) : TypedProgram?
+    @answered = held
     @compiler = held ? held.compiler : nil
     @spawns = held ? held.spawns : [] of SpawnNote
     held ? held.typed : nil
@@ -211,66 +268,6 @@ pub class BufferPrograms
       end
     end
     found
-  end
-
-  # The entries whose program may read one of *files*: those files' own modules, and what imports one of them, directly or
-  # through another. An entry with no header cannot be placed and is one of them, and all are when a file is no entry's;
-  # with *added* the files are entries whether the workspace has them or not.
-  def reaching(files : Array(String), added : Bool = false) : Array(Tuple(String, String))
-    entries = @workspace.entries
-    files.each do |file|
-      next if !added || entries.any? { |entry| entry[0] == file }
-      if text = @workspace.text_at(file)
-        entries << {file, text}
-      end
-    end
-    headers = entries.map { |entry| IyiPath.module_header_of(entry[1]) }
-    reached = Set(String).new
-    files.each do |file|
-      at = entries.index { |entry| entry[0] == file }
-      header = at ? headers[at] : nil
-      return entries if header.nil?
-      reached.add(header)
-    end
-    imports = entries.map { |entry| BufferPrograms.imports(entry[1]) }
-    grew = true
-    while grew
-      grew = false
-      headers.each_with_index do |header, index|
-        next if header.nil? || reached.includes?(header)
-        if imports[index].any? { |path| reached.includes?(path) }
-          reached.add(header)
-          grew = true
-        end
-      end
-    end
-    found = [] of Tuple(String, String)
-    entries.each_with_index do |entry, index|
-      header = headers[index]
-      found << entry if header.nil? || reached.includes?(header)
-    end
-    found
-  end
-
-  # The modules a text imports, read off its lines: a buffer being edited has them while it does not parse.
-  def self.imports(text : String) : Array(String)
-    found = [] of String
-    text.each_line do |raw|
-      line = raw.lstrip
-      line = line[4, line.bytesize - 4] if line.starts_with?("pub import ")
-      next unless line.starts_with?("import ")
-      size = 7
-      while size < line.bytesize && (line.byte_at(size) == 47_u8 || line.byte_at(size) == 95_u8 || line[size].ascii_alphanumeric?)
-        size += 1
-      end
-      found << line[7, size - 7] if size > 7
-    end
-    found
-  end
-
-  # The compiler that made the program answered from last, for what is not in the typed program.
-  def compiler : Compiler?
-    @compiler
   end
 
   private def compile(path : String, text : String) : Verdict

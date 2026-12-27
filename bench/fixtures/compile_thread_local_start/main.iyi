@@ -1,0 +1,70 @@
+# A thread-local class variable starts on each thread with its own first value, worked out at the thread's first read of it. The
+# shipped compiler works it out on the first thread alone, and the others read 0. What it holds is a value with no reference in
+# it: the collector does not read thread-locals.
+enum Colour
+  Red
+  Green
+  Blue
+end
+
+struct Place
+  getter x : Int32
+  getter mark : Char
+
+  def initialize(@x : Int32, @mark : Char)
+  end
+end
+
+class Tally
+  @[ThreadLocal]
+  @@limit : Int32 = "12345".size
+
+  @[ThreadLocal]
+  @@share : Float64 = "abc".size / 2.0
+
+  @[ThreadLocal]
+  @@ready : Bool = "a".size == 1
+
+  @[ThreadLocal]
+  @@mark : Char = 'x' + "ab".size
+
+  @[ThreadLocal]
+  @@colour : Colour = "ab".size == 2 ? Colour::Green : Colour::Red
+
+  @[ThreadLocal]
+  @@place : Place = Place.new("abc".size, 'p')
+
+  @[ThreadLocal]
+  @@pair : Tuple(Int32, Char) = {"abcd".size, 'q'}
+
+  @[ThreadLocal]
+  @@maybe : Int32? = "1234567".size
+
+  @[ThreadLocal]
+  @@plain : Int32 = 4
+
+  def self.limit : Int32
+    @@limit += 1
+  end
+
+  def self.move(x : Int32) : Nil
+    @@place = Place.new(x, @@mark)
+    @@colour = Colour::Blue
+    @@ready = false
+  end
+
+  def self.show : String
+    "#{@@limit} #{@@share} #{@@ready} #{@@mark} #{@@colour} #{@@place.x}#{@@place.mark} #{@@pair} #{@@maybe.inspect} #{@@plain}"
+  end
+end
+
+class Sub < Tally
+end
+
+puts Tally.show
+Tally.move(8)
+puts Tally.limit
+t = IyiThread.start { puts Tally.limit; puts Tally.show; puts Sub.show; Tally.move(9) }
+t.join
+puts Tally.show
+2.times { |i| IyiThread.start { Tally.move(i); puts Tally.show }.join }

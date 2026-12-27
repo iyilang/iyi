@@ -24,6 +24,7 @@ PORT_MACRO_AST = os.path.join(REPO, "src/compiler/macros/ast.iyi")
 # floor's check on the other language's name does not fire on this line.
 HOSTED_NAMESPACE = "Crys" + "tal"
 HOSTED_PROGRAM = os.path.join(REPO, "src/compiler/iyi/program.cr")
+HOSTED_FICTITIOUS_AST = os.path.join(REPO, "src/compiler/iyi/semantic/ast.cr")
 OUT = os.path.join(REPO, "src/compiler/macros/answers.iyi")
 CLASS_LINE = re.compile(r"^  class (\w+)(?:\s*<\s*(\w+))?")
 INHERIT = re.compile(r"^\s*(?:class|struct)\s+(\w+)\s*<\s*(\w+)")
@@ -150,6 +151,21 @@ def builtin_type_names():
     return names
 
 
+def class_names():
+    """{class: name} for the classes whose hosted `class_desc` writes a name of its own."""
+    names = {}
+    current = None
+    with open(HOSTED_FICTITIOUS_AST, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    for line, following in zip(lines, lines[1:]):
+        m = CLASS_LINE.match(line)
+        if m:
+            current = m.group(1)
+        elif current and line.strip() == "def self.class_desc":
+            names[current] = QUOTED.search(following).group(1)
+    return names
+
+
 def port_macro_classes():
     """The AST classes the port declares in macros/ast.iyi."""
     with open(PORT_MACRO_AST, encoding="utf-8") as f:
@@ -203,6 +219,7 @@ def emit():
     types = set(parent_of) | set(blocks)
     types.discard("MacroInterpreter")
     port = port_node_classes()
+    named = class_names()
     lines = []
     lines.append("module compiler/macros/answers")
     lines.append("")
@@ -271,7 +288,7 @@ def emit():
     lines.append("  # class is tested first, so a subclass is never named by its parent.")
     lines.append("  def self.class_name_of(node : ASTNode) : String")
     for name in sorted(port, key=lambda n: (-depth(n, port), n)):
-        lines.append(f'    return "{name}" if node.is_a?({name})')
+        lines.append(f'    return "{named.get(name, name)}" if node.is_a?({name})')
     lines.append('    "ASTNode"')
     lines.append("  end")
     lines.append("")
@@ -282,7 +299,7 @@ def emit():
         answers = answered(types, blocks, parent_of, name)
         if not answers:
             continue
-        lines.append(f'    when "{name}"')
+        lines.append(f'    when "{named.get(name, name)}"')
         lines.append(f'      "{" ".join(answers)}"')
     lines.append("    else")
     lines.append('      ""')

@@ -1,0 +1,16 @@
+struct Point
+  getter x : Int32
+
+  def initialize(@x : Int32)
+  end
+end
+
+module Shapes
+  def self.origin(n : Int32) : Point
+    n > 0 ? Point.new(ORIGIN.x) : Point.new(1)
+  end
+
+  ORIGIN = origin(2)
+end
+
+puts Shapes::ORIGIN.x

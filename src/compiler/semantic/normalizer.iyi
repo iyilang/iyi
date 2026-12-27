@@ -75,14 +75,16 @@ pub class NormalizerProgram
     @host_flags = flags
   end
 
-  # Flags the program was built with, read the way the hosted program's
-  # `has_flag?` reads them. The port starts with none; a driver sets the ones
-  # its fixtures need.
+  # A flag of the program's beside `macro_flags`, for a driver that analyses without a target.
   def set_flag(name : String) : Nil
     @flags << name
   end
 
+  # Hosted `Program#has_flag?`: whether the program is built with *name*, the target's flags and each `-D` among them.
   def has_flag?(name : String) : Bool
+    if (built_with = @macro_flags) && built_with.any? { |flag| flag == name }
+      return true
+    end
     @flags.any? { |flag| flag == name }
   end
 

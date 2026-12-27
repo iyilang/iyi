@@ -268,7 +268,8 @@ end
 # those arrays as they are told. Prefer `add_child`, `set_attribute` and
 # `text=`.
 pub class Node
-  @@next_id : Int32 = 0
+  # Atomic: documents are parsed and built in tasks on several threads.
+  @@last_id : Atomic(Int32) = Atomic(Int32).new(0)
   # A number unique to this node among the nodes made in this program,
   # counting up from 1 in the order they were made.
   getter id : Int32
@@ -310,8 +311,7 @@ pub class Node
   # holds `--` or ends in `-`, and a processing instruction that holds
   # `?>`, which could not be written.
   def initialize(@node_type : NodeType, @name : String = "", @content : String = "")
-    @@next_id = @@next_id + 1
-    @id = @@next_id
+    @id = @@last_id.add(1) + 1
     @prefix = ""
     @local_name = @name
     colon = @name.index(':')

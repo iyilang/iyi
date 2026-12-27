@@ -1,6 +1,7 @@
 module compiler/semantic/top_level
 
 import compiler/syntax/lexer::{Lexer}
+import compiler/artifact/iyimod::{Artifact, ReachRecord}
 import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
@@ -1007,16 +1008,20 @@ pub abstract class ModuleType < NamedType
       replaced = false
       i = 0
       while i < l.size
-        # Written alike is not enough where hosted finds the def no stricter than itself: both stay, the first one first.
-        if same_def_signature?(l[i], a_def) && DeclarationOrder.replaces_itself?(a_def)
-          # In front of the one written alike may stand one the new def is stricter than: it goes there, and both stay.
-          break if less_strict_before?(l, i, a_def)
+        # Hosted keeps both, and runs the first, where a parameter is a union with a generic, a proc, a metaclass or a free
+        # variable, or a typed splat stands before a named argument (Union#restriction_of? is none of itself there).
+        if same_def_signature?(l[i], a_def)
           old = l[i]
           a_def.previous = old
           a_def.doc = old.doc if a_def.doc.nil?
           old.next = a_def
-          l[i] = a_def
-          replaced = true
+          # In front of the one written alike may stand one the new def is stricter than, which would take its calls.
+          if less_strict_before?(l, i, a_def)
+            l.delete_at(i)
+          else
+            l[i] = a_def
+            replaced = true
+          end
           break
         end
         i = i + 1
@@ -1699,37 +1704,6 @@ pub class DeclarationOrder
       i += 1
     end
     names.sorted_by(&.external_name)
-  end
-
-  # Whether a def written as *definition* takes its place: hosted Def#old_restriction_of? of the def and itself. It is false for
-  # a parameter restricted by a union with a member that is no plain type (restricts_itself?) and for a typed splat before a
-  # named argument the call must write, which the walk of the positional parameters reaches.
-  def self.replaces_itself?(definition : Def) : Bool
-    vars = definition.free_vars
-    splat = definition.splat_index
-    limit = splat ? min_size(definition) : definition.args.size
-    definition.args.each_with_index do |arg, i|
-      written = arg.restriction
-      next if written.nil?
-      return false if i == splat && i < limit
-      # A named argument with a default is not compared.
-      next if splat && i > splat && arg.default_value
-      return false unless restricts_itself?(written, vars)
-    end
-    if (double = definition.double_splat) && (written = double.restriction) && named_args(definition).nil?
-      return restricts_itself?(written, vars)
-    end
-    true
-  end
-
-  # Hosted Union#restriction_of? asks every member, and only a path that names a type is a restriction of a union it is in: a
-  # generic, a proc, a metaclass, `self` or a free variable is none (restrictions.cr:34, 580, 676).
-  def self.restricts_itself?(written : ASTNode, vars : Array(String)?) : Bool
-    return restricts_itself?(written.as(Metaclass).name, vars) if written.is_a?(Metaclass)
-    return true unless written.is_a?(Union)
-    written.as(Union).types.all? do |member|
-      member.is_a?(Union) ? restricts_itself?(member, vars) : member.is_a?(Path) && free_flag(member.as(Path), vars) != true
-    end
   end
 
   def self.stricter?(first : Def, second : Def, owner : ModuleType) : Bool
@@ -3762,6 +3736,9 @@ pub class Const < NamedType
   # MainVisitor#mark_reached_constants). A used constant nothing reached reads is initialised at its first read, not
   # at its declaration.
   property reached : Bool = false
+  # iyi: whether its first value may need the constant itself (constant_cycles.iyi). Every read of it then asks whether the
+  # value is made.
+  property needs_itself : Bool = false
 
   def used? : Bool
     @used
@@ -4570,6 +4547,10 @@ pub class MacroTypeKeys
     attached
   end
 
+  def self.made_type(key : UInt64) : Type?
+    @@described[key.to_i32 - 1].made_type
+  end
+
   # The key of a made type, devirtualized as hosted devirtualizes both sides of a comparison; made once.
   def self.key_of(type : Type) : UInt64
     plain = type.devirtualize
@@ -4707,6 +4688,10 @@ pub class MacroTypeLinks
     if bare = type.name_without_arguments
       facts.bare_name = bare
     end
+    if pointers = type.program.macro_pointers
+      facts.inner_pointers_of = -> : Bool { pointers.call(type) }
+    end
+    facts.overrides_of = ->(target : UInt64, name : String) : Bool? { overrides?(type, target, name) }
     unless type.macro_links?
       if type.is_a?(UnionType)
         # Hosted UnionType: its one parent and superclass is Value, whose defs are the only ones it has.
@@ -4719,6 +4704,8 @@ pub class MacroTypeLinks
         facts.all_methods_of = ->(top_site : Bool) : Array(Def)? { all_methods(base, top_site) }
         facts.all_annotations_of = -> : Array(Annotation) { [] of Annotation }
         facts.instance_of = -> : ASTNode? { node(type, scope) }
+        facts.overrides_of = ->(target : UInt64, name : String) : Bool? { overrides?(base, target, name) }
+        facts.class_vars_of = -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
         facts.type_var_members = [] of MacroMemberNode
         facts.ancestors_of = -> : Array(ASTNode)? { ([node(base, scope)] of ASTNode).concat(ancestor_nodes(base, scope) || [] of ASTNode) }
         facts.has_method_of = ->(name : String, top_site : Bool) : Array(Def) do
@@ -4754,7 +4741,58 @@ pub class MacroTypeLinks
     if fields = type.program.macro_fields
       facts.instance_vars_lookup = fields.call(type)
     end
+    facts.class_vars_of = -> : Array(MacroInstanceVarFact) { class_var_facts(type) }
     facts
+  end
+
+  # Hosted TypeNode.overrides? (methods.cr): whether a def of the name is of no type *target* is; nil where that is not known.
+  private def self.overrides?(type : Type, target : UInt64, name : String) : Bool?
+    over = MacroTypeKeys.made_type(target)
+    # Hosted stops at the first type that has one of these two.
+    return nil if over.nil? || name == "new" || name == "initialize"
+    found = [] of Def
+    type.macro_defs_named(name, found)
+    known = true
+    found.each do |definition|
+      owner = type.program.def_owner(definition)
+      return nil if owner.nil?
+      next if owner.object_id == over.object_id
+      written_in = type.program.written_owner(definition)
+      next if written_in && written_in.object_id == over.object_id
+      implemented = over.macro_implements?(owner)
+      return true if implemented == false
+      known = false if implemented.nil?
+    end
+    known ? false : nil
+  end
+
+  # Hosted TypeNode.class_vars (methods.cr): none before the program's class variables are declared, which is after every
+  # site outside a def, and none of a type that is no ClassVarContainer.
+  private def self.class_var_facts(type : Type) : Array(MacroInstanceVarFact)
+    found = Hash(String, MetaTypeVar).new
+    collect_class_vars(type, found) unless MacroMethods.top_site?
+    found.map do |name, var|
+      held = var.type?
+      value = var.initializer
+      # A `nil` is what the variable has without one.
+      value = nil if value.is_a?(NilLiteral)
+      fact = MacroInstanceVarFact.new(name[2, name.bytesize - 2], held ? held.devirtualize.to_s : nil, [] of Annotation, value)
+      if held
+        fact.type_shape = -> : MacroMemberNode do
+          shape = node(held)
+          MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
+        end
+      end
+      fact
+    end
+  end
+
+  # Hosted all_class_vars (types.cr): the type's own, then those of its parents, a name met again keeping its place.
+  private def self.collect_class_vars(type : Type, found : Hash(String, MetaTypeVar)) : Nil
+    return unless type.is_a?(ModuleType) && !type.is_a?(MetaclassType)
+    type.class_vars.each { |name, var| found[name] = var }
+    type.parents.each { |parent| collect_class_vars(parent, found) }
+    nil
   end
 
   # Whether hosted, which reads a top-level site where it stands, has not yet seen the declaration of *type*.
@@ -5127,6 +5165,9 @@ pub class SemanticProgram < NonGenericModuleType
   # can tell which of its including types hosted's lookup saw (MainVisitor#generic_notice_missed).
   getter type_clock : Int32 = 0
 
+  # How many times the body of a def was typed, again or for the first time (`--probe-phase`, bench/lib/typed_defs.py).
+  property typed_defs : Int64 = 0_i64
+
   def tick_type_clock : Int32
     @type_clock += 1
   end
@@ -5196,6 +5237,8 @@ pub class SemanticProgram < NonGenericModuleType
   # What answers `T.instance_vars` for a type a macro names (MacroBindings.fields_lookup), once bodies are typed: hosted
   # refuses the question before the instance variables are known.
   property macro_fields : Proc(Type, Proc(Array(MacroInstanceVarFact))?)? = nil
+  # Whether a value of a type holds a pointer (lower/layouts).
+  property macro_pointers : Proc(Type, Bool)? = nil
   # The annotations written before each instance variable, by the type that declares it and its name
   # (record_ivar_annotations): what a macro's `annotation` on the variable reads. Hosted keeps a variable's annotations as
   # its declaration gave them (type_declaration_processor.cr:157-196, type_guess_visitor.cr:422): the last explicit
@@ -5291,6 +5334,8 @@ pub class SemanticProgram < NonGenericModuleType
   # whose body declares it (hosted MetaTypeVar#iyi_safe_reach, set by iyi_mark_class_var_reach).
   getter class_var_claims : Hash(String, Array(ClassVarClaim)) = Hash(String, Array(ClassVarClaim)).new
 
+  # The types whose `initialize` a def runs on an object already made, `o.initialize(1)`, by the def that does.
+  getter initialized_again : Hash(UInt64, String) = Hash(UInt64, String).new
   # The state whose claim holds in every program that imports its module, by identity (hosted Program#iyi_reach_robust).
   getter reach_robust : Set(UInt64) = Set(UInt64).new
   # Every reach claim written, in the order the declarations were met (hosted Program#iyi_reach_claims).
@@ -5412,6 +5457,9 @@ pub class SemanticProgram < NonGenericModuleType
   # type_assign(ClassVar), main_visitor.cr 1125-1142).
   getter thread_local_class_vars : Set(String) = Set(String).new
 
+  # Every `@[ThreadLocal]` class variable where it is written: its owner, its name and its place.
+  getter thread_locals : Array(Tuple(ModuleType, String, Location?)) = [] of Tuple(ModuleType, String, Location?)
+
   def thread_local_class_var?(owner : ModuleType, name : String) : Bool
     @thread_local_class_vars.includes?("#{owner.full_name} #{name}")
   end
@@ -5507,6 +5555,28 @@ pub class SemanticProgram < NonGenericModuleType
   # Hosted Program#iyi_module_paths (program.cr): the module path each imported file was first named by, keyed by the
   # file's expanded name (`expanded_source`). R-3 names a module's definition by it (TopLevelVisitor#override_refusal).
   getter module_paths : Hash(String, String) = Hash(String, String).new
+
+  # What the functions of the modules read from artifacts reach of module state, by the function (ShareReach#reach_key), and
+  # the modules whose artifacts do not say, by the artifact's loaded name (hosted Program#iyi_artifact_reaches,
+  # #iyi_artifacts_without_reaches).
+  getter artifact_reaches : Hash(String, Array(ReachRecord)) = Hash(String, Array(ReachRecord)).new
+  getter artifacts_without_reaches : Hash(String, String) = Hash(String, String).new
+
+  # Records what *artifact*, read as *file*, says its functions reach.
+  def note_artifact_reaches(file : String, artifact : Artifact) : Nil
+    records = artifact.reaches
+    if records.nil?
+      @artifacts_without_reaches[file] = artifact.module_name
+      return
+    end
+    records.each do |record|
+      # A record of what a pin's walk finds is no state a block reaches.
+      next unless record.owning.empty?
+      list = @artifact_reaches[record.function]? || [] of ReachRecord
+      list << record
+      @artifact_reaches[record.function] = list
+    end
+  end
 
   # The source each artifact read in place of a module was written from, by the artifact's loaded name.
   getter artifact_sources : Hash(String, String) = Hash(String, String).new
@@ -5718,6 +5788,9 @@ pub class SemanticProgram < NonGenericModuleType
   @def_owners : Hash(UInt64, ModuleType)
   # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
   @inherited_copies : Set(UInt64) = Set(UInt64).new
+
+  # The types those copies are written in, by node id of the copy and of each clone typed of it (written_owner).
+  @written_owners : Hash(UInt64, ModuleType) = Hash(UInt64, ModuleType).new
   @generated_news : Set(UInt64)
   @typing_news : Set(UInt64)
   @generated_initializes : Set(UInt64)
@@ -5819,6 +5892,11 @@ pub class SemanticProgram < NonGenericModuleType
     # Hosted keeps the modules a file imports on the program's scope, merged across files (TopLevelVisitor visit(ImportDecl):
     # current_type.add_using_module), so a macro one file imported is found by a call another file wrote, or a macro's
     # expansion wrote in the file of the macro (`content_for` in the code a `run` program prints, in iyi-web's templates).
+    if @surveyed && (reading = SemanticProgram.declaring) && (table = @file_import_macros[reading]?)
+      # The file read now would be the program.
+      found = imported_macro_in(table, call)
+      return found unless found.nil?
+    end
     chosen : Macro? = nil
     chosen_in : ModuleType? = nil
     @file_import_macros.each_value do |each_table|
@@ -5829,6 +5907,10 @@ pub class SemanticProgram < NonGenericModuleType
         next unless result.is_a?(Macro)
         next if chosen_in && chosen_in.object_id == unit.object_id
         if chosen_in
+          if @surveyed
+            @macro_guessed = true
+            return chosen
+          end
           raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.to_s} and #{unit.to_s}. Qualify the call, or narrow one of the imports' name lists.")
         end
         chosen = result.as(Macro)
@@ -5893,6 +5975,21 @@ pub class SemanticProgram < NonGenericModuleType
   # Where each file is read against the others (hosted reads a file where its require or import is written): what a
   # top-level macro site has seen of a declaration in another file.
   getter load_order : LoadOrder
+  # Whether the program is many read as one (CompilerConfig#survey): what only their number makes wrong is not told.
+  property surveyed : Bool = false
+  # Whether a macro's name was more than one macro then, and the first was taken.
+  getter macro_guessed : Bool = false
+  # The file whose declarations are being read, the innermost one: where a raise leaves it, the file that raised.
+  @@declaring : String? = nil
+
+  def self.declaring : String?
+    @@declaring
+  end
+
+  def self.declaring=(file : String?) : String?
+    @@declaring = file
+  end
+
   # The files each unit's requires name, by the unit's normalised path and the text of the require, as the loader found
   # them (ModuleInfo#requires), under normalised paths. A unit with no row here was not read through the loader.
   getter unit_requires : Hash(String, Hash(String, Array(String)))
@@ -6182,6 +6279,12 @@ pub class SemanticProgram < NonGenericModuleType
     @def_owners[definition.node_id]?
   end
 
+  # The type *definition* is written in, whose names it reads (hosted Def#macro_owner): its owner, but for a copy a subclass
+  # was given (record_inherited_copy), whose owner is the subclass.
+  def written_owner(definition : Def) : ModuleType?
+    @written_owners[definition.node_id]? || def_owner(definition)
+  end
+
   def record_def_owner(definition : Def, owner : ModuleType) : Nil
     keep_recorded(definition)
     @def_owners[definition.node_id] = owner
@@ -6294,8 +6397,11 @@ pub class SemanticProgram < NonGenericModuleType
 
   # *definition* is a copy of the def its type inherits, made for a call whose def reads `@type` in a macro
   # (MainVisitor#copy_macro_def_arms).
-  def record_inherited_copy(definition : Def) : Nil
+  def record_inherited_copy(definition : Def, original : Def) : Nil
     @inherited_copies.add(definition.node_id)
+    if owner = written_owner(original)
+      @written_owners[definition.node_id] = owner
+    end
     nil
   end
 
@@ -6307,6 +6413,9 @@ pub class SemanticProgram < NonGenericModuleType
   def copy_def_owner(original : Def, clone : Def) : Nil
     if owner = def_owner(original)
       record_def_owner(clone, owner)
+    end
+    if written = @written_owners[original.node_id]?
+      @written_owners[clone.node_id] = written
     end
     if result = primitive_return_type(original)
       record_primitive_return_type(clone, result)
@@ -9493,6 +9602,8 @@ pub class TopLevelVisitor < Visitor
     if here = @file
       @program.load_order.loaded(file, here.as(String), at, nth)
     end
+    outer = SemanticProgram.declaring
+    SemanticProgram.declaring = file
     # The pipeline holds the file's normalised tree when it declared the units. Reading that tree keeps one tree per file.
     nodes = @program.unit_tree_or_parse(file)
     inner = TopLevelVisitor.new(@program, file)
@@ -9517,6 +9628,7 @@ pub class TopLevelVisitor < Visitor
       @program.file_import_macros[source] = @program.file_import_macros[file]
     end
     nodes.accept(inner)
+    SemanticProgram.declaring = outer
     inner.take_pending_ivars.each { |pi| @pending_ivars << pi }
     @program.current_imports = saved
     @program.current_import_defs = saved_defs
@@ -9865,7 +9977,7 @@ pub class TopLevelVisitor < Visitor
     if superclass && (created_new_type || type.superclass.nil?)
       sc_cls = superclass
       if node.struct != sc_cls.struct?
-        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{sc_cls.to_s}'")
+        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{(node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s}'")
       end
 
       if sc_cls.struct? && !sc_cls.abstract?
@@ -12902,6 +13014,7 @@ pub class TopLevelVisitor < Visitor
       @program.note_class_var_claim(@current_type, node.target.as(ClassVar).name, reach_claim(@pending_annotations, "this class variable"))
       if @pending_annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.thread_local_class_vars.add("#{@current_type.full_name} #{node.target.as(ClassVar).name}")
+        @program.thread_locals << {@current_type, node.target.as(ClassVar).name, node.location}
       end
     end
     # Hosted type_assign (top_level_visitor.cr:2550-2554, 2609-2611): the value of any assignment but a constant's is
@@ -12984,8 +13097,9 @@ pub class TopLevelVisitor < Visitor
       unsafe_reach_site(annotations, node.var.as(ClassVar).name)
       @program.note_class_var_claim(@current_type, node.var.as(ClassVar).name, reach_claim(annotations, "this class variable"))
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
+      thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
+      @program.thread_locals << {@current_type, node.var.as(ClassVar).name, node.location} if thread_local
       if @imported_unit || @defer_class_vars
-        thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local, node.location)
         return false
       end
@@ -12994,9 +13108,7 @@ pub class TopLevelVisitor < Visitor
       cvar_name = node.var.as(ClassVar).name
       mv = MetaTypeVar.new(cvar_name, decl_type, node.value, node.location)
       mv.owner = @current_type
-      annotations.each do |ann|
-        mv.thread_local = true if ann.path.names.last == "ThreadLocal"
-      end
+      mv.thread_local = thread_local
       @current_type.class_vars[cvar_name] = mv
       @program.declared_cvars << DeclaredIvar.new(@current_type, cvar_name, node.declared_type, node.value, true, @program.current_imports)
     end
@@ -14073,6 +14185,8 @@ pub class TopLevelVisitor < Visitor
     expanded_ast = engine.expand_or_failure(a_macro.as(Macro), node, @program.normalizer, lookup, scope.macro_scope_name, scope.macro_name_facts, @program.top_level_locals, in_derive: InlineMacroLedger.expanding_derive?, inside_type: @current_type.macro_scope_name != "<Program>")
     if expanded_ast.is_a?(MacroFailure)
       failure = expanded_ast.as(MacroFailure)
+      # In a survey the body typer meets the call again, and tells it of its statement alone.
+      return Expressions.new([] of ASTNode) if @program.surveyed && !failure.skipped
       raise failure.message unless failure.skipped
       # Hosted raises SkipMacroException out of the call (semantic_visitor.cr expand_macro); the Expressions that
       # holds it drops the call and everything after it (visit(Expressions)). Nothing the expansion wrote is read.

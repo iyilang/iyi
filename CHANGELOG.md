@@ -31,6 +31,30 @@
   29% fewer instructions and 32% fewer cycles, and a string-keyed `Hash`
   loop 18% fewer cycles (self-hosted, AArch64), with no change to the
   compiler's size (@jwaldrip).
+- **A struct argument keeps the value it had where it is written
+  (self-hosted compiler).** In `shape.add(v, v.move(7))`, `add` gets the
+  `v` from before `move`, as a direct call always did. A call decided at run time, `yield` and
+  `Proc#call` passed the changed struct, and still do in the shipped
+  compiler. An argument nothing later can change has no copy. SPEC III.14
+  says when a call reads its receiver and its arguments.
+- **A method called on a `@[ThreadLocal]` struct changes the variable of the
+  thread it runs on (self-hosted compiler).** `@@slot.set(channel.receive)`
+  wrote the thread the task had left when the wait moved it to another.
+- **Collections of two element types compare element by element.** `[1] ==
+  [1_i64]` was false although `1 == 1_i64` is true, and so were tuples, sets,
+  tables, slices, deques, lists and named tuples. Each now asks its elements'
+  own `==`. `[1] == [1_u32]` without `std/int` is refused, as `1 == 1_u32` is.
+- **Three refusals say their rule (self-hosted compiler).** `x, *y = array`
+  said "must be an Indexable, not Array(Int32)" or "undefined constant
+  ::IndexError"; it says now that one value is not taken apart. A call that
+  leaves `*rest : Int32` empty says it takes at least one value. A parent's
+  value for a `B | C` parameter read "to be A, not A" and is explained.
+- **Concurrent marking asks for fewer helper threads.** A single-threaded
+  program now asks for two marking helpers and one more for every 8 MiB of
+  live data, instead of the whole pool. Three programs that allocate took 11
+  to 12% less CPU time on an eight-thread Windows machine, with wall time
+  unchanged. A program running threads of its own still gets the whole pool
+  (#430, @jwaldrip).
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
@@ -69,6 +93,197 @@
 
 ### Fixed
 
+- **A local a block sets on one path is nil on the others when the block goes
+  through a second one, in the self-hosted compiler.** With `def twice(&)`
+  that yields inside `[1, 2].each`, and a proc behind the call that sets two
+  locals the block writes, `found.nil?` was false, or the program ended.
+- **A block's local that a loop sets is nil when the loop takes no turn, in
+  the self-hosted compiler.** `while i < k; i += 1; a = 7; end` and then
+  `a.inspect` in a block printed 0 for `k = 0` where the block also gave a
+  local around it a second type.
+- **`iyi test --chaos` works with the self-hosted compiler.** A program
+  with a task, built by it with `-Diyi_chaos`, ended with "stack overflow" as
+  soon as a seed was set (seen on Linux and Windows). It now runs the seeds,
+  and takes the schedule the hosted compiler's program takes in a default
+  build.
+- **The self-hosted compiler no longer ignores a `-D` switch of the
+  compiler's own.** `-Dstrict_multi_assign` is read.
+  `-Dno_number_autocast`, `-Dpreview_overload_order` and, on Windows,
+  `-Dpreempt_check_accessor` go to `iyi-hosted`, or are refused by name
+  where it is not installed.
+- **`iyi lsp` of the self-hosted compiler answers while it looks through a
+  workspace.** References, renames and incoming calls are read by processes of
+  their own; hover, completion and diagnostics go on beside them, and
+  `$/cancelRequest` ends the reading. Every file under one root is typed once,
+  as one program: the first references in iyi-web (161 files) come after
+  8 s on a desktop and 18 s on a machine at three times its load, where they
+  took 7 and a half minutes and a hover waited as long. The next ones take
+  milliseconds until a file changes, and 5 s then.
+- **References and renames of the self-hosted compiler find the calls they
+  left out:** those in a `case`, beside `||` and `&&`, in an interpolation, in
+  a list, and in what a macro is called with. A rename takes along the defs
+  that override the one renamed, and is refused where a call would be left
+  behind: one a macro or the library writes, or one that may reach a def of
+  another type. `initialize`, `finalize`, `method_missing` and `to_unsafe`
+  are refused too, since the language calls them by these names.
+- **The self-hosted compiler builds over a Windows program that is
+  running.** `iyi build` ended with "Access is denied" where 0.22.0 moves the
+  running program to `prog.exe.old`. It does the same now, waits two seconds
+  for a file that a virus scanner or a debugger holds, and then names it. When
+  a file cannot be replaced, the program that was there stays, with its
+  `.pdb`. `iyi run` and `iyi test` no longer fail over a temporary program
+  that is held after it has ended, and a run takes away what killed runs left
+  in the cache an hour ago.
+- **The self-hosted compiler says where an import is that no requirement
+  covers.** The error had no file and no line, in the editor too.
+- **The self-hosted compiler names a file it may not write.** `iyi fix`,
+  `get`, `mod tidy`, `init`, `clear_cache`, `--emit-iyimod` and a test with no
+  temporary directory ended with a panic. A cache that may only be read serves
+  `iyi check` again.
+- **On Windows and macOS the self-hosted compiler takes a source's name in
+  any case.** `iyi run HELLO.IYI` was refused and `iyi fix Main.iyi` did not
+  fix `main.iyi`. On Windows `-o out\` is a directory, as `-o out/` is.
+- **The self-hosted compiler's language server completes imported types on
+  Windows.** `Color::` offered nothing where `Color` comes from another file,
+  and a call of `new` showed no names for its arguments.
+- **A method that reads `@type` in a macro keeps the names of its own
+  module in every class that inherits it, in the self-hosted compiler.** An
+  annotation, a class, a constant, an alias or a parameter's type of such a
+  method was looked up where the class was written. With a name of its own
+  there, `{{ @type.annotation(Zone) }}` answered for the wrong `Zone` and
+  said nothing; without one the program was refused, `undefined constant
+  Zone`. `previous_def` in such a method is found too.
+- **The self-hosted compiler starts no command that `ldflags:` names.** It
+  refuses the program and names the ways out: `pkg_config:` for a library's
+  flags, or `iyi-hosted build`, which runs the command as 0.22.0 does.
+- **The self-hosted compiler links a program's own C libraries on macOS and
+  Windows.** `@[Link("sqlite3")]`, another framework, `ldflags:`,
+  `--link-flags` or a Windows system function it did not know was refused
+  there. `cc` or Microsoft's linker now links such a program; any other
+  still needs no linker. A Windows program can read a DLL's variables.
+- **The self-hosted compiler takes `dll:`, `pkg_config:` and `static:` in
+  `@[Link]`, and looks for libraries in `IYI_LIBRARY_PATH` and with
+  pkg-config.** On Linux a library outside the system's directories was not
+  found, and a C library's thread-local variable was refused.
+- **The self-hosted compiler names a missing library or linker and says what
+  to install.** An `asm` instruction it does not know is refused with the way
+  out, `iyi-hosted build`.
+- **`iyi check` in the self-hosted compiler reads what an artifact says its
+  functions reach.** With `--no-codegen --use-iyimod`, a `spawn(unit: :new)`
+  that reached a class variable or a constant through a function of a module
+  read from its artifact was accepted, where the build with code and the
+  hosted compiler refuse it.
+- **Equal numbers of two types have one hash.** A `Hash(Int32 | Int64, V)`
+  that held `-1` answered nil for `-1_i64`, and a `Float64` key was not found
+  by the whole number it equals.
+- **The self-hosted compiler sees four more ways tasks race.** A task that
+  makes an object runs what its instance variables start with; `self.bump`
+  and `Kind.work(self)` in a task's block capture `self` as `bump` does; a
+  class variable assigned after its initializer is one cell to every task
+  that reaches it through a def, whatever its type; and a claim
+  (`@[SafeReach]`) on a constant that is another constant, or a class
+  variable, holds for both names or for neither. A plain `g.spawn` stays in
+  its unit then, `unit: :new` and `IyiThread.start` are refused. The hosted
+  compiler runs these in parallel.
+- **The self-hosted compiler asks what a module's includers write.** A field,
+  a generic argument or a channel's element typed as a module or a trait
+  counted as `Share` whatever the types that include it do: four tasks adding
+  through `box.shape.up` lost up to half of their additions. It is `Share`
+  now when every includer is, as a class typed as its base is when every
+  subclass is. The hosted compiler takes them all for `Share`.
+- **An `initialize` that writes a field when others have the object makes the
+  field mutable** (self-hosted compiler): one run again by a method, one that
+  assigns in a block or a proc it hands on, and one that assigns after it has
+  handed `self` to other code. The hosted compiler reads no `initialize`.
+- **A dependency's class that its `.iyimod` says is `Share` is asked again**
+  (self-hosted compiler), since the program may add an includer, a subclass
+  or an `impl` that writes a field. Built from artifacts such a program ran in
+  parallel and lost additions; built from source it was refused.
+- **`Mutex.new { rows }` is refused where `rows` answers module state**
+  (self-hosted compiler), as are `Unit.new`, `Mutex#update` and a
+  `Mutex#lock` whose block stores it in the value: other code reaches the
+  array by its name, and two locks on it do not exclude each other. A copy is
+  accepted.
+- **A constant declared after a task has started is read as made by the
+  task** (self-hosted compiler): the module state its initializer writes is
+  the task's to answer for.
+- **`g.spawn(in: u)` asks that `u` is `Share`** (self-hosted compiler), as a
+  `Unit` is. A subclass with a method that lends the value is not.
+- **A `@[ThreadLocal]` class variable that may hold a reference is refused**
+  (self-hosted compiler): the collector does not look in a thread's own
+  memory, and freed a String or an Array only such a variable held while the
+  thread used it. Numbers, `Bool`, `Char`, enums, and structs, tuples and
+  unions of them stay.
+- **Two constants that need each other end the program with their names**
+  (self-hosted compiler): ``the first value of `FIRST` needs `SECOND`, and the
+  first value of `SECOND` needs `FIRST` ``. The program died of signal 11, or
+  went on with a 0. A class variable that reads itself panics too, under both
+  compilers, instead of overflowing the stack.
+- **A constant whose first value starts tasks that read another constant not
+  made yet no longer hangs.**
+- **What a trusted type guards is its own module's to touch** (self-hosted
+  compiler): `mutex.@value`, `@items` in an `impl` for `List`, and a private
+  method such as `List(T).owning` need `@[Unsafe("why")]` anywhere else. So
+  does assigning a field of a class that keeps raw memory: a subclass of
+  `Array` that set `@size` read past its elements and died of signal 11.
+- **The self-hosted compiler gives a variable a closure reads every type it
+  is assigned after the closure is made.** `p = -> { x }; list.each { x =
+  "s" }; p.call` read the string as the number `x` was. A program whose
+  closure may meet a nil this way, `while line = gets; g.spawn {
+  line.size } end`, is now refused; copy the variable first. The hosted
+  compiler builds both, and the second can crash.
+- **The self-hosted compiler reads a variable a condition assigned as what
+  was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
+  `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler
+  still does. Where the branch runs, `x` is what was assigned and nothing it
+  held before, so `x.size` after `!x && (x = "none")` compiles with
+  `x : Int32 | String | Nil` too.
+- **The self-hosted compiler keeps a kept block's parameters apart from the
+  variables around it.** `b = "outer"; on { |(a, b)| ... }` left the
+  block's `b` in the outer one; the hosted compiler still does. A kept
+  block may have a splat parameter, `{ |first, *rest| ... }`, and a proc
+  or a `defer` may read a class variable in a method that subclasses share.
+- **A def written again replaces the first in the self-hosted compiler,
+  whatever its parameters say.** With `x : Int32 | Array(Int32)`, `T | Nil`
+  or `*x : Int32, k : Int32` the hosted compiler keeps running the first.
+- **The self-hosted compiler starts a `@[ThreadLocal]` class variable on
+  every thread.** `@@limit : Int32 = "12345".size` was worked out on the first
+  thread alone, and any other thread read 0. The hosted compiler still does so.
+- **`getter if : Int32` compiles with the self-hosted compiler.** A declared
+  name could not be `if`, `unless`, `while`, `until` or `case`, in `getter`,
+  `property`, `record` or a macro's arguments: "unexpected token ':'".
+- **`hit = (1..3).each do |i| ... end` is nil when its `break` with a value
+  is not taken.** It was what the block's last run answered: 300 for `break i
+  if i > 20` and then `i * 100`, bytes of memory read as text for `break "x"`
+  beside a number, or the end of the program. The same for `File.open`,
+  `File.tempfile`, `Dir.open` and `Dir.cd` with a block, `each_slice`,
+  `String#each_line`, `Char#each_byte`, the walks of a tuple and a named
+  tuple, `Unicode`'s case mappings with a block, and the JSON builder's
+  `field`.
+- **A call of a def that says `: Nil` answers nil where its block's `break` is
+  not taken, in the self-hosted compiler.** `hit = (1..3).each { |i| break i if
+  i > 20; i * 100 }` gave 300, what the block ended in, as if it had been found;
+  with a `break` of another type it was a wrong value or a refusal.
+- **The self-hosted compiler prints what a def's `{% puts %}` says once.** It
+  printed it again for every time the def was typed. A macro's warning about a
+  value that stands nowhere, `x.id.warning`, is told, and the warnings of a
+  file that does not parse stand before its syntax error.
+- **`TypeNode#class_vars`, `overrides?` and `has_inner_pointers?` are ported
+  to the self-hosted compiler.** The first lists a type's class variables and
+  those it inherits, with type and value.
+- **The self-hosted compiler's errors name calls and classes as they are
+  written.** A def called with named arguments was `double:a`, a struct under
+  `G(Int32)` stood under `G(T)`, and a macro's message that ends a line left
+  an empty one.
+- **`std/xml`, `std/colorize` and `std/time` may be used from tasks on
+  several threads.** Nodes made by parallel tasks could get the same `id`;
+  the first question whether colour is on, and the machine's zone, were
+  kept in variables another thread could read half written.
+- **A collection no longer starts a helper thread while the program is
+  stopped.** On Linux and macOS a collection the program asked for made its
+  missing helpers inside the pause. In a program with threads in C, a
+  stopped thread could hold the C library's allocator, which starting a
+  thread needs, and the program hung. Windows already started them first.
 - **A Windows program whose threads start together no longer ends "out of
   memory" with memory free.** Two threads that each asked for their first
   heap arena could take each other's address 64 times running, once in
@@ -314,6 +529,12 @@
 
 ### Added
 
+- **`--debug` in the self-hosted compiler describes the program's variables
+  and types.** It took the flag and wrote the lines of a plain build: a
+  debugger stopped where it was told to and had no variable to show. `build
+  --debug` and `run --debug` now go to `iyi-hosted`, which writes them, and
+  one line on standard error says so. A plain build keeps the lines and the
+  names that a breakpoint and a backtrace need.
 - **The self-hosted compiler's Windows link knows C's library and the
   Win32 functions programs declare.** A lib of a program's own that
   declares `strlen`, `qsort`, `atoi`, `GetTickCount64` or `FreeConsole`
@@ -632,7 +853,8 @@
   reader is `name?`, the variable `@name`.
 
 - **The library, from contributors.** `std/html5_entities` holds the full
-  HTML5 table, 2,125 names, beside `std/html`'s 253 (#379, @MrSpy00).
+  HTML5 table, 2,125 names, beside `std/html`'s 253, and
+  `HTML.named_entity` answers a name's characters (#379, @MrSpy00).
   `SemanticVersion#satisfies?` answers whether a version fits a range such
   as `^1.2` or `>=1.0, <2` (#388, @xRookieFight). `UUID.parse?`,
   `UUID.valid?`, `UUID.v5`, `UUID#timestamp` and comparison (#389,
@@ -1799,8 +2021,9 @@
 
 - **Answers that changed in the library** (@MrSpy00). `Float#infinite?` is
   true or false; it was 1, -1 or nil (#374; #333). `Symbol#inspect` is
-  `:name` without `std/symbol` imported; it was `"name"`, so a printed Hash
-  or Set of symbols reads differently (#365; #334). `sorted`, `sorted_by` and
+  `:name` without `std/symbol` imported; it was `name`, so a printed Hash
+  or Set of symbols reads differently: `{:a => 1}`, not `{a => 1}` (#365;
+  #334). `sorted`, `sorted_by` and
   their in-place forms put a NaN after every number (#375; #335). An XML
   document whose declaration names no encoding reports `UTF-8`; it reported
   an empty string (#370; #345). `URI::Params.new` refuses keys and values of
@@ -3394,10 +3617,12 @@
   - `Base64.decode?` says "1 data character" (#360).
   - `OcspResponse.parse` names the status it read when it is outside 0 to 6
     (#361).
-  - `Iterator#reduce?` keeps folding after a nil (#363).
+  - `Iterator#reduce?` keeps folding after a nil (#363). It began again with
+    the next element, so a block that answers nil at the end gave a value.
   - `File.tempfile` with a block deletes the file after the block, not
     before it (#364).
   - `NamedTuple#clone` copies the arrays and hashes it holds (#366; #337).
+    The copy shared them, and writing into it changed the original.
   - `File.touch?` answers false where `touch` refuses instead of panicking
     (#367; #339).
   - A UDP receive on a socket with no address is refused on Linux and macOS
@@ -34240,7 +34465,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 37,944-line library and nothing else. Every other
+  written against iyi's own 38,146-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

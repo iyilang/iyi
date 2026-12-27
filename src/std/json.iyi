@@ -2682,6 +2682,7 @@ pub class Builder
   def field(name : String, & : -> Nil) : Nil
     field(name)
     yield
+    nil
   end
 
   # Writes the key *name* and the value *val*.

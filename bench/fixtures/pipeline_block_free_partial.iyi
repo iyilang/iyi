@@ -1,0 +1,6 @@
+# A captured block whose type binds its output's free variable and does not fit the rest of it (hosted call.cr 1424-1434).
+def w(&block : Int32 -> {R, String}) forall R
+  block.call(1)
+end
+
+puts w { |x| {x, x} }

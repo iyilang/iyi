@@ -15,6 +15,11 @@
 # Module downloads run under both too (bench/lib/selfhost_mod_cases.py): a proxy that serves what no honest one does, sums
 # that do not match and the patterns that keep a private module from the proxy. All of them are the same.
 #
+# Where a project is, and how its paths, lines and shells are written, is another table (bench/lib/selfhost_host_cases.py): a
+# directory with spaces or letters past ASCII, past 260 characters, read-only, on another drive; CR LF; cmd, PowerShell and a
+# terminal. And a build over a program that runs, or that something else holds, has cases of its own
+# (bench/lib/selfhost_held_files.py). Linux, macOS and Windows run all of it; the floor names what one system has otherwise.
+#
 # Each mutation proof breaks one answer in the port's source, builds that stage one and asks one case of the table.
 #
 #   bash bench/selfhost_tools_exercise.sh
@@ -24,44 +29,50 @@ REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 cd "$REPO" || exit 1
 . "$REPO/bench/lib/host.sh" || exit 1
 require_test_host || exit 1
-if [ "$HOST_OS" != linux ]; then
-  host_limited "the command lines are run on Linux: their fixture tree has a mirror made by sh and git, and their paths are POSIX paths"
-  echo "ALL SELFHOST TOOLS CHECKS PASSED"
-  exit 0
-fi
 if [ -z "$PY" ]; then
   echo "  FAILED: a functional Python interpreter is required" >&2
   exit 1
 fi
 . "$REPO/bench/lib/mutation.sh"
-export IYI_PATH="$REPO/src"
-WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT
+IYI_PATH="$(native_path "$REPO/src")"
+export IYI_PATH
+# Short, for Windows: selfhost_tools_compare.py says how short.
+WORK="${TMPDIR:-/tmp}"
+WORK="$(native_path "$(mktemp -d "${WORK%/}/t.XXXXXX")")"
+trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 export IYI_CACHE_DIR="${IYI_CACHE_DIR:-$WORK/cache}"
 ENTRY="$REPO/src/compiler/stage1.iyi"
+# Hosted's objects name the SDK's system, and the linker warns of each of them where it links for an older one.
+[ "$HOST_OS" = darwin ] && MACOSX_DEPLOYMENT_TARGET="$(xcrun --show-sdk-version)" && export MACOSX_DEPLOYMENT_TARGET
 MUTATIONS_RUN=0
 
 # An install as a person has it: the program in bin, the library in share.
 install_iyi() {
   local dir="$1" program="$2"
   mkdir -p "$dir/bin" "$dir/share/iyi/src" || return 1
-  cp "$program" "$dir/bin/iyi" || return 1
+  cp "$program" "$dir/bin/iyi$EXE" || return 1
+  if [ "$HOST_OS" = windows ]; then
+    # Hosted starts with its DLLs beside it. The package for Windows has no daemon.
+    cp "$REPO"/.build/*.dll "$dir/bin/" || return 1
+    [ -d "$dir/share/iyi/src/iyi" ] || cp -r "$REPO/src/iyi" "$REPO/src/std" "$dir/share/iyi/src/"
+    return
+  fi
   # The daemon's server is not what is compared, and the port asks only whether an install has one.
   printf '#!/bin/sh\necho "iyi-daemon $*"\n' >"$dir/bin/iyi-daemon" && chmod +x "$dir/bin/iyi-daemon" || return 1
   ln -sfn "$REPO/src/iyi" "$dir/share/iyi/src/iyi" && ln -sfn "$REPO/src/std" "$dir/share/iyi/src/std"
 }
 
 compare() {
-  "$PY" "$REPO/bench/selfhost_tools_compare.py" --hosted "$WORK/instH" --work "$WORK/run" -j "${SELFHOST_TOOLS_JOBS:-2}" "$@"
+  "$PY" "$REPO/bench/selfhost_tools_compare.py" --hosted "$WORK/instH" --work "$WORK/r" -j "${SELFHOST_TOOLS_JOBS:-2}" "$@"
 }
 
 echo "== 1. Building stage one"
-if ! "$REPO/bin/iyi" build -o "$WORK/stage1" "$ENTRY" >"$WORK/build.log" 2>&1; then
+if ! "$REPO/bin/iyi" build -o "$WORK/stage1$EXE" "$(native_path "$ENTRY")" >"$WORK/build.log" 2>&1; then
   echo "  FAILED: stage one did not build"
   cat "$WORK/build.log"
   exit 1
 fi
-install_iyi "$WORK/instH" "$REPO/.build/iyi" && install_iyi "$WORK/instP" "$WORK/stage1" || exit 1
+install_iyi "$WORK/instH" "$REPO/.build/iyi$EXE" && install_iyi "$WORK/instP" "$WORK/stage1$EXE" || exit 1
 
 echo
 echo "== 2. Every command line under both compilers"
@@ -69,10 +80,13 @@ compare --port "$WORK/instP" --floor "$REPO/bench/selfhost_tools.floor" || statu
 
 echo
 echo "== 3. What is left to iyi-hosted, with one beside the port"
-install_iyi "$WORK/instB" "$WORK/stage1" && cp "$REPO/.build/iyi" "$WORK/instB/bin/iyi-hosted" || exit 1
+install_iyi "$WORK/instB" "$WORK/stage1$EXE" && cp "$REPO/.build/iyi$EXE" "$WORK/instB/bin/iyi-hosted$EXE" || exit 1
 compare --port "$WORK/instB" --floor "$REPO/bench/selfhost_tools.floor" --handed || status=1
 handover() { "$PY" "$REPO/bench/lib/selfhost_handover.py" --work "$WORK" "$@"; }
 handover --port "$WORK/instP" || status=1
+# What a debugger is told of a program, asked of the `iyi` a user calls: the one line whose answer looks right without iyi-hosted.
+debug_info() { IYI="$1/bin/iyi" "$PY" "$REPO/bench/debug_info.py" --one; }
+debug_info "$WORK/instB" || status=1
 
 echo
 echo "== 4. Receipts of tests that passed"
@@ -83,25 +97,56 @@ echo
 echo "== 5. Module downloads under both compilers"
 downloads() {
   mkdir -p "$WORK/downloads"
-  "$PY" "$REPO/bench/lib/selfhost_mod_cases.py" --hosted "$WORK/instH/bin/iyi" --work "$WORK/downloads" "$@"
+  "$PY" "$REPO/bench/lib/selfhost_mod_cases.py" --hosted "$WORK/instH/bin/iyi$EXE" --work "$WORK/downloads" "$@"
 }
-downloads --port "$WORK/instP/bin/iyi" || status=1
+downloads --port "$WORK/instP/bin/iyi$EXE" || status=1
 
 echo
-echo "== 6. Mutation proofs"
+echo "== 6. Where a project is, and how its paths, lines and shells are written"
+# A container's root writes what may not be written, and nothing read-only is asked about. Without these two capabilities it
+# is refused as a person is.
+PERSON=(env)
+if [ "$HOST_OS" = linux ] && [ "$(id -u)" = 0 ]; then
+  PERSON=(setpriv --inh-caps=-dac_override,-dac_read_search --bounding-set=-dac_override,-dac_read_search)
+fi
+: >"$WORK/read-only" && chmod a-w "$WORK/read-only" || exit 1
+if "${PERSON[@]}" sh -c ': >"$1"' sh "$WORK/read-only" 2>/dev/null || ! "${PERSON[@]}" true; then
+  echo "  FAILED: this user cannot be kept from writing a read-only file, so what a refused write says is not asked"
+  status=1
+fi
+places() {
+  "${PERSON[@]}" "$PY" "$REPO/bench/selfhost_tools_compare.py" --hosted "$WORK/instH" --work "$WORK/r" -j "${SELFHOST_TOOLS_JOBS:-2}" --table selfhost_host_cases "$@"
+}
+places --port "$WORK/instP" --floor "$REPO/bench/selfhost_places.floor" || status=1
+
+echo
+echo "== 7. Files that are held, and programs that run"
+held() { "$PY" "$REPO/bench/lib/selfhost_held_files.py" --work "$WORK/held" "$@"; }
+held --port "$WORK/instP" || status=1
+
+echo
+echo "== 8. Mutation proofs"
 # asks NAME...: the cases of those names under a stage one built from the source as it stands; 1 when one differs.
 asks() {
-  local names=() one
-  if ! "$REPO/bin/iyi" build -o "$WORK/mutant" "$ENTRY" >"$WORK/mutant.log" 2>&1; then
+  local names=() one code
+  if ! "$REPO/bin/iyi" build -o "$WORK/mutant$EXE" "$(native_path "$ENTRY")" >"$WORK/mutant.log" 2>&1; then
     echo "  INVALID MUTANT: stage one did not build"
     tail -20 "$WORK/mutant.log"
     return 2
   fi
-  install_iyi "$WORK/instM" "$WORK/mutant" || return 2
+  install_iyi "$WORK/instM" "$WORK/mutant$EXE" || return 2
   for one in "$@"; do names+=(--only "$one"); done
   case "${ASKED:-lines}" in
-    downloads) downloads --port "$WORK/instM/bin/iyi" "${names[@]}" ;;
+    downloads) downloads --port "$WORK/instM/bin/iyi$EXE" "${names[@]}" ;;
+    places) places --port "$WORK/instM" "${names[@]}" ;;
+    held) held --port "$WORK/instM" "${names[@]}" ;;
     handover) handover --port "$WORK/instM" "${names[@]}" ;;
+    debug_info)
+      cp "$REPO/.build/iyi" "$WORK/instM/bin/iyi-hosted" || return 2
+      debug_info "$WORK/instM"
+      code=$?
+      rm "$WORK/instM/bin/iyi-hosted"
+      return "$code" ;;
     receipts) receipts --port "$WORK/instM" "${names[@]}" ;;
     *) compare --port "$WORK/instM" "${names[@]}" ;;
   esac
@@ -109,7 +154,21 @@ asks() {
 # asks_downloads NAME...: as asks, of the module downloads.
 asks_downloads() { ASKED=downloads asks "$@"; }
 asks_handover() { ASKED=handover asks "$@"; }
+# asks_debug_info: 1 when a program built with --debug, iyi-hosted beside the port, describes no variable.
+asks_debug_info() { ASKED=debug_info asks; }
 asks_receipts() { ASKED=receipts asks "$@"; }
+asks_places() { ASKED=places asks "$@"; }
+asks_held() { ASKED=held asks "$@"; }
+finish() {
+  echo "  $MUTATIONS_RUN mutations tried"
+  echo
+  if [ "$status" -eq 0 ]; then
+    echo "ALL SELFHOST TOOLS CHECKS PASSED"
+  else
+    echo "SELFHOST TOOLS CHECKS FAILED"
+  fi
+  exit "$status"
+}
 # asks_each NAME...: as asks_receipts, and 1 only when every one of them fails: a mutation that breaks many is to be caught by each.
 asks_each() {
   local said code
@@ -121,6 +180,41 @@ asks_each() {
   return 0
 }
 COMMAND="$REPO/src/compiler/command"
+OUTPUTS="$REPO/src/compiler/foundation/output_files.iyi"
+
+# What the other systems have of their own is broken there, and everything else on Linux alone.
+if [ "$HOST_OS" = windows ]; then
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "a program that runs is not moved aside" "$OUTPUTS" \
+    'parked = File.rename_new?(output, aside).nil?' 'parked = false' \
+    -- asks_held "a build over a program that runs" "two builds at once" || status=1
+
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "nobody waits for a file that is held" "$OUTPUTS" \
+    '  WAIT = 2000' '  WAIT = 0' \
+    -- asks_held "a program held for a moment" "a program that ran is held" || status=1
+
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "a new database stays beside the old program" "$OUTPUTS" \
+    '        OutputFiles.put_back(made[done], outputs[done])' '        nil' \
+    -- asks_held "serve.exe held for good" || status=1
+fi
+[ "$HOST_OS" = linux ] || finish
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what a run that was killed left stays" "$OUTPUTS" \
+  '      next unless name.starts_with?(prefix)' '      next' \
+  -- asks_held "what a run that was killed left" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a write that is refused ends in a panic" "$REPO/src/compiler/mod/modfile.iyi" \
+  '    refused = File.write?(path, text)' $'    File.write(path, text)\n    refused = nil.as(IOError?)' \
+  -- asks_places "read-only: a source" "read-only: a manifest" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an import nothing covers has no place" "$REPO/src/compiler/loader.iyi" \
+  'v1.2.3`#{inside}", @loading_written)' 'v1.2.3`#{inside}")' \
+  -- asks "an import no requirement covers" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a stale PWD names the directory" "$REPO/src/compiler/stage1.iyi" \
@@ -184,7 +278,7 @@ prove_mutation "an error offers no edit" "$REPO/src/compiler/foundation/suggesti
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix writes nothing" "$COMMAND/fix.iyi" \
-  '      File.write(path, made[0])' '      File.write(path, text)' \
+  '      ModErrors.write(path, made[0])' '      ModErrors.write(path, text)' \
   -- asks "fix typo.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -219,7 +313,7 @@ prove_mutation "a source of other bytes is read" "$REPO/src/compiler/loader.iyi"
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a second file is left out" "$REPO/src/compiler/loader.iyi" \
-  '    @more_entries.each { |file| resolve_file(Loader.collapse(Loader.clean_path(file)), nil, true) }' '    nil' \
+  '    @more_entries.each { |file| resolve_more(file) }' '    nil' \
   -- asks "check hello.iyi err.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -286,7 +380,7 @@ prove_mutation "an artifact with a changed source is used" "$REPO/src/compiler/a
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a program's object has no runtime" "$REPO/src/compiler/native/driver.iyi" \
-  '  object_bytes(merge_objects(objects[from, 2]))' '  object_bytes(merge_objects(objects[from, 1]))' \
+  '  own = objects[from, 2]' '  own = objects[from, 1]' \
   -- asks "an object brings the runtime its program calls" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -365,6 +459,16 @@ prove_mutation "the port gives a line to itself" "$COMMAND/front.iyi" \
   -- asks_handover "the port under that name" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "--debug is taken, and writes the lines alone" "$COMMAND/execute.iyi" \
+  '    if opts.debug == "all"' '    if opts.debug == "nothing"' \
+  -- asks_debug_info || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "who builds a program for --debug is not told" "$COMMAND/hosted.iyi" \
+  '        STDERR.puts told' '        nil' \
+  -- asks_handover "handed: build --debug a.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an install without a daemon leaves daemon to iyi-hosted" "$COMMAND/front.iyi" \
   'if !CommandFront.daemon? && (command' 'if false && (command' \
   -- asks_handover "no daemon: daemon" "no daemon: help daemon" || status=1
@@ -434,11 +538,4 @@ prove_mutation "a test that fails keeps its receipt" "$COMMAND/test_runner.iyi" 
   'receipts.keep(file, record) : receipts.drop(file)' 'receipts.keep(file, record) : nil' \
   -- asks_receipts "a pass is forgotten when the test fails" || status=1
 
-echo "  $MUTATIONS_RUN mutations tried"
-echo
-if [ "$status" -eq 0 ]; then
-  echo "ALL SELFHOST TOOLS CHECKS PASSED"
-else
-  echo "SELFHOST TOOLS CHECKS FAILED"
-fi
-exit $status
+finish

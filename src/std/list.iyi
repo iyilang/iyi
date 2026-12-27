@@ -246,12 +246,9 @@ pub struct List(T)
   # share a store, and the comparison would pay for every call to fire only
   # when a list is compared with itself.
   #
-  # Restricted to `List(T)`, so a list of another element type is unequal by
-  # the prelude's default rather than a compile error — the reasoning
-  # object.iyi:119-120 gives for restricting `Tuple#==` to its own shape.
+  # Of any element type, as `Array#==` is.
 
-  # Whether *other* holds equal elements in the same order. A list of
-  # another element type is never equal.
+  # Whether *other* holds equal elements in the same order.
   #
   # ```iyi
   # import std/list::{List}
@@ -259,7 +256,7 @@ pub struct List(T)
   # List.new([1, 2]) == List.new([1, 2]) # => true
   # List.new([1, 2]) == List.new([2, 1]) # => false
   # ```
-  def ==(other : List(T)) : Bool
+  def ==(other : List(U)) : Bool forall U
     return false if @items.size != other.size
     i = 0
     while i < @items.size

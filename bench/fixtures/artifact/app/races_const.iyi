@@ -1,0 +1,8 @@
+module app/races_const
+
+import app/tally::{Tally, count}
+import app/relay::{relayed}
+
+group do |g|
+  g.spawn(unit: :new) { puts Tally.limit }
+end

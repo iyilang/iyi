@@ -981,6 +981,18 @@ class Latch
   end
 end
 
+# What an object's instance variables start with runs in `new`, though no body holds it; and a class variable a def writes is
+# one cell to every task that calls the def, whatever its type. Hosted sees neither.
+class Stamped
+  @@last = [0]
+
+  def self.stamp : Int32
+    @@last[0] += 1
+  end
+
+  @id : Int32 = Stamped.stamp
+end
+
 class Tally
   @n = 0
 
@@ -1409,6 +1421,8 @@ group do |g|
   g.spawn { list_bare.inc }       # hosted: stays; site: list_bare
   g.spawn { local_splice.n }      # hosted: stays; site: local_splice
   g.spawn { own_local_block.n }   # hosted: stays; site: own_local_block
+  g.spawn { Stamped.new; nil }    # hosted: parallel; port: stays; site: made_initializer
+  g.spawn { Counter.bump }        # hosted: parallel; port: stays; site: written_cell
   g.spawn { index_alone.n }       # hosted: parallel
   g.spawn { own_arg_name.n }      # hosted: parallel
   g.spawn { ivar_behind_at.inc }  # hosted: parallel

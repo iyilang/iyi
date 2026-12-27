@@ -12,7 +12,6 @@ import compiler/macros/methods::{MacroMethods}
 import compiler/macros/target_flags::{MacroTargetFlags}
 import compiler/macros/interpreter::{MacroInterpreter, MacroFailure, MacroFreeBinding}
 import compiler/macros/type_facts::{MacroTypeFacts}
-import compiler/macros/macro_parser::{MacroParser}
 import compiler/macros/confinement::{MacroConfinement}
 import compiler/macros/runner::{MacroRunner}
 import compiler/foundation/location::{Location}
@@ -350,10 +349,5 @@ pub class MacroEngine
     normalizing.current_def = in_def
     normalizing.macro_expansion = node
     normalizing.normalize(node)
-  end
-
-  def expand(source : String) : ASTNode
-    the_macro, the_call = MacroParser.parse_fixture(source)
-    expand(the_macro, the_call, NormalizerProgram.new)
   end
 end

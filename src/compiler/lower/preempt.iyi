@@ -23,7 +23,6 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{LowerContext, Lowerer}
 import compiler/lower/globals::{cvar_global_name, cvar_key}
 import compiler/lower/helpers::{at_terminator?, thread_local_accessor}
-import compiler/lower/pending::{refuse_port}
 import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, Type}
 
 # ---- whether the program checks ---------------------------------------------------------------------------------
@@ -42,11 +41,30 @@ end
 def preempt_wanted?(low : Lowerer) : Bool
   prog = low.analysed.program
   return false unless prog.iyi_prelude?
-  if prog.normalizer.has_flag?("iyi_chaos")
-    refuse_port("lower: a -Diyi_chaos build checks at back-edges with no pool and drops chaos points from runtime copies; not ported (hosted iyi_chaos?, codegen.cr:3083-3103)")
-  end
-  return false unless pool_reached?(low)
+  return false unless chaos?(low) || pool_reached?(low)
   !preempt_word(low).nil?
+end
+
+# Hosted `iyi_chaos?` (codegen.cr:3083-3095), asked once: a build for the chaos scheduler (`-Diyi_chaos`), which runs every
+# task on the program's one thread and preempts at its loops, a pool or none.
+pub def chaos?(low : Lowerer) : Bool
+  state = low.chaos_state
+  if state < 0
+    state = low.analysed.program.normalizer.has_flag?("iyi_chaos") ? 1 : 0
+    low.chaos_state = state
+  end
+  state == 1
+end
+
+# Whether a call here to *d* is the chaos point of an `Atomic` verb in the runtime's own code or in a library def's copy
+# for it (hosted visit(Call), call.cr:19-28; `iyi_chaos_atomic_point?`, codegen.cr:3097-3103). Nothing is emitted for it:
+# the runtime's atomics are its locks and queues, and the point itself is made of them.
+pub def runtime_chaos_point?(low : Lowerer, d : Def) : Bool
+  return false unless d.name == "at_atomic" && chaos?(low)
+  ctx = low.context
+  return false if ctx.nil? || !ctx.as(LowerContext).iyi_runtime
+  owner = low.analysed.program.def_owner(d)
+  owner.is_a?(MetaclassType) && owner.as(MetaclassType).instance_type.full_name == "IyiChaos"
 end
 
 # Hosted `iyi_preempt_word` (codegen.cr:3108-3112).

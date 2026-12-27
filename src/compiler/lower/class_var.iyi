@@ -501,7 +501,7 @@ pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
     fn = make_cvar_init_function(low, cvar, "~" + name + ":init", global, st)
     st.init_fn = fn
   end
-  if st.read
+  if st.read || each_thread_initializes?(low, cvar)
     # Hosted initialize_class_var when the variable was already read (class_var.cr:118-132): the flag stays, and
     # this site calls once. A block that already ended (a NoReturn call before this declaration) gets no call.
     flag = declare_cvar_flag(low, cvar, name, st)
@@ -515,6 +515,12 @@ pub def initialize_class_var(low : Lowerer, cvar : MetaTypeVar) : Nil
   ft = low.module.types.func([] of IrType, low.module.types.void)
   set_debug_location(low, node) # hosted initialize_class_var (class_var.cr:124)
   low.builder.call(ft, fn.as(Function), [] of Value, "")
+end
+
+# Whether each thread computes the variable's first value at its own first read, behind its own flag. This statement runs on
+# the program's first thread only, so without the flag every other thread's copy stayed zero, as hosted's does.
+def each_thread_initializes?(low : Lowerer, cvar : MetaTypeVar) : Bool
+  cvar.thread_local && low.analysed.program.iyi_prelude?
 end
 
 # A class variable without an initialiser (declared without a value, or with nil, which hosted does not keep) is read or

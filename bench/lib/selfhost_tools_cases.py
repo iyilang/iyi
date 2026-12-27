@@ -685,3 +685,4 @@ r("test", "test --explain app", env={"IYI_CACHE_DIR": "@ROOT@/cache"}, name="tes
 # A test that passed is answered from its receipt until something of it changes; one that is told something is run each time.
 r("test", "test --cached tests/ok_test.iyi", "test --cached tests/ok_test.iyi", "test --cached tests/ok_test.iyi", "test --cached tests", "test --fresh --explain tests/ok_test.iyi", name="a pass answered from its receipt")
 g("test", "test --cached --fresh app", "test --cached --run a app", "test --cached -v app", "test --cached --release app", "test --cached --chaos app", "test --cached --shard 1/2 tests")
+r("packages", ["$", "mkdir user && cd user && printf 'module user\n' > iyi.mod && printf 'module user\n\nimport example.com/me/libb::{twice}\nputs twice(2)\n' > user.iyi && iyi check user.iyi; iyi run user.iyi; iyi check -f json user.iyi"], name="an import no requirement covers", **M)

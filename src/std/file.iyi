@@ -2717,6 +2717,7 @@ class ::File
       File.delete(p) if File.exists?(p)
     end
     yield p
+    nil
   end
 end
 

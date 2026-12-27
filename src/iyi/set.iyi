@@ -51,7 +51,7 @@ class Set(T)
   # Not in `other`, in this order; `other` may be of another element type.
   def -(other : Set(U)) : Set(T) forall U
     result = Set(T).new
-    each { |value| result.add(value) unless value.is_a?(U) && other.includes?(value) }
+    each { |value| result.add(value) if other.@entries.entry_of(value) < 0 }
     result
   end
 

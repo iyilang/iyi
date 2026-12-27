@@ -29,10 +29,11 @@ import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Splat, Yield}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}
+import compiler/lower/argument_order::{argument_as_written}
 import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, to_lhs, union_temp, upcast}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerContext, LowerVar, LowerVars}
 import compiler/lower/fun::{block_ended?, visit_node, visit_node_address}
-import compiler/lower/helpers::{enter_block_marks, llvm_nil}
+import compiler/lower/helpers::{enter_block_marks, llvm_nil, reads_untyped_local?}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/ensure::{execute_ensures_until, set_ensure_exception_handler}
@@ -212,16 +213,17 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   exp_values = [] of Value
   exp_types = [] of Type
   low.needs_value = true
-  node.exps.each do |exp|
+  node.exps.each_with_index do |exp, at|
     visit_node(low, exp.is_a?(Splat) ? exp.exp : exp)
     v = low.last
     raise "BUG: a yield's expression left no value (hosted codegen.cr: visit(Yield))" if v.nil?
     t = low.analysed.type_of?(exp)
     raise "BUG: the analysed program has no type for a yield's expression (hosted codegen.cr: visit(Yield))" if t.nil?
+    value = argument_as_written(low, v.as(Value), t.as(Type), node.exps, at)
     if exp.is_a?(Splat)
-      spread_tuple(low, t.as(TupleInstanceType), v.as(Value), exp_values, exp_types)
+      spread_tuple(low, t.as(TupleInstanceType), value, exp_values, exp_types)
     else
-      exp_values << v.as(Value)
+      exp_values << value
       exp_types << t.as(Type)
     end
   end
@@ -254,8 +256,9 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   end
 
   bt = low.analysed.type_of?(block.as(ASTNode))
-  # A block that a call on an abstract type no concrete class descends from left with no type ends in that call's trap.
-  bt = low.analysed.program.no_return_type if bt.nil? && low.analysed.leaf_call_below?(block.body)
+  # A block that a call on an abstract type no concrete class descends from left with no type ends in that call's trap, and
+  # nothing runs one that reads a variable a test left no value (`while v.is_a?(A)` over an Int32).
+  bt = low.analysed.program.no_return_type if bt.nil? && reads_untyped_local?(low, block.body)
   raise "BUG: the analysed program has no type for a block (hosted codegen.cr: visit(Yield))" if bt.nil?
   noreturn = bt.as(Type).is_a?(NoReturnType)
   merge : IrType? = nil

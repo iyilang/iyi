@@ -1,5 +1,6 @@
 module compiler/semantic/macro_bindings
 
+import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
 import compiler/semantic/top_level::{ClassType, EnumType, InstanceVarInitializer, MetaTypeVar, GenericClassType, GenericModuleType, GenericTraitType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
@@ -364,6 +365,7 @@ pub class MacroBindings
     facts.instance_vars_lookup = fields_lookup(owner)
     if type.virtual?
       MacroTypeLinks.virtual(owner, facts)
+      facts.inner_pointers_of = -> : Bool { has_inner_pointers?(type) }
       if fields = facts.instance_vars_lookup
         facts.instance_vars_lookup = -> : Array(MacroInstanceVarFact) { fields.call.map { |field| field.without_value } }
       end
@@ -375,6 +377,10 @@ pub class MacroBindings
   def self.member_shape(type : Type, held_virtual : Bool = false) : MacroMemberNode
     shape = binding(type.to_s, type, false, false, held_virtual)
     MacroMemberNode.new(shape.printed, shape.members, shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts.as(MacroTypeFacts), shape.member_facts)
+  end
+
+  def self.pointers?(type : Type) : Bool
+    has_inner_pointers?(type)
   end
 
   # What answers `T.instance_vars` for *owner*; nil for a type whose variables the port does not list.

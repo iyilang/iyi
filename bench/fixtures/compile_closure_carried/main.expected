@@ -1,0 +1,24 @@
+Array(Int32 | String | Nil)
+(Int32 | String | Nil) nil
+Proc((String | Nil))
+(String | Nil)
+Proc((Float64 | Int32 | String))
+Proc((String | Nil))
+(String | Nil) "s"
+(String | Nil) nil
+(String | Nil) nil
+(Bool | Char) 'c'
+small
+big
+in
+(Int32 | String) "s"
+(Int32 | String | Nil) nil
+in
+(Int32 | String) 1
+(Int32 | String | Nil) nil
+again
+other String "s"
+ended
+again
+other (String | Nil) "s"
+panicked

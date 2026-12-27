@@ -1,0 +1,11 @@
+def first : Int32
+  SECOND + 1
+end
+
+def second : Int32
+  FIRST + 1
+end
+
+FIRST  = first
+SECOND = second
+puts FIRST

@@ -51,8 +51,13 @@ LEFT = [
     ("build --ll a.iyi", "--ll"),
     ("build --iyi-keep App a.iyi", "--iyi-keep"),
     ("build -Dgc_none a.iyi", "-Dgc_none"),
+    ("build --debug a.iyi", "--debug"),
+    ("run -d a.iyi", "--debug"),
     ("build --cross-compile --target aarch64-unknown-linux-gnu a.iyi", "aarch64-unknown-linux-gnu"),
 ]
+# What is said as a line is handed over: a user who asks for more than this compiler writes learns who wrote it.
+NOTE = "Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug. A build without it has the lines and the backtraces, and none of the variables and types.\n"
+NOTED = ("build --debug a.iyi", "run -d a.iyi")
 
 
 def still_there(path):
@@ -141,7 +146,15 @@ def main():
         asked = line.split(" ")
         shown = "[" + ", ".join(f'"{word}"' for word in asked) + "]"
         seen = checks.iyi_with(asked, stdin=b"in put")
-        checks.check(f"handed: {line}", seen == (7, f'asked {shown}\nread "in put"\n', "told\n"), seen)
+        note = NOTE if line in NOTED else ""
+        checks.check(f"handed: {line}", seen == (7, f'asked {shown}\nread "in put"\n', note + "told\n"), seen)
+    seen = checks.iyi_with(["run", "a.iyi"], env=dict(IYI_OPTS="--debug"))
+    checks.check("handed: --debug of IYI_OPTS", seen == (7, 'asked ["run", "a.iyi"]\nread ""\n', NOTE + "told\n"), seen)
+    seen = checks.iyi_with(["build", "-f", "json", "--debug", "a.iyi"])
+    checks.check("an answer in JSON has no note", seen[0] == 7 and seen[2] == "told\n", seen)
+    for line in ("run --debug --no-debug a.iyi", "build --debug --no-codegen a.iyi"):
+        seen = checks.iyi_with(line.split(" "))
+        checks.check(f"stays: {line}", seen[0] == 0 and seen[2] == "", seen)
     asked = ["build", "--crystal", "a.iyi"]
     sockets = dict(IYI_DAEMON_SOCKET=os.path.join(checks.dir, "old.sock"), CRYSTAL_DAEMON_SOCKET=os.path.join(checks.dir, "old.sock"))
     seen = checks.iyi_with(asked, said="socket", env=sockets)
@@ -160,12 +173,15 @@ def main():
     checks.check("no daemon: help does not name one", "daemon" not in checks.iyi_with(["help"])[1], "it does")
     checks.daemon(True)
     if WINDOWS:
-        # Microsoft's linker does not write over a program database it did not make.
+        # Microsoft's linker does not write over a program database it did not make: one that is there is gone before
+        # iyi-hosted starts it, and no matter to the port, which has it link in a directory of its own.
         database = os.path.join(checks.project, "b.pdb")
-        with open(database, "w") as out:
-            out.write("the port's")
-        checks.iyi_with(["build", "--link-flags", "/DEBUG", "-o", "b.exe", "a.iyi"])
-        checks.check("a program database is out of the way", not os.path.exists(database), database)
+        for line, wanted in (("build --debug -o b.exe a.iyi", None), ("build --link-flags /DEBUG -o b.exe a.iyi", b"Microsoft C/C++ MSF 7.00")):
+            with open(database, "w") as out:
+                out.write("the port's")
+            seen = checks.iyi_with(line.split(" "))
+            left = open(database, "rb").read(24) if os.path.exists(database) else None
+            checks.check(f"a program database of another linker: {line}", left == wanted and seen[0] == (0 if wanted else 7), (left, seen))
     typed = ["run", "--sandbox", "a.iyi", "--", "a b", "", 'q"uote', "it's", "tail\\", "\u00e9", "*.iyi"]
     seen = checks.iyi_with(typed)
     said = 'asked ["run", "--sandbox", "a.iyi", "--", "a b", "", "q\\"uote", "it\'s", "tail\\\\", "\u00e9", "*.iyi"]\nread ""\n'

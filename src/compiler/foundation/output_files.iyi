@@ -1,0 +1,147 @@
+# Files this compiler writes where something may hold what is there: a program that runs, one a virus scanner reads the moment
+# it was written or ended, a program database a debugger has open. On Windows such a file may not be written over or removed,
+# and a program that runs may be renamed.
+
+module compiler/foundation/output_files
+
+import std/dir::{Dir}
+import std/file::{File, IOError}
+import std/process::{Process}
+import std/time::{Time}
+
+pub class OutputFiles
+  # How long a holder is waited for, in milliseconds. A scanner lets go in about a second (hosted util.cr BUSY_WAIT).
+  WAIT = 2000
+
+  # Removes *path*, a temporary file of this process. One that is held for longer than the wait stays: what it was made for
+  # is done, and no verdict changes for it.
+  def self.remove(path : String) : Nil
+    waited = 0
+    while refused = File.delete?(path)
+      return if refused.not_found? || waited >= WAIT || !{{ flag?(:win32) }}
+      sleep(20)
+      waited += 20
+    end
+  end
+
+  # Removes the files of *directory* whose names begin with *prefix* and that are an hour old: what a process ended from outside
+  # left (hosted util.cr sweep_run_leftovers). A younger one may be a program another process has linked and not started yet.
+  def self.sweep(directory : String, prefix : String) : Nil
+    return unless File.readable?(directory)
+    before = Time.utc.to_unix - 3600_i64
+    Dir.children(directory).each do |name|
+      next unless name.starts_with?(prefix)
+      path = File.join(directory, name)
+      info = File.info?(path)
+      File.delete?(path) if info && info.modification_time < before
+    end
+  end
+
+  # Whether a file can be made in *directory*. On Windows that is asked by making one, as hosted asks (util.cr
+  # writable_directory?): an administrator's process opens a directory that then refuses it every new file.
+  def self.writable_directory?(directory : String) : Bool
+    {% if flag?(:win32) %}
+      probe = File.join(directory, ".iyi-write-probe-#{Process.pid}")
+      made = File.open_new?(probe)
+      # Another refusal is the name's, which is longer than the output's.
+      return !made.denied? if made.is_a?(IOError)
+      made.close
+      OutputFiles.remove(probe)
+      true
+    {% else %}
+      File.writable?(directory)
+    {% end %}
+  end
+
+  # Puts each of *made* at the name beside it in *outputs*, in turn: all of them, or none. The answer is why not, when it
+  # is none, and what was there is there again.
+  #
+  # What is at a name is moved aside first and removed when the new file is in its place, so it is never gone before that. One
+  # that cannot be removed runs, or was read-only: it is `<name>.old`, or `<name>.old-<pid>` while an earlier one runs
+  # (hosted util.cr move_aside_if_busy).
+  def self.replace(made : Array(String), outputs : Array(String)) : String?
+    done = 0
+    refusal : String? = nil
+    while done < outputs.size && refusal.nil?
+      refusal = OutputFiles.put(made[done], outputs[done])
+      done += 1 if refusal.nil?
+    end
+    if refusal
+      while done > 0
+        done -= 1
+        OutputFiles.put_back(made[done], outputs[done])
+      end
+      return refusal
+    end
+    outputs.each_with_index { |output, at| OutputFiles.retire(OutputFiles.aside(made[at]), output) }
+    nil
+  end
+
+  # Where what was at the name of *made* waits: a name of this process, since that of *made* is another build's to take
+  # when it has moved.
+  def self.aside(made : String) : String
+    "#{made}-#{Process.pid}.old"
+  end
+
+  # Moves *made* to *output*, and what is there aside.
+  def self.put(made : String, output : String) : String?
+    aside = OutputFiles.aside(made)
+    # A build that was killed may have left one.
+    File.delete?(aside)
+    waited = 0
+    parked = false
+    while refused = File.rename_new?(made, output)
+      if refused.exists?
+        # Another build of this output has put its own there since.
+        OutputFiles.retire(aside, output) if parked
+        parked = File.rename_new?(output, aside).nil?
+        next if parked
+      end
+      if waited >= WAIT
+        lost = parked && !OutputFiles.moved?(aside, output) ? " What was there is #{aside}." : ""
+        return "#{output} is in use and cannot be replaced or moved aside: another program holds it open. " \
+               "Close that program and build again, or name another file with -o.#{lost}"
+      end
+      sleep(20)
+      waited += 20
+    end
+    nil
+  end
+
+  # Undoes `put`: *made* has its own name again, and what was at *output* is there.
+  def self.put_back(made : String, output : String) : Nil
+    aside = OutputFiles.aside(made)
+    OutputFiles.moved?(output, made)
+    OutputFiles.moved?(aside, output) if File.exists?(aside)
+  end
+
+  # Whether *from* is at *to* now, where nothing was, in the time a holder is given.
+  def self.moved?(from : String, to : String) : Bool
+    waited = 0
+    while File.rename_new?(from, to)
+      return false if waited >= WAIT
+      sleep(20)
+      waited += 20
+    end
+    true
+  end
+
+  # Removes what *output* was. A program that runs goes on under the first name `<output>.old` that is free, and those of
+  # earlier builds that have ended since go.
+  def self.retire(aside : String, output : String) : Nil
+    return if !File.exists?(aside) || (File.writable?(aside) && File.delete?(aside).nil?)
+    old = "#{output}.old"
+    directory = File.dirname(output)
+    Dir.children(directory).each do |name|
+      next unless name.starts_with?(File.basename(old))
+      rest = name[File.basename(old).bytesize, name.bytesize - File.basename(old).bytesize]
+      next unless rest.empty? || (rest[0] == '-' && !rest[1, rest.bytesize - 1].to_i64?.nil?)
+      File.delete?(File.join(directory, name))
+    end
+    return if File.rename_new?(aside, old).nil?
+    number = Process.pid.to_i64
+    while File.rename_new?(aside, "#{old}-#{number}") && number < Process.pid.to_i64 + 100
+      number += 1
+    end
+  end
+end

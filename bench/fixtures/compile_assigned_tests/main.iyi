@@ -75,6 +75,41 @@ def itself(x : Int32 | String | Bool) : Nil
   end
 end
 
+# Called with a value the test rules out: where both sides ran, x is what the right one assigned, and nothing else.
+def width(x : Int32 | String | Nil) : Int32
+  if x.nil? && (x = "none")
+    x.size
+  else
+    0
+  end
+end
+
+def width_of_falsy(x : Int32 | String | Nil) : Int32
+  if !x && (x = "none")
+    x.size
+  else
+    0
+  end
+end
+
+def width_else(x : Int32 | String | Nil) : Int32
+  if !x.nil? || (x = nil)
+    0
+  else
+    typeof(x) == Nil ? 1 : 2
+  end
+end
+
+def width_deep(x : Int32 | String | Nil, k : Int32) : String
+  if x.nil? && (k > 1 && (x = "deep"))
+    "#{typeof(x)} #{x.size}"
+  else
+    "#{typeof(x)} #{x.inspect}"
+  end
+end
+
+puts width(4), width("s"), width(nil), width_of_falsy(4), width_of_falsy(nil), width_else(4), width_else(nil)
+puts width_deep(4, 2), width_deep(nil, 2), width_deep(nil, 1)
 fill(3)
 fill(nil.as(Int32?))
 tail(false, 2)

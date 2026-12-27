@@ -1,3 +1,13 @@
+0
+0
+4
+0
+4
+0
+1
+(Int32 | String) 4
+String 4
+(String | Nil) nil
 had Int32 3
 filled Int32 8
 taken

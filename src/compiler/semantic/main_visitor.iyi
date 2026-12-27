@@ -1801,21 +1801,10 @@ pub class MainVisitor < TypeNodeHost
   # Assignment types visible from each enclosing handler's ensure.
   property handler_vars : Array(LocalTable) = [] of LocalTable
   property handler_writes : Array(Set(String)) = [] of Set(String)
-  # The flow of the variables at the first construct a cleanup being typed replaces its flow with, by the cleanup's
-  # writes set (CleanupSwap).
+  # What the cleanups being typed have done to the flow, by the cleanup's writes set (CleanupSwap).
   property cleanup_swaps : Hash(UInt64, CleanupSwap) = Hash(UInt64, CleanupSwap).new
-  property tail_handlers : Hash(UInt64, Set(UInt64)) = Hash(UInt64, Set(UInt64)).new
   # The branches of the `if`s being typed in this def, innermost last (RebindFrame).
   property rebind_frames : Array(RebindFrame) = [] of RebindFrame
-  # The variables whose flow after a `defer` leaves out a type its cleanup wrote (hosted keeps the body's variable there),
-  # with why a read of their value is refused: hosted reads their slot, which holds that type, as the flow's. A
-  # `typeof` and the `class` of a variable of one type read nothing, so they stay. An assignment ends it.
-  property misread_vars : Hash(String, String) = Hash(String, String).new
-  # What the slot of each may hold: a flow that holds it all reads it right (an `if` whose other branch adds the rest).
-  @misread_held : LocalTable = LocalTable.new
-  # The handler that noted it, which begins without it when a pass types it again.
-  @misread_from : Hash(String, UInt64) = Hash(String, UInt64).new
-  @misread_class_ok : UInt64 = 0_u64
   property handler_inside_ensure : Bool = false
   property handler_inside_defer : Bool = false
   property handler_direct_exit : Bool = false
@@ -1824,21 +1813,12 @@ pub class MainVisitor < TypeNodeHost
     refuse(node, "`#{keyword}` can't leave a `defer`\n\nA `defer` runs while its scope is already being left — by a return, by `!`, by a panic — so its cleanup has no answer of its own to give and nowhere to jump to. Let it run to its end, and answer from the scope. See SPEC.md III.1.4.")
   end
 
-  # Hosted types a `defer` cleanup on the handler's own variables hash and carries what the cleanup wrote into the flow
-  # after the handler from that hash. An `if` (and so a `case`, `&&`, `||`, a ternary), a `while` and a `typeof` (and so
-  # an array or hash literal with elements and no `of`, whose expansion types its element type with one) put another hash
-  # in its place, and the writes that follow them are lost to the flow after the handler. The first one of the cleanup
-  # notes the flow here; the writes of the cleanup that follow it are what hosted drops (see `hosted_drops_cleanup_write`).
-  # A `while` types its condition and body on the hash it finds, and puts another in its place where it ends.
+  # An `if` (and so a `case`, `&&`, `||`, a ternary), a `while` and a `typeof` (and so an array or hash literal with elements
+  # and no `of`) in a cleanup end what note_cleanup_renewal notes of it.
   def note_cleanup_swap : Nil
-    writes = @handler_writes.last?
-    return if writes.nil?
-    swap = @cleanup_swaps[writes.object_id]?
-    return if swap.nil? || swap.vars
-    swap.vars = @vars.dup
-    held = Set(String).new
-    writes.each { |name| held.add(name) }
-    swap.writes = held
+    if (writes = @handler_writes.last?) && (swap = @cleanup_swaps[writes.object_id]?)
+      swap.replaced = true
+    end
     nil
   end
 
@@ -1854,9 +1834,7 @@ pub class MainVisitor < TypeNodeHost
   # A pass over a loop of a cleanup is typed again: what the pass before noted of *swap* is taken back, *writes* being what the
   # cleanup had written before the loop.
   private def restart_cleanup_swap(swap : CleanupSwap, writes : Set(String)) : Nil
-    swap.vars = nil
-    swap.writes = nil
-    swap.later = Set(String).new
+    swap.replaced = false
     if held = @handler_writes.last?
       since = [] of String
       held.each { |name| since << name unless writes.includes?(name) }
@@ -1865,100 +1843,15 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # Records a write to the handlers it is in; one in a cleanup that has put another flow in place is one hosted drops.
-  private def note_handler_write(writes : Set(String), name : String) : Nil
-    writes.add(name)
-    if (swap = @cleanup_swaps[writes.object_id]?) && swap.vars
-      swap.later.add(name)
-    end
-    nil
-  end
-
   # The cleanup being typed, when nothing has put another flow in place of its variables yet (note_cleanup_swap).
   private def open_cleanup : CleanupSwap?
     writes = @handler_writes.last?
     swap = writes ? @cleanup_swaps[writes.object_id]? : nil
-    swap && swap.vars.nil? ? swap : nil
-  end
-
-  # The `defer` handlers nothing follows in the def being typed: the def body's last expression, the branches of an `if`
-  # there and the body of a handler there, and so on. The flow after such a handler is the end of the def, which nothing
-  # reads. A handler in a block, a loop or a proc body is not one of these.
-  def tail_handler?(node : ExceptionHandler) : Bool
-    definition = @current_def
-    return false if definition.nil?
-    key = definition.as(Def).object_id
-    tails = @tail_handlers[key]?
-    if tails.nil?
-      tails = Set(UInt64).new
-      collect_tail_handlers(definition.as(Def).body, tails)
-      @tail_handlers[key] = tails
-    end
-    tails.includes?(node.node_id)
-  end
-
-  def collect_tail_handlers(node : ASTNode, into : Set(UInt64)) : Nil
-    if node.is_a?(Expressions)
-      last = node.as(Expressions).expressions.last?
-      collect_tail_handlers(last.as(ASTNode), into) if last
-    elsif node.is_a?(If)
-      collect_tail_handlers(node.as(If).then, into)
-      collect_tail_handlers(node.as(If).else, into)
-    elsif node.is_a?(ExceptionHandler)
-      into.add(node.node_id)
-      collect_tail_handlers(node.as(ExceptionHandler).body, into)
-    end
-    nil
-  end
-
-  # A write a cleanup made to a variable of the scope after the first of those constructs: hosted's flow after the
-  # `defer` holds the variable as it was at that construct (or as the body left it when the cleanup had not written it
-  # yet), not as the cleanup's last write left it. The variables whose flow differs, with the type hosted gives them;
-  # the variable's storage (hosted's MetaVar) still holds every type assigned, so a read of the flow's type there is
-  # hosted's read of the union's slot as one of its members.
-  def hosted_drops_cleanup_write(node : ASTNode, swap : CleanupSwap, writes : Set(String), before_body : LocalTable, after_body : LocalTable, after_cleanup : LocalTable) : LocalTable
-    kept = LocalTable.new
-    held = swap.vars
-    swapped = swap.writes
-    return kept if held.nil? || swapped.nil?
-    writes.each do |name|
-      next unless before_body.has_key?(name)
-      actual = after_cleanup[name]?
-      expected = swapped.includes?(name) || swap.renewed.includes?(name) ? held[name]? : after_body[name]?
-      next if actual.nil? || expected.nil? || expected == actual
-      if swapped.includes?(name) && swap.later.includes?(name)
-        # Hosted stores the write after the construct into a slot typed by the variable the construct left, and faults or
-        # stores it where the flow's type says: the cleanup's code is not defined.
-        refuse(node, "variable '#{name}' is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow after the `defer`: its code stores the later write as #{expected.to_s} where the variable holds #{actual.to_s}, which faults or writes outside the slot. Let a def answer the new value and write it once: `defer #{name} = after(#{name})`")
-        return kept
-      end
-      kept[name] = expected
-      @misread_held[name] = actual
-      @misread_from[name] = node.object_id
-      @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup wrote it as #{actual.full_name} after an `if`, `while`, `typeof` or an array or hash literal, which hosted drops from the flow: it holds #{expected.full_name} there, and hosted reads the slot, which holds the cleanup's value, as that type"
-    end
-    kept
-  end
-
-  # A block a cleanup runs writes a variable of the scope: hosted binds that write to the handlers the cleanup stands in,
-  # and the flow after the `defer` keeps the variable of the body, so a type only the block wrote is a type that flow does
-  # not hold (`v = 2.5; [1].each { defer [2].each { v = nil } }; puts typeof(v)` prints Float64, the variable holds a Nil).
-  # The port types the flow as hosted does; a read of the variable's value there reads the slot as the flow's type, as
-  # hosted does, which is refused (misread_vars), and a `typeof` is not.
-  def hosted_cleanup_block_write(node : ASTNode, swap : CleanupSwap, before_body : LocalTable) : Nil
-    swap.block_writes.each do |name, type|
-      next unless before_body.has_key?(name)
-      flow = @vars[name]?
-      next if flow.nil?
-      @misread_held[name] = type
-      @misread_from[name] = node.object_id
-      @misread_vars[name] = "variable '#{name}' is read after a `defer` whose cleanup runs a block that wrote it as #{type.full_name}, which hosted leaves out of the flow: it holds #{flow.full_name} there, and hosted reads the slot, which holds the block's value, as that type"
-    end
-    nil
+    swap && !swap.replaced ? swap : nil
   end
 
   def handler_assign(name : String, type : Type) : Nil
-    @handler_writes.each { |writes| note_handler_write(writes, name) }
+    @handler_writes.each { |writes| writes.add(name) }
     unless @handler_vars.empty?
       vars = @handler_vars.last
       note_settle_entry(vars, name)
@@ -4361,13 +4254,6 @@ pub class MainVisitor < TypeNodeHost
         t = closured
         @vars[node.name] = t
       end
-      if reason = @misread_vars[node.name]?
-        held = @misread_held[node.name]?
-        read_right = !held.nil? && @program.type_merge(t, held) == t
-        if @typeof_nest == 0 && !read_right && !(@misread_class_ok == node.object_id && !t.is_a?(UnionType) && !t.is_a?(VirtualType))
-          return refuse(node, reason)
-        end
-      end
       set_type(node, t)
       observe_nil_if_read(node.name, t)
       if needs_type_filters?
@@ -5228,7 +5114,6 @@ pub class MainVisitor < TypeNodeHost
     if (target = node.target).is_a?(Var) && (late_here? || (LateInstances.flow > flow && !made_by_name?(node.value)))
       @late_locals.add(target.name)
     end
-    @misread_vars.delete(node.target.as(Var).name) if node.target.is_a?(Var) && !@misread_vars.empty?
     if !@init_found_self
       value = node.value
       if value.is_a?(Var) && value.as(Var).name == "self" && initialize_scope?
@@ -7381,10 +7266,6 @@ pub class MainVisitor < TypeNodeHost
       end
     end
 
-    unless @misread_vars.empty?
-      told = @misread_vars.keys.select { |name| @misread_from[name]? == node.object_id }
-      told.each { |name| @misread_vars.delete(name) }
-    end
     before_body = @vars.dup
     handler_vars = @vars.dup
     @handler_vars << handler_vars
@@ -7432,21 +7313,25 @@ pub class MainVisitor < TypeNodeHost
       @cleanup_swaps.delete(writes.object_id)
       after_cleanup = @vars
       @vars = after_body
-      unless tail_handler?(node)
-        dropped = hosted_drops_cleanup_write(node, swap, writes, before_body, after_body, after_cleanup)
-        swap.renewed.each do |name|
-          if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
-            @vars[name] = type
-          end
-        end
-        hosted_cleanup_block_write(node, swap, before_body)
-        if outer = open_cleanup
-          swap.renewed.each { |name| outer.renewed.add(name) }
+      swap.renewed.each do |name|
+        if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
+          @vars[name] = type
         end
       end
+      if outer = open_cleanup
+        swap.renewed.each { |name| outer.renewed.add(name) }
+      end
+      # What follows reads what the cleanup left, which runs before it (hosted loses a write that comes after an `if`, a `while`
+      # or a literal's `typeof` in the cleanup, and reads the variable as what it held before).
       writes.each do |name|
-        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?
+        if type = after_cleanup[name]?
           @vars[name] = type
+        end
+      end
+      # A block the cleanup runs may have written the variable, or may not have run.
+      swap.block_writes.each do |name, type|
+        if before_body.has_key?(name) && (flow = @vars[name]?)
+          @vars[name] = @program.type_merge(flow, type)
         end
       end
       @unreachable = body_unreachable || cleanup_unreachable
@@ -11689,7 +11574,7 @@ pub class MainVisitor < TypeNodeHost
     end
     # A write made while a cleanup is typed is the enclosing handler's (its body holds the cleanup's handler); the
     # flow after the cleanup's own handler keeps the body's variable, as hosted does.
-    writes.each_with_index { |written, index| note_handler_write(written, name) unless inside_ensure && index == writes.size - 1 }
+    writes.each_with_index { |written, index| written.add(name) unless inside_ensure && index == writes.size - 1 }
     unless vars.empty?
       handler = vars.last
       note_settle_entry(handler, name)
@@ -15175,11 +15060,6 @@ pub class MainVisitor < TypeNodeHost
   # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
     note_reach_call(node)
-    if node.name == "class" && node.args.empty? && !@misread_vars.empty?
-      if receiver = node.obj
-        @misread_class_ok = receiver.object_id if receiver.is_a?(Var)
-      end
-    end
     saved = @clash_call
     @clash_call = node
     written = node.args
@@ -15563,7 +15443,7 @@ pub class MainVisitor < TypeNodeHost
           !inferred.nil? && inferred.exact_name == chosen.exact_name
         end
         unless one
-          refuse_call(node, node.name == "new" ? "not ported: an argument dispatch on constructors that infer different type variables" : "not ported: an argument dispatch on a class method that infers generic type variables")
+          refuse_call(node, node.name == "new" ? "not ported: an argument dispatch on constructors that infer different type variables" : "not ported: an argument dispatch on a class method that infers generic type variables: write them, as in `Box(Int32).of(1)`")
           return false
         end
         @call_receivers[node] = chosen
@@ -18545,13 +18425,10 @@ class InitReadCollector < Visitor
   end
 end
 
-# What a `defer` cleanup being typed has put another flow in place of (MainVisitor#note_cleanup_swap): the flow of the
-# variables and the variables the cleanup had written, at the first such construct.
+# What a `defer` cleanup being typed has done to the flow of the variables.
 class CleanupSwap
-  property vars : LocalTable? = nil
-  property writes : Set(String)? = nil
-  # The variables written after that.
-  property later : Set(String) = Set(String).new
+  # Whether something in it has put another flow in place of its variables (MainVisitor#note_cleanup_swap).
+  property replaced : Bool = false
   # What the blocks the cleanup runs wrote to the variables of the scope.
   getter block_writes : LocalTable = LocalTable.new
   # The variables a call with a block gave new entries before that (MainVisitor#note_cleanup_renewal).

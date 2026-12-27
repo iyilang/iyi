@@ -1023,6 +1023,11 @@ macro_type_links_port() {
 tuple_hierarchy_port() {
   prelude_port tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi
 }
+# What the code behind a `defer` reads is what its cleanup left. Hosted reads the slot as another type, so the port is held to
+# what the program says.
+defer_left_port() {
+  prelude_port defer_left "$REPO/bench/fixtures/compile_defer_left" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3092,6 +3097,14 @@ if prelude_shipped tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy
   echo "  compile_tuple_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_tuple_hierarchy diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\n' > "$WORK/out_cr_defer_left.txt"
+if defer_left_port; then
+  echo "  compile_defer_left: what each cleanup left ($(tr -d '\r' < "$WORK/out_iyi_defer_left.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_defer_left diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6585,6 +6598,27 @@ mutate_compiler_source "two tuples that print alike are one type to a variable" 
   $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)' \
   $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name' \
   -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "what a defer's cleanup wrote is lost to the code behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        if type = after_cleanup[name]?\n          @vars[name] = type' \
+  $'        if type = after_cleanup[name]?\n          nil' \
+  -- check_port_fn defer_left_port
+mutate_compiler_source "a read of a variable a path never assigned does not give it Nil" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      if @reads_seen.any? { |seen| seen[1].nilable? }' \
+  '      if @reads_seen.any? { |seen| (seen[2] || @ordinary) && seen[1].nilable? }' \
+  -- check_port_fn defer_left_port
+mutate_compiler_source "what a block in a defer's cleanup wrote is lost to the code behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          @vars[name] = @program.type_merge(flow, type)
+        end
+      end
+      @unreachable = body_unreachable' \
+  '          nil
+        end
+      end
+      @unreachable = body_unreachable' \
+  -- check_port_fn defer_left_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \
@@ -8886,12 +8920,12 @@ mutate_compiler_source "a defer cleanup's loop leaves the variables as the scope
   -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "a defer cleanup's block after an \`if\` gives the scope's variables every type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    swap && swap.vars.nil? ? swap : nil' \
+  '    swap && !swap.replaced ? swap : nil' \
   '    swap' \
   -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "what a defer in a cleanup renews is not renewed for the scope" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          swap.renewed.each { |name| outer.renewed.add(name) }' \
+  '        swap.renewed.each { |name| outer.renewed.add(name) }' \
   '' \
   -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "an instance includes no module instance its superclass includes" \
@@ -8943,16 +8977,6 @@ mutate_compiler_source "a cleanup's loop is what its first pass left" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'      restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap\n' \
   '' \
-  -- check_port_fn typing_port cleanup_entries
-mutate_compiler_source "a variable a cleanup's loop writes after an \`if\` is as before the loop" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      expected = swapped.includes?(name) || swap.renewed.includes?(name) ? held[name]? : after_body[name]?\n' \
-  $'      expected = swapped.includes?(name) ? held[name]? : after_body[name]?\n' \
-  -- check_port_fn typing_port cleanup_entries
-mutate_compiler_source "a variable a cleanup wrote is never read again" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        read_right = !held.nil? && @program.type_merge(t, held) == t\n' \
-  $'        read_right = false\n' \
   -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "the Nil beside one class with subclasses is the last" \
   "$REPO/src/compiler/types/unification.iyi" \

@@ -652,6 +652,10 @@
   loop, that had been typed for the first: `pair[0].sides` answered for
   `Shape`. The same held for pointers to such variables. Arrays of both in
   one program were refused.
+- **The code behind a `defer` reads what the cleanup wrote (self-hosted
+  compiler).** After `defer x = ["s"]` with `x = [7]` before it, the next
+  turn of a block printed an address as a number, and a read right behind it
+  was refused. `typeof(x)` there is the type `x` has.
 
 ### Removed
 

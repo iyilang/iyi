@@ -171,7 +171,8 @@ the kernel directly and can be copied to any Linux of its processor, with
 interface, and on Windows the system's own DLLs: `kernel32` and `ucrtbase`, and
 `ws2_32` or `advapi32` where it uses sockets or entropy. A wasm32 build is one
 self-contained module. The collector is iyi's own and adds no library.
-`bench/dependency_floor.sh` holds all of this.
+`iyi` itself is such a
+program, and no archive is made of one that loads more (`scripts/package-closed.sh`).
 
 A program that binds a C library itself (`lib`, `@[Link]`) loads that library,
 and on Linux the libc it needs.

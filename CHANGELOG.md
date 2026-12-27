@@ -131,6 +131,8 @@
 
 ### Fixed
 
+- **`install.sh` over an older install removes its links to directories too.**
+  They stayed, and with them the directories they were in.
 - **The self-hosted compiler takes the common `asm` instructions.** On x86-64:
   `rdtsc`, `rdtscp`, `popcnt`, `lzcnt`, `tzcnt`, `bswap`, the fences, `lock`,
   `crc32`, shifts, 8-, 16- and 32-bit operations, SSE to SSE4.1, AES, SHA,

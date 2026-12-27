@@ -478,7 +478,8 @@ def assign_unbarriered(low : Lowerer, pointer : Value, target : Type, value_type
   # Only a tuple keeps a class without the ones below it: what is read from there is called as that class.
   given = value_type.is_a?(VirtualType) ? value_type.base_type : value_type
   if !target.is_a?(VirtualType) && TypeQueries.reference_like?(target) && TypeQueries.reference_like?(given) && given.subtype_of?(target)
-    refuse_port("a #{given} is given to a tuple made with a #{target}, which holds no class below it: make the tuple with `.as(#{target})` behind that object, or write the type of what holds it, as in `[] of Tuple(#{target}, Int32)`")
+    what = value_type.is_a?(VirtualType) ? "a #{given}, or a class below it," : "a #{given}"
+    refuse_port("#{what} is given to a tuple made with a #{target}, which holds no class below it: make the tuple with `.as(#{target})` behind that object, or write the type of what holds it, as in `[] of Tuple(#{target}, Int32)`")
   end
   pending_visit_node("assign #{value_type.full_name} to #{target.full_name} (hosted assign_distinct, not ported)")
 end

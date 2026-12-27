@@ -997,6 +997,10 @@ alias_array_size_port() {
 measured_arguments_port() {
   prelude_port measured_arguments "$REPO/bench/fixtures/compile_measured_arguments" main.iyi
 }
+# A type names its parents by aliases of generic instances, and overloads are compared through them.
+alias_parents_port() {
+  prelude_port alias_parents "$REPO/bench/fixtures/compile_alias_parents" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3010,6 +3014,15 @@ if prelude_shipped measured_arguments "$REPO/bench/fixtures/compile_measured_arg
   echo "  compile_measured_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_measured_arguments.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_measured_arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped alias_parents "$REPO/bench/fixtures/compile_alias_parents" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_alias_parents.txt")" = "$(printf '[7, 7]\n["w!", "w!"]\nheld\n9\ntrue\ntrue\nthree\nfour\ntwo\nmany\nints\nclass\nboth')" ] \
+   && alias_parents_port; then
+  echo "  compile_alias_parents: identical stdout ($(tr -d '\r' < "$WORK/out_cr_alias_parents.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_alias_parents diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6438,6 +6451,16 @@ mutate_compiler_source "the size of an object as a type argument is a reference'
   'exp, measure = node.exp, TypeMeasure::InstanceSize' \
   'exp = node.exp' \
   -- check_port_fn measured_arguments_port
+mutate_compiler_source "a class under an alias of an instance does not take the instance" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if instance = @program.written_ancestor?(named)' \
+  '      if false && (instance = @program.written_ancestor?(named))' \
+  -- check_port_fn alias_parents_port
+mutate_compiler_source "every include of a generic module is the first one written's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'pending[pending.size - 1 - later].node' \
+  'pending[0].node' \
+  -- check_port_fn alias_parents_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

@@ -3506,7 +3506,7 @@ else
 fi
 prove_mutation "a block's write is not seen from the ensure of the handler its call stands in" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    unless vars.empty?' '    if false' -- \
+  '    give_type(vars.last, name, type) unless vars.empty?' '    nil' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
 prove_mutation "a block's writes before its last are not the cleanup's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -84,7 +84,8 @@ pub class LocalOrder < Visitor
 end
 
 # The place a local is kept in has room for what a read or a write of it moves. It is made of all the typing noted for the
-# local, and a note it lost is seen here alone: the read would take what an earlier call left there for a value, silently.
+# local, and a note it lost is seen here alone, after the cast that found no fault: the read would take what an earlier call left
+# there for a value, silently.
 pub def check_slot(node : Var, slot : Type, type : Type, write : Bool) : Nil
   return if slot.object_id == type.object_id || slot_holds?(slot, type, write)
   moved = write ? "is assigned #{type.to_s}" : "is read as #{type.to_s}"

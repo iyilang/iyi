@@ -1413,8 +1413,8 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     low.last = nil
     return
   end
-  check_slot(node, v.type, read_type.as(Type), false) unless v.already_loaded
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
+  check_slot(node, v.type, read_type.as(Type), false) unless v.already_loaded
 end
 
 # The hosted `codegen_assign` for a class variable target with a type (codegen.cr:1543-1556): the value is evaluated
@@ -1490,7 +1490,6 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
   end
   var = low.current_context.vars[target.name]?
   v_var = var.as(LowerVar)
-  check_slot(target, v_var.type, vt, true)
   if v_var.closure_slot || !TypeIndirection.one_form?(v_var.type, vt) || low.typer.passed_indirectly?(vt)
     # A value of another type than the variable goes through the casts slice (the hosted upcast into a union), and a
     # value passed indirectly is copied from memory to memory there (hosted store_value), which names one that
@@ -1507,6 +1506,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
     store_aligned(low, stored, v_var.pointer)
     clear_value_holes(low, v_var.pointer, vt)
   end
+  check_slot(target, v_var.type, vt, true)
   low.last = v
 end
 

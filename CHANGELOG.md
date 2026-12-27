@@ -141,7 +141,9 @@
   `prfm`, floating point and NEON. A register may have any of its names
   (`={eax}`, `"cl"`), `$0` follows the operand's type, `${0:w}` and `i`
   constants work, and an `asm` that names every scratch register compiles.
-  Only the system calls and what the library writes were known before.
+  Only the system calls and what the library writes were known before. An
+  instruction that is still unknown is refused by name, and `.byte` (x86-64) or
+  `.inst` (arm64) writes it by its bytes.
 - **CI builds iyi with the compiler written in iyi, from the last seed.** The
   new `selfbuilt` job takes the fixed-point compiler master's self-host gates
   kept, has it build the branch's compile tool twice to identical bytes, and

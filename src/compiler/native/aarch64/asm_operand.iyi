@@ -2,6 +2,8 @@ module compiler/native/aarch64/asm_operand
 
 # The operands of an aarch64 inline asm statement (asm.iyi), read from their text.
 
+import compiler/native/asm/rows::{asm_integer}
+
 # What an operand is.
 pub enum A64Kind
   Bad
@@ -118,7 +120,7 @@ pub class A64Operand
   end
 end
 
-def decimal(text : String) : Int32
+pub def decimal(text : String) : Int32
   return -1 if text.bytesize == 0 || text.bytesize > 9
   n = 0
   k = 0
@@ -129,34 +131,6 @@ def decimal(text : String) : Int32
     k = k + 1
   end
   n
-end
-
-# A decimal or 0x hexadecimal integer of at most 64 bits, or nil.
-pub def a64_integer(text : String) : Int64?
-  body = text
-  negative = body.starts_with?("-")
-  body = body[1, body.bytesize - 1] if negative || body.starts_with?("+")
-  hex = body.starts_with?("0x")
-  body = body[2, body.bytesize - 2] if hex
-  return nil if body.bytesize == 0 || (hex && body.bytesize > 16)
-  value = 0_i64
-  k = 0
-  while k < body.bytesize
-    b = body.byte_at(k).to_i32
-    digit = -1
-    digit = b - 48 if b >= 48 && b <= 57
-    digit = b - 87 if hex && b >= 97 && b <= 102
-    return nil if digit < 0
-    if hex
-      value = value.unsafe_shl(4_i64) | digit.to_i64
-    else
-      return nil if value > (9223372036854775807_i64 - digit.to_i64) // 10_i64
-      value = value * 10_i64 + digit.to_i64
-    end
-    k = k + 1
-  end
-  return value unless negative
-  value == (1_i64 << 63) ? nil : 0_i64 - value
 end
 
 # A general register or a scalar floating-point register, or nil.
@@ -233,7 +207,8 @@ def lane_number(text : String) : Int32
   first = open.as(Int32) + 1
   body = text[first, text.bytesize - first - 1].strip
   body = body[1, body.bytesize - 1] if body.starts_with?("#")
-  decimal(body)
+  n = asm_integer(body)
+  n.nil? || n.as(Int64) < 0_i64 || n.as(Int64) > 15_i64 ? -1 : n.as(Int64).to_i32
 end
 
 def vector_operand(text : String, whole : String) : A64Operand?
@@ -301,7 +276,7 @@ def shift_operand(text : String, whole : String) : A64Operand?
   rest = text[k, text.bytesize - k].strip
   if rest.bytesize > 0
     rest = rest[1, rest.bytesize - 1].strip if rest.starts_with?("#")
-    value = a64_integer(rest)
+    value = asm_integer(rest)
     return nil if value.nil?
     o.value = value.as(Int64)
     o.written = true
@@ -313,7 +288,7 @@ end
 
 def number_operand(text : String, whole : String) : A64Operand?
   body = text.starts_with?("#") ? text[1, text.bytesize - 1].strip : text
-  value = a64_integer(body)
+  value = asm_integer(body)
   if value
     o = A64Operand.new(A64Kind::Immediate, whole)
     o.value = value
@@ -323,7 +298,9 @@ def number_operand(text : String, whole : String) : A64Operand?
   return nil if point.nil?
   at = point.as(Int32)
   negative = body.starts_with?("-")
-  digits = "#{body[negative ? 1 : 0, at - (negative ? 1 : 0)]}#{body[at + 1, body.bytesize - at - 1]}"
+  whole_part = body[negative ? 1 : 0, at - (negative ? 1 : 0)]
+  return nil if whole_part.bytesize > 1 && whole_part.starts_with?("0")
+  digits = "#{whole_part}#{body[at + 1, body.bytesize - at - 1]}"
   n = decimal(digits)
   return nil if n < 0
   o = A64Operand.new(A64Kind::Decimal, whole)

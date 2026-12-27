@@ -2873,3 +2873,25 @@ sqshl d0, d1, #0
 sqshl d0, d1, #63
 uqshl d0, d1, #0
 uqshl d0, d1, #63
+// numbers: octal, binary, hexadecimal, a sign, and 64 bits without one
+mov x0, #010
+mov x0, #-010
+mov x0, #+9
+add x1, x2, #0b11
+add x0, x1, #0X1f
+add x0, x1, #0x1F
+ldr x0, [x1, #020]
+lsl x0, x1, #011
+mov v0.s[01], w1
+mov x0, #18446744073709551615
+mov x0, #-9223372036854775808
+.inst 0XD503201F
+fmov d0, #010
+fmov s1, #-010
+fmov v0.2d, #010
+fmov d0, #0x70
+fmov d0, #0x10
+fmov v0.4s, #0x70
+fmov d0, #0x0
+fmov d0, #0
+fmov s0, #0.0

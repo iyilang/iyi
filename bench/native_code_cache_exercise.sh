@@ -281,6 +281,9 @@ left_out "the parts of a constant" '      value.each_arg { |arg| operand(arg, fa
 ' ''
 left_out "the convention of the function called" '      word(4_u64 | value.cc.value.to_u64.unsafe_shl(8_u64)' '      word(4_u64'
 left_out "whether the function called has a body" ' | flag(bodiless).unsafe_shl(16_u64) | flag(away).unsafe_shl(17_u64)' ''
+proof "a call by C's convention is read with whether its callee has a body" "$CACHE" ' && !(called && @by_c && value.cc == CallConv::C) # callee-by-c' '' -- caught_by digests
+left_out "whether a call of a C function names the module's convention" 'called && @by_c && value.cc' 'called && value.cc' shared
+left_out "whether the function called by C's name has the module's convention" ' && value.cc == CallConv::C) # callee-by-c' ') # callee-by-c' shared
 left_out "a global's name" '      @mix.text(value.name)
     else' '    else'
 left_out "a function's name" '      @mix.text(value.name)

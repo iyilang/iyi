@@ -6,7 +6,7 @@
 #                         the changed module is the same bytes compiled alone and compiled over what BASE.ir's build kept
 #   shared BASE.ir        the digest tells a constant that stands in two places from two constants of one value, a place two
 #                         calls share from two places, and a struct whose body came after it was read; and a function that
-#                         was called before it had a body is not kept once it has one
+#                         was called before it had a body is not kept once it has one, unless it is called by C's convention
 #   object IN.ir OUT DIR TIMES   the object of IN.ir at OUT, compiled TIMES times over one cache in DIR: the first is without it, and
 #                         the others must be its bytes. Prints how many functions the last one took from the cache
 #   streamed BASE.ir DIR  `f` is kept as compiled while `counter` is another image's, and is asked for again beside a lowering that
@@ -22,7 +22,7 @@ import std/file::{File}
 import compiler/foundation/parallel::{ParallelFeed, feed_parallel}
 import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/function::{Function}
-import compiler/ir/inst::{DebugLoc, Inst, MemAux, Op}
+import compiler/ir/inst::{CallConv, DebugLoc, Inst, MemAux, Op}
 import compiler/ir/module::{Module}
 import compiler/ir/opt/pipeline::{OptTier, PassId, tier_passes}
 import compiler/ir/types::{IrType}
@@ -213,6 +213,21 @@ def shared(base : String) : Nil
   fail("the function called has no body yet, as it was read") unless digest.holds?
   blocks.each { |block| called.blocks << block }
   fail("the function called has a body, and what was read still holds") if digest.holds?
+  # One called by C's convention: a build beside the lowering met it before its body, and the next build finds its caller. Where the
+  # call or the callee is the module's own, its body is asked for.
+  ["C's", "the call's", "the callee's"].each do |whose|
+    asks = whose != "C's"
+    mod = load(whose == "the call's" ? text.sub("call i64 (i64) @near", "call iyicc i64 (i64) @near") : text, base)
+    near = mod.get_function("near")
+    near.call_convention = CallConv::Iyi if whose == "the callee's"
+    digest = cache.digest(mod.target.to_s)
+    digest.read(mod.get_function("f"))
+    before = digest.high
+    mod.get_function("helper").blocks.each { |block| near.blocks << block }
+    fail("#{whose} convention: what was read #{asks ? "still holds" : "holds no more"} once the function called has a body") if digest.holds? == asks
+    digest.read(mod.get_function("f"))
+    fail("#{whose} convention: the body of the function called #{asks ? "is not told" : "is told"}") if (digest.high == before) == asks
+  end
   print "shared ok\n"
 end
 

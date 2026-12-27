@@ -131,15 +131,33 @@ end
 
 # Words put together a byte at a time: from memory either way round, from places that are not in a row, and from another word.
 @[NoInline]
+def big_first(p : Pointer(UInt8)) : UInt32
+  p[0].to_u32.unsafe_shl(24) | p[1].to_u32.unsafe_shl(16) | p[2].to_u32.unsafe_shl(8) | p[3].to_u32
+end
+
+@[NoInline]
+def small_first(p : Pointer(UInt8), i : Int64) : UInt64
+  q = p + i
+  q[0].to_u64 | q[1].to_u64.unsafe_shl(8) | q[2].to_u64.unsafe_shl(16) | q[3].to_u64.unsafe_shl(24) |
+    q[4].to_u64.unsafe_shl(32) | q[5].to_u64.unsafe_shl(40) | q[6].to_u64.unsafe_shl(48) | q[7].to_u64.unsafe_shl(56)
+end
+
+@[NoInline]
+def two_swapped(p : Pointer(UInt8)) : UInt32
+  p[0].to_u32 | p[2].to_u32.unsafe_shl(8) | p[1].to_u32.unsafe_shl(16) | p[3].to_u32.unsafe_shl(24)
+end
+
+@[NoInline]
+def written_between(p : Pointer(UInt8), v : UInt8) : UInt32
+  first = p[0].to_u32
+  p[0] = v
+  first | p[1].to_u32.unsafe_shl(8) | p[2].to_u32.unsafe_shl(16) | p[3].to_u32.unsafe_shl(24)
+end
+
 def from_bytes(p : Pointer(UInt8), i : Int32) : UInt64
-  j = i * 4
-  big = p[j].to_u32.unsafe_shl(24) | p[j + 1].to_u32.unsafe_shl(16) | p[j + 2].to_u32.unsafe_shl(8) | p[j + 3].to_u32
-  small = p[j].to_u32 | p[j + 1].to_u32.unsafe_shl(8) | p[j + 2].to_u32.unsafe_shl(16) | p[j + 3].to_u32.unsafe_shl(24)
-  mixed = p[j].to_u32 | p[j + 2].to_u32.unsafe_shl(8) | p[j + 1].to_u32.unsafe_shl(16) | p[j + 3].to_u32.unsafe_shl(24)
-  first = p[j].to_u32
-  p[j + 1] = p[j + 1] &+ 1_u8
-  written = first | p[j + 1].to_u32.unsafe_shl(8) | p[j + 2].to_u32.unsafe_shl(16) | p[j + 3].to_u32.unsafe_shl(24)
-  big.to_u64 &* 3_u64 ^ small.to_u64 &* 5_u64 ^ mixed.to_u64 &* 7_u64 ^ written.to_u64 &* 11_u64
+  q = p + i * 4
+  word = big_first(q).to_u64 &* 3_u64 ^ small_first(p, i.to_i64) &* 5_u64 ^ two_swapped(q).to_u64 &* 7_u64
+  word ^ written_between(q, 200_u8 &- q[0]).to_u64 &* 11_u64
 end
 
 @[NoInline]
@@ -211,6 +229,23 @@ def looked_up(n : Int32) : UInt64
   sum
 end
 
+# Read, written through another name on one way, and read again.
+class Cell
+  property value : Int64
+
+  def initialize(@value : Int64)
+  end
+end
+
+@[NoInline]
+def read_twice(one : Cell, other : Cell, n : Int32) : Int64
+  before = one.value
+  if n > 1
+    other.value = before &* 3_i64 &+ n.to_i64
+  end
+  before &+ one.value &* 5_i64
+end
+
 EDGES.each_with_index do |a, i|
   digest = 0_i64
   EDGES.each do |b|
@@ -239,6 +274,9 @@ row = Pointer(UInt64).malloc(5)
 5.times { |i| puts fields((row + 1).address, i) }
 puts wraps?(18446744073709551615_u64, 0), wraps?(18446744073709551576_u64, 2), wraps?(18446744073709551575_u64, 2)
 puts looked_up(23)
+cell = Cell.new(11_i64)
+apart = Cell.new(7_i64)
+3.times { |i| puts read_twice(cell, cell, i), read_twice(cell, apart, i), read_twice(apart, cell, i) }
 bytes = Pointer(UInt8).malloc(32)
 32.times { |i| bytes[i] = (i &* 77 &+ 130).unsafe_to_u8 }
 8.times { |i| puts from_bytes(bytes, i), turned(0x8192a3b4c5d6e7f8_u64 &* (i &+ 1).to_u64) }

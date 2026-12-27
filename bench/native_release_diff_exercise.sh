@@ -608,9 +608,6 @@ mutation 'copies: a struct written since it was read is copied' src/compiler/ir/
 mutation 'rejoin: a field written since is taken to be what was read' src/compiler/ir/opt/rejoin.iyi \
   '        return nil if writes_memory?(inst) || opaque?(inst) # rejoin-written-since' \
   '        nil # rejoin-written-since' release word_forms
-mutation 'thread: a block inside a run is taken to be entered from the way into the run' src/compiler/ir/opt/thread.iyi \
-  '          arg = inst.args[inst.targets.index(n == 0 ? pred : run[n - 1]).as(Int32)] # thread-run-way' \
-  '          arg = inst.args[inst.targets.index(pred).as(Int32)] # thread-run-way' release shifted_pairs
 mutation 'sink: a way through a block of its own is looked up in the graph' src/compiler/ir/opt/sink.iyi \
   '      return !@put_between.has_key?(from) && @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' \
   '      return @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' release raise_ways

@@ -22,7 +22,22 @@ def marks(x : Array(UInt8), y : Array(UInt32), bound : Int32) : Int64
   i
 end
 
+# A sum that is the same every turn is made ahead of the loop, and whether it wrapped is asked where the loop asks.
+@[NoInline]
+def ahead(at : UInt64, turns : Int32) : UInt64
+  total = 0_u64
+  i = 0
+  while i < turns
+    total = total &* 3_u64 &+ (at + 8_u64) if i != 1
+    i = i &+ 1
+  end
+  total
+end
+
 narrow = Array(UInt8).new(40) { |k| (k &* 772586014 &+ 928333136).unsafe_to_u8 }
 whole = Array(UInt32).new(40) { |k| (k &* 409991678 &+ 874710553).unsafe_to_u32 }
 puts marks(narrow, whole, 33)
 puts narrow.join(" "), whole.join(" ")
+puts ahead(18446744073709551607_u64, 3), ahead(18446744073709551608_u64, 0), ahead(5_u64, 4)
+# The least number whose sum wraps ends the program.
+puts ahead(18446744073709551608_u64, 1)

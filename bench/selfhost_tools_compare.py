@@ -232,6 +232,8 @@ def main():
     # A Windows console's code page has no place for what a program printed.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     options.work = os.path.abspath(options.work)
+    if WINDOWS and len(options.work) > 56:
+        sys.exit(f"  FAILED: hosted opens no name of 260 characters, and below {options.work} a receipt's has more: name a temporary directory (TMPDIR) that is {len(options.work) - 56} characters shorter")
     hosted, port = os.path.abspath(options.hosted), os.path.abspath(options.port)
 
     names = [name(case) for case in CASES]

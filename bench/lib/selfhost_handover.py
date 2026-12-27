@@ -173,12 +173,15 @@ def main():
     checks.check("no daemon: help does not name one", "daemon" not in checks.iyi_with(["help"])[1], "it does")
     checks.daemon(True)
     if WINDOWS:
-        # Microsoft's linker does not write over a program database it did not make.
+        # Microsoft's linker does not write over a program database it did not make: one that is there is gone before
+        # iyi-hosted starts it, and no matter to the port, which has it link in a directory of its own.
         database = os.path.join(checks.project, "b.pdb")
-        with open(database, "w") as out:
-            out.write("the port's")
-        checks.iyi_with(["build", "--link-flags", "/DEBUG", "-o", "b.exe", "a.iyi"])
-        checks.check("a program database is out of the way", not os.path.exists(database), database)
+        for line, wanted in (("build --debug -o b.exe a.iyi", None), ("build --link-flags /DEBUG -o b.exe a.iyi", b"Microsoft C/C++ MSF 7.00")):
+            with open(database, "w") as out:
+                out.write("the port's")
+            seen = checks.iyi_with(line.split(" "))
+            left = open(database, "rb").read(24) if os.path.exists(database) else None
+            checks.check(f"a program database of another linker: {line}", left == wanted and seen[0] == (0 if wanted else 7), (left, seen))
     typed = ["run", "--sandbox", "a.iyi", "--", "a b", "", 'q"uote', "it's", "tail\\", "\u00e9", "*.iyi"]
     seen = checks.iyi_with(typed)
     said = 'asked ["run", "--sandbox", "a.iyi", "--", "a b", "", "q\\"uote", "it\'s", "tail\\\\", "\u00e9", "*.iyi"]\nread ""\n'

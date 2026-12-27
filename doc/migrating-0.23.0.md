@@ -45,6 +45,9 @@ change, in four of them, all for one rule: [mixed integers](#two-integer-types-i
   suggest. A build with nothing changed is skipped by both.
 - **`iyi build --target`** writes programs for Linux, macOS and Windows from any
   of the three.
+- **A program built on a Mac starts on macOS 14.4 and later.** With 0.22.0 it asked
+  for the macOS of the Mac that built it, unless `MACOSX_DEPLOYMENT_TARGET` was
+  set. `iyi-hosted` still builds that way.
 - **`iyi test --cached`** skips tests whose inputs are unchanged;
   `--explain` says why one ran. A test that reads a file, the clock or the
   network runs every time.
@@ -326,10 +329,6 @@ give { |a| puts name([a]) }
 ```
 
 Write the type where it matters: `name([a.as(Cat)])`.
-
-**On macOS `iyi-hosted` may print one linker warning per object** ("was built for
-newer 'macOS' version"). The program is right. `MACOSX_DEPLOYMENT_TARGET=14.4`
-in front of the command silences them.
 
 ## `iyi` and `iyi-hosted`
 

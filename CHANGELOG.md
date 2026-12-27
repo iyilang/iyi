@@ -79,8 +79,6 @@ line to write, what answers differently, and the known faults.
   counts: `typeof` and an overload chosen by `[b]` follow it.
 - `iyi` takes more processor time than `iyi-hosted` for `iyi check` and for a
   build after one edit: it keeps no object files.
-- `iyi-hosted` prints a linker warning for each object on macOS unless
-  `MACOSX_DEPLOYMENT_TARGET` is set.
 
 ### Details
 

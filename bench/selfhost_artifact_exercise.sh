@@ -115,6 +115,9 @@ cd ..
 "$WORK/from_source" >"$WORK/scoped"
 printf 'scope\nscope, scope in, scope, scopes\n' | diff "$WORK/scoped" - || fail "what a type imports for itself, from source"
 emit "$HOSTED" "$WORK/hosted.left" app/leaves.iyi || fail "the program with cleanups was not described"
+"$PORT" build -o "$WORK/from_source" app/ordered.iyi || fail "the program with overloads did not build from source"
+"$WORK/from_source" >"$WORK/ordered"
+printf 'square\nshape\nsquare\nsquare\nsquare\n' | diff "$WORK/ordered" - || fail "which overload is called, from source"
 # What the functions of a module reach of module state, and those of a module that calls it.
 emit "$HOSTED" "$WORK/hosted.tallied" app/tallied.iyi && emit "$PORT" "$WORK/port.tallied" app/tallied.iyi || fail "the program with module state was not described"
 compare -v "$WORK/hosted.tallied" "$WORK/port.tallied" || fail "the artifacts of the program with module state are not the hosted compiler's"
@@ -130,7 +133,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -169,6 +172,13 @@ scoped_alone() {
   "$WORK/second" 2>&1 | diff "$WORK/scoped" -
 }
 if scoped_alone "$PORT"; then echo "  and a type keeps what its body imports"; else fail "a build from an artifact whose types import"; fi
+# ordered_alone TOOL: overloads that differ in a class and its child, from the artifacts TOOL writes.
+ordered_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/orders" -o "$WORK/first" app/ordered.iyi) || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/orders" -o "$WORK/second" app/ordered.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/ordered" -
+}
+if ordered_alone "$PORT"; then echo "  and overloads keep their order"; else fail "a build from an artifact with overloads"; fi
 (cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"
 # shares_alone TOOL: `@[Share]` in an artifact is what the producer found of the types it knew. The program that adds none to
 # them builds; one that adds an includer that counts, and one whose `impl` writes a field, are refused.
@@ -256,6 +266,11 @@ scopes_alone() {
   mutant || return 2
   scoped_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
+# orders_alone: overloads, from their module's artifact.
+orders_alone() {
+  mutant || return 2
+  ordered_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
 # shares_again: what is Share in an artifact, of what the program adds.
 shares_again() {
   mutant || return 2
@@ -342,6 +357,9 @@ prove "the cleanup of a \`defer\` that travelled is any closure" "$SOURCE/artifa
 prove "what a type imports for itself stays behind" "$SOURCE/artifact/collect.iyi" \
   '    @program.type_import_names["#{type.object_id} #{@key}"]? || [] of String' '    [] of String' \
   -- scopes_alone
+prove "an artifact's overloads are placed anew" "$SOURCE/semantic/top_level.iyi" \
+  '    at = @program.placed_by_artifact(l, a_def)' '    at = 0' \
+  -- orders_alone
 prove "the claim on a class variable stays behind" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)' '    if claim = nil.as(String?)' \
   -- cleans_alone

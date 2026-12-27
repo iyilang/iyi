@@ -1074,7 +1074,7 @@ pub abstract class ModuleType < NamedType
   # stricter than takes it in front.
   def place_by_strictness(l : Array(Def), a_def : Def) : Nil
     yields = DeclarationOrder.yields?(a_def)
-    at = 0
+    at = @program.placed_by_artifact(l, a_def)
     # Nothing is declared while the def finds its place, so a path in a restriction names one type throughout.
     @program.placing_paths = l.empty? ? nil : Hash(UInt64, Type?).new
     while at < l.size
@@ -5647,6 +5647,20 @@ pub class SemanticProgram < NonGenericModuleType
       @artifact_files = files
     end
     files.includes?(place.filename)
+  end
+
+  # How many of *placed* stand before *added* whatever they are restricted to: an artifact holds the overloads of a name in the
+  # order its module's compile put them in, and its text has them before the types that order was made from.
+  def placed_by_artifact(placed : Array(Def), added : Def) : Int32
+    return 0 if @artifact_sources.empty? || placed.empty?
+    file = (place = added.location) ? place.filename : nil
+    return 0 if file.nil? || !@artifact_sources.has_key?(file)
+    i = placed.size
+    while i > 0
+      return i if (other = placed[i - 1].location) && other.filename == file
+      i -= 1
+    end
+    0
   end
 
   # The names each file's imports bring, `a/b::{x, y}` as written (hosted Program#iyi_usings), and those of an import

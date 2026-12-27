@@ -1646,13 +1646,17 @@ pub class WasmFunctionCode
 
   # ---- calls ----------------------------------------------------------------------------------------------------------
 
+  private def variadic_bytes(type : IrType) : Int64
+    return 8_i64 if type.float32?
+    bytes = @tables.layout.store_size(type)
+    bytes < 4_i64 ? 4_i64 : bytes
+  end
+
   private def variadic_size(inst : Inst, fixed : Int32) : Int64
     size = 0_i64
     k = fixed + 1
     while k < inst.args.size
-      type = inst.args[k].type
-      bytes = type.float32? ? 8_i64 : @tables.layout.store_size(type)
-      bytes = 4_i64 if bytes < 4_i64
+      bytes = variadic_bytes(inst.args[k].type)
       size = (size + bytes - 1_i64) // bytes * bytes + bytes
       k += 1
     end
@@ -1660,17 +1664,27 @@ pub class WasmFunctionCode
   end
 
   # A variadic call's arguments beyond the named ones, side by side in the frame as C's `va_arg` walks them: an i32 or a
-  # pointer in four bytes, an i64 or a double in eight at a multiple of eight.
+  # pointer in four bytes, an i64 or a double in eight at a multiple of eight, an i128 in sixteen at one of sixteen.
   private def store_variadic(inst : Inst, fixed : Int32) : Nil
     at = 0_i64
     k = fixed + 1
     while k < inst.args.size
       value = inst.args[k]
       type = value.type
-      bytes = type.float32? ? 8_i64 : @tables.layout.store_size(type)
-      return refuse("a variadic argument of type #{type}") if bytes > 8_i64 || @tables.leaves.of(type).size != 1
-      bytes = 4_i64 if bytes < 4_i64
+      bytes = variadic_bytes(type)
+      return refuse("a variadic argument of type #{type}") if (bytes > 8_i64 && !wide?(type)) || (bytes <= 8_i64 && @tables.leaves.of(type).size != 1)
       at = (at + bytes - 1_i64) // bytes * bytes
+      if wide?(type)
+        @plan.atoms(value).each_with_index do |atom, half|
+          @code.local_get(@frame_local)
+          push_atom(atom)
+          @code.op(WasmOp::I64_STORE)
+          @code.access(8, @variadic + at + half.to_i64 * 8_i64)
+        end
+        at += bytes
+        k += 1
+        next
+      end
       @code.local_get(@frame_local)
       push(value)
       @code.op(WasmOp::F64_PROMOTE_F32) if type.float32?
@@ -1726,7 +1740,7 @@ pub class WasmFunctionCode
       # The types are checked by the engine, not by the linker: one that differs would be a module no host takes.
       if callee.fn_type == type || @tables.signature(callee.fn_type).key == @tables.signature(type).key
         @code.call(@tables.function(callee))
-      elsif callee.declaration?
+      elsif callee.declaration? && aux.cc == CallConv::C # a-function-of-c-as-another
         refuse("a call of #{callee.name} as #{type}, which it is not: it is #{callee.fn_type}")
       else
         # What a proc's call is with a context, once the optimizer knows the proc and that it has none: it never runs.

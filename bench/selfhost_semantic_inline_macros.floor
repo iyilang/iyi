@@ -335,7 +335,6 @@ src/compiler/native/rt/start_windows_amd64_text.iyi 5
 src/compiler/native/target.iyi 61
 src/compiler/native/targets.iyi 4
 src/compiler/native/thread_locals.iyi 3
-src/compiler/native/wasm/codegen.iyi 74
 src/compiler/native/wasm/leb.iyi 14
 src/compiler/native/wasm/module.iyi 61
 src/compiler/parse_ahead.iyi 37

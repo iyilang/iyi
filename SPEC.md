@@ -10078,9 +10078,10 @@ designed before it gets built.
 #### III.12.1 The freestanding wasm32 target: the host contract
 
 `wasm32-unknown-unknown` is a freestanding WebAssembly module. Its flags are
-`wasm32`, `unknown` and `bits32`, without `wasi` or `unix`. The link command
-uses `wasm-ld --no-entry` and carries no libc, WASI runtime, startup object or
-compiler-rt. Only referenced host functions are imported, all from module
+`wasm32`, `unknown` and `bits32`, without `wasi` or `unix`. The compiler links
+it itself, and `--cross-compile` prints the `wasm-ld --no-entry` command that
+links its object; either way it carries no libc, WASI runtime, startup object
+or compiler-rt. Only referenced host functions are imported, all from module
 `iyi`:
 
 | Import | Contract |
@@ -10094,11 +10095,21 @@ compiler-rt. Only referenced host functions are imported, all from module
 | `idle(timeout_ms: i32)` | JSPI suspending import. Resume after the timeout; -1 means no deadline. |
 | `fiber_exit(next: i32, next_stack_top: i32)` | Plain import. End this fiber and schedule its successor. |
 
-On this target `--release` passes `--strip-debug` to `wasm-ld`, removing
-DWARF from the linked module while retaining its function name section for
-host stack traces. Add `-d` to keep full symbolic debug information instead.
-The same rule applies to `--release -O z`; the latter asks LLVM to optimize
-for size. Plain builds and `wasm32-wasi` keep their existing debug policy.
+A `--release` module has no DWARF (`--strip-debug` in the command
+`--cross-compile` prints) and keeps the names of its functions for a host's
+stack traces. A plain build names the files and lines of its code too.
+
+**What the code is.** A module uses wasm's bulk memory, sign extension,
+saturating conversions, several results and exported mutable globals, which
+every current host has; `--mattr +simd128` lets it use the vectors of
+`UInt64x2` as well. A function whose frame has to lie in memory keeps it on a
+shadow stack of 1 MiB below the heap, and a value a collection has to find is
+written there where it is made, since no program can read a wasm local
+(GC_DESIGN.md, Stage 10). A recursion that comes to the end of that stack says
+so and exits with 1; one that comes to the end of the host's own stack is a
+trap of the host's. A function of C and one of iyi hand each other numbers and
+structs by the tool conventions' basic C ABI: a struct of one number travels
+as the number, any other by address.
 
 The module exports `memory`, `iyi_start() -> i32`, `iyi_alloc(size: i32) ->
 i32`, and `iyi_free(ptr: i32)`. The host calls `iyi_start` before any other

@@ -628,8 +628,8 @@ pub class Compiler
 
   # The native phase and the link of a wasm32 program (native/wasm), which has no code cache and no objects of its host's.
   def build_wasm(mod : Module, reached : String, resolved_modules : Array(ModuleInfo)) : CompileResult
-    # A program that can park a task has the scheduler's functions its host calls (lower/lower.iyi codegen_fun_def).
-    @exports_stack_pointer = !mod.target.wasi? && !mod.get_function?("__iyi_wasm_swap").nil?
+    # A program that can park a task exports the function its host starts one with (lower/lower.iyi codegen_fun_def).
+    @exports_stack_pointer = !mod.target.wasi? && !mod.get_function?("iyi_fiber_entry").nil?
     objects = wasm_program(mod, @config.simd128)
     if objects.is_a?(String)
       return typed_refuse("native", reached, objects)

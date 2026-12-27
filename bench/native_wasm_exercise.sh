@@ -220,7 +220,7 @@ runs_flow() { [ "$HOST_OS" = linux ] && [ -n "$NODE" ] && [ -x "${WASI_SDK_PATH:
 flow() { # TOOL KIND PASSES [OPTION...]
   local tool=$1 kind=$2 passes=$3 known=$2 last=$FUNCTIONS
   shift 3
-  case "$kind" in code) known=known ;; rule) known=rule-wasm32 ;; loop) last=$LOOPS ;; esac
+  case "$kind" in code) known=known ;; rule) known=rule-wasm32 ;; loop) known=loop-wasm32 last=$LOOPS ;; esac
   "$PY" bench/native_code_flow.py "$WORK/flow" "$WORK/ir_opt" "$tool" none 1 "$last" --kind "$kind" --target wasm32 \
     --known "$KNOWN/$known.txt" --passes "$passes" --jobs 2 "$@" >"$WORK/flow.log" 2>&1
 }

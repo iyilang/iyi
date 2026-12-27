@@ -5163,9 +5163,10 @@ prove_mutation "a captured block that binds its output's free variable and does 
   '                                 !met.type.nil? || !met.error.nil?' \
   '                                 true' -- \
   refuses_with_mutation_check pipeline_block_free_partial "$BLOCK_PARTIAL_REFUSAL" || status=1
-prove_mutation "a captured block that binds its output's free variable to two types is accepted" \
+# Two checks say it, one where the output did not bind and one of what the output's alternatives take: the copy breaks both.
+prove_mutation_all "a captured block that binds its output's free variable to two types is accepted" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '                      elsif unbound_output' '                      elsif false' -- \
+  'refuse(call_node || blk, "expected block to return #{output}, not #{bt.to_s}")' 'bt.to_s' -- \
   refuses_with_mutation_check pipeline_block_free_conflict "$BLOCK_CONFLICT_REFUSAL" || status=1
 
 # A narrowing of Base+ by a generic class or a sibling holds the generic class's virtual type, as hosted's does

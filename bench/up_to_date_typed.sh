@@ -75,7 +75,8 @@ for path, exists in cases:
         raise SystemExit('FAIL: mutation baseline rebuilt: ' + str(path))
     old = path.read_bytes() if exists else None
     try:
-        path.write_bytes(old + b'\n# mutation\n' if exists else b'\n')
+        # A line before the rest moves every line after it; a comment after the code would be the same program.
+        path.write_bytes(b'\n' + old if exists else b'\n')
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if b' is up to date' in result.stdout:
             raise SystemExit('FAIL: mutation skipped: ' + str(path))
@@ -87,10 +88,10 @@ for path, exists in cases:
     subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
     print('PASS: recorded input mutation:', path.relative_to(root))
 PY
-printf '\n# source change\n' >> main.iyi
+printf '\nfun source_change : Int32\n  1\nend\n' >> main.iyi
 rebuilt source
 skipped source-stable
-printf '\n# dependency change\n' >> dep.iyi
+printf '\n# dependency change\nfun dependency_change : Int32\n  1\nend\n' >> dep.iyi
 rebuilt dependency
 skipped dependency-stable
 # What a shell says of itself is another build's only where a macro asks for it.
@@ -109,6 +110,19 @@ skipped window-not-asked-stable
 sed 's/# dependency change/# the dependency, changed/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
 skipped comment-reworded
 printf '# a line more\n' >> dep.iyi
+skipped comment-after-the-code
+printf '\n\n   # and another, indented\n' >> dep.iyi
+skipped lines-after-the-code
+cp dep.iyi "$WORK/dep.kept"
+printf '# {%% a macro in a comment %%}\n' >> dep.iyi
+rebuilt macro-after-the-code
+cp "$WORK/dep.kept" dep.iyi
+rebuilt macro-gone
+printf 'fun more : Int32\n  1\nend\n' >> dep.iyi
+rebuilt code-after-the-comments
+cp "$WORK/dep.kept" dep.iyi
+rebuilt code-gone
+{ echo '# a line before'; cat "$WORK/dep.kept"; } > dep.iyi
 rebuilt comment-added
 sed 's/  20/  21 # was 20/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
 rebuilt code-beside-comment
@@ -206,7 +220,7 @@ unread() {
 }
 checked first-check
 unread check-unchanged
-printf '\n# another change\n' >> dep.iyi
+printf '\n# another change\nfun another_change : Int32\n  1\nend\n' >> dep.iyi
 checked check-dependency
 unread check-dependency-stable
 sed 's/# another change/# another one/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
@@ -280,7 +294,7 @@ if [ -s "$WORK/noted.1" ] && cmp -s "$WORK/noted.1" "$WORK/noted.2" && ! ls "$NA
 else
   echo 'FAIL: a run with a warning'; cat "$WORK/noted.1" "$WORK/noted.2"; ls "$NATIVE_CACHE"; exit 1
 fi
-printf '\n' >> told.iyi
+{ echo; cat told.iyi; } > "$WORK/told.new" && cp "$WORK/told.new" told.iyi
 for turn in 1 2 3 4; do
   ( rc=0; "$STAGE1" run --prelude=empty told.iyi || rc=$?; echo "$rc" > "$WORK/at-once.$turn" ) &
 done

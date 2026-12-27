@@ -989,6 +989,10 @@ alias_array_size_port() {
 tuple_hierarchy_port() {
   prelude_port tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy" main.iyi
 }
+# The class variables of a file another one imports, declared with a class and with an alias.
+imported_class_var_port() {
+  prelude_port imported_class_var "$REPO/bench/fixtures/compile_imported_class_var" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3043,6 +3047,15 @@ if prelude_shipped tuple_hierarchy "$REPO/bench/fixtures/compile_tuple_hierarchy
   echo "  compile_tuple_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_tuple_hierarchy.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_tuple_hierarchy diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped imported_class_var "$REPO/bench/fixtures/compile_imported_class_var" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_imported_class_var.txt")" = "$(printf '3\n4\n4\n1\n2\ntrue\n[1, 2]\n6\n3 4 1')" ] \
+   && imported_class_var_port; then
+  echo "  compile_imported_class_var: identical stdout ($(tr -d '\r' < "$WORK/out_cr_imported_class_var.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_imported_class_var diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6476,6 +6489,16 @@ mutate_compiler_source "two tuples that print alike are one type to a variable" 
   $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)' \
   $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name' \
   -- check_port_fn tuple_hierarchy_port
+mutate_compiler_source "a class variable of an imported file is the class it is declared with, and no class below it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      resolved = declared_ivar_type?(dc.restriction, dc.owner, true) || lookup_type_node(dc.restriction, dc.owner)' \
+  '      resolved = remove_alias(lookup_type_node(dc.restriction, dc.owner))' \
+  -- check_port_fn imported_class_var_port
+mutate_compiler_source "a class variable of an imported file is the alias it is declared with" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      resolved = declared_ivar_type?(dc.restriction, dc.owner, true) || lookup_type_node(dc.restriction, dc.owner)' \
+  '      resolved = lookup_type_node(dc.restriction, dc.owner)' \
+  -- check_port_fn imported_class_var_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

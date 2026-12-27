@@ -6713,10 +6713,12 @@ esac
 # published. The child sets sp to that top in asm, publishes HELD and spins on
 # OPEN without touching its stack. The parent's one collection stops the child
 # there, and the copy-only hook in `each_stopped_root` checks that the top the
-# stop found is the armed one before anything is scanned. The topless copy reads
-# the top as no fiber's (`address < top`), so the bound is another mapping's top
-# or 0: the hook names that and exits before the scan. Hooks exist only in awk
-# copies under $WORK. A setup, watchdog or broken witness exits 76.
+# stop found is the armed one before anything is scanned. The stop's scan begins
+# at the red zone, 128 bytes under that sp. The topless copy has it begin at the
+# sp, as it once did, and reads the top as no fiber's (`address < top`), so the
+# bound is another mapping's top or 0: the hook names that and exits before the
+# scan. Hooks exist only in awk copies under $WORK. A setup, watchdog or broken
+# witness exits 76.
 case "$(uname -s)" in
   Linux | Darwin)
     stoptop_ok="stoptop: a stop at a fiber's top bounded its scan by that fiber's top"
@@ -6820,7 +6822,7 @@ IYI
       return if page == 0_u64 || word(page + IYI_STOPTOP_HELD).value.get == 0_u64
       return if word(page + IYI_STOPTOP_LINE).value.get != cursor
       armed = word(page + IYI_STOPTOP_TOP).value.get
-      if sp != armed
+      if sp != armed && sp != armed &- 128_u64
         message = "SETUP: stoptop: the held child's sp was not its fiber's top\n"
         __iyi_write(2, message.to_unsafe.as(Void*), message.bytesize.to_u64)
         {% if flag?(:darwin) %}
@@ -6908,7 +6910,9 @@ IYI
     step "failure proof: a stop with sp at a fresh fiber's top, its scan bounded by the mapping above"
     mkdir -p stoptop-topless/iyi
     cp "$REPO"/src/iyi/*.iyi stoptop-topless/iyi/
-    stoptop_copy stoptop-topless/iyi/thread.iyi || { echo "SETUP: ${current_step:-stoptop}: the thread anchors changed"; exit 76; }
+    stoptop_copy stoptop-topless/thread.part || { echo "SETUP: ${current_step:-stoptop}: the thread anchors changed"; exit 76; }
+    awk '/^        sp = IyiHeap\.read64\(m?context \+ IYI_(UC|MC)_SP\) &- 128_u64 # / { sub(/ &- 128_u64 # .*/, ""); found++ }
+      { print } END { if (found != 2) exit 3 }' stoptop-topless/thread.part > stoptop-topless/iyi/thread.iyi || { echo "SETUP: ${current_step:-stoptop}: the red zone anchors changed"; exit 76; }
     awk '/^      return top if top != 0 && address <= top && address > top - fiber\.stack_span$/ {
         print "      return top if top != 0 && address < top && address >= top - fiber.stack_span"; found++; next }
       { print } END { if (found != 1) exit 3 }' "$REPO/src/iyi/concurrency.iyi" > stoptop-topless/iyi/concurrency.iyi || { echo "SETUP: ${current_step:-stoptop}: the fiber stack bound anchor changed"; exit 76; }

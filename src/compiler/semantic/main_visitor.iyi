@@ -10609,7 +10609,11 @@ pub class MainVisitor < TypeNodeHost
           arm = match
           if match_owner != owner
             arm = Match.new(match.definition, match.arg_types, owner, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
-            arm.kept_bound = match.kept_bound || other_include_names(match, level, call_node.super? ? @scope || owner : owner)
+            arm.kept_bound = match.kept_bound
+            if names = other_include_names(match, level, call_node.super? ? @scope || owner : owner)
+              arm.kept_bound ||= names
+              arm.through = level
+            end
           end
           considered << arm if casting
           next if taken_whole
@@ -11459,18 +11463,24 @@ pub class MainVisitor < TypeNodeHost
   # named argument it is told by the receiver, the def and the argument types.
   def matched_instance_key(match : Match, rec_type : Type, node : Call) : String?
     unless match.shared && node.block.nil? && node.named_args.nil?
-      return def_instance_key(match.definition, rec_type, node)
+      return through_key(match, def_instance_key(match.definition, rec_type, node))
     end
     if (key = match.instance_key) && (owner = match.instance_owner) && owner.object_id == rec_type.object_id
       return key
     end
-    key = def_instance_key(match.definition, rec_type, node)
+    key = through_key(match, def_instance_key(match.definition, rec_type, node))
     if key && !new_expansion?(node, match.definition)
       match.instance_key = key
       match.instance_owner = rec_type
       match.instance_slot = @def_instances.slot(key)
     end
     key
+  end
+
+  # *key* of the instance *match* takes of a module included more than once (Match#through).
+  private def through_key(match : Match, key : String?) : String?
+    level = match.through
+    level && key ? "#{key}|through=#{level.full_name}" : key
   end
 
   # Whether the instance *match* remembers for *owner* stands: the call takes it, and no body is typed with the match.
@@ -16523,7 +16533,7 @@ pub class MainVisitor < TypeNodeHost
         raise "BUG: dispatch target has no argument types" if params.nil?
         @matched_call_args[node] = params.as(Array(Type))
         keep_free_bound(node, arms[i])
-        key = def_instance_key(arms[i].definition, owner, node)
+        key = through_key(arms[i], def_instance_key(arms[i].definition, owner, node))
         @call_target_defs[node] = target.definition
         result = type_method_body(target.definition, owner, arguments[i], block, node, key, node, true)
         result = @program.no_return_type if result.nil? && pending_recursion?(target.definition)

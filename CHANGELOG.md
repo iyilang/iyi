@@ -131,6 +131,15 @@
 
 ### Fixed
 
+- **The self-hosted compiler takes the common `asm` instructions.** On x86-64:
+  `rdtsc`, `rdtscp`, `popcnt`, `lzcnt`, `tzcnt`, `bswap`, the fences, `lock`,
+  `crc32`, shifts, 8-, 16- and 32-bit operations, SSE to SSE4.1, AES, SHA,
+  `pclmulqdq`, AVX2 and FMA. On arm64: `mrs` of the clock and the other system
+  registers, `dmb` and `dsb`, `clz`, `rbit`, exclusive and atomic accesses,
+  `prfm`, floating point and NEON. A register may have any of its names
+  (`={eax}`, `"cl"`), `$0` follows the operand's type, `${0:w}` and `i`
+  constants work, and an `asm` that names every scratch register compiles.
+  Only the system calls and what the library writes were known before.
 - **CI builds iyi with the compiler written in iyi, from the last seed.** The
   new `selfbuilt` job takes the fixed-point compiler master's self-host gates
   kept, has it build the branch's compile tool twice to identical bytes, and

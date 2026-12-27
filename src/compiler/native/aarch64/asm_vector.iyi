@@ -1,0 +1,760 @@
+module compiler/native/aarch64/asm_vector
+
+# The aarch64 inline asm statements on floating-point and vector registers (asm.iyi), each as the one word it is. The
+# values are the ARM Architecture Reference Manual's (DDI 0487, C7.2); bench/fixtures/native_asm/forms.aarch64.tmpl holds
+# a statement for every form, compared with LLVM's bytes.
+
+import compiler/native/aarch64/asm_operand::{A64Operand, A64Kind}
+import compiler/native/aarch64/asm_general::{a64_condition}
+import compiler/native/asm/rows::{rows_named, hexadecimal}
+
+def place(names : Array(String), name : String) : Int32
+  k = 0
+  while k < names.size
+    return k if names[k] == name
+    k = k + 1
+  end
+  -1
+end
+
+# A row of the tables below: the word with its operands at zero, and the kind.
+class VectorRow
+  getter word : Int64
+  getter kind : String
+
+  def initialize(@word : Int64, @kind : String)
+  end
+end
+
+def vector_row(table : String, name : String) : VectorRow?
+  rows = rows_named(table, name)
+  rows.empty? ? nil : VectorRow.new(hexadecimal(rows[0][1]), rows[0][2])
+end
+
+def q_bit(o : A64Operand) : Int64
+  o.full? ? 0x40000000_i64 : 0_i64
+end
+
+def same_shape?(a : A64Operand, b : A64Operand) : Bool
+  a.vector? && b.vector? && a.bits == b.bits && a.lanes == b.lanes
+end
+
+# Rd, Rn and Rm in their places.
+def three_fields(ops : Array(A64Operand)) : Int64
+  (ops[2].number << 16) | (ops[1].number << 5) | ops[0].number
+end
+
+# Three vectors of one shape. The kind: `i` the size of an element in bits 22 and 23; `b` bytes alone; `f` 32- and 64-bit
+# floating point with the size in bit 22; `c` counts of 32 bits (sdot: the sources are bytes).
+VECTOR_THREE = "shadd 0E200400 i
+sqadd 0E200C00 i
+srhadd 0E201400 i
+shsub 0E202400 i
+sqsub 0E202C00 i
+cmgt 0E203400 i
+cmge 0E203C00 i
+sshl 0E204400 i
+sqshl 0E204C00 i
+srshl 0E205400 i
+smax 0E206400 i
+smin 0E206C00 i
+sabd 0E207400 i
+saba 0E207C00 i
+add 0E208400 i
+cmtst 0E208C00 i
+mla 0E209400 i
+mul 0E209C00 i
+smaxp 0E20A400 i
+sminp 0E20AC00 i
+addp 0E20BC00 i
+uhadd 2E200400 i
+uqadd 2E200C00 i
+urhadd 2E201400 i
+uhsub 2E202400 i
+uqsub 2E202C00 i
+cmhi 2E203400 i
+cmhs 2E203C00 i
+ushl 2E204400 i
+uqshl 2E204C00 i
+urshl 2E205400 i
+umax 2E206400 i
+umin 2E206C00 i
+uabd 2E207400 i
+uaba 2E207C00 i
+sub 2E208400 i
+cmeq 2E208C00 i
+mls 2E209400 i
+pmul 2E209C00 b
+umaxp 2E20A400 i
+uminp 2E20AC00 i
+zip1 0E003800 i
+zip2 0E007800 i
+uzp1 0E001800 i
+uzp2 0E005800 i
+trn1 0E002800 i
+trn2 0E006800 i
+and 0E201C00 b
+bic 0E601C00 b
+orr 0EA01C00 b
+orn 0EE01C00 b
+eor 2E201C00 b
+bsl 2E601C00 b
+bit 2EA01C00 b
+bif 2EE01C00 b
+fmaxnm 0E20C400 f
+fmla 0E20CC00 f
+fadd 0E20D400 f
+fcmeq 0E20E400 f
+fmax 0E20F400 f
+frecps 0E20FC00 f
+fminnm 0EA0C400 f
+fmls 0EA0CC00 f
+fsub 0EA0D400 f
+fmin 0EA0F400 f
+frsqrts 0EA0FC00 f
+fmaxnmp 2E20C400 f
+faddp 2E20D400 f
+fmul 2E20DC00 f
+fcmge 2E20E400 f
+fmaxp 2E20F400 f
+fdiv 2E20FC00 f
+fminnmp 2EA0C400 f
+fabd 2EA0D400 f
+fcmgt 2EA0E400 f
+fminp 2EA0F400 f
+sdot 0E809400 c
+udot 2E809400 c
+"
+
+# Two vectors of one shape. The kinds as above; `r` a reversal, whose elements are smaller than the number in its name.
+VECTOR_TWO = "rev64 0E200800 r64
+rev16 0E201800 r16
+rev32 2E200800 r32
+cls 0E204800 i
+clz 2E204800 i
+cnt 0E205800 b
+not 2E205800 b
+mvn 2E205800 b
+rbit 2E605800 b
+abs 0E20B800 i
+neg 2E20B800 i
+sqabs 0E207800 i
+sqneg 2E207800 i
+fabs 0EA0F800 f
+fneg 2EA0F800 f
+fsqrt 2EA1F800 f
+frintn 0E218800 f
+frintm 0E219800 f
+frintp 0EA18800 f
+frintz 0EA19800 f
+frinta 2E218800 f
+frintx 2E219800 f
+frinti 2EA19800 f
+scvtf 0E21D800 f
+ucvtf 2E21D800 f
+fcvtns 0E21A800 f
+fcvtnu 2E21A800 f
+fcvtms 0E21B800 f
+fcvtmu 2E21B800 f
+fcvtps 0EA1A800 f
+fcvtpu 2EA1A800 f
+fcvtzs 0EA1B800 f
+fcvtzu 2EA1B800 f
+frecpe 0EA1D800 f
+frsqrte 2EA1D800 f
+"
+
+# A comparison with zero.
+VECTOR_ZERO = "cmgt 0E208800 i
+cmge 2E208800 i
+cmeq 0E209800 i
+cmle 2E209800 i
+cmlt 0E20A800 i
+fcmgt 0EA0C800 f
+fcmge 2EA0C800 f
+fcmeq 0EA0D800 f
+fcmle 2EA0D800 f
+fcmlt 0EA0E800 f
+"
+
+# One number out of a vector. The kind: `s` of the elements' size, `l` of twice that, `f` floating point of 32 bits.
+VECTOR_ACROSS = "addv 0E31B800 s
+smaxv 0E30A800 s
+sminv 0E31A800 s
+umaxv 2E30A800 s
+uminv 2E31A800 s
+saddlv 0E303800 l
+uaddlv 2E303800 l
+fmaxv 2E30F800 f
+fminv 2EB0F800 f
+fmaxnmv 2E30C800 f
+fminnmv 2EB0C800 f
+"
+
+# Vectors of two shapes, with a `2` behind the name for the upper half. The kind: `l` the result is wider than both
+# sources, `w` than the second one, `n` narrower than both; `p` is l for polynomials.
+VECTOR_WIDTHS = "saddl 0E200000 l
+saddw 0E201000 w
+ssubl 0E202000 l
+ssubw 0E203000 w
+addhn 0E204000 n
+sabal 0E205000 l
+subhn 0E206000 n
+sabdl 0E207000 l
+smlal 0E208000 l
+smlsl 0E20A000 l
+smull 0E20C000 l
+pmull 0E20E000 p
+uaddl 2E200000 l
+uaddw 2E201000 w
+usubl 2E202000 l
+usubw 2E203000 w
+raddhn 2E204000 n
+uabal 2E205000 l
+rsubhn 2E206000 n
+uabdl 2E207000 l
+umlal 2E208000 l
+umlsl 2E20A000 l
+umull 2E20C000 l
+"
+
+# The same with one source: `n` a narrower result, `a` the sums of pairs, twice as wide and half as many.
+VECTOR_NARROW = "xtn 0E212800 n
+sqxtn 0E214800 n
+uqxtn 2E214800 n
+sqxtun 2E212800 n
+saddlp 0E202800 a
+uaddlp 2E202800 a
+sadalp 0E206800 a
+uadalp 2E206800 a
+"
+
+# A shift by a number. The kind: `r` to the right, `l` to the left, `n` right into a narrower result, `w` left into a
+# wider one.
+VECTOR_SHIFT = "sshr 0F000400 r
+ssra 0F001400 r
+srshr 0F002400 r
+srsra 0F003400 r
+ushr 2F000400 r
+usra 2F001400 r
+urshr 2F002400 r
+ursra 2F003400 r
+sri 2F004400 r
+shl 0F005400 l
+sli 2F005400 l
+sqshl 0F007400 l
+uqshl 2F007400 l
+shrn 0F008400 n
+rshrn 0F008C00 n
+sqshrn 0F009400 n
+sqrshrn 0F009C00 n
+uqshrn 2F009400 n
+uqrshrn 2F009C00 n
+sqshrun 2F008400 n
+sqrshrun 2F008C00 n
+sshll 0F00A400 w
+ushll 2F00A400 w
+"
+
+# The cryptographic statements: the shapes of the operands, each `v` a vector of its elements or `q`, `s` a register.
+VECTOR_CRYPTO = "aese 4E284800 b,b
+aesd 4E285800 b,b
+aesmc 4E286800 b,b
+aesimc 4E287800 b,b
+sha1h 5E280800 S,S
+sha1su1 5E281800 s,s
+sha256su0 5E282800 s,s
+sha512su0 CEC08000 d,d
+sha1c 5E000000 Q,S,s
+sha1p 5E001000 Q,S,s
+sha1m 5E002000 Q,S,s
+sha1su0 5E003000 s,s,s
+sha256h 5E004000 Q,Q,s
+sha256h2 5E005000 Q,Q,s
+sha256su1 5E006000 s,s,s
+sha512h CE608000 Q,Q,d
+sha512h2 CE608400 Q,Q,d
+sha512su1 CE608800 d,d,d
+rax1 CE608C00 d,d,d
+eor3 CE000000 b,b,b,b
+bcax CE200000 b,b,b,b
+"
+
+def crypto_word(row : VectorRow, ops : Array(A64Operand)) : Int64?
+  shapes = row.kind.split(',')
+  return nil if shapes.size != ops.size
+  word = row.word
+  places = [0, 5, 16, 10]
+  k = 0
+  while k < ops.size
+    o = ops[k]
+    s = shapes[k]
+    fits = s == "S" ? o.scalar? && o.bits == 32 : (s == "Q" ? o.scalar? && o.bits == 128 : o.vector? && o.full? && o.bits == (s == "b" ? 8 : (s == "s" ? 32 : 64)))
+    return nil unless fits
+    word = word | (o.number << places[k])
+    k = k + 1
+  end
+  word
+end
+
+# What a row's kind adds for the elements of `o`, or -1 where it has no such form.
+def size_field(kind : String, o : A64Operand) : Int64
+  return -1_i64 if o.bits == 64 && o.lanes == 1
+  if kind == "i"
+    return o.size << 22
+  elsif kind == "b"
+    return o.bits == 8 ? 0_i64 : -1_i64
+  elsif kind == "f"
+    return -1_i64 if o.bits < 32
+    return o.bits == 64 ? 0x400000_i64 : 0_i64
+  end
+  -1_i64
+end
+
+def three_word(m : String, ops : Array(A64Operand)) : Int64?
+  found = vector_row(VECTOR_THREE, m)
+  return nil if found.nil? || !ops[0].vector? || !ops[1].vector?
+  row = found.as(VectorRow)
+  d = ops[0]
+  if row.kind == "c"
+    return nil unless d.bits == 32 && same_shape?(ops[1], ops[2]) && ops[1].bits == 8 && ops[1].lanes == d.lanes * 4
+    return row.word | q_bit(d) | three_fields(ops)
+  end
+  return nil unless same_shape?(d, ops[1])
+  if ops[2].lane?
+    # A product with one element of the third vector.
+    return element_word(m, ops)
+  end
+  size = size_field(row.kind, d)
+  return nil if size < 0_i64 || !same_shape?(d, ops[2])
+  # Of the integer products only the smaller elements have a form.
+  return nil if d.bits == 64 && row.kind == "i" && place(["mul", "mla", "mls", "smax", "smin", "umax", "umin", "smaxp", "sminp", "umaxp", "uminp", "sabd", "uabd", "saba", "uaba", "shadd", "uhadd", "srhadd", "urhadd", "shsub", "uhsub"], m) >= 0
+  row.word | q_bit(d) | size | three_fields(ops)
+end
+
+# mul, mla, mls, fmul, fmla and fmls by a lane.
+def element_word(m : String, ops : Array(A64Operand)) : Int64?
+  k = place(["mul", "mla", "mls", "fmul", "fmla", "fmls"], m)
+  d = ops[0]
+  e = ops[2]
+  return nil if k < 0 || e.bits != d.bits || (k < 3 ? d.bits != 16 && d.bits != 32 : d.bits < 32) || (d.bits == 64 && d.lanes == 1)
+  word = [0x0F008000_i64, 0x2F000000_i64, 0x2F004000_i64, 0x0F809000_i64, 0x0F801000_i64, 0x0F805000_i64][k]
+  word = word | (k < 3 ? d.size << 22 : (d.bits == 64 ? 0x400000_i64 : 0_i64))
+  lane = e.lane.to_i64
+  if d.bits == 16
+    return nil if e.reg > 15
+    word = word | ((lane & 4_i64) << 9) | ((lane & 3_i64) << 20)
+  elsif d.bits == 32
+    word = word | ((lane & 2_i64) << 10) | ((lane & 1_i64) << 21)
+  else
+    word = word | (lane << 11)
+  end
+  word | q_bit(d) | three_fields(ops)
+end
+
+def two_word(m : String, ops : Array(A64Operand)) : Int64?
+  d = ops[0]
+  n = ops[1]
+  fields = (n.number << 5) | d.number
+  if d.vector? && same_shape?(d, n)
+    # mov of a whole register is orr with itself.
+    return d.bits == 8 ? 0x0EA01C00_i64 | q_bit(d) | (n.number << 16) | fields : nil if m == "mov"
+    found = vector_row(VECTOR_TWO, m)
+    return nil if found.nil?
+    row = found.as(VectorRow)
+    if row.kind.starts_with?("r")
+      limit = row.kind == "r64" ? 64 : (row.kind == "r32" ? 32 : 16)
+      return d.bits < limit ? row.word | q_bit(d) | (d.size << 22) | fields : nil
+    end
+    size = size_field(row.kind, d)
+    return nil if size < 0_i64 || ((m == "clz" || m == "cls") && d.bits == 64)
+    return row.word | q_bit(d) | size | fields
+  end
+  if d.scalar? && n.vector?
+    found = vector_row(VECTOR_ACROSS, m)
+    if found
+      return nil if n.lanes < 4
+      if found.kind == "f"
+        return d.bits == 32 && n.bits == 32 ? found.word | 0x40000000_i64 | fields : nil
+      end
+      return nil if n.bits > 32 || d.bits != (found.kind == "l" ? n.bits * 2 : n.bits)
+      return found.word | q_bit(n) | (n.size << 22) | fields
+    end
+    return 0x5EF1B800_i64 | fields if m == "addp" && d.bits == 64 && n.bits == 64 && n.lanes == 2
+    pair = place(["faddp", "fmaxp", "fminp", "fmaxnmp", "fminnmp"], m)
+    return nil if pair < 0 || n.lanes != 2 || n.bits != d.bits || d.bits < 32
+    return [0x7E30D800_i64, 0x7E30F800_i64, 0x7EB0F800_i64, 0x7E30C800_i64, 0x7EB0C800_i64][pair] | (d.bits == 64 ? 0x400000_i64 : 0_i64) | fields
+  end
+  return nil unless d.vector? && n.vector?
+  upper = m.ends_with?("2")
+  name = upper ? m[0, m.bytesize - 1] : m
+  extension = place(["sxtl", "uxtl"], name)
+  if extension >= 0
+    return nil unless d.bits == n.bits * 2 && n.bits <= 32 && d.full? && n.full? == upper
+    return (extension == 0 ? 0x0F00A400_i64 : 0x2F00A400_i64) | q_bit(n) | (n.bits.to_i64 << 16) | fields
+  end
+  found = vector_row(VECTOR_NARROW, m) || vector_row(VECTOR_NARROW, name)
+  return nil if found.nil?
+  row = found.as(VectorRow)
+  if row.kind == "a"
+    return nil unless name == m && d.bits == n.bits * 2 && d.lanes * 2 == n.lanes
+    return row.word | q_bit(n) | (n.size << 22) | fields
+  end
+  return nil unless n.bits == d.bits * 2 && n.full? && d.full? == upper
+  row.word | q_bit(d) | (d.size << 22) | fields
+end
+
+def widths_word(m : String, ops : Array(A64Operand)) : Int64?
+  upper = m.ends_with?("2")
+  found = vector_row(VECTOR_WIDTHS, upper ? m[0, m.bytesize - 1] : m)
+  return nil if found.nil?
+  row = found.as(VectorRow)
+  d = ops[0]
+  n = ops[1]
+  e = ops[2]
+  return nil unless d.vector? && n.vector? && e.vector?
+  narrow = row.kind == "n" ? d : e
+  return nil unless narrow.full? == upper
+  fits = false
+  if row.kind == "l" || row.kind == "p"
+    fits = same_shape?(n, e) && d.full? && d.bits == n.bits * 2
+  elsif row.kind == "w"
+    fits = same_shape?(d, n) && d.full? && d.bits == e.bits * 2
+  else
+    fits = same_shape?(n, e) && n.full? && n.bits == d.bits * 2
+  end
+  return nil unless fits
+  return nil if row.kind == "p" ? narrow.bits != 8 && narrow.bits != 64 : narrow.bits > 32
+  row.word | q_bit(narrow) | (narrow.size << 22) | three_fields(ops)
+end
+
+def shift_number_word(m : String, ops : Array(A64Operand)) : Int64?
+  found = vector_row(VECTOR_SHIFT, m)
+  upper = false
+  if found.nil? && m.ends_with?("2")
+    found = vector_row(VECTOR_SHIFT, m[0, m.bytesize - 1])
+    upper = true
+    return nil if found && found.kind != "n" && found.kind != "w"
+  end
+  return nil if found.nil?
+  row = found.as(VectorRow)
+  d = ops[0]
+  n = ops[1]
+  return nil unless d.vector? && n.vector?
+  c = ops[2].value
+  small = row.kind == "w" ? n : d
+  bits = small.bits.to_i64
+  if row.kind == "n" || row.kind == "w"
+    large = row.kind == "w" ? d : n
+    return nil unless large.full? && large.bits == small.bits * 2 && small.full? == upper && bits <= 32_i64
+  else
+    return nil unless same_shape?(d, n) && !(d.bits == 64 && d.lanes == 1)
+  end
+  field = 0_i64
+  if row.kind == "l" || row.kind == "w"
+    return nil if c < 0_i64 || c >= bits
+    field = bits + c
+  else
+    return nil if c < 1_i64 || c > bits
+    field = bits * 2_i64 - c
+  end
+  row.word | q_bit(small) | (field << 16) | (n.number << 5) | d.number
+end
+
+# movi, mvni, orr and bic of a number, and fmov of one: the byte and what is done with it.
+def number_word(m : String, ops : Array(A64Operand)) : Int64?
+  d = ops[0]
+  return nil unless ops[1].imm? || ops[1].kind == A64Kind::Decimal
+  if m == "fmov"
+    byte = float_byte(ops[1])
+    return nil if byte < 0_i64 || ops.size != 2
+    if d.scalar?
+      return d.bits == 32 || d.bits == 64 ? (d.bits == 64 ? 0x1E601000_i64 : 0x1E201000_i64) | (byte << 13) | d.number : nil
+    end
+    return nil unless d.vector? && d.bits >= 32 && !(d.bits == 64 && d.lanes == 1)
+    return (d.bits == 64 ? 0x2F00F400_i64 : 0x0F00F400_i64) | q_bit(d) | ((byte >> 5) << 16) | ((byte & 31_i64) << 5) | d.number
+  end
+  k = place(["movi", "mvni", "orr", "bic"], m)
+  return nil if k < 0 || !ops[1].imm?
+  value = ops[1].value
+  if k == 0 && (d.bits == 64 && (d.scalar? || (d.vector? && d.lanes == 2)))
+    # Each bit of the byte stands for eight equal ones of the number.
+    byte = 0_i64
+    i = 0
+    while i < 8
+      part = value.unsafe_shr((i * 8).to_i64) & 255_i64
+      return nil unless part == 0_i64 || part == 255_i64
+      byte = byte | (1_i64 << i) if part == 255_i64
+      i = i + 1
+    end
+    return ops.size == 2 ? 0x2F00E400_i64 | (d.scalar? ? 0_i64 : 0x40000000_i64) | ((byte >> 5) << 16) | ((byte & 31_i64) << 5) | d.number : nil
+  end
+  return nil unless d.vector? && value >= 0_i64 && value <= 255_i64
+  mode = -1_i64
+  amount = 0_i64
+  ones = false
+  if ops.size == 3
+    return nil unless ops[2].kind == A64Kind::Shift
+    ones = ops[2].name == "msl"
+    return nil unless ones || ops[2].name == "lsl"
+    amount = ops[2].value
+  end
+  if d.bits == 8
+    return nil if k != 0 || amount != 0_i64 || ones
+    mode = 14_i64
+  elsif d.bits == 16
+    return nil if ones || (amount != 0_i64 && amount != 8_i64)
+    mode = 8_i64 | (amount >> 2)
+  elsif d.bits == 32
+    if ones
+      return nil if k > 1 || (amount != 8_i64 && amount != 16_i64)
+      mode = 12_i64 | ((amount >> 3) - 1_i64)
+    else
+      return nil if amount < 0_i64 || amount > 24_i64 || amount % 8_i64 != 0_i64
+      mode = amount >> 2
+    end
+  else
+    return nil
+  end
+  mode = mode | 1_i64 if k > 1
+  invert = k == 1 || k == 3 ? 0x20000000_i64 : 0_i64
+  0x0F000400_i64 | invert | q_bit(d) | (mode << 12) | ((value >> 5) << 16) | ((value & 31_i64) << 5) | d.number
+end
+
+# The eight bits of a floating-point number of the form (16 + n) / 16 * 2^e, or -1.
+def float_byte(o : A64Operand) : Int64
+  value = o.value
+  negative = value < 0_i64
+  value = 0_i64 - value if negative
+  return -1_i64 if value > 1000000000_i64
+  unit = 1_i64
+  k = 0
+  while k < o.scale
+    unit = unit * 10_i64
+    k = k + 1
+  end
+  byte = 0_i64
+  while byte < 128_i64
+    # The exponent's three bits, the first of them inverted: 0..3 stand for 1..4, 4..7 for -3..0.
+    exponent = (byte >> 4) & 7_i64
+    exponent = exponent < 4_i64 ? exponent + 4_i64 : exponent - 4_i64
+    return byte | (negative ? 128_i64 : 0_i64) if ((16_i64 + (byte & 15_i64)) << exponent.to_i32) * unit == value * 128_i64
+    byte = byte + 1_i64
+  end
+  -1_i64
+end
+
+# dup, ins, umov, smov and mov between a register, a lane and a vector.
+def lane_word(m : String, ops : Array(A64Operand)) : Int64?
+  d = ops[0]
+  n = ops[1]
+  return nil if d.bits == 128 || n.bits == 128
+  fields = (n.number << 5) | d.number
+  if m == "dup" || (m == "mov" && d.scalar?)
+    if n.lane?
+      index = lane_field(n)
+      return 0x0E000400_i64 | q_bit(d) | (index << 16) | fields if d.vector? && d.bits == n.bits && !(d.bits == 64 && d.lanes == 1)
+      return d.scalar? && d.bits == n.bits ? 0x5E000400_i64 | (index << 16) | fields : nil
+    end
+    return nil unless d.vector? && n.plain? && n.x? == (d.bits == 64) && !(d.bits == 64 && d.lanes == 1)
+    return 0x0E000C00_i64 | q_bit(d) | ((1_i64 << d.size.to_i32) << 16) | fields
+  end
+  if d.lane? && (m == "ins" || m == "mov")
+    index = lane_field(d)
+    return 0x4E001C00_i64 | (index << 16) | fields if n.plain? && n.x? == (d.bits == 64)
+    return n.lane? && n.bits == d.bits ? 0x6E000400_i64 | (index << 16) | ((n.lane.to_i64 << n.size.to_i32) << 11) | fields : nil
+  end
+  return nil unless d.plain? && n.lane?
+  index = lane_field(n)
+  if m == "umov" || (m == "mov" && n.bits >= 32)
+    return d.x? == (n.bits == 64) ? 0x0E003C00_i64 | (d.x? ? 0x40000000_i64 : 0_i64) | (index << 16) | fields : nil
+  end
+  return nil unless m == "smov" && n.bits < d.bits
+  0x0E002C00_i64 | (d.x? ? 0x40000000_i64 : 0_i64) | (index << 16) | fields
+end
+
+# The element's size and number in one field: a one behind the number, moved up by the size.
+def lane_field(o : A64Operand) : Int64
+  ((o.lane.to_i64 << 1) | 1_i64) << o.size.to_i32
+end
+
+# ld1 to ld4 and st1 to st4 of whole registers or of one lane, ld1r to ld4r, tbl and tbx.
+def list_word(m : String, ops : Array(A64Operand)) : Int64?
+  k = place(["tbl", "tbx"], m)
+  if k >= 0
+    return nil unless ops.size == 3 && ops[0].vector? && ops[0].bits == 8 && same_shape?(ops[0], ops[2]) && ops[1].kind == A64Kind::List && ops[1].lane < 0 && ops[1].bits == 8 && ops[1].lanes == 16
+    return 0x0E000000_i64 | (k.to_i64 << 12) | q_bit(ops[0]) | ((ops[1].count.to_i64 - 1_i64) << 13) | three_fields(ops)
+  end
+  load = m.starts_with?("ld")
+  return nil unless (load || m.starts_with?("st")) && m.bytesize >= 3 && ops.size <= 3
+  each = m.byte_at(2).to_i32 - 48
+  repeat = m.bytesize == 4 && load && m.ends_with?("r")
+  list = ops[0]
+  mem = ops[1]
+  return nil unless each >= 1 && each <= 4 && (m.bytesize == 3 || repeat) && list.kind == A64Kind::List && mem.memory? && mem.index.nil? && !mem.pre
+  bytes = (list.count * list.bits // 8).to_i64
+  word = 0_i64
+  if list.lane >= 0
+    return nil if repeat || list.count != each
+    s = list.size
+    at = list.lane.to_i64 << s.to_i32
+    # The lane's number is spread over Q, S and the two size bits.
+    opcode = (s < 2_i64 ? s : 2_i64) << 14
+    word = 0x0D000000_i64 | opcode | (((at >> 3) & 1_i64) << 30) | (((at >> 2) & 1_i64) << 12) | ((at & 3_i64) << 10)
+    word = word | 0x400_i64 if s == 3_i64
+    word = word | (((each - 1) & 1).to_i64 << 21) | (((each - 1) >> 1).to_i64 << 13)
+  elsif repeat
+    return nil if list.count != each || list.lanes == 0
+    word = 0x0D00C000_i64 | q_bit(list) | (list.size << 10) | (((each - 1) & 1).to_i64 << 21) | (((each - 1) >> 1).to_i64 << 13)
+  else
+    return nil if list.lanes == 0 || (each > 1 && (list.count != each || (list.bits == 64 && list.lanes == 1)))
+    opcodes = each == 1 ? [7_i64, 10_i64, 6_i64, 2_i64] : [0_i64, 8_i64, 4_i64, 0_i64]
+    word = 0x0C000000_i64 | q_bit(list) | (opcodes[list.count - 1] << 12) | (list.size << 10)
+    bytes = (list.count * list.lanes * list.bits // 8).to_i64
+  end
+  word = word | (load ? 0x400000_i64 : 0_i64) | (mem.number << 5) | list.number
+  return word if ops.size == 2
+  # Behind the access the base moves by the bytes read, or by a register.
+  by = ops[2]
+  return word | 0x9F0000_i64 if by.imm? && by.value == bytes
+  by.plain? && by.x? && by.reg != 31 ? word | 0x800000_i64 | (by.number << 16) : nil
+end
+
+# The integer operations on the 64 bits of a d register: the vector's word with two bits more.
+def double_word(m : String, ops : Array(A64Operand)) : Int64?
+  d = ops[0]
+  n = ops[1]
+  return nil unless d.scalar? && n.scalar? && d.bits == 64 && n.bits == 64
+  fields = 0x50000000_i64 | (n.number << 5) | d.number
+  if ops.size == 2
+    return nil unless m == "abs" || m == "neg"
+    return vector_row(VECTOR_TWO, m).as(VectorRow).word | 0xC00000_i64 | fields
+  end
+  return nil unless ops.size == 3
+  if ops[2].imm?
+    found = vector_row(VECTOR_SHIFT, m)
+    return nil if found.nil? || (found.kind != "r" && found.kind != "l")
+    c = ops[2].value
+    return nil if found.kind == "r" ? c < 1_i64 || c > 64_i64 : c < 0_i64 || c > 63_i64
+    return found.word | ((found.kind == "r" ? 128_i64 - c : 64_i64 + c) << 16) | fields
+  end
+  return nil unless ops[2].scalar? && ops[2].bits == 64
+  return nil if place(["add", "sub", "cmgt", "cmge", "cmhi", "cmhs", "cmeq", "cmtst", "sshl", "ushl", "sqadd", "uqadd", "sqsub", "uqsub"], m) < 0
+  vector_row(VECTOR_THREE, m).as(VectorRow).word | 0xC00000_i64 | (ops[2].number << 16) | fields
+end
+
+# Arithmetic, comparisons, conversions and moves of one floating-point number.
+def scalar_word(m : String, ops : Array(A64Operand)) : Int64?
+  d = ops[0]
+  n = ops[1]
+  fields = (n.number << 5) | d.number
+  type = d.scalar? ? (d.bits == 64 ? 0x400000_i64 : 0_i64) : (n.bits == 64 ? 0x400000_i64 : 0_i64)
+  if m == "fmov"
+    return nil if ops.size != 2
+    if d.scalar? && n.scalar?
+      return d.bits == n.bits && d.bits >= 32 && d.bits <= 64 ? 0x1E204000_i64 | type | fields : nil
+    end
+    return 0x9EAF0000_i64 | fields if d.lane? && d.bits == 64 && d.lane == 1 && n.plain? && n.x?
+    return 0x9EAE0000_i64 | fields if n.lane? && n.bits == 64 && n.lane == 1 && d.plain? && d.x?
+    return nil unless (d.scalar? && n.plain?) || (d.plain? && n.scalar?)
+    return nil if d.bits != n.bits
+    return (d.bits == 64 ? 0x9E600000_i64 : 0x1E200000_i64) | (d.scalar? ? 0x70000_i64 : 0x60000_i64) | fields
+  end
+  return nil unless ops.size == 2 || (ops[1].scalar? && ops[2].scalar?) || m == "fcmp" || m == "fcmpe"
+  if m == "fcmp" || m == "fcmpe"
+    return nil unless ops.size == 2 && d.scalar? && d.bits >= 32 && d.bits <= 64
+    signal = m == "fcmpe" ? 0x10_i64 : 0_i64
+    return 0x1E202000_i64 | type | signal | (n.number << 16) | (d.number << 5) if n.scalar? && n.bits == d.bits
+    return n.kind == A64Kind::Decimal && n.value == 0_i64 ? 0x1E202008_i64 | type | signal | (d.number << 5) : nil
+  end
+  if ops.size == 2
+    if m == "fcvt" && d.scalar? && n.scalar?
+      codes = [16, 32, 64]
+      from = -1
+      to = -1
+      k = 0
+      while k < 3
+        from = k if n.bits == codes[k]
+        to = k if d.bits == codes[k]
+        k = k + 1
+      end
+      return nil if from < 0 || to < 0 || from == to
+      types = [3_i64, 0_i64, 1_i64]
+      return 0x1E224000_i64 | (types[from] << 22) | (types[to] << 15) | fields
+    end
+    k = place(["scvtf", "ucvtf"], m)
+    if k >= 0 && d.scalar? && d.bits >= 32 && d.bits <= 64
+      return (n.x? ? 0x80000000_i64 : 0_i64) | 0x1E220000_i64 | (k.to_i64 << 16) | type | fields if n.plain?
+      return n.scalar? && n.bits == d.bits ? (k == 0 ? 0x5E21D800_i64 : 0x7E21D800_i64) | type | fields : nil
+    end
+    return nil unless n.scalar? && n.bits >= 32 && n.bits <= 64
+    if d.plain?
+      k = place(["fcvtns", "fcvtnu", "fcvtas", "fcvtau", "fcvtps", "fcvtpu", "fcvtms", "fcvtmu", "fcvtzs", "fcvtzu"], m)
+      return nil if k < 0
+      codes = [0x200000_i64, 0x210000_i64, 0x240000_i64, 0x250000_i64, 0x280000_i64, 0x290000_i64, 0x300000_i64, 0x310000_i64, 0x380000_i64, 0x390000_i64]
+      return (d.x? ? 0x80000000_i64 : 0_i64) | 0x1E000000_i64 | codes[k] | type | fields
+    end
+    return nil unless d.scalar? && d.bits == n.bits
+    k = place(["", "fabs", "fneg", "fsqrt", "", "", "", "", "frintn", "frintp", "frintm", "frintz", "frinta", "", "frintx", "frinti"], m)
+    return k <= 0 ? nil : 0x1E204000_i64 | type | (k.to_i64 << 15) | fields
+  end
+  return nil unless d.scalar? && d.bits >= 32 && d.bits <= 64 && n.bits == d.bits && ops[2].bits == d.bits
+  fields = fields | (ops[2].number << 16)
+  if ops.size == 3
+    k = place(["fmul", "fdiv", "fadd", "fsub", "fmax", "fmin", "fmaxnm", "fminnm", "fnmul"], m)
+    return k < 0 ? nil : 0x1E200800_i64 | type | (k.to_i64 << 12) | fields
+  end
+  return nil unless ops.size == 4
+  if m == "fcsel"
+    condition = a64_condition(ops[3].name)
+    return condition < 0 ? nil : 0x1E200C00_i64 | type | (condition.to_i64 << 12) | fields
+  end
+  k = place(["fmadd", "fmsub", "fnmadd", "fnmsub"], m)
+  return nil if k < 0 || !ops[3].scalar? || ops[3].bits != d.bits
+  0x1F000000_i64 | type | ((k >> 1).to_i64 << 21) | ((k & 1).to_i64 << 15) | (ops[3].number << 10) | fields
+end
+
+# The word of a statement on floating-point or vector registers, or nil when it is none this file knows.
+pub def vector_word(m : String, ops : Array(A64Operand)) : Int64?
+  return nil if ops.size < 2 || ops.size > 4
+  if ops.any? { |o| o.kind == A64Kind::List }
+    return list_word(m, ops)
+  end
+  return nil if ops.any? { |o| o.memory? }
+  crypto = vector_row(VECTOR_CRYPTO, m)
+  return crypto_word(crypto.as(VectorRow), ops) unless crypto.nil?
+  if ops.any? { |o| o.kind == A64Kind::Vector }
+    if ops.size == 4
+      # ext: bytes out of two registers beside each other.
+      return nil unless m == "ext" && same_shape?(ops[0], ops[1]) && same_shape?(ops[0], ops[2]) && ops[0].bits == 8 && ops[3].imm? && ops[3].value >= 0_i64 && ops[3].value < ops[0].lanes.to_i64
+      return 0x2E000000_i64 | q_bit(ops[0]) | (ops[3].value << 11) | three_fields(ops)
+    end
+    if ops.size == 2
+      return lane_word(m, ops) || (m == "fmov" ? scalar_word(m, ops) : nil) || number_word(m, ops) || two_word(m, ops)
+    end
+    if ops[2].kind == A64Kind::Shift
+      return number_word(m, ops)
+    end
+    if ops[2].imm? || ops[2].kind == A64Kind::Decimal
+      zero = ops[2].value == 0_i64 ? vector_row(VECTOR_ZERO, m) : nil
+      if zero
+        size = size_field(zero.kind, ops[0])
+        return nil if size < 0_i64 || !same_shape?(ops[0], ops[1])
+        return zero.word | q_bit(ops[0]) | size | (ops[1].number << 5) | ops[0].number
+      end
+      return ops[2].imm? ? shift_number_word(m, ops) : nil
+    end
+    return three_word(m, ops) || widths_word(m, ops)
+  end
+  return nil unless ops.any? { |o| o.scalar? }
+  integer = double_word(m, ops)
+  return integer unless integer.nil?
+  if ops.size == 2 && (m == "movi" || (m == "fmov" && !ops[1].scalar? && !ops[1].gpr?))
+    # Zero is no number of the form; the register that holds it is.
+    if m == "fmov" && (ops[1].imm? || ops[1].kind == A64Kind::Decimal) && ops[1].value == 0_i64 && ops[0].scalar? && ops[0].bits >= 32 && ops[0].bits <= 64
+      return (ops[0].bits == 64 ? 0x9E6703E0_i64 : 0x1E2703E0_i64) | ops[0].number
+    end
+    return number_word(m, ops)
+  end
+  scalar_word(m, ops)
+end

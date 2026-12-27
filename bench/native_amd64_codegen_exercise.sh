@@ -1444,17 +1444,17 @@ prove_mutation "jump table: the density rule is not read, so every switch is a c
   '    unless plan.nil? || true
       lower_jump_table(i, plan.as(SwitchTable), keys)' \
   check_switch_forms
-prove_mutation "inline asm: every input reference is written as the first input's register" "$ENCODE" \
-  '      names << "%#{amd64_reg_name(reg(inst.uses[k]))}" # asm-operand-register' \
-  '      names << "%#{amd64_reg_name(reg(inst.uses[0]))}" # asm-operand-register' \
+prove_mutation "inline asm: every input reference is written as the first input's register" src/compiler/native/mir.iyi \
+  '        acc << (yield inst.uses[used].reg, @bits[k])' \
+  '        acc << (yield inst.uses[0].reg, @bits[k])' \
   check_asm_rt
 prove_mutation "inline asm: an input is not moved into the register its constraint names" "$ISEL" \
   '      move(pre_dst[k], vop(pre_src[k]), @mf.vreg_classes[pre_src[k]] == RegClass::Fpr) # asm-input-into-register' \
   '      move(pre_dst[k], vop(pre_src[k]), @mf.vreg_classes[pre_src[k]] == RegClass::Fpr) if false # asm-input-into-register' \
   check_x86_asm_explicit
 prove_mutation "inline asm: a narrow output is not normalised" "$ISEL" \
-  '      regs << (out_types[k].float? ? out_regs[k] : canon(out_regs[k], out_types[k])) # canon-asm-output' \
-  '      regs << out_regs[k] # canon-asm-output' \
+  '      regs << (t.float? ? v : canon(v, t)) # canon-asm-output' \
+  '      regs << v # canon-asm-output' \
   check_x86_narrow_asm
 prove_mutation "frame: a callee-saved register a template writes is not saved" src/compiler/native/frame.iyi \
   '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
@@ -1581,8 +1581,8 @@ prove_mutation "atomics: the success flag of a cmpxchg is read after the value f
     bind_result(i, [value, won])' \
   check_atomic
 prove_mutation "inline asm: a fixed operand register is chosen without reading the clobbers" "$ISEL" \
-  '      taken << att_any_register(name.as(String)) if name.is_a?(String)' \
-  '      taken << att_any_register(name.as(String)) if false' \
+  $'      taken << reg\n      taken << reg + 64 # a mark: the clobber is counted once' \
+  '      taken << reg + 64 # a mark: the clobber is counted once' \
   check_asm_rt
 LINK=src/compiler/native/link/elf_exe.iyi
 prove_mutation "linker: .bss starts on a 16-byte boundary whatever its sections ask for" "$LINK" \

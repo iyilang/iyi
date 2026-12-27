@@ -19,7 +19,7 @@ import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/amd64/opcodes::{XOp, amd64_op, amd64_reg_name, packed_plain, store_imm_value, store_imm_disp}
 import compiler/native/amd64/regs::{rsp, rbp}
 import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, shld_imm, shrd_imm, bswap, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
-import compiler/native/amd64/asm::{assemble_att}
+import compiler/native/amd64/asm::{assemble_att, att_name}
 
 # A rel32 field the encoder must write once the target block is placed.
 class BranchFixup
@@ -465,17 +465,7 @@ pub class FnEncoder
       refuse("an inline asm instruction carries no template")
       return
     end
-    names = [] of String
-    k = 0
-    while k < body.outputs
-      names << "%#{amd64_reg_name(reg(inst.defs[k]))}"
-      k = k + 1
-    end
-    k = 0
-    while k < body.inputs
-      names << "%#{amd64_reg_name(reg(inst.uses[k]))}" # asm-operand-register
-      k = k + 1
-    end
+    names = body.names(inst) { |r, bits| att_name(r, bits) } # asm-operand-register
     encoding = assemble_att(body.template, names)
     if msg = encoding.failure
       refuse(msg)
@@ -488,7 +478,7 @@ pub class FnEncoder
         refuse("the asm symbol #{r.name} is not in the module's symbol table")
         return
       end
-      @relocs << Reloc.new(base + r.offset, r.branch ? RelocKind::X86Branch32 : RelocKind::PcRel32, index, -4_i64)
+      @relocs << Reloc.new(base + r.offset, r.branch ? RelocKind::X86Branch32 : RelocKind::PcRel32, index, r.addend)
     end
     encoding.bytes.each do |b|
       @bytes << b

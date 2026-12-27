@@ -15624,7 +15624,7 @@ pub class MainVisitor < TypeNodeHost
           !inferred.nil? && inferred.exact_name == chosen.exact_name
         end
         unless one
-          refuse_call(node, node.name == "new" ? "not ported: an argument dispatch on constructors that infer different type variables" : "not ported: an argument dispatch on a class method that infers generic type variables: write them, as in `Box(Int32).of(1)`")
+          refuse_call(node, node.name == "new" ? "not ported: an argument dispatch on constructors that infer different type variables: test the type of the argument first, as in `y.is_a?(Int32) ? Box.new(y) : Box.new(y)`" : "not ported: an argument dispatch on a class method that infers generic type variables: write them, as in `Box(Int32).of(1)`")
           return false
         end
         @call_receivers[node] = chosen

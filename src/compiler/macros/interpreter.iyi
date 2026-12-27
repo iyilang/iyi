@@ -1572,10 +1572,15 @@ pub class MacroInterpreter
         fail_at(cl, "`TypeNode##{cl.name}` cannot be called in the top-level scope: instance vars are not yet initialized", size: 0)
         return Nop.new
       end
-      instead = case cl.name
-                when "superclass", "ancestors", "instance_vars", "type_vars"
+      facts = receiver.is_a?(TypeNode) ? receiver.facts : nil
+      instead = case
+                when cl.name == "type_vars"
+                  ": in a method of that type each of its parameters is named, as in `{{ T }}`"
+                when cl.name == "instance_vars" && !facts.nil? && facts.is_module == true
+                  ": a module's are the variables of each type that includes it, so ask it of `@type` in a method of one"
+                when cl.name == "superclass" || cl.name == "ancestors" || cl.name == "instance_vars"
                   ": ask it of `@type` in a method, whose macros are expanded when the program's types are known"
-                when "includers"
+                when cl.name == "includers"
                   ": a `macro included` in the module is expanded in each type that includes it, as `@type`"
                 end
       fail_at(cl, "macro method '#{class_name}##{cl.name}' is not ported#{instead}")

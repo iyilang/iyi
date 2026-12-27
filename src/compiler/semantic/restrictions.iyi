@@ -3,7 +3,7 @@ module compiler/semantic/restrictions
 import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Underscore, Union, Visibility}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorSites}
-import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, TypeParameterType, UnionMetaclassType, UnionType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
@@ -139,7 +139,8 @@ pub class ArgRestriction
             arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)
             arg = TypeLookup.new(ts.instances).type_argument(arg_node, arg) if arg.is_a?(Type)
             return arg if arg.is_a?(LookupError)
-            args << arg.as(Type)
+            # Held as its virtual type, as the same text outside a generic def is.
+            args << TypeQueries.virtual_type(arg.as(Type))
           end
           generic = base_type.as?(GenericClassType)
           if generic && generic.reference_storage && !generic.reference_storage_argument?(args[0])
@@ -222,9 +223,39 @@ pub class ArgRestriction
     meta = owner.devirtualize
     return nil unless meta.is_a?(MetaclassType)
     found = ArgRestriction.ancestor_instance(meta, generic, Set(UInt64).new)
-    holder = meta.as(MetaclassType).instance_type.devirtualize
-    return found if found.nil? || !holder.is_a?(GenericInstanceType)
-    TypeQueries.replace_type_parameters(found, holder.as(GenericInstanceType).type_vars).as?(GenericInstanceType)
+    found ? ArgRestriction.at_holder(found, meta).as?(GenericInstanceType) : nil
+  end
+
+  # *found*, a module's instance the class whose metaclass is *meta* extends, or one above it does, with the arguments of the
+  # class that wrote the `extend` put in: `T` of `class Base(T); extend Maker(T); end` is Array(Int32) for `Down(Int32)` of
+  # `class Down(T) < Base(Array(T))`.
+  def self.at_holder(found : Type, meta : MetaclassType) : Type
+    current : Type? = meta.instance_type.devirtualize
+    while current
+      if current.is_a?(GenericClassInstanceType)
+        return TypeQueries.replace_type_parameters(found, current.type_vars) if ArgRestriction.extends?(current.generic_type, found)
+        current = current.superclass
+      elsif current.is_a?(ClassType)
+        return found if ArgRestriction.extends?(current, found)
+        current = current.superclass
+      else
+        return found
+      end
+    end
+    found
+  end
+
+  # Whether *type* itself, no class above it, extends the module's instance *found*, or a module that includes it.
+  def self.extends?(type : Type, found : Type) : Bool
+    type.is_a?(ModuleType) && ArgRestriction.includes?(type.metaclass.parents, found)
+  end
+
+  def self.includes?(parents : Array(Type), found : Type) : Bool
+    parents.any? do |parent|
+      next true if parent.object_id == found.object_id
+      next ArgRestriction.includes?(parent.parents, found) if parent.is_a?(GenericModuleInstanceType)
+      parent.is_a?(NonGenericModuleType) && ArgRestriction.includes?(parent.parents, found)
+    end
   end
 
   # The instance of *generic* among *type* and its ancestors, a generic instance's parents read at its arguments.

@@ -1915,20 +1915,21 @@ require "./file"
   # Every block the allocator hands out, counted for std/budget. Built in only
   # when asked: without the flag no allocation pays for it.
   class IyiAllocations
-    @@count = Atomic(UInt64).new(0_u64)
-    @@bytes = Atomic(UInt64).new(0_u64)
+    # Plain words: a first value that is made would be made by the first allocation, which allocates.
+    @@count : UInt64 = 0_u64
+    @@bytes : UInt64 = 0_u64
 
     def self.record(size : UInt64) : Nil
-      @@count.add(1_u64)
-      @@bytes.add(size)
+      IyiAtomic.rmw(:add, pointerof(@@count), 1_u64, :sequentially_consistent, false)
+      IyiAtomic.rmw(:add, pointerof(@@bytes), size, :sequentially_consistent, false)
     end
 
     def self.count : UInt64
-      @@count.get
+      IyiAtomic.load(pointerof(@@count), :sequentially_consistent, false)
     end
 
     def self.bytes : UInt64
-      @@bytes.get
+      IyiAtomic.load(pointerof(@@bytes), :sequentially_consistent, false)
     end
   end
 {% end %}

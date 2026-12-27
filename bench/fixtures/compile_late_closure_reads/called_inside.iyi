@@ -1,0 +1,11 @@
+# The literal called at once makes one that is kept.
+def feed(rows : Array(String)) : String?
+  rows.shift?
+end
+
+rows = ["one", "three"]
+kept = [] of Proc(Nil)
+while row = feed(rows)
+  -> { kept << -> { puts row.size }; nil }.call
+end
+kept.each { |one| one.call }

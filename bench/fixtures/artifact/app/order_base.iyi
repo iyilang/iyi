@@ -1,0 +1,4 @@
+module app/order_base
+
+pub class Shape
+end

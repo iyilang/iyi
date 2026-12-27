@@ -653,6 +653,20 @@ def rewrite_block(fn : MFunction, block : MBlock, cache : Array(Int32), gprs : A
         next
       end
     end
+    # A fixed vector register and a spilled value do the same where an asm statement's operands hold every scratch register.
+    if copy && inst.fp && fprs.all? { |r| (blocked & (1_u64 << r)) != 0_u64 }
+      d = inst.defs[0]
+      s = inst.uses[0]
+      if d.kind == OperandKind::Physical && s.kind == OperandKind::Virtual && fn.vreg_home[s.reg] < 0 && fn.vreg_classes[s.reg] == RegClass::Fpr
+        acc << reload_inst(fn, s.reg, d.reg) # fixed-vector-reload
+        next
+      end
+      if s.kind == OperandKind::Physical && d.kind == OperandKind::Virtual && fn.vreg_home[d.reg] < 0 && fn.vreg_classes[d.reg] == RegClass::Fpr && !fn.vreg_rematerializable[d.reg]
+        fprs.each { |r| cache[r] = -1 if cache[r] == d.reg }
+        acc << slot_access(fn, false, s.reg, d.reg)
+        next
+      end
+    end
     # A copy between a spilled value and one in a register moves it between the slot and the register itself, with no
     # scratch register in between.
     if copy && inst.size == 64 && !inst.fp

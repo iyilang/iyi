@@ -21,7 +21,7 @@ sem_bodies_class_method_constant.iyi	prelude	15	15	4	4
 sem_bodies_class_self_return.iyi	bare	8	8	12	3
 sem_bodies_class_var_initializer.iyi	bare	18	18	6	6
 sem_bodies_const_owner.iyi	bare	16	16	12	3
-sem_bodies_dead_return_tail.iyi	bare	3	3	10	8
+sem_bodies_dead_return_tail.iyi	bare	3	3	10	10
 sem_bodies_declared_block.iyi	bare	18	15	1	1
 sem_bodies_defaults.iyi	bare	3	3	2	1
 sem_bodies_defer.iyi	prelude	92	40	5	5
@@ -62,7 +62,8 @@ sem_bodies_jumps.iyi	bare	20	20	10	10
 sem_bodies_libcall.iyi	bare	17	15	0	0
 sem_bodies_macro_annotations.iyi	bare	12	12	2	2
 sem_bodies_macro_bindings.iyi	bare	44	44	38	14
-sem_bodies_macro_empty.iyi	bare	18	18	8	8
+# 8 before 19c0f23bc3: a macro that writes nothing is an empty node in the port, where hosted's tree still shows the macro; type and output are the same.
+sem_bodies_macro_empty.iyi	bare	18	18	8	7
 sem_bodies_macro_enum_facts.iyi	bare	6	6	1	0
 sem_bodies_macro_ivars.iyi	bare	11	11	18	7
 sem_bodies_macro_uninitialized.iyi	prelude	5	5	4	1

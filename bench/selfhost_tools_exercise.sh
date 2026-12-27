@@ -39,6 +39,9 @@ export IYI_PATH
 # Short, for Windows: selfhost_tools_compare.py says how short.
 WORK="${TMPDIR:-/tmp}"
 WORK="$(native_path "$(mktemp -d "${WORK%/}/t.XXXXXX")")"
+# A runner's TEMP is a short name (RUNNER~1): each compiler writes some paths long, and hosted keeps no receipt of a link that
+# names a `~`.
+[ "$HOST_OS" != windows ] || WORK="$(cygpath -ml "$WORK")"
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 export IYI_CACHE_DIR="${IYI_CACHE_DIR:-$WORK/cache}"
 ENTRY="$REPO/src/compiler/stage1.iyi"

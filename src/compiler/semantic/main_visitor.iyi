@@ -725,28 +725,19 @@ class InnerWrites < Visitor
 end
 
 # Tells each list of a def whether it is plain: DeclaredWrites finds no declaration with a value in it, and no macro that could
-# write one where the list is typed. And which variables it names. One a macro writes is no matter: no hint names a place in an
-# expansion (ClosuredHints.key).
+# write one where the list is typed. And whether a macro stands in it at all.
 class PlainLists < Visitor
-  EVERY_NAME = 0xFFFF_FFFF_FFFF_FFFF_u64
-
   @kept : Int32 = 0
-  @bits : UInt64 = 0_u64
+  @macros : Int32 = 0
 
   def visit_any(node : ASTNode) : Bool
     if node.is_a?(Expressions)
       before = @kept
-      around = @bits
-      @bits = 0_u64
+      macros = @macros
       node.expressions.each { |statement| statement.accept(self) }
       node.plain = @kept == before
-      node.var_bits = @bits
-      @bits = @bits | around
+      node.no_macro = @macros == macros
       return false
-    end
-    if node.is_a?(Var)
-      @bits = @bits | LocalTable.name_bit(node.name)
-      return true
     end
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
@@ -757,7 +748,7 @@ class PlainLists < Visitor
       @kept += 1 if node.var.is_a?(Var) && node.value
     elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || (node.is_a?(Call) && node.expanded)
       @kept += 1
-      @bits = EVERY_NAME
+      @macros += 1
     end
     true
   end
@@ -5927,7 +5918,7 @@ pub class MainVisitor < TypeNodeHost
   # The union a hinted read of a mutably closured variable takes, its flow type joined to it; nil when not hinted.
   def closured_read(node : Var, flow : Type?, cleanup : Bool) : Type?
     hints = ClosuredHints.active
-    return nil if hints.empty? || !hints.names?(node.name)
+    return nil if hints.empty?
     if key = ClosuredHints.key(node, node.name)
       # A read inside a `defer` cleanup's proc is hinted by its own key, the scope's inline copy of the cleanup by the
       # plain one (ClosuredHints.cleanup_key).
@@ -5940,7 +5931,7 @@ pub class MainVisitor < TypeNodeHost
   # A hinted assignment's value joins the variable's union; the union its entry takes when hosted binds that entry.
   def closured_assign(target : Var, value : Type) : Type?
     hints = ClosuredHints.active
-    return nil if hints.empty? || value.is_a?(NoReturnType) || !hints.names?(target.name)
+    return nil if hints.empty? || value.is_a?(NoReturnType)
     if key = ClosuredHints.key(target, target.name)
       return hints.assign_type(key, value, @program, typing_def, param_type?(target.name))
     end
@@ -7499,7 +7490,7 @@ pub class MainVisitor < TypeNodeHost
     # The statements are the written def's, unless a macro stands in it (PlainLists), and so are the parameters but where the
     # call's defaults were expanded.
     source : Def? = nil
-    if d && from == 0 && node.var_bits != PlainLists::EVERY_NAME && (written = d.origin) && written.args.size == d.args.size
+    if d && from == 0 && node.no_macro && (written = d.origin) && written.args.size == d.args.size
       same = true
       d.args.each_with_index { |arg, k| same = false unless written.args[k].name == arg.name }
       source = written if same
@@ -7535,7 +7526,7 @@ pub class MainVisitor < TypeNodeHost
 
   def closured_settle_index(node : Expressions, from : Int32) : Int32
     hints = ClosuredHints.active
-    return -1 if hints.empty? || hints.none_named?(node.var_bits)
+    return -1 if hints.empty?
     if cached = @closured_settle_from[node]?
       return cached
     end
@@ -19413,12 +19404,9 @@ class ClosuredHintScan < Visitor
       node.as(ProcLiteral).def.body.accept(self)
       return false
     end
-    if node.is_a?(Expressions)
-      return false if @hints.none_named?(node.var_bits)
-      @lists << node
-    end
-    if node.is_a?(Var) && @hints.names?(node.name)
-      name = node.name
+    @lists << node if node.is_a?(Expressions)
+    if node.is_a?(Var)
+      name = node.as(Var).name
       if key = ClosuredHints.key(node, name)
         @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, false)) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, true)) || @hints.assigns.has_key?(key) || @hints.pointers.has_key?(key)
       end

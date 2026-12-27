@@ -2189,8 +2189,8 @@ pub class Expressions < ASTNode
   getter code_of : String? = nil
   # Nothing in the list declares a local with a value, and no macro is written in it (semantic PlainLists): a clone has it too.
   property plain : Bool = false
-  # A bit for each variable named in it (LocalTable.name_bit), told with *plain*; every bit where it was not.
-  property var_bits : UInt64 = 0xFFFF_FFFF_FFFF_FFFF_u64
+  # No macro stands in it, told with *plain*; false where it was not.
+  property no_macro : Bool = false
 
   def initialize(@expressions : Array(ASTNode) = [] of ASTNode, @keyword : Keyword = Keyword::None)
   end
@@ -2251,7 +2251,7 @@ pub class Expressions < ASTNode
       copy.code_of = file
     end
     copy.plain = @plain
-    copy.var_bits = @var_bits
+    copy.no_macro = @no_macro
     copy
   end
 

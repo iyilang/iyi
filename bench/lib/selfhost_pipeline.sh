@@ -8072,23 +8072,15 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '    table = metaclass ? reach.class_speakers : reach.speakers' \
     '    table = reach.speakers' \
     -- prelude_mutation pipeline_virtual_speakers || status=1
-  # A def says once which of its lists declare a local and which variables they name (PlainLists).
+  # A def says once which of its lists declare a local (PlainLists).
   prove_mutation "a list that declares a local with a value is plain" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      @kept += 1 if node.var.is_a?(Var) && node.value' \
     '      nil' \
     -- prelude_mutation pipeline_declared_lists || status=1
   prove_mutation "a list with a macro that declares a local is plain" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'      @kept += 1\n      @bits = EVERY_NAME' \
-    '      @bits = EVERY_NAME' \
+    $'      @kept += 1\n      @macros += 1' \
+    '      @macros += 1' \
     -- prelude_mutation pipeline_declared_lists || status=1
-  prove_mutation "a list names no variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      node.var_bits = @bits' \
-    '      node.var_bits = 0_u64' \
-    -- prelude_mutation pipeline_closure_defer_narrow || status=1
-  prove_mutation "the names of hinted assignments are gathered once" "$REPO/src/compiler/semantic/closured_hints.iyi" \
-    '    if @assigns.size != @named_assigns' \
-    '    if @named_assigns == 0 && @assigns.size != 0' \
-    -- prelude_mutation pipeline_closure_defer_narrow || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
   status=1

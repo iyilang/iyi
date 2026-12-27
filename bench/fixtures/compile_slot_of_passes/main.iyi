@@ -59,3 +59,40 @@ def run(k : Int32)
 end
 
 puts run(1), run(2)
+
+# A kept block taken as it was typed gives its own locals their types again.
+def kept(&b : ->) : Nil
+  b.call
+end
+
+def twice(&)
+  [1, 2].each { |x| yield x }
+end
+
+def kept_slots : Nil
+  s : Int32 | String = 1
+  kept do
+    p = 'c'
+    m = 0
+    while m < 2
+      m += 1
+      p = 1
+      n = 0
+      while n < 2
+        n += 1
+        twice { |e| puts p.inspect }
+        p = "z"
+      end
+    end
+    nil
+  end
+  s = "s"
+end
+
+def around_kept : Nil
+  t : Int32 | String = 1
+  kept_slots
+  t = "s"
+end
+
+around_kept

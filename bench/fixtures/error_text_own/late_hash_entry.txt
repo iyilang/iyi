@@ -1,0 +1,13 @@
+Showing last frame. Use --error-trace for full trace.
+
+In late_hash_entry.iyi:5:1
+
+ 5 | def run(list : Array(String)) : Nil
+     ^--
+Error: expected argument #2 to 'Hash(String, Proc(Int32, (Int32 | String)))#[]=' to be Proc(Int32, (Int32 | String)), not Proc(Int32, String)
+
+x can be nil here: the closure reads it when it runs, and it is assigned again after the closure is made. Make the closure in a def that takes `x`, which nothing assigns again there. A copy (`value = x`) before the closure does too, but not in a `while` or `until`: its turns share one `value`, and every closure would read the last one's. In a `loop do` each turn has its own
+
+Overloads are:
+ - Hash(K, V)#[]=(key : K, value : V)
+status 1

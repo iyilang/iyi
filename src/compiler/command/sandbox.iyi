@@ -1,0 +1,80 @@
+# `iyi run --sandbox`: a program built for wasm32-wasi and run by wasmtime with nothing handed to it, so that it can
+# compute and print and nothing else (SPEC III.12, hosted command/sandbox.cr).
+#
+# This compiler writes the finished module itself. Only a program with C of its own needs wasi-sdk's clang, and its build
+# says so (native/link/wasi_link.iyi). A sandbox that fell back to a native program would be a lie with a flag on it:
+# without wasmtime there is no run.
+
+module compiler/command/sandbox
+
+import compiler/command/endings::{Endings}
+import compiler/foundation/output_files::{OutputFiles}
+import compiler/loader::{IyiPath}
+import compiler/macros/runner::{macro_cache_root}
+import std/dir::{Dir}
+import std/file::{File}
+import std/process::{ChildProcess, Process, ProcessError, ProcessResult}
+
+pub class SandboxCommand
+  WASMTIME = {{ flag?(:win32) ? "wasmtime.exe" : "wasmtime" }}
+
+  # Builds *file* and runs it with *arguments*; the exit code is the build's when it fails, and then the program's.
+  def self.run(file : String, arguments : Array(String)) : Int32
+    wasmtime = SandboxCommand.wasmtime
+    return fail(NO_WASMTIME) if wasmtime.nil?
+    unless File.file?(wasmtime)
+      return fail("run --sandbox: IYI_WASMTIME is #{wasmtime}, and there is no file there. Point it at wasmtime, or unset it")
+    end
+    compiler = Process.executable
+    return fail("run --sandbox: this program's own file is not found, and it builds the program") if compiler.nil?
+
+    directory = macro_cache_root || Dir.tempdir
+    program = File.join(directory, "iyi-run-#{File.basename(file)}-#{Process.pid}.wasm")
+    OutputFiles.sweep(directory, "iyi-run-")
+    OutputFiles.remove(program)
+    defer OutputFiles.remove(program)
+    built = Process.run(compiler, ["build", "--target", "wasm32-wasi", "-o", program, file], env: {"IYI_DISABLE_BUILD_RECORD" => "1"})
+    return fail(built.message) if built.is_a?(ProcessError)
+    return fail("the build was cancelled") unless built.is_a?(ProcessResult)
+    unless built.success?
+      STDERR.print built.stderr
+      return built.exit_code
+    end
+
+    # wasmtime's defaults, untouched: no directory opened for the program and nothing of the environment. That absence is
+    # the sandbox.
+    command = [program]
+    unless arguments.empty?
+      command << "--"
+      command.concat(arguments)
+    end
+    Endings.share
+    child = Process.spawn(wasmtime, command)
+    return fail(child.message) if child.is_a?(ProcessError)
+    ended = child.is_a?(ChildProcess) ? Endings.of(child) : nil
+    ended ? ended.exit_code : fail("the program was cancelled")
+  end
+
+  NO_WASMTIME = "run --sandbox needs wasmtime: set IYI_WASMTIME or install it (https://wasmtime.dev) on PATH"
+
+  # The wasmtime IYI_WASMTIME names, there or not, else the one on PATH or where its installer puts it; nil for none.
+  def self.wasmtime : String?
+    if named = Program.env("IYI_WASMTIME")
+      return named
+    end
+    (Program.env("PATH") || "").split(IyiPath::PATH_DELIMITER).each do |entry|
+      next if entry.empty?
+      path = File.join(entry, WASMTIME)
+      return path if File.file?(path)
+    end
+    home = Program.env({{ flag?(:win32) ? "USERPROFILE" : "HOME" }})
+    return nil if home.nil?
+    path = File.join("#{home}/.wasmtime/bin", WASMTIME)
+    File.file?(path) ? path : nil
+  end
+
+  private def self.fail(message : String) : Int32
+    STDERR.puts "Error: #{message}"
+    1
+  end
+end

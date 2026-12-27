@@ -21,6 +21,7 @@ import compiler/command/mcp::{McpServer}
 import compiler/command/mod_commands::{ModCommands}
 import compiler/command/receipts::{TestRecord}
 import compiler/command/release::{ReleaseCommand}
+import compiler/command/sandbox::{SandboxCommand}
 import compiler/command/source_tools::{FlagsTool}
 import compiler/command/tool_commands::{ToolCommands}
 import compiler/artifact/write::{ArtifactWriter}
@@ -113,8 +114,9 @@ pub class CommandExecutor
     if command == "check" && (affected = options["affected"]?)
       return AffectedCheck.new(affected.split('\n'), Analysis.search_path(config_path).entries).run(options["json"]? == "true")
     end
-    if command == "run" && options.has_key?("sandbox")
-      return HostedCompiler.take_over(LeftToHosted.new("run a program in a sandbox (`run --sandbox`)"))
+    if command == "run" && (sandboxed = options["sandbox"]?)
+      arguments = options["sandbox_arguments"]?
+      return SandboxCommand.run(sandboxed, arguments ? arguments.split('\0') : [] of String)
     end
     if opts = result.compiler_options
       return build(opts, config_path) if command == "build"

@@ -26,6 +26,10 @@ differs@windows	read-only: a directory
 # Windows: the port says of IYI_CACHE_DIR what cannot be, hosted of a file there; and of a program that runs, its name and no more
 differs@windows	read-only: a cache below it
 differs@windows	busy: clean while a program runs
+# An administrator writes in a directory that may only be read, with either compiler
+same@windows-admin	read-only: a directory
+same@windows-admin	read-only: the cache
+same@windows-admin	read-only: a cache below it
 # Windows: CON.exe is a name as any other on Windows 11
 differs@windows	spelled: build -o CON hello.iyi
 # Windows: hosted ends a source that is typed with 259

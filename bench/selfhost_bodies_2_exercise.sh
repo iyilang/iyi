@@ -86,7 +86,7 @@ body_prove prove_mutation "a generic union member retains its arguments" "$REPO/
       member = ArgRestriction.lookup_bound(ts, scope, member_node, owner, self_type)" -- generic_union_matches_hosted || status=1
 type_lookup_at_expected || status=1
 body_prove prove_mutation "written class types are virtualized" "$MAIN_VISITOR" \
-  "      return TypeQueries.virtual_type(quiet)" \
+  "      return TypeQueries.virtual_type(@program.remove_alias_if_simple(quiet))" \
   "      return quiet" -- type_lookup_at_expected || status=1
 body_prove prove_mutation "a call types its receiver before its arguments" "$MAIN_VISITOR" \
   "    if obj = node.obj

@@ -104,6 +104,7 @@ pub class DebugSections
   getter str : SectionWriter = SectionWriter.new
   getter info : SectionWriter = SectionWriter.new
   getter ranges : SectionWriter = SectionWriter.new
+  getter spans : SectionWriter = SectionWriter.new # `.debug_aranges`, of a linked program: lldb finds a unit by nothing else
   @strings = Hash(String, Int64).new
   # The unit's types: where each one's entry is in the unit, and the references to them still to be filled in.
   @type_places = [] of Int64
@@ -224,6 +225,17 @@ pub class DebugSections
     end_children
     @references.each { |at, number| patch32(@info, at, @type_places[number]) }
     patch32(@info, @unit_at, @info.offset - @unit_at - 4_i64)
+    add_span(starts[first], finish - starts[first]) if addresses
+  end
+
+  # The addresses the unit's code has.
+  private def add_span(start : Int64, size : Int64) : Nil
+    @spans.put_le(44_i64, 4) # length
+    @spans.put_le(2_i64, 2)  # version
+    @spans.put_le(@unit_at, 4)
+    @spans.put_le(8_i64, 1) # address size
+    @spans.put_le(0_i64, 5) # segment size, and up to a multiple of 16
+    [start, size, 0_i64, 0_i64].each { |value| @spans.put_le(value, 8) }
   end
 
   # ---- the types ----
@@ -459,7 +471,7 @@ pub def macho_debug_file(sections : DebugSections, executable : Bytes) : Bytes
     kept << {at, size} if command == 0x19_i64 || command == 0x1b_i64 # LC_UUID
     at += size
   end
-  placed = [{"__debug_line", sections.line}, {"__debug_abbrev", sections.abbrev}, {"__debug_str", sections.str}, {"__debug_info", sections.info}, {"__debug_ranges", sections.ranges}]
+  placed = [{"__debug_line", sections.line}, {"__debug_abbrev", sections.abbrev}, {"__debug_str", sections.str}, {"__debug_info", sections.info}, {"__debug_ranges", sections.ranges}, {"__debug_aranges", sections.spans}]
   own = 72_i64 + 80_i64 * placed.size.to_i64
   commands = kept.sum { |command| command[1] } + own
   total = placed.sum { |section| section[1].offset }

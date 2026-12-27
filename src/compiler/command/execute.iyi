@@ -452,7 +452,11 @@ pub class CommandExecutor
   def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil) : Int32
     compiler = Analysis.compiler(opts, output, config_path)
     return fail(compiler) if compiler.is_a?(String)
-    build_program(compiler, opts, output)
+    status = build_program(compiler, opts, output)
+    if status == 0 && opts.debug == "all" && !opts.no_codegen && !opts.cross_compile && Analysis.target(opts).as(Target).darwin?
+      bundle_debug_file(output)
+    end
+    status
   end
 
   private def self.build_program(compiler : Compiler, opts : CompilerOptions, output : String) : Int32
@@ -475,6 +479,19 @@ pub class CommandExecutor
       return fail("the build did not replace #{output} with a new executable")
     end
     report_warnings(opts)
+  end
+
+  # lldb looks for what describes a program in a bundle beside it, `<program>.dSYM`: a link in it stands for the `.dwarf` the
+  # backtraces read too.
+  private def self.bundle_debug_file(program : String) : Nil
+    {% unless flag?(:win32) %}
+      name = File.basename(program)
+      dir = "#{program}.dSYM/Contents/Resources/DWARF"
+      return if File.symlink?("#{dir}/#{name}") || File.file?("#{program}.dSYM")
+      Dir.mkdir_p(dir)
+      File.delete?("#{dir}/#{name}")
+      File.symlink("../../../../#{name}.dwarf", "#{dir}/#{name}")
+    {% end %}
   end
 
   # The command that links *object*, a cross-compiled program's, where its target's linker is (hosted Compiler#linker_command).

@@ -46,7 +46,7 @@ IYI_PACKAGE     := iyi-$(IYI_VERSION)-windows-x86_64
 IYI_PACKAGE_DIR := $(O)\$(IYI_PACKAGE)
 
 LIBRARY_SOURCES  := $(shell dir src\iyi src\std /B /S /A-D)
-COMPILER_SOURCES := $(shell dir src\compiler\*.iyi src\compiler\*.ir /B /S /A-D) src\IYI_VERSION
+COMPILER_SOURCES := $(shell dir src\compiler\*.iyi src\compiler\*.ir src\compiler\command\guide\*.md /B /S /A-D) src\IYI_VERSION
 
 export THREADS := $(threads)
 

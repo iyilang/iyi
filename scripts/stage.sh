@@ -51,7 +51,7 @@ library=$(native "$root/src")
 optimised=--release
 if [ "${4:-}" = seed ]; then
   mkdir -p "$place/tree/src"
-  (cd src && find iyi std compiler -type f \( -name '*.iyi' -o -name '*.ir' \) | tar -cf - -T -) | tar -xf - -C "$place/tree/src"
+  (cd src && find iyi std compiler -type f \( -name '*.iyi' -o -name '*.ir' -o -path '*/guide/*.md' \) | tar -cf - -T -) | tar -xf - -C "$place/tree/src"
   cd "$place/tree"
   awk '$1 == "unknown" { print $2 }' "$root/seed.lock" | sed 's/[()]/\\&/g' | while IFS= read -r annotation; do
     grep -rlE "@\[$annotation(\(|\])" src/iyi src/std | while IFS= read -r file; do

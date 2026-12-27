@@ -42,7 +42,7 @@ IYI_VERSION := $(shell cat src/IYI_VERSION)
 IYI_PACKAGE := iyi-$(IYI_VERSION)-$(shell uname -s | tr A-Z a-z)-$(shell uname -m)
 
 LIBRARY_SOURCES  := $(shell find src/iyi src/std -type f)
-COMPILER_SOURCES := $(shell find src/compiler -name '*.iyi' -o -name '*.ir') src/IYI_VERSION
+COMPILER_SOURCES := $(shell find src/compiler -name '*.iyi' -o -name '*.ir') $(wildcard src/compiler/command/guide/*.md) src/IYI_VERSION
 
 export THREADS := $(threads)
 

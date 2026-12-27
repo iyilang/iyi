@@ -135,6 +135,7 @@ class Isel
     @leaves = [] of Array(Int32)
     @index = FunctionInts.new(own)
     @uses = FunctionInts.new(own)
+    @zero_loaded = FunctionInts.new(own)
     @mem_uses = FunctionInts.new(own)
     @held = HeldAddresses.new(@fn, own)
     @unindexed = FunctionMap(Bool).new(own)
@@ -795,6 +796,8 @@ class Isel
           plan_mul_add(i, block)
         elsif i.op == Op::Select
           plan_select(i, block)
+        elsif i.op == Op::ZExt
+          plan_zero_load(i)
         end
       end
       block = block + 1
@@ -1483,13 +1486,24 @@ class Isel
         end
         m.size = mem_bits(lt)
         m.fp = lt.float? || lt.vector?
-        m.signed = lt.int? && lt.bits > 1
+        m.signed = lt.int? && lt.bits > 1 && !@zero_loaded.has_key?(i)
         m.defs << vop(d)
         emit(m)
         regs << d
       end
     end
     bind_result(i, regs)
+  end
+
+  # A byte or half-word loaded for a zero extension alone is loaded zero-extended (`ldrb`, `ldrh`), and is that extension:
+  # `to_unsafe[i].to_i32` was `ldrsb`, `ubfx` and `sxtw`.
+  def plan_zero_load(widening : Inst) : Nil
+    value = widening.args[0]
+    return unless value.is_a?(Inst) && widening.type.int? && widening.type.bits <= 64
+    load = value.as(Inst)
+    return unless load.op == Op::Load && load.type.int? && (load.type.bits == 8 || load.type.bits == 16)
+    return if widening.type.bits <= load.type.bits || acquire_on_load?(load.aux.as(MemAux).ordering) || (@uses[value]? || 0) != 1
+    @zero_loaded[value] = 1
   end
 
   def lower_store(i : Inst) : Nil
@@ -2433,8 +2447,11 @@ class Isel
     end
     if op == Op::Trunc
       bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || canonical_already?(i.args[0], t) ? src : canon(src, t)]) # trunc-keeps
+    elsif op == Op::ZExt && @zero_loaded.has_key?(i.args[0])
+      bind_result(i, [src])
     elsif op == Op::ZExt
-      bind_result(i, [canon(zext(src, src_type), t)])
+      # Zero-extended into a wider type, the value is already that type's canonical form.
+      bind_result(i, [t.int? && src_type.int? && t.bits > src_type.bits ? zext(src, src_type) : canon(zext(src, src_type), t)])
     elsif op == Op::SExt
       bind_result(i, [canon(sext64(src, src_type), t)])
     elsif op == Op::PtrToInt

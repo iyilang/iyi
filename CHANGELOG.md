@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **A proc whose result is a large struct can be held as `-> Nil`.** A proc
+  that answers a struct of more than 128 bytes writes it to memory its caller
+  gives. Held as a proc of no result, as in an `Array(-> Nil)`, a property or
+  a union, its caller gave none, and the program crashed or changed memory of
+  its own. The hosted compiler still does.
 - **Array appends in a loop are faster on Apple processors.** On AArch64 a
   lone callee-saved general register is now saved and restored as a pair with
   `xzr`. With `str` and `ldr`, the append function ran up to 1.6 times as long

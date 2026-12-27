@@ -98,7 +98,11 @@ pub class LspServer
         0
       end
       g.spawn do
-        while body = Wire.read(STDIN)
+        while true
+          # The wait for the next message is laid over zeroes too (serve): the programs of the buffers come and go while it lasts.
+          clear_dead_stack
+          body = Wire.read(STDIN)
+          break if body.nil?
           arrivals.send(Arrival.new(Arrival::FRAME, body))
         end
         arrivals.send(Arrival.new(Arrival::END, ""))

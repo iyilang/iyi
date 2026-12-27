@@ -11,17 +11,19 @@ import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/macros/strings::{MacroStrings}
 import compiler/semantic/arrival_hints::{ArrivalHints}
-import compiler/semantic/closured_hints::{ClosuredHints}
-import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, VariableTypeHint}
+import compiler/semantic/closured_hints::{ClosuredHints, LateHeld}
+import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, ValueHint, VariableTypeHint}
 import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal}
-import compiler/semantic/match::{CallMatch}
+import compiler/semantic/match::{CallMatch, CallSignature}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
 import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?}
-import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, DoubleSplat, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, Splat, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
-import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, NamedTupleInstanceType, TupleInstanceType, TypeQueries, VirtualType}
+import compiler/semantic/type_nodes::{type_node_system}
+import compiler/syntax/ast::{ArrayLiteral, Assign, ASTNode, Call, Cast, CharLiteral, Def, DoubleSplat, Expressions, Extend, If, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, ProcLiteral, Return, Splat, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Union, Unless, Var, Visibility}
+import compiler/syntax/visitor::{Visitor}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, NamedArgumentType, NamedTupleInstanceType, TupleInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
 
 # What is told below the sentence on a constant nothing has. It asks the declarations alone, so a program refused before its
@@ -197,6 +199,50 @@ class ConstantHints
   end
 end
 
+# What the `return`s of a proc's body give, but those of the procs and defs in it.
+class ReturnedValues < Visitor
+  getter values : Array(ASTNode) = [] of ASTNode
+
+  def visit(node : Return) : Bool
+    if value = node.exp
+      @values << value
+    end
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    false
+  end
+end
+
+# The values a body assigns to the local *name*.
+class AssignedValues < Visitor
+  getter values : Array(ASTNode) = [] of ASTNode
+
+  def initialize(@name : String)
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    @values << node.value if target.is_a?(Var) && target.name == @name
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  # A proc's locals are its def's, and its own too.
+  def visit(node : ProcLiteral) : Bool
+    node.def.body.accept(self)
+    false
+  end
+end
+
 pub class ErrorReport
   # The names every value answers that are on no type's list of defs.
   PSEUDO_METHODS = ["is_a?", "nil?", "responds_to?", "as", "as?", "or_panic", "or"]
@@ -204,10 +250,15 @@ pub class ErrorReport
   @visitor : MainVisitor
   @program : SemanticProgram
   @constants : ConstantHints
+  # The body the refusal being told stands in.
+  @body : ASTNode
+  # The variables `answers` went through there.
+  @followed : Array(String) = [] of String
 
   # *root* is the program's own code; *traced* is whether the errors are written with their full trace.
   def initialize(@visitor : MainVisitor, @program : SemanticProgram, @root : ASTNode, @traced : Bool)
     @constants = ConstantHints.new(@program)
+    @body = @root
   end
 
   # The frames of the sentence *message*, which typing raised, put off or kept: those of the refusal it is (the string
@@ -349,8 +400,11 @@ pub class ErrorReport
 
   def refusal_frame(refusal : Refusal) : ErrorFrame
     node = refusal.node
+    call_frame = refusal.call_frame
+    @body = call_frame ? call_frame.definition.body : @root
+    @followed.clear
     if site = ErrorSites.exactly(refusal.reason)
-      frame = ErrorFrame.new(told(refusal.reason, site.hint), site.location, site.size)
+      frame = ErrorFrame.new(told(refusal.reason, site.hint) + late_value(refusal, site.hint), site.location, site.size)
       frame.edit = site.edit
       if (cause = site.hint) && cause.is_a?(NilReasonHint)
         reason = cause.as(NilReasonHint)
@@ -367,7 +421,7 @@ pub class ErrorReport
       frame = calling(frame, node, node.as(Call).name, node.as(Call).args) if node.is_a?(Call) && refusal.reason.starts_with?("undefined constant ") && about.object_id != node.object_id
       frame = ErrorReport.in_macro(frame, site, node)
     else
-      frame = ErrorFrame.new(refusal.reason, ErrorSites.place(node), ErrorSites.name_size(node))
+      frame = ErrorFrame.new(refusal.reason + late_value(refusal, nil), ErrorSites.place(node), ErrorSites.name_size(node))
     end
     frame = called(frame, refusal.call_frame)
     refusal.probe ? frame : ErrorReport.in_expansions(frame)
@@ -514,7 +568,9 @@ pub class ErrorReport
         text = "#{text}\n\nOverloads are:"
       end
     else
-      if actual = hint.actual
+      if read = late_argument(hint)
+        text = "#{text}\n\n#{late_sentence(read)}"
+      elsif actual = hint.actual
         argument_hints(hint, actual).each { |below| text = "#{text}\n\n#{below}" }
       end
       text = "#{text}\n\nOverloads are:"
@@ -524,6 +580,213 @@ pub class ErrorReport
       text = "#{text}\n - #{@visitor.format_overload_signature(hint.owner, definition, types)}" unless definition.abstract
     end
     text + hint.missing
+  end
+
+  # -- a variable a closure reads late ------------------------------------------------------------------------------------
+  #
+  # A closure's read of a variable has the type of everything assigned after the closure is made too (ClosureFrame's
+  # record_late), so a value that fits in the code around the closure may not fit in it. Below such an error stands why, when
+  # it is the reason: with what the variable held where the closure was made, the value would fit.
+
+  private def late_sentence(node : Var) : String
+    name = node.name
+    held = ClosuredHints.late_held?(node)
+    type = @visitor.type_of?(node)
+    added = held && type ? members(type).reject { |member| held.members.includes?(member) } : [] of String
+    now = type.nil? || added == ["Nil"] ? "can be nil" : "is #{type}"
+    "#{name} #{now} here: the closure reads it when it runs, and it is assigned again after the closure is made. Make the closure in a def that takes `#{name}`, which nothing assigns again there. A copy (`value = #{name}`) before the closure does too, but not in a `while` or `until`: its turns share one `value`, and every closure would read the last one's. In a `loop do` each turn has its own"
+  end
+
+  private def members(type : Type) : Array(String)
+    type.is_a?(UnionType) ? type.as(UnionType).union_types.map { |member| member.to_s } : [type.to_s]
+  end
+
+  # Whether the read *node* has the member *name* of its type only for what is assigned after the closure is made.
+  private def late_member?(node : Var, name : String) : Bool
+    held = ClosuredHints.late_held?(node)
+    held ? !held.members.includes?(name) : false
+  end
+
+  # The type the late read *node* would have with what the variable held where the closure was made.
+  private def held_type(node : Var) : Type?
+    held = ClosuredHints.late_held?(node)
+    type = @visitor.type_of?(node)
+    return nil if held.nil? || !type.is_a?(UnionType)
+    found : Type? = nil
+    type.as(UnionType).union_types.each do |member|
+      next unless held.members.includes?(member.to_s)
+      found = found ? @program.type_merge(found, member) : member
+    end
+    found
+  end
+
+  # The late read a call no overload takes fails for.
+  private def late_argument(hint : OverloadsHint) : Var?
+    if argument = hint.argument
+      argument = argument.value if argument.is_a?(NamedArgument)
+      if argument.is_a?(Var) && (held = held_type(argument))
+        return argument if hint.expected.any? { |type| held.subtype_of?(type) }
+      end
+      actual = hint.actual
+      return actual ? late_part(answers(argument), actual.to_s, hint.expected.map { |type| type.to_s }) : nil
+    end
+    named = hint.call.named_args
+    read : Var? = nil
+    types = [] of Type
+    hint.arguments.each do |given|
+      type = @visitor.type_of?(given)
+      if given.is_a?(Var) && (held = held_type(given))
+        read ||= given
+        type = held
+      end
+      return nil if type.nil?
+      types << type
+    end
+    names : Array(NamedArgumentType)? = nil
+    if named
+      names = [] of NamedArgumentType
+      named.each do |entry|
+        given = entry.value
+        type = @visitor.type_of?(given)
+        if given.is_a?(Var) && (held = held_type(given))
+          read ||= given
+          type = held
+        end
+        return nil if type.nil?
+        names << NamedArgumentType.new(entry.name, type)
+      end
+    end
+    return nil if read.nil?
+    signature = CallSignature.new(hint.name, types, names, !hint.call.block.nil?)
+    taken = hint.defs.any? { |definition| takes?(signature, definition, hint.owner) }
+    taken ? read : nil
+  end
+
+  private def takes?(signature : CallSignature, definition : Def, owner : Type) : Bool
+    defining = @program.written_owner(definition)
+    return false if defining.nil?
+    imports = @program.current_imports
+    import_defs = @program.current_import_defs
+    @visitor.enter_file_scope(definition)
+    attempt = CallMatch.attempt(type_node_system(@program), signature, definition, owner, defining)
+    @program.current_imports = imports
+    @program.current_import_defs = import_defs
+    !attempt.match.nil?
+  end
+
+  # What stands below *refusal*, a value of another type than the one written for it.
+  private def late_value(refusal : Refusal, hint : ErrorHint?) : String
+    node = refusal.node
+    parts : Array(ASTNode)? = nil
+    before = " must be "
+    if hint.is_a?(ValueHint)
+      value = hint.value
+      if value.is_a?(Var) && (held = held_type(value)) && held.subtype_of?(hint.expected)
+        return "\n\n#{late_sentence(value)}"
+      end
+      parts = answers(value)
+    elsif node.is_a?(ProcLiteral) && refusal.reason.starts_with?("expected Proc to return ")
+      parts = body_answers(node.def)
+      before = " to return "
+    elsif node.is_a?(Call) && (block = node.block) && refusal.reason.starts_with?("expected block to return ")
+      parts = answers(block.body)
+      before = " to return "
+    end
+    return "" if parts.nil?
+    line = refusal.reason.split('\n')[0]
+    from = line.index(before)
+    at = line.rindex(", not ")
+    return "" if from.nil? || at.nil? || at < from
+    wanted = line[from + before.bytesize, at - from - before.bytesize]
+    given = line[at + 6, line.bytesize - at - 6]
+    read = late_part(parts, given, [wanted])
+    read ? "\n\n#{late_sentence(read)}" : ""
+  end
+
+  # The late read among *parts*, what a value is made of, that makes its type *given* none of *wanted*, by their texts.
+  private def late_part(parts : Array(ASTNode), given : String, wanted : Array(String)) : Var?
+    whole = bare(given)
+    asked = wanted.map { |text| bare(text) }
+    parts.each do |part|
+      read = part.is_a?(Cast) ? without_parentheses(part.obj) : part
+      next unless read.is_a?(Var)
+      held = ClosuredHints.late_held?(read)
+      type = @visitor.type_of?(part)
+      next if held.nil? || type.nil?
+      now = bare(type.to_s)
+      at = whole.rindex(now)
+      next if at.nil?
+      ahead = whole[0, at]
+      behind = whole[at + now.bytesize, whole.bytesize - at - now.bytesize]
+      if part.is_a?(Cast)
+        # A cast to a union the variable's type was in has that union.
+        target = part.to
+        next unless target.is_a?(Union)
+        fits = asked.any? do |text|
+          next false unless text.bytesize > ahead.bytesize + behind.bytesize && text.starts_with?(ahead) && text.ends_with?(behind)
+          names = text[ahead.bytesize, text.bytesize - ahead.bytesize - behind.bytesize].split(" | ")
+          names.size == target.types.size && held.members.all? { |member| names.includes?(member) }
+        end
+      else
+        fits = asked.includes?("#{ahead}#{bare(held.text)}#{behind}") || (ahead.empty? && behind.empty? && asked.any? { |text| (held.members - text.split(" | ")).empty? })
+      end
+      return read if fits
+    end
+    nil
+  end
+
+  private def without_parentheses(node : ASTNode) : ASTNode
+    inner = node
+    while inner.is_a?(Expressions) && inner.expressions.size == 1
+      inner = inner.expressions[0]
+    end
+    inner
+  end
+
+  # A type's text without the parentheses, which stand around a union in some places and not in others.
+  private def bare(text : String) : String
+    text.gsub("(", "").gsub(")", "")
+  end
+
+  # The variables and casts what a proc written as *definition* answers is made of.
+  private def body_answers(definition : Def) : Array(ASTNode)
+    parts = answers(definition.body)
+    returned = ReturnedValues.new
+    definition.body.accept(returned)
+    returned.values.each { |value| answers(value, parts) }
+    parts
+  end
+
+  # The variables and casts *node*'s value is, or is made of.
+  private def answers(node : ASTNode, into : Array(ASTNode) = [] of ASTNode) : Array(ASTNode)
+    case node
+    when Var
+      if ClosuredHints.late_held?(node)
+        into << node
+      elsif !@followed.includes?(node.name)
+        # What the variable was assigned, when that is one value.
+        @followed << node.name
+        assigned = AssignedValues.new(node.name)
+        @body.accept(assigned)
+        answers(assigned.values[0], into) if assigned.values.size == 1
+      end
+    when Cast
+      into << node
+    when Expressions
+      answers(node.expressions.last, into) unless node.expressions.empty?
+    when Assign
+      answers(node.value, into)
+    when If, Unless
+      answers(node.then, into)
+      answers(node.else, into)
+    when ProcLiteral
+      into.concat(body_answers(node.def))
+    when ArrayLiteral, TupleLiteral
+      node.elements.each { |element| answers(element, into) }
+    when Splat
+      answers(node.exp, into)
+    end
+    into
   end
 
   # The module of the standard library whose def of the name takes this many arguments.
@@ -858,9 +1121,7 @@ pub class ErrorReport
     lead = "There is no `not_nil!`: `!` propagates an error here (SPEC.md III.1.7a). " if name == "not_nil"
     code = receiver_code(node)
     if node.is_a?(Var)
-      if ClosuredHints.late_read?(node)
-        return "#{lead}#{code} can be nil here: the closure reads it when it runs, and it is assigned again after the closure is made. Make the closure in a def that takes `#{code}`, which nothing assigns again there. A copy (`value = #{code}`) before the closure does too, but not in a `while` or `until`: its turns share one `value`, and every closure would read the last one's. In a `loop do` each turn has its own"
-      end
+      return "#{lead}#{late_sentence(node)}" if late_member?(node, "Nil")
       return "#{lead}#{code} can be nil here: narrow it first (`if #{code}`) or give the nil an answer (`#{code} || default`)"
     elsif node.is_a?(InstanceVar)
       return "#{lead}#{code} can be nil here: narrow it first (`if value = #{code}`) or give the nil an answer (`#{code} || default`)"
@@ -923,7 +1184,10 @@ pub class ErrorReport
     end
     hinted = false
     if receiver && (type = @visitor.type_of?(receiver)) && type.full_name != owner.full_name
-      if owner.nil_type?
+      if receiver.is_a?(Var) && !owner.nil_type? && late_member?(receiver, owner.to_s)
+        text = "#{text}\n#{late_sentence(receiver)}"
+        hinted = true
+      elsif owner.nil_type?
         text = "#{text}\n#{nil_receiver(receiver, name)}"
         hinted = true
       elsif type.is_a?(UnionType) && error_member?(owner)

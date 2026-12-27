@@ -1,0 +1,12 @@
+def said(count : Int32) : Int32
+  count + 1
+end
+
+def run : Nil
+  x = 1
+  read = -> { said(x) }
+  [1].each { |n| x = "s" }
+  puts read.call
+end
+
+run

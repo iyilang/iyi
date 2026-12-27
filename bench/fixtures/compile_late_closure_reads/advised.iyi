@@ -8,6 +8,23 @@ def sizer(word : String) : Proc(Int32)
   -> { word.size }
 end
 
+# The same where the variable is not what the method is called on: given on, answered, cast, put into an array.
+def fetcher(counts : Hash(String, Int32), word : String) : Proc(Int32)
+  -> { counts.fetch(word, 0) }
+end
+
+def answer(word : String) : Proc(String)
+  -> { word }
+end
+
+def widened(word : String) : Proc(Int32 | String)
+  -> { word.as(Int32 | String) }
+end
+
+def pusher(texts : Array(String), word : String) : Proc(Nil)
+  -> { texts << "<" + word; nil }
+end
+
 def report(g, word : String, sizes : Channel(Int32)) : Nil
   g.spawn { sizes.send(word.size) }
 end
@@ -71,11 +88,31 @@ def shared_copy : Nil
   shown "one copy", closures
 end
 
+def given_on : Nil
+  counts = {"a" => 1, "ccc" => 3}
+  texts = [] of String
+  closures = [] of Proc(Int32)
+  answers = [] of Proc(String)
+  wide = [] of Proc(Int32 | String)
+  pushes = [] of Proc(Nil)
+  i = -1
+  while word = words[i += 1]?
+    closures << fetcher(counts, word)
+    answers << answer(word)
+    wide << widened(word)
+    pushes << pusher(texts, word)
+  end
+  shown "given on", closures
+  pushes.each { |push| push.call }
+  puts "answered #{answers.map { |closure| closure.call }} #{wide.map { |closure| closure.call }} #{texts}"
+end
+
 in_while
 in_until
 in_loop
 in_block
 shared_copy
+given_on
 
 name : String? = words.last
 if name

@@ -1,0 +1,11 @@
+# A closure reads `x` when it runs, and the loop has assigned it again by then: nil, once the loop has ended. Around the
+# closure `x` is a String.
+def run(list : Array(String)) : Nil
+  counts = {"a" => 1}
+  while x = list.pop?
+    read = -> { counts.fetch(x, 0) }
+    puts read.call
+  end
+end
+
+run(["a", "b"])

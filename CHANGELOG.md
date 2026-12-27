@@ -308,7 +308,9 @@
   closure may meet a nil this way, `while line = gets; g.spawn {
   line.size } end`, is now refused: make the closure in a def that takes
   the variable. A copy beside it is no way out in a `while`, whose turns
-  share one. The hosted compiler builds both, and the second can crash.
+  share one. The error says so wherever the variable stands: as an
+  argument, an operand, a cast, or what a proc or a block answers, and not
+  only where a method is called on it. The hosted compiler builds both, and the second can crash.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler

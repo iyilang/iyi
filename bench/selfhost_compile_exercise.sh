@@ -6693,8 +6693,8 @@ mutate_compiler_source "what a loop assigns above a closure in it does not come 
   -- check_port_fn late_closure_reads_port
 mutate_compiler_source "a closure's read of a late nil is told as any" \
   "$REPO/src/compiler/semantic/error_report.iyi" \
-  '      if ClosuredHints.late_read?(node)' \
-  '      if false' \
+  '      return "#{lead}#{late_sentence(node)}" if late_member?(node, "Nil")' \
+  '' \
   -- check_port_fn late_closure_reads_port
 # Nor has that of a proc literal.
 mutate_compiler_source "a proc literal written in a loop is in that loop" \

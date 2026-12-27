@@ -155,6 +155,7 @@ own_text() {
   local program differ=0
   for program in "$OWN"/*.iyi; do
     program="$(basename "$program" .iyi)"
+    [ -z "${ONLY:-}" ] || [ "${ONLY#* $program }" != "$ONLY" ] || continue
     cmp -s "$OWN/$program.txt" "$WORK/$2.own/$program.plain" && continue
     echo "decisive: $program is told otherwise than $program.txt says (< written, > port)"
     diff "$OWN/$program.txt" "$WORK/$2.own/$program.plain" | head -12
@@ -163,9 +164,12 @@ own_text() {
   rm -rf "$WORK/$2.own"
   [ "$differ" -eq 0 ]
 }
+# told_own NAME [PROGRAM...]: builds the tool and holds what it says of these programs, or of all, against their texts.
 told_own() {
-  build_tool "$1" || return 2
-  own_text "$WORK_NATIVE/$1$EXE" "$1"
+  local name="$1"
+  build_tool "$name" || return 2
+  shift
+  ONLY="${*:+ $* }" own_text "$WORK_NATIVE/$name$EXE" "$name"
 }
 echo "== 1b. Where the port says a rule in its own words, the words are these"
 if own_text "$WORK_NATIVE/tool$EXE" tool; then
@@ -355,6 +359,18 @@ prove_mutation "a parent for its children reads as the same type twice" "$SEMANT
   'may be of another" if expected_types_str == actual_type_str' \
   'may be of another" if false' \
   -- told_own parent_for_children || status=1
+prove_mutation "a closure's late read is the reason for any wrong argument" "$SEMANTIC/error_report.iyi" \
+  '        return argument if hint.expected.any? { |type| held.subtype_of?(type) }' \
+  '        return argument' \
+  -- told_own late_any_argument plain_wrong_argument || status=1
+prove_mutation "a closure's late read is no reason for what is made of it" "$SEMANTIC/error_report.iyi" \
+  '      return read if fits' \
+  '      nil' \
+  -- told_own late_parts late_tuple late_block_answer || status=1
+prove_mutation "a nil from before the closure is told as a late one" "$SEMANTIC/error_report.iyi" \
+  '    held ? !held.members.includes?(name) : false' \
+  '    !held.nil?' \
+  -- told_own late_nil_before plain_nil_receiver || status=1
 prove_mutation "no claim on module state is proven" "$SEMANTIC/spawn_notes.iyi" \
   '    ReachProof.run(visitor, root, analysis)' \
   '    nil' \

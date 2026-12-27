@@ -91,10 +91,13 @@ def same(left, right):
 
 
 def wait_timed(command, timeout, require_result=True, allow_failure=False, env=None):
+    # macOS counts instructions and footprint through its own time(1); Linux answers the peak with wait4 and counts nothing.
+    darwin = sys.platform == "darwin"
+    timed = ["/usr/bin/time", "-l"] if darwin else []
     start = time.perf_counter()
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
         try:
-            process = subprocess.Popen(["/usr/bin/time", "-l"] + command, stdin=subprocess.DEVNULL,
+            process = subprocess.Popen(timed + command, stdin=subprocess.DEVNULL,
                                        stdout=stdout, stderr=stderr, start_new_session=True, env=env)
         except OSError as exc:
             raise GateError("cannot start %s: %s" % (command[0], exc))
@@ -154,7 +157,8 @@ def wait_timed(command, timeout, require_result=True, allow_failure=False, env=N
     return {
         "wall": wall, "cpu": usage.ru_utime + usage.ru_stime,
         "cycles": counter("cycles elapsed"), "instructions": counter("instructions retired"),
-        "footprint": counter("peak memory footprint", required=True), "result": result,
+        "footprint": counter("peak memory footprint", required=True) if darwin else usage.ru_maxrss * 1024,
+        "result": result,
     }
 
 

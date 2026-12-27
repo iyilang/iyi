@@ -1,0 +1,63 @@
+# A proc held as one of another result is called as the one it is: wasm checks a function's type at each call, and a struct
+# of more than 128 bytes comes back in memory the caller gives.
+struct Wide
+  getter a : Int64
+
+  def initialize(@a : Int64, @b : Int64, @c : Int64, @d : Int64, @e : Int64, @f : Int64, @g : Int64, @h : Int64, @i : Int64, @j : Int64, @k : Int64, @l : Int64, @m : Int64, @n : Int64, @o : Int64, @p : Int64, @q : Int64)
+  end
+end
+
+def wide(n : Int64) : Wide
+  Wide.new(n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n)
+end
+
+class Bell
+  property rung : Proc(Int32, Nil)?
+
+  def ring(n : Int32) : Nil
+    if act = @rung
+      act.call(n)
+    end
+  end
+end
+
+def either(first : Bool, xs : Array(String)) : Proc(String, Nil)
+  return ->(s : String) { xs << s } if first
+  ->(s : String) { s.bytesize }
+end
+
+done = [] of -> Nil
+count = 0
+text = "kept"
+done << -> { count += 1 }
+done << -> { puts "twelve"; 12_i64 }
+done << -> { puts text; "#{text} #{count}" }
+done << -> { wide(count.to_i64) }
+done << -> { wide(7_i64) }
+done << -> { nil }
+done << -> { count > 100 ? "far" : 1.5 }
+3.times { done.each { |act| act.call } }
+puts count, text
+
+bell = Bell.new
+bell.ring(1)
+seen = [] of Int32
+bell.rung = ->(n : Int32) { seen << n; n &* 2 }
+bell.ring(4)
+bell.ring(5)
+puts seen.size, seen[1]
+
+names = [] of String
+either(true, names).call("one")
+either(false, names).call("two")
+puts names.size
+
+wides = [] of -> Wide
+wides << -> { wide(count.to_i64) }
+puts wides[0].call.a
+
+answers = [] of -> Int32
+answers << -> { count }
+answers << -> { raise "the last proc has no answer" }
+puts answers[0].call
+puts answers[1].call

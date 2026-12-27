@@ -15,6 +15,10 @@
 
 ### Changed
 
+- **A proc whose result is a large struct can be held as `-> Nil`.** Called as
+  one, a proc that answers a struct of more than 128 bytes wrote it to an
+  address nobody had given, and the program crashed or changed memory of its
+  own. On wasm32 any proc held as one of another result ended the program.
 - **Array appends in a loop are faster on Apple processors.** On AArch64 a
   lone callee-saved general register is now saved and restored as a pair with
   `xzr`. With `str` and `ldr`, the append function ran up to 1.6 times as long

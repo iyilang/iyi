@@ -128,7 +128,7 @@ pub class WasmOp
   F32_MIN      = 0x96_u8
   F32_MAX      = 0x97_u8
   F32_COPYSIGN = 0x98_u8
-  F64_OVER_F32 =    14_u8
+  F64_OVER_F32 =   14_u8
 
   I32_WRAP_I64        = 0xA7_u8
   I64_EXTEND_I32_S    = 0xAC_u8

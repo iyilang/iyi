@@ -3798,7 +3798,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     closure_run_mutation_check pipeline_metaclass_proc_union || status=1
   prove_mutation "a proc is upcast to another proc type as it is" \
     "$REPO/src/compiler/lower/cast.iyi" \
-    '  return value if t.is_a?(ProcInstanceType) && f.is_a?(ProcInstanceType)' '  nil' -- \
+    '  return proc_as(low, value, f, t) if t.is_a?(ProcInstanceType) && f.is_a?(ProcInstanceType)' '  nil' -- \
     closure_run_mutation_check pipeline_metaclass_proc_union || status=1
   prove_mutation "a dispatch arm on a plain metaclass is a class method call" \
     "$REPO/src/compiler/lower/call.iyi" \

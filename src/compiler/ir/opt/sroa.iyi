@@ -539,7 +539,7 @@ def write_words(mod : Module, builder : Builder, slot : AggregateSlot, value : V
     end
     old = new_inst(Op::Load, word, [place[0]] of Value, 0_i64, MemAux.new)
     others = mask ^ -1_i64
-    others = (others << 32) >> 32 if word.bits == 32 # a constant's sign goes on above its width
+    others = (others << 32) >> 32 if word.bits == 32                                # a constant's sign goes on above its width
     kept = new_inst(Op::And, word, [old, builder.const_int(word, others)] of Value) # words-kept
     bits = new_inst(Op::Or, word, [kept, bits] of Value)
     output << old << kept << bits.as(Inst)

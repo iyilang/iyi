@@ -5618,6 +5618,7 @@ jobs:
           export IYI="$PWD/room/bin/iyi"
           bash bench/sandbox_story.sh
           bash bench/wasm_concurrency_probe.sh
+          bash bench/wasm_programs_exercise.sh
 
       # Our own wasm32 linker and the object file it leaves to wasi-sdk's,
       # against wasm-ld itself: the only job with both wasi-sdk and

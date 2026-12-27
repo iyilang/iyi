@@ -119,6 +119,13 @@ if runs_code; then
     '    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared' \
     '    put(sse(0, 0x57, false, d, d)) # partial-write-cleared' \
     -- changes_a_function native_cg float || fail "the floats' code does not see a register"
+  prove_mutation 'peephole: a float met with itself is met with what its register held before' src/compiler/native/amd64/peephole.iyi \
+    '(lop == XOp::LoadFrame && user.size < load.size)) && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r' \
+    '(lop == XOp::LoadFrame && user.size < load.size)) && user.uses.size == 2 && user.uses[1].reg == r' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see an operand"
+  prove_mutation 'selector: a magnitude has its sign' src/compiler/native/amd64/isel.iyi \
+    'sign ? 6_i64 : 2_i64' '6_i64' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a sign"
 else
   host_limited 'the proofs of the machine code check need Linux x86_64'
 fi

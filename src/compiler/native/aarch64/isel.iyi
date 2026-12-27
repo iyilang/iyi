@@ -297,8 +297,7 @@ class Isel
       return [const_gpr(v)]
     end
     if c.op == Op::ConstFloat
-      g = const_gpr(c.aux_int)
-      return [move_bits_to_fp(g, t.bits)]
+      return [float_bits(c.aux_int, t.bits)]
     end
     if c.op == Op::ConstNull || c.op == Op::ConstUndef || c.op == Op::ConstPoison || c.op == Op::ConstZero
       return zero_leaves(t)
@@ -326,12 +325,36 @@ class Isel
     acc = [] of Int32
     flatten_leaves(@layout, t).each do |l|
       if l[1].float?
-        acc << move_bits_to_fp(const_gpr(0_i64), l[1].bits)
+        acc << float_bits(0_i64, l[1].bits)
       else
         acc << const_gpr(0_i64)
       end
     end
     acc
+  end
+
+  # A float of a known pattern: zero, and what an fmov says itself, in one instruction.
+  def float_bits(bits : Int64, width : Int32) : Int32
+    immediate = bits == 0_i64 ? -1_i64 : float_immediate(bits, width)
+    return move_bits_to_fp(const_gpr(bits), width) if immediate.nil?
+    f = @mf.new_vreg(RegClass::Fpr)
+    m = mop(MOp::FMovImm)
+    m.fp = true
+    m.size = width
+    m.imm = immediate.as(Int64)
+    m.defs << vop(f)
+    emit(m)
+    f
+  end
+
+  # The 8 bits by which an fmov names a float: its sign, an exponent from -3 to 4 and four bits of fraction. nil for any other.
+  def float_immediate(bits : Int64, width : Int32) : Int64?
+    return nil unless width == 32 || width == 64
+    fraction = width == 32 ? 23 : 52
+    return nil unless bits & ((1_i64 << (fraction - 4)) - 1_i64) == 0_i64 # float-immediate-fraction
+    exponent = ((bits >> fraction) & (width == 32 ? 255_i64 : 2047_i64)) - (width == 32 ? 124_i64 : 1020_i64)
+    return nil unless exponent >= 0_i64 && exponent <= 7_i64 # float-immediate-exponent
+    (((bits >> (width - 1)) & 1_i64) << 7) | ((exponent ^ 4_i64) << 4) | ((bits >> (fraction - 4)) & 15_i64)
   end
 
   def move_bits_to_fp(g : Int32, bits : Int32) : Int32

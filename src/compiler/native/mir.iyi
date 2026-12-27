@@ -171,6 +171,7 @@ pub enum MOp
   Rev          # dst <- the bytes of uses[0] the other way round; size 32 (the high half clear) or 64
   TprelOffset  # dst <- sym's local-exec offset from the thread pointer (movz lsl 16, movk; ELF)
   LoadGotTprel # dst <- sym's initial-exec offset from the thread pointer, out of its GOT entry (adrp, ldr; ELF)
+  FMovImm      # fpr <- the number an fmov's 8 bits say, imm (see float_immediate), or zero for -1; size 32 or 64
 end
 
 pub struct Operand

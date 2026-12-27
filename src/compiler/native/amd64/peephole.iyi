@@ -42,7 +42,7 @@ end
 def pure_write?(op : XOp, inst : MInst) : Bool
   return false unless inst.asm.nil? && !inst.call && !inst.terminator
   case op
-  when XOp::Mov, XOp::MovF, XOp::MovImm, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaTpOff, XOp::LeaFrame, XOp::LoadFrame, XOp::Movsx, XOp::Movzx, XOp::MovToF, XOp::MovFromF
+  when XOp::Mov, XOp::MovF, XOp::MovImm, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaTpOff, XOp::LeaFrame, XOp::LoadFrame, XOp::Movsx, XOp::Movzx, XOp::MovToF, XOp::MovFromF, XOp::ClearF
     true
   else
     false
@@ -541,7 +541,7 @@ end
 def renamable_output?(op : XOp, inst : MInst) : Bool
   return false unless inst.asm.nil? && !inst.call && inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical
   case op
-  when XOp::Movsx, XOp::Movzx, XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadTpOff, XOp::Lea, XOp::LeaIdx, XOp::MovImm, XOp::MovFromF, XOp::MovToF, XOp::Mov, XOp::MovF, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::FSqrt, XOp::PackedShuffle
+  when XOp::Movsx, XOp::Movzx, XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadTpOff, XOp::Lea, XOp::LeaIdx, XOp::MovImm, XOp::MovFromF, XOp::MovToF, XOp::Mov, XOp::MovF, XOp::CvtI2F, XOp::CvtF2I, XOp::CvtF2F, XOp::FSqrt, XOp::PackedShuffle, XOp::ClearF
     true
   else
     false
@@ -1105,7 +1105,7 @@ def writes_flags?(op : XOp) : Bool
   case op
   when XOp::Mov, XOp::MovF, XOp::MovToF, XOp::MovFromF, XOp::MovImm, XOp::Movsx, XOp::Movzx, XOp::Lea, XOp::LeaIdx, XOp::LeaSym, XOp::LeaFrame,
        XOp::Load, XOp::LoadIdx, XOp::LoadSym, XOp::LoadFrame, XOp::LoadTpOff, XOp::Store, XOp::StoreIdx, XOp::StoreSym, XOp::StoreFrame,
-       XOp::StoreTpOff, XOp::StoreImm, XOp::StoreImmIdx, XOp::Setcc, XOp::Cmov, XOp::Jcc, XOp::Jmp, XOp::Packed, XOp::PackedShift, XOp::PackedShuffle
+       XOp::StoreTpOff, XOp::StoreImm, XOp::StoreImmIdx, XOp::Setcc, XOp::Cmov, XOp::Jcc, XOp::Jmp, XOp::Packed, XOp::PackedShift, XOp::PackedShuffle, XOp::ClearF
     false
   else
     true

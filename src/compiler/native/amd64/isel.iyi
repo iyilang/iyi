@@ -451,6 +451,25 @@ class X64Isel
     f
   end
 
+  # A float of a known pattern. Zero needs no general register, and is no dependence on what the register held.
+  def float_bits(bits : Int64, width : Int32) : Int32
+    return move_bits_to_fp(const_gpr(bits), width) unless bits == 0_i64 # float-zero
+    f = fpr
+    m = xop(XOp::ClearF)
+    m.fp = true
+    m.size = width
+    m.defs << vop(f)
+    emit(m)
+    f
+  end
+
+  # A float with the bits of a mask of its sign alone, or of all but it: made in the xmm registers, of nothing.
+  def sign_mask(width : Int32, sign : Bool) : Int32
+    ones = float_bits(0_i64, width)
+    ones = packed(0x76_i64, ones, ones)                                            # pcmpeqd: every bit
+    packed_shift(sign ? 6_i64 : 2_i64, width, ones, (sign ? width - 1 : 1).to_i64) # sign-mask
+  end
+
   # The bit pattern of a float (zero-extended into 64 bits) or of a double.
   def move_bits_to_gp(f : Int32, bits : Int32) : Int32
     g = gpr
@@ -657,7 +676,7 @@ class X64Isel
       return [const_gpr(wrap_const(c.aux_int, t))]
     end
     if c.op == Op::ConstFloat
-      return [move_bits_to_fp(const_gpr(c.aux_int), t.bits)]
+      return [float_bits(c.aux_int, t.bits)]
     end
     if c.op == Op::ConstNull || c.op == Op::ConstUndef || c.op == Op::ConstPoison || c.op == Op::ConstZero
       return zero_leaves(t)
@@ -685,7 +704,7 @@ class X64Isel
     acc = [] of Int32
     flatten_leaves(@layout, t).each do |l|
       if l[1].float?
-        acc << move_bits_to_fp(const_gpr(0_i64), l[1].bits)
+        acc << float_bits(0_i64, l[1].bits)
       else
         acc << const_gpr(0_i64)
       end
@@ -1267,10 +1286,7 @@ class X64Isel
     elsif op == Op::FAdd || op == Op::FSub || op == Op::FMul || op == Op::FDiv
       lower_fp_binop(i)
     elsif op == Op::FNeg
-      bits = i.type.bits
-      sign = bits == 64 ? (1_i64 << 63) : 2147483648_i64
-      flipped = tied(XOp::Xor, move_bits_to_gp(first_leaf(i.args[0]), bits), const_gpr(sign))
-      bind_result(i, [move_bits_to_fp(flipped, bits)])
+      bind_result(i, [packed(0x57_i64 + packed_plain, sign_mask(i.type.bits, true), first_leaf(i.args[0]))])
     elsif op == Op::ICmp
       lower_icmp(i)
     elsif op == Op::FCmp
@@ -5110,10 +5126,7 @@ class X64Isel
     elsif id == IntrinsicId::Sqrt && i.type.float?
       bind_result(i, [convert(XOp::FSqrt, first_leaf(i.args[0]), i.type.bits, true)])
     elsif id == IntrinsicId::Fabs && i.type.float?
-      bits = i.type.bits
-      magnitude = bits == 64 ? 9223372036854775807_i64 : 2147483647_i64
-      kept = tied(XOp::And, move_bits_to_gp(first_leaf(i.args[0]), bits), const_gpr(magnitude))
-      bind_result(i, [move_bits_to_fp(kept, bits)])
+      bind_result(i, [packed(0x54_i64 + packed_plain, sign_mask(i.type.bits, false), first_leaf(i.args[0]))])
     elsif id == IntrinsicId::Copysign && i.type.float?
       bits = i.type.bits
       sign = bits == 64 ? (1_i64 << 63) : 2147483648_i64

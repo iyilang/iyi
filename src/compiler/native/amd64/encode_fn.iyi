@@ -430,6 +430,8 @@ pub class FnEncoder
     elsif op == XOp::FSqrt
       clear_ahead(reg(inst.defs[0]), reg(inst.uses[0]))
       put(sse_arith(inst.size == 64, 0x51, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::ClearF
+      clear_ahead(reg(inst.defs[0]), -1)
     elsif op == XOp::Ucomi
       put(ucomi(inst.size == 64, reg(inst.uses[0]), reg(inst.uses[1])))
     elsif op == XOp::CvtI2F

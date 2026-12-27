@@ -185,6 +185,9 @@ pub class Encoder
       word(inst.imm | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FMov
       word(fp_word(inst.size == 64, 0x1E204000_i64, 0x1E604000_i64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::FMovImm
+      # movi d, #0 for zero
+      word(inst.imm < 0_i64 ? 0x2F00E400_i64 | field(inst.defs[0].reg) : fp_word(inst.size == 64, 0x1E201000_i64, 0x1E601000_i64) | (inst.imm << 13) | field(inst.defs[0].reg))
     elsif op == MOp::FMovToFp
       word(fp_word(inst.size == 64, 0x1E270000_i64, 0x9E670000_i64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FMovToGp

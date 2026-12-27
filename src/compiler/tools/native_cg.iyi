@@ -323,6 +323,14 @@ def forms : Array(Form)
   m.defs << reg(32)
   m.uses << reg(33)
   acc << Form.new("fneg d0, d1", m)
+  [{"fmov d5, #1.0", 37, 64, 0x70_i64}, {"fmov d5, #-0.125", 37, 64, 0xC0_i64}, {"fmov s6, #31.0", 38, 32, 0x3F_i64}, {"movi d7, #0", 39, 64, -1_i64}].each do |row|
+    m = mk(MOp::FMovImm)
+    m.fp = true
+    m.size = row[2]
+    m.imm = row[3]
+    m.defs << reg(row[1])
+    acc << Form.new(row[0], m)
+  end
   m = mk(MOp::FCmp)
   m.fp = true
   m.size = 64

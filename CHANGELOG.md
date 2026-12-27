@@ -61,6 +61,10 @@
 
 ### Fixed
 
+- **A block's local that a loop sets is nil when the loop takes no turn, in
+  the self-hosted compiler.** `while i < k; i += 1; a = 7; end` and then
+  `a.inspect` in a block printed 0 for `k = 0` where the block also gave a
+  local around it a second type.
 - **`iyi test --chaos` works with the self-hosted compiler.** A program
   with a task, built by it with `-Diyi_chaos`, ended with "stack overflow" as
   soon as a seed was set (seen on Linux and Windows). It now runs the seeds,

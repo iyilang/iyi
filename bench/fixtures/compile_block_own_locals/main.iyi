@@ -1,0 +1,201 @@
+# A block's own local that a loop in it sets first, read behind the loop, in a block that gives a local around it another
+# type: the block is typed again for that, and its own local is unset again at each call and nil where no turn ran.
+class Shelf
+  def initialize(@size : Int32)
+  end
+
+  def each_place(&) : Nil
+    i = 0
+    while i < @size
+      yield i
+      i += 1
+    end
+  end
+end
+
+def held(&b : Int32 ->) : Nil
+  b.call(3)
+end
+
+def written_before(k : Int32) : Nil
+  last = 1
+  [3, 4].each do |x|
+    last = "s"
+    i = 0
+    while i < k
+      i += 1
+      found = 7
+    end
+    puts found.inspect
+  end
+  puts last
+end
+
+def written_behind(k : Int32) : Nil
+  last = 1
+  [3, 4].each do |x|
+    i = 0
+    until i == k
+      i += 1
+      found = "x#{x}"
+    end
+    if found.nil?
+      puts "none"
+    else
+      puts found
+    end
+    last = "s"
+  end
+  puts last
+end
+
+def left_by_break(k : Int32) : Nil
+  last = 1
+  [3, 4].each do |x|
+    while k > 1
+      found = 2.5
+      break
+    end
+    puts typeof(found), found.inspect
+    last = nil if k == 1
+  end
+  puts last.inspect
+end
+
+def in_a_nested_block(k : Int32) : Nil
+  last = 1
+  Shelf.new(2).each_place do |x|
+    [5].each do |y|
+      last = 'c'
+      i = 0
+      while i < k
+        i += 1
+        found = x + y
+      end
+      puts found.inspect
+    end
+  end
+  puts last
+end
+
+def written_by_a_nested_block(k : Int32) : Nil
+  last = 1
+  [3, 4].each do |x|
+    i = 0
+    while i < k
+      i += 1
+      found = x
+      [1].each { |y| found = "in" if x == 4 }
+    end
+    puts found.inspect
+    last = "s"
+  end
+  puts last
+end
+
+def two_of_them(k : Int32) : Nil
+  last = 1
+  [3, 4].each do |x|
+    i = 0
+    while i < k
+      i += 1
+      other = i > 1 ? 2.5 : "o"
+      found = i > 1 ? "x" : 5
+    end
+    puts found.inspect, other.inspect
+    last = other
+  end
+  puts last.inspect
+end
+
+def kept_by_a_proc(k : Int32) : Nil
+  last = 1
+  [3, 4].each do |x|
+    i = 0
+    while i < k
+      i += 1
+      found = x
+      show = -> { puts found.inspect; nil }
+      show.call
+    end
+    puts found.inspect
+    last = "s"
+  end
+  puts last
+end
+
+def in_a_kept_block(k : Int32) : Nil
+  last = 1
+  held do |x|
+    last = "s"
+    i = 0
+    while i < k
+      i += 1
+      found = x
+    end
+    puts found.inspect
+    nil
+  end
+  puts last
+end
+
+def left_by_next(k : Int32) : Nil
+  last = 1
+  [3, 4].each do |x|
+    last = "s"
+    i = 0
+    while i < k
+      i += 1
+      next if i == 1
+      found = x
+    end
+    next if x == 3 && k == 2
+    puts found.inspect
+  end
+  puts last
+end
+
+def set_before_too(k : Int32) : Nil
+  last = 1
+  [3, 4].each do |x|
+    found = "first" if k == 0
+    puts found.inspect
+    i = 0
+    while i < k
+      i += 1
+      found = x
+    end
+    puts found.inspect
+    last = found
+  end
+  puts last.inspect
+end
+
+def of_the_name_behind(k : Int32) : Nil
+  last = 1
+  [3, 4].each do |x|
+    i = 0
+    while i < k
+      i += 1
+      found = x
+    end
+    puts found.inspect
+    last = "s"
+  end
+  found = 'f' if k == 1
+  puts found.inspect, last
+end
+
+3.times do |k|
+  written_before(k)
+  written_behind(k)
+  left_by_break(k)
+  in_a_nested_block(k)
+  written_by_a_nested_block(k)
+  two_of_them(k)
+  kept_by_a_proc(k)
+  in_a_kept_block(k)
+  left_by_next(k)
+  set_before_too(k)
+  of_the_name_behind(k)
+end

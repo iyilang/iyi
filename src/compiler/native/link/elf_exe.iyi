@@ -43,8 +43,9 @@ class ExeConst
   G_INFO   = 12_i64
   G_ABBREV = 13_i64
   G_STR    = 14_i64
-  G_RANGES = 15_i64 # of a `--debug` build alone
-  G_COUNT  = 16_i64
+  G_RANGES = 15_i64 # of a `--debug` build alone, as the next
+  G_LOC    = 16_i64
+  G_COUNT  = 17_i64
   # Section header numbers. The header table is ELF's: 0 is null, 1 .text, and so on to .shstrtab.
   SH_TEXT     =  1_i64
   SH_RODATA   =  2_i64
@@ -65,7 +66,7 @@ class ExeConst
   SH_ABBREV   = 17_i64
   SH_STR      = 18_i64
   SH_COUNT    = 19_i64
-  SH_RANGES   = 19_i64 # one more, where there are any
+  SH_MORE     = 19_i64 # the sections only some programs have, from here on
   # How a symbol resolves.
   R_NONE          =         -1_i64
   R_GROUP         =          0_i64
@@ -107,7 +108,7 @@ end
 
 # Whether an output group is one of the debug sections, which are not loaded.
 def debug_group?(g : Int64) : Bool
-  g >= ExeConst::G_LINE && g <= ExeConst::G_RANGES
+  g >= ExeConst::G_LINE && g <= ExeConst::G_LOC
 end
 
 # How many call frame descriptions an input `.eh_frame` holds: its records that are not CIEs. A zero length ends it.
@@ -175,6 +176,7 @@ def exe_group_of(sec : Section) : Int64
     return ExeConst::G_ABBREV if sec.name == ".debug_abbrev"
     return ExeConst::G_STR if sec.name == ".debug_str"
     return ExeConst::G_RANGES if sec.name == ".debug_ranges"
+    return ExeConst::G_LOC if sec.name == ".debug_loc"
   end
   if sec.kind == SectionKind::Data
     return sec.name.starts_with?(".data.rel.ro") ? ExeConst::G_RELRO : ExeConst::G_DATA
@@ -657,7 +659,7 @@ class ElfExe
     @lvals[8] = seg3
     @lvals[9] = @relro_end
     at = exe_align(@rela_end, 8_i64)
-    [ExeConst::G_LINE, ExeConst::G_INFO, ExeConst::G_ABBREV, ExeConst::G_STR, ExeConst::G_RANGES].each do |g|
+    [ExeConst::G_LINE, ExeConst::G_INFO, ExeConst::G_ABBREV, ExeConst::G_STR, ExeConst::G_RANGES, ExeConst::G_LOC].each do |g|
       @dbg_file[g.to_i32] = at
       at = at + @gsize[g.to_i32]
     end
@@ -789,9 +791,13 @@ class ElfExe
     shn << exe_add_name(shnames, ".debug_info")
     shn << exe_add_name(shnames, ".debug_abbrev")
     shn << exe_add_name(shnames, ".debug_str")
-    ranges = @gsize[ExeConst::G_RANGES.to_i32] > 0_i64
-    shn << exe_add_name(shnames, ".debug_ranges") if ranges
-    headers = ranges ? ExeConst::SH_COUNT + 1_i64 : ExeConst::SH_COUNT
+    more = [] of Int64
+    [{ExeConst::G_RANGES, ".debug_ranges"}, {ExeConst::G_LOC, ".debug_loc"}].each do |group, name|
+      next if @gsize[group.to_i32] == 0_i64
+      shn << exe_add_name(shnames, name)
+      more << group
+    end
+    headers = ExeConst::SH_COUNT + more.size.to_i64
     entry_value = entry_address
     if message = @failure
       return message
@@ -972,8 +978,8 @@ class ElfExe
     [{ExeConst::SH_LINE, ExeConst::G_LINE, 15}, {ExeConst::SH_INFO, ExeConst::G_INFO, 16}, {ExeConst::SH_ABBREV, ExeConst::G_ABBREV, 17}, {ExeConst::SH_STR, ExeConst::G_STR, 18}].each do |d|
       exe_shdr(image, shoff + ExeConst::SHDR_SIZE * d[0], shn[d[2]], ExeConst::SHT_PROGBITS, 0_i64, 0_i64, @dbg_file[d[1].to_i32], @gsize[d[1].to_i32], 0_i64, 0_i64, 1_i64, 0_i64)
     end
-    if ranges
-      exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_RANGES, shn[19], ExeConst::SHT_PROGBITS, 0_i64, 0_i64, @dbg_file[ExeConst::G_RANGES.to_i32], @gsize[ExeConst::G_RANGES.to_i32], 0_i64, 0_i64, 1_i64, 0_i64)
+    more.each_with_index do |group, k|
+      exe_shdr(image, shoff + ExeConst::SHDR_SIZE * (ExeConst::SH_MORE + k.to_i64), shn[19 + k], ExeConst::SHT_PROGBITS, 0_i64, 0_i64, @dbg_file[group.to_i32], @gsize[group.to_i32], 0_i64, 0_i64, 1_i64, 0_i64)
     end
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_SYMTAB, shn[11], ExeConst::SHT_SYMTAB, 0_i64, 0_i64, symtab_off, symtab_size, ExeConst::SH_STRTAB, nlocal, 8_i64, ExeConst::SYM_SIZE)
     exe_shdr(image, shoff + ExeConst::SHDR_SIZE * ExeConst::SH_STRTAB, shn[12], ExeConst::SHT_STRTAB, 0_i64, 0_i64, strtab_off, names.size.to_i64, 0_i64, 0_i64, 1_i64, 0_i64)

@@ -29,6 +29,7 @@ module compiler/native/amd64/isel
 # local-exec model, exception pads, the intrinsics outside the list in `lower_intrinsic`, and inline asm whose
 # statements amd64/asm.iyi does not assemble or whose constraints name no x86_64 register.
 
+import compiler/ir/debug::{debug_stop?}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
@@ -40,7 +41,7 @@ import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/held_addresses::{HeldAddresses}
 import compiler/ir/opt/fold::{not_negative?, high_word_zero?}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/mir::{seldom_way, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
+import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64, undecided_routine}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
@@ -180,6 +181,7 @@ class X64Isel
     own = FunctionValues.new(@fn)
     @module_ref = module_ref
     @mf = MFunction.new(@fn.name)
+    @mf.debug_optimized = !@fn.debug.nil? && (told = module_ref.debug) && told.optimized ? true : false
     @mf.isa = isa_amd64
     @mf.regs = @desc.regs
     if set = @desc.recordless
@@ -217,6 +219,8 @@ class X64Isel
     @cur = MBlock.new(0, "")
     @cur_ir = @fn.blocks[0]
     @cur_loc = nil
+    @cur_stop = false
+    @arrivals = [] of DebugArrival?
     @sret_vreg = -1
     @iyi_result_vreg = -1
     @plan = nil
@@ -281,8 +285,12 @@ class X64Isel
   def emit(inst : MInst) : Nil
     # A call, or inline asm, which may hold one: its return address lies in the asm.
     # With a debugger to tell, every instruction has the line it is of.
-    if (inst.call || !inst.asm.nil? || !@mf.debug_homes.nil?) && (loc = @cur_loc)
-      inst.loc = @mf.add_loc(loc)
+    if loc = @cur_loc
+      if inst.call || !inst.asm.nil? || @mf.debug_in_place?
+        inst.loc = @mf.add_loc(loc)
+      elsif @mf.debug_optimized
+        inst.loc = @mf.add_quiet_loc(loc, @cur_stop)
+      end
     end
     @cur.insts << inst
   end
@@ -873,10 +881,16 @@ class X64Isel
     @mf
   end
 
-  # The slot of each variable a debugger is told of: its alloca's, which it lives in for the whole function.
+  # The slot of each variable a debugger is told of: its alloca's, which it lives in for the whole function. Of optimized code, how
+  # the variable arrives where it is an argument that nothing assigns.
   def keep_debug_homes : Nil
     if (body = @fn.debug) && (homes = @mf.debug_homes)
-      body.variables.each { |variable| homes << (@slots[variable.home]? || -1) }
+      body.variables.each do |variable|
+        home = variable.home
+        homes << ((home && !@mf.debug_optimized ? @slots[home]? : nil) || -1)
+        at = home.is_a?(Param) && @mf.debug_optimized ? @fn.params.index(home) : nil
+        @mf.debug_arrivals << (at ? @arrivals[at]? : nil)
+      end
     end
   end
 
@@ -1103,6 +1117,14 @@ class X64Isel
     @mf.no_frame_record = false # record-for-stack-arguments
   end
 
+  # Where each parameter that arrives whole in one register, or in one place of the caller's outgoing area, is, for a debugger.
+  def note_arrivals(args : Array(Array(LeafLoc))) : Nil
+    args.each do |locs|
+      whole = locs.size == 1 && locs[0].kind >= 0 && locs[0].kind <= 2
+      @arrivals << (whole ? DebugArrival.new(locs[0].kind == 2 ? -1 : locs[0].reg, locs[0].bits, locs[0].offset) : nil)
+    end
+  end
+
   # Parameters arrive by the convention: registers, or the caller's outgoing area above the return address
   # (rbp + 16, with the saved rbp and the return address below it).
   def lower_params : Nil
@@ -1124,6 +1146,7 @@ class X64Isel
       return
     end
     call = assignment.as(CallAssignment)
+    note_arrivals(call.args) if @mf.debug_optimized
     i = 0
     while i < @fn.params.size
       regs = lookup(@fn.params[i]).as(Array(Int32))
@@ -1221,6 +1244,7 @@ class X64Isel
   def lower_inst(i : Inst) : Nil
     return if failed?
     @cur_loc = i.loc
+    @cur_stop = debug_stop?(i) if @mf.debug_optimized
     if wide_unsupported?(i)
       fail("#{i.op} on an i128 is not lowered for x86_64")
       return
@@ -4302,6 +4326,7 @@ class X64Isel
       end
       # The asm carries its source place as any call does: hosted's line table has a row for a naked body (its debug location
       # is the function's), and a frame whose address lies past it, a fiber's root, is named by the row before it.
+      @cur_stop = debug_stop?(i) if @mf.debug_optimized
       @cur_loc = i.loc
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
     end

@@ -654,6 +654,7 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
     end
     offsets = [] of Int64
     rows = [] of {Int32, Int32}
+    starts = [] of Int32
     events = [] of FrameEvent
     pop_end = -1_i64 # past the frame record's pop, until the return that follows it
     push_code = MOp::StpFpLr.value.to_i32
@@ -665,7 +666,8 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
       b.insts.each do |inst|
         start = enc.here
         enc.emit(inst)
-        rows << {start.to_i32, inst.loc} if inst.loc >= 0
+        starts << start.to_i32 if fn.debug_optimized
+        rows << {start.to_i32, inst.loc} if inst.loc != -1
         code = inst.opcode
         if code == push_code
           events << FrameEvent.new(enc.here.to_i32, FrameOp::PushFrameRecord, 0, 0_i64)
@@ -695,6 +697,7 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
     end
     encoded = EncodedFunction.new(enc.bytes, enc.relocs, offsets)
     encoded.rows = rows
+    encoded.starts = starts
     encoded.frame_events = events
     return encoded
   end

@@ -51,15 +51,8 @@ LEFT = [
     ("build --ll a.iyi", "--ll"),
     ("build --iyi-keep App a.iyi", "--iyi-keep"),
     ("build -Dgc_none a.iyi", "-Dgc_none"),
-    ("build --debug --release a.iyi", "--debug"),
-    ("run -d -O 1 a.iyi", "--debug"),
     ("build --cross-compile --target aarch64-unknown-linux-gnu a.iyi", "aarch64-unknown-linux-gnu"),
 ]
-if WINDOWS:
-    LEFT.append(("build --debug a.iyi", "--debug"))
-# What is said as a line is handed over: a user who asks for more than this compiler writes learns who wrote it.
-NOTE = f"Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug {'for Windows' if WINDOWS else 'of an optimized program (-O, --release)'}.\n"
-NOTED = ("build --debug --release a.iyi", "run -d -O 1 a.iyi", "build --debug a.iyi")
 
 
 def still_there(path):
@@ -148,13 +141,8 @@ def main():
         asked = line.split(" ")
         shown = "[" + ", ".join(f'"{word}"' for word in asked) + "]"
         seen = checks.iyi_with(asked, stdin=b"in put")
-        note = NOTE if line in NOTED else ""
-        checks.check(f"handed: {line}", seen == (7, f'asked {shown}\nread "in put"\n', note + "told\n"), seen)
-    seen = checks.iyi_with(["run", "a.iyi"], env=dict(IYI_OPTS="--debug --release"))
-    checks.check("handed: --debug of IYI_OPTS", seen == (7, 'asked ["run", "a.iyi"]\nread ""\n', NOTE + "told\n"), seen)
-    seen = checks.iyi_with(["build", "-f", "json", "--debug", "--release", "a.iyi"])
-    checks.check("an answer in JSON has no note", seen[0] == 7 and seen[2] == "told\n", seen)
-    for line in ("run --debug --no-debug a.iyi", "build --debug --no-codegen a.iyi") + (() if WINDOWS else ("build --debug a.iyi", "run -d a.iyi")):
+        checks.check(f"handed: {line}", seen == (7, f'asked {shown}\nread "in put"\n', "told\n"), seen)
+    for line in ("run --debug --no-debug a.iyi", "build --debug --no-codegen a.iyi", "build --debug a.iyi", "run -d a.iyi", "build --debug --release a.iyi", "run -d -O 1 a.iyi"):
         seen = checks.iyi_with(line.split(" "))
         checks.check(f"stays: {line}", seen[0] == 0 and seen[2] == "", seen)
     asked = ["build", "--crystal", "a.iyi"]
@@ -178,7 +166,7 @@ def main():
         # Microsoft's linker does not write over a program database it did not make: one that is there is gone before
         # iyi-hosted starts it, and no matter to the port, which has it link in a directory of its own.
         database = os.path.join(checks.project, "b.pdb")
-        for line, wanted in (("build --debug -o b.exe a.iyi", None), ("build --link-flags /DEBUG -o b.exe a.iyi", b"Microsoft C/C++ MSF 7.00")):
+        for line, wanted in (("build --emit asm -o b.exe a.iyi", None), ("build --link-flags /DEBUG -o b.exe a.iyi", b"Microsoft C/C++ MSF 7.00")):
             with open(database, "w") as out:
                 out.write("the port's")
             seen = checks.iyi_with(line.split(" "))

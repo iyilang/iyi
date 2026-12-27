@@ -69,9 +69,12 @@ private def describe_variable(low : Lowerer, body : DebugBody, name : String, va
   return if number < 0
   home = var.pointer
   indirect = false
-  if var.already_loaded || !home.is_a?(Inst) || home.as(Inst).op != Op::Alloca
-    # Where a value stands for its address (a tuple's `self`), the address is what is kept.
-    indirect = !var.already_loaded || (home.type.pointer? && passed_by_value?(var.type))
+  settled = !var.already_loaded && home.is_a?(Inst) && home.op == Op::Alloca
+  # Where a value stands for its address (a tuple's `self`), the address is what is kept.
+  indirect = !var.already_loaded || (home.type.pointer? && passed_by_value?(var.type)) unless settled
+  if low.module.debug.as(DebugInfo).optimized
+    # The code is as a build without --debug has it.
+  elsif !settled
     slot = low.alloca(home.type)
     store_aligned(low, home, slot) unless var.type.is_a?(NilType)
     home = slot

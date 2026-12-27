@@ -4,7 +4,7 @@
     pdb_lines.py PDB GUID_HEX SECTION OFFSET...
 
 prints, for each section-relative offset, `name file:line`, and `-` where the reader finds nothing. The GUID is
-checked against the PDB info stream first, as the reader does. Used by bench/native_backtrace_exercise.sh, so that
+checked against the PDB info stream first, as the reader does. Used by the gate of native backtraces, so that
 the writer in compiler/native/obj/pdb.iyi is held to the reader's own walk on any host."""
 
 import struct
@@ -189,4 +189,5 @@ def main():
             print("%s %s" % (found[0], found[1] or "-"))
 
 
-main()
+if __name__ == "__main__":
+    main()

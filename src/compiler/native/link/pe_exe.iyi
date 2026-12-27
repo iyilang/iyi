@@ -32,7 +32,8 @@ module compiler/native/link/pe_exe
 
 import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind}
 import compiler/native/obj/coff::{CoffConst}
-import compiler/native/obj/pdb::{PdbFunction, write_pdb}
+import compiler/native/obj/pdb::{pdb_function, PdbFiles, PdbFunction, write_pdb}
+import compiler/native/obj/pdb_info::{PdbGlobal, PdbSection, write_debug_pdb}
 import compiler/native/link/pe_imports::{pe_floor_dlls, pe_floor_names}
 import std/slice::{Slice, Bytes}
 
@@ -1224,32 +1225,61 @@ class PeExe
 
   # The program database: each function of every object with its place in the image's code section, and its calls' lines.
   def build_pdb(guid : Array(UInt8)) : Bytes
-    files = [] of String
-    known = Hash(String, Int32).new
+    files = PdbFiles.new
     functions = [] of PdbFunction
     text_rva = @out_addr[PeConst::O_TEXT.to_i32]
     section = @out_number[PeConst::O_TEXT.to_i32].to_i32
+    described = @objects.find { |obj| !obj.debug.nil? }
+    debug = described ? described.debug : nil
+    # A debugger shows the first file as the unit's.
+    files.number(debug.source) if debug
     o = 0
     while o < @objects.size
       obj = @objects[o]
       obj.debug_funcs.each do |func|
         rva = value_of(@sym_base[o] + func.symbol.to_i64)
-        rows = [] of {Int64, Int32, Int32}
-        func.rows.each do |row|
-          name = obj.debug_files[row.file]
-          index = known[name]?
-          if index.nil?
-            files << name
-            index = files.size - 1
-            known[name] = index.as(Int32)
-          end
-          rows << {row.offset.to_i64, index.as(Int32), row.line}
-        end
-        functions << PdbFunction.new(func.display_name, section, rva - text_rva, obj.symbols[func.symbol].size, rows)
+        functions << pdb_function(func, obj.debug_files, files, section, rva - text_rva, obj.symbols[func.symbol].size)
       end
       o = o + 1
     end
-    write_pdb(guid, functions, files, section, @out_vsize[PeConst::O_TEXT.to_i32])
+    return write_debug_pdb(guid, functions, files.names, pdb_sections, pdb_globals, debug) if debug
+    write_pdb(guid, functions, files.names, section, @out_vsize[PeConst::O_TEXT.to_i32])
+  end
+
+  def pdb_sections : Array(PdbSection)
+    @emitted.map do |osec|
+      header = Slice(UInt8).new(PeConst::SECTION_HEADER.to_i32)
+      header.fill(0_u8)
+      put_section_header(header, 0_i64, osec)
+      PdbSection.new(Array(UInt8).new(header.size) { |k| header[k] }, @out_vsize[osec.to_i32], pe_out_flags(osec))
+    end
+  end
+
+  # The constants and class variables the objects tell of, where the image has them.
+  def pdb_globals : Array(PdbGlobal)
+    found = [] of PdbGlobal
+    @objects.each_with_index do |obj, o|
+      debug = obj.debug
+      next if debug.nil?
+      known = Hash(String, Int64).new
+      obj.symbols.each_with_index { |symbol, k| known[symbol.name] = @sym_base[o] + k.to_i64 }
+      debug.globals.each do |global|
+        symbol = known[global.symbol]?
+        next if symbol.nil? || @rk[symbol.to_i32] != PeConst::R_GROUP
+        osec = out_of_symbol(symbol).to_i32
+        found << PdbGlobal.new(global.name, global.type, @out_number[osec], value_of(symbol) - @out_addr[osec])
+      end
+    end
+    found
+  end
+
+  def put_section_header(image : Bytes, at : Int64, osec : Int64) : Nil
+    pe_put_text(image, at, pe_out_name(osec))
+    pe_put(image, at + 8_i64, @out_vsize[osec.to_i32], 4)
+    pe_put(image, at + 12_i64, @out_addr[osec.to_i32], 4)
+    pe_put(image, at + 16_i64, @out_fsize[osec.to_i32], 4)
+    pe_put(image, at + 20_i64, @out_file[osec.to_i32], 4)
+    pe_put(image, at + 36_i64, pe_out_flags(osec), 4)
   end
 
   def write_headers(image : Bytes) : Nil
@@ -1334,14 +1364,7 @@ class PeExe
     end
     k = 0
     while k < @emitted.size
-      osec = @emitted[k]
-      at = opt + PeConst::OPTIONAL_HEADER + k.to_i64 * PeConst::SECTION_HEADER
-      pe_put_text(image, at, pe_out_name(osec))
-      pe_put(image, at + 8_i64, @out_vsize[osec.to_i32], 4)
-      pe_put(image, at + 12_i64, @out_addr[osec.to_i32], 4)
-      pe_put(image, at + 16_i64, @out_fsize[osec.to_i32], 4)
-      pe_put(image, at + 20_i64, @out_file[osec.to_i32], 4)
-      pe_put(image, at + 36_i64, pe_out_flags(osec), 4)
+      put_section_header(image, opt + PeConst::OPTIONAL_HEADER + k.to_i64 * PeConst::SECTION_HEADER, @emitted[k])
       k = k + 1
     end
   end

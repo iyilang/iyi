@@ -138,8 +138,12 @@ pub struct LineRow
   getter file : Int32
   getter line : Int32
   getter column : Int32
+  # Whether a debugger may stop here for the line, and the inlined function the code is of, by its scope in DebugBody#scopes, 0
+  # for the function's own.
+  getter stop : Bool
+  getter scope : Int32
 
-  def initialize(@offset : Int32, @file : Int32, @line : Int32, @column : Int32)
+  def initialize(@offset : Int32, @file : Int32, @line : Int32, @column : Int32, @stop : Bool = true, @scope : Int32 = 0)
   end
 end
 
@@ -153,22 +157,38 @@ pub struct DebugFunc # format-neutral; the linker writes DWARF or PDB from it
   end
 end
 
+# A run of a function's code that a variable is in one place for: *register*, or with -1 the slot *place* from the frame's base.
+pub struct DebugRun
+  getter from : Int32
+  getter to : Int32
+  getter register : Int32
+  getter place : Int64
+
+  def initialize(@from : Int32, @to : Int32, @register : Int32, @place : Int64)
+  end
+end
+
 # Where the variables of an encoded function are.
 pub class DebugFrame
   getter body : DebugBody
   getter file : Int32
   getter line : Int32
   # By DebugBody#variables, the distance from the frame's base to the slot, NOWHERE for one with none. The base is the
-  # frame's CFA on x86_64 and the frame pointer on aarch64.
+  # frame's CFA on x86_64, on Windows rbp, and the frame pointer on aarch64.
   getter places : Array(Int64)
+  # Of optimized code, by the same, the runs of code a variable with no place of its own has one in.
+  property runs : Array(Array(DebugRun)) = [] of Array(DebugRun)
   # By DebugBody#scopes, the runs of code that belong to the scope: where each starts and ends in the function.
   getter ranges : Array(Array({Int32, Int32}))
   # Where the function's own statements begin, its arguments being stored: 0 when it has none.
   getter begins : Int32
+  # Where the frame is laid out, behind the prologue, and its size.
+  getter starts : Int32
+  getter size : Int64
 
   NOWHERE = 1_i64 << 62
 
-  def initialize(@body : DebugBody, @file : Int32, @line : Int32, @places : Array(Int64), @ranges : Array(Array({Int32, Int32})), @begins : Int32)
+  def initialize(@body : DebugBody, @file : Int32, @line : Int32, @places : Array(Int64), @ranges : Array(Array({Int32, Int32})), @begins : Int32, @starts : Int32, @size : Int64)
   end
 end
 

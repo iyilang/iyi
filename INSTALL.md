@@ -58,9 +58,7 @@ beside `bin/iyi`: it reads the same library and cache, takes the same command
 line, and needs no LLVM and no C compiler. What it does not do (Crystal
 sources and `--crystal`, LLVM's output, `daemon`, `bind`, `migrate`,
 `run --sandbox`, and the test receipts of other machines) it hands to `iyi`
-beside it. So it does with `--debug` where it writes no variables and types
-for a debugger itself, on Windows and with `--release` or `-O`, and says so on
-standard error. An archive made with `make iyi-tarball native=1` has the
+beside it. An archive made with `make iyi-tarball native=1` has the
 names the other way round: `bin/iyi` is the one written in iyi, and
 `bin/iyi-hosted` the other.
 That archive has no build daemon, which serves only the other compiler:

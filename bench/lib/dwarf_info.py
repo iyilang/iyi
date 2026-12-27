@@ -4,11 +4,11 @@ Mach-O one. No tool is asked, so a machine without llvm-dwarfdump or a debugger 
 import struct
 
 TAGS = {0x01: "array", 0x04: "enum", 0x05: "argument", 0x0b: "scope", 0x0d: "member", 0x0f: "pointer", 0x11: "unit", 0x13: "struct",
-        0x15: "function type", 0x17: "union", 0x21: "bound", 0x24: "base", 0x28: "enumerator", 0x2e: "function", 0x34: "variable",
+        0x15: "function type", 0x17: "union", 0x1d: "inlined", 0x21: "bound", 0x24: "base", 0x28: "enumerator", 0x2e: "function", 0x34: "variable",
         0x39: "namespace"}
 NAMES = {0x02: "location", 0x03: "name", 0x0b: "size", 0x10: "lines", 0x11: "low", 0x12: "high", 0x13: "language", 0x1c: "value",
          0x25: "producer", 0x37: "count", 0x38: "offset", 0x3a: "file", 0x3b: "line", 0x3c: "declaration", 0x3e: "encoding",
-         0x40: "base", 0x49: "type", 0x55: "ranges"}
+         0x40: "base", 0x49: "type", 0x55: "ranges", 0x58: "call_file", 0x59: "call_line"}
 
 
 class Entry:
@@ -175,6 +175,18 @@ class Dwarf:
             count = getattr(kind.children[0], "count", "")
             return f"{self.spelled(self.type_of(kind))}[{count}]"
         return kind.name or kind.tag
+
+    def places(self, entry):
+        """Where a variable is read: "always" at one place, or the runs of code it has one in."""
+        if isinstance(entry.location, bytes):
+            return "always"
+        data, at, found = self.sections["debug_loc"], entry.location, []
+        while True:
+            start, end = struct.unpack_from("<QQ", data, at)
+            if start == end == 0:
+                return found
+            found.append((start, end))
+            at += 18 + struct.unpack_from("<H", data, at + 16)[0]
 
     def runs(self, scope, unit):
         """Where a scope's code is, as (start, end) addresses."""

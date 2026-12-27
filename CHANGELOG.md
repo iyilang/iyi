@@ -639,6 +639,12 @@
 
 ### Added
 
+- **`--debug` with `--release` or `-O` changes no code of the program.** The
+  code is byte for byte that of the same build without `--debug`. A backtrace
+  names the functions a pass put in where they were called. An argument is
+  shown while a register or the stack holds it; every other variable says
+  that it is optimized out, and none shows a value it does not have. A
+  breakpoint stops only where no code of a later line has run.
 - **The self-hosted compiler builds WebAssembly itself.** `iyi build --target
   wasm32-wasi` and `--target wasm32-unknown-unknown`, plain and `--release`,
   and `iyi run --sandbox` need neither LLVM nor wasi-sdk now: the code, the
@@ -662,14 +668,17 @@
   modules, it makes 20% fewer bytes, and they answer the same. `wasmtime` shows
   `FILE:LINE:COLUMN` for each frame with `WASMTIME_BACKTRACE_DETAILS=1`.
 - **`iyi build --debug` describes a program's variables and types without
-  `iyi-hosted`, on Linux and macOS (self-hosted compiler).** A debugger shows
-  arguments, locals, constants and class variables with their types, and what
-  a closure captured. Each block has names of its own, a union says which of
-  its members it holds, and a `String` prints its text. A breakpoint on a def
-  stops where its arguments can be read, and a variable of up to 256 bytes is
-  zero or nil until its first assignment. On macOS the program has a `.dSYM`
-  beside it, where lldb looks. Windows, and `--release` or `-O` with
-  `--debug`, still go to `iyi-hosted`, and a line on standard error says so.
+  `iyi-hosted`, on Linux, macOS and Windows, and with `--release`
+  (self-hosted compiler).** A debugger shows arguments, locals, constants and
+  class variables with their types, and what a closure captured. Each block
+  has names of its own, a union says which of its members it holds, and a
+  `String` prints its text. A breakpoint on a def stops where its arguments
+  can be read, and a variable of up to 256 bytes is zero or nil until its
+  first assignment. On macOS the program has a `.dSYM` beside it, where lldb
+  looks. On Windows the `.pdb` serves lldb, WinDbg and cdb. A `String`
+  prints by `dx text` in WinDbg with the formatter in `etc/msvc`, and by
+  `p (char*)text->c` in lldb, which finds a class variable by its last name:
+  `target variable made`.
 - **The self-hosted compiler keeps machine code between builds.** A build
   after an edit verifies and compiles only the functions whose code the
   edit changes, for half the processor time or less, and writes the bytes a

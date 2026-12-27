@@ -28,8 +28,7 @@ debugger reads the values the program actually set.
 The third is what a compiler that takes `--debug` and writes the lines
 alone fails: its program runs, and a debugger has no variable to show.
 The compiler written in iyi did that until it left `--debug` to
-iyi-hosted, and bench/selfhost_tools_exercise.sh runs this file through
-it. `--one` leaves out the samples, which say nothing of who is asked.
+iyi-hosted, and the gate of its tools runs this file through it. `--one` leaves out the samples, which say nothing of who is asked.
 
 Teeth: against the commit before the fix, step 1 aborts here and step 3
 reads 32/64/96 where it wants 0/32/64.

@@ -19,7 +19,7 @@ import compiler/native/obj/dwarf::{add_eh_frame, add_debug_tables}
 import compiler/native/obj/dwarf_info::{add_debug_info}
 import compiler/native/obj/macho::{write_object}
 import compiler/native/obj/merge::{merge_objects, object_bytes}
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, fpr_id?}
 import compiler/native/mir_clean::{fold_result_copies, elide_fallthrough}
 import compiler/native/mir_const::{hoist_constants}
 import compiler/native/target::{op_name, register_name, condition_shown?, TargetDesc, isa_amd64, undecided_routine}
@@ -31,6 +31,7 @@ import compiler/native/frame::{lay_out}
 import compiler/native/amd64/win64::{win64_lay_out, win64_unwind_info, win64_eh_tables}
 import compiler/native/emit::{SectionWriter, to_bytes, global_bytes, data_section_name, EncodedFunction, EncodeError}
 import compiler/native/thread_locals::{place_thread_locals}
+import compiler/native/debug_places::{argument_runs}
 import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, CodeKeeper, EntryRows, entry_of, foreign?}
 import std/slice::{Slice, Bytes}
 import compiler/native/link/link::{link, LinkOptions, LinkedImage, LinkError}
@@ -202,10 +203,10 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   end
   mf = selected.as(MFunction)
   fold_result_copies(mf)
-  hoist_constants(mf) if mf.debug_homes.nil?
+  hoist_constants(mf) unless mf.debug_in_place?
   drop_unread_halves(mf) if mf.wide
   allocate(mf)
-  peephole_function(mf) if mf.isa == isa_amd64 && mf.debug_homes.nil?
+  peephole_function(mf) if mf.isa == isa_amd64 && !mf.debug_in_place?
   if mf.naked
     if mf.frame.slots.size > 0 || mf.frame.callee_saved.size > 0
       return "#{fn.name}: a naked function holds no value in a frame slot or a callee-saved register"
@@ -283,7 +284,7 @@ pub class NativeWork < ParallelWork
     made = function_mir(@mod, @fns[at], @syms, @darwin, @desc, @layouts[worker])
     if made.is_a?(MFunction) && made.jump_tables.empty? # tables-need-symbols
       @encoded[at] = encode_mir(made)
-      made.blocks = [] of MBlock unless @desc.object_format == ObjFormat::Coff # the encoded bytes are all the loop reads
+      made.blocks = [] of MBlock unless @desc.object_format == ObjFormat::Coff || made.debug_optimized # the encoded bytes are all the loop reads
     end
     @mfs[at] = made # function-slot
     nil
@@ -476,7 +477,7 @@ pub class NativePiece < ParallelPiece
       return nil if described.is_a?(String)
       encoded.unwind = described
     end
-    made.blocks = [] of MBlock # the encoded bytes are all the loop reads
+    made.blocks = [] of MBlock unless made.debug_optimized # the encoded bytes are all the loop reads
     @encoded[at] = encoded
     @mfs[at] = made
     keep(digest, made, encoded) if digest
@@ -875,7 +876,7 @@ def note_lines(obj : ObjectFile, fn : Function, mf : MFunction, enc : EncodedFun
     name = sp.display_name
   end
   if (homes = mf.debug_homes) && (sp = fn.subprogram) && (body = fn.debug)
-    obj.debug_funcs << debug_func(index, name, sp, body, homes, mf, enc)
+    obj.debug_funcs << debug_func(index, name, sp, body, homes, mf, enc, obj.format == ObjFormat::Coff)
     return
   end
   return if name.empty? && enc.rows.empty?
@@ -889,19 +890,37 @@ end
 
 # The same for a debugger: a row wherever the source place changes, the variables by the slots the selector gave them, and the
 # code of each of their scopes, which is the code whose place names the scope or one inside it.
-def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugBody, homes : Array(Int32), mf : MFunction, enc : EncodedFunction) : DebugFunc
+def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugBody, homes : Array(Int32), mf : MFunction, enc : EncodedFunction, windows : Bool) : DebugFunc
   size = enc.bytes.size
   rows = [LineRow.new(0, sp.file, sp.line, 0)]
   ranges = Array(Array({Int32, Int32})).new(body.scopes.size) { [] of {Int32, Int32} }
+  # The inlined function each scope is of. A scope lies in one with a lower number.
+  sites = Array(Int32).new(body.scopes.size, 0)
+  unless body.inlined.empty?
+    body.scopes.each_with_index { |parent, k| sites[k] = body.inlined.has_key?(k) ? k : sites[parent] if k > 0 }
+  end
   entry = body.entry
-  begins = 0
+  starts = enc.rows.empty? ? 0 : enc.rows[0][0]
+  # Of optimized code no argument is stored, and its first instruction may be of any line: the first behind the prologue is told
+  # of as the function's own.
+  begins = mf.debug_optimized ? starts : 0
   enc.rows.each_with_index do |row, k|
-    loc = mf.locs[row[1]]
-    begins = row[0] if begins == 0 && (entry.nil? || loc.object_id != entry.object_id)
+    at = row[1] < 0 ? -2 - row[1] : row[1]
+    loc = mf.locs[at]
+    stop = mf.debug_optimized ? mf.stops[at] : true
+    begins = row[0] if begins == 0 && !mf.debug_optimized && (entry.nil? || loc.object_id != entry.object_id)
     last = rows[rows.size - 1]
-    if last.file != loc.file || last.line != loc.line || last.column != loc.column || begins == row[0]
+    if k == 0 && !stop
+      rows << LineRow.new(row[0], sp.file, sp.line, 0) if row[0] > 0
+    elsif !stop
+      # Code that a pass may have moved is at the line ahead of it, not at its own: lldb stops at every row.
+      unless last.scope == sites[loc.scope]
+        file, line = moved_place(body, sites, sp, last.scope, sites[loc.scope])
+        rows << LineRow.new(row[0], file, line, 0, false, sites[loc.scope])
+      end
+    elsif last.file != loc.file || last.line != loc.line || last.column != loc.column || last.scope != sites[loc.scope] || (stop && !last.stop) || begins == row[0]
       rows.pop if last.offset == row[0]
-      rows << LineRow.new(row[0], loc.file, loc.line, loc.column)
+      rows << LineRow.new(row[0], loc.file, loc.line, loc.column, stop, sites[loc.scope])
     end
     finish = k + 1 < enc.rows.size ? enc.rows[k + 1][0] : size
     scope = loc.scope
@@ -918,9 +937,34 @@ def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugB
   frame = mf.frame
   # What lies between the final stack pointer and the base the places count from (DebugFrame#places).
   above = frame.frame_size
-  above += mf.no_frame_record ? 8_i64 : 16_i64 if mf.isa == isa_amd64
+  if windows
+    above += 8_i64 * frame.callee_saved.count { |reg| !fpr_id?(reg) }.to_i64 # rbp is set behind the registers pushed below it
+  elsif mf.isa == isa_amd64
+    above += mf.no_frame_record ? 8_i64 : 16_i64
+  end
   places = homes.map { |slot| slot < 0 ? DebugFrame::NOWHERE : frame.offsets[slot] - above }
-  DebugFunc.new(index, name, rows, DebugFrame.new(body, sp.file, sp.line, places, ranges, begins))
+  told = DebugFrame.new(body, sp.file, sp.line, places, ranges, begins, starts, frame.frame_size)
+  if mf.debug_optimized
+    # The caller's outgoing area begins at the base on Linux, and above a frame record of 16 bytes there anywhere else.
+    incoming = mf.isa == isa_amd64 && !windows ? 0_i64 : 16_i64
+    told.runs = argument_runs(mf, mf.debug_arrivals, enc.starts, starts, size, mf.omit_frame_pointer ? nil : above, incoming)
+  end
+  DebugFunc.new(index, name, rows, told)
+end
+
+# The line of code of the function *site*, 0 or the scope of an inlined one, that comes behind code of the function *before*: that
+# of the call where *before* is in it, or else the one the function begins at.
+def moved_place(body : DebugBody, sites : Array(Int32), sp : DebugSubprogram, before : Int32, site : Int32) : {Int32, Int32}
+  while before > site
+    around = sites[body.scopes[before]]
+    if around == site
+      place = body.inlined[before].place
+      return {place.file, place.line}
+    end
+    before = around
+  end
+  inlined = body.inlined[site]?
+  inlined ? {inlined.file, inlined.line} : {sp.file, sp.line}
 end
 
 # The unwind data of one Windows function: its UNWIND_INFO and its row, and with exception funclets the C++

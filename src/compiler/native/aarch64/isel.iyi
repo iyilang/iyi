@@ -16,6 +16,7 @@ module compiler/native/aarch64/isel
 # reachable exception pads, and intrinsics outside the overflow family, trap,
 # expect, assume and donothing.
 
+import compiler/ir/debug::{debug_stop?}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
@@ -25,7 +26,7 @@ import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionM
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
-import compiler/native/mir::{seldom_way, MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
+import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs, xzr_reg}
@@ -152,6 +153,8 @@ class Isel
     @cur = MBlock.new(0, "")
     @cur_ir = @fn.blocks[0]
     @cur_loc = nil
+    @cur_stop = false
+    @arrivals = [] of DebugArrival?
     @sret_vreg = -1
     @iyi_result_vreg = -1
     @desc = desc || aarch64_target(@darwin)
@@ -161,7 +164,8 @@ class Isel
     # record. The chain libc's `backtrace` walks goes from a frame below one of them to its caller's, so the function's own
     # return address is no frame: no `__iyi_program` under `__iyi_main`, no `__iyi_main` under an initializer.
     # A debugger finds the variables of one from x29.
-    @mf.omit_frame_pointer = @darwin && (@fn.name == "__iyi_main" || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init")) && @fn.debug.nil?
+    @mf.debug_optimized = !@fn.debug.nil? && (told = module_ref.debug) && told.optimized ? true : false
+    @mf.omit_frame_pointer = @darwin && (@fn.name == "__iyi_main" || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init")) && (@fn.debug.nil? || @mf.debug_optimized)
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------
@@ -228,8 +232,12 @@ class Isel
   def emit(inst : MInst) : Nil
     # A call, or inline asm, which may hold one: its return address lies in the asm.
     # With a debugger to tell, every instruction has the line it is of.
-    if (inst.call || !inst.asm.nil? || !@mf.debug_homes.nil?) && (loc = @cur_loc)
-      inst.loc = @mf.add_loc(loc)
+    if loc = @cur_loc
+      if inst.call || !inst.asm.nil? || @mf.debug_in_place?
+        inst.loc = @mf.add_loc(loc)
+      elsif @mf.debug_optimized
+        inst.loc = @mf.add_quiet_loc(loc, @cur_stop)
+      end
     end
     @cur.insts << inst
   end
@@ -1112,10 +1120,16 @@ class Isel
     @mf
   end
 
-  # The slot of each variable a debugger is told of: its alloca's, which it lives in for the whole function.
+  # The slot of each variable a debugger is told of: its alloca's, which it lives in for the whole function. Of optimized code, how
+  # the variable arrives where it is an argument that nothing assigns.
   def keep_debug_homes : Nil
     if (body = @fn.debug) && (homes = @mf.debug_homes)
-      body.variables.each { |variable| homes << (@slots[variable.home]? || -1) }
+      body.variables.each do |variable|
+        home = variable.home
+        homes << ((home && !@mf.debug_optimized ? @slots[home]? : nil) || -1)
+        at = home.is_a?(Param) && @mf.debug_optimized ? @fn.params.index(home) : nil
+        @mf.debug_arrivals << (at ? @arrivals[at]? : nil)
+      end
     end
   end
 
@@ -1198,6 +1212,14 @@ class Isel
     end
   end
 
+  # Where each parameter that arrives whole in one register, or in one place of the caller's outgoing area, is, for a debugger.
+  def note_arrivals(args : Array(Array(LeafLoc))) : Nil
+    args.each do |locs|
+      whole = locs.size == 1 && locs[0].kind >= 0 && locs[0].kind <= 2
+      @arrivals << (whole ? DebugArrival.new(locs[0].kind == 2 ? -1 : locs[0].reg, locs[0].bits, locs[0].offset) : nil)
+    end
+  end
+
   # Parameters arrive by the convention: registers, or the caller's outgoing area above the frame record.
   def lower_params : Nil
     # An internal result that travels in memory: the buffer's address arrives in the indirect-result register,
@@ -1219,6 +1241,7 @@ class Isel
       return
     end
     call = assignment.as(CallAssignment)
+    note_arrivals(call.args) if @mf.debug_optimized
     i = 0
     while i < @fn.params.size
       regs = lookup(@fn.params[i]).as(Array(Int32))
@@ -1270,6 +1293,7 @@ class Isel
   def lower_inst(i : Inst) : Nil
     return if failed?
     @cur_loc = i.loc
+    @cur_stop = debug_stop?(i) if @mf.debug_optimized
     if first = @paired[i]?
       if @deferred[first]? == DeferredKind::PairedMemory
         lower_memory_pair(first, i)
@@ -3032,6 +3056,7 @@ class Isel
       end
       # The asm carries its source place as any call does: hosted's line table has a row for a naked body (its debug location
       # is the function's), and a frame whose address lies past it, a fiber's root, is named by the row before it.
+      @cur_stop = debug_stop?(i) if @mf.debug_optimized
       @cur_loc = i.loc
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
     end

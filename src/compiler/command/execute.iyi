@@ -277,12 +277,10 @@ pub class CommandExecutor
     if allocator = opts.flags.find { |flag| flag == "gc_none" || flag == "gc_boehm" || flag == "heap_partitions" }
       return LeftToHosted.new("build with another heap than the collector's (-D#{allocator})")
     end
-    # What a debugger shows is written as DWARF, and of code no optimizer pass has changed: a pass takes a variable out of its
-    # place. Windows' debuggers read CodeView, which has the lines and the functions' names here.
-    if opts.debug == "all" && (target.windows? || opts.optimization_mode != "0")
-      where = target.windows? ? "for Windows" : "of an optimized program (-O, --release)"
-      told = opts.output_format == "json" ? nil : "Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug #{where}."
-      return LeftToHosted.new("write the variables and types a debugger shows (--debug) #{where}", told)
+    # What a debugger shows is written as DWARF. Windows' debuggers read CodeView, which has the lines and the functions' names here.
+    if opts.debug == "all" && target.windows?
+      told = opts.output_format == "json" ? nil : "Note: iyi-hosted, the compiler built on Crystal, builds this one, for --debug for Windows."
+      return LeftToHosted.new("write the variables and types a debugger shows (--debug) for Windows", told)
     end
     # The runtime then keeps the preemption word in a thread-local, and the checks here read the thread's own block.
     if target.windows? && opts.flags.includes?("preempt_check_accessor")

@@ -89,7 +89,7 @@ pub struct CompilerConfig
   # A program that panics prints the frames it was in, by the unwind tables and the line tables it carries: the hosted
   # default. `--no-debug` keeps the first and drops the second.
   property debug_lines : Bool = true
-  # The program tells a debugger of its variables and types too (`--debug`): only where no optimizer pass runs.
+  # The program tells a debugger of its variables and types too (`--debug`).
   property debug_info : Bool = false
   # Where the program's object is written for another linker, nil for nowhere, and whether the program is linked here.
   property object_filename : String? = nil
@@ -878,7 +878,7 @@ pub class Compiler
     name = Compiler.module_name_from_path(root_filename)
     described = @config.debug_info ? File.expand_path(root_filename) : nil
     group do |g|
-      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines, stream, !direct?, described) }
+      task = g.spawn { lower_program(typed, triple, name, stub_defs, stubbed_defs, lower_context, !@emit_ir, @config.debug_lines, stream, !direct?, described, @config.opt_tier != OptTier::None) }
       task.value
     end
   end

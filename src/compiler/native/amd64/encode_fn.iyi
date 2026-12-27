@@ -529,6 +529,7 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   enc.parent_rbp = eh.parent_rbp if eh
   calls = [] of {Int64, Int64, Int32, Int32}
   rows = [] of {Int32, Int32}
+  starts = [] of Int32
   events = [] of FrameEvent
   offsets = [] of Int64
   after_call = false
@@ -558,7 +559,8 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
       enc.emit(inst)
       after_call = inst.call if enc.here > start
       calls << {start, enc.here, inst.eh_state, b.funclet} if eh && inst.call
-      rows << {start.to_i32, inst.loc} if inst.loc >= 0
+      starts << start.to_i32 if fn.debug_optimized
+      rows << {start.to_i32, inst.loc} if inst.loc != -1
       code = inst.opcode
       if code == push_code
         cfa = cfa + 8_i64
@@ -598,6 +600,7 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
   encoded = EncodedFunction.new(enc.bytes, enc.relocs, offsets)
   encoded.calls = calls
   encoded.rows = rows
+  encoded.starts = starts
   encoded.frame_events = events
   encoded
 end

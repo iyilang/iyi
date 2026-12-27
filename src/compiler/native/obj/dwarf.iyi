@@ -217,6 +217,7 @@ def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : A
   file = 1
   line = 1
   column = 0
+  stop = true
   frame = func.frame
   begins = frame ? frame.begins : 0
   rows.each do |row|
@@ -230,6 +231,10 @@ def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : A
       w.put_le(5_i64, 1) # DW_LNS_set_column
       put_uleb(w, row.column.to_i64)
       column = row.column
+    end
+    if row.stop != stop
+      w.put_le(6_i64, 1) # DW_LNS_negate_stmt
+      stop = row.stop
     end
     if begins > 0 && row.offset == begins
       w.put_le(10_i64, 1) # DW_LNS_set_prologue_end
@@ -275,11 +280,18 @@ pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files :
   dir_of = [] of Int32
   names = [] of String
   funcs.each do |func|
-    func.rows.each do |row|
-      next if numbers[row.file] != 0
-      order << row.file
-      numbers[row.file] = order.size
-      split = split_path(files[row.file])
+    # With a debugger to tell, the files its functions, variables and calls are in too.
+    named = func.rows.map { |row| row.file }
+    if frame = func.frame
+      named << frame.file
+      frame.body.variables.each { |variable| named << variable.file if variable.file >= 0 }
+      frame.body.inlined.each_value { |inlined| named << inlined.place.file }
+    end
+    named.each do |held|
+      next if numbers[held] != 0
+      order << held
+      numbers[held] = order.size
+      split = split_path(files[held])
       at = dirs.index(split[0])
       if at.nil?
         dirs << split[0]

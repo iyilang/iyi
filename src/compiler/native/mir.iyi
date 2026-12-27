@@ -457,6 +457,17 @@ pub class EhInfo
   end
 end
 
+# How an argument of an optimized function arrives, for a debugger: its register, and the bits of it that are the value's. With
+# -1 it lies in the caller's outgoing area, *offset* from where that begins.
+pub struct DebugArrival
+  getter register : Int32
+  getter bits : Int32
+  getter offset : Int64
+
+  def initialize(@register : Int32, @bits : Int32, @offset : Int64)
+  end
+end
+
 pub class MFunction
   getter name : String
   property blocks : Array(MBlock)
@@ -485,6 +496,13 @@ pub class MFunction
   # The frame slot each of the function's variables lives in, -1 for none, by DebugBody#variables; nil unless a debugger is
   # told of them. The passes that move code between the program's lines leave such a function alone.
   property debug_homes : Array(Int32)? = nil
+  # Whether that is told of optimized code, which is the same code as with nothing told. An instruction that has no place in
+  # that build then has one that nothing but the encoder's rows sees: below -1, `add_quiet_loc`'s.
+  property debug_optimized : Bool = false
+  # By DebugBody#variables, how the ones that are an argument arrive: nil for any other.
+  property debug_arrivals : Array(DebugArrival?) = [] of DebugArrival?
+  # Whether a stop at a place finds the program between two of its steps, by `locs`; kept for optimized code alone.
+  getter stops : Array(Bool) = [] of Bool
 
   def initialize(@name : String)
     @blocks = [] of MBlock
@@ -508,10 +526,24 @@ pub class MFunction
     @locs = [] of DebugLoc
   end
 
+  # Whether every instruction is to stay on the line it is of.
+  def debug_in_place? : Bool
+    !@debug_homes.nil? && !@debug_optimized
+  end
+
   def add_loc(loc : DebugLoc) : Int32
-    return @locs.size - 1 if !@debug_homes.nil? && !@locs.empty? && @locs[@locs.size - 1].object_id == loc.object_id
+    return @locs.size - 1 if debug_in_place? && !@locs.empty? && @locs[@locs.size - 1].object_id == loc.object_id
     @locs << loc
+    @stops << true if @debug_optimized
     @locs.size - 1
+  end
+
+  def add_quiet_loc(loc : DebugLoc, stop : Bool) : Int32
+    unless !@locs.empty? && @locs[@locs.size - 1].object_id == loc.object_id && @stops[@stops.size - 1] == stop
+      @locs << loc
+      @stops << stop
+    end
+    -1 - @locs.size
   end
 
   def new_vreg(cls : RegClass) : Int32

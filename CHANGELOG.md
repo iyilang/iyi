@@ -131,6 +131,8 @@
 
 ### Fixed
 
+- **`install.sh` over an older install removes its links to directories too.**
+  They stayed, and with them the directories they were in.
 - **CI builds iyi with the compiler written in iyi, from the last seed.** The
   new `selfbuilt` job takes the fixed-point compiler master's self-host gates
   kept, has it build the branch's compile tool twice to identical bytes, and

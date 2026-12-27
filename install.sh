@@ -141,7 +141,8 @@ main() {
         /*|*..*) continue ;;  # a manifest is this script's own writing; refuse anything that climbs out
       esac
       [ -n "$path" ] || continue
-      [ -d "$prefix/$path" ] || rm -f "$prefix/$path"
+      # A link to a directory goes too: rmdir leaves it, and the directory around it.
+      if [ -L "$prefix/$path" ] || [ ! -d "$prefix/$path" ]; then rm -f "$prefix/$path"; fi
     done < "$manifest"
     # Directories after their contents, and only the ones that emptied.
     sort -r "$manifest" | while IFS= read -r path; do

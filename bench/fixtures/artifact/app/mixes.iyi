@@ -1,0 +1,38 @@
+module app/mixes
+
+# Exported types that include modules of their file: a body of the module asks for them.
+module Worded
+  def worded : String
+    "worded"
+  end
+end
+
+module Holding(T)
+  def held(value : T) : Array(T)
+    [value] of T
+  end
+end
+
+pub class Plain
+end
+
+pub class Both < Plain
+  include Worded
+  include Holding(Int32)
+end
+
+pub def asked(value : Plain) : Bool
+  value.is_a?(Worded)
+end
+
+def told(value : Worded) : String
+  value.worded
+end
+
+def told(value : Plain) : String
+  "plain"
+end
+
+pub def listed(value : Both) : String
+  "#{told(value)} #{value.held(4)} #{value.is_a?(Holding(Int32))}"
+end

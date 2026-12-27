@@ -186,6 +186,10 @@ pub class ModuleCollector
     return enum_declaration(type.as(EnumType), name, "pub", name) if type.is_a?(EnumType)
 
     holder = type.as(ModuleType)
+    # Not in the declaration, which is the hosted compiler's byte for byte and leaves them out.
+    if @held && !(modules = included_modules(type)).empty?
+      @held_claims[IyiMod.claim_key(name, IyiMod::INCLUDED)] = modules.join("\n")
+    end
     travels = generic?(type) || type.is_a?(TraitType)
     methods = [] of Signature
     # Both sides: a `def self.` is on the metaclass, and its signature's receiver says so.

@@ -1,33 +1,35 @@
 #!/usr/bin/env python3
-"""Generates src/compiler/native/rt/NAME_text.iyi from NAME.ir, for the wasm32 runtime's two files (slice D5).
+"""Generates the .iyi modules that hold the wasm32 runtime's IR texts from the .ir files beside them.
 
-start_wasm32.ir is the runtime of the corpus of IR programs, start_wasi.ir the entry of a compiled program. The
-compiler embeds the IR text so it needs no file at run time. `--check` exits 1 when a checked-in module is out of
-date; the wasm gate runs it so the two cannot drift.
+The compiler embeds the texts so it needs no file at run time. `--check` exits 1 when a checked-in module is out of date;
+the wasm gate runs it so the two cannot drift.
 """
 import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RT = ROOT / "src/compiler/native/rt"
-NAMES = {
-    "start_wasm32": "The wasm32-wasi runtime's",
-    "start_wasi": "The wasm32-wasi entry's",
+# Each text, and what it is.
+TEXTS = {
+    "start_wasm32": "The wasm32-wasi runtime's IR text",
+    "start_wasi": "The IR text of a wasm32-wasi command's entry",
+    "helpers_wasm32": "The IR text of the helpers a wasm32 program calls where wasm has no instruction",
+    "overflow_wasi": "The IR text of how a wasm32-wasi program ends when its stack has run out",
+    "overflow_host": "The IR text of how a freestanding wasm32 program ends when its stack has run out",
 }
 
 
 def render(name: str) -> str:
-    lines = (RT / f"{name}.ir").read_text().splitlines()
     out = [
         f"module compiler/native/rt/{name}_text",
         "",
         f"# GENERATED from {name}.ir by bench/native_wasm_gen.py: do not edit by hand.",
-        f"# {NAMES[name]} IR text, one array element per line, so the compiler needs no file at run time.",
+        f"# {TEXTS[name]}, one array element per line, so the compiler needs no file at run time.",
         "",
         f"pub def {name}_ir : String",
         "  lines = [] of String",
     ]
-    for line in lines:
+    for line in (RT / f"{name}.ir").read_text().splitlines():
         esc = line.replace("\\", "\\\\").replace('"', '\\"')
         out.append(f'  lines << "{esc}"')
     out.append('  lines.join("\\n") + "\\n"')
@@ -36,19 +38,20 @@ def render(name: str) -> str:
 
 
 def main() -> int:
-    stale = False
-    for name in NAMES:
-        out = RT / f"{name}_text.iyi"
+    stale = 0
+    for name in TEXTS:
+        path = RT / f"{name}_text.iyi"
         text = render(name)
-        if "--check" not in sys.argv:
-            out.write_text(text)
-            print(f"wrote {out.relative_to(ROOT)}")
-        elif not out.exists() or out.read_text() != text:
-            print(f"FAIL: {out.relative_to(ROOT)} is out of date; run bench/native_wasm_gen.py")
-            stale = True
-        else:
-            print(f"{out.name} is in sync")
-    return 1 if stale else 0
+        if "--check" in sys.argv:
+            if not path.exists() or path.read_text() != text:
+                print(f"FAIL: {path.relative_to(ROOT)} is out of date; run bench/native_wasm_gen.py")
+                stale = 1
+        elif not path.exists() or path.read_text() != text:
+            path.write_text(text)
+            print(f"wrote {path.relative_to(ROOT)}")
+    if "--check" in sys.argv and not stale:
+        print("the embedded wasm32 texts are in sync")
+    return stale
 
 
 if __name__ == "__main__":

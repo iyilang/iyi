@@ -52,12 +52,14 @@ import compiler/foundation/call_marks::{CallMarks}
 import compiler/semantic/cover::{CallCover}
 import compiler/lower/instance_var::{OwnerTables}
 import compiler/collector_growth::{CollectorGrowth, adapt_collector_growth, clear_dead_stack, collect_before_native, collect_garbage, first_collection_budget, heap_to_stream?, note_lowered_heap, pace_from_here}
-import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, write_relocatable, link_annotations, refusal_table, lowering_table}
+import compiler/lower/program::{LowerStream, TypedProgram, declare_program, assemble_root, type_bodies, check_unsafe, lower_program, native_objects, link_program, link_wasm_module, write_relocatable, link_annotations, refusal_table, lowering_table}
 import compiler/lower/survey::{UntypedStatement, survey_bodies}
 import compiler/lower/context::{Lowerer}
 import compiler/foundation/parallel::{feed_parallel, feed_threads}
 import compiler/native/code_cache::{CodeCache, CodeKeeper}
-import compiler/native/driver::{NativeStream}
+import compiler/native/driver::{NativeStream, wasm_target?}
+import compiler/native/wasm/program::{wasm_program}
+import compiler/native/wasm/relocatable::{wasm_relocatable}
 import compiler/lower/proc::{relative_filename}
 
 import compiler/ir/module::{Module}
@@ -582,6 +584,9 @@ pub class Compiler
     end
 
     typed_start("native")
+    if wasm_target?(mod.target)
+      return build_wasm(mod, reached, resolved_modules)
+    end
     streamed = @streamed
     objects = native_objects(mod, triple, streamed)
     @streamed = nil
@@ -608,6 +613,32 @@ pub class Compiler
     refusal = keep_beside(keeper) { link_program(mod, objects, File.basename(output), output, links, @typed_thread_call, @typed_iyi_funs, @config.link_flags, @config.static_link, @config.library_paths, @config.cache_root) }
     unless refusal.nil?
       return typed_refuse("link", reached, refusal.as(String))
+    end
+    typed_pass("link")
+    if @config.probe_phase
+      puts "reached: link"
+      STDOUT.flush
+    end
+    CompileResult.new(output, resolved_modules)
+  end
+
+  # The native phase and the link of a wasm32 program (native/wasm), which has no code cache and no objects of its host's.
+  def build_wasm(mod : Module, reached : String, resolved_modules : Array(ModuleInfo)) : CompileResult
+    # A program that can park a task has the scheduler's functions its host calls (lower/lower.iyi codegen_fun_def).
+    @exports_stack_pointer = !mod.target.wasi? && !mod.get_function?("__iyi_wasm_swap").nil?
+    objects = wasm_program(mod, @config.flags.includes?("simd128"))
+    if objects.is_a?(String)
+      return typed_refuse("native", reached, objects)
+    end
+    reached = typed_pass("native")
+    if path = @config.object_filename
+      File.write(path, String.new(wasm_relocatable(objects)))
+      return CompileResult.new(@config.output_filename, resolved_modules) unless @config.links
+    end
+    typed_start("link")
+    output = @config.output_filename
+    if refusal = link_wasm_module(mod, objects, output, @typed_links, @config.link_flags, @config.library_paths, @exports_stack_pointer)
+      return typed_refuse("link", reached, refusal)
     end
     typed_pass("link")
     if @config.probe_phase
@@ -856,7 +887,7 @@ pub class Compiler
 
   # The code of this program's last build, or nil where none is kept.
   def code_cache : CodeCache?
-    kept = @config.code_cache
+    kept = @config.target_triple.starts_with?("wasm32") ? nil : @config.code_cache
     kept ? CodeCache.new(kept, @config.compiler_stamp) : nil
   end
 
@@ -872,7 +903,7 @@ pub class Compiler
 
   # Whether the lowered module goes to the back end as it is: no pass runs on it, and nothing prints it.
   def direct? : Bool
-    !@emit_ir && tier_passes(@config.opt_tier).empty?
+    !@emit_ir && tier_passes(@config.opt_tier).empty? && !@config.target_triple.starts_with?("wasm32")
   end
 
   # The lowering as a task of its own, whose panic is a value.

@@ -1,0 +1,153 @@
+module compiler/native/wasm/generate
+
+# Compiles one IR module for wasm32 to the object both writers read (object.iyi).
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Inst, Op}
+import compiler/ir/function::{Global, Linkage}
+import compiler/ir/layout::{DataLayout}
+import compiler/ir/module::{Module}
+import compiler/native/const_expr::{reduce_const}
+import compiler/native/wasm/body::{WasmFunctionCode}
+import compiler/native/wasm/object::{WasmObject, WasmReloc, WasmRelocKind, WasmSegment}
+import compiler/native/wasm/tables::{WasmTables}
+import std/path
+
+# The object of *mod*, or why it cannot be one. With *simd* a vector of two lanes is one of the target's (--mattr +simd128).
+pub def wasm_object(mod : Module, simd : Bool = false) : WasmObject | String
+  return "no wasm32 code for #{mod.target.original_triple}" unless mod.target.architecture == "wasm32"
+  object = WasmObject.new
+  ["bulk-memory", "multivalue", "mutable-globals", "nontrapping-fptoint", "sign-ext"].each { |feature| object.features << feature }
+  object.features << "simd128" if simd
+  tables = WasmTables.new(mod, object, simd)
+  if mod.debug_lines
+    mod.files.each { |path| object.files << {File.basename(path), File.dirname(path)} }
+  end
+  # Every definition has its symbol before any code names it: a name the module also declares is the definition's.
+  mod.functions.each_with_index do |fn, _|
+    next if fn.declaration?
+    symbol = object.symbols[tables.function(fn)]
+    symbol.function = 0
+  end
+  mod.globals.each do |global|
+    next if external?(global)
+    refusal = add_data(tables, global)
+    return "#{global.name}: #{refusal}" if refusal
+  end
+  mod.functions.each do |fn|
+    next if fn.declaration?
+    code = WasmFunctionCode.new(fn, tables)
+    made = code.write
+    return "#{fn.name}: #{code.error}" if made.nil?
+    object.symbols[made.symbol].function = object.functions.size
+    object.functions << made
+  end
+  object
+end
+
+private def external?(global : Global) : Bool
+  global.initializer.nil? && global.linkage == Linkage::External
+end
+
+private def add_data(tables : WasmTables, global : Global) : String?
+  layout = tables.layout
+  align = layout.abi_align(global.value_type)
+  align = global.alignment if global.alignment > align
+  size = layout.alloc_size(global.value_type)
+  data = WasmData.new(tables)
+  data.write(global.value_type, global.initializer, 0_i64)
+  if refusal = data.error
+    return refusal
+  end
+  bytes = data.bytes
+  if bytes.all? { |byte| byte == 0_u8 } && data.relocs.empty?
+    bytes = [] of UInt8
+  else
+    while bytes.size.to_i64 < size
+      bytes << 0_u8
+    end
+    size = bytes.size.to_i64
+  end
+  kind = bytes.empty? ? ".bss" : (global.constant ? ".rodata" : ".data")
+  symbol = tables.object.symbols[tables.data(global)]
+  symbol.segment = tables.object.segments.size
+  symbol.size = size
+  tables.object.segments << WasmSegment.new("#{kind}.#{global.name}", align, size, bytes, data.relocs)
+  nil
+end
+
+# The bytes of a global's first value, and what a linker fills in of them.
+class WasmData
+  getter bytes : Array(UInt8) = [] of UInt8
+  getter relocs : Array(WasmReloc) = [] of WasmReloc
+  getter error : String? = nil
+
+  def initialize(@tables : WasmTables)
+  end
+
+  private def refuse(message : String) : Nil
+    @error = message unless @error
+  end
+
+  private def put(value : Int64, count : Int64) : Nil
+    k = 0_i64
+    while k < count
+      @bytes << (k < 8_i64 ? ((value >> (k.to_i32 * 8)) & 255_i64).to_u8 : 0_u8)
+      k += 1_i64
+    end
+    nil
+  end
+
+  private def zeroes(count : Int64) : Nil
+    count.times { @bytes << 0_u8 }
+    nil
+  end
+
+  # Writes a value of *type* at *at* bytes from the start.
+  def write(type : IrType, value : Value?, at : Int64) : Nil
+    layout = @tables.layout
+    zeroes(at - @bytes.size.to_i64)
+    size = layout.store_size(type)
+    return zeroes(size) if value.nil?
+    unless value.is_a?(Inst) && value.op != Op::ConstExpr && value.op != Op::GlobalAddr && value.op != Op::FunctionAddr
+      reduced = reduce_const(layout, value)
+      return refuse(reduced) if reduced.is_a?(String)
+      base = reduced.base
+      return put(reduced.offset, size) if base.nil?
+      return refuse("the address of #{reduced.symbol_name} is written into #{size} bytes") if size < 4_i64
+      if base.is_a?(Global)
+        @relocs << WasmReloc.new(@bytes.size, WasmRelocKind::MemoryAddrI32, @tables.data(base), reduced.offset)
+      else
+        return refuse("an address #{reduced.offset} bytes into a function") if reduced.offset != 0_i64
+        @relocs << WasmReloc.new(@bytes.size, WasmRelocKind::TableIndexI32, @tables.function(base.as(Compiler::Ir::Function::Function)))
+      end
+      return zeroes(size)
+    end
+    case value.op
+    when Op::ConstInt
+      return put(value.aux_int, size) if type.bits <= 64
+      value.int_words(type.bits).each do |word|
+        left = at + size - @bytes.size.to_i64
+        put(word, left < 8_i64 ? left : 8_i64)
+      end
+    when Op::ConstFloat
+      put(value.aux_int, size)
+    when Op::ConstNull, Op::ConstUndef, Op::ConstPoison, Op::ConstZero
+      zeroes(size)
+    when Op::ConstBytes
+      value.each_arg { |byte| @bytes << (byte.as(Inst).aux_int & 255_i64).to_u8 }
+    when Op::ConstAggregate
+      value.args.each_with_index do |part, k|
+        if type.struct?
+          write(type.struct_element_types[k], part, at + layout.offset_of(type, k))
+        else
+          write(type.element_type, part, at + k.to_i64 * layout.alloc_size(type.element_type))
+        end
+      end
+    else
+      refuse("a first value of #{value.op}")
+    end
+    nil
+  end
+end

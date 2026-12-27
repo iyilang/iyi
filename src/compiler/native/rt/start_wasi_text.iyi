@@ -1,7 +1,7 @@
 module compiler/native/rt/start_wasi_text
 
 # GENERATED from start_wasi.ir by bench/native_wasm_gen.py: do not edit by hand.
-# The wasm32-wasi entry's IR text, one array element per line, so the compiler needs no file at run time.
+# The IR text of a wasm32-wasi command's entry, one array element per line, so the compiler needs no file at run time.
 
 pub def start_wasi_ir : String
   lines = [] of String

@@ -663,10 +663,6 @@
 - **A kept block may answer a class by its alias (self-hosted compiler).**
   With `alias Any = Shape` and `&b : -> Any`, a `Square` was refused, or taken
   for a `Shape`: its own methods were not called.
-- **A generic module may be included twice with other arguments (self-hosted
-  compiler).** With `include Has(Int32)` and `include Has(String)`, a def of
-  `Has(T)` that took an `Int32` read `T` as `String`: `y.is_a?(T)`,
-  `sizeof(T)` and `typeof([] of T)` were of the wrong type.
 - **What an exported type includes is kept in its module's artifact
   (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
   in a body of the module was false for a class that includes `Worded`, and a

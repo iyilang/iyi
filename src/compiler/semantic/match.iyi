@@ -59,9 +59,6 @@ pub class Match
   # took them in another order (CallMatch.attempt), or took some members of a union argument (`x : T | Array(T)` given
   # `Array(Int32) | String` binds T to Int32 and takes the array, which alone binds T to itself). The def's body reads those.
   property kept_bound : Hash(String, Type)? = nil
-  # The instance of a module included more than once whose names those are: of one call on a union, two arms may be one def
-  # of one receiver, told apart by it alone.
-  property through : Type? = nil
   # The match answers every call that asks what the first did (CallMemo). Those with no block and no named argument on one
   # receiver take one instance of the def: its key, its place in the instance table, and that receiver.
   property shared : Bool = false

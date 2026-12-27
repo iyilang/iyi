@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **A byte read to be widened is loaded zero-extended on AArch64.**
+  `to_unsafe[i].to_i32` was a sign-extending load, a zero extension and a
+  second sign extension; it is one `ldrb`. A loop of `String#to_i` runs 9%
+  fewer cycles, `strip`, `Int#to_s` and an `Int32`-keyed `Hash` 5 to 7%
+  fewer (self-hosted, `--release`).
 - **A loop that reads and writes one array element computes its address once,
   inside each access, on AArch64.** A getelementptr folded into its load or
   store only when one instruction read it, so `values[i] &+ 1` kept a

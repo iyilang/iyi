@@ -13,6 +13,10 @@ pub class LocalTable
   # the very string of the lexer's pool, and one of another length is told without reading either.
   SCANNED = 128
 
+  # A table with more names than this keeps where it found one (@near), in a list of NEARS.
+  READ  =  8
+  NEARS = 64
+
   @names : Array(String)
   @types : Array(Type)
   @names_shared : Bool = false
@@ -23,6 +27,9 @@ pub class LocalTable
   @marks : UInt64 = 0_u64
   # Each name's place, in a table of more than SCANNED names; it goes with @names.
   @places : Hash(String, Int32)? = nil
+  # Where a name was found last, by the string it was asked with, in this table or in a copy: the copies of a def's table have most
+  # names at one place. It is a guess, taken only if that very string stands there. A table of a few names has none.
+  @near : Array(Int32)? = nil
   # The slots of a block's body typed ahead of its call to learn what it answers (type_block_before_body), which nothing keeps.
   property? scratch : Bool = false
   # The names the text has before this place that have no value on the way here: an earlier branch of an `if` set them. They are
@@ -34,7 +41,7 @@ pub class LocalTable
     @types = [] of Type
   end
 
-  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @marks : UInt64, @places : Hash(String, Int32)?, @unset : Array(String)?)
+  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @marks : UInt64, @places : Hash(String, Int32)?, @near : Array(Int32)?, @unset : Array(String)?)
     @names_shared = true
     @types_shared = true
   end
@@ -54,7 +61,7 @@ pub class LocalTable
   def dup : LocalTable
     @names_shared = true
     @types_shared = true
-    LocalTable.new(@names, @types, @bits, @marks, @places, @unset)
+    LocalTable.new(@names, @types, @bits, @marks, @places, @near, @unset)
   end
 
   # Notes the names *branch* had, or knew of, that this table lacks: the text goes on behind that branch.
@@ -111,10 +118,19 @@ pub class LocalTable
   # The place of *name*, -1 when it is not there.
   def place_of(name : String) : Int32
     return -1 if (@bits & LocalTable.name_bit(name)) == 0_u64 || (@marks & LocalTable.name_mark(name)) == 0_u64
-    if places = @places
-      return places[name]? || -1
-    end
-    LocalTable.place_in(@names, name)
+    near = @near
+    return LocalTable.place_in(@names, name) if near.nil?
+    at = LocalTable.near_slot(name)
+    guess = near[at]
+    return guess if guess < @names.size && @names[guess].object_id == name.object_id # near-is-a-guess
+    place = (places = @places) ? places[name]? || -1 : LocalTable.place_in(@names, name)
+    near[at] = place if place >= 0
+    place
+  end
+
+  # Where in a list of NEARS places the one of this string is kept.
+  def self.near_slot(name : String) : Int32
+    (name.object_id.unsafe_shr(4_u64) & (NEARS - 1).to_u64).to_i32
   end
 
   # The place of *name* in *names*, -1 when it is not there.
@@ -166,6 +182,7 @@ pub class LocalTable
       @types << type
       @bits = @bits | LocalTable.name_bit(name)
       @marks = @marks | LocalTable.name_mark(name)
+      @near = Array(Int32).new(NEARS, 0) if @names.size == READ + 1 && @near.nil?
       find_places if @names.size == SCANNED + 1
     else
       set_type_at(place, type)

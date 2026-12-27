@@ -420,3 +420,26 @@ puts left_early(false, true, [1, 2])
 puts left_early(false, false, [1, 2])
 puts left_early(true, false, [3])
 puts left_early(true, false, [] of Int32)
+# Ten locals of ten types: each is asked for by its name, and more than one stands at a guessed place.
+def ten(k : Int32) : Nil
+  one = 1
+  two = "two"
+  three = 3.5
+  four = 'c'
+  five = [5]
+  six = :six
+  seven = 7_i64
+  eight = true
+  nine = {9, "nine"}
+  ten = nil
+  if k == 1
+    ten = ["ten"]
+    two = two + "!"
+  else
+    three = three + 0.5
+    five << one
+  end
+  puts one, two, three, four, five, six, seven, eight, nine, ten
+end
+
+[1, 2].each { |k| ten(k) }

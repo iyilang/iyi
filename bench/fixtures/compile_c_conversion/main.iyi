@@ -82,6 +82,35 @@ def fill(pair : LibC::Pair*, shape : Shape) : Nil
   pair.value.count = shape
 end
 
+# An abstract class whose children each have a `to_unsafe`, and one that declares more than its body answers.
+abstract class Handle
+end
+
+class Low < Handle
+  def to_unsafe : Int32
+    -21
+  end
+end
+
+class High < Handle
+  def to_unsafe : Int32
+    -22
+  end
+end
+
+class Text
+  def initialize(@text : String)
+  end
+
+  def to_unsafe : Pointer(UInt8) | Nil
+    @text.to_unsafe
+  end
+end
+
+def handle(n : Int32) : Handle
+  n > 0 ? High.new : Low.new
+end
+
 # Arguments.
 puts LibC.memcmp([1, 2], [1, 2], 8_u64)
 puts LibC.abs(Held.new(-2))
@@ -113,3 +142,5 @@ found = LibC.bsearch([21], [7, 14, 21], 3_u64, 4_u64, ->(a : Void*, b : Void*) {
   a.as(Int32*).value - b.as(Int32*).value
 })
 puts found.address == 0_u64
+
+puts LibC.abs(handle(zero)), LibC.abs(handle(1)), LibC.strcmp(Text.new("ab"), "ab")

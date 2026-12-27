@@ -9,8 +9,9 @@ import compiler/lower/closure::{allocate_closure}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/pending::{refuse_port}
 import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{NoReturnType, Type, VoidType}
+import compiler/semantic/top_level::{NoReturnType, Type, UnionType, VoidType}
 
 # Collect locals in the order analysis first creates them, following the same
 # expansions that lowering uses while keeping nested scopes separate. *types* has what is written to each, merged, where
@@ -80,6 +81,23 @@ pub class LocalOrder < Visitor
   def end_visit(node : Assign) : Nil
     record(node.target)
   end
+end
+
+# The place a local is kept in has room for what a read or a write of it moves. It is made of all the typing noted for the
+# local, and a note it lost is seen here alone: the read would take what an earlier call left there for a value, silently.
+pub def check_slot(node : Var, slot : Type, type : Type, write : Bool) : Nil
+  return if slot.object_id == type.object_id || slot_holds?(slot, type)
+  moved = write ? "is assigned #{type.to_s}" : "is read as #{type.to_s}"
+  raise_at(node, "'#{node.name}' #{moved} here, but its place in memory holds #{slot.to_s} only. This is a fault of the compiler, not of the program, which would have gone on with a wrong value: please report it with this program (https://github.com/iyilang/iyi/issues). Until it is repaired, give '#{node.name}' its type where it is first assigned (#{node.name} : #{type.to_s} = ...)")
+end
+
+private def slot_holds?(slot : Type, type : Type) : Bool
+  return type.union_types.all? { |member| slot_holds?(slot, member) } if type.is_a?(UnionType)
+  return slot.union_types.any? { |room| slot_holds?(room, type) } if slot.is_a?(UnionType)
+  return true if slot.object_id == type.object_id || type.is_a?(NoReturnType)
+  # An alias that names itself is no union until it is opened.
+  return true if slot.alias? || type.alias?
+  type.implements?(slot) || type.subtype_of?(slot) || type.full_name == slot.full_name
 end
 
 pub def reset_nil_slot(low : Lowerer, pointer : Value, type : Type) : Nil

@@ -54,7 +54,10 @@ def everywhere(group, cache="@ROOT@/cache", **kw):
 
 everywhere("spaces", root="my  project (1)")
 everywhere("letters", root="çalışma şğ 日本 é")
-everywhere("signs", root="a&b^c %TEMP% !x! 'q' $H [z] #1;2,=+@~" if WINDOWS else "a&b %x 'q' \"d\" $H [z] #1;2 *? \\b:c")
+# lld, which hosted takes where there is one, puts digits for each `%` of the name it writes to and finds no such directory.
+# With the C compiler named, hosted leaves the linker to it. The port is told nothing.
+everywhere("signs", root="a&b^c %TEMP% !x! 'q' $H [z] #1;2,=+@~" if WINDOWS else "a&b %x 'q' \"d\" $H [z] #1;2 *? \\b:c",
+           hosted_env={"CC": "gcc"} if sys.platform == "linux" else {})
 # No program is started in a directory of more than 260 characters on Windows, and a file below one has a longer name.
 LONG = "/".join(["a rather long directory name that a person did not choose"] * (2 if WINDOWS else 4) + ["and its end"])
 # git has its own end there, which the name of a download decides: the cache is beside the long directory.

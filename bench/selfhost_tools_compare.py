@@ -127,7 +127,7 @@ def run_case(index, who, inst, case, options):
     # Hosted links with what a developer's prompt puts on PATH.
     tools = [os.environ["PATH"]] if WINDOWS else ["/usr/local/bin", "/usr/bin", "/bin"]
     env["PATH"] = os.pathsep.join([os.path.join(inst, "bin"), os.path.join(options.work, "ext")] + tools)
-    for key, value in case.get("env", {}).items():
+    for key, value in dict(case.get("env", {}), **case.get("hosted_env", {}) if who == "H" else {}).items():
         if value is None:
             env.pop(key, None)
         else:

@@ -308,7 +308,10 @@
   closure may meet a nil this way, `while line = gets; g.spawn {
   line.size } end`, is now refused: make the closure in a def that takes
   the variable. A copy beside it is no way out in a `while`, whose turns
-  share one. The hosted compiler builds both, and the second can crash.
+  share one. The hosted compiler builds both, and the second can crash. A
+  block the standard library runs before the call returns and keeps nowhere,
+  `Mutex#lock`'s, reads the variable as it is there: `while (job =
+  jobs.receive).is_a?(Int32); sums.lock { |l| l << job }; end` builds.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler

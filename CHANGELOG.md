@@ -6,8 +6,9 @@
 
 - **An interpolation copies each piece into its string once.** `"a#{b}c"`
   made a new string for every piece it appended, and `String::Builder#<<`
-  wrote an integer through a string of its own. A loop that builds strings
-  both ways takes 56% fewer cycles (self-hosted, AArch64, `--release`).
+  wrote an integer through a string of its own. A loop of interpolations
+  takes 55% fewer cycles, and one that appends integers to a `String.build`
+  53% fewer (self-hosted, AArch64, `--release`).
   `builder << n` no longer asks a program's own `Int32#to_s` or
   `Int64#to_s`; an interpolation still does (@jwaldrip).
 - **Looking for an ASCII character in a string compares bytes.**
@@ -34757,7 +34758,6 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,305-line library and nothing else. Every other
   written against iyi's own 38,305-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.

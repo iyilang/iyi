@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -224,15 +225,24 @@ def stale(session):
         session.close(server)
 
 
-# A client that asks nothing for a while gets the memory of the typed programs back, and its next question an answer.
+# A client that asks nothing for a while gets the memory of the typed programs back, first of all but the one it asked last,
+# which answers the next question without a compile, then of that one too.
 def rest(session):
-    server = session.server(IYI_LSP_REST="1000")
+    server = session.server(IYI_LSP_REST="1500")
     try:
+        server.open("one.iyi")
+        started = time.monotonic()
         server.open("use/farm.iyi")
+        compiled = time.monotonic() - started
         place = server.place("use/farm.iyi", "dog.feed", "feed")
         before = server.ask("textDocument/hover", place).get("result")
         held = server.memory()
-        for _ in range(200):
+        threading.Event().wait(3)
+        started = time.monotonic()
+        expect("a hover after a short rest", server.ask("textDocument/hover", place).get("result"), before)
+        asked = time.monotonic() - started
+        expect(f"a hover after a short rest in {asked:.2f} s, a compile in {compiled:.2f} s", asked < compiled / 2, True)
+        for _ in range(400):
             if server.memory() < held * 0.6:
                 break
             threading.Event().wait(0.05)

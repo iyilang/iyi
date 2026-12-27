@@ -101,20 +101,21 @@ pub class BufferPrograms
     collect
   end
 
-  # Gives up every program that can be made again, once the client has asked nothing for a while. The verdicts are kept, so
-  # the first question after it costs one compile.
-  def rest : Nil
-    drop(true)
+  # Gives up the programs that can be made again, once the client has asked nothing for a while: the one in use stays, so
+  # the next question costs no compile, until it is *gone*. The verdicts are kept.
+  def rest(gone : Bool) : Nil
+    return if @compiles == 0 && !gone
+    drop(true, gone ? nil : @answered)
     Compiler.forget_typed_program
     return_memory
   end
 
   # What a program is given up in is no part of the frame its memory is collected in, which a slot of it would hold.
   @[NoInline]
-  private def drop(broken : Bool) : Nil
+  private def drop(broken : Bool, in_use : HeldProgram? = nil) : Nil
     release
     kept = Hash(String, HeldProgram).new
-    @held.each { |path, held| kept[path] = held if last_of_broken?(path) } if broken
+    @held.each { |path, held| kept[path] = held if (in_use && held.object_id == in_use.object_id) || last_of_broken?(path) } if broken
     @held = kept
     @compiles = 0
     if kept.empty?
@@ -290,7 +291,11 @@ pub class BufferPrograms
     stamps.keys.each { |file| stamps[file] = stamp(file) }
     compiler = @compiler
     typed = compiler ? compiler.analysed : nil
-    @held[path] = HeldProgram.new(text, typed, compiler, stamps, SpawnNotes.all) if found.empty? && compiler && typed
+    if found.empty? && compiler && typed
+      held = HeldProgram.new(text, typed, compiler, stamps, SpawnNotes.all)
+      @held[path] = held
+      @answered = held
+    end
     @made += 1
     Verdict.new(text, found, stamps, @made.to_s)
   end

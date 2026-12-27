@@ -59,8 +59,8 @@ pub class LspServer
   # Since when the client has waited for a verdict.
   @waited : Span? = nil
   @ended : Bool = false
-  # Whether nothing was asked since the programs were given up.
-  @rested : Bool = false
+  # How often memory was given back since the last question: 2 when nothing is left to give.
+  @rests : Int32 = 0
   @initialized : Bool = false
   @shut_down : Bool = false
   # Whether the client is to be asked to tell of files that change on the disk.
@@ -142,24 +142,27 @@ pub class LspServer
     0
   end
 
-  # How long nothing is asked before the programs of the buffers are given up, in milliseconds.
-  REST = 300_000
+  # How long nothing is asked before the programs of the buffers are given up, in milliseconds: all but the one in use, so
+  # that the next question is answered as the last one was, and that one after GONE times as long.
+  QUIET = 60_000
+  GONE  =      5
 
   # What arrives next. A client that is quiet gets its memory back meanwhile.
   @[NoInline]
   private def next_arrival : Arrival?
-    if @wide.idle? && !@rested
-      told = Program.env("IYI_LSP_REST")
+    told = Program.env("IYI_LSP_REST")
+    quiet = (told ? told.to_i? : nil) || QUIET
+    @rests = 0
+    while @wide.idle? && @rests < 2
       select
       when arrival = @arrivals.receive
         return arrival.is_a?(Arrival) ? arrival : nil
-      when timeout((told ? told.to_i? : nil) || REST)
-        @programs.rest
-        @rested = true
+      when timeout(@rests == 0 ? quiet : quiet * (GONE - 1))
+        @programs.rest(@rests == 1)
+        @rests += 1
       end
     end
     arrival = @arrivals.receive
-    @rested = false
     arrival.is_a?(Arrival) ? arrival : nil
   end
 

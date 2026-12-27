@@ -245,8 +245,14 @@ prove_mutation "an index stands when a file it was read from has changed" "$LSP/
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a quiet client's programs stay" "$LSP/programs.iyi" \
-  '    drop(true)' \
+  '    drop(true, gone ? nil : @answered)' \
   '    release' \
+  -- works rest || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a short rest gives up the program in use" "$LSP/programs.iyi" \
+  '    drop(true, gone ? nil : @answered)' \
+  '    drop(true)' \
   -- works rest || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

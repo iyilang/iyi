@@ -223,9 +223,13 @@ pub class ArgRestriction
     meta = owner.devirtualize
     return nil unless meta.is_a?(MetaclassType)
     found = ArgRestriction.ancestor_instance(meta, generic, Set(UInt64).new)
-    holder = meta.as(MetaclassType).instance_type.devirtualize
-    return found if found.nil? || !holder.is_a?(GenericInstanceType)
-    TypeQueries.replace_type_parameters(found, holder.as(GenericInstanceType).type_vars).as?(GenericInstanceType)
+    found ? ArgRestriction.at_holder(found, meta).as?(GenericInstanceType) : nil
+  end
+
+  # *found*, an instance the class whose metaclass is *meta* extends, with the arguments of that class's instance put in.
+  def self.at_holder(found : Type, meta : MetaclassType) : Type
+    holder = meta.instance_type.devirtualize
+    holder.is_a?(GenericInstanceType) ? TypeQueries.replace_type_parameters(found, holder.type_vars) : found
   end
 
   # The instance of *generic* among *type* and its ancestors, a generic instance's parents read at its arguments.

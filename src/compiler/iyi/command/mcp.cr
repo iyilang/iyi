@@ -35,7 +35,8 @@ class Iyi::Command
 
         Tools: check (front-end verdict with suggested edits), fix
         (apply them), context (a file's grounding pack), test (run
-        tests, optionally only those an edit can reach).
+        tests, optionally only those an edit can reach), doc (what can
+        be called) and guide (the language guide).
         USAGE
       exit
     end
@@ -143,7 +144,7 @@ class Iyi::Command
     end
   end
 
-  # The catalogue, verbatim JSON: five tools, each one existing verb.
+  # The catalogue, verbatim JSON: six tools, each one existing verb.
   # Schemas are the arguments those verbs already take — nothing here
   # exists only over the wire.
   MCP_TOOLS = <<-JSON
@@ -196,6 +197,15 @@ class Iyi::Command
           "properties": {"target": {"type": "string", "description": "path to a .iyi module or .iyimod artifact, a prelude type's name, or `prelude` for the list of them"}},
           "required": ["target"]
         }
+      },
+      {
+        "name": "guide",
+        "description": "The language guide, offline: one page per topic (start, syntax, types, errors, modules, tests, concurrency, unsafe, std, from-ruby-crystal, tools, skill). With no topic, the list. Every example in it compiles. Text.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {"topic": {"type": "string", "description": "a topic from the list"}},
+          "required": []
+        }
       }
     ]
     JSON
@@ -241,10 +251,13 @@ class Iyi::Command
         target = arguments.try(&.dig?("target")).try(&.as_s?)
         return mcp_tool_error(id, "doc needs a target: a .iyi module, a .iyimod artifact, or a prelude type's name") unless target
         ["doc", target]
+      when "guide"
+        topic = arguments.try(&.dig?("topic")).try(&.as_s?)
+        topic ? ["guide", topic] : ["guide"]
       else
         # With the catalogue, because a caller that guessed a name wrong
-        # has no other way to learn the five from an error, and the list
-        # is five words long.
+        # has no other way to learn the six from an error, and the list
+        # is six words long.
         return mcp_tool_error(id, "unknown tool: #{name}. This server has #{mcp_tool_names.join(", ")}")
       end
 
@@ -276,9 +289,9 @@ class Iyi::Command
     # always parses what it gets: a file that is not there, or bytes that
     # are not text, is a frame with no line (`Command#json_message_frame`),
     # and a verdict about the code places at least one of its frames.
-    # `doc` promises text, so for it the exit code is the answer.
+    # `doc` and `guide` promise text, so for them the exit code is the answer.
     answered =
-      if name == "doc"
+      if name.in?("doc", "guide")
         status.success?
       else
         begin

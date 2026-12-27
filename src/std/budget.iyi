@@ -1,0 +1,92 @@
+# Allocation budgets: fail when a block allocates more than it promised.
+#
+# ```iyi compile
+# import std/budget::{assert_max_allocs}
+#
+# test "joining three words allocates at most once" do
+#   words = ["a", "b", "c"]
+#   assert_max_allocs(1) { words.join }
+# end
+# ```
+#
+# Counting is built in only with `-Diyi_count_allocs`: `iyi test` adds it to a
+# test that imports std/budget, and `iyi build` and `iyi run` take it. Without
+# the flag these calls panic, so a budget never passes unchecked.
+#
+# A count belongs to one build: `--release` puts some objects on the stack that
+# a debug build allocates. Allocations other tasks make while the block runs
+# are counted too.
+
+module std/budget
+
+# How much a block allocated.
+pub struct Allocated
+  # Allocations, a grown buffer's included.
+  getter count : Int64
+  # Bytes asked for.
+  getter bytes : Int64
+
+  # *count* allocations of *bytes* in all.
+  def initialize(@count : Int64, @bytes : Int64)
+  end
+end
+
+{% if flag?(:iyi_count_allocs) %}
+  # What the block allocated.
+  #
+  # ```iyi compile
+  # import std/budget::{count_allocs}
+  #
+  # puts count_allocs { [1, 2, 3] }.count
+  # ```
+  pub def count_allocs(& : -> Nil) : Allocated
+    count = IyiAllocations.count
+    bytes = IyiAllocations.bytes
+    yield
+    after_count = IyiAllocations.count
+    after_bytes = IyiAllocations.bytes
+    Allocated.new((after_count - count).to_i64, (after_bytes - bytes).to_i64)
+  end
+
+  # Panics unless the block allocates at most *max* times and, when *bytes* is
+  # given, at most that many bytes.
+  #
+  # ```iyi compile
+  # import std/budget::{assert_max_allocs}
+  #
+  # assert_max_allocs(0) { 1 + 2 }
+  # assert_max_allocs(1, bytes: 64_i64) { "a" + "b" }
+  # ```
+  pub def assert_max_allocs(max : Int32, bytes : Int64? = nil, message : String = "",
+                            file : String = __FILE__, line : Int32 = __LINE__, & : -> Nil) : Nil
+    used = count_allocs { yield }
+    if used.count > max
+      __iyi_assert_fail("assert_max_allocs", message, "  expected: at most " + max.to_s + " allocations\n    actual: " + used.count.to_s + " (" + used.bytes.to_s + " bytes)", file, line)
+    end
+    if bytes && used.bytes > bytes
+      __iyi_assert_fail("assert_max_allocs", message, "  expected: at most " + bytes.to_s + " bytes\n    actual: " + used.bytes.to_s + " bytes (" + used.count.to_s + " allocations)", file, line)
+    end
+  end
+{% else %}
+  # What the block allocated. This build does not count, so it panics.
+  pub def count_allocs(& : -> Nil) : Allocated
+    raise "count_allocs needs a build that counts: pass -Diyi_count_allocs (iyi test adds it to a test that imports std/budget)" unless counting?
+    yield
+    Allocated.new(0_i64, 0_i64)
+  end
+
+  # Panics: this build does not count allocations.
+  pub def assert_max_allocs(max : Int32, bytes : Int64? = nil, message : String = "",
+                            file : String = __FILE__, line : Int32 = __LINE__, & : -> Nil) : Nil
+    unless counting?
+      raise("assert_max_allocs needs a build that counts: pass -Diyi_count_allocs (iyi test adds it to a test that imports std/budget)", file, line)
+    end
+    yield
+  end
+
+  # Not a literal, so the panic above types as a branch and not as the
+  # call's whole answer.
+  private def counting? : Bool
+    false
+  end
+{% end %}

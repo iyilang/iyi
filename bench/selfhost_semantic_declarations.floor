@@ -517,6 +517,7 @@ src/std/benchmark.iyi 66
 src/std/big.iyi 344
 src/std/bit_array.iyi 50
 src/std/bool.iyi 10
+src/std/budget.iyi 8
 src/std/box.iyi 9
 src/std/bzip2.iyi 140
 src/std/capsule.iyi 75
@@ -597,6 +598,7 @@ src/std/path.iyi 74
 src/std/png.iyi 130
 src/std/process.iyi 118
 src/std/process.iyi@windows 120
+src/std/property.iyi 42
 src/std/qpack.iyi 0
 src/std/quic.iyi 0
 src/std/random.iyi 72

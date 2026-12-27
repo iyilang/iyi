@@ -116,6 +116,7 @@ Consumers have to be rebuilt: what they compile against moved.
 - `iyi check -f json` is the verdict as data, with `suggested_edit` spans; `iyi fix` applies them.
 - `iyi test --affected` runs only what an edit can reach; `iyi run --sandbox` runs generated code against a runtime holding nothing.
 - `iyi lsp` and `iyi mcp` serve the same verbs over stdio. There is no agent mode.
+- `iyi guide` is the language guide, offline in the binary, and every example in it compiles. `iyi guide skill > .claude/skills/iyi/SKILL.md` teaches a coding agent the loop.
 
 The token figures are the model's, over the runs written up in AI_FIRST.md §5:
 31–43% fewer prompt tokens, with rounds to green tied three times and lost

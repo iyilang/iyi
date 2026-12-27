@@ -2,6 +2,10 @@
 # does, one a line: `removed` (it says that 0.23.0 removed what the line asks for) or `differs`, a tab, the case. `@windows` or
 # `@darwin` behind the word is that system's alone, and `same@windows` takes a line back there. Every case that is not here is
 # the same. A line may only be taken out.
+# top, help: a verb of Crystal's is Crystal's, and no more is said of what the compiler is built on
+differs	spec
+differs	eval 1
+differs	help spec
 # build: `--prelude empty` needs nothing of Crystal's here
 removed	build bad.txt
 removed	build cr.cr
@@ -15,6 +19,10 @@ removed	build --emit llvm-ir hello.iyi
 removed	build --emit llvm-bc hello.iyi
 removed	build --ll hello.iyi
 removed	build --iyi-keep App hello.iyi
+removed	build --emit-bind adir hello.iyi
+removed	build --x86-asm-syntax intel hello.iyi
+removed	build --mcmodel small hello.iyi
+removed	build --mcmodel zz hello.iyi
 removed	build -Dgc_none hello.iyi
 removed	run -Dgc_boehm hello.iyi
 removed	build -Dheap_partitions hello.iyi

@@ -581,7 +581,7 @@ check("V3: comments and scratch program strings do not trip either declaration",
       and not fast_port_violations(indirect_jobs, clean_bench, ()))
 check("V3: V2 rejects a Crystal source reading the port",
       bool(fast_port_violations(probe_jobs("true"), {}, [("src/probe.cr", 'File.read("src/compiler/probe.iyi")')])))
-changed_make = make_text.replace("src/IYI_VERSION", "src/IYI_VERSION test/probe.iyi", 1)
+changed_make = make_text.replace("src/VERSION src/IYI_VERSION", "src/VERSION src/IYI_VERSION test/probe.iyi", 1)
 check("V3: V2 rejects additional hosted compiler prerequisites",
       changed_make != make_text and bool(fast_port_violations(probe_jobs("true"), {}, (), changed_make)))
 added_assignment = make_text + "\nSOURCES += src/compiler/probe.iyi\n"

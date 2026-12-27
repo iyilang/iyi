@@ -86,6 +86,7 @@ pub class Analysis
     config.flags << "debug" unless opts.debug == "none"
     config.flags << "static" if opts.static_link
     config.debug_lines = opts.debug != "none"
+    config.debug_info = opts.debug == "all" && !opts.no_codegen
     # A refusal is told as the hosted compiler tells it: the place, the line and the sentence.
     config.tell_errors = true
     config.error_trace = opts.error_trace

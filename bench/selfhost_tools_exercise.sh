@@ -84,9 +84,14 @@ install_iyi "$WORK/instB" "$WORK/stage1$EXE" && cp "$REPO/.build/iyi$EXE" "$WORK
 compare --port "$WORK/instB" --floor "$REPO/bench/selfhost_tools.floor" --handed || status=1
 handover() { "$PY" "$REPO/bench/lib/selfhost_handover.py" --work "$WORK" "$@"; }
 handover --port "$WORK/instP" || status=1
-# What a debugger is told of a program, asked of the `iyi` a user calls: the one line whose answer looks right without iyi-hosted.
-debug_info() { IYI="$1/bin/iyi" "$PY" "$REPO/bench/debug_info.py" --one; }
-debug_info "$WORK/instB" || status=1
+# What a debugger is told of a program, asked of the `iyi` a user calls: a build that writes the lines alone looks right until
+# somebody asks a debugger. The port has no iyi-hosted beside it here, but on Windows, where it leaves --debug to it.
+debug_info() {
+  local asked=(--port)
+  [ "$HOST_OS" = windows ] && asked=()
+  IYI="$1/bin/iyi" "$PY" "$REPO/bench/debug_info.py" --one ${asked[@]+"${asked[@]}"}
+}
+if [ "$HOST_OS" = windows ]; then debug_info "$WORK/instB" || status=1; else debug_info "$WORK/instP" || status=1; fi
 
 echo
 echo "== 4. Receipts of tests that passed"
@@ -142,10 +147,10 @@ asks() {
     held) held --port "$WORK/instM" "${names[@]}" ;;
     handover) handover --port "$WORK/instM" "${names[@]}" ;;
     debug_info)
-      cp "$REPO/.build/iyi" "$WORK/instM/bin/iyi-hosted" || return 2
+      [ "$HOST_OS" = windows ] && { cp "$REPO/.build/iyi" "$WORK/instM/bin/iyi-hosted" || return 2; }
       debug_info "$WORK/instM"
       code=$?
-      rm "$WORK/instM/bin/iyi-hosted"
+      rm -f "$WORK/instM/bin/iyi-hosted"
       return "$code" ;;
     receipts) receipts --port "$WORK/instM" "${names[@]}" ;;
     *) compare --port "$WORK/instM" "${names[@]}" ;;
@@ -154,7 +159,7 @@ asks() {
 # asks_downloads NAME...: as asks, of the module downloads.
 asks_downloads() { ASKED=downloads asks "$@"; }
 asks_handover() { ASKED=handover asks "$@"; }
-# asks_debug_info: 1 when a program built with --debug, iyi-hosted beside the port, describes no variable.
+# asks_debug_info: 1 when a program built with --debug describes no variable.
 asks_debug_info() { ASKED=debug_info asks; }
 asks_receipts() { ASKED=receipts asks "$@"; }
 asks_places() { ASKED=places asks "$@"; }
@@ -459,14 +464,25 @@ prove_mutation "the port gives a line to itself" "$COMMAND/front.iyi" \
   -- asks_handover "the port under that name" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "--debug is taken, and writes the lines alone" "$COMMAND/execute.iyi" \
-  '    if opts.debug == "all"' '    if opts.debug == "nothing"' \
-  -- asks_debug_info || status=1
+if [ "$HOST_OS" = windows ]; then
+  prove_mutation "--debug is taken, and writes the lines alone" "$COMMAND/execute.iyi" \
+    'opts.debug == "all" && (target.windows? ||' 'opts.debug == "all" && (false ||' \
+    -- asks_debug_info || status=1
+else
+  prove_mutation "--debug is taken, and writes the lines alone" "$COMMAND/analysis.iyi" \
+    'config.debug_info = opts.debug == "all"' 'config.debug_info = opts.debug == "nothing"' \
+    -- asks_debug_info || status=1
+
+  MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  prove_mutation "--debug of an optimized program stays, and tells of no variable" "$COMMAND/execute.iyi" \
+    'opts.debug == "all" && (target.windows? || opts.optimization_mode != "0")' 'opts.debug == "all" && target.windows?' \
+    -- asks_handover "handed: build --debug --release a.iyi" || status=1
+fi
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "who builds a program for --debug is not told" "$COMMAND/hosted.iyi" \
   '        STDERR.puts told' '        nil' \
-  -- asks_handover "handed: build --debug a.iyi" || status=1
+  -- asks_handover "handed: build --debug --release a.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an install without a daemon leaves daemon to iyi-hosted" "$COMMAND/front.iyi" \

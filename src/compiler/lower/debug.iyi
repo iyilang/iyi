@@ -1,0 +1,152 @@
+module compiler/lower/debug
+
+# The program's variables as a debugger is told of them (hosted codegen/debug.cr `declare_parameter`, `declare_variable`), in a
+# build with --debug alone: Module#debug is nil in every other, and nothing here then writes anything.
+#
+# No optimizer pass runs on such a build, so a variable with an alloca lives in it for as long as its function runs. A
+# parameter that is read where it arrives, and a variable that lives behind an address (a struct's `self`, what a closure
+# captured), have no alloca of their own: one is made for the value or the address, and it is stored there where the variable
+# comes to be, as hosted stores its `dbg.x`.
+#
+# An inlined def and a yielded block are scopes of their own, where hosted has one list for the whole function: the `i` of the
+# def that yields is not the `i` of the block.
+
+import compiler/foundation/location::{Location}
+import compiler/ir/debug::{DebugBody, DebugGlobal, DebugInfo, DebugVariable}
+import compiler/ir/inst::{Inst, Op}
+import compiler/ir/values::{Value}
+import compiler/lower/context::{Lowerer, LowerContext, LowerVar, LowerVars}
+import compiler/lower/helpers::{debug_loc_of, store_aligned}
+import compiler/lower/typer::{passed_by_value?, reference_union?}
+import compiler/semantic/top_level::{AliasType, NilType, NoReturnType, Type, TypeDefType, UnionType, VoidType}
+import compiler/types/indirection::{TypeIndirection}
+import compiler/types/merge::{TypeMerge}
+import compiler/types/rendering::{TypeRenderer}
+import compiler/types/types::{NilableProcType}
+
+# The function being lowered as a debugger is told of it, or nil.
+def debug_body(low : Lowerer) : DebugBody?
+  return nil if low.module.debug.nil?
+  low.current_fun.debug
+end
+
+# A scope inside *parent*, for the code of an inlined def or a yielded block; *parent* itself where nothing is told.
+pub def debug_scope(low : Lowerer, parent : Int32) : Int32
+  body = debug_body(low)
+  body ? body.add_scope(parent) : parent
+end
+
+# Tells of the variables of *vars* that *known* does not hold already, in the scope numbered *scope*. The ones *arguments* names,
+# and `self` with them, are the function's own arguments.
+pub def describe_variables(low : Lowerer, vars : LowerVars, scope : Int32, known : LowerVars? = nil, arguments : Array(String)? = nil) : Nil
+  body = debug_body(low)
+  return if body.nil?
+  if named = arguments
+    # In the order the function takes them, whatever order their slots were made in.
+    order = ["self"] + named
+    order.each { |name| (var = vars[name]?) && describe_variable(low, body, name, var, scope, true) }
+  end
+  vars.each do |name, var|
+    next if arguments && (name == "self" || arguments.includes?(name))
+    next if known && (held = known[name]?) && held.object_id == var.object_id
+    describe_variable(low, body, name, var, scope, false)
+  end
+end
+
+# The one variable *name* of the current context, made after the context's others were told of.
+pub def describe_late_variable(low : Lowerer, name : String) : Nil
+  body = debug_body(low)
+  return if body.nil?
+  if var = low.current_context.vars[name]?
+    describe_variable(low, body, name, var, low.current_context.debug_scope, false)
+  end
+end
+
+private def describe_variable(low : Lowerer, body : DebugBody, name : String, var : LowerVar, scope : Int32, argument : Bool) : Nil
+  # What the compiler named: a temporary of an expansion, a `with` block's scope.
+  return if name.starts_with?("__temp") || name.starts_with?("%") || name == "_"
+  number = debug_type(low, var.type)
+  return if number < 0
+  home = var.pointer
+  indirect = false
+  if var.already_loaded || !home.is_a?(Inst) || home.as(Inst).op != Op::Alloca
+    # Where a value stands for its address (a tuple's `self`), the address is what is kept.
+    indirect = !var.already_loaded || (home.type.pointer? && passed_by_value?(var.type))
+    slot = low.alloca(home.type)
+    store_aligned(low, home, slot) unless var.type.is_a?(NilType)
+    home = slot
+  end
+  file = -1
+  line = 0
+  if place = var.place
+    here = debug_loc_of(low, place)
+    file = here.file
+    line = here.line
+  end
+  body.variables << DebugVariable.new(name, number, home, indirect, argument, scope, file, line)
+  nil
+end
+
+# What the function being lowered gives.
+pub def describe_result(low : Lowerer, type : Type) : Nil
+  body = debug_body(low)
+  return if body.nil? || type.is_a?(NilType)
+  body.result = debug_type(low, type)
+  # A result in one register is where a C function leaves its own; a larger one goes by the internal convention.
+  body.plain_result = !passed_by_value?(type) && low.typer.size_of(low.typer.llvm_type(type)) <= 8
+  nil
+end
+
+# A constant or a class variable, in the global *symbol*.
+pub def describe_global(low : Lowerer, name : String, symbol : String, type : Type) : Nil
+  info = low.module.debug
+  return if info.nil?
+  number = debug_type(low, type)
+  info.globals << DebugGlobal.new(name, symbol, number) if number >= 0
+  nil
+end
+
+# The type whose values *type*'s are: an alias's and a typedef's, the includers' of a module, and of a nilable reference the
+# reference's, nil being its null.
+pub def settled_type(type : Type) : Type
+  current = type
+  while true
+    if current.is_a?(TypeDefType)
+      current = current.as(TypeDefType).typedef
+    elsif current.is_a?(AliasType)
+      aliased = TypeMerge.remove_alias(current)
+      return current if aliased.object_id == current.object_id # an alias of itself
+      current = aliased
+    elsif current.is_a?(NilableProcType)
+      current = current.as(NilableProcType).proc_type
+    elsif current.is_a?(UnionType)
+      return current unless reference_union?(current)
+      members = current.union_types.reject { |member| member.nil_type? }
+      return current unless members.size == 1
+      current = members[0]
+    else
+      held = TypeIndirection.remove_indirection(current)
+      return current if held.object_id == current.object_id
+      current = held
+    end
+  end
+end
+
+# The number of a type in Module#debug, -1 for one that has no values. Its description is written once the whole program is
+# lowered (debug_types.iyi): only what the program laid out has a layout to tell.
+pub def debug_type(low : Lowerer, type : Type) : Int32
+  settled = settled_type(type)
+  return -1 if settled.is_a?(VoidType) || settled.is_a?(NoReturnType)
+  numbered_type(low, settled, TypeRenderer.render(settled, codegen: true))
+end
+
+# The number the type has under *key*, given now if it has none.
+pub def numbered_type(low : Lowerer, type : Type, key : String) : Int32
+  if known = low.debug_numbers[key]?
+    return known
+  end
+  number = low.module.debug.as(DebugInfo).add_type
+  low.debug_numbers[key] = number
+  low.debug_waiting << {type, key, number}
+  number
+end

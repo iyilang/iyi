@@ -21,6 +21,7 @@ import compiler/native/link/ask::{LinkAsk}
 import compiler/native/link/link::{LinkedImage}
 import compiler/native/link/macho_symbols::{defined_addresses}
 import compiler/native/obj/dwarf::{build_line_table, macho_dwarf_file}
+import compiler/native/obj/dwarf_info::{DebugSections, macho_debug_file}
 import compiler/native/obj/merge::{object_bytes}
 import compiler/native/obj/object::{DebugFunc, ObjectFile, ObjFormat}
 import std/dir::{Dir}
@@ -221,6 +222,7 @@ end
 def placed_line_tables(objects : Array(ObjectFile), executable : Bytes) : Bytes?
   placed = defined_addresses(executable)
   line = SectionWriter.new
+  told : DebugSections? = nil
   objects.each do |obj|
     funcs = [] of DebugFunc
     sizes = [] of Int64
@@ -233,7 +235,17 @@ def placed_line_tables(objects : Array(ObjectFile), executable : Bytes) : Bytes?
       sizes << symbol.size
       addresses << address
     end
-    build_line_table(line, funcs, obj.debug_files, sizes, addresses) unless funcs.empty?
+    next if funcs.empty?
+    if debug = obj.debug
+      globals = Hash(String, Int64).new
+      debug.globals.each { |global| (address = placed["_" + global.symbol]?) && (globals[global.symbol] = address) }
+      sections = told || DebugSections.new
+      sections.add_unit(obj, debug, funcs, obj.debug_files, addresses, globals)
+      told = sections
+    else
+      build_line_table(line, funcs, obj.debug_files, sizes, addresses)
+    end
   end
+  return macho_debug_file(told, executable) if told
   line.bytes.empty? ? nil : macho_dwarf_file(line.bytes)
 end

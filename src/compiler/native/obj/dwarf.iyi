@@ -26,7 +26,7 @@ class DwLine
   OPCODE = 13
 end
 
-def put_uleb(w : SectionWriter, value : Int64) : Nil
+pub def put_uleb(w : SectionWriter, value : Int64) : Nil
   v = value
   while true
     byte = (v & 127_i64).to_i32
@@ -39,7 +39,7 @@ def put_uleb(w : SectionWriter, value : Int64) : Nil
   end
 end
 
-def put_sleb(w : SectionWriter, value : Int64) : Nil
+pub def put_sleb(w : SectionWriter, value : Int64) : Nil
   v = value
   while true
     byte = (v & 127_i64).to_i32
@@ -53,7 +53,7 @@ def put_sleb(w : SectionWriter, value : Int64) : Nil
   end
 end
 
-def put_string(w : SectionWriter, text : String) : Nil
+pub def put_string(w : SectionWriter, text : String) : Nil
   i = 0
   while i < text.bytesize
     w.put_le(text.byte_at(i).to_i64, 1)
@@ -63,7 +63,7 @@ def put_string(w : SectionWriter, text : String) : Nil
 end
 
 # Writes `value` at `at` in the section's bytes, over what is there.
-def patch32(w : SectionWriter, at : Int64, value : Int64) : Nil
+pub def patch32(w : SectionWriter, at : Int64, value : Int64) : Nil
   i = 0
   while i < 4
     w.bytes[(at + i.to_i64).to_i32] = ((value >> (i * 8)) & 255_i64).to_u8
@@ -72,7 +72,7 @@ def patch32(w : SectionWriter, at : Int64, value : Int64) : Nil
 end
 
 # A section symbol for the section about to be added at index `index`, so a relocation in another section can name it.
-def section_symbol(obj : ObjectFile, name : String, index : Int32) : Int32
+pub def section_symbol(obj : ObjectFile, name : String, index : Int32) : Int32
   obj.symbols << Symbol.new(name, SymbolKind::Section, SymbolBinding::Local, index, 0_i64)
   obj.symbols.size - 1
 end
@@ -217,6 +217,8 @@ def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : A
   file = 1
   line = 1
   column = 0
+  frame = func.frame
+  begins = frame ? frame.begins : 0
   rows.each do |row|
     number = numbers[row.file]
     if number != file
@@ -228,6 +230,10 @@ def line_sequence(w : SectionWriter, func : DebugFunc, size : Int64, numbers : A
       w.put_le(5_i64, 1) # DW_LNS_set_column
       put_uleb(w, row.column.to_i64)
       column = row.column
+    end
+    if begins > 0 && row.offset == begins
+      w.put_le(10_i64, 1) # DW_LNS_set_prologue_end
+      begins = 0
     end
     advance = row.offset.to_i64 - addr
     delta = row.line - line
@@ -259,8 +265,8 @@ end
 # The line table of `funcs` as one unit: its header with the files its rows name (`files` is the file table they index),
 # then a sequence for each function that has rows. A function's size is `sizes[k]` and, for an image whose functions
 # have their places, its address is `addresses[k]`; with no addresses each sequence starts at its function's symbol by
-# a relocation, in the object that holds them.
-pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files : Array(String), sizes : Array(Int64), addresses : Array(Int64)?) : Nil
+# a relocation, in the object that holds them. Returns the number each of `files` has in the table, 0 for one no row names.
+pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files : Array(String), sizes : Array(Int64), addresses : Array(Int64)?) : Array(Int32)
   # The file table of the line program: a file is numbered the first time a row names it, from 1, and its directory
   # likewise.
   numbers = Array(Int32).new(files.size, 0)
@@ -311,6 +317,7 @@ pub def build_line_table(line : SectionWriter, funcs : Array(DebugFunc), files :
     line_sequence(line, func, sizes[at], numbers, func.rows, addresses ? addresses.as(Array(Int64))[at] : nil)
   end
   patch32(line, start, line.offset - start - 4_i64)
+  numbers
 end
 
 # `.debug_line`, `.debug_abbrev`, `.debug_str` and `.debug_info`. `files` is the module's file table, which a row's
@@ -427,7 +434,7 @@ pub def macho_dwarf_file(line : Array(UInt8)) : Bytes
 end
 
 # `text` in a field of `width` bytes, NUL-padded.
-def put_fixed(w : SectionWriter, text : String, width : Int32) : Nil
+pub def put_fixed(w : SectionWriter, text : String, width : Int32) : Nil
   i = 0
   while i < width
     w.put_le(i < text.bytesize ? text.byte_at(i).to_i64 : 0_i64, 1)

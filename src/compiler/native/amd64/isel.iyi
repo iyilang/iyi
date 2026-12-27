@@ -261,7 +261,8 @@ class X64Isel
 
   def emit(inst : MInst) : Nil
     # A call, or inline asm, which may hold one: its return address lies in the asm.
-    if (inst.call || !inst.asm.nil?) && (loc = @cur_loc)
+    # With a debugger to tell, every instruction has the line it is of.
+    if (inst.call || !inst.asm.nil? || !@mf.debug_homes.nil?) && (loc = @cur_loc)
       inst.loc = @mf.add_loc(loc)
     end
     @cur.insts << inst
@@ -836,6 +837,7 @@ class X64Isel
     @cur_ir = @fn.blocks[0]
     plan_folds
     lower_params
+    @mf.debug_homes = [] of Int32 if @fn.debug
     @fn.blocks.each_with_index do |b, at|
       next unless reachable[at]
       @cur = @mf.blocks[at]
@@ -848,7 +850,15 @@ class X64Isel
     end
     @mf.frame.outgoing_bytes = @max_outgoing
     finish_funclets
+    keep_debug_homes
     @mf
+  end
+
+  # The slot of each variable a debugger is told of: its alloca's, which it lives in for the whole function.
+  def keep_debug_homes : Nil
+    if (body = @fn.debug) && (homes = @mf.debug_homes)
+      body.variables.each { |variable| homes << (@slots[variable.home]? || -1) }
+    end
   end
 
   def round_up8(n : Int64) : Int64

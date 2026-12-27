@@ -9,6 +9,7 @@ module compiler/lower/helpers
 # Helpers the core does not call yet (the call and cast families, the string and
 # symbol constants) are not here: each is ported by the slice that reads it.
 
+import compiler/ir/debug::{DebugBody}
 import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, DebugLoc}
 import compiler/foundation/error_text::{KeptNames}
 import compiler/foundation/location::{Location}
@@ -83,10 +84,12 @@ pub def debug_loc_of(low : Lowerer, loc : Location) : DebugLoc
   file = debug_file_of(low, loc)
   line = loc.expanded_line
   column = loc.expanded_column
+  context = low.context
+  scope = context ? context.debug_scope : 0
   if here = low.builder.debug_loc
-    return here if here.file == file && here.line == line && here.column == column
+    return here if here.file == file && here.line == line && here.column == column && here.scope == scope
   end
-  DebugLoc.new(file, line, column)
+  DebugLoc.new(file, line, column, scope)
 end
 
 def debug_file_of(low : Lowerer, loc : Location) : Int32
@@ -121,6 +124,7 @@ pub def describe_function(low : Lowerer, fn : Function, display : String, place 
   if loc = place
     here = debug_loc_of(low, loc)
     fn.subprogram = DebugSubprogram.new(display, fn.name, here.file, here.line)
+    fn.debug = DebugBody.new if low.module.debug
   end
 end
 
@@ -135,6 +139,7 @@ pub def describe_internal_function(low : Lowerer, fn : Function, place : Locatio
   else
     unknown = low.module.file_index("??")
     fn.subprogram = DebugSubprogram.new(fn.name, fn.name, unknown, 0)
+    fn.debug = DebugBody.new if low.module.debug
     low.builder.set_debug_loc(DebugLoc.new(unknown, 0, 0))
   end
 end

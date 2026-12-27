@@ -2,6 +2,7 @@ module compiler/ir/function
 
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param, SymbolTable}
+import compiler/ir/debug::{DebugBody}
 import compiler/ir/inst::{Attribute, Block, CallAux, CallConv, Inst, Op, unwind_only_op}
 
 pub enum Linkage
@@ -53,6 +54,8 @@ pub class Function < Value
   property section : String?
   property alignment : Int32
   property subprogram : DebugSubprogram?
+  # Its variables, for a debugger (`--debug`); nil in any other build.
+  property debug : DebugBody? = nil
   getter params : Array(Param)
   getter blocks : Array(Block)
   # The optimizer passes known to change nothing in the function as it stands, a bit each (ir/opt/pipeline.iyi).

@@ -6,6 +6,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/cast::{assign}
 import compiler/lower/helpers::{llvm_nil}
 import compiler/lower/closure::{allocate_closure}
+import compiler/lower/debug::{describe_variables}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/pending::{refuse_port}
 import compiler/semantic/closures::{ClosureFacts}
@@ -120,7 +121,7 @@ pub def preallocate_locals(low : Lowerer, body : ASTNode, skip : Array(String)) 
     type = t.nil? ? low.analysed.program.nil_type : t.as(Type)
     next if type.is_a?(VoidType) || type.is_a?(NoReturnType)
     pointer = low.alloca(low.typer.llvm_type(type), name)
-    low.current_context.vars[name] = LowerVar.new(pointer, type, false)
+    low.current_context.vars[name] = LowerVar.new(pointer, type, false, var.location)
     if r = resets
       reset_nil_slot(low, pointer, type) if r.includes?(name) && type.nilable?
     end
@@ -141,4 +142,5 @@ pub def prepare_initializer(low : Lowerer, value : ASTNode) : Nil
   captured = frame.closured.map { |var| var.name }
   preallocate_locals(low, value, captured)
   allocate_closure(low, frame)
+  describe_variables(low, low.current_context.vars, low.current_context.debug_scope)
 end

@@ -88,7 +88,7 @@ prove_mutation "a block call allocates an extra variable" "$REPO/src/compiler/lo
   '  allocate_block_vars(low, block, block_ctx.vars, captured)' '  allocate_block_vars(low, block, block_ctx.vars, captured)
   alloca_local(low, block_ctx.vars, "__extra_mutant", low.analysed.program.int32_type)' -- lower_calls_check || status=1
 prove_mutation "an inlined def's argument is allocated with the nil type" "$REPO/src/compiler/lower/call.iyi" \
-  "      alloca_local(low, vars, arg.name, storage)" "      alloca_local(low, vars, arg.name, low.analysed.program.nil_type)" -- lower_calls_check '^lower: visit\(assign Int32 to Nil \(hosted assign_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_args || status=1
+  "      alloca_local(low, vars, arg.name, storage, arg.location)" "      alloca_local(low, vars, arg.name, low.analysed.program.nil_type, arg.location)" -- lower_calls_check '^lower: visit\(assign Int32 to Nil \(hosted assign_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' lowcall_block_args || status=1
 prove_mutation "a block branch's value is merged as the last branch" "$REPO/src/compiler/lower/block.iyi" \
   "  phi.add_branch(low, value, false)" "  phi.add_branch(low, value, true)" -- lower_calls_check || status=1
 prove_mutation "a block branch's value is dropped" "$REPO/src/compiler/lower/block.iyi" \

@@ -7,14 +7,16 @@ module compiler/native/driver
 import compiler/ir/types::{IrType, TypeTable}
 import compiler/collector_growth::{pace_collector}
 import compiler/foundation/parallel::{ParallelFeed, ParallelPiece, ParallelWork, feed_parallel, parallel_threads, run_parallel}
-import compiler/ir/inst::{Op, Inst}
+import compiler/ir/debug::{DebugBody}
+import compiler/ir/inst::{DebugLoc, Op, Inst}
 import compiler/ir/values::{Value}
-import compiler/ir/function::{Function, FunctionSink, Global, Linkage, TlsModel, Visibility}
+import compiler/ir/function::{DebugSubprogram, Function, FunctionSink, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/platform/target::{Target}
-import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFunc, FrameDesc, LineRow}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFrame, DebugFunc, FrameDesc, LineRow}
 import compiler/native/obj/dwarf::{add_eh_frame, add_debug_tables}
+import compiler/native/obj/dwarf_info::{add_debug_info}
 import compiler/native/obj/macho::{write_object}
 import compiler/native/obj/merge::{merge_objects, object_bytes}
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
@@ -98,7 +100,7 @@ def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool) : Ni
   end
   debug_funcs = [] of DebugFunc
   obj.debug_funcs.each do |d|
-    debug_funcs << DebugFunc.new(remap[d.symbol], d.display_name, d.rows)
+    debug_funcs << DebugFunc.new(remap[d.symbol], d.display_name, d.rows, d.frame)
   end
   obj.debug_funcs = debug_funcs
   frame_descs = [] of FrameDesc
@@ -199,9 +201,9 @@ pub def function_mir(mod : Module, fn : Function, syms : Hash(String, Int32), da
   end
   mf = selected.as(MFunction)
   fold_result_copies(mf)
-  hoist_constants(mf)
+  hoist_constants(mf) if mf.debug_homes.nil?
   allocate(mf)
-  peephole_function(mf) if mf.isa == isa_amd64
+  peephole_function(mf) if mf.isa == isa_amd64 && mf.debug_homes.nil?
   if mf.naked
     if mf.frame.slots.size > 0 || mf.frame.callee_saved.size > 0
       return "#{fn.name}: a naked function holds no value in a frame slot or a callee-saved register"
@@ -707,8 +709,13 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
   drop_unreferenced_helpers(mod, obj, desc.isa == isa_amd64)
   if desc.object_format == ObjFormat::Elf && mod.unwind_tables
     add_eh_frame(obj)
-    add_debug_tables(obj, mod.files)
+    if debug = mod.debug
+      add_debug_info(obj, debug, mod.files)
+    else
+      add_debug_tables(obj, mod.files)
+    end
   end
+  obj.debug = mod.debug
   obj.debug_files = mod.files if mod.debug_lines
   obj
 end
@@ -719,6 +726,10 @@ def note_lines(obj : ObjectFile, fn : Function, mf : MFunction, enc : EncodedFun
   if sp = fn.subprogram
     name = sp.display_name
   end
+  if (homes = mf.debug_homes) && (sp = fn.subprogram) && (body = fn.debug)
+    obj.debug_funcs << debug_func(index, name, sp, body, homes, mf, enc)
+    return
+  end
   return if name.empty? && enc.rows.empty?
   rows = [] of LineRow
   enc.rows.each do |row|
@@ -726,6 +737,44 @@ def note_lines(obj : ObjectFile, fn : Function, mf : MFunction, enc : EncodedFun
     rows << LineRow.new(row[0], loc.file, loc.line, loc.column)
   end
   obj.debug_funcs << DebugFunc.new(index, name, rows)
+end
+
+# The same for a debugger: a row wherever the source place changes, the variables by the slots the selector gave them, and the
+# code of each of their scopes, which is the code whose place names the scope or one inside it.
+def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugBody, homes : Array(Int32), mf : MFunction, enc : EncodedFunction) : DebugFunc
+  size = enc.bytes.size
+  rows = [LineRow.new(0, sp.file, sp.line, 0)]
+  ranges = Array(Array({Int32, Int32})).new(body.scopes.size) { [] of {Int32, Int32} }
+  entry : DebugLoc? = nil
+  begins = 0
+  enc.rows.each_with_index do |row, k|
+    loc = mf.locs[row[1]]
+    # The first place is the def's own, where its arguments are stored; the first behind it is its body's.
+    entry = loc if entry.nil?
+    begins = row[0] if begins == 0 && entry && loc.object_id != entry.object_id
+    last = rows[rows.size - 1]
+    if last.file != loc.file || last.line != loc.line || last.column != loc.column || begins == row[0]
+      rows.pop if last.offset == row[0]
+      rows << LineRow.new(row[0], loc.file, loc.line, loc.column)
+    end
+    finish = k + 1 < enc.rows.size ? enc.rows[k + 1][0] : size
+    scope = loc.scope
+    while scope > 0
+      runs = ranges[scope]
+      if !runs.empty? && runs[runs.size - 1][1] >= row[0]
+        runs[runs.size - 1] = {runs[runs.size - 1][0], finish}
+      else
+        runs << {row[0], finish}
+      end
+      scope = body.scopes[scope]
+    end
+  end
+  frame = mf.frame
+  # What lies between the final stack pointer and the base the places count from (DebugFrame#places).
+  above = frame.frame_size
+  above += mf.no_frame_record ? 8_i64 : 16_i64 if mf.isa == isa_amd64
+  places = homes.map { |slot| slot < 0 ? DebugFrame::NOWHERE : frame.offsets[slot] - above }
+  DebugFunc.new(index, name, rows, DebugFrame.new(body, sp.file, sp.line, places, ranges, begins))
 end
 
 # The unwind data of one Windows function: its UNWIND_INFO and its row, and with exception funclets the C++

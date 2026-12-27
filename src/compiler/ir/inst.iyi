@@ -200,8 +200,9 @@ pub class DebugLoc
   getter file : Int32 # index into Module#files
   getter line : Int32
   getter column : Int32
+  getter scope : Int32 # the variables visible here, by DebugBody#scopes; 0 where a build tells of none
 
-  def initialize(@file : Int32, @line : Int32, @column : Int32)
+  def initialize(@file : Int32, @line : Int32, @column : Int32, @scope : Int32 = 0)
   end
 end
 

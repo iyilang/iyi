@@ -53,6 +53,7 @@ import compiler/ir/intrinsics::{IntrinsicId, IntrinsicMatch, intrinsic_match, in
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/lower/argument_order::{address_again?, argument_as_written}
+import compiler/lower/debug::{debug_scope, describe_late_variable, describe_variables}
 import compiler/lower/block::{NoReturnPhi, alloca_local, join_pointer, lower_never_made_operand}
 import compiler/lower/locals::{LocalOrder, reset_nil_slot, reset_nilable_locals}
 import compiler/lower/closure::{allocate_closure}
@@ -1585,6 +1586,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
     end
   end
   allocate_block_vars(low, block, block_ctx.vars, captured)
+  block_ctx.debug_scope = caller.debug_scope
 
   # The inlined def's frame (hosted `with_cloned_context`): the block it yields to, the block's
   # context, and the phi the value and the `break`s of the call go to. Passed-by-value results merge
@@ -1632,6 +1634,10 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   allocate_def_vars(low, def_node, arg_types, frame.vars, def_captured)
   allocate_closure(low, def_closure)
   copy_args(low, def_node, arg_types, values, frame.vars)
+  if low.module.debug
+    frame.debug_scope = debug_scope(low, caller.debug_scope)
+    describe_variables(low, frame.vars, frame.debug_scope)
+  end
   # The block's own closure is made at each yield (block.iyi lower_yield), as hosted visit(Yield) mallocs it there with
   # the call's context as its parent (call.cr codegen_call_with_block: `closure_parent_context = old_block_context`).
   block_ctx.block_closure = block_frame
@@ -1656,6 +1662,7 @@ pub def codegen_call_with_block(low : Lowerer, node : Compiler::Syntax::Ast::Cal
   close_block_marks(low, block, window)
   low.context = caller
   note_raises(low, 1) if def_raises?(low, def_node)
+  set_debug_location(low, node) if low.module.debug # what follows is the caller's again
   low.needs_value = wants
   if noreturn
     low.last = llvm_nil(low)
@@ -1817,7 +1824,7 @@ pub def allocate_block_vars(low : Lowerer, block : Block, vars : LowerVars, capt
         t = table[arg.name]? || t
       end
       nil_t = low.analysed.program.nil_type
-      alloca_local(low, vars, arg.name, t.nil? ? nil_t : t.as(Type))
+      alloca_local(low, vars, arg.name, t.nil? ? nil_t : t.as(Type), arg.location)
     end
     i += 1
   end
@@ -1841,7 +1848,7 @@ pub def allocate_block_vars(low : Lowerer, block : Block, vars : LowerVars, capt
     # A retained slot belongs to an outer variable the block writes, never to a name its parameters take a tuple apart
     # into (hosted binds those as it does the parameters).
     if vars[name]?.nil? || unpacked.includes?(name)
-      alloca_local(low, vars, name, storage)
+      alloca_local(low, vars, name, storage, var.location)
       if owner && owner.local_storage.nil_resets.includes?(name) && storage.nilable?
         reset_nil_slot(low, vars[name].pointer, storage)
       end
@@ -1867,7 +1874,7 @@ pub def allocate_def_vars(low : Lowerer, def_node : Def, arg_types : Array(Type)
           storage = low.analysed.program.type_merge(storage, written)
         end
       end
-      alloca_local(low, vars, arg.name, storage)
+      alloca_local(low, vars, arg.name, storage, arg.location)
     end
     i += 1
   end
@@ -1886,7 +1893,7 @@ pub def allocate_def_vars(low : Lowerer, def_node : Def, arg_types : Array(Type)
     end
     next if storage.is_a?(NoReturnType)
     unless vars[name]?
-      alloca_local(low, vars, name, storage)
+      alloca_local(low, vars, name, storage, var.location)
     end
   end
 end
@@ -2037,6 +2044,7 @@ pub def codegen_lib_call(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret 
         vars = low.current_context.vars
         unless vars[name]?
           alloca_local(low, vars, name, target.out_type[out_at])
+          describe_late_variable(low, name)
         end
         values << vars[name].as(LowerVar).pointer
       else

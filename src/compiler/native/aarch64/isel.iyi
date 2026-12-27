@@ -154,7 +154,8 @@ class Isel
     # gives a function on darwin its frame-pointer attribute: LLVM spills x29 and x30 in them and never points x29 at the
     # record. The chain libc's `backtrace` walks goes from a frame below one of them to its caller's, so the function's own
     # return address is no frame: no `__iyi_program` under `__iyi_main`, no `__iyi_main` under an initializer.
-    @mf.omit_frame_pointer = @darwin && (@fn.name == "__iyi_main" || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init"))
+    # A debugger finds the variables of one from x29.
+    @mf.omit_frame_pointer = @darwin && (@fn.name == "__iyi_main" || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init")) && @fn.debug.nil?
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------
@@ -209,7 +210,8 @@ class Isel
 
   def emit(inst : MInst) : Nil
     # A call, or inline asm, which may hold one: its return address lies in the asm.
-    if (inst.call || !inst.asm.nil?) && (loc = @cur_loc)
+    # With a debugger to tell, every instruction has the line it is of.
+    if (inst.call || !inst.asm.nil? || !@mf.debug_homes.nil?) && (loc = @cur_loc)
       inst.loc = @mf.add_loc(loc)
     end
     @cur.insts << inst
@@ -1057,6 +1059,7 @@ class Isel
     @cur = @mf.blocks[0]
     @cur_ir = @fn.blocks[0]
     lower_params
+    @mf.debug_homes = [] of Int32 if @fn.debug
     @fn.blocks.each_with_index do |b, at|
       next unless reachable[at]
       @cur = @mf.blocks[at]
@@ -1068,7 +1071,15 @@ class Isel
       end
     end
     @mf.frame.outgoing_bytes = @max_outgoing
+    keep_debug_homes
     @mf
+  end
+
+  # The slot of each variable a debugger is told of: its alloca's, which it lives in for the whole function.
+  def keep_debug_homes : Nil
+    if (body = @fn.debug) && (homes = @mf.debug_homes)
+      body.variables.each { |variable| homes << (@slots[variable.home]? || -1) }
+    end
   end
 
   # The parameter assignment of this function, by its convention.

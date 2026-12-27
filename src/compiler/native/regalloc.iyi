@@ -23,17 +23,24 @@ module compiler/native/regalloc
 
 import compiler/native/mir::{MFunction, OperandKind, RegClass}
 import compiler/native/target::{regs_of}
+import compiler/native/alloc_check::{AllocationCheck}
 import compiler/native/regalloc_linear::{allocate_linear, rewrite_spills, spill_slot_size}
 import std/env::{ENV}
 
 # Assigns homes and rewrites every instruction so that it names only physical registers and frame slots.
 pub def allocate(fn : MFunction) : Nil
   carry = carry_liveness?
+  {% if flag?(:check_allocation) %}
+    check = AllocationCheck.new(fn)
+  {% end %}
   if linear_selected?
     allocate_linear(fn, carry)
   else
     allocate_pinned(fn)
   end
+  {% if flag?(:check_allocation) %}
+    check.run
+  {% end %}
 end
 
 # Whether IYI_NATIVE_REGALLOC asks for the linear allocator. Unset means linear, the default; pin is the reference.

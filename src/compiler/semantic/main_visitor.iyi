@@ -18004,6 +18004,21 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # The sizes read as type arguments of a type that has grown since, through a module's or a union's later members (hosted
+  # layout_folds.cr: a type argument can't be corrected after it is used).
+  def refuse_grown_sizes : Nil
+    return nil unless ask = @program.measured
+    taken = @program.taken_measures.dup
+    @program.taken_measures.clear
+    taken.each do |one|
+      final = ask.call(one.type, one.measure)
+      next if final == one.value
+      name = one.measure.size? ? "sizeof" : one.measure.align? ? "alignof" : one.measure.instance_size? ? "instance_sizeof" : "instance_alignof"
+      refuse(one.node, "#{name}(#{one.type}) measured #{one.value} here, and #{final} once the program is typed: a type argument can't be corrected after it is used, so measure it after the last type that comes to #{one.type}, or use the value as an expression")
+    end
+    nil
+  end
+
   # The sentence of the cast's refusal (hosted cleanup_transformer.cr transform(Cast)), nil when the cast is possible.
   def impossible_cast_message(node : Cast, in_typeof : Bool) : String?
     object_type = type_of?(node.obj)

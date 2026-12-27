@@ -22,7 +22,7 @@ import compiler/semantic/local_table::{LocalTable}
 import compiler/syntax/ast::{Assign, ClassVar}
 import compiler/syntax/ast::{ASTNode, AlignOf, Cast, EnumDef, FunDef, Generic, InstanceAlignOf, InstanceSizeOf, InstanceVar, Metaclass, NamedArgument, NilableCast, NumberLiteral, OffsetOf, Path, PointerOf, ProcNotation, Self, SizeOf, Splat, TypeOf, Union, UninitializedVar, Var}
 import compiler/semantic/type_node_host::{TypeNodeHost}
-import compiler/semantic/top_level::{MetaclassType, bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TypeMeasure, TypeParameterType, UnionType}
+import compiler/semantic/top_level::{MetaclassType, bare_generic_trait?, AliasType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, ModuleType, NonGenericClassType, SemanticProgram, Type, TypeHook, TakenMeasure, TypeMeasure, TypeParameterType, UnionType}
 import compiler/syntax/token::{NumberKind}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/merge::{TypeMerge}
@@ -182,7 +182,9 @@ def measured_argument(visitor : TypeNodeHost, node : ASTNode) : NumberLiteral?
   else
     return nil if type.module? || (type.abstract? && type.struct?)
   end
-  NumberLiteral.new(ask.call(type, measure).to_s, NumberKind::I32).at(node).as(NumberLiteral)
+  value = ask.call(type, measure)
+  visitor.program.taken_measures << TakenMeasure.new(node, type, measure, value)
+  NumberLiteral.new(value.to_s, NumberKind::I32).at(node).as(NumberLiteral)
 end
 
 # Instantiates a generic node from its base name and the arguments the visitor

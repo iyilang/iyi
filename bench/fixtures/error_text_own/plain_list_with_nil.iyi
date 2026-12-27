@@ -1,0 +1,12 @@
+def said(word : String) : String
+  word + "!"
+end
+
+def run(list : Array(String)) : Nil
+  while x = list.pop?
+    read = -> { [x, nil].each { |word| puts word.upcase } }
+    read.call
+  end
+end
+
+run(["a", "b"])

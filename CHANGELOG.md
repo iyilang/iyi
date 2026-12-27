@@ -757,6 +757,9 @@
 - **A task may call a def of `Proc` that calls the proc (self-hosted
   compiler).** `def told` with `call` in it, in a reopened `struct Proc`, was
   refused in a `spawn` as "spawn classification is not ported".
+- **A proc literal may be written to answer a module (self-hosted
+  compiler).** `->(k : Int32) : Told { k == 0 ? One.new : Two.new }` was
+  refused as "expected Proc to return Told, not (One | Two)".
 - **A module's own def and an import's of one name are both called
   (self-hosted compiler).** With `import app/base::{f}` and a `def f` of the
   module's own, a call only the import's `f` takes was refused.

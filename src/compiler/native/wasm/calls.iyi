@@ -1,7 +1,7 @@
 module compiler/native/wasm/calls
 
 # What the calls of a module can lead to: a collection, for which the caller keeps what it holds in linear memory
-# (plan.iyi), and the caller itself again, for which a frame looks at the room that is left (body.iyi).
+# (plan.iyi), and more room on the stack than is kept free, for which a function looks at what is left (body.iyi).
 #
 # A collection reads the shadow stack from the stack pointer on, so every one begins in a function that asks for it
 # (`llvm.stacksave`: IyiRoots.scan_stack). A call may collect when its callee is such a function or calls one that may; when it goes through a
@@ -19,6 +19,12 @@ pub class WasmCalls
   @places : Hash(String, Int32)
   @collects : Array(Bool)
   @recursive : Array(Bool)
+  @calls : Array(Array(Int32))
+  # The functions by their places, each behind all it calls but those that may call it back.
+  getter order : Array(Int32) = [] of Int32
+  # What a function and all below it take of the stack before one of them looks at the room, -1 while that is not known.
+  @unlooked : Array(Int64)
+  @declared : Array(Bool)
   # The functions in which a collection always runs: the collector's own, whose calls come seldom and take long.
   @scans : Hash(String, Bool)
 
@@ -30,9 +36,13 @@ pub class WasmCalls
     @collects = Array(Bool).new(pointed + 1, false)
     @recursive = Array(Bool).new(pointed + 1, false)
     calls = Array(Array(Int32)).new(pointed + 1) { [] of Int32 }
+    @calls = calls
+    @unlooked = Array(Int64).new(pointed + 1, -1_i64)
+    @declared = Array(Bool).new(pointed + 1, false)
     seen = Hash(Value, Bool).new
     mod.functions.each_with_index do |fn, k|
       @places[fn.name] = k
+      @declared[k] = fn.declaration?
       @collects[k] = fn.declaration? && !fn.name.starts_with?("__wasi_")
     end
     mod.functions.each_with_index do |fn, k|
@@ -168,11 +178,13 @@ pub class WasmCalls
         next unless low[at] == index[at]
         first = stack.pop
         held[first] = false
+        @order << first if first < count - 1
         next if first == at
         @recursive[first] = true
         while first != at
           first = stack.pop
           held[first] = false
+          @order << first if first < count - 1
           @recursive[first] = true
         end
       end
@@ -187,6 +199,30 @@ pub class WasmCalls
     return @collects[@collects.size - 1] unless callee.is_a?(Function) # call-through-a-pointer
     at = @places[callee.name]?
     at.nil? || @collects[at]
+  end
+
+  # The most that one of the functions this one calls takes of the stack, with all below it, before one of them looks at the room.
+  # They are written before it. One that may call it back looks, or has none below it that does not.
+  def below(fn : Function) : Int64
+    most_of(@places[fn.name]? || raise("BUG: the module has no function #{fn.name}"))
+  end
+
+  # Notes what the function itself takes that way.
+  def takes(fn : Function, bytes : Int64) : Nil
+    @unlooked[@places[fn.name]? || raise("BUG: the module has no function #{fn.name}")] = bytes
+    nil
+  end
+
+  private def most_of(at : Int32) : Int64
+    most = 0_i64
+    @calls[at].each do |to|
+      # Every call through a pointer: once, for its functions are many.
+      @unlooked[to] = most_of(to) if to == @calls.size - 1 && to != at && @unlooked[to] < 0_i64
+      taken = @unlooked[to]
+      raise "BUG: a function is written before one it calls" if taken < 0_i64 && !@recursive[to] && !@declared[to]
+      most = taken if taken > most
+    end
+    most
   end
 
   # Whether a call of the function may end in another one of it before it returns.

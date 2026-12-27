@@ -45,6 +45,9 @@ class WasmPlace
   end
 end
 
+# The most that functions which do not look at the room that is left may take of the stack, each called by the one before.
+private ROOM = 16384_i64
+
 pub class WasmFunctionCode
   getter error : String? = nil
   @code : WasmCode
@@ -214,9 +217,11 @@ pub class WasmFunctionCode
   end
 
   private def enter : Nil
+    looks = looks?
+    @tables.calls.takes(@fn, looks ? 0_i64 : @frame + @tables.calls.below(@fn))
+    check_room if looks
     if @frame > 0_i64
       @frame_local = new_local(WasmType::I32)
-      check_room if @tables.calls.recursive?(@fn) || @frame >= 4096_i64 # frame-looks-at-the-room
       @code.global(WasmOp::GLOBAL_GET, @tables.stack_pointer)
       @code.i32(@frame)
       @code.op(WasmOp::I32_SUB)
@@ -261,13 +266,21 @@ pub class WasmFunctionCode
   end
 
   # Ends the program where the frame would lie in the program's data. The stack grows down to it, and nothing else would say
-  # so: the memory below the stack is there. Functions that do not look (they cannot call themselves again) have their
-  # room in what is kept free here. A task's stack lies above all this; its own guard word is looked at by the scheduler.
+  # so: the memory below the stack is there. Every one that may run again before it returns looks. One that does not look has its
+  # room in what is kept free here: with all that do not look above and below it, up to the next that does, it takes at most
+  # ROOM. As much again is for code that never looks: C's, the helpers', and what says that the stack has ended. A task's
+  # stack lies above all this; its own guard word is looked at by the scheduler.
+  private def looks? : Bool
+    below = @tables.calls.below(@fn)
+    return @frame + below > 0_i64 if @tables.calls.recursive?(@fn) # what-comes-again-looks
+    @frame + below > ROOM                                          # a-chain-longer-than-the-room-looks
+  end
+
   private def check_room : Nil
     @code.global(WasmOp::GLOBAL_GET, @tables.stack_pointer)
     @code.address(@tables.data_end, 0_i64)
     @code.op(WasmOp::I32_SUB)
-    @code.i32(@frame + 16384_i64)
+    @code.i32(@frame + 2_i64 * ROOM)
     @code.op(WasmOp::I32_LT_U)
     @code.op(WasmOp::IF)
     @code.op(WasmType::EMPTY)
@@ -615,7 +628,7 @@ pub class WasmFunctionCode
     count = high - low
     if count > 3
       least = cases[low][0]
-      span = cases[high - 1][0] - least
+      span = cases[high - 1][0] &- least                       # below zero where they lie further apart than an i64 counts
       if span >= 0_i64 && span < 4_i64 * count.to_i64 + 16_i64 # table-where-close
         # Counted from the least case, whatever lies outside is past the table's end.
         push_held(value)
@@ -2164,7 +2177,7 @@ pub class WasmFunctionCode
       @code.op(WasmOp::SELECT)
       push_held(b)
       push_held(b)
-      @code.op(type.double? ? WasmOp::F32_EQ + 6_u8 : WasmOp::F32_EQ)
+      @code.op(type.double? ? WasmOp::F32_NE + 6_u8 : WasmOp::F32_NE) # the-other-number-for-a-nan
       @code.op(WasmOp::SELECT)
     when IntrinsicId::FPToSISat, IntrinsicId::FPToUISat
       signed = id == IntrinsicId::FPToSISat

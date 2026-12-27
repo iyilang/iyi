@@ -77,3 +77,43 @@ words = Hash(String, Array(Int32)).new
 puts words.map { |key, list| "#{key}:#{list.size}:#{list[0]}" }.join(" ")
 puts said.map { |s| s + "!" }.select { |s| s.bytesize > 4 }.join
 puts (1..12).map { |n| "#{n}" * 3 }.join("-")
+
+# A Bool that is known only when it runs, beside structs of three, five and seven words.
+struct Three
+  getter a : Int32
+
+  def initialize(@a : Int32, @b : Int32, @c : Int32)
+  end
+end
+
+struct Five
+  getter a : Int32
+
+  def initialize(@a : Int32, @b : Int32, @c : Int32, @d : Int32, @e : Int32)
+  end
+end
+
+struct Seven
+  getter a : Int32
+
+  def initialize(@a : Int32, @b : Int32, @c : Int32, @d : Int32, @e : Int32, @f : Int32, @g : Int32)
+  end
+end
+
+def three(n : Int32) : Bool | Three
+  n > 3 ? n > 5 : Three.new(n, 2, 3)
+end
+
+def five(n : Int32) : Bool | Five
+  n > 3 ? n > 5 : Five.new(n, 2, 3, 4, 5)
+end
+
+def seven(n : Int32) : Bool | Seven | Nil
+  return nil if n == 2
+  n > 3 ? n > 5 : Seven.new(n, 2, 3, 4, 5, 6, 7)
+end
+
+[1, 2, 4, 9].each do |n|
+  a, b, c = three(n), five(n), seven(n)
+  puts "#{a.is_a?(Three) ? a.a : a} #{b.is_a?(Five) ? b.a : b} #{c.is_a?(Seven) ? c.a : c.inspect}"
+end

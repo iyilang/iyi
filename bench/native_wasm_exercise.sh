@@ -9,7 +9,8 @@
 #   2. every fixture under bench/fixtures/native_wasm/ compiles to a module the reader accepts (imports only
 #      wasi_snapshot_preview1, no producers section), runs under wasmtime, and matches its .expected stdout and
 #      its .exit status. roots.ir is what a collection finds of the values a function holds, narrow.ir what C and this
-#      code hand each other, deep.ir a recursion past the end of the stack;
+#      code hand each other, deep.ir a recursion past the end of the stack, chain.ir and again.ir one that ends in functions which
+#      do not look at the room themselves, maths.ir every intrinsic of floats, its answers LLVM's;
 #   3. the native_cg corpus under a wasm retarget: each program is built and valid, or refused by name;
 #   4. random functions do what LLVM's wasm of them does, optimized and not, and with simd128 (bench/native_code_flow.py);
 #   5. mutations of the back end are each caught;
@@ -33,7 +34,7 @@ IYI="${IYI:-$REPO/bin/iyi}"
 CG="$WORK/native_cg$EXE"
 FIX=bench/fixtures/native_wasm
 CG_FIX=bench/fixtures/native_cg
-FIXTURES="arith control floats memory calls exit intrin smoke roots deep narrow"
+FIXTURES="arith control floats memory calls exit intrin smoke roots deep narrow chain again maths"
 
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 130' INT
@@ -284,8 +285,20 @@ mutation roots 'the collector looks at what is not needed any more' body.iyi \
   '      next unless needed.includes?(local) # needed-behind-the-collection' \
   '      next if needed.nil? # needed-behind-the-collection'
 mutation deep 'no function looks at the room that is left' body.iyi \
-  '      check_room if @tables.calls.recursive?(@fn) || @frame >= 4096_i64 # frame-looks-at-the-room' \
-  '      check_room if @frame >= 4096_i64 # frame-looks-at-the-room'
+  '    return @frame + below > 0_i64 if @tables.calls.recursive?(@fn) # what-comes-again-looks' \
+  '    return false if @tables.calls.recursive?(@fn) # what-comes-again-looks'
+mutation chain 'functions that do not look take more than the room together' body.iyi \
+  '    @frame + below > ROOM                                          # a-chain-longer-than-the-room-looks' \
+  '    @frame > ROOM                                                  # a-chain-longer-than-the-room-looks'
+mutation again 'a function of no frame that comes again does not look for what is below it' body.iyi \
+  '    return @frame + below > 0_i64 if @tables.calls.recursive?(@fn) # what-comes-again-looks' \
+  '    return @frame > 0_i64 if @tables.calls.recursive?(@fn) # what-comes-again-looks'
+mutation maths 'the smaller of a number and a NaN is the first of the two' body.iyi \
+  'WasmOp::F32_NE) # the-other-number-for-a-nan' \
+  'WasmOp::F32_EQ) # the-other-number-for-a-nan'
+mutation maths 'cases further apart than an i64 counts are taken to be close' body.iyi \
+  '      span = cases[high - 1][0] &- least #' \
+  '      span = (cases[high - 1][0] &- least) \& 15_i64 #'
 mutation deep 'a place of no bytes has no address' body.iyi \
   'room(size > 0_i64 ? size : 1_i64, align.to_i64) # a-place-of-no-bytes' \
   'room(size, align.to_i64) # a-place-of-no-bytes'

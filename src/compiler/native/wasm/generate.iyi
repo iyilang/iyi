@@ -10,7 +10,7 @@ import compiler/ir/layout::{DataLayout}
 import compiler/ir/module::{Module}
 import compiler/native/const_expr::{reduce_const}
 import compiler/native/wasm/body::{WasmFunctionCode}
-import compiler/native/wasm/object::{WasmObject, WasmReloc, WasmRelocKind, WasmSegment}
+import compiler/native/wasm/object::{WasmFunction, WasmObject, WasmReloc, WasmRelocKind, WasmSegment}
 import compiler/native/wasm/tables::{WasmTables}
 import std/path
 
@@ -35,11 +35,18 @@ pub def wasm_object(mod : Module, simd : Bool = false) : WasmObject | String
     refusal = add_data(tables, global)
     return "#{global.name}: #{refusal}" if refusal
   end
-  mod.functions.each do |fn|
+  # Written callees first, for a function asks what those it calls take of the stack; kept in the order of the module.
+  written = Array(WasmFunction?).new(mod.functions.size, nil)
+  tables.calls.order.each do |at|
+    fn = mod.functions[at]
     next if fn.declaration?
     code = WasmFunctionCode.new(fn, tables)
     made = code.write
     return "#{fn.name}: #{code.error}" if made.nil?
+    written[at] = made
+  end
+  written.each do |made|
+    next if made.nil?
     object.symbols[made.symbol].function = object.functions.size
     object.functions << made
   end

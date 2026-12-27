@@ -59,7 +59,7 @@ import compiler/native/link/pkg_config::{package_failure, package_flags}
 import compiler/foundation/output_files::{OutputFiles}
 import compiler/foundation/parallel::{ParallelFeed}
 import compiler/lower/preempt::{finish_entries}
-import compiler/native/driver::{NativeStream, native_program?, native_program_targets, native_program_objects, relocatable_program, link_native_objects, libsystem_library?, elf_program?}
+import compiler/native/driver::{NativeStream, native_program?, native_program_targets, native_program_objects, relocatable_program, link_native_objects, libc_own_link_arg?, libsystem_library?, elf_program?}
 import compiler/native/code_cache::{CodeCache}
 import compiler/native/obj/object::{ObjectFile}
 import compiler/native/link/link::{LinkedImage}

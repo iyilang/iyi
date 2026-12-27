@@ -247,6 +247,11 @@ class Idiom
     end
   end
 
+  # The longest copy of a known length the back end writes out, load by load, wherever the two ranges lie.
+  def written_out : Int64
+    @mod.target.architecture == "x86_64" ? 256_i64 : 64_i64
+  end
+
   # The copy of `last` + `size` bytes between ranges that are apart and lie anywhere: a word a turn from the start, or two
   # registers of 16 bytes, while more than `size` bytes are left, then the last `size`, some of which the last turn may have
   # moved already. Leaves the builder at the end of the block it returns.
@@ -288,7 +293,9 @@ class Idiom
     types = @mod.types
     i64 = types.int64
     check = copy ? @fn.append_basic_block("idiom.check") : nil
-    called = !copy || size >= 8_i64 || !wide_registers? # idiom-called
+    known = int_value(bound)
+    short = wide_registers? && !known.nil? && known.as(Int64) <= written_out // size # idiom-written-out
+    called = !copy || size >= 8_i64 || !wide_registers? || short                     # idiom-called
     done = called ? @fn.append_basic_block("idiom") : check.as(Block)
     pre.insts.pop
     # A run too short to be worth the call, which is most runs, costs one compare and one branch.
@@ -306,8 +313,9 @@ class Idiom
       room = @builder.sub(@builder.const_int(i64, 0_i64), @builder.shl(bytes, @builder.const_int(i64, 1_i64)))
       apart = @builder.icmp(IntPredicate::ULE, @builder.sub(gap, bytes), room) # idiom-apart
       # Between addresses that are not both words' the call may move a byte at a time too, as slowly as the loop does: such a
-      # run is copied here, a word at a time. Where a register holds sixteen bytes every run is, 32 at a time when it is long.
-      if size < 8_i64
+      # run is copied here, a word at a time. Where a register holds sixteen bytes every run is, 32 at a time when it is long,
+      # but one of a known, short length: the back end writes that call out.
+      if size < 8_i64 && !short
         way = @fn.append_basic_block("idiom.way")
         words = @fn.append_basic_block("idiom.words")
         @builder.cond_br(apart, way, header)

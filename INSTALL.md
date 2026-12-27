@@ -109,7 +109,7 @@ The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, iyi's prelude and `src/std`.
 
 iyi is built by an iyi: an earlier release, the *seed*. No Crystal and no LLVM is
 needed, only Git, `make` and `curl`, and to begin with iyi 0.22.0, as this source
-does, a C compiler, because that release links through one.
+does, a C compiler, because that release links through one, and 9 GB of memory.
 
 ```console
 $ make                                  # `iyi` and `iyi-fetch`

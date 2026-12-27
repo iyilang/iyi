@@ -1568,9 +1568,16 @@ answers_as() {
   printf '%s\n' "$1, $3: $(tr -d '\r' < "$WORK/out_$1.txt" | diff - "$2" | grep '^[<>]' | head -n 6 | tr '\n' ' ')" > "$WORK/why"
   return 1
 }
+# Which writes the shipped compiler loses (H86) is its code generator's choice of what to read again after the wait: the seven of
+# hosted-receiver.txt on Linux, and on macOS and Windows the block's and the C struct's as well.
 argument_order_shipped() {
+  local receiver="$AO_DIR/hosted-receiver.txt"
+  if [ "$HOST_ID" != linux-x86_64 ]; then
+    sed -e 's/^a block: 42$/a block: 100/' -e 's/^a C struct: 41$/a C struct: 100/' "$receiver" > "$WORK/hosted-receiver.txt" || return 1
+    receiver="$WORK/hosted-receiver.txt"
+  fi
   prelude_shipped argument_order "$AO_DIR" main.iyi && answers_as cr_argument_order "$AO_DIR/hosted.txt" "the shipped compiler answers otherwise than hosted.txt" \
-    && prelude_shipped argument_receiver "$AO_DIR" receiver.iyi && answers_as cr_argument_receiver "$AO_DIR/hosted-receiver.txt" "the shipped compiler answers otherwise than hosted-receiver.txt"
+    && prelude_shipped argument_receiver "$AO_DIR" receiver.iyi && answers_as cr_argument_receiver "$receiver" "the shipped compiler answers otherwise than hosted-receiver.txt"
 }
 # argument_order_tier TAG ENTRY EXPECTED [--release]
 argument_order_tier() {

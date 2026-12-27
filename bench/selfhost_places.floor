@@ -21,10 +21,12 @@ differs@windows	long path: a temporary directory past it
 # Windows: Microsoft's linker, which hosted runs, wants a temporary directory
 differs@windows	home: a temporary directory with a space
 differs@windows	home: a temporary directory that is not there
-# Windows: hosted makes a directory where it may write no file, and says so of the file
-differs@windows	read-only: a directory
+# Windows: hosted makes a directory where it may write no file, and says so of the file; on CI's runner, an administrator's, the
+# three cases of a directory that may only be read end the same
+either@windows	read-only: a directory
+either@windows	read-only: the cache
 # Windows: the port says of IYI_CACHE_DIR what cannot be, hosted of a file there; and of a program that runs, its name and no more
-differs@windows	read-only: a cache below it
+either@windows	read-only: a cache below it
 differs@windows	busy: clean while a program runs
 # Windows: CON.exe is a name as any other on Windows 11
 differs@windows	spelled: build -o CON hello.iyi

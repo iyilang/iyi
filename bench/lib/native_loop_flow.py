@@ -704,7 +704,7 @@ uint8_t numbers[8192] __attribute__((aligned(16))); double reals[512]; float hal
 void ABI deal(int64_t n) {
   uint64_t x = (uint64_t)n * 0x9e3779b97f4a7c15u + 88172645463325252u;
 #define NEXT (x ^= x << 13, x ^= x >> 7, x ^= x << 17)
-  int32_t common = (int32_t)(NEXT % (x & 3 << 20 ? 34 : 90));
+  uint64_t drawn = NEXT; int32_t common = (int32_t)(drawn % (x & 3 << 20 ? 34 : 90));
   for (int k = 0; k < (int)(sizeof all / sizeof all[0]); k++) {
     struct array *a = all[k].one; uint64_t r = NEXT;
     a->size = r % 3 ? common : (int32_t)(r / 64 % 34); a->room = a->size;

@@ -1,7 +1,7 @@
 # The native backend driver used by bench/native_encode_exercise.sh and bench/native_codegen_exercise.sh.
 #
 #   native_cg obj IN.ir OUT.o   parse IN.ir, compile it for its target, write the object: Mach-O for darwin, ELF for
-#                               x86_64 Linux, COFF for x86_64 Windows (an aarch64 Linux module is compiled and not
+#                               x86_64 Linux, COFF for x86_64 Windows, a relocatable module for wasm32 (an aarch64 Linux module is compiled and not
 #                               written)
 #   native_cg mir IN.ir FUNC    print FUNC's machine IR after allocation and frame layout
 #   native_cg layout IN.ir      x86_64 Windows: print each defined function's blocks as "NAME<TAB>BLOCK<TAB>OFFSET",
@@ -28,6 +28,8 @@ import compiler/native/obj/object::{ObjectFile, ObjFormat, ObjError, RelocKind, 
 import compiler/native/obj/macho::{read_object}
 import compiler/native/obj/elf::{write_object}
 import compiler/native/amd64/win64::{coff_bytes}
+import compiler/native/wasm/program::{wasm_program}
+import compiler/native/wasm/relocatable::{wasm_relocatable}
 import std/slice::{Slice, Bytes}
 
 # One line of the encode table: the assembler text the oracle assembles, and the MIR form that must encode to
@@ -808,6 +810,12 @@ module NativeCg
       # The module is most of the heap from here on. One of the compiler's own size is held to what `iyi build` may take for it.
       note_lowered_heap
       adapt_collector_growth
+      if mod.target.architecture == "wasm32"
+        made = wasm_program(mod, args.size > 3 && args[3] == "simd128")
+        fail(made) if made.is_a?(String)
+        File.write(args[2], String.new(wasm_relocatable(made)))
+        exit(0)
+      end
       darwin = mod.target.darwin?
       result = compile_module(mod, darwin)
       if result.is_a?(String)

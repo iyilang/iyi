@@ -718,7 +718,7 @@ pub class LowerTyper
     named = @table.named_struct("closure_#{@closure_counter}")
     fields = [] of IrType
     vars.each do |v|
-      fields << llvm_type(v)
+      fields << llvm_embedded_type(v) # a variable whose value never comes has a place all the same
     end
     fields << @table.ptr if parent_present
     unless self_type.nil?

@@ -114,8 +114,12 @@ pub class WasmPlan
   getter reads : Array(Int32)
   getter written_in : Array(Inst?)
 
-  # *collects* says of an instruction whether a collection may run in it. The function has *hidden* parameters before its own.
-  def initialize(@fn : Function, @leaves : WasmLeaves, hidden : Int32, collects : Proc(Inst, Bool))
+  # Of each call that begins a collection, by its place: the units needed behind it.
+  @scans : Hash(Int32, Array(Int32))
+
+  # *collects* says of an instruction whether a collection may run in it, *scans* whether one always does. The function has
+  # *hidden* parameters before its own.
+  def initialize(@fn : Function, @leaves : WasmLeaves, hidden : Int32, collects : Proc(Inst, Bool), scans : Proc(Inst, Bool))
     @graph = WasmGraph.new(@fn)
     @values = FunctionValues.new(@fn)
     # FunctionValues numbers every instruction of the function; blocks are numbered by the graph.
@@ -137,6 +141,7 @@ pub class WasmPlan
     @starts = [] of Int32
     @ends = [] of Int32
     @calls = [] of Array(Int32)
+    @scans = Hash(Int32, Array(Int32)).new
     @from = [] of Int32
     @to = [] of Int32
     @fn.params.each { |param| @atoms[param.number] = new_units(param.type) }
@@ -151,7 +156,10 @@ pub class WasmPlan
         @at[inst.number] = place
         @done_at[inst.number] = place
         @block_of[inst.number] = block.number
-        calls << place if collects.call(inst)
+        if collects.call(inst)
+          calls << place
+          @scans[place] = [] of Int32 if scans.call(inst)
+        end
         place += 1
       end
       @calls << calls
@@ -539,9 +547,27 @@ pub class WasmPlan
   # Notes that the unit is needed from the place *after* to the place *before*: a call that may collect strictly between the
   # two finds it in no one's hands but this function's.
   private def across(unit : Int32, block : Int32, after : Int32, before : Int32) : Nil
-    return if @rooted[unit]
-    @calls[block].each { |call| @rooted[unit] = true if call > after && call < before } # call-between
+    return if @rooted[unit] && @scans.empty?
+    @calls[block].each do |call|
+      next unless call > after && call < before # call-between
+      @rooted[unit] = true
+      if needed = @scans[call]?
+        needed << unit
+      end
+    end
     nil
+  end
+
+  # Whether a local, a parameter's or one behind them, holds 64 bits.
+  def wide_local?(local : Int32) : Bool
+    return @locals[local - @param_locals] == WasmType::I64 if local >= @param_locals
+    wasm_type(@unit_types[local - @param_locals + @param_units]) == WasmType::I64
+  end
+
+  # The locals needed behind a call that begins a collection, nil for any other call.
+  def needed_behind(inst : Inst) : Array(Int32)?
+    needed = @scans[@at[inst.number]]?
+    needed ? needed.map { |unit| @unit_locals[unit] } : nil
   end
 
   # ---- locals --------------------------------------------------------------------------------------------------

@@ -8,7 +8,7 @@ import compiler/ir/types::{IrType, TypeTable}
 import compiler/collector_growth::{pace_collector}
 import compiler/foundation/parallel::{ParallelFeed, ParallelPiece, ParallelWork, feed_parallel, parallel_threads, run_parallel}
 import compiler/ir/debug::{DebugBody}
-import compiler/ir/inst::{DebugLoc, Op, Inst}
+import compiler/ir/inst::{Op, Inst}
 import compiler/ir/values::{Value}
 import compiler/ir/function::{DebugSubprogram, Function, FunctionSink, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
@@ -745,13 +745,11 @@ def debug_func(index : Int32, name : String, sp : DebugSubprogram, body : DebugB
   size = enc.bytes.size
   rows = [LineRow.new(0, sp.file, sp.line, 0)]
   ranges = Array(Array({Int32, Int32})).new(body.scopes.size) { [] of {Int32, Int32} }
-  entry : DebugLoc? = nil
+  entry = body.entry
   begins = 0
   enc.rows.each_with_index do |row, k|
     loc = mf.locs[row[1]]
-    # The first place is the def's own, where its arguments are stored; the first behind it is its body's.
-    entry = loc if entry.nil?
-    begins = row[0] if begins == 0 && entry && loc.object_id != entry.object_id
+    begins = row[0] if begins == 0 && (entry.nil? || loc.object_id != entry.object_id)
     last = rows[rows.size - 1]
     if last.file != loc.file || last.line != loc.line || last.column != loc.column || begins == row[0]
       rows.pop if last.offset == row[0]

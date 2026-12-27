@@ -82,6 +82,21 @@ def animal(n : Int32) : Animal
   n == 0 ? Dog.new("Rex") : Cat.new
 end
 
+def still : Int32
+  first = 20
+  second = first + 2
+  second
+end
+
+macro doubling(name)
+  def {{name.id}}_doubled(n : Int32) : Int32
+    twice = n * 2
+    twice
+  end
+end
+
+doubling(sum)
+
 def tour(text : String, color : Color, point : Point) : Int32
   none = pick(0)
   word = pick(1)
@@ -105,4 +120,5 @@ end
 
 top = tour("rect", Color::Green, Point.new(6, 4.5))
 puts top # at-top
+puts still + sum_doubled(10)
 puts Holder::LIMITS.size

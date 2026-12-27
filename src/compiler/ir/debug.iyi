@@ -1,5 +1,6 @@
 module compiler/ir/debug
 
+import compiler/ir/inst::{DebugLoc}
 import compiler/ir/values::{Value}
 
 # What a build with --debug tells a debugger beside the lines: the types of the program's variables, held by the Module, and
@@ -96,6 +97,8 @@ pub class DebugBody
   # What the function gives, -1 for nothing, and whether a debugger can take it where the platform's C functions leave theirs.
   property result : Int32 = -1
   property plain_result : Bool = true
+  # The place of the code that stores the arguments: the function's own statements begin at the first other one.
+  property entry : DebugLoc? = nil
 
   def initialize
   end

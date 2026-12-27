@@ -75,6 +75,8 @@ private def describe_variable(low : Lowerer, body : DebugBody, name : String, va
     slot = low.alloca(home.type)
     store_aligned(low, home, slot) unless var.type.is_a?(NilType)
     home = slot
+  else
+    clear_before_use(low, home.as(Inst), var.type)
   end
   file = -1
   line = 0
@@ -84,6 +86,24 @@ private def describe_variable(low : Lowerer, body : DebugBody, name : String, va
     line = here.line
   end
   body.variables << DebugVariable.new(name, number, home, indirect, argument, scope, file, line)
+  nil
+end
+
+# The largest variable whose slot is cleared as the function starts.
+CLEARED = 256
+
+# A variable is zero, false or nil until its first assignment, in a debugger's eyes and in no others: what a slot held before is
+# no value of its type, and a gdb can die of such a Char.
+private def clear_before_use(low : Lowerer, slot : Inst, type : Type) : Nil
+  laid = low.typer.llvm_type(type)
+  return if type.is_a?(NilType) || low.typer.size_of(laid) > CLEARED
+  block = low.builder.insert_block
+  loc = low.builder.debug_loc
+  low.builder.position_at_end(low.current_alloca_block)
+  low.builder.set_debug_loc(nil)
+  store_aligned(low, low.builder.const_zero(laid), slot)
+  low.builder.set_debug_loc(loc)
+  low.builder.position_at_end(block) if block
   nil
 end
 

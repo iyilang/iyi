@@ -24,6 +24,7 @@ import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Arg, Asm, Assign, Call, ClassDef, Def, ModuleDef, PointerOf, ProcLiteral, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/collector_growth::{settle_growth}
+import compiler/ir/debug::{DebugBody}
 import compiler/ir/function::{Function, Linkage}
 import compiler/ir/inst::{Attribute, Block, CallConv}
 import compiler/ir/types::{IrType}
@@ -606,6 +607,9 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   if fn.debug
     describe_variables(low, low.current_context.vars, 0, arguments: params)
     describe_result(low, ret)
+    # The body's places are other objects, though a macro's whole def is at one place.
+    fn.debug.as(DebugBody).entry = low.builder.debug_loc
+    low.builder.set_debug_loc(nil)
   end
 
   low.needs_value = true

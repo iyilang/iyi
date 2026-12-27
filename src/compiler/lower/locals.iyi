@@ -85,8 +85,11 @@ end
 
 pub def reset_nil_slot(low : Lowerer, pointer : Value, type : Type) : Nil
   old = low.builder.insert_block
+  loc = low.builder.debug_loc
   low.builder.position_at_end(low.current_alloca_block)
+  low.builder.set_debug_loc(nil) if low.module.debug # as the function starts, not at the statement around it
   assign(low, pointer, type, low.analysed.program.nil_type, llvm_nil(low))
+  low.builder.set_debug_loc(loc) if low.module.debug
   if block = old
     low.builder.position_at_end(block)
   end

@@ -156,15 +156,17 @@ def port_steps(work, shape):
     if built.returncode != 0:
         return
     ran = subprocess.run([str(binary)], capture_output=True, text=True)
-    step("and runs", ran.stdout.split() == ["161", "168", "2"], ran.stdout.strip()[:90])
+    step("and runs", ran.stdout.split() == ["161", "168", "42", "2"], ran.stdout.strip()[:90])
     dwarf = read(binary)
     unit = dwarf.units[0]
     described_steps(dwarf, unit)
     debugger = shutil.which("gdb")
     if debugger and sys.platform == "linux":
         debugger_steps(debugger, binary, work)
+    elif sys.platform == "darwin" and shutil.which("lldb"):
+        lldb_steps(binary, work)
     else:
-        print("debug info ---- no gdb here, so what a debugger reads goes unchecked; the entries above are the claim")
+        print("debug info ---- no gdb or lldb here, so what a debugger reads goes unchecked; the entries above are the claim")
     if "--one" not in sys.argv[1:]:
         samples_step(work)
 
@@ -214,9 +216,46 @@ def described_steps(dwarf, unit):
     step("every scope's code lies in the scope around it", not astray and len(functions) > 100, f"{len(functions)} functions {astray[:2]}")
 
 
+def marked_lines():
+    return {line.rsplit("# ", 1)[1]: k + 1 for k, line in enumerate(FEATURES.read_text().split("\n")) if "# in-" in line or "# at-" in line}
+
+
+def says(name, answers, *wanted):
+    missing = [want for answer, want in zip(answers, wanted) if not re.search(want, answer, re.S)]
+    step(name, not missing, f"wanted {missing[0]!r} in {answers}"[:700] if missing else "")
+
+
+def lldb_steps(binary, work):
+    """What lldb reads there, by the `.dwarf` beside the program."""
+    # Without this right only a person at the machine may let lldb start the program.
+    right = work / "right.plist"
+    right.write_text('<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>')
+    subprocess.run(["codesign", "-s", "-", "-f", "--entitlements", str(right), str(binary)], check=True, capture_output=True)
+    lines = marked_lines()
+
+    def ask(where, *questions, passes=0):
+        place = f"breakpoint set -f {FEATURES.name} -l {lines[where]}" if where in lines else f"breakpoint set -n {where}"
+        words = ["target symbols add " + str(binary) + ".dwarf", "settings set interpreter.stop-command-source-on-error false", place, "run"]
+        words += ["continue"] * passes
+        for question in questions:
+            words += ["script print('<<<')", question]
+        script = work / "asked"
+        script.write_text("\n".join(words) + "\n")
+        session = subprocess.run(["lldb", "-b", "-s", str(script), str(binary)], capture_output=True, text=True, cwd=work, timeout=300)
+        parts = [part.replace("(lldb) script print('", "").strip() for part in re.split(r"(?m)^<<<$", session.stdout)[1:]]
+        return parts + [session.stderr.strip()] * (len(questions) - len(parts))
+
+    says("lldb: a stop at a function has its arguments", ask("tour", "frame variable", "p *text"),
+         r"text = 0x\w+\n.*color = Green\n.*point = \{\s*x = 6\s*y = 4\.5\s*\}.*none = \{\s*type_id = Nil", r'length = 4, c = "rect"')
+    says("lldb: locals of every kind", ask("in-tour", "frame variable", "p *(Dog *) beast", "p list->buffer[1]", "p Holder::made"),
+         r"word = \{\s*type_id = String.*count = \{\s*type_id = Int32\s*union = \{\s*Int32 = 2.*pair = \{\s*\[0\] = 7.*named = \(left = 1\.5, right = true\).*total = 161", "legs = 4.*name = 0x", r"\b20\b", r"\b41\b")
+    says("lldb: a block's names are its own", ask("in-inner", "frame variable", passes=3), r"times = 2\n.* i = 100\n.* seen = 25\n.* i = 1\n.* j = 2\n.* i = 9$")
+    says("lldb: a closure reads what it captured", ask("in-closure", "frame variable"), r"k = 4\n.*base = 3")
+
+
 def debugger_steps(debugger, binary, work):
     """What gdb reads at the lines FEATURES marks."""
-    lines = {line.rsplit("# ", 1)[1]: k + 1 for k, line in enumerate(FEATURES.read_text().split("\n")) if "# in-" in line or "# at-" in line}
+    lines = marked_lines()
 
     def ask(where, *questions, passes=0):
         """gdb's answers at the *passes*-th arrival at a line, or at a function's first statement."""
@@ -228,10 +267,6 @@ def debugger_steps(debugger, binary, work):
         session = subprocess.run([*words, str(binary)], capture_output=True, text=True, cwd=work, timeout=120, env=dict(os.environ, LC_ALL="C"))
         parts = [part.strip() for part in session.stdout.split("<<<")[1:]]
         return parts + [""] * (len(questions) - len(parts))
-
-    def says(name, answers, *wanted):
-        missing = [want for answer, want in zip(answers, wanted) if not re.search(want, answer, re.S)]
-        step(name, not missing, f"wanted {missing[0]!r} in {answers}"[:700] if missing else "")
 
     says("gdb: a stop at a function has its arguments", ask("tour", "info args", "print *text", "print point.y"),
          r"^text = 0x\w+.*\ncolor = Color::Green\npoint = \{x = 6, y = 4\.5\}$", r'length = 4, c = 0x\w+.* "rect"\}$', r"= 4\.5$")
@@ -245,6 +280,11 @@ def debugger_steps(debugger, binary, work):
     says("gdb: a closure reads what it captured", ask("in-closure", "print base", "print k"), "= 3$", "= 4$")
     says("gdb: a struct's self is the struct", ask("in-scaled", "print self", "info locals", "print by"), r"= \{x = 6, y = 4\.5\}$", "grown = 18", "= 3$")
     says("gdb: constants and class variables", ask("at-top", "print Holder::LIMITS->size", "print Holder::made", "print top"), "= 2$", "= 41$", "= 168$")
+    says("gdb: before an assignment a variable is nil", ask("tour", "print word", "print list", "print total"),
+         r"= \{type_id = type_id::Nil, union = \{Int32 = 0, String = 0x0\}\}$", r"= \(Array\(Int32\) \*\) 0x0$", "= 0$")
+    says("gdb: a stop at a function is at its first statement", ask("still", "info locals", "next", "print first"),
+         r"^first = 0\nsecond = 0$", r"second = first \+ 2", "= 20$")
+    says("gdb: also where a macro wrote all of it in one place", ask("sum_doubled", "info args"), r"^n = 10$")
     says("gdb: ptype", ask("in-tour", "ptype beast", "ptype color"), r"struct Animal \{\s*Int32 legs;\s*\} \*", r"enum class Color : Int32 \{Color::Red, Color::Green = 5\}")
     says("gdb: a step goes from line to line", ask("scaled", "next", "print grown", "finish"), r"in-scaled", "= 18$", r"Value returned is \$\d+ = 18")
     says("gdb: the frames of a stop", ask("in-inner", "backtrace"), r"^#0  look \(self=0x\w+, times=2\) at .*\n#1  .*tour \(.*color=Color::Green, .*\n#2  .*__iyi_main \(\)")

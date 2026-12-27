@@ -997,6 +997,10 @@ imported_class_var_port() {
 bound_arguments_port() {
   prelude_port bound_arguments "$REPO/bench/fixtures/compile_bound_arguments" main.iyi
 }
+# A kept block whose answer is written as an alias of a class.
+block_alias_output_port() {
+  prelude_port block_alias_output "$REPO/bench/fixtures/compile_block_alias_output" main.iyi
+}
 # A block's body a macro writes back.
 print_expression_port() {
   prelude_port print_expression "$REPO/bench/fixtures/compile_print_expression" main.iyi
@@ -3061,6 +3065,15 @@ if prelude_shipped bound_arguments "$REPO/bench/fixtures/compile_bound_arguments
   echo "  compile_bound_arguments: identical stdout ($(tr -d '\r' < "$WORK/out_cr_bound_arguments.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_bound_arguments diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_alias_output "$REPO/bench/fixtures/compile_block_alias_output" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_block_alias_output.txt")" = "$(printf '3\n4\n4\n4\n4\n44\n34')" ] \
+   && block_alias_output_port; then
+  echo "  compile_block_alias_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_alias_output.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_alias_output diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6510,6 +6523,11 @@ mutate_compiler_source "a class that is a generic's argument in a generic class'
             args << TypeQueries.virtual_type(arg.as(Type))' \
   '            args << arg.as(Type)' \
   -- check_port_fn bound_arguments_port
+mutate_compiler_source "what a kept block answers is the class an alias names, and none below it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return TypeQueries.virtual_type(@program.remove_alias_if_simple(quiet))' \
+  '      return TypeQueries.virtual_type(quiet)' \
+  -- check_port_fn block_alias_output_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \
   '      print_as_expression(@else, sb)' \

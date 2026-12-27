@@ -652,6 +652,9 @@
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.
+- **A kept block may answer a class by its alias (self-hosted compiler).**
+  With `alias Any = Shape` and `&b : -> Any`, a `Square` was refused, or taken
+  for a `Shape`: its own methods were not called.
 - **A kept block of a generic class answers a list of any class below the
   one it is written with (self-hosted compiler).** In `class Keeper(T)`,
   `&b : -> Array(Shape)` was a list of `Shape` alone: `b.call[0].sides` called

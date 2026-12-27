@@ -46,6 +46,9 @@ live_in_backward main 0
 live_out_call scrub 0
 live_out_call live_out 0
 live_out_call main 0
+lone_save nine 0
+lone_save lone 0
+lone_save main 0
 loop_backedge loopy 0
 loop_backedge main 0
 pointer_fixed_asm collector_boundary 0

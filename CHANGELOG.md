@@ -749,7 +749,11 @@
 - **A closure's variable may be left unassigned on a path (self-hosted
   compiler).** With `x = 1 if k > 0`, a block or proc that reads `x`, and
   `x ||= 2` in a loop behind it, the build was refused as "not ported".
-  So was a variable that a `defer` tests and a proc also closes over.
+  So was a variable that a `defer` tests and a proc also closes over, and
+  `x = 5; return` behind a proc of such an `x`.
+- **A task may hold a loop that its argument never enters (self-hosted
+  compiler).** `while x.is_a?(Int32) && i < 3` in a `spawn` of a def called
+  with a `String` was refused as "spawn classification is not ported".
 - **A pointer to a local of a class is a pointer to its hierarchy
   (self-hosted compiler).** In a loop or a list, `pointerof(one)` with
   `one = Shape.new` and `pointerof(two)`, where `two` may be a `Square`,

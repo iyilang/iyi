@@ -1041,6 +1041,10 @@ pointer_hierarchy_port() {
 tuple_class_refused_port() {
   refusal_port tuple_class_refused "$REPO/bench/fixtures/compile_tuple_class_refused" main.iyi prelude
 }
+# A task's loop whose condition no value of the instance meets.
+spawn_folded_loop_port() {
+  prelude_port spawn_folded_loop "$REPO/bench/fixtures/compile_spawn_folded_loop" main.iyi
+}
 # The variable of a closure is Nil too where a path left it unassigned.
 closure_unassigned_port() {
   prelude_port closure_unassigned "$REPO/bench/fixtures/compile_closure_unassigned" main.iyi
@@ -3196,7 +3200,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\ns\n(Bool | Char | Float64 | String)\ntrue\n(Bool | Char | Float64 | String)\n2.5\n(Bool | Char | Float64 | String)\nc\n(Bool | Char | Float64 | String)\n' > "$WORK/out_cr_defer_left.txt"
+printf '[5]\n["behind"]\n(Array(Int32) | Array(String))\n[7]\n["turn"]\n["turn"]\n[8]\n["loop"]\n[9]\n["next"]\n1\n["next"]\n2\n1\n2\n(Bool | Int32)\n1\n[1]\ntrue\n(Float64 | Nil)\nfalse\n(Float64 | Nil)\n[5]\n["return"]\n1\nnil\n(Int32 | Nil)\n7\n(Int32 | Nil)\ns\n(Bool | Char | Float64 | String)\ntrue\n(Bool | Char | Float64 | String)\n2.5\n(Bool | Char | Float64 | String)\nc\n(Bool | Char | Float64 | String)\nnil\n2\n11\n12\nown\n"abc"\n2\n11\n12\nown\n' > "$WORK/out_cr_defer_left.txt"
 if defer_left_port; then
   echo "  compile_defer_left: what each cleanup left ($(tr -d '\r' < "$WORK/out_iyi_defer_left.txt" | tr '\n' ' '))"
 else
@@ -3220,8 +3224,17 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped spawn_folded_loop "$REPO/bench/fixtures/compile_spawn_folded_loop" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_spawn_folded_loop.txt")" = "$(printf 'a\n5\n6\n6\n5\n5\n1\n5\nshape\nsquare\nsquare')" ] \
+   && spawn_folded_loop_port; then
+  echo "  compile_spawn_folded_loop: identical stdout ($(tr -d '\r' < "$WORK/out_cr_spawn_folded_loop.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_spawn_folded_loop diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped closure_unassigned "$REPO/bench/fixtures/compile_closure_unassigned" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_closure_unassigned.txt")" = "$(printf 'nil\ns\n"s"\n5\n5\ns\n5\n5\n5\n(Int32 | Nil)\n5\n(Int32 | Nil)\n5\n1\n(Int32 | Nil)\n1\n(Int32 | Nil)\n1\n5\n(Int32 | Nil)\n5\n1\n(Int32 | Nil)\n1')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_closure_unassigned.txt")" = "$(printf 'nil\ns\n"s"\n5\n5\ns\n5\n5\n5\n(Int32 | Nil)\n5\n(Int32 | Nil)\n5\n1\n(Int32 | Nil)\n1\n(Int32 | Nil)\n1\n5\n(Int32 | Nil)\n5\n1\n(Int32 | Nil)\n1\nnil\nnil\n"a"\n5\n"a"\n"a"\n5')" ] \
    && closure_unassigned_port; then
   echo "  compile_closure_unassigned: identical stdout ($(tr -d '\r' < "$WORK/out_cr_closure_unassigned.txt" | tr '\n' ' '))"
 else
@@ -6795,10 +6808,25 @@ mutate_compiler_source "a closure keeps a local whose address is taken as its cl
   'held << seen[1] if of_hierarchy?(seen[1]) && held.none? { |type| type.flow_name == seen[1].flow_name }' \
   'held.size' \
   -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a variable first set behind a defer has not what a block of the cleanup wrote" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'        if flow = @vars[name]?\n          @vars[name] = @program.type_merge(flow, type)' \
+  $'        if before_body.has_key?(name) && (flow = @vars[name]?)\n          @vars[name] = @program.type_merge(flow, type)' \
+  -- check_port_fn defer_left_port
+mutate_compiler_source "a task's loop that no value enters is asked for its types" \
+  "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        if cleanup_status(@visitor, loop_node.cond) == -1' \
+  '        if false' \
+  -- check_port_fn spawn_folded_loop_port
 mutate_compiler_source "a read that finds a closure's variable unassigned does not give it Nil" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
-  '      if flow && flow.nilable? && (open = @open_reads[key]?)' \
-  '      if false && flow && (open = @open_reads[key]?)' \
+  '    if flow && flow.nilable? && (open = @open_reads[key]?)' \
+  '    if false && flow && (open = @open_reads[key]?)' \
+  -- check_port_fn closure_unassigned_port
+mutate_compiler_source "a closure's read that takes the writes behind it keeps a Nil to itself" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '    if flow && flow.nilable? && (open = @open_reads[key]?)' \
+  '    if flow && !@reads.has_key?(key) && flow.nilable? && (open = @open_reads[key]?)' \
   -- check_port_fn closure_unassigned_port
 mutate_compiler_source "what a ! leaves of a call is printed bare in a ternary" \
   "$REPO/src/compiler/syntax/ast.iyi" \

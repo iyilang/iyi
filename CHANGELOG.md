@@ -15,13 +15,6 @@
   `k`, `b` and `c` the same every turn, now steps by `step &* k` instead of
   multiplying each turn. A loop of divisions of such a value runs 9% fewer
   instructions and 20% fewer cycles (self-hosted, M5) (@jwaldrip).
-- **A 64-bit `and`, `or` or `xor` in the self-hosted AArch64 back end takes a
-  rotate as its second register.** `eor x0, x1, x2, ror #n` is one
-  instruction where a rotate and an `eor` were two, and each SipHash round
-  of `String#hash` has four. A loop of string hashes runs 11% fewer
-  instructions and cycles (M5, `--release`), about 5% less wall time on an
-  M1. It is never folded beside a value a loop carries, where the fused
-  instruction would double the chain (@jwaldrip).
 - **An error in a program that calls into generic classes no longer has the
   self-hosted compiler type it four times.** A wrong name in a handler of an
   iyi-web program with dependencies was put off, for a generic instance made

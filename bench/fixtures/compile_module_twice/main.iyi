@@ -64,3 +64,6 @@ puts both.kept(5) { |x| x + 2 }, both.kept("s") { |x| x + "?" }
 puts Above.new.list(5), Below.new.list(5), Below.new.list("s"), Below.new.same(5, 6)
 puts Many(Int32).new.list(5), Many(Int32).new.list([5])
 puts Named.list(5), Named.list("s")
+# A value of either type goes to the def of its own.
+[4, "s"].each { |value| puts "#{both.list(value)} #{both.same(value, 6)}" }
+[4, "s"].each { |value| puts Named.list(value) }

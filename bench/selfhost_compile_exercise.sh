@@ -3090,7 +3090,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_module_twice.txt")" = "$(printf 'Array(Int32)\nArray(String)\ntrue\nfalse\nfalse\n4\n8\n{5, "a"}\n{"s", 1}\n6\ns!\n7\ns?\nArray(Int32)\nArray(Int32)\nbelow Array(String)\ntrue\nArray(Int32)\nArray(Array(Int32))\nArray(Int32)\nArray(String)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_module_twice.txt")" = "$(printf 'Array(Int32)\nArray(String)\ntrue\nfalse\nfalse\n4\n8\n{5, "a"}\n{"s", 1}\n6\ns!\n7\ns?\nArray(Int32)\nArray(Int32)\nbelow Array(String)\ntrue\nArray(Int32)\nArray(Array(Int32))\nArray(Int32)\nArray(String)\nArray(Int32) true\nArray(String) false\nArray(Int32)\nArray(String)')" ] \
    && module_twice_port; then
   echo "  compile_module_twice: identical stdout ($(tr -d '\r' < "$WORK/out_cr_module_twice.txt" | tr '\n' ' '))"
 else
@@ -6551,8 +6551,13 @@ mutate_compiler_source "what a kept block answers is the class an alias names, a
   -- check_port_fn block_alias_output_port
 mutate_compiler_source "a def of a module included twice reads the last one's names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '            arm.kept_bound = match.kept_bound || other_include_names(match, level, call_node.super? ? @scope || owner : owner)' \
-  '            arm.kept_bound = match.kept_bound' \
+  '              arm.kept_bound ||= names' \
+  '              nil' \
+  -- check_port_fn module_twice_port
+mutate_compiler_source "a call on a union types one def of a module included twice once" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    level && key ? "#{key}|through=#{level.full_name}" : key' \
+  '    key' \
   -- check_port_fn module_twice_port
 mutate_compiler_source "a class that extends a module twice asks the last one alone" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

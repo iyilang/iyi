@@ -11,6 +11,9 @@ import compiler/native/regalloc_linear::{allocate_linear}
 # `shape` 0: the call is in a block a branch can jump over; 1: the call is in the entry block; 2: the call is in a loop
 # that the branch skips, which counts as half a run of the function, so it takes a callee-saved register only where saving
 # that costs one access and not two (aarch64 saves two registers at a time); 3: the call is in a loop every run enters.
+# 4: the call is behind a branch inside a loop that has its test at its end and is entered there; 5: both ways of a branch
+# call, the value is read ahead of the second call, and the first way is said to be hardly ever gone; 6: the
+# call is in a loop that asks at its head whether it goes on, and nothing behind the loop calls: every turn makes it.
 # Prints the callee-saved registers the function saves and whether a value was stored before the call.
 def crossing(amd64 : Bool, shape : Int32) : String
   fn = MFunction.new("cold")
@@ -40,13 +43,42 @@ def crossing(amd64 : Bool, shape : Int32) : String
   call.clobbers = RegList.new(regs.caller_gprs.to_a + regs.caller_fprs.to_a)
   skip = MInst.new(branch)
   skip.target = 2
-  if shape == 1
+  if shape == 6
+    skip.target = 3
+    middle.insts << skip
+    last.insts << call
+    again = MInst.new(jump)
+    again.target = 1
+    last.insts << again
+    behind = MBlock.new(3, "behind")
+    fn.blocks << behind
+    last = behind
+  elsif shape == 4
+    enter = MInst.new(jump)
+    enter.target = 3
+    entry.insts << enter
+    skip.target = 3
+    middle.insts << skip
+    test = MBlock.new(3, "test")
+    behind = MBlock.new(4, "behind")
+    last.insts << call
+    again = MInst.new(branch)
+    again.target = 1
+    test.insts << again
+    fn.blocks << test
+    fn.blocks << behind
+    last = behind
+  elsif shape == 5
+    entry.seldom = 1
+    entry.insts << skip
+    middle.insts << call
+  elsif shape == 1
     entry.insts << call
   else
     entry.insts << skip if shape != 3
     middle.insts << call
   end
-  if shape >= 2
+  if shape == 2 || shape == 3
     back = MInst.new(branch)
     back.target = 1
     middle.insts << back
@@ -55,6 +87,12 @@ def crossing(amd64 : Bool, shape : Int32) : String
   read.imm = 1_i64
   read.uses << Operand.new(OperandKind::Virtual, v)
   last.insts << read
+  if shape == 5
+    other = MInst.new(call_op)
+    other.call = true
+    other.clobbers = call.clobbers
+    last.insts << other
+  end
   last.insts << MInst.new(amd64 ? XOp::Ret.value.to_i32 : MOp::Ret.value.to_i32)
   allocate_linear(fn)
   saved = false
@@ -66,4 +104,8 @@ def crossing(amd64 : Bool, shape : Int32) : String
   "#{fn.frame.callee_saved.size} #{saved ? "saved" : "none"}"
 end
 
-puts "aarch64 #{crossing(false, 0)} #{crossing(false, 1)} #{crossing(false, 2)} #{crossing(false, 3)} amd64 #{crossing(true, 0)} #{crossing(true, 1)} #{crossing(true, 2)} #{crossing(true, 3)}"
+def shapes(amd64 : Bool) : String
+  (0..6).to_a.map { |shape| crossing(amd64, shape) }.join(" ")
+end
+
+puts "aarch64 #{shapes(false)} amd64 #{shapes(true)}"

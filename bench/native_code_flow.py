@@ -9,14 +9,16 @@ they may change and of functions generated before it. No result is undefined: in
 bounded, and a double stays finite.
 
 Each batch is one module. OPT (iyi-opt) runs the passes, CG (native_cg) makes the object; llc -O0 makes the other from the same
-text in LLVM's spelling. The C program runs every function on the same inputs and prints a hash of its results and of the
-block. Exits 1 when a function differs, and prints its seed.
+text in LLVM's spelling, without its combiner: LLVM 21's makes one read of bytes whose narrow index wraps between them. The C
+program runs every function on the same inputs and prints a hash of its results and of the block. Exits 1 when a function
+differs, and prints its seed.
 
 With --known the other side is FILE, which holds what LLVM's build printed, and LLC is not run: a host needs no LLVM. The file
 names the text it was made from; --write makes it.
 
 With --kind heap the functions allocate too, and the runtime beside them is native_heap_flow.py's. With --kind rule they are made of
-the code the optimizer's and the back end's rules look for (native_rule_flow.py).
+the code the optimizer's and the back end's rules look for (native_rule_flow.py), with --kind loop of walks over arrays
+(native_loop_flow.py).
 
 With --target win64 the back end writes x86_64 Windows code, which native_win64_loader.c runs on Linux: the calls between C and the
 functions are Windows', and the registers that convention keeps are checked. --target darwin is for a Mac with arm64 and --known.
@@ -816,7 +818,7 @@ def batch(options, first, last):
     mark = f"{first} {last} {hashlib.sha256(text.encode()).hexdigest()[:16]}"
     if known is None:
         sides.insert(0, "llvm")
-        steps.append(["llc", [options["llc"], "-O0", "-filetype=obj", "-relocation-model=pic", work / "m.ll", "-o", work / "llvm.o"]])
+        steps.append(["llc", [options["llc"], "-O0", "-combiner-disabled", "-filetype=obj", "-relocation-model=pic", work / "m.ll", "-o", work / "llvm.o"]])
     elif known[0] != mark:
         return [(first, f"seeds {first} to {last - 1}: the generator writes another text than the file was made from")]
     else:
@@ -883,8 +885,9 @@ def main():
     if options["kind"] != "code":
         sys.path.insert(0, str(Path(__file__).with_name("lib")))
         import native_heap_flow
+        import native_loop_flow
         import native_rule_flow
-        options["maker"] = {"heap": native_heap_flow, "rule": native_rule_flow}[options["kind"]]
+        options["maker"] = {"heap": native_heap_flow, "rule": native_rule_flow, "loop": native_loop_flow}[options["kind"]]
     for name, source in options["maker"].sources().items():
         (options["work"] / f"{name}.c").write_text(source)
         subprocess.run(["cc", "-O1", "-ffp-contract=off", "-c", options["work"] / f"{name}.c", "-o", options["work"] / f"{name}.o"], check=True)

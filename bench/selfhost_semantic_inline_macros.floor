@@ -142,7 +142,7 @@ src/compiler/ir/opt/licm.iyi 39
 src/compiler/ir/opt/mem2reg.iyi 30
 src/compiler/ir/opt/pipeline.iyi 51
 src/compiler/ir/opt/prove.iyi 86
-src/compiler/ir/opt/simplify.iyi 43
+src/compiler/ir/opt/simplify.iyi 44
 src/compiler/ir/opt/sroa.iyi 79
 src/compiler/ir/opt/stack_share.iyi 51
 src/compiler/ir/opt/switch.iyi 28
@@ -291,7 +291,7 @@ src/compiler/native/asm/inventory.iyi 76
 src/compiler/native/const_expr.iyi 11
 src/compiler/native/driver.iyi 88
 src/compiler/native/emit.iyi 36
-src/compiler/native/frame.iyi 20
+src/compiler/native/frame.iyi 22
 src/compiler/native/function_values.iyi 24
 src/compiler/native/jump_table.iyi 12
 src/compiler/native/link/ask.iyi 25
@@ -332,7 +332,7 @@ src/compiler/native/rt/start_linux_amd64_text.iyi 5
 src/compiler/native/rt/start_wasm32_text.iyi 5
 src/compiler/native/rt/start_windows_amd64_text.iyi 5
 # file shrank: the file holds 50 declarations and every one agrees; this row was 51 while the file held more
-src/compiler/native/target.iyi 60
+src/compiler/native/target.iyi 61
 src/compiler/native/targets.iyi 4
 src/compiler/native/thread_locals.iyi 3
 src/compiler/native/wasm/codegen.iyi 74
@@ -496,9 +496,9 @@ src/iyi/range.iyi 16
 src/iyi/set.iyi 13
 src/iyi/string.iyi 76
 src/iyi/testing.iyi 18
-src/iyi/thread.iyi 93
-src/iyi/thread.iyi@linux 111
-src/iyi/thread.iyi@windows 88
+src/iyi/thread.iyi 96
+src/iyi/thread.iyi@linux 114
+src/iyi/thread.iyi@windows 90
 src/std/acme.iyi 146
 src/std/aead.iyi 104
 src/std/annotations.iyi 8

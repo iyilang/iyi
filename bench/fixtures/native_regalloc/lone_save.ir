@@ -1,0 +1,30 @@
+; iyi-ir 1
+module "lone_save"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+
+define internal i64 @nine(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f, i64 %g, i64 %h, i64 %i) {
+entry:
+  %tens = mul i64 %a, 10
+  %r = add i64 %tens, %i
+  ret i64 %r
+}
+
+; One value lives over the call, and the call's ninth argument is on the stack: the one save stands 8 bytes into the
+; frame and is a pair with xzr, whose second half may not reach the frame record above.
+define external i64 @lone(i64 %a) {
+entry:
+  %kept = add i64 %a, 1
+  %got = call i64 (i64, i64, i64, i64, i64, i64, i64, i64, i64) @nine(i64 3, i64 1, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7, i64 8)
+  %sum = add i64 %got, %kept
+  ret i64 %sum
+}
+
+define i32 @main() {
+entry:
+  %r = call i64 (i64) @lone(i64 3)
+  %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r)
+  ret i32 0
+}

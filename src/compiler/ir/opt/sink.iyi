@@ -1,0 +1,380 @@
+module compiler/ir/opt/sink
+
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/numbering::{ValueInts}
+import compiler/ir/rows::{refill}
+import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse, KeptTables}
+import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, held_itself?, collectors_own?}
+import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/dce::{run_dce}
+import compiler/ir/opt/copies::{copy_structs}
+import compiler/ir/builder::{Builder}
+
+# What only a raise reads, made where it raises.
+#
+#   n = load size               if i < load size ...
+#   if i < n ...          =>    else
+#   else                          n = load size
+#     raise "... #{n}"            raise "... #{n}"
+#
+# A value of a block that only the way behind its branch reads which ends the program, or is said to be hardly ever gone, is made there.
+# A number read from memory that the block compares and that way tells about is read again there: the compare then takes it from memory
+# itself, and no register holds it. Nothing between the first reading and the branch may write.
+class Sink
+  @collects : Bool
+
+  def initialize(@mod : Module, @fn : Function)
+    @cfg = KeptTables.cfg(@fn)
+    @dom = KeptTables.dom(@fn)
+    @uses = KeptTables.uses(@fn)
+    @homes = ValueInts.new
+    @changed = false
+    @asked = false
+    @collects = collectors_own?(@fn)
+    # The way looked at: the block it leaves and the block it leads to.
+    @from = 0
+    @to = 0
+    # The blocks made for a way of their own: the graph does not know them.
+    @put_between = Hash(Block, Bool).new
+    @made = [] of Inst
+    @fn.blocks.each_with_index { |block, b| block.insts.each { |inst| @homes[inst] = b } }
+  end
+
+  def changed? : Bool
+    @changed
+  end
+
+  def asked? : Bool
+    @asked
+  end
+
+  def run : Nil
+    count = @cfg.size
+    b = 0
+    while b < count
+      ask_here(b) if @cfg.reachable?(b)
+      b = b + 1
+    end
+    b = 0
+    while b < count
+      if @cfg.reachable?(b)
+        way = seldom_way(@cfg.block(b).terminator)
+        sink(b, way) if way >= 0
+      end
+      b = b + 1
+    end
+  end
+
+  # A compare with a number that another block makes, for this one's branch alone: it is asked ahead of the branch, which reads the flags.
+  # What it compares lives in its place. So is the flag of a checked sum with a number, which wraps when the value is above what is left.
+  def ask_here(b : Int32) : Nil
+    term = @cfg.block(b).terminator
+    return unless term.op == Op::CondBr
+    hint = term.args[0]
+    asked = hint
+    if hint.is_a?(Inst) && hint.as(Inst).op == Op::Intrinsic && hint.as(Inst).aux.is_a?(IntrinsicAux) && hint.as(Inst).aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+      asked = hint.as(Inst).args[0]
+    end
+    return unless asked.is_a?(Inst) && (@homes[asked]? || b) != b # ask-elsewhere
+    made = asked_again(asked.as(Inst))
+    return if made.nil?
+    test = made.as(Inst)
+    insts = @cfg.block(b).insts
+    insts.insert(insts.size - 1, test)
+    @homes[test] = b
+    if hint == asked
+      term.args[0] = test
+    else
+      told = new_inst(Op::Intrinsic, hint.type, [test, hint.as(Inst).args[1]] of Value, 0_i64, hint.as(Inst).aux)
+      insts.insert(insts.size - 1, told)
+      @homes[told] = b
+      term.args[0] = told
+    end
+    @changed = true
+    @asked = true
+  end
+
+  def asked_again(test : Inst) : Inst?
+    if test.op == Op::ICmp
+      return nil unless test.args[0].type.int? && test.args[0].type.bits <= 64 && !int_value(test.args[1]).nil? # ask-number
+      return new_inst(Op::ICmp, test.type, [test.args[0], test.args[1]] of Value, test.aux_int)
+    end
+    return nil unless test.op == Op::ExtractValue && test.aux_int == 1_i64 && test.args[0].is_a?(Inst)
+    pair = test.args[0].as(Inst)
+    return nil unless pair.op == Op::Intrinsic && pair.aux.is_a?(IntrinsicAux)
+    id = pair.aux.as(IntrinsicAux).id
+    by = int_value(pair.args[1])
+    type = pair.args[0].type
+    return nil if by.nil? || by.as(Int64) < 1_i64 || !type.int? || type.bits > 64
+    if id == IntrinsicId::UAddOverflow
+      left = Builder.new(@mod).const_int(type, -1_i64 - by.as(Int64)) # ask-what-is-left
+      return new_inst(Op::ICmp, test.type, [pair.args[0], left] of Value, IntPredicate::UGT.value.to_i64)
+    elsif id == IntrinsicId::USubOverflow
+      return new_inst(Op::ICmp, test.type, [pair.args[0], pair.args[1]] of Value, IntPredicate::ULT.value.to_i64)
+    end
+    nil
+  end
+
+  # The way of a branch that ends the program, or that the program says is not the one, or behind which an index has turned out not to fit
+  # (it raises, or counts from the end), or -1.
+  def seldom_way(term : Inst) : Int32
+    return -1 unless term.op == Op::CondBr && term.targets[0] != term.targets[1]
+    first = raises?(term.targets[0])
+    second = raises?(term.targets[1])
+    return first ? 0 : 1 if first != second
+    hint = term.args[0]
+    return -1 unless !first && hint.is_a?(Inst)
+    if hint.as(Inst).op == Op::ICmp
+      return hint.as(Inst).aux_int == IntPredicate::ULT.value.to_i64 ? 1 : -1
+    end
+    return -1 unless hint.as(Inst).op == Op::Intrinsic && hint.as(Inst).aux.is_a?(IntrinsicAux)
+    return -1 unless hint.as(Inst).aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+    int_value(hint.as(Inst).args[1]) == 0_i64 ? 0 : 1
+  end
+
+  def raises?(block : Block) : Bool
+    steps = 0
+    while steps < 4
+      term = block.terminator
+      return true if term.op == Op::Unreachable
+      return false unless term.op == Op::Br
+      block = term.targets[0]
+      steps = steps + 1
+    end
+    false
+  end
+
+  def sink(b : Int32, way : Int32) : Nil
+    block = @cfg.block(b)
+    @from = b
+    @to = @cfg.index(block.terminator.targets[way])
+    @made.clear
+    written = false
+    called = false
+    moved = 0
+    k = block.insts.size - 2
+    while k >= 0
+      inst = block.insts[k]
+      k = k - 1
+      written = true if writes_memory?(inst)
+      called = true if inst.op == Op::Call && !@collects
+      next if inst.type.void? || inst.op == Op::Phi || inst.op == Op::Alloca
+      if inst.op == Op::Load
+        next if written || opaque?(inst) # sink-written
+      else
+        next unless pure?(inst)
+        next if called && held_itself?(inst, @uses) # sink-held
+      end
+      next if @uses.use_count(inst) == 0
+      if @uses.uses(inst).all? { |use| there?(use.user, use.index) }
+        # The list below takes it out of the block.
+        @made << inst
+        @homes[inst] = -2
+        moved = moved + 1
+      elsif inst.op == Op::Load && (inst.type.int? || inst.type.pointer?)
+        read_again(inst)
+      end
+    end
+    return if @made.empty?
+    @changed = true
+    if moved > 0
+      gone = @made
+      refill(block.insts, block.insts.reject { |inst| gone.includes?(inst) })
+    end
+    into = place(block, way)
+    # Found from the last to the first.
+    at = 0
+    while into.insts[at].op == Op::Phi
+      at = at + 1
+    end
+    @made.each { |inst| into.insts.insert(at, inst) }
+  end
+
+  # The block the way's values are made in: the one it leads to, or one of its own.
+  def place(block : Block, way : Int32) : Block
+    to = @cfg.block(@to)
+    # A phi reads what it is handed ahead of the block's first instruction.
+    return to if @cfg.preds(@to).size == 1 && to.insts[0].op != Op::Phi # sink-ahead-of-phi
+    between = @fn.append_basic_block("sink")
+    @put_between[between] = true
+    term = block.terminator
+    between.insts << new_inst(Op::Br, term.type, [] of Value, 0_i64, nil, [to])
+    term.targets[way] = between
+    to.insts.each do |phi|
+      break unless phi.op == Op::Phi
+      phi.targets.each_with_index { |from, k| phi.targets[k] = between if from == block }
+    end
+    between
+  end
+
+  # Whether an operand is read on the way alone: by a phi at its end, or behind it when nothing else leads there.
+  def there?(user : Inst, index : Int32) : Bool
+    home = @homes[user]
+    return @made.includes?(user) if home < 0
+    return home == @to && user.targets[index] == @cfg.block(@from) if user.op == Op::Phi && home == @to
+    return false if home >= @cfg.size || @cfg.preds(@to).size != 1
+    if user.op == Op::Phi
+      from = user.targets[index]
+      return !@put_between.has_key?(from) && @dom.dominates?(@to, @cfg.index(from)) # sink-known-way
+    end
+    @dom.dominates?(@to, home) # sink-dominates
+  end
+
+  # Reads `load` again on the way, when a compare of the block and the way read it and nothing else does, widened or not.
+  def read_again(load : Inst) : Nil
+    compares = 0
+    far = 0
+    wide = [] of Inst
+    @uses.uses(load).each do |use|
+      user = use.user
+      if there?(user, use.index)
+        far = far + 1
+      elsif (user.op == Op::SExt || user.op == Op::ZExt) && @homes[user] == @from
+        wide << user
+      elsif user.op == Op::ICmp && @homes[user] == @from
+        compares = compares + 1
+      else
+        return
+      end
+    end
+    wide.each do |cast|
+      @uses.uses(cast).each do |use|
+        if there?(use.user, use.index)
+          far = far + 1
+        elsif use.user.op == Op::ICmp && @homes[use.user] == @from
+          compares = compares + 1
+        else
+          return
+        end
+      end
+    end
+    return if compares != 1 || far == 0
+    again = Inst.new(Op::Load, load.type, load.args.dup, load.aux_int, load.aux, nil, nil, "")
+    again.loc = load.loc
+    wide.each do |cast|
+      readers = @uses.uses(cast).select { |use| there?(use.user, use.index) }
+      next if readers.empty?
+      made = new_inst(cast.op, cast.type, [again] of Value)
+      @made << made
+      @homes[made] = -2
+      readers.each { |use| use.user.args[use.index] = made }
+    end
+    readers = @uses.uses(load).select { |use| there?(use.user, use.index) }
+    readers.each { |use| use.user.args[use.index] = again }
+    @made << again
+    @homes[again] = -2
+    nil
+  end
+end
+
+# A checked sum whose flag nobody reads any more is a sum.
+def plain_sums(fn : Function) : Nil
+  flagged = Hash(Value, Bool).new
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      inst.args.each { |arg| flagged[arg.as(Inst).args[0]] = true if arg.is_a?(Inst) && arg.as(Inst).op == Op::ExtractValue && arg.as(Inst).aux_int == 1_i64 } # plain-flag-read
+    end
+  end
+  plain = Hash(Value, Inst).new
+  fn.blocks.each do |block|
+    k = 0
+    while k < block.insts.size
+      inst = block.insts[k]
+      k = k + 1
+      next unless inst.op == Op::ExtractValue && inst.aux_int == 0_i64 && inst.args[0].is_a?(Inst) && !flagged.has_key?(inst.args[0])
+      pair = inst.args[0].as(Inst)
+      next unless pair.op == Op::Intrinsic && pair.aux.is_a?(IntrinsicAux)
+      id = pair.aux.as(IntrinsicAux).id
+      next unless id == IntrinsicId::UAddOverflow || id == IntrinsicId::USubOverflow
+      sum = new_inst(id == IntrinsicId::UAddOverflow ? Op::Add : Op::Sub, inst.type, [pair.args[0], pair.args[1]] of Value)
+      plain[inst] = sum
+      block.insts[k - 1] = sum
+    end
+  end
+  return if plain.empty?
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      k = 0
+      while k < inst.args.size
+        inst.args[k] = plain[inst.args[k]]? || inst.args[k]
+        k = k + 1
+      end
+    end
+  end
+  nil
+end
+
+# A number read from memory for one operation of its block is read right ahead of it, when nothing between them writes: no register holds
+# it meanwhile, and the operation may take it from memory itself.
+MOST_BETWEEN = 64
+
+def read_late(fn : Function) : Bool
+  uses = KeptTables.uses(fn)
+  changed = false
+  fn.blocks.each do |block|
+    insts = block.insts
+    k = insts.size - 3
+    while k >= 0
+      load = insts[k]
+      if load.op == Op::Load && !opaque?(load) && uses.use_count(load) == 1 && taken_from_memory?(load, uses.uses(load)[0].user) && base_stays?(load, uses)
+        user = uses.uses(load)[0].user
+        at = k + 1
+        while at < insts.size - 1 && at - k < MOST_BETWEEN && insts[at] != user && !writes_memory?(insts[at]) && !opaque?(insts[at]) # late-written
+          at = at + 1
+        end
+        if at > k + 1 && insts[at] == user
+          from = k
+          while from + 1 < at
+            insts[from] = insts[from + 1]
+            from = from + 1
+          end
+          insts[from] = load
+          changed = true
+        end
+      end
+      k = k - 1
+    end
+  end
+  KeptTables.forget if changed
+  changed
+end
+
+def taken_from_memory?(load : Inst, user : Inst) : Bool
+  return false unless load.type.int? && load.type.bits >= 32 && load.type.bits <= 64
+  case user.op
+  when Op::Add, Op::And, Op::Or, Op::Xor
+    user.args.size == 2
+  when Op::Sub
+    user.args[1] == load
+  else
+    false
+  end
+end
+
+# Whether what the address is made of is read again anyway.
+def base_stays?(load : Inst, uses : DefUse) : Bool
+  place = load.args[0]
+  place = place.as(Inst).args[0] if place.is_a?(Inst) && place.as(Inst).op == Op::Gep && uses.use_count(place) == 1
+  !place.is_a?(Inst) || uses.use_count(place) > 1
+end
+
+pub def run_sink(mod : Module, fn : Function) : Bool
+  return false if fn.declaration?
+  late = copy_structs(mod, fn)
+  run_dce(mod, fn) if late
+  late = true if read_late(fn)
+  return late if fn.blocks.size < 3
+  sink = Sink.new(mod, fn)
+  sink.run
+  return late unless sink.changed?
+  plain_sums(fn) if sink.asked?
+  fn.relink
+  KeptTables.forget
+  run_dce(mod, fn) if sink.asked?
+  true
+end

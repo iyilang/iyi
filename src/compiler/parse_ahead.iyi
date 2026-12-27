@@ -7,21 +7,49 @@
 # the same text under the same name and package, and parses the file itself otherwise. A guess that is wrong costs time only.
 #
 # A long file is parsed in pieces, cut where a line at the margin looks like the start of a statement. Where one piece ends
-# and the next begins is compared after the parse (Parser.join_pieces), so a cut inside a statement leaves no tree.
+# and the next begins is compared after the parse (Parser.join_pieces), so a cut inside a statement leaves no tree. A long
+# type is a piece with gaps: runs of its members are pieces of their own, put in their places at the end (Parser#fill_gaps).
 @[Unsafe("the parses run side by side: each writes its own tree and what it noted, and nobody adds a place's file or a host name meanwhile")]
 module compiler/parse_ahead
 
 import compiler/foundation/parallel::{ParallelWork, parallel_threads, run_parallel}
 import compiler/foundation/location::{LocationTable}
 import compiler/syntax/ast::{ASTNode}
-import compiler/syntax/parser::{Parser}
+import compiler/syntax/lexer::{Lexer}
+import compiler/syntax/parser::{ParseGap, Parser}
 import compiler/mod/zip::{ModZip}
 
-# One file to parse: its name as the loader will call it, its text, and the package it is read under.
+# Where an inline macro's expansion stands, for the parsers of its text (SiteTrees.site_parser).
+pub class AheadSite
+  getter line : Int32
+  getter column : Int32
+  # The expansion's number (MacroTexts).
+  getter number : Int32
+  getter origins : Array(Int32)
+  getter extras : Array(Int32)
+
+  def initialize(@line : Int32, @column : Int32, @number : Int32, @origins : Array(Int32))
+    @extras = Lexer.extras_of(@origins, @line, @column, @number)
+  end
+
+  def place(parser : Parser) : Nil
+    parser.macro_expansion = true
+    parser.macro_site_line = @line
+    parser.macro_site_column = @column
+    parser.macro_text = @number
+    parser.line_origins = @origins
+    parser.line_extras = @extras
+    nil
+  end
+end
+
+# One text to parse, a file's or what an inline macro wrote in it: the file's name as the loader will call it, the text, and
+# the package it is read under.
 pub class AheadFile
   getter name : String
   getter source : String
   getter package : String?
+  getter site : AheadSite?
   getter place : Int32
   # The paths its lines import and require: {path, whether it is an import}.
   getter loads : Array({String, Bool}) = [] of {String, Bool}
@@ -29,8 +57,10 @@ pub class AheadFile
 
   # A piece is cut no shorter than this: half a millisecond's parse.
   PIECE = 16384
+  # Nor a run of a type's members, which costs a comparison at each end.
+  RUN = 32768
 
-  def initialize(@name : String, @source : String, @package : String?)
+  def initialize(@name : String, @source : String, @package : String?, @site : AheadSite? = nil)
     @place = LocationTable.file_index(@name, "", false)
     read_lines
   end
@@ -49,8 +79,26 @@ pub class AheadFile
     piece = 0
     piece_line = 1
     ended = true
+    # How far in the text's own statements stand: a file's at the margin.
+    margin = @site ? margin_of(text) : 0
+    # In a type at the margin: whether, where the run of its members that is not yet cut begins (-1 before the first line that
+    # may begin one) and the last line that may. The runs cut so far.
+    in_type = false
+    run = -1
+    run_line = 0
+    last = -1
+    last_line = 0
+    opened = 0
+    member_ended = false
+    runs = [] of AheadPiece
     while start < size
       stop = start
+      # Eight bytes with no line's end among them, as Lexer#pragma_in? looks for a `#`.
+      while stop + 8 <= size
+        word = (bytes + stop).as(Pointer(UInt64)).value ^ 0x0a0a0a0a0a0a0a0a_u64
+        break unless ((word &- 0x0101010101010101_u64) & (word ^ 0xffffffffffffffff_u64) & 0x8080808080808080_u64) == 0_u64
+        stop += 8
+      end
       while stop < size && bytes[stop] != 10_u8
         stop += 1
       end
@@ -59,14 +107,44 @@ pub class AheadFile
         at += 1
       end
       first = at < stop ? bytes[at] : 0_u8
+      if in_type && at - start == margin && first != 35_u8 && at < stop
+        # The type's `end`, or a line of a text in it: what is cut from the type stands, the rest is its own parser's.
+        runs << AheadPiece.new(self, run, last, run_line, nil, last_line) if run >= 0 && last - run >= RUN
+        in_type = false
+      end
+      # An `end`, which begins nothing.
+      closing = stop - at == 3 && first == 101_u8 && bytes[at + 1] == 110_u8 && bytes[at + 2] == 100_u8
       # A statement may start at a `#`, an `@` or a word.
-      if at == start && ended && depth == 0 && start - piece >= PIECE && !whole && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8))
-        @pieces << AheadPiece.new(self, piece, start, piece_line)
+      if at - start == margin && ended && !closing && depth == 0 && start - piece >= PIECE && !whole && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8))
+        @pieces << AheadPiece.new(self, piece, start, piece_line, runs)
+        runs = [] of AheadPiece
         piece = start
         piece_line = line
       end
+      if in_type
+        if at - start == margin + 2 && member_ended && !closing && depth == 0 && (first == 35_u8 || first == 64_u8 || (first >= 97_u8 && first <= 122_u8))
+          if run < 0
+            if start - opened >= RUN
+              run = start
+              run_line = line
+            end
+          elsif start - run >= RUN
+            runs << AheadPiece.new(self, run, start, run_line, nil, line)
+            run = start
+            run_line = line
+          end
+          last = start
+          last_line = line
+        end
+        member_ended = at == stop || (at - start == margin + 2 && closing)
+      elsif at - start == margin && depth == 0 && !whole && opens_type?(bytes + at, size - at)
+        in_type = true
+        run = -1
+        opened = start
+        member_ended = false
+      end
       # A blank line, or an `end` at the margin.
-      ended = at == stop || (at == start && stop - start == 3 && first == 101_u8 && bytes[at + 1] == 110_u8 && bytes[at + 2] == 100_u8)
+      ended = at == stop || (at - start == margin && closing)
       # `{%`, `req`, and an `i` or a `p` at the margin.
       if first == 123_u8 && stop - at > 5 && bytes[at + 1] == 37_u8
         written = text[at, stop - at]
@@ -80,8 +158,29 @@ pub class AheadFile
       start = stop + 1
       line += 1
     end
-    @pieces << AheadPiece.new(self, piece, size + 1, piece_line)
+    @pieces << AheadPiece.new(self, piece, size + 1, piece_line, runs)
     nil
+  end
+
+  # Whether a line, with *left* bytes of the text from it on, is `class `, `struct ` or `module ` and a name, or one of these
+  # after `pub `: a type whose body follows.
+  private def opens_type?(at : Pointer(UInt8), left : Int32) : Bool
+    return false unless left > 12
+    # The bytes of "pub ", then of "class ", "struct " and "module ", little end first.
+    at = at + 4 if at.as(Pointer(UInt32)).value == 0x20627570_u32
+    word = at.as(Pointer(UInt64)).value
+    (word & 0xffffffffffff_u64) == 0x207373616c63_u64 || (word & 0xffffffffffffff_u64) == 0x20746375727473_u64 || (word & 0xffffffffffffff_u64) == 0x20656c75646f6d_u64
+  end
+
+  # How far in the first line that is not blank begins.
+  private def margin_of(text : String) : Int32
+    at = 0
+    start = 0
+    while at < text.bytesize && ((byte = text.byte_at(at)) == 32_u8 || byte == 10_u8)
+      at += 1
+      start = at if byte == 10_u8
+    end
+    at - start
   end
 
   private def note_require(line : String) : Nil
@@ -105,22 +204,40 @@ pub class AheadFile
   end
 end
 
-# The top-level statements that begin in bytes *start*...*stop* of a file.
+# The top-level statements that begin in bytes *start*...*stop* of a file, or a run of the members of a type there.
 pub class AheadPiece
   getter file : AheadFile
   getter start : Int32
   getter stop : Int32
   getter line : Int32
+  # The runs of its members that are pieces of their own; nil for such a run.
+  getter runs : Array(AheadPiece)?
+  # The line *stop* is on, for a run.
+  getter stop_line : Int32
   getter parser : Parser? = nil
 
-  def initialize(@file : AheadFile, @start : Int32, @stop : Int32, @line : Int32)
+  def initialize(@file : AheadFile, @start : Int32, @stop : Int32, @line : Int32, @runs : Array(AheadPiece)?, @stop_line : Int32 = 0)
+  end
+
+  # How much of the text this piece's own parser reads.
+  def length : Int32
+    left = @stop - @start
+    if runs = @runs
+      runs.each { |run| left -= run.stop - run.start }
+    end
+    left
   end
 
   def parse : Nil
     return nil unless well_formed?
     parser = Parser.new(@file.source, @file.name)
     parser.iyi_package_name = @file.package
-    parser.parse_piece(@file.place, @start, @stop, @line)
+    if site = @file.site
+      site.place(parser)
+    end
+    runs = @runs
+    gaps = runs ? runs.map { |run| ParseGap.new(run.start, run.stop, run.stop_line) } : [] of ParseGap
+    parser.parse_piece(@file.place, @start, @stop, @line, gaps, runs.nil?)
     @parser = parser
     nil
   end
@@ -152,8 +269,9 @@ pub class AheadPiece
   end
 end
 
-# One thread for each this many bytes of text.
+# One thread for each this many bytes of the files' text, and of an expansion's, for which the threads are there already.
 AHEAD_SHARE = 65536_i64
+pub SITE_SHARE  = 16384_i64
 
 class ParseWork < ParallelWork
   def initialize(@pieces : Array(AheadPiece))
@@ -181,14 +299,21 @@ pub class ParseAhead
   end
 
   # Parses *files* now, when there is work for more than one thread.
-  def initialize(files : Array(AheadFile))
+  def initialize(files : Array(AheadFile), share : Int64 = AHEAD_SHARE)
     pieces = [] of AheadPiece
-    files.each { |file| pieces.concat(file.pieces) }
+    files.each do |file|
+      file.pieces.each do |piece|
+        pieces << piece
+        if runs = piece.runs
+          pieces.concat(runs)
+        end
+      end
+    end
     weight = files.sum { |file| file.source.bytesize.to_i64 }
-    threads = parallel_threads(pieces.size, weight, AHEAD_SHARE)
+    threads = parallel_threads(pieces.size, weight, share)
     if threads > 1
       # The longest piece is the one everyone waits for.
-      pieces.sort_in_place_by { |piece| piece.start - piece.stop }
+      pieces.sort_in_place_by { |piece| -piece.length }
       run_parallel(ParseWork.new(pieces), pieces.size, threads)
       files.each { |file| @files[file.name] = file }
       @pieces = pieces
@@ -207,22 +332,46 @@ pub class ParseAhead
   def parsed?(name : String, source : String) : Bool
     file = @files[name]?
     return false if file.nil? || file.source != source
-    !file.pieces.any? { |piece| piece.parser.nil? }
+    !file.pieces.any? do |piece|
+      runs = piece.runs
+      piece.parser.nil? || (!runs.nil? && runs.any? { |run| run.parser.nil? })
+    end
   end
 
-  # The tree of *name*, whose text the loader read as *source*, or nil. It is given once.
-  def take(name : String, source : String, package : String?) : ASTNode?
+  # Where the comments of the file taken last begin (Lexer#comment_marks), those between two pieces twice.
+  getter comment_marks : Array(Int32) = [] of Int32
+
+  # The tree of *name*, whose text the loader read as *source*, or nil. It is given once. *tells*: with the warnings met.
+  def take(name : String, source : String, package : String?, tells : Bool = true) : ASTNode?
     file = @files.delete(name)
     return nil if file.nil? || file.package != package || file.source != source
     parsers = [] of Parser
+    @comment_marks = [] of Int32
     file.pieces.each do |piece|
       parser = piece.parser
       return nil if parser.nil?
+      note_comments(parser)
       parser.host_paths = true
+      if runs = piece.runs
+        members = [] of Parser
+        runs.each do |run|
+          read = run.parser
+          return nil if read.nil?
+          note_comments(read)
+          members << read
+        end
+        return nil unless parser.fill_gaps(members)
+      end
       parsers << parser
     end
     whole = Parser.join_pieces(parsers)
-    parsers.each { |parser| parser.tell_warnings } if whole
+    parsers.each { |parser| parser.tell_warnings } if whole && tells
     whole
+  end
+
+  private def note_comments(parser : Parser) : Nil
+    if marks = parser.comment_marks
+      @comment_marks.concat(marks)
+    end
   end
 end

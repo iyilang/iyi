@@ -1,6 +1,6 @@
 module compiler/ir/types
 
-# The kinds of IR type. Vectors are absent: no module in the oracle corpus emits them.
+# The kinds of IR type. Vectors are the optimizer's own (ir/opt/pack.iyi): no front end emits one.
 pub enum TypeKind
   Void
   Int
@@ -9,6 +9,7 @@ pub enum TypeKind
   Struct
   Array
   Func
+  Vector
 end
 
 # Whether a name can be written bare (`%name`, `@name`) in the text form.
@@ -74,13 +75,13 @@ end
 # A canonical IR type. TypeTable interns every type, so equal types are the same object.
 pub class IrType
   getter kind : TypeKind
-  getter bits : Int32           # Int: 1, 8, 16, 32, 64, 128. Float: 32, 64.
+  getter bits : Int32           # Int: 1, 8, 16, 32, 64, 128. Float: 32, 64. Vector: all of it.
   getter address_space : Int32  # Ptr: 0; 256 (%gs) and 257 (%fs) on x86_64.
   getter fields : Array(IrType) # Struct
   getter packed : Bool          # Struct
   getter name : String?         # Struct, named
-  getter element : IrType?      # Array
-  getter count : Int64          # Array
+  getter element : IrType?      # Array, Vector
+  getter count : Int64          # Array, Vector
   getter params : Array(IrType) # Func
   getter ret : IrType?          # Func
   getter varargs : Bool         # Func
@@ -153,7 +154,7 @@ pub class IrType
   end
 
   def vector? : Bool
-    false
+    @kind == TypeKind::Vector
   end
 
   def int_width : Int32
@@ -167,7 +168,7 @@ pub class IrType
   def element_type : IrType
     element = @element
     return element if element
-    raise "#{self.to_s} is not an array"
+    raise "#{self.to_s} has no elements"
   end
 
   def return_type : IrType
@@ -220,6 +221,8 @@ pub class IrType
       end
     when TypeKind::Array
       "[#{@count} x #{element_type.to_s}]"
+    when TypeKind::Vector
+      "<#{@count} x #{element_type.to_s}>"
     else
       ret_text = return_type.to_s
       params_text = @params.map { |p| p.to_s }.join(", ")
@@ -397,6 +400,11 @@ pub class TypeTable
       end
     end
     built(shape, canonical("[#{count}x#{element.key}]", TypeKind::Array, 0, 0, [] of IrType, false, element, count, [] of IrType, nil, false))
+  end
+
+  # A vector of numbers, in a register of the floating-point file: 32, 64 or 128 bits of it.
+  def vector_of(element : IrType, count : Int32) : IrType
+    canonical("<#{count}x#{element.key}>", TypeKind::Vector, element.bits * count, 0, [] of IrType, false, element, count.to_i64, [] of IrType, nil, false)
   end
 
   def array(element : IrType, count : Int32) : IrType

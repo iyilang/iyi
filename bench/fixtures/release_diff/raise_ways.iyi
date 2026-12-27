@@ -1,0 +1,28 @@
+module raise_ways
+
+import std/int
+
+# Checks whose messages read the same index: what one raise reads is made on its way, and then what the next one does.
+@[NoInline]
+def marks(x : Array(UInt8), y : Array(UInt32), bound : Int32) : Int64
+  i = 0_i64
+  o = 0
+  while o < 3
+    i = 0_i64
+    while i != bound.unsafe_to_i64
+      if (x[(i &+ 1_i64).unsafe_to_i32] ^ y[(i).unsafe_to_i32].unsafe_to_u8) > 12_u8
+        x[(i + 4_i64).to_i32] = 35_u8
+      end
+      y[(i).to_i32] = (y[(i & 15_i64).to_i32] & i.unsafe_to_u32)
+      x[(i).unsafe_to_i32] = i.unsafe_to_u8
+      i = i + 1_i64
+    end
+    o = o + 1
+  end
+  i
+end
+
+narrow = Array(UInt8).new(40) { |k| (k &* 772586014 &+ 928333136).unsafe_to_u8 }
+whole = Array(UInt32).new(40) { |k| (k &* 409991678 &+ 874710553).unsafe_to_u32 }
+puts marks(narrow, whole, 33)
+puts narrow.join(" "), whole.join(" ")

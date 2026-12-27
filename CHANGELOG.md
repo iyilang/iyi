@@ -4,6 +4,75 @@
 
 ### Changed
 
+- **Array appends in a loop are faster on Apple processors.** On AArch64 a
+  lone callee-saved general register is now saved and restored as a pair with
+  `xzr`. With `str` and `ldr`, the append function ran up to 1.6 times as long
+  on an M5 Max (self-hosted): a loop appending to an array now takes 21% fewer
+  cycles, and `map`/`select` loops over 100,000 numbers 32% less time
+  (@jwaldrip).
+- **A loop counter's product with sums on it is a counter of its own in
+  `--release`.** `i &* k &- b &+ c`, with `i` stepping by a constant and
+  `k`, `b` and `c` the same every turn, now steps by `step &* k` instead of
+  multiplying each turn. A loop of divisions of such a value runs 9% fewer
+  instructions and 20% fewer cycles (self-hosted, M5) (@jwaldrip).
+- **An error in a program that calls into generic classes no longer has the
+  self-hosted compiler type it four times.** A wrong name in a handler of an
+  iyi-web program with dependencies was put off, for a generic instance made
+  later may cure a refusal, and three more passes asked for one. A refused
+  call that uses nothing such an instance answers, in what it was refused
+  for, the calls whose bodies it stands in and the locals they read, is the
+  program's error and ends the first pass: 3.5 s where it took 11.8.
+- **A loop that reads and writes one array element computes its address once,
+  inside each access, on AArch64.** A getelementptr folded into its load or
+  store only when one instruction read it, so `values[i] &+ 1` kept a
+  multiply and an add in a register each turn. Every access of an address
+  only loads and stores read now names the base and scaled index, or the base
+  and constant offset; a power-of-two stride shifts instead of multiplying;
+  and a truncation back to a value's own width emits nothing (@jwaldrip).
+- **A buffer reached only from its end stays alive.** With
+  `last = finish + -1` and nothing else holding the buffer, a load or a
+  store of `last.value` behind a call was made from `finish`, which points
+  past the buffer, so a collection in the call freed what `last` pointed
+  into, and a store landed in somebody else's buffer. An address that can
+  lie outside its base's object is now held itself over a call, on x86-64
+  and AArch64. Only modules marked `@[Unsafe]` can write one.
+- **An AArch64 load or store close behind its base is one instruction.** A
+  distance of -256 to 255 that is not a multiple of the width, or below
+  zero, took three; every question for an object's type is such a load.
+- **`x % 2 == 0` is a bit test in `--release`.** A signed remainder by a power
+  of two that is only compared with zero was six instructions; it is now a
+  mask, so a loop asking it twice an item runs 42% fewer instructions and 12%
+  fewer cycles (self-hosted, AArch64) (@jwaldrip).
+- **String comparisons in a loop are inline in `--release`.** `String#==` was
+  a few instructions over the size a loop takes a copy of, so every
+  comparison was a call. Shorter, it is copied in: a loop of comparisons runs
+  29% fewer instructions and 32% fewer cycles, and a string-keyed `Hash`
+  loop 18% fewer cycles (self-hosted, AArch64), with no change to the
+  compiler's size (@jwaldrip).
+- **The self-hosted AArch64 back end no longer sign-extends a bitwise or
+  arithmetic-shift result.** An `and`, `or`, `xor` or `>>` of canonical
+  values is already canonical, as the amd64 selector knows. A string- or
+  object-keyed `Hash` loop runs 5% to 6% fewer instructions, and 8% or 3%
+  fewer cycles (`--release`, Apple silicon) (@jwaldrip).
+- **The self-hosted compiler makes faster loops over arrays with
+  `--release`** (train 23). A counted loop asks once, ahead of it, whether
+  its indexes and its counter stay in range, and then runs without asking; a
+  program that leaves an array raises at the same turn, with the same
+  message and the same writes behind it. Loops that do one thing to every
+  element, or sum integers, work on 16 bytes at a time, on x86_64 and
+  AArch64. `a[i + 1]` is one operand, a size that only the error message
+  reads is read there, and a value that lives across a rare call keeps its
+  register in the loop around it. A copy of bytes goes 32 at a time wherever
+  it begins. Over 28 programs 11% fewer instructions
+  on x86_64: a matrix product 71%, `Array#<<` 33%, a virtual call in a loop
+  27%. An executable grows by 1 to 3%.
+- **Hashes, elliptic curves and words made of bytes are faster with
+  `--release`** (train 23). On x86_64 a 32-bit result is extended only where
+  something reads all of it, and a product of 64-bit numbers in `UInt128`
+  is one instruction; bytes put together with shifts are read as one word,
+  turned round where they have to be. In instructions X25519 takes half of
+  what it took, SHA-256 two thirds, SHA-512 and Base64 a tenth to a third
+  less.
 - **A struct argument keeps the value it had where it is written
   (self-hosted compiler).** In `shape.add(v, v.move(7))`, `add` gets the
   `v` from before `move`, as a direct call always did. A call decided at run time, `yield` and
@@ -61,6 +130,28 @@
 
 ### Fixed
 
+- **A build on macOS links without a warning for every object again (the
+  compiler built on Crystal).** Its objects asked for the SDK's version, 26.5,
+  where `cc` links for the system's as the kernel has it, 26.0: 49 warnings for
+  `hello`. They ask for that now, as 0.22.0's did, and the program's minimum is
+  the same, 26.0 there. `MACOSX_DEPLOYMENT_TARGET` still decides when it is set,
+  and `iyi` itself writes 14.4.
+- **`--release` no longer stops on two tests of one condition with a value
+  handed on between them, in the self-hosted compiler.** The optimizer asked
+  a block for a way that does not lead to it, and the build ended with
+  "Cast from Nil to Int32 failed". No program was built wrong.
+- **`SIGUSR1` is the program's, and a server that is sent it no longer
+  hangs.** The runtime stopped its threads for a collection with that
+  signal. A program that waited for it (`Signal.wait(Signal::USR1)`),
+  ignored it, or was sent `kill -USR1` from outside, as some log rotations
+  do, hung for good at its next collection with a second thread. The stop
+  is `SIGURG` now, and one the runtime did not send parks no thread.
+  **What changes for a server: a `USR1` it does not name ends it**, the
+  system's default. If a log rotation sends one, name it: `Signal.each(
+  Signal::USR1) { ... }` to act on it, `Signal.ignore(Signal::USR1)` to
+  drop it. One task waits for signals at a time in a program, so beside a
+  framework that waits for `INT` and `TERM`, ignoring it is the way. Linux
+  and macOS.
 - **A local a block sets on one path is nil on the others when the block goes
   through a second one, in the self-hosted compiler.** With `def twice(&)`
   that yields inside `[1, 2].each`, and a proc behind the call that sets two
@@ -198,8 +289,9 @@
   is assigned after the closure is made.** `p = -> { x }; list.each { x =
   "s" }; p.call` read the string as the number `x` was. A program whose
   closure may meet a nil this way, `while line = gets; g.spawn {
-  line.size } end`, is now refused; copy the variable first. The hosted
-  compiler builds both, and the second can crash.
+  line.size } end`, is now refused: make the closure in a def that takes
+  the variable. A copy beside it is no way out in a `while`, whose turns
+  share one. The hosted compiler builds both, and the second can crash.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler
@@ -505,6 +597,38 @@
 
 ### Added
 
+- **The self-hosted compiler keeps machine code between builds.** A build
+  after an edit verifies and compiles only the functions whose code the
+  edit changes, for half the processor time or less, and writes the bytes a
+  build from nothing writes. A function is found by its lowered form, so an
+  edit that changes a layout, an inlined method or a macro's text compiles
+  whoever has it in its code, and one that only moves lines compiles
+  nothing. `iyi run` and `iyi test` use what `iyi build` left. The files
+  lie in the cache directory and take 256 MiB at the most; `--stats` says
+  how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds
+  without them. `bench/native_code_cache_exercise.sh` changes a function in
+  74 ways and catches 79 broken copies.
+- **`iyi check` in the self-hosted compiler reads a program once.** A
+  program that passed with no warning passes again in milliseconds while
+  its files, the command line, the environment and the compiler are as they
+  were.
+- **Other words in a comment are no reason for the self-hosted compiler to
+  build or check a program again.** What says that a program is up to date
+  goes by the code of the program's own files: a comment that changed where
+  it stands leaves the output as it was, in 12 ms for hello world and 30 for
+  a web app. Comments and blank lines added or taken away after a file's
+  last line of code build nothing either: no line of the program moves. A
+  comment added or taken away above code still builds, and so
+  does any change to a file a macro reads. A `cd` or another terminal
+  window builds nothing again either: what a shell and a terminal say of
+  themselves in the environment counts where a macro asks for it.
+- **`iyi run` in the self-hosted compiler builds a program once.** The next
+  run of it with the same options starts the program it built, 12 ms after
+  the command for hello world, until something it was built from changes;
+  the program's own arguments build nothing. A program whose build warns, or
+  that has unsafe modules of its own, is built each time as before. The
+  programs take 256 MiB of the cache directory at the most. On Windows,
+  where one that is running cannot be replaced, it is set aside for the next.
 - **`--debug` in the self-hosted compiler describes the program's variables
   and types.** It took the flag and wrote the lines of a plain build: a
   debugger stopped where it was told to and had no variable to show. `build
@@ -2118,9 +2242,10 @@
   argument types, until a definition is added; a node holds its type and a
   call its target; a def is compared once with each overload of its name. The
   files a program names are parsed side by side before the loader reads them,
-  a long one in pieces. `bench/selfhost_parse_ahead_exercise.sh` compares every tree of
-  the prelude and the standard library with a whole parse's, and catches
-  seven broken copies.
+  a long one in pieces; the members of a long type and what an inline macro of
+  the top level writes, the prelude's heap among them, are pieces too.
+  `bench/selfhost_parse_ahead_exercise.sh` compares every tree of the prelude and
+  the standard library with a whole parse's, and catches twenty-four broken copies.
 
 - **The self-hosted compiler makes native code while it lowers the program**
   (train 22). A build with no optimizer pass no longer waits for the last
@@ -34421,7 +34546,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,146-line library and nothing else. Every other
+  written against iyi's own 38,186-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

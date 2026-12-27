@@ -140,13 +140,15 @@ def branch_targets(fn : MFunction) : Array(Bool)
   named
 end
 
-# A branch to a block that holds one jump goes where that jump goes. One to the next block falls into it.
+# A branch to a block that holds one jump goes where that jump goes, a loop's back to its own block too, unless the branch is all
+# that block holds. One to the next block falls into it.
 def thread_jumps(fn : MFunction) : Nil
   fn.blocks.each do |block|
     block.insts.each do |inst|
       next unless block_branch?(fn.isa, inst) && inst.target >= 0 && inst.target != block.index + 1
       over = fn.blocks[inst.target]
-      next unless over.insts.size == 1 && is_role?(fn.isa, over.insts[0], Role::Branch) && over.funclet == block.funclet && over.eh_succs.empty? && over.insts[0].target != block.index
+      next unless over.insts.size == 1 && is_role?(fn.isa, over.insts[0], Role::Branch) && over.funclet == block.funclet && over.eh_succs.empty?
+      next if over.insts[0].target == block.index && block.insts.size == 1
       inst.target = over.insts[0].target # thread-jump
     end
   end

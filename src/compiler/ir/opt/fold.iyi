@@ -349,3 +349,11 @@ pub def not_negative?(v : Value) : Bool
   limit = value_bound(v)
   !limit.nil? && limit.as(UInt64).unsafe_shr(v.type.bits - 1) == 0_u64
 end
+
+# Whether the high word of a 128-bit value is zero: one made of 64 bits or fewer, or masked with such a one.
+pub def high_word_zero?(v : Value) : Bool
+  return false unless v.is_a?(Inst)
+  source = v.as(Inst)
+  return source.args[0].type.int? && source.args[0].type.bits <= 64 if source.op == Op::ZExt # wide-high-zero
+  source.op == Op::And && (high_word_zero?(source.args[0]) || high_word_zero?(source.args[1]))
+end

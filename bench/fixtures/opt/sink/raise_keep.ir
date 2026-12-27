@@ -1,0 +1,31 @@
+; iyi-ir 1
+source_filename = "sink-raise-keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Written behind the reading: the raise tells what was compared.
+define external void @written(ptr %a, i32 %i) {
+entry:
+  %size = load i32, ptr %a, align 4
+  store i32 0, ptr %a, align 4
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  ret void
+bad:
+  call void (i32) @told(i32 %size)
+  unreachable
+}
+
+; Read where nothing raises too: a register holds it anyway.
+define external i32 @read_on(ptr %a, i32 %i) {
+entry:
+  %size = load i32, ptr %a, align 4
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  ret i32 %size
+bad:
+  call void (i32) @told(i32 %size)
+  unreachable
+}
+declare external void @told(i32)

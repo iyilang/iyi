@@ -1,0 +1,280 @@
+module compiler/ir/opt/bytes
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, GepAux, MemAux}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/builder::{Builder}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/opt/analysis::{DefUse, KeptTables}
+import compiler/ir/opt/effects::{opaque?, writes_memory?}
+import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/edit::{new_inst}
+
+# A word put together a byte at a time, by shifts, masks and ors.
+#
+#   (w & 0xff) << 40 | ((w >> 8) & 0xff) << 32 | ... | (w >> 40) & 0xff     =>  bswap(w) >> 16
+#   p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]                              =>  bswap(the 32 bits at p)
+#   p[0] | p[1] << 8 | p[2] << 16 | p[3] << 24                              =>  the 32 bits at p
+#
+# Each byte of the word is followed to where it comes from: byte `place` of a value, or nothing.
+struct OneByte
+  getter from : Value?
+  getter place : Int32
+
+  def initialize(@from : Value?, @place : Int32)
+  end
+end
+
+# Where a byte is read: a pointer, an index that is not a number, and a number of bytes.
+struct Spot
+  getter base : Value
+  getter index : Value?
+  getter offset : Int64
+
+  def initialize(@base : Value, @index : Value?, @offset : Int64)
+  end
+end
+
+class Bytes
+  # The pieces of a word of eight bytes lie no deeper: a mask, a shift and an extension under seven ors.
+  MOST_DEEP = 12
+
+  def initialize(@mod : Module, @fn : Function)
+    @uses = KeptTables.uses(@fn)
+    @types = @mod.types
+    @instead = Hash(Value, Value).new
+    @inner = Hash(Value, Bool).new
+    # What stands ahead of an or that is replaced.
+    @made = [] of Inst
+  end
+
+  def run : Bool
+    @fn.blocks.each do |block|
+      k = block.insts.size - 1
+      while k >= 0
+        inst = block.insts[k]
+        if inst.op == Op::Or && inst.type.int? && (inst.type.bits == 32 || inst.type.bits == 64) && !@inner.has_key?(inst)
+          @made.clear
+          word = turned(inst) || read_whole(inst, block, k)
+          if word
+            @instead[inst] = word
+            keep_inner(inst)
+            at = k
+            @made.each do |one|
+              block.insts.insert(at, one)
+              at = at + 1
+            end
+          end
+        end
+        k = k - 1
+      end
+    end
+    return false if @instead.empty?
+    @fn.blocks.each do |block|
+      block.insts.each do |inst|
+        k = 0
+        while k < inst.args.size
+          inst.args[k] = @instead[inst.args[k]]? || inst.args[k]
+          k = k + 1
+        end
+      end
+    end
+    true
+  end
+
+  # The ors a word was made of are not asked again.
+  def keep_inner(inst : Inst) : Nil
+    inst.args.each do |arg|
+      next unless arg.is_a?(Inst) && arg.as(Inst).op == Op::Or && !@inner.has_key?(arg)
+      @inner[arg] = true
+      keep_inner(arg.as(Inst))
+    end
+  end
+
+  # The bytes of a value, the lowest first. A value something else reads as well is not looked into: it is made anyway.
+  def bytes_of(v : Value, deep : Int32, root : Bool = false) : Array(OneByte)
+    size = v.type.bits // 8
+    if v.is_a?(Inst) && deep < MOST_DEEP && (root || @uses.use_count(v) == 1)
+      found = made_of(v.as(Inst), size, deep + 1)
+      return found.as(Array(OneByte)) unless found.nil?
+    end
+    Array(OneByte).new(size) { |k| OneByte.new(v, k) }
+  end
+
+  def made_of(inst : Inst, size : Int32, deep : Int32) : Array(OneByte)?
+    source = inst.args.size > 0 ? inst.args[0] : nil
+    return nil unless source.is_a?(Value) && source.type.int? && source.type.bits % 8 == 0 && source.type.bits <= 64 && inst.type.bits <= 64
+    case inst.op
+    when Op::ZExt
+      row = bytes_of(source, deep)
+      while row.size < size
+        row << OneByte.new(nil, 0)
+      end
+      row
+    when Op::Trunc
+      bytes_of(source, deep)[0, size]
+    when Op::Shl, Op::LShr
+      by = int_value(inst.args[1])
+      return nil if by.nil? || by.as(Int64) % 8 != 0_i64 || by.as(Int64) < 0_i64 || by.as(Int64) >= inst.type.bits.to_i64 # bytes-shifted
+      moved = by.as(Int64).to_i32 // 8
+      row = bytes_of(source, deep)
+      Array(OneByte).new(size) do |k|
+        at = inst.op == Op::Shl ? k - moved : k + moved
+        at >= 0 && at < size ? row[at] : OneByte.new(nil, 0)
+      end
+    when Op::And
+      mask = int_value(inst.args[1])
+      return nil if mask.nil?
+      row = bytes_of(source, deep)
+      k = 0
+      while k < size
+        part = mask.as(Int64).unsafe_shr(8 * k) & 255_i64
+        return nil unless part == 0_i64 || part == 255_i64 # bytes-masked
+        row[k] = OneByte.new(nil, 0) if part == 0_i64
+        k = k + 1
+      end
+      row
+    when Op::Or
+      one = bytes_of(source, deep)
+      other = bytes_of(inst.args[1], deep)
+      k = 0
+      while k < size
+        return nil unless one[k].from.nil? || other[k].from.nil? # bytes-apart
+        one[k] = other[k] if one[k].from.nil?
+        k = k + 1
+      end
+      one
+    else
+      nil
+    end
+  end
+
+  # The bytes of one word the other way round, with zeros where the word has none.
+  def turned(root : Inst) : Value?
+    row = bytes_of(root, 0, true)
+    word = nil.as(Value?)
+    around = 0 # byte k of the result is byte `around - k` of the word
+    count = 0
+    row.each_with_index do |one, k|
+      next if one.from.nil?
+      count = count + 1
+      if word.nil?
+        word = one.from
+        around = k + one.place
+      end
+      return nil unless one.from == word && k + one.place == around # bytes-one-word
+    end
+    return nil if word.nil? || count < 3 || !(word.as(Value).type.bits == 32 || word.as(Value).type.bits == 64)
+    source = word.as(Value)
+    row.each_with_index do |one, k|
+      there = around - k >= 0 && around - k < source.type.bits // 8
+      return nil if there != !one.from.nil? # bytes-all-there
+    end
+    wide = root.type.bits > source.type.bits ? root.type : source.type
+    source = put(new_inst(Op::ZExt, wide, [source] of Value)) if source.type.bits < wide.bits
+    result = put(swap(source))
+    off = 8 * (wide.bits // 8 - 1 - around)
+    result = put(new_inst(Op::LShr, wide, [result, number(wide, off)] of Value)) if off > 0    # bytes-low
+    result = put(new_inst(Op::Shl, wide, [result, number(wide, 0 - off)] of Value)) if off < 0 # bytes-high
+    result = put(new_inst(Op::Trunc, root.type, [result] of Value)) if wide.bits > root.type.bits
+    result
+  end
+
+  # Four or eight bytes read one by one from places in a row, in this block and with nothing written meanwhile: one read of all of them.
+  def read_whole(root : Inst, block : Block, at : Int32) : Value?
+    row = bytes_of(root, 0, true)
+    count = 0
+    while count < row.size && !row[count].from.nil?
+      count = count + 1
+    end
+    return nil unless count == 4 || count == 8
+    return nil if row[count, row.size - count].any? { |one| !one.from.nil? }
+    first = spot_of(row[0])
+    last = spot_of(row[count - 1])
+    return nil if first.nil? || last.nil?
+    step = last.as(Spot).offset > first.as(Spot).offset ? 1_i64 : -1_i64
+    k = 0
+    while k < count
+      spot = spot_of(row[k])
+      return nil if spot.nil?
+      here = spot.as(Spot)
+      return nil unless here.base == first.as(Spot).base && here.index == first.as(Spot).index && here.offset == first.as(Spot).offset + step * k.to_i64 # bytes-in-a-row
+      k = k + 1
+    end
+    left = count
+    k = at - 1
+    while k >= 0 && left > 0
+      inst = block.insts[k]
+      return nil if writes_memory?(inst) || opaque?(inst) # bytes-unwritten
+      left = left - 1 if inst.op == Op::Load && row[0, count].any? { |one| one.from == inst }
+      k = k - 1
+    end
+    return nil if left > 0
+    lowest = row[step > 0_i64 ? 0 : count - 1].from.as(Inst)
+    type = count == 4 ? @types.int32 : @types.int64
+    whole = new_inst(Op::Load, type, [lowest.args[0]] of Value, 0_i64, MemAux.new(1))
+    whole.loc = lowest.loc
+    result = put(whole)
+    result = put(swap(result)) if step < 0_i64
+    result = put(new_inst(Op::ZExt, root.type, [result] of Value)) if type.bits < root.type.bits
+    result
+  end
+
+  def put(inst : Inst) : Value
+    @made << inst
+    inst
+  end
+
+  def swap(v : Value) : Inst
+    new_inst(Op::Intrinsic, v.type, [v] of Value, 0_i64, IntrinsicAux.new(IntrinsicId::Bswap, [v.type]))
+  end
+
+  def number(type : IrType, value : Int32) : Value
+    Builder.new(@mod).const_int(type, value.to_i64)
+  end
+
+  # The place of a byte that a load of its own reads.
+  def spot_of(one : OneByte) : Spot?
+    load = one.from
+    return nil unless load.is_a?(Inst) && load.as(Inst).op == Op::Load && load.type.bits == 8 && !opaque?(load.as(Inst)) && @uses.use_count(load) == 1
+    place(load.as(Inst).args[0], 0)
+  end
+
+  def place(pointer : Value, deep : Int32) : Spot
+    plain = Spot.new(pointer, nil, 0_i64)
+    return plain unless deep < 4 && pointer.is_a?(Inst) && pointer.as(Inst).op == Op::Gep && pointer.as(Inst).args.size == 2 && pointer.as(Inst).aux.is_a?(GepAux)
+    of = pointer.as(Inst).aux.as(GepAux).source_type
+    return plain unless of.int? && of.bits == 8
+    index = pointer.as(Inst).args[1]
+    number = int_value(index)
+    offset = 0_i64
+    root = nil.as(Value?)
+    if number
+      offset = number.as(Int64)
+    else
+      # An index of fewer bits is a number and a sum only where the sum is said not to wrap.
+      narrow = index.is_a?(Inst) && index.as(Inst).op == Op::SExt
+      root = narrow ? index.as(Inst).args[0] : index
+      return plain unless narrow || index.type.bits == 64
+      while root.is_a?(Inst) && root.as(Inst).op == Op::Add && (!narrow || (root.as(Inst).aux_int & 2_i64) != 0_i64) # bytes-index-wraps
+        by = int_value(root.as(Inst).args[1])
+        break if by.nil?
+        offset = offset + by.as(Int64)
+        root = root.as(Inst).args[0]
+      end
+    end
+    under = place(pointer.as(Inst).args[0], deep + 1)
+    return Spot.new(under.base, root || under.index, under.offset + offset) if root.nil? || under.index.nil?
+    Spot.new(pointer.as(Inst).args[0], root, offset)
+  end
+end
+
+pub def words_from_bytes(mod : Module, fn : Function) : Bool
+  return false unless fn.blocks.any? { |block| block.insts.any? { |inst| inst.op == Op::Or && inst.type.int? && inst.type.bits >= 32 } }
+  return false unless Bytes.new(mod, fn).run
+  fn.relink
+  KeptTables.forget
+  true
+end

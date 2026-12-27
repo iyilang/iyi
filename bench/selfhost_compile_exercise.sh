@@ -8418,9 +8418,9 @@ mutate_compiler_source "a block typed again keeps what its yields gave the block
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      restore_blocks(held_blocks)
       truncate_yields(yields_mark)
-      accept_settled_body(blk.body)' \
+      @misread_path << blk.object_id' \
   '      truncate_yields(yields_mark)
-      accept_settled_body(blk.body)' \
+      @misread_path << blk.object_id' \
   -- check_port_fn typing_port yield_answers
 mutate_compiler_source "every variable of a loop is bound at once where a test kept a whole type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -8484,6 +8484,11 @@ mutate_compiler_source "an instance that took a stale one is none" \
   '        if instance.stale' \
   '        if false' \
   -- check_port_fn typing_port writes_made_again
+mutate_compiler_source "a read asks for a place for every type it is typed with" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  '!type.nilable? || slot_holds?(slot, low.analysed.program.nil_type)' \
+  'slot_holds?(slot, type)' \
+  -- check_port_fn typing_port slot_of_passes
 mutate_compiler_source "a closure taken again as it was typed writes nothing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '                if made = @speculation.captured[blk]?' \

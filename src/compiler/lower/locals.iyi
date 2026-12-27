@@ -83,23 +83,22 @@ pub class LocalOrder < Visitor
   end
 end
 
-# The place a local is kept in has room for what a read or a write of it moves. It is made of all the typing noted for the
-# local, and a note it lost is seen here alone, after the cast that found no fault: the read would take what an earlier call left
-# there for a value, silently.
-pub def check_slot(node : Var, slot : Type, type : Type, write : Bool) : Nil
-  return if slot.object_id == type.object_id || slot_holds?(slot, type, write)
+# The place a local is kept in has room for every value written to it, and for nil where a read finds it unset. It is made of
+# all the typing noted for the local, and a note it lost is seen here alone, after the cast that found no fault: the read would
+# take what an earlier call left there for a value, silently. Any other type of a read is one no write brings.
+pub def check_slot(low : Lowerer, node : Var, slot : Type, type : Type, write : Bool) : Nil
+  return if slot.object_id == type.object_id
+  return if write ? slot_holds?(slot, type) : !type.nilable? || slot_holds?(slot, low.analysed.program.nil_type)
   moved = write ? "is assigned #{type.to_s}" : "is read as #{type.to_s}"
   raise_at(node, "'#{node.name}' #{moved} here, but its place in memory holds #{slot.to_s} only. This is a fault of the compiler, not of the program, which would have gone on with a wrong value: please report it with this program (https://github.com/iyilang/iyi/issues). Until it is repaired, give '#{node.name}' its type where it is first assigned (#{node.name} : #{type.to_s} = ...)")
 end
 
-private def slot_holds?(slot : Type, type : Type, write : Bool) : Bool
-  return type.union_types.all? { |member| slot_holds?(slot, member, write) } if type.is_a?(UnionType)
-  return slot.union_types.any? { |room| slot_holds?(room, type, write) } if slot.is_a?(UnionType)
+private def slot_holds?(slot : Type, type : Type) : Bool
+  return type.union_types.all? { |member| slot_holds?(slot, member) } if type.is_a?(UnionType)
+  return slot.union_types.any? { |room| slot_holds?(room, type) } if slot.is_a?(UnionType)
   return true if slot.object_id == type.object_id || type.is_a?(NoReturnType)
   # An alias that names itself is no union until it is opened.
   return true if slot.alias? || type.alias?
-  # A read of two classes is one of the hierarchy above them, and what is there is one of the two.
-  return true if !write && slot.implements?(type)
   type.implements?(slot) || type.subtype_of?(slot) || type.flow_name == slot.flow_name
 end
 

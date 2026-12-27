@@ -123,9 +123,11 @@ if WINDOWS:
 else:
     DENY, ALLOW = None, None
 SHUT = {"shut/hello.iyi": 'puts "hi"\n', "shut/ugly.iyi": "puts( 1 )\n", "shut/typo.iyi": TREE["typo.iyi"], "shut/iyi.mod": "module shut\n", "shut/shut.iyi": "module shut\n\nputs 1\n", "shut/a_test.iyi": "puts 1\n"}
+# `clean` goes by the names of its records, which hold the place of the tree: two outputs come in one order or the other.
+CLEAN = "iyi clean > ../cleaned; left=$?; sort ../cleaned; rm ../cleaned; ( exit $left )"
 r("read-only", "a directory", ["cmd", DENY] if WINDOWS else ["$", "chmod a-w shut shut/*"], *[["$", "cd shut && " + one + "; echo $?"] for one in (
     "iyi run hello.iyi", "iyi build hello.iyi", "iyi run --release hello.iyi", "iyi check shut.iyi", "iyi fmt ugly.iyi", "iyi fix typo.iyi", "iyi test .", "iyi mod tidy", "iyi run .", "iyi build .",
-    "iyi build --emit-iyimod mods hello.iyi", "iyi init x sub", "iyi clean", "iyi get example.invalid/a/b", "iyi build -o ../out hello.iyi", "iyi build -o sub/out hello.iyi", "ls")],
+    "iyi build --emit-iyimod mods hello.iyi", "iyi init x sub", CLEAN, "iyi get example.invalid/a/b", "iyi build -o ../out hello.iyi", "iyi build -o sub/out hello.iyi", "ls")],
   ["cmd", ALLOW] if WINDOWS else ["$", "chmod -R u+w shut"], tree=SHUT, env={"http_proxy": "http://127.0.0.1:1", "https_proxy": "http://127.0.0.1:1"})
 r("read-only", "the cache", ["cmd", DENY] if WINDOWS else ["$", "chmod a-w shut"], "run hello.iyi", "build hello.iyi", "check hello.iyi", "test tests/ok_test.iyi", "clear_cache", ["cmd", ALLOW] if WINDOWS else ["$", "chmod -R u+w shut"], tree=SHUT, env={"IYI_CACHE_DIR": "@ROOT@/shut"})
 r("read-only", "a cache below it", ["cmd", DENY] if WINDOWS else ["$", "chmod a-w shut"], "run hello.iyi", "build hello.iyi", "env IYI_CACHE_DIR", ["cmd", ALLOW] if WINDOWS else ["$", "chmod -R u+w shut"], tree=SHUT, env={"IYI_CACHE_DIR": "@ROOT@/shut/cc"})

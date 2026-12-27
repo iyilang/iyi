@@ -267,7 +267,7 @@ actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").re
 fast_jobs = set(planner.FAST)
 selfhost_jobs = set(planner.SELFHOST)
 selfhost_plan = selfhost_jobs | {"build", "darwin-build", "docs"}
-port_source_plan = selfhost_plan | {"selfbuilt"}
+port_source_plan = selfhost_plan | {"selfbuilt", "binary"}
 for label, files, expected in [
     ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"],
      port_source_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),

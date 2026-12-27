@@ -34,7 +34,8 @@ refused by name: Crystal's sources and library (`--crystal`), `iyi bind` and
 (`-Dgc_none`, `-Dgc_boehm`, `-Dheap_partitions`), and x86-64 macOS, MinGW and
 Android as targets. The sections that tell how those were built and measured are
 kept as they were written, with a line that says so where a section is about one
-of them alone. A number measured with one of them is a number of its day.
+of them alone. A number measured with one of them is a number of its day, and a
+gate or a sample named there is in 0.22.0's tree when it is not in this one.
 
 ---
 

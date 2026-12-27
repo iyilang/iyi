@@ -52,12 +52,6 @@ import ci_plan  # noqa: E402  the planner's reading of names, globs and comments
 # nothing for a job to pass or fail. Each says where its answer is used,
 # because "not a gate" is a claim and this is where it is written down.
 TOOLS = {
-    # `python3 bench/migrate_count.py <src dir>` counts the shapes a
-    # file-per-module language has to answer for in a Crystal tree. Its
-    # numbers on one 8,079-line application are read in SPEC.md III.6,
-    # "What a migration would need, measured"; the application is not in
-    # this repository, so there is no tree here to point it at.
-    "migrate_count.py",
     # `python3 bench/native_rule_audit.py run WORK IYI LLC` breaks each rule
     # of the optimizer and the native back end and asks whether the random
     # checks alone see it: 350 builds of a compiler tool, some hours, and an
@@ -89,9 +83,7 @@ TOOLS = {
     # Run by hand.
     "alloc_scaling.py",
     "artifact_speed.py",
-    "bind_speed.py",
     "build_speed.py",
-    "daemon_full_build.py",
     "edit_loop.py",
     "gc_default.py",
     "incremental.py",

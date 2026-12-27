@@ -454,7 +454,6 @@ jobs:
           path: .build
       - run: chmod +x .build/crystal
 
-
       - name: iyi's own specs
         run: |
           for part in 0 1 2 3; do
@@ -505,7 +504,6 @@ jobs:
           bash bench/stale_win_paths.sh || status=1
           bash bench/stale_chmod_failure.sh || status=1
           exit "$status"
-
 
       # The receipt digest and the RG8 oracle each answer to an outside
       # reference: std/digest's SHA-256 to Python's hashlib, the IR
@@ -814,7 +812,6 @@ jobs:
         run: bash bench/stale_ci.sh test-planted-hidden-read
       - name: Master snapshot path and Actions API proof
         run: bash bench/stale_ci.sh test-master-path
-
 
       - name: RG1 and RG7 with the producer compiler
         run: bash bench/stale_reproducible.sh
@@ -1955,8 +1952,8 @@ jobs:
           name: crystal
           path: .build
       - run: chmod +x .build/crystal
-      - name: Build `iyi` and its daemon
-        run: make -o .build/crystal iyi iyi-daemon
+      - name: Build `iyi`
+        run: make -o .build/crystal iyi
       # Unbuffered, so a shard that stops says where it was.
       - name: Every cursor question, everywhere in the library
         env:
@@ -2005,12 +2002,10 @@ jobs:
           path: .build
       - run: chmod +x .build/crystal
 
-      # Built here so that what runs the samples is the binary a person
-      # downloads, not the compiler under its Crystal name. The daemon's
-      # server binary comes with it: `daemon start` execs it, so the
-      # protocol gate below has nothing to start without it.
-      - name: Build `iyi` and its daemon
-        run: make -o .build/crystal iyi iyi-daemon
+      # Built here so that what runs the samples has `iyi`'s name, prelude
+      # and search path, not the compiler under its Crystal name.
+      - name: Build `iyi`
+        run: make -o .build/crystal iyi
 
       # Each sample documents a part of the design, so a sample that stops
       # running is a part of the design that stopped working.
@@ -2027,17 +2022,6 @@ jobs:
         run: |
           printf 'a = 6\nb = 7\na * b\n' | ./bin/iyi run samples/iyi/calc.iyi | grep -qx 42
 
-      # The other library, and the seam between it and the rules. A program
-      # under `--crystal` keeps every rule and gets Crystal's standard
-      # library, and nothing else in this workflow builds one — the two are
-      # meant to be independent, and this is what says so every build.
-      - name: A program with Crystal's own library
-        run: |
-          for sample in samples/crystal/*.iyi; do
-            echo "== $sample"
-            ./bin/iyi run --crystal "$sample"
-          done
-
       # `--debug` is a flag nothing here used to build with, and it was
       # broken for every program: iyi keeps a class's type id in the
       # object header word rather than in the struct, debug info kept
@@ -2048,47 +2032,6 @@ jobs:
       # image has a debugger — asks it what the fields hold.
       - name: A program built with --debug, and its fields
         run: python3 bench/debug_info.py
-
-      # The ecosystem and R-1 in one build (SPEC.md Part V item 12d). Built
-      # twice with the module's source deleted in between, and the two runs
-      # compared: the second one has Crystal's standard library *and* a module
-      # it never opened.
-      - name: A module with Crystal's library, through an artifact
-        run: |
-          work="$(mktemp -d)"
-          cp -r samples/crystal/. "$work/"
-          ./bin/iyi build --crystal --emit-iyimod "$work/mods" -o "$work/a" "$work/notes.iyi"
-          "$work/a" > "$work/from-source.txt"
-          rm -r "$work/notes"
-          ./bin/iyi build --crystal --use-iyimod "$work/mods" -o "$work/b" "$work/notes.iyi"
-          "$work/b" > "$work/from-artifact.txt"
-          diff "$work/from-source.txt" "$work/from-artifact.txt"
-
-      # And the guard rail that replaced the old one. The two libraries link
-      # happily — same compiler, same mangling — and are wrong about every type
-      # whose layout differs, so an artifact says which one it was built
-      # against and importing across is refused in both directions.
-      - name: The two libraries stay apart
-        run: |
-          work="$(mktemp -d)"
-          mkdir -p "$work/app"
-          printf 'module app/pure\n\npub def hello : String\n  "hi"\nend\n' > "$work/app/pure.iyi"
-          printf 'module main\n\nimport app/pure::*\n\nputs hello\n' > "$work/main.iyi"
-          ./bin/iyi build --emit-iyimod "$work/mods" -o "$work/out" "$work/main.iyi"
-          if ./bin/iyi build --crystal --use-iyimod "$work/mods" -o "$work/out" \
-               "$work/main.iyi" 2>"$work/err"; then
-            echo "an iyi-prelude module was accepted under --crystal"; exit 1
-          fi
-          grep -q "built against iyi's prelude" "$work/err"
-
-          rm -r "$work/mods"
-          printf 'module app/pure\n\nrequire "json"\n\npub def hello : String\n  {"a" => 1}.to_json\nend\n' > "$work/app/pure.iyi"
-          ./bin/iyi build --crystal --emit-iyimod "$work/mods" -o "$work/out" "$work/main.iyi"
-          if ./bin/iyi build --use-iyimod "$work/mods" -o "$work/out" \
-               "$work/main.iyi" 2>"$work/err"; then
-            echo "a --crystal module was accepted under iyi's prelude"; exit 1
-          fi
-          grep -q "built against Crystal's standard library" "$work/err"
 
       # The claim R-1 makes, taken literally: build, delete the modules'
       # source, build again from the artifacts, compare what the two programs
@@ -2283,30 +2226,6 @@ jobs:
       - name: A project, from nothing
         run: bash bench/init_project.sh
 
-      # And what it does when the client is not a client. Every frame in
-      # this gate used to kill the daemon outright, the analysed prelude
-      # with it: a connection that closes before it speaks (Ctrl-C during
-      # a build), a length header with nothing behind it, a body that is
-      # not JSON, a 4 GB header through the allocator, a request with no
-      # `cwd`, and a refusal written to a client that had already hung up
-      # - EPIPE, which `Command#run` answers with `::exit 0`, so the
-      # daemon exited *successfully* mid-sentence. A second `daemon start`
-      # on a live socket unlinked the first daemon's address and left it
-      # running behind a socket with no name.
-      - name: One client's mistake is one client's mistake
-        run: python3 bench/daemon_protocol.py
-
-      # And whether the program it built is the same program. The daemon
-      # forks a child per build, so the child starts from a prelude this
-      # build's command line never configured: every switch that matters
-      # is re-applied to it, and the compiler can force somebody to *name*
-      # the list a new switch belongs to without telling them they named
-      # the right one. Delete the line that re-applies `use_iyimod` and
-      # this is what notices — the plain build answers and the daemon's
-      # fail.
-      - name: The daemon builds the same program a plain build does
-        run: python3 bench/daemon_agrees.py
-
       # Three gates that existed, passed on the machine that wrote them, and
       # were named in this file by nothing: `format_exercise` (seven proofs
       # over patched copies of `std/format`), `io_exercise` (`IyiIO` flush,
@@ -2353,11 +2272,11 @@ jobs:
           bash bench/collect_trigger.sh
           bash bench/windows_exercise.sh
 
-  # The later half of what was the samples job - the rebuild loop, `iyi
-  # migrate`, packages, the editor and agent surfaces, bound shards, the
+  # The later half of what was the samples job - the rebuild loop,
+  # packages, the editor and agent surfaces, the
   # floors and the threads under the collector - beside it rather than
   # after it. The samples job's comment has the measurement; the setup is
-  # its setup but the daemon, so what runs these gates is the same binary.
+  # its setup, so what runs these gates is the same binary.
   samples-surfaces:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'samples-surfaces') }}
@@ -2365,7 +2284,7 @@ jobs:
     timeout-minutes: 75
     container:
       image: crystallang/crystal:1.21.0-build
-    name: "Rebuilds, packages, the editor and agent surfaces, bound shards and the floors"
+    name: "Rebuilds, packages, the editor and agent surfaces and the floors"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2376,9 +2295,7 @@ jobs:
           path: .build
       - run: chmod +x .build/crystal
 
-      # The binary a person downloads, as in the samples job. Not the
-      # daemon's server: the gates that start a daemon are the samples
-      # job's.
+      # `iyi` as in the samples job.
       - name: Build `iyi`
         run: make -o .build/crystal iyi iyi-fetch
       - name: OpenSSL for local fetch gate certificates
@@ -2403,32 +2320,6 @@ jobs:
       # ratio, 4,000 defs against 500, so the machine's speed is not in it.
       - name: Typing a def at its definition costs that def
         run: python3 bench/definition_typing_scale.py
-
-      # `iyi migrate`: a Crystal project written out as iyi modules, on a
-      # fixture that plants every case the rewrite has to answer — a
-      # namespace over several files, an `include` of one, a two-file
-      # import cycle, `JSON::Serializable`, a reopening of `Int32`, a
-      # `not_nil!`, an ECR template embedded by a project-relative path,
-      # an untyped def whose types `--annotate` reads off the calls, and
-      # both bangs a rewrite has to tell apart — Crystal's in-place
-      # member and one the tree defines itself.
-      # The gate is that the migrated tree prints what the Crystal one
-      # printed, that every module compiles alone, that each planted case
-      # is named in the notes, that the annotated tree emits artifacts and
-      # builds from them — which is R-2 satisfied and the thing a
-      # migration is for — and that `--out src` is refused, because a
-      # verb whose first mistake edits the project is not one a person
-      # tries twice.
-      - name: A Crystal project becomes iyi modules, and answers the same
-        run: bash bench/migrate_gate.sh
-
-      # R-4 as built, measured: bodies travel in the artifact and object
-      # code stays; of what a consumer's front end reads, the share that
-      # is bodies it compiles again is held under a line, and the two
-      # ends of the spectrum — a module that is all generics, one that
-      # has none — are pinned to the shape the rule gives them.
-      - name: Generics crossing a boundary cost what the SPEC says
-        run: python3 bench/generic_boundary.py
 
       # III.7 step 1: iyi.mod, minimal version selection, a git fetcher —
       # run entirely against a local mirror of bare repositories, so the
@@ -2540,126 +2431,6 @@ jobs:
       # other half of what the split bought.
       - name: An hour of editing costs what is open, not how long
         run: python3 bench/lsp_memory.py
-
-      # The same question asked of the other kind of artifact: one whose object
-      # code is a shard's and whose declarations `tool bind` wrote. III.6 rule 1
-      # names an undefined symbol and a call returning another type, and
-      # `bind_spec.cr` reaches neither because it never links. This links, runs,
-      # and compares — which is how the return-type mismatch was found.
-      - name: A bound shard, built from its boundary and run
-        run: bash bench/bind_roundtrip.sh
-
-      # Two boundaries rather than one, because that is what it takes to ask
-      # whether a name the compiler invented is an identity. A regex literal
-      # becomes a constant named by the compiler, the name reaches the linker,
-      # and both shards below numbered their own from zero — so the second one
-      # matched against the first one's pattern, silently, with every other
-      # gate here green.
-      - name: Two bound shards keep their own regex literals
-        run: bash bench/bind_regex_identity.sh
-
-      # A module held as a type, whose includers the consumer adds to (III.6).
-      # Forty lines and no network: the shard's two includers are compiled into
-      # the artifact's dispatch, the consumer writes a third, and before this
-      # rule the program printed half a line and stopped — which is what a
-      # kemal application did one request in. The arm with `IYI_OPEN_TRAVEL=off`
-      # is what keeps this gate honest: it still prints half a line.
-      - name: An open type's members are the program's answer
-        run: bash bench/open_dispatch.sh
-
-      # And a chain of four, installed from the network. One boundary cannot
-      # collide with another's synthesised names, cannot have an import edge to
-      # get wrong, and cannot be a *class* root standing beside module roots —
-      # `ExceptionPage` is one, and a class root's declarations used to be
-      # wrapped in a module of the class's own name.
-      - name: A chain of four bound shards, built against and run
-        run: bash bench/bind_chain.sh
-
-      # The README's headline example, taken literally: `require "kemal"` in an
-      # `.iyi` file, built `--crystal`, answering over HTTP. The synthetic shard
-      # in the tarball job proves the library ships whole; it cannot prove that
-      # a real shard's macros parse, that its route blocks compile, or that the
-      # thing serves. This reaches the network, which no other gate here does,
-      # and the shard is pinned so it fetches one version rather than today's.
-      - name: A real shard, built and served
-        run: |
-          # The crystal docker image is a compiler toolchain. It ships `shards`,
-          # and it ships neither `curl` nor Python. The page is asked for with
-          # bash's own `/dev/tcp` where there is no `curl`
-          # (bench/loopback_get.sh): installing one put this step on whether
-          # Ubuntu's archives answered, and they did not for 11 minutes.
-          bash bench/shard_serves.sh
-
-      # The same application, through four boundaries instead of from source.
-      # `bind_chain.sh` above adds a route by calling the router; this one
-      # writes `get "/" do … end` and answers a request, which is what a kemal
-      # user does. Everything between those two is the DSL crossing, `Kemal.run`
-      # crossing with its body, the handler chain running in kemal's own order,
-      # and what the shard added to `HTTP::Server::Context` — a class the
-      # library owns — arriving with it. Each of those failed quietly once, and
-      # a gate that stopped at "it compiles" was green through all of them.
-      - name: A kemal application, served through four boundaries
-        run: bash bench/kemal_serves.sh
-
-      # And a shard of a different kind, because the one above reaches nothing
-      # outside Crystal's own library. `jwt` reaches OpenSSL through a reopened
-      # `lib`, and under it `bindata` writes classes with macros that write
-      # classes and hangs an exception hierarchy off `Exception`. What that
-      # exercises is not what kemal exercises: a `fun` a travelling body calls,
-      # a `lib` constant, a class variable four subclasses share the name of, a
-      # `to_s` reached through a class held virtually. A token is a signature
-      # over bytes, so this fails loudly where a boundary that dropped a field
-      # would otherwise just sign something else.
-      - name: A signed JWT, through four boundaries
-        run: bash bench/jwt_signs.sh
-
-      # And a *pair* of shards, which is a third kind again. `db` declares what
-      # a driver must answer and never sees one; `sqlite3` answers it and never
-      # sees `db`'s source. Every `abstract def` in between is a place where
-      # the producer compiled a body against nothing at all — `db`'s
-      # `Connection#fetch_or_build_prepared_statement` calls an abstract
-      # `build_prepared_statement`, and the copy in `db`'s artifact returns its
-      # own argument. Linked over the consumer's copy it handed back a
-      # statement whose `crystal_type_id` was 1. Rows read back wrong rather
-      # than a build that fails, which is why this runs a real query.
-      - name: A SQLite query, through a driver behind an abstract boundary
-        run: |
-          # The *dev* package, and the test has to ask for that rather than for
-          # the library. `ldconfig -p` lists the runtime `libsqlite3.so.0`,
-          # which this image already has; what `-lsqlite3` needs is the
-          # `libsqlite3.so` symlink beside it, and only the dev package
-          # installs that. Asking the first question answered "already there",
-          # the install was skipped, and the link ended on `unable to find
-          # library -lsqlite3` — with ld.lld saying which package was missing.
-          if ! find /usr/lib /usr/lib64 -name libsqlite3.so -print -quit 2>/dev/null | grep -q .; then
-            apt-get update -qq && apt-get install -y -qq libsqlite3-dev
-          fi
-          bash bench/sqlite3_queries.sh
-
-      # And a boundary built from the standard library itself, which is not a
-      # shard and asks a question no shard asked: `YAML` calls libyaml, and
-      # which C libraries a boundary's object code needs was a question the
-      # format did not answer. A consumer that replays `require "yaml"` has the
-      # `lib` and its `@[Link("yaml")]` and drops the flag anyway, because a
-      # flag comes from the libs *this* build marked used and the call is in an
-      # object file it reads rather than compiles.
-      - name: A YAML document, through a boundary built from the library
-        run: bash bench/yaml_reads.sh
-
-      # And eleven of the library's own namespaces, because what a boundary
-      # breaks on depends on what the namespace holds. `Log` is the one that
-      # found the most: global state written by macros — a private constant, a
-      # class variable with a live initialiser, and two `{% for %}` loops that
-      # write a method of the same name on both sides of the class. `Path` and
-      # `Time` found that a constant has two spellings and a boundary has to
-      # carry both; `Random` found that a module is a mixin on the other side
-      # of one. The other six found nothing, which is why they are here: a gate
-      # that holds only what once broke says nothing about what never did.
-      # It was twelve until libxml2 left the tree: `XML` was the case that
-      # made a boundary carry a `@[Link]` flag the consumer never wrote, and
-      # the YAML step above asks that same question now.
-      - name: Eleven library namespaces, bound and consumed
-        run: bash bench/library_boundaries.sh
 
       # A library arriving with a feature is a decision, and this is where it
       # gets noticed. Seven undefined symbols in any iyi program (SPEC.md III.9),
@@ -3388,8 +3159,7 @@ jobs:
     # build for the next step anybody adds, and the step that found this
     # was measured at 2m20s. A hundred and twenty since: the three runs
     # that finished before it took 77, 83 and 83 minutes, and two were
-    # cancelled at ninety in their last steps (the test verb, then
-    # `daemon_protocol.py`), the gates they had run all green.
+    # cancelled at ninety in their last steps, the gates they had run all green.
     timeout-minutes: 120
     name: "An iyi program, run on darwin arm64"
     steps:
@@ -3701,11 +3471,6 @@ jobs:
       # refused by BSD touch - three failures nothing here could see.
       - name: What the verbs say when they refuse, on darwin
         run: bash bench/verbs_exercise.sh
-      # The same protocol edges on BSD sockets, where a peer that hangs
-      # up mid-frame surfaces differently from Linux and the EPIPE path
-      # that used to exit the daemon 0 is exactly the same code.
-      - name: One client's mistake is one client's mistake
-        run: python3 bench/daemon_protocol.py
 
       - name: Samples, from artifacts (R-1)
         run: bash bench/samples_roundtrip.sh
@@ -4538,21 +4303,17 @@ jobs:
           IYI="$(cygpath -m "$PWD")/.build/iyi.exe" python bench/lsp_artifacts.py
           IYI="$(cygpath -m "$PWD")/.build/iyi.exe" python bench/lsp_memory.py
 
-      # Four gates that carry Windows code — `cygpath`, the `;` separator,
+      # Gates that carry Windows code — `cygpath`, the `;` separator,
       # the read-only directory Windows has no `chmod` for — and had never
       # run on Windows, so the code they carry for it was written blind.
       # What the verbs refuse, what the test verb answers, what a package
-      # resolves to through `iyi.mod` and `iyi.sum`, and what `migrate`
-      # writes: each is path-shaped work, and this is the platform whose
-      # paths are the reason to ask. And the collector's reuse check
+      # resolves to through `iyi.mod` and `iyi.sum`: each is path-shaped
+      # work, and this is the platform whose paths are the reason to ask. And the collector's reuse check
       # optimised: the exercise loop above runs `iyi run`, and the double
       # hand-out it catches showed in `--release` builds. And the
       # concurrency runtime's own gate, whose release arm is the one that
       # keeps a double in xmm6-xmm15 across a fiber switch, and whose
-      # proof takes the switch's restore of them out. And Crystal's library
-      # bound as boundaries: `JSON`, `INI` and `XML` read Windows'
-      # file-private `ConsoleUtils` in object code that travels, which the
-      # consumer could not name and so never emitted. And SafeReach's
+      # proof takes the switch's restore of them out. And SafeReach's
       # proof, whose refusals spelled the places they name in full on
       # Windows while the header beside them spelled them relative.
       - name: Package doc JSON for iyilang/db v0.5.0
@@ -4568,7 +4329,6 @@ jobs:
           bash bench/test_offline_vectors.sh
           bash bench/packages_resolve.sh
           bash bench/packages_get.sh
-          bash bench/migrate_gate.sh
           bash bench/reuse_integrity.sh
           bash bench/concurrency_exercise.sh
           bash bench/parallel_exercise.sh
@@ -4577,7 +4337,6 @@ jobs:
           bash bench/reach_rule.sh
           bash bench/unsafe.sh
           bash bench/chaos_exercise.sh
-          bash bench/library_boundaries.sh
           bash bench/up_to_date.sh
 
   # heap22's gates on Windows x86_64, as the `heap22` job runs them on
@@ -5044,13 +4803,9 @@ jobs:
         shell: bash
         run: bash bench/ensure_park.sh
 
-      - name: Boundaries and floors, on Windows
+      - name: Floors, on Windows
         shell: bash
         run: |
-          bash bench/bind_roundtrip.sh
-          bash bench/bind_regex_identity.sh
-          bash bench/open_dispatch.sh
-          bash bench/yaml_reads.sh
           bash bench/std_dependency_floor.sh
           bash bench/build_tool_floor.sh
 
@@ -5066,7 +4821,6 @@ jobs:
           python bench/lsp_latency.py
           python bench/lsp_soak.py
           python bench/context_pack.py
-          python bench/generic_boundary.py
           python bench/rebuild_speed.py
           python bench/rebuild_reuse.py
 
@@ -5082,44 +4836,6 @@ jobs:
         shell: bash
         run: IYI="$(cygpath -m "$PWD")/.build/iyi.exe" python bench/gc_race.py
 
-      # The image has no SQLite, and Linux installs libsqlite3-dev for the
-      # driver gate below: here it is sqlite.org's own x64 DLL, pinned by
-      # hash (the SHA3-256 sqlite.org publishes for it matched when the
-      # SHA-256 below was taken), and its import library made from the
-      # `.def` beside it with MSVC's `lib`. The library goes on `LIB`,
-      # which is where the compiler looks for a `.lib`, and the DLL on
-      # `PATH`, which is where the program looks for it.
-      - name: SQLite, for the driver the gates bind
-        shell: pwsh
-        run: |
-          $zip = Join-Path $env:RUNNER_TEMP 'sqlite-dll-win-x64-3530400.zip'
-          Invoke-WebRequest -Uri 'https://www.sqlite.org/2026/sqlite-dll-win-x64-3530400.zip' -OutFile $zip
-          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
-          if ($hash -ne '8b959b7eff4a81f6a62fc3468f9273e5cfe78d4a927e62215aed231b654fb104') {
-            throw "sqlite.org's zip is not the one pinned here: $hash"
-          }
-          $dir = Join-Path $env:RUNNER_TEMP 'sqlite'
-          Expand-Archive -Path $zip -DestinationPath $dir -Force
-          lib /nologo /def:"$dir\sqlite3.def" /machine:x64 /out:"$dir\sqlite3.lib"
-          if ($LASTEXITCODE -ne 0) { throw "lib could not make sqlite3.lib from sqlite3.def" }
-          "LIB=$env:LIB;$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          $dir | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
-
-      # Five gates that bind shards as boundaries, fetched with `shards install`,
-      # which needs symbolic links: a Windows machine without Developer
-      # Mode refuses them and a runner, an administrator, makes them. The
-      # first four held on a runner (Kemal served, the JWT signed, the chain
-      # bound in order) before they came here, and the SQLite driver on a
-      # Windows machine with its shards fetched by hand and the library
-      # made as above: the same four rows from source and from artifacts.
-      - name: Shards bound as boundaries, on Windows
-        shell: bash
-        run: |
-          bash bench/jwt_signs.sh
-          bash bench/bind_chain.sh
-          bash bench/kemal_serves.sh
-          bash bench/shard_serves.sh
-          bash bench/sqlite3_queries.sh
       # And the parallel mark and the mark beside the program: Windows'
       # helpers park on a kernel32 semaphore between collections, and the
       # second stop is a helper's, suspending every registered thread.
@@ -6136,7 +5852,6 @@ jobs:
           gh release create "$tag" --title "iyi ${tag#v}" --notes-file notes.md $prerelease \
             dist/*.tar.gz dist/*.zip dist/SHA256SUMS
 
-
   # The Windows shards need only the same-head Linux LLVM references, not all
   # the Linux shards. The native IR gate took 59 s in run 46292421629.
   # Build the same compiler in the same container and export its references
@@ -6194,7 +5909,6 @@ jobs:
           path: ${{ runner.temp }}/selfhost-ir-oracle
           if-no-files-found: error
           retention-days: 7
-
 
   # The hosted compiler the Linux self-host gates build their tools with, built once a run in release mode and handed to
   # the shards (scripts/selfhost_hosted.sh says what each takes). A shard built its own debug one (100 to 178 s

@@ -3112,7 +3112,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped c_conversion "$REPO/bench/fixtures/compile_c_conversion" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_c_conversion.txt")" = "$(printf '0\n2\n3\n4\n2\n5\n6\n4\n8\n11\n0\n14\n-4\n-3\n-5\nString\n0\nfalse')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_c_conversion.txt")" = "$(printf '0\n2\n3\n4\n2\n5\n6\n4\n8\n11\n0\n14\n-4\n-3\n-5\nString\n0\nfalse\n21\n22\n0')" ] \
    && c_conversion_port; then
   echo "  compile_c_conversion: identical stdout ($(tr -d '\r' < "$WORK/out_cr_c_conversion.txt" | tr '\n' ' '))"
 else

@@ -546,6 +546,19 @@
 
 ### Added
 
+- **`iyi guide`, the language guide in the binary.** Pages on getting started,
+  syntax, types, errors, modules, tests, concurrency, unsafe code, the standard
+  library, coming from Ruby or Crystal, and the tools, printed with no network
+  and no source tree, plus `iyi guide skill`, a skill file for coding agents.
+  The self-hosted compiler prints the same bytes, `iyi mcp` serves the pages as
+  a `guide` tool, and `bench/guide.py` compiles and runs every example in them.
+- **Property tests: `std/property`.** `for_all "name", Gen.array(Gen.int32) do
+  |xs| ... end` is a named test case run on generated values; a failing one is
+  shrunk to the smallest value that still fails and printed with the
+  `iyi test --seed N FILE` that reproduces it. Values come from a seed derived
+  from the property's name, so a run repeats and its pass can be reused by
+  `--cached`. `counterexample` answers that value instead of failing. `iyi
+  test --seed N|random` picks another seed, in both compilers.
 - **The self-hosted compiler keeps machine code between builds.** A build
   after an edit verifies and compiles only the functions whose code the
   edit changes, for half the processor time or less, and writes the bytes a
@@ -34498,7 +34511,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,264-line library and nothing else. Every other
+  written against iyi's own 38,323-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

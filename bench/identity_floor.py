@@ -36,6 +36,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 # Trees and files that are Crystal's, not iyi's. Each carries its reason.
 ALLOWED_PATHS: list[tuple[str, str]] = [
+    (r"(^|/)guide/from-ruby-crystal\.md$", "the guide page for readers who know Ruby or Crystal"),
     (r"^crystal-upstream\.lock$", "the pin and blob identities for upstream files"),
     (r"^scripts/crystal-upstream\.sh$", "materializes files from the pinned upstream tree"),
     (r"^bench/crystal_upstream_exercise\.sh$", "exercises the pinned upstream file materializer"),
@@ -117,6 +118,8 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
 # Lines that name Crystal legitimately inside a file that is otherwise iyi's.
 ALLOWED_LINES: list[tuple[str, str]] = [
     (r"crystal-upstream", "the pinned upstream files and the tool that materializes them"),
+    (r"from-ruby-crystal|Ruby or Crystal prior", "the guide page for readers who know Ruby or Crystal: it denotes the other language"),
+    (r"\"crystal\"\.starts_with\?\(\"cry\"\)", "a guide example string: the word is data, not the language's name"),
     (r"crystal_upstream_exercise\.sh", "the exercise for the pinned upstream files"),
     (r"^/(src|spec)/\S+$", "exact ignore paths for the pinned upstream files"),
     (r"IYI_CRYSTAL_UPSTREAM(?:_SOURCE|_CACHE|_EDITS)?", "settings for the pinned upstream files"),

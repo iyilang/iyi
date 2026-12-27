@@ -1,0 +1,66 @@
+# A generic module included twice, with two arguments: a def of it is of the one whose `T` took the call.
+module Has(T)
+  def list(x : T) : String
+    typeof([x] of T).to_s
+  end
+
+  def same(x : T, y) : Bool
+    y.is_a?(T)
+  end
+
+  def size(x : T) : Int32
+    kept : T = x
+    sizeof(typeof(kept))
+  end
+
+  def pair(x : T, y : U) : {T, U} forall U
+    {x.as(T), y}
+  end
+
+  def each(x : T, & : T -> Nil) : Nil
+    yield x
+  end
+
+  def kept(x : T, &b : T -> T) : T
+    b.call(x)
+  end
+end
+
+class Both
+  include Has(Int32)
+  include Has(String)
+end
+
+class Above
+  include Has(Int32)
+end
+
+class Below < Above
+  include Has(String)
+
+  def list(x : String) : String
+    "below " + super
+  end
+end
+
+class Many(X)
+  include Has(X)
+  include Has(Array(X))
+end
+
+class Named
+  extend Has(Int32)
+  extend Has(String)
+end
+
+both = Both.new
+puts both.list(5), both.list("s")
+puts both.same(5, 6), both.same("s", 6), both.same(5, "s")
+puts both.size(5), both.size("s")
+puts both.pair(5, "a"), both.pair("s", 1)
+both.each(5) { |x| puts x + 1 }
+both.each("s") { |x| puts x + "!" }
+puts both.kept(5) { |x| x + 2 }, both.kept("s") { |x| x + "?" }
+puts Above.new.list(5), Below.new.list(5), Below.new.list("s"), Below.new.same(5, 6)
+puts Many(Int32).new.list(5), Many(Int32).new.list([5])
+puts Named.list(5), Named.list("s")

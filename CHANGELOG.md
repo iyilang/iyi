@@ -181,6 +181,10 @@
   collected stopped with "the static data span is not a range", or, linked
   by `cc`, read memory given to something else. Such variables take no room
   in a Linux executable now.
+- **Overloads read from a module's artifact keep their order (self-hosted
+  compiler).** With `def pick(x : Shape)` and `def pick(x : Square)` in a
+  module whose `Square` is a `Shape`, a build with `--use-iyimod` called the
+  first one for a `Square`.
 - **A type's own import is kept in its module's artifact (self-hosted
   compiler).** Read back from an `.iyimod`, a class with
   `import a/b::{name}` in its body took the module's own `name` instead, or
@@ -713,11 +717,34 @@
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.
+- **A proc written with an alias of a class takes and gives any class below
+  it (self-hosted compiler).** With `alias Any = Shape` and a field
+  `@gives : -> Any`, `@gives.call.sides` called the method of `Shape` for a
+  `Square`.
+- **A kept block may answer a class by its alias (self-hosted compiler).**
+  With `alias Any = Shape` and `&b : -> Any`, a `Square` was refused, or taken
+  for a `Shape`: its own methods were not called.
+- **A generic module may be included twice with other arguments (self-hosted
+  compiler).** With `include Has(Int32)` and `include Has(String)`, a def of
+  `Has(T)` that took an `Int32` read `T` as `String`: `y.is_a?(T)`,
+  `sizeof(T)` and `typeof([] of T)` were of the wrong type.
+- **What an exported type includes is kept in its module's artifact
+  (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
+  in a body of the module was false for a class that includes `Worded`, and a
+  def that takes a `Worded` refused it.
+- **A kept block of a generic class answers a list of any class below the
+  one it is written with (self-hosted compiler).** In `class Keeper(T)`,
+  `&b : -> Array(Shape)` was a list of `Shape` alone: `b.call[0].sides` called
+  the method of `Shape` for a `Square`.
 - **A module's class variable holds what its class's children are
   (self-hosted compiler).** With `@@shape : Shape = Shape.new` in a file
   another one imports, `@@shape = Square.new` was kept and
   `@@shape.sides` still called the method of `Shape`. One declared with an
   alias of a generic type, `@@table : Table`, was refused.
+- **A kept block's own local is no local of the method behind a `defer`
+  (self-hosted compiler).** With `defer once { ... }` before
+  `kept { x = 1 }`, a later `once { x = "s" }` set the method's `x`, and
+  `puts x.inspect` printed `"s"` for a local nothing had set.
 
 ### Removed
 

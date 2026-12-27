@@ -139,7 +139,8 @@ pub class ArgRestriction
             arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)
             arg = TypeLookup.new(ts.instances).type_argument(arg_node, arg) if arg.is_a?(Type)
             return arg if arg.is_a?(LookupError)
-            args << arg.as(Type)
+            # Held as its virtual type, as the same text outside a generic def is.
+            args << TypeQueries.virtual_type(arg.as(Type))
           end
           generic = base_type.as?(GenericClassType)
           if generic && generic.reference_storage && !generic.reference_storage_argument?(args[0])

@@ -1,0 +1,6 @@
+module app/ordered
+
+import app/order::{run, Square, Teller}
+
+run { |said| puts said }
+puts Teller.new.tell(Square.new)

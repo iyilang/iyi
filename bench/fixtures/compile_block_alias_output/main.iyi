@@ -1,4 +1,4 @@
-# What a kept block answers, written as an alias of a class: the class and those below it.
+# What a kept block or a proc answers and takes, written as an alias of a class: the class and those below it.
 class Shape
   def sides : Int32
     3
@@ -42,8 +42,24 @@ class Maker(T)
   end
 end
 
+class Plain
+  @gives : -> Any
+  @asks : Any -> Int32
+
+  def initialize(@gives : -> Any, @asks : Any -> Int32)
+  end
+
+  def told : Int32
+    @gives.call.sides * 10 + @asks.call(Square.new)
+  end
+end
+
 puts one { Shape.new }, one { Square.new }
 puts two { |k| Square.new }, two { |k| k == 1 ? Square.new : Shape.new }
 puts Keeper(Nil).new.three { Square.new }
 puts Maker(Int32).new(-> : Any { Square.new }) { |k| k == 1 ? Shape.new : Square.new }.told(2)
 puts Maker(Int32).new(-> : Any { Square.new }) { |k| k == 1 ? Shape.new : Square.new }.told(1)
+puts Plain.new(-> : Any { Square.new }, ->(x : Any) { x.sides }).told
+procs = [] of -> Any
+procs << -> : Any { Square.new }
+puts procs[0].call.sides

@@ -652,6 +652,10 @@
 - **A heredoc's name may be one letter or lie outside ASCII with the
   self-hosted compiler.** `<<-A` in a macro ended at the next `A`, and
   `<<-é` never ended.
+- **A proc written with an alias of a class takes and gives any class below
+  it (self-hosted compiler).** With `alias Any = Shape` and a field
+  `@gives : -> Any`, `@gives.call.sides` called the method of `Shape` for a
+  `Square`.
 - **A kept block may answer a class by its alias (self-hosted compiler).**
   With `alias Any = Shape` and `&b : -> Any`, a `Square` was refused, or taken
   for a `Shape`: its own methods were not called.

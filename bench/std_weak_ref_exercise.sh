@@ -350,10 +350,17 @@ else
         return false if base == 0_u64' \
     'a literal is never cleared'
   FILE=concurrency.iyi breaks "a finished task's block kept with its handle" kept_block \
-    '      fiber.group = nil
-      fiber.proc = nil
+    '    fiber.group = nil
+    fiber.proc = nil
 ' '' \
-    "what a finished task's block captured is let go while its handle is held"
+    'what a task finished in a unit of its own captured is let go while its handle is held'
+  FILE=concurrency.iyi breaks "the block of a task in its spawner's unit kept" kept_same \
+    '    fiber.proc = nil
+    unit = fiber.unit
+' '    fiber.proc = nil if fiber.unit.is_a?(IyiUnit)
+    unit = fiber.unit
+' \
+    "what a task finished in its spawner's unit captured is let go while its handle is held"
   # The target written before the cell is on the table, as it was until
   # 0.23.0: --release inlines `register`, nothing holds the address across
   # the table's growth, and the reference answers a freed chunk. A run

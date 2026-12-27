@@ -115,13 +115,14 @@ puts "  #{cleared} of 500 targets nothing held were cleared; #{reached} a conser
 
 puts "== what a finished task was given"
 
-# The handle of a task outlives it, and answers its value; what its block captured goes with the task.
-def finish(count : Int32, refs : Array(WeakRef(Thing))) : Array(IyiTask(Int32))
+# The handle of a task outlives it, and answers its value; what its block captured goes with the task, in a unit of its
+# own or in its spawner's.
+def finish(count : Int32, same : Bool, refs : Array(WeakRef(Thing))) : Array(IyiTask(Int32))
   tasks = [] of IyiTask(Int32)
   group do |g|
     i = 0
     while i < count
-      tasks << hand(g, i, refs)
+      tasks << (same ? hand_same(g, i, refs) : hand(g, i, refs))
       i = i + 1
     end
   end
@@ -134,20 +135,31 @@ def hand(g : IyiGroup, id : Int32, refs : Array(WeakRef(Thing))) : IyiTask(Int32
   g.spawn { thing.intact?(id) ? id : -1 }
 end
 
-given = [] of WeakRef(Thing)
-tasks = finish(200, given)
-3.times { GC.collect }
-answers = 0
-let_go = 0
-i = 0
-while i < 200
-  answers = answers + 1 if tasks[i].value == i
-  let_go = let_go + 1 if given[i].value.nil?
-  i = i + 1
+def hand_same(g : IyiGroup, id : Int32, refs : Array(WeakRef(Thing))) : IyiTask(Int32)
+  thing = Thing.new(id)
+  refs << WeakRef.new(thing)
+  g.spawn(unit: :same) { thing.intact?(id) ? id : -1 }
 end
-check(answers == 200, "a finished task's handle answers its value (#{answers} of 200 did)")
-check(let_go >= 190, "what a finished task's block captured is let go while its handle is held (#{let_go} of 200 were)")
-puts "  200 handles answered, and #{let_go} of 200 captured objects were cleared"
+
+def let_go(where : String, same : Bool) : Nil
+  given = [] of WeakRef(Thing)
+  tasks = finish(200, same, given)
+  3.times { GC.collect }
+  answers = 0
+  cleared = 0
+  i = 0
+  while i < 200
+    answers = answers + 1 if tasks[i].value == i
+    cleared = cleared + 1 if given[i].value.nil?
+    i = i + 1
+  end
+  check(answers == 200, "the handle of a task finished in #{where} answers its value (#{answers} of 200 did)")
+  check(cleared >= 190, "what a task finished in #{where} captured is let go while its handle is held (#{cleared} of 200 were)")
+  puts "  in #{where}: 200 handles answered, and #{cleared} of 200 captured objects were cleared"
+end
+
+let_go("a unit of its own", false)
+let_go("its spawner's unit", true)
 
 puts "== the memory reused"
 

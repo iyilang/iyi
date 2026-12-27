@@ -137,9 +137,9 @@
 
 ### Fixed
 
-- **An arm64 program whose variables lie more than 4 GiB apart is refused
-  (self-hosted compiler).** It was linked with an address cut short, on
-  macOS too, and crashed.
+- **An arm64 Linux program whose variables lie more than 4 GiB apart is
+  refused (self-hosted compiler).** It was linked with an address cut short,
+  and crashed.
 - **On arm64 Linux with 16 KiB or 64 KiB pages a program keeps its
   objects.** That is the Raspberry Pi 5's kernel, Asahi's, and the `64k`
   kernels of RHEL and Ubuntu. A collection could set live objects to zero

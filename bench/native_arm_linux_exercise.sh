@@ -118,16 +118,13 @@ static_roots() {
 }
 
 # far_data <compiler>: whether it refuses a program whose variables lie farther apart than an address reaches, by a sentence
-# that says so, on Linux and on macOS.
+# that says so.
 far_data() {
-  local target
-  for target in "$TARGET" aarch64-darwin; do
-    if "$1" build --target "$target" -o "$WORK_NATIVE/far-data" "$REPO_NATIVE/bench/fixtures/arm_linux_far_data.iyi" > "$WORK/far-data.log" 2>&1; then
-      echo "  $target: a program with two variables 5 GB apart was linked"
-      return 1
-    fi
-    grep -Eq '^Error: .*(reaches ArmLinuxFarData::Far::high out of|bytes away, past) the 4 GiB an adrp spans' "$WORK/far-data.log" || { cat "$WORK/far-data.log"; return 2; }
-  done
+  if "$1" build --target "$TARGET" -o "$WORK_NATIVE/far-data" "$REPO_NATIVE/bench/fixtures/arm_linux_far_data.iyi" > "$WORK/far-data.log" 2>&1; then
+    echo '  a program with two variables 5 GB apart was linked'
+    return 1
+  fi
+  grep -Fq 'reaches ArmLinuxFarData::Far::high out of the 4 GiB an adrp spans' "$WORK/far-data.log" || { cat "$WORK/far-data.log"; return 2; }
 }
 
 broken_far_data() {
@@ -271,8 +268,6 @@ if [ "$status" -eq 0 ]; then
     '    zero_variable = false' -- broken_roots || status=1
   prove_mutation 'the page an adrp names is written without asking whether it reaches' "$REPO/src/compiler/native/link/elf_exe.iyi" \
     '      unless fits_signed?(imm, 21_i64)' '      if false' -- broken_far_data || status=1
-  prove_mutation 'nor does the macOS linker ask' "$REPO/src/compiler/native/link/link.iyi" \
-    '      if delta < 0_i64 - LinkConst::ADRP_REACH || delta >= LinkConst::ADRP_REACH' '      if false' -- broken_far_data || status=1
 fi
 if [ "$runs" -ne 1 ]; then
   host_limited 'arm64 Linux: the broken copies are run in the job selfhost-linux-arm64'

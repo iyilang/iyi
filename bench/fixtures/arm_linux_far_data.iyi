@@ -1,4 +1,4 @@
-# Two variables 5 GB apart: no code reaches both, and each linker says so (bench/native_arm_linux_exercise.sh).
+# Two variables 5 GB apart: no code reaches both, and the linker says so (bench/native_arm_linux_exercise.sh).
 module arm_linux_far_data
 
 import std/static_array

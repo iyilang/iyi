@@ -61,6 +61,10 @@
 
 ### Fixed
 
+- **A local a block sets on one path is nil on the others when the block goes
+  through a second one, in the self-hosted compiler.** With `def twice(&)`
+  that yields inside `[1, 2].each`, and a proc behind the call that sets two
+  locals the block writes, `found.nil?` was false, or the program ended.
 - **A block's local that a loop sets is nil when the loop takes no turn, in
   the self-hosted compiler.** `while i < k; i += 1; a = 7; end` and then
   `a.inspect` in a block printed 0 for `k = 0` where the block also gave a

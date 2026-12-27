@@ -17840,9 +17840,10 @@ pub class MainVisitor < TypeNodeHost
     named.is_a?(ClassType) && !named.subclasses.empty? ? type_node_system(@program).virtual_type_of(type) : type
   end
 
-  # The local *name* of the def being typed, by where the def is written, as ClosuredHints#addressed names it.
+  # The local *name* of the def being typed, by where the def is written, as ClosuredHints#addressed names it. A proc literal or a
+  # kept block reads the locals of the def it is written in.
   private def addressed_key(name : String) : String
-    written = @current_def
+    written = typing_def
     written ? "#{written.location}:#{written.name}:#{name}" : name
   end
 

@@ -136,3 +136,32 @@ six = 7_i64
 held.value = Square.new
 again = held.value
 puts again.is_a?(Shape) ? again.sides : 0
+
+# Closures made before the address is taken, in a def: a literal, a kept block, a literal in a literal, of a parameter too.
+def read_by_closures(given : Shape) : Nil
+  local = Shape.new
+  literal = -> { local.sides + given.sides * 10 }
+  block = kept { local.sides }
+  inner = -> { -> { local.sides + given.sides * 10 } }
+  puts literal.call, block.run, inner.call.call
+  pointerof(local).value = Square.new
+  pointerof(given).value = Square.new
+  puts literal.call, block.run, inner.call.call
+end
+
+def taken_in_a_closure : Nil
+  local = Shape.new
+  change = -> { pointerof(local).value = Square.new; nil }
+  puts local.sides
+  change.call
+  puts local.sides
+  [1, 2].each do |turn|
+    own = Shape.new
+    told = -> { own.sides + turn * 10 }
+    pointerof(own).value = Square.new if turn == 2
+    puts told.call
+  end
+end
+
+read_by_closures(Shape.new)
+taken_in_a_closure

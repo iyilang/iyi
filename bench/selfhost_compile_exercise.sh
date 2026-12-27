@@ -3208,7 +3208,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-printf '3\n4\n[3, 4]\n[3, 4]\n[3, 4]\n3\n4\n3\n4\ntrue\n3\n4\n4\n3\n4\n4\n3\n13\n4\n14\n4\n3\n13\n3\n2\nsquare\n4\n4\nfalse\n4\n' > "$WORK/out_cr_pointer_hierarchy.txt"
+printf '3\n4\n[3, 4]\n[3, 4]\n[3, 4]\n3\n4\n3\n4\ntrue\n3\n4\n4\n3\n4\n4\n3\n13\n4\n14\n4\n3\n13\n3\n2\nsquare\n4\n4\nfalse\n4\n33\n3\n33\n44\n4\n44\n3\n4\n13\n24\n' > "$WORK/out_cr_pointer_hierarchy.txt"
 if pointer_hierarchy_port; then
   echo "  compile_pointer_hierarchy: what is written through a pointer is read ($(tr -d '\r' < "$WORK/out_iyi_pointer_hierarchy.txt" | tr '\n' ' '))"
 else
@@ -6782,6 +6782,11 @@ mutate_compiler_source "a local whose address is taken is read as its class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'        t = hierarchy_of(t)\n        @vars[node.name] = t\n' \
   '' \
+  -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a closure reads a local of its def by another name than the pointer to it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    written = typing_def' \
+  '    written = @current_def' \
   -- check_port_fn pointer_hierarchy_port
 mutate_compiler_source "a pointer to a local of a generic class is to that class alone" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

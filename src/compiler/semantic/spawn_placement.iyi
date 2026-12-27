@@ -598,10 +598,14 @@ class SpawnSiteCollector < Visitor
     named = call.named_args
     placement = placement_text(call)
 
-    if targets = @visitor.dispatch_targets?(call)
-      if targets.size > 1
-        return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "hosted classifies only a call with one target def", site)
-      end
+    # Placed as it is written: what it asks for (`unit: :new`) crosses the boundary all the same.
+    several = (targets = @visitor.dispatch_targets?(call)) && targets.size > 1
+    member = ""
+    if several && targets && (group = targets.find { |target| group_type?(target.receiver) })
+      member = on_union(call, group.receiver)
+    end
+    if several && (named.nil? || named.empty?)
+      return SpawnVerdict.new(SpawnTarget::AsWritten, placement, "hosted classifies only a call with one target def", site)
     end
 
     if named && !named.empty?
@@ -611,7 +615,7 @@ class SpawnSiteCollector < Visitor
       if named.first.name == "in"
         proof = spawn_boundary_proof(call, "in")
         if reason = proof.reason
-          return verdict_of(SpawnTarget::Refused, placement, reason, site)
+          return verdict_of(SpawnTarget::Refused, placement, reason + member, site)
         end
         if uncertain = proof.uncertain
           return SpawnVerdict.new(SpawnTarget::Unproven, placement, uncertain, site)
@@ -631,12 +635,12 @@ class SpawnSiteCollector < Visitor
         end
         proof = spawn_boundary_proof(call, "new")
         if reason = proof.reason
-          return verdict_of(SpawnTarget::Refused, placement, reason, site)
+          return verdict_of(SpawnTarget::Refused, placement, reason + member, site)
         end
         if uncertain = proof.uncertain
           return SpawnVerdict.new(SpawnTarget::Unproven, placement, uncertain, site)
         end
-        return SpawnVerdict.new(SpawnTarget::Pooled, placement, "`unit: :new` asks for a unit of its own", site)
+        return SpawnVerdict.new(several ? SpawnTarget::AsWritten : SpawnTarget::Pooled, placement, "`unit: :new` asks for a unit of its own", site)
       end
       return SpawnVerdict.new(SpawnTarget::Refused, placement, "`unit: #{value}` names no unit: `unit: :same` keeps the task in its spawner's unit, and `unit: :new` runs it in a unit of its own; or leave it out and let the compiler place the task (SPEC.md III.4.16)", site)
     end
@@ -704,17 +708,6 @@ class SpawnSiteCollector < Visitor
     facts.as(ClosureFacts)
   end
 
-  # The one def a call targets; hosted checks a boundary only where `target_defs.size == 1`.
-  def single_target(call : Call) : Def?
-    if target = @visitor.target_def?(call)
-      return target
-    end
-    if targets = @visitor.dispatch_targets?(call)
-      return targets.first.definition if targets.size == 1
-    end
-    nil
-  end
-
   # `u` of `spawn(in: u)`, as the call wrote its `Unit`.
   def unit_into(call : Call) : String
     into = "u"
@@ -733,7 +726,17 @@ class SpawnSiteCollector < Visitor
   # Hosted check_unit_answer (cleanup_transformer.cr:1136): what a task of a `Unit` answers leaves the unit while the unit
   # lives on, as what `Mutex#get` answers leaves the lock: it must be Share.
   def unit_answer_proof(call : Call) : ShareProof
-    task = @visitor.type_of?(call)
+    if (targets = @visitor.dispatch_targets?(call)) && targets.size > 1
+      targets.each do |target|
+        proof = task_answer_proof(call, target.return_type)
+        return proof if proof.reason || proof.uncertain
+      end
+      return ShareProof.new(nil, nil)
+    end
+    task_answer_proof(call, @visitor.type_of?(call))
+  end
+
+  private def task_answer_proof(call : Call, task : Type?) : ShareProof
     return ShareProof.new(nil, nil) unless task && task.is_a?(GenericClassInstanceType)
     answer = task.as(GenericClassInstanceType).type_vars["T"]?
     return ShareProof.new(nil, nil) unless answer
@@ -1027,28 +1030,47 @@ class SpawnSiteCollector < Visitor
 
   # Hosted check_share_boundary (cleanup_transformer.cr:873) for a call that is no spawn: what its block, and the
   # arguments it hands to other threads, may name. A call that crosses no boundary is no site.
+  # On a union each member's def may be the one that runs. Hosted asks where there is one alone, and lets a union hand out what a
+  # lock guards.
   def check_boundary(call : Call) : Nil
     return if @analysis.boundaries.has_key?(call)
+    targets = @visitor.dispatch_targets?(call)
+    if targets && targets.size > 1
+      targets.each do |target|
+        check_boundary(call, target.definition, target.receiver, target.return_type, on_union(call, target.receiver)) unless @analysis.boundaries.has_key?(call)
+      end
+    elsif definition = @visitor.target_def?(call) || (targets && !targets.empty? ? targets.first.definition : nil)
+      check_boundary(call, definition, boundary_owner(call, definition), @visitor.type_of?(call), "")
+    end
+    nil
+  end
+
+  # What a refusal says of a call on a union: whose def it is about, and the way out.
+  private def on_union(call : Call, member : Type) : String
+    receiver = (obj = call.obj) ? @visitor.type_of?(obj) : nil
+    return "" if receiver.nil?
+    name = TypeRenderer.type_name(member)
+    way = member.is_a?(MetaclassType) ? "" : ": ask which it is first (`is_a?`), and give each a block of its own"
+    ". The call is on `#{TypeRenderer.type_name(receiver)}`, and this is its `#{name}`#{way}"
+  end
+
+  private def check_boundary(call : Call, definition : Def, owner : Type?, result : Type?, member : String) : Nil
     @share.witness = nil
     @share.reached = nil
-    definition = single_target(call)
-    return if definition.nil?
-    owner = boundary_owner(call, definition.as(Def))
-    thread = thread_start?(definition.as(Def), owner)
+    thread = thread_start?(definition, owner)
     owning = owning_type(owner)
-    crossing = definition.as(Def).share_crossing
-    return unless thread || definition.as(Def).share_annotated || !crossing.nil? || !definition.as(Def).share_elements.nil? || !owning.nil?
-    proof = boundary_proof(call, definition.as(Def), owner, thread, owning)
-    label = share_called(owner, definition.as(Def))
+    return unless thread || definition.share_annotated || !definition.share_crossing.nil? || !definition.share_elements.nil? || !owning.nil?
+    proof = boundary_proof(call, definition, owner, thread, owning, result)
+    label = share_called(owner, definition)
     site = spawn_site(call)
     if reason = proof.reason
-      @analysis.record_boundary(call, verdict_of(SpawnTarget::Refused, label, reason, site))
+      @analysis.record_boundary(call, verdict_of(SpawnTarget::Refused, label, reason + member, site))
     elsif uncertain = proof.uncertain
       @analysis.record_boundary(call, SpawnVerdict.new(SpawnTarget::Unproven, label, uncertain, site))
     end
   end
 
-  def boundary_proof(call : Call, definition : Def, owner : Type?, thread : Bool, owning : Type?) : ShareProof
+  def boundary_proof(call : Call, definition : Def, owner : Type?, thread : Bool, owning : Type?, result : Type?) : ShareProof
     # `Server.serve(..., workers: 1)`: the def runs on the caller's thread alone, and nothing it is given crosses.
     return ShareProof.new(nil, nil) if serial_call?(call, definition)
     proof = crossing_proof(call, definition, owner)
@@ -1079,8 +1101,8 @@ class SpawnSiteCollector < Visitor
     # method that answers the block's value must answer one that is.
     answer : ShareProof? = nil
     unless metaclass
-      if result = @visitor.type_of?(call)
-        proven = @share.share.proof(result.as(Type))
+      if result
+        proven = @share.share.proof(result)
         if why = proven.reason
           answer = ShareProof.new("#{name}##{definition.name} answers `#{TypeRenderer.type_name(result)}`, which is not Share: #{why}; what a block behind the #{name}'s lock answers leaves the lock, and the lock no longer guards it. Answer a Share value - a count, a copy's numbers, a String - or use `lock`, which answers nil (SPEC.md III.4.4)", nil)
         elsif why = proven.uncertain

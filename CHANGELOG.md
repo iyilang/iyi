@@ -4,6 +4,14 @@
 
 ### Changed
 
+- **A call on a union is asked what each member's method crosses.** `lock`
+  on a `Mutex | Open` runs its block behind the lock when the value is the
+  `Mutex`, and `spawn(unit: :new)` on a union with a task group runs it on
+  another thread, but neither was checked: the block could hand out the list
+  the lock guards, or write one two threads share. The self-hosted compiler
+  now refuses both as it does without the union, and names the member it is
+  about: ask which it is first (`is_a?`), and give each a block of its own.
+  The hosted compiler builds them.
 - **A proc whose result is a large struct can be held as `-> Nil`.** A proc
   that answers a struct of more than 128 bytes writes it to memory its caller
   gives. Held as a proc of no result, as in an `Array(-> Nil)`, a property or

@@ -1681,3 +1681,160 @@ class Kept
 end
 
 puts Kept.place.nil?
+
+#=== union_lock: port refuses the lock no longer guards it (SPEC.md III.4.4). The call is on `(Open | Std::Mutex::Mutex(Array(Int32)))`, and this is its `Std::Mutex::Mutex(Array(Int32))`: ask which it is first
+class Open
+  def lock(&block : Array(Int32) -> _) : Nil
+    block.call([0])
+    nil
+  end
+end
+
+shared = Mutex.new { [1, 2] }
+taken = [] of Array(Int32)
+either = LIMIT == 10 ? shared : Open.new
+either.lock { |list| taken << list }
+puts taken.first.size
+
+#=== union_lock_second: port refuses the block Mutex#lock runs behind the Mutex's lock captures `taken : Array(Array(Int32))`, which is not Share
+class Open
+  def lock(&block : Array(Int32) -> _) : Nil
+    block.call([0])
+    nil
+  end
+end
+
+SHARED = Mutex.new { [1, 2] }
+
+def pick(open : Bool) : Open | Mutex(Array(Int32))
+  return Open.new if open
+  SHARED
+end
+
+taken = [] of Array(Int32)
+pick(false).lock { |list| taken << list }
+puts taken.first.size
+
+#=== union_answer: port refuses Mutex#get answers `(Array(Int32) | Cancelled)`, which is not Share
+class Open
+  def get(&block : Array(Int32) -> T) : Int32 forall T
+    block.call([0])
+    0
+  end
+end
+
+shared = Mutex.new { [1, 2] }
+either = LIMIT == 10 ? shared : Open.new
+puts either.get { |list| list }.is_a?(Array(Int32))
+
+#=== union_fine: builds
+class Open
+  def lock(&block : Array(Int32) -> _) : Nil
+    block.call([0])
+    nil
+  end
+
+  def get(&block : Array(Int32) -> T) : Array(Int32) forall T
+    block.call([0])
+    [7, 8, 9]
+  end
+end
+
+shared = Mutex.new { [1, 2] }
+either = LIMIT == 10 ? shared : Open.new
+either.lock { |list| list << 3 }
+puts either.get { |list| list.size }.inspect
+
+#=== union_new: port refuses is assigned in `append` (SPEC.md III.4.4). The call is on `(IyiGroup | Line)`, and this is its `IyiGroup`: ask which it is first
+class Line
+  def spawn(*, unit : Symbol, &block : -> Nil) : Nil
+    block.call
+  end
+end
+
+total = [0]
+group do |g|
+  spot = LIMIT == 10 ? g : Line.new
+  2.times { spot.spawn(unit: :new) { total[0] = total[0] + 1 } }
+end
+puts total[0]
+
+#=== union_new_share: builds
+class Line
+  def spawn(*, unit : Symbol, &block : -> Nil) : Nil
+    block.call
+  end
+end
+
+f = Frozen.new(1)
+group do |g|
+  spot = LIMIT == 10 ? g : Line.new
+  2.times { spot.spawn(unit: :new) { puts f.n } }
+end
+
+#=== union_unit_answer: port refuses spawn(in: kept) answers `Array(Int32)`, which is not Share
+class Line
+  def spawn(*, in unit : Unit(Array(Int32)), &block : Array(Int32) -> T) : Int32 forall T
+    block.call([0])
+    0
+  end
+end
+
+kept = Unit.new { [1] }
+group do |g|
+  spot = LIMIT == 10 ? g : Line.new
+  spot.spawn(in: kept) { |list| list }
+end
+
+#=== union_shared_def: port refuses the block Wide#each_part keeps, which may run on other threads captures `seen : Array(Int32)`, which is not Share
+class Quiet
+  def each_part(&block : Int32 -> Nil) : Nil
+    block.call(1)
+  end
+end
+
+class Wide
+  @[Share]
+  def each_part(&block : Int32 -> Nil) : Nil
+    IyiThread.start { block.call(1) }.join
+  end
+end
+
+seen = [] of Int32
+either = LIMIT == 10 ? Wide.new : Quiet.new
+either.each_part { |n| seen << n }
+puts seen.size
+
+#=== union_thread: port refuses the block IyiThread.start runs on another thread captures `seen : Array(Int32)`, which is not Share
+class Here
+  def self.start(&block : -> Nil) : Here
+    block.call
+    new
+  end
+
+  def join : Nil
+  end
+end
+
+seen = [] of Int32
+way = LIMIT == 10 ? IyiThread : Here
+way.start { seen << 1 }.join
+puts seen.size
+
+#=== union_asked: builds
+class Open
+  def lock(&block : Array(Int32) -> _) : Nil
+    block.call([0])
+    nil
+  end
+end
+
+shared = Mutex.new { [1, 2] }
+taken = [] of Array(Int32)
+either = LIMIT == 10 ? shared : Open.new
+if either.is_a?(Open)
+  either.lock { |list| taken << list }
+else
+  either.lock { |list| list << 3 }
+end
+puts taken.size

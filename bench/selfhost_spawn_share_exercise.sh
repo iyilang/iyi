@@ -629,8 +629,8 @@ check_boundary_mutation() {
   return 0
 }
 prove_mutation "an owning type's block asks nothing" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    return unless thread || definition.as(Def).share_annotated || !crossing.nil? || !definition.as(Def).share_elements.nil? || !owning.nil?' \
-  '    return unless thread || definition.as(Def).share_annotated || !crossing.nil? || !definition.as(Def).share_elements.nil?' -- \
+  '    return unless thread || definition.share_annotated || !definition.share_crossing.nil? || !definition.share_elements.nil? || !owning.nil?' \
+  '    return unless thread || definition.share_annotated || !definition.share_crossing.nil? || !definition.share_elements.nil?' -- \
   check_boundary_mutation m-owning lock_box_capture get_answer_box mutex_new_array lock_const_array unit_new_box lock_self_ivar || exit 1
 prove_mutation 'IyiThread.start is no boundary' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    return false unless definition.name == "start" && owner.is_a?(MetaclassType)' '    return false unless owner.is_a?(MetaclassType) && definition.name == "never"' -- \
@@ -722,6 +722,20 @@ prove_mutation 'every constant may be made by a task' "$REPO/src/compiler/semant
 prove_mutation 'a block may run before the statement that makes it' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '    start = order.start_from(made_at(block_def, order))' '    start = order.start_from(0)' -- \
   check_boundary_mutation m-block-earlier new_constant_between || exit 1
+prove_mutation 'a call on a union crosses no boundary' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '      targets.each do |target|
+        check_boundary(' '      targets[0, 0].each do |target|
+        check_boundary(' -- \
+  check_boundary_mutation m-union union_lock union_lock_second union_answer union_shared_def union_thread || exit 1
+prove_mutation 'a spawn on a union is placed as it is written, whatever it names' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    if several && (named.nil? || named.empty?)' '    if several' -- \
+  check_boundary_mutation m-union-spawn union_new union_unit_answer || exit 1
+prove_mutation "a member's def answers what the call on the union does" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  'target.receiver, target.return_type, on_union' 'target.receiver, @visitor.type_of?(call), on_union' -- \
+  check_boundary_mutation m-union-answer union_fine || exit 1
+prove_mutation 'a task of a union answers what the call does' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        proof = task_answer_proof(call, target.return_type)' '        proof = task_answer_proof(call, @visitor.type_of?(call))' -- \
+  check_boundary_mutation m-union-task union_unit_answer || exit 1
 prove_mutation "a Unit's subclass is a Unit" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      return owner if owner.reason || owner.uncertain' '      nil' -- \
   check_boundary_mutation m-unit-subclass in_unit_subclass || exit 1

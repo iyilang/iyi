@@ -214,6 +214,16 @@ mutation 'isel: the registers an asm writes count as scratch registers for its o
   'fix_gprs = free_gprs > @desc.regs.scratch_gprs.to_a.size # asm-fixed-when-over-scratch' release asm_generated_10
 mutation 'isel: a narrow asm input keeps its sign in the bits above it' "$ISEL" \
   '      src = zext(src, arg.type) if arg.type.int? && arg.type.bits > 1 && arg.type.bits < 64 # asm-zero-above' '' default asm_live
+# A Windows function keeps its frame record, so rsp is aligned there without the rule.
+[ "$HOST_OS" = windows ] || mutation 'isel: an asm with alignstack finds rsp as the function leaves it' "$ISEL" \
+  '    keep_frame_record if aux.align_stack' '' default,release asm_live
+[ "$HOST_ARCH" != arm64 ] || mutation 'an operand beside x16 is reloaded from a far slot, whose address is formed in x16' src/compiler/native/aarch64/isel.iyi \
+  '    in_x16 = taken.includes?(16)' '    in_x16 = false' default,release asm_live
+[ "$HOST_ARCH" != arm64 ] || mutation 'the input in x16 is staged before the others are read from their slots' src/compiler/native/aarch64/isel.iyi \
+  $'      emit(m) unless m.defs[0].reg == 16 && m.defs[0].kind == OperandKind::Physical\n    end\n    pre.each do |m|\n      emit(m) if m.defs[0].reg == 16 && m.defs[0].kind == OperandKind::Physical # asm-x16-last' \
+  '      emit(m)' default,release asm_live
+[ "$HOST_ARCH" != arm64 ] || mutation 'an unsigned constant of an asm is written without the sign its bits have' src/compiler/native/aarch64/isel.iyi \
+  '(v.as(Inst).aux_int << above) >> above # asm-signed-constant' 'v.as(Inst).aux_int' default asm_live
 X86_PRESSURE=1 mutation 'regalloc: a spilled float goes into a register an asm names through a scratch register that holds another' "$RA" \
   '    if copy && inst.fp && fprs.all? { |r| (blocked & (1_u64 << r)) != 0_u64 }' '    if false' release asm_live
 X86_PRESSURE=1 mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \

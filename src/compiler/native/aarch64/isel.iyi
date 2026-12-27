@@ -2973,11 +2973,14 @@ class Isel
     d
   end
 
-  # The value of an integer constant, or nil.
+  # The value of an integer constant with its sign, which LLVM writes for a type without one too, or nil.
   def asm_constant(v : Value) : Int64?
     return nil unless v.is_a?(Inst) && v.type.int? && v.type.bits <= 64
-    return v.as(Inst).aux_int if v.as(Inst).op == Op::ConstInt
-    v.as(Inst).op == Op::ConstZero ? 0_i64 : nil
+    return 0_i64 if v.as(Inst).op == Op::ConstZero
+    return nil unless v.as(Inst).op == Op::ConstInt
+    return v.as(Inst).aux_int & 1_i64 if v.type.bits == 1
+    above = 64 - v.type.bits
+    (v.as(Inst).aux_int << above) >> above # asm-signed-constant
   end
 
   # `v`, a value of type `t`, in a register of the file `fp` names, or a value of that file as one of type `t`.
@@ -3105,6 +3108,7 @@ class Isel
         free_gprs = free_gprs + 1
       end
     end
+    in_x16 = taken.includes?(16)
     marked = [] of Int32
     clobbers.each do |item|
       name = parse_clobber(item)
@@ -3120,8 +3124,10 @@ class Isel
       note_callee_saved(reg) unless @mf.naked
     end
     regs = @desc.regs
-    fix_gprs = free_gprs > regs.scratch_gprs.to_a.count { |r| !taken.includes?(r) } # asm-fixed-when-over-scratch
-    fix_fprs = free_fprs > regs.scratch_fprs.to_a.count { |r| !taken.includes?(r) }
+    # The encoder forms the address of a far stack slot in x16. While x16 holds an operand nothing may be reloaded or
+    # spilled: every other operand has a fixed register too, x16 is written last and read first.
+    fix_gprs = in_x16 || free_gprs > regs.scratch_gprs.to_a.count { |r| !taken.includes?(r) } # asm-fixed-when-over-scratch
+    fix_fprs = in_x16 || free_fprs > regs.scratch_fprs.to_a.count { |r| !taken.includes?(r) }
     gpr_pool = regs.caller_gprs.to_a + regs.scratch_gprs.to_a + regs.callee_gprs.to_a
     fpr_pool = regs.caller_fprs.to_a + regs.scratch_fprs.to_a + regs.callee_fprs.to_a
     k = 0
@@ -3231,7 +3237,10 @@ class Isel
       end
     end
     pre.each do |m|
-      emit(m)
+      emit(m) unless m.defs[0].reg == 16 && m.defs[0].kind == OperandKind::Physical
+    end
+    pre.each do |m|
+      emit(m) if m.defs[0].reg == 16 && m.defs[0].kind == OperandKind::Physical # asm-x16-last
     end
     body = mop(MOp::InlineAsm)
     body.asm = AsmBody.new(aux.template, outs.size, uses.size, @syms, @darwin, texts, bits)
@@ -3242,8 +3251,18 @@ class Isel
       body.uses << u
     end
     emit(body)
+    if out_phys.includes?(16)
+      # Out of x16 before a slot's address is formed there.
+      through = asm_fixed_register(regs.scratch_gprs.to_a, out_phys)
+      if through < 0
+        fail("the asm call has an output in x16 and in every register it could be copied through")
+        return
+      end
+      emit(asm_copy(pop(through), pop(16), false))
+      emit(asm_copy(vop(out_regs[out_phys.index(16).as(Int32)]), pop(through), false))
+    end
     post.each do |m|
-      emit(m)
+      emit(m) unless m.uses[0].reg == 16
     end
     k = 0
     while k < out_regs.size

@@ -2,7 +2,8 @@ module compiler/native/aarch64/asm
 
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/asm/constraints::{expand_template, without_comments, ConstraintError, digits?}
-import compiler/native/aarch64/asm_operand::{A64Operand, A64Kind, a64_operand, a64_integer, split_operands}
+import compiler/native/asm/rows::{negated}
+import compiler/native/aarch64/asm_operand::{A64Operand, A64Kind, a64_operand, split_operands}
 import compiler/native/aarch64/asm_general::{general_word, a64_condition}
 import compiler/native/aarch64/asm_vector::{vector_word}
 
@@ -385,10 +386,10 @@ end
 # What `${N:letter}` writes for an operand whose plain text is `text`, or nil
 # where LLVM refuses the letter: w and x are a general register's names at 32
 # and 64 bits, b, h, s, d and q a floating-point register's, and `a` the memory
-# a general register addresses.
+# a general register addresses. A constant is itself behind each of them, but the
+# zero register for a 0 behind w and x, and its negative behind n.
 pub def a64_modified(text : String, letter : UInt8) : String?
   c = letter.to_i32
-  return nil if text.bytesize < 2
   number = text[1, text.bytesize - 1]
   if text.starts_with?("x")
     return "w#{number}" if c == 119
@@ -404,5 +405,7 @@ pub def a64_modified(text : String, letter : UInt8) : String?
     return "q#{number}" if c == 113
     return nil
   end
-  c == 99 ? text : nil
+  return c == 119 ? "wzr" : "xzr" if text == "0" && (c == 119 || c == 120) # asm-zero-constant
+  return negated(text) if c == 110
+  c == 97 || c == 98 || c == 99 || c == 100 || c == 104 || c == 113 || c == 115 || c == 119 || c == 120 ? text : nil
 end

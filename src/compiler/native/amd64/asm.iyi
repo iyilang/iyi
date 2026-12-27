@@ -26,6 +26,7 @@ import compiler/native/amd64/encode::{XForm, XMem, XWriter, emit_modrm, mem_base
 import compiler/native/obj/object::{Reloc}
 import compiler/native/amd64/asm_table::{AttRow, att_row, att_fused, att_compare, att_plain}
 import compiler/native/asm/constraints::{expand_template, without_comments, ConstraintError}
+import compiler/native/asm/rows::{asm_integer, negated}
 
 # A rel32 field that names a symbol: the byte offset of the field in the encoding and the relocation's addend. `branch`
 # says the field is a call's or a jump's; otherwise it is the displacement of a rip-relative memory operand.
@@ -118,6 +119,11 @@ def vector_register(prefix : String, name : String) : Int32
   32 + n
 end
 
+# Whether `name` is the second byte of a register, which no operand can be here: a value is moved into a whole register.
+pub def att_high_byte?(name : String) : Bool
+  high8_names.includes?(name)
+end
+
 # The register an asm constraint or clobber names, by any of its names (`rax`, `eax`, `ax`, `al`, `ah`, `xmm0`, `ymm0`): a
 # general register or 32 + n for a vector register, or -1.
 pub def att_any_register(name : String) : Int32
@@ -148,9 +154,17 @@ end
 
 # What `${N:letter}` writes for an operand whose plain text is `text`, or nil where LLVM refuses the letter: b, h, w, k and
 # q are the register's names at 8, 8 (its second byte), 16, 32 and 64 bits, x and t a vector register's at 128 and 256,
-# `a` the memory the register addresses, and `P` the plain text.
+# `a` the memory the register addresses, and `P` the plain text. A constant is `$5` behind a letter of a size, 5 behind
+# `a`, `c` and `P`, and -5 behind `n`.
 pub def att_modified(text : String, letter : UInt8) : String?
   c = letter.to_i32
+  if text.starts_with?("$")
+    number = text[1, text.bytesize - 1]
+    return text if c == 98 || c == 104 || c == 119 || c == 107 || c == 113 || c == 120 || c == 116 # asm-sized-constant
+    return number if c == 97 || c == 99 || c == 80
+    return negated(number) if c == 110
+    return nil
+  end
   return text if c == 80
   return nil unless text.bytesize > 1 && text.byte_at(0).to_i32 == 37
   reg = att_any_register(text[1, text.bytesize - 1])
@@ -228,48 +242,6 @@ def all_digits?(text : String) : Bool
     k = k + 1
   end
   true
-end
-
-# A decimal or 0x hexadecimal integer with an optional sign, or nil: also for one that does not fit 64 bits (16
-# hexadecimal digits, or a decimal value over the largest signed one).
-def att_integer(text : String) : Int64?
-  return nil if text.bytesize == 0
-  k = 0
-  negative = false
-  if text.byte_at(0).to_i32 == 45
-    negative = true
-    k = 1
-  end
-  hex = false
-  if k + 1 < text.bytesize && text.byte_at(k).to_i32 == 48 && (text.byte_at(k + 1).to_i32 == 120 || text.byte_at(k + 1).to_i32 == 88)
-    hex = true
-    k = k + 2
-  end
-  return nil if k >= text.bytesize
-  return nil if hex && text.bytesize - k > 16
-  value = 0_i64
-  while k < text.bytesize
-    b = text.byte_at(k).to_i32
-    digit = -1
-    if b >= 48 && b <= 57
-      digit = b - 48
-    elsif hex && b >= 97 && b <= 102
-      digit = b - 87
-    elsif hex && b >= 65 && b <= 70
-      digit = b - 55
-    end
-    return nil if digit < 0
-    if hex
-      value = value.unsafe_shl(4_i64) | digit.to_i64
-    else
-      return nil if value > (9223372036854775807_i64 - digit.to_i64) // 10_i64
-      value = value * 10_i64 + digit.to_i64
-    end
-    k = k + 1
-  end
-  return value unless negative
-  return nil if value == (1_i64 << 63)
-  0_i64 - value
 end
 
 # One operand of a statement. `kind` is one of the constants below; `reg` is the register of a register operand (or of
@@ -372,7 +344,7 @@ def memory_operand(text : String, segment : Int32, star : Bool) : AttOperand
   kind = star ? 6 : 4
   open = text.index('(')
   if open.nil?
-    at = att_integer(text)
+    at = asm_integer(text)
     return bad_operand if at.nil? || !fits_simm32?(at.as(Int64))
     return AttOperand.new(kind, -1, 0, false, 0_i64, mem_abs(segment, at.as(Int64)), "")
   end
@@ -399,11 +371,11 @@ def memory_operand(text : String, segment : Int32, star : Bool) : AttOperand
       symbol = ""
       disp = before
     end
-    at = att_integer(disp)
+    at = asm_integer(disp)
     return bad_operand if at.nil? || !fits_simm32?(at.as(Int64))
     return AttOperand.new(kind, -1, 0, false, 0_i64, mem_rip(at.as(Int64)), symbol)
   end
-  at = before.bytesize == 0 ? 0_i64 : att_integer(before)
+  at = before.bytesize == 0 ? 0_i64 : asm_integer(before)
   return bad_operand if at.nil? || !fits_simm32?(at.as(Int64))
   base = -1
   if parts[0].bytesize > 0
@@ -416,7 +388,7 @@ def memory_operand(text : String, segment : Int32, star : Bool) : AttOperand
     index = parts[1].bytesize > 1 && parts[1].byte_at(0).to_i32 == 37 ? index_of(gpr64_names, parts[1][1, parts[1].bytesize - 1]) : -1
     return bad_operand if index < 0 || index == 4
     if parts.size == 3
-      factor = att_integer(parts[2])
+      factor = asm_integer(parts[2])
       return bad_operand if factor.nil? || !(factor == 1_i64 || factor == 2_i64 || factor == 4_i64 || factor == 8_i64)
       scale = factor.as(Int64).to_i32
     end
@@ -431,7 +403,7 @@ def att_operand(whole : String) : AttOperand
   return bad_operand if text.bytesize == 0
   first = text.byte_at(0).to_i32
   if first == 36
-    value = att_integer(trimmed(text[1, text.bytesize - 1]))
+    value = asm_integer(trimmed(text[1, text.bytesize - 1]))
     return bad_operand if value.nil?
     return AttOperand.new(3, -1, 0, false, value.as(Int64), no_memory, "")
   end
@@ -1228,7 +1200,7 @@ def data_statement(enc : AsmEncoding, mnemonic : String, texts : Array(String)) 
   count = 8 if mnemonic == ".quad" || mnemonic == ".8byte"
   return false if count == 0 || texts.size == 0
   texts.each do |t|
-    value = att_integer(t)
+    value = asm_integer(t)
     return false if value.nil?
     v = value.as(Int64)
     return false if count < 8 && (v < 0_i64 - (1_i64 << (count * 8 - 1)) || v >= (1_i64 << (count * 8)))

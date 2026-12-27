@@ -122,6 +122,37 @@ import std/static_array
     end
     sum
   end
+
+  # A constant behind each letter: a size's leave it as it is, `c` takes the `$` away and `n` turns the sign.
+  @[NoInline]
+  def constants(n : Int64) : Nil
+    three = 3_i64
+    a = 0_i64
+    asm("movb ${1:b}, ${0:b}; addb ${1:b}, ${0:b}; movzbl ${0:b}, ${0:k}; addl ${1:k}, ${0:k}; addq ${1:q}, $0" : "=&r"(a) : "ri"(three) : "cc")
+    b = 0_i64
+    asm("leaq ${2:c}($1), $0; leaq ${3:n}($0), $0; leaq ${4:n}($0), $0; leaq ${2:P}($0), $0" : "=&r"(b) : "r"(n), "i"(16), "i"(1000), "i"(-3))
+    c = 0_i64
+    asm("movq $1, $0; addq $2, $0; addq $3, $0" : "=&r"(c) : "i"(200_u8), "i"(4294967295_u32), "i"(true) : "cc")
+    d = 0_i64
+    asm("movq $$010, $0; addq $$0b11, $0; leaq 0100($0), $0" : "=&r"(d) :: "cc")
+    puts "#{a} #{b} #{c} #{d}"
+  end
+
+  # `alignstack`: rsp is a multiple of 16 at the statement, in functions that call nothing and keep any number of registers.
+  @[NoInline]
+  def aligned(a : Int64) : Int64
+    rest = 0_i64
+    asm("movq %rsp, $0; andq $$15, $0" : "=r"(rest) :: "cc" : "volatile", "alignstack")
+    rest &+ a
+  end
+
+  @[NoInline]
+  def aligned_saves(a : Int64, b : Int64) : Int64
+    rest = 0_i64
+    c = a ^ b
+    asm("movq %rsp, $0; andq $$15, $0" : "=r"(rest) :: "rbx", "r12", "cc" : "volatile", "alignstack")
+    rest &+ a &* 3_i64 &+ b &+ c
+  end
 {% else %}
   @[NoInline]
   def scribble(a : Int64, b : Int64, x : Float64, y : Float64) : Nil
@@ -230,6 +261,70 @@ import std/static_array
     end
     sum
   end
+
+  # A constant behind each letter: a size's leave it as it is, `n` turns the sign and w and x write a 0 as the zero register.
+  @[NoInline]
+  def constants(n : Int64) : Nil
+    three = 3_i64
+    a = 0_i64
+    asm("mov ${0:w}, ${1:w}\nadd ${0:w}, ${0:w}, ${1:w}\nadd $0, $0, ${1:x}" : "=&r"(a) : "ri"(three))
+    b = 0_i64
+    asm("add $0, $1, #${2:c}\nsub $0, $0, #1000\nadd $0, $0, #${3:n}\nadd $0, $0, ${4:x}" : "=&r"(b) : "r"(n), "i"(16), "i"(-3), "i"(0))
+    c = 0_i64
+    asm("mov $0, #$1\nadd $0, $0, $2\nadd $0, $0, $3" : "=&r"(c) : "i"(200_u8), "i"(-1_i8), "i"(true))
+    d = 0_i64
+    asm("mov $0, #010\nadd $0, $0, #0b11\nadd $0, $0, #0100" : "=&r"(d))
+    puts "#{a} #{b} #{c} #{d}"
+  end
+
+  @[NoInline]
+  def aligned(a : Int64) : Int64
+    rest = 0_i64
+    asm("mov $0, sp\nand $0, $0, #15" : "=r"(rest) ::: "volatile", "alignstack")
+    rest &+ a
+  end
+
+  @[NoInline]
+  def aligned_saves(a : Int64, b : Int64) : Int64
+    rest = 0_i64
+    c = a ^ b
+    asm("mov $0, sp\nand $0, $0, #15" : "=r"(rest) :: "x19", "x20" : "volatile", "alignstack")
+    rest &+ a &* 3_i64 &+ b &+ c
+  end
+
+  @[NoInline]
+  def fill(bytes : Pointer(UInt8), n : Int32) : Nil
+    k = 0
+    while k < n
+      bytes[k] = 1_u8
+      k = k + 1
+    end
+  end
+
+  # Operands in x16 while the values wait in slots over 32 KB from sp, whose addresses are formed in x16.
+  @[NoInline]
+  def far_slots(a : Int64, b : Int64) : Int64
+    space = uninitialized StaticArray(UInt8, 70000)
+    fill(space.to_unsafe, 70000)
+    c = a &* 3_i64 ^ b
+    d = a &* 5_i64 ^ b
+    e = a &* 7_i64 ^ b
+    x = 0_i64
+    y = 0_i64
+    z = 0_i64
+    asm("add $0, $3, $4\nadd $0, $0, $5\nadd $0, $0, $6, lsl #1\nmov $1, x16\nmov $2, #9" : "=&{x0}"(x), "=&r"(y), "={x16}"(z)
+                                                                                          : "{x16}"(c), "{x1}"(d), "{x2}"(e), "r"(b)
+                                                                                          : "x3", "x4", "x5", "x6", "x7", "x8", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "memory" : "volatile")
+    asm("nop" ::: "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x19", "x20",
+                  "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28" : "volatile")
+    s = x &* 31_i64 &+ y
+    s = s &* 31_i64 &+ z
+    s = s &* 31_i64 &+ c
+    s = s &* 31_i64 &+ d
+    s = s &* 31_i64 &+ e
+    s = s &* 31_i64 &+ a
+    s &* 31_i64 &+ b &+ space[69999].to_i64
+  end
 {% end %}
 
 scribble(11_i64, -5_i64, 2.5, 8.0)
@@ -240,3 +335,9 @@ widths(100_u8, 9_i16, 12345, 4294967297_i64)
 other_file(1.5, 21_i64, 2.5_f32)
 puts above(3000000000_u32)
 puts turns(5_i64)
+constants(5_i64)
+puts aligned(1_i64)
+puts aligned_saves(3_i64, 4_i64)
+{% unless flag?(:x86_64) %}
+  puts far_slots(5_i64, 9_i64)
+{% end %}

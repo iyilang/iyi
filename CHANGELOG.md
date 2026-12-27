@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **A byte read to be widened is loaded zero-extended on AArch64.**
+  `to_unsafe[i].to_i32` was a sign-extending load, a zero extension and a
+  second sign extension; it is one `ldrb`. A loop of `String#to_i` runs 9%
+  fewer cycles, `strip`, `Int#to_s` and an `Int32`-keyed `Hash` 5 to 7%
+  fewer (self-hosted, `--release`) (@jwaldrip).
 - **A block writes the local an earlier branch set.** `if i == 1; c = "one";
   else; list.each { |s| c = s }; end; puts c` printed nil with the
   self-hosted compiler: the block had a `c` of its own. A name is a local of

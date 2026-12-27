@@ -267,12 +267,12 @@ actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").re
 fast_jobs = set(planner.FAST)
 selfhost_jobs = set(planner.SELFHOST)
 selfhost_plan = selfhost_jobs | {"build", "darwin-build", "docs"}
-port_source_plan = selfhost_plan | {"selfbuilt", "binary"}
+port_source_plan = selfhost_plan | {"selfbuilt"}
 for label, files, expected in [
     ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"],
-     port_source_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | {"binary", "format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A2: the native IR runtime", ["src/compiler/native/rt/builtins.ir"],
-     port_source_plan | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | {"binary"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A3: a self-host gate", ["bench/selfhost_parser_exercise.sh"], selfhost_plan),
     ("A4: the self-host weights", ["bench/selfhost_gates.weights"], selfhost_plan),
     ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan),

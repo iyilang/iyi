@@ -1989,6 +1989,21 @@ class IyiScheduler
     IyiSchedLock.unlock
   end
 
+  # A task is about to wait for a lock *holder* has while the process is
+  # ending. A holder parked at the end of a group that never ends is woken
+  # to let go of it: the exiting task's cleanup waited for that lock as
+  # long as any other task slept, 68 runs of 1,500 of a program whose owner
+  # got to its group's end before the `exit` and not after it.
+  def self.free_holder(holder : UInt64) : Nil
+    IyiSchedLock.lock
+    group = current.group
+    while group.is_a?(IyiGroup)
+      group.wake_owner_locked if group.owner.object_id == holder
+      group = group.owner.group
+    end
+    IyiSchedLock.unlock
+  end
+
   # The groups *fiber* has open are joined without a wait: it runs no code
   # of theirs again.
   def self.leave_groups(fiber : IyiFiber) : Nil
@@ -8129,19 +8144,25 @@ class IyiGroup
     # wrote the variables the tasks of the last one were still reading.
     return if @left_open
     me = IyiScheduler.current
-    # The exiting task counts as live to the end, so this owner is past
-    # going on. What it holds - a lock round the group - is let go, which a
-    # cleanup of the exiting task may be waiting for, and nothing is
-    # cancelled, that task least of all.
-    if @unending
-      IyiScheduler.leave_groups(me)
-      IyiScheduler.drain_defers(me)
-    end
+    let_go = false
     # The count and the joiner under the scheduler's lock, which a task
     # finishing on another thread takes to count itself out (III.4.13).
     IyiSchedLock.lock
     cancel_children_locked if early && !@unending
     while @live > 0
+      # The exiting task counts as live to the end, so this owner is past
+      # going on. What it holds - a lock round the group - is let go, which
+      # a cleanup of the exiting task may be waiting for, and nothing is
+      # cancelled, that task least of all. Read under the lock: an owner
+      # that parks has not been told, and `free_holder` finds it parked.
+      if @unending && !let_go
+        let_go = true
+        IyiSchedLock.unlock
+        IyiScheduler.leave_groups(me)
+        IyiScheduler.drain_defers(me)
+        IyiSchedLock.lock
+        next
+      end
       @joiner = me
       me.joining = self
       me.state = IyiFiberState::Joining
@@ -8181,6 +8202,15 @@ class IyiGroup
     end
     IyiSchedLock.unlock
     raise "a task panicked: " + owed.panic_message if owed.is_a?(IyiFiber) && !me.panicked
+  end
+
+  # :nodoc: — the owner, parked in this join though the group never ends,
+  # goes on to let go of what it holds (`IyiScheduler.free_holder`).
+  def wake_owner_locked : Nil
+    joiner = @joiner
+    return unless @unending && joiner.is_a?(IyiFiber)
+    @joiner = nil
+    IyiScheduler.ready(joiner)
   end
 
   # :nodoc: — the owner taken out of this join by a deadlock

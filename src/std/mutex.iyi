@@ -426,6 +426,7 @@ pub class Mutex(T)
           next unless @word.compare_and_set(HELD, CONTENDED)[1]
           seen = CONTENDED
         end
+        IyiScheduler.free_holder(Mutex.relaxed_get(pointerof(@holder))) if IyiScheduler.exiting?
         if Mutex.alone?
           @starving.sub(1_u64) if starving
           raise "Mutex: deadlock: the task holding this lock is parked on this thread, and nothing left on this thread can wake it"

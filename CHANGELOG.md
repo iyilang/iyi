@@ -13,6 +13,14 @@
   exiting task, whose group cannot end any more, lets go of what it holds and
   runs nothing after it. A group a cleanup opens after `exit` waits for its
   tasks, so what it saves is saved.
+- **An `exit` whose cleanup wants a lock its group's owner holds ends the
+  program.** `defer LOCK.lock { ... }; exit 5` in a task of a group opened
+  inside a `LOCK.lock` block waited for as long as any other task slept, and
+  ended in a "deadlock" panic when none did, where the owner had reached the
+  end of its group before the `exit`. The owner lets go of the lock now, its
+  own cleanups run, and nothing after them. A cleanup that waits for anything
+  else such an owner would have done, a value it would have sent on a channel,
+  waits as before.
 - **A block writes the local an earlier branch set.** `if i == 1; c = "one";
   else; list.each { |s| c = s }; end; puts c` printed nil with the
   self-hosted compiler: the block had a `c` of its own. A name is a local of

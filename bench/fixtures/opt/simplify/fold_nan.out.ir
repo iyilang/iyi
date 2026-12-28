@@ -1,0 +1,20 @@
+; iyi-ir 1
+source_filename = "fold_nan"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal double @zero_by_zero() {
+entry:
+  ret double 0x7ff8000000000000
+}
+define internal double @inf_less_inf() {
+entry:
+  ret double 0x7ff8000000000000
+}
+define internal double @zero_times_inf() {
+entry:
+  ret double 0x7ff8000000000000
+}
+define internal double @a_nan_stays() {
+entry:
+  ret double 0xfff8000000000001
+}

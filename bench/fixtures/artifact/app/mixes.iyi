@@ -131,7 +131,7 @@ pub def class_told : String
 end
 
 # A class method an `included` hook writes and one of the file: they stay in the order they had, and the last one of a signature is
-# the one there is, though the hook runs again.
+# the one there is, though the hook runs again. Its `previous_def` is the file's.
 module Hooked
   macro included
     def self.picked(x : Int32 | String) : String
@@ -156,4 +156,8 @@ end
 
 def self.taken : String
   "file"
+end
+
+def self.taken : String
+  "#{previous_def} again"
 end

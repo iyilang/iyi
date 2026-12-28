@@ -35,8 +35,11 @@ EXE = ".exe" if os.name == "nt" else ""
 
 # KB of 1,000 bytes: (the artifacts, `hello`, `hello` with --release). Each is what the compiler of 6163b46e1f made and a tenth
 # more, which leaves room for an ordinary change and not for the proof's heavier library.
+# An arm64 Linux program's segments start at 64 KiB, so its file grows with its constants, and with its code only a segment at a
+# time: `hello` was 446 and 389 KB there, the heavier library's 464 and 401, and the bounds lie between.
 BOUNDS = {
     "linux-x86_64": (479, 373, 258),
+    "linux-arm64": (479, 455, 395),
     "darwin-arm64": (482, 286, 220),
     "windows-x86_64": (480, 239, 193),
 }
@@ -46,7 +49,7 @@ HEAVIER = 'fill = __iyi_say(room, __iyi_say(room, __iyi_say(room, 0, "iyi: panic
 
 
 def host():
-    machine = {"amd64": "x86_64", "aarch64": "arm64" if sys.platform == "darwin" else "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+    machine = {"amd64": "x86_64", "aarch64": "arm64"}.get(platform.machine().lower(), platform.machine().lower())
     return {"linux": "linux", "darwin": "darwin", "win32": "windows"}[sys.platform] + "-" + machine
 
 

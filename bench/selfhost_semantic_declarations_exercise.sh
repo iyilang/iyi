@@ -985,7 +985,7 @@ if [ "$fixture_bad" -ne 0 ] || [ "$link_oracle_ok" -ne 1 ] || ! grep -qx 'class 
 else
 
 prove_mutation "imported class variables resolve eagerly" "$MUT_SEM" \
-  "if @imported_unit || @defer_class_vars" \
+  "if @imported_unit || @defer_class_vars || (@program.merge_hook.nil? && @program.names_later_type?(node.declared_type, @current_type))" \
   "if @defer_class_vars" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

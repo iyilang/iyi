@@ -839,9 +839,9 @@ end
 IYI
 printf 'module producer\n\nimport kit/lib::*\n\nputs dbl(1)\nputs hours(1)\nputs mixed(1, 2)\n' > "$TRAVEL/int_rule/producer.iyi"
 printf 'module main\n\nimport kit/lib::*\n\nputs dbl(3_000_000_000_i64)\nputs hours(3_000_000_000_i64)\n' > "$TRAVEL/int_rule/main.iyi"
-printf 'module main\n\nimport kit/lib::*\n\nputs mixed(1_i64, 2)\n' > "$TRAVEL/int_rule/mixed.iyi"
+printf 'module main\n\nimport kit/lib::*\n\nputs mixed(1_u32, 2)\n' > "$TRAVEL/int_rule/mixed.iyi"
 printf '6000000000\n10800000000000\n' > "$TRAVEL/int_rule/expected.txt"
-int_rule_mixed="\`Int64 + Int32\`: integer operands of different types"
+int_rule_mixed="\`UInt32 + Int32\`: integer operands of different types"
 (cd "$TRAVEL/int_rule" && "$IYI" build -o src main.iyi && ./src > src.txt) > "$TRAVEL/int_rule/src.log" 2>&1
 (cd "$TRAVEL/int_rule" && "$IYI" build -o mixed_src mixed.iyi) > "$TRAVEL/int_rule/mixed_src.log" 2>&1
 if ! (cd "$TRAVEL/int_rule" && "$IYI" build --emit-iyimod mods -o producer producer.iyi) > "$TRAVEL/int_rule/emit.log" 2>&1; then

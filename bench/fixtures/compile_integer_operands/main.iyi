@@ -1,0 +1,58 @@
+# A right operand whose every value the left's type holds: the answer is of the left's type (SPEC.md, "0.1.0", item 3). The
+# compiler before this one refuses it, so what is printed is written down in the gate.
+import app/lib::*
+import std/int
+
+def show(value) : Nil
+  puts "#{value} #{typeof(value)}"
+end
+
+class Count
+  @all : Int64 = 1_i64
+  @@every : Int64 = 1_i64
+
+  def add(more : Int32, byte : UInt8) : Int64
+    @all += more
+    @@every -= byte
+    @all * more + @@every
+  end
+end
+
+macro squared(x, y)
+  {{x}} + {{y}} * {{y}}
+end
+
+FIXED = 3_000_000_000_i64 // 7_i32
+
+big = 3_000_000_000_i64
+small = -7
+byte = 9_u8
+word = 4_000_000_000_u32
+show(big + small)
+show(big - byte)
+show(big * small)
+show(big // small)
+show(big % small)
+show(big / small)
+show(big &+ small)
+show(big &- word)
+show(big &* small)
+show(big & small)
+show(small | byte)
+show(big ^ word)
+show(word + byte)
+show(300_u16 * byte)
+show(9_i64 * small)
+show(big + 5_i32)
+show(FIXED)
+show(Count.new.add(4, byte))
+show(squared(big, small))
+show(summed(big, small))
+total = 0_i64
+[1, 2, 3].each { |one| total += one }
+show(total)
+left = [1].size == 1 ? big : 2_i32
+show(left + byte)
+right = [1].size == 1 ? small : byte
+show(big + right)
+show((-> { big + small }).call)

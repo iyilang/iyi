@@ -820,6 +820,8 @@ entry:
   %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d1)
   %d2 = call i64 (i64) @widths(i64 -2)
   %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d2)
+  %d3 = call i64 (i64) @widths(i64 1)
+  %pd3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %d3)
   %e1 = call i64 (i64) @consts(i64 5)
   %p11 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %e1)
   %f1 = call i64 (i64) @ripdata(i64 4000)

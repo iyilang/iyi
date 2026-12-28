@@ -4,6 +4,33 @@
 
 ### Changed
 
+- **A closure in a module's file or in a constant's value reads what is written
+  after it, in the self-hosted compiler.** With `word = 1`, a closure that reads
+  `word` and `[1, 2].each { word = "text" }` behind it, the closure printed the
+  text's address as a number when the program's own code captured a local it
+  writes again.
+- **A refused `@[SafeReach]` on a collection a field keeps names the way out, in
+  the self-hosted compiler:** "Give it a copy of its own, `COLOURS.dup`".
+- **A constant can be read by what its own value makes, and `super` given what a
+  branch rules out, in the self-hosted compiler.** `METHODS = [simple, root]`,
+  where `root` makes a proc that makes an object whose `initialize` reads
+  `METHODS`, was refused with "can't infer type of constant"; `super(Down.new(e.x),
+  ui)` in `when Down` with "argument has no analysed type" for a call that
+  passes another event.
+- **`asm` for x86-64 takes `.p2align`, `.balign` and the address of a label of
+  its own, in the self-hosted compiler.** `leaq 2b(%rip), %r11` reads a table the
+  text holds; the boundary counts from where the function starts, up to 16.
+- **A local a macro sets on one path only can be captured, and one name can be
+  a local of two types in the bodies of two classes, in the self-hosted
+  compiler.** `a = 4 if k == 1` and a proc that reads `a`, both in a macro, and
+  `rows = [1, 2]` captured in one class's body with `rows = "none"` in another's
+  were refused.
+- **`Int128` with an unsigned right operand in `+` and `-` answers right, in the
+  self-hosted compiler.** The overflow check looked at 64 bits.
+- **`std/tuple` over a pointer needs no mark of its own, in the self-hosted
+  compiler.** `{place, place}.each { |x| ... }` in a module marked `@[Unsafe]`
+  was refused inside the library's file: "`self[0]` answers `Pointer(UInt8)` ...
+  and `std/tuple` is not marked unsafe".
 - **`1` fits a `Float64?` parameter of a def with a `forall`, in the self-hosted
   compiler.** `def f(min : Float64? = nil) forall T` refused `f(1)` with "no
   overload matches"; without the `forall` it was taken.
@@ -1059,6 +1086,10 @@
   block that allocates more often than it promised, `bytes:` bounds the bytes
   too, and `count_allocs { ... }` answers both. `iyi test` builds a test that
   imports it with the counters, `-Diyi_count_allocs`; no other program has them.
+- **There is an archive for Linux on arm64**, `iyi-<version>-linux-arm64.tar.gz`,
+  and `install.sh` takes it. Its compiler is one static program that asks for
+  no C library, no C compiler and no LLVM. `make iyi_for target=TRIPLE` builds
+  the compiler another system begins with.
 - **The self-hosted compiler builds for arm64 Linux.** `iyi build --target
   aarch64-linux-gnu` (or `-musl`) writes a static executable from any host,
   with no C tool: threads, tasks across cores, preemption, the collector and
@@ -2837,8 +2868,9 @@
   change: the executable of the compiler's own source and the IR of the
   1,102 fixtures that build are the same as before.
 
-- **Integers of two different types no longer take the left one's type:
-  `2 * big` is an `Int64` when `big` is one (#320).** Arithmetic and bitwise
+- **Integers of two different types take the left one's type only where it
+  holds the right one's: `Int32 + Int64` is refused, and `2 * big` is an
+  `Int64` when `big` is one (#320).** Arithmetic and bitwise
   operators (`+ - * / // % ** &+ &- &* & | ^` and their compound
   assignments) used Crystal's rule, so `2 * big` was an `Int32` that compiled
   and then panicked with "arithmetic overflow" while `big * 2` was fine. In
@@ -2849,24 +2881,29 @@
   `60 * 60 * secs`, `24 * 60 * 60 * n` and `(2) * secs` take the type of
   `secs` or `n`, folded in it at compile time, so a step past it is refused
   naming the value ("`200 * 2` is 400, which doesn't fit in an UInt8"), and
-  `60 * 60` alone stays an `Int32`. Two typed operands of different types, a
-  suffixed literal included (`9_i64 * rounds`), are a compile error that
-  names both conversions, a suffixed literal's as another suffix (`9_i32 *
-  rounds`), a tree's by suffixing its literals (`2_i64 ** 40 * x`). A tree
+  `60 * 60` alone stays an `Int32`. Of two typed operands, a suffixed literal
+  included (`9_i64 * rounds`), the left's type is the answer's as before where
+  it holds every value of the right's: `Int64 + Int32`, `Int32 | UInt8`,
+  `Int64 * UInt32`. Any other pair (`Int32 + Int64`, `UInt32 + Int32`, `Int32 +
+  UInt32`) is a compile error that names both conversions, a suffixed literal's
+  as another suffix (`9_i64 * big` for `9_i32 * big`), a tree's by suffixing its
+  literals (`2_i64 ** 40 * x`), and `iyi fix` writes one: the left operand in
+  the wider type, or, for `total += n`, the right one in the variable's. A tree
   takes the other operand's type even when that type settles later, as a
   recursive call's does (`2 * 1 * g(n - 1)`). A union is checked member by
-  member: a literal right of it fits every integer member, a tree right of it
+  member, each integer one on the right against each on the left: a literal
+  right of it fits every integer member, a tree right of it
   takes its one integer type (`z * (100000 * 100000)` computes in `Int64`), and
   a literal left of it takes its one integer type (`2 * z` with `z : Float64 |
   Int64`) or is refused when it has two. A macro call or `{{ }}` operand is not
-  a literal, even when it expands to one, and is refused as a typed operand. The
+  a literal, even when it expands to one, but a typed operand. The
   rule asks where a body was written, so a body read from an `.iyimod`
   follows it too. Shifts, comparisons, integer-float mixing, `.cr` files and
   `--prelude empty` programs are unchanged. The printer writes a literal back
   the way it was written (`2_i32` keeps its suffix, `3000000000` gains none),
   which is how a body travels in an artifact. Migration: convert one operand
-  where the compiler asks, as its message spells (`total + n.to_i64`); a
-  constant written as a tree of literals needs nothing. The left operand's
+  where the compiler asks, as its message spells (`a.to_i64 + b`), or run
+  `iyi fix`; a constant written as a tree of literals needs nothing. The left operand's
   type used to be the result's, so swapping the operands changed the type;
   the repository needed 70 such lines, and the rule fixed
   `samples/iyi/cores.iyi`'s `collatz_steps` and `std/debug`'s 64-bit DWARF

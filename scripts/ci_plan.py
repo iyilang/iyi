@@ -103,7 +103,7 @@ SELFHOST = ["selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windo
             "selfhost-build-linux", "selfhost-build-windows"]
 
 # The archives, each built by the iyi seed.lock names, and the bare machine one is installed on.
-PACKAGES = ["binary", "darwin-package", "windows-package", "clean-room"]
+PACKAGES = ["binary", "linux-arm64-package", "darwin-package", "windows-package", "clean-room"]
 
 # Selecting the Windows shards used to select the Linux shards through `needs`.
 # Keep that coverage without making Windows wait for the shards, and select

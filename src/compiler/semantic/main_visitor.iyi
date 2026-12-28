@@ -67,7 +67,8 @@ import compiler/semantic/cover::{CallCover}
 import compiler/semantic/call::{CallRecalculation}
 import compiler/semantic/call_error::{CallError, CallFailure}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, ValueHint, VariableTypeHint}
-import compiler/foundation/error_text::{ErrorEdit}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/error_text::{ErrorEdit, ErrorText}
 import compiler/semantic/error_sites::{CallFrame, ErrorSites}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
 import compiler/semantic/lib_call::{LibCall, LibCallArgument, LibCallTarget}
@@ -6653,6 +6654,11 @@ pub class MainVisitor < TypeNodeHost
       elsif c.typing
         # Its own value reads it (hosted cleanup_transformer.cr 499, told at the assignment).
         return refuse(node, "#{node} is not a type, it's a constant") if @generic_name == node.object_id
+        if early = c.early_type || written_const_type(c)
+          c.early_type = early
+          set_type(node, early)
+          return false
+        end
         assigned = @program.const_targets[c.initializer_id]?
         return refuse(node, ErrorSites.at_place((assigned || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
       else
@@ -6686,6 +6692,9 @@ pub class MainVisitor < TypeNodeHost
         @program.current_imports = saved_imports
         @program.current_import_defs = saved_import_defs
         if c_type = child_type(c.value)
+          if (early = c.early_type) && early.object_id != c_type.object_id
+            return refuse(node, ErrorSites.at_place((@program.const_targets[c.initializer_id]? || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
+          end
           set_type(node, c_type)
           # Hosted cleanup_transformer.cr:502: a read constant whose value never comes.
           cleanup_refuse(@program.const_targets[c.initializer_id]? || node, "constant #{c.to_s} has illegal type NoReturn") if c_type.is_a?(NoReturnType)
@@ -6712,6 +6721,80 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, t)
     end
     false
+  end
+
+  # The type of a constant whose value is being typed, told from what is written: a body the value reaches reads it
+  # (`METHODS = [simple, root]`, where the proc `root` makes builds an object whose `initialize` reads METHODS). Hosted types
+  # such a read when the value has its type. Nil where the text does not say it; one that says it wrongly is refused at the end.
+  def written_const_type(c : Const) : Type?
+    saved_imports = @program.current_imports
+    saved_import_defs = @program.current_import_defs
+    enter_file_scope(c.value)
+    found = written_value_type(c.value, c.namespace || @program)
+    @program.current_imports = saved_imports
+    @program.current_import_defs = saved_import_defs
+    found
+  end
+
+  private def written_value_type(node : ASTNode, home : ModuleType) : Type?
+    if known = type_of?(node)
+      return known
+    end
+    case node
+    when NumberLiteral
+      type_from_literal_kind(node.kind)
+    when StringLiteral
+      @program.string_type
+    when BoolLiteral
+      @program.types["Bool"]
+    when Path
+      const = @program.lookup_type_path?(node, home)
+      return nil unless const.is_a?(Const)
+      return nil if const.typing
+      place = const.namespace || @program
+      if written = const.declared_type
+        return @program.lookup_type_node?(written, place)
+      end
+      type_of?(const.value) || written_value_type(const.value, place)
+    when Call
+      return nil if node.block || node.block_arg
+      made = node.obj
+      return written_answer(node, home) if made.nil?
+      # `Pointer(Void*).new(0_u64)`
+      return nil unless made.is_a?(Generic) && node.name == "new"
+      type = @program.lookup_type_node?(made, home)
+      type.is_a?(PointerInstanceType) ? type : nil
+    when ArrayLiteral
+      return nil if node.elements.empty? || node.of || node.name
+      members = [] of Type
+      node.elements.each do |element|
+        member = written_value_type(element, home)
+        return nil if member.nil?
+        members << member
+      end
+      array = @program.types["Array"]
+      array.is_a?(GenericClassType) ? type_node_system(@program).instantiate_generic(array, [@program.type_merge(members)] of Type) : nil
+    else
+      nil
+    end
+  end
+
+  # What every def the call names in *home* is written to answer.
+  private def written_answer(node : Call, home : ModuleType) : Type?
+    named = home.defs[node.name]?
+    return nil if named.nil? || named.empty?
+    answer : Type? = nil
+    named.each do |definition|
+      written = definition.return_type
+      return nil if written.nil? || definition.free_vars
+      type = @program.lookup_type_node?(written, home)
+      return nil if type.nil?
+      type = @program.remove_alias(type) if type.is_a?(AliasType)
+      type = TypeQueries.virtual_type(type)
+      return nil if answer && answer.object_id != type.object_id
+      answer = type
+    end
+    answer
   end
 
   # Hosted visit(Path) (main_visitor.cr 220-230): the value of `NAME : Type = value` is held to the type, a number literal
@@ -15227,11 +15310,11 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Hosted call.cr iyi_check_integer_operands (SPEC.md, "0.1.0", item 3): in an iyi file, integer operands of two
-  # different types have no winner in an arithmetic or bitwise operator. A literal (or a tree of them) takes the other
-  # operand's type, a literal right of a union only has to fit each member, a literal left of a union takes its one
-  # integer type, and two typed operands are refused with the conversion named. Shifts and comparisons are not checked.
-  # False after a refusal.
+  # The integer operand rule (SPEC.md, "0.1.0", item 3): in an iyi file, a typed right operand of an arithmetic or bitwise
+  # operator is of the left's type or of one whose every value the left's holds, and the answer is of the left's; two others
+  # are refused with the conversion named. A literal (or a tree of them) takes the other operand's type, a literal right of
+  # a union only has to fit each member, a literal left of a union takes its one integer type. Shifts and comparisons are
+  # not checked. Hosted (call.cr iyi_check_integer_operands) refuses the smaller right operand too. False after a refusal.
   def integer_operands_agree(node : Call) : Bool
     return true unless integer_rule?(node)
     obj = node.obj.as(ASTNode)
@@ -15262,7 +15345,85 @@ pub class MainVisitor < TypeNodeHost
     if lit = obj_literal
       return adopt_integer_type(node, lit, arg_type)
     end
-    refuse(node, mixed_integer_message(node, obj, obj_type, arg, arg_type))
+    return true if integer_holds?(obj_type, arg_type)
+    message = mixed_integer_message(node, obj, obj_type, arg, arg_type)
+    if ErrorTelling.on? && (edit = integer_edit(node, obj, obj_type, arg, arg_type))
+      message = ErrorSites.at_place(node.name_location, message, node.name.size, nil, edit)
+    end
+    refuse(node, message)
+  end
+
+  # Whether every value of the integer type *held* is one of *type*.
+  def integer_holds?(type : Type, held : Type) : Bool
+    return true if type.object_id == held.object_id
+    bits = NumericAutocast.integer_bits(type)
+    held_bits = NumericAutocast.integer_bits(held)
+    signed = integer_kind(type).signed?
+    signed == integer_kind(held).signed? ? held_bits <= bits : signed && held_bits < bits
+  end
+
+  # What `iyi fix` writes for two operands neither of which it may choose silently: the conversion that loses nothing, the
+  # left operand to the right's wider type; else, and in `a += b`, where the left is a variable that keeps its type, the
+  # right operand to the left's, which panics on a value that does not fit. None for a body several types are made from, where
+  # another instance would need another one, for what a macro wrote and for an operand of several lines.
+  def integer_edit(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : ErrorEdit?
+    return nil if @scope.is_a?(GenericInstanceType)
+    if (enclosing = @current_def) && (enclosing.free_vars || enclosing.args.any? { |written| written.restriction.nil? })
+      return nil
+    end
+    place = node.name_location
+    return nil if place.nil?
+    source = EntrySource.read?(place.filename)
+    return nil if source.nil?
+    lines = source.split('\n')
+    return nil if place.line_number < 1 || place.line_number > lines.size
+    compound = lines[place.line_number - 1][place.column_number - 1 + node.name.size]? == '='
+    widened = !compound && integer_holds?(right, left)
+    widened = false if node.name == "/"
+    operand = widened ? obj : arg
+    start = operand.location
+    finish = operand.end_location
+    return nil if start.nil? || finish.nil? || start.line_number != finish.line_number || start.filename != place.filename
+    return nil if start.line_number < 1 || start.line_number > lines.size
+    size = finish.column_number + 1 - start.column_number
+    return nil if size < 1
+    text = lines[start.line_number - 1][start.column_number - 1, size]
+    if node.name == "/"
+      return ErrorEdit.new(start.line_number, start.column_number, size, (converted_bare?(operand, text) ? text : "(#{text})") + ".to_f")
+    end
+    type = widened ? right : left
+    converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", type)
+    return nil if converted.nil?
+    unless hint_tree?(operand)
+      found = [] of Def
+      collect_candidate_defs(widened ? left : right, "to_#{integer_suffix(type)}", found, Set(String).new)
+      return MainVisitor.import_edit(lines, "std/int") if found.empty?
+    end
+    ErrorEdit.new(start.line_number, start.column_number, size, converted)
+  end
+
+  # `import *path*` written into a file: before its first import, else below its `module` header, else before its first line
+  # of code.
+  def self.import_edit(lines : Array(String), path : String) : ErrorEdit?
+    if index = lines.index { |line| line.starts_with?("import ") }
+      return ErrorEdit.new(index + 1, 1, 1, "import #{path}\ni")
+    end
+    if index = lines.index { |line| line.starts_with?("module ") }
+      header = lines[index].rstrip
+      return ErrorEdit.new(index + 1, header.size, 1, "#{header[header.size - 1]}\n\nimport #{path}")
+    end
+    index = lines.index { |line| !line.strip.empty? && !line.starts_with?('#') }
+    index ? ErrorEdit.new(index + 1, 1, 1, "import #{path}\n\n#{ErrorText.first_chars(lines[index], 1)}") : nil
+  end
+
+  # Whether a call written behind *text*, the source of *operand*, is a call on all of it.
+  def converted_bare?(operand : ASTNode, text : String) : Bool
+    return true if operand.is_a?(Var) || operand.is_a?(InstanceVar) || operand.is_a?(ClassVar) || operand.is_a?(Path)
+    return text.starts_with?('(') if operand.is_a?(Expressions)
+    return false unless operand.is_a?(Call)
+    name = operand.name
+    return true if name == "[]" || name == "[]?"
+    Lexer.ident?(name) && (operand.args.empty? && operand.named_args.nil? && operand.block.nil? || text.ends_with?(')') || text.ends_with?('}'))
   end
 
   # Hosted Call#iyi_integer_rule?: an arithmetic or bitwise operator with one argument, in an iyi file built with
@@ -15546,6 +15707,11 @@ pub class MainVisitor < TypeNodeHost
   def mixed_integer_message(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : String
     left_text = integer_operand_text(obj)
     right_text = integer_operand_text(arg)
+    # `/` answers a float and takes one: no integer on its right builds.
+    if node.name == "/"
+      return "`#{left.full_name} / #{right.full_name}`: integer operands of different types; convert one: `#{left_text} / #{right_text}.to_f`" \
+             "\n\n`/` divides into a float and takes one on its right (SPEC.md, \"0.1.0\", item 3)"
+    end
     to_left : String? = nil
     if converted = integer_converted(arg, right_text, left)
       to_left = "#{left_text} #{node.name} #{converted}"
@@ -15576,7 +15742,7 @@ pub class MainVisitor < TypeNodeHost
         message += ways.empty? ? "; drop the suffix: `#{dropped}`" : ", or drop the suffix: `#{dropped}`"
       end
     end
-    message + "\n\niyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)"
+    message + "\n\nThe answer has the type of the left side, and #{left.full_name} does not hold every value of #{right.full_name} (SPEC.md, \"0.1.0\", item 3)"
   end
 
   # Hosted Call#iyi_converted: a suffixed literal, or a tree of literals, is converted by its suffix (`9_i32`,
@@ -15645,12 +15811,12 @@ pub class MainVisitor < TypeNodeHost
       end
       return refuse(node, "`#{integer_operand_text(obj)} #{node.name} #{arg_type.to_s}`: an integer literal left of a union takes one type, and the union has #{rights.size} integer types (#{rights.map(&.full_name).join(", ")}); " \
                           "whichever it takes, another member meets it as integer operands of different types. Narrow the union to one integer type first\n\n" \
-                          "iyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)")
+                          "iyi does not choose between them (SPEC.md, \"0.1.0\", item 3)")
     end
     return true if lefts.empty?
-    return true unless lefts.any? { |left| rights.any? { |right| left.object_id != right.object_id } }
+    return true unless lefts.any? { |left| rights.any? { |right| !integer_holds?(left, right) } }
     refuse(node, "`#{obj_type.to_s} #{node.name} #{arg_type.to_s}`: integer operands of different types; narrow the union to one integer type first, then convert one where they differ\n\n" \
-                 "iyi does not choose a type for mixed integer arithmetic, and a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)")
+                 "The answer has the type of the left side, which has to hold every value of the right one, and a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)")
   end
 
   def integer_members(type : Type) : Array(Type)
@@ -17350,8 +17516,17 @@ pub class MainVisitor < TypeNodeHost
     true
   end
 
+  # Whether the call stands in code no value reaches and one of its arguments has no type there, as what a test narrowed
+  # away has none: hosted waits for the type, which never comes, and says nothing.
+  private def dead_argument?(node : Call) : Bool
+    return false if @dead_depth == 0
+    named = node.named_args
+    node.args.any? { |arg| child_type(arg).nil? } || !named.nil? && named.any? { |arg| child_type(arg.value).nil? }
+  end
+
   # Hosted super starts at the lexical def owner, but retains the call's dynamic self.
   def visit_super(node : Call) : Bool
+    return false if dead_argument?(node)
     @super_arms = nil
     target_def = super_target_def(node)
     return false if target_def.nil?
@@ -17368,6 +17543,7 @@ pub class MainVisitor < TypeNodeHost
   # candidate, typed with the call's self. Its instance records the typing visitor's typed def as its next
   # (call.cr:1137-1139), which its symbol counts (lower/fun.iyi next_depth).
   def visit_previous_def(node : Call) : Bool
+    return false if dead_argument?(node)
     # Hosted enclosing_def (call.cr:1143-1155). Inside a proc literal or a captured block it is the def the literal is
     # written in, as typed (fun_literal_context): its instance, whose previous is the written def's, and nil for a
     # default-argument expansion. A literal outside any def has the literal's own def, which redefines nothing. The
@@ -19441,7 +19617,7 @@ class ProcWrites < Visitor
 end
 
 # Whether a statement holds a read or an assignment target the closured hints name (MainVisitor#closured_settle_index),
-# in its blocks and proc literals too, not in a nested def or type.
+# in its blocks and proc literals too, and in the body of a type, whose locals are the list's own; not in a nested def.
 class ClosuredHintScan < Visitor
   getter found : Bool = false
   # The lists met.
@@ -19458,7 +19634,7 @@ class ClosuredHintScan < Visitor
 
   def visit_any(node : ASTNode) : Bool
     return false if @found
-    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
       node.as(ProcLiteral).def.body.accept(self)
       return false

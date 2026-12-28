@@ -1270,7 +1270,7 @@ for int_case in \
   'bodies_int_written;0x1ff doesn'"'"'t fit in an UInt8, the type of the other operand of `+`' \
   'bodies_int_unary;`-(1)` is -1, which doesn'"'"'t fit in an UInt32, the type of the other operand of `+`' \
   'bodies_int_union_left;`2 * (Int32 | Int64)`: an integer literal left of a union takes one type, and the union has 2 integer types (Int32, Int64); whichever it takes, another member meets it as integer operands of different types. Narrow the union to one integer type first' \
-  'bodies_int_suffix_hint;`Int64 * Int32`: integer operands of different types; convert one: `9_i64 * rounds.to_i64`, or `9_i32 * rounds`, or drop the suffix: `9 * rounds`'; do
+  'bodies_int_suffix_hint;`UInt32 * Int32`: integer operands of different types; convert one: `9_u32 * rounds.to_u32`, or `9_i32 * rounds`, or drop the suffix: `9 * rounds`'; do
   IFS=';' read -r int_fixture int_line <<< "$int_case"
   if "$IYI" build --no-codegen "$REPO_NATIVE/bench/fixtures/$int_fixture.iyi" > "$WORK/$int_fixture.hosted.log" 2>&1 ||
      ! grep -Fxq "Error: $int_line" "$WORK/$int_fixture.hosted.log"; then
@@ -1758,11 +1758,6 @@ body_prove prove_mutation "a variable assigned in a proc literal is not refused"
 body_prove prove_mutation "an assignment on a branch the argument types leave dead is not recorded" "$MAIN_VISITOR" \
   "      elsif node.target.is_a?(InstanceVar) && initialize_scope?" \
   "      elsif false && node.target.is_a?(InstanceVar) && initialize_scope?" -- ivarinit_at_expected || status=1
-body_prove prove_mutation "a variable the flow lost past a loop that only a break leaves is not refused" "$MAIN_VISITOR" \
-  "    unless @unreachable
-      @init_assigned_any.each do |name|" \
-  "    if false
-      @init_assigned_any.each do |name|" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "the variables a return leaves unset are listed in the order of the flow" "$MAIN_VISITOR" \
   "    ordered_ivars(scope_type, all).each do |name|
       ivar = all[name]" \

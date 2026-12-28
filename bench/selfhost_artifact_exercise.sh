@@ -116,7 +116,7 @@ cd ..
 printf 'scope\nscope, scope in, scope, scopes\n' | diff "$WORK/scoped" - || fail "what a type imports for itself, from source"
 "$PORT" build -o "$WORK/from_source" app/mixed.iyi || fail "the program whose types include modules did not build from source"
 "$WORK/from_source" >"$WORK/mixed"
-printf 'true\nfalse\nworded\nworded [4] true\nlate\nlate late far early kind Int32 early\ntooled 5 tool\ntooled s tool\ncounted 5 lent\nfile 3 hook file\n' | diff "$WORK/mixed" - || fail "the modules an exported type includes, from source"
+printf 'true\nfalse\nworded\nworded [4] true\nlate\nlate late far early kind Int32 early\ntooled 5 tool\ntooled s tool\ncounted 5 lent\nfile 3 hook file again\n' | diff "$WORK/mixed" - || fail "the modules an exported type includes, from source"
 "$PORT" build -o "$WORK/from_source" app/keeps.iyi || fail "the program whose module keeps traits to itself did not build from source"
 "$WORK/from_source" >"$WORK/keeps"
 printf 'saytag!\nx 7 9 saytag!\n3 7 9 saytag!\ninside\n' | diff "$WORK/keeps" - || fail "the traits a module keeps to itself, from source"
@@ -421,6 +421,9 @@ prove "a class method a hook makes again is the one there is" "$SOURCE/artifact/
   -- mixes_alone
 prove "a class method of a module's file stays behind" "$SOURCE/artifact/collect.iyi" \
   '        next if compiler_made?(item) || item.body.is_a?(Primitive)' '        next' \
+  -- mixes_alone
+prove "the def a class method's previous_def calls stays behind" "$SOURCE/artifact/collect.iyi" \
+  '    if item.calls_previous_def? && (earlier = item.previous)' '    if false && (earlier = item.previous)' \
   -- mixes_alone
 prove "what a type includes is read back the last one first" "$SOURCE/artifact/declarations.iyi" \
   '    declaration.includes.reverse_each { |name| line("#{inner}include #{name}") }' '    declaration.includes.each { |name| line("#{inner}include #{name}") }' \

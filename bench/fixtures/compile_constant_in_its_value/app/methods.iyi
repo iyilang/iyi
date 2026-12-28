@@ -1,0 +1,38 @@
+# A constant whose value reaches a body that reads it: the methods of an interface, in each a proc that makes an object whose
+# `initialize` looks at them. What the constant is, its text says.
+@[Unsafe("addresses of functions")]
+module app/methods
+
+class E
+  def initialize(@n : Int32 | String | Nil)
+    puts "zero" if M[0].address == 0_u64
+    @many = Array(Int32).new(M.size)
+  end
+
+  def n : Int32
+    @many.size + 7
+  end
+end
+
+def code(p : Int32 -> Int32) : Void**
+  Pointer(Void*).new(4_u64)
+end
+
+def first : Void**
+  code(->(x : Int32) { E.new(nil).n })
+end
+
+def second : Void**
+  code(->(x : Int32) { E.new("s").n })
+end
+
+def third : Void**
+  code(->(x : Int32) { E.new(x).n })
+end
+
+NONE = Pointer(Void*).new(0_u64)
+M    = [first, second, third, NONE, NONE]
+
+pub def told : String
+  "#{M[1].address} #{E.new(3).n} #{typeof(M)}"
+end

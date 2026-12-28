@@ -339,6 +339,8 @@ fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
 for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
+# The NaN of 0.0 / 0.0 is one constant whatever machine compiles, and a NaN that was there keeps its bits.
+fixture_check simplify fold_nan changed
 fixture_check simplify review_fold_unsigned_equal changed
 fixture_check simplify review_fold_xor_overlap changed
 # An overflow intrinsic of two constants is its result and its flag, at every width and for both signs; one with a
@@ -1890,6 +1892,11 @@ prove_mutation 'DM1: a mask that clears a bit the truncation keeps is dropped' s
   '(kept.as(Int64) & low) != 0_i64 # mask-keeps-all' \
   -- mutation_check DM1 simplify drop_mask_keep || fail 'DM1 was not caught'
 mutation_result DM1
+prove_mutation 'FN1: a NaN a fold makes has its sign set, as x86-64 makes it' src/compiler/ir/opt/fold.iyi \
+  '9221120237041090560_i64, nil, [] of Block, [] of Int64) # fold-nan' \
+  '-2251799813685248_i64, nil, [] of Block, [] of Int64) # fold-nan' \
+  -- mutation_check FN1 simplify fold_nan || fail 'FN1 was not caught'
+mutation_result FN1
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \

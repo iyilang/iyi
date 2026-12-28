@@ -39,8 +39,17 @@ impl Marked for Side
   @@sides : Array(Int32) = [4]
   @@told : String | Nil
 
+  macro next_side(last)
+    ({{ last }}) + 1
+  end
+
+  # The body travels with its caller, and the macro with it.
+  def each_side(& : Int32 -> Nil) : Nil
+    yield next_side(6)
+  end
+
   def sides : String
-    @@sides << 5
+    @@sides << next_side(4)
     was = @@told
     @@told = "told"
     "#{@@sides} #{was.inspect}"

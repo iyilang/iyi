@@ -790,7 +790,7 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
     if zero_variable || g.initializer.nil?
       bss_align = align if align > bss_align # bss-section-alignment
       bss_size = ((bss_size + align - 1_i64) // align) * align
-      size = layout.alloc_size(g.value_type)
+      size = layout.alloc_size(g.value_type) # zero-global-size
       obj.symbols[index].section = 3
       obj.symbols[index].value = bss_size
       obj.symbols[index].size = size

@@ -7779,9 +7779,13 @@ pub class MainVisitor < TypeNodeHost
     # written into the branch's table.
     then_names = needs_type_filters? && node.from_and ? then_vars.keys : [] of String
     left_filters = cond_type_filters
+    through = then_vars
     if needs_type_filters?
       if node.from_and
-        left_filters = unassigned_filters(cond_type_filters, node.then, then_frame, false, through_right(node, node.then, then_frame, then_vars))
+        through = through_right(node, node.then, then_frame, then_vars)
+        # The merge below is written into the branch's table.
+        through = through.dup if through.object_id == then_vars.object_id
+        left_filters = unassigned_filters(cond_type_filters, node.then, then_frame, false, through)
       elsif node.from_or
         left_filters = unassigned_filters(cond_type_filters, node.else, else_frame, true, through_right(node, node.else, else_frame, else_vars))
       end
@@ -7792,9 +7796,13 @@ pub class MainVisitor < TypeNodeHost
     if needs_type_filters?
       if node.from_and
         and_filters = TypeFilters.and_filters(left_filters, then_type_filters)
+        # A name the right side is the first to assign has, where both sides ran, the type that side left it. Hosted takes it to be
+        # truthy there, as `i < 2 && (x = y)` makes it, and reads nil as another type behind `i < 2 && ((x = y).nil? || i == 0)`.
         then_names.each do |name|
-          next if cond_vars.has_key?(name)
-          and_filters = TypeFilters.and_filters(and_filters, TypeFilters.truthy(name))
+          next if cond_vars.has_key?(name) || !(left = through[name]?)
+          assigned = TypeFilters.new
+          assigned.pos[name] = TypeFilterSpec.new("is_a", left)
+          and_filters = TypeFilters.and_filters(and_filters, assigned)
         end
         # One assigned a value with no type is among hosted's then_vars too.
         then_untyped.each_key do |name|

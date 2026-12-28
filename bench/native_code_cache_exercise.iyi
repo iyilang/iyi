@@ -26,7 +26,7 @@ import compiler/ir/inst::{CallConv, DebugLoc, Inst, MemAux, Op}
 import compiler/ir/module::{Module}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
-import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry}
+import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, CodePack}
 import compiler/native/driver::{NativeStream, compile_module, macho_bytes}
 import compiler/native/obj/object::{ObjectFile, ObjFormat}
 import compiler/native/obj/elf::{write_object}
@@ -287,6 +287,9 @@ def damage(path : String, dir : String, step : Int32) : Nil
   over(text, path, pack)
   whole = File.read(pack)
   bytes = whole.bytes
+  # The table lies between the header, whose fourth word is how many slots it has, and the entries.
+  slots = bytes[24].to_i32 | (bytes[25].to_i32 << 8) | (bytes[26].to_i32 << 16)
+  entries = CodePack::HEADER + slots * CodePack::SLOT
   tried = 0
   at = 0
   while at < bytes.size
@@ -294,7 +297,9 @@ def damage(path : String, dir : String, step : Int32) : Nil
       bytes[at] = bytes[at] ^ flip.to_u8
       File.write(pack, String.new(bytes))
       bytes[at] = bytes[at] ^ flip.to_u8
-      fail("byte #{at} of #{bytes.size} changed: another object") unless over(text, path, pack, false)[0] == want
+      made, found = over(text, path, pack, false)
+      fail("byte #{at} of #{bytes.size} changed: another object") unless made == want
+      fail("byte #{at} of the table changed: #{found} functions are taken from the pack") if at >= CodePack::HEADER && at < entries && found > 0
       tried += 1
     end
     File.write(pack, whole[0, at])

@@ -103,6 +103,12 @@ repaired (see Fixed).
 
 - **`exit` in a task whose `defer` waits** lets other tasks run past the end of
   their groups; 0.22.0 has this too.
+- **A method that asks a macro for `@type`, inherited by a class below**: with
+  `Dish`, `Plate < Dish` and `Saucer < Plate`, a `Saucer` called among the others
+  (`[Dish.new, Plate.new, Saucer.new].each { |dish| puts dish.fields }`) can be
+  told `Plate`, so that a method writing the fields leaves out its own; and one
+  that calls `super` as well runs twice for it. 0.22.0 does both. Write the method
+  in `Saucer` too.
 - **A constant whose value calls a method that reads the constant** is refused in
   some forms 0.22.0 takes; the message names the type to write.
 - **A name first written inside a `defer`** and again in a block behind it can be
@@ -158,8 +164,8 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `--debug` keeps the lines in a `--release` module too, and says that a
   module gets no variables and types.
 
-- **`iyi build --debug` describes a program's variables and types without
-  `iyi-hosted`, on Linux, macOS and Windows, and with `--release`
+- **`iyi build --debug` describes a program's variables and types
+  itself, on Linux, macOS and Windows, and with `--release`
   (self-hosted compiler).** A debugger shows arguments, locals, constants and
   class variables with their types, and what a closure captured. Each block
   has names of its own, a union says which of its members it holds, and a
@@ -543,11 +549,86 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `self` (`self.helper`) no longer counts as capturing it, so a plain spawn
   it holds runs in parallel as on hosted. Fixture: `shareboundary_cases`.
 
+- **A class method that asks a macro about its class answers for the class,
+  whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
+  or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,
+  `ancestors`, `instance_vars` and `class?` in a `def self.` were the class
+  object's own: `Reference.class` for `Reference`, and 0 variables.
+
+- **A class method runs the nearest class's overload for an argument that is a
+  union, in the self-hosted compiler.** Where the nearer one asks a macro for
+  `@type`, `book.class.add(page)` ran the overload it is written over.
+
+- **An object read from a module's artifact keeps its own `to_s`, in the
+  self-hosted compiler.** Where a function of the module printed `typeof(shape)`,
+  a program built with `--use-iyimod` alone printed the class's name for the
+  object too.
+
+- **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
+  `super`, where a class below runs it too, in the self-hosted compiler.** An
+  artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
+
+- **`--emit-iyimod` takes a method whose macro code adds to a local, in the
+  self-hosted compiler.** `text += ...` inside a `{% for %}` stopped the build
+  with "'+=' before definition of 'text'".
+
+- **A macro and a failed cast name `Array(Shape | Int32)` without a `+`, in the
+  self-hosted compiler.** With a subclass of `Shape`, `{{ T.name }}`, the type of
+  a field and "Cast from ... failed" said `Array(Shape+ | Int32)`.
+
+- **A block that only leaves is taken whatever its method wants of a block, in
+  the self-hosted compiler.** `[1].reduce(0) { |sum, x| break sum }` was refused
+  with "expected block to return Int32, not NoReturn".
+
+- **A generic class without an `initialize` is made in another file, whatever its
+  fields' values name, in the self-hosted compiler.** `@pen : Pen = Pen.new` with
+  an imported `Pen` was refused with "undefined constant Pen".
+
+- **`{% for name, type in T %}` goes over the type of a tuple and of a named
+  tuple, in the self-hosted compiler.** It was refused with "`for` expression must
+  be an array, hash, tuple, named tuple or a range literal".
+
+- **`previous_def` works in a program built from a module's artifact alone, in
+  the self-hosted compiler.** It was refused with "there is no previous definition
+  of".
+
+- **A method with a block that expands without end is told at once, in the
+  self-hosted compiler and its language server.** Where it calls itself in two
+  places or more, each was followed 16 deep, for minutes and gigabytes.
+
+- **`x.is_a?(Box)` of a generic class that has a generic subclass calls a method
+  that reads `T`, in the self-hosted compiler.** With `class Lid(T) < Box(T)` and
+  `"box #{T}"` in a method of `Box`, the call was refused with "undefined method
+  'to_s' for T".
+
+- **A cast in a closure is judged with every type its variable has, in the
+  self-hosted compiler.** `held = 3.5`, `run = -> { held.as(String) }` and then
+  `held = "text"` was refused with "can't cast Float64 to String".
+
 - **A class variable of a trait or an `impl` works in three more places, in the
   self-hosted compiler:** in an enum that takes the trait, in an `impl` for a
   class the program does not import itself, and from an artifact where the first
   value calls a `def self` of the trait. A macro of an enum is read back from an
   artifact too.
+
+- **"can't infer type of constant" names the way out where a method the value
+  calls reads the constant, in the self-hosted compiler:** write what that method
+  answers.
+
+- **Where the self-hosted compiler stops on a fault of its own, it says so, and
+  at which statement.** It printed "BUG: the analysed program has no type for a
+  block (hosted codegen.cr: visit(Yield))" and no place; now the statement, that
+  the fault is not the program's, what may help, and where to report it.
+
+- **A cast that can never hold, of a local a block or a loop assigns, is told as
+  one, in the self-hosted compiler.** `held = turn + 1` and `held.as(String)` in
+  a block: "can't cast Int32 to String", as anywhere else, for "lower: visit(...)
+  is not ported yet".
+
+- **Code that cannot run for the types at hand is built whatever it holds, in the
+  self-hosted compiler.** Behind `until a.is_a?(Int32)` whose body returns, `a`
+  was refused for a text with "variable 'a' cannot be typed"; a block or a `defer`
+  under `while w.is_a?(String)`, with `w` a number, ended in a "BUG:" text.
 
 - **A constant whose value makes, through two methods, an object that reads it is
   taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and

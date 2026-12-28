@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **`1` fits a `Float64?` parameter of a def with a `forall`, in the self-hosted
+  compiler.** `def f(min : Float64? = nil) forall T` refused `f(1)` with "no
+  overload matches"; without the `forall` it was taken.
 - **A class method called in a class's body is that class's, in the self-hosted
   compiler.** With `def self.table(name)` in Model, `table "users"` in `class
   User < Model` and `table "posts"` in `class Post < Model`, both ran as the
@@ -12,6 +15,7 @@
 - **Every statement in a class's body runs where it stands, in the self-hosted
   compiler.** An `if`, `while`, `case`, `a && b` or an assignment to a local ran
   before the statements above it and before the program's code above the class.
+  A statement in the body of an `impl` was left out.
 - **A module's function calls the class methods written beside it, in the
   self-hosted compiler.** In a file with `def self.puts(x : Int32)`, or that
   extends a module with a `puts`, `puts 1` in a `pub def` of the file printed

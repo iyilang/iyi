@@ -1,0 +1,96 @@
+# The body of a trait and of an impl runs where it stands too: a trait's statements are the trait's, an impl's those of the type it
+# is for.
+puts "program"
+
+trait Tag
+  abstract def tag : String
+
+  def self.tell(x : Int32) : String
+    "#{self} #{x}"
+  end
+
+  macro keep(x)
+    tell({{x}})
+  end
+
+  puts tell(1)
+  puts keep(2)
+  l = tell(3)
+  puts l
+  KEPT = tell(4)
+  puts KEPT
+  work = -> { tell(5) }
+  puts work.call
+  if l.size > 0
+    puts "if"
+  end
+  [1].each { |i| puts tell(i) }
+end
+
+trait Gen(T)
+  def self.tell(x : Int32) : String
+    "gen #{x}"
+  end
+
+  puts tell(1)
+end
+
+class A
+  def self.tell(x : Int32) : String
+    "A #{x}"
+  end
+end
+
+class B
+  def self.tell(x : Int32) : String
+    "B #{x}"
+  end
+
+  trait In
+    def self.tell(x : Int32) : String
+      "In #{x}"
+    end
+
+    puts tell(1)
+    puts "in" if 1 > 0
+  end
+
+  puts tell(2)
+end
+
+impl Tag for A
+  def tag : String
+    "a"
+  end
+
+  puts "impl"
+  puts tell(1)
+  puts self
+  if tell(2).size > 1
+    puts "impl's if"
+  end
+end
+
+impl Tag for B
+  def tag : String
+    "b"
+  end
+
+  puts tell(1)
+end
+
+puts A.new.tag, B.new.tag
+
+class Around
+  puts "around"
+
+  impl Tag for Around
+    def tag : String
+      "around"
+    end
+
+    puts "in around"
+  end
+
+  puts "behind"
+end

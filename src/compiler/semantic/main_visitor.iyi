@@ -2953,7 +2953,15 @@ pub class MainVisitor < TypeNodeHost
 
   # Impl declarations are already registered; only their body is visited here.
   def visit(node : ImplDef) : Bool
+    old_type = @current_type
+    @program.impls.each do |record|
+      declared = record.declaration
+      next if declared.nil? || declared.object_id != node.object_id
+      target = record.target_type
+      @current_type = target if target.is_a?(ModuleType)
+    end
     node.body.accept(self)
+    @current_type = old_type
     set_type(node, @program.nil_type)
     false
   end

@@ -1,0 +1,13 @@
+# The array a class keeps is the claimed one itself, and what is written to it may be written anywhere.
+@[SafeReach("filled before the first call, then only read")]
+COLOURS = [1_u32, 2_u32]
+
+class Term
+  @colours : Array(UInt32) = COLOURS
+
+  def get(i : Int32) : UInt32
+    @colours[i]
+  end
+end
+
+puts Term.new.get(1)

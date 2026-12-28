@@ -4,6 +4,8 @@
 
 ### Changed
 
+- **A refused `@[SafeReach]` on a collection a field keeps names the way out, in
+  the self-hosted compiler:** "Give it a copy of its own, `COLOURS.dup`".
 - **A constant can be read by what its own value makes, and `super` given what a
   branch rules out, in the self-hosted compiler.** `METHODS = [simple, root]`,
   where `root` makes a proc that makes an object whose `initialize` reads

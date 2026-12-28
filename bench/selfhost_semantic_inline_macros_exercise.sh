@@ -39,6 +39,9 @@
 #
 # Exit status 0 when every check passes, 1 otherwise.
 set -u
+# THROWAWAY: what three files differ in on Windows
+export SEMINL_ARTIFACT_DIR="$PWD/art"; printf '%s\n' src/compiler/command/driver.iyi src/compiler/semantic/main_visitor.iyi src/compiler/semantic/top_level.iyi src/compiler/macros/interpreter.iyi > "$PWD/files.lst"; export SEMINL_FILES="$PWD/files.lst" MUTATION_SKIP=1
+trap 'for f in "$SEMINL_ARTIFACT_DIR"/*only.records; do echo "== $f"; cut -c1-700 "$f" | tr "\001\002\003" "|||" | head -c 5000; echo; done' EXIT
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO" || exit 1
@@ -56,7 +59,7 @@ if [ -n "$ARTIFACT_DIR" ]; then
   mkdir -p "$ARTIFACT_DIR" || exit 1
 fi
 WORK="$(mktemp -d)"
-trap 'rm -rf "$WORK"' EXIT INT TERM
+trap 'for f in "$SEMINL_ARTIFACT_DIR"/*only.records; do echo "== $f"; cut -c1-700 "$f" | head -c 5000; echo; done; rm -rf "$WORK"' EXIT INT TERM
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 LC_ALL=C
 export LC_ALL

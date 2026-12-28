@@ -7977,7 +7977,9 @@ mutate_compiler_source "a closured local a scope read finds unset has no room fo
   "$REPO/src/compiler/semantic/closures.iyi" \
   '!binding.variable.type.nilable? && binding.reads_seen.any?' \
   'false && binding.reads_seen.any?' \
-  -- check_port_fn branch_names_port
+  -- mutation_with_line "$REPO/src/compiler/semantic/closures.iyi" \
+  '          if held.size > binding.assigned_types.size' '          if false' \
+  check_port_fn typing_port unset_branches
 mutate_compiler_source "a local an out defines takes any value" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    declare_local(name, out_node, pointee, pointee, exp)' \

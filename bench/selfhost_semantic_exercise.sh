@@ -494,6 +494,14 @@ check_cycles_unbounded() {
   [ $? -eq 1 ] && return 1
   return 0
 }
+# As check_cycles_unbounded, of a copy the bound alone may catch: a refusal is no proof of it.
+check_cycles_bound() {
+  local rc=0
+  check_cycles_unbounded > "$WORK/cycles.said" || rc=$?
+  cat "$WORK/cycles.said"
+  [ "$rc" -eq 1 ] && grep -q 'did more than' "$WORK/cycles.said" && return 1
+  return 0
+}
 if cycles_check "$WORK/exercise$EXE"; then
   echo "  bench/fixtures/recursive_declared_cycles.iyi: $(cat "$WORK/cycles.out") typed nodes, for $WORK_TIMES times the work of 4,000 assignments"
   # The mutant drops the type a retyped def settled at, so the enclosing frame's next pass types it from the
@@ -501,6 +509,13 @@ if cycles_check "$WORK/exercise$EXE"; then
   prove_mutation "a def retyped inside an enclosing recursive frame starts again from its declared type" "$SEM_MAIN" \
     '          if return_fits?(settled_type, seed_contract)' \
     '          if false' -- check_cycles_unbounded || status=1
+  # That copy is refused in the end, soon enough. With every def settling by itself as well, not in the passes of the
+  # outermost, the work doubles with each def.
+  prove_mutation "each def of a cycle settles by itself, and again from its declared type" "$SEM_MAIN" \
+    '          if return_fits?(settled_type, seed_contract)' \
+    '          if false' -- mutation_with_line "$SEM_MAIN" \
+    '    leans = @speculation.lean < frame_place && !@speculation.ring_final && block.nil? && !cache_key.nil?' \
+    '    leans = false' check_cycles_bound || status=1
 else
   echo "  FAILED: recursive_declared_cycles.iyi"
   status=1

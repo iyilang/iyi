@@ -20,6 +20,9 @@ import subprocess
 import sys
 import time
 
+# Each system's done(process) is the work of a process so far, and ended(process) whether it is over; on POSIX one that is
+# over is left to be waited for, so that all it did can still be asked.
+
 # A program that waits does no work, so no bound on work ends it: past this it is reported as not observed.
 WALL_SECONDS = 1800
 
@@ -36,6 +39,16 @@ if sys.platform == "darwin":
         if libproc.proc_pid_rusage(process.pid, 4, ctypes.byref(usage)) != 0:
             return 0
         return usage.counts[29] or usage.counts[0] + usage.counts[1]
+
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    def ended(process):
+        # A Mac's own Python 3.9 has no os.waitid. P_PID, and WEXITED | WNOHANG | WNOWAIT; siginfo_t is 104 bytes, and its
+        # fourth int is the process, 0 while there is none to tell of.
+        info = (ctypes.c_int * 32)()
+        if libc.waitid(1, process.pid, ctypes.byref(info), 0x4 | 0x1 | 0x20) != 0:
+            raise OSError(ctypes.get_errno(), "waitid")
+        return info[3] != 0
 elif sys.platform == "win32":
     from ctypes import wintypes
 
@@ -45,6 +58,9 @@ elif sys.platform == "win32":
         if not ctypes.windll.kernel32.QueryProcessCycleTime(wintypes.HANDLE(int(process._handle)), ctypes.byref(cycles)):
             return 0
         return cycles.value
+
+    def ended(process):
+        return process.poll() is not None
 else:
     TICK = 10**9 // os.sysconf("SC_CLK_TCK")
 
@@ -56,13 +72,8 @@ else:
             return 0
         return (int(fields[11]) + int(fields[12])) * TICK
 
-
-def ended(process):
-    """Whether *process* is over. On POSIX it is left to be waited for, so that what it did can still be asked; a Mac's own
-    Python 3.9 cannot, and there the last look, at most 50 ms old, stands."""
-    if not hasattr(os, "waitid"):
-        return process.poll() is not None
-    return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    def ended(process):
+        return os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
 
 
 def run(command, most, stdout, stderr):
@@ -121,6 +132,6 @@ def main(verb, amount, *rest):
 if __name__ == "__main__":
     try:
         sys.exit(main(*sys.argv[1:]))
-    except OSError as error:
-        print("work: %s" % error, file=sys.stderr)
+    except Exception as error:  # Python's own exit status for it is 1, which says "past the bound"
+        print("work: %s: %s" % (type(error).__name__, error), file=sys.stderr)
         sys.exit(2)

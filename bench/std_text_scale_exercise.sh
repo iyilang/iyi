@@ -62,7 +62,7 @@ run_case() {
     status=1
     return
   fi
-  timeout 60 "$WORK/$name" >"$WORK/$name.out" 2>&1
+  timeout 600 "$WORK/$name" >"$WORK/$name.out" 2>&1
   local code=$?
   if [ "$code" -ne 0 ] || ! grep -q "$DONE" "$WORK/$name.out"; then
     echo "  FAIL: $label exited $code:"

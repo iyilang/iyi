@@ -66,8 +66,8 @@ cmp "$WORK/inline.expected" "$WORK/inline.hosted.out"
 echo 'inline macro magic lines match hosted'
 
 # The origin lines of a big expansion are found by binary search: 20000 methods written by one top-level {% for %}
-# types for a few times the work of a one-line program; with a scan of every line per mark (LocMark.lines_started_by) it
-# took 22-32 s where that takes one.
+# types for at most twice the work of a one-line program; with a scan of every line per mark (LocMark.lines_started_by) for
+# 11 to 16 times.
 big="$WORK/inline_big.iyi"
 {
   echo '{% for i in (1..20000) %}'
@@ -81,9 +81,9 @@ big="$WORK/inline_big.iyi"
 echo 'puts 1' > "$WORK/inline_line.iyi"
 big_options=(-o "$WORK_NATIVE/inline_big.ir" --pipeline typed --prelude --emit ir -O0)
 line_cost="$(work_cost 2 "$WORK/native$EXE" "$WORK_NATIVE/inline_line.iyi" "${big_options[@]}")"
-if ! work_bounded 8 "$line_cost" "$WORK/inline_big" "$WORK/native$EXE" "$(native_path "$big")" "${big_options[@]}" ||
+if ! work_bounded 4 "$line_cost" "$WORK/inline_big" "$WORK/native$EXE" "$(native_path "$big")" "${big_options[@]}" ||
    [ "$(cat "$WORK/inline_big.status")" != 0 ]; then
-  echo "inline macro magic: a 20000-site {% for %} did not type for 8 times the work of a one-line program ($WORK_TIMES times)"
+  echo "inline macro magic: a 20000-site {% for %} did not type for 4 times the work of a one-line program ($WORK_TIMES times)"
   tail -5 "$WORK/inline_big.err"
   exit 1
 fi

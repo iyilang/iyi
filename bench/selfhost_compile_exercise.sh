@@ -1238,16 +1238,6 @@ class_object_hierarchy_port() {
 class_object_facts_port() {
   prelude_port class_object_facts "$REPO/bench/fixtures/compile_class_object_facts" main.iyi
 }
-# `super` in a def copied for a class below: 0.22.0 runs the def twice, so the answer is written down.
-super_once_port() {
-  cp "$REPO/bench/fixtures/compile_super_once/told.txt" "$WORK/out_cr_super_once.txt" &&
-    prelude_port super_once "$REPO/bench/fixtures/compile_super_once" main.iyi
-}
-# A def that asks for `@type` in a class between: 0.22.0 tells the class below it the class between, so the answer is written down.
-type_between_port() {
-  cp "$REPO/bench/fixtures/compile_type_between/told.txt" "$WORK/out_cr_type_between.txt" &&
-    prelude_port type_between "$REPO/bench/fixtures/compile_type_between" main.iyi
-}
 # Blocks that only leave, where the def says what its block answers.
 block_leaves_port() {
   prelude_port block_leaves "$REPO/bench/fixtures/compile_block_leaves" main.iyi
@@ -3911,20 +3901,6 @@ if prelude_shipped block_leaves "$REPO/bench/fixtures/compile_block_leaves" main
   echo "  compile_block_leaves: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_leaves.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_leaves diverged: $(cat "$WORK/why" 2>/dev/null)"
-  status=1
-fi
-rm -f "$WORK/why"
-if type_between_port; then
-  echo "  compile_type_between: each object is told its own class"
-else
-  echo "  FAIL: compile_type_between: $(cat "$WORK/why" 2>/dev/null)"
-  status=1
-fi
-rm -f "$WORK/why"
-if super_once_port; then
-  echo "  compile_super_once: a def runs once for one super"
-else
-  echo "  FAIL: compile_super_once: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8161,16 +8137,6 @@ mutate_compiler_source "a macro names a class that has heirs with a plus inside 
   '    name.includes?("+") ? printed_name : name' \
   '    name' \
   -- check_port_fn class_object_facts_port
-mutate_compiler_source "super in a def copied for a class below goes on from that class" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    owner : Type? = @program.written_owner(current)' \
-  '    owner : Type? = @program.def_owner(current)' \
-  -- check_port_fn super_once_port
-mutate_compiler_source "a def that hands on to one that asks for @type is typed for the hierarchy" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return true if inherits_macro_def?(type, written.name)' \
-  '      nil' \
-  -- check_port_fn super_once_port
 mutate_compiler_source "a generic class's field values are read with the names of the file that makes the instance" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          enter_file_scope(value)
@@ -8179,11 +8145,6 @@ mutate_compiler_source "a generic class's field values are read with the names o
   '          value.accept(inner)
           @program.current_imports = saved_imports' \
   -- check_port_fn generic_field_values_port
-mutate_compiler_source "a def of a class between that asks for @type is typed once for the classes below it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if speakers && speakers_ask?(reach, speakers, node.name, metaclass)' \
-  '    if false && speakers && speakers_ask?(reach, speakers, node.name, metaclass)' \
-  -- check_port_fn type_between_port
 mutate_compiler_source "a block that only leaves answers nothing its def takes" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)' \

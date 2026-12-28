@@ -11,15 +11,12 @@ pub class Shape
     "own #{@sides}"
   end
 
-  def told : String
-    "shape"
-  end
 end
 
-# A def that asks for `@type` is copied for each class below that a call reaches: `super` in it is `Shape#told` for a cube too.
+# A def that asks for `@type` is copied for each class below that a call reaches.
 pub class Square < Shape
   def told : String
-    super + "+" + {{ @type.name.stringify }}
+    "a " + {{ @type.name.stringify }}
   end
 
   def written : String
@@ -40,10 +37,20 @@ pub class Cube < Square
   end
 end
 
-# Asks for no type itself: `super` does, of each object.
-pub class Slab < Square
-  def told : String
-    super + "^"
+# Two overloads of which one asks, and a class below that writes the other alone.
+pub class Ring
+  def sized(size : Int32) : String
+    {{ @type.name.stringify }}
+  end
+
+  def sized(size : String) : String
+    "a ring"
+  end
+end
+
+pub class Wire < Ring
+  def sized(size : String) : String
+    super + " of wire"
   end
 end
 
@@ -84,6 +91,6 @@ pub def shown(shape : Shape) : String
   shape.to_s
 end
 
-pub def tell(cube : Cube) : Nil
-  puts cube.told, Square.new(4).told, cube.written, cube.fields
+pub def tell(cube : Square) : Nil
+  puts cube.told, Square.new(4).told
 end

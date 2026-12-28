@@ -555,22 +555,6 @@ pub class LeafCallFinder < Visitor
   end
 end
 
-# Whether macro code writes `super` or `previous_def` (MainVisitor#hands_on?).
-class HandOnFinder < Visitor
-  getter found : Bool = false
-
-  def initialize
-  end
-
-  def visit_any(node : ASTNode) : Bool
-    if node.is_a?(MacroLiteral) && !@found
-      text = node.as(MacroLiteral).value
-      @found = text.includes?("super") || text.includes?("previous_def")
-    end
-    !@found
-  end
-end
-
 # Types and call bindings from a speculative body must not survive a re-visit.
 pub class RecursiveClear < Visitor
   def initialize(@visitor : MainVisitor)
@@ -1989,8 +1973,6 @@ pub class MainVisitor < TypeNodeHost
   # What was found to expand without end, in code that runs and in code that may not (unsettled_code?).
   property endless_blocks : EndlessBlocks
   property endless_blocks_aside : EndlessBlocks
-  # For each def asked (hands_on?), by node id, whether macro code in it writes `super` or `previous_def`.
-  property macro_hand_ons : Hash(UInt64, Bool)
   # Hosted Program#splat_expansions: for each written def with a splat (by object id), the type of the last argument of
   # each of its calls being typed, innermost last. Shared with a fun body's visitor.
   property splat_expansions : Hash(UInt64, Array(Type))
@@ -2340,7 +2322,6 @@ pub class MainVisitor < TypeNodeHost
     @block_nests = outer ? outer.block_nests : Hash(UInt64, Int32).new
     @endless_blocks = outer ? outer.endless_blocks : EndlessBlocks.new
     @endless_blocks_aside = outer ? outer.endless_blocks_aside : EndlessBlocks.new
-    @macro_hand_ons = outer ? outer.macro_hand_ons : Hash(UInt64, Bool).new
     @splat_expansions = outer ? outer.splat_expansions : Hash(UInt64, Array(Type)).new
     @inert_ledger = outer ? outer.inert_ledger : InertLedger.new
     @pending_casts = outer ? outer.pending_casts : Hash(UInt64, Cast).new
@@ -16833,21 +16814,6 @@ pub class MainVisitor < TypeNodeHost
     found
   end
 
-  # Whether one of the *speakers* of *name* has a def of it that asks for `@type`.
-  private def speakers_ask?(reach : VirtualReach, speakers : Array(Type), name : String, metaclass : Bool) : Bool
-    table = metaclass ? reach.class_asking : reach.asking
-    known = table[name]?
-    return known unless known.nil?
-    table[name] = speakers.any? do |subtype|
-      looked = metaclass ? (type_node_metaclass(subtype) || subtype) : subtype
-      declared_arm_levels(looked, name, ArmWalk::Modules).any? do |level|
-        declaring = super_declaring(level)
-        definitions = declaring ? declaring.defs[name]? : nil
-        !definitions.nil? && definitions.any? { |definition| asks_type?(definition, looked) }
-      end
-    end
-  end
-
   # The receiver groups follow VirtualTypeLookup: subtype-owned definitions
   # precede the base, while each subtype searches only its own modules.
   # A subtype with no match of its own, when a base match is a macro def (its
@@ -16855,8 +16821,6 @@ pub class MainVisitor < TypeNodeHost
   # owned by the subtype, so `@type` expands for that subtype (hosted
   # method_lookup.cr 526-569). The copies are added to the subtypes after the
   # walk, so a later lookup, virtual or concrete, finds them as its own defs.
-  # The same of a match that a subtype between them has: hosted copies none of
-  # those, and an object of the class below is told the class between as `@type`.
   def virtual_dispatch_arms(node : Call, receiver : VirtualType, infer_class_vars : Bool, metaclass : Bool, first_pass : Bool) : Array(Match)?
     base = receiver.base_type
     lookup_base = metaclass ? (type_node_metaclass(base) || base) : base
@@ -16890,19 +16854,13 @@ pub class MainVisitor < TypeNodeHost
     covered = Hash(String, Bool).new
     groups = [] of Array(Match)
     copies = [] of {ModuleType, Def}
-    copies_macro_defs = base_matches.matches.any? { |match| asks_type?(match.definition, lookup_base) }
+    copies_macro_defs = base_matches.matches.any? { |match| match.definition.macro_def }
     # A subtype that does not declare the name answers nothing (declared_arm_levels), and with the base's answer whole nothing
     # else is asked of it. A call on types not analysed is refused, and a `new` is made of the initializers.
     speakers : Array(Type)? = nil
     speakers = virtual_speakers(reach, node.name, metaclass) if base_matches.error.nil? && !(metaclass && node.name == "new")
     asked = subtypes
-    # What each subtype has or inherits, where one of them has a def that asks for `@type`: by object id, the type and its arms.
-    held : Hash(UInt64, {Type, Matches})? = nil
-    if speakers && speakers_ask?(reach, speakers, node.name, metaclass)
-      held = Hash(UInt64, {Type, Matches}).new
-    elsif speakers && base_matches.cover_all? && !copies_macro_defs
-      asked = speakers
-    end
+    asked = speakers if speakers && base_matches.cover_all? && !copies_macro_defs
     spoken = 0
     i = 0
     while i < asked.size
@@ -16931,17 +16889,8 @@ pub class MainVisitor < TypeNodeHost
         refuse_call(node, virtual_new_message(node, receiver, subtypes)) unless first_pass
         return nil
       end
-      above = {base, base_matches}
-      copied = copies_macro_defs
-      if held
-        parent = ArgRestriction.superclass_of(subtype)
-        above = held[parent.object_id]? || above if parent
-        above = {subtype, found} unless found.empty?
-        held[subtype.object_id] = above
-        copied = above[1].matches.any? { |match| asks_type?(match.definition, lookup_subtype) } if found.empty?
-      end
-      if copied && found.empty?
-        found = copy_macro_def_arms(node, lookup_subtype, owner, infer_class_vars, copies, above[0], above[1], first_pass)
+      if copies_macro_defs && found.empty?
+        found = copy_macro_def_arms(node, lookup_subtype, owner, infer_class_vars, copies, base, base_matches, first_pass)
         if message = found.error
           refuse_call(node, message) unless first_pass
           return nil
@@ -17025,50 +16974,6 @@ pub class MainVisitor < TypeNodeHost
     "undefined method 'new' for #{receiver.metaclass.to_s}"
   end
 
-  # Whether what *definition* answers for a value of *type* depends on the value's own class, though no call in it is
-  # dispatched: its macro code asks for `@type`, or it hands on to such a def by `super` or `previous_def`. Hosted looks at the
-  # def alone, so a `super` typed for a hierarchy reads the hierarchy's class as `@type`, whichever object it has.
-  private def asks_type?(definition : Def, type : Type) : Bool
-    current : Def? = definition
-    while written = current
-      return true if written.macro_def
-      return false unless hands_on?(written)
-      return true if inherits_macro_def?(type, written.name)
-      current = written.previous
-    end
-    false
-  end
-
-  # Whether *definition* calls `super` or `previous_def`, in what its macro code writes too.
-  private def hands_on?(definition : Def) : Bool
-    return true if definition.calls_super? || definition.calls_previous_def?
-    known = @macro_hand_ons[definition.node_id]?
-    return known unless known.nil?
-    finder = HandOnFinder.new
-    definition.body.accept(finder)
-    @macro_hand_ons[definition.node_id] = finder.found
-  end
-
-  # Whether an ancestor of *type* has a def *name* that asks for `@type`.
-  private def inherits_macro_def?(type : Type, name : String) : Bool
-    ancestors = [] of Type
-    super_ancestors(type, ancestors, type.is_a?(MetaclassType) ? TypeQueries.instance_type(type).devirtualize : nil)
-    ancestors.any? do |ancestor|
-      declaring = super_declaring(ancestor)
-      definitions = declaring ? declaring.defs[name]? : nil
-      !definitions.nil? && definitions.any? { |definition| macro_def_written?(definition) }
-    end
-  end
-
-  private def macro_def_written?(definition : Def) : Bool
-    current : Def? = definition
-    while written = current
-      return true if written.macro_def
-      current = written.previous
-    end
-    false
-  end
-
   # The arms of *node* on *subtype* through its parents, each def copied with the
   # subtype as its owner (hosted cloned_def.owner = subtype_lookup) and recorded
   # in *copies*, to be added once the virtual walk is done. A generic instance's
@@ -17077,7 +16982,7 @@ pub class MainVisitor < TypeNodeHost
   # subtype (hosted method_lookup.cr:534-541, 566).
   def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
     base_matches.matches.each do |match|
-      @self_restrictions[match.definition.node_id] = base if asks_type?(match.definition, subtype)
+      @self_restrictions[match.definition.node_id] = base if match.definition.macro_def
     end
     full = lookup_call_arms(subtype, owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     base_matches.matches.each { |match| @self_restrictions.delete(match.definition.node_id) }
@@ -18055,9 +17960,7 @@ pub class MainVisitor < TypeNodeHost
     current = @current_def unless @literal_def
     current = current.origin || current unless current.nil? || @literal_def
     return refuse_call(node, "can't use 'super' outside method") if current.nil?
-    # A copy made for a class below (SemanticProgram#record_inherited_copy) goes on from where the def it is of is written.
-    # Hosted goes on from the class below, finds that def, and runs it a second time.
-    owner : Type? = @program.written_owner(current)
+    owner : Type? = @program.def_owner(current)
     if @literal_def
       owner = @super_owners[current]? || scope
       owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)

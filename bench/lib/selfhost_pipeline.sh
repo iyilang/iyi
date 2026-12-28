@@ -6527,13 +6527,13 @@ if [ "$decl_baseline" -eq 1 ]; then
   # without the parser's mark on such a def, `@type` expands for the base only (Kid's tag 1, Grandkid's width 4).
   # Without the copy's `self` restriction naming the base, Grandkid's `pick(Base)` finds no copy and expands for Base.
   prove_mutation "a macro def is not copied onto a subclass a virtual call reaches" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if copied && found.empty?' '      if false' \
+    '      if copies_macro_defs && found.empty?' '      if false' \
     -- decl_mutation lower_macro_type_subclass 118 || status=1
   prove_mutation "a def reading @type in a macro is not marked as a macro def" "$REPO/src/compiler/syntax/parser.iyi" \
     '      @is_macro_def = true if @in_macro_expression && @token.value == "@type"' '      nil' \
     -- decl_mutation lower_macro_type_subclass 118 || status=1
   prove_mutation "a macro def's self restriction names the subclass while its copy is looked up" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      @self_restrictions[match.definition.node_id] = base if asks_type?(match.definition, subtype)' '      nil' \
+    '      @self_restrictions[match.definition.node_id] = base if match.definition.macro_def' '      nil' \
     -- decl_mutation lower_macro_type_subclass 118 || status=1
   # A generic instance's copy goes on its generic type once the walk is done, where Box(UInt8)'s `@type.methods` sees
   # it; put on the instance, or not put anywhere, Box's methods stay 1. (Adding each copy during the walk instead of
@@ -7952,8 +7952,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '-1' \
     -- prelude_mutation pipeline_virtual_speakers || status=1
   prove_mutation "a subclass that declares nothing is passed over where the class does not answer whole" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    elsif speakers && base_matches.cover_all? && !copies_macro_defs' \
-    '    elsif speakers' \
+    '    asked = speakers if speakers && base_matches.cover_all? && !copies_macro_defs' \
+    '    asked = speakers if speakers' \
     -- prelude_mutation pipeline_virtual_speakers || status=1
   prove_mutation "the subclasses that declare a method answer for the class methods of its name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    table = metaclass ? reach.class_speakers : reach.speakers' \

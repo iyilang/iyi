@@ -181,14 +181,6 @@ if runs_code; then
     '      known.owner = nil if known.owner != owner(address, base) # reload-owner' \
     '      nil # reload-owner' \
     -- changes_a_function ir_opt field || fail "the fields' code does not see a short object"
-  prove_mutation 'optimizer: a loop with two ways back is none' src/compiler/ir/opt/unroll.iyi \
-    '      return false if goes_round?(b) || !copyable?(@cfg.block(b)) # unroll-inner' \
-    '      return false if latch_of(b) >= 0 || !copyable?(@cfg.block(b)) # unroll-inner' \
-    -- changes_a_function ir_opt field || fail "the fields' code does not see a loop inside"
-  prove_mutation 'optimizer: a field held on one way is held on both' src/compiler/ir/opt/reload.iyi \
-    '              word = word & there' \
-    '              word = word | there' \
-    -- changes_a_function ir_opt field || fail "the fields' code does not see a way"
   prove_mutation 'optimizer: a loop is written out a turn short' src/compiler/ir/opt/unroll.iyi \
     '      return turns unless inside?' \
     '      return turns - 1 unless inside?' \

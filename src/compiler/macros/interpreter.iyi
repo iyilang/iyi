@@ -1498,8 +1498,8 @@ pub class MacroInterpreter
       return Nop.new if halted?
       MacroCoverage.note(obj, cl.name_location)
       class_name = MacroMethods.node_class_name(receiver)
-      inherited_string_method = (receiver.is_a?(MacroId) || receiver.is_a?(SymbolLiteral)) && MacroAnswers.receiver?("StringLiteral", cl.name)
-      unless MacroAnswers.receiver?(class_name, cl.name) || inherited_string_method
+      # A MacroId and a symbol answer a string's methods too.
+      unless MacroAnswers.receiver?(class_name, cl.name) || ((receiver.is_a?(MacroId) || receiver.is_a?(SymbolLiteral)) && MacroAnswers.receiver?("StringLiteral", cl.name))
         fail_at(cl, "undefined macro method '#{class_name}##{cl.name}'", receiver: receiver)
         return Nop.new
       end

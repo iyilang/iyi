@@ -3690,6 +3690,12 @@ def fill(n : Int32) : Node?
   head
 end
 
+# The allocation the hook in `take` waits for, in a def of its own: a compiler that sees it leave nothing behind does not make it.
+@[NoInline]
+def passing(value : Int64) : Node
+  Node.new(value, nil)
+end
+
 @[UnsafeReach("the ledger mapping records addresses without making them roots")]
 class EarlyLedger
   @@page = 0_u64
@@ -3746,7 +3752,7 @@ owner = IyiThread.start do
     end
     IyiThread.spin_pause
   end
-  kept = Node.new(42_i64, nil)
+  kept = passing(42_i64)
   if IyiThread.early_value(IyiThread::IYI_EARLY_STOPPED) == 0_u64
     count = 0
     node = held_list

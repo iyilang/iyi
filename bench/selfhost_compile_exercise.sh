@@ -1093,6 +1093,9 @@ body_statements_port() {
 body_order_port() {
   prelude_port body_order "$REPO/bench/fixtures/compile_body_order" main.iyi
 }
+body_traits_port() {
+  prelude_port body_traits "$REPO/bench/fixtures/compile_body_traits" main.iyi
+}
 # What the arguments of an include, an extend or a superclass name.
 include_names_port() {
   prelude_port include_names "$REPO/bench/fixtures/compile_include_names" main.iyi
@@ -3541,6 +3544,15 @@ if prelude_shipped body_order "$REPO/bench/fixtures/compile_body_order" main.iyi
   echo "  compile_body_order: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_order.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_body_order diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped body_traits "$REPO/bench/fixtures/compile_body_traits" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_traits.txt")" = "$(printf 'program\nTag 1\nTag 2\nTag 3\nif\nTag 1\ngen 1\nIn 1\nin\nB 2\nimpl\nA 1\nA\nimpl'\''s if\nB 1\na\nb')" ] \
+   && body_traits_port; then
+  echo "  compile_body_traits: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_traits.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_body_traits diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7303,6 +7315,31 @@ mutate_compiler_source "a local declared in a class body is set before the progr
   '      return declared.var.is_a?(Var) || !declared.var.is_a?(InstanceVar) && !declared.value.nil?' \
   '      return !declared.var.is_a?(InstanceVar) && !declared.var.is_a?(Var) && !declared.value.nil?' \
   -- check_port_fn body_order_port
+mutate_compiler_source "a statement of a trait's body is of no type" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    entered = type_body_enter(low, node.as(TraitDef).name)' \
+  '    entered = false' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of an impl's body is of no type to the lowering" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    entered = target.is_a?(Path) && type_body_enter(low, target.as(Path))' \
+  '    entered = false' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of an impl's body is of the program" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @current_type = target if target.is_a?(ModuleType)' \
+  '      nil' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of an impl's body is dropped" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      top_level << node if type_body_runs?(node.as(ImplDef).body)' \
+  '      nil' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of a trait in a class runs before the program" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    return type_body_runs?(exp.as(TraitDef).body) if exp.is_a?(TraitDef)' \
+  '    nil' \
+  -- check_port_fn body_traits_port
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return true if meta.defs[name]?' \

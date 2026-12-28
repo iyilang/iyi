@@ -1542,7 +1542,18 @@ pub class Compiler
     end
     return !exp.as(UninitializedVar).var.is_a?(InstanceVar) if exp.is_a?(UninitializedVar)
     return exp.as(Call).expanded.nil? && exp.as(Call).name != "derive" if exp.is_a?(Call)
+    return type_body_runs?(exp.as(TraitDef).body) if exp.is_a?(TraitDef)
     !declaration?(exp)
+  end
+
+  # Whether a statement stands in *body*, a trait's or an impl's, or in what a macro call in it wrote.
+  def self.type_body_runs?(body : ASTNode) : Bool
+    children = [] of ASTNode
+    Compiler.unit_tops(body, children)
+    children.any? do |child|
+      expanded = child.is_a?(Call) ? child.as(Call).expanded : nil
+      expanded ? type_body_runs?(expanded) : !child.is_a?(Annotation) && runs_in_class_body?(child)
+    end
   end
 
   # Whether *node* declares something or stands for compile-time text: the nodes the declarations pass alone reads.
@@ -1711,7 +1722,10 @@ pub class Compiler
       # The typed pipeline's declarations pass has already spliced a top-level branch in place (top_level.iyi
       # visit(Expressions)), so its requires reach this walk as Require nodes where they are written.
       extract_declarations(branch, classes, funs, defs, libs, top_level, target_flags, shared_host, marks)
-    elsif node.is_a?(Alias) || node.is_a?(ImplDef) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+    elsif node.is_a?(ImplDef)
+      # Its defs are the target's; a statement in it runs where it is written.
+      top_level << node if type_body_runs?(node.as(ImplDef).body)
+    elsif node.is_a?(Alias) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
       # Declarations or compile-time constructs, not top-level runtime code
     elsif node.is_a?(Call) && marks && Compiler.expansion_requires?(node)
       # A top-level macro call whose expansion `require`s a file: hosted expands the call where it is written, so the

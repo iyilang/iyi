@@ -12,6 +12,7 @@
 - **Every statement in a class's body runs where it stands, in the self-hosted
   compiler.** An `if`, `while`, `case`, `a && b` or an assignment to a local ran
   before the statements above it and before the program's code above the class.
+  A statement in the body of an `impl` was left out.
 - **A module's function calls the class methods written beside it, in the
   self-hosted compiler.** In a file with `def self.puts(x : Int32)`, or that
   extends a module with a `puts`, `puts 1` in a `pub def` of the file printed

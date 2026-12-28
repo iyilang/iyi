@@ -7380,7 +7380,7 @@ mutate_compiler_source "a captured block's input is the class written, not its v
   -- check_port_fn virtual_args_port
 mutate_compiler_source "a generic's argument under a free variable is the class written, not its virtual type" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '          args << TypeQueries.virtual_type(arg.as(Type))' \
+  $'          # A generic\'s argument is held as its virtual type, as the lookup of the same text outside a generic def holds it.\n          args << TypeQueries.virtual_type(arg.as(Type))' \
   '          args << arg.as(Type)' \
   -- check_port_fn virtual_args_port
 # A default's restriction binds the free variables it names for the body (`response : M.class = Nil`).

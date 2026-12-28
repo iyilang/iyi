@@ -742,13 +742,16 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
     exprs = node.as(Expressions).expressions
     wants = low.needs_value
     last_address = low.address_node == node.object_id
+    around = low.statement
     i = 0
     while i < exprs.size
       low.needs_value = wants && i == exprs.size - 1
+      low.statement = exprs[i]
       codegen_part(low, last_address && low.needs_value, exprs[i])
       break if at_terminator?(low)
       i += 1
     end
+    low.statement = around
     low.needs_value = wants
     return
   end

@@ -614,7 +614,10 @@ pub def codegen_fun(low : Lowerer, name : String, target : Def, self_type : Type
   end
 
   low.needs_value = true
+  around = low.statement
+  low.statement = target.body
   visit_node(low, target.body)
+  low.statement = around
   set_debug_place(low, target.end_location) if fn.debug
   codegen_fun_return(low, ret_ir, target.body)
   low.finish_main_function

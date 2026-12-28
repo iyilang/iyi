@@ -268,7 +268,7 @@ pub class ModuleCollector
     collect_methods(container, type, type, travels, methods)
     collect_methods(container, type, type.metaclass, travels, methods)
     TypeDecl.new(name: name, kind: type.type_desc, methods: by_name(methods), visibility: visibility, value: type.base_type.to_s,
-      members: members, annotations: type.flags ? ["@[Flags]"] : [] of String, doc: type.doc || "")
+      class_vars: class_vars_written_here(type), members: members, annotations: type.flags ? ["@[Flags]"] : [] of String, doc: type.doc || "")
   end
 
   # The types under *type* a consumer needs to have rather than to call. *path* is the names the type is nested in.

@@ -34,5 +34,15 @@ end
 impl Marked for Card
 end
 
+# An enum's body declares no variable with a type, and its impl does.
 impl Marked for Side
+  @@sides : Array(Int32) = [4]
+  @@told : String | Nil
+
+  def sides : String
+    @@sides << 5
+    was = @@told
+    @@told = "told"
+    "#{@@sides} #{was.inspect}"
+  end
 end

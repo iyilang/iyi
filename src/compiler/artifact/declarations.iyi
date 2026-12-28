@@ -13,6 +13,8 @@ pub class Declarations
   # The places of the nodes of the bodies and the initialiser, by the byte of the text each starts at.
   getter marks : Array(LocMark) = [] of LocMark
   @io : String::Builder = String::Builder.new
+  # The enums that have class variables, by path. An enum's body declares none with a type: they stand in an impl of its.
+  @enums : Hash(String, TypeDecl) = Hash(String, TypeDecl).new
 
   # *whole* writes the bodies the module keeps too, where the artifact holds them: what a build compiles.
   def initialize(@artifact : Artifact, @whole : Bool = false)
@@ -53,11 +55,13 @@ pub class Declarations
       add_class_functions
       add_class_functions if add_taken_modules
     end
+    artifact.reopened.each { |declaration| note_enum(declaration, declaration.name) }
     # After the types: an impl needs its target declared.
     exports.impls.each do |record|
       container = IyiMod.mono_body_container(record.trait_name, record.type_name)
       line("\n#{IyiMod.render_impl_header(record)}")
       record.assoc_types.each { |answer| line("  type #{answer[0]} = #{answer[1]}") }
+      add_enum_vars(record.type_name)
       record.methods.each { |signature| add_def(signature, IyiMod.mono_body_key(container, signature), false, "  ") }
       line("end")
     end
@@ -148,6 +152,23 @@ pub class Declarations
     line("#{indent}end")
   end
 
+  private def note_enum(declaration : TypeDecl, path : String) : Nil
+    @enums[path] = declaration if declaration.kind == "enum" && !declaration.class_vars.empty?
+  end
+
+  # The class variables of the enum *type_name*, in the first impl written for it.
+  private def add_enum_vars(type_name : String) : Nil
+    found : String? = nil
+    @enums.each_key do |path|
+      next unless "::#{type_name}".ends_with?("::#{IyiMod.drop_prefix(path, "::")}")
+      found = path if found.nil? || found.bytesize < path.bytesize
+    end
+    if path = found
+      @enums[path].class_vars.each { |class_var| add_class_var(class_var, "  ", path) }
+      @enums.delete(path)
+    end
+  end
+
   # *path* is its type's, as add_type names it.
   private def add_class_var(class_var : ClassVarDecl, indent : String, path : String) : Nil
     if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)
@@ -174,7 +195,11 @@ pub class Declarations
       name = in_lib ? IyiMod.drop_prefix(field[0], "@") : field[0]
       line("#{inner}#{name} : #{field[1]}#{field[2].empty? ? "" : " = #{field[2]}"}")
     end
-    declaration.class_vars.each { |class_var| add_class_var(class_var, inner, path) }
+    if declaration.kind == "enum"
+      note_enum(declaration, path)
+    else
+      declaration.class_vars.each { |class_var| add_class_var(class_var, inner, path) }
+    end
     declaration.members.each { |member| line("#{inner}#{member[0]} = #{member[1]}") }
     IyiMod.inheritance_order(declaration.types).each { |nested| add_type(nested, inner, "#{path}::#{nested.name}", declaration.kind == "lib") }
     # They are held the last one first, and a def is looked for in the last one written first.

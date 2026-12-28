@@ -58,7 +58,7 @@ class Unroll
       next if entry < 0 || !blocks_of?(header, latch)
       turns = turns_of(header, latch, entry)
       next if turns < 0
-      blocks = @cfg.rpo.select { |b| @inside[b] }
+      blocks = in_order(header)
       next if size_of(header, latch, entry, blocks) * (turns + 1) > SIZE_MOST # unroll-size
       next unless read_outside
       write(header, latch, entry, blocks, turns)
@@ -104,6 +104,17 @@ class Unroll
       @cfg.preds(b).each { |pred| work << pred if @cfg.reachable?(pred) }
     end
     true
+  end
+
+  # The loop's blocks, each behind what leads to it: they stand from the head on, with little between them.
+  def in_order(header : Int32) : Array(Int32)
+    blocks = [] of Int32
+    k = @cfg.rpo_number(header)
+    while blocks.size < @marked.size
+      blocks << @cfg.rpo[k] if @inside[@cfg.rpo[k]]
+      k = k + 1
+    end
+    blocks
   end
 
   def mark(b : Int32) : Nil

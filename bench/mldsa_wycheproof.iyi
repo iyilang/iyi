@@ -1,0 +1,139 @@
+# Exercises `std/mldsa` against Project Wycheproof's ML-DSA-44 vectors.
+#
+# Run via:
+#     ./bin/iyi run bench/mldsa_wycheproof.iyi [-- DIR]
+#
+# With DIR holding `mldsa44_verify.tsv` and `mldsa44_sign.tsv` (written by
+# bench/mldsa_wycheproof_vectors.py from C2SP/wycheproof's
+# mldsa_44_verify_test.json and mldsa_44_sign_seed_test.json), every case
+# of both files is checked: 180 verification cases (valid, invalid,
+# context, hint encoding) and 86 signing cases (deterministic, hedged,
+# external mu, invalid seed, secret-key path). With no DIR, a self test
+# from a fixed seed runs: sizes, deterministic signing, context
+# separation, a tampered signature, and the error sentences.
+module bench/mldsa_wycheproof
+
+import std/mldsa::{MlDsa44, MlDsaError}
+import std/file::{File}
+
+def b(hex : String) : Array(UInt8)
+  n = hex.bytesize // 2
+  obuf = Array(UInt8).new(n, 0_u8)
+  i = 0
+  while i < n
+    hi = hex.byte_at(i * 2)
+    lo = hex.byte_at(i * 2 + 1)
+    hi = hi >= 97 ? hi - 87 : hi - 48
+    lo = lo >= 97 ? lo - 87 : lo - 48
+    obuf[i] = ((hi << 4) | lo).to_u8
+    i = i + 1
+  end
+  obuf
+end
+
+def hx(bytes : Array(UInt8)) : String
+  digits = "0123456789abcdef"
+  obuf = Array(UInt8).new(bytes.size * 2, 0_u8)
+  i = 0
+  while i < bytes.size
+    obuf[i * 2] = digits.byte_at(bytes[i] >> 4)
+    obuf[i * 2 + 1] = digits.byte_at(bytes[i] & 15)
+    i = i + 1
+  end
+  String.new(obuf)
+end
+
+def run_verify(path : String, ok_in : Int32, bad_in : Int32) : {Int32, Int32}
+  ok = ok_in
+  bad = bad_in
+  File.read(path).split('\n').each do |row|
+    next if row.bytesize == 0
+    p = row.split('\t')
+    next if p.size < 6
+    pk = b(p[1])
+    msg = b(p[2])
+    sig = b(p[3])
+    ctx = b(p[4])
+    exp = p[5]
+    got = MlDsa44.verify(pk, msg, sig, ctx)
+    good = exp == "acceptable" ? true : (exp == "valid" ? got : !got)
+    if good
+      ok = ok + 1
+    else
+      bad = bad + 1
+      puts "VERIFY MISMATCH id=" + p[0] + " exp=" + exp + " got=" + got.to_s
+    end
+  end
+  {ok, bad}
+end
+
+def run_sign(path : String, ok_in : Int32, bad_in : Int32) : {Int32, Int32}
+  ok = ok_in
+  bad = bad_in
+  File.read(path).split('\n').each do |row|
+    next if row.bytesize == 0
+    p = row.split('\t')
+    next if p.size < 9
+    seed = b(p[1])
+    msg = b(p[3])
+    ctx = b(p[4])
+    rnd = b(p[5])
+    mu = b(p[6])
+    exp = p[7]
+    res = p[8]
+    got = ""
+    if seed.size != 32
+      got = MlDsa44.sign_seed(seed, msg, ctx, rnd).is_a?(MlDsaError) ? "" : "accepted"
+    elsif mu.size > 0 && msg.size == 0
+      pair = MlDsa44.keygen(seed).as({Array(UInt8), Array(UInt8)})
+      sig = MlDsa44.sign_mu(pair[1], mu, rnd)
+      got = sig.is_a?(MlDsaError) ? "" : hx(sig.as(Array(UInt8)))
+    else
+      sig = MlDsa44.sign_seed(seed, msg, ctx, rnd)
+      got = sig.is_a?(MlDsaError) ? "" : hx(sig.as(Array(UInt8)))
+    end
+    good = res == "invalid" ? got.bytesize == 0 : got == exp
+    if good
+      ok = ok + 1
+    else
+      bad = bad + 1
+      puts "SIGN MISMATCH id=" + p[0] + " res=" + res
+    end
+  end
+  {ok, bad}
+end
+
+def selftest : Nil
+  seed = Array(UInt8).new(32, 42_u8)
+  pair = MlDsa44.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  pk = pair[0]
+  sk = pair[1]
+  raise "pk size" unless pk.size == MlDsa44::PUBLIC_KEY_BYTES
+  raise "sk size" unless sk.size == MlDsa44::SECRET_KEY_BYTES
+  sig = MlDsa44.sign(sk, "hello").as(Array(UInt8))
+  raise "sig size" unless sig.size == MlDsa44::SIGNATURE_BYTES
+  raise "verify" unless MlDsa44.verify(pk, "hello", sig)
+  raise "tamper" if MlDsa44.verify(pk, "hellO", sig)
+  raise "determinism" unless MlDsa44.sign(sk, "hello").as(Array(UInt8)) == sig
+  raise "seed path" unless MlDsa44.sign_seed(seed, "hello").as(Array(UInt8)) == sig
+  csig = MlDsa44.sign(sk, "hello", "ctx").as(Array(UInt8))
+  raise "ctx yes" unless MlDsa44.verify(pk, "hello", csig, "ctx")
+  raise "ctx no" if MlDsa44.verify(pk, "hello", csig)
+  raise "ctx mismatch" if MlDsa44.verify(pk, "hello", sig, "ctx")
+  e = MlDsa44.keygen("short").as(MlDsaError).message
+  raise "seed error" unless e == "mldsa: a seed is 32 bytes, not 5"
+  e2 = MlDsa44.sign(sk, "m", Array(UInt8).new(256, 65_u8)).as(MlDsaError).message
+  raise "ctx error" unless e2 == "mldsa: a context is at most 255 bytes, not 256"
+  puts "selftest ok"
+end
+
+if Program.args.size > 0
+  d = Program.args[0]
+  a = run_verify(d + "/mldsa44_verify.tsv", 0, 0)
+  s = run_sign(d + "/mldsa44_sign.tsv", 0, 0)
+  puts "verify ok=#{a[0]} bad=#{a[1]}"
+  puts "sign ok=#{s[0]} bad=#{s[1]}"
+  raise "wycheproof failed" unless a[1] == 0 && s[1] == 0
+else
+  selftest
+end

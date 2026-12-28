@@ -1,0 +1,1130 @@
+# ML-DSA-44 (FIPS 204), the lattice-based digital signature: one side
+# publishes a small public key, the other checks that a signature it made
+# is over a message, optionally with a context string.
+#
+# ```iyi
+# import std/mldsa::{MlDsa44, MlDsaError}
+#
+# seed = Array(UInt8).new(32, 7_u8)                  # in a program: Random::Secure
+# pair = MlDsa44.keygen(seed).as({Array(UInt8), Array(UInt8)})
+# pk, sk = pair[0], pair[1]
+# pk.size                                            # => 1312
+# sk.size                                            # => 2560
+#
+# sig = MlDsa44.sign(sk, "hello").as(Array(UInt8))
+# sig.size                                           # => 2420
+# MlDsa44.verify(pk, "hello", sig)                   # => true
+# MlDsa44.verify(pk, "hellO", sig)                   # => false
+#
+# # A signature with a context (255 bytes at most):
+# MlDsa44.verify(pk, "hello", MlDsa44.sign(sk, "hello", "ctx").as(Array(UInt8)), "ctx") # => true
+# ```
+#
+# The names to reach for:
+#
+# * `MlDsa44.keygen(seed)`: key pair from 32 random bytes (FIPS 204 Algorithm 6).
+# * `MlDsa44.sign(sk, msg, ctx, rnd)`: the 2,420-byte signature (Algorithm 7).
+# * `MlDsa44.sign_seed(seed, ...)`: the same from the 32-byte seed, signing
+#   with the key it derives.
+# * `MlDsa44.sign_mu(sk, mu, rnd)`: the external-mu (pre-hashed) path, *mu*
+#   being `SHAKE256(tr || 0x00 || len(ctx) || ctx || msg, 64)` with
+#   `tr = SHAKE256(pk, 64)`; `verify_mu` the matching check.
+# * `MlDsa44.verify(pk, msg, sig, ctx)`: true when *sig* checks; false for
+#   anything else, wrong sizes included.
+# * `MlDsa44` sizes: `PUBLIC_KEY_BYTES`, `SECRET_KEY_BYTES`, `SIGNATURE_BYTES`,
+#   `SEED_BYTES`, `MAX_CTX_BYTES`.
+# * `MlDsaError`: what a key, seed, context or signature of the wrong size
+#   or shape answers, `message` the sentence.
+#
+# Randomness: the caller brings every random byte. `rnd` empty gives the
+# deterministic signature (FIPS 204 Algorithm 2 with rnd = 32 zero bytes),
+# so the same inputs always give the same signature; pass 32 random bytes
+# to sign hedged (Algorithm 2 proper). Nothing here reads an RNG or a
+# clock.
+#
+# How it fails: nothing panics on input from outside. A seed that is not 32
+# bytes, a secret key that is not 2,560, a context over 255 bytes, a
+# randomness that is neither empty nor 32 bytes, a message that is too
+# long for the hash rate: `MlDsaError`. `verify` answers false for any
+# signature that does not check, malformed sizes included.
+#
+# Parameters: ML-DSA-44, FIPS 204 Table 1 (k=4, l=4, tau=39, beta=78,
+# gamma1=2^17, gamma2=(q-1)/88, omega=80, q=8380417).
+module std/mldsa
+
+import std/digest::{SHAKE128, SHAKE256}
+
+pub struct MlDsaError
+  getter message : String
+
+  # An error carrying *message*, the sentence saying what is wrong, after
+  # `mldsa: `.
+  def initialize(message : String)
+    @message = message.starts_with?("mldsa: ") ? message : "mldsa: #{message}"
+  end
+
+  # The message.
+  def to_s : String
+    @message
+  end
+end
+
+impl Error for MlDsaError
+  # The sentence saying what is wrong.
+  def message : String
+    @message
+  end
+end
+
+struct MlDsaKey
+  getter pk : Array(UInt8)
+  getter sk : Array(UInt8)
+  getter rho : Array(UInt8)
+  getter kk : Array(UInt8)
+  getter tr : Array(UInt8)
+  getter s1 : Array(Array(Int64))
+  getter s2 : Array(Array(Int64))
+  getter t0 : Array(Array(Int64))
+
+  def initialize(@pk : Array(UInt8), @sk : Array(UInt8), @rho : Array(UInt8), @kk : Array(UInt8), @tr : Array(UInt8), @s1 : Array(Array(Int64)), @s2 : Array(Array(Int64)), @t0 : Array(Array(Int64)))
+  end
+end
+
+# ML-DSA-44's signatures and sizes (FIPS 204 Table 1 and Table 2).
+pub struct MlDsa44
+  PUBLIC_KEY_BYTES = 1312
+  SECRET_KEY_BYTES = 2560
+  SIGNATURE_BYTES  = 2420
+  SEED_BYTES       = 32
+  MAX_CTX_BYTES    = 255
+
+  # FIPS 204 ML-DSA-44 parameters (Table 1).
+  Q = 8380417_i64
+  D = 13
+  G1 = 131072_i64
+  G2 = 95232_i64
+  K = 4
+  L = 4
+  BETA = 78_i64
+  OMEGA = 80
+  TAU = 39
+  INV256 = 8347681_i64
+
+  private def self.modq(x : Int64) : Int64
+    r = x % Q
+    r = r + Q if r < 0
+    r
+  end
+
+  private def self.bitrev8(x : Int32) : Int32
+    r = 0
+    i = 0
+    while i < 8
+      r = (r << 1) | ((x >> i) & 1)
+      i = i + 1
+    end
+    r
+  end
+
+  private def self.powmod(b0 : Int64, e0 : Int64) : Int64
+    r = 1_i64
+    b = b0 % Q
+    e = e0
+    while e > 0
+      r = (r * b) % Q if (e & 1_i64) == 1_i64
+      b = (b * b) % Q
+      e = e >> 1
+    end
+    r
+  end
+
+  private def self.zetas : Array(Int64)
+    z = Array(Int64).new(256, 0_i64)
+    i = 1
+    while i < 256
+      z[i] = powmod(1753_i64, bitrev8(i).to_i64)
+      i = i + 1
+    end
+    z
+  end
+
+  private def self.ntt(f : Array(Int64), z : Array(Int64)) : Array(Int64)
+    a = f.dup
+    i = 1
+    length = 128
+    while length >= 1
+      start = 0
+      while start < 256
+        zz = z[i]
+        i = i + 1
+        j = start
+        while j < start + length
+          t = (zz * a[j + length]) % Q
+          a[j + length] = modq(a[j] - t)
+          a[j] = modq(a[j] + t)
+          j = j + 1
+        end
+        start = start + 2 * length
+      end
+      length = length // 2
+    end
+    a
+  end
+
+  private def self.inv_ntt(f : Array(Int64), z : Array(Int64)) : Array(Int64)
+    a = f.dup
+    i = 255
+    length = 1
+    while length < 256
+      start = 0
+      while start < 256
+        zz = modq(-z[i])
+        i = i - 1
+        j = start
+        while j < start + length
+          t = a[j]
+          a[j] = modq(t + a[j + length])
+          a[j + length] = (zz * (t - a[j + length])) % Q
+          a[j + length] = modq(a[j + length])
+          j = j + 1
+        end
+        start = start + 2 * length
+      end
+      length = length * 2
+    end
+    k = 0
+    while k < 256
+      a[k] = (a[k] * INV256) % Q
+      k = k + 1
+    end
+    a
+  end
+
+  private def self.high_bits(r : Int64) : Int64
+    rp = modq(r)
+    a = 2 * G2
+    r0 = rp % a
+    r0 = r0 - a if r0 > G2
+    if rp - r0 == Q - 1
+      return 0_i64
+    end
+    (rp - r0) // a
+  end
+
+  private def self.use_hint(h : Int32, r : Int64) : Int64
+    rp = modq(r)
+    a = 2 * G2
+    r0 = rp % a
+    r0 = r0 - a if r0 > G2
+    if rp - r0 == Q - 1
+      r1 = 0_i64
+      r0 = r0 - 1
+    else
+      r1 = (rp - r0) // a
+    end
+    m = (Q - 1) // a
+    if h == 0
+      return r1
+    end
+    if r0 > 0
+      return (r1 + 1) % m
+    end
+    ((r1 - 1) + m) % m
+  end
+
+  private def self.sample_in_ball(ct : Array(UInt8)) : Array(Int64)
+    s = SHAKE256.new
+    s.update(ct)
+    sb = s.read(8)
+    signs = 0_i64
+    i = 0
+    while i < 8
+      signs = signs | (sb[i].to_i64 << (8 * i))
+      i = i + 1
+    end
+    c = Array(Int64).new(256, 0_i64)
+    i = 256 - TAU
+    while i < 256
+      loop do
+        b = s.read(1)
+        j = b[0].to_i32
+        if j <= i
+          c[i] = c[j]
+          c[j] = (signs & 1_i64) == 1_i64 ? -1_i64 : 1_i64
+          signs = signs >> 1
+          break
+        end
+      end
+      i = i + 1
+    end
+    c
+  end
+
+  private def self.expand_a(rho : Array(UInt8)) : Array(Array(Array(Int64)))
+    rows = [] of Array(Array(Int64))
+    i = 0
+    while i < K
+      row = [] of Array(Int64)
+      j = 0
+      while j < L
+        seed = Array(UInt8).new(34) { |t| t < 32 ? rho[t] : (t == 32 ? j.to_u8 : i.to_u8) }
+        s = SHAKE128.new
+        s.update(seed)
+        coeffs = Array(Int64).new(256, 0_i64)
+        n = 0
+        while n < 256
+          b = s.read(3)
+          v = b[0].to_i64 | (b[1].to_i64 << 8) | ((b[2].to_i64 & 127_i64) << 16)
+          if v < Q
+            coeffs[n] = v
+            n = n + 1
+          end
+        end
+        row.push(coeffs)
+        j = j + 1
+      end
+      rows.push(row)
+      i = i + 1
+    end
+    rows
+  end
+
+  private def self.unpack_bits(buf : Array(UInt8), bits : Int32, count : Int32) : Array(Int64)
+    obuf = Array(Int64).new(count, 0_i64)
+    acc = 0_i64
+    nbits = 0
+    idx = 0
+    bi = 0
+    while bi < buf.size && idx < count
+      acc = acc | (buf[bi].to_i64 << nbits)
+      nbits = nbits + 8
+      while nbits >= bits && idx < count
+        obuf[idx] = acc & ((1_i64 << bits) - 1_i64)
+        acc = acc >> bits
+        nbits = nbits - bits
+        idx = idx + 1
+      end
+      bi = bi + 1
+    end
+    obuf
+  end
+
+  private def self.verify_raw(pk : Array(UInt8), msg : Array(UInt8), sig : Array(UInt8), ctx : Array(UInt8)) : Bool
+    return false if ctx.size > 255
+    return false if pk.size != 1312
+    return false if sig.size != 32 + 576 * L + 84
+    rho = pk[0, 32]
+    t1b = pk[32, pk.size - 32]
+    ct = sig[0, 32]
+    zb = sig[32, 576 * L]
+    hb = sig[32 + 576 * L, 84]
+
+    t1 = [] of Array(Int64)
+    i = 0
+    while i < K
+      t1.push(unpack_bits(t1b[i * 320, 320], 10, 256))
+      i = i + 1
+    end
+    zc = [] of Array(Int64)
+    i = 0
+    while i < L
+      raw = unpack_bits(zb[i * 576, 576], 18, 256)
+      k = 0
+      while k < 256
+        raw[k] = G1 - raw[k]
+        k = k + 1
+      end
+      zc.push(raw)
+      i = i + 1
+    end
+    i = 0
+    while i < L
+      k = 0
+      while k < 256
+        v = zc[i][k]
+        v = -v if v < 0
+        return false if v >= G1 - BETA
+        k = k + 1
+      end
+      i = i + 1
+    end
+
+    hints = [] of Array(Int32)
+    m_end = 0
+    i = 0
+    while i < K
+      e = hb[OMEGA + i].to_i32
+      return false if e < m_end || e > OMEGA
+      hp = Array(Int32).new(256, 0)
+      j = m_end
+      while j < e
+        pos = hb[j].to_i32
+        return false if j > m_end && pos <= hb[j - 1].to_i32
+        hp[pos] = 1
+        j = j + 1
+      end
+      m_end = e
+      hints.push(hp)
+      i = i + 1
+    end
+    j = m_end
+    while j < OMEGA
+      return false if hb[j] != 0_u8
+      j = j + 1
+    end
+
+    z = zetas
+    amat = expand_a(rho)
+    c = sample_in_ball(ct)
+    chat = ntt(c, z)
+    zhat = [] of Array(Int64)
+    i = 0
+    while i < L
+      zhat.push(ntt(zc[i], z))
+      i = i + 1
+    end
+
+    w1enc = [] of UInt8
+    i = 0
+    while i < K
+      t1s = Array(Int64).new(256, 0_i64)
+      k = 0
+      while k < 256
+        t1s[k] = (t1[i][k] << D) % Q
+        k = k + 1
+      end
+      t1h = ntt(t1s, z)
+      acc = Array(Int64).new(256, 0_i64)
+      j = 0
+      while j < L
+        k = 0
+        while k < 256
+          acc[k] = (acc[k] + amat[i][j][k] * zhat[j][k]) % Q
+          k = k + 1
+        end
+        j = j + 1
+      end
+      k = 0
+      while k < 256
+        acc[k] = modq(acc[k] - (chat[k] * t1h[k]) % Q)
+        k = k + 1
+      end
+      w = inv_ntt(acc, z)
+      # wire the 256 values, 6 bits each
+      buf = 0_i64
+      nb = 0
+      k = 0
+      while k < 256
+        hv = use_hint(hints[i][k], w[k])
+        buf = buf | (hv << nb)
+        nb = nb + 6
+        while nb >= 8
+          w1enc.push((buf & 255_i64).to_u8)
+          buf = buf >> 8
+          nb = nb - 8
+        end
+        k = k + 1
+      end
+      if nb > 0
+        w1enc.push((buf & 255_i64).to_u8)
+      end
+      i = i + 1
+    end
+
+    tr = SHAKE256.hash_bytes(pk, 64)
+    mu_in = [] of UInt8
+    tr.each { |b| mu_in.push(b) }
+    mu_in.push(0_u8)
+    mu_in.push(ctx.size.to_u8)
+    ctx.each { |b| mu_in.push(b) }
+    msg.each { |b| mu_in.push(b) }
+    mu = SHAKE256.hash_bytes(mu_in, 64)
+    c2_in = [] of UInt8
+    mu.each { |b| c2_in.push(b) }
+    w1enc.each { |b| c2_in.push(b) }
+    c2 = SHAKE256.hash_bytes(c2_in, 32)
+    i = 0
+    while i < 32
+      return false if c2[i] != ct[i]
+      i = i + 1
+    end
+    true
+  end
+
+  private def self.verify_mu_raw(pk : Array(UInt8), mu : Array(UInt8), sig : Array(UInt8)) : Bool
+    return false if pk.size != 1312
+    return false if sig.size != 32 + 576 * L + 84
+    rho = pk[0, 32]
+    t1b = pk[32, pk.size - 32]
+    ct = sig[0, 32]
+    zb = sig[32, 576 * L]
+    hb = sig[32 + 576 * L, 84]
+
+    t1 = [] of Array(Int64)
+    i = 0
+    while i < K
+      t1.push(unpack_bits(t1b[i * 320, 320], 10, 256))
+      i = i + 1
+    end
+    zc = [] of Array(Int64)
+    i = 0
+    while i < L
+      raw = unpack_bits(zb[i * 576, 576], 18, 256)
+      k = 0
+      while k < 256
+        raw[k] = G1 - raw[k]
+        k = k + 1
+      end
+      zc.push(raw)
+      i = i + 1
+    end
+    i = 0
+    while i < L
+      k = 0
+      while k < 256
+        v = zc[i][k]
+        v = -v if v < 0
+        return false if v >= G1 - BETA
+        k = k + 1
+      end
+      i = i + 1
+    end
+
+    hints = [] of Array(Int32)
+    m_end = 0
+    i = 0
+    while i < K
+      e = hb[OMEGA + i].to_i32
+      return false if e < m_end || e > OMEGA
+      hp = Array(Int32).new(256, 0)
+      j = m_end
+      while j < e
+        pos = hb[j].to_i32
+        return false if j > m_end && pos <= hb[j - 1].to_i32
+        hp[pos] = 1
+        j = j + 1
+      end
+      m_end = e
+      hints.push(hp)
+      i = i + 1
+    end
+    j = m_end
+    while j < OMEGA
+      return false if hb[j] != 0_u8
+      j = j + 1
+    end
+
+    z = zetas
+    amat = expand_a(rho)
+    c = sample_in_ball(ct)
+    chat = ntt(c, z)
+    zhat = [] of Array(Int64)
+    i = 0
+    while i < L
+      zhat.push(ntt(zc[i], z))
+      i = i + 1
+    end
+
+    w1enc = [] of UInt8
+    i = 0
+    while i < K
+      t1s = Array(Int64).new(256, 0_i64)
+      k = 0
+      while k < 256
+        t1s[k] = (t1[i][k] << D) % Q
+        k = k + 1
+      end
+      t1h = ntt(t1s, z)
+      acc = Array(Int64).new(256, 0_i64)
+      j = 0
+      while j < L
+        k = 0
+        while k < 256
+          acc[k] = (acc[k] + amat[i][j][k] * zhat[j][k]) % Q
+          k = k + 1
+        end
+        j = j + 1
+      end
+      k = 0
+      while k < 256
+        acc[k] = modq(acc[k] - (chat[k] * t1h[k]) % Q)
+        k = k + 1
+      end
+      w = inv_ntt(acc, z)
+      # wire the 256 values, 6 bits each
+      buf = 0_i64
+      nb = 0
+      k = 0
+      while k < 256
+        hv = use_hint(hints[i][k], w[k])
+        buf = buf | (hv << nb)
+        nb = nb + 6
+        while nb >= 8
+          w1enc.push((buf & 255_i64).to_u8)
+          buf = buf >> 8
+          nb = nb - 8
+        end
+        k = k + 1
+      end
+      if nb > 0
+        w1enc.push((buf & 255_i64).to_u8)
+      end
+      i = i + 1
+    end
+
+    return false if mu.size != 64
+    c2_in = [] of UInt8
+    mu.each { |b| c2_in.push(b) }
+    w1enc.each { |b| c2_in.push(b) }
+    c2 = SHAKE256.hash_bytes(c2_in, 32)
+    i = 0
+    while i < 32
+      return false if c2[i] != ct[i]
+      i = i + 1
+    end
+    true
+  end
+
+  private def self.reduce_pm(r : Int64, n : Int64) : Int64
+    x = r % n
+    x = x - n if x > (n >> 1)
+    x
+  end
+
+  private def self.pack_bits(coeffs : Array(Int64), bits : Int32, nbytes : Int32) : Array(UInt8)
+    obuf = Array(UInt8).new(nbytes, 0_u8)
+    acc = 0_i64
+    nb = 0
+    idx = 0
+    mask = (1_i64 << bits) - 1_i64
+    coeffs.each do |c|
+      acc = acc | ((c & mask) << nb)
+      nb = nb + bits
+      while nb >= 8
+        if idx < nbytes
+          obuf[idx] = (acc & 255_i64).to_u8
+          idx = idx + 1
+        end
+        acc = acc >> 8
+        nb = nb - 8
+      end
+    end
+    if nb > 0 && idx < nbytes
+      obuf[idx] = (acc & 255_i64).to_u8
+    end
+    obuf
+  end
+
+  private def self.ctr(x : Int64) : Int64
+    v = modq(x)
+    v = v - Q if v > Q // 2
+    v
+  end
+
+  private def self.rej_poly(rho_p : Array(UInt8), idx : Int32) : Array(Int64)
+    seed = Array(UInt8).new(66) { |t| t < 64 ? rho_p[t] : (t == 64 ? (idx & 255).to_u8 : ((idx >> 8) & 255).to_u8) }
+    s = SHAKE256.new
+    s.update(seed)
+    c = Array(Int64).new(256, 0_i64)
+    n = 0
+    while n < 256
+      b = s.read(1)[0].to_i32
+      j0 = b % 16
+      if j0 < 15
+        c[n] = 2_i64 - (j0 % 5).to_i64
+        n = n + 1
+      end
+      if n < 256
+        j1 = b // 16
+        if j1 < 15
+          c[n] = 2_i64 - (j1 % 5).to_i64
+          n = n + 1
+        end
+      end
+    end
+    c
+  end
+
+  private def self.mask_poly(rho_p : Array(UInt8), i : Int32, kappa : Int32) : Array(Int64)
+    v = kappa + i
+    seed = Array(UInt8).new(66) { |t| t < 64 ? rho_p[t] : (t == 64 ? (v & 255).to_u8 : ((v >> 8) & 255).to_u8) }
+    s = SHAKE256.new
+    s.update(seed)
+    buf = s.read(576)
+    raw = unpack_bits(buf, 18, 256)
+    k = 0
+    while k < 256
+      raw[k] = G1 - raw[k]
+      k = k + 1
+    end
+    raw
+  end
+
+  private def self.mul_poly(a : Array(Int64), b : Array(Int64)) : Array(Int64)
+    obuf = Array(Int64).new(256, 0_i64)
+    k = 0
+    while k < 256
+      obuf[k] = (a[k] * b[k]) % Q
+      k = k + 1
+    end
+    obuf
+  end
+
+  private def self.pack_s(poly : Array(Int64)) : Array(UInt8)
+    vals = Array(Int64).new(256, 0_i64)
+    k = 0
+    while k < 256
+      vals[k] = 2_i64 - poly[k]
+      k = k + 1
+    end
+    pack_bits(vals, 3, 96)
+  end
+
+  private def self.pack_t0(poly : Array(Int64)) : Array(UInt8)
+    vals = Array(Int64).new(256, 0_i64)
+    k = 0
+    while k < 256
+      vals[k] = 4096_i64 - poly[k]
+      k = k + 1
+    end
+    pack_bits(vals, 13, 416)
+  end
+
+  private def self.unpack_s(buf : Array(UInt8)) : Array(Int64)
+    raw = unpack_bits(buf, 3, 256)
+    k = 0
+    while k < 256
+      raw[k] = 2_i64 - raw[k]
+      k = k + 1
+    end
+    raw
+  end
+
+  private def self.unpack_t0(buf : Array(UInt8)) : Array(Int64)
+    raw = unpack_bits(buf, 13, 256)
+    k = 0
+    while k < 256
+      raw[k] = 4096_i64 - raw[k]
+      k = k + 1
+    end
+    raw
+  end
+
+  private def self.keygen_seed_k(seed : Array(UInt8)) : MlDsaKey?
+    return nil if seed.size != 32
+    z = zetas
+    hs_in = [] of UInt8
+    seed.each { |b| hs_in.push(b) }
+    hs_in.push(K.to_u8)
+    hs_in.push(L.to_u8)
+    h = SHAKE256.hash_bytes(hs_in, 128)
+    rho = h[0, 32]
+    rho_p = h[32, 64]
+    kk = h[96, 32]
+    s1 = [] of Array(Int64)
+    i = 0
+    while i < L
+      s1.push(rej_poly(rho_p, i))
+      i = i + 1
+    end
+    s2 = [] of Array(Int64)
+    i = 0
+    while i < K
+      s2.push(rej_poly(rho_p, L + i))
+      i = i + 1
+    end
+    s1hat = [] of Array(Int64)
+    i = 0
+    while i < L
+      s1hat.push(ntt(s1[i], z))
+      i = i + 1
+    end
+    amat = expand_a(rho)
+    t1 = [] of Array(Int64)
+    t0 = [] of Array(Int64)
+    k = 0
+    while k < K
+      acc = Array(Int64).new(256, 0_i64)
+      j = 0
+      while j < L
+        q = 0
+        while q < 256
+          acc[q] = (acc[q] + amat[k][j][q] * s1hat[j][q]) % Q
+          q = q + 1
+        end
+        j = j + 1
+      end
+      w = inv_ntt(acc, z)
+      q = 0
+      while q < 256
+        w[q] = modq(w[q] + s2[k][q])
+        q = q + 1
+      end
+      a1 = Array(Int64).new(256, 0_i64)
+      a0 = Array(Int64).new(256, 0_i64)
+      q = 0
+      while q < 256
+        r = w[q] % Q
+        r0 = reduce_pm(r, 8192_i64)
+        a1[q] = (r - r0) >> D
+        a0[q] = r0
+        q = q + 1
+      end
+      t1.push(a1)
+      t0.push(a0)
+      k = k + 1
+    end
+    pk = Array(UInt8).new(1312, 0_u8)
+    i = 0
+    while i < 32
+      pk[i] = rho[i]
+      i = i + 1
+    end
+    k = 0
+    while k < K
+      pb = pack_bits(t1[k], 10, 320)
+      i = 0
+      while i < 320
+        pk[32 + k * 320 + i] = pb[i]
+        i = i + 1
+      end
+      k = k + 1
+    end
+    tr = SHAKE256.hash_bytes(pk, 64)
+    sk = [] of UInt8
+    rho.each { |b| sk.push(b) }
+    kk.each { |b| sk.push(b) }
+    tr.each { |b| sk.push(b) }
+    i = 0
+    while i < L
+      pb = pack_s(s1[i])
+      pb.each { |b| sk.push(b) }
+      i = i + 1
+    end
+    i = 0
+    while i < K
+      pb = pack_s(s2[i])
+      pb.each { |b| sk.push(b) }
+      i = i + 1
+    end
+    i = 0
+    while i < K
+      pb = pack_t0(t0[i])
+      pb.each { |b| sk.push(b) }
+      i = i + 1
+    end
+    MlDsaKey.new(pk, sk, rho, kk, tr, s1, s2, t0)
+  end
+
+  private def self.keygen_sk_k(sk : Array(UInt8)) : MlDsaKey?
+    return nil if sk.size != 2560
+    rho = sk[0, 32]
+    kk = sk[32, 32]
+    tr = sk[64, 64]
+    s1 = [] of Array(Int64)
+    i = 0
+    while i < L
+      s1.push(unpack_s(sk[128 + i * 96, 96]))
+      i = i + 1
+    end
+    s2 = [] of Array(Int64)
+    i = 0
+    while i < K
+      s2.push(unpack_s(sk[128 + 384 + i * 96, 96]))
+      i = i + 1
+    end
+    t0 = [] of Array(Int64)
+    i = 0
+    while i < K
+      t0.push(unpack_t0(sk[128 + 768 + i * 416, 416]))
+      i = i + 1
+    end
+    MlDsaKey.new(Array(UInt8).new(0, 0_u8), sk, rho, kk, tr, s1, s2, t0)
+  end
+
+  private def self.sign_core(k : MlDsaKey, payload : Array(UInt8), ctx : Array(UInt8), rnd : Array(UInt8), is_mu : Bool) : Array(UInt8)
+    return Array(UInt8).new(0, 0_u8) if ctx.size > 255
+    z = zetas
+    mu = Array(UInt8).new(0, 0_u8)
+    if is_mu
+      return Array(UInt8).new(0, 0_u8) if payload.size != 64
+      mu = payload
+    else
+      mprime = [] of UInt8
+      mprime.push(0_u8)
+      mprime.push(ctx.size.to_u8)
+      ctx.each { |b| mprime.push(b) }
+      payload.each { |b| mprime.push(b) }
+      mu_in = [] of UInt8
+      k.tr.each { |b| mu_in.push(b) }
+      mprime.each { |b| mu_in.push(b) }
+      mu = SHAKE256.hash_bytes(mu_in, 64)
+    end
+    rnd32 = Array(UInt8).new(32, 0_u8)
+    i = 0
+    while i < rnd.size && i < 32
+      rnd32[i] = rnd[i]
+      i = i + 1
+    end
+    rpp_in = [] of UInt8
+    k.kk.each { |b| rpp_in.push(b) }
+    rnd32.each { |b| rpp_in.push(b) }
+    mu.each { |b| rpp_in.push(b) }
+    rho_pp = SHAKE256.hash_bytes(rpp_in, 64)
+
+    s1hat = [] of Array(Int64)
+    i = 0
+    while i < L
+      s1hat.push(ntt(k.s1[i], z))
+      i = i + 1
+    end
+    s2hat = [] of Array(Int64)
+    i = 0
+    while i < L
+      s2hat.push(ntt(k.s2[i], z))
+      i = i + 1
+    end
+    t0hat = [] of Array(Int64)
+    i = 0
+    while i < K
+      t0hat.push(ntt(k.t0[i], z))
+      i = i + 1
+    end
+    amat = expand_a(k.rho)
+
+    kappa = 0
+    sig_out = Array(UInt8).new(0, 0_u8)
+    done = false
+    while !done
+      y = [] of Array(Int64)
+      i = 0
+      while i < L
+        y.push(mask_poly(rho_pp, i, kappa))
+        i = i + 1
+      end
+      yhat = [] of Array(Int64)
+      i = 0
+      while i < L
+        yhat.push(ntt(y[i], z))
+        i = i + 1
+      end
+      kappa = kappa + L
+      wv = [] of Array(Int64)
+      kk2 = 0
+      while kk2 < K
+        acc = Array(Int64).new(256, 0_i64)
+        j = 0
+        while j < L
+          q = 0
+          while q < 256
+            acc[q] = (acc[q] + amat[kk2][j][q] * yhat[j][q]) % Q
+            q = q + 1
+          end
+          j = j + 1
+        end
+        wv.push(inv_ntt(acc, z))
+        kk2 = kk2 + 1
+      end
+      w1enc = [] of UInt8
+      kk2 = 0
+      while kk2 < K
+        hb = Array(Int64).new(256, 0_i64)
+        q = 0
+        while q < 256
+          hb[q] = high_bits(wv[kk2][q])
+          q = q + 1
+        end
+        pb = pack_bits(hb, 6, 192)
+        pb.each { |b| w1enc.push(b) }
+        kk2 = kk2 + 1
+      end
+      ct_in = [] of UInt8
+      mu.each { |b| ct_in.push(b) }
+      w1enc.each { |b| ct_in.push(b) }
+      ctilde = SHAKE256.hash_bytes(ct_in, 32)
+      c = sample_in_ball(ctilde)
+      chat = ntt(c, z)
+
+      ok = true
+      zvec = [] of Array(Int64)
+      i = 0
+      while i < L
+        cs1 = inv_ntt(mul_poly(s1hat[i], chat), z)
+        zi = Array(Int64).new(256, 0_i64)
+        q = 0
+        while q < 256
+          v = y[i][q] + ctr(cs1[q])
+          zi[q] = v
+          vv = v
+          vv = -vv if vv < 0
+          ok = false if vv >= G1 - BETA
+          q = q + 1
+        end
+        zvec.push(zi)
+        i = i + 1
+      end
+
+      hpack = Array(UInt8).new(0, 0_u8)
+      if ok
+        hint_pos = [] of UInt8
+        hint_off = Array(Int32).new(K, 0)
+        hint_cnt = 0
+        i = 0
+        while i < K && ok
+          cs2 = inv_ntt(mul_poly(s2hat[i], chat), z)
+          ct0 = inv_ntt(mul_poly(t0hat[i], chat), z)
+          q = 0
+          while q < 256
+            c2 = ctr(cs2[q])
+            wm = modq(wv[i][q] - c2)
+            r0 = reduce_pm(wm, 2 * G2)
+            r0 = r0 - 1_i64 if wm - r0 == Q - 1
+            v = ctr(ct0[q])
+            av = v
+            av = -av if av < 0
+            ok = false if av >= G2
+            vv = r0
+            vv = -vv if vv < 0
+            ok = false if vv >= G2 - BETA
+            if ok
+              r = modq(wm + v)
+              r1 = high_bits(r)
+              v1 = high_bits(modq(r - v))
+              if r1 != v1
+                hint_pos.push(q.to_u8)
+                hint_cnt = hint_cnt + 1
+              end
+            end
+            q = q + 1
+          end
+          hint_off[i] = hint_cnt
+          i = i + 1
+        end
+        if ok && hint_cnt <= OMEGA
+          hpack = Array(UInt8).new(OMEGA + K, 0_u8)
+          i = 0
+          while i < hint_cnt
+            hpack[i] = hint_pos[i]
+            i = i + 1
+          end
+          i = 0
+          while i < K
+            hpack[OMEGA + i] = hint_off[i].to_u8
+            i = i + 1
+          end
+          done = true
+        end
+      end
+
+      if done
+        sig_out = [] of UInt8
+        ctilde.each { |b| sig_out.push(b) }
+        i = 0
+        while i < L
+          zi = Array(Int64).new(256, 0_i64)
+          q = 0
+          while q < 256
+            zi[q] = G1 - zvec[i][q]
+            q = q + 1
+          end
+          zb = pack_bits(zi, 18, 576)
+          zb.each { |b| sig_out.push(b) }
+          i = i + 1
+        end
+        hpack.each { |b| sig_out.push(b) }
+      end
+    end
+    sig_out
+  end
+
+  private def self.mldsa_bytes(data : String | Array(UInt8)) : Array(UInt8)
+    if data.is_a?(String)
+      obuf = Array(UInt8).new(data.bytesize, 0_u8)
+      i = 0
+      while i < data.bytesize
+        obuf[i] = data.byte_at(i)
+        i = i + 1
+      end
+      return obuf
+    end
+    data.as(Array(UInt8))
+  end
+
+  # The key pair of *seed* (32 bytes), FIPS 204 Algorithm 6: the public key
+  # (1,312 bytes) and the secret key (2,560 bytes), or an `MlDsaError` for
+  # a seed that is not 32 bytes.
+  def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | MlDsaError
+    sb = mldsa_bytes(seed)
+    return MlDsaError.new("a seed is #{SEED_BYTES} bytes, not #{sb.size}") unless sb.size == SEED_BYTES
+    k = keygen_seed_k(sb)
+    return MlDsaError.new("the seed does not produce a key pair") if k.nil?
+    key = k.as(MlDsaKey)
+    {key.pk, key.sk}
+  end
+
+  # The signature of *msg* under *sk* (2,560 bytes), FIPS 204 Algorithm 7.
+  # *ctx* is the context string, 255 bytes at most. *rnd* empty gives the
+  # deterministic signature (32 zero bytes); 32 random bytes sign hedged.
+  # Answers an `MlDsaError` for a key, context or randomness of the wrong
+  # size.
+  def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | MlDsaError
+    skb = mldsa_bytes(sk)
+    mb = mldsa_bytes(msg)
+    cb = mldsa_bytes(ctx)
+    rb = mldsa_bytes(rnd)
+    return MlDsaError.new("a secret key is #{SECRET_KEY_BYTES} bytes, not #{skb.size}") unless skb.size == SECRET_KEY_BYTES
+    return MlDsaError.new("a context is at most #{MAX_CTX_BYTES} bytes, not #{cb.size}") if cb.size > MAX_CTX_BYTES
+    return MlDsaError.new("a signing randomness is 32 bytes or empty, not #{rb.size}") unless rb.size == 0 || rb.size == 32
+    k = keygen_sk_k(skb)
+    return MlDsaError.new("the secret key does not unpack") if k.nil?
+    sig = sign_core(k.as(MlDsaKey), mb, cb, rb, false)
+    return MlDsaError.new("the signing did not converge") if sig.size == 0
+    sig
+  end
+
+  # The signature of *msg* under the key *seed* derives (32 bytes), as
+  # `sign` does, for the test vectors that name a seed.
+  def self.sign_seed(seed : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | MlDsaError
+    sb = mldsa_bytes(seed)
+    mb = mldsa_bytes(msg)
+    cb = mldsa_bytes(ctx)
+    rb = mldsa_bytes(rnd)
+    return MlDsaError.new("a seed is #{SEED_BYTES} bytes, not #{sb.size}") unless sb.size == SEED_BYTES
+    return MlDsaError.new("a context is at most #{MAX_CTX_BYTES} bytes, not #{cb.size}") if cb.size > MAX_CTX_BYTES
+    return MlDsaError.new("a signing randomness is 32 bytes or empty, not #{rb.size}") unless rb.size == 0 || rb.size == 32
+    k = keygen_seed_k(sb)
+    return MlDsaError.new("the seed does not produce a key pair") if k.nil?
+    sig = sign_core(k.as(MlDsaKey), mb, cb, rb, false)
+    return MlDsaError.new("the signing did not converge") if sig.size == 0
+    sig
+  end
+
+  # The signature over the pre-hashed message *mu* (64 bytes):
+  # `SHAKE256(tr || 0x00 || len(ctx) || ctx || msg, 64)` with
+  # `tr = SHAKE256(pk, 64)`, the external-mu path of FIPS 204.
+  def self.sign_mu(sk : String | Array(UInt8), mu : String | Array(UInt8), rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | MlDsaError
+    skb = mldsa_bytes(sk)
+    mub = mldsa_bytes(mu)
+    rb = mldsa_bytes(rnd)
+    return MlDsaError.new("a secret key is #{SECRET_KEY_BYTES} bytes, not #{skb.size}") unless skb.size == SECRET_KEY_BYTES
+    return MlDsaError.new("a mu is 64 bytes, not #{mub.size}") unless mub.size == 64
+    return MlDsaError.new("a signing randomness is 32 bytes or empty, not #{rb.size}") unless rb.size == 0 || rb.size == 32
+    k = keygen_sk_k(skb)
+    return MlDsaError.new("the secret key does not unpack") if k.nil?
+    sig = sign_core(k.as(MlDsaKey), mub, [] of UInt8, rb, true)
+    return MlDsaError.new("the signing did not converge") if sig.size == 0
+    sig
+  end
+
+  # True when *sig* is a signature of *msg* by *pk* under *ctx* (FIPS 204
+  # Algorithm 8); false for anything else, wrong sizes included.
+  def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
+    verify_raw(mldsa_bytes(pk), mldsa_bytes(msg), mldsa_bytes(sig), mldsa_bytes(ctx))
+  end
+
+  # True when *sig* is a signature over the pre-hashed *mu* (64 bytes) by
+  # *pk*.
+  def self.verify_mu(pk : String | Array(UInt8), mu : String | Array(UInt8), sig : String | Array(UInt8)) : Bool
+    verify_mu_raw(mldsa_bytes(pk), mldsa_bytes(mu), mldsa_bytes(sig))
+  end
+end

@@ -66,6 +66,7 @@ import compiler/semantic/closures::{ClosureFacts}
 import compiler/lower/fun::{block_ended?, def_context_type, metaclass_class_owner, target_def_fun, visit_node}
 import compiler/lower/helpers::{abi_name, block_marks?, call_kept?, call_or_invoke, def_raises?, fun_raises, function_aux, invoke_target?, lib_fun_raises, lib_fun_raises_itself?, lib_fun_read?, llvm_nil, load_aligned, note_raises, note_read, raise_union, record_step, refuse_unsettled_call, store_aligned, reads_untyped_local?, untyped_operands, written_operands}
 import compiler/lower/const::{fun_const_mark, replay_folded_read, symbol_enum_member_value, unsettle_fun_consts}
+import compiler/lower/class_var::{body_class}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/preempt::{runtime_chaos_point?}
@@ -77,7 +78,7 @@ import compiler/lower/helpers::{int1, lib_number_value, numeric_literal_autocast
 import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, GenericTraitType, LibType, LibFun, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, UnionType, VoidType, GenericModuleType}
 import compiler/lower/instance_var::{codegen_pointerof_instance_var, instance_var_pointer, self_argument, self_as_value, self_by_pointer?, read_instance_var, instance_var_receiver_pointer, owner_instance_vars}
 import compiler/syntax/ast::{ReadInstanceVar, Splat, ArrayLiteral, Assign, HashLiteral, If, NamedArgument, NamedTupleLiteral, StringInterpolation, TupleLiteral}
-import compiler/semantic/top_level::{AliasType, MetaTypeVar}
+import compiler/semantic/top_level::{AliasType, FileModule, MetaTypeVar}
 import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/helpers::{primitive_name}
 import compiler/lower/primitives::{lower_primitive_call, lower_primitive_with_values, lower_dispatched_tuple_indexer, allocated_value, codegen_primitive_convert}
@@ -405,7 +406,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       # `_ = allocate` in a class method (the generated `new`): the instance type is the class method's context
       # type (fun.iyi class_owner). The pointer to the zeroed instance is loaded as the struct value, which is
       # what `_` holds (hosted allocate returns the value; primitive_allocate returns the pointer).
-      owner = low.current_context.type
+      owner = low.current_context.type || body_class(low)
       if owner.nil?
         pending_visit_node("allocate outside a class method (hosted codegen_primitive_allocate, the instance type)")
       end
@@ -521,6 +522,10 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
         class_owner = defining
       elsif defining.object_id == low.analysed.program.object_id
         program_target = true
+      elsif !defining.is_a?(FileModule)
+        # A class method called bare in the body of its type (`puts wide`) is the type's: another type or the program may have
+        # one of the name.
+        class_owner = body_class(low)
       end
     end
   end
@@ -977,6 +982,9 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
         runtime_type = context_type.as(ModuleType).metaclass
       end
     end
+  elsif body = body_class(low)
+    class_owner = body
+    runtime_type = body.metaclass
   end
   tid : Value
   if value = receiver

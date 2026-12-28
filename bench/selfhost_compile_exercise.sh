@@ -1086,6 +1086,10 @@ class_objects_port() {
 class_functions_port() {
   prelude_port class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi
 }
+# Statements in the body of a type: whose class method a bare call is, and the order they run in.
+body_statements_port() {
+  prelude_port body_statements "$REPO/bench/fixtures/compile_body_statements" main.iyi
+}
 # What the arguments of an include, an extend or a superclass name.
 include_names_port() {
   prelude_port include_names "$REPO/bench/fixtures/compile_include_names" main.iyi
@@ -3516,6 +3520,15 @@ if prelude_shipped class_objects "$REPO/bench/fixtures/compile_class_objects" ma
   echo "  compile_class_objects: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_objects.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_class_objects diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped body_statements "$REPO/bench/fixtures/compile_body_statements" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_statements.txt")" = "$(printf 'aa 1 App::Aa\nlent 2 App::Aa\nApp::Aa\naa 3 App::Aa\naa 1 App::Aa\nA 1 A\nA s s\nA 1 A\nA 2 A\nA 3 A\nA 4 A\nA 4 A\nA 7 A\nA 5 A\nA\nA 6 A\nIn 1\nA 1 B\nA 1 B\nG 1\nLent 1 M\nS 1\nA 9 A\nUser new\ntrue\nPost new\nfalse\n[]\n["User users", "User name"]\n["Post posts"]\nmain 1\nmain 1\nmain'\''s')" ] \
+   && body_statements_port; then
+  echo "  compile_body_statements: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_statements.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_body_statements diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7243,6 +7256,26 @@ mutate_compiler_source "one of several generic class objects allocates the class
   '      if self.is_a?(NonGenericClassType) || self.is_a?(GenericClassType)' \
   '      if self.is_a?(NonGenericClassType)' \
   -- check_port_fn class_objects_port
+mutate_compiler_source "a bare call in the body of a type is lowered once for all types" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '        class_owner = body_class(low)' \
+  '        nil' \
+  -- check_port_fn body_statements_port
+mutate_compiler_source "a bare call in the body of a type that asks its argument has no type" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  elsif body = body_class(low)' \
+  '  elsif body = nil.as(ModuleType?)' \
+  -- check_port_fn body_statements_port
+mutate_compiler_source "nothing is allocated in the body of a type" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '      owner = low.current_context.type || body_class(low)' \
+  '      owner = low.current_context.type' \
+  -- check_port_fn body_statements_port
+mutate_compiler_source "a proc in the body of a type is of no type" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '  frame = low.current_context.type || body_class(low)' \
+  '  frame = low.current_context.type' \
+  -- check_port_fn body_statements_port
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return true if meta.defs[name]?' \

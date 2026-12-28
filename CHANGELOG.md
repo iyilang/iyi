@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **A class method called in a class's body is that class's, in the self-hosted
+  compiler.** With `def self.table(name)` in Model, `table "users"` in `class
+  User < Model` and `table "posts"` in `class Post < Model`, both ran as the
+  first class that called it, or as a `def table` of the program. `new` and
+  `allocate` there were refused.
 - **A module's function calls the class methods written beside it, in the
   self-hosted compiler.** In a file with `def self.puts(x : Int32)`, or that
   extends a module with a `puts`, `puts 1` in a `pub def` of the file printed

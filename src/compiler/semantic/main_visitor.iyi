@@ -67,7 +67,8 @@ import compiler/semantic/cover::{CallCover}
 import compiler/semantic/call::{CallRecalculation}
 import compiler/semantic/call_error::{CallError, CallFailure}
 import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, ValueHint, VariableTypeHint}
-import compiler/foundation/error_text::{ErrorEdit}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/error_text::{ErrorEdit, ErrorText}
 import compiler/semantic/error_sites::{CallFrame, ErrorSites}
 import compiler/semantic/new::{define_new_methods, expand_new_default_arguments}
 import compiler/semantic/lib_call::{LibCall, LibCallArgument, LibCallTarget}
@@ -15246,11 +15247,11 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Hosted call.cr iyi_check_integer_operands (SPEC.md, "0.1.0", item 3): in an iyi file, integer operands of two
-  # different types have no winner in an arithmetic or bitwise operator. A literal (or a tree of them) takes the other
-  # operand's type, a literal right of a union only has to fit each member, a literal left of a union takes its one
-  # integer type, and two typed operands are refused with the conversion named. Shifts and comparisons are not checked.
-  # False after a refusal.
+  # The integer operand rule (SPEC.md, "0.1.0", item 3): in an iyi file, a typed right operand of an arithmetic or bitwise
+  # operator is of the left's type or of one whose every value the left's holds, and the answer is of the left's; two others
+  # are refused with the conversion named. A literal (or a tree of them) takes the other operand's type, a literal right of
+  # a union only has to fit each member, a literal left of a union takes its one integer type. Shifts and comparisons are
+  # not checked. Hosted (call.cr iyi_check_integer_operands) refuses the smaller right operand too. False after a refusal.
   def integer_operands_agree(node : Call) : Bool
     return true unless integer_rule?(node)
     obj = node.obj.as(ASTNode)
@@ -15281,7 +15282,81 @@ pub class MainVisitor < TypeNodeHost
     if lit = obj_literal
       return adopt_integer_type(node, lit, arg_type)
     end
-    refuse(node, mixed_integer_message(node, obj, obj_type, arg, arg_type))
+    return true if integer_holds?(obj_type, arg_type)
+    message = mixed_integer_message(node, obj, obj_type, arg, arg_type)
+    if ErrorTelling.on? && (edit = integer_edit(node, obj, obj_type, arg, arg_type))
+      message = ErrorSites.at_place(node.name_location, message, node.name.size, nil, edit)
+    end
+    refuse(node, message)
+  end
+
+  # Whether every value of the integer type *held* is one of *type*.
+  def integer_holds?(type : Type, held : Type) : Bool
+    return true if type.object_id == held.object_id
+    bits = NumericAutocast.integer_bits(type)
+    held_bits = NumericAutocast.integer_bits(held)
+    signed = integer_kind(type).signed?
+    signed == integer_kind(held).signed? ? held_bits <= bits : signed && held_bits < bits
+  end
+
+  # What `iyi fix` writes for two operands neither of which it may choose silently: the conversion that loses nothing, the
+  # left operand to the right's wider type; else, and in `a += b`, where the left is a variable that keeps its type, the
+  # right operand to the left's, which panics on a value that does not fit. None for a body several types are made from, where
+  # another instance would need another one, for what a macro wrote and for an operand of several lines.
+  def integer_edit(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : ErrorEdit?
+    return nil if @scope.is_a?(GenericInstanceType)
+    if (enclosing = @current_def) && (enclosing.free_vars || enclosing.args.any? { |written| written.restriction.nil? })
+      return nil
+    end
+    place = node.name_location
+    return nil if place.nil?
+    source = EntrySource.read?(place.filename)
+    return nil if source.nil?
+    lines = source.split('\n')
+    return nil if place.line_number < 1 || place.line_number > lines.size
+    compound = lines[place.line_number - 1][place.column_number - 1 + node.name.size]? == '='
+    widened = !compound && integer_holds?(right, left)
+    operand = widened ? obj : arg
+    start = operand.location
+    finish = operand.end_location
+    return nil if start.nil? || finish.nil? || start.line_number != finish.line_number || start.filename != place.filename
+    return nil if start.line_number < 1 || start.line_number > lines.size
+    size = finish.column_number + 1 - start.column_number
+    return nil if size < 1
+    text = lines[start.line_number - 1][start.column_number - 1, size]
+    type = widened ? right : left
+    converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", type)
+    return nil if converted.nil?
+    unless hint_tree?(operand)
+      found = [] of Def
+      collect_candidate_defs(widened ? left : right, "to_#{integer_suffix(type)}", found, Set(String).new)
+      return MainVisitor.import_edit(lines, "std/int") if found.empty?
+    end
+    ErrorEdit.new(start.line_number, start.column_number, size, converted)
+  end
+
+  # `import *path*` written into a file: before its first import, else below its `module` header, else before its first line
+  # of code.
+  def self.import_edit(lines : Array(String), path : String) : ErrorEdit?
+    if index = lines.index { |line| line.starts_with?("import ") }
+      return ErrorEdit.new(index + 1, 1, 1, "import #{path}\ni")
+    end
+    if index = lines.index { |line| line.starts_with?("module ") }
+      header = lines[index].rstrip
+      return ErrorEdit.new(index + 1, header.size, 1, "#{header[header.size - 1]}\n\nimport #{path}")
+    end
+    index = lines.index { |line| !line.strip.empty? && !line.starts_with?('#') }
+    index ? ErrorEdit.new(index + 1, 1, 1, "import #{path}\n\n#{ErrorText.first_chars(lines[index], 1)}") : nil
+  end
+
+  # Whether a call written behind *text*, the source of *operand*, is a call on all of it.
+  def converted_bare?(operand : ASTNode, text : String) : Bool
+    return true if operand.is_a?(Var) || operand.is_a?(InstanceVar) || operand.is_a?(ClassVar) || operand.is_a?(Path)
+    return text.starts_with?('(') if operand.is_a?(Expressions)
+    return false unless operand.is_a?(Call)
+    name = operand.name
+    return true if name == "[]" || name == "[]?"
+    Lexer.ident?(name) && (operand.args.empty? && operand.named_args.nil? && operand.block.nil? || text.ends_with?(')') || text.ends_with?('}'))
   end
 
   # Hosted Call#iyi_integer_rule?: an arithmetic or bitwise operator with one argument, in an iyi file built with
@@ -15667,7 +15742,7 @@ pub class MainVisitor < TypeNodeHost
                           "iyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)")
     end
     return true if lefts.empty?
-    return true unless lefts.any? { |left| rights.any? { |right| left.object_id != right.object_id } }
+    return true unless lefts.any? { |left| rights.any? { |right| !integer_holds?(left, right) } }
     refuse(node, "`#{obj_type.to_s} #{node.name} #{arg_type.to_s}`: integer operands of different types; narrow the union to one integer type first, then convert one where they differ\n\n" \
                  "iyi does not choose a type for mixed integer arithmetic, and a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)")
   end
@@ -19460,7 +19535,7 @@ class ProcWrites < Visitor
 end
 
 # Whether a statement holds a read or an assignment target the closured hints name (MainVisitor#closured_settle_index),
-# in its blocks and proc literals too, not in a nested def or type.
+# in its blocks and proc literals too, and in the body of a type, whose locals are the list's own; not in a nested def.
 class ClosuredHintScan < Visitor
   getter found : Bool = false
   # The lists met.
@@ -19477,7 +19552,7 @@ class ClosuredHintScan < Visitor
 
   def visit_any(node : ASTNode) : Bool
     return false if @found
-    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
       node.as(ProcLiteral).def.body.accept(self)
       return false

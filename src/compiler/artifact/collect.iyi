@@ -92,17 +92,25 @@ pub class ModuleCollector
     meta.defs.each_value do |defs|
       defs.each do |item|
         next if compiler_made?(item) || item.body.is_a?(Primitive)
-        signature = IyiMod.signature(item)
-        key = IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}")
-        @held_claims[key] = (signature.annotations + [IyiMod.render_signature(signature)]).join("\n")
-        text = TravellingText.of(item.body)
-        if held = @held
-          held[key] = text.text
-          @held_positions[key] = text.positions
-        end
-        index += 1
+        index = hold_class_function(item, index)
       end
     end
+  end
+
+  # One of them, behind the def its `previous_def` calls. The index of the next.
+  private def hold_class_function(item : Def, index : Int32) : Int32
+    if item.calls_previous_def? && (earlier = item.previous)
+      index = hold_class_function(earlier, index)
+    end
+    signature = IyiMod.signature(item)
+    key = IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}")
+    @held_claims[key] = (signature.annotations + [IyiMod.render_signature(signature)]).join("\n")
+    text = TravellingText.of(item.body)
+    if held = @held
+      held[key] = text.text
+      @held_positions[key] = text.positions
+    end
+    index + 1
   end
 
   # The impls written in the file, and the bodies of theirs no object code of the module holds: those of a generic target,

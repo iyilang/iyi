@@ -584,9 +584,8 @@ pub class UnsafeCheck < Visitor
   # caller - none written, or one of the def's free variables (`forall T`).
   def borrowed?(target : Def) : Bool
     owner = @instance_owner[target.object_id]?
-    if owner.is_a?(GenericInstanceType) && !owner.is_a?(PointerInstanceType)
-      return true if owner.as(GenericInstanceType).type_vars.values.any? { |held| pointer_in?(held) }
-    end
+    # A tuple's, a named tuple's and a proc's arguments are their members, which the type itself is asked for.
+    return true if owner.is_a?(GenericInstanceType) && !owner.is_a?(PointerInstanceType) && pointer_in?(owner)
     free = target.free_vars
     target.args.any? do |arg|
       typed = @visitor.type_of?(arg)

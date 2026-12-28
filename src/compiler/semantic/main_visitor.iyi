@@ -6674,7 +6674,7 @@ pub class MainVisitor < TypeNodeHost
       elsif predefined_type = predefined_const_type(c)
         set_type(c.value, predefined_type)
         set_type(node, predefined_type)
-      elsif c_type = type_of?(c.value)
+      elsif (c.typing || !c.provisional) && (c_type = type_of?(c.value))
         LateInstances.take_const(c.object_id)
         set_type(node, c_type)
       elsif c.typing
@@ -6703,7 +6703,11 @@ pub class MainVisitor < TypeNodeHost
         late_notes = LateInstances.notes
         was_unsure = @speculation.unsure
         @speculation.unsure = false
+        outer_lean = @speculation.lean
+        @speculation.lean = SpeculationLedger::SETTLED
         c.value.accept(inner)
+        c.provisional = @speculation.lean != SpeculationLedger::SETTLED
+        @speculation.lean = outer_lean if outer_lean < @speculation.lean
         keep_locals(c.value, inner)
         ClosuredHints.unsure_consts = true if @speculation.unsure
         @speculation.unsure = was_unsure

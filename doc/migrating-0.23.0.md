@@ -484,8 +484,9 @@ end
 
 Write `include Fields` in `Saucer` too, and its line is `salt size cup`.
 
-And a method that also calls `super` runs twice for a class below that does not
-write it:
+And where `super` stands in such a method, or leads to one, the method can run
+twice or more for a class below that does not write it. How often can hang on
+which call comes first, so the two releases may differ:
 
 <!-- old: a dish for Plate,a dish for Saucer for Saucer | new: a dish for Plate,a dish for Saucer for Saucer -->
 ```iyi
@@ -507,7 +508,8 @@ end
 [Plate.new, Saucer.new].each { |plate| puts plate.told }
 ```
 
-Ask for `@type` in a method of its own and call that: `super + " for " + kind`.
+Ask for `@type` in a method of its own, which calls no `super`, and call that:
+`super + " for " + kind`.
 `--emit-iyimod` refuses this second form in a module of yours, and names the
 class below.
 

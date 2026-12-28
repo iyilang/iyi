@@ -506,6 +506,10 @@ prove "a package's def that goes on to super is refused" "$SOURCE/artifact/colle
   '    check_copy(container, item) if held && !@packaged && @program.inherited_copy?(item)' \
   '    check_copy(container, item) if held && @program.inherited_copy?(item)' \
   -- needs_again
+prove "a longer word is taken for super" "$SOURCE/syntax/lexer.iyi" \
+  '      return true unless (found > 0 && word_byte?(text.byte_at(found - 1))) || (after < text.bytesize && word_byte?(text.byte_at(after)))' \
+  '      return true' \
+  -- kinds_again
 prove "macro code read for what is Share knows no local but the parameters" "$SOURCE/semantic/share.iyi" \
   '    @locals << target.as(Var).name if target.is_a?(Var)' \
   '    nil' \

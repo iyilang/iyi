@@ -246,6 +246,10 @@ pub abstract class GenericInstanceType < Type
     made
   end
 
+  def holds_generic? : Bool
+    @type_args.any?(&.devirtualize.names_generic?)
+  end
+
   # Hosted types.cr:2369-2372 resolves each generic parent in this instance.
   def parents : Array(Type)
     result = [] of Type

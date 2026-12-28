@@ -5296,21 +5296,6 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # A byte of a name: every one beyond ASCII is, in a character of a name or in one no type's text holds.
-  private def word_byte?(byte : UInt8) : Bool
-    byte >= 0x80_u8 || Lexer.ident_part?(byte.unsafe_chr)
-  end
-
-  def mentions_word?(text : String, word : String) : Bool
-    from = 0
-    while found = text.index(word, from)
-      after = found + word.bytesize
-      return true unless (found > 0 && word_byte?(text.byte_at(found - 1))) || (after < text.bytesize && word_byte?(text.byte_at(after)))
-      from = found + 1
-    end
-    false
-  end
-
   def hosted_parent_vars(parent : Type, env : Hash(String, Type), vars : Hash(String, Type), raw : Set(String), seen : Set(UInt64)) : Nil
     return if seen.includes?(parent.object_id)
     seen.add(parent.object_id)
@@ -5428,7 +5413,7 @@ pub class MainVisitor < TypeNodeHost
               names[name] = bound unless names.has_key?(name) || raw_names.includes?(name)
             end
             text = value.to_s
-            if hit = raw_names.find { |name| names[name]?.nil? && mentions_word?(text, name) }
+            if hit = raw_names.find { |name| names[name]?.nil? && Lexer.mentions_word?(text, name) }
               next if lenient
               refuse(value, "the initializer of #{entry.name} in #{entry.owner.full_name} reads type parameter '#{hit}', which hosted resolves in #{type.full_name} through an argument that holds a type parameter, or as a splat's tuple (not ported)")
               next
@@ -7027,15 +7012,7 @@ pub class MainVisitor < TypeNodeHost
       # name `Box(T)`, as hosted does (Type#macro_scope_name).
       # Class itself is its own `@type` (`Int32.class.to_s` prints "Class"), not its instance type Object.
       return scope.macro_scope_name if TypeQueries.class_itself?(scope)
-      inst = TypeQueries.instance_type(scope).devirtualize
-      name = inst.macro_scope_name
-      # Hosted prints `@type` with `to_s`, which devirtualizes a union's members and a generic instance's arguments
-      # (types.cr `type.devirtualize unless codegen`): `(Int32 | Shape)`, `Array(Int32 | Shape)`. The port's names
-      # keep the virtual `Shape+`, so such a name is printed the hosted way.
-      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)
-        return TypeRenderer.render(inst)
-      end
-      return name
+      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name
     end
     @current_type.macro_scope_name
   end

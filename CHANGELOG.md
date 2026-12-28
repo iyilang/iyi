@@ -107,9 +107,10 @@ repaired (see Fixed).
 - **A method that asks a macro for `@type`**, in two forms 0.22.0 gets wrong too.
   Taken from a module by a class, it can tell an object of a class below the
   class between: a method that writes the fields leaves that object's own out.
-  Include the module in the class below as well. And one that also calls `super`
-  runs twice for a class below that does not write it: ask for `@type` in a
-  method of its own. The guide has both.
+  Include the module in the class below as well. And where `super` stands in such
+  a method or leads to one, the method can run twice or more for a class below
+  that does not write it: ask for `@type` in a method of its own. The guide has
+  both.
 - **A constant whose value calls a method that reads the constant** is refused in
   some forms 0.22.0 takes; the message names the type to write.
 - **A name first written inside a `defer`** and again in a block behind it can be
@@ -580,6 +581,10 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **A macro and a failed cast name `Array(Shape | Int32)` without a `+`, in the
   self-hosted compiler.** With a subclass of `Shape`, `{{ T.name }}`, the type of
   a field and "Cast from ... failed" said `Array(Shape+ | Int32)`.
+
+- **A tuple of a value that was asked for a generic class alone is printed with
+  the class's parameters, in the self-hosted compiler.** After `if item.is_a?(Box)`,
+  `typeof({item, 1})` said `Tuple(Box, Int32)` for `Tuple(Box(T), Int32)`.
 
 - **A block that only leaves is taken whatever its method wants of a block, in
   the self-hosted compiler.** `[1].reduce(0) { |sum, x| break sum }` was refused

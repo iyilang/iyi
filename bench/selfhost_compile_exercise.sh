@@ -8137,8 +8137,13 @@ mutate_compiler_source "@type of a class method called on a hierarchy's class ob
   -- check_port_fn class_object_facts_port
 mutate_compiler_source "a macro names a class that has heirs with a plus inside an array of a union" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    name.includes?("+") || holds_generic? ? printed_name : name' \
+  '    holds_generic? ? printed_name : name' \
+  -- check_port_fn class_object_facts_port
+mutate_compiler_source "a tuple of a bare generic class is named without the class's parameters" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    name.includes?("+") || holds_generic? ? printed_name : name' \
   '    name.includes?("+") ? printed_name : name' \
-  '    name' \
   -- check_port_fn class_object_facts_port
 mutate_compiler_source "a class object's copy of an overload is the one written over above it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -9669,7 +9674,7 @@ mutate_compiler_source "@[Extern(union: 5)] is a union" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_extern_union_refused.iyi" --prelude
 mutate_compiler_source "a free variable's type node has no type arguments" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  'type_var_lookup = -> { type_var_nodes(owner) }' \
+  'type_var_lookup = -> : Array(MacroMemberNode)? { type_var_nodes(owner) }' \
   'type_var_lookup = -> { nil.as(Array(MacroMemberNode)?) }' \
   -- check_port_fn macro_type_class_port
 # A block's input types are virtual types.

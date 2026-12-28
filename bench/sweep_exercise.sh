@@ -11,7 +11,8 @@
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-IYI="$REPO/bin/iyi"
+IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -65,7 +66,7 @@ fi
 
 echo
 echo "== the same program without the flag"
-run_case "gc_none" sweep-none -Dgc_none
+not_asked "gc_none" -Dgc_none || run_case "gc_none" sweep-none -Dgc_none
 
 echo
 echo "== the checks fail when the sweep is broken"

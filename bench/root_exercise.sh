@@ -53,6 +53,7 @@ case "$(uname -s)" in
 esac
 
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)"
 # A native compiler cannot resolve this shell's own path mapping: a search
 # path built from `pwd` is `/c/...` and finds no prelude at all, and a
@@ -185,10 +186,12 @@ echo "== the same program, opted out with -Dgc_none"
 # program says so. What the arm proves is that a prelude carrying the root
 # finder still builds and runs cleanly when the allocator it serves is
 # deselected.
-build_and_run "gc_none" roots-default -Dgc_none
-if ! grep -q "root discovery needs the collector" "$WORK/roots-default.out" 2>/dev/null; then
-  echo "  MISSING: the line saying the flag is what turns this on"
-  status=1
+if ! not_asked "gc_none" -Dgc_none; then
+  build_and_run "gc_none" roots-default -Dgc_none
+  if ! grep -q "root discovery needs the collector" "$WORK/roots-default.out" 2>/dev/null; then
+    echo "  MISSING: the line saying the flag is what turns this on"
+    status=1
+  fi
 fi
 
 echo
@@ -385,6 +388,7 @@ if [ -z "$NM" ]; then
   unmeasured=$((unmeasured + 1))
 fi
 for target in $other_targets; do
+  not_asked "$target" --cross-compile --target "$target" && continue
   if ! "$IYI" build --cross-compile --target "$target" \
        -o "$WORK/roots-$target" "$REPO/bench/root_exercise.iyi" \
        >"$WORK/roots-$target.log" 2>&1; then

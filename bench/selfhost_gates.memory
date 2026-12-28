@@ -185,6 +185,9 @@ selfhost_platform_exercise 6359
 selfhost_prelude_exercise 5964
 selfhost_prelude_whole_exercise 4653
 selfhost_proc_declaration_exercise 6360
+selfhost_runtime_1_exercise 8100
+selfhost_runtime_2_exercise 8100
+selfhost_runtime_3_exercise 8100
 selfhost_samples_exercise 6762
 selfhost_semantic_calls_exercise 7267
 selfhost_semantic_declarations_exercise 7289

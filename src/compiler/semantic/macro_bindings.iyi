@@ -337,7 +337,7 @@ pub class MacroBindings
     result.facts = MacroTypeKeys.keyed(type, MacroTypeFacts.new)
     if from && !splat
       writer = TypeToRestriction.new(from, true)
-      result.written = -> { writer.convert(type) }
+      result.written = -> : ASTNode? { writer.convert(type) }
     end
     if type.is_a?(UnionType)
       set_union_members(result.facts.as(MacroTypeFacts), type.as(UnionType), written, held_virtual)

@@ -463,6 +463,7 @@ pub class Compiler
   def closured_retry?(typed : TypedProgram) : Bool
     return false if @config.keep_going || @closured_runs >= CLOSURED_RUNS
     ClosuredHints.find_widened_pointers
+    typed.visitor.settle_addressed
     return true if ClosuredHints.found_new?
     return false unless ClosuredHints.closures?
     facts = ClosureFacts.new(typed.visitor)

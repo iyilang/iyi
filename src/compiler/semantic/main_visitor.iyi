@@ -17041,8 +17041,8 @@ pub class MainVisitor < TypeNodeHost
     Matches.new(copied, full.cover_all?)
   end
 
-  # Why *subtype* cannot have a copy of each of *matches*: the one at *index* is what a nearer class wrote again, with a macro
-  # that asks for `@type`. The lookup of a class object goes on above a def that takes some of a union, finds both, and the
+  # Why *subtype* cannot have a copy of each of *matches*: the one at *index* is what a nearer class wrote again, of overloads
+  # of which one asks a macro for `@type`. The lookup of a class object goes on above a def that takes some of a union, finds both, and the
   # farther copy lies on top: 0.22.0 runs the nearer def in the first such call and the farther one in the next.
   private def copied_twice(matches : Array(Match), index : Int32, subtype : Type) : String?
     return nil unless index > 0 && subtype.is_a?(MetaclassType)
@@ -17050,12 +17050,12 @@ pub class MainVisitor < TypeNodeHost
     near : Def? = nil
     index.times do |i|
       written = matches[i].definition
-      near = written if written.macro_def && subtype.as(MetaclassType).same_def_signature?(written, far)
+      near = written if subtype.as(MetaclassType).same_def_signature?(written, far)
     end
     return nil if near.nil?
     below = TypeQueries.instance_type(subtype).to_s
     writer = (owner = @program.written_owner(near)) ? TypeQueries.instance_type(owner).to_s : below
-    "`#{far.name}` is called on one of several classes with an argument of several types, and #{writer} writes it again with a macro that asks for `@type`: which def #{below} would run then hangs on the calls before. Call it on each class by its name, or give the argument one type"
+    "`#{far.name}` is called on one of several classes with an argument of several types, a macro of it asks for `@type`, and #{writer} writes it again: which def #{below} would run then hangs on the calls before. Call it on each class by its name, or give the argument one type"
   end
 
   def virtual_superclass_covered?(subtype : Type, base : Type, covered : Hash(String, Bool)) : Bool

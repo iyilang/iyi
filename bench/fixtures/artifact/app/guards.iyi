@@ -1,0 +1,5 @@
+module app/guards
+
+import app/guard::{Line, guarded}
+
+puts guarded(Line.new)

@@ -20,6 +20,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # The gate runs whatever compiler the caller names; `bin/iyi` is a shell
 # wrapper, and on Windows the caller has to point at the built exe itself.
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)"
 # A native compiler cannot resolve this shell's own path mapping: a search
 # path built from the shell's `pwd` finds no prelude at all, and a scratch
@@ -124,7 +125,7 @@ fi
 
 echo
 echo "== the same program, opted out with -Dgc_none"
-run_case "gc_none" mark-none -Dgc_none
+not_asked "gc_none" -Dgc_none || run_case "gc_none" mark-none -Dgc_none
 
 echo
 echo "== what marking asks the machine for"

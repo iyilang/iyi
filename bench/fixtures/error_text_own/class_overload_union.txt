@@ -4,5 +4,5 @@ In class_overload_union.iyi:23:14
 
  23 | puts b.class.add(v)
                    ^--
-Error: `add` is called on one of several classes with an argument of several types, and Atlas writes it again with a macro that asks for `@type`: which def Map would run then hangs on the calls before. Call it on each class by its name, or give the argument one type
+Error: `add` is called on one of several classes with an argument of several types, a macro of it asks for `@type`, and Atlas writes it again: which def Map would run then hangs on the calls before. Call it on each class by its name, or give the argument one type
 status 1

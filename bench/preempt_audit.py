@@ -2,6 +2,7 @@
 """The runtime reaches no preemption check (SPEC.md III.4.13, part 9).
 
     python3 bench/preempt_audit.py program.ll
+    python3 bench/preempt_audit.py program.dis
 
 Reads the LLVM IR of a program with a pool - `iyi build --emit llvm-ir`,
 which writes it after the checks went in, with its debug line tables - and
@@ -23,6 +24,10 @@ without one (`codegen.cr#iyi_runtime_copy?`). Indirect calls - a `Proc` -
 are not followed: the runtime calls a task's body that way, and the task's
 own code checks. Nor is `__iyi_main`, the program's top-level code, which
 the entry point calls by name for the same reason.
+
+The second reads `objdump -d` of the program, for the self-hosted compiler,
+which writes no LLVM IR: a def is a symbol, a call is an instruction that
+names another, and the runtime is every def the names above begin.
 
 bench/parallel_exercise.sh runs it on bench/parallel_preempt_lib.iyi, and
 on a copy of the prelude whose scheduler the compiler does not recognise.
@@ -62,8 +67,26 @@ def path_of(fields: str) -> str:
     return f"{directory}/{filename}"
 
 
+def disassembled(text: str) -> tuple[dict[str, set[str]], set[str], list[str]]:
+    """What each def calls, those that check, and the runtime's own, from `objdump -d`."""
+    calls: dict[str, set[str]] = {}
+    inside = None
+    for line in text.splitlines():
+        if m := re.match(r"[0-9a-f]+ <(.*)>:$", line):
+            inside = calls.setdefault(m[1], set())
+        elif inside is not None and (m := re.search(r"\t[a-z][\w.]*\s+[^<]*<(.*)>$", line)) and not re.search(r"\+0x[0-9a-f]+$", m[1]):
+            inside.add(m[1])
+    # Mach-O gives every name an underscore.
+    if "_" + SLOW in calls:
+        calls = {name.removeprefix("_"): {c.removeprefix("_") for c in callees} for name, callees in calls.items()}
+    runtime = [name for name in calls if name in ENTRY_POINTS or (name.startswith(ANCHORS) and not name.endswith("$runtime"))]
+    return calls, {name for name, callees in calls.items() if SLOW in callees}, runtime
+
+
 def main(path: str) -> int:
     text = open(path, encoding="utf-8", errors="replace").read()
+    if path.endswith(".dis"):
+        return audit(path, *disassembled(text), "named after the scheduler, the pool, threads and the collector")
     files = {m[1]: path_of(m[2]) for m in DIFILE.finditer(text)}
     subprogram_file = {}
     for m in SUBPROGRAM.finditer(text):
@@ -88,6 +111,10 @@ def main(path: str) -> int:
     runtime_files = {file_of[name] for name in file_of
                      if name in ENTRY_POINTS or (name.startswith(ANCHORS) and not name.endswith("$runtime"))}
     runtime = [name for name in calls if file_of.get(name) in runtime_files]
+    return audit(path, calls, checked, runtime, f"of the runtime's files ({', '.join(sorted(os.path.basename(f) for f in runtime_files))})")
+
+
+def audit(path: str, calls: dict[str, set[str]], checked: set[str], runtime: list[str], which: str) -> int:
     if not runtime:
         print(f"preempt audit: {path} names no function of the runtime's files; built without debug line tables?")
         return 1
@@ -116,8 +143,7 @@ def main(path: str) -> int:
                 chain.append(reached[chain[-1]])
             print("  " + " -> ".join(reversed(chain)))
         return 1
-    names = ", ".join(sorted(os.path.basename(f) for f in runtime_files))
-    print(f"preempt audit: {len(runtime)} functions of the runtime's files ({names}) reach "
+    print(f"preempt audit: {len(runtime)} functions {which} reach "
           f"{len(reached) - len(runtime)} others ({copies} of them copies compiled for the runtime), "
           f"and none of them checks; {len(checked)} functions elsewhere do")
     return 0

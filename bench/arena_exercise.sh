@@ -28,6 +28,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # the wrapper in bin is a posix shell script, so a caller that already has a
 # compiler of its own names it through the environment.
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)"
 
 # A native compiler cannot resolve this shell's own path mapping: a search
@@ -126,7 +127,8 @@ build_and_run() {
 }
 
 echo "== the exercise, -Dgc_none (the opted-out bump pointer)"
-build_and_run "gc_none" exercise-default "$REPO/bench/arena_exercise.iyi" -Dgc_none
+bump=yes
+if not_asked "gc_none" -Dgc_none; then bump=no; else build_and_run "gc_none" exercise-default "$REPO/bench/arena_exercise.iyi" -Dgc_none; fi
 
 echo
 echo "== the exercise, the default (the collector's arena)"
@@ -137,7 +139,7 @@ build_and_run "default" exercise-gc "$REPO/bench/arena_exercise.iyi"
 # in a plain build, one `%fs:` load in a release one).
 echo
 echo "== the same two, --release"
-build_and_run "gc_none, release" exercise-default-release "$REPO/bench/arena_exercise.iyi" -Dgc_none --release
+[ "$bump" = no ] || build_and_run "gc_none, release" exercise-default-release "$REPO/bench/arena_exercise.iyi" -Dgc_none --release
 build_and_run "default, release" exercise-gc-release "$REPO/bench/arena_exercise.iyi" --release
 
 # Every check in the program prints a line, and the arena-only ones print
@@ -490,6 +492,7 @@ ratio_holds() { # name arena bump
     status=1
   fi
 }
+[ "$bump" = yes ] || echo "  no bump pointer to hold the arena to: hosted's run does"
 ratio_holds "an allocation" "$arena_rel" "$bump_rel"
 ratio_holds "an alloc+free pair" "$pair_rel" "$bump_rel"
 

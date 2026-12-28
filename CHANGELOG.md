@@ -12,7 +12,6 @@
   class the program does not import itself, and from an artifact where the first
   value calls a `def self` of the trait. A macro of an enum is read back from an
   artifact too.
-  value calls a `def self` of the trait.
 - **"can't infer type of constant" names the way out where a method the value
   calls reads the constant, in the self-hosted compiler:** write what that method
   answers.

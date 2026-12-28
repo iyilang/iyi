@@ -2694,6 +2694,21 @@ pub class MainVisitor < TypeNodeHost
     typedef && scope && typedef.remove_typedef == scope ? typedef : scope
   end
 
+  # What `self` is in a def whose receiver is *type*. A module's file extends itself: its functions are typed here on the
+  # module, and their `self` is its class object, as hosted's receiver is.
+  private def function_self(type : Type) : Type
+    type.is_a?(NonGenericModuleType) && type.iyi_unit ? type.metaclass : type
+  end
+
+  # Whether the class object of *unit*, a file's module, has a def *name* besides the functions of the file: one written
+  # `def self.name`, of a module it extends, or what every class object has (`to_s`). Hosted asks the class object first for a
+  # call written bare in a function.
+  private def class_function?(unit : NonGenericModuleType, name : String) : Bool
+    meta = unit.metaclass
+    return true if meta.defs[name]?
+    meta.parents.any? { |parent| parent.object_id != unit.object_id && TypeFiltering.has_def?(parent, name) }
+  end
+
   # The type a type node names under `owner`. A generic instance binds its type
   # parameter names to its type arguments (`T` is UInt64 in Pointer(UInt64)), and a
   # generic written with those names (`Pointer(T)`) is instantiated, as the hosted
@@ -4422,10 +4437,12 @@ pub class MainVisitor < TypeNodeHost
       return refuse(node, "read before assignment to local variable '#{node.name}'")
     end
     if node.name == "self"
-      if sc = scope_self
+      # In the body of a type itself (`WIDTH = self.wide`) it is the type's class object.
+      in_body = @current_type.is_a?(SemanticProgram) || @current_type.is_a?(FileModule) ? nil : @current_type.metaclass
+      if sc = scope_self || in_body
         # Hosted main_visitor.cr 399-403: the program (a top-level def) is no self.
         return refuse(node, "there's no self in this scope") if sc.is_a?(SemanticProgram) || (@generic_initializer && @current_def.nil?)
-        set_type(node, sc)
+        set_type(node, function_self(sc))
         return false
       else
         return refuse(node, "there's no self in this scope")
@@ -13199,7 +13216,7 @@ pub class MainVisitor < TypeNodeHost
     elsif rec_type.is_a?(SemanticProgram)
       # No self at top-level
     else
-      new_vars["self"] = self_type
+      new_vars["self"] = function_self(self_type)
     end
 
     # The instantiated def owns what its body and its default values read and call (hosted expands the defaults into
@@ -15755,6 +15772,9 @@ pub class MainVisitor < TypeNodeHost
     end
     @needs_type_filters = saved_call_ntf
     @call_receivers.delete(node)
+    if node.obj.nil? && rec_type.is_a?(NonGenericModuleType) && rec_type.iyi_unit && class_function?(rec_type, node.name)
+      rec_type = rec_type.metaclass
+    end
     if node.obj.nil? && node.name == "super"
       return visit_super(node)
     end

@@ -103,3 +103,13 @@ class Replies(T)
 end
 
 puts Replies(Array(Reply)).new.told, Replies(Reply).new.told
+
+# An alias of a union that names another holds the classes too, not their hierarchies.
+alias Word = Low | Int32
+alias Words = Word | String
+
+def words : String
+  {{ Words.union_types.map(&.stringify).join(", ") }}
+end
+
+puts words

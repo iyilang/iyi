@@ -14,6 +14,7 @@ import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/c_abi::{c_proc?, c_signature, narrow_extension}
 import compiler/lower/c_proc::{make_fun}
+import compiler/lower/class_var::{body_class}
 import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, def_function_type, def_param_type, safe_mangling}
 import compiler/lower/helpers::{host_filename, load_aligned, note_read, store_aligned, windows_host?}
@@ -193,7 +194,7 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
   end
 
   class_owner : Type? = nil
-  frame = low.current_context.type
+  frame = low.current_context.type || body_class(low)
   if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType) || frame.is_a?(EnumType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
     class_owner = frame
   elsif frame.is_a?(GenericModuleType) && low.current_context.vars["self"]?.nil?

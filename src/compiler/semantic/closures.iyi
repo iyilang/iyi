@@ -1,6 +1,6 @@
 module compiler/semantic/closures
 
-import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, Primitive, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Macro, Next, NodeMap, Not, Or, Primitive, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{ProcInstanceType, VirtualType}
@@ -606,6 +606,13 @@ pub class ClosureWalk < Visitor
   # vars), and emit_fun_def walks it in a ClosureFacts of its own. Walked here, a fun body's locals (the prelude's
   # runtime funs assign `result`) became the program's, and a proc literal's own `result` captured them.
   def visit(node : FunDef) : Bool
+    false
+  end
+
+  # A macro's text is not the program's code: what `{% name = ... %}` assigns is a variable of the macro language. Walked here,
+  # `name` was a local of the program's top level that awaits its value (ClosureFrame#await), and every closure's own `name`
+  # there was that one. What a call of the macro writes is walked where the call stands.
+  def visit(node : Macro) : Bool
     false
   end
 

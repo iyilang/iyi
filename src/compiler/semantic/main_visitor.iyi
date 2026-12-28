@@ -13363,7 +13363,8 @@ pub class MainVisitor < TypeNodeHost
                     set_type(blk, @program.no_return_type)
                     resolved_output = @program.nil_type if notation.output.nil?
                   end
-                  result_type = resolved_output || bt
+                  # A class is any of its hierarchy in what the block gives, as in a proc literal (visit(ProcLiteral)).
+                  result_type = resolved_output || TypeQueries.virtual_type(bt)
                   literal = ProcLiteral.new(literal_def)
                   if call = call_node
                     literal.at(call)

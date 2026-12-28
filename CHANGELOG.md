@@ -13,6 +13,11 @@
   types is refused where a class between writes it again with a macro that asks
   for `@type`.** Which of the two ran hung on the calls before, with 0.22.0 too.
   Call it on each class by its name, or give the argument one type.
+- **A block a method keeps gives any class of its value's hierarchy, in the
+  self-hosted compiler.** With `def hold(&b : -> U) : Proc(U) forall U`, a proc
+  from `hold { last }` could answer with the base class's method where `last`
+  held a subclass's object, and `hold { x }`, `x` a class with subclasses or nil,
+  was refused with "must return Proc((Square+ | Nil))".
 - **A method that calls `super`, called with an argument of two types, runs a
   method above it once, in the self-hosted compiler.** Where that method asks a
   macro for `@type` and a class between writes neither, it ran twice: "fern Tuft

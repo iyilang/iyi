@@ -171,6 +171,8 @@ case "$HOST_ID" in
       'ends = inst.call || inst.defs' 'ends = inst.defs' -- mutant_tells || status=1
     prove_mutation 'an argument is read where a result is half made' "$NATIVE/debug_places.iyi" \
       ' ? from + 1 : to # debug-run-written' ' ? (inst.call ? from + 1 : to) : to # debug-run-written' -- mutant_tells || status=1
+    prove_mutation 'an argument in the frame is lost where it is read' "$NATIVE/debug_places.iyi" \
+      ' || leaves_slots?(@fn.isa, inst) # debug-slot-read' ' # debug-slot-read' -- mutant_tells || status=1
     prove_mutation 'a slot is a word off its place' "$NATIVE/driver.iyi" \
       'above += mf.no_frame_record ? 8_i64 : 16_i64' 'above += mf.no_frame_record ? 16_i64 : 24_i64' -- mutant_tells || status=1
     prove_mutation 'a stop at a function is before its arguments are stored' "$NATIVE/obj/dwarf.iyi" \

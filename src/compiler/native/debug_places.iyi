@@ -20,7 +20,7 @@ import compiler/native/amd64/regs::{rbp}
 import compiler/native/mir::{DebugArrival, MFunction, MInst, OperandKind, Role}
 import compiler/native/obj/object::{DebugRun}
 import compiler/native/regalloc_linear::{block_successors}
-import compiler/native/target::{copied_bits, regs_of, role_of}
+import compiler/native/target::{copied_bits, leaves_slots?, regs_of, role_of}
 
 # The argument each register and each slot holds, -1 for none. Registers are numbered below 64.
 class PlaceTable
@@ -106,7 +106,7 @@ class PlaceWalk
     from = -1 if from >= 0 && bits < @arrivals[from].as(DebugArrival).bits
     inst.defs.each { |operand| table.registers[operand.reg] = -1 if operand.kind == OperandKind::Physical }
     inst.clobbers.each { |r| table.registers[r] = -1 }
-    unless role == Role::SlotLoad
+    unless role == Role::SlotLoad || leaves_slots?(@fn.isa, inst) # debug-slot-read
       inst.uses.each { |operand| table.slots[operand.reg] = -1 if operand.kind == OperandKind::FrameSlot }
       inst.defs.each { |operand| table.slots[operand.reg] = -1 if operand.kind == OperandKind::FrameSlot }
     end

@@ -232,10 +232,14 @@ def rest(session):
         place = server.place("use/farm.iyi", "dog.feed", "feed")
         before = server.ask("textDocument/hover", place).get("result")
         held = server.memory()
-        for _ in range(200):
-            if server.memory() < held * 0.6:
-                break
-            threading.Event().wait(0.05)
+        import subprocess
+        def both():
+            return f"{server.memory()}/{int(subprocess.run(['ps','-o','rss=','-p',str(server.process.pid)],stdout=subprocess.PIPE,text=True).stdout)>>10}"
+        said = [both()]
+        for _ in range(24):
+            threading.Event().wait(1)
+            said.append(both())
+        print("  footprint/rss by the second:", *said)
         left = server.memory()
         print(f"  memory held {held} MB, after the rest {left} MB")
         expect(f"memory given back of {held} MB, {left} left", left < held * 0.6, True)

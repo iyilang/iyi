@@ -2007,7 +2007,7 @@ prove_mutation "collector: trust an unknown fixed FPR source" \
   '                safe_roots << v # fixed-fpr-provenance-unknown'
 prove_mutation "collector: ignore inline asm as a collector boundary" \
   src/compiler/native/regalloc_linear.iyi check_asm_boundary \
-  '        if inst.call || !inst.asm.nil? # collector-boundary' \
+  '        if inst.call || !(inst.asm.nil? || inst.asm.as(AsmBody).quiet) # collector-boundary' \
   '        if inst.call # collector-boundary'
 prove_mutation "spill: a definition that nothing reads keeps its spill store" \
   src/compiler/native/regalloc_linear.iyi check_dead_spills \
@@ -2428,8 +2428,8 @@ prove_mutation "frame: a callee-saved register an asm input is staged into is no
 if [ "$HOST_ID" = darwin-arm64 ]; then
   prove_mutation "linear: a value live into a block that starts with a call is not counted as crossing it" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
-    '        if inst.call || !inst.asm.nil? # collector-boundary' \
-    '        if i > 0 && (inst.call || !inst.asm.nil?) # collector-boundary'
+    '        if inst.call || !(inst.asm.nil? || inst.asm.as(AsmBody).quiet) # collector-boundary' \
+    '        if i > 0 && (inst.call || !(inst.asm.nil? || inst.asm.as(AsmBody).quiet)) # collector-boundary'
   prove_mutation "linear: a value live out of its block is not counted as crossing the block's call" \
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '      copy_words(live, @live_out[b])

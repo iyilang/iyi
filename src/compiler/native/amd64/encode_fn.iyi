@@ -136,7 +136,9 @@ pub class FnEncoder
 
   def operand_from_memory(inst : MInst, op : XOp) : Nil
     n = inst.uses.size
-    m = if op == XOp::OpMem
+    m = if op == XOp::OpMem && inst.uses[n - 1].kind == OperandKind::FrameSlot
+          slot_mem(inst.uses[n - 1]) # float-frame-operand
+        elsif op == XOp::OpMem
           mem_base(reg(inst.uses[n - 1]), inst.imm)
         elsif op == XOp::OpMemIdx
           indexed_mem(inst, inst.uses[n - 2], inst.uses[n - 1], inst.imm)
@@ -146,7 +148,9 @@ pub class FnEncoder
           mem_rip_sym(RelocKind::PcRel32, inst.sym, inst.imm)
         end
     registers = n - (op == XOp::OpMem ? 1 : (op == XOp::OpMemIdx ? 2 : 0))
-    if inst.fp
+    if inst.fp && inst.defs.empty?
+      put(with_mem(ucomi(inst.size == 64, reg(inst.uses[0]), 0), m))
+    elsif inst.fp
       put(with_mem(sse_arith(inst.size == 64, inst.cond, reg(inst.defs[0]), 0), m))
     elsif registers == 0
       put(alu_imm_mem(7, inst.size, m, 0_i64)) # memory-compare-zero
@@ -424,14 +428,19 @@ pub class FnEncoder
     elsif op == XOp::PackedShuffle
       put(with_imm(sse(0x66, 0x70, false, reg(inst.defs[0]), reg(inst.uses[0])), inst.imm, 1))
     elsif op == XOp::FSqrt
+      clear_ahead(reg(inst.defs[0]), reg(inst.uses[0]))
       put(sse_arith(inst.size == 64, 0x51, reg(inst.defs[0]), reg(inst.uses[0])))
+    elsif op == XOp::ClearF
+      clear_ahead(reg(inst.defs[0]), -1)
     elsif op == XOp::Ucomi
       put(ucomi(inst.size == 64, reg(inst.uses[0]), reg(inst.uses[1])))
     elsif op == XOp::CvtI2F
+      clear_ahead(reg(inst.defs[0]), -1)
       put(cvt_from_int(inst.size == 64, 64, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::CvtF2I
       put(cvtt(inst.size == 64, 64, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::CvtF2F
+      clear_ahead(reg(inst.defs[0]), reg(inst.uses[0]))
       put(cvt_fp(inst.size == 64, reg(inst.defs[0]), reg(inst.uses[0])))
     elsif op == XOp::LockCmpxchg
       put(with_mem(locked(cmpxchg(inst.size, reg(inst.uses[1]), 0)), mem_base(reg(inst.uses[0]), 0_i64))) # lock-cmpxchg
@@ -471,6 +480,10 @@ pub class FnEncoder
       refuse(msg)
       return
     end
+    # The result of `roundsd` and its like stands in the low part of a register that the statement otherwise leaves as it was.
+    if inst.defs.size == 1 && inst.defs[0].reg >= 32 && partial_statement?(body.template) && !inst.uses.any? { |u| u.reg == inst.defs[0].reg }
+      clear_ahead(reg(inst.defs[0]), -1) # asm-partial-write
+    end
     base = here
     encoding.relocs.each do |r|
       index = body.syms[r.name]?
@@ -483,6 +496,19 @@ pub class FnEncoder
     encoding.bytes.each do |b|
       @bytes << b
     end
+  end
+
+  # Whether an asm statement is one instruction that writes the low part of an xmm register alone.
+  def partial_statement?(template : String) : Bool
+    return false if template.includes?(";") || template.includes?("\n")
+    ["round", "sqrt", "rcp", "rsqrt", "cvtsi2s", "cvtss2sd", "cvtsd2ss"].any? { |name| template.starts_with?(name) }
+  end
+
+  # xorps d, d ahead of an instruction that writes the low part of xmm register `d` alone and leaves the rest as it was: without it the
+  # processor waits for whatever wrote `d` last, a division of the loop's turn before as well as any other. It touches no flags. Where
+  # the instruction reads `d` itself there is nothing to be rid of.
+  def clear_ahead(d : Int32, source : Int32) : Nil
+    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared
   end
 
   # rd <- value, in the shortest form that holds it and never as `xor`: the flags are left alone. A value of at

@@ -128,6 +128,10 @@ ldur x1, [x2, #255]
 ldursb x1, [x2, #-256]
 stur x1, [x2, #-8]
 movn x16, #256 ; add x16, x2, x16 ; ldr x1, [x16]
+fmov d5, #1.0
+fmov d5, #-0.125
+fmov s6, #31.0
+movi d7, #0
 FORMS
 
 echo "== 3. the oracle: every form in one naked function, built by the hosted compiler"

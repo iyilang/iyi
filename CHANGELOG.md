@@ -10,6 +10,28 @@
   `Shape`, and a `Float64` written where the condition writes an `Int32`
   was read as another number or crashed. The part behind the `&&` does not
   run as the loop ends, so `x` holds what the last turn left.
+- **A loop that turns integers into floats is up to six times as fast on
+  x86-64.** `cvtsi2sd`, `sqrtsd` and the conversions between `Float32` and
+  `Float64` write a part of their register, and each waited for what the turn
+  before had left in it, often a division. The self-hosted compiler clears the
+  register ahead, as LLVM does. iyi-metric's Spectralnorm takes 0.39 s where it
+  took 2.50 s, with the next change (`--release`).
+- **A division by a power of two is a multiplication.** `x / 2.0` becomes
+  `x * 0.5` in self-hosted `--release` builds, bit for bit the same, wherever
+  the divisor and its reciprocal are normal numbers.
+- **A branch on floats is one branch.** On AArch64 a compare of floats was
+  made a number and that number tested; on x86-64 this was so for `==` and
+  `!=`, and on both for two tests joined with `||` or `&&`, as in the check
+  ahead of `to_i`. The compares are now branched on themselves.
+- **A float constant is read from memory where it is used** in `--release`
+  builds, instead of being built in a general register at every use, and on
+  x86-64 a float kept in the frame is an operand of its operation.
+- **Rounding a float down leaves the others in their registers.** On x86-64
+  `floor` and `ceil` are an asm statement, and the self-hosted compiler took
+  any for a call: every float that lived over one was kept in memory. One with
+  no effect but its output is now an instruction like another. iyi-metric's
+  Noise takes 0.15 s where it took 0.23 s, with the changes above
+  (`--release`; 0.14 s with 0.22.0).
 - **An interpolation copies each piece into its string once.** `"a#{b}c"`
   made a new string for every piece it appended, and `String::Builder#<<`
   wrote an integer through a string of its own. A loop of interpolations

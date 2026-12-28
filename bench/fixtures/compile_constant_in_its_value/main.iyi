@@ -63,3 +63,25 @@ M    = [first, second, third, NONE, LONG]
 puts App::Methods.told
 puts M[1], E.new(3).n, E.new(nil).n, M.size, typeof(M)
 puts HELD[1].class, Asks.new(3).seen, typeof(HELD)
+
+# Both of its defs make the same object, and the second is typed while the object's `new` is.
+class Twice
+  getter word : Int32
+
+  def initialize(@word : Int32)
+    puts "first" if BOTH[1] == 0
+  end
+end
+
+def once : Int32
+  made = -> { Twice.new(1) }
+  3
+end
+
+def again : Int32
+  made = -> { Twice.new(2).word }
+  4
+end
+
+BOTH = [once, 1, again]
+puts BOTH.size, Twice.new(3).word, BOTH[2]

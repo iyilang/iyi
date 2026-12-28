@@ -106,6 +106,22 @@ through the registry, so no developer prompt and nothing on `PATH` is needed.
 
 The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, iyi's prelude and `src/std`.
 
+## Going back, and removing it
+
+An older release installs over a newer one: `IYI_VERSION=0.22.0` before `sh`,
+or `$env:IYI_VERSION = '0.22.0'` before the Windows line. Take the installer of
+the lines above, which knows every file a release has had.
+
+`install.sh` writes down what it unpacked, so removing it takes nothing else:
+
+```sh
+cd ~/.local && grep -v '/$' share/iyi/installed-files | while IFS= read -r f; do rm -f -- "$f"; done
+rm -rf ~/.local/share/iyi ~/.local/share/licenses/iyi ~/.cache/iyi
+```
+
+On Windows remove `%LOCALAPPDATA%\Programs\iyi` and its `bin` from your `PATH`;
+`iyi env` says before that where the cache is.
+
 ## From source
 
 iyi is built by an iyi: an earlier release, the *seed*. No Crystal and no LLVM is

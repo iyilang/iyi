@@ -21,4 +21,11 @@ def changed : Int32
   first * 10 + local.sides
 end
 
-puts changed
+# Each instance has a local of its own: that of a Square is no Shape.
+def kept(x : T) : String forall T
+  mine = x
+  at = pointerof(mine)
+  "#{typeof(mine)} #{at.value.sides}"
+end
+
+puts changed, kept(Shape.new), kept(Square.new)

@@ -827,12 +827,12 @@ closed_over_port() {
   printf '%s\n' "closed_over was typed $runs times, once is enough" > "$WORK/why"
   return 1
 }
-# typed_again FIXTURE OUTPUT REASON: the program prints OUTPUT, and is typed from source once and, with a REASON, a second time
+# typed_again FIXTURE OUTPUT REASON: the program prints OUTPUT, with `|` for each line's end, and is typed from source once and, with a REASON, a second time
 # for that. The shipped compiler ends with "you've found a bug" on twice.iyi.
 typed_again() {
   local runs why times=1
   [ -z "$3" ] || times=2
-  printf '%s\n' $2 > "$WORK/out_cr_typed_$1.txt"
+  printf '%s' "$2" | tr '|' '\n' > "$WORK/out_cr_typed_$1.txt"
   prelude_port "typed_$1" "$REPO/bench/fixtures/compile_typed_again" "$1.iyi" || return 1
   "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_typed_again/$1.iyi" -o "$WORK_NATIVE/typings$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/typings.log" 2>&1
   runs=$(grep -c '^\[phase\] bodies: start' "$WORK/typings.log" || true)
@@ -844,7 +844,7 @@ typed_again() {
 # A channel of a class with a class below it takes the address of a local that is of the hierarchy already; a local read as its
 # one class before its address is taken has the program typed again.
 typed_again_port() {
-  typed_again once "4 3" "" && typed_again twice 34 "\`local\`, a local whose address is taken"
+  typed_again once "4|3|Square|4|" "" && typed_again twice "34|Shape 3|Square 4|" "\`local\`, a local whose address is taken"
 }
 # A test for one of two classes is not a test for the class both come from.
 is_a_union_port() {
@@ -6778,6 +6778,11 @@ mutate_compiler_source "every local of a hierarchy whose address is taken has th
   "$REPO/src/compiler/compiler.iyi" \
   '    typed.visitor.settle_addressed' \
   '    nil' \
+  -- check_port_fn typed_again_port
+mutate_compiler_source "a local whose address is taken is one with those of the other instances" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      io << '|' << owner.exact_name if owner && !owner.is_a?(SemanticProgram)" \
+  '      return "#{written.location}:#{written.name}"' \
   -- check_port_fn typed_again_port
 mutate_compiler_source "a local read as its one class before its address is taken stays so" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

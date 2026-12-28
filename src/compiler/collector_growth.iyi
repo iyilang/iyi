@@ -289,8 +289,11 @@ pub def clear_dead_stack : Nil
 end
 
 # `collect_garbage` in front of the native phase of a compile that runs no optimizer pass, unless the heap is under
-# CollectorGrowth::NATIVE_HEAP.
+# CollectorGrowth::NATIVE_HEAP. Nor where the last build left the functions' code: next to nothing is allocated after it, and a
+# rebuild of an iyi-web application marked 1 GB for that, a seventh of its instructions. A compile over LARGE_HEAP is
+# collected all the same, and one that finds less code than it was to find by the budget it has.
 pub def collect_before_native : Nil
+  return if CollectorGrowth.light? && !CollectorGrowth.large?
   {% if !flag?(:gc_boehm) && !flag?(:gc_none) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || flag?(:darwin) || flag?(:win32)) %}
     collect_garbage unless IyiMark.bytes_marked + IyiMark.allocated_since < CollectorGrowth::NATIVE_HEAP
   {% end %}

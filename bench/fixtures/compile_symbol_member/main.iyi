@@ -1,0 +1,109 @@
+# A symbol that stands for a member of an enum has the enum for its type, not the union it was written against: as a default, as what an
+# assignment gives. `S#pick` was refused by the IR verifier.
+enum Lev
+  Low
+  Mid
+end
+
+enum Way
+  Up
+  Mid
+end
+
+alias Some = Lev?
+alias Deep = Some | Int64
+
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def put(x : T | Nil = nil) : String
+    typeof(x).to_s
+  end
+end
+
+def a1(x : Some = :mid) : Nil
+  puts typeof(x), x.inspect
+  x = nil if x == Lev::Low
+  puts typeof(x)
+end
+
+def a2(x : Deep = :low, y : Deep = 5) : Nil
+  puts typeof(x), typeof(y)
+  z = x
+  z = 7_i64 if y
+  puts typeof(z), z.inspect
+end
+
+def a3(x : Way | String = :up, *, y : Lev? = :mid) : Nil
+  puts typeof(x), typeof(y), x, y
+  f = -> { typeof(y).to_s }
+  puts f.call
+end
+
+def a4(x : Lev? = :mid) : Nil
+  2.times do |i|
+    puts typeof(x), x.inspect
+    x = i == 0 ? nil : Lev::Low
+  end
+  puts x.inspect
+end
+
+def a5(x : T, y : T | Nil = nil, z : Lev? = :low) : Nil forall T
+  puts typeof(x), typeof(y), typeof(z), {x, z}.inspect
+end
+
+def a6(x : Lev? = :mid, &b : Lev? -> U) : U forall U
+  b.call(x)
+end
+
+struct S
+  getter a : Lev?
+  property b : Way | Nil = :up
+  @@c : Lev? = Lev::Low
+
+  def initialize(@a : Lev? = :mid, b : Way? = :mid)
+    @b = b
+    t = (@b = :up)
+    puts typeof(t), typeof(@b), typeof(b)
+  end
+
+  def self.c : Lev?
+    u = (@@c = :mid)
+    puts typeof(u)
+    @@c
+  end
+
+  def pick : Lev?
+    @a = :low
+  end
+
+  def way(k : Int32) : Way | Int32 | Nil
+    w = k > 1 ? (@b = :mid) : 3
+    puts typeof(w)
+    w
+  end
+end
+
+a1
+a1 :low
+a1 nil
+a2
+a2 y: :mid
+a3
+a3 "s", y: nil
+a4
+a5 1
+a5 "a", z: :mid
+puts a6 { |z| z.inspect }
+s = S.new
+puts s.a.inspect, s.b.inspect, S.c.inspect, s.pick.inspect, s.way(1).inspect, s.way(2).inspect
+v : Lev? = :mid
+puts typeof(v)
+v = :low
+puts typeof(v), v.inspect
+arr = [:mid, nil] of Lev?
+arr << :low
+puts arr.inspect, Box(Lev?).new(:low).v.inspect

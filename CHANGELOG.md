@@ -53,6 +53,14 @@
   language (`def initialize(@using : String)`), and a call of `std/digest` or
   `std/password` in a `Mutex`'s block were refused when their modules were read
   back.
+- **A symbol that stands for a member of an enum has the enum for its type, in
+  the self-hosted compiler.** With `def draw(level : Level? = :low)`, `level` was
+  a `Level | Nil` where 0.22.0 has a `Level`, so `Box.new(level)` was another
+  class; a method that ends in `@level = :low` and says it gives a `Level?` was
+  refused ("the IR verifier refused the module").
+- **A module may write `:low` for a member when it is read from its artifact, in
+  the self-hosted compiler.** With `--use-iyimod` a default `level : Level? =
+  :low`, or `@level = :low` in a method, was refused: "a fault of its own".
 - **A constant that only a method nobody calls names is left out when its module
   comes from an artifact, in the self-hosted compiler.** With `--use-iyimod`,
   `LOG = open_log("app.log")` opened the file as the program started; from source

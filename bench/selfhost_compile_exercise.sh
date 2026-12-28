@@ -1262,6 +1262,10 @@ kept_and_yielded_own_port() {
   cp "$REPO/bench/fixtures/compile_kept_and_yielded/own.txt" "$WORK/out_cr_kept_and_yielded_own.txt"
   prelude_port kept_and_yielded_own "$REPO/bench/fixtures/compile_kept_and_yielded" own.iyi
 }
+# A symbol written against a union is the enum's member, as a default and as what an assignment gives.
+symbol_member_port() {
+  prelude_port symbol_member "$REPO/bench/fixtures/compile_symbol_member" main.iyi
+}
 # What a kept block gives is any class of the hierarchy.
 kept_block_class_port() {
   prelude_port kept_block_class "$REPO/bench/fixtures/compile_kept_block_class" main.iyi
@@ -3948,6 +3952,13 @@ if prelude_shipped kept_block_class "$REPO/bench/fixtures/compile_kept_block_cla
   echo "  compile_kept_block_class: identical stdout ($(grep -c "" "$WORK/out_cr_kept_block_class.txt") lines)"
 else
   echo "  FAIL: compile_kept_block_class diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped symbol_member "$REPO/bench/fixtures/compile_symbol_member" main.iyi && symbol_member_port; then
+  echo "  compile_symbol_member: identical stdout ($(grep -c "" "$WORK/out_cr_symbol_member.txt") lines)"
+else
+  echo "  FAIL: compile_symbol_member diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7948,6 +7959,20 @@ mutate_compiler_source "a kept block gives the one class its value was made of" 
   'result_type = resolved_output || TypeQueries.virtual_type(bt)' \
   'result_type = resolved_output || bt' \
   -- check_port_fn kept_block_class_port
+mutate_compiler_source "a symbol as a default has the type written for its parameter" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        node.value = member.as(Path)
+        return type_of(member.as(Path))' \
+  '        node.value = member.as(Path)
+        return allowed_type' \
+  -- check_port_fn symbol_member_port
+mutate_compiler_source "the assignment of a symbol gives the type its field was declared with" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      assign.value = member.as(Path)
+      return type_of(member.as(Path))' \
+  '      assign.value = member.as(Path)
+      return declared' \
+  -- check_port_fn symbol_member_port
 mutate_compiler_source "two defs that yield to a block are not settled where a third keeps it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'targets.all? { |target| target.definition.uses_block_arg? }' \

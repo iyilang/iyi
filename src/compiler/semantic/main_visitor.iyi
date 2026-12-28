@@ -5797,7 +5797,7 @@ pub class MainVisitor < TypeNodeHost
       end
       if member = symbol_enum_member_path(node.value, allowed_type)
         node.value = member.as(Path)
-        return allowed_type
+        return type_of(member.as(Path))
       end
       if node.value.is_a?(SymbolLiteral) && allowed_type.is_a?(EnumType)
         refuse(node, "can't autocast #{node.value} to #{allowed_type.to_s}: no matching enum member")
@@ -5858,6 +5858,8 @@ pub class MainVisitor < TypeNodeHost
     path = Path.new(member.as(Const).name).at(value)
     @target_consts[path] = member.as(Const)
     @enum_member_paths.add(path.object_id)
+    # An enum read from an artifact has no member typed but those the program names.
+    set_type(member.as(Const).value, enum_type.as(EnumType))
     set_type(path, enum_type.as(EnumType))
     path
   end
@@ -5868,7 +5870,7 @@ pub class MainVisitor < TypeNodeHost
     return val_type if val_type.subtype_of?(declared)
     if assign && (member = symbol_enum_member_path(value, declared))
       assign.value = member.as(Path)
-      return declared
+      return type_of(member.as(Path))
     end
     if cast = autocast_number_literal(value, declared)
       return set_type(value, cast)

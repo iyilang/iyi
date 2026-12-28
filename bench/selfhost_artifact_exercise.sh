@@ -139,7 +139,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -244,6 +244,14 @@ kinds_alone() {
   grep -q "gives it std's \`==\`" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
+# levels_alone TOOL: a symbol that stands for the member of an enum, which the module's own text never names.
+levels_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/levelled" -o "$WORK/first" app/levels.iyi) || return 1
+  "$WORK/first" 2>&1 | diff <(printf 'High\nLow\n') - || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/levelled" -o "$WORK/second" app/levels.iyi) || return 1
+  "$WORK/second" 2>&1 | diff <(printf 'High\nLow\n') -
+}
+if levels_alone "$PORT"; then echo "  and a symbol is the member it stands for"; else fail "a build from an artifact whose symbols stand for members"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
 # what std marked in its modules counts. A lib whose functions a macro writes, and a field named by a word of the language, are read back.
 guards_alone() {
@@ -372,6 +380,11 @@ keeps_alone() {
 kinds_again() {
   mutant || return 2
   kinds_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# levels_again: the member a symbol stands for.
+levels_again() {
+  mutant || return 2
+  levels_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # guards_again: what a marked module vouches for.
 guards_again() {
@@ -576,6 +589,10 @@ prove "a copy hides a nearer class's def of the same parameters alone" "$SOURCE/
   '      return false if one && other && apart?(one, other)' \
   '      return false if one && other && one != other' \
   -- kinds_again
+prove "the member a symbol stands for has no type of its own" "$SOURCE/semantic/main_visitor.iyi" \
+  '    set_type(member.as(Const).value, enum_type.as(EnumType))' \
+  '    nil' \
+  -- levels_again
 prove "a bare block parameter is left out of a def's header" "$SOURCE/artifact/iyimod.iyi" \
   'a_def.macro_yields ? "&" : ""' \
   '""' \

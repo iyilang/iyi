@@ -17,5 +17,5 @@ def shown(x : Int32) : String
 end
 
 pub def told : String
-  "#{told_of(1)} #{shown(2)} #{self.shown(3)}"
+  "#{told_of(1)} #{shown(2)} #{self.shown(3)} #{inspect}"
 end

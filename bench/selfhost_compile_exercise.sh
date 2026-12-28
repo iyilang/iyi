@@ -3520,7 +3520,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_functions.txt")" = "$(printf 'put 1\n2 3 4 8 8 4 105 own 6 2 40 40 6 [2, 3] 16 9 2 3 10\nApp::Counts 2 true\n10\ntrue\nhas Int32 1 lent 2 lent 3\nrow 2 40\nWide\n7')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_functions.txt")" = "$(printf 'put 1\n2 3 4 8 8 4 105 own 6 2 40 40 6 [2, 3] 16 9 2 3 10\nApp::Counts 2 true\n10\ntrue\nhas Int32 1 lent 2 lent 3 App::Lent\nrow 2 40\nWide\n7')" ] \
    && class_functions_port; then
   echo "  compile_class_functions: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_functions.txt" | tr '\n' ' '))"
 else
@@ -7250,8 +7250,8 @@ mutate_compiler_source "a function of a module's file does not find its class me
   -- check_port_fn class_functions_port
 mutate_compiler_source "a function of a module's file does not find what the file extends bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      extended && parent.object_id != unit.object_id && TypeFiltering.has_def?(parent, name)' \
-  '      extended && parent.object_id == unit.object_id && TypeFiltering.has_def?(parent, name)' \
+  '    meta.parents.any? { |parent| parent.object_id != unit.object_id && TypeFiltering.has_def?(parent, name) }' \
+  '    false' \
   -- check_port_fn class_functions_port
 mutate_compiler_source "a class method of a module's file is the file's own unless it is pub" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

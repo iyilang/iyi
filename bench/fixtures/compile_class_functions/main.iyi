@@ -7,6 +7,11 @@ def shown(x : Int32) : String
   "main #{x}"
 end
 
+# Every class object has one.
+def inspect : String
+  "main's"
+end
+
 puts App::Counts.told, App::Counts.itself
 puts App::Counts.own(9), App::Counts.responds_to?(:hooked)
 puts App::Lent.told

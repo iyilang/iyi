@@ -2701,14 +2701,12 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Whether the class object of *unit*, a file's module, has a def *name* besides the functions of the file: one written
-  # `def self.name`, or of a module it extends. Hosted asks those first for a call written bare in a function.
+  # `def self.name`, of a module it extends, or what every class object has (`to_s`). Hosted asks the class object first for a
+  # call written bare in a function.
   private def class_function?(unit : NonGenericModuleType, name : String) : Bool
     meta = unit.metaclass
     return true if meta.defs[name]?
-    meta.parents.any? do |parent|
-      extended = parent.is_a?(NonGenericModuleType) || parent.is_a?(GenericModuleInstanceType)
-      extended && parent.object_id != unit.object_id && TypeFiltering.has_def?(parent, name)
-    end
+    meta.parents.any? { |parent| parent.object_id != unit.object_id && TypeFiltering.has_def?(parent, name) }
   end
 
   # The type a type node names under `owner`. A generic instance binds its type

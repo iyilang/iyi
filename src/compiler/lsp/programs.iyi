@@ -47,7 +47,6 @@ end
 # A program that type-checked, and the compiler that made it.
 class HeldProgram
   getter text : String
-  getter typed : TypedProgram
   getter compiler : Compiler
   getter stamps : Hash(String, UInt64)
   # Where each of its own spawns runs.
@@ -55,7 +54,17 @@ class HeldProgram
   # Who calls what in it, once something asked.
   property calls : CallIndexer? = nil
 
-  def initialize(@text : String, @typed : TypedProgram, @compiler : Compiler, @stamps : Hash(String, UInt64), @spawns : Array(SpawnNote))
+  def initialize(@text : String, @compiler : Compiler, @stamps : Hash(String, UInt64), @spawns : Array(SpawnNote))
+  end
+
+  def typed : TypedProgram?
+    @compiler.analysed
+  end
+
+  # A word a frame left on the stack can still name this object once it is given up: the program is not to stay with it.
+  def let_go : Nil
+    @calls = nil
+    @compiler.let_go
   end
 end
 
@@ -118,7 +127,7 @@ pub class BufferPrograms
     kept = Hash(String, HeldProgram).new
     @held.keys.each do |path|
       held = @held[path]
-      broken && last_of_broken?(path) ? (kept[path] = held) : held.compiler.let_go
+      broken && last_of_broken?(path) ? (kept[path] = held) : held.let_go
     end
     @held = kept
     @compiles = 0
@@ -130,7 +139,7 @@ pub class BufferPrograms
 
   private def give_away(path : String) : Nil
     if held = @held.delete(path)
-      held.compiler.let_go
+      held.let_go
     end
   end
 
@@ -230,7 +239,9 @@ pub class BufferPrograms
     if known = held.calls
       return known
     end
-    made = CallIndexer.read(held.typed, held.compiler)
+    typed = held.typed
+    return nil if typed.nil?
+    made = CallIndexer.read(typed, held.compiler)
     held.calls = made
     made
   end
@@ -303,7 +314,7 @@ pub class BufferPrograms
     typed = compiler ? compiler.analysed : nil
     if found.empty? && compiler && typed
       give_away(path)
-      @held[path] = HeldProgram.new(text, typed, compiler, stamps, SpawnNotes.all)
+      @held[path] = HeldProgram.new(text, compiler, stamps, SpawnNotes.all)
     end
     @made += 1
     Verdict.new(text, found, stamps, @made.to_s)

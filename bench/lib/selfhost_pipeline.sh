@@ -7711,7 +7711,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '  return shown if defined_spell == shown' \
     -- prelude_mutation pipeline_class_metaclass || status=1
   prove_mutation "a receiverless call in a method of Class is refused" "$REPO/src/compiler/lower/call.iyi" \
-    ' || TypeQueries.class_itself?(ct)' '' \
+    'ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct) || ' 'ct.is_a?(GenericClassType) || ' \
     -- prelude_mutation pipeline_class_metaclass || status=1
   prove_mutation "@type in a def typed on Class is Object" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      return scope.macro_scope_name if TypeQueries.class_itself?(scope)' '      nil' \

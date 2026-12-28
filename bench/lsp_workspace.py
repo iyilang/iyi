@@ -225,7 +225,8 @@ def stale(session):
 
 
 # A client that asks nothing for a while gets the memory of the typed programs back, and its next question an answer: under
-# half is left (53 to 56 of 142 to 148 MB on Linux), and where the programs stay the garbage alone goes, 84 to 89 left.
+# half is left (52 to 60 of 142 to 148 MB on Linux, 41 to 43 of 133 on Windows), and where the programs stay the garbage
+# alone goes, 88 to 107 and 75 to 77 left.
 def rest(session):
     server = session.server(IYI_LSP_REST="1000")
     try:

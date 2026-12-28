@@ -11,6 +11,10 @@
   file had both. Without another def of the name it was refused, as were
   `self.puts 1` there and `App::Aa.puts 1` for a `def self.puts` without `pub`.
   `self` in the body of a type (`WIDTH = self.wide`) is its class again.
+- **`allocate` on one of several generic classes makes an object of the class
+  it is, in the self-hosted compiler.** With `kind = few ? Low(Int32) :
+  Up(Int32)` and `def self.raw : self; allocate; end`, `kind.raw` was an `Up`
+  where `kind` was `Low`.
 - **What a module's file includes for itself is there over its `.iyimod`
   (self-hosted compiler).** With `module Im; macro shown(x) ...; end` and
   `include Im` in a file, a def of that file called `shown` of another import

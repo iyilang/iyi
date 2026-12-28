@@ -129,3 +129,32 @@ end
 
 sides(0)
 sides(1)
+
+# `allocate` makes an object of the class that is held, in a class method and called on the local.
+class Raw(T)
+  @size : Int32 = 3
+
+  def self.raw : self
+    allocate
+  end
+
+  def told : String
+    "raw #{@size}"
+  end
+end
+
+class RawLow(T) < Raw(T)
+  @more : Int32 = 5
+
+  def told : String
+    "low #{@size} #{@more}"
+  end
+end
+
+def raw(k : Int32) : Nil
+  kind = k == 0 ? Raw(Int32) : RawLow(Int32)
+  puts kind.raw.told, kind.allocate.told
+end
+
+raw(0)
+raw(1)

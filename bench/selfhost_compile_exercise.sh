@@ -3511,7 +3511,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_objects.txt")" = "$(printf 'true\ntrue\nup\ntrue\nfalse\nfalse\nnone\ntrue\ntrue\nfalse\nonly\ntrue\ntrue\nfalse\nonly\nkept 4\nkept 5\nkept Int32 6 1\ntrue\nkept Int32 7 3\nkept 8\nlow 4 m\nlow 5 m\nlow Int32 6 2\ntrue\nlow Int32 7 3\nlow 8 m\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nlow Int32 9 2\nown [9, 9]\n0\n0\nfalse\n4\n4\ntrue')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_objects.txt")" = "$(printf 'true\ntrue\nup\ntrue\nfalse\nfalse\nnone\ntrue\ntrue\nfalse\nonly\ntrue\ntrue\nfalse\nonly\nkept 4\nkept 5\nkept Int32 6 1\ntrue\nkept Int32 7 3\nkept 8\nlow 4 m\nlow 5 m\nlow Int32 6 2\ntrue\nlow Int32 7 3\nlow 8 m\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nlow Int32 9 2\nown [9, 9]\n0\n0\nfalse\n4\n4\ntrue\nraw 3\nraw 3\nlow 3 5\nlow 3 5')" ] \
    && class_objects_port; then
   echo "  compile_class_objects: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_objects.txt" | tr '\n' ' '))"
 else
@@ -7238,10 +7238,10 @@ mutate_compiler_source "a class method called on one of several class objects ta
   '    if binding.is_a?(VirtualMetaclassType) && binding' \
   '    if false && binding.is_a?(VirtualMetaclassType) && binding' \
   -- check_port_fn class_objects_port
-mutate_compiler_source "no object is made of one of several class objects" \
-  "$REPO/src/compiler/lower/primitives.iyi" \
-  '  inst = TypeQueries.instance_type(t)' \
-  '  inst = t.is_a?(MetaclassType) ? t.as(MetaclassType).instance_type : t' \
+mutate_compiler_source "one of several generic class objects allocates the class above" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if self.is_a?(NonGenericClassType) || self.is_a?(GenericClassType)' \
+  '      if self.is_a?(NonGenericClassType)' \
   -- check_port_fn class_objects_port
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

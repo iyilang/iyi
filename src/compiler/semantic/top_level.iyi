@@ -200,9 +200,20 @@ pub abstract class Type
   end
 
   # *name*, one of this type's, as hosted prints it. A union names a member that has heirs with the hierarchy's `+`, which
-  # tells two types apart but stands in no text: `Array(Shape | Int32)`, not `Array(Shape+ | Int32)`.
+  # tells two types apart but stands in no text: `Array(Shape | Int32)`, not `Array(Shape+ | Int32)`. And a tuple or a proc
+  # of a value that was only asked for its generic (`if n.is_a?(Box)`) is named without the parameters it is printed with.
   def spelled(name : String = to_s) : String
-    name.includes?("+") ? printed_name : name
+    name.includes?("+") || holds_generic? ? printed_name : name
+  end
+
+  # Whether a type this one is made of is a generic without arguments.
+  def holds_generic? : Bool
+    false
+  end
+
+  # Whether this one is, or holds one.
+  def names_generic? : Bool
+    holds_generic?
   end
 
   # The printed name of a type a hierarchy may stand in; a union that is an argument (*bare*) has no parentheses.
@@ -375,7 +386,7 @@ pub abstract class Type
   # What `@type` names in a macro site whose scope's instance type is this one (hosted interpreter.cr:736-737
   # takes the devirtualized instance type and prints it with `to_s`). A generic type overrides it.
   def macro_scope_name : String
-    full_name
+    spelled(full_name)
   end
 
   # The facts a site expanded while the declarations are read (a type body, a constant's value) has of this
@@ -3281,8 +3292,13 @@ end
 pub class MetaclassType < ClassType
   getter instance_type : Type
 
+  def holds_generic? : Bool
+    @instance_type.holds_generic?
+  end
+
   def printed_name(bare : Bool = false) : String
-    "#{@instance_type.printed_name}.class"
+    return "Class" if @name == "Class"
+    "#{@instance_type.printed_name}#{module_metaclass? ? ":Module" : ".class"}"
   end
 
   def naming_type : ModuleType
@@ -3544,6 +3560,14 @@ pub class GenericClassType < ClassType
   # A union of a value tested against the generic writes it with its parameters too: `(Box(T) | Kid)`.
   def member_name : String
     to_s
+  end
+
+  def printed_name(bare : Bool = false) : String
+    to_s
+  end
+
+  def names_generic? : Bool
+    true
   end
 
   # Hosted names the built-in generics by what they are, any other by its kind.
@@ -3817,6 +3841,14 @@ pub class GenericModuleType < ModuleType
     "#{base_full_name}(#{printed.join(", ")})"
   end
 
+  def printed_name(bare : Bool = false) : String
+    to_s
+  end
+
+  def names_generic? : Bool
+    true
+  end
+
   def type_desc : String
     "generic module"
   end
@@ -3881,6 +3913,14 @@ pub class GenericTraitType < TraitType
   def to_s : String
     params = trait_params
     params.empty? ? full_name : "#{full_name}(#{params.join(", ")})"
+  end
+
+  def printed_name(bare : Bool = false) : String
+    to_s
+  end
+
+  def names_generic? : Bool
+    true
   end
 
   def type_desc : String
@@ -4414,9 +4454,13 @@ pub class UnionType < Type
     remember_full_name("(#{arg_full_name})")
   end
 
+  def holds_generic? : Bool
+    @union_types.any?(&.devirtualize.names_generic?)
+  end
+
   # As hosted prints it: a member's generic class with its parameters.
   def macro_scope_name : String
-    to_s
+    spelled
   end
 
   def printed_name(bare : Bool = false) : String

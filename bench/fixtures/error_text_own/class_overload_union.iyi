@@ -1,0 +1,23 @@
+class Book
+  def self.add(q : Int32) : String
+    "book"
+  end
+
+  def self.add(q) : String
+    "any"
+  end
+end
+
+class Atlas < Book
+  def self.add(q : Int32) : String
+    "atlas " + {{ @type.name.stringify }}
+  end
+end
+
+class Map < Atlas
+end
+
+v = Program.args.empty? ? 1 : "s"
+b : Book = Map.new
+b = Atlas.new if Program.args.size > 5
+puts b.class.add(v)

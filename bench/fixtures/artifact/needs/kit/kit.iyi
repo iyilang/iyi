@@ -1,7 +1,7 @@
 module kit
 
-# A package's module gets no artifact, so nothing an artifact would need is asked of it: neither what this block is, nor that a
-# class below writes a def that goes on to `super` and asks for `@type`.
+# A package's module gets no artifact, so nothing an artifact would need is asked of it: not what this block is, not a type
+# written as a union no variable could hold, nor that a class below writes a def that goes on to `super` and asks for `@type`.
 pub abstract class Handler
   abstract def received(data : String, &) : Nil
 end
@@ -9,6 +9,10 @@ end
 pub class Dish
   def told : String
     "a dish"
+  end
+
+  def sized(size : Number?) : String
+    size.to_s
   end
 end
 

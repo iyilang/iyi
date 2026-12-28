@@ -311,12 +311,19 @@ import std/socket::{IyiSocket, SocketError}
     node.nil?
   end
 
+  # A node that is garbage as soon as it is read, made in a def of its own:
+  # a compiler that sees it leave nothing behind does not allocate it.
+  @[NoInline]
+  def passing(value : Int64) : Node
+    Node.new(value, nil)
+  end
+
   # Garbage, so the heap fills and collections stop the workers.
   def churn(count : Int32) : Int64
     kept = 0_i64
     i = 0
     while i < count
-      node = Node.new(i.to_i64, nil)
+      node = passing(i.to_i64)
       kept = kept &+ node.value
       i = i + 1
     end

@@ -269,33 +269,38 @@
   # negative scan then finds, which is the same check failing for the opposite
   # reason. A register-residency check is a check about the register
   # allocator, so it says out loud when its premise is gone.
-  register_hidden = hidden_allocation(96_u64)
-  scrub(64)
-  Tally.reset
-  IyiRoots.each_stack_root(RECORD)
-  stale_on_stack = Tally.found_masked?(register_hidden, MASK)
-  Tally.reset
-  IyiRoots.each_global_root(RECORD)
-  stale_in_globals = Tally.found_masked?(register_hidden, MASK)
-  raise "register root: the pointer was already on the stack without the registers, so this check would prove nothing" if stale_on_stack
-  raise "register root: the pointer was already in a global without the registers, so this check would prove nothing" if stale_in_globals
-  register_value = register_hidden ^ MASK
-  Tally.reset
-  {% if flag?(:x86_64) %}
-    asm("" :: "{r12}"(register_value) :: "volatile")
-  {% else %}
-    asm("" :: "{x19}"(register_value) :: "volatile")
+  #
+  # Every register a callee saves is asked in turn: one that a def on the
+  # scan's way saves for its own use is on the stack without the spill, and
+  # which of them that is, is the compiler's choice.
+  {% begin %}
+    {% if flag?(:x86_64) %}
+      {% registers = %w(rbx r12 r13 r14 r15) %}
+    {% else %}
+      {% registers = %w(x19 x21 x23 x25 x27) %}
+    {% end %}
+    {% for register in registers %}
+      register_hidden = hidden_allocation(96_u64)
+      scrub(64)
+      Tally.reset
+      IyiRoots.each_stack_root(RECORD)
+      stale_on_stack = Tally.found_masked?(register_hidden, MASK)
+      Tally.reset
+      IyiRoots.each_global_root(RECORD)
+      stale_in_globals = Tally.found_masked?(register_hidden, MASK)
+      raise "register root: the pointer was already on the stack without the registers, so this check would prove nothing" if stale_on_stack
+      raise "register root: the pointer was already in a global without the registers, so this check would prove nothing" if stale_in_globals
+      register_value = register_hidden ^ MASK
+      Tally.reset
+      asm("" :: {{ "{#{register.id}}" }}(register_value) :: "volatile")
+      register_value = 0_u64
+      IyiRoots.each_root(RECORD)
+      kept_{{ register.id }} = uninitialized UInt64
+      asm("" : {{ "={#{register.id}}" }}(kept_{{ register.id }}) :: : "volatile")
+      raise "register root: {{ register.id }} no longer held the pointer when the scan ran, so nothing here proved anything" if kept_{{ register.id }} ^ MASK != register_hidden
+      raise "register root: the pointer was in {{ register.id }} and the spill did not find it" unless Tally.found_masked?(register_hidden, MASK)
+    {% end %}
   {% end %}
-  register_value = 0_u64
-  IyiRoots.each_root(RECORD)
-  register_check = uninitialized UInt64
-  {% if flag?(:x86_64) %}
-    asm("" : "={r12}"(register_check) :: : "volatile")
-  {% else %}
-    asm("" : "={x19}"(register_check) :: : "volatile")
-  {% end %}
-  raise "register root: the register no longer held the pointer when the scan ran, so nothing here proved anything" if register_check ^ MASK != register_hidden
-  raise "register root: the pointer was in the register and the spill did not find it" unless Tally.found_masked?(register_hidden, MASK)
   print "  register root: found, and neither on the stack nor in a global without the spill\n"
 
   # --- A root in a global is found ---

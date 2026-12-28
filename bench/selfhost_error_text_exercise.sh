@@ -202,6 +202,12 @@ prove_mutation "a block of a def a constant calls is looked for by itself" "$SEM
   '    if (writer = @current_def || @literal_enclosing) && false
       key =' \
   -- told_own block_of_def constant_def_block || status=1
+prove_mutation "a class is given two copies of one overload, the farther one on top" "$SEMANTIC/main_visitor.iyi" \
+  '    return nil if near.nil?
+    below =' \
+  '    return nil
+    below =' \
+  -- told_own overload_union class_overload_union || status=1
 prove_mutation "a cast of a local a block assigns is told as a fault of the compiler" "$REPO/src/compiler/lower/lower.iyi" \
   '(message = low.analysed.impossible_cast_message(node, false))' \
   '(message = nil)' \

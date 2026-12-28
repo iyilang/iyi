@@ -146,12 +146,20 @@ import std/socket::{IyiSocket, SocketError}
     ring[RING - 1] = first
   end
 
+  # A node that is garbage as soon as it is read. Made in a def of its own:
+  # a compiler that sees the node leave nothing behind does not allocate
+  # it, and the watchdog waits for a collection nothing has asked for.
+  @[NoInline]
+  def passing(value : Int64) : Node
+    Node.new(value, nil)
+  end
+
   # A request's garbage: nodes, and a string every sixty-four of them.
   def churn(count : Int32, seed : Int64) : Int64
     kept = 0_i64
     i = 0
     while i < count
-      node = Node.new(seed &+ i.to_i64, nil)
+      node = passing(seed &+ i.to_i64)
       kept = kept &+ node.value
       kept = kept &+ "r#{seed}.#{i}".bytesize.to_i64 if i & 63 == 0
       i = i + 1

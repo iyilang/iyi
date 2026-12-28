@@ -499,12 +499,8 @@ prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/c
   '    if finder.found || item.calls_super? || item.calls_previous_def?' \
   '    if finder.found' \
   -- kinds_again
-prove "a package's def is asked for the types a reader would need" "$SOURCE/artifact/collect.iyi" \
-  '    unless @packaged || item.visibility == Visibility::Private' '    unless item.visibility == Visibility::Private' \
-  -- needs_again
-prove "a package's def that goes on to super is refused" "$SOURCE/artifact/collect.iyi" \
-  '    check_copy(container, item) if held && !@packaged && @program.inherited_copy?(item)' \
-  '    check_copy(container, item) if held && @program.inherited_copy?(item)' \
+prove "a package's module is described as the program's own" "$SOURCE/artifact/write.iyi" \
+  '    if ArtifactWriter.packaged?(name)' '    if false' \
   -- needs_again
 prove "a longer word is taken for super" "$SOURCE/syntax/lexer.iyi" \
   '      return true unless (found > 0 && word_byte?(text.byte_at(found - 1))) || (after < text.bytesize && word_byte?(text.byte_at(after)))' \

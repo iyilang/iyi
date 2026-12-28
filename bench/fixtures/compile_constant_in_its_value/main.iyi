@@ -1,0 +1,65 @@
+import app/methods
+
+class E
+  def initialize(@n : Int32 | String | Nil)
+    puts "zero" if M[0].abs == 0
+    @many = Array(Int32).new(M.size)
+  end
+
+  def n : Int32
+    @many.size + 7
+  end
+end
+
+def code(p : Int32 -> Int32) : Int32
+  4
+end
+
+def first : Int32
+  code(->(x : Int32) { E.new(nil).n })
+end
+
+def second : Int32
+  code(->(x : Int32) { E.new("s").n })
+end
+
+def third : Int32
+  code(->(x : Int32) { E.new(x).n })
+end
+
+# A subclass there makes the type of what is written another one.
+class Kept
+end
+
+class Kinder < Kept
+end
+
+class Asks
+  @seen : Int32 = 0
+
+  def initialize(@n : Int32 | String | Nil)
+    @seen = HELD.size
+  end
+
+  def seen : Int32
+    @seen
+  end
+end
+
+def held_first : Kept
+  code(->(x : Int32) { Asks.new(nil).seen })
+  Kept.new
+end
+
+def held_second : Kept
+  code(->(x : Int32) { Asks.new("s").seen })
+  Kinder.new
+end
+
+LONG : Int64 = 5
+HELD = [held_first, held_second]
+NONE = 0
+M    = [first, second, third, NONE, LONG]
+puts App::Methods.told
+puts M[1], E.new(3).n, E.new(nil).n, M.size, typeof(M)
+puts HELD[1].class, Asks.new(3).seen, typeof(HELD)

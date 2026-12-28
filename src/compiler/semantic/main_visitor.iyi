@@ -6554,6 +6554,11 @@ pub class MainVisitor < TypeNodeHost
       elsif c.typing
         # Its own value reads it (hosted cleanup_transformer.cr 499, told at the assignment).
         return refuse(node, "#{node} is not a type, it's a constant") if @generic_name == node.object_id
+        if early = c.early_type || written_const_type(c)
+          c.early_type = early
+          set_type(node, early)
+          return false
+        end
         assigned = @program.const_targets[c.initializer_id]?
         return refuse(node, ErrorSites.at_place((assigned || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
       else
@@ -6587,6 +6592,9 @@ pub class MainVisitor < TypeNodeHost
         @program.current_imports = saved_imports
         @program.current_import_defs = saved_import_defs
         if c_type = child_type(c.value)
+          if (early = c.early_type) && early.object_id != c_type.object_id
+            return refuse(node, ErrorSites.at_place((@program.const_targets[c.initializer_id]? || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
+          end
           set_type(node, c_type)
           # Hosted cleanup_transformer.cr:502: a read constant whose value never comes.
           cleanup_refuse(@program.const_targets[c.initializer_id]? || node, "constant #{c.to_s} has illegal type NoReturn") if c_type.is_a?(NoReturnType)
@@ -6613,6 +6621,80 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, t)
     end
     false
+  end
+
+  # The type of a constant whose value is being typed, told from what is written: a body the value reaches reads it
+  # (`METHODS = [simple, root]`, where the proc `root` makes builds an object whose `initialize` reads METHODS). Hosted types
+  # such a read when the value has its type. Nil where the text does not say it; one that says it wrongly is refused at the end.
+  def written_const_type(c : Const) : Type?
+    saved_imports = @program.current_imports
+    saved_import_defs = @program.current_import_defs
+    enter_file_scope(c.value)
+    found = written_value_type(c.value, c.namespace || @program)
+    @program.current_imports = saved_imports
+    @program.current_import_defs = saved_import_defs
+    found
+  end
+
+  private def written_value_type(node : ASTNode, home : ModuleType) : Type?
+    if known = type_of?(node)
+      return known
+    end
+    case node
+    when NumberLiteral
+      type_from_literal_kind(node.kind)
+    when StringLiteral
+      @program.string_type
+    when BoolLiteral
+      @program.types["Bool"]
+    when Path
+      const = @program.lookup_type_path?(node, home)
+      return nil unless const.is_a?(Const)
+      return nil if const.typing
+      place = const.namespace || @program
+      if written = const.declared_type
+        return @program.lookup_type_node?(written, place)
+      end
+      type_of?(const.value) || written_value_type(const.value, place)
+    when Call
+      return nil if node.block || node.block_arg
+      made = node.obj
+      return written_answer(node, home) if made.nil?
+      # `Pointer(Void*).new(0_u64)`
+      return nil unless made.is_a?(Generic) && node.name == "new"
+      type = @program.lookup_type_node?(made, home)
+      type.is_a?(PointerInstanceType) ? type : nil
+    when ArrayLiteral
+      return nil if node.elements.empty? || node.of || node.name
+      members = [] of Type
+      node.elements.each do |element|
+        member = written_value_type(element, home)
+        return nil if member.nil?
+        members << member
+      end
+      array = @program.types["Array"]
+      array.is_a?(GenericClassType) ? type_node_system(@program).instantiate_generic(array, [@program.type_merge(members)] of Type) : nil
+    else
+      nil
+    end
+  end
+
+  # What every def the call names in *home* is written to answer.
+  private def written_answer(node : Call, home : ModuleType) : Type?
+    named = home.defs[node.name]?
+    return nil if named.nil? || named.empty?
+    answer : Type? = nil
+    named.each do |definition|
+      written = definition.return_type
+      return nil if written.nil? || definition.free_vars
+      type = @program.lookup_type_node?(written, home)
+      return nil if type.nil?
+      type = @program.remove_alias(type) if type.is_a?(AliasType)
+      type = TypeQueries.virtual_type(type)
+      return nil if answer && answer.object_id != type.object_id
+      answer = type
+    end
+    answer
   end
 
   # Hosted visit(Path) (main_visitor.cr 220-230): the value of `NAME : Type = value` is held to the type, a number literal
@@ -17270,8 +17352,17 @@ pub class MainVisitor < TypeNodeHost
     true
   end
 
+  # Whether the call stands in code no value reaches and one of its arguments has no type there, as what a test narrowed
+  # away has none: hosted waits for the type, which never comes, and says nothing.
+  private def dead_argument?(node : Call) : Bool
+    return false if @dead_depth == 0
+    named = node.named_args
+    node.args.any? { |arg| child_type(arg).nil? } || !named.nil? && named.any? { |arg| child_type(arg.value).nil? }
+  end
+
   # Hosted super starts at the lexical def owner, but retains the call's dynamic self.
   def visit_super(node : Call) : Bool
+    return false if dead_argument?(node)
     @super_arms = nil
     target_def = super_target_def(node)
     return false if target_def.nil?
@@ -17288,6 +17379,7 @@ pub class MainVisitor < TypeNodeHost
   # candidate, typed with the call's self. Its instance records the typing visitor's typed def as its next
   # (call.cr:1137-1139), which its symbol counts (lower/fun.iyi next_depth).
   def visit_previous_def(node : Call) : Bool
+    return false if dead_argument?(node)
     # Hosted enclosing_def (call.cr:1143-1155). Inside a proc literal or a captured block it is the def the literal is
     # written in, as typed (fun_literal_context): its instance, whose previous is the written def's, and nil for a
     # default-argument expansion. A literal outside any def has the literal's own def, which redefines nothing. The

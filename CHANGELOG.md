@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **A constant can be read by what its own value makes, and `super` given what a
+  branch rules out, in the self-hosted compiler.** `METHODS = [simple, root]`,
+  where `root` makes a proc that makes an object whose `initialize` reads
+  `METHODS`, was refused with "can't infer type of constant"; `super(Down.new(e.x),
+  ui)` in `when Down` with "argument has no analysed type" for a call that
+  passes another event.
 - **`asm` for x86-64 takes `.p2align`, `.balign` and the address of a label of
   its own, in the self-hosted compiler.** `leaq 2b(%rip), %r11` reads a table the
   text holds; the boundary counts from where the function starts, up to 16.

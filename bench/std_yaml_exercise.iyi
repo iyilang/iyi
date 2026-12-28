@@ -173,15 +173,16 @@ assert_str("b - c", reads("a: b\n  - c\n", "a continuation line starting with '-
 assert_str("b c", reads("a: b\n  \tc\n", "a tab after a continuation line's indentation separates")["a"].as_s, "a tab after a continuation line's indentation separates")
 # A quoted scalar's folding trims its blanks in place: it copied all it had
 # read at every line end, and 20,000 lines took 4.9 s where the same bytes
-# on one line took 5 ms.
-quoted_lines = "xxxxxxxxxx\n" * 20000
+# on one line took 5 ms. A fast runner now makes the copies of 20,000 lines in
+# under a second; those of 50,000 are six times as many bytes.
+quoted_lines = "xxxxxxxxxx\n" * 50000
 quoted_started = __iyi_monotonic_ns
-double_lines = reads("\"" + quoted_lines + "\"", "a double-quoted scalar of 20,000 lines")
-single_lines = reads("'" + quoted_lines + "'", "a single-quoted scalar of 20,000 lines")
+double_lines = reads("\"" + quoted_lines + "\"", "a double-quoted scalar of 50,000 lines")
+single_lines = reads("'" + quoted_lines + "'", "a single-quoted scalar of 50,000 lines")
 quoted_ms = (__iyi_monotonic_ns - quoted_started) // 1000000
-assert_true(double_lines.as_s == "xxxxxxxxxx " * 20000 && single_lines == double_lines, "quoted scalars of 20,000 lines fold to one line each")
-assert_true(quoted_ms < 1000, "quoted scalars of 20,000 lines read in under a second, not #{quoted_ms} ms")
-puts "  a double- and a single-quoted scalar of 20,000 lines read in under a second"
+assert_true(double_lines.as_s == "xxxxxxxxxx " * 50000 && single_lines == double_lines, "quoted scalars of 50,000 lines fold to one line each")
+assert_true(quoted_ms < 1000, "quoted scalars of 50,000 lines read in under a second, not #{quoted_ms} ms")
+puts "  a double- and a single-quoted scalar of 50,000 lines read in under a second"
 puts "  integers, floats, null, 1.2 strings, quotes, folded, literal and verbatim tags"
 puts "  '?' plain starts, block scalar blank lines and chomping, quoted folding, flow folding, tags over nothing"
 

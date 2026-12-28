@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_MATCH="$(cat "$(dirname "$0")/native_release_diff.match")" # THROWAWAY
 # native_release_diff: the programs of bench/fixtures/release_diff, built by the hosted compiler and by the port's tool at
 # the default tier, -O0 and --release, print the same stdout, write the same first line of stderr and exit with the same
 # status. They are written for what the release tier and the amd64 back end do to a loop: compares fused into their

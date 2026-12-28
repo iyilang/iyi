@@ -17053,10 +17053,7 @@ pub class MainVisitor < TypeNodeHost
     change_owner = subtype.as(GenericInstanceType).generic_type if subtype.is_a?(GenericInstanceType)
     copied = [] of Match
     full.matches.each_with_index do |match, index|
-      if message = copied_twice(full.matches, index, subtype)
-        return Matches.new([] of Match, false, message)
-      end
-      aside = change_owner.is_a?(ModuleType) && hides_nearer?(match.definition, subtype)
+      aside = change_owner.is_a?(ModuleType)
       made : Def? = nil
       if aside && (kept = @program.copies_aside(change_owner.as(ModuleType)))
         made = kept[match.definition.node_id]?

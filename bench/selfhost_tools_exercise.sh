@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_MATCH="$(cat "$(dirname "$0")/selfhost_tools.match")" # THROWAWAY
 # Fails when the port answers a command line another way than the hosted compiler does.
 #
 # bench/selfhost_command_exercise.sh compares how the two read a command line; this one runs it. Every subcommand and

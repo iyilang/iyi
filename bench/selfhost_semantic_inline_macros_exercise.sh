@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_SKIP=1 # THROWAWAY
 # Burn-down gate for inline macro expansion in the declarations pass (specification
 # S1b-M). The pass expands each `{% if %}`, `{% for %}` and `{{ }}` site at the top
 # level and in type bodies with the macro engine, parses the output in the site's

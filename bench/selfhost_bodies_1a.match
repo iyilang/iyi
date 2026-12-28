@@ -1,0 +1,1 @@
+^(a block typed before its call's body is typed again at every call that reaches it)$

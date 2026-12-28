@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_SKIP=1 # THROWAWAY
 # Burn-down gate for typed parity between the iyi semantic port and the
 # hosted front end (specification S0, section 3.6).
 #

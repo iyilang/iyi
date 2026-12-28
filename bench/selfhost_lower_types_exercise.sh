@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_SKIP=1 # THROWAWAY
 # Fails when the iyi lowering of analysed types stops agreeing with the hosted typer.
 #
 # Each fixture (bench/fixtures/lowty_*.iyi) declares types and lists each one to

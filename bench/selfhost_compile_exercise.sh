@@ -1509,9 +1509,9 @@ macro_block_writes_port() {
 }
 # The locals of a constant's value, of the one a class or an instance variable begins with and of a `typeof` are no variables the
 # program's closures share. The shipped compiler stops at the fixture's `K`, so the port is held to the written answer.
-initializer_locals_port() {
-  cp "$REPO/bench/fixtures/compile_initializer_locals/main.txt" "$WORK/out_cr_initializer_locals.txt"
-  prelude_port initializer_locals "$REPO/bench/fixtures/compile_initializer_locals" main.iyi
+initializer_names_port() {
+  cp "$REPO/bench/fixtures/compile_initializer_names/main.txt" "$WORK/out_cr_initializer_names.txt"
+  prelude_port initializer_names "$REPO/bench/fixtures/compile_initializer_names" main.iyi
 }
 # What a cleanup wrote is there where a `next` or a `break` left its scope. The shipped compiler reads the local as the scope had
 # left it, so the port is held to the written answer.
@@ -2974,10 +2974,10 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-if initializer_locals_port; then
-  echo "  compile_initializer_locals: each value its own ($(tr -d '\r' < "$WORK/out_iyi_initializer_locals.txt" | tr '\n' ' '))"
+if initializer_names_port; then
+  echo "  compile_initializer_names: each value its own ($(tr -d '\r' < "$WORK/out_iyi_initializer_names.txt" | tr '\n' ' '))"
 else
-  echo "  FAIL: compile_initializer_locals: $(cat "$WORK/why" 2>/dev/null)"
+  echo "  FAIL: compile_initializer_names: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8192,17 +8192,17 @@ mutate_compiler_source "the locals of a constant's value are the program's" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   $'    return false if walk_initializer?(node.target, node.value)\n    node.value.accept(self)\n' \
   $'    node.value.accept(self)\n' \
-  -- check_port_fn initializer_locals_port
+  -- check_port_fn initializer_names_port
 mutate_compiler_source "the locals of the value a class or an instance variable begins with are the program's" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   $'      return !walk_initializer?(var_node, initial)\n' \
   $'      return true\n' \
-  -- check_port_fn initializer_locals_port
+  -- check_port_fn initializer_names_port
 mutate_compiler_source "a local a typeof sets is the program's" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   $'    elsif @in_typeof\n' \
   $'    elsif @in_typeof && false\n' \
-  -- check_port_fn initializer_locals_port
+  -- check_port_fn initializer_names_port
 mutate_compiler_source "a next or a break leaves the scope of a defer without its cleanup" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'          leave_through_cleanup(states[i], writes, after_cleanup, swap)\n' \

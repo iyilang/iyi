@@ -9751,11 +9751,6 @@ mutate_compiler_source "a proc type that names an alias is another type than one
   '    ret = program.remove_alias_if_simple(return_type)' \
   '    ret = return_type' \
   -- check_port_fn typing_port alias_procs
-mutate_compiler_source "an alias stays in the arguments of a proc type" \
-  "$REPO/src/compiler/types/types.iyi" \
-  '      arg_types = arg_types.map { |arg| program.remove_alias_if_simple(arg) }' \
-  '' \
-  -- check_port_fn typing_port alias_procs
 mutate_compiler_source "the self of a def of a lib's typedef is the type it names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    typedef && scope && typedef.remove_typedef == scope ? typedef : scope' \

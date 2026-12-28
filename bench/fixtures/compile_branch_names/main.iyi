@@ -360,6 +360,20 @@ def widened(k : Int32) : Nil
   puts g.inspect
 end
 
+# The loop stands in the branch behind the one that set the name.
+def behind(k : Int32) : Nil
+  if k == 1
+    e = 1
+  else
+    i = 0
+    while i < 2
+      i += 1
+    end
+    once { |q| e = "late" }
+  end
+  puts e.inspect
+end
+
 macro told(k, v)
   once { |i| {{v}} = 1 }
 end
@@ -433,3 +447,4 @@ later2 [] of String
 [1, 2].each { |k| early3(k) }
 [1, 2, 3].each { |k| ended(k) }
 [1, 2, 3].each { |k| ended2(k) }
+[1, 2].each { |k| behind(k) }

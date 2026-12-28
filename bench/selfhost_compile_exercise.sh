@@ -741,9 +741,13 @@ late_branch_port() {
 late_again_port() {
   prelude_port late_again "$REPO/bench/fixtures/compile_late_again" main.iyi && typed_once_port compile_late_again
 }
-# A constant, an instance variable's value and a class variable's hold the late call: the program is typed from source again.
+# The value an instance variable has in its class's body reaches the late call: the program is typed from source again.
 late_values_port() {
   prelude_port late_values "$REPO/bench/fixtures/compile_late_values" main.iyi
+}
+# So is one where a constant's value reaches it.
+late_const_port() {
+  prelude_port late_const "$REPO/bench/fixtures/compile_late_const" main.iyi
 }
 # A def that calls one still being typed, which meets the late call afterwards.
 late_ring_port() {
@@ -2468,6 +2472,13 @@ if prelude_shipped late_values "$REPO/bench/fixtures/compile_late_values" main.i
   echo "  compile_late_values: identical stdout ($(tr -d '\r' < "$WORK/out_cr_late_values.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_late_values diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped late_const "$REPO/bench/fixtures/compile_late_const" main.iyi && late_const_port; then
+  echo "  compile_late_const: identical stdout ($(tr -d '\r' < "$WORK/out_cr_late_const.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_late_const diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6956,7 +6967,7 @@ mutate_compiler_source "a constant that holds a late call stands" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return nil if @program.reach_consts.any? { |_, consts| consts.any? { |const| moved.includes?(const.object_id) } }' \
   '    nil' \
-  -- check_port_fn late_values_port
+  -- check_port_fn late_const_port
 mutate_compiler_source "a variable's own value that reaches a late call stands" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @speculation.once_calls.each do |call|' \

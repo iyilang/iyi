@@ -7670,17 +7670,19 @@ pub class SemanticProgram < NonGenericModuleType
     copy
   end
 
-  # The names in the arguments of *written*, a parent of *owner*, with the types they are in *scope* now. The arguments are looked
-  # up at the end of the pass, when a class declared further down may stand nearer by the same name.
-  def names_here(written : Generic, scope : ModuleType, owner : ModuleType) : Array({Path, Type})
-    names = [] of {Path, Type}
+  # The names in the arguments of *written*, a parent of *owner*, each with the type it is in *scope* now and the argument it stands
+  # in. The arguments are looked up at the end of the pass, when a class declared further down may stand nearer by the same name.
+  def names_here(written : Generic, scope : ModuleType, owner : ModuleType) : Array({Path, Type, ASTNode})
+    names = [] of {Path, Type, ASTNode}
     vars = owner.generic_type_vars
-    finder = NamedPathFinder.new(nil)
-    written.type_vars.each { |argument| argument.accept(finder) }
-    finder.found.each do |path|
-      next if vars && vars.includes?(path.names[0])
-      found = lookup_type_path_any?(path, scope)
-      names << {path, found} if found.is_a?(NamedType) && !found.is_a?(TypeParameterType)
+    written.type_vars.each do |argument|
+      finder = NamedPathFinder.new(nil)
+      argument.accept(finder)
+      finder.found.each do |path|
+        next if vars && vars.includes?(path.names[0])
+        found = lookup_type_path_any?(path, scope)
+        names << {path, found, argument} if found.is_a?(NamedType) && !found.is_a?(TypeParameterType)
+      end
     end
     names
   end
@@ -7860,7 +7862,7 @@ pub class SemanticProgram < NonGenericModuleType
       owner = pending.owner
       old = owner.superclass
       @current_imports = pending.imports
-      pending.names.each { |path, type| keep_name(path, type, lookup_type_path_any?(path, parent_argument_scope(path, owner, pending.node))) }
+      pending.names.each { |path, type, argument| keep_name(path, type, lookup_type_path_any?(path, parent_argument_scope(argument, owner, pending.node))) }
       resolved = lookup_generic_superclass(pending.node, pending.base, owner)
       if old && old != resolved
         owner.parents.delete(old)
@@ -8721,9 +8723,9 @@ pub class PendingGenericSuperclass
   getter base : Type
   getter imports : Hash(String, Type)
   # What the names of the arguments were where the class is written (SemanticProgram#names_here).
-  getter names : Array({Path, Type})
+  getter names : Array({Path, Type, ASTNode})
 
-  def initialize(@owner : ClassType, @node : Generic, @base : Type, @imports : Hash(String, Type), @names : Array({Path, Type}))
+  def initialize(@owner : ClassType, @node : Generic, @base : Type, @imports : Hash(String, Type), @names : Array({Path, Type, ASTNode}))
   end
 end
 
@@ -8739,7 +8741,7 @@ pub class PendingGenericInclude
   # Include#noted
   property noted : Bool = false
   # What the names of the arguments were at the include (SemanticProgram#names_here).
-  property names : Array({Path, Type}) = [] of {Path, Type}
+  property names : Array({Path, Type, ASTNode}) = [] of {Path, Type, ASTNode}
 
   def initialize(@owner : ModuleType, @node : Generic, @base : Type, @imports : Hash(String, Type), @ancestors : Array(Type) = [] of Type, @own_names : Array(String) = [] of String)
   end
@@ -13485,11 +13487,13 @@ pub class TopLevelVisitor < Visitor
       @program.noted_includes.delete(key)
       leave_noted(owner, type)
     end
+    # Before the module is there: its own types are no part of what its arguments name.
+    names = generic ? @program.names_here(generic, writer, writer) : nil
     owner.include(type)
     return nil if generic.nil?
     entry = PendingGenericInclude.new(owner, generic, type, @program.current_imports, ancestors, own_names)
     entry.noted = noted
-    entry.names = @program.names_here(generic, writer, writer)
+    entry.names = names if names
     @program.pending_generic_includes << entry
     type.include_log << GenericInclude.new(owner, node.location) if type.is_a?(GenericModuleType)
     nil

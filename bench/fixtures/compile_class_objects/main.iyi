@@ -104,3 +104,28 @@ holder = Holder.new(KeptLow(Int32))
 puts holder.kind.named(9)
 holder.kind = KeptLast
 puts holder.kind.new(9).told
+
+# A class with none below it answers for its class object as well.
+class Shape(T)
+end
+
+class Side(T) < Shape(T)
+  def self.sides : Int32
+    4
+  end
+end
+
+class Round(T) < Shape(T)
+end
+
+def sides(k : Int32) : Nil
+  kind = k == 0 ? Shape(Int32) : Side(Int32)
+  puts kind.responds_to?(:sides) ? kind.sides : 0
+  beside = k == 0 ? Round(Int32) : Side(Int32)
+  puts beside.responds_to?(:sides) ? beside.sides : 0
+  made = k == 0 ? Shape(Int32).new : Side(Int32).new
+  puts made.class.responds_to?(:sides)
+end
+
+sides(0)
+sides(1)

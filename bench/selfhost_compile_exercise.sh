@@ -3404,7 +3404,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped include_names "$REPO/bench/fixtures/compile_include_names" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_include_names.txt")" = "$(printf 'Table::Row\nArray(Table::Row)\nProc(Table::Row, Node)\nTuple(Table::Row, Node | Nil)\nInt32\nHash(Int32, Kept::Row)\nArray(Int16)\nTuple(Late, Array(Late))\nArray(Late)\nHash(Tree::Kind, Tree::Node)\n(Array(Tree::Node) | Row)\nArray(Lent::Row)\nArray(Lent::Row | Nil)\nArray(Late)\nTuple(Late, Int32)\nLate\n(Array(Early::Coming) | Nil) (Tuple(Early::Coming, Int32) | Nil)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_include_names.txt")" = "$(printf 'Table::Row\nArray(Table::Row)\nProc(Table::Row, Node)\nTuple(Table::Row, Node | Nil)\nInt32\nHash(Int32, Kept::Row)\nArray(Int16)\nTuple(Late, Array(Late))\nArray(Late)\nHash(Tree::Kind, Tree::Node)\n(Array(Tree::Node) | Row)\nArray(Lent::Row)\nArray(Lent::Row | Nil)\nArray(Late)\nTuple(Late, Int32)\nLate\nTuple(Late, Int32)\n(Late | Nil)\nLate\none Late\nother Tuple(One::Late, Int8)\n(Array(Early::Coming) | Nil) (Tuple(Early::Coming, Int32) | Nil)')" ] \
    && include_names_port; then
   echo "  compile_include_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_include_names.txt" | tr '\n' ' '))"
 else
@@ -3431,7 +3431,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_objects.txt")" = "$(printf 'true\ntrue\nup\ntrue\nfalse\nfalse\nnone\ntrue\ntrue\nfalse\nonly\ntrue\ntrue\nfalse\nonly\nkept 4\nkept 5\nkept Int32 6 1\ntrue\nkept Int32 7 3\nkept 8\nlow 4 m\nlow 5 m\nlow Int32 6 2\ntrue\nlow Int32 7 3\nlow 8 m\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nlow Int32 9 2\nown [9, 9]')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_objects.txt")" = "$(printf 'true\ntrue\nup\ntrue\nfalse\nfalse\nnone\ntrue\ntrue\nfalse\nonly\ntrue\ntrue\nfalse\nonly\nkept 4\nkept 5\nkept Int32 6 1\ntrue\nkept Int32 7 3\nkept 8\nlow 4 m\nlow 5 m\nlow Int32 6 2\ntrue\nlow Int32 7 3\nlow 8 m\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nlow Int32 9 2\nown [9, 9]\n0\n0\nfalse\n4\n4\ntrue')" ] \
    && class_objects_port; then
   echo "  compile_class_objects: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_objects.txt" | tr '\n' ' '))"
 else
@@ -7145,6 +7145,11 @@ mutate_compiler_source "one of several class objects has no class method" \
   '    has_def?(type.devirtualize, name, Set(UInt64).new)' \
   '    has_def?(type, name, Set(UInt64).new)' \
   -- check_port_fn class_objects_port
+mutate_compiler_source "the class object of a generic instance with none below it is passed over" \
+  "$REPO/src/compiler/types/filtering.iyi" \
+  'TypeQueries.metaclass_of(TypeQueries.virtual_type(sub))' \
+  'TypeUnification.metaclass_of(TypeQueries.virtual_type(sub))' \
+  -- check_port_fn class_objects_port
 mutate_compiler_source "a class method of a class below is not asked for" \
   "$REPO/src/compiler/lower/call.iyi" \
   '  t.is_a?(VirtualMetaclassType) && !TypeFiltering.class_objects_answering(t, name).empty? ? nil : false' \
@@ -7184,13 +7189,27 @@ mutate_compiler_source "what an extend names is not looked up in the class" \
   -- check_port_fn include_names_port
 mutate_compiler_source "a class declared below a superclass takes the name in its argument" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  'pending.names.each { |path, type| keep_name(path, type, lookup_type_path_any?(path, parent_argument_scope(path, owner, pending.node))) }' \
+  'pending.names.each { |path, type, argument| keep_name(path, type, lookup_type_path_any?(path, parent_argument_scope(argument, owner, pending.node))) }' \
   'nil' \
+  -- check_port_fn include_names_port
+mutate_compiler_source "a class of its own takes the name in the argument of its superclass" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'lookup_type_path_any?(path, parent_argument_scope(argument, owner, pending.node))' \
+  'lookup_type_path_any?(path, parent_argument_scope(path, owner, pending.node))' \
   -- check_port_fn include_names_port
 mutate_compiler_source "a class declared below an include takes the name in its argument" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   'pending.names.each { |path, type| keep_name(path, type, parent_argument_type?(path, pending.owner, pending.node, pending)) }' \
   'nil' \
+  -- check_port_fn include_names_port
+mutate_compiler_source "the types of a module are there for the arguments of its own include" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    names = generic ? @program.names_here(generic, writer, writer) : nil
+    owner.include(type)
+' \
+  '    owner.include(type)
+    names = generic ? @program.names_here(generic, writer, writer) : nil
+' \
   -- check_port_fn include_names_port
 mutate_compiler_source "a class variable has no type declared below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

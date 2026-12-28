@@ -102,7 +102,7 @@ pub class TypeFiltering
     answering = [] of Type
     below = subclasses_of(type.instance_type.base_type).dup
     while sub = below.shift?
-      held = sub.is_a?(GenericClassType) || TypeQueries.unbound?(sub) ? nil : TypeUnification.metaclass_of(TypeQueries.virtual_type(sub))
+      held = sub.is_a?(GenericClassType) || TypeQueries.unbound?(sub) ? nil : TypeQueries.metaclass_of(TypeQueries.virtual_type(sub))
       if held && has_def?(held, name)
         answering << held
       else

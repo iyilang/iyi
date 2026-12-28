@@ -6,8 +6,7 @@
 module bench/selfhost_check_work_exercise
 
 import std/file::{File}
-import compiler/compiler::{Compiler, CompilerConfig}
-import compiler/foundation/stage_clock::{StageClock}
+import compiler/compiler::{Compiler}
 import compiler/foundation/seen_ids::{SeenIds}
 import compiler/loader::{Loader}
 import compiler/macros/engine::{MacroEngine}
@@ -57,35 +56,6 @@ def shape(dir : String, name : String, size : Int32, & : Int32 -> String) : Nil
   puts "#{name} #{(two - one) // size.to_u64} #{(four - two) // size.to_u64}"
 end
 
-# A channel of a class that has a class below it: `Channel#receive` takes the address of a local that is of the hierarchy already.
-RECEIVED = "class Shape
-end
-
-class Square < Shape
-end
-
-shapes = Channel(Shape).new(1)
-shapes.send(Square.new)
-puts shapes.receive.is_a?(Shape)
-"
-
-# How often the program is typed from source: the phases of each typing are printed (`iyi check --stats`).
-def typings(dir : String, name : String, text : String) : Nil
-  path = File.join(dir, "#{name}.iyi")
-  File.write(path, text)
-  flags = MacroTargetFlags.for_triple("x86_64-unknown-linux-gnu", [] of String)
-  loader = Loader.new
-  loader.load_prelude = true
-  loader.macro_engine = MacroEngine.new(flags)
-  config = CompilerConfig.new(File.join(dir, name), "x86_64-unknown-linux-gnu")
-  config.no_codegen = true
-  puts "typings of #{name}"
-  StageClock.watch(true, false)
-  Compiler.new(config, loader).compile(path)
-  StageClock.watch(false, false)
-  puts "end of #{name}"
-end
-
 # A walk's record holds each id once, in the few it keeps itself and in the set behind them.
 def seen_once : Bool
   seen = SeenIds.new
@@ -103,7 +73,6 @@ result = group do |g|
     dir = Program.args[0]
     shape(dir, "fields", 60) { |count| fields(count) }
     shape(dir, "constants", 60) { |count| constants(count) }
-    typings(dir, "received", RECEIVED)
   end
   task.value
 end

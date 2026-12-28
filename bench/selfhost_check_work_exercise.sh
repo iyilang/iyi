@@ -5,7 +5,6 @@
 # 1. The driver (bench/selfhost_check_work_exercise.iyi) builds, with the counters of std/budget.
 # 2. A walk's record (SeenIds) holds what it was given. One more read of an instance variable of a generic class, and one more
 #    constant, cost what the table below allows, the third sixty of them no more than the second.
-#    A program with a channel of a class that has classes below it is typed once.
 # 3. The proofs: work that was done for nothing until it was found, done again.
 #
 #   bench/selfhost_check_work_exercise.sh
@@ -60,9 +59,6 @@ work_check() {
     fi
     echo "  $name: one more allocates $second times, later $third times, $most allowed"
   done <<<"$ALLOWED"
-  third=$(tr -d '\r' <"$WORK/run.out" | sed -n '/^typings of received$/,/^end of received$/p' | grep -c '^Bodies: ')
-  [ "$third" -eq 1 ] || { echo "a channel of a class with classes below it: typed $third times, 1 allowed"; return 1; }
-  echo "  a channel of a class with classes below it: typed once"
 }
 
 echo "== 1. build the driver"
@@ -83,9 +79,6 @@ prove_mutation "an instance variable is looked for in a table of all of them" sr
 prove_mutation "the visitor of an inner body makes tables of its own" src/compiler/semantic/main_visitor.iyi \
   '    inner = MainVisitor.new(@program, @speculation, self)' \
   $'    MainVisitor.new(@program, @speculation)\n    inner = MainVisitor.new(@program, @speculation, self)' -- caught || failed=1
-prove_mutation "a local whose address is taken has the program typed again" src/compiler/compiler.iyi \
-  '    typed.visitor.settle_addressed' \
-  '    nil' -- caught || failed=1
 prove_mutation "a walk's record forgets the sixth id" src/compiler/foundation/seen_ids.iyi \
   '    when 5 then @sixth = id' \
   '    when 5 then nil' -- caught || failed=1

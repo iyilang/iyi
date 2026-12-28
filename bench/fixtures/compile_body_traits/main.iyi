@@ -17,6 +17,10 @@ trait Tag
   puts keep(2)
   l = tell(3)
   puts l
+  KEPT = tell(4)
+  puts KEPT
+  work = -> { tell(5) }
+  puts work.call
   if l.size > 0
     puts "if"
   end
@@ -76,3 +80,17 @@ impl Tag for B
 end
 
 puts A.new.tag, B.new.tag
+
+class Around
+  puts "around"
+
+  impl Tag for Around
+    def tag : String
+      "around"
+    end
+
+    puts "in around"
+  end
+
+  puts "behind"
+end

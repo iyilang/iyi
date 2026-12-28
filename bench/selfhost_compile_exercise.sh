@@ -3548,7 +3548,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped body_traits "$REPO/bench/fixtures/compile_body_traits" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_body_traits.txt")" = "$(printf 'program\nTag 1\nTag 2\nTag 3\nif\nTag 1\ngen 1\nIn 1\nin\nB 2\nimpl\nA 1\nA\nimpl'\''s if\nB 1\na\nb')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_traits.txt")" = "$(printf 'program\nTag 1\nTag 2\nTag 3\nTag 4\nTag 5\nif\nTag 1\ngen 1\nIn 1\nin\nB 2\nimpl\nA 1\nA\nimpl'\''s if\nB 1\na\nb\naround\nin around\nbehind')" ] \
    && body_traits_port; then
   echo "  compile_body_traits: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_traits.txt" | tr '\n' ' '))"
 else
@@ -7339,6 +7339,21 @@ mutate_compiler_source "a statement of a trait in a class runs before the progra
   "$REPO/src/compiler/compiler.iyi" \
   '    return type_body_runs?(exp.as(TraitDef).body) if exp.is_a?(TraitDef)' \
   '    nil' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of an impl in a class runs before the program" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    return type_body_runs?(exp.as(ImplDef).body) if exp.is_a?(ImplDef)' \
+  '    nil' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a constant of a trait calls no class method of the trait" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  ' || ct.is_a?(TraitType) || ct.is_a?(NoReturnType)' \
+  ' || ct.is_a?(NoReturnType)' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a proc in the body of a trait is of no type" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '  elsif (frame.is_a?(GenericModuleType) || frame.is_a?(TraitType)) && low' \
+  '  elsif frame.is_a?(GenericModuleType) && low' \
   -- check_port_fn body_traits_port
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

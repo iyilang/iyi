@@ -23,7 +23,7 @@ import compiler/lower/preempt::{hand_over}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, OffsetOf, ProcLiteral, Self, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{EnumType, MetaclassType, ModuleType, NilType, NoReturnType, GenericClassType, GenericModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{EnumType, MetaclassType, ModuleType, NilType, NoReturnType, GenericClassType, GenericModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type}
 import compiler/types/types::{GenericClassInstanceMetaclassType, ProcInstanceType}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import compiler/types/rendering::{TypeRenderer, symbol_text}
@@ -197,7 +197,7 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
   frame = low.current_context.type || body_class(low)
   if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType) || frame.is_a?(EnumType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
     class_owner = frame
-  elsif frame.is_a?(GenericModuleType) && low.current_context.vars["self"]?.nil?
+  elsif (frame.is_a?(GenericModuleType) || frame.is_a?(TraitType)) && low.current_context.vars["self"]?.nil?
     class_owner = frame
   end
   # A generic class's method runs on its instance's metaclass, which is passed as self: the literal has no self of its

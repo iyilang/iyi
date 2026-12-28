@@ -1543,6 +1543,7 @@ pub class Compiler
     return !exp.as(UninitializedVar).var.is_a?(InstanceVar) if exp.is_a?(UninitializedVar)
     return exp.as(Call).expanded.nil? && exp.as(Call).name != "derive" if exp.is_a?(Call)
     return type_body_runs?(exp.as(TraitDef).body) if exp.is_a?(TraitDef)
+    return type_body_runs?(exp.as(ImplDef).body) if exp.is_a?(ImplDef)
     !declaration?(exp)
   end
 

@@ -15577,7 +15577,7 @@ pub class MainVisitor < TypeNodeHost
     # `/` answers a float and takes one: no integer on its right builds.
     if node.name == "/"
       return "`#{left.full_name} / #{right.full_name}`: integer operands of different types; convert one: `#{left_text} / #{right_text}.to_f`" \
-             "\n\niyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)"
+             "\n\n`/` divides into a float and takes one on its right (SPEC.md, \"0.1.0\", item 3)"
     end
     to_left : String? = nil
     if converted = integer_converted(arg, right_text, left)
@@ -15609,7 +15609,7 @@ pub class MainVisitor < TypeNodeHost
         message += ways.empty? ? "; drop the suffix: `#{dropped}`" : ", or drop the suffix: `#{dropped}`"
       end
     end
-    message + "\n\niyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)"
+    message + "\n\nThe answer has the type of the left side, and #{left.full_name} does not hold every value of #{right.full_name} (SPEC.md, \"0.1.0\", item 3)"
   end
 
   # Hosted Call#iyi_converted: a suffixed literal, or a tree of literals, is converted by its suffix (`9_i32`,
@@ -15678,12 +15678,12 @@ pub class MainVisitor < TypeNodeHost
       end
       return refuse(node, "`#{integer_operand_text(obj)} #{node.name} #{arg_type.to_s}`: an integer literal left of a union takes one type, and the union has #{rights.size} integer types (#{rights.map(&.full_name).join(", ")}); " \
                           "whichever it takes, another member meets it as integer operands of different types. Narrow the union to one integer type first\n\n" \
-                          "iyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)")
+                          "iyi does not choose between them (SPEC.md, \"0.1.0\", item 3)")
     end
     return true if lefts.empty?
     return true unless lefts.any? { |left| rights.any? { |right| !integer_holds?(left, right) } }
     refuse(node, "`#{obj_type.to_s} #{node.name} #{arg_type.to_s}`: integer operands of different types; narrow the union to one integer type first, then convert one where they differ\n\n" \
-                 "iyi does not choose a type for mixed integer arithmetic, and a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)")
+                 "The answer has the type of the left side, which has to hold every value of the right one, and a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)")
   end
 
   def integer_members(type : Type) : Array(Type)

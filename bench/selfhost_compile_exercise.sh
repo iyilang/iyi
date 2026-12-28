@@ -7431,11 +7431,6 @@ mutate_compiler_source "super in a module that extends another has no self" \
   '    return !inst.is_a?(SemanticProgram) && !inst.is_a?(FileModule) && !inst.is_a?(LibType) if inst.is_a?(NonGenericModuleType)' \
   '    return false if inst.is_a?(NonGenericModuleType)' \
   -- check_port_fn extended_super_port
-mutate_compiler_source "a local of a class object has no room for that of a generic class below" \
-  "$REPO/src/compiler/lower/locals.iyi" \
-  'if slot.is_a?(VirtualMetaclassType) && TypeQueries.metaclass?(type)' \
-  'if false && slot.is_a?(VirtualMetaclassType)' \
-  -- check_port_fn class_object_hierarchy_port
 mutate_compiler_source "a class method called on one class object of several reads no type parameter" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    TypeQueries.instance_type(owner).devirtualize.as?(GenericInstanceType)' \

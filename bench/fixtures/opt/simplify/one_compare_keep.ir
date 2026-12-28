@@ -1,0 +1,33 @@
+; iyi-ir 1
+source_filename = "one_compare_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; What the two let through is two runs; the values are two; a compare is read again, so that a subtraction would come on top.
+define internal i1 @two_runs(i8 %x) {
+entry:
+  %a = icmp sgt i8 %x, -10
+  %b = icmp ugt i8 %x, 5
+  %in = and i1 %a, %b
+  ret i1 %in
+}
+
+define internal i1 @two_values(i32 %x, i32 %y) {
+entry:
+  %a = icmp slt i32 %x, 0
+  %b = icmp sgt i32 %y, 255
+  %out = or i1 %a, %b
+  ret i1 %out
+}
+
+define internal i1 @read_again(i8 %x) {
+entry:
+  %a = icmp uge i8 %x, 48
+  %b = icmp ule i8 %x, 57
+  %in = and i1 %a, %b
+  br i1 %a, label %yes, label %no
+yes:
+  ret i1 %in
+no:
+  ret i1 %b
+}

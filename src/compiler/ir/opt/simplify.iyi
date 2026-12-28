@@ -1,7 +1,7 @@
 module compiler/ir/opt/simplify
 
 import compiler/ir/types::{IrType}
-import compiler/ir/values::{Value}
+import compiler/ir/values::{Value, u64_as_i64}
 import compiler/ir/inst::{Op, Inst, Block, IntPredicate, GepAux, IntrinsicAux}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
@@ -11,6 +11,7 @@ import compiler/ir/numbering::{Numbering, ValueSet, ValueMap}
 import compiler/ir/opt/analysis::{DefUse, local_value?, KeptTables}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/between::{passing, outside, apart?, common, told_by}
 import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_overflow, value_bound, unsigned_value}
 
 # Constants are not interned: equal incoming constants can be separate objects.
@@ -692,6 +693,47 @@ class Simplifier
     nil
   end
 
+  # Two compares of one value with constants, both asked for or either: `x < 0 | (x >= 0 & x > 255)`, what a checked conversion asks,
+  # is `x > 255` unsigned. One compare where the numbers let through lie in one run, with a subtraction ahead of it when neither end
+  # of the run is an end of the numbers.
+  def one_compare(inst : Inst) : Value?
+    return nil unless inst.type.int? && inst.type.bits == 1 && inst.args[0].is_a?(Inst) && inst.args[1].is_a?(Inst)
+    a = inst.args[0].as(Inst)
+    b = inst.args[1].as(Inst)
+    return nil unless a.op == Op::ICmp && b.op == Op::ICmp
+    x = a.args[0]
+    return nil unless x.type.int? && x.type.bits >= 8 && x.type.bits <= 64 && same_value?(x, b.args[0]) && !indeterminate?(x) && !pointer_derived?(x) # one-compare-same
+    bits = x.type.bits
+    c = int_value(a.args[1])
+    d = int_value(b.args[1])
+    return nil if c.nil? || d.nil?
+    one = passing(a.aux_int, bits, c.as(Int64))
+    other = passing(b.aux_int, bits, d.as(Int64))
+    return nil if one.nil? || other.nil?
+    # What either lets through is what they do not both leave out.
+    either = inst.op == Op::Or
+    if either
+      one = outside(one, bits)
+      other = outside(other, bits)
+    end
+    return @builder.const_int(inst.type, either ? 1_i64 : 0_i64) if apart?(one, other, bits)
+    run = common(one, other, bits)
+    return nil if run.nil?
+    run = outside(run, bits) if either # one-compare-either
+    told = told_by(run, bits)
+    if told.nil?
+      return nil unless @du.use_count(a) == 1 && @du.use_count(b) == 1 # one-compare-for-two
+      x = new_inst(Op::Add, x.type, [x, @builder.const_int(x.type, canonical(bits, 0_i64 &- u64_as_i64(run.first)))] of Value)
+      insert_before(inst, x)
+      told = {IntPredicate::ULE, canonical(bits, u64_as_i64(run.more))}
+    end
+    return a if x == a.args[0] && a.aux_int == told[0].value.to_i64 && c == told[1]
+    return b if x == b.args[0] && b.aux_int == told[0].value.to_i64 && d == told[1]
+    test = new_inst(Op::ICmp, inst.type, [x, @builder.const_int(x.type, told[1])] of Value, told[0].value.to_i64)
+    insert_before(inst, test)
+    test
+  end
+
   def simplify(inst : Inst) : Nil
     return if @removed.includes?(inst) || opaque?(inst)
     case inst.op
@@ -707,6 +749,7 @@ class Simplifier
       value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[1], inst.aux_int)
       value = identity(inst) unless value
       value = outside_narrow_range(inst) if !value && inst.op == Op::Or
+      value = one_compare(inst) if !value && (inst.op == Op::Or || inst.op == Op::And)
       value = simplify_word(inst) if !value && inst.op == Op::And
       value = inverted_compare(inst) if !value && inst.op == Op::Xor
       value = doubled_float(inst) if !value && inst.op == Op::FMul

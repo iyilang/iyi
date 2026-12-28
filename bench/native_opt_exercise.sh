@@ -350,7 +350,10 @@ fixture_check simplify overflow_neutral_keep keep
 # An address of the base plus a first index of zero is the base: the integer arithmetic around a pointer reads back through one.
 # A checked narrowing's range check, `x < -2^(n-1) | x > 2^(n-1) - 1`, is one compare of x with its truncation and extension.
 fixture_check simplify narrow_range changed
-fixture_check simplify narrow_range_keep keep
+fixture_check simplify narrow_range_other changed
+# Two compares of one value with constants, joined, are one where what they let through lies in one run of numbers.
+fixture_check simplify one_compare changed
+fixture_check simplify one_compare_keep keep
 # An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
@@ -1463,12 +1466,12 @@ mutation_result GZ1
 prove_mutation 'NR1: the range check one past the upper edge is taken for the narrowing check' src/compiler/ir/opt/simplify.iyi \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range' \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) # narrow-range' \
-  -- mutation_check NR1 simplify narrow_range_keep || fail 'NR1 was not caught'
+  -- mutation_check NR1 simplify narrow_range_other || fail 'NR1 was not caught'
 mutation_result NR1
 prove_mutation 'NR2: the predicates of the two compares are not looked at' src/compiler/ir/opt/simplify.iyi \
   'return nil unless low.aux_int == IntPredicate::SLT.value.to_i64 && high.aux_int == IntPredicate::SGT.value.to_i64' \
   'return nil unless low.aux_int >= 0_i64' \
-  -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
+  -- mutation_check NR2 simplify narrow_range_other || fail 'NR2 was not caught'
 mutation_result NR2
 prove_mutation 'RZ1: any divisor is a mask of the bits under it' src/compiler/ir/opt/simplify.iyi \
   'return nil unless magnitude > 1_i64 && magnitude & (magnitude &- 1_i64) == 0_i64 # power-of-two-remainder' \

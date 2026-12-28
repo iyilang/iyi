@@ -17034,6 +17034,7 @@ pub class MainVisitor < TypeNodeHost
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
+        @program.record_farther_copy(cloned) if nearer_copy(full.matches, index, change_owner)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
@@ -17041,18 +17042,25 @@ pub class MainVisitor < TypeNodeHost
     Matches.new(copied, full.cover_all?)
   end
 
+  # The def of the same parameters as the one of *matches* at *index* that a class nearer to *subtype* wrote.
+  private def nearer_copy(matches : Array(Match), index : Int32, subtype : ModuleType) : Def?
+    far = matches[index].definition
+    near : Def? = nil
+    index.times do |i|
+      written = matches[i].definition
+      near = written if subtype.same_def_signature?(written, far)
+    end
+    near
+  end
+
   # Why *subtype* cannot have a copy of each of *matches*: the one at *index* is what a nearer class wrote again, of overloads
   # of which one asks a macro for `@type`. The lookup of a class object goes on above a def that takes some of a union, finds both, and the
   # farther copy lies on top: 0.22.0 runs the nearer def in the first such call and the farther one in the next.
   private def copied_twice(matches : Array(Match), index : Int32, subtype : Type) : String?
     return nil unless index > 0 && subtype.is_a?(MetaclassType)
-    far = matches[index].definition
-    near : Def? = nil
-    index.times do |i|
-      written = matches[i].definition
-      near = written if subtype.as(MetaclassType).same_def_signature?(written, far)
-    end
+    near = nearer_copy(matches, index, subtype.as(MetaclassType))
     return nil if near.nil?
+    far = matches[index].definition
     below = TypeQueries.instance_type(subtype).to_s
     writer = (owner = @program.written_owner(near)) ? TypeQueries.instance_type(owner).to_s : below
     "`#{far.name}` is called on one of several classes with an argument of several types, a macro of it asks for `@type`, and #{writer} writes it again: which def #{below} would run then hangs on the calls before. Call it on each class by its name, or give the argument one type"

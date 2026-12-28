@@ -3,8 +3,8 @@
 # on a busy machine tells no work done twice from a slow minute; the count is the same on every run.
 #
 # 1. The driver (bench/selfhost_check_work_exercise.iyi) builds, with the counters of std/budget.
-# 2. One more read of an instance variable of a generic class, and one more constant, cost what the table below allows, the
-#    third sixty of them no more than the second.
+# 2. A walk's record (SeenIds) holds what it was given. One more read of an instance variable of a generic class, and one more
+#    constant, cost what the table below allows, the third sixty of them no more than the second.
 # 3. The proofs: work that was done for nothing until it was found, done again.
 #
 #   bench/selfhost_check_work_exercise.sh
@@ -79,6 +79,9 @@ prove_mutation "an instance variable is looked for in a table of all of them" sr
 prove_mutation "the visitor of an inner body makes tables of its own" src/compiler/semantic/main_visitor.iyi \
   '    inner = MainVisitor.new(@program, @speculation, self)' \
   $'    MainVisitor.new(@program, @speculation)\n    inner = MainVisitor.new(@program, @speculation, self)' -- caught || failed=1
+prove_mutation "a walk's record forgets the sixth id" src/compiler/foundation/seen_ids.iyi \
+  '    when 5 then @sixth = id' \
+  '    when 5 then nil' -- caught || failed=1
 
 if [ "$failed" -ne 0 ]; then
   echo "SOME CHECK WORK CHECKS FAILED"

@@ -1,5 +1,6 @@
 module compiler/semantic/share_reach
 
+import compiler/foundation/seen_ids::{SeenIds}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassDef, ClassVar, Def, DoubleSplat, Expressions, If, LibDef, Macro, ModuleDef, MultiAssign, OpAssign, Path, PointerOf, Primitive, ProcLiteral, Splat, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{Const, LibType, MetaTypeVar, MetaclassType, ModuleType, NonGenericModuleType, ReachClaim, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType}
@@ -1169,8 +1170,8 @@ class ReachScanner < Visitor
   getter defer_pass : Bool = false
   getter uncertain : String? = nil
   getter open_dispatch : Bool = false
-  @keys : Set(UInt64)
-  @defs : Set(UInt64)
+  @keys : SeenIds
+  @defs : SeenIds
   @bound : Array(String)
   # The type whose instance variables' values are being read, whose class variables they name.
   @initialized : Type? = nil
@@ -1180,8 +1181,8 @@ class ReachScanner < Visitor
     @calls = [] of Def
     @procs = [] of ReachProcCall
     @passes = [] of Type
-    @keys = Set(UInt64).new
-    @defs = Set(UInt64).new
+    @keys = SeenIds.new
+    @defs = SeenIds.new
     @bound = bound.dup
   end
 

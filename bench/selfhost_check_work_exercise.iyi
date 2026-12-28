@@ -7,6 +7,7 @@ module bench/selfhost_check_work_exercise
 
 import std/file::{File}
 import compiler/compiler::{Compiler}
+import compiler/foundation/seen_ids::{SeenIds}
 import compiler/loader::{Loader}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -55,8 +56,20 @@ def shape(dir : String, name : String, size : Int32, & : Int32 -> String) : Nil
   puts "#{name} #{(two - one) // size.to_u64} #{(four - two) // size.to_u64}"
 end
 
+# A walk's record holds each id once, in the few it keeps itself and in the set behind them.
+def seen_once : Bool
+  seen = SeenIds.new
+  20.times do |last|
+    20.times { |n| return false unless seen.includes?(n.to_u64 * 7_u64) == (n < last) }
+    return false unless seen.add(last.to_u64 * 7_u64)
+    return false if seen.add(last.to_u64 * 7_u64) || seen.add(0_u64)
+  end
+  true
+end
+
 result = group do |g|
   task = g.spawn do
+    raise "BUG: a walk's record forgets an id, or has one it was not given" unless seen_once
     dir = Program.args[0]
     shape(dir, "fields", 60) { |count| fields(count) }
     shape(dir, "constants", 60) { |count| constants(count) }

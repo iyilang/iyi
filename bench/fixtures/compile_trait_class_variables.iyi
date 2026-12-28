@@ -1,0 +1,34 @@
+# A class variable in the body of a trait or of an `impl` has a first value, whose locals are its own. The compiler before this
+# one refuses such a variable or leaves it nil, so what is right is written in the gate.
+trait Counted
+  @@first : Int32 = begin
+    step = 5
+    step + 1
+  end
+  if false
+    step = "text"
+  end
+  puts step.inspect, @@first
+
+  def first : Int32
+    @@first
+  end
+end
+
+struct Page
+  def initialize(@size : Int32)
+  end
+end
+
+impl Counted for Page
+  @@most : Int32 = begin
+    many = 7
+    many + 1
+  end
+  if false
+    many = "text"
+  end
+  puts many.inspect, @@most
+end
+
+puts Page.new(1).first

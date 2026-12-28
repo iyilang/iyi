@@ -1155,9 +1155,12 @@ class_functions_port() {
 body_statements_port() {
   prelude_port body_statements "$REPO/bench/fixtures/compile_body_statements" main.iyi
 }
-# A local no path has set, in the bodies of types and in a module's file.
+# A local no path has set, in the bodies of types and in a module's file; and what a trait's class variable begins with.
 unset_locals_port() {
   prelude_port unset_locals "$REPO/bench/fixtures/compile_unset_locals" main.iyi
+}
+trait_class_variables_port() {
+  prelude_port trait_class_variables "$REPO/bench/fixtures" compile_trait_class_variables.iyi
 }
 body_order_port() {
   prelude_port body_order "$REPO/bench/fixtures/compile_body_order" main.iyi
@@ -3613,6 +3616,14 @@ if prelude_shipped unset_locals "$REPO/bench/fixtures/compile_unset_locals" main
   echo "  compile_unset_locals: identical stdout ($(tr -d '\r' < "$WORK/out_cr_unset_locals.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_unset_locals diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf 'nil\n6\nnil\n8\n6\n' > "$WORK/out_cr_trait_class_variables.txt"
+if trait_class_variables_port; then
+  echo "  compile_trait_class_variables: $(tr '\n' ' ' < "$WORK/out_cr_trait_class_variables.txt")"
+else
+  echo "  FAIL: compile_trait_class_variables diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7488,8 +7499,10 @@ mutate_compiler_source "a statement of an impl's body is of no type to the lower
   -- check_port_fn body_traits_port
 mutate_compiler_source "a statement of an impl's body is of the program" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      @current_type = target if target.is_a?(ModuleType)' \
-  '      nil' \
+  '    if target = impl_target(node)
+      @current_type = target' \
+  '    if false
+      nil' \
   -- check_port_fn body_traits_port
 mutate_compiler_source "a statement of an impl's body is dropped" \
   "$REPO/src/compiler/compiler.iyi" \
@@ -7628,6 +7641,16 @@ mutate_compiler_source "a local only an unreached path of a type's body sets has
   '    return false if node.is_a?(Block) || node.is_a?(Def)' \
   '    return false if node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(Block) || node.is_a?(Def)' \
   -- check_port_fn unset_locals_port
+mutate_compiler_source "the first value of a trait's class variable shares its locals with the body" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      collect_initializers(node.as(TraitDef).body, t, ivars, owners, cvars) if t.is_a?(TraitType)' \
+  '      nil' \
+  -- check_port_fn trait_class_variables_port
+mutate_compiler_source "the first value of a class variable in an impl shares its locals with the body" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        collect_initializers(node.as(ImplDef).body, target, ivars, owners, cvars)' \
+  '        nil' \
+  -- check_port_fn trait_class_variables_port
 mutate_compiler_source "a captured local of a type's body is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \

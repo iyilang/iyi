@@ -3,8 +3,10 @@
 #
 #   bash bench/selfbuilt_tests.sh --seed <path> [--work <dir>] [<test file>...]
 #
-# Without test files, it runs the tests under test/ and bench/std_*_test.iyi. The work directory is kept when named;
-# otherwise a temporary directory is removed at exit. A copied, broken bool test proves that a failed case is caught.
+# Without test files, it runs the tests under test/ and bench/std_*_test.iyi, but for those that import std/budget: they ask
+# for a build with -Diyi_count_allocs, and the compile tool takes no flags (bench/selfhost_tests_exercise.sh runs them). The
+# work directory is kept when named; otherwise a temporary directory is removed at exit. A copied, broken bool test proves
+# that a failed case is caught.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
@@ -235,8 +237,14 @@ fi
 failed=0
 cases=0
 passed=0
+left_out=0
 index=0
 for file in ${TESTS[@]+"${TESTS[@]}"}; do
+  if grep -q '^import std/budget' "$file"; then
+    echo "left out: $file: it asks for a build that counts allocations, and the compile tool takes no flags"
+    left_out=$((left_out + 1))
+    continue
+  fi
   index=$((index + 1))
   test_dir="$WORK/t/$index"
   mkdir -p "$test_dir" || setup_fail "cannot create $test_dir"
@@ -275,9 +283,9 @@ try:
         text = source.read()
     with open(sys.argv[2], encoding="utf-8") as output:
         lines = output.read().splitlines()
-    cases = [json.loads(match.group(1)) for match in re.finditer(r'^\s*test\s+("(?:[^"\\]|\\.)*")', text, re.MULTILINE)]
+    cases = [json.loads(match.group(1)) for match in re.finditer(r'^\s*(?:test|for_all)\s+("(?:[^"\\]|\\.)*")', text, re.MULTILINE)]
     if not cases:
-        raise ValueError('no test " line names a case')
+        raise ValueError('no test " or for_all " line names a case')
     actual = [line[5:] for line in lines if line.startswith("ok - ")]
     if Counter(actual) != Counter(cases):
         raise ValueError("case verdicts do not match the named cases")
@@ -355,4 +363,4 @@ if tripwire_fired "$WORK/external.log"; then
   exit 1
 fi
 [ "$failed" = 0 ] || exit 1
-echo "== The self-built compiler passed $passed test files ($cases named cases) on $HOST_ID without external build tools"
+echo "== The self-built compiler passed $passed test files ($cases named cases, $left_out files left out) on $HOST_ID without external build tools"

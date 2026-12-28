@@ -5,6 +5,7 @@ import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
 import compiler/semantic/top_level::{ClassType, EnumType, InstanceVarInitializer, MetaTypeVar, GenericClassType, GenericModuleType, GenericTraitType, MacroTypeKeys, MacroTypeLinks, MetaclassType, ModuleType, NonGenericClassType, Type, UnionType}
+import compiler/types/to_restriction::{TypeToRestriction}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, NumberValueType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 import compiler/syntax/ast::{ASTNode, Annotation, Def}
 
@@ -64,12 +65,7 @@ pub class MacroBindings
           collect_methods(base.as(ModuleType), facts.methods)
         end
       end
-      generic.included_modules.each do |parent|
-        add_ancestor(parent, facts)
-      end
-      if superclass = generic.superclass
-        add_ancestor(superclass, facts)
-      end
+      collect_ancestors(owner, facts)
       facts.instance_vars_known = true
       instance_var_facts(owner).each { |fact| facts.instance_vars << fact }
     end
@@ -263,31 +259,15 @@ pub class MacroBindings
     owner.macro_methods(false).each { |method| methods << method }
   end
 
-  def self.collect_ancestors(owner : ModuleType, facts : MacroTypeFacts) : Nil
-    owner.parents.each do |parent|
-      add_ancestor(parent, facts)
-    end
-  end
-
-  def self.add_ancestor(parent : Type, facts : MacroTypeFacts) : Nil
-    methods = [] of Def
-    if parent.is_a?(ModuleType)
-      collect_methods(parent.as(ModuleType), methods)
-    elsif parent.is_a?(GenericClassInstanceType)
-      generic = parent.as(GenericClassInstanceType)
-      if generic.generic_type.is_a?(ModuleType)
-        collect_methods(generic.generic_type.as(ModuleType), methods)
-      end
-    end
-    facts.ancestors << MacroAncestorFact.new(parent.full_name, methods)
-    if parent.is_a?(ModuleType)
-      collect_ancestors(parent.as(ModuleType), facts)
-    elsif parent.is_a?(GenericClassInstanceType)
-      generic = parent.as(GenericClassInstanceType)
-      generic.included_modules.each { |item| add_ancestor(item, facts) }
-      if superclass = generic.superclass
-        add_ancestor(superclass, facts)
-      end
+  # What *owner* includes and inherits, and what that does, with the methods of each.
+  def self.collect_ancestors(owner : Type, facts : MacroTypeFacts) : Nil
+    found = [] of Type
+    MacroTypeLinks.collect_ancestors(owner, found)
+    found.each do |ancestor|
+      methods = [] of Def
+      holder = ancestor.generic_base || ancestor
+      collect_methods(holder.as(ModuleType), methods) if holder.is_a?(ModuleType)
+      facts.ancestors << MacroAncestorFact.new(ancestor.full_name, methods)
     end
   end
 
@@ -321,13 +301,13 @@ pub class MacroBindings
           out << binding(own, owner, true) unless free.has_key?(own)
         else
           inst.type_vars.each do |name, type|
-            out << binding(name, named_type(type).as(Type), name == splat_name) unless free.has_key?(name)
+            out << binding(name, named_type(type).as(Type), name == splat_name, from: inst.generic_type) unless free.has_key?(name)
           end
         end
       end
     end
     free.each do |name, type|
-      out << binding(name, named_type(type).as(Type), name == splat_name, written.includes?(name))
+      out << binding(name, named_type(type).as(Type), name == splat_name, written.includes?(name), from: scope || type)
     end
     out
   end
@@ -335,8 +315,8 @@ pub class MacroBindings
   # One type parameter: a tuple, named tuple or union keeps its members, anything
   # else is its printed name. The bound type and each tuple or union member are keyed
   # (MacroTypeKeys), so `T <= U`, `T[i] <= U[i]` and `T.nilable?` ask the type (hosted
-  # TypeNode#interpret, methods.cr:2407, 2536-2556) whichever node the other side came from.
-  def self.binding(name : String, type : Type, splat : Bool, written : Bool = false, held_virtual : Bool = false) : MacroFreeBinding
+  # TypeNode#interpret, methods.cr:2407, 2536-2556) whichever node the other side came from. *from*: where the macro names it.
+  def self.binding(name : String, type : Type, splat : Bool, written : Bool = false, held_virtual : Bool = false, from : Type? = nil) : MacroFreeBinding
     # A variable bound to a number is the number (hosted binds the NumberLiteral).
     if type.is_a?(NumberValueType)
       number = MacroFreeBinding.new(name, type.literal.to_s, "number", [] of String, false)
@@ -355,6 +335,10 @@ pub class MacroBindings
                MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)
              end
     result.facts = MacroTypeKeys.keyed(type, MacroTypeFacts.new)
+    if from && !splat
+      writer = TypeToRestriction.new(from, true)
+      result.written = -> { writer.convert(type) }
+    end
     if type.is_a?(UnionType)
       set_union_members(result.facts.as(MacroTypeFacts), type.as(UnionType), written, held_virtual)
     end
@@ -401,6 +385,11 @@ pub class MacroBindings
     end
     if owner.is_a?(EnumType) || owner.is_a?(MetaclassType) || owner.is_a?(TupleInstanceType) || owner.is_a?(NamedTupleInstanceType) || owner.is_a?(PointerInstanceType) || owner.is_a?(ProcInstanceType) || owner.is_a?(UnionType)
       # Hosted TypeNode.instance_vars answers an empty array for a type that holds none (these are not InstanceVarContainers, or have no variables).
+      return -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
+    end
+    # A module that declares none.
+    module_type = owner.generic_base || owner
+    if module_type.module? && module_type.is_a?(ModuleType) && module_type.instance_vars.empty?
       return -> : Array(MacroInstanceVarFact) { [] of MacroInstanceVarFact }
     end
     nil

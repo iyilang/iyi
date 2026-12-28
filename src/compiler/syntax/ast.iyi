@@ -1826,6 +1826,8 @@ pub class Path < ASTNode
   # -1 once the path was looked up, then the number of what the later lookups found (SemanticProgram#lookup_type_path?), which
   # the program holds: a tree outlives the program. 0 before, and in a clone.
   property answer : Int32 = 0
+  # Asks for a written union as a type's argument holds it: two classes of one hierarchy are the class above them.
+  property written_argument : Bool = false
 
   def initialize(@names : Array(String) = [] of String, @global : Bool = false)
   end
@@ -5344,6 +5346,9 @@ end
 
 pub class Include < ASTNode
   property name : ASTNode
+  # Read from the artifact of the module *name* is in, of a type of another module: that type's own text says where its
+  # includes stand.
+  property noted : Bool = false
 
   def initialize(@name : ASTNode)
   end

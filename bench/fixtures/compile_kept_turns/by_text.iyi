@@ -250,3 +250,120 @@ behind_a_sure_next(3)
 behind_a_break(2)
 behind_a_break(0)
 behind_no_write(2)
+
+class Shape
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+end
+
+# A `break` takes along what the last turn left where this one has set the local on some ways only.
+def broken_off(last : Int32) : Nil
+  i = 0
+  while true
+    i += 1
+    x = 1 if i == 5
+    break if i == last
+    x = "s"
+  end
+  puts typeof(x), x.inspect
+end
+
+def broken_heir(last : Int32) : Nil
+  i = 0
+  while true
+    i += 1
+    x = Shape.new if i == 2
+    break if i == last
+    x = Square.new
+  end
+  puts x ? x.sides : 0
+end
+
+def broken_condition(last : Int32) : Nil
+  i = 0
+  while i < 4
+    i += 1
+    if i == 2
+      x = 'c'
+    end
+    next if i == 1
+    break if i == last
+    x = [i]
+  end
+  puts x.inspect
+end
+
+def broken_within : Nil
+  i = 0
+  while i < 3
+    i += 1
+    y = 2.5 if i == 3
+    j = 0
+    while true
+      j += 1
+      z = j if j == 3
+      break if j == i
+      z = "z"
+    end
+    puts y.inspect, z.inspect
+    y = "y"
+  end
+end
+
+# What the cleanup of a turn leaves is there in the next one, also where it reads the local it writes.
+def left_by_cleanup : Nil
+  i = 0
+  while i < 2
+    i += 1
+    e = nil if i == 3
+    defer e = (e || 5)
+    puts e.inspect
+  end
+end
+
+def told_by_cleanup : Nil
+  i = 0
+  while i < 3
+    i += 1
+    e = "s" if i == 3
+    defer e = (e.is_a?(Int32) ? e + 1 : 5)
+    puts e.inspect, typeof(e)
+  end
+  puts e.inspect, typeof(e)
+end
+
+def by_its_own : Nil
+  i = 0
+  while i < 2
+    i += 1
+    e = nil if i == 3
+    defer begin
+      t = e || 5
+      e = t
+    end
+    puts e.inspect
+  end
+  puts e.inspect
+end
+
+broken_off 1
+broken_off 3
+broken_off 5
+broken_heir 1
+broken_heir 2
+broken_heir 3
+broken_condition 1
+broken_condition 2
+broken_condition 3
+broken_condition 9
+broken_within
+left_by_cleanup
+told_by_cleanup
+by_its_own

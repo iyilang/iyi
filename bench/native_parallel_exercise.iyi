@@ -34,6 +34,7 @@ import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/function::{Function}
 import compiler/ir/inst::{Block}
 import compiler/ir/module::{Module}
+import compiler/ir/opt/pipeline::{PassId}
 import compiler/ir/verifier::{verify}
 import compiler/native/driver::{NativePiece, NativeStream, NativeWork, compile_module, compile_ahead, symbol_table, macho_bytes}
 import compiler/native/function_values::{FunctionValues}
@@ -220,7 +221,7 @@ def due(path : String) : Nil
   work.run(1, 1)
   second = IyiStat.get(IyiStat::COLLECTIONS) - before - first
   # The pieces of a stream over a whole module collect by the same rule.
-  whole = NativeStream.of(ParallelFeed.new, load(path), 2)
+  whole = NativeStream.of(ParallelFeed.new, load(path), 2, nil, [] of PassId)
   fail("no stream") if whole.nil?
   whole.paces = true
   owe_collection
@@ -281,7 +282,7 @@ def streamed_object(path : String) : String
   threads = feed_threads
   fail("a stream needs two threads") if threads < 2
   feed = ParallelFeed.new
-  stream = NativeStream.of(feed, mod, threads)
+  stream = NativeStream.of(feed, mod, threads, nil, [] of PassId)
   fail("the target has no stream") if stream.nil?
   known = stream.symbols[0].names.size
   feed_parallel(feed, threads) do
@@ -404,7 +405,7 @@ def unwritten(path : String, streamed : Bool) : Nil
   mod.types.ptr(0)
   mod.types.int1
   feed = ParallelFeed.new
-  stream = NativeStream.of(feed, mod, feed_threads)
+  stream = NativeStream.of(feed, mod, feed_threads, nil, [] of PassId)
   fail("the target has no stream") if stream.nil?
   IyiMark.growth = 100000_u64
   before = HeapCopy.new

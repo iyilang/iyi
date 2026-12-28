@@ -9,6 +9,7 @@ file "/src/two.iyi"
 @counter = external global i64 7, align 8
 @other = external global i64 9, align 8
 @away = external global i64
+@limit = internal constant i64 12, align 8
 @own = internal thread_local(localexec) global i64 0, align 8
 declare external void @print(i64)
 declare external i64 @many(i64, ...)
@@ -58,5 +59,9 @@ done:
 define external i64 @late(i64 %a) {
 entry:
   %r = call iyicc i64 (i64) @helper(i64 %a) !loc(1, 40, 2)
-  ret i64 %r
+  %most = load i64, ptr @limit, align 8
+  %s = add i64 %r, %most
+  ret i64 %s
 }
+!0 = distinct !{!0, !1}
+!1 = !{!"iyi.preempt"}

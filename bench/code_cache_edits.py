@@ -532,6 +532,13 @@ def main():
         if started.returncode != 0:
             print("%s does not compile before any edit\n%s" % (name, told[-1500:]))
             return 1
+    # A release build in between leaves the plain build's code where it is.
+    for flags in (["--release"], []):
+        told = build(names[0], True, flags).communicate()[0]
+    kept = re.search(r" - (\d+)/(\d+) functions were reused", told)
+    if kept is None or 2 * int(kept[1]) < int(kept[2]):
+        print("a build after a --release one found %s of the functions the plain one left" % (kept[0] if kept else "none"))
+        return 1
     done = 0
     turn = 0
     while done < options.edits:

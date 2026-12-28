@@ -217,6 +217,9 @@ change a value's name
 + %blended = xor
 - [ %mixed, label
 + [ %blended, label
+change whether a branch is a loop's back edge
+- br label %done
++ br label %done, !llvm.loop !0
 same the lines of the calls
 - !loc(0, 10, 3)
 + !loc(0, 110, 3)
@@ -241,3 +244,6 @@ same another function
 same a global's value
 - @counter = external global i64 7
 + @counter = external global i64 8
+same a constant global's value
+- @limit = internal constant i64 12
++ @limit = internal constant i64 13

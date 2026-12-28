@@ -202,8 +202,8 @@ prove_mutation "left alias removal bypassed in intersect" "$INTERSECT_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "Void return cast to Nil bypassed in proc_of" "$REPO/src/compiler/types/types.iyi" \
-  "    ret = program.nil_type if ret.is_a?(VoidType)" \
-  "    ret = return_type if false" \
+  "    ret = return_type.is_a?(VoidType) ? program.nil_type : return_type" \
+  "    ret = return_type" \
   -- check_type_queries_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

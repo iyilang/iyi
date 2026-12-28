@@ -1912,9 +1912,10 @@ require "./file"
 # so the module would buy nothing but a frame on every allocation of a build
 # that is not optimised.
 {% if flag?(:iyi_count_allocs) %}
-  # The allocator's blocks, counted for std/budget where asked. Plain words: a
-  # value the first allocation had to make would allocate, and count, again.
+  # Every block the allocator hands out, counted for std/budget. Built in only
+  # when asked: without the flag no allocation pays for it.
   class IyiAllocations
+    # Plain words: a first value that is made would be made by the first allocation, which allocates.
     @@count : UInt64 = 0_u64
     @@bytes : UInt64 = 0_u64
 

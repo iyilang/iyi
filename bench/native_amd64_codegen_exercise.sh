@@ -161,10 +161,10 @@ done
 echo "compiled $fixture_total fixtures: $(echo $objects | wc -w | tr -d ' ') objects, $(grep -c "$(printf '\trefused\t')" "$WORK/measured") refusals"
 
 # check_no_target DRV: a module whose triple no native target compiles for is refused by its triple: one line, no
-# object, a nonzero exit. wasm32 is a triple the IR reads and the native targets refuse; x86_64 FreeBSD is one the
-# IR itself refuses. x86_64 Windows is a target of its own (bench/native_win64_codegen_exercise.sh holds it): its
-# module must come out as a COFF object, whose first two bytes are the machine 0x8664, and never as the ELF object
-# of an x86_64 Linux module. Returns 0 when all three are so and 1 otherwise.
+# object, a nonzero exit: x86_64 FreeBSD is one the IR itself refuses. x86_64 Windows and wasm32 are targets of their
+# own (bench/native_win64_codegen_exercise.sh and bench/native_wasm_exercise.sh hold them): the module must come out as a
+# COFF object, whose first two bytes are the machine 0x8664, and as a WebAssembly one, whose first two are 0x0061, and
+# never as the ELF object of an x86_64 Linux module. Returns 0 when all three are so and 1 otherwise.
 check_no_target() {
   local drv=$1 triple layout want status bad=0
   while IFS='|' read -r triple layout want; do
@@ -173,9 +173,9 @@ check_no_target() {
     rm -f "$WORK/no_target.o"
     "$drv" obj "$(native_path "$WORK/no_target.ir")" "$(native_path "$WORK/no_target.o")" >"$WORK/no_target.log" 2>&1
     status=$?
-    if [ "$want" = COFF ]; then
+    if [ "$want" = 6486 ] || [ "$want" = 0061 ]; then
       printf '%s: exit %s: an object that begins %s\n' "$triple" "$status" "$(head -c 2 "$WORK/no_target.o" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
-      if [ "$status" -ne 0 ] || [ "$(head -c 2 "$WORK/no_target.o" 2>/dev/null | od -An -tx1 | tr -d ' \n')" != 6486 ]; then
+      if [ "$status" -ne 0 ] || [ "$(head -c 2 "$WORK/no_target.o" 2>/dev/null | od -An -tx1 | tr -d ' \n')" != "$want" ]; then
         bad=1
       fi
       continue
@@ -186,18 +186,18 @@ check_no_target() {
       bad=1
     fi
   done <<'TRIPLES'
-x86_64-pc-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|COFF
-wasm32-wasi|e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20|native_cg: no native target for wasm32-wasi
+x86_64-pc-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|6486
+wasm32-wasi|e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20|0061
 x86_64-unknown-freebsd14.0|e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|x86_64-unknown-freebsd14.0
 TRIPLES
   return "$bad"
 }
-echo "== 2b. a triple no native target compiles for is refused by name, with no object; an x86_64 Windows module is a COFF object"
+echo "== 2b. a triple no native target compiles for is refused by name, with no object; an x86_64 Windows module is a COFF object, a wasm32 one WebAssembly"
 if check_no_target "$DRV" >"$WORK/no_target.check.log" 2>&1; then
   sed -e 's/^/  /' "$WORK/no_target.check.log"
 else
   cat "$WORK/no_target.check.log"
-  fail "a module for a triple with no native target was not refused by name with no object, or an x86_64 Windows module is not a COFF object"
+  fail "a module for a triple with no native target was not refused by name with no object, or an x86_64 Windows module is not a COFF object, or a wasm32 one not WebAssembly"
 fi
 
 # check_switch_forms DRV: each switch of the jump fixtures takes on x86_64 the form it takes on aarch64. The rule
@@ -665,6 +665,64 @@ check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_ab
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
 check_tls_abi() { check_twin "$1" tls_abi "$WORK/tls_abi_twin" "$XFIX/tls_abi_c.c" -lpthread; }
 check_wide_ops() { check_twin "$1" wide_ops "$WORK/wide_ops_twin" "$XFIX/wide_ops_c.c" "$FIX/rt_stub.c" -lpthread; }
+# check_partial_write DRV: in the code of partial_write.ir an instruction that writes the low part of an xmm register finds the
+# register cleared, or reads it. Else it waits for what wrote the register last, which no result tells.
+check_partial_write() {
+  local drv=$1
+  [ -n "${disassembler:-}" ] || return 124
+  rm -f "$WORK/s.partial.o"
+  if ! "$drv" obj "$(native_path "$XFIX/partial_write.ir")" "$(native_path "$WORK/s.partial.o")" >"$WORK/s.partial.log" 2>&1 || [ ! -s "$WORK/s.partial.o" ]; then
+    cat "$WORK/s.partial.log"
+    return 124
+  fi
+  "$disassembler" -d "$WORK/s.partial.o" >"$WORK/s.partial.txt" 2>"$WORK/s.partial.err" || return 124
+  "$PY" - "$(native_path "$WORK/s.partial.txt")" <<'PY'
+import re
+import sys
+
+seen, wrong, before = 0, 0, ""
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    found = re.search(r"\b(cvtsi2s[sd][lq]?|sqrts[sd]|cvtsd2ss|cvtss2sd|roundsd)\s+(?:\$\S+,\s*)?(\S+),\s*%(xmm\d+)", line)
+    if found:
+        seen += 1
+        reads = found[2] == f"%{found[3]}"
+        if reads == bool(re.search(rf"\bxorps\s+%{found[3]},\s*%{found[3]}\b", before)):
+            print("cleared though it is read:" if reads else "not cleared ahead:", " ".join(line.split()))
+            wrong += 1
+    before = line
+if seen < 13:
+    print(f"{seen} such instructions, not 13")
+    sys.exit(124)
+print(f"{seen} partial writes, {wrong} of a register that was not cleared")
+sys.exit(1 if wrong else 0)
+PY
+}
+
+# check_quiet_asm DRV: a float that lives over an asm statement goes to the frame where the statement touches memory or has an effect of its
+# own, and stays in its register where it writes its output alone.
+check_quiet_asm() {
+  local drv=$1 fn want got rc=0
+  for fn in quiet:0 loud:1 effect:1; do
+    want=${fn#*:} fn=${fn%:*}
+    "$drv" mir "$(native_path "$XFIX/quiet_asm.ir")" "$fn" >"$WORK/s.quiet.txt" 2>&1 && grep -q "^function $fn" "$WORK/s.quiet.txt" || { cat "$WORK/s.quiet.txt"; return 124; }
+    got=$(grep -c 'StoreFrame' "$WORK/s.quiet.txt")
+    echo "$fn: $got stores into the frame"
+    [ $((got > 0)) -eq "$want" ] || rc=1
+  done
+  return "$rc"
+}
+
+# check_float_places DRV: zero is made in its register, a field of a global is read by its name, what lies outside it through its address.
+check_float_places() {
+  local drv=$1 fn want rc=0
+  for fn in zero:ClearF inside:LoadSym beyond:LeaSym; do
+    want=${fn#*:} fn=${fn%:*}
+    "$drv" mir "$(native_path "$XFIX/float_places.ir")" "$fn" >"$WORK/s.places.txt" 2>&1 && grep -q "^function $fn" "$WORK/s.places.txt" || { cat "$WORK/s.places.txt"; return 124; }
+    grep -q "^  $want/" "$WORK/s.places.txt" || { echo "$fn has no $want"; rc=1; }
+  done
+  return "$rc"
+}
+
 # check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
 # a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and
 # sub, an xchg for each exchange and each seq_cst store, an mfence for each seq_cst fence, and no cmpxchg or xadd
@@ -1075,6 +1133,12 @@ if [ "$runs" -eq 1 ]; then
     fail "asm_rt's object does not disassemble to the statements its templates hold"
   fi
 
+  echo "== 8d. an instruction that writes the low part of an xmm register finds the register cleared"
+  check_partial_write "$DRV" || fail "a partial write waits for what its register held"
+
+  check_float_places "$DRV" || fail "a float is taken from the wrong place"
+  check_quiet_asm "$DRV" || fail "what lives over an asm statement is in the wrong place"
+
   echo "== 9. differential run: generated programs print what the Python reference computed"
   SEEDS="1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765 10946 17711 28657 46368 75025"
   generated=0
@@ -1296,11 +1360,6 @@ prove_mutation "targets: any x86_64 triple takes the System V description, so a 
   '  if arch == "x86_64" && mod.target.linux? # x86_64-linux-only' \
   '  if arch == "x86_64" # x86_64-linux-only' \
   check_no_target
-prove_mutation "targets: a triple with no native target falls back to aarch64" \
-  src/compiler/native/targets.iyi \
-  '  "no native target for #{mod.target.original_triple}" # refuse-unknown-triple' \
-  '  aarch64_target(darwin) # refuse-unknown-triple' \
-  check_no_target
 ABI=src/compiler/native/amd64/abi.iyi
 prove_mutation "i128 add: the high halves add without the carry" "$ISEL" \
   'tied(XOp::Adc, a[1], b[1])]) # wide-add-carry' \
@@ -1414,6 +1473,34 @@ prove_mutation "frame operands: a 32-bit checked operation reads its slot in 64 
   '        m.size = 64
         m.cond = register_alu_digit(sop)' \
   check_hazards
+prove_mutation "partial writes: no register is cleared ahead" "$ENCODE" \
+  '    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared' \
+  '    return if d == source # partial-write-cleared' \
+  check_partial_write
+prove_mutation "partial writes: an asm statement is left to wait" "$ENCODE" \
+  '      clear_ahead(reg(inst.defs[0]), -1) # asm-partial-write' \
+  '      # asm-partial-write' \
+  check_partial_write
+prove_mutation "partial writes: a statement's register is cleared though it reads it" "$ENCODE" \
+  ' && !inst.uses.any? { |u| u.reg == inst.defs[0].reg }' \
+  '' \
+  check_partial_write
+prove_mutation "float: zero is made in a general register" "$ISEL" \
+  ' unless bits == 0_i64 # float-zero' \
+  ' # float-zero' \
+  check_float_places
+prove_mutation "global: what lies outside one is read by its name" "$ISEL" \
+  '    return nil unless offset >= 0_i64 && offset < @layout.alloc_size(gep.args[0].as(Global).value_type) # direct-inside' \
+  '    # direct-inside' \
+  check_float_places
+prove_mutation "asm: every statement is taken for a call" "$ISEL" \
+  '    statement.quiet = !aux.side_effects' \
+  '    statement.quiet = false && !aux.side_effects' \
+  check_quiet_asm
+prove_mutation "asm: a statement that touches memory is taken for none" "$ISEL" \
+  ' && !clobbers.any? { |item| item.includes?("memory") }' \
+  '' \
+  check_quiet_asm
 prove_mutation "switch search: the lower half is taken on greater, not on less" "$ISEL" \
   '    branch_if(cc_l, below.index)' \
   '    branch_if(cc_g, below.index)' \

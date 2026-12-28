@@ -127,7 +127,7 @@ intrinsic_check() {
   "$WORK/intrinsic_mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowcall_clib_intrinsics.iyi" "$WORK_NATIVE/lowcall_clib_intrinsics.oracle.ll" > "$WORK/intrinsic_mut.out" 2> "$WORK/intrinsic_mut.err" || result=$?
   if [ "$result" -ne 0 ]; then
     if [ "${1:-}" = ordinary ] && [ -f "$WORK/intrinsic.baseline" ] &&
-       expected_refusal "$result" "$WORK/intrinsic_mut.err" src/compiler/lower/pending.iyi '^lower: the lib fun exit binds exit, which is not an intrinsic the IR accepts \(ir/intrinsics\.iyi intrinsic_match; hosted codegen/ast\.cr llvm_intrinsic\?\)$'; then
+       expected_refusal "$result" "$WORK/intrinsic_mut.err" src/compiler/lower/pending.iyi '^lower: the lib fun exit binds exit, which is not an intrinsic this compiler knows: bind a C function that does the same, or write it in iyi$'; then
       echo "decisive: $(refusal_note "$result" "$WORK/intrinsic_mut.err")"
       return 1
     fi

@@ -26,7 +26,8 @@ import compiler/foundation/errors::{raise}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, Self, Splat, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
 import compiler/semantic/error_sites::{raise_at}
-import compiler/semantic/top_level::{GenericClassType, GenericModuleType, AliasType, LibType, LinkAnnotationRecord, MetaclassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
+import compiler/lower/layouts::{measured_type}
+import compiler/semantic/top_level::{GenericClassType, GenericModuleType, AliasType, LibType, LinkAnnotationRecord, MetaclassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, TypeMeasure, normalize_path}
 import compiler/types/types::{TypeQueries}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal, TypedInstance, node_class_name}
 import compiler/semantic/match::{YieldFinder}
@@ -60,6 +61,7 @@ import compiler/native/link/pkg_config::{package_failure, package_flags}
 import compiler/foundation/output_files::{OutputFiles}
 import compiler/foundation/parallel::{ParallelFeed}
 import compiler/lower/preempt::{finish_entries}
+import compiler/ir/opt/pipeline::{PassId}
 import compiler/native/driver::{NativeStream, native_program?, native_program_targets, native_program_objects, relocatable_program, link_native_objects, libc_own_link_arg?, libsystem_library?, elf_program?}
 import compiler/native/code_cache::{CodeCache}
 import compiler/native/obj/object::{ObjectFile}
@@ -227,6 +229,16 @@ pub def iyi_object_layout?(prog : SemanticProgram) : Bool
   prog.iyi_prelude? && !prog.types["IyiRuntimeLock"]?.nil?
 end
 
+# What measures a type of *prog* for the target while its bodies are typed (SemanticProgram#measured). Each question has its
+# own typer: a union of a module's types grows as the bodies make them.
+pub def type_measurer(prog : SemanticProgram, triple : String) : ::Proc(Type, TypeMeasure, Int64)
+  ->(type : Type, measure : TypeMeasure) : Int64 do
+    made = Module.for_target("measure", Target.new(triple))
+    raise made.to_s if made.is_a?(LayoutError)
+    measured_type(LowerTyper.new(made.types, made.layout, iyi_object_layout?(prog)), type, measure)
+  end
+end
+
 # The lowering phase: the program's IR module for the target, with its entry and the rest of the program. *stream* makes what
 # takes its functions as they are lowered (native/driver NativeStream). *value_names*: whether anything prints the module.
 # *described*: the program's file, where a debugger is told of its variables and types, and *optimized* whether passes run on
@@ -253,13 +265,13 @@ pub class LowerStream
   getter threads : Int32
   getter native : NativeStream? = nil
 
-  # *cache*: the code of the last build of this program.
-  def initialize(@threads : Int32, @cache : CodeCache? = nil)
+  # *cache*: the code of the last build of this program. *passes*: what runs on each function first.
+  def initialize(@threads : Int32, @cache : CodeCache?, @passes : Array(PassId))
     @feed = ParallelFeed.new
   end
 
   def open(m : Module) : NativeStream?
-    @native = NativeStream.of(@feed, m, @threads, @cache)
+    @native = NativeStream.of(@feed, m, @threads, @cache, @passes)
   end
 
   # Called when the threads are done: the checks written in late (lower/preempt finish_entries) are the last of *low*'s.

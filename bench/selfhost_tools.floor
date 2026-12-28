@@ -39,7 +39,6 @@ differs	build twice, --force, --stats
 # run
 differs	run --stats hello.iyi
 differs	run --sandbox hello.iyi
-differs@windows	run -d flag.iyi
 removed	run cr.cr
 # check
 removed	check cr.cr

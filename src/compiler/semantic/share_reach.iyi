@@ -206,6 +206,11 @@ pub class ShareReach
     @visitor
   end
 
+  # The type *definition* was typed for.
+  def typed_for?(definition : Def) : Type?
+    @owners[definition.node_id]?
+  end
+
   # Everything the block whose body is *block_def*'s reaches through the defs it calls, each once, by
   # the shortest path; what the block names in its own text is left out. *uncertain* receives the
   # first fact the walk could not read as hosted does.
@@ -1318,6 +1323,10 @@ class ReachScanner < Visitor
     if type.nil?
       if obj = node.obj
         type = visitor.type_of?(obj)
+      elsif home = @home
+        # `call` in a def of the proc itself.
+        type = @reach.typed_for?(home)
+        type = nil unless type.is_a?(ProcInstanceType)
       end
     end
     if type.nil?

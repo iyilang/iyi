@@ -1,0 +1,46 @@
+# A type argument that is a number may be `sizeof` or `instance_sizeof` of a type the program declares.
+@[Unsafe("reads the sizes of C structs and reads a buffer of one")]
+
+lib LibC
+  struct Mixed
+    a : UInt8
+    b : Int64
+    c : Int16
+  end
+
+  union Either
+    a : Int32
+    b : UInt8[12]
+  end
+end
+
+struct Point
+  @x : Int32
+  @y : Int64
+
+  def initialize(@x : Int32, @y : Int64)
+  end
+end
+
+class Node
+  @next : Node?
+  @value : Int16
+
+  def initialize(@value : Int16)
+  end
+end
+
+struct Block(N)
+  def count : Int32
+    N
+  end
+end
+
+mixed = uninitialized UInt8[sizeof(LibC::Mixed)]
+either = uninitialized UInt8[sizeof(LibC::Either)]
+point = uninitialized UInt8[sizeof(Point)]
+node = uninitialized UInt8[instance_sizeof(Node)]
+tuple = uninitialized UInt8[sizeof({Int8, Int64})]
+puts typeof(mixed), typeof(either), typeof(point), typeof(node), typeof(tuple)
+puts sizeof(typeof(mixed)) == sizeof(LibC::Mixed), sizeof(typeof(node)) == instance_sizeof(Node)
+puts Block(sizeof(Point)).new.count

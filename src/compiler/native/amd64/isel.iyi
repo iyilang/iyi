@@ -46,7 +46,7 @@ import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
 import compiler/native/target::{TargetDesc, TlsForm, isa_amd64, undecided_routine}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
 import compiler/native/amd64/opcodes::{XOp, amd64_reg_name, packed_plain, store_imm_operand}
-import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
+import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g, cc_invert}
 import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, win64_assign_call, win64_assign_return, win64_shadow_bytes, loc_eightbyte_gpr, loc_eightbyte_sse, loc_memory, loc_win64_ref, loc_win64_xmm128}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/fold::{division_magic}
@@ -89,6 +89,8 @@ enum DeferredKind
   Compare
   # an fcmp read by that branch, for the predicates one condition code answers
   FloatCompare
+  # an or, or an and, of compares, a float's among them, whose one use is that branch: one branch each
+  BranchTests
   # the expect intrinsic between a producer and the branch
   Hint
   # the flag leaf of an overflow intrinsic: the branch reads the condition its arithmetic left
@@ -195,6 +197,7 @@ class X64Isel
     @uses = FunctionInts.new(own)
     @inst_blocks = FunctionInts.new(own)
     @deferred = FunctionMap(DeferredKind).new(own)
+    @branch_tests = FunctionMap(Array(Inst)).new(own)
     @rotates = Hash(Value, Inst).new
     @zero_loads = Hash(Value, Bool).new
     @tls_addresses = Hash(Value, {Int32, Int64}).new
@@ -451,6 +454,25 @@ class X64Isel
     f
   end
 
+  # A float of a known pattern. Zero needs no general register, and is no dependence on what the register held.
+  def float_bits(bits : Int64, width : Int32) : Int32
+    return move_bits_to_fp(const_gpr(bits), width) unless bits == 0_i64 # float-zero
+    f = fpr
+    m = xop(XOp::ClearF)
+    m.fp = true
+    m.size = width
+    m.defs << vop(f)
+    emit(m)
+    f
+  end
+
+  # A float with the bits of a mask of its sign alone, or of all but it: made in the xmm registers, of nothing.
+  def sign_mask(width : Int32, sign : Bool) : Int32
+    ones = float_bits(0_i64, width)
+    ones = packed(0x76_i64, ones, ones)                                            # pcmpeqd: every bit
+    packed_shift(sign ? 6_i64 : 2_i64, width, ones, (sign ? width - 1 : 1).to_i64) # sign-mask
+  end
+
   # The bit pattern of a float (zero-extended into 64 bits) or of a double.
   def move_bits_to_gp(f : Int32, bits : Int32) : Int32
     g = gpr
@@ -657,7 +679,7 @@ class X64Isel
       return [const_gpr(wrap_const(c.aux_int, t))]
     end
     if c.op == Op::ConstFloat
-      return [move_bits_to_fp(const_gpr(c.aux_int), t.bits)]
+      return [float_bits(c.aux_int, t.bits)]
     end
     if c.op == Op::ConstNull || c.op == Op::ConstUndef || c.op == Op::ConstPoison || c.op == Op::ConstZero
       return zero_leaves(t)
@@ -685,7 +707,7 @@ class X64Isel
     acc = [] of Int32
     flatten_leaves(@layout, t).each do |l|
       if l[1].float?
-        acc << move_bits_to_fp(const_gpr(0_i64), l[1].bits)
+        acc << float_bits(0_i64, l[1].bits)
       else
         acc << const_gpr(0_i64)
       end
@@ -1267,10 +1289,7 @@ class X64Isel
     elsif op == Op::FAdd || op == Op::FSub || op == Op::FMul || op == Op::FDiv
       lower_fp_binop(i)
     elsif op == Op::FNeg
-      bits = i.type.bits
-      sign = bits == 64 ? (1_i64 << 63) : 2147483648_i64
-      flipped = tied(XOp::Xor, move_bits_to_gp(first_leaf(i.args[0]), bits), const_gpr(sign))
-      bind_result(i, [move_bits_to_fp(flipped, bits)])
+      bind_result(i, [packed(0x57_i64 + packed_plain, sign_mask(i.type.bits, true), first_leaf(i.args[0]))])
     elsif op == Op::ICmp
       lower_icmp(i)
     elsif op == Op::FCmp
@@ -1477,6 +1496,21 @@ class X64Isel
     symbol_index(g.name)
   end
 
+  # The global an access through `pointer` names itself and how far into it the access goes: a field of a constant struct, or an element
+  # at a constant index, is `sym + off(%rip)` as the global's first word is `sym(%rip)`.
+  def direct_place(pointer : Value) : {Int32, Int64}?
+    unless pointer.is_a?(Inst) && @deferred[pointer]? == DeferredKind::Address
+      sym = direct_global(pointer)
+      return sym.nil? ? nil : {sym.as(Int32), 0_i64}
+    end
+    gep = pointer.as(Inst)
+    sym = direct_global(gep.args[0])
+    return nil if sym.nil?
+    offset = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan).const_off
+    return nil unless offset >= 0_i64 && offset < @layout.alloc_size(gep.args[0].as(Global).value_type) # direct-inside
+    {sym.as(Int32), offset}
+  end
+
   # Whether a global is C's in another image of a Windows program: its symbol is the import table's slot for it.
   def imported_data?(g : Global) : Bool
     g.dll_import && g.initializer.nil?
@@ -1574,7 +1608,8 @@ class X64Isel
       bind_result(i, regs)
       return
     end
-    folded = folded_address(i.args[0])
+    direct = direct_place(i.args[0])
+    folded = direct.nil? ? folded_address(i.args[0]) : nil
     unless folded.nil?
       a = folded.as(FoldedAddress)
       regs = [] of Int32
@@ -1588,8 +1623,7 @@ class X64Isel
       bind_result(i, regs)
       return
     end
-    sym = direct_global(i.args[0])
-    found = sym.nil? ? load_base(i) : Operand.new(OperandKind::Physical, 0)
+    found = direct.nil? ? load_base(i) : Operand.new(OperandKind::Physical, 0)
     return if found.nil?
     base = found.as(Operand)
     regs = [] of Int32
@@ -1598,10 +1632,10 @@ class X64Isel
         fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
         return
       end
-      if sym.nil?
-        regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
+      if place = direct
+        regs << load_leaf_sym(place[0], place[1] + l[0], l[1], @zero_loads.has_key?(i)) # rip-relative-load-fold
       else
-        regs << load_leaf_sym(sym.as(Int32), l[0], l[1], @zero_loads.has_key?(i)) # rip-relative-load-fold
+        regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
       end
     end
     bind_result(i, regs)
@@ -1633,8 +1667,8 @@ class X64Isel
       end
       return
     end
-    sym = direct_global(i.args[1])
-    if !sym.nil? && store_immediate(i.args[0]).nil?
+    direct = direct_place(i.args[1])
+    if direct && store_immediate(i.args[0]).nil?
       # A store to a global of this program names its symbol: no address register. A constant goes the other way, as the
       # instruction's immediate beside an address.
       value = i.args[0]
@@ -1648,7 +1682,7 @@ class X64Isel
           fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
-        store_leaf_sym(vals[k], sym.as(Int32), flat[k][0], lt) # rip-relative-store-fold
+        store_leaf_sym(vals[k], direct[0], direct[1] + flat[k][0], lt) # rip-relative-store-fold
         k = k + 1
       end
       return
@@ -3297,6 +3331,12 @@ class X64Isel
     f_dest = edge_block(@cur_ir, i.targets[1], true)
     seldom = seldom_way(i)
     @cur.seldom = seldom == 0 ? t_dest : f_dest if seldom >= 0
+    if tests = tests_of(i.args[0])
+      any = tests[0]
+      tests[1].each { |test| branch_on(test, any, any ? t_dest : f_dest) } # tests-way
+      emit(branch(any ? f_dest : t_dest))
+      return
+    end
     cc = fused_condition(i.args[0])
     if cc >= 0
       branch_if(cc, t_dest)
@@ -3306,6 +3346,33 @@ class X64Isel
     compare_zero(first_leaf(i.args[0]))
     branch_if(cc_ne, t_dest)
     emit(branch(f_dest))
+  end
+
+  # The compares a branch makes itself, and whether it is taken when one of them holds, or only when all do. nil where one condition
+  # code, or a register, tells it.
+  def tests_of(value : Value) : {Bool, Array(Inst)}?
+    return nil unless value.is_a?(Inst)
+    inst = value.as(Inst)
+    inst = inst.args[0].as(Inst) if @deferred[inst]? == DeferredKind::Hint
+    kind = @deferred[inst]?
+    if kind == DeferredKind::BranchTests && (tests = @branch_tests[inst]?)
+      return {inst.op == Op::Or, tests}
+    end
+    return nil unless kind == DeferredKind::FloatCompare && !fcmp_single?(inst.aux_int)
+    {inst.aux_int == 13_i64, [inst]}
+  end
+
+  # To `target` when the compare is what `holds` says.
+  def branch_on(test : Inst, holds : Bool, target : Int32) : Nil
+    if test.op == Op::FCmp && !fcmp_single?(test.aux_int)
+      # Two floats are unequal, or not to be compared: an equality is asked for its opposite alone.
+      ucomi(first_leaf(test.args[0]), first_leaf(test.args[1]), test.args[0].type.bits)
+      branch_if(cc_ne, target)
+      branch_if(cc_p, target) # tests-unordered
+      return
+    end
+    cc = test.op == Op::FCmp ? fcmp_single(test) : icmp_flags(test)
+    branch_if(holds ? cc : cc_invert(cc), target) # tests-inverse
   end
 
   # ---- folds: a producer that is read once, by the branch that ends its block, is emitted by that branch --------
@@ -3950,15 +4017,43 @@ class X64Isel
     if producer.op == Op::ICmp && !i128?(producer.args[0].type)
       return unless branch_only?(producer)
       @deferred[producer] = DeferredKind::Compare
-    elsif producer.op == Op::FCmp && fcmp_single?(producer.aux_int)
+    elsif producer.op == Op::FCmp && producer.aux_int != 0_i64 && producer.aux_int != 15_i64
       return unless branch_only?(producer)
       @deferred[producer] = DeferredKind::FloatCompare
+    elsif (producer.op == Op::Or || producer.op == Op::And) && producer.type.int? && producer.type.bits == 1 && single_local_use?(producer, block)
+      tests = [] of Inst
+      return unless gather_tests(producer, producer.op, block, tests) && tests.any? { |test| test.op == Op::FCmp }
+      tests.each { |test| @deferred[test] = test.op == Op::FCmp ? DeferredKind::FloatCompare : DeferredKind::Compare }
+      @branch_tests[producer] = tests
+      @deferred[producer] = DeferredKind::BranchTests
     elsif producer.op == Op::ExtractValue && producer.aux_int == 1_i64 && single_local_use?(producer, block) && plan_overflow(producer, branch, hint, block)
       @deferred[producer] = DeferredKind::OverflowFlag
     else
       return
     end
     @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
+  end
+
+  # The compares an or, or an and, is made of, in their order: each read by it alone and made in the branch's block. Those of the same
+  # operation within it are taken with it. An equality of floats is two conditions that hold together, and its opposite two of which one
+  # does: neither is asked in the middle of the other operation.
+  def gather_tests(joined : Inst, op : Op, block : Int32, tests : Array(Inst)) : Bool
+    return false if joined.args[0] == joined.args[1]
+    joined.args.all? do |arg|
+      next false unless arg.is_a?(Inst) && single_local_use?(arg, block) && !@deferred.has_key?(arg)
+      test = arg.as(Inst)
+      if test.op == op
+        gather_tests(test, op, block, tests)
+      elsif test.op == Op::ICmp && !i128?(test.args[0].type)
+        tests << test
+        true
+      elsif test.op == Op::FCmp && (fcmp_single?(test.aux_int) || test.aux_int == (op == Op::Or ? 13_i64 : 1_i64)) # tests-equality
+        tests << test
+        true
+      else
+        false
+      end
+    end
   end
 
   # Whether every use of a compare is a conditional branch's condition, directly or through the expect that tells the
@@ -4635,7 +4730,9 @@ class X64Isel
       k = k + 1
     end
     body = xop(XOp::InlineAsm)
-    body.asm = AsmBody.new(aux.template, outs.size, uses.size, @syms, false, texts, bits)
+    statement = AsmBody.new(aux.template, outs.size, uses.size, @syms, false, texts, bits)
+    statement.quiet = !aux.side_effects && !aux.unwind && !clobbers.any? { |item| item.includes?("memory") } # asm-quiet
+    body.asm = statement
     defs.each do |d|
       body.defs << d
     end
@@ -5110,10 +5207,7 @@ class X64Isel
     elsif id == IntrinsicId::Sqrt && i.type.float?
       bind_result(i, [convert(XOp::FSqrt, first_leaf(i.args[0]), i.type.bits, true)])
     elsif id == IntrinsicId::Fabs && i.type.float?
-      bits = i.type.bits
-      magnitude = bits == 64 ? 9223372036854775807_i64 : 2147483647_i64
-      kept = tied(XOp::And, move_bits_to_gp(first_leaf(i.args[0]), bits), const_gpr(magnitude))
-      bind_result(i, [move_bits_to_fp(kept, bits)])
+      bind_result(i, [packed(0x54_i64 + packed_plain, sign_mask(i.type.bits, false), first_leaf(i.args[0]))])
     elsif id == IntrinsicId::Copysign && i.type.float?
       bits = i.type.bits
       sign = bits == 64 ? (1_i64 << 63) : 2147483648_i64

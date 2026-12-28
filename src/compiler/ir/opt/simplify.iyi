@@ -155,12 +155,12 @@ class Simplifier
   def initialize(@mod : Module, @fn : Function)
     @builder = Builder.new(@mod)
     @du = KeptTables.uses(@fn)
-    @work = Array(Inst).new(Numbering.value_count)
-    @queued = ValueSet.new
-    @removed = ValueSet.new
-    @before = ValueMap(Array(Inst)).new
-    @branches = ValueMap(Inst).new
-    @pointer_derived = ValueSet.new
+    @work = Array(Inst).new(@fn.numbers.value_count)
+    @queued = ValueSet.new(@fn)
+    @removed = ValueSet.new(@fn)
+    @before = ValueMap(Array(Inst)).new(@fn)
+    @branches = ValueMap(Inst).new(@fn)
+    @pointer_derived = ValueSet.new(@fn)
     @changed = false
     # Whether an instruction was made: its uses are counted though it goes nowhere when nothing takes it.
     @made = false
@@ -311,6 +311,43 @@ class Simplifier
     sum = new_inst(Op::FAdd, inst.type, [x, x] of Value, inst.aux_int)
     insert_before(inst, sum)
     sum
+  end
+
+  # A float less zero, plus a zero below zero, times one or by one is itself, a zero of either sign and an infinity among them. Plus zero
+  # is not: -0.0 + 0.0 is 0.0.
+  def float_identity(inst : Inst) : Value?
+    return nil unless inst.type.float32? || inst.type.double?
+    single = inst.type.float32?
+    below = single ? 2147483648_i64 : (1_i64 << 63)
+    neutral = case inst.op
+              when Op::FSub then 0_i64 # float-less-zero
+              when Op::FAdd then below # float-plus-zero
+              else               single ? 1065353216_i64 : 4607182418800017408_i64
+              end
+    return inst.args[0] if float_is?(inst.args[1], neutral)
+    return inst.args[1] if (inst.op == Op::FAdd || inst.op == Op::FMul) && float_is?(inst.args[0], neutral)
+    nil
+  end
+
+  def float_is?(value : Value, bits : Int64) : Bool
+    value.is_a?(Inst) && value.as(Inst).op == Op::ConstFloat && value.as(Inst).aux_int == bits
+  end
+
+  # A quotient by a power of two is the product with its reciprocal, bit for bit: both are the one real number rounded once. Only where
+  # divisor and reciprocal are normal numbers: that of 2^1023 is not, and that of one below 2^-1022 may be no number at all.
+  def inverted_divisor(inst : Inst) : Value?
+    return nil unless (inst.type.float32? || inst.type.double?) && inst.args[1].is_a?(Inst) && inst.args[1].as(Inst).op == Op::ConstFloat
+    bits = inst.args[1].as(Inst).aux_int
+    fraction = inst.type.float32? ? 23 : 52
+    top = inst.type.float32? ? 255_i64 : 2047_i64                    # the exponent of infinities and NaNs
+    return nil unless bits & ((1_i64 << fraction) &- 1_i64) == 0_i64 # float-power-of-two
+    exponent = (bits >> fraction) & top
+    return nil unless exponent >= 1_i64 && exponent <= top - 2_i64 # float-normal-reciprocal
+    inverse = (bits & (1_i64 << (inst.type.float32? ? 31 : 63))) | ((top - 1_i64 - exponent) << fraction)
+    by = Inst.new(Op::ConstFloat, inst.type, [] of Value, inverse, nil, [] of Block, [] of Int64)
+    product = new_inst(Op::FMul, inst.type, [inst.args[0], by] of Value, inst.aux_int)
+    insert_before(inst, product)
+    product
   end
 
   # `!(a < b)` is `a >= b`, where nothing else reads the compare. A compare of floats has no such pair: one with a NaN is neither.
@@ -581,7 +618,7 @@ class Simplifier
   end
 
   def constant_global_load(inst : Inst) : Value?
-    return nil if inst.args.empty?
+    return nil if @mod.globals_open || inst.args.empty? # simplify-globals-open
     address = inst.args[0]
     if address.is_a?(Inst)
       addr = address.as(Inst)
@@ -709,7 +746,9 @@ class Simplifier
       value = outside_narrow_range(inst) if !value && inst.op == Op::Or
       value = simplify_word(inst) if !value && inst.op == Op::And
       value = inverted_compare(inst) if !value && inst.op == Op::Xor
+      value = float_identity(inst) if !value && (inst.op == Op::FAdd || inst.op == Op::FSub || inst.op == Op::FMul || inst.op == Op::FDiv)
       value = doubled_float(inst) if !value && inst.op == Op::FMul
+      value = inverted_divisor(inst) if !value && inst.op == Op::FDiv
       replace(inst, value) if value
     when Op::FNeg
       if value = fold_binary(@builder, inst.op, inst.type, inst.args[0], inst.args[0], inst.aux_int)
@@ -812,7 +851,7 @@ class Simplifier
       simplify(inst)
     end
     unless @changed
-      KeptTables.forget if @made # simplify-left-uses
+      KeptTables.forget(@fn) if @made # simplify-left-uses
       return false
     end
     @fn.blocks.each do |block|
@@ -847,7 +886,7 @@ pub def run_simplify(mod : Module, fn : Function) : Bool
     pass = Simplifier.new(mod, fn)
     changed = true if pass.run
     break unless pass.edges_changed?
-    KeptTables.forget
+    KeptTables.forget(fn)
   end
   changed
 end

@@ -1,6 +1,6 @@
 module compiler/semantic/share
 
-import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, Expressions, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, OpAssign, PointerOf, ProcLiteral, Return, TypeOf, Var, While}
+import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, Def, Expressions, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, OpAssign, PointerOf, ProcLiteral, Return, TypeDeclaration, TypeOf, UninitializedVar, Var, While}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/engine::{MacroEngine}
@@ -261,6 +261,9 @@ class MutationScanner < Visitor
   # Why the first expansion that did not read stopped.
   getter stopped_by : String? = nil
 
+  # The def's locals as far as it is read: `text += ...` in macro code is one only where `text` is known.
+  @locals : Array(String)
+
   # A macro that keeps calling itself is the typer's to refuse; the scan stops instead (hosted share.cr NESTING).
   NESTING = 32
 
@@ -269,11 +272,13 @@ class MutationScanner < Visitor
   def initialize(@scope : Type, @owner : ModuleType, @definition : Def, @expansions : NodeMap(ASTNode))
     @fields = Set(String).new
     @addressed = Set(String).new
+    @locals = @definition.args.map(&.name)
     @nesting = 0
   end
 
   def note(target : ASTNode) : Nil
     @fields.add(target.as(InstanceVar).name) if target.is_a?(InstanceVar)
+    @locals << target.as(Var).name if target.is_a?(Var)
     nil
   end
 
@@ -289,6 +294,21 @@ class MutationScanner < Visitor
 
   def visit(node : MultiAssign) : Bool
     node.targets.each { |target| note(target) }
+    true
+  end
+
+  def visit(node : UninitializedVar) : Bool
+    note(node.var)
+    true
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    note(node.var)
+    true
+  end
+
+  def visit(node : Block) : Bool
+    node.args.each { |arg| note(arg) }
     true
   end
 
@@ -356,12 +376,6 @@ class MutationScanner < Visitor
     nil
   end
 
-  def locals : Array(String)
-    names = [] of String
-    @definition.args.each { |arg| names << arg.name }
-    names
-  end
-
   def file : String
     if at = @definition.location
       return at.filename
@@ -379,7 +393,7 @@ class MutationScanner < Visitor
       return
     end
     program = @scope.program
-    result = probe_inline_macro(node, @scope.macro_scope_name, file, program.normalizer, locals, MacroBindings.of(@scope, Hash(String, Type).new), MacroBindings.facts(@scope), program.macro_path_lookup(@owner), @definition)
+    result = probe_inline_macro(node, @scope.macro_scope_name, file, program.normalizer, @locals, MacroBindings.of(@scope, Hash(String, Type).new), MacroBindings.facts(@scope), program.macro_path_lookup(@owner), @definition)
     read_expansion(result)
   end
 
@@ -390,7 +404,7 @@ class MutationScanner < Visitor
     end
     program = @scope.program
     engine = MacroEngine.new(program.normalizer.macro_flags)
-    result = engine.expand_or_failure(the_macro, node, program.normalizer, program.macro_path_lookup(lookup), @scope.macro_scope_name, MacroBindings.facts(@scope), locals, @definition, @definition)
+    result = engine.expand_or_failure(the_macro, node, program.normalizer, program.macro_path_lookup(lookup), @scope.macro_scope_name, MacroBindings.facts(@scope), @locals, @definition, @definition)
     read_expansion(result)
   end
 

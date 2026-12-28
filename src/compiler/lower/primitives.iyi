@@ -37,6 +37,7 @@ import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, BoolLiteral, Call, Def, Generic, NumberLiteral, Path, Primitive, SymbolLiteral, Var}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/inst::{IntPredicate, RealPredicate, Attribute, Inst, Op, CallAux, CallConv, Ordering, Block}
+import compiler/types/rendering::{TypeRenderer}
 import compiler/types/unification::{TypeUnification}
 import compiler/lower/argument_order::{address_again?, argument_as_written}
 import compiler/lower/cast::{assign, copy_value, downcast, type_id_value, type_id_of_value, to_lhs, to_rhs, upcast}
@@ -1716,7 +1717,7 @@ def cast_type_name(type : Type) : String
     end
     return generic.full_name + "(" + names.join(", ") + ")"
   end
-  type.full_name
+  TypeRenderer.message_name(type)
 end
 
 # Hosted codegen.cr:2095-2127 builds this table on the first checked cast. The

@@ -30,11 +30,8 @@ pub class MacroBindings
   # enum constants keep the order in which the owning type records them.
   def self.facts(scope : Type?) : MacroTypeFacts?
     return nil if scope.nil?
-    owner = scope.as(Type)
-    if owner.is_a?(MetaclassType)
-      owner = owner.as(MetaclassType).instance_type
-    end
-    owner = owner.devirtualize
+    # The class of a class object, a hierarchy's (`typeof(shape)`) too.
+    owner = TypeQueries.instance_type(scope.as(Type)).devirtualize
     # Hosted `@type` is TypeNode.new(scope.instance_type.devirtualize) (interpreter.cr), which `<`, `<=` and
     # `nilable?` ask.
     facts = MacroTypeKeys.keyed(owner, MacroTypeFacts.new)
@@ -104,7 +101,7 @@ pub class MacroBindings
   end
 
   def self.ivar_fact(name : String, var : MetaTypeVar, var_type : Type?, annotations : Array(Annotation), default_value : ASTNode?, certain : Bool) : MacroInstanceVarFact
-    fact = MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.devirtualize.to_s : nil, annotations, default_value, certain)
+    fact = MacroInstanceVarFact.new(name[1, name.bytesize - 1], var_type ? var_type.devirtualize.spelled : nil, annotations, default_value, certain)
     if held = var_type
       fact.type_shape = -> : MacroMemberNode { member_shape(held, true) }
     end
@@ -267,7 +264,7 @@ pub class MacroBindings
       methods = [] of Def
       holder = ancestor.generic_base || ancestor
       collect_methods(holder.as(ModuleType), methods) if holder.is_a?(ModuleType)
-      facts.ancestors << MacroAncestorFact.new(ancestor.full_name, methods)
+      facts.ancestors << MacroAncestorFact.new(ancestor.spelled(ancestor.full_name), methods)
     end
   end
 
@@ -279,11 +276,7 @@ pub class MacroBindings
     out = [] of MacroFreeBinding
     splat_name : String? = nil
     if receiver = scope
-      owner : Type = receiver
-      if owner.is_a?(MetaclassType)
-        owner = owner.as(MetaclassType).instance_type
-      end
-      owner = owner.devirtualize
+      owner : Type = TypeQueries.instance_type(receiver).devirtualize
       if owner.is_a?(UnionType)
         splat_name = "T"
         out << binding("T", owner, true) unless free.has_key?("T")
@@ -325,14 +318,14 @@ pub class MacroBindings
     end
     result = if type.is_a?(NamedTupleInstanceType)
                entries = [] of String
-               type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.devirtualize.to_s}" }
-               MacroFreeBinding.new(name, type.to_s, "named_tuple", entries, splat)
+               type.as(NamedTupleInstanceType).entries.each { |entry| entries << "#{entry.name}:#{entry.type.devirtualize.spelled}" }
+               MacroFreeBinding.new(name, type.spelled, "named_tuple", entries, splat)
              elsif type.is_a?(TupleInstanceType)
-               keyed_binding(name, type.to_s, "tuple", type.as(TupleInstanceType).tuple_types, splat)
+               keyed_binding(name, type.spelled, "tuple", type.as(TupleInstanceType).tuple_types, splat)
              elsif type.is_a?(UnionType)
-               keyed_binding(name, type.to_s, "union", type.as(UnionType).union_types, splat)
+               keyed_binding(name, type.spelled, "union", type.as(UnionType).union_types, splat)
              else
-               MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)
+               MacroFreeBinding.new(name, type.devirtualize.spelled, "type", [] of String, splat)
              end
     result.facts = MacroTypeKeys.keyed(type, MacroTypeFacts.new)
     if from && !splat
@@ -360,7 +353,7 @@ pub class MacroBindings
 
   # The node of *type*, a type another holds, as a macro reads it.
   def self.member_shape(type : Type, held_virtual : Bool = false) : MacroMemberNode
-    shape = binding(type.to_s, type, false, false, held_virtual)
+    shape = binding(type.spelled, type, false, false, held_virtual)
     MacroMemberNode.new(shape.printed, shape.members, shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts.as(MacroTypeFacts), shape.member_facts)
   end
 
@@ -378,7 +371,7 @@ pub class MacroBindings
     if owner.is_a?(StaticArrayInstanceType)
       elements = owner.as(StaticArrayInstanceType).element_type
       return -> : Array(MacroInstanceVarFact) do
-        buffer = MacroInstanceVarFact.new("buffer", elements.devirtualize.to_s)
+        buffer = MacroInstanceVarFact.new("buffer", elements.devirtualize.spelled)
         buffer.type_shape = -> : MacroMemberNode { member_shape(elements) }
         [buffer]
       end
@@ -475,7 +468,7 @@ pub class MacroBindings
 
   def self.keyed_binding(name : String, printed : String, kind : String, types : Array(Type), splat : Bool) : MacroFreeBinding
     members = [] of String
-    types.each { |member| members << member.devirtualize.to_s }
+    types.each { |member| members << member.devirtualize.spelled }
     result = MacroFreeBinding.new(name, printed, kind, members, splat)
     types.each do |member|
       result.member_facts << MacroTypeKeys.keyed(member, MacroTypeFacts.new)

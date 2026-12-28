@@ -4,6 +4,27 @@
 
 ### Changed
 
+- **A class method that asks a macro about its class answers for the class,
+  whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
+  or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,
+  `ancestors`, `instance_vars` and `class?` in a `def self.` were the class
+  object's own: `Reference.class` for `Reference`, and 0 variables.
+- **A program built from a module's artifact alone calls the methods it calls
+  from source, in the self-hosted compiler.** Where a method that asks a macro
+  for `@type` was reached through a class above, `--use-iyimod` ran it twice
+  over `super`, and an object printed its class's name for its own `to_s`.
+- **`--emit-iyimod` takes a method whose macro code adds to a local, in the
+  self-hosted compiler.** `text += ...` inside a `{% for %}` stopped the build
+  with "'+=' before definition of 'text'".
+- **A macro and a failed cast name `Array(Shape | Int32)` without a `+`, in the
+  self-hosted compiler.** With a subclass of `Shape`, `{{ T.name }}`, the type of
+  a field and "Cast from ... failed" said `Array(Shape+ | Int32)`.
+- **`super` runs a method once, in the self-hosted compiler.** With `super +
+  {{ @type.name }}` in `Plate#told` and `class Saucer < Plate`, a call through a
+  variable of a class above ran `Plate#told` twice for a `Saucer`, as 0.22.0 does.
+- **A method with a block that expands without end is told at once, in the
+  self-hosted compiler and its language server.** Where it calls itself in two
+  places or more, each was followed 16 deep, for minutes and gigabytes.
 - **`x.is_a?(Box)` of a generic class that has a generic subclass calls a method
   that reads `T`, in the self-hosted compiler.** With `class Lid(T) < Box(T)` and
   `"box #{T}"` in a method of `Box`, the call was refused with "undefined method

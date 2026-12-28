@@ -1,0 +1,13 @@
+dish+Main::Plate
+dish+Main::Saucer
+dish+Main::Bowl/Main::Bowl
+dish+Main::Cup/Main::Cup
+dish~Main::Mug
+dish~Main::Jar
+dish+Main::Tin
+dish+Main::Saucer
+dish+Main::Cup/Main::Cup
+dish~Main::Jar
+dish+Main::Tin
+dish+Main::Saucer
+dish+Main::Saucer

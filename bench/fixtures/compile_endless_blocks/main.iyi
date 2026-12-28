@@ -1,0 +1,13 @@
+# A def with a block that calls itself without end in the blocks of three other calls: the first path that is 16 deep ends the
+# compile. Every path of 16 is three to the sixteenth.
+module main
+
+def turned(depth : Int32, & : Int32 -> Int32) : Int32
+  total = 0
+  [1].each { total += turned(depth) { |held| yield held } }
+  [1].each { total += turned(depth) { |held| yield held + 1 } }
+  [1].each { total += turned(depth) { |held| yield held + 2 } }
+  total
+end
+
+puts turned(3) { |held| held + 1 }

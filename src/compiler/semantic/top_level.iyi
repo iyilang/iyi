@@ -199,6 +199,17 @@ pub abstract class Type
     full_name
   end
 
+  # *name*, one of this type's, as hosted prints it. A union names a member that has heirs with the hierarchy's `+`, which
+  # tells two types apart but stands in no text: `Array(Shape | Int32)`, not `Array(Shape+ | Int32)`.
+  def spelled(name : String = to_s) : String
+    name.includes?("+") ? printed_name : name
+  end
+
+  # The printed name of a type a hierarchy may stand in; a union that is an argument (*bare*) has no parentheses.
+  def printed_name(bare : Bool = false) : String
+    bare ? arg_full_name : to_s
+  end
+
   # The name a table keeps this type under. `Tuple(Shape, Int32)` is what a tuple of a Shape and one of any Shape print, two
   # types with bodies of their own (hosted compares types by identity): the marks tell them apart.
   def exact_name : String
@@ -3270,6 +3281,10 @@ end
 pub class MetaclassType < ClassType
   getter instance_type : Type
 
+  def printed_name(bare : Bool = false) : String
+    "#{@instance_type.printed_name}.class"
+  end
+
   def naming_type : ModuleType
     @instance_type.as?(ModuleType) || self
   end
@@ -4404,6 +4419,13 @@ pub class UnionType < Type
     to_s
   end
 
+  def printed_name(bare : Bool = false) : String
+    names = @union_types.reject(&.nil_type?).map(&.devirtualize.printed_name)
+    names = names.uniq.sorted
+    names << "Nil" if names.size < @union_types.size && @union_types.any?(&.nil_type?)
+    bare ? names.join(" | ") : "(#{names.join(" | ")})"
+  end
+
   def to_s : String
     non_nil_names = [] of String
     has_nil = false
@@ -4804,7 +4826,7 @@ pub class MacroTypeLinks
   # The node a macro reads for a type: its printed name and the facts a path to it gets.
   # *scope* is the type whose body the macro site is written in, as hosted's top-level visitor sees it.
   def self.node(found : Type, scope : ModuleType? = nil) : TypeNode
-    node = TypeNode.new(found.is_a?(ModuleType) ? found.as(ModuleType).macro_scope_name : found.to_s)
+    node = TypeNode.new(found.spelled(found.is_a?(ModuleType) ? found.as(ModuleType).macro_scope_name : found.to_s))
     facts = found.macro_name_facts
     add(found, facts, scope) if scope
     node.facts = facts
@@ -4814,7 +4836,7 @@ pub class MacroTypeLinks
   # The node of a union the program wrote: hosted lists its members sorted by name with Nil last, and Nil first beside one
   # reference type (a NilableType).
   def self.written_union(union : UnionType, scope : ModuleType) : TypeNode
-    node = TypeNode.new(union.to_s)
+    node = TypeNode.new(union.spelled)
     facts = add(union, union.macro_name_facts, scope)
     node.facts = facts
     # A written `Shape?` holds the class, not its hierarchy.
@@ -5133,7 +5155,7 @@ pub class MacroTypeLinks
       return node(sc, scope) if sc.generic_base
       # Held as its generic until the program's types make the instance: the macro reads the instance as it is written.
       return nil if type.is_a?(GenericClassType)
-      named = TypeNode.new(sc.to_s)
+      named = TypeNode.new(sc.spelled)
       named.written = type.program.closed_names(written, type.superclass_scope || type.namespace || type.program, type, [] of AliasType)
       return named
     end
@@ -14250,7 +14272,7 @@ pub class TopLevelVisitor < Visitor
     holder.as(ModuleType).parents.each do |parent|
       next if seen.includes?(parent.object_id)
       seen.add(parent.object_id)
-      facts.ancestors << MacroAncestorFact.new(parent.full_name, [] of Def)
+      facts.ancestors << MacroAncestorFact.new(parent.spelled(parent.full_name), [] of Def)
       derive_ancestors(parent, facts, seen)
     end
     nil

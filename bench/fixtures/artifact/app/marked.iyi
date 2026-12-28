@@ -1,0 +1,38 @@
+module app/marked
+
+# A type that takes the trait has variables of its own, whose first values the trait's own methods give.
+pub trait Marked
+  @@seen : Int32 = first
+  @@names : Array(String) = ["a", first_name]
+  @@last : String | Nil
+
+  def self.first : Int32
+    7
+  end
+
+  def self.first_name : String
+    "n#{first}"
+  end
+
+  def mark : String
+    @@names << "m"
+    before = @@last
+    @@last = "last"
+    @@seen += 1
+    "#{@@seen} #{@@names} #{before.inspect}"
+  end
+end
+
+pub class Card
+end
+
+pub enum Side
+  Left
+  Right
+end
+
+impl Marked for Card
+end
+
+impl Marked for Side
+end

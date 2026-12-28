@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **A class variable of a trait or an `impl` works in three more places, in the
+  self-hosted compiler:** in an enum that takes the trait, in an `impl` for a
+  class the program does not import itself, and from an artifact where the first
+  value calls a `def self` of the trait.
 - **A constant whose value makes, through two methods, an object that reads it is
   taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and
   `two` each make a proc with `Item.new` in it and `initialize` reads `BOTH`, was

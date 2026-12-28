@@ -338,7 +338,7 @@ for name in thread_loop_header thread_loop_header_entry thread_self_edge; do fix
 fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
-for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
+for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global fold_icmp_range_open number_first; do fixture_check simplify "$name" changed; done
 # The NaN of 0.0 / 0.0 is one constant whatever machine compiles, and a NaN that was there keeps its bits.
 fixture_check simplify fold_nan changed
 fixture_check simplify review_fold_unsigned_equal changed
@@ -367,7 +367,7 @@ fixture_check simplify remainder_zero changed
 fixture_check simplify remainder_zero_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
-for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
+for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep; do fixture_check simplify "$name" keep; done
 # Memory filled by a pointer that moves on, as the allocator clears it, is filled 32 bytes a turn first.
 fixture_check idiom fill_moving changed
 fixture_check idiom fill_moving_keep keep
@@ -1572,6 +1572,16 @@ prove_mutation 'LB9: an index that is not below zero is counted from the end' sr
   '      return value(inst.args[1]) if known # bounds-from-the-end' \
   -- mutation_check LB9 bounds from_end || fail 'LB9 was not caught'
 mutation_result LB9
+prove_mutation 'NF1: a number goes to the right and the order stays' src/compiler/ir/opt/simplify.iyi \
+  '[inst.args[1], inst.args[0]] of Value, swap_pred(inst.aux_int))' \
+  '[inst.args[1], inst.args[0]] of Value, inst.aux_int)' \
+  -- mutation_check NF1 simplify number_first || fail 'NF1 was not caught'
+mutation_result NF1
+prove_mutation 'NF2: a sum said not to wrap is no number' src/compiler/ir/opt/fold.iyi \
+  '  return nil unless (flags == 0_i64 || type.int?) && lhs.type == type # fold-flags' \
+  '  return nil unless flags == 0_i64 && lhs.type == type # fold-flags' \
+  -- mutation_check NF2 simplify number_first || fail 'NF2 was not caught'
+mutation_result NF2
 prove_mutation 'RZ1: any divisor is a mask of the bits under it' src/compiler/ir/opt/simplify.iyi \
   'return nil unless magnitude > 1_i64 && magnitude & (magnitude &- 1_i64) == 0_i64 # power-of-two-remainder' \
   'return nil unless magnitude > 1_i64 # power-of-two-remainder' \
@@ -2401,12 +2411,12 @@ prove_mutation 'FR1: a constant on the left keeps the predicate of a constant on
     predicate = if' \
   '  if false
     predicate = if' \
-  -- mutation_check FR1 simplify fold_icmp_range_keep || fail 'FR1 was not caught'
+  -- mutation_check FR1 simplify fold_icmp_range_open || fail 'FR1 was not caught'
 mutation_result FR1
 prove_mutation 'FR2: x > the second largest is never true' src/compiler/ir/opt/fold.iyi \
   '           elsif predicate == IntPredicate::UGT.value.to_i64 && cu == largest' \
   '           elsif predicate == IntPredicate::UGT.value.to_i64 && cu >= largest &- 1_u64' \
-  -- mutation_check FR2 simplify fold_icmp_range_keep || fail 'FR2 was not caught'
+  -- mutation_check FR2 simplify fold_icmp_range_open || fail 'FR2 was not caught'
 mutation_result FR2
 prove_mutation 'FR3: x > the signed largest minus one is never true' src/compiler/ir/opt/fold.iyi \
   '           elsif predicate == IntPredicate::SGT.value.to_i64 && cu == half - 1_u64' \

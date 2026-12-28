@@ -8,7 +8,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
 import compiler/ir/opt/edit::{Editor, new_inst}
-import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/fold::{int_value, swap_pred}
 
 struct Interval
   getter lo : Int64
@@ -74,19 +74,6 @@ pub def inverse(pred : Int64) : Int64
   return IntPredicate::SGT.value.to_i64 if pred == IntPredicate::SLE.value.to_i64
   return IntPredicate::SLE.value.to_i64 if pred == IntPredicate::SGT.value.to_i64
   return IntPredicate::SLT.value.to_i64 if pred == IntPredicate::SGE.value.to_i64
-  -1_i64
-end
-
-def swap_pred(pred : Int64) : Int64
-  return pred if pred == IntPredicate::EQ.value.to_i64 || pred == IntPredicate::NE.value.to_i64
-  return IntPredicate::UGT.value.to_i64 if pred == IntPredicate::ULT.value.to_i64
-  return IntPredicate::UGE.value.to_i64 if pred == IntPredicate::ULE.value.to_i64
-  return IntPredicate::ULT.value.to_i64 if pred == IntPredicate::UGT.value.to_i64
-  return IntPredicate::ULE.value.to_i64 if pred == IntPredicate::UGE.value.to_i64
-  return IntPredicate::SGT.value.to_i64 if pred == IntPredicate::SLT.value.to_i64
-  return IntPredicate::SGE.value.to_i64 if pred == IntPredicate::SLE.value.to_i64
-  return IntPredicate::SLT.value.to_i64 if pred == IntPredicate::SGT.value.to_i64
-  return IntPredicate::SLE.value.to_i64 if pred == IntPredicate::SGE.value.to_i64
   -1_i64
 end
 

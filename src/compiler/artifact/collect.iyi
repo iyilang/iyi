@@ -464,11 +464,11 @@ pub class ModuleCollector
   end
 
   # Refuses *item*, a copy the compiler gave *owner* of a def it inherits, where it goes on to `super` or `previous_def`: a copy
-  # read back is a def of the type's own, and would go on from there, to the def it is of. Nor can it hold a copy that lies on that of
-  # a nearer class's def: from source the call had found the nearer one before.
+  # read back is a def of the type's own, and would go on from there, to the def it is of. Nor can it hold a copy that is found before
+  # what a nearer class wrote for some of the same arguments: from source the call had found the nearer one.
   private def check_copy(owner : String, item : Def) : Nil
     if @program.farther_copy?(item)
-      raise_at item, "`#{item.name}` is written again in a class above `#{IyiMod.drop_prefix(owner, "::")}`, a macro in one of its overloads asks for `@type`, and a call through a class above it gives it both: an artifact cannot hold that. Write `#{item.name}` in that class too, or build without `--emit-iyimod`"
+      raise_at item, "`#{item.name}` is written again in a class above `#{IyiMod.drop_prefix(owner, "::")}`, a macro in one of its overloads asks for `@type`, and a call through a class above it gives it the farther one: an artifact cannot hold that. Write `#{item.name}` in that class too, or build without `--emit-iyimod`"
     end
     finder = HandOnFinder.new
     item.body.accept(finder)

@@ -6796,8 +6796,8 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
-  # *definition* is a copy that took the place of one of a nearer class's def, of the same parameters
-  # (MainVisitor#copy_macro_def_arms).
+  # *definition* is a copy that is found before a nearer class's def of some of the same arguments
+  # (MainVisitor#hides_nearer?).
   def record_farther_copy(definition : Def) : Nil
     @farther_copies.add(definition.node_id)
     nil

@@ -1,0 +1,84 @@
+# One call reaches a def that keeps its block and one that yields to it: the yield gives what the block answers, whatever the def that
+# keeps it writes for its output.
+
+# A free output: what the block answers is the proc's.
+class Tree
+  def visit(&seen : Int32 -> R) : String forall R
+    "tree #{seen.call(3)}"
+  end
+end
+
+class Leaf < Tree
+  def visit(& : Int32 -> R) : String forall R
+    "leaf #{yield 4}"
+  end
+end
+
+# A wider output than the block's, a number or nil for a number, and none.
+class Queue
+  def take(&done : Int32 -> Int32?) : String
+    "queue #{done.call(1).inspect}"
+  end
+
+  def each(&done : Int32 ->) : String
+    done.call(1)
+    "queue"
+  end
+
+  def self.told(&done : Int32 -> R) : String forall R
+    "Queue #{done.call(5)}"
+  end
+end
+
+class Stack < Queue
+  def take(& : Int32 -> _) : String
+    "stack #{(yield 2).inspect}"
+  end
+
+  def each(& : Int32 -> Int32) : String
+    "stack #{yield 2}"
+  end
+
+  def self.told(& : Int32 -> Int32) : String
+    first = yield 6
+    "Stack #{first + 1}"
+  end
+end
+
+# Two overloads, one argument of two types.
+def given(x : Int32 | String, &told : Int32 -> R) : String forall R
+  "kept #{x} #{told.call(7)}"
+end
+
+def given(x : Int32, & : Int32 -> String) : String
+  "yielded #{x} #{yield 8}"
+end
+
+# Two that yield, a number and a text, beside one that keeps.
+class Pot
+  def boil(&done : Int32 | String -> R) : String forall R
+    "pot #{done.call("k")}"
+  end
+end
+
+class Pan < Pot
+  def boil(&) : String
+    "pan #{yield 1}"
+  end
+end
+
+class Wok < Pot
+  def boil(&) : String
+    "wok #{yield "s"}"
+  end
+end
+
+[Tree.new, Leaf.new].each { |tree| puts tree.visit { |at| at + 1 } }
+[Pot.new, Pan.new, Wok.new].each { |pot| puts pot.boil { |at| at } }
+[Queue.new, Stack.new].each { |list| puts list.take { |at| at * 10 }, list.each { |at| at * 10 } }
+[Queue, Stack].each { |list| puts list.told { |at| at * 10 } }
+[1, "u"].each { |x| puts given(x) { |at| at.to_s + "!" } }
+
+last = nil
+[Tree.new, Leaf.new].each { |tree| puts tree.visit { |at| was = last; last = at; was.inspect } }
+puts last

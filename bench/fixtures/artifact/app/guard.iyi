@@ -1,6 +1,36 @@
+@[Unsafe("calls the system's own `getpid`")]
 module app/guard
 
+import std/digest::{SHA256}
 import std/mutex::{Mutex}
+
+# A macro writes a lib's functions.
+lib Ids
+  {% if flag?(:win32) %}
+    fun own = _getpid : Int32
+  {% else %}
+    fun own = getpid : Int32
+  {% end %}
+end
+
+pub def own? : Bool
+  Ids.own > 0
+end
+
+# Words of the language that name fields.
+pub class Words
+  def initialize(@using : String, @defer : Int32, @trait : Int32 = 3)
+  end
+
+  def told : String
+    "#{@using} #{@defer} #{@trait}"
+  end
+end
+
+# What std keeps behind its own mark is read under a lock.
+pub def digest(text : String) : String
+  Mutex.new { text }.get { |kept| SHA256.hexdigest(kept) }.or_panic
+end
 
 # A queue behind a lock. Its Mutex is Share on the word of a module marked `@[Unsafe]`.
 pub class Line

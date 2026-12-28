@@ -2308,6 +2308,7 @@ pub class MainVisitor < TypeNodeHost
     @late_narrowings = outer ? outer.late_narrowings : [] of LateNarrowing
     @call_arguments = outer ? outer.call_arguments : NodeMap(Array(ASTNode)).new
     @block_owners = outer ? outer.block_owners : NodeMap(BlockOwner).new
+    @parted_blocks = outer ? outer.parted_blocks : NodeMap(Bool).new
     # A call in a closure typed again takes instances that leave a block's `break`s in the list they know (start_breaks).
     @block_breaks = outer ? outer.block_breaks : NodeMap(Array(Type?)).new
     @ruled_out = outer ? outer.ruled_out : NodeMap(Bool).new
@@ -11991,6 +11992,27 @@ pub class MainVisitor < TypeNodeHost
   # How many blocks are being typed ahead of their call.
   property blocks_ahead : Int32 = 0
 
+  # The blocks of calls that reach a def that keeps its block and one that yields to it (part_block).
+  getter parted_blocks : NodeMap(Bool)
+
+  # A call that reaches a def that keeps its block and one that yields to it types one block for both: the proc the first is
+  # given has a body of its own, and the block's types, jumps and calls are what the yields make of them.
+  private def part_block(blk : Block, arms : Array(Match)) : Nil
+    return if @parted_blocks.has_key?(blk)
+    kept = arms.count { |arm| arm.definition.uses_block_arg? }
+    return if kept == 0 || kept == arms.size
+    @parted_blocks[blk] = true
+    # A pass that met the keeping def alone has made the proc of the body written.
+    if (literal = blk.fun_literal).is_a?(ProcLiteral) && literal.def.captured_block?
+      blk.body = blk.body.clone
+    end
+  end
+
+  # The type of a block its def keeps, where no other def yields to it.
+  private def type_kept_block(blk : Block, type : Type) : Nil
+    set_type(blk, type) unless @parted_blocks.has_key?(blk)
+  end
+
   # Whether the body of a proc literal or a captured block would be typed now as it was: with the same types of the locals
   # it names. Its reads count for this pass then.
   def closure_typing_holds?(made : CapturedTyping) : Bool
@@ -13102,6 +13124,8 @@ pub class MainVisitor < TypeNodeHost
                   refuse(call_node || blk, "wrong number of block parameters (given #{blk.args.size}, expected #{input_types.size})")
                   return nil
                 end
+                parted = @parted_blocks.has_key?(blk)
+                block_body = block_body.clone if parted
                 saved_vars = @vars
                 saved_type = @current_type
                 saved_imports = @program.current_imports
@@ -13120,16 +13144,16 @@ pub class MainVisitor < TypeNodeHost
                 if tuple_name
                   @vars[tuple_name] = input_types[0]
                   input_types[0].as(TupleInstanceType).tuple_types.each_with_index do |member, index|
-                    set_type(blk.args[index], member) if index < blk.args.size
+                    set_type(blk.args[index], member) if index < blk.args.size && !parted
                   end
                 elsif names = splat_names
                   names.each_with_index { |name, index| @vars[name] = input_types[index] }
-                  block_parameter_types(blk, input_types).each_with_index { |type, index| set_type(blk.args[index], type) }
+                  block_parameter_types(blk, input_types).each_with_index { |type, index| set_type(blk.args[index], type) } unless parted
                 else
                   blk.args.each_with_index do |arg, index|
                     if index < input_types.size
                       @vars[arg.name] = input_types[index]
-                      set_type(arg, input_types[index])
+                      set_type(arg, input_types[index]) unless parted
                     end
                   end
                 end
@@ -13326,11 +13350,11 @@ pub class MainVisitor < TypeNodeHost
                       # Hosted call.cr 1442-1446 leaves this Block unbound;
                       # fix_missing_types.cr 66-75 later makes it NoReturn.
                       # The result is the literal's Proc return type, not the Block type.
-                      set_type(blk, @program.no_return_type)
+                      type_kept_block(blk, @program.no_return_type)
                     else
                       # A generic with subclasses is any of them here as in the inputs (`-> Step(T)`).
                       resolved_output = TypeQueries.virtual_type(lookup_def_return(output, self_type, target_def))
-                      set_type(blk, resolved_output.as(Type))
+                      type_kept_block(blk, resolved_output.as(Type))
                     end
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
@@ -13360,7 +13384,7 @@ pub class MainVisitor < TypeNodeHost
                     # absent output unbound; FixMissingTypes:66-75 gives the
                     # Block NoReturn. The Proc keeps its body's type under a
                     # wildcard; with no output written it returns nil (force_nil, call.cr:1420).
-                    set_type(blk, @program.no_return_type)
+                    type_kept_block(blk, @program.no_return_type)
                     resolved_output = @program.nil_type if notation.output.nil?
                   end
                   # A class is any of its hierarchy in what the block gives, as in a proc literal (visit(ProcLiteral)).
@@ -17034,12 +17058,64 @@ pub class MainVisitor < TypeNodeHost
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
-        @program.record_farther_copy(cloned) if nearer_copy(full.matches, index, change_owner)
+        @program.record_farther_copy(cloned) if hides_nearer?(match.definition, subtype)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end
     Matches.new(copied, full.cover_all?)
+  end
+
+  # Whether a copy of *far* on *subtype* would be found before a def that a class nearer to it wrote for some of the same arguments.
+  private def hides_nearer?(far : Def, subtype : Type) : Bool
+    writer = @program.written_owner(far)
+    return false if writer.nil?
+    declared_arm_levels(subtype, far.name, ArmWalk::Parents).each do |level|
+      next if level.object_id == subtype.object_id
+      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
+      return false if declaring.object_id == writer.object_id
+      next unless declaring.is_a?(ModuleType)
+      written = MethodLookup.own_defs(declaring.as(ModuleType), far.name)
+      return true if written && written.any? { |near| !near.abstract && !@program.inherited_copy?(near) && takes_same?(near, far) }
+    end
+    false
+  end
+
+  # Whether some call is taken by both defs: false only where what a parameter of each says has no value in common.
+  private def takes_same?(near : Def, far : Def) : Bool
+    return false unless CallMatch.yields?(near) == CallMatch.yields?(far)
+    near_least, near_most = min_max_args_sizes(near)
+    far_least, far_most = min_max_args_sizes(far)
+    return false if near_least > far_most || far_least > near_most
+    return true if near.splat_index || far.splat_index
+    near.args.each_with_index do |arg, index|
+      break if index >= far.args.size
+      one = written_type(arg.restriction, near)
+      other = written_type(far.args[index].restriction, far)
+      return false if one && other && apart?(one, other)
+    end
+    true
+  end
+
+  # What a parameter of *definition* says, nil where it says nothing or names what a call binds.
+  private def written_type(restriction : ASTNode?, definition : Def) : Type?
+    return nil if restriction.nil?
+    imports = @program.current_imports
+    import_defs = @program.current_import_defs
+    enter_file_scope(definition, true)
+    found = TypeLookup.new(type_node_system(@program).instances).lookup(@program.written_owner(definition) || @current_type, restriction)
+    @program.current_imports = imports
+    @program.current_import_defs = import_defs
+    found.is_a?(LookupError) ? nil : found.as(Type)
+  end
+
+  # Whether no value is of both types, as far as the types tell: a class may include any module.
+  private def apart?(one : Type, other : Type) : Bool
+    return one.union_types.all? { |member| apart?(member, other) } if one.is_a?(UnionType)
+    return other.union_types.all? { |member| apart?(one, member) } if other.is_a?(UnionType)
+    return false if one.module? || other.module?
+    ts = type_node_system(@program)
+    ArgRestriction.restrict_type(ts, one, other).nil? && ArgRestriction.restrict_type(ts, other, one).nil?
   end
 
   # The def of the same parameters as the one of *matches* at *index* that a class nearer to *subtype* wrote.
@@ -17193,12 +17269,18 @@ pub class MainVisitor < TypeNodeHost
     signature
   end
 
+  # Whether every def that yields to the block was typed with it as it is now. One that keeps it has a body of its own (part_block).
+  private def block_settled?(targets : Array(DispatchTarget), signatures : Array(Array(String)), final : Array(String)) : Bool
+    targets.each_with_index { |target, index| return false if !target.definition.uses_block_arg? && signatures[index] != final }
+    true
+  end
+
   def settle_dispatch_block(node : Call, arms : Array(Match), targets : Array(DispatchTarget), results : Array(Type), arguments : Array(Array(ASTNode)), signatures : Array(Array(String))) : Bool
     block = node.block.as(Block)
-    return true if targets.any? { |target| target.definition.uses_block_arg? || target.definition.body.is_a?(Primitive) }
+    return true if targets.any? { |target| target.definition.body.is_a?(Primitive) } || targets.all? { |target| target.definition.uses_block_arg? }
     final = dispatch_block_signature(block)
     passes = 0
-    while signatures.any? { |signature| signature != final }
+    until block_settled?(targets, signatures, final)
       passes += 1
       if passes > 10
         @matched_call_args.delete(node)
@@ -17208,6 +17290,10 @@ pub class MainVisitor < TypeNodeHost
       i = 0
       while i < targets.size
         target = targets[i]
+        if target.definition.uses_block_arg?
+          i += 1
+          next
+        end
         owner = target.receiver
         if node.obj.nil?
           if declared_owner = @program.def_owner(target.definition)
@@ -17247,6 +17333,7 @@ pub class MainVisitor < TypeNodeHost
 
     if blk = node.block
       start_breaks(blk)
+      part_block(blk, arms)
     end
     caller = caller_scope
     i = 0

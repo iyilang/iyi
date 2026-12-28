@@ -1,5 +1,5 @@
 module app/guards
 
-import app/guard::{Line, guarded}
+import app/guard::{Line, Words, digest, guarded, own?}
 
-puts guarded(Line.new)
+puts guarded(Line.new), Words.new("a", 2).told, digest("a"), own?

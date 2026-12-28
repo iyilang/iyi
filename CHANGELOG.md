@@ -17,6 +17,12 @@
   and without, in the self-hosted compiler.** `Lazy.new { 1 }` beside
   `Lazy(Int32).new { 2 }`, `def initialize(&@made : -> T)`, was refused: "a fault
   of its own ... incompatible arity".
+- **A call that reaches a method that keeps its block and one that yields to it
+  gives both the block's value, in the self-hosted compiler.** With `def
+  visit(&seen : Int32 -> R)` in a class, `def visit(& : Int32 -> R)` in a class
+  below it and one call on either, the yield read what the other method's
+  parameter says: the program died, or printed nil or a number out of memory. A
+  `next` in such a block was refused: "a fault of its own".
 - **A block a method keeps gives any class of its value's hierarchy, in the
   self-hosted compiler.** With `def hold(&b : -> U) : Proc(U) forall U`, a proc
   from `hold { last }` could answer with the base class's method where `last`
@@ -33,8 +39,18 @@
 - **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
   `super`, where a class below runs it too, in the self-hosted compiler.** An
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
-  Nor can it where a class above writes one of the method's overloads again and
-  a class below is given both: `--use-iyimod` ran the farther one.
+  Nor can it where a class above writes one of the method's overloads again, or
+  one that takes some of the same arguments, and a class below is given the
+  farther one: `--use-iyimod` ran that one.
+- **More programs build with `--use-iyimod`, in the self-hosted compiler.** A
+  lib whose functions a `{% if %}` writes, a field named by a word of the
+  language (`def initialize(@using : String)`), and a call of `std/digest` or
+  `std/password` in a `Mutex`'s block were refused when their modules were read
+  back.
+- **An operator keeps its operands in a method read from its module's artifact,
+  in the self-hosted compiler.** With `--use-iyimod`, `box.on?.!.to_s` was read as
+  `!(box.on?.to_s)` and printed "false" for "true"; `until n >= 3`, `tally += n <
+  3` and `n.<(3).to_s` were refused: "undefined method '>=' for Bool".
 - **A method that takes a block and never yields to it itself keeps its block in
   a module's artifact, in the self-hosted compiler.** Where such a method called
   `super { ... }`, a build with `--use-iyimod` ran the one above it instead.

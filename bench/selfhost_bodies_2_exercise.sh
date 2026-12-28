@@ -483,7 +483,7 @@ captured_wildcard_at_expected() {
 captured_wildcard_at_expected || status=1
 body_prove prove_mutation "captured wildcard block has its hosted NoReturn type" "$MAIN_VISITOR" \
   "                    # wildcard; with no output written it returns nil (force_nil, call.cr:1420).
-                    set_type(blk, @program.no_return_type)" \
+                    type_kept_block(blk, @program.no_return_type)" \
   "                    # wildcard; with no output written it returns nil (force_nil, call.cr:1420).
                     nil" -- captured_wildcard_at_expected || status=1
 generic_rebuild_at_floor() {

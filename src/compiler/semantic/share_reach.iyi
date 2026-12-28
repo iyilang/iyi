@@ -646,7 +646,11 @@ pub class ShareReach
     # The places of one file hold one string, and most questions are of the file asked about last.
     return @last_std if (last = @last_file) && last.object_id == file.object_id
     known = @std_files[file]?
-    known = @std_files[file] = std_dir?(File.dirname(File.expand_path(file))) if known.nil?
+    if known.nil?
+      # A module read from its artifact is where its source is.
+      source = @visitor.program.artifact_sources[file]? || file
+      known = @std_files[file] = std_dir?(File.dirname(File.expand_path(source)))
+    end
     @last_file = file
     @last_std = known
     known

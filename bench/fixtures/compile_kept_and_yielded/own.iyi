@@ -1,0 +1,99 @@
+# A block two defs share, one that keeps it and one that yields to it, has a jump, a loop and a closure of its own in each. The shipped
+# compiler gives none of these programs: its `next` leaves the program, or it stops.
+class Tree
+  def visit(&seen : Int32 -> R) : String forall R
+    "tree #{seen.call(1)} #{seen.call(2)}"
+  end
+end
+
+class Leaf < Tree
+  def visit(& : Int32 -> R) : String forall R
+    "leaf #{yield 2} #{yield 1}"
+  end
+end
+
+class Twig < Tree
+  def visit(&) : String
+    "twig #{yield 3}"
+  end
+end
+
+trees = [Tree.new, Leaf.new, Twig.new]
+trees.each { |tree| puts tree.visit { |at| next at if at == 2; at + 10 } }
+
+# What the block writes is the program's, whoever runs it.
+sum = 5
+seen = [] of String
+[Twig.new, Leaf.new, Tree.new].each do |tree|
+  puts(tree.visit do |at|
+    sum += at
+    next "much" if sum > 11
+    [at].each { |z| next if z > 5; seen << "#{z}#{sum}" }
+    later = -> { at * sum }
+    later.call
+  end)
+end
+puts sum, seen.inspect
+
+# Jumps of a block and a loop inside it, from a def.
+def rows(tree : Tree) : String
+  tree.visit do |at|
+    row = [1, 2, 3].map { |z| next 0 if z == at; z * at }
+    while row.size > 2
+      row.shift
+      next if row.size == 5
+    end
+    case at
+    when 1 then next row
+    else        row.map(&.to_s)
+    end
+  end
+end
+
+trees.each { |tree| puts rows(tree) }
+
+# A tuple taken apart, of other types in each.
+class Pair
+  def give(&seen : {Int32 | String, Int32} -> R) : String forall R
+    seen.call({"s", 1}).inspect + seen.call({7, 1}).inspect
+  end
+end
+
+class Near < Pair
+  def give(&) : String
+    (yield({1, 2})).inspect
+  end
+end
+
+class Far < Pair
+  def give(&) : String
+    (yield({"u", 2.5})).inspect
+  end
+end
+
+[Pair.new, Near.new, Far.new].each { |pair| puts pair.give { |x, y| {x, y} } }
+[Far.new, Near.new, Pair.new].each { |pair| puts pair.give { |x, y| next x if y == 2; x.is_a?(Int32) ? x + 1 : x.size } }
+
+# The def that keeps is met alone first, the other in a later turn of the loop.
+class Cup
+  def fill(&seen : Int32 -> Int32) : Int32
+    seen.call(1)
+  end
+end
+
+class Mug < Cup
+  def fill(& : Int32 -> Int32) : Int32
+    yield 2
+  end
+end
+
+cup = Cup.new
+turn = 0
+total = 0
+while turn < 4
+  total += cup.fill { |at| was = turn; next was if at > 5; at + was }
+  cup = turn.odd? ? Cup.new : Mug.new
+  turn += 1
+end
+puts total
+puts [Cup.new, Mug.new].map { |one| one.fill { |at| [Cup.new, Mug.new].map { |two| two.fill { |z| next z * 100 if at == 2; z + at } }.sum } }.inspect

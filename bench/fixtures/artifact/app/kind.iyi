@@ -10,7 +10,6 @@ pub class Shape
   def to_s : String
     "own #{@sides}"
   end
-
 end
 
 # A def that asks for `@type` is copied for each class below that a call reaches.

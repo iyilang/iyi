@@ -10087,8 +10087,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
     decl_path_crash_mutation_check pipeline_decl_path_ancestors 'BUG: pending generic include is missing from Twice' || status=1
   prove_mutation "an instance of a generic a type includes again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)' \
-    '    repeated = false && node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)' -- \
+    '    repeated = @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names) if node.name.is_a?(Generic) && @program.merge_hook.nil?' \
+    '    repeated = nil' -- \
     closure_run_refusal_check pipeline_decl_path_ancestors || status=1
   prove_mutation "a generic superclass's argument is looked up in the subclass when its instance is made" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        args = node.type_vars.map { |arg| remove_alias_if_simple(parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node))) }' \
@@ -10177,8 +10177,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      nil' -- \
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
   prove_mutation "a generic instance a generic module includes twice is included twice" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?' \
-    '    repeated = false && node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?' -- \
+    '    repeated = @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names) if node.name.is_a?(Generic) && @program.merge_hook.nil?' \
+    '    repeated = nil' -- \
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
   prove_mutation "a generic instance's types are not found among the ancestors of a body" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \

@@ -35,6 +35,9 @@
   self-hosted compiler.** In `last = nil; list.map { |x| was = last; last = x; -> {
   was } }` the proc kept the type `was` has in the first turn: it answered nil in
   every turn, and the program could die where the types were text and number.
+- **A block may hand on what its last turn left in a variable, in the self-hosted
+  compiler.** `last = nil; list.map { |item| was = last; last = item; {was, item} }`
+  was refused: "expected block to return Tuple(Nil, Int32)".
 - **A block that only leaves is taken whatever its method wants of a block, in
   the self-hosted compiler.** `[1].reduce(0) { |sum, x| break sum }` was refused
   with "expected block to return Int32, not NoReturn".

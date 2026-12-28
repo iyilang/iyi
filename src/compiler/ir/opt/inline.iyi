@@ -387,7 +387,13 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
     k = k + 1
   end
   return false unless budget.callee_allowed(callee)
-  return false if callee == fn || (graph.same_component?(fn, callee) && !only_calls?(fn))
+  return false if callee == fn
+  only_site = callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1
+  # Of functions that lead back to each other one is copied into the other where that is its only caller, `initialize` into a `new` it
+  # calls itself: it is gone then, and every turn makes one call for two.
+  if graph.same_component?(fn, callee) && !only_calls?(fn)
+    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round
+  end
   # A recursive callee may be copied once into an outside caller, in round 0 only.
   return false if budget.round > 0 && graph.recursive?(callee)
   always = source_mandated?(callee, call)
@@ -398,7 +404,6 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   cost = budget.callee_cost(callee) - budget.settled_by(callee, call)
   match_helper = callee.name.includes?("~match<")
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)
-  only_site = callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1
   # A call inside a loop runs more often than the function around it, so a callee a little over the usual size is
   # still worth its copy there.
   unless match_helper || cost <= 40 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit

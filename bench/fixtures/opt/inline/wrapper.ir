@@ -1660,3 +1660,10 @@ entry:
   %r = call i32 (i32) @leads_back(i32 %y)
   ret i32 %r
 }
+; A second caller: it is the taking function's making one call alone that lets it be copied there, not its being the only one.
+define external i32 @takes_it_too(i32 %x) {
+entry:
+  %y = add i32 %x, 2
+  %r = call i32 (i32) @leads_back(i32 %y)
+  ret i32 %r
+}

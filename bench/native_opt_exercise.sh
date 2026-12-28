@@ -390,6 +390,7 @@ for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; 
 fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
 fixture_check inline settled_argument changed
+fixture_check inline only_caller changed
 fixture_check inline settled_argument_keep keep
 fixture_check inline cold_site changed
 for name in straight_site_midsize_keep loop_site_large_keep; do fixture_check inline "$name" keep; done
@@ -2213,8 +2214,8 @@ prove_mutation 'IL5: a function that makes two calls takes both callees' src/com
   -- mutation_check IL5 inline wrapper || fail 'IL5 was not caught'
 mutation_result IL5
 prove_mutation 'IL6: a function that makes one call keeps it when the callee leads back' src/compiler/ir/opt/inline.iyi \
-  '(graph.same_component?(fn, callee) && !only_calls?(fn))' \
-  'graph.same_component?(fn, callee)' \
+  '  if graph.same_component?(fn, callee) && !only_calls?(fn)' \
+  '  if graph.same_component?(fn, callee)' \
   -- mutation_check IL6 inline wrapper || fail 'IL6 was not caught'
 mutation_result IL6
 prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
@@ -2504,10 +2505,15 @@ prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/
   -- mutation_check R1S release budget_cold_init inline || fail 'R1S was not caught'
 mutation_result R1S
 prove_mutation 'R1A: no inlining between members of one group' src/compiler/ir/opt/inline.iyi \
-  '  return false if callee == fn || (graph.same_component?(fn, callee) && !only_calls?(fn))' \
-  '  return false if callee == fn # mutation R1A: members of one group inline each other' \
+  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless budget.callee_cost(callee) <= 120 # only-caller-round' \
   -- mutation_check R1A inline recursive_outside || fail 'R1A was not caught'
 mutation_result R1A
+prove_mutation 'R1O: the only caller of a function that leads back to it calls it' src/compiler/ir/opt/inline.iyi \
+  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false # only-caller-round' \
+  -- mutation_check R1O inline only_caller || fail 'R1O was not caught'
+mutation_result R1O
 prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/opt/callgraph.iyi \
   '              @edges[k] << to unless is_cold' \
   '              @edges[k] << to # mutation R1C: raise-path calls form groups' \

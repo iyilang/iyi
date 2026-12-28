@@ -361,7 +361,7 @@ src/compiler/semantic/call_nodes.iyi 4
 src/compiler/semantic/cleanup.iyi 7
 src/compiler/semantic/closured_hints.iyi 99
 # file shrank: the file holds 155 declarations and every one agrees; this row was 160 while the file held more
-src/compiler/semantic/closures.iyi 222
+src/compiler/semantic/closures.iyi 223
 src/compiler/semantic/constant_cycles.iyi 23
 src/compiler/semantic/cover.iyi 21
 src/compiler/semantic/default_arguments.iyi 18

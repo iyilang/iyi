@@ -345,7 +345,7 @@ src/compiler/native/link/pkg_config.iyi 4
 src/compiler/native/link/wasi_link.iyi 12
 src/compiler/native/lower.iyi 47
 src/compiler/native/mir.iyi 367
-src/compiler/native/mir.iyi@darwin 336
+src/compiler/native/mir.iyi@darwin 383
 src/compiler/native/mir.iyi@linux 383
 src/compiler/native/mir.iyi@windows 383
 src/compiler/native/mir_clean.iyi 6

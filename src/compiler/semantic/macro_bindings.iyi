@@ -36,7 +36,7 @@ pub class MacroBindings
     # `nilable?` ask.
     facts = MacroTypeKeys.keyed(owner, MacroTypeFacts.new)
     MacroTypeLinks.add(owner, facts)
-    facts.type_var_lookup = -> { MacroBindings.type_var_nodes(owner) }
+    facts.type_var_lookup = -> : Array(MacroMemberNode)? { MacroBindings.type_var_nodes(owner) }
     if owner.is_a?(GenericClassType) || owner.is_a?(GenericModuleType)
       facts.bare_name = owner.full_name
     end
@@ -342,7 +342,7 @@ pub class MacroBindings
     # What a macro reads of the type besides its name (`T.class`, `T.superclass`, `T.has_method?`), as of a type named in a
     # path.
     facts = MacroTypeLinks.named(owner, result.facts.as(MacroTypeFacts))
-    facts.type_var_lookup = -> { type_var_nodes(owner) }
+    facts.type_var_lookup = -> : Array(MacroMemberNode)? { type_var_nodes(owner) }
     facts.instance_vars_lookup = fields_lookup(owner)
     if type.virtual?
       MacroTypeLinks.virtual(owner, facts)

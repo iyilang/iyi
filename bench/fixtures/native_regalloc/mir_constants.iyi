@@ -148,7 +148,7 @@ while k < 7
   k = k + 1
 end
 asm_inst = MInst.new(MOp::InlineAsm.value.to_i32)
-asm_inst.asm = AsmBody.new("nop", 0, 7, Hash(String, Int32).new, true)
+asm_inst.asm = AsmBody.new("nop", 0, 7, Hash(String, Int32).new, true, [] of String, [] of Int32)
 seven.each do |v|
   asm_inst.uses << Operand.new(OperandKind::Virtual, v)
 end

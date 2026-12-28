@@ -27,7 +27,7 @@ def constrained_merge(amd64 : Bool, atomic : Bool) : Int32
   if atomic
     constrained.uses << Operand.new(OperandKind::Physical, 0)
   else
-    constrained.asm = AsmBody.new("", 1, 1, Hash(String, Int32).new, false)
+    constrained.asm = AsmBody.new("", 1, 1, Hash(String, Int32).new, false, [] of String, [] of Int32)
   end
   block.insts << constrained
   reinit = MInst.new(amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32)

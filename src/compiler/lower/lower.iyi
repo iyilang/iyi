@@ -73,7 +73,7 @@ import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/top_level::{Type, NilType, MetaclassType, UnionType, TopLevelVisitor}
 import compiler/semantic/top_level::{LibType, VoidType}
 import compiler/lower/const::{assigned_const, clean_fun_consts, codegen_path, codegen_path_assign, codegen_pointerof_const, initialize_program_constants, path_const, literal_of_type, unsettle_fun_consts}
-import compiler/lower/class_var::{class_body_leave, type_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
+import compiler/lower/class_var::{class_body_leave, impl_body_enter, type_body_enter, codegen_class_var_read, codegen_class_var_assign, codegen_pointerof_class_var, codegen_type_declaration_class_var, in_class_body?, store_class_var}
 import compiler/lower/instance_var::{instance_var_type, read_instance_var, self_argument}
 import compiler/lower/instance_var::{codegen_instance_var_read, codegen_pointerof_instance_var, store_instance_var}
 import compiler/syntax/ast::{FunDef}
@@ -1077,9 +1077,7 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
     wants = low.needs_value
     low.needs_value = false
     # A statement in the body stands in the type the impl is for.
-    target = node.as(ImplDef).target
-    target = target.as(Generic).name if target.is_a?(Generic)
-    entered = target.is_a?(Path) && type_body_enter(low, target.as(Path))
+    entered = impl_body_enter(low, node.as(ImplDef))
     codegen_node(low, node.as(ImplDef).body)
     class_body_leave(low, entered)
     low.needs_value = wants

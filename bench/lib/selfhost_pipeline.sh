@@ -2311,7 +2311,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   # `Array(String | Nil)` on the same fixture.
   prove_mutation "a captured block is never refreshed when a variable it captured widened" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'    return unless typed_in_passes?\n    if b = block' \
+    $'    return unless typed_in_passes? || @speculation.const_typing > 0\n    if b = block' \
     $'    return\n    if b = block' -- \
     closure_run_mutation_check pipeline_closure_capture_indirect || status=1
   prove_mutation "a captured block typed again keeps its first function literal" \

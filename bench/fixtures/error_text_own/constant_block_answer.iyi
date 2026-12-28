@@ -1,0 +1,7 @@
+def wide(n : Int32) : Int32 | Nil
+  -> { LIST.size }
+  nil
+end
+
+LIST = [1, 2].map { |i| wide(i) }
+puts typeof(LIST)

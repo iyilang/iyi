@@ -1,0 +1,13 @@
+module app/marks
+
+import app/marked::*
+
+class Mine
+end
+
+impl Marked for Mine
+end
+
+puts Card.new.mark, Card.new.mark, Side::Left.mark, Side::Right.mark, Mine.new.mark
+puts Side::Left.sides, Side::Right.sides
+Side::Left.each_side { |side| puts side }

@@ -5468,7 +5468,8 @@ jobs:
           echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "IYI_CACHE_DIR=$RUNNER_TEMP/iyi-cache" >> "$GITHUB_ENV"
           . bench/lib/tripwire.sh
-          TRIPWIRE_TOOLS="crystal shards llvm-config opt llc ld.lld ld64.lld"
+          # Not ld.lld: 0.22.0, the seed, links with lld where that name is on the PATH.
+          TRIPWIRE_TOOLS="crystal shards llvm-config opt llc ld64.lld"
           tripwire_setup "$RUNNER_TEMP/deny" "$RUNNER_TEMP/asked"
           PATH="$TRIPWIRE_PATH:$PATH" make iyi-tarball threads=4
           if tripwire_fired "$RUNNER_TEMP/asked"; then cat "$RUNNER_TEMP/asked"; exit 1; fi

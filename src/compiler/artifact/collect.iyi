@@ -13,10 +13,27 @@ import compiler/semantic/definition_typing::{WITNESS_PREFIX}
 import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
-import compiler/syntax/ast::{Annotation, ASTNode, Def, Macro, NilLiteral, Path, Primitive, Visibility}
+import compiler/syntax/ast::{Annotation, ASTNode, Def, Macro, MacroLiteral, NilLiteral, Path, Primitive, Visibility}
+import compiler/syntax/visitor::{Visitor}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType}
 import std/text
+
+# Whether macro code writes `super` or `previous_def` (ModuleCollector#check_copy).
+class HandOnFinder < Visitor
+  getter found : Bool = false
+
+  def initialize
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    if node.is_a?(MacroLiteral) && !@found
+      text = node.as(MacroLiteral).value
+      @found = text.includes?("super") || text.includes?("previous_def")
+    end
+    !@found
+  end
+end
 
 pub class ModuleCollector
   # The bodies the consumer compiles, by IyiMod.mono_body_key.
@@ -91,7 +108,7 @@ pub class ModuleCollector
     index = 0
     meta.defs.each_value do |defs|
       defs.each do |item|
-        next if compiler_made?(item) || copied?(item) || item.body.is_a?(Primitive)
+        next if compiler_made?(item) || class_object_copy?(meta, unit, item) || item.body.is_a?(Primitive)
         index = hold_class_function(item, index)
       end
     end
@@ -181,7 +198,7 @@ pub class ModuleCollector
         side.as(ModuleType).defs.each_value do |defs|
           defs.each do |item|
             next unless written_here?(item.location)
-            next if copied?(item)
+            next if class_object_copy?(side, holder, item)
             next if from_impl?(item) || item.name == "new" && @program.generated_new?(item) || @program.typing_new?(item) || item.abstract
             next if item.macro_def && !named_here
             primitive = item.body.is_a?(Primitive)
@@ -402,7 +419,7 @@ pub class ModuleCollector
     return unless side.is_a?(ModuleType)
     side.as(ModuleType).defs.each_value do |defs|
       defs.each do |item|
-        next if from_impl?(item) || compiler_made?(item) || copied?(item)
+        next if from_impl?(item) || compiler_made?(item) || class_object_copy?(side, type, item)
         signature = surface_of(item)
         methods << signature
         record_body(container, signature, item, travels || @travel.travels?(side.as(ModuleType), item))
@@ -420,7 +437,7 @@ pub class ModuleCollector
       side.as(ModuleType).defs.each_value do |defs|
         defs.each do |item|
           # What a trait requires is part of it.
-          next if compiler_made?(item) || copied?(item) || (item.abstract && !type.is_a?(TraitType))
+          next if compiler_made?(item) || class_object_copy?(side, type, item) || (item.abstract && !type.is_a?(TraitType))
           signature = IyiMod.signature(item)
           signatures << signature
           record_body(container, signature, item, travels || (stencilled && own) || @travel.travels?(side.as(ModuleType), item))
@@ -438,13 +455,21 @@ pub class ModuleCollector
     @program.enum_questions.includes?(item.object_id)
   end
 
-  # Whether *item* is a copy the compiler gave a type of a def it inherits, whose macro asks for `@type` (SemanticProgram
-  # #record_inherited_copy). A build from the artifact copies it again where a call needs it. Written down it would be a def of
-  # the type's own: `super` in it would find the one it was copied from, and what the class object was given of every object's
-  # defs would stand, without its `self.`, as the objects'. The hosted compiler does write it, and links the machine code it
-  # made of it: what only declares says the same.
-  private def copied?(item : Def) : Bool
-    !@held.nil? && @program.inherited_copy?(item)
+  # Whether *item*, on *side* of *type*, is a copy the class object was given of a def every object has (`puts typeof(shape)`
+  # calls Object#to_s, which reads `@type`: SemanticProgram#record_inherited_copy). Written down without a `self.` it would be a
+  # def of the type's objects, and hide the one they inherit.
+  private def class_object_copy?(side : Type, type : Type, item : Def) : Bool
+    side.object_id != type.object_id && item.receiver.nil? && @program.inherited_copy?(item)
+  end
+
+  # Refuses *item*, a copy the compiler gave *owner* of a def it inherits, where it goes on to `super` or `previous_def`: a copy
+  # read back is a def of the type's own, and would go on from there, to the def it is of.
+  private def check_copy(owner : String, item : Def) : Nil
+    finder = HandOnFinder.new
+    item.body.accept(finder)
+    if finder.found || item.calls_super? || item.calls_previous_def?
+      raise_at item, "`#{item.name}` calls the def above it and asks a macro for `@type`, and a call through a class above it reaches it for `#{owner}`: an artifact cannot hold that. Write `#{item.name}` in that class too, or build without `--emit-iyimod`"
+    end
   end
 
   private def primitive_written?(item : Def) : Bool
@@ -472,6 +497,7 @@ pub class ModuleCollector
     held = @held
     return if !travels && (held.nil? || item.body.is_a?(Primitive))
     key = IyiMod.mono_body_key(container, signature)
+    check_copy(container, item) if held && @program.inherited_copy?(item)
     hold_previous(key, item) if held && asks_previous?(item)
     text = TravellingText.of(item.body)
     if travels

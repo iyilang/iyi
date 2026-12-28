@@ -555,22 +555,6 @@ pub class LeafCallFinder < Visitor
   end
 end
 
-# Whether macro code writes `super` or `previous_def` (MainVisitor#hands_on?).
-class HandOnFinder < Visitor
-  getter found : Bool = false
-
-  def initialize
-  end
-
-  def visit_any(node : ASTNode) : Bool
-    if node.is_a?(MacroLiteral) && !@found
-      text = node.as(MacroLiteral).value
-      @found = text.includes?("super") || text.includes?("previous_def")
-    end
-    !@found
-  end
-end
-
 # Types and call bindings from a speculative body must not survive a re-visit.
 pub class RecursiveClear < Visitor
   def initialize(@visitor : MainVisitor)
@@ -1989,8 +1973,6 @@ pub class MainVisitor < TypeNodeHost
   # What was found to expand without end, in code that runs and in code that may not (unsettled_code?).
   property endless_blocks : EndlessBlocks
   property endless_blocks_aside : EndlessBlocks
-  # For each def asked (hands_on?), by node id, whether macro code in it writes `super` or `previous_def`.
-  property macro_hand_ons : Hash(UInt64, Bool)
   # Hosted Program#splat_expansions: for each written def with a splat (by object id), the type of the last argument of
   # each of its calls being typed, innermost last. Shared with a fun body's visitor.
   property splat_expansions : Hash(UInt64, Array(Type))
@@ -2340,7 +2322,6 @@ pub class MainVisitor < TypeNodeHost
     @block_nests = outer ? outer.block_nests : Hash(UInt64, Int32).new
     @endless_blocks = outer ? outer.endless_blocks : EndlessBlocks.new
     @endless_blocks_aside = outer ? outer.endless_blocks_aside : EndlessBlocks.new
-    @macro_hand_ons = outer ? outer.macro_hand_ons : Hash(UInt64, Bool).new
     @splat_expansions = outer ? outer.splat_expansions : Hash(UInt64, Array(Type)).new
     @inert_ledger = outer ? outer.inert_ledger : InertLedger.new
     @pending_casts = outer ? outer.pending_casts : Hash(UInt64, Cast).new
@@ -10057,7 +10038,8 @@ pub class MainVisitor < TypeNodeHost
                   if free_names = cd.free_vars
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
-                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.written_owner(cd), @scope)
+                      leaves = bt.is_a?(NoReturnType) && !FreeBindings.unbound?(out_node, free_names, bound)
+                      unless leaves || FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.written_owner(cd), @scope)
                         return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")
                       end
                       @def_free_types[cd] = bound
@@ -10065,7 +10047,7 @@ pub class MainVisitor < TypeNodeHost
                   end
                   expected_ret = lookup_under(out_node, scope_self)
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
-                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)
+                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.is_a?(NoReturnType) || bt.subtype_of?(expected_ret)
                     return refuse_yielding_call(node, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
                   end
                 end
@@ -10136,7 +10118,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if restriction.is_a?(ProcNotation)
     if (bt = type_of?(blk)) && (written = notation.output)
       output = lookup_def_return(written, rec_type, target_def)
-      unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
+      unless output.nil_type? || output.is_a?(VoidType) || bt.is_a?(NoReturnType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{told_output(written, output)}, not #{bt.to_s}")
       end
     end
@@ -14542,7 +14524,9 @@ pub class MainVisitor < TypeNodeHost
       return @speculation.blanks == blanks
     end
     note_output(blk, block_type)
-    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
+    # A block that only leaves (`{ |a| break a }`) answers nothing that a bound output could refuse.
+    leaves = block_type.is_a?(NoReturnType) && !FreeBindings.unbound?(output, free, output_bound)
+    unless leaves || FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.to_s}")
       return false
     end
@@ -14555,7 +14539,7 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     expected = lookup_def_return(output, rec_type, target_def)
-    unless expected.nil_type? || expected.is_a?(VoidType) || block_type.subtype_of?(expected)
+    unless expected.nil_type? || expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)
       refuse(anchor, "expected block to return #{told_output(output, expected)}, not #{block_type.to_s}")
       return false
     end
@@ -16870,7 +16854,7 @@ pub class MainVisitor < TypeNodeHost
     covered = Hash(String, Bool).new
     groups = [] of Array(Match)
     copies = [] of {ModuleType, Def}
-    copies_macro_defs = base_matches.matches.any? { |match| asks_type?(match.definition, lookup_base) }
+    copies_macro_defs = base_matches.matches.any? { |match| match.definition.macro_def }
     # A subtype that does not declare the name answers nothing (declared_arm_levels), and with the base's answer whole nothing
     # else is asked of it. A call on types not analysed is refused, and a `new` is made of the initializers.
     speakers : Array(Type)? = nil
@@ -16990,50 +16974,6 @@ pub class MainVisitor < TypeNodeHost
     "undefined method 'new' for #{receiver.metaclass.to_s}"
   end
 
-  # Whether what *definition* answers for a value of *type* depends on the value's own class, though no call in it is
-  # dispatched: its macro code asks for `@type`, or it hands on to such a def by `super` or `previous_def`. Hosted looks at the
-  # def alone, so a `super` typed for a hierarchy reads the hierarchy's class as `@type`, whichever object it has.
-  private def asks_type?(definition : Def, type : Type) : Bool
-    current : Def? = definition
-    while written = current
-      return true if written.macro_def
-      return false unless hands_on?(written)
-      return true if inherits_macro_def?(type, written.name)
-      current = written.previous
-    end
-    false
-  end
-
-  # Whether *definition* calls `super` or `previous_def`, in what its macro code writes too.
-  private def hands_on?(definition : Def) : Bool
-    return true if definition.calls_super? || definition.calls_previous_def?
-    known = @macro_hand_ons[definition.node_id]?
-    return known unless known.nil?
-    finder = HandOnFinder.new
-    definition.body.accept(finder)
-    @macro_hand_ons[definition.node_id] = finder.found
-  end
-
-  # Whether an ancestor of *type* has a def *name* that asks for `@type`.
-  private def inherits_macro_def?(type : Type, name : String) : Bool
-    ancestors = [] of Type
-    super_ancestors(type, ancestors, type.is_a?(MetaclassType) ? TypeQueries.instance_type(type).devirtualize : nil)
-    ancestors.any? do |ancestor|
-      declaring = super_declaring(ancestor)
-      definitions = declaring ? declaring.defs[name]? : nil
-      !definitions.nil? && definitions.any? { |definition| macro_def_written?(definition) }
-    end
-  end
-
-  private def macro_def_written?(definition : Def) : Bool
-    current : Def? = definition
-    while written = current
-      return true if written.macro_def
-      current = written.previous
-    end
-    false
-  end
-
   # The arms of *node* on *subtype* through its parents, each def copied with the
   # subtype as its owner (hosted cloned_def.owner = subtype_lookup) and recorded
   # in *copies*, to be added once the virtual walk is done. A generic instance's
@@ -17042,7 +16982,7 @@ pub class MainVisitor < TypeNodeHost
   # subtype (hosted method_lookup.cr:534-541, 566).
   def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
     base_matches.matches.each do |match|
-      @self_restrictions[match.definition.node_id] = base if asks_type?(match.definition, subtype)
+      @self_restrictions[match.definition.node_id] = base if match.definition.macro_def
     end
     full = lookup_call_arms(subtype, owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, !first_pass)
     base_matches.matches.each { |match| @self_restrictions.delete(match.definition.node_id) }
@@ -17056,7 +16996,10 @@ pub class MainVisitor < TypeNodeHost
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
-        copies << {change_owner.as(ModuleType), cloned}
+        # The full lookup of a class object goes on above a def that takes some of a union, and finds the one it is written over
+        # too: the nearest is the type's own.
+        holder = change_owner.as(ModuleType)
+        copies << {holder, cloned} unless copies.any? { |copy| copy[0].object_id == holder.object_id && copy[1].name == cloned.name && holder.same_def_signature?(copy[1], cloned) }
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end
@@ -18020,9 +17963,7 @@ pub class MainVisitor < TypeNodeHost
     current = @current_def unless @literal_def
     current = current.origin || current unless current.nil? || @literal_def
     return refuse_call(node, "can't use 'super' outside method") if current.nil?
-    # A copy made for a class below (SemanticProgram#record_inherited_copy) goes on from where the def it is of is written.
-    # Hosted goes on from the class below, finds that def, and runs it a second time.
-    owner : Type? = @program.written_owner(current)
+    owner : Type? = @program.def_owner(current)
     if @literal_def
       owner = @super_owners[current]? || scope
       owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)

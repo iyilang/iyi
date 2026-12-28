@@ -219,15 +219,18 @@ marks_alone() {
 }
 if marks_alone "$PORT"; then echo "  and a type has the variables of the trait it takes"; else fail "a build from an artifact whose trait has class variables"; fi
 # kinds_alone TOOL: a def that asks for `@type` is copied for each class a call reaches, the class object of a hierarchy among
-# them. No copy is a def of the type's own there, and macro code that adds to a local is read as its module's is.
+# them. The artifact holds the copies, as `@type.methods` counts them from source. Macro code that adds to a local is read as its module's.
+# A copy that goes on to `super` has nothing to go on from there, and is refused.
 kinds_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/kinds" -o "$WORK/first" app/kinds.iyi) || return 1
-  printf 'App::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\nshape+App::Kind::Cube\nshape+App::Kind::Square\nfields\nsides=6;deep="d";\nshape+App::Kinds::Tile^\nshape+App::Kind::Slab^\n<a size again>\na name\nab\n' >"$WORK/kinds.told"
+  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\n' >"$WORK/kinds.told"
   "$WORK/first" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/kinds" -o "$WORK/second" app/kinds.iyi) || return 1
-  "$WORK/second" 2>&1 | diff "$WORK/kinds.told" -
+  "$WORK/second" 2>&1 | diff "$WORK/kinds.told" - || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/handed" -o "$WORK/first" app/hands.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "\`told\` calls the def above it and asks a macro for \`@type\`, and a call through a class above it reaches it for \`Saucer\`" "$WORK/refused"
 }
-if kinds_alone "$PORT"; then echo "  and a def copied for a class is none of its own"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
+if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
 (cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"
 # shares_alone TOOL: `@[Share]` in an artifact is what the producer found of the types it knew. The program that adds none to
 # them builds; one that adds an includer that counts, and one whose `impl` writes a field, are refused.
@@ -450,7 +453,7 @@ prove "a class method a hook makes again is the one there is" "$SOURCE/artifact/
   '      add_class_functions if add_taken_modules' '      add_taken_modules' \
   -- mixes_alone
 prove "a class method of a module's file stays behind" "$SOURCE/artifact/collect.iyi" \
-  '        next if compiler_made?(item) || copied?(item) || item.body.is_a?(Primitive)' '        next' \
+  '        next if compiler_made?(item) || class_object_copy?(meta, unit, item) || item.body.is_a?(Primitive)' '        next' \
   -- mixes_alone
 prove "the def a class method's previous_def calls stays behind" "$SOURCE/artifact/collect.iyi" \
   '    if asks_previous?(item) && (earlier = item.previous)' '    if false && (earlier = item.previous)' \
@@ -476,9 +479,13 @@ prove "the class variables of an enum stay behind" "$SOURCE/artifact/declaration
 prove "the macros of an enum stay behind" "$SOURCE/artifact/collect.iyi" \
   'class_vars_written_here(type), macros: macros_on(type, true),' 'class_vars_written_here(type),' \
   -- marks_again
-prove "a def copied for a class is written down as its own" "$SOURCE/artifact/collect.iyi" \
-  '    !@held.nil? && @program.inherited_copy?(item)' \
+prove "a def the class object was given is written down as the objects' own" "$SOURCE/artifact/collect.iyi" \
+  '    side.object_id != type.object_id && item.receiver.nil? && @program.inherited_copy?(item)' \
   '    false' \
+  -- kinds_again
+prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/collect.iyi" \
+  '    if finder.found || item.calls_super? || item.calls_previous_def?' \
+  '    if finder.found' \
   -- kinds_again
 prove "macro code read for what is Share knows no local but the parameters" "$SOURCE/semantic/share.iyi" \
   '    @locals << target.as(Var).name if target.is_a?(Var)' \

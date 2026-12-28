@@ -9,21 +9,25 @@
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,
   `ancestors`, `instance_vars` and `class?` in a `def self.` were the class
   object's own: `Reference.class` for `Reference`, and 0 variables.
-- **A program built from a module's artifact alone calls the methods it calls
-  from source, in the self-hosted compiler.** Where a method that asks a macro
-  for `@type` was reached through a class above, `--use-iyimod` ran it twice
-  over `super`, and an object printed its class's name for its own `to_s`.
+- **A class method runs the nearest class's overload for an argument that is a
+  union, in the self-hosted compiler.** Where the nearer one asks a macro for
+  `@type`, `book.class.add(page)` ran the overload it is written over.
+- **An object read from a module's artifact keeps its own `to_s`, in the
+  self-hosted compiler.** Where a function of the module printed `typeof(shape)`,
+  a program built with `--use-iyimod` alone printed the class's name for the
+  object too.
+- **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
+  `super`, where a class below runs it too, in the self-hosted compiler.** An
+  artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
 - **`--emit-iyimod` takes a method whose macro code adds to a local, in the
   self-hosted compiler.** `text += ...` inside a `{% for %}` stopped the build
   with "'+=' before definition of 'text'".
 - **A macro and a failed cast name `Array(Shape | Int32)` without a `+`, in the
   self-hosted compiler.** With a subclass of `Shape`, `{{ T.name }}`, the type of
   a field and "Cast from ... failed" said `Array(Shape+ | Int32)`.
-- **`super` runs a method once and knows the object it is for, in the
-  self-hosted compiler.** With `super + {{ @type.name }}` in `Plate#told` and
-  `class Saucer < Plate`, a call through a variable of a class above ran
-  `Plate#told` twice for a `Saucer`, as 0.22.0 does. And a method that only calls
-  `super` on such a one was told the class of the variable, not of the object.
+- **A block that only leaves is taken whatever its method wants of a block, in
+  the self-hosted compiler.** `[1].reduce(0) { |sum, x| break sum }` was refused
+  with "expected block to return Int32, not NoReturn".
 - **A generic class without an `initialize` is made in another file, whatever its
   fields' values name, in the self-hosted compiler.** `@pen : Pen = Pen.new` with
   an imported `Pen` was refused with "undefined constant Pen".

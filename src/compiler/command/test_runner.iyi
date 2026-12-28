@@ -241,7 +241,14 @@ pub class TestRunner
       receipts.drop(file) if receipts
       return TestVerdict.new(file, "does not build", "Error: #{refusal}\n", [] of TestCase)
     end
-    return run_one(executable, file, nil) if receipts.nil?
+    if receipts.nil?
+      verdict = run_one(executable, file, nil)
+      if verdict.is_a?(TestVerdict) && verdict.status != "pass"
+        root = macro_cache_root
+        TestReceipts.new(root, @options.timeout).drop(file) if root
+      end
+      return verdict
+    end
     stale = @options.cached ? receipts.stale(file) : "fresh run"
     if stale.nil?
       verdict = TestVerdict.new(file, "pass", "", [] of TestCase)

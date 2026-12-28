@@ -414,6 +414,7 @@ pub class CommandDriver
     tests that imported it unaffected.
 
     `--cached` reuses passing test results when code and observed inputs match.
+    `--no-cached` runs tests without reusing receipts.
     `--fresh` forces execution and records new receipts.
     `--explain` prints decision lines explaining hits and misses.
     `--shard K/N` runs shard K of N shards dealt round-robin.
@@ -1333,6 +1334,7 @@ pub class CommandDriver
     paths = [] of String
     affected = [] of String
     cached = false
+    no_cached = false
     fresh = false
     explain = false
     shard : String? = nil
@@ -1383,6 +1385,8 @@ pub class CommandDriver
         affected << value
       when option == "--cached"
         cached = true
+      when option == "--no-cached"
+        no_cached = true
       when option == "--fresh"
         fresh = true
       when option == "--explain"
@@ -1484,6 +1488,10 @@ pub class CommandDriver
       abort "cannot pass both --cached and --fresh", Exit::USAGE_ERROR
       return
     end
+    if no_cached && (cached || fresh || explain || shard)
+      abort "cannot pass --no-cached with receipt options", Exit::USAGE_ERROR
+      return
+    end
     @test_build_flags = build_flags
     @test_run = only
     @test_timeout = timeout
@@ -1515,6 +1523,13 @@ pub class CommandDriver
       abort "cannot pass both --chaos and #{receipts}", Exit::USAGE_ERROR
       return
     end
+    # JSON retains the named-case results of a full run, which receipts do not
+    # store. Other modes that change the run also keep their plain behavior.
+    {% unless flag?(:win32) %}
+      if !cached && !fresh && !no_cached && !as_json && !only && !@test_seed && !verbose && build_flags.empty? && !chaos && !explain && !shard
+        cached = true
+      end
+    {% end %}
     paths << "." if paths.empty?
 
     files = [] of String

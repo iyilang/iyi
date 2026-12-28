@@ -1,0 +1,58 @@
+module compiler/foundation/seen_ids
+
+# What a walk over a few types or defs has met, by object id. Most of these walks end after two or three steps, and a set is
+# four objects before it holds one id: the first FEW stand in the object itself, and a set takes them all over after that.
+pub class SeenIds
+  FEW = 6
+
+  @count : Int32 = 0
+  @first : UInt64 = 0_u64
+  @second : UInt64 = 0_u64
+  @third : UInt64 = 0_u64
+  @fourth : UInt64 = 0_u64
+  @fifth : UInt64 = 0_u64
+  @sixth : UInt64 = 0_u64
+  @many : Set(UInt64)? = nil
+
+  def includes?(id : UInt64) : Bool
+    if many = @many
+      return many.includes?(id)
+    end
+    count = @count
+    return false if count == 0
+    return true if @first == id
+    return false if count == 1
+    return true if @second == id || (count > 2 && @third == id)
+    return false if count <= 3
+    @fourth == id || (count > 4 && @fifth == id) || (count > 5 && @sixth == id)
+  end
+
+  # False when it was met before.
+  def add(id : UInt64) : Bool
+    return false if includes?(id)
+    if many = @many
+      many.add(id)
+      return true
+    end
+    case @count
+    when 0 then @first = id
+    when 1 then @second = id
+    when 2 then @third = id
+    when 3 then @fourth = id
+    when 4 then @fifth = id
+    when 5 then @sixth = id
+    else
+      many = Set(UInt64).new
+      many.add(@first)
+      many.add(@second)
+      many.add(@third)
+      many.add(@fourth)
+      many.add(@fifth)
+      many.add(@sixth)
+      many.add(id)
+      @many = many
+    end
+    @count += 1
+    true
+  end
+end

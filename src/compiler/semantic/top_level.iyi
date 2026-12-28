@@ -1,5 +1,6 @@
 module compiler/semantic/top_level
 
+import compiler/foundation/seen_ids::{SeenIds}
 import compiler/syntax/lexer::{Lexer}
 import compiler/artifact/iyimod::{Artifact, ReachRecord}
 import compiler/foundation/port_warnings::{PortWarnings}
@@ -120,6 +121,8 @@ pub abstract class Type
   @cached_full_epoch : UInt64 = 0_u64
   @cached_arg_name : String? = nil
   @cached_arg_epoch : UInt64 = 0_u64
+  @name_number : Int32 = 0
+  @name_number_epoch : UInt64 = 0_u64
   property visibility : Visibility
   property abstract : Bool
   property struct : Bool
@@ -169,6 +172,12 @@ pub abstract class Type
   # A tuple, named tuple, generic instance or union of them is what `generic_type_too_nested?` bounds.
   def generic_nest : Int32
     0
+  end
+
+  # The type is spelled another way from here on, and so is every one it is a part of.
+  protected def spelled_anew : Nil
+    TypeNameEpoch.changed
+    nil
   end
 
   # A rename can affect nested types too, so invalidate their cached names.
@@ -307,6 +316,15 @@ pub abstract class Type
     name
   end
 
+  # A number for the exact name in *program*, the same for every type of that name and of no other: what an instance key names
+  # the type by (KeyText).
+  def name_number(program : SemanticProgram) : Int32
+    return @name_number if @name_number > 0 && @name_number_epoch == TypeNameEpoch.current
+    @name_number = program.number_of_name(exact_name)
+    @name_number_epoch = TypeNameEpoch.current
+    @name_number
+  end
+
   # The same for the name as a type argument, where it differs from the full name.
   def remembered_arg_name : String?
     return nil unless @cached_arg_epoch == TypeNameEpoch.current
@@ -428,9 +446,10 @@ pub abstract class Type
 
   def ==(other : Type) : Bool
     return true if object_id == other.object_id
+    # Most questions are of two types of different names.
+    return false unless full_name == other.full_name
     # A type parameter is no class, module or alias of its name (hosted compares types by identity).
-    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)
-    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)
+    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType) && hierarchy_marks(false) == other.hierarchy_marks(false)
   end
 
   def type_desc : String
@@ -767,6 +786,23 @@ pub class MetaTypeVar
   end
 end
 
+# The types one walk for an instance variable has asked, and what each answered (ModuleType#instance_var_of_table): a module two
+# parents include is asked once.
+pub class InstanceVarWalk
+  @asked : Array(UInt64) = [] of UInt64
+  getter found : Array(MetaTypeVar?) = [] of MetaTypeVar?
+
+  def place_of(id : UInt64) : Int32
+    @asked.index(id) || -1
+  end
+
+  def add(id : UInt64, answer : MetaTypeVar?) : Nil
+    @asked << id
+    @found << answer
+    nil
+  end
+end
+
 pub abstract class ModuleType < NamedType
   property iyi_unit : Bool = false
   # Where the file of the unit writes its `module` header (hosted ModuleType#iyi_unit_file). The places of the type begin
@@ -882,6 +918,37 @@ pub abstract class ModuleType < NamedType
       end
     end
     nil
+  end
+
+  # What all_instance_vars holds under *name*, found without the tables. The walk is the same, to its end: each generic instance on
+  # the way takes its generic type's variables when it always did, and a later table's entry stands before an earlier one's.
+  def instance_var_of_table(name : String, walk : InstanceVarWalk) : MetaTypeVar?
+    place = walk.place_of(object_id)
+    return walk.found[place] if place >= 0
+    superclass : Type? = nil
+    inherited : MetaTypeVar? = nil
+    if self.is_a?(ClassType)
+      superclass = self.as(ClassType).superclass
+      if sc = superclass
+        inherited = sc.is_a?(ModuleType) ? sc.as(ModuleType).instance_var_of_table(name, walk) : sc.lookup_instance_var?(name)
+      end
+    end
+    held = inherited
+    @parents.each do |parent|
+      above = if walked_superclass?(superclass, parent)
+                inherited
+              elsif parent.is_a?(ModuleType)
+                parent.as(ModuleType).instance_var_of_table(name, walk)
+              else
+                parent.lookup_instance_var?(name)
+              end
+      held = above if above
+    end
+    if own = @instance_vars[name]?
+      held = own
+    end
+    walk.add(object_id, held)
+    held
   end
 
   def lookup_class_var?(var_name : String) : MetaTypeVar?
@@ -1386,7 +1453,7 @@ pub abstract class ModuleType < NamedType
   end
 
   def lookup_call_macro_in_scope?(call : Call) : Macro | Bool | Nil
-    lookup_call_macro_in_scope?(call, Set(UInt64).new)
+    lookup_call_macro_in_scope?(call, SeenIds.new)
   end
 
   # What this type alone answers for a macro call written in its scope (hosted `Type#lookup_macro` of the scope): the macro,
@@ -1400,7 +1467,7 @@ pub abstract class ModuleType < NamedType
 
   # The macros named *name* a call in this type's scope finds, whatever they take (hosted Type#lookup_macros); none in the
   # list when a def of the name hides them.
-  def macros_named(name : String, seen : Set(UInt64) = Set(UInt64).new) : Array(Macro)?
+  def macros_named(name : String, seen : SeenIds = SeenIds.new) : Array(Macro)?
     return nil if seen.includes?(object_id)
     seen.add(object_id)
     if list = @macros[name]?
@@ -1421,7 +1488,7 @@ pub abstract class ModuleType < NamedType
   # re-searched once per path to it — exponential in the diamond depth. The
   # first hit in the walk's order does not depend on the path, so the first
   # search decides it, as the hosted walk's first search does.
-  def lookup_call_macro_in_scope?(call : Call, seen : Set(UInt64)) : Macro | Bool | Nil
+  def lookup_call_macro_in_scope?(call : Call, seen : SeenIds) : Macro | Bool | Nil
     return nil if seen.includes?(object_id)
     seen.add(object_id)
     if list = @macros[call.name]?
@@ -1455,11 +1522,11 @@ pub abstract class ModuleType < NamedType
   # (types.cr:641-667). The type's own macros (the port keeps them on the type, hosted on its metaclass), then,
   # unless its metaclass has a def of that name (hosted DefInMacroLookup, true here), each parent's in turn.
   def lookup_path_macro_in_scope?(call : Call) : Macro | Bool | Nil
-    lookup_path_macro_in_scope?(call, Set(UInt64).new)
+    lookup_path_macro_in_scope?(call, SeenIds.new)
   end
 
   # As lookup_call_macro_in_scope?: a type already searched is not searched again.
-  def lookup_path_macro_in_scope?(call : Call, seen : Set(UInt64)) : Macro | Bool | Nil
+  def lookup_path_macro_in_scope?(call : Call, seen : SeenIds) : Macro | Bool | Nil
     return nil if seen.includes?(object_id)
     seen.add(object_id)
     if list = @macros[call.name]?
@@ -1483,11 +1550,11 @@ pub abstract class ModuleType < NamedType
 
   # The type among this one and its ancestors whose own macros hold `a_macro` (hosted `Macro#owner`).
   def macro_owner?(a_macro : Macro) : ModuleType?
-    macro_owner?(a_macro, Set(UInt64).new)
+    macro_owner?(a_macro, SeenIds.new)
   end
 
   # As lookup_call_macro_in_scope?: a type already searched is not searched again.
-  def macro_owner?(a_macro : Macro, seen : Set(UInt64)) : ModuleType?
+  def macro_owner?(a_macro : Macro, seen : SeenIds) : ModuleType?
     return nil if seen.includes?(object_id)
     seen.add(object_id)
     if list = @macros[a_macro.name]?
@@ -1682,11 +1749,18 @@ end
 # compare_strictness_old calls less strict. Compare at insertion, not dump time:
 # an unresolved type or a later include must not change an earlier decision.
 pub class DeclarationOrder
+  # The body is walked once, for the calls too (CallMatch.yields?).
   def self.yields?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
+    body = definition.body
+    if walked = definition.yields_walked
+      return definition.yields_found if walked.object_id == body.object_id
+    end
     finder = DeclarationYieldFinder.new
     definition.args.each { |arg| arg.accept(finder) }
-    definition.body.accept(finder)
+    body.accept(finder)
+    definition.yields_walked = body
+    definition.yields_found = finder.found
     finder.found
   end
 
@@ -4245,9 +4319,6 @@ end
 
 pub class UnionType < Type
   getter union_types : Array(Type)
-  @cached_union_members : Array(String)? = nil
-  @cached_union_arg : String? = nil
-  @cached_union_full : String? = nil
 
   def hierarchy_marks(held : Bool) : String
     TypeHierarchyMarks.of(@union_types, false, held)
@@ -4299,28 +4370,15 @@ pub class UnionType < Type
     true
   end
 
+  # A union's members are never changed, so its name stands until some type is renamed.
   def arg_full_name : String
-    cached = @cached_union_members
-    if result = @cached_union_arg
-      if cached && cached.size == @union_types.size
-        same = true
-        i = 0
-        while i < @union_types.size
-          if cached[i] != @union_types[i].full_name
-            same = false
-            break
-          end
-          i += 1
-        end
-        return result if same
-      end
+    if remembered = remembered_arg_name
+      return remembered
     end
-    names = [] of String
     non_nil_names = [] of String
     has_nil = false
     @union_types.each do |type|
       name = type.full_name
-      names << name
       if name == "Nil"
         has_nil = true
       else
@@ -4329,21 +4387,14 @@ pub class UnionType < Type
     end
     sorted = non_nil_names.sorted
     sorted << "Nil" if has_nil
-    result = sorted.join(" | ")
-    @cached_union_members = names
-    @cached_union_arg = result
-    @cached_union_full = nil
-    result
+    remember_arg_name(sorted.join(" | "))
   end
 
   def full_name : String
-    arg = arg_full_name
-    if result = @cached_union_full
-      return result
+    if remembered = remembered_full_name
+      return remembered
     end
-    result = "(#{arg})"
-    @cached_union_full = result
-    result
+    remember_full_name("(#{arg_full_name})")
   end
 
   # As hosted prints it: a member's generic class with its parameters.
@@ -5243,8 +5294,41 @@ pub class ArmLevels
   getter type : Type
   getter parents_walk : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
   getter modules_walk : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
+  # What is below *type*, and the clock of generic instances it was read at, -1 before.
+  property below : VirtualReach? = nil
 
   def initialize(@type : Type)
+  end
+end
+
+# What *path* names in *scope* with the names of *imports*, found with nothing private or walled off in its way.
+pub class PathAnswer
+  getter path : Path
+  getter found : Type
+  getter scope : ModuleType
+  getter imports : Hash(String, Type)
+  getter import_count : Int32
+  getter shape : Int64
+
+  def initialize(@path : Path, @found : Type, @scope : ModuleType, @imports : Hash(String, Type), @import_count : Int32, @shape : Int64)
+  end
+end
+
+# The subclasses of one class, and which of them declare a name themselves or in a module of their own: a call on the class's
+# virtual type looks the name up in those, and there are few (100 classes of nodes, three with a `clone` of their own). It
+# goes with the ArmLevels it is in when the program's shape changes, which is: a def, a type or an include added, whether
+# written, reopened, made by a macro or a hook, or copied to a subclass. An instance of a generic below the class
+# is a new subclass without that: where there may be one, what was read stands until the next instance (*clock*).
+pub class VirtualReach
+  getter subclasses : Array(Type)
+  # Those that are a generic class or an instance of one.
+  getter generics : Array(Type)
+  getter clock : Int32
+  getter speakers : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
+  # The same for a call on the class's metaclass.
+  getter class_speakers : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
+
+  def initialize(@subclasses : Array(Type), @generics : Array(Type), @clock : Int32)
   end
 end
 
@@ -5699,6 +5783,19 @@ pub class SemanticProgram < NonGenericModuleType
     elsif vector = @types.delete("UInt64x2")
       value_type.subclasses.delete(vector)
     end
+  end
+
+  @name_numbers : Hash(String, Int32) = Hash(String, Int32).new
+  # What the paths looked up more than once name (Path#answer).
+  @path_answers : Array(PathAnswer) = [] of PathAnswer
+
+  def number_of_name(name : String) : Int32
+    if known = @name_numbers[name]?
+      return known
+    end
+    made = @name_numbers.size + 1
+    @name_numbers[name] = made
+    made
   end
 
   def bump_shape : Nil
@@ -6250,12 +6347,18 @@ pub class SemanticProgram < NonGenericModuleType
     @int32_type.as(ClassType)
   end
 
+  # The types asked for at every other expression, kept from the first question on.
+  @nil_type : Type? = nil
+  @bool_type : Type? = nil
+  @string_type : Type? = nil
+  @no_return_type : Type? = nil
+
   def nil_type : Type
-    @types["Nil"]
+    @nil_type ||= @types["Nil"]
   end
 
   def bool_type : Type
-    @types["Bool"]
+    @bool_type ||= @types["Bool"]
   end
 
   def char_type : Type
@@ -6263,7 +6366,7 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def string_type : Type
-    @types["String"]
+    @string_type ||= @types["String"]
   end
 
   def symbol_type : Type
@@ -6271,7 +6374,7 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def no_return_type : Type
-    @types["NoReturn"]
+    @no_return_type ||= @types["NoReturn"]
   end
 
   def proc_type : Type
@@ -7338,12 +7441,12 @@ pub class SemanticProgram < NonGenericModuleType
   # path_lookup.cr 156-162, the parent's lookup_path_item with no self and no namespace). A generic
   # instance parent answers its type variables first and then the types of its generic (path_lookup.cr
   # GenericInstanceType#lookup_path_item), as the first-name lookup in lookup_type_path? does.
-  def lookup_path_item_in_parents(type : ModuleType, name : String, seen : Set(UInt64)? = nil) : Type?
+  def lookup_path_item_in_parents(type : ModuleType, name : String, seen : SeenIds? = nil) : Type?
     parents = type.parents
     # A diamond of modules reaches one type along many paths (each failing the same way): once a type has more than
     # one parent, the types searched are remembered.
     memo = seen
-    memo = Set(UInt64).new if memo.nil? && parents.size > 1
+    memo = SeenIds.new if memo.nil? && parents.size > 1
     parents.each do |parent|
       if answer = parent.type_var?(name)
         return answer
@@ -7474,7 +7577,7 @@ pub class SemanticProgram < NonGenericModuleType
   # the parent's own lookup does), then (*imports*) the names this file imports. A generic's type variable is none
   # of them; a generic instance answers its type variables before its generic's types, and a generic parent the
   # declarations pass holds as the generic alone answers them from the arguments written for it.
-  def lookup_type_def_path_item(owner : Type, name : String, lookup_self : Bool, include_private : Bool, imports : Bool, seen : Set(UInt64)? = nil) : Type?
+  def lookup_type_def_path_item(owner : Type, name : String, lookup_self : Bool, include_private : Bool, imports : Bool, seen : SeenIds? = nil) : Type?
     if owner.is_a?(AliasType)
       aliased = remove_alias_if_simple(owner)
       return nil if aliased.is_a?(AliasType)
@@ -7507,7 +7610,7 @@ pub class SemanticProgram < NonGenericModuleType
     end
     parents = scope.parents
     memo = seen
-    memo = Set(UInt64).new if memo.nil? && parents.size > 1
+    memo = SeenIds.new if memo.nil? && parents.size > 1
     parents.each do |parent|
       if searched = memo
         next if searched.includes?(parent.object_id)
@@ -8459,7 +8562,32 @@ pub class SemanticProgram < NonGenericModuleType
   # that is private, and every type position then refuses the path (Path#raise_undefined_constant,
   # call_error.cr:51-63), so a path the program wrote that reaches one is refused here, once for every position
   # (`private_path_error?`). A path the compiler made (no location, or a definition probe's) is not checked.
+  #
+  # The restrictions and the return type of a def are looked up at every call of it: with the declarations read, what a path
+  # named stands for the scope and the imports it was read with until the program's shape changes.
   def lookup_type_path?(path : Path, current_type : ModuleType, walled : Bool = true) : Type?
+    return find_type_path?(path, current_type, walled) unless @declarations_resolved
+    imports = @reopen_imports || @current_imports
+    if path.answer > 0 && path.answer <= @path_answers.size && (known = @path_answers[path.answer - 1]).path.object_id == path.object_id
+      return known.found if known.shape == @shape_epoch && known.scope.object_id == current_type.object_id && known.imports.object_id == imports.object_id && known.import_count == imports.size
+    end
+    found = find_type_path?(path, current_type, walled)
+    # Most paths are looked up once. A type parameter is made anew by each lookup of it (GenericClassType#lookup_type), and stays so.
+    if path.answer != 0 && found && !found.is_a?(TypeParameterType) && walled && !@total_mode && !@private_paths_unresolved
+      made = PathAnswer.new(path, found, current_type, imports, imports.size, @shape_epoch)
+      if known
+        @path_answers[path.answer - 1] = made
+      else
+        @path_answers << made
+        path.answer = @path_answers.size
+      end
+    elsif path.answer == 0
+      path.answer = -1
+    end
+    found
+  end
+
+  private def find_type_path?(path : Path, current_type : ModuleType, walled : Bool) : Type?
     found = lookup_type_path_any?(path, current_type)
     return nil if found.nil?
     return nil if file_private_elsewhere?(found, path, current_type)
@@ -10398,6 +10526,7 @@ pub class TopLevelVisitor < Visitor
     body.accept(self)
     if parent = subclass_of
       parent.register_subclass_after_body(type)
+      @program.bump_shape
     end
     @derive_owners.pop
     attach_hook_nodes(node, body, entry, inherited_nodes, hook_nodes.take_from(mark))

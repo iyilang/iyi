@@ -6226,7 +6226,7 @@ mutate_compiler_source "a require a macro writes in a type is read as one at the
 # The loader reads the same text without type_nest, so the declarations do not take the tree it kept (SiteTrees).
 mutate_compiler_source "the loader's tree of a text with a require is taken for a type's body" \
   "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  '    return nil if in_type && text.includes?("require")' \
+  '    return nil if in_type && TextScan.includes?(text, "require", 2)' \
   '    nil' \
   -- check_require_again_refused
 
@@ -7022,8 +7022,8 @@ mutate_compiler_source "two types that print alike have one type id" \
   -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "two tuples that print alike are one type to a variable" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name && hierarchy_marks(false) == other.hierarchy_marks(false)' \
-  $'    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)\n    full_name == other.full_name' \
+  '    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType) && hierarchy_marks(false) == other.hierarchy_marks(false)' \
+  '    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType)' \
   -- check_port_fn tuple_hierarchy_port
 mutate_compiler_source "a class variable of an imported file is the class it is declared with, and no class below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8051,14 +8051,24 @@ mutate_compiler_source "what a branch writes stays the last turn's in the other"
   -- check_port_fn kept_turns_port
 mutate_compiler_source "a copy of the locals forgets what is the last turn's alone" \
   "$REPO/src/compiler/semantic/local_table.iyi" \
-  'LocalTable.new(@names, @types, @bits, @places, @unset, @kept)' \
-  'LocalTable.new(@names, @types, @bits, @places, @unset, nil)' \
+  'LocalTable.new(@names, @types, @bits, @marks, @places, @near, @unset, @kept)' \
+  'LocalTable.new(@names, @types, @bits, @marks, @places, @near, @unset, nil)' \
   -- check_port_fn kept_turns_port
 mutate_compiler_source "a closure's read of a late nil is told as any" \
   "$REPO/src/compiler/semantic/error_report.iyi" \
   '    return "#{lead}#{late_sentence(late)}" if late' \
   '' \
   -- check_port_fn late_closure_reads_port
+mutate_compiler_source "a table takes the place a name was guessed at without a look" \
+  "$REPO/src/compiler/semantic/local_table.iyi" \
+  ' && @names[guess].object_id == name.object_id # near-is-a-guess' \
+  '' \
+  -- check_port_fn branch_names_port
+mutate_compiler_source "a table that knows its names is not told of the next one" \
+  "$REPO/src/compiler/semantic/local_table.iyi" \
+  $'    if near = @near\n      near.add(name)' \
+  $'    if near = @near\n      nil' \
+  -- check_port_fn branch_names_port
 mutate_compiler_source "a branch does not know the names the one before it set" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      @vars.note_unset(before.vars)' \
@@ -9757,8 +9767,8 @@ mutate_compiler_source "a closure taken again as it was typed writes nothing" \
   -- check_port_fn typing_port slot_of_passes
 mutate_compiler_source "a closure typed again has lists of its own for the values of breaks" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    inner.block_breaks = @block_breaks' \
-  '    nil' \
+  '@block_breaks = outer ? outer.block_breaks : ' \
+  '@block_breaks = ' \
   -- check_port_fn typing_port writes_made_again
 mutate_compiler_source "a read that begins the slot of a local gives it nothing" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -10180,8 +10190,8 @@ mutate_compiler_source "an instance includes no module instance its superclass i
   -- check_port_fn typing_port inherited_includes
 mutate_compiler_source "a value held as a module is the class it is taken as, whatever was made since" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return name + ">" + cast.exact_name if may_grow?(type) && cast.exact_name != name\n' \
-  '' \
+  '!= type.name_number(@program) && (may_grow?(type) || (' \
+  '!= type.name_number(@program) && ((' \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a module gains no instances" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -10190,8 +10200,8 @@ mutate_compiler_source "a module gains no instances" \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a named argument's instance is told by the type it is given" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'sized_text(key, keyed_arg_name(named_type.as(Type), call_node, call_node.args.size + j))' \
-  'sized_text(key, named_type.full_name)' \
+  'key_arg(key, named_type.as(Type), call_node, call_node.args.size + j)' \
+  'KeyText.number(key, named_type.name_number(@program).to_u64)' \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a splat's element narrowed by a union binds nothing more" \
   "$REPO/src/compiler/semantic/match.iyi" \

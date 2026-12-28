@@ -75,7 +75,7 @@ status=0
 : > "$RESULTS"
 
 . "$REPO/bench/lib/mutation.sh"
-. "$REPO/bench/lib/bounded_run.sh"
+. "$REPO/bench/lib/work_bound.sh"
 # The gate's own environment decides what the driver and the oracle see: a define set by the caller would make
 # every fixture run below carry it, and a proof that depends on its absence would pass or fail by accident.
 unset IYI_DECLARATION_FLAGS IYI_DECLARATION_MODE
@@ -175,26 +175,32 @@ echo "  Parity summary: $((fixture_count - fixture_bad))/$fixture_count fixtures
 
 echo "== 2g. A class chain 32 deep is declared identically by both sides, by the port within a bound"
 # A variable walk that asks a superclass and then asks it again through `parents` doubles at
-# every level of the chain, so the port's run is bounded. The file is not a semdecl_* fixture:
-# no other run of the port in this gate is left waiting on a copy that walks twice.
-DEEP_CHAIN_SECONDS=20
+# every level of the chain, so the port's run is bounded, by its work (bench/lib/work.py): as times what the
+# same driver does on a program of 4,000 assignments. The declarations are a tenth of that and the walks 5
+# times. The file is not a semdecl_* fixture: no other run of the port in this gate is left waiting on a copy
+# that walks twice.
+DEEP_CHAIN_TIMES=50
 DEEP_CHAIN="$REPO_NATIVE/bench/fixtures/deep_class_chain.iyi"
+work_lines "$WORK/lines.iyi"
+# deep_chain_run DRIVER PREFIX [ARG...]: work_bounded of DRIVER ARG... on the chain.
+deep_chain_run() {
+  local driver="$1" prefix="$2" cost
+  shift 2
+  cost="$(work_cost 3 "$driver" "$WORK_NATIVE/lines.iyi")" || return 2
+  work_bounded "$DEEP_CHAIN_TIMES" "$cost" "$prefix" "$driver" "$@" "$DEEP_CHAIN"
+}
 deep_chain_ok=0
 if ! "$ORACLE" "$DEEP_CHAIN" > "$WORK/deep_o.txt" 2> "$WORK/deep_oe.txt"; then
   echo "  ORACLE REJECTS the deep chain: $(head -n 1 "$WORK/deep_oe.txt")"
-elif ! bounded_run "$DEEP_CHAIN_SECONDS" "$PORT" "$WORK/deep_p" "$DEEP_CHAIN"; then
-  if [ -e "$WORK/deep_p.timeout" ]; then
-    echo "  the port did not declare the deep chain within $DEEP_CHAIN_SECONDS seconds"
-  else
-    echo "  the port's run on the deep chain could not be observed"
-  fi
+elif ! deep_chain_run "$PORT" "$WORK/deep_p"; then
+  echo "  the port did not declare the deep chain for $DEEP_CHAIN_TIMES times the work of 4,000 assignments ($WORK_TIMES times)"
 elif [ "$(cat "$WORK/deep_p.status")" != 0 ]; then
   echo "  PORT REJECTS the deep chain: $(head -n 1 "$WORK/deep_p.err")"
 elif ! cmp -s "$WORK/deep_o.txt" "$WORK/deep_p.out"; then
   echo "  the deep chain's DECLARATIONS DIFFER"
   diff "$WORK/deep_o.txt" "$WORK/deep_p.out" | head -n 20
 else
-  echo "  identical ($(agreeing "$WORK/deep_o.txt" "$WORK/deep_p.out") declarations), within the $DEEP_CHAIN_SECONDS second bound"
+  echo "  identical ($(agreeing "$WORK/deep_o.txt" "$WORK/deep_p.out") declarations), for $WORK_TIMES times the work of 4,000 assignments"
   deep_chain_ok=1
 fi
 [ "$deep_chain_ok" -eq 1 ] || status=1
@@ -204,17 +210,13 @@ fi
 # the two lookups: a walk that asks twice costs 2^32 in each.
 deep_walks_ok=0
 DEEP_WALKS_WANT="$(printf 'instance variables 33\nclass variables 1\nundeclared instance variable nil\nundeclared class variable nil\n')"
-if ! bounded_run "$DEEP_CHAIN_SECONDS" "$PORT" "$WORK/deep_w" --variable-walks "$DEEP_CHAIN"; then
-  if [ -e "$WORK/deep_w.timeout" ]; then
-    echo "  the variable walks of the deepest class did not end within $DEEP_CHAIN_SECONDS seconds"
-  else
-    echo "  the port's variable walks on the deep chain could not be observed"
-  fi
+if ! deep_chain_run "$PORT" "$WORK/deep_w" --variable-walks; then
+  echo "  the variable walks of the deepest class did not end for $DEEP_CHAIN_TIMES times the work of 4,000 assignments ($WORK_TIMES times)"
 elif [ "$(cat "$WORK/deep_w.status")" != 0 ] || [ "$(cat "$WORK/deep_w.out")" != "$DEEP_WALKS_WANT" ]; then
   echo "  the variable walks of the deepest class DIFFER"
   cat "$WORK/deep_w.out" "$WORK/deep_w.err"
 else
-  echo "  the four variable walks of DeepChain32: 33 instance variables, 1 class variable, no undeclared name found, within the $DEEP_CHAIN_SECONDS second bound"
+  echo "  the four variable walks of DeepChain32: 33 instance variables, 1 class variable, no undeclared name found, for $WORK_TIMES times the work of 4,000 assignments"
   deep_walks_ok=1
 fi
 [ "$deep_walks_ok" -eq 1 ] || status=1
@@ -934,16 +936,16 @@ check_deep_chain_unbounded() {
   # The mutant is caught by the bound, not by its dump: it prints what the port prints, later.
   local probe="$WORK/mut_deep_port$EXE"
   "$IYI" build -o "$(native_path "$probe")" "$REPO_NATIVE/bench/selfhost_semantic_declarations_exercise.iyi" > "$WORK/mut_build.log" 2>&1 || { echo "INVALID MUTANT: declaration driver did not build"; cat "$WORK/mut_build.log"; return 0; }
-  bounded_run "$DEEP_CHAIN_SECONDS" "$probe" "$WORK/mut_deep" "$DEEP_CHAIN"
+  deep_chain_run "$probe" "$WORK/mut_deep"
   case $? in
     0) ;;
-    1) echo "decisive: deep_class_chain.iyi: the declaration pass did not end within $DEEP_CHAIN_SECONDS seconds"; return 1 ;;
+    1) echo "decisive: deep_class_chain.iyi: the declaration pass did more than $DEEP_CHAIN_TIMES times the work of 4,000 assignments"; return 1 ;;
     *) echo "INVALID MUTANT: the bounded run could not be observed"; return 0 ;;
   esac
-  bounded_run "$DEEP_CHAIN_SECONDS" "$probe" "$WORK/mut_walks" --variable-walks "$DEEP_CHAIN"
+  deep_chain_run "$probe" "$WORK/mut_walks" --variable-walks
   case $? in
     0) return 0 ;;
-    1) echo "decisive: deep_class_chain.iyi: the variable walks did not end within $DEEP_CHAIN_SECONDS seconds"; return 1 ;;
+    1) echo "decisive: deep_class_chain.iyi: the variable walks did more than $DEEP_CHAIN_TIMES times the work of 4,000 assignments"; return 1 ;;
     *) echo "INVALID MUTANT: the bounded run of the variable walks could not be observed"; return 0 ;;
   esac
 }

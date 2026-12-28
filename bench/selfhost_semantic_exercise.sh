@@ -465,16 +465,21 @@ echo "== 3b. Recursive declared defs that reach each other are typed within a bo
 # The driver types the program (--expr-count: the --expr dumps of both sides follow every call into its target's
 # body, so they never end on a recursive def) and must end, with a count, within the bound. What the recursive
 # calls are typed is checked against hosted by lower_core 2c2b (lower_recursive_declared_flow).
-. "$REPO/bench/lib/bounded_run.sh"
-CYCLES_SECONDS=20
+. "$REPO/bench/lib/work_bound.sh"
+# The bounds of this section and the declared chain's are on work (bench/lib/work.py), as times what the same driver does
+# on a program of 4,000 assignments. The cycles do a quarter of that and the chain about as much.
+work_lines "$WORK/lines.iyi"
+CYCLES_TIMES=10
 CYCLES="$REPO_NATIVE/bench/fixtures/recursive_declared_cycles.iyi"
 # cycles_check DRIVER: 0 when DRIVER types the fixture within the bound, 1 when it runs past the bound or refuses the
 # fixture, 2 when its run could not be observed.
 cycles_check() {
-  bounded_run "$CYCLES_SECONDS" "$1" "$WORK/cycles" "$CYCLES" --expr-count
+  local cost
+  cost="$(work_cost 3 "$1" "$WORK_NATIVE/lines.iyi" --expr-count)" || { echo "the run on 4,000 lines could not be observed"; return 2; }
+  work_bounded "$CYCLES_TIMES" "$cost" "$WORK/cycles" "$1" "$CYCLES" --expr-count
   case $? in
     0) ;;
-    1) echo "decisive: recursive_declared_cycles.iyi was not typed within $CYCLES_SECONDS seconds"; return 1 ;;
+    1) echo "decisive: recursive_declared_cycles.iyi did more than $CYCLES_TIMES times the work of 4,000 assignments"; return 1 ;;
     *) echo "the run on recursive_declared_cycles.iyi could not be observed"; return 2 ;;
   esac
   if [ "$(cat "$WORK/cycles.status")" != 0 ] || ! grep -Eqx '[1-9][0-9]*' "$WORK/cycles.out"; then
@@ -490,7 +495,7 @@ check_cycles_unbounded() {
   return 0
 }
 if cycles_check "$WORK/exercise$EXE"; then
-  echo "  bench/fixtures/recursive_declared_cycles.iyi: $(cat "$WORK/cycles.out") typed nodes, within the $CYCLES_SECONDS second bound"
+  echo "  bench/fixtures/recursive_declared_cycles.iyi: $(cat "$WORK/cycles.out") typed nodes, for $WORK_TIMES times the work of 4,000 assignments"
   # The mutant drops the type a retyped def settled at, so the enclosing frame's next pass types it from the
   # declared type again.
   prove_mutation "a def retyped inside an enclosing recursive frame starts again from its declared type" "$SEM_MAIN" \
@@ -587,21 +592,17 @@ fi
 # or with a block of its own, which yields, reads a local of its writer, writes the widening local or reads it, or
 # inside a block that reads the widening local; a pass thrown away whose call the next pass typed again with a fresh
 # clone doubled the time per level.
-# The port types the 20 levels of each chain in milliseconds; 60 seconds leave room for any machine and fail on the
-# doubling.
-DECLARED_CHAIN_SECONDS=60
-# check_declared_chain_time EXE: 1 when EXE does not type sem_expr_declared_chain within the bound.
+DECLARED_CHAIN_TIMES=20
+# check_declared_chain_time EXE: 1 when EXE does not type sem_expr_declared_chain within the bound, 2 when that cannot be told.
 check_declared_chain_time() {
-  local rc=0
-  timeout -k 5 "$DECLARED_CHAIN_SECONDS" "$1" "$REPO_NATIVE/bench/fixtures/sem_expr_declared_chain.iyi" --expr > "$WORK/declared_chain.out" 2>&1 || rc=$?
-  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-    echo "decisive: sem_expr_declared_chain.iyi: not typed within ${DECLARED_CHAIN_SECONDS}s"
-    return 1
-  fi
-  return 0
+  local rc=0 cost
+  cost="$(work_cost 3 "$1" "$WORK_NATIVE/lines.iyi" --expr)" || { echo "the run on 4,000 lines could not be observed"; return 2; }
+  work_bounded "$DECLARED_CHAIN_TIMES" "$cost" "$WORK/declared_chain" "$1" "$REPO_NATIVE/bench/fixtures/sem_expr_declared_chain.iyi" --expr || rc=$?
+  [ "$rc" -ne 1 ] || echo "decisive: sem_expr_declared_chain.iyi did more than $DECLARED_CHAIN_TIMES times the work of 4,000 assignments"
+  return "$rc"
 }
 if check_declared_chain_time "$WORK/exercise$EXE"; then
-  echo "  bench/fixtures/sem_expr_declared_chain.iyi: typed within ${DECLARED_CHAIN_SECONDS}s"
+  echo "  bench/fixtures/sem_expr_declared_chain.iyi: typed for $WORK_TIMES times the work of 4,000 assignments"
 else
   status=1
 fi

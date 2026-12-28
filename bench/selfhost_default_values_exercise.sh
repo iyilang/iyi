@@ -66,7 +66,8 @@ cmp "$WORK/inline.expected" "$WORK/inline.hosted.out"
 echo 'inline macro magic lines match hosted'
 
 # The origin lines of a big expansion are found by binary search: 20000 methods written by one top-level {% for %}
-# types in about 1 s; with a scan of every line per mark (LocMark.lines_started_by) it took 22-32 s.
+# types for a few times the work of a one-line program; with a scan of every line per mark (LocMark.lines_started_by) it
+# took 22-32 s where that takes one.
 big="$WORK/inline_big.iyi"
 {
   echo '{% for i in (1..20000) %}'
@@ -76,13 +77,17 @@ big="$WORK/inline_big.iyi"
   echo '{% end %}'
   echo 'puts m20000'
 } > "$big"
-big_start=$(date +%s)
-if ! timeout 12 "$WORK/native$EXE" "$(native_path "$big")" -o "$WORK_NATIVE/inline_big.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/inline_big.log" 2>&1; then
-  echo 'inline macro magic: a 20000-site {% for %} did not type within 12 s'
-  tail -5 "$WORK/inline_big.log"
+. "$REPO/bench/lib/work_bound.sh"
+echo 'puts 1' > "$WORK/inline_line.iyi"
+big_options=(-o "$WORK_NATIVE/inline_big.ir" --pipeline typed --prelude --emit ir -O0)
+line_cost="$(work_cost 2 "$WORK/native$EXE" "$WORK_NATIVE/inline_line.iyi" "${big_options[@]}")"
+if ! work_bounded 8 "$line_cost" "$WORK/inline_big" "$WORK/native$EXE" "$(native_path "$big")" "${big_options[@]}" ||
+   [ "$(cat "$WORK/inline_big.status")" != 0 ]; then
+  echo "inline macro magic: a 20000-site {% for %} did not type for 8 times the work of a one-line program ($WORK_TIMES times)"
+  tail -5 "$WORK/inline_big.err"
   exit 1
 fi
-echo "  20000-site inline expansion typed in $(( $(date +%s) - big_start )) s"
+echo "  20000-site inline expansion typed for $WORK_TIMES times the work of a one-line program"
 
 # A subclass written under an instance of a generic class (`< Box(String)`) redeclares the variable the generic holds
 # only with its type there: hosted refuses `@value : Int32?` under Box(String) and accepts it under Box(Int32). Only the

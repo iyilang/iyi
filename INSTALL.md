@@ -72,8 +72,9 @@ redirects are. Its `--deadline-ms` bounds everything but DNS resolution,
 which `std/socket` does not bound. Its error lines may name a proxy's host
 and port, never its credentials.
 
-**Linux** needs an x86-64 kernel and nothing else: `iyi` and `iyi-fetch` are
-static executables, which load no libc, glibc or musl.
+**Linux** needs a kernel for x86-64, or from 0.23.0 on for arm64, and nothing
+else: `iyi` and `iyi-fetch` are static executables, which load no libc, glibc or
+musl.
 
 **macOS** 14.4 is the floor for the compiler and for every program it builds:
 the collector's helper threads sleep on the public futex API that release

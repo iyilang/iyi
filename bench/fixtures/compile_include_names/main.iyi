@@ -151,6 +151,21 @@ class Again
   include One(Late?)
 end
 
+alias Same = Late
+
+# In other words it is the one that is there, in the place it has.
+class Worded
+  include One(Late)
+  include One(Int8)
+  include One(Same)
+end
+
+class Listed
+  include One(Array(Late)?)
+  include One(Int8)
+  include One(Array(::Late) | Nil)
+end
+
 # The type of a class variable is read once everything is declared.
 class Early
   @@one : Array(Coming)? = nil
@@ -172,4 +187,5 @@ puts Lender.told, Lender.new.told
 puts Shelf::Low.new.held, Shelf::Side.new.told, Shelf::Side.told
 puts Crate(Int32).new.held, Drawer(Int32).new.held, Case(Int32).new.held
 puts Taker.new.one, Taker.new.other, Again.new.one
+puts Worded.new.one, Listed.new.one
 puts Early.types

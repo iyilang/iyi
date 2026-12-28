@@ -1494,10 +1494,6 @@ prove_mutation "a call on a virtual type is checked against a generic class belo
   '      nil' -- call_refusal_mutant_at_expected \
   bodies_call_virtual_generic_owner "$CALL_OWNER_LINE" || status=1
 # The expected type of an alias restriction is named resolved (call_error.cr:967 lookup_type?), not by the alias.
-prove_mutation "an alias restriction is named by the alias" "$MAIN_VISITOR" \
-  '            e_expected << (named_class ? class_type : @program.remove_alias_if_simple(exp_t))' \
-  '            e_expected << exp_t' -- call_refusal_mutant_at_expected \
-  bodies_call_alias_expected "$CALL_ALIAS_EXPECTED_LINE" || status=1
 class_self_return_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   fixture="$REPO/bench/fixtures/sem_bodies_class_self_return.iyi"

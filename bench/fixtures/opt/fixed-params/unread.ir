@@ -1,0 +1,45 @@
+; iyi-ir 1
+source_filename = "unread"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+declare external void @seen(i32)
+
+; No call reads what it answers: the answer is zero, and what @other handed on is then read by nobody either.
+define internal i32 @step(ptr %p) {
+entry:
+  %v = load i32, ptr %p, align 4
+  %w = add i32 %v, 1
+  store i32 %w, ptr %p, align 4
+  %r = call i32 (ptr) @other(ptr %p)
+  ret i32 %r
+}
+define internal i32 @other(ptr %p) {
+entry:
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+}
+; One call of this one does.
+define internal i32 @asked(ptr %p) {
+entry:
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+}
+; And this one's address goes elsewhere.
+define internal i32 @handed(ptr %p) {
+entry:
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+}
+@table = external global ptr
+define external void @main(ptr %p) {
+entry:
+  %a = call i32 (ptr) @step(ptr %p)
+  %b = call i32 (ptr) @step(ptr %p)
+  %c = call i32 (ptr) @asked(ptr %p)
+  %d = call i32 (ptr) @asked(ptr %p)
+  call void (i32) @seen(i32 %d)
+  %e = call i32 (ptr) @handed(ptr %p)
+  store ptr @handed, ptr @table, align 8
+  ret void
+}

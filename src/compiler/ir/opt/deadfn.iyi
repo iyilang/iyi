@@ -1,6 +1,6 @@
 module compiler/ir/opt/deadfn
 
-import compiler/ir/values::{Value}
+import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst}
 import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/module::{Module}
@@ -148,6 +148,47 @@ pub def run_fixed_params(mod : Module) : Bool
   while rounds < 4 && fix_params(mod, calls, callers)
     changed = true
     rounds = rounds + 1
+  end
+  rounds = 0
+  while rounds < 4 && drop_results(mod, live)
+    changed = true
+    rounds = rounds + 1
+  end
+  changed
+end
+
+# What a function answers when no call of it reads the answer is not worked out: it answers zero. A result it only handed on is then read
+# by nobody either.
+def drop_results(mod : Module, live : Hash(Function, Bool)) : Bool
+  read = Hash(Function, Bool).new
+  mod.functions.each do |fn|
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        inst.each_arg do |arg|
+          next unless arg.is_a?(Inst) && arg.as(Inst).op == Op::Call && !arg.as(Inst).args.empty? && arg.as(Inst).args[0].is_a?(Function)
+          read[arg.as(Inst).args[0].as(Function)] = true
+        end
+      end
+    end
+  end
+  changed = false
+  mod.functions.each do |fn|
+    next if live.has_key?(fn) || read.has_key?(fn) # result-read
+    fn.blocks.each do |block|
+      last = block.terminator
+      next unless last.op == Op::Ret && !last.args.empty?
+      value = last.args[0]
+      next unless value.is_a?(Param) || (value.is_a?(Inst) && !passed_constant?(value))
+      if value.type.int? && value.type.bits <= 64
+        last.args[0] = Inst.new(Op::ConstInt, value.type, nil, 0_i64, nil, nil, nil)
+      elsif value.type.pointer?
+        last.args[0] = Inst.new(Op::ConstNull, value.type, nil, 0_i64, nil, nil, nil)
+      else
+        next
+      end
+      changed = true
+      fn.settled = 0_u64
+    end
   end
   changed
 end

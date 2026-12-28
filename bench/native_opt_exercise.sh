@@ -451,6 +451,7 @@ fixture_check deadfn asm_dotted keep
 # A parameter every call passes one constant for, a tag a way in gives as a constant, an index counted from the end, a check known
 # behind an update, a loop's test made ahead of it, a copy of all of an array, and the words of a union.
 fixture_check fixed-params one changed
+fixture_check fixed-params unread changed
 fixture_check fixed-params keep keep
 fixture_check fixed-params wide_keep keep
 fixture_check cfg-simplify tags changed
@@ -1582,6 +1583,16 @@ prove_mutation 'NF2: a sum said not to wrap is no number' src/compiler/ir/opt/fo
   '  return nil unless flags == 0_i64 && lhs.type == type # fold-flags' \
   -- mutation_check NF2 simplify number_first || fail 'NF2 was not caught'
 mutation_result NF2
+prove_mutation 'UR1: a result that is read is left out' src/compiler/ir/opt/deadfn.iyi \
+  '    next if live.has_key?(fn) || read.has_key?(fn) # result-read' \
+  '    next if live.has_key?(fn) # result-read' \
+  -- mutation_check UR1 fixed-params unread || fail 'UR1 was not caught'
+mutation_result UR1
+prove_mutation 'UR2: what a function answers to a caller out of sight is left out' src/compiler/ir/opt/deadfn.iyi \
+  '    next if live.has_key?(fn) || read.has_key?(fn) # result-read' \
+  '    next if read.has_key?(fn) # result-read' \
+  -- mutation_check UR2 fixed-params unread || fail 'UR2 was not caught'
+mutation_result UR2
 prove_mutation 'RZ1: any divisor is a mask of the bits under it' src/compiler/ir/opt/simplify.iyi \
   'return nil unless magnitude > 1_i64 && magnitude & (magnitude &- 1_i64) == 0_i64 # power-of-two-remainder' \
   'return nil unless magnitude > 1_i64 # power-of-two-remainder' \

@@ -145,6 +145,12 @@ class Taker
   include Other({Late, Int8})
 end
 
+# Written again it is the same module, but another where a name in it is by then another type.
+class Again
+  include One(Late?)
+  include One(Late?)
+end
+
 # The type of a class variable is read once everything is declared.
 class Early
   @@one : Array(Coming)? = nil
@@ -165,5 +171,5 @@ puts Oak.told, Oak.new.told
 puts Lender.told, Lender.new.told
 puts Shelf::Low.new.held, Shelf::Side.new.told, Shelf::Side.told
 puts Crate(Int32).new.held, Drawer(Int32).new.held, Case(Int32).new.held
-puts Taker.new.one, Taker.new.other
+puts Taker.new.one, Taker.new.other, Again.new.one
 puts Early.types

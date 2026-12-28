@@ -7579,8 +7579,8 @@ pub class SemanticProgram < NonGenericModuleType
 
   # Whether *owner* includes an instance of *base* written *written* already, the same instance: each argument names
   # the same type where it is written (a Foo before and after a class Foo is declared is two; a type variable of the owner is
-  # a new object at each lookup, so it is the same when it has the same name).
-  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : PendingGenericInclude?
+  # a new object at each lookup, so it is the same when it has the same name). *names*: names_here of *written*.
+  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String), names : Array({Path, Type, ASTNode})) : PendingGenericInclude?
     probe = PendingGenericInclude.new(owner, written, base, @current_imports, ancestors, own_names)
     @pending_generic_includes.find do |entry|
       next false unless entry.owner.object_id == owner.object_id && entry.base.object_id == base.object_id
@@ -7593,11 +7593,23 @@ pub class SemanticProgram < NonGenericModuleType
           before = parent_argument_type?(other, owner, entry.node, entry)
           same = false unless now && before && now.macro_same?(before)
         else
-          same = false unless argument.to_s == other.to_s
+          same = false unless argument.to_s == other.to_s && same_names?(names_in(argument, names), names_in(other, entry.names))
         end
       end
       same
     end
+  end
+
+  private def names_in(argument : ASTNode, names : Array({Path, Type, ASTNode})) : Array(Type)
+    found = [] of Type
+    names.each { |_, type, place| found << type if place.object_id == argument.object_id }
+    found
+  end
+
+  private def same_names?(one : Array(Type), other : Array(Type)) : Bool
+    return false unless one.size == other.size
+    one.each_with_index { |type, index| return false unless type.object_id == other[index].object_id }
+    true
   end
 
   # Hosted include_in (top_level_visitor.cr 3030-3032): a generic module written without its type arguments is no
@@ -13475,7 +13487,9 @@ pub class TopLevelVisitor < Visitor
     ancestors = writer.parents.dup
     own_names = writer.types.keys
     generic = @program.merge_hook.nil? ? written.as?(Generic) : nil
-    if generic && (repeated = @program.repeated_generic_include?(owner, generic, type, ancestors, own_names))
+    # Before the module is there: its own types are no part of what its arguments name.
+    names = generic ? @program.names_here(generic, writer, writer) : [] of {Path, Type, ASTNode}
+    if generic && (repeated = @program.repeated_generic_include?(owner, generic, type, ancestors, own_names, names))
       return nil if noted || !repeated.noted
       @program.pending_generic_includes.delete(repeated)
       leave_noted(owner, type)
@@ -13487,13 +13501,11 @@ pub class TopLevelVisitor < Visitor
       @program.noted_includes.delete(key)
       leave_noted(owner, type)
     end
-    # Before the module is there: its own types are no part of what its arguments name.
-    names = generic ? @program.names_here(generic, writer, writer) : nil
     owner.include(type)
     return nil if generic.nil?
     entry = PendingGenericInclude.new(owner, generic, type, @program.current_imports, ancestors, own_names)
     entry.noted = noted
-    entry.names = names if names
+    entry.names = names
     @program.pending_generic_includes << entry
     type.include_log << GenericInclude.new(owner, node.location) if type.is_a?(GenericModuleType)
     nil

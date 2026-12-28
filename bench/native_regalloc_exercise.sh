@@ -982,8 +982,9 @@ else
 fi
 
 # A value that lives across a call only a branch can skip is kept in a caller-saved register and saved around the call, so
-# the function saves no callee-saved register; across a call every run makes, or one in a loop every run enters, it takes a
-# callee-saved one. A loop a branch skips takes one where saving that is the cheaper of the two. Behind a branch in a loop that is
+# the function saves no callee-saved register; across a call in a loop every run enters it takes a callee-saved one. Across one call
+# a run it takes one on amd64, and on aarch64 only where that goes in a pair: alone it costs as much as saving the value (check_lone_save).
+# A loop a branch skips counts as half a run. Behind a branch in a loop that is
 # entered at the test at its end, and on a way said to be hardly ever gone, the call is saved around too. A
 # loop that asks at its head whether it goes on makes its call every turn, and a call ahead of a loop is none that is rarely made.
 check_cold_cross() {
@@ -993,11 +994,11 @@ check_cold_cross() {
     return 2
   fi
   line=$("$exe" 2>&1)
-  if [ "$line" != "aarch64 0 saved 1 none 1 none 1 none 1 none 0 saved 1 none 1 none amd64 0 saved 1 none 0 saved 1 none 0 saved 0 saved 1 none 1 none" ]; then
+  if [ "$line" != "aarch64 0 saved 0 saved 0 saved 1 none 0 saved 0 saved 1 none 0 saved amd64 0 saved 1 none 0 saved 1 none 0 saved 0 saved 1 none 1 none" ]; then
     echo "a call behind a branch did not leave the callee-saved registers alone, or a call every run makes did not use one: $line"
     return 1
   fi
-  echo "cold crossing: a value across a call behind a branch is saved around it; across a call every run makes, or in a loop, it takes a callee-saved register, on aarch64 and amd64"
+  echo "cold crossing: a value across a call behind a branch is saved around it; across a call every turn of a loop makes it takes a callee-saved register, on aarch64 and amd64; across one every run makes, on amd64"
 }
 if ! check_cold_cross "$DRV" >"$WORK/cold_cross.pristine.log" 2>&1; then
   cat "$WORK/cold_cross.pristine.log"

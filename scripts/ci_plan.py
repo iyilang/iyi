@@ -569,6 +569,9 @@ def main():
         # The workflow writes it into the JSON a job's `runs-on` is read from.
         if not re.fullmatch(r"[A-Za-z0-9._-]+", label):
             sys.exit(f"ci_plan: darwin_label is no runner's label: {label!r}")
+        # The input is for a Mac of the project's own; GitHub's have darwin_github_hosted, which the owner alone decides on.
+        if re.match(r"(macos|ubuntu|windows)-", label, re.IGNORECASE):
+            sys.exit(f"ci_plan: darwin_label names a machine of GitHub's: {label!r}")
         only = only or darwin_jobs(jobs)
     if only:
         unknown = [name for name in only if name not in jobs or name in NOT_PLANNED]

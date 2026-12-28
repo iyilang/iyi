@@ -1,0 +1,14 @@
+trait Convert(T)
+end
+
+trait Counted : Convert(Int32)
+end
+
+struct Item
+end
+
+impl Convert(String) for Item
+end
+
+impl Counted for Item
+end

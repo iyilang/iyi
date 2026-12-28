@@ -1,0 +1,10 @@
+module shop/coins
+
+pub class Purse
+  def initialize(@held : Array(Int32))
+  end
+
+  def total : Int32
+    @held.sum
+  end
+end

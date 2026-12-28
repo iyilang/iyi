@@ -1,0 +1,15 @@
+module import_argument
+
+import shop/stock::{label}
+
+class Card
+  def initialize(@owner : String?)
+  end
+
+  # The def asked is the imported module's, not this class's.
+  def title : String
+    label(@owner)
+  end
+end
+
+puts Card.new("ada").title

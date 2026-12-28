@@ -200,6 +200,27 @@ check_phipad() {
   return 124
 }
 
+# check_liveness DRV: every function of eh_core.ir gets the same registers from the rows the coalescer carries as from
+# rows solved anew (IYI_NATIVE_LIVENESS). Returns 0 when each does, 1 when one does not and 124 when nothing was read.
+check_liveness() {
+  local name mode count=0 differ=0
+  for name in $(sed -n 's/^define .*@\([A-Za-z0-9_]*\)(.*/\1/p' "$EFIX/eh_core.ir" | tr -d '\r'); do
+    for mode in carry solve; do
+      IYI_NATIVE_LIVENESS=$mode "$1" mir "$(native_path "$EFIX/eh_core.ir")" "$name" >"$WORK/liveness.$mode" 2>&1 ||
+        { cat "$WORK/liveness.$mode"; return 124; }
+    done
+    count=$((count + 1))
+    if ! cmp -s "$WORK/liveness.carry" "$WORK/liveness.solve"; then
+      echo "$name: carried and solved liveness give different code"
+      diff "$WORK/liveness.carry" "$WORK/liveness.solve" | head -n 4
+      differ=1
+    fi
+  done
+  [ "$count" -gt 0 ] || { echo "no function was read"; return 124; }
+  [ "$differ" -eq 0 ] || return 1
+  echo "$count functions: carried and solved liveness give the same code"
+}
+
 # check_object DRV: DRV compiles eh_core.ir. Returns 0 when it writes an object, 1 when it refuses the module by
 # name (native_cg's `native_cg: <reason>` and status 1), and 124 for anything else.
 check_object() {
@@ -220,6 +241,12 @@ if check_tables "$DRV" >"$WORK/tables.log" 2>&1; then
 else
   cat "$WORK/tables.log"
   fail "the exception tables of eh_core.obj"
+fi
+if check_liveness "$DRV" >"$WORK/liveness.log" 2>&1; then
+  sed -e 's/^/  /' "$WORK/liveness.log"
+else
+  cat "$WORK/liveness.log"
+  fail "the liveness rows of eh_core.ir"
 fi
 if check_phipad "$DRV" >"$WORK/phipad.log" 2>&1; then
   echo "  phipad.ir: refused by name, a pad behind a phi"
@@ -449,6 +476,14 @@ prove_mutation "liveness: an invoke's call does not cross what its catchret cont
   '      live[w] = live[w] | unwind[w] # unwind-live-at-call' \
   '      live[w] = live[w] # unwind-live-at-call' \
   check_run
+RESCUE_OLD='          written = unwinds && @fn.blocks[p].eh_succs.includes?(pending[i]) ? ahead : kills # unwind-kill-edge'
+RESCUE_NEW='          written = kills # unwind-kill-edge'
+prove_mutation "liveness: a value the invoke's block writes after the call does not come into the block for its rescue, so loopold's %b takes %old's register (run)" "$ALLOC" "$RESCUE_OLD" "$RESCUE_NEW" check_run
+prove_mutation "liveness: a value the invoke's block writes after the call does not come into the block for its rescue (carried rows)" "$ALLOC" "$RESCUE_OLD" "$RESCUE_NEW" check_liveness any
+prove_mutation "liveness: a value the invoke's block writes after the call does not come into the block for its rescue (solved rows)" "$ALLOC" \
+  '^ 18446744073709551615_u64)) if !unwind.empty? # unwind-live-into-block' \
+  '^ 18446744073709551615_u64)) if false # unwind-live-into-block' \
+  check_liveness any
 prove_mutation "funclet frame: a funclet saves no callee-saved general register it writes (run)" "$FRAME" "$FGPR_OLD" "$FGPR_NEW" check_run
 prove_mutation "funclet frame: a funclet saves no callee-saved general register it writes (tables)" "$FRAME" "$FGPR_OLD" "$FGPR_NEW" check_tables any
 prove_mutation "funclet frame: a funclet saves no callee-saved xmm register it writes (tables)" "$FRAME" "$FXMM_OLD" "$FXMM_NEW" check_tables any
@@ -479,12 +514,12 @@ prove_mutation "catchret: a catch funclet's continuation address is 4 bytes past
   '      delta = block_offsets[f.target] - (f.at + 4_i64) + (f.at >= 2_i64 && @bytes[(f.at - 1_i64).to_i32] == 0x05_u8 && @bytes[(f.at - 2_i64).to_i32] == 0x8D_u8 ? 4_i64 : 0_i64)' \
   check_continuation any
 printf 'mutations: %s total, %s caught, %s host-limited\n' "$mutation_total" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 29 ] || fail "the mutation inventory is not 29"
+[ "$mutation_total" -eq 32 ] || fail "the mutation inventory is not 32"
 if [ "$runs" -eq 1 ]; then
-  [ "$mutation_caught" -eq 29 ] || fail "not every mutation was caught"
+  [ "$mutation_caught" -eq 32 ] || fail "not every mutation was caught"
 else
-  [ "$mutation_limited" -eq 12 ] || fail "the host-limited mutation inventory is incomplete"
-  [ "$mutation_caught" -eq 17 ] || fail "not every mutation whose detector reads the object was caught"
+  [ "$mutation_limited" -eq 13 ] || fail "the host-limited mutation inventory is incomplete"
+  [ "$mutation_caught" -eq 19 ] || fail "not every mutation whose detector reads the object was caught"
 fi
 
 echo

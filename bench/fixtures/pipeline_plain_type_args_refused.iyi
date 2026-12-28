@@ -1,0 +1,9 @@
+# A type that takes no arguments written with one, where only the declaration names it.
+class Page
+  getter title : String(UInt8)
+
+  def initialize(@title : String)
+  end
+end
+
+puts Page.new("a").title

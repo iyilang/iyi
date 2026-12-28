@@ -3,7 +3,7 @@
 # and it is new: a field its constructor never set reads nil. Runs
 # bench/reuse_integrity.iyi plain and optimised, three times each, and holds
 # every sound run to the exact sentences it prints. Then proves each check
-# catches its defect on the proof's one run, with the defect forced rather
+# catches its defect on one judged run, with the defect forced rather
 # than left to timing: a release that zeroes a listed chunk's slot word at a
 # released boundary (observed directly, read before and after the release),
 # and a release that leaves a designated cold page's bytes where they were
@@ -131,14 +131,21 @@ show_run() {
 # One run of a copy with its defect forced. It must end at exit 1, the
 # status an uncaught raise gives, and print a line matching every regular
 # expression given (each one whole line). Any other ending, a fault or a
-# signal included, fails the gate.
+# signal included, fails the gate. A run that ends at 76 and says it proved
+# nothing met no released page of the class after the copy was armed: which
+# collection hands the pages back is the threads' timing, so such a run is
+# made again, five in all.
 prove_fails() {
-  local name="$1"
+  local name="$1" run=0 exit_code=76
   shift
-  "$WORK/$name/program" >"$WORK/$name/out" 2>&1
-  local exit_code=$?
+  while [ "$exit_code" -eq 76 ] && [ "$run" -lt 5 ]; do
+    run=$((run + 1))
+    "$WORK/$name/program" >"$WORK/$name/out" 2>&1
+    exit_code=$?
+    grep -q 'proved nothing$' "$WORK/$name/out" || break
+  done
   if [ "$exit_code" -ne 1 ]; then
-    echo "  FAIL: $name: its one run exited $exit_code, not 1 at the planted defect:"
+    echo "  FAIL: $name: its run $run exited $exit_code, not 1 at the planted defect:"
     show_run "$name"
     status=1
     return
@@ -146,13 +153,13 @@ prove_fails() {
   local re
   for re in "$@"; do
     if ! grep -Eq "$re" "$WORK/$name/out"; then
-      echo "  FAIL: $name: its one run exited 1 without a line matching $re:"
+      echo "  FAIL: $name: its run $run exited 1 without a line matching $re:"
       show_run "$name"
       status=1
       return
     fi
   done
-  echo "  caught on its one run: $(grep -m1 '^iyi: panic: ' "$WORK/$name/out" | sed 's/^iyi: panic: //' | cut -c1-400)"
+  echo "  caught on run $run: $(grep -m1 '^iyi: panic: ' "$WORK/$name/out" | sed 's/^iyi: panic: //' | cut -c1-400)"
 }
 
 # One run of a hook-only control: the copy's forced carve, without the

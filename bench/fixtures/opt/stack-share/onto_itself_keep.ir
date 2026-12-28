@@ -1,0 +1,32 @@
+; iyi-ir 1
+source_filename = "stack-share-onto_itself_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A copy of a slot onto itself reads all it writes: the first slot is needed while the second is written.
+define external i32 @whole(i64 %k) {
+entry:
+  %a = alloca [48 x i32], align 4
+  %b = alloca [48 x i32], align 4
+  intrinsic llvm.memset.p0.i64(ptr %a, i8 1, i64 192, i1 false)
+  intrinsic llvm.memset.p0.i64(ptr %b, i8 0, i64 192, i1 false)
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %a, ptr %a, i64 192, i1 false)
+  %p = getelementptr inbounds i32, ptr %a, i64 %k
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+}
+
+; It is copied onto itself on one way only.
+define external i32 @one_way(i64 %k, i1 %c) {
+entry:
+  %a = alloca [48 x i32], align 4
+  %b = alloca [48 x i32], align 4
+  %d = alloca [48 x i32], align 4
+  intrinsic llvm.memset.p0.i64(ptr %a, i8 1, i64 192, i1 false)
+  intrinsic llvm.memset.p0.i64(ptr %d, i8 2, i64 192, i1 false)
+  intrinsic llvm.memset.p0.i64(ptr %b, i8 0, i64 192, i1 false)
+  %from = select i1 %c, ptr %a, ptr %d
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %a, ptr %from, i64 192, i1 false)
+  %p = getelementptr inbounds i32, ptr %a, i64 %k
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+}

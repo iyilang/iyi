@@ -1,0 +1,5 @@
+def g(x : Array(Striing) = "a") : Int32
+  1
+end
+
+puts g

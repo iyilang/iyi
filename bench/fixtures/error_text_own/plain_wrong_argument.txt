@@ -1,0 +1,12 @@
+Showing last frame. Use --error-trace for full trace.
+
+In plain_wrong_argument.iyi:5:30
+
+ 5 | read = -> { counts.fetch(x, 0) }
+                              ^
+Error: expected argument #1 to 'Hash(Int32, Int32)#fetch' to be Int32, not String
+
+Overloads are:
+ - Hash(K, V)#fetch(key : K, default : D) forall D
+ - Hash(K, V)#fetch(key : K, & : (K -> U)) forall U
+status 1

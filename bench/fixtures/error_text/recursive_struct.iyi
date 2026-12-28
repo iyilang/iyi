@@ -1,0 +1,10 @@
+# A struct that holds itself, through a union and another struct.
+struct Inner
+  @outer : Outer?
+end
+
+struct Outer
+  @inner = Inner.new
+end
+
+Outer.new

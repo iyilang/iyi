@@ -1,0 +1,84 @@
+module test/language/each_break_value_test
+
+import std/dir::{Dir}
+import std/enumerable
+import std/file
+import std/json::{Builder}
+import std/named_tuple
+import std/text
+import std/tuple
+import std/unicode::{Unicode}
+
+# A def that says `: Nil` and yields last handed out what its last yield
+# answered to a call whose block has a `break` with a value: 300 below, or an
+# Int32 read as a String. The value is nil when no `break` is taken.
+test "a walk of a range answers nil when its break is not taken" do
+  hit = (1..3).each do |i|
+    break i if i > 20
+    i * 100
+  end
+  assert_nil hit
+  word = (1..3).each do |i|
+    break "found" if i > 20
+    i
+  end
+  assert_nil word
+  total = 0.0
+  first = (1..3).each do |i|
+    break i if i > 20
+    total += i * 0.5
+  end
+  assert_nil first
+  assert_eq 3.0, total
+end
+
+test "a walk of a range answers the value of the break it takes" do
+  hit = (1..9).each do |i|
+    break i if i * i > 20
+    i * 0.5
+  end
+  assert_eq 5, hit
+  assert_eq "found", ((1..3).each { |i| i == 3 ? (break "found") : i })
+end
+
+test "a character's bytes and a text's lines" do
+  assert_nil('e'.each_byte { |b| b == 0_u8 ? (break 7) : 100 })
+  assert_nil('é'.each_byte { |b| b == 0_u8 ? (break 7) : 100 })
+  assert_nil("a\nb".each_line { |l| l == "z" ? (break 7) : 100 })
+end
+
+test "slices, tuples and named tuples" do
+  assert_nil([1, 2, 3].each_slice(2) { |s| s.empty? ? (break 7) : 100 })
+  assert_nil({1, 2}.each { |x| x == 9 ? (break 7) : 100 })
+  assert_nil({1, 2}.each_with_index { |x, i| x + i == 9 ? (break 7) : 100 })
+  assert_nil({a: 1}.each { |k, v| v == 9 ? (break 7) : 100 })
+  assert_nil({a: 1}.each_key { |k| k == :b ? (break 7) : 100 })
+  assert_nil({a: 1}.each_value { |v| v == 9 ? (break 7) : 100 })
+  assert_nil({a: 1}.each_with_index { |k, v, i| i == 9 ? (break 7) : "last" })
+end
+
+test "files and directories opened for a block" do
+  path = "each-break-value-test.txt"
+  File.write(path, "x")
+  assert_nil(File.open(path) { |f| f.closed? ? (break 7) : 100 })
+  File.delete(path)
+  assert_nil(File.tempfile { |name| name.empty? ? (break 7) : 100 })
+  assert_nil(Dir.open(".") { |d| d.path.empty? ? (break 7) : 100 })
+  assert_nil(Dir.cd(".") { Dir.current.empty? ? (break 7) : 100 })
+end
+
+test "the characters of a case mapping, and a field written by a block" do
+  assert_nil(Unicode.upcase('é') { |c| c == 'z' ? (break 7) : 100 })
+  assert_nil(Unicode.downcase('É') { |c| c == 'z' ? (break 7) : 100 })
+  assert_nil(Unicode.titlecase('é') { |c| c == 'z' ? (break 7) : 100 })
+  assert_nil(Unicode.foldcase('a') { |c| c == 'z' ? (break 7) : 100 })
+  json = Builder.new
+  json.start_object
+  stop = [1].empty?
+  done = json.field("a") do
+    break 7 if stop
+    json.number(1)
+    100
+  end
+  assert_nil done
+end

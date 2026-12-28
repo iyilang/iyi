@@ -1,0 +1,67 @@
+# `iyi tool dependencies`, ported from src/compiler/iyi/tools/dependencies.cr: the files a program reads, each where the
+# file that asked for it does. The tree is read off the loader's modules, whose imports are in the order they are written.
+
+module compiler/command/dependencies
+
+import compiler/command/path_filter::{PathFilter}
+import compiler/loader::{ModuleInfo}
+
+pub class DependencyPrinter
+  NO_FILTER = 2147483647
+
+  @modules : Hash(String, ModuleInfo) = Hash(String, ModuleInfo).new
+  @seen : Set(String) = Set(String).new
+  @stack : Array(String) = [] of String
+  @filter_depth : Int32 = NO_FILTER
+
+  def initialize(modules : Array(ModuleInfo), @format : String, @verbose : Bool, @filter : PathFilter)
+    modules.each { |info| @modules[info.filename] = info }
+  end
+
+  def print(modules : Array(ModuleInfo), entry : ModuleInfo) : Nil
+    STDOUT.puts "digraph G {" if @format == "dot"
+    STDOUT.puts "graph LR" if @format == "mermaid"
+    modules.each { |info| enter(info.filename) if info.filename.ends_with?("/iyi/prelude.iyi") }
+    @seen.add(entry.filename)
+    read_from(entry)
+    STDOUT.puts "}" if @format == "dot"
+  end
+
+  private def read_from(info : ModuleInfo) : Nil
+    info.imports.each { |file| enter(file) }
+  end
+
+  private def enter(filename : String) : Nil
+    unseen = !@seen.includes?(filename)
+    if @stack.size <= @filter_depth
+      filtered = @filter.excluded?(filename)
+      @filter_depth = filtered ? @stack.size : NO_FILTER
+      write(filename, filtered, unseen) if (unseen && !filtered) || @verbose
+    end
+    @stack << filename
+    if unseen
+      @seen.add(filename)
+      if info = @modules[filename]?
+        read_from(info)
+      end
+    end
+    @stack.pop
+  end
+
+  private def write(filename : String, filtered : Bool, unseen : Bool) : Nil
+    comment = unseen ? (filtered ? "filtered" : nil) : "duplicate skipped"
+    name = PathFilter.shown(filename)
+    unless @format == "dot" || @format == "mermaid"
+      indent = @format == "flat" ? "" : "  " * @stack.size
+      STDOUT.puts "#{indent}#{name}#{comment ? " " + comment : ""}"
+      return
+    end
+    return if @stack.empty?
+    parent = PathFilter.shown(@stack[@stack.size - 1])
+    if @format == "dot"
+      STDOUT.puts "  #{parent.inspect} -> #{name.inspect}#{comment ? " [label=\"#{comment}\"]" : ""}"
+    else
+      STDOUT.puts "  #{parent} -->#{comment ? "|#{comment}|" : ""} #{name}"
+    end
+  end
+end

@@ -1,0 +1,32 @@
+; iyi-ir 1
+source_filename = "fixed-params-keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Two constants, a function another module may call, and one whose address is taken.
+@table = internal constant [1 x ptr] [ ptr @taken ]
+define internal i32 @two(i32 %k) {
+entry:
+  %r = mul i32 %k, 3
+  ret i32 %r
+}
+define external i32 @open(i32 %k) {
+entry:
+  %r = mul i32 %k, 3
+  ret i32 %r
+}
+define internal i32 @taken(i32 %k) {
+entry:
+  %r = mul i32 %k, 3
+  ret i32 %r
+}
+define external i32 @start(i32 %x) {
+entry:
+  %a = call i32 (i32) @two(i32 4)
+  %b = call i32 (i32) @two(i32 5)
+  %c = call i32 (i32) @open(i32 4)
+  %d = call i32 (i32) @taken(i32 4)
+  %s = add i32 %a, %b
+  %t = add i32 %c, %d
+  %r = add i32 %s, %t
+  ret i32 %r
+}

@@ -52,17 +52,21 @@ import ci_plan  # noqa: E402  the planner's reading of names, globs and comments
 # nothing for a job to pass or fail. Each says where its answer is used,
 # because "not a gate" is a claim and this is where it is written down.
 TOOLS = {
-    # `python3 bench/migrate_count.py <src dir>` counts the shapes a
-    # file-per-module language has to answer for in a Crystal tree. Its
-    # numbers on one 8,079-line application are read in SPEC.md III.6,
-    # "What a migration would need, measured"; the application is not in
-    # this repository, so there is no tree here to point it at.
-    "migrate_count.py",
+    # `python3 bench/native_rule_audit.py run WORK IYI LLC` breaks each rule
+    # of the optimizer and the native back end and asks whether the random
+    # checks alone see it: 350 builds of a compiler tool, some hours, and an
+    # llc. It is run when rules are added, and says which shape the
+    # generators lack.
+    "native_rule_audit.py",
     # `bash bench/ct_timing.sh` times std's secret paths dudect-style and
     # fails loudly past |t| = 10. Run by hand on a quiet machine: on a
     # shared CI runner other jobs' load reaches |t| = 10 with nothing
     # leaking, so no workflow runs it.
     "ct_timing.sh",
+    # `bash bench/compile_speed_exercise.sh` measures this checkout's iyi
+    # against the published 0.22.0. Run by hand on a quiet machine: a shared
+    # CI runner's times are its neighbours' too.
+    "compile_speed_exercise.sh",
     # `python3 bench/sibling_times.py LOG...` reads the seconds each std
     # sibling took from a run's std-siblings shard logs. Its numbers are the
     # WEIGHTS `bench/std_siblings.sh` deals its shards by; the logs are a
@@ -83,13 +87,12 @@ TOOLS = {
     # Run by hand.
     "alloc_scaling.py",
     "artifact_speed.py",
-    "bind_speed.py",
     "build_speed.py",
-    "daemon_full_build.py",
     "edit_loop.py",
     "gc_default.py",
     "incremental.py",
     "macro_cost.py",
+    "readme_table.py",
     "resident_probe.py",
     "runtime.py",
     "web_cores.py",

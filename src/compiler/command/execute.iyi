@@ -1,45 +1,174 @@
 module compiler/command/execute
 
-import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions}
-import compiler/command/test_runner::{TestRunner}
+import compiler/command/driver::{CommandDriver, CommandResult, CompilerOptions, Exit}
+import compiler/command/test_runner::{TestOptions, TestRunner}
+import compiler/command/format::{FormatCommand}
 import compiler/command/build_inputs::{BuildInputs}
+import compiler/command/clean::{CleanCommand}
+import compiler/command/doctor::{DoctorCommand}
+import compiler/command/affected_check::{AffectedCheck}
+import compiler/command/analysis::{Analysis}
+import compiler/command/context::{ContextCommand}
+import compiler/command/doc::{DocCommand}
+import compiler/command/endings::{Endings}
+import compiler/command/environment::{EnvironmentCommand}
+import compiler/command/fix::{FixCommand}
+import compiler/command/get::{GetCommand}
+import compiler/command/init::{InitCommand}
+import compiler/command/json_report::{JsonReport}
+import compiler/command/mcp::{McpServer}
+import compiler/command/mod_commands::{ModCommands}
+import compiler/command/receipts::{TestRecord}
+import compiler/command/release::{ReleaseCommand}
+import compiler/command/sandbox::{SandboxCommand}
+import compiler/command/removed::{Removed}
+import compiler/command/source_tools::{FlagsTool}
+import compiler/command/tool_commands::{ToolCommands}
+import compiler/artifact/write::{ArtifactWriter}
 import compiler/compiler::{Compiler, CompilerConfig}
-import compiler/collector_growth::{set_collector_growth}
-import compiler/loader::{Loader, IyiPath}
-import compiler/semantic/top_level::{PortWarnings}
+import compiler/collector_growth::{CollectorGrowth, first_collection_budget}
 import compiler/ir/opt/pipeline::{OptTier}
-import compiler/macros/runner::{MacroRunBuild, macro_cache_root}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/error_text::{ErrorText}
+import compiler/foundation/output_files::{OutputFiles}
+import compiler/foundation/stage_clock::{StageClock}
+import compiler/loader::{IyiPath}
+import compiler/lower/run_effects::{RunEffects}
+import compiler/lsp/server::{LspServer}
+import compiler/lsp/survey::{WorkspaceSurvey}
+import compiler/semantic/spawn_notes::{SpawnNotes}
+import compiler/foundation/port_warnings::{PortWarnings}
+import compiler/macros/runner::{macro_cache_root, MacroRunner}
+import compiler/mod/cache::{ModCache}
+import compiler/mod/reach::{ModReach}
+import compiler/platform/cpu_features::{CpuFeatures}
+import compiler/platform/linker::{LinkAnnotation, Linker}
 import compiler/platform/target::{Target}
-import std/process::{Process, ProcessResult, ProcessError}
+import compiler/native/code_cache::{CodeCache}
+import compiler/native/driver::{libsystem_library?, native_program_targets, native_target?}
+import compiler/native/link/pkg_config::{package_failure, package_flags}
+import std/digest::{SHA256}
+import std/random::{Random}
+import std/process::{ChildProcess, Process, ProcessError, ProcessStatus}
 import std/file
 import std/dir::{Dir}
+import std/time::{Time}
+
+# Why no command links an object.
+class LinkRefusal
+  getter message : String
+
+  def initialize(@message : String)
+  end
+end
 
 # Executes parsed commands separately from the parity-tested command driver.
 pub class CommandExecutor
   PHASE_STACK_BYTES = 1073741824_u64
 
-  # The target the native backend builds on this host, which is the host's own: a program is built to be run here.
-  def self.host_target : String
-    {% if flag?(:linux) && flag?(:x86_64) %}
-      "x86_64-unknown-linux-gnu"
-    {% elsif flag?(:win32) && flag?(:x86_64) %}
-      "x86_64-pc-windows-msvc"
-    {% else %}
-      "aarch64-apple-darwin"
-    {% end %}
-  end
-
-  def self.execute(result : CommandResult, config_path : String? = nil) : Int32
+  # Runs what the driver read. *config_path* and *config_library* are the search paths baked into this compiler.
+  def self.execute(result : CommandResult, config_path : String? = nil, config_library : String? = nil) : Int32
+    EnvironmentCommand.config_library = config_library
     command = result.selected_command
-    return test(result) if command == "test"
-    if command == "run" && result.subcommand_options.has_key?("sandbox")
-      return fail("the self-hosted compiler does not run `run --sandbox` yet")
+    options = result.subcommand_options
+    case command
+    when "test"
+      return test(result, config_path)
+    when "tool format"
+      return FormatCommand.run(result)
+    when "init"
+      return InitCommand.run(options["module"]?, options["directory"]?, config_path)
+    when "env"
+      names = options["vars"]?
+      return EnvironmentCommand.env(names ? names.split('\n') : [] of String, config_path)
+    when "clear_cache"
+      return EnvironmentCommand.clear_cache(options["verbose"]? == "true")
+    when "clean"
+      return CleanCommand.run(options["dry_run"]? == "true")
+    when "doctor"
+      return DoctorCommand.run(config_path)
+    when "fix"
+      return FixCommand.new(config_path, options["json"]? == "true").run((options["target"]? || "").split('\n'))
+    when "lsp"
+      return options["survey"]? == "true" ? WorkspaceSurvey.run(config_path) : LspServer.run(config_path)
+    when "get"
+      ModReach.roots = Analysis.search_path(config_path).entries
+      return ModCommands.guarded("get: ") { GetCommand.new(options, config_path).run }
+    when "mcp"
+      executable = Process.executable
+      return fail("mcp: this program's own file is not found, and each tool runs it") if executable.nil?
+      return McpServer.new(executable).run
+    when "doc"
+      ModReach.roots = Analysis.search_path(config_path).entries
+      return DocCommand.new(config_path).run(options)
+    when "mod", "mod dump", "mod diff", "mod context"
+      ModReach.roots = Analysis.search_path(config_path).entries
+      case options["subcommand"]?
+      when "context"
+        return ContextCommand.new(config_path).run(options)
+      when "release"
+        return ReleaseCommand.new(config_path).run(options)
+      end
+      return ModCommands.run(options)
+    end
+    if command == "check" && (affected = options["affected"]?)
+      return AffectedCheck.new(affected.split('\n'), Analysis.search_path(config_path).entries).run(options["json"]? == "true")
+    end
+    if command == "run" && (sandboxed = options["sandbox"]?)
+      arguments = options["sandbox_arguments"]?
+      return SandboxCommand.run(sandboxed, arguments ? arguments.split('\0') : [] of String)
     end
     if opts = result.compiler_options
       return build(opts, config_path) if command == "build"
       return run(opts, config_path) if command == "run"
+      return check(opts, config_path) if command == "check"
+      if ToolCommands.runs?(command)
+        reason = removed(opts)
+        return reason ? refuse(reason, opts) : ToolCommands.run(command, opts, config_path)
+      end
     end
-    fail("the self-hosted compiler does not run `#{command}` yet")
+    if command == "tool flags"
+      paths = options["paths"]?
+      return FlagsTool.run(paths ? paths.split('\n') : [] of String)
+    end
+    fail("BUG: nothing runs `#{command}`")
+  end
+
+  # `iyi check`: the program typed and nothing built; the verdict is the exit code. A program that passed with nothing to say
+  # passes again while all that was read for it is as it was.
+  def self.check(opts : CompilerOptions, config_path : String?) : Int32
+    if reason = unsupported(opts)
+      return refuse(reason, opts)
+    end
+    read_stdin(opts)
+    cache_root = macro_cache_root
+    if cache_root.nil? || opts.stdin_filename || opts.emit_iyimod || Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
+      return compile(opts, "check", config_path)
+    end
+    inputs = BuildInputs.new(opts.filenames[0], cache_root, true)
+    StageClock.watch(opts.stats, opts.progress)
+    StageClock.start("Up-to-date check")
+    stale = opts.force ? "--force" : inputs.stale_reason
+    StageClock.finish
+    if stale.nil?
+      check_note(opts, inputs.unchanged_note("checked with"))
+      StageClock.clear
+      return 0
+    end
+    check_note(opts, "checking: #{stale}")
+    BuildInputs.current = inputs
+    # As for a build: what the command line's own checks looked at is looked at again while it is written down.
+    if reason = unsupported(opts)
+      BuildInputs.current = nil
+      return refuse(reason, opts)
+    end
+    result = compile(opts, "check", config_path)
+    BuildInputs.current = nil
+    if result == 0 && SpawnNotes.all.empty? && PortWarnings.frames.empty?
+      Dir.mkdir_p(cache_root)
+      inputs.record("") if inputs.forget
+    end
+    result
   end
 
   def self.fail(message : String) : Int32
@@ -47,144 +176,148 @@ pub class CommandExecutor
     1
   end
 
-  def self.test(result : CommandResult) : Int32
-    unless result.test_unsupported.empty?
-      return fail("the self-hosted compiler does not run `test #{result.test_unsupported[0]}` yet")
-    end
+  # Ends a command line this compiler does not do, with a frame of its own under `-f json`.
+  private def self.refuse(reason : String, opts : CompilerOptions) : Int32
+    return fail(reason) unless opts.output_format == "json"
+    STDERR.puts JsonReport.array([JsonReport.message(reason)])
+    1
+  end
+
+  def self.test(result : CommandResult, config_path : String?) : Int32
     if reason = host_refusal
       return fail(reason)
     end
-    if reason = opts_refusal
-      return fail(reason)
-    end
-    defines = [] of String
-    result.test_build_flags.each do |flag|
-      defines << flag[2, flag.bytesize - 2] if flag.starts_with?("-D")
-    end
-    if reason = define_refusal(defines)
-      return fail(reason)
-    end
     return fail("cannot resolve the compiler executable's path to build the tests") unless Process.executable
+    options = result.subcommand_options
+    asked = TestOptions.new
+    asked.explain = options["explain"]? == "true"
+    # As hosted: asked why a test ran, it says it of a run that need not have.
+    asked.cached = options["cached"]? == "true" || (asked.explain && options["fresh"]? != "true")
+    asked.fresh = options["fresh"]? == "true"
+    if shard = options["shard"]?
+      dealt = shard.split('/', 2)
+      asked.shard = dealt[0].to_i? || 0
+      asked.shards = (dealt[1]? || "").to_i? || 0
+      unless asked.shard >= 1 && asked.shard <= asked.shards
+        STDERR.puts "--shard takes K/N where 1 <= K <= N"
+        return Exit::USAGE_ERROR.value
+      end
+    end
+    asked.files = result.test_files
+    asked.build_flags = result.test_build_flags
+    asked.only = result.test_run
+    asked.timeout = result.test_timeout
+    asked.json = options["json"]? == "true"
+    asked.list = options["list"]? == "true"
+    asked.reaching = options["reaching"]?
+    asked.config_path = config_path
+    asked.verbose = options["verbose"]? == "true"
+    asked.parallel = (options["parallel"]? || "").to_i? || TestRunner.default_parallel
+    if affected = options["affected"]?
+      asked.affected = affected.split('\n')
+    end
+    asked.roots = Analysis.search_path(config_path).entries
+    if runs = options["chaos_runs"]?
+      asked.chaos_runs = runs.to_i? || 1
+      seed = options["chaos_seed"]?
+      asked.chaos_seed = (seed ? seed.to_u64? : nil) || (Random.rand(9999999998_i64) + 1_i64).to_u64
+    end
     if seed = result.test_seed
+      if seed == "random"
+        # Drawn here and not by each property, so that a test that dies or hangs leaves the seed that made it.
+        seed = Random.new.next_u.to_u64.to_s
+        asked.drawn_seed = seed
+      end
       ENV["IYI_TEST_SEED"] = seed
     end
-    TestRunner.run(result.test_files, result.test_build_flags, result.test_run, result.test_timeout)
+    TestRunner.new(asked).run
   end
 
   def self.host_refusal : String?
-    {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && flag?(:x86_64)) || (flag?(:win32) && flag?(:x86_64)) %}
-      return "the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one"
+    {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:win32) && flag?(:x86_64)) %}
+      return "the native backend builds and runs #{native_program_targets} programs, and this host is not one"
     {% end %}
     nil
   end
 
-  def self.opts_refusal : String?
-    if options = Program.env("IYI_OPTS")
-      return "IYI_OPTS is not in the self-hosted compiler yet" unless options.empty?
-    elsif options = Program.env("CRYSTAL_OPTS")
-      return "CRYSTAL_OPTS is not in the self-hosted compiler yet" unless options.empty?
-    end
-    nil
-  end
-
-  def self.define_refusal(defines : Array(String)) : String?
-    defines.each do |name|
-      return "-D #{name} is not in the self-hosted compiler yet" if name.includes?("=")
-    end
-    nil
-  end
-
+  # Why this compiler does not do what *opts* ask, or nil when it does.
   def self.unsupported(opts : CompilerOptions) : String?
-    if reason = host_refusal
+    if reason = host_refusal || removed(opts)
       return reason
     end
-    if reason = opts_refusal
-      return reason
+    return nil if opts.no_codegen
+    unwritten(opts, Analysis.target(opts).as(Target))
+  end
+
+  # What of *opts* was removed with the compiler built on Crystal, whatever is done with the program: a source in its language,
+  # its library, or a -D switch that read by nothing would be ignored without a word.
+  def self.removed(opts : CompilerOptions) : String?
+    if source = opts.filenames.find { |file| !file.ends_with?(".iyi") }
+      return Removed.source(source)
     end
-    return "multiple source files are not in the self-hosted compiler yet" if opts.filenames.size > 1
-    return "--stdin-filename is not in the self-hosted compiler yet" if opts.stdin_filename
-    return "--crystal needs the hosted compiler's standard library" if opts.compatibility_prelude
-    source = opts.filenames[0]
-    return "#{source} needs the hosted compiler's standard library; the native compiler accepts .iyi files" unless source.ends_with?(".iyi")
-    return "--prelude prelude needs the hosted compiler's standard library" if opts.prelude == "prelude"
-    unless opts.prelude == "iyi/prelude" || opts.prelude == "empty"
-      return "--prelude #{opts.prelude} is not in the self-hosted compiler yet"
-    end
-    triple = opts.target_triple || CommandDriver.default_target
-    target = Target.parse?(triple)
-    host = Target.new(host_target)
-    unless target && target.architecture == host.architecture && target.darwin? == host.darwin? && target.linux? == host.linux? && target.msvc? == host.msvc?
-      label = opts.target_triple ? "--target" : "configured default target"
-      return "#{label}: the native backend builds #{host_target} only, and #{triple} was asked for"
-    end
-    return "--cross-compile is not in the self-hosted compiler yet" if opts.cross_compile
-    opts.emit_targets.each do |target|
-      if target == "llvm-ir" || target == "llvm-bc"
-        return "--emit #{target} requires LLVM output, which the native compiler does not produce"
+    return Removed.option("--prelude prelude") if opts.prelude == "prelude"
+    target = Analysis.target(opts)
+    return "Invalid target triple: #{opts.target_triple}" if target.nil?
+    opts.flags.each do |flag|
+      if reason = Removed.define(flag, target)
+        return reason
       end
-      return "--emit #{target} is not in the self-hosted compiler yet"
-    end
-    return "--ll requires LLVM output, which the native compiler does not produce" if opts.dump_ll
-    return "--x86-asm-syntax intel requires x86 assembly, which the native compiler does not produce" if opts.x86_asm_syntax == "intel"
-    return "--debug is not in the self-hosted compiler yet" if opts.debug == "all"
-    # No -O flag and -O 0 run no optimizer pass; --release and -O 3 select the release tier, and --release alone
-    # also sets the `release` compile-time flag (`compile`).
-    unless opts.optimization_mode == "0" || opts.optimization_mode == "3"
-      return "-O #{opts.optimization_mode} is not in the self-hosted compiler yet"
-    end
-    if reason = define_refusal(opts.flags)
-      return reason
-    end
-    return "--mcpu has no native backend setting" if opts.mcpu
-    return "--mattr has no native backend setting" if opts.mattr
-    if model = opts.mcmodel
-      return "--mcmodel #{model} has no native backend setting" unless model == "default"
-    end
-    return "--link-flags is not in the self-hosted compiler yet" unless opts.link_flags.empty?
-    # An x86_64 Linux executable is static whether asked or not: it links nothing.
-    return "--static is unavailable on darwin: libSystem cannot be linked statically" if opts.static_link && host.darwin?
-    return "--no-codegen is not in the self-hosted compiler yet" if opts.no_codegen
-    return "-f json is not in the self-hosted compiler yet" if opts.output_format == "json"
-    return "--error-on-warnings is not in the self-hosted compiler yet" if opts.error_on_warnings
-    return "--exclude-warnings is not in the self-hosted compiler yet" unless opts.exclude_warnings.empty?
-    return "--stats is not in the self-hosted compiler yet" if opts.stats
-    return "--progress is not in the self-hosted compiler yet" if opts.progress
-    return "--time is not in the self-hosted compiler yet" if opts.time
-    return "--iyi-keep is not in the self-hosted compiler yet" if opts.iyi_keep
-    return "--emit-bind belongs to tool bind, not build or run" if opts.emit_bind
-    return "--emit-iyimod is not in the self-hosted compiler yet" if opts.emit_iyimod
-    return "--use-iyimod is not in the self-hosted compiler yet" if opts.use_iyimod
-    return "--stale-key is not in the self-hosted compiler yet" if opts.stale_key
-    return "--stale-accept is not in the self-hosted compiler yet" if opts.stale_accept
-    return "--stale-block is not in the self-hosted compiler yet" if opts.stale_block
-    return "--stale-dump-elements is not in the self-hosted compiler yet" if opts.stale_dump_elements
-    return "--stale-inputs is not in the self-hosted compiler yet" if opts.stale_inputs
-    absolute_source = File.expand_path(source)
-    BuildInputs.observe(absolute_source)
-    source_text = File.read(source)
-    BuildInputs.observed_bytes(absolute_source, source_text)
-    root = IyiPath.header_root_of(absolute_source, source_text) || File.dirname(absolute_source)
-    BuildInputs.observe(File.join(root, "mods"))
-    if Dir.exists?(File.join(root, "mods"))
-      return "workspace mods are not in the self-hosted compiler yet"
     end
     nil
+  end
+
+  # What of *opts* the back end or the linker of *target* does not do, or nil. No -O flag selects the default tier and -O 0
+  # none; every other level selects the release tier, and --release alone also sets the `release` compile-time flag
+  # (Analysis.compiler). The code is the target's baseline, which every CPU --mcpu names runs.
+  private def self.unwritten(opts : CompilerOptions, target : Target) : String?
+    unless native_target?(target)
+      last = Removed.target?(target) ? ". iyi 0.22.0 is the last release that builds for that one" : ""
+      return "iyi does not build for #{target}: it builds for #{native_program_targets}#{last}"
+    end
+    if features = opts.mattr
+      if reason = CpuFeatures.refusal(features, target.to_s)
+        return reason
+      end
+    end
+    # The object of a cross-compile is linked by the command it prints, which has the flags.
+    return nil if opts.cross_compile
+    # A Linux executable is static whether asked or not: it links nothing.
+    return "--static is unavailable on darwin: libSystem cannot be linked statically" if opts.static_link && target.darwin?
+    nil
+  end
+
+  # What of *opts* is done in part, said once for a command line, a program that is up to date or not.
+  private def self.note_partial(opts : CompilerOptions) : Nil
+    return if opts.debug != "all" || opts.no_codegen || opts.output_format == "json"
+    return unless Analysis.target(opts).as(Target).architecture == "wasm32"
+    STDERR.puts "Note: --debug writes no variables and types for wasm32: the module has the names of its functions and their lines"
+    STDERR.flush
   end
 
   def self.build(opts : CompilerOptions, config_path : String? = nil) : Int32
-    if Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
-      if reason = unsupported(opts)
-        return fail(reason)
-      end
-      return compile(opts, opts.output_filename.as(String), config_path)
-    end
     if reason = unsupported(opts)
-      return fail(reason)
+      return refuse(reason, opts)
     end
+    note_partial(opts)
+    read_stdin(opts)
     output = opts.output_filename.as(String)
+    if path = Program.env(TestRecord::VARIABLE)
+      return build_test(opts, output, config_path, path)
+    end
+    # A record describes a program built from files: there is none for a source read from standard input or for an
+    # analysis alone.
+    # Nor for one that writes artifacts or an object too, which the record says nothing of, or an object alone.
+    if opts.no_codegen || opts.stdin_filename || opts.emit_iyimod || opts.cross_compile || !opts.emit_targets.empty? || Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
+      if off = unchecked(opts)
+        check_note(opts, "off: #{off}")
+      end
+      return compile(opts, output, config_path)
+    end
     cache_root = macro_cache_root
     return compile(opts, output, config_path) unless cache_root
-    Dir.mkdir_p(cache_root)
+    if refusal = ModCache.shut
+      return fail(refusal)
+    end
     inputs = BuildInputs.new(output, cache_root)
     # "a+", not "a": Windows locks no handle that can neither read nor write the file's data.
     lock = File.open?(inputs.lock_path, "a+")
@@ -195,42 +328,90 @@ pub class CommandExecutor
     defer handle.close
     return fail("build record lock cancelled") if handle.flock_exclusive.is_a?(Cancelled)
     defer handle.flock_unlock
+    stale : String? = "--force"
     unless opts.force
-      if inputs.up_to_date?
-        puts "#{output} is up to date"
-        return 0
-      end
+      StageClock.watch(opts.stats, opts.progress)
+      StageClock.start("Up-to-date check")
+      stale = inputs.stale_reason
+      StageClock.finish
     end
+    if stale.nil?
+      check_note(opts, inputs.unchanged_note("built from"))
+      puts "#{output} is up to date"
+      return 0
+    end
+    check_note(opts, "rebuilding: #{stale}")
     return fail("cannot invalidate build record") unless inputs.forget
     BuildInputs.current = inputs
     # Eligibility probes run before the recorder is installed. Record them
     # again so creating a workspace changes the next build's verdict.
     if reason = unsupported(opts)
       BuildInputs.current = nil
-      return fail(reason)
+      return refuse(reason, opts)
     end
     result = compile(opts, output, config_path)
     BuildInputs.current = nil
-    inputs.record(output) if result == 0 && !opts.force
+    if result == 0
+      kept = inputs.record(output)
+      check_note(opts, "the next build compiles: #{kept}") if kept
+    end
+    result
+  end
+
+  # Why no record is kept of a build that writes a program, or nil.
+  private def self.unchecked(opts : CompilerOptions) : String?
+    return nil if opts.no_codegen
+    return "the source came from standard input" if opts.stdin_filename
+    return "a cross-compile prints its link command rather than linking" if opts.cross_compile
+    return "--emit-iyimod writes files this check does not follow" if opts.emit_iyimod
+    opts.emit_targets.empty? ? nil : "--emit writes files this check does not follow"
+  end
+
+  # What the up-to-date check decided and why, for `--stats` and `--verbose`.
+  private def self.check_note(opts : CompilerOptions, text : String) : Nil
+    puts "Up-to-date check: #{text}" if opts.stats || opts.verbose
+  end
+
+  # The build of a test whose pass may be kept: beside the program, what it read and what a run of it can be told.
+  private def self.build_test(opts : CompilerOptions, output : String, config_path : String?, path : String) : Int32
+    inputs = BuildInputs.new(output, File.dirname(path))
+    BuildInputs.current = inputs
+    RunEffects.ask
+    result = compile(opts, output, config_path)
+    BuildInputs.current = nil
+    TestRecord.write(path, inputs, RunEffects.found) if result == 0
     result
   end
 
   # A run's temporary program, and the debug information the link wrote beside it.
   def self.remove_temporary(path : String) : Nil
-    File.delete(path) if File.exists?(path)
-    dwarf = "#{path}.dwarf"
-    File.delete(dwarf) if File.exists?(dwarf)
+    program_files(path).each { |file| OutputFiles.remove(file) }
+    nil
+  end
+
+  # The program at *path* and where the link writes its debug information.
+  private def self.program_files(path : String) : Array(String)
+    files = [path, "#{path}.dwarf"]
     {% if flag?(:win32) %}
-      pdb = path[0, path.bytesize - 4] + ".pdb"
-      File.delete(pdb) if File.exists?(pdb)
+      files << path[0, path.bytesize - 4] + ".pdb"
     {% end %}
+    files
+  end
+
+  # `--stdin-filename NAME`: standard input is the source, read as the file NAME.
+  def self.read_stdin(opts : CompilerOptions) : Nil
+    if name = opts.stdin_filename
+      EntrySource.give(name, read_input)
+    end
   end
 
   def self.run(opts : CompilerOptions, config_path : String? = nil) : Int32
     if reason = unsupported(opts)
-      return fail(reason)
+      return refuse(reason, opts)
     end
-    if opts.specified_output
+    note_partial(opts)
+    read_stdin(opts)
+    if opts.specified_output || opts.no_codegen
       return compile(opts, opts.output_filename.as(String), config_path)
     end
     name = File.basename(opts.output_filename.as(String))
@@ -240,63 +421,238 @@ pub class CommandExecutor
       suffix = ".exe"
       name = name[0, name.bytesize - 4] if name.ends_with?(".exe")
     {% end %}
-    temp = File.join(Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
+    if refusal = ModCache.shut
+      return fail(refusal)
+    end
+    # In the cache, as hosted: a temporary directory may be missing, or be one no program may be started from.
+    cache_root = macro_cache_root
+    temp = File.join(cache_root || Dir.tempdir, "iyi-run-#{name}-#{Process.pid}#{suffix}")
+    # A run that was killed leaves its program, and another process gets its number.
+    OutputFiles.sweep(File.dirname(temp), "iyi-run-")
+    OutputFiles.remove(temp)
     if File.exists?(temp) || File.symlink?(temp)
       return fail("temporary output already exists: #{temp}")
     end
+    if cache_root && keeps_runs?(opts)
+      if ended = run_kept(opts, config_path, cache_root, name + suffix, temp)
+        return ended
+      end
+    end
     defer remove_temporary(temp)
-    status = compile(opts, temp, config_path)
+    compiler = Analysis.compiler(opts, temp, config_path)
+    return fail(compiler) if compiler.is_a?(String)
+    status = build_program(compiler, opts, temp)
+    StageClock.clear
     unless status == 0
       remove_temporary(temp)
       return status
     end
+    execute(opts, temp, true, compiler.unsafe_modules)
+  end
+
+  # How the name of a program `iyi run` keeps begins in the cache directory.
+  RAN = "ran-"
+
+  # Whether the program of this command is kept for the next one. One a macro asks for says what its build read as it is built.
+  private def self.keeps_runs?(opts : CompilerOptions) : Bool
+    opts.stdin_filename.nil? && !opts.emit_iyimod && Program.env("IYI_DISABLE_BUILD_RECORD") != "1" && Program.env(MacroRunner::RUN_REQUIRES).nil?
+  end
+
+  # Makes room for another program at *kept*. Windows neither replaces nor deletes one that is running: it gets another name,
+  # under which CodeCache.trim deletes it once it has ended.
+  private def self.clear_kept(kept : String) : Bool
+    {% if flag?(:win32) %}
+      program_files(kept).each do |file|
+        next if !File.exists?(file) || File.delete?(file).nil?
+        return false unless File.rename_new?(file, "#{file}.#{Process.pid}.tmp").nil?
+      end
+    {% end %}
+    true
+  end
+
+  # `iyi run` of a program that is kept in the cache at *root* until something it was built from changes, under the rules of
+  # `iyi build` (BuildInputs), one for each command line and directory. A program whose build has something to say, or whose end
+  # is told with the names of its unsafe modules, is not: it is run from *temp*, as it was built. Nil when the cache
+  # cannot be used.
+  private def self.run_kept(opts : CompilerOptions, config_path : String?, root : String, name : String, temp : String) : Int32?
+    Dir.mkdir_p(root)
+    # The program's own arguments build nothing.
+    asked = Program.args[0, Program.args.size - opts.arguments.size]
+    asked.pop if asked.last? == "--"
+    place = SHA256.hexdigest(([Dir.current] + asked).map { |part| BuildInputs.field(part) }.join)[0, 16]
+    kept = File.join(root, "#{RAN}#{place}-#{name}")
+    inputs = BuildInputs.new(kept, root, false, asked)
+    lock = File.open?(inputs.lock_path, "a+")
+    return nil if lock.is_a?(Std::File::IOError)
+    handle = lock.as(Std::File::FileIO)
+    defer handle.close
+    return nil if handle.flock_exclusive.is_a?(Cancelled)
+    if !opts.force && inputs.stale_reason.nil?
+      StageClock.watch(opts.stats, opts.progress)
+      now = Time.utc.to_unix
+      program_files(kept).each { |file| File.touch?(file, now) if File.exists?(file) }
+      return execute(opts, kept, false, "", handle)
+    end
+    return nil unless inputs.forget && clear_kept(kept)
+    BuildInputs.current = inputs
+    # As for a build: what the command line's own checks looked at is looked at again while it is written down.
+    unsupported(opts)
+    compiler = Analysis.compiler(opts, kept, config_path)
+    status = compiler.is_a?(String) ? fail(compiler) : build_program(compiler, opts, kept)
+    BuildInputs.current = nil
+    StageClock.clear
+    unless status == 0
+      remove_temporary(kept)
+      return status
+    end
+    unsafe_modules = compiler.is_a?(String) ? "" : compiler.unsafe_modules
+    if unsafe_modules.empty? && SpawnNotes.all.empty? && PortWarnings.frames.empty? && inputs.record(kept).nil?
+      CodeCache.trim(root, File.basename(kept), CodeCache::LIMIT, RAN)
+      return execute(opts, kept, false, "", handle)
+    end
+    moved = program_files(temp)
+    program_files(kept).each_with_index { |file, k| File.rename(file, moved[k]) if File.exists?(file) }
+    execute(opts, temp, true, unsafe_modules, handle)
+  end
+
+  # Runs the program at *path* and answers how it ended. *temporary*: it is removed then. *lock* is let go as soon as it runs.
+  private def self.execute(opts : CompilerOptions, path : String, temporary : Bool, unsafe_modules : String, lock : Std::File::FileIO? = nil) : Int32
     STDOUT.flush
     STDERR.flush
-    child = Process.run(temp, opts.arguments, capture: false)
-    remove_temporary(temp)
-    if child.is_a?(ProcessResult)
-      if child.signal != 0
-        STDERR.puts "iyi: the program was killed by signal #{child.signal}"
-        return 1
-      end
-      return child.exit_code
-    elsif child.is_a?(ProcessError)
-      return fail(child.message)
+    StageClock.start("Execute")
+    began = Time.monotonic
+    Endings.share
+    child = Process.spawn(path, opts.arguments)
+    lock.flock_unlock if lock
+    ended = child.is_a?(ChildProcess) ? Endings.of(child) : nil
+    took = Time.monotonic - began
+    remove_temporary(path) if temporary
+    StageClock.finish
+    puts "Execute: #{took}" if opts.time && !opts.stats
+    return fail(child.message) if child.is_a?(ProcessError)
+    if ended
+      return ended.exit_code if application_code?(ended)
+      sentence = TestRunner.death_sentence(ended, unsafe_modules)
+      return ended.exit_code if sentence.nil?
+      STDERR.puts "#{CommandDriver.program_name}: #{sentence}"
+      return 1
     end
     fail("the program was cancelled")
   end
 
+  # Whether a program chose the exit code it ended with, though the top bits read as a system's error (hosted
+  # Command.application_code?, command.cr): Windows leaves bit 29 clear in a status of its own.
+  private def self.application_code?(ended : ProcessStatus) : Bool
+    {% if flag?(:win32) %}
+      ended.exit_code & 0x20000000 != 0
+    {% else %}
+      false
+    {% end %}
+  end
+
   def self.compile(opts : CompilerOptions, output : String, config_path : String? = nil) : Int32
-    IyiWorkers.count = opts.n_threads
-    if refusal = set_collector_growth
-      return fail(refusal)
+    compiler = Analysis.compiler(opts, output, config_path)
+    return fail(compiler) if compiler.is_a?(String)
+    status = build_program(compiler, opts, output)
+    if status == 0 && opts.debug == "all" && !opts.no_codegen && !opts.cross_compile && Analysis.target(opts).as(Target).darwin?
+      bundle_debug_file(output)
     end
-    executable = Process.executable
-    return fail("cannot resolve the compiler executable's path for the prelude") unless executable
-    origin = File.dirname(File.real_path(executable))
-    loader = Loader.new(IyiPath.new(nil, origin, config_path))
-    loader.load_prelude = opts.prelude == "iyi/prelude"
-    config = CompilerConfig.new(output, host_target)
-    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"
-    # The hosted compiler's rule: `-O 3` in a single module, whichever flags asked for them (`--release` asks for both).
-    config.release = opts.optimization_mode == "3" && opts.single_module
-    config.flags = opts.flags
-    # A macro's `run` builds the program it names by asking this command to `build` it, with the same -D flags.
-    config.macro_run = MacroRunBuild.cli(executable, opts.flags)
-    compiler = Compiler.new(config, loader)
+    status
+  end
+
+  private def self.build_program(compiler : Compiler, opts : CompilerOptions, output : String) : Int32
+    CollectorGrowth.light = light?(compiler.config)
+    first_collection_budget unless CollectorGrowth.asked
     previous = File.info?(output)
-    compiler.compile(opts.filenames[0])
-    if refusal = compiler.refusal
-      return fail(refusal)
+    return 1 unless Analysis.compile(compiler, opts)
+    if dir = opts.emit_iyimod
+      ArtifactWriter.note_moves(compiler.artifacts, dir)
+      ArtifactWriter.write(compiler.artifacts, dir)
     end
-    made = File.info?(output)
+    return report_warnings(opts) if opts.no_codegen
+    if opts.cross_compile
+      command = link_command(opts, output, compiler)
+      return fail(command.as(LinkRefusal).message) if command.is_a?(LinkRefusal)
+      puts command
+      # A program linked here has it in the file beside it, which the link writes: no object carries it.
+      if opts.debug == "all" && opts.output_format != "json" && Analysis.target(opts).as(Target).darwin?
+        STDERR.puts "Note: #{File.basename(output)} has nothing for a debugger (--debug): this compiler writes that as it links a macOS program itself."
+      end
+      return report_warnings(opts)
+    end
+    made = OutputFiles.written(output)
     return fail("the build ended without writing #{output}") unless made && made.file?
     if previous && previous.same_file?(made)
       return fail("the build did not replace #{output} with a new executable")
     end
-    if report = PortWarnings.report
-      STDERR.puts report
+    report_warnings(opts)
+  end
+
+  # Whether the compile, the only one of this process, makes little native code or none (CollectorGrowth::LIGHT_BUDGET).
+  private def self.light?(config : CompilerConfig) : Bool
+    return true if config.no_codegen
+    kept = config.code_cache
+    !kept.nil? && config.opt_tier != OptTier::Release && File.exists?(kept)
+  end
+
+  # lldb looks for what describes a program in a bundle beside it, `<program>.dSYM`: a link in it stands for the `.dwarf` the
+  # backtraces read too.
+  private def self.bundle_debug_file(program : String) : Nil
+    {% unless flag?(:win32) %}
+      name = File.basename(program)
+      dir = "#{program}.dSYM/Contents/Resources/DWARF"
+      return if File.symlink?("#{dir}/#{name}") || File.file?("#{program}.dSYM")
+      Dir.mkdir_p(dir)
+      File.delete?("#{dir}/#{name}")
+      File.symlink("../../../../#{name}.dwarf", "#{dir}/#{name}")
+    {% end %}
+  end
+
+  # The command that links *object*, a cross-compiled program's, where its target's linker is (hosted Compiler#linker_command).
+  private def self.link_command(opts : CompilerOptions, object : String, compiler : Compiler) : String | LinkRefusal
+    target = Analysis.target(opts).as(Target)
+    annotations = [] of LinkAnnotation
+    compiler.typed_links.each do |link|
+      library = link.library
+      flags = link.ldflags
+      unless target.msvc?
+        # What pkg-config says of the package or the library stands for the library's name, as in a link done here.
+        package = link.pkg_config
+        found = package ? package_flags(package, opts.static_link) : nil
+        found = package_flags(library, opts.static_link) if found.nil? && library && !libsystem_library?(library)
+        if found
+          library = nil
+          asked = Linker.quote_posix(found)
+          flags = flags ? "#{flags} #{asked}" : asked
+        elsif package && library.nil?
+          return LinkRefusal.new(package_failure(package))
+        end
+      end
+      annotations << LinkAnnotation.new(lib: library, ldflags: flags, framework: link.framework)
     end
-    0
+    libraries = Linker.lib_flags(target, EnvironmentCommand.library_paths, annotations, true, opts.static_link)
+    program = object.rchop(target.object_extension)
+    linker = Program.env("CC") || (target.msvc? ? "cl.exe" : "cc")
+    made = Linker.linker_command(target, [object], program, opts.link_flags, libraries, true, opts.debug != "none", msvc_linker: linker, default_linker: linker, export_stack_pointer: compiler.exports_stack_pointer, strip_debug: opts.release && opts.debug == "default")
+    objects = made.objects
+    objects ? made.cmd.sub("\"${@}\"", Linker.quote_posix(objects)) : made.cmd
+  end
+
+  # The warnings a compile met, and the status it ends with for them.
+  def self.report_warnings(opts : CompilerOptions) : Int32
+    notes = SpawnNotes.all
+    warnings = PortWarnings.frames
+    if opts.output_format == "json"
+      frames = [] of String
+      warnings.each { |warning| frames.concat(JsonReport.frames(warning, "warning")) }
+      notes.each { |note| frames << JsonReport.at(note.location, 0, note.message, "note") }
+      STDERR.puts JsonReport.array(frames) unless frames.empty?
+    else
+      notes.each { |note| STDERR.puts "#{note.location}: note: #{note.message}" }
+      if report = PortWarnings.report(opts.color && ErrorText.colored?)
+        STDERR.puts report
+      end
+    end
+    opts.error_on_warnings && !warnings.empty? ? 1 : 0
   end
 end

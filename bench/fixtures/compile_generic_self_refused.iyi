@@ -1,0 +1,10 @@
+# The value of an instance variable a generic class declares is typed outside the class: `self` names nothing there.
+class Box(T)
+  @k : String = [1].map { |x| self.to_s }[0]
+
+  def k : String
+    @k
+  end
+end
+
+puts Box(Int32).new.k

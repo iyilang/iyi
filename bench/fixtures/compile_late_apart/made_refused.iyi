@@ -1,0 +1,13 @@
+require "../compile_late_answers/shapes"
+
+# An object is of the class that made it, whatever it was given.
+class Kept
+  def initialize(@name : String, _value)
+  end
+end
+
+if shape = no_shape
+  kept = Kept.new("one", side(shape))
+  puts kept.zork
+end
+puts side(Tile.new(3))

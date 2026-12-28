@@ -1,0 +1,4 @@
+macro twice(x)
+  {{x}} + {{x}}
+end
+puts twice(1, 2)

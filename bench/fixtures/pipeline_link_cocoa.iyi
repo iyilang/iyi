@@ -1,5 +1,5 @@
-# A called lib's framework reaches the native linker, which refuses Cocoa: the native floor provides
-# CoreFoundation and Security only.
+# A called lib's framework reaches the link: Cocoa is not one of the two the own linker loads (CoreFoundation and
+# Security), so the system's linker links it.
 @[Unsafe("calls Cocoa through a C function the compiler does not check")]
 @[Link(framework: "Cocoa")]
 lib LibUsedCocoa

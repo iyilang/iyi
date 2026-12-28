@@ -1,6 +1,7 @@
 # A lazily initialised @[ThreadLocal] class variable (hosted lazy_initialize_class_var): its initialised flag is
 # thread-local as the variable is (class_var.cr declare_class_var_initialized_flag), for Base's own variable, read
-# before its declaration, for Sub's copy, and for Re's redeclaration, which keeps the annotation. The gate builds this
+# before its declaration, for Sub's copy, and for Re's redeclaration, which keeps the annotation and is read before it
+# too: one declared first is lowglob_own/cvar_tls_start.iyi's, where the port and hosted part. The gate builds this
 # file with --prelude iyi/prelude (bench/fixtures/lowglob_abi), as lowglob_cvar_lazy.iyi, whose runtime declarations
 # follow.
 @[Unsafe("declares __iyi_once, the runtime the compiler calls by name, and the C entry")]
@@ -65,8 +66,6 @@ class Sub < Base
 end
 
 class Re < Base
-  @[ThreadLocal]
-  @@lazy : Int32 = Seed.mk
 end
 
 lib LibC
@@ -77,6 +76,11 @@ first = Base.lazy
 re = Re.lazy
 
 class Base
+  @[ThreadLocal]
+  @@lazy : Int32 = Seed.mk
+end
+
+class Re < Base
   @[ThreadLocal]
   @@lazy : Int32 = Seed.mk
 end

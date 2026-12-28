@@ -1,18 +1,24 @@
 module compiler/ir/opt/ifconv
 
+import std/indexable
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, IntPredicate}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/function::{Function}
+import compiler/ir/types::{IrType}
 import compiler/ir/module::{Module}
-import compiler/ir/opt/analysis::{Cfg, DefUse}
+import compiler/ir/rows::{refill}
+import compiler/ir/opt/analysis::{Cfg, DefUse, SparePlace}
 import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/fold::{canonical, int_value, unsigned_value}
 
-# Hoist a checked operation by selecting zero on the bypass edge. The overflow
+# Hoist a checked step of one by making its operand the condition, zero on the bypass edge. The overflow
 # intrinsic and its original exit remain together, including its expect hint.
 pub def run_ifconv(mod : Module, fn : Function) : Bool
   fn.relink
-  changed = false
+  changed = convert_choices(fn)
+  changed = convert_wraps(fn) || changed
+  changed = join_range_tests(fn) || changed
   # Rebuild uses after every edit: moved definitions can feed the next diamond.
   loop do
     candidate = false
@@ -29,7 +35,7 @@ pub def run_ifconv(mod : Module, fn : Function) : Bool
       break if candidate
     end
     break unless candidate
-    du = DefUse.new(fn)
+    du = DefUse.spare(SparePlace::IfConv, fn)
     cfg = Cfg.new(fn)
     converted = false
     fn.blocks.each do |head|
@@ -99,6 +105,322 @@ def bit_test?(value : Value) : Bool
     left.is_a?(Inst) && left.as(Inst).op == Op::And
 end
 
+# A branch over empty blocks that only picks one of two integer constants is a select: neither way does anything, and the
+# choice costs a compare, where the branch costs a jump and often a wrong guess. The value of a flag shifted into place needs no
+# select either.
+def convert_choices(fn : Function) : Bool
+  changed = false
+  loop do
+    found = fn.blocks.select { |head| choice?(head) }
+    break if found.empty?
+    du = DefUse.spare(SparePlace::IfConv, fn)
+    gone = Hash(Block, Bool).new
+    found.each do |head|
+      branch = head.terminator
+      join = choice_join(head).as(Block)
+      phi = join.insts[0]
+      yes = phi.args[incoming(phi, branch.targets[0], join, head)]
+      no = phi.args[incoming(phi, branch.targets[1], join, head)]
+      head.insts.pop
+      made = head.insts.size
+      value = if phi.type.bits == 1
+                choose_flag(head, branch.args[0], yes, no)
+              elsif constant?(yes) && constant?(no)
+                choose(head, branch.args[0], yes.as(Inst), no.as(Inst))
+              else
+                least = new_inst(Op::Select, phi.type, [branch.args[0], yes, no] of Value)
+                head.insts << least
+                least
+              end
+      head.insts << new_inst(Op::Br, branch.type, [] of Value, 0_i64, nil, [join] of Block)
+      # What was made here may read a choice made after this one: the blocks need not stand in the order the program goes.
+      head.insts.each_with_index { |inst, k| inst.args.each_index { |n| du.add(inst, n) } if k >= made } # choice-of-choice
+      du.uses(phi).each do |use|
+        du.remove(use.user, use.index)
+        use.user.args[use.index] = value
+        du.add(use.user, use.index)
+      end
+      join.insts.shift
+      branch.targets.each { |arm| gone[arm] = true if arm != join }
+    end
+    kept = fn.blocks.reject { |block| gone.has_key?(block) }
+    refill(fn.blocks, kept)
+    fn.relink
+    changed = true
+  end
+  changed
+end
+
+# `x < 0 ? x + n : x`, the element an index counted from the end names, is a select: the sum costs less than the jump around it, and
+# the same index asked for again is then the same value, whose check against the bound is known.
+def convert_wraps(fn : Function) : Bool
+  du = nil.as(DefUse?)
+  gone = Hash(Block, Bool).new
+  fn.blocks.each do |head|
+    next if gone.has_key?(head)
+    branch = plain_branch(head)
+    next if branch.nil? || !branch.args[0].is_a?(Inst)
+    test = branch.args[0].as(Inst)
+    next unless test.op == Op::ICmp && int_value(test.args[1]) == 0_i64
+    next unless test.aux_int == IntPredicate::SLT.value.to_i64 || test.aux_int == IntPredicate::SGE.value.to_i64
+    side = test.aux_int == IntPredicate::SLT.value.to_i64 ? 0 : 1
+    arm = branch.targets[side]
+    other = branch.targets[1 - side]
+    next unless arm.insts.size == 2 && arm.insts[0].op == Op::Add && arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0 && arm.loop_id == 0 && arm.preds.size == 1
+    sum = arm.insts[0]
+    join = arm.terminator.targets[0]
+    next unless other == join || (empty_arm?(other, head) && other.terminator.targets[0] == join) # wrap-meets
+    next if join == head || join == arm || join.loop_id != 0 || join.preds.size != 2 || join.insts[0].op != Op::Phi
+    next if join.insts.size > 1 && join.insts[1].op == Op::Phi # wrap-one-phi
+    phi = join.insts[0]
+    at = phi.targets.index(arm).as(Int32)
+    x = phi.args[1 - at]
+    next unless phi.args[at] == sum && (sum.args[0] == x || sum.args[1] == x) && signed_same?(test.args[0], x) # wrap-same-index
+    uses = du
+    if uses.nil?
+      uses = DefUse.spare(SparePlace::IfConv, fn)
+      du = uses
+    end
+    next unless uses.use_count(sum) == 1
+    head.insts.pop
+    # What the sum was known not to do was known behind the test.
+    plain = new_inst(Op::Add, sum.type, [sum.args[0], sum.args[1]] of Value) # wrap-no-flags
+    plain.loc = sum.loc
+    head.insts << plain
+    value = new_inst(Op::Select, phi.type, side == 0 ? [test, plain, x] of Value : [test, x, plain] of Value) # wrap-side
+    head.insts << value
+    head.insts << new_inst(Op::Br, branch.type, [] of Value, 0_i64, nil, [join] of Block)
+    uses.uses(phi).each do |use|
+      uses.remove(use.user, use.index)
+      use.user.args[use.index] = value
+      uses.add(use.user, use.index)
+    end
+    2.times { |k| uses.add(plain, k) } # an index made of this one is changed the same way
+    3.times { |k| uses.add(value, k) }
+    join.insts.shift
+    gone[arm] = true
+    gone[other] = true unless other == join
+  end
+  return false if gone.empty?
+  kept = fn.blocks.reject { |block| gone.has_key?(block) }
+  refill(fn.blocks, kept)
+  fn.relink
+  true
+end
+
+# Whether `a` is below zero exactly when `b` is: they are one value, or one is the other widened.
+def signed_same?(a : Value, b : Value) : Bool
+  return true if a == b
+  return true if a.is_a?(Inst) && a.as(Inst).op == Op::SExt && a.as(Inst).args[0] == b
+  b.is_a?(Inst) && b.as(Inst).op == Op::SExt && b.as(Inst).args[0] == a
+end
+
+def incoming(phi : Inst, arm : Block, join : Block, head : Block) : Int32
+  phi.targets[0] == (arm == join ? head : arm) ? 0 : 1
+end
+
+def choice?(head : Block) : Bool
+  !choice_join(head).nil?
+end
+
+# The block where the two ways of a choice of constants meet again, or nil: each way is that block or an empty one.
+def choice_join(head : Block) : Block?
+  return nil unless head.terminated? && head.terminator.op == Op::CondBr
+  branch = head.terminator
+  return nil unless branch.loop_mark == 0 && branch.args.size == 1 && branch.targets.size == 2 && branch.targets[0] != branch.targets[1]
+  cond = branch.args[0]
+  if cond.is_a?(Inst) # choice-expected
+    return nil if cond.as(Inst).op == Op::Intrinsic && cond.as(Inst).aux.is_a?(IntrinsicAux) && cond.as(Inst).aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+  end
+  first = empty_arm?(branch.targets[0], head) ? branch.targets[0].terminator.targets[0] : branch.targets[0]
+  second = empty_arm?(branch.targets[1], head) ? branch.targets[1].terminator.targets[0] : branch.targets[1]
+  join = first == branch.targets[1] ? first : (second == branch.targets[0] ? second : first)
+  return nil unless branch.targets.all? { |arm| arm == join || (empty_arm?(arm, head) && arm.terminator.targets[0] == join) } # choice-meets
+  return nil if join == head || join.loop_id != 0 || join.insts.empty?
+  phi = join.insts[0]
+  return nil unless phi.op == Op::Phi && phi.args.size == 2 && phi.type.int? && phi.type.bits <= 64
+  return nil if join.insts.size > 1 && join.insts[1].op == Op::Phi # choice-one-phi
+  known = phi.args.count { |arg| arg.is_a?(Inst) && arg.as(Inst).op == Op::ConstInt }
+  return nil unless known == 2 || (phi.type.bits == 1 && known == 1 && phi.args.any? { |arg| flag?(arg) }) # choice-known
+  join
+end
+
+def constant?(value : Value) : Bool
+  value.is_a?(Inst) && value.as(Inst).op == Op::ConstInt
+end
+
+def empty_arm?(arm : Block, head : Block) : Bool
+  arm.insts.size == 1 && arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0 && arm.loop_id == 0 && arm.preds.size == 1 && arm.preds[0] == head
+end
+
+# `lo <= x` and then `x <= hi`, each with the same other way out, is one test: `x - lo` is at most `hi - lo`, unsigned.
+def join_range_tests(fn : Function) : Bool
+  du = nil.as(DefUse?)
+  gone = Hash(Block, Bool).new
+  fn.blocks.each do |head|
+    next if gone.has_key?(head)
+    first = plain_branch(head)
+    next if first.nil?
+    2.times do |side|
+      inside = first.targets[side]
+      below = first.targets[1 - side]
+      away = way_out(below, head)
+      second = plain_branch(inside)
+      next if second.nil? || inside.insts.size != 2 || inside.insts[0] != second.args[0] || inside.preds.size != 1 || inside.loop_id != 0 || inside == head || below == inside # range-only-test
+      again = way_out(second.targets[0], inside) == away ? 1 : 0
+      beyond = second.targets[1 - again]
+      into = second.targets[again]
+      next unless way_out(beyond, inside) == away && into != away # range-one-way-out
+      from = range_bound(first.args[0], side == 0)
+      to = range_bound(second.args[0], again == 0)
+      next if from.nil? || to.nil? || from[0] != to[0] || from[2] == to[2] || from[3] != to[3] # range-both-ends
+      low = from[2] ? from[1] : to[1]
+      high = from[2] ? to[1] : from[1]
+      next unless from[3] ? low <= high : low.unsafe_to_u64 <= high.unsafe_to_u64 # range-not-empty
+      near = below == away ? head : below
+      far = beyond == away ? inside : beyond
+      next unless away.insts.all? { |phi| phi.op != Op::Phi || same_value?(phi.args[phi.targets.index(near).as(Int32)], phi.args[phi.targets.index(far).as(Int32)]) } # range-same-values
+      x = from[0]
+      above = low == 0_i64 ? x : new_inst(Op::Add, x.type, [x, constant_of(x.type, 0_i64 &- low)])
+      test = new_inst(Op::ICmp, first.args[0].type, [above, constant_of(x.type, high &- low)], IntPredicate::ULE.value.to_i64)
+      uses = du
+      if uses.nil?
+        uses = DefUse.spare(SparePlace::IfConv, fn)
+        du = uses
+      end
+      head.insts.insert(head.insts.size - 1, inside.insts[0]) if uses.use_count(inside.insts[0]) > 1 # range-asked-again
+      head.insts.insert(head.insts.size - 1, above.as(Inst)) unless above == x
+      head.insts.insert(head.insts.size - 1, test)
+      into.insts.each do |phi|
+        next unless phi.op == Op::Phi
+        phi.targets[phi.targets.index(inside).as(Int32)] = head
+      end
+      away.insts.each { |phi| drop_incoming(phi, far) if phi.op == Op::Phi }
+      first.args[0] = test
+      first.targets[0] = into
+      first.targets[1] = below
+      gone[inside] = true
+      gone[beyond] = true if beyond != away
+      break
+    end
+  end
+  return false if gone.empty?
+  kept = fn.blocks.reject { |block| gone.has_key?(block) }
+  refill(fn.blocks, kept)
+  fn.relink
+  true
+end
+
+def same_value?(a : Value, b : Value) : Bool
+  return true if a == b
+  known = int_value(a)
+  !known.nil? && known == int_value(b)
+end
+
+# Where a way out of `from` leads: past the block it goes to, when that one is empty and entered from nowhere else.
+def way_out(way : Block, from : Block) : Block
+  way.terminated? && empty_arm?(way, from) ? way.terminator.targets[0] : way
+end
+
+def constant_of(type : IrType, value : Int64) : Value
+  new_inst(Op::ConstInt, type, [] of Value, canonical(type.bits, value)).as(Value)
+end
+
+def drop_incoming(phi : Inst, from : Block) : Nil
+  n = phi.targets.index(from).as(Int32)
+  phi.targets.delete_at(n)
+  phi.args.delete_at(n)
+end
+
+# The branch a block ends in, when it takes one of two ways and nothing says which is the likelier.
+def plain_branch(block : Block) : Inst?
+  return nil unless block.terminated? && block.terminator.op == Op::CondBr
+  branch = block.terminator
+  branch.loop_mark == 0 && branch.args.size == 1 && branch.targets.size == 2 && branch.targets[0] != branch.targets[1] ? branch : nil
+end
+
+# What the test's being true (or, without `sense`, false) says of a value: the value, the least or greatest it is, whether that is
+# the least, and whether the order is the signed one. nil when it is not a compare with a constant, or one nothing passes. An
+# unsigned bound is told by its bits, so the least one with the high bit is one past the greatest signed number.
+def range_bound(cond : Value, sense : Bool) : Tuple(Value, Int64, Bool, Bool)?
+  return nil unless cond.is_a?(Inst) && cond.as(Inst).op == Op::ICmp
+  test = cond.as(Inst)
+  x = test.args[0]
+  limit = int_value(test.args[1])
+  return nil if limit.nil? || !int_value(x).nil?
+  signed = test.aux_int >= IntPredicate::SGT.value.to_i64
+  return nil if test.aux_int < IntPredicate::UGT.value.to_i64
+  bits = x.type.bits
+  order = test.aux_int - (signed ? IntPredicate::SGT.value.to_i64 : IntPredicate::UGT.value.to_i64) # greater, or equal, less, or equal
+  order = 3_i64 - order unless sense                                                                # range-sense
+  c = signed ? limit : unsigned_value(bits, limit).unsafe_to_i64
+  if order == 0_i64
+    return nil if c == (signed ? 9223372036854775807_i64.unsafe_shr(64 - bits) : unsigned_value(bits, -1_i64).unsafe_to_i64) # range-bound-wraps
+    c = c &+ 1_i64                                                                                                           # range-bound-halves
+  elsif order == 2_i64
+    return nil if c == (signed ? (-9223372036854775808_i64).unsafe_shr(64 - bits) : 0_i64)
+    c = c &- 1_i64
+  end
+  {x, c, order < 2_i64, signed}
+end
+
+# A truth value an instruction made, so it is 0 or 1 whatever way the program goes.
+def flag?(value : Value) : Bool
+  return false unless value.is_a?(Inst)
+  op = value.as(Inst).op
+  op == Op::ICmp || op == Op::FCmp
+end
+
+# `c ? true : x` is `c | x`, `c ? x : false` is `c & x`, and the other two are those of c's complement. Of two constants one
+# is c or its complement.
+def choose_flag(head : Block, cond : Value, yes : Value, no : Value) : Value
+  constant = yes.is_a?(Inst) && yes.as(Inst).op == Op::ConstInt
+  known = (constant ? yes : no).as(Inst).aux_int != 0_i64
+  other = constant ? no : yes
+  if constant != known # flag-side
+    cond = new_inst(Op::Xor, cond.type, [cond, new_inst(Op::ConstInt, cond.type, [] of Value, 1_i64)] of Value)
+    head.insts << cond.as(Inst)
+  end
+  value = new_inst(known ? Op::Or : Op::And, cond.type, [cond, other] of Value) # flag-operation
+  head.insts << value
+  value
+end
+
+def choose(head : Block, cond : Value, yes : Inst, no : Inst) : Value
+  type = yes.type
+  if no.aux_int == 0_i64 && (shift = single_bit(yes))
+    return flag_at(head, cond, type, shift)
+  end
+  if yes.aux_int == 0_i64 && (shift = single_bit(no))
+    inverted = new_inst(Op::Xor, cond.type, [cond, new_inst(Op::ConstInt, cond.type, [] of Value, 1_i64)] of Value) # choice-inverted
+    head.insts << inverted
+    return flag_at(head, inverted, type, shift)
+  end
+  value = new_inst(Op::Select, type, [cond, yes, no] of Value) # choice-select
+  head.insts << value
+  value
+end
+
+def flag_at(head : Block, cond : Value, type : IrType, shift : Int32) : Value
+  value = new_inst(Op::ZExt, type, [cond] of Value)
+  head.insts << value
+  return value if shift == 0
+  value = new_inst(Op::Shl, type, [value, new_inst(Op::ConstInt, type, [] of Value, shift.to_i64)] of Value) # choice-shift
+  head.insts << value
+  value
+end
+
+# The bit a positive power of two sets, or nil.
+def single_bit(c : Inst) : Int32?
+  v = c.aux_int
+  return nil if v <= 0_i64 || (v & (v - 1_i64)) != 0_i64
+  k = 0
+  while (v >> k) != 1_i64
+    k = k + 1
+  end
+  k < c.type.bits ? k : nil
+end
+
 def convert(mod : Module, fn : Function, du : DefUse, head : Block, branch : Inst, cond : Value, arm : Block, bypass : Block, taken_on_true : Bool) : Bool
   return false if arm == head || bypass == head || arm == bypass || arm == fn.blocks[0] || bypass == fn.blocks[0]
   return false if arm.loop_id != 0 || bypass.loop_id != 0 || arm.no_vectorize || bypass.no_vectorize
@@ -140,29 +462,22 @@ def convert(mod : Module, fn : Function, du : DefUse, head : Block, branch : Ins
   return false unless phi.targets[normal_index] == normal && phi.args[normal_index] == result && phi.targets[bypass_index] == bypass && phi.args[bypass_index] == x
   return false unless du.use_count(result) == 1
 
-  # A branch observes undef once. Both selects must observe that same choice.
-  choice = new_inst(Op::Freeze, cond.type, [cond] of Value)
-  zero = new_inst(Op::ConstInt, x.type, [] of Value)
-  yes = taken_on_true ? k : zero
-  no = taken_on_true ? zero : k
-  selected = new_inst(Op::Select, x.type, [choice, yes, no] of Value)
-  calc.args[1] = selected
-  no_overflow = new_inst(Op::ConstInt, overflow.type, [] of Value)
-  flag_yes = taken_on_true ? overflow : no_overflow
-  flag_no = taken_on_true ? no_overflow : overflow
-  safe_flag = new_inst(Op::Select, overflow.type, [choice, flag_yes, flag_no] of Value)
-  hint.args[0] = safe_flag # mutation ifconv-unconditional: discard both conditions
+  # The operation runs on both ways with the condition as its operand: a step of zero gives x back and overflows for no
+  # x, so the overflow flag stays what the untaken way never raised.
+  step = cond
   head.insts.pop
-  head.insts << choice
-  head.insts << selected
-  arm.insts.each do |inst|
-    head.insts << inst
-    head.insts << safe_flag if inst == overflow
+  unless taken_on_true
+    step = new_inst(Op::Xor, cond.type, [cond, new_inst(Op::ConstInt, cond.type, [] of Value, 1_i64)] of Value) # ifconv-inverted
+    head.insts << step.as(Inst)
   end
+  step = new_inst(Op::ZExt, x.type, [step] of Value)
+  head.insts << step.as(Inst)
+  calc.args[1] = step # mutation ifconv-unconditional: the step is the condition
+  arm.insts.each { |inst| head.insts << inst }
   du.uses(phi).each { |use| use.user.args[use.index] = result }
   join.insts.shift
   kept = [] of Block
   fn.blocks.each { |block| kept << block unless block == arm || block == bypass }
-  fn.blocks[0, fn.blocks.size] = kept
+  refill(fn.blocks, kept)
   true
 end

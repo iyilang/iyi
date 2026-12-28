@@ -1,0 +1,197 @@
+# Calls of the standard library: slice. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/slice::{Slice}
+import std/indexable
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Slice#+
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] } + 2)
+say(Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] } + 1)
+
+# Slice#==
+say(Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] } == Slice.new(3, Item.new("a", 1)))
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] } == Slice.new(3, 65_u8))
+
+# Slice#[]
+say(Slice.new(3) { |i| ['c', 'a', 'b'][i] }[2])
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }[0...2])
+
+# Slice#[]
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }[1, 1])
+
+# Slice#[]=
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }[2] = 200_u8)
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }[1] = 1_u8)
+
+# Slice#[]?
+say(Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }[1...3]?)
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }[0...2]?)
+
+# Slice#[]?
+say(Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }[2, 2]?)
+say(Slice.new(3) { |i| ['c', 'a', 'b'][i] }[1, 1]?)
+
+# Slice#bytesize
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.bytesize)
+say(Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.bytesize)
+
+# Slice#clone
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.clone)
+say(Slice.new(3) { |i| [2.5, 1.25, -3.75][i] }.clone)
+
+# Slice#dup
+say(Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.dup)
+say(Slice.new(3) { |i| [3, 1, 2][i] }.dup)
+
+# Slice#each
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each do |x|
+    break if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.each(&->(x : Item) { notes << "#{x.name}" })
+end
+noting do |notes|
+  Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.each do |x|
+    w = x.name
+    notes << "#{x.name}"
+  end
+end
+
+# Slice#each_with_index
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_with_index { |_, y| notes << "#{y.to_s}" }
+end
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_with_index { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.each_with_index { notes << "k" }
+end
+
+# Slice#empty?
+say(Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.empty?)
+say(Slice.new(3) { |i| [3, 1, 2][i] }.empty?)
+
+# Slice#fill
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.fill { |x| 65_u8 })
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.fill(&->(x : Int32) { 65_u8 }))
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.fill do |x|
+  w = 65_u8
+  w
+end)
+
+# Slice#fill
+say(Slice.new(3) { |i| ['c', 'a', 'b'][i] }.fill('b'))
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.fill(value: 65_u8))
+
+# Slice#fill
+
+# Slice#hexstring
+
+# Slice#inspect
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.inspect)
+say(Slice.new(3) { |i| [2.5, 1.25, -3.75][i] }.inspect)
+
+# Slice#read_only?
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.read_only?)
+say(Slice.new(3) { |i| ['c', 'a', 'b'][i] }.read_only?)
+
+# Slice#reverse
+say(Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.reverse)
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.reverse)
+
+# Slice#reverse_in_place
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.reverse_in_place)
+say(Slice.new(3) { |i| ['c', 'a', 'b'][i] }.reverse_in_place)
+
+# Slice#same?
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.same?(other: Slice.new(3, 65_u8)))
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.same?(Slice.new(3, 1_u8)))
+
+# Slice#swap
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.swap(2, 2))
+
+# Slice#to_a
+say(Slice.new(3) { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.to_a)
+say(Slice.new(3) { |i| [2.5, 1.25, -3.75][i] }.to_a)
+
+# Slice#to_s
+say(Slice.new(3) { |i| [65_u8, 1_u8, 200_u8][i] }.to_s)
+say(Slice.new(3) { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.to_s)

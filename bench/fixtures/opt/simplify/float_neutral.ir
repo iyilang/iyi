@@ -1,0 +1,24 @@
+; iyi-ir 1
+source_filename = "simplify-float_neutral"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; x - 0, x + -0, x * 1 and x / 1.
+define external double @wide(double %x) {
+entry:
+  %a = fsub double %x, 0.0
+  %b = fadd double %a, 0x8000000000000000
+  %c = fmul double %b, 1.0
+  %d = fdiv double %c, 1.0
+  %e = fmul double 1.0, %d
+  %f = fadd double 0x8000000000000000, %e
+  ret double %f
+}
+
+define external float @narrow(float %x) {
+entry:
+  %a = fsub float %x, 0x00000000
+  %b = fadd float %a, 0x80000000
+  %c = fmul float 0x3f800000, %b
+  %d = fdiv float %c, 0x3f800000
+  ret float %d
+}

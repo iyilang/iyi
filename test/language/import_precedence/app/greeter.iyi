@@ -1,0 +1,5 @@
+module app/greeter
+
+pub def polite : Int32
+  1
+end

@@ -273,7 +273,7 @@ prove_mutation 'record flush makes refusals visible during typing' "$REPO/src/co
   '#{node.node_id}")
       stream.flush
     end
-    @refusals <<' \
+    ErrorSites.keep(reason)' \
   '#{node.node_id}")
       if ENV["IYI_TEST_RECORD_FLUSH"]? == "1"
         stream.flush
@@ -286,7 +286,7 @@ prove_mutation 'record flush makes refusals visible during typing' "$REPO/src/co
         end
       end
     end
-    @refusals <<' -- check_missing_flush_mutation
+    ErrorSites.keep(reason)' -- check_missing_flush_mutation
 echo 'checkpoint: flush-enabled record visible; unflushed record buffered'
 prove_mutation 'final sidecar replaces the live event stream' "$REPO/src/compiler/compiler.iyi" \
   '      File.write(@config.output_filename + ".refusals", refused.join("\n") + "\n")' \

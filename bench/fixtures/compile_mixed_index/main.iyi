@@ -1,0 +1,42 @@
+# A tuple indexed by a range, and `v[0]` where `v` is a tuple or something else that is indexed: an array, a string, a hash
+# beside a named tuple.
+struct Point
+  getter x : Int32
+
+  def initialize(@x : Int32)
+  end
+end
+
+def pick(n : Int32)
+  n > 1 ? {7, "x", Point.new(4)} : [5, 6]
+end
+
+def text(n : Int32)
+  n > 1 ? {"tuple", 2.5} : "string"
+end
+
+def named(n : Int32)
+  n > 1 ? {name: "n", size: 3} : {:name => "h", :size => "large"}
+end
+
+[1, 2].each do |n|
+  puts pick(n)[0], typeof(pick(n)[0]), text(n)[0], typeof(text(n)[0])
+  puts named(n)[:name], named(n)[:size]
+  held = pick(n)
+  puts held[1], held[0..1]
+  first = held[0]
+  puts first if first.is_a?(Int32)
+end
+
+rows = [{1, "x"}, [2, 3]]
+rows.each do |row|
+  puts row[0], row[1]
+end
+wide = [{Point.new(1), 1}, [Point.new(2), 5]]
+wide.each do |row|
+  point = row[0]
+  puts point.is_a?(Point) ? point.x : point
+end
+
+full = {1, "a", 2.5, Point.new(9)}
+puts full[0..1], full[1..2], full[...2], full[-3..-2], full[4..], typeof(full[2..]), full[3..][0].x

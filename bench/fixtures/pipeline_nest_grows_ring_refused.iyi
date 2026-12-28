@@ -1,0 +1,18 @@
+# Three defs that return a type made of one another's.
+def f(x : Int32)
+  return 1 if x == 0
+  [g(x - 1)]
+end
+
+def g(x : Int32)
+  return "s" if x == 0
+  {h(x - 1), f(x - 1)}
+end
+
+def h(x : Int32)
+  return nil if x == 0
+  a = f(x - 1)
+  [a, g(x - 1)]
+end
+
+puts f(3).inspect

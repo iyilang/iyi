@@ -1,0 +1,36 @@
+# `->value.name(T)` holds the value it is written on, as it is when the pointer is made.
+struct Step
+  def initialize(@by : Int32)
+  end
+
+  def go(x : Int32) : Int32
+    x + @by
+  end
+
+  def text : Int32
+    @by
+  end
+end
+
+struct Pair
+  @step = Step.new(20)
+
+  def pointer : Proc(Int32, Int32)
+    ->@step.go(Int32)
+  end
+end
+
+def apply(work : Int32 -> Int32, x : Int32) : Int32
+  work.call(x)
+end
+
+def held(step : Step) : -> Int32
+  ->step.text
+end
+
+step = Step.new(3)
+go = ->step.go(Int32)
+puts go.call(4), typeof(go), apply(->step.go(Int32), 10)
+step = Step.new(50)
+puts go.call(4), (->step.go(Int32)).call(4)
+puts Pair.new.pointer.call(1), held(step).call

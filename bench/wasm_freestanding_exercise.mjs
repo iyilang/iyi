@@ -147,14 +147,21 @@ export default async function run({ load, log }) {
   assert(program.string(message.ptr, message.len) === "hello, wasm", "pinned memory did not survive collections");
   log("boundary: Int32, BigInt, Float64, pointer and user import; pinned bytes survived collections");
 
-  const decoy = program.alloc(48);
-  const keeper = program.alloc(48);
-  await program.call("contract_remember", decoy);
-  new DataView(program.memory.buffer).setUint32(keeper, decoy, true);
-  program.free(decoy);
-  program.free(decoy);
+  // Sixteen, as the stack is scanned conservatively: the collector's own
+  // frames cover words that earlier calls left there, and some name an object
+  // (two of these in a --release build). Freed oldest first, so that no freed
+  // one leads to another. A free that keeps its object, or a scan of the
+  // keeper's bytes, keeps all sixteen.
+  const decoys = Array.from({ length: 16 }, () => program.alloc(48));
+  const keeper = program.alloc(64);
+  for (const [index, decoy] of decoys.entries()) {
+    await program.call("contract_remember", decoy);
+    new DataView(program.memory.buffer).setUint32(keeper + index * 4, decoy, true);
+  }
+  for (const decoy of decoys) { program.free(decoy); program.free(decoy); }
   program.free(123);
-  assert(await program.call("contract_reclaimed") === 1, "freed atomic decoy was retained or not reclaimed");
+  const reclaimed = await program.call("contract_reclaimed");
+  assert(reclaimed >= 8, `freed atomic decoys were retained or not reclaimed: ${reclaimed} of 16 went`);
   program.free(keeper);
   log("free: freed object reclaimed; unknown and repeated pointers ignored; atomic data not scanned");
 

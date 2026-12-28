@@ -18,9 +18,14 @@
 # empty receiver, negative and out-of-range ends, endless and beginless
 # ranges - and a table's equality, which is its pairs in any order.
 #
+# The last section is what an array and a table keep alive, which is what
+# they hold and nothing they have handed out (#439).
+#
 # The panics belong to the driver, because a panicking program has no next
 # line to assert on.
 module main
+
+import std/gc::{GC}
 
 def assert_true(condition : Bool, msg : String) : Nil
   raise "assert failed: #{msg}" unless condition
@@ -579,6 +584,17 @@ assert_str([1.0, nan, 0.5].max_by { |v| v }.to_s, "NaN", "array: max_by of a NaN
 assert_str([nan, 1.0].min_by { |v| v }.to_s, "1.0", "array: min_by passes over a NaN key")
 assert_str([nan, 1.0].max_by { |v| v }.to_s, "NaN", "array: a NaN key first stays the largest")
 
+# The sorts order by `<` too, which is false both ways against NaN, so the
+# default merge sort left `[3.0, NaN, 1.0]` as it was. `compare` puts NaN
+# last and equal to another NaN, and the original array stays untouched.
+assert_str([3.0, nan, 1.0].sorted.inspect, "[1.0, 3.0, NaN]", "array: sorted places NaN last")
+assert_str([nan, 3.0, 1.0, nan, 2.0].sorted.inspect, "[1.0, 2.0, 3.0, NaN, NaN]", "array: sorted keeps every NaN last and stable")
+assert_str([nan, 1.0, 0.5].sort_in_place_by { |v| v }.inspect, "[0.5, 1.0, NaN]", "array: sort_in_place_by places a NaN key last")
+assert_str([nan, 1.0, 0.5].sorted_by { |v| v }.inspect, "[0.5, 1.0, NaN]", "array: sorted_by places a NaN key last")
+sorted_nan = [3.0, nan, 1.0]
+sorted_nan.sorted
+assert_str(sorted_nan.inspect, "[3.0, NaN, 1.0]", "array: sorted leaves the NaN array alone")
+
 # ---- Array: a span by start and count, and by range
 #
 # Every form a port writes for part of an array, at the edges: a start of
@@ -655,6 +671,28 @@ while item = stack.pop?
   popped_order << item
 end
 assert_str(popped_order.inspect, "[3, 2, 1]", "array: pop? drains from the top")
+
+# A block that changes the array it sorts is stopped. The slot of an element
+# taken out holds none (#439): the sort went on with a text that was a null
+# pointer, or put a zero among the numbers.
+def sort_stopped?(&block : Array(Int32) -> Nil) : Bool
+  stopped = false
+  group do |g|
+    task = g.spawn do
+      xs = [5, 4, 3, 2, 1]
+      xs.sort_in_place { |a, b| block.call(xs); a < b ? -1 : 1 }
+      0
+    end
+    stopped = task.value.is_a?(Panicked)
+  end
+  stopped
+end
+
+assert_true(sort_stopped? { |xs| xs.pop? }, "array: a sort's block may not take the last element out")
+assert_true(sort_stopped? { |xs| xs << 6 }, "array: a sort's block may not put an element in")
+assert_true(sort_stopped? { |xs| xs.shift?; xs << 6 }, "array: a sort's block may not take the first out and put one in")
+assert_true(!sort_stopped? { |xs| xs.size }, "array: a sort's block may read the array")
+
 assert_true([7, 8].first? == 7 && ([] of Int32).first?.nil?, "array: first? answers the first, and nil")
 assert_str([1, 2, 3].last(2).inspect, "[2, 3]", "array: last n")
 assert_true([1, 2, 3].last(9).size == 3 && [1, 2, 3].last(0).empty?, "array: last n past the start is all of it, and zero is none")
@@ -784,6 +822,45 @@ copied["z"] = 26
 assert_true(table["a"] == 1 && !table.has_key?("z") && copied.size == 4, "hash: dup is a table of its own")
 with_default = Hash(String, Int32).new(7)
 assert_int(with_default.dup["missing"], 7, "hash: dup keeps the default")
+assert_int(Hash(String, Int32).new { |made, key| made[key] = key.bytesize }.dup["four"], 4, "hash: dup keeps the default's block")
+# The copy's order is the table's, with and without entries taken out, and neither side sees the other's later writes.
+wide = Hash(Int32, String).new
+100.times { |n| wide[n * 7 % 101] = n.to_s }
+wide_copy = wide.dup
+assert_true(wide_copy.size == 100 && wide_copy.keys == wide.keys && wide_copy.values == wide.values, "hash: dup keeps the pairs and their order")
+200.times { |n| wide_copy[1000 + n] = "new" }
+assert_true(wide_copy.size == 300 && wide_copy.keys.first(100) == wide.keys && wide_copy[1199] == "new" && !wide.has_key?(1000), "hash: a dup grows by itself")
+200.times { |n| wide[2000 + n] = "own" }
+assert_true(wide.size == 300 && wide_copy.size == 300 && !wide_copy.has_key?(2000), "hash: and the table without it")
+holed = {"a" => 1, "b" => 2, "c" => 3, "d" => 4}
+holed.delete("a")
+holed.delete("c")
+holed_copy = holed.dup
+assert_true(holed_copy.keys == ["b", "d"] && holed_copy.size == 2 && holed_copy.first_key == "b" && !holed_copy.has_key?("a") && holed_copy["c"]?.nil?, "hash: dup leaves out what was deleted")
+holed_copy["a"] = 5
+assert_true(holed_copy.keys == ["b", "d", "a"] && holed.keys == ["b", "d"], "hash: and takes it back at the end")
+whole_copy = {"a" => 1, "b" => 2, "c" => 3}
+from_whole = whole_copy.dup
+from_whole.delete("a")
+assert_true(from_whole.keys == ["b", "c"] && from_whole.size == 2 && whole_copy.keys == ["a", "b", "c"] && whole_copy["a"] == 1, "hash: a delete in the dup is the dup's")
+whole_copy.delete("b")
+assert_true(from_whole["b"] == 2 && !whole_copy.has_key?("b"), "hash: and one in the table the table's")
+none_copy = Hash(String, Int32).new.dup
+assert_true(none_copy.empty? && none_copy["a"]?.nil? && none_copy.keys.empty?, "hash: dup of an empty table is empty")
+none_copy["a"] = 1
+assert_str(none_copy.inspect, "{\"a\" => 1}", "hash: and it fills")
+one_copy = {"only" => [1]}.dup
+one_copy["only"] << 2
+assert_true(one_copy.size == 1 && one_copy.first_value == [1, 2] && one_copy.shift == {"only", [1, 2]} && one_copy.empty?, "hash: dup of one pair")
+walked = {1 => "a", 2 => "b", 3 => "c"}
+seen_sizes = [] of Int32
+walked.each do |key, value|
+  during = walked.dup
+  during[key + 10] = value
+  during.delete(key)
+  seen_sizes << during.size
+end
+assert_true(seen_sizes == [3, 3, 3] && walked.keys == [1, 2, 3], "hash: a dup made while the table is walked")
 cleared_default = Hash(String, Int32).new(7)
 cleared_default["a"] = 1
 cleared_default.clear
@@ -862,5 +939,81 @@ seen_sizes = [0]
 (0...20).each { |_| seen_sizes << seen_sizes.size }
 assert_int(seen_sizes[19], 19, "array: the size read after each push")
 assert_int(seen_sizes.sum, 210, "array: every size read after each push")
+
+# What was taken out is let go of. The collector scans a buffer whole, and a
+# removal left the element where it was, so an array or a table that had
+# handed everything out kept all of it alive: 100 texts of a megabyte each
+# behind an empty one. Here each container is made of eight texts, which a
+# table holds without growing, takes them out, and is still held when the
+# collection looks: under four texts' worth is let pass, for what a
+# conservative scan finds on the stack.
+TEXTS     =      8
+TEXT_SIZE = 262000
+
+def text(number : Int32) : String
+  number.to_s + "x" * TEXT_SIZE
+end
+
+def texts : Array(String)
+  Array(String).new(TEXTS) { |i| text(i) }
+end
+
+def texts_by_number : Hash(Int32, String)
+  table = {} of Int32 => String
+  TEXTS.times { |i| table[i] = text(i) }
+  table
+end
+
+@[NoInline]
+def bytes_alive : Int32
+  GC.collect
+  GC.stats.bytes_kept_by_last_sweep.to_i32
+end
+
+@[NoInline]
+def lets_go(what : String, left : Int32, &emptied : -> C) : Nil forall C
+  before = bytes_alive
+  container = emptied.call
+  kept = (bytes_alive - before) // TEXT_SIZE
+  assert_int(container.size, left, "#{what}: what is left")
+  assert_true(kept < left + 4, "#{what} lets go of what it took out (#{kept} of #{TEXTS} texts alive)")
+end
+
+lets_go("array: pop", 0) { a = texts; while a.pop?; end; a }
+lets_go("array: shift", 1) { a = texts; (TEXTS - 1).times { a.shift }; a }
+lets_go("array: a cut end", 1) { texts.truncate(0, 1) }
+lets_go("array: a cut front", 1) { texts.truncate(TEXTS - 1, 1) }
+lets_go("array: a span set to one value", 1) { a = texts; a[0, TEXTS] = "y"; a }
+lets_go("array: delete", 1) { a = Array(String).new(TEXTS) { |i| i == 0 ? "y" : text(0) }; a.delete(text(0)); a }
+lets_go("hash: delete", 0) { h = texts_by_number; TEXTS.times { |i| h.delete(i) }; h }
+lets_go("hash: shift", 0) { h = texts_by_number; while h.shift?; end; h }
+lets_go("hash: reject_in_place", 1) { texts_by_number.reject_in_place { |key, _| key > 0 } }
+lets_go("hash: a deleted key", 0) { h = {} of String => Int32; TEXTS.times { |i| h[text(i)] = i }; TEXTS.times { |i| h.delete(text(i)) }; h }
+lets_go("set: delete", 0) { set = Set(String).new; TEXTS.times { |i| set.add(text(i)) }; TEXTS.times { |i| set.delete(text(i)) }; set }
+
+# And what is left is whole: the neighbours of what was taken out, and what
+# went in after it.
+left = ["a", "b", "c", "d", "e"]
+left.pop
+left.shift
+left << "f"
+left.truncate(1, 2)
+assert_str(left.join, "cd", "array: the neighbours of what was taken out")
+left << "g"
+assert_str(left.join, "cdg", "array: and what went in after it")
+some = {"a" => "1", "b" => "2", "c" => "3"}
+some.delete("b")
+some["d"] = "4"
+assert_str(some.to_s, %({"a" => "1", "c" => "3", "d" => "4"}), "hash: the neighbours of what was taken out")
+assert_str(some.dup.to_s, some.to_s, "hash: a copy has what is left")
+
+# A slot taken out is zero, so an element the block took out itself is not
+# read there again.
+pairs = [{"a", 1}, {"b", 2}, {"c", 3}]
+most = pairs.max_by { |pair| pairs.pop if pair[1] == 3; pair[1] }
+assert_int(most[1], 3, "array: max_by keeps the element its block took out")
+pairs = [{"c", 3}, {"b", 2}, {"a", 1}]
+least = pairs.min_by { |pair| pairs.pop if pair[1] == 1; pair[1] }
+assert_int(least[1], 1, "array: min_by keeps the element its block took out")
 
 puts "all collection checks passed"

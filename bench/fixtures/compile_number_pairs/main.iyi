@@ -1,0 +1,23 @@
+# Comparisons a number still has without `std/int` and `std/float`: with its own kind, among the prelude's six, with nil
+# and what is no number, and with a union of which its method takes the part that is a number.
+struct Always
+  def ==(other) : Bool
+    true
+  end
+end
+
+def same(a : A, b : B) : Bool forall A, B
+  a == b
+end
+
+few = Program.args.size > 9 ? nil : 1_u32
+puts 1_u32 == few, few == 1_u32, few == nil, 2_u32 == few, few != 2_u32
+text = Program.args.size > 9 ? "one" : 1_i16
+puts 1_i16 == text, text == 1_i16, text == "one"
+puts 1_u32 == nil, 1_i8 == :one, 0.5_f32 == "0.5"
+puts 1 == 1_i64, 1_u16 == 1, 2.0 == 2_i64, 1_u8 == 1_u64
+some = Program.args.size > 9 ? nil : 1
+puts 1_i64 == some, some == 1_u8, 1.0 == some
+puts Always.new == 1_u32, 1_u32 == Always.new
+puts same(1_u32, 1_u32), same("a", 1_u32), same(1_u32, nil)
+puts [1_u32].includes?(1), {1_u32 => "a"}.has_key?(1)

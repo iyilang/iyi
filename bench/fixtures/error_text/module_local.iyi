@@ -1,0 +1,10 @@
+module module_local
+
+# A file's module answers for the names its own code asks.
+def total(prices : Array(Int32)) : Int32
+  sum = 0
+  prices.each { |price| sum += price }
+  summ
+end
+
+puts total([1, 2])

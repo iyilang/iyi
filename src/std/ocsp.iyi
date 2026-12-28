@@ -432,7 +432,8 @@ pub struct OcspResponse
     return OcspError.new("an OCSPResponse of #{top.size} values, not 1 or 2") unless top.size == 1 || top.size == 2
     status = OcspAsn1.int(top[0].enumerated)!
     unless status == 0
-      return OcspError.new("a responseStatus of 4, which RFC 6960 leaves unused") if status == 4 || status < 0 || status > 6
+      return OcspError.new("a responseStatus of 4, which RFC 6960 leaves unused") if status == 4
+      return OcspError.new("a responseStatus of #{status}, outside the 0 to 6 RFC 6960 defines") if status < 0 || status > 6
       return OcspError.new("a responseStatus of #{Ocsp.status_name(status)} with responseBytes, which only a successful one carries") if top.size == 2
       return OcspError.new("the responder answered #{Ocsp.status_name(status)} (#{status}), with no response", status.to_i32)
     end

@@ -11,9 +11,12 @@
 #
 # A property is a named test case (`iyi test --run` selects it) that runs its
 # block on generated values, 100 unless told otherwise. When a value makes the
-# block panic, the value is shrunk - elements dropped, numbers moved toward
-# zero - and the smallest one that still fails is printed with the command
-# that reproduces it, then run once more so its panic is printed.
+# block panic, it is printed with the command that reproduces it. Then it is
+# shrunk - elements dropped, numbers moved toward zero - and the smallest one
+# that still fails is printed too and run once more so its panic is printed.
+#
+# A property that could check nothing fails as well: when a generator panics,
+# and when its filter refuses the values of every case.
 #
 # Values come from a seed derived from the property's name, so a run is the
 # same every time; `iyi test --seed N` (or `IYI_TEST_SEED`) picks another,
@@ -21,24 +24,54 @@
 
 module std/property
 
-import std/random::{Random}
 import std/text
+
+{% unless flag?(:wasm32) %}
+  # What a task that tries a value holds as its panic's message until it has
+  # one, which nothing reads before the task panics: this very string, so no
+  # table of such tasks is kept, and no lock.
+  TRYING = "a value tried by std/property"
+
+  # Whether the running task tries a value for a property, or was started by
+  # one that does: `raise` asks, and prints nothing then, for such a panic is
+  # an answer to the search.
+  pub def trying? : Bool
+    return false unless IyiScheduler.current?
+    fiber = IyiScheduler.current
+    while true
+      return true if fiber.panic_message.object_id == TRYING.object_id
+      group = fiber.group
+      return false unless group
+      fiber = group.owner
+    end
+  end
+{% end %}
 
 # The numbers one case is built from. A generator asks for them in order; the
 # shrinker edits the list and asks the generator to build the case again.
 pub class Draws
   # The numbers asked for so far.
   getter taken : Array(UInt64)
+  # Whether the generator refused to make a value of them (`refuse`).
+  getter? refused : Bool = false
 
-  # Draws from *random*, or else reads *given* and answers 0 past its end.
-  def initialize(@random : Random?, @given : Array(UInt64))
+  # Case *number* under *seed*, whose numbers are the same on every system.
+  def initialize(seed : UInt64, number : Int32)
+    @state = seed &+ number.to_u64 &* 0xD1342543DE82EF95_u64
+    @given = nil
+    @taken = [] of UInt64
+  end
+
+  # The case *given* names; what is asked for past its end is 0.
+  def initialize(@given : Array(UInt64)?)
+    @state = 0_u64
     @taken = [] of UInt64
   end
 
   # A number in `0..limit`. Smaller means simpler to every generator.
   def draw(limit : UInt64) : UInt64
-    random = @random
-    record(random ? uniform(random, limit) : replayed(limit))
+    given = @given
+    record(given ? replayed(given, limit) : uniform(limit))
   end
 
   # A number in `0..limit` that is mostly within `0..common`, sometimes
@@ -46,25 +79,39 @@ pub class Draws
   # Only the number is recorded, so a replay and the shrinker read it as
   # `draw`'s.
   def biased(limit : UInt64, common : UInt64 = 100_u64) : UInt64
-    random = @random
-    return record(replayed(limit)) unless random
-    kind = random.rand(10_u64)
+    if given = @given
+      return record(replayed(given, limit))
+    end
+    kind = uniform(9_u64)
     if kind < 7_u64
-      record(uniform(random, limit < common ? limit : common))
+      record(uniform(limit < common ? limit : common))
     elsif kind < 9_u64
-      record(uniform(random, limit))
+      record(uniform(limit))
     else
-      record(limit &- uniform(random, limit < 2_u64 ? limit : 2_u64))
+      record(limit &- uniform(limit < 2_u64 ? limit : 2_u64))
     end
   end
 
-  private def uniform(random : Random, limit : UInt64) : UInt64
-    limit == 18446744073709551615_u64 ? random.rand(limit) : random.rand(limit &+ 1_u64)
+  # Drops the case, for a generator that finds no value it may answer.
+  def refuse(why : String) : NoReturn
+    @refused = true
+    raise why
   end
 
-  private def replayed(limit : UInt64) : UInt64
-    return 0_u64 unless @taken.size < @given.size
-    value = @given[@taken.size]
+  # SplitMix64, and not std/random, whose generators may ask the system for
+  # entropy: a test that could is run every time and never `--cached`.
+  private def uniform(limit : UInt64) : UInt64
+    @state = @state &+ 0x9E3779B97F4A7C15_u64
+    word = @state
+    word = (word ^ word.unsafe_shr(30_u64)) &* 0xBF58476D1CE4E5B9_u64
+    word = (word ^ word.unsafe_shr(27_u64)) &* 0x94D049BB133111EB_u64
+    word = word ^ word.unsafe_shr(31_u64)
+    limit == 18446744073709551615_u64 ? word : word % (limit &+ 1_u64)
+  end
+
+  private def replayed(given : Array(UInt64), limit : UInt64) : UInt64
+    return 0_u64 unless @taken.size < given.size
+    value = given[@taken.size]
     value > limit ? limit : value
   end
 
@@ -101,14 +148,15 @@ pub struct Gen(T)
   end
 
   # Only the values the block accepts. After 100 refused in a row the case is
-  # dropped, so a filter should accept most of what it is given.
+  # dropped, so a filter should accept most of what it is given; a property
+  # all of whose cases are dropped fails.
   def filter(&keep : T -> Bool) : Gen(T)
     inner = self
     Gen(T).new(->(draws : Draws) {
       value = inner.build(draws)
       tries = 1
       until keep.call(value)
-        raise "a filtered generator refused 100 values in a row" if tries == 100
+        draws.refuse("a filtered generator refused 100 values in a row") if tries == 100
         value = inner.build(draws)
         tries += 1
       end
@@ -234,7 +282,7 @@ end
 {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
   # The smallest value from *gen* the block panics on, found and shrunk as
   # `for_all` would under *name*'s seed, or nil when the block takes them all.
-  # Nothing is printed.
+  # Nothing is printed. Panics as `for_all` fails when no value was checked.
   #
   # ```iyi
   # import std/property::{counterexample, Gen}
@@ -245,20 +293,28 @@ end
   pub def counterexample(name : String, gen : Gen(T), cases : Int32 = 100, shrinks : Int32 = 500,
                          &block : T -> Nil) : T? forall T
     search = Search(T).new(name, gen, block, Search.seed_for(name), "")
-    failure = search.find(cases, shrinks)
-    failure ? gen.build(Draws.new(nil, failure[2])) : nil
+    small = search.find(cases, shrinks)
+    small ? gen.build(Draws.new(small)) : nil
   end
 {% end %}
+
+# What became of one case: the block took the value or panicked on it, or
+# there was no value, refused by a filter or lost to a panic in the generator.
+enum Trial
+  Passed
+  Failed
+  Refused
+  Broken
+end
 
 # One property's run: generate, and on the first failure, shrink.
 class Search(T)
   def self.seed_for(name : String) : UInt64
-    given = ENV["IYI_TEST_SEED"]?
+    given = Program.env("IYI_TEST_SEED")
     if given && !given.empty?
-      return Random.new.next_u.to_u64 if given == "random"
       seed = 0_u64
       given.each_byte do |byte|
-        raise "IYI_TEST_SEED must be a whole number or `random`, not #{given.inspect}" unless byte >= 48_u8 && byte <= 57_u8
+        raise "IYI_TEST_SEED must be a whole number, not #{given.inspect}" unless byte >= 48_u8 && byte <= 57_u8
         seed = seed &* 10_u64 &+ (byte - 48_u8).to_u64
       end
       return seed
@@ -274,42 +330,75 @@ class Search(T)
 
   {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
     def run(cases : Int32, shrinks : Int32) : Nil
-      failure = find(cases, shrinks)
-      report(failure[0], cases, failure[1], failure[2]) if failure
+      failure = first_failure(cases)
+      return unless failure
+      found = failure[1]
+      # Told before the shrinking: a smaller value may never end, or end the
+      # program.
+      tell "property #{@name.inspect} failed on case #{failure[0]} of #{cases}"
+      tell "  first found:    #{@gen.build(Draws.new(found)).inspect}"
+      tell_command
+      small = shrink(found, shrinks)
+      tell "  counterexample: #{@gen.build(Draws.new(small)).inspect}"
+      @block.call(@gen.build(Draws.new(small)))
+      raise "property #{@name.inspect} failed once and passed when run again: it is not deterministic"
     end
 
-    # The first failing case: its number, its draws and the smallest draws the
-    # shrinker reached.
-    def find(cases : Int32, shrinks : Int32) : Tuple(Int32, Array(UInt64), Array(UInt64))?
+    # The smallest draws the shrinker reached from the first failing case.
+    def find(cases : Int32, shrinks : Int32) : Array(UInt64)?
+      failure = first_failure(cases)
+      failure ? shrink(failure[1], shrinks) : nil
+    end
+
+    # The first failing case: its number and its draws. Panics when a
+    # generator does, and when no case had a value.
+    private def first_failure(cases : Int32) : Tuple(Int32, Array(UInt64))?
+      refused = 0
       number = 0
       while number < cases
         number += 1
-        draws = Draws.new(Random.new(@seed, number.to_u64), [] of UInt64)
-        next unless fails?(draws)
-        found = draws.taken
-        return {number, found, shrink(found, shrinks)}
+        draws = Draws.new(@seed, number)
+        case attempt(draws)
+        when Trial::Failed then return {number, draws.taken}
+        when Trial::Refused
+          refused += 1
+        when Trial::Broken
+          tell "property #{@name.inspect}: its generator panics on case #{number} of #{cases}"
+          tell_command
+          @gen.build(Draws.new(draws.taken))
+          raise "the generator of property #{@name.inspect} panicked once and not when run again: it is not deterministic"
+        end
+      end
+      if refused == cases && cases > 0
+        raise "property #{@name.inspect} checked nothing: its filter refused the values of all #{cases} cases"
       end
       nil
     end
 
-    # Whether the property panics on the case these draws build. A generator
-    # that panics builds no case.
-    private def fails?(draws : Draws) : Bool
+    # Runs the property on the value these draws build.
+    private def attempt(draws : Draws) : Trial
       built = false
-      failed = false
+      answer = Trial::Passed
       group do |g|
-        task = g.spawn do
-          IyiScheduler.current.quiet_panics = true
+        task = g.spawn(unit: :same) do
+          IyiScheduler.current.panic_message = TRYING
           value = @gen.build(draws)
           built = true
           @block.call(value)
           0
         end
-        outcome = task.value
-        failed = built && outcome.is_a?(Panicked)
+        if task.value.is_a?(Panicked)
+          answer = if built
+                     Trial::Failed
+                   elsif draws.refused?
+                     Trial::Refused
+                   else
+                     Trial::Broken
+                   end
+        end
         0
       end
-      failed
+      answer
     end
 
     # Fewer draws first, then smaller ones: drop runs of draws, then lower
@@ -320,7 +409,7 @@ class Search(T)
       improved = true
       while improved && left > 0
         improved = false
-        {8, 4, 3, 2, 1}.each do |size|
+        [8, 4, 3, 2, 1].each do |size|
           at = best.size - size
           while at >= 0 && left > 0
             left -= 1
@@ -365,8 +454,8 @@ class Search(T)
 
     # The draws the case took, when it fails and is smaller than *best*.
     private def try_case(best : Array(UInt64), candidate : Array(UInt64)) : Array(UInt64)?
-      draws = Draws.new(nil, candidate)
-      return nil unless fails?(draws)
+      draws = Draws.new(candidate)
+      return nil unless attempt(draws).failed?
       taken = draws.taken
       smaller?(taken, best) ? taken : nil
     end
@@ -391,17 +480,15 @@ class Search(T)
       out
     end
 
-    private def report(number : Int32, cases : Int32, found : Array(UInt64), small : Array(UInt64)) : Nil
-      first = @gen.build(Draws.new(nil, found))
-      value = @gen.build(Draws.new(nil, small))
+    private def tell(line : String) : Nil
       STDOUT.flush
-      STDERR.puts("property #{@name.inspect} failed on case #{number} of #{cases}")
-      STDERR.puts("  counterexample: #{value.inspect}")
-      STDERR.puts("  first found:    #{first.inspect}") unless small == found
-      STDERR.puts("  reproduce:      iyi test --seed #{@seed} #{@file}")
+      STDERR.puts(line)
       STDERR.flush
-      @block.call(@gen.build(Draws.new(nil, small)))
-      raise "property #{@name.inspect} failed once and passed when run again: it is not deterministic"
+    end
+
+    # `counterexample` names no file and prints nothing.
+    private def tell_command : Nil
+      tell "  reproduce:      iyi test --seed #{@seed} #{@file}" unless @file.empty?
     end
   {% else %}
     # A panic ends the program here, so there is no case to run again: the
@@ -410,7 +497,7 @@ class Search(T)
       number = 0
       while number < cases
         number += 1
-        value = @gen.build(Draws.new(Random.new(@seed, number.to_u64), [] of UInt64))
+        value = @gen.build(Draws.new(@seed, number))
         check(value, number, cases)
       end
     end

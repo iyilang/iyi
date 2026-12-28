@@ -3,12 +3,13 @@ module compiler/mod/installer
 import std/file
 import std/text
 import compiler/mod/modfile::{ModFile, Requirement, mod_fail}
-import compiler/mod/resolver::{Resolver, Selection}
+import compiler/mod/resolver::{Resolved, Resolver, Selection}
 import compiler/mod/sum::{Sum, SumChecker}
 import compiler/mod/fetcher::{Fetcher}
 import compiler/mod/reach::{ModReach}
 import compiler/mod/cache::{ModCache}
 import compiler/command/build_inputs::{BuildInputs}
+import compiler/foundation/working_dir::{HostNames}
 
 # The piece that turns a manifest into search roots (hosted src/compiler/iyi/mod/installer.cr). A build calls this once,
 # before the imports are read: if the project root has an `iyi.mod`, its requirements are resolved (MVS), every selection
@@ -16,14 +17,15 @@ import compiler/command/build_inputs::{BuildInputs}
 # `github.com/user/lib/v2` wins over `github.com/user/lib` when both are required, which is how a major version is a
 # different module (III.7). No manifest, no table, no behaviour change: the manifest is the opt-in.
 pub class Installer
-  MANIFEST = "iyi.mod"
+  MANIFEST = ModFile::FILE_NAME
   # The short names a manifest gives (`require <path> v1 as web`) travel as rows of the same table, `{"@web", "<path>"}`:
   # no import can start with `@`, so every prefix match passes over them without being told. `expand` is the one reader.
   SHORT_NAME = "@"
 
-  # The prefix table for the program answered from *entry_dir* - the root its entry's header names, or the entry's
+  # The prefix table for the program answered from *directory* - the root its entry's header names, or the entry's
   # directory - or an empty one when there is no manifest to serve.
-  def self.table_for(entry_dir : String) : Array(Tuple(String, String))
+  def self.table_for(directory : String) : Array(Tuple(String, String))
+    entry_dir = HostNames.native(directory)
     manifest_path = File.join(entry_dir, MANIFEST)
     table = [] of Tuple(String, String)
     BuildInputs.observe(manifest_path)
@@ -140,17 +142,23 @@ pub class Installer
   # *selection*'s checkout, verified: its manifest and tree are checked against iyi.sum and the checksum database before a
   # fetched tree enters the cache, and before anything reads it.
   def self.checkout(checks : SumChecker, selection : Selection) : String
-    # A checkout is fetched, and hashed against iyi.sum as a whole tree: a build that depends on one has inputs no
-    # observation of the files it imports covers.
-    BuildInputs.cannot
-    Fetcher.checkout(selection.path, selection.version) do |dir|
+    target = Fetcher.checkout(selection.path, selection.version) do |dir|
       checks.manifest(selection, Installer.read(File.join(dir, MANIFEST)))
       checks.tree(selection, dir)
     end
+    # Hashed against iyi.sum as a whole: a record of the build holds all of it, not only the files it imports.
+    BuildInputs.observe_tree(target)
+    target
   end
 
-  # What *root*'s graph selects, and nothing else. An exploratory walk verifies known manifest hashes but does not write.
+  # What *root*'s graph selects, and nothing else.
   def self.selections(dir : String, root : ModFile, sums : SumChecker? = nil) : Array(Selection)
+    resolution(dir, root, sums).selections
+  end
+
+  # What *root*'s graph selects, and every requirement it read. An exploratory walk verifies known manifest hashes but does
+  # not write.
+  def self.resolution(dir : String, root : ModFile, sums : SumChecker? = nil) : Resolved
     replaced = Installer.replaced_directories(dir, root)
     checks = sums || Sum.checker(dir)
     manifests_path = [] of String

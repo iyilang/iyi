@@ -1,0 +1,6 @@
+def first(n : Int32) : Int32
+  break if n > 1
+  n
+end
+
+puts first(1)

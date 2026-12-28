@@ -2,40 +2,42 @@ module compiler/ir/opt/deadfn
 
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Op, Inst}
-import compiler/ir/function::{Function, Linkage}
+import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/module::{Module}
-import compiler/ir/opt/effects::{runtime_entry?, asm_named_functions}
+import compiler/ir/opt/effects::{runtime_entry?, asm_named_functions, names_held?}
 
 # A function value in a constant expression is an address-taken root. Follow
 # constants only: walking a local instruction would turn its direct calls into
 # spurious address-taken roots.
 def note_address(value : Value, live : Hash(Function, Bool), work : Array(Function), seen : Hash(Value, Bool)) : Nil
+  if value.is_a?(Function)
+    note_function(value.as(Function), live, work)
+    return nil
+  end
+  return nil unless names_held?(value)
   values = [value] of Value
   while !values.empty?
     current = values.pop
     if current.is_a?(Function)
-      fn = current.as(Function)
-      unless live.has_key?(fn)
-        live[fn] = true
-        work << fn
-      end
-    elsif current.is_a?(Inst)
-      inst = current.as(Inst)
-      case inst.op
-      when Op::FunctionAddr, Op::GlobalAddr, Op::ConstExpr, Op::ConstAggregate, Op::ConstBytes
-        unless seen.has_key?(current)
-          seen[current] = true
-          inst.args.each { |arg| values << arg }
-        end
-      end
+      note_function(current.as(Function), live, work)
+    elsif names_held?(current) && !seen.has_key?(current)
+      seen[current] = true
+      current.as(Inst).each_arg { |arg| values << arg }
     end
   end
   nil
 end
 
-pub def run_deadfn(mod : Module) : Bool
-  live = Hash(Function, Bool).new
-  work = [] of Function
+def note_function(fn : Function, live : Hash(Function, Bool), work : Array(Function)) : Nil
+  return nil if live.has_key?(fn)
+  live[fn] = true
+  work << fn
+  nil
+end
+
+# The functions something other than a direct call of this module may enter: those of another linkage, those the runtime or an asm
+# template names, and those whose address is a value. `live` and `work` are filled with them.
+def entered_otherwise(mod : Module, live : Hash(Function, Bool), work : Array(Function)) : Nil
   seen = Hash(Value, Bool).new
   mod.functions.each do |fn|
     if (fn.linkage != Linkage::Internal && fn.linkage != Linkage::Private) || runtime_entry?(fn)
@@ -75,7 +77,13 @@ pub def run_deadfn(mod : Module) : Bool
       end
     end
   end
+  nil
+end
 
+pub def run_deadfn(mod : Module) : Bool
+  live = Hash(Function, Bool).new
+  work = [] of Function
+  entered_otherwise(mod, live, work)
   head = 0
   while head < work.size
     fn = work[head]
@@ -101,4 +109,103 @@ pub def run_deadfn(mod : Module) : Bool
   return false if dead.empty?
   mod.remove_functions(dead)
   true
+end
+
+# A constant a call passes: a number of one word or a null pointer, or the address of a global. A wider number is kept as words.
+def passed_constant?(value : Value) : Bool
+  return true if value.is_a?(Global)
+  return false unless value.is_a?(Inst)
+  value.as(Inst).op == Op::ConstNull || (value.as(Inst).op == Op::ConstInt && value.type.bits <= 64) # fixed-params-one-word
+end
+
+def same_constant?(a : Value, b : Value) : Bool
+  return true if a == b
+  return false unless a.is_a?(Inst) && b.is_a?(Inst) && a.type == b.type && a.as(Inst).op == b.as(Inst).op
+  a.as(Inst).aux_int == b.as(Inst).aux_int
+end
+
+# A parameter every call of its function passes one constant for is that constant. A call in the function that hands its own
+# parameter on says nothing new. What a function learns may settle an argument it passes, so the calls are read again, a few times.
+pub def run_fixed_params(mod : Module) : Bool
+  live = Hash(Function, Bool).new
+  entered_otherwise(mod, live, [] of Function) # fixed-params-entered
+  # The direct calls, with the function each stands in: a pair each, read once for all of the rounds.
+  calls = [] of Inst
+  callers = [] of Function
+  mod.functions.each do |fn|
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        next unless inst.op == Op::Call && !inst.args.empty? && inst.args[0].is_a?(Function)
+        callee = inst.args[0].as(Function)
+        next if callee.params.empty? || callee.blocks.empty? || live.has_key?(callee)
+        calls << inst
+        callers << fn
+      end
+    end
+  end
+  changed = false
+  rounds = 0
+  while rounds < 4 && fix_params(mod, calls, callers)
+    changed = true
+    rounds = rounds + 1
+  end
+  changed
+end
+
+def fix_params(mod : Module, calls : Array(Inst), callers : Array(Function)) : Bool
+  passed = Hash(Function, Array(Value?)).new
+  varied = Hash(Function, Array(Bool)).new
+  calls.each_with_index do |inst, at|
+    callee = inst.args[0].as(Function)
+    known = passed[callee]?
+    if known.nil?
+      known = Array(Value?).new(callee.params.size, nil)
+      passed[callee] = known
+      varied[callee] = Array(Bool).new(callee.params.size, inst.args.size != callee.params.size + 1)
+    end
+    different = varied[callee]
+    k = 0
+    while k < known.size
+      unless different[k]
+        value = inst.args[k + 1]
+        before = known[k]
+        if callers[at] == callee && value == callee.params[k]
+          # its own
+        elsif !passed_constant?(value) || !(before.nil? || same_constant?(before, value)) # fixed-params-one
+          different[k] = true
+        else
+          known[k] = value
+        end
+      end
+      k = k + 1
+    end
+  end
+  changed = false
+  mod.functions.each do |fn|
+    known = passed[fn]?
+    next if known.nil?
+    different = varied[fn]
+    values = Hash(Value, Value).new
+    fn.params.each_with_index do |param, k|
+      value = known[k]
+      next if different[k] || value.nil? || value.type != param.type
+      next if value.is_a?(Global) && k < fn.param_attrs.size && !fn.param_attrs[k].empty? # fixed-params-attributes
+      values[param] = value.is_a?(Global) ? value : Inst.new(value.as(Inst).op, value.type, nil, value.as(Inst).aux_int, nil, nil, nil)
+    end
+    next if values.empty?
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        k = 0
+        while k < inst.arg_count
+          if value = values[inst.args[k]]?
+            inst.args[k] = value
+            changed = true
+            fn.settled = 0_u64
+          end
+          k = k + 1
+        end
+      end
+    end
+  end
+  changed
 end

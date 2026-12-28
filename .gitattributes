@@ -4,10 +4,9 @@
 crystal-upstream.lock text eol=lf
 /.gitignore text eol=lf
 
-# iyi: `.iyi` is Crystal's grammar with a different compilation model, so GitHub
-# should read it the way the compiler does. Without this the samples, which are
-# the documentation, render as plain text.
-*.iyi text eol=lf linguist-language=Crystal
+# iyi: LF on every host. GitHub has no iyi language yet
+# (github-linguist/linguist#8424), and `.iyi` is not labeled as Crystal.
+*.iyi text eol=lf
 
 # iyi: a template's bytes are what `Eiy.embed` renders, and an exercise
 # compares the render against a string written in its source. Checked out

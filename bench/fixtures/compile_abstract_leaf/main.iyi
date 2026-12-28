@@ -198,3 +198,31 @@ def checked(c : Cursor?) : String
 end
 
 puts checked(nil)
+
+# A block that ends in such a call, captured by a def that writes no output type for it, and yielded to by a def whose value is
+# what it yields: neither has a value, and nothing is refused.
+def held(&block)
+  block
+end
+
+def given(&)
+  yield
+end
+
+def blocks(m : Maker?) : String
+  return "none" if m.nil?
+  held { m.build(5) }.call
+  given { m.build(6) }
+  "blocks"
+end
+
+puts blocks(nil)
+
+# The same in the code a type leaves unreached: `n` is a String after the `return`, and the block has no type.
+def unreached(n : Int32 | String) : String
+  return "s" unless n.is_a?(Int32)
+  held { n + 1 }.call
+  "n"
+end
+
+puts unreached("a"), unreached(1)

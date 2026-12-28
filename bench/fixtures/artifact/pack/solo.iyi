@@ -1,0 +1,3 @@
+import lone::{tally}
+
+puts tally.count.seen

@@ -1,0 +1,10 @@
+module app
+
+# A class of the module's with the name of a library's: the method is on the other.
+class String
+  def self.width : Bool
+    true
+  end
+end
+
+puts String.build(1)

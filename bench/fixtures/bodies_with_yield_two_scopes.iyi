@@ -1,5 +1,5 @@
-# Two yields with scopes of different types to one block: hosted types the block once, with the first yield's
-# scope, and casts the second scope to it (codegen/call.cr:94); the port refuses it by name.
+# Two yields with scopes of different types to one block, a call of which the first scope answers: hosted types the block
+# once, with the first yield's scope, and casts the second scope to it (codegen/call.cr:94); the port refuses it by name.
 class TcWyTa
   def v : Int32
     1

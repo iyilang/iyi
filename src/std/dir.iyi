@@ -295,6 +295,7 @@ pub class Dir
     d = Dir.new(path)
     defer d.close
     yield d
+    nil
   end
 
   @[Effect(:stdio)]
@@ -579,6 +580,7 @@ pub class Dir
     cd(path)
     defer cd(old_dir)
     yield
+    nil
   end
 
   {% if flag?(:win32) %}

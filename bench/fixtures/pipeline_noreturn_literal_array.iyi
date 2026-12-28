@@ -1,12 +1,12 @@
-# An array literal element that is a call with an argument that never returns: hosted types the stores of the literal before
-# any cleanup, the element has no type there, and the statement that holds the literal panics with "can't execute `a = raise("x")`"
-# where it is reached, before `ahead` is printed. The port refuses it by name (bench/lib/selfhost_pipeline.sh).
+# An array literal whose every element is a call with an argument that never returns: hosted gives the literal no type, and the
+# statement that holds it panics with "can't execute `a = raise("x")`" where it is reached, not with "x". The port refuses it by
+# name (bench/lib/selfhost_pipeline.sh). With another element or a written type it runs (pipeline_noreturn_literals).
 def foo(x)
   true
 end
 
 def top : Nil
-  a = [puts("ahead"), foo(raise "x")]
+  a = [foo(raise "x")]
   puts a.size
 end
 

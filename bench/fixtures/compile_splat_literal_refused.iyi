@@ -1,0 +1,7 @@
+# A member of a splatted tuple is a value of its type and no literal: no parameter casts it.
+def wide(x : Int64) : Int64
+  x
+end
+
+pair = {1}
+puts wide(*pair)

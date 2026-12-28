@@ -31,7 +31,7 @@ normalised (`Movsx`, or `AndImm 1` for i1).
 | Group | Opcodes |
 |---|---|
 | copies and constants | `Mov` `MovF` `MovToF` `MovFromF` `MovImm` |
-| addresses | `Lea` `LeaFrame` `LeaOutgoing` `LeaSym` `LoadGot` `LoadTp` `LeaTpOff` |
+| addresses | `Lea` `LeaFrame` `LeaOutgoing` `LeaSym` `LoadGot` `LoadTp` `LeaTpOff` `LoadGotTpOff` |
 | memory | `Load` `Store` `LoadFrame` `StoreFrame` `StoreOutgoing` |
 | frame | `PushFp` `MovFp` `SpAdjust` `ProbeSp` `SpStore` `SpLoad` `PopFp` |
 | tied integer | `Add` `Sub` `And` `Or` `Xor` `Imul` `Adc` `Sbb`, the `Imm` forms, `Shl` `Shr` `Sar` and their `Imm` forms, `Shld` `Shrd`, `Neg` `Not` |
@@ -127,7 +127,10 @@ An i128 is two INTEGER eightbytes, low then high (psABI 3.2.3): two argument
 registers when two are free, else 16 bytes of the stack area at a 16-byte
 boundary, never one half in each, and a later integer argument still takes a
 register the i128 left free. It is returned in rax (low) and rdx (high). The
-internal convention passes it as its two leaves, like any other pair.
+internal convention is this walk for every call whose arguments are all
+scalars, since a proc can hold a C function and the IR of a call through it
+does not say so; a call with an aggregate keeps `lower.iyi`'s walk, which
+passes an i128 as its two leaves.
 
 Every argument is made first and the argument registers are loaded last, so no
 argument's code runs after an earlier argument's register is written.
@@ -153,7 +156,7 @@ the reference for each sequence.
 | the overflow family | add and subtract read OF or CF of the `adc` or `sbb`; multiply takes all four partial products (unsigned), or the magnitudes' product negated (signed) |
 | `sdiv` `udiv` `srem` `urem` | a call of `__iyi_native_divti3`, `udivti3`, `modti3`, `umodti3`, as aarch64 does: two i128 arguments, an i128 result |
 | `fptosi`, `fptoui` to i128 | a call of `__iyi_native_fptosi_sat_i128` or `fptoui_sat_i128` with a double in xmm0, as aarch64 does |
-| `sitofp`, `uitofp` from i128 | a call of `__iyi_native_floattidf`, `floatuntidf`, `floattisf` or `floatuntisf` (the i128 in rdi:rsi, the result in xmm0), rounded once as compiler-rt rounds; not under Win64 |
+| `sitofp`, `uitofp` from i128 | a call of `__iyi_native_floattidf`, `floatuntidf`, `floattisf` or `floatuntisf` (the i128 in rdi:rsi, the result in xmm0), rounded once as compiler-rt rounds; under Win64 the i128 travels by its address in rcx |
 
 An integer over 128 bits is its 64-bit words for what the hosted compiler
 does with one, as on aarch64: an extension of a value of at most 64 bits, a
@@ -292,44 +295,53 @@ start code, has slid them. A hole in the range is an entry for the default.
 
 ## Inline asm and naked functions
 
-The dialect is AT&T. `amd64/asm.iyi` assembles the statements the tree's own
-templates are written in on x86_64 Linux, which `asm/inventory.iyi` lists
-(the system calls, the fiber context switch, the stack and thread pointer
-reads, the register spill, the signal return and thread trampolines, the
-processor tests and the SSE4.1 and FMA statements of `float.iyi`):
+The dialect is AT&T. `amd64/asm.iyi` assembles a template to the bytes LLVM's
+assembler writes for it: the shortest immediate, displacement and jump.
+`bench/fixtures/native_asm/forms.x86_64.tmpl` holds a statement for every
+instruction it knows, and `bench/native_asm_exercise.sh` compares each with
+the hosted compiler's.
 
-| Statements | Operands |
+| Statements | Which |
 |---|---|
-| `syscall` `ret` `retq` `hlt` `int3` `ud2` `nop` `pause` `mfence` `cpuid` `xgetbv` | none |
-| `movq` | two 64-bit registers; an immediate or a register to a register or to memory; memory to a register |
-| `movb` | an immediate or a byte register to memory; memory to a byte register |
-| `leaq` | memory to a register |
-| `pushq` `popq` | a 64-bit register |
-| `addq` `subq` `andq` `orq` `xorq` `cmpq` | an immediate or a register, to a register |
-| `testq` | two registers, or a register and memory |
-| `call` `callq` `jmp` | a symbol (rel32 with the branch relocation), or `*%reg` |
-| `jmp` and the conditional jumps | a numeric local label, `1f` or `1b`; `1:` defines one, alone or in front of a statement |
-| `movups` | memory to an xmm register, or an xmm register to memory |
-| `roundsd` | an immediate and two xmm registers |
-| `vfmadd213sd` `vfmadd213ss` | three xmm registers |
+| general registers | `mov` `movabs` `lea`, the eight ALU operations, `test`, `inc` `dec` `not` `neg` `mul` `imul` `div` `idiv`, shifts, rotates, `shld` `shrd`, `bt*`, `bsf` `bsr` `popcnt` `lzcnt` `tzcnt` `bswap`, `movz*` `movs*`, `set*` `cmov*`, `xchg` `xadd` `cmpxchg` `cmpxchg8b` `cmpxchg16b`, `push` `pop`, `crc32`, `rdrand` `rdseed`, and BMI's `andn` `mulx` `pdep` `pext` `bzhi` `bextr` `shlx` `shrx` `sarx` |
+| no operands | `syscall` `cpuid` `xgetbv` `rdtsc` `rdtscp` `pause` `lfence` `mfence` `sfence` `serialize`, the string moves, the sign extensions, the flag instructions, `ret` `int3` `ud2` `hlt` `nop` and more (`ATT_PLAIN` in `asm_table.iyi`) |
+| on memory | the prefetches, `clflush` `clflushopt` `clwb`, `ldmxcsr` `stmxcsr` |
+| prefixes | `lock` and `rep*`, in front of a statement or alone |
+| control | `call` and `jmp` to a symbol (rel32 with the branch relocation), `*%reg` or `*memory`; `jmp` and the conditional jumps to a label of the template, `1f`, `1b` or a name |
+| vector registers | the rows of `ATT_ROWS` in `asm_table.iyi`: SSE to SSE4.1, AES, SHA, PCLMULQDQ on xmm registers; with a `v`, their AVX and AVX2 forms on xmm and ymm registers, and FMA |
+| data | `.byte` `.short` `.long` `.quad` |
 
-Memory is `disp(%base)`, `symbol(%rip)` (a pc-relative relocation),
-`disp(%rip)`, `%fs:disp` or `%gs:disp`.
+An integer statement has its size suffix or a register that says the size.
+A number is decimal, or octal behind `0`, binary behind `0b`, hexadecimal
+behind `0x`, as LLVM reads it.
+Memory is `disp(%base,%index,scale)` with any part left out, `symbol(%rip)`
+(a pc-relative relocation), `disp(%rip)` or a bare address, each behind
+`%fs:` or `%gs:` or not. `#`, `//` and `/* */` are comments. AVX-512, the x87
+registers and what only a kernel may run are refused by name.
 
 | Operand constraint | What the selector does |
 |---|---|
-| `{reg}`, a general or an xmm register | an input is moved in before the template, an output out after it |
-| `r`, `x` | a virtual register of the instruction; the encoder writes the register the allocator chose into the template (`$N`) |
+| `{reg}`, a general or an xmm register by any of its names | an input is moved in before the template, an output out after it |
+| `r`, `x` | a virtual register of the instruction; the encoder writes the register the allocator chose into the template |
+| `i`, `n` | the constant itself, `$5`; `${N:c}` is 5 and `${N:n}` is -5 |
 | a number | the input is copied into that output's register first |
+| `{ah}` `{bh}` `{ch}` `{dh}` | refused: an operand is a whole register |
+| the option `alignstack` | the function keeps its frame record, so rsp is a multiple of 16 at the statement |
 | `~{reg}` | a physical definition with no value; a callee-saved one is saved by the frame |
-| `~{memory}` `~{cc}` `~{dirflag}` `~{fpsr}` `~{flags}` | nothing |
+| `~{memory}`, `~{cc}`, another flag's name, a name LLVM does not know either | nothing |
+
+`$N` is the register's name at the size of the operand's type, `%eax` for an
+`Int32`, and `${N:q}` `${N:k}` `${N:w}` `${N:b}` `${N:h}` give the other
+names, `${N:t}` a ymm register's. A float in a general register and an
+integer in a vector one go through a copy of the bits. An output never shares
+a register with an input, so `=&r` is `=r`.
 
 A spilled `r` or `x` operand is reloaded through a scratch register, and
 there are two of each class. A template with more `r` or more `x` operands
-than that gives each one a fixed caller-saved register that no constraint
-and no clobber of the call names, so nothing is left to spill
-(`vfmadd213sd $3, $2, $0` has three). A naked function is its template and
-nothing else: no prologue, no epilogue, no operands.
+than scratch registers its clobbers leave gives each one a fixed register
+that no constraint and no clobber of the call names, so nothing is left to
+spill (`vfmadd213sd $3, $2, $0` has three). A naked function is its template
+and nothing else: no prologue, no epilogue, no operands.
 
 ## Rounding, minnum and maxnum, and the saturating conversions
 
@@ -352,16 +364,16 @@ Each is refused by name, with the function, and no object is written.
 | Construct | Refusal |
 |---|---|
 | an integer over 128 bits, outside the four uses above | `an i256 value is used in a way that is not lowered for x86_64: past 128 bits the native backend lowers an extension of a value of at most 64 bits, a constant, a plain load and store, and a truncation` |
-| i128: an integer-to-float conversion under Win64, a cast other than an extension or a truncation, a switch, an atomic access | `SIToFP on an i128 is not lowered for x86_64` |
+| i128: a cast other than an extension, a truncation or a conversion to a float, a switch, an atomic access | `BitCast on an i128 is not lowered for x86_64` |
 | an atomic operand that is not an integer or a pointer of 8, 16, 32 or 64 bits | `atomicrmw of float is not lowered for x86_64: an atomic operand is an integer or a pointer of 8, 16, 32 or 64 bits` |
 | `atomicrmw` with a floating-point operation | `atomicrmw fadd is not lowered for x86_64` |
 | a thread-local whose model is not local-exec | `thread-local tv has the InitialExec model; x86_64 Linux lowers only the local-exec model` |
 | `threadpointer` of another target's register | `threadpointer 1 is not read on this target: x86_64 Linux reads %fs` |
 | a load or store of a width that is not 8, 16, 32 or 64 bits | `a load of i24 is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits` |
-| an asm statement outside the list above (every aarch64 template is one) | `inline asm statement 'yield' is not assembled for x86_64` |
-| an asm operand the assembler does not read | `inline asm statement 'add x0, x0, #7' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads` |
-| an asm constraint or clobber that names no x86_64 register | `clobber 'x19' is not an x86_64 register the native backend maps` |
-| an asm operand over 64 bits, or in the other register file from its value | `the asm output '=x' is in the other register file from its value` |
+| an asm statement outside the list above (every aarch64 template is one) | `inline asm statement 'yield' is not assembled for x86_64; `.byte` writes any instruction by its bytes`; the ending follows the two rows below too |
+| an asm operand the assembler does not read | `inline asm statement 'mov x0, sp' is not assembled for x86_64: an operand is not a register, an immediate or a memory reference this assembler reads` |
+| an asm constraint that names no x86_64 register, or an operand in memory (`m`) | `'x19' is not an x86_64 register the native backend maps` |
+| an asm operand over 64 bits | `the asm output '=r' is i128: an output is a scalar of at most 64 bits` |
 | the Intel asm dialect; asm that may unwind | `the Intel asm dialect is not lowered for x86_64 yet` |
 | any access through `%gs` (address space 256), and any through `%fs` (257) but a load: a store, `cmpxchg`, `atomicrmw`, `memset`, `memcpy`, `memmove`, the copy of a byval argument | `atomicrmw through a pointer in address space 256 is not lowered for x86_64` |
 | a global, a thread-local or a function aligned past a page (4096 bytes) | `over: an alignment of 32768 bytes is more than a page of the target, which is 4096: an image is loaded on a page boundary, and nothing in it is placed on a larger one` |
@@ -392,6 +404,17 @@ x86_64 Windows. The native runtime of `native/driver.iyi`,
 `iyi-compile-native`'s default, and IR for another target is refused by its
 target (`the module's target is not aarch64-apple-darwin`).
 
+An aarch64 Linux program is made the same way, from the aarch64 selector:
+`rt/start_linux_aarch64.ir` and `rt/libc_linux_aarch64.ir` stand in the two
+rows below, segments lie on 64 KiB, which every page size of an arm64 kernel
+divides, and a thread's variables lie above its thread pointer, 16 bytes or
+their alignment away, not below it. A local-exec offset is a `movz` and a
+`movk` (`TprelOffset`), or two `add`s in an accessor; a C library's
+thread-local is read through the GOT (`LoadGotTprel`). Another processor's C
+driver links a program that needs C when `CC` names it
+(`CC=aarch64-linux-gnu-gcc`); `--cross-compile` writes the object.
+`bench/native_arm_linux_exercise.sh` holds the target.
+
 A program is three objects, and a fourth when it calls C, linked in memory by
 `link/elf_exe.iyi` with the entry `_start` (`driver.iyi`:
 `native_program_objects`, `link_native_objects`):
@@ -405,15 +428,9 @@ A program is three objects, and a fourth when it calls C, linked in memory by
 
 The executable is a static ELF that loads nothing: no interpreter, no dynamic
 section, no libc. The prelude issues raw system calls on Linux (SPEC III.9),
-so there is nothing to link. Two things follow, and both are refusals by
-name, with nothing written:
-
-- a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`)
-  is refused: `the program links the library z, and an x86_64 Linux program
-  links none: it is a static executable with no libc`;
-- a program that calls a C function outside the C subset is refused at the
-  link by the function's name: `undefined symbol getppid, referenced from
-  object 1`.
+so there is nothing to link. A program that names a library (`@[Link]`, or a
+line of `<p.ir>.imports`) or calls a C function outside the C subset is linked
+with libc instead ("The libc link" below).
 
 **The C subset**, decided by the owner on 2026-12-01. Before, every C call
 was refused here, as "the dependency floor, not a gap to close by linking
@@ -445,10 +462,14 @@ or whose own code calls a `pthread_` function, is linked with glibc instead,
 as Go links a program that uses cgo and as the hosted compiler links every
 Linux program: the program's and the runtime's objects are written as ELF
 relocatable objects and the host's C compiler driver (`$CC` or `cc`) links
-them, `-rdynamic` and the libs' ldflags and `-l` libraries after them, the
-ldflags and `$CC` split into words as the shell splits hosted's line
-(`link/libc_link.iyi` `shell_words`; the decision is `driver.iyi`
-`link_native_objects`). The start code and the subset take no part: crt1
+them, `-rdynamic`, `-L` for each directory of `IYI_LIBRARY_PATH` and the libs'
+ldflags and libraries after them, the ldflags and `$CC` split into words as the
+shell splits hosted's line (`link/libc_link.iyi` `shell_words`). A library is
+what pkg-config says of it (`link/pkg_config.iyi`), else `-l` and its name. The
+decision is `driver.iyi` `link_native_objects`, by what `link/ask.iyi` holds. A
+C library's thread-local variable is read by its offset in the GOT
+(`LoadGotTpOff`, `R_X86_64_GOTTPOFF`), which that link fills in. The start code
+and the subset take no part: crt1
 calls `main`, ld.so relocates, glibc makes the main thread's TLS from the
 executable's PT_TLS, and the code's local-exec thread-locals and PIC
 addressing are what a PIE executable takes. The subset's five thread
@@ -509,7 +530,7 @@ exception handling", and what LLVM emits for the target.
 
 rdi and rsi are callee-saved here and volatile under System V, so nothing in
 the selector names them: the registers an inline asm operand may be fixed to
-are the description's volatile ones.
+are the description's, the volatile ones first.
 
 ### The C convention (`win64_assign_call`, `win64_assign_return`)
 
@@ -832,15 +853,26 @@ under those names and stay refused by name. The table also lists `_write`,
 with which a `--stub-refused` build's stub of a refused def writes its
 message, since ucrtbase has no POSIX `write`.
 
+**A program that needs another library is linked by Microsoft's linker**, as the
+hosted compiler links every Windows program (`link/msvc_link.iyi`): one that
+names a library that is no DLL of the floor, gives linker flags, or calls a
+function the table does not list. The objects get the records the linker makes
+the program database from (`obj/codeview.iyi`), the C runtime's start code
+calls `main`, and the own start object takes no part. A C variable is another
+image's data: its address is the import table's slot, `__imp_` and its name.
+`iyi-compile-native`, which compiles IR, never asks that linker, so the first
+three rows below are its refusals, and stage one's where it builds for Windows
+on another host.
+
 What is refused, by name and with nothing written:
 
 | Construct | Refusal |
 |---|---|
 | a call of a function no object defines and the table lists under no DLL | `undefined symbol Beep, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor` |
-| imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name, and none is reached through `__imp_` | the same text, with the symbol's name |
+| imported data: the table lists functions, so a data symbol of a DLL (libc's `environ`) is such a name | the same text, with the symbol's name |
 | a library named for the program (`@[Link]`, or a line of `<p.ir>.imports`) that is not a DLL of the floor; one that is (`kernel32`) adds nothing and is accepted | `the program links the library z, and an x86_64 Windows program imports from kernel32.dll, ucrtbase.dll, advapi32.dll, ws2_32.dll, crypt32.dll only: the dependency floor` |
-| another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, x86_64-pc-windows-msvc and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for` |
-| the same, asked of stage one on Windows | `--target: the native backend builds x86_64-pc-windows-msvc only, and x86_64-pc-windows-gnu was asked for` |
+| another Windows triple (`x86_64-pc-windows-gnu`), asked of `iyi-compile-native` | `the native backend builds aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-msvc, wasm32-wasi and wasm32-unknown-unknown only, and x86_64-pc-windows-gnu was asked for` |
+| the same, asked of stage one on any host | `iyi does not build for x86_64-pc-windows-gnu: it builds for aarch64-apple-darwin, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-pc-windows-msvc, wasm32-wasi and wasm32-unknown-unknown. iyi 0.22.0 is the last release that builds for that one` |
 | a module of another target, asked for this one | `the module's target is not x86_64-pc-windows-msvc` |
 | a funclet the back end does not lower: a block shared by two funclets, a value or a phi across a funclet's boundary (LLVM's preparation demotes those to memory, and this back end does not), a phi ahead of a pad in its block, a `ret` inside a funclet, a pad for another personality than `__CxxFrameHandler3`, a catchpad without a type descriptor, adjectives and an alloca | each by name, for example `block %b is reached from two funclets: a block of one funclet is not shared` or `a pad is not the first instruction of block %rescue` |
 | a variadic function's own body (`va_start`) | as on Linux: the intrinsic is outside the list this selector lowers |
@@ -945,7 +977,9 @@ and jumps to the continuation. So:
   the call: it lives in a callee-saved register or a frame slot, which is
   what the unwinder gives back. The allocator's backward walks add those
   values at the call itself, so a phi copy after the call (an invoke whose
-  normal edge enters a block with phis) does not end them there;
+  normal edge enters a block with phis) does not end them there, and the
+  liveness rows have them come into the invoke's block even where the block
+  reads them nowhere;
 - a funclet reads only constants, symbols, the addresses of allocas (slots of
   the parent's frame) and its own values. A value of the parent read in a
   funclet, a value of a funclet read outside it, and a phi fed from a
@@ -1045,12 +1079,13 @@ the ensure shape, a cleanup funclet, nested rescues, rescue by type, a
 catch-all, a raise inside a catch funclet, exceptions crossing C++
 frames with destructors both ways, a defer's unreachable pads, values
 that only the unwinder's edge to a continuation placed before the invoke
-keeps live, loop variables whose phi copies follow the invoke's call, a
+keeps live, loop variables whose phi copies follow the invoke's call, one
+of them read by the rescue alone, a
 try nested in a catch whose funclet holds values in
 callee-saved registers, three handlers by type and two of one type, where
 order decides, a funclet holding a double in a callee-saved xmm register,
 a catch object that is the frame's first alloca, and a catch funclet that
-saves xmm6 and rbx and returns to a C++ caller) and exit 0. 29
+saves xmm6 and rbx and returns to a C++ caller) and exit 0. 32
 mutations, each caught: the invoke's state one up, a try with one handler
 fewer, a catch funclet's rbp 8 bytes up, a funclet without a row of the
 function table, the shadow space under a function's slots dropped, the
@@ -1058,15 +1093,17 @@ handlers in reverse order, ParentFrameOffset without the funclet's pushes,
 a funclet's general-register saves dropped and a catch object's
 displacement 8 bytes off, each by the run and by the object; the `nop`
 after a call that ends a function dropped, the continuations dropped from
-liveness and their values dropped at the call, by the run; and by the
+liveness, their values dropped at the call and dropped from what comes
+into the invoke's block, by the run; the last in the carried and in the
+solved rows, by the code the two give; and by the
 object, the funclet analysis
 reading unreachable blocks (a refusal), a funclet's xmm saves dropped, the
 unwind edge into a pad behind a phi ignored (`phipad.ir` compiles), the
 unwind edges into a cleanuppad ignored (without clang's tables), a catch
 funclet's epilogue freeing 16 bytes too many or restoring no xmm register,
 a cleanup funclet's rbp 8 bytes up, and a continuation's address 4 bytes
-past its block (decided on a catch-all handler). The seventeen proofs that
-read the object are caught on every host; the rest need Windows.
+past its block (decided on a catch-all handler). The nineteen proofs that
+read the object or the code are caught on every host; the rest need Windows.
 
 ### Left for the next part
 

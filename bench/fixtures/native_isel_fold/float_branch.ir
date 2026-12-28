@@ -1,0 +1,481 @@
+; iyi-ir 1
+module "float_branch"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@values = internal constant [8 x double] [ double 0x7ff8000000000000, double 0xfff0000000000000, double -1.0, double 0x8000000000000000, double 0.0, double 1.0, double 2.5, double 0x7ff0000000000000 ], align 8
+
+define internal i64 @is_oeq(double %x, double %y) {
+entry:
+  %c = fcmp oeq double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_ogt(double %x, double %y) {
+entry:
+  %c = fcmp ogt double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_oge(double %x, double %y) {
+entry:
+  %c = fcmp oge double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_olt(double %x, double %y) {
+entry:
+  %c = fcmp olt double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_ole(double %x, double %y) {
+entry:
+  %c = fcmp ole double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_one(double %x, double %y) {
+entry:
+  %c = fcmp one double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_ord(double %x, double %y) {
+entry:
+  %c = fcmp ord double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_ueq(double %x, double %y) {
+entry:
+  %c = fcmp ueq double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_ugt(double %x, double %y) {
+entry:
+  %c = fcmp ugt double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_uge(double %x, double %y) {
+entry:
+  %c = fcmp uge double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_ult(double %x, double %y) {
+entry:
+  %c = fcmp ult double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_ule(double %x, double %y) {
+entry:
+  %c = fcmp ule double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_une(double %x, double %y) {
+entry:
+  %c = fcmp une double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @is_uno(double %x, double %y) {
+entry:
+  %c = fcmp uno double %x, %y
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @or_olt_oge(double %x, double %y) {
+entry:
+  %a = fcmp olt double %x, %y
+  %b = fcmp oge double %y, 1.0
+  %o = or i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @or_oeq_ogt(double %x, double %y) {
+entry:
+  %a = fcmp oeq double %x, %y
+  %b = fcmp ogt double %y, 1.0
+  %o = or i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @or_ogt_une(double %x, double %y) {
+entry:
+  %a = fcmp ogt double %x, %y
+  %b = fcmp une double %y, 1.0
+  %o = or i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @or_one_ueq(double %x, double %y) {
+entry:
+  %a = fcmp one double %x, %y
+  %b = fcmp ueq double %y, 1.0
+  %o = or i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @or_ueq_olt(double %x, double %y) {
+entry:
+  %a = fcmp ueq double %x, %y
+  %b = fcmp olt double %y, 1.0
+  %o = or i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @or_uno_one(double %x, double %y) {
+entry:
+  %a = fcmp uno double %x, %y
+  %b = fcmp one double %y, 1.0
+  %o = or i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @or_ule_ord(double %x, double %y) {
+entry:
+  %a = fcmp ule double %x, %y
+  %b = fcmp ord double %y, 1.0
+  %o = or i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @or_olt_ogt_oeq(double %x, double %y) {
+entry:
+  %a = fcmp olt double %x, %y
+  %b = fcmp ogt double %y, 1.0
+  %o = or i1 %a, %b
+  %d = fcmp oeq double %x, 2.5
+  %q = or i1 %o, %d
+  br i1 %q, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @or_une_ugt_ole(double %x, double %y) {
+entry:
+  %a = fcmp une double %x, %y
+  %b = fcmp ugt double %y, 1.0
+  %o = or i1 %a, %b
+  %d = fcmp ole double %x, 2.5
+  %q = or i1 %o, %d
+  br i1 %q, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @and_olt_oge(double %x, double %y) {
+entry:
+  %a = fcmp olt double %x, %y
+  %b = fcmp oge double %y, 1.0
+  %o = and i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @and_oeq_ogt(double %x, double %y) {
+entry:
+  %a = fcmp oeq double %x, %y
+  %b = fcmp ogt double %y, 1.0
+  %o = and i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @and_ogt_une(double %x, double %y) {
+entry:
+  %a = fcmp ogt double %x, %y
+  %b = fcmp une double %y, 1.0
+  %o = and i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @and_one_ueq(double %x, double %y) {
+entry:
+  %a = fcmp one double %x, %y
+  %b = fcmp ueq double %y, 1.0
+  %o = and i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @and_ueq_olt(double %x, double %y) {
+entry:
+  %a = fcmp ueq double %x, %y
+  %b = fcmp olt double %y, 1.0
+  %o = and i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @and_uno_one(double %x, double %y) {
+entry:
+  %a = fcmp uno double %x, %y
+  %b = fcmp one double %y, 1.0
+  %o = and i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @and_ule_ord(double %x, double %y) {
+entry:
+  %a = fcmp ule double %x, %y
+  %b = fcmp ord double %y, 1.0
+  %o = and i1 %a, %b
+  br i1 %o, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @and_olt_ogt_oeq(double %x, double %y) {
+entry:
+  %a = fcmp olt double %x, %y
+  %b = fcmp ogt double %y, 1.0
+  %o = and i1 %a, %b
+  %d = fcmp oeq double %x, 2.5
+  %q = and i1 %o, %d
+  br i1 %q, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @and_une_ugt_ole(double %x, double %y) {
+entry:
+  %a = fcmp une double %x, %y
+  %b = fcmp ugt double %y, 1.0
+  %o = and i1 %a, %b
+  %d = fcmp ole double %x, 2.5
+  %q = and i1 %o, %d
+  br i1 %q, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @mixed(double %x, double %y) {
+entry:
+  %n = bitcast double %x to i64
+  %a = icmp slt i64 %n, 0
+  %b = fcmp olt double %y, %x
+  %c = and i1 %a, %b
+  br i1 %c, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @shared(double %x, double %y) {
+entry:
+  %a = fcmp olt double %x, %y
+  %b = fcmp ogt double %x, 1.0
+  %c = or i1 %a, %b
+  br i1 %c, label %yes, label %no
+yes:
+  %k = zext i1 %a to i64
+  ret i64 %k
+no:
+  ret i64 1
+}
+define internal i64 @numbers(double %x, double %y) {
+entry:
+  %a = fmul double %x, 0x3fc0000000000000
+  %b = fadd double %a, -31.0
+  %c = fsub double %b, 1.9375
+  %d = fadd double %c, 0.0
+  %e = fmul double %d, 0x3fb999999999999a
+  %f = fadd double %e, 32.0
+  %g = fadd double %f, 0x3fbf000000000000
+  %h = fcmp olt double %g, 0x403cb5c28f5c28f6
+  br i1 %h, label %yes, label %no
+yes:
+  ret i64 1
+no:
+  ret i64 0
+}
+define internal i64 @taken(ptr %f) {
+entry:
+  br label %row
+row:
+  %i = phi i64 [ 0, label %entry ], [ %i1, label %done ]
+  %bits = phi i64 [ 0, label %entry ], [ %next, label %done ]
+  %px = getelementptr inbounds [8 x double], ptr @values, i64 0, i64 %i
+  %x = load double, ptr %px, align 8
+  br label %one
+one:
+  %j = phi i64 [ 0, label %row ], [ %j1, label %one ]
+  %held = phi i64 [ %bits, label %row ], [ %next, label %one ]
+  %py = getelementptr inbounds [8 x double], ptr @values, i64 0, i64 %j
+  %y = load double, ptr %py, align 8
+  %bit = call i64 (double, double) %f(double %x, double %y)
+  %twice = shl i64 %held, 1
+  %next = or i64 %twice, %bit
+  %j1 = add i64 %j, 1
+  %more = icmp slt i64 %j1, 8
+  br i1 %more, label %one, label %done
+done:
+  %i1 = add i64 %i, 1
+  %rows = icmp slt i64 %i1, 8
+  br i1 %rows, label %row, label %end
+end:
+  ret i64 %next
+}
+define i32 @main() {
+entry:
+  %v0 = call i64 (ptr) @taken(ptr @is_oeq)
+  %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v0)
+  %v1 = call i64 (ptr) @taken(ptr @is_ogt)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v1)
+  %v2 = call i64 (ptr) @taken(ptr @is_oge)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v2)
+  %v3 = call i64 (ptr) @taken(ptr @is_olt)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v3)
+  %v4 = call i64 (ptr) @taken(ptr @is_ole)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v4)
+  %v5 = call i64 (ptr) @taken(ptr @is_one)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v5)
+  %v6 = call i64 (ptr) @taken(ptr @is_ord)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v6)
+  %v7 = call i64 (ptr) @taken(ptr @is_ueq)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v7)
+  %v8 = call i64 (ptr) @taken(ptr @is_ugt)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v8)
+  %v9 = call i64 (ptr) @taken(ptr @is_uge)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v9)
+  %v10 = call i64 (ptr) @taken(ptr @is_ult)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v10)
+  %v11 = call i64 (ptr) @taken(ptr @is_ule)
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v11)
+  %v12 = call i64 (ptr) @taken(ptr @is_une)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v12)
+  %v13 = call i64 (ptr) @taken(ptr @is_uno)
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v13)
+  %v14 = call i64 (ptr) @taken(ptr @or_olt_oge)
+  %p14 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v14)
+  %v15 = call i64 (ptr) @taken(ptr @or_oeq_ogt)
+  %p15 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v15)
+  %v16 = call i64 (ptr) @taken(ptr @or_ogt_une)
+  %p16 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v16)
+  %v17 = call i64 (ptr) @taken(ptr @or_one_ueq)
+  %p17 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v17)
+  %v18 = call i64 (ptr) @taken(ptr @or_ueq_olt)
+  %p18 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v18)
+  %v19 = call i64 (ptr) @taken(ptr @or_uno_one)
+  %p19 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v19)
+  %v20 = call i64 (ptr) @taken(ptr @or_ule_ord)
+  %p20 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v20)
+  %v21 = call i64 (ptr) @taken(ptr @or_olt_ogt_oeq)
+  %p21 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v21)
+  %v22 = call i64 (ptr) @taken(ptr @or_une_ugt_ole)
+  %p22 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v22)
+  %v23 = call i64 (ptr) @taken(ptr @and_olt_oge)
+  %p23 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v23)
+  %v24 = call i64 (ptr) @taken(ptr @and_oeq_ogt)
+  %p24 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v24)
+  %v25 = call i64 (ptr) @taken(ptr @and_ogt_une)
+  %p25 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v25)
+  %v26 = call i64 (ptr) @taken(ptr @and_one_ueq)
+  %p26 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v26)
+  %v27 = call i64 (ptr) @taken(ptr @and_ueq_olt)
+  %p27 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v27)
+  %v28 = call i64 (ptr) @taken(ptr @and_uno_one)
+  %p28 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v28)
+  %v29 = call i64 (ptr) @taken(ptr @and_ule_ord)
+  %p29 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v29)
+  %v30 = call i64 (ptr) @taken(ptr @and_olt_ogt_oeq)
+  %p30 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v30)
+  %v31 = call i64 (ptr) @taken(ptr @and_une_ugt_ole)
+  %p31 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v31)
+  %v32 = call i64 (ptr) @taken(ptr @mixed)
+  %p32 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v32)
+  %v33 = call i64 (ptr) @taken(ptr @shared)
+  %p33 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v33)
+  %v34 = call i64 (ptr) @taken(ptr @numbers)
+  %p34 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v34)
+  ret i32 0
+}

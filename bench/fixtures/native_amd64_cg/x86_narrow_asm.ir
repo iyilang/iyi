@@ -9,7 +9,7 @@ declare external i32 @printf(ptr, ...)
 ; An i8 output: the template leaves 128 in the register, which is -128 at eight bits.
 define i32 @main() {
 entry:
-  %v = call i8 () asm "movq $$128, $0", "=r"()
+  %v = call i8 () asm "movl $$128, ${0:k}", "=r"()
   %neg = icmp slt i8 %v, 0
   %n = zext i1 %neg to i32
   %r = call i32 (ptr, ...) @printf(ptr @fmt, i32 %n)

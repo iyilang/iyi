@@ -1,0 +1,6 @@
+def run(&block : Int32 -> Int32) : Int32
+  block.call(1)
+end
+
+twice = ->(x : Int32) { x * 2 }
+puts run(& twice)

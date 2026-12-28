@@ -1,0 +1,49 @@
+# A number equals its own kind and hashes to itself without `std/int` or `std/float`: Int8, Int16, UInt32, Int128, UInt128
+# and Float32 answered false for `1_u32 == 1_u32`, and a hash never found such a key.
+
+@[Unsafe("writes the bits of a NaN")]
+
+def opaque(x : T) : T forall T
+  Program.args.size > 9 ? raise("nothing") : x
+end
+
+puts opaque(1_i8) == 1_i8, opaque(-1_i8) == 1_i8, opaque(1_i8) != 1_i8
+puts opaque(-300_i16) == -300_i16, opaque(300_i16) == -300_i16, opaque(300_i16) != 300_i16
+puts opaque(60000_u16) == 60000_u16, opaque(1_u16) == 2_u16, opaque(1_u16) != 1_u16
+puts opaque(4000000000_u32) == 4000000000_u32, opaque(1_u32) == 2_u32, opaque(1_u32) != 2_u32
+puts opaque(-1_i128) == -1_i128, opaque(18446744073709551616_i128) == 0_i128, opaque(1_i128) != 1_i128
+puts opaque(18446744073709551616_u128) == 18446744073709551616_u128, opaque(1_u128) == 2_u128, opaque(1_u128) != 1_u128
+puts opaque(0.5_f32) == 0.5_f32, opaque(0.5_f32) == 0.25_f32, opaque(0.5_f32) != 0.5_f32
+
+# By IEEE's rules, as a Float64.
+zero = opaque(0.0)
+nan = zero.fdiv(zero)
+single = 0.0_f32
+pointerof(single).as(Pointer(Int32)).value = 2143289344
+puts nan == nan, nan != nan, single == single, single != single
+puts opaque(-0.0) == 0.0, opaque(-0.0_f32) == 0.0_f32
+
+# What is made of them: arrays, tuples, unions, `when`, and the keys of a hash.
+puts [1_i16, 2_i16] == [opaque(1_i16), 2_i16], {1_u32, 2_i8} == {opaque(1_u32), 2_i8}
+either = Program.args.size > 9 ? "x" : 7_u32
+puts either == 7_u32, either == 8_u32
+case opaque(3_u32)
+when 2_u32 then puts "two"
+when 3_u32 then puts "three"
+else            puts "neither"
+end
+small = {opaque(1_i8) => "a", -1_i8 => "b"}
+puts small[1_i8], small[-1_i8], small.has_key?(2_i8)
+middle = {opaque(-300_i16) => 1, 300_i16 => 2}
+puts middle[-300_i16], middle[300_i16], middle.has_key?(0_i16)
+wide = {opaque(4000000000_u32) => 1, 5_u32 => 2}
+puts wide[4000000000_u32], wide[5_u32], wide.has_key?(0_u32)
+wider = {opaque(-1_i128) => 1, 18446744073709551616_i128 => 2}
+puts wider[-1_i128], wider[18446744073709551616_i128], wider.has_key?(0_i128)
+singles = {opaque(0.5_f32) => 1, 0.0_f32 => 2}
+puts singles[0.5_f32], singles[-0.0_f32], singles.has_key?(1.0_f32)
+
+# The numbers `std/int` and `std/float` gave.
+puts 1_i8.hash, -1_i8.hash, -300_i16.hash, 60000_u16.hash, 4000000001_u32.hash, 5_u32.hash
+puts -1_i128.hash, 18446744073709551619_i128.hash, 36893488147419103235_u128.hash
+puts 0.5_f32.hash, -0.5_f32.hash, 0.0_f32.hash, -0.0_f32.hash

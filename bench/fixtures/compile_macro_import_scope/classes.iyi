@@ -1,0 +1,28 @@
+module classes
+
+import text::{render}
+
+# An import in a class is the class's.
+class Taker
+  import web::*
+
+  def read : Nil
+    render 13
+  end
+end
+
+class Plain
+  def read : Nil
+    render 14
+  end
+end
+
+def shout(n : Int32) : Nil
+  puts "own shout #{n}"
+end
+
+pub def read : Nil
+  Taker.new.read
+  Plain.new.read
+  shout 15
+end

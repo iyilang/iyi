@@ -1,0 +1,28 @@
+# Where a `/` divides and where it opens a regex literal, as hosted's parser decides: after a value it divides, whatever the
+# spacing; after a name and a space it opens an argument.
+import std/regex::{Regex}
+
+record Size, w : Int32, h : Int32
+
+def half(n : Int32) : Int32
+  n
+end
+
+def shape(text : String, re : Regex) : Bool
+  re.match?(text)
+end
+
+size = Size.new(12, 8)
+list = [30, 40]
+named = {a: 50}
+puts size.w/2, size.w/size.h, size.w / 2
+puts list[0]/3, list.size/2, (size.w)/4, half(20)/5
+puts named[:a]/5/2
+puts (size.w + 4)/2, "#{size.h/2}/#{size.w/3}"
+x = 9
+puts x/3, x / 3
+puts [x/3, x/9], {x/3 => 1}
+puts shape("abc", /b/), shape "abc", /z/
+puts "a1b2".gsub(/\d/, "-"), "a/b".split("/").size/2
+puts (true ? 8 : 4)/2
+puts "ok" if "k/v" =~ /k\/v/

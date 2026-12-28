@@ -4,7 +4,7 @@ import std/file
 import std/dir::{Dir}
 import std/text
 import std/digest::{SHA1, SHA256}
-import compiler/mod/modfile::{mod_fail}
+import compiler/mod/modfile::{mod_fail, ModErrors}
 import compiler/mod/resolver::{Selection}
 import compiler/mod/cache::{ModCache}
 import compiler/mod/sumdb::{SumDBTransport}
@@ -45,13 +45,18 @@ pub class Sum
   def self.in_cache?(dir : String) : Bool
     cache = Sum.file_key(File.expand_path(ModCache.join("mod")))
     here = Sum.file_key(File.expand_path(dir))
-    return false if here == cache
-    here.starts_with?(cache + "/")
+    here != cache && here.starts_with?(cache + Sum.file_key("/"))
   end
 
+  # A path spelled as its file system compares names (hosted Iyi.file_key): on Windows with one separator and one case, so a
+  # checkout entered as `c:/` is still inside the cache.
   def self.file_key(path : String) : String
-    return path unless File.exists?(path)
-    File.real_path(path)
+    path = File.real_path(path) if path != "/" && File.exists?(path)
+    {% if flag?(:win32) %}
+      path.split("/").join("\\").downcase
+    {% else %}
+      path
+    {% end %}
   end
 
   # The manifest hash is the tree-hash list containing only iyi.mod. Use the same bytes the parser reads.
@@ -150,6 +155,37 @@ pub class Sum
         hashes << fields[2]
       end
     end
+  end
+
+  # Every entry of the `iyi.sum` in *dir* for a version neither selected nor read, sorted.
+  def self.stale(dir : String, keep : Array(Selection), manifests : Array(Selection)) : Array(String)
+    keys = [] of String
+    hashes = [] of String
+    sum_path = File.join(dir, FILE)
+    return keys unless File.file?(sum_path)
+    Sum.parse(sum_path, keys, hashes)
+    wanted = Sum.wanted_keys(keep, manifests)
+    keys.reject { |key| wanted.includes?(key) }.sorted
+  end
+
+  # Drops those entries; the cache's own checkouts are nobody's to rewrite.
+  def self.prune(dir : String, keep : Array(Selection), manifests : Array(Selection)) : Nil
+    dropped = Sum.stale(dir, keep, manifests)
+    return if dropped.empty? || Sum.in_cache?(dir)
+    keys = [] of String
+    hashes = [] of String
+    sum_path = File.join(dir, FILE)
+    Sum.parse(sum_path, keys, hashes)
+    lines = [] of String
+    keys.each_with_index { |key, index| lines << "#{key} #{hashes[index]}\n" unless dropped.includes?(key) }
+    ModErrors.write(sum_path, lines.sorted.join)
+  end
+
+  def self.wanted_keys(keep : Array(Selection), manifests : Array(Selection)) : Set(String)
+    wanted = Set(String).new
+    keep.each { |selection| wanted.add("#{selection.path} v#{selection.version}") }
+    manifests.each { |selection| wanted.add("#{selection.path} v#{selection.version}/iyi.mod") }
+    wanted
   end
 
   def self.changed(key : String, sum_path : String, expected : String, actual : String) : NoReturn

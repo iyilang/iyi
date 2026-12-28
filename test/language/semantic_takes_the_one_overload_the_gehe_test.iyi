@@ -1,0 +1,20 @@
+module test/language/semantic_takes_the_one_overload_the_gehe_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+def pick(a : Float64, b : Float64)
+  a
+end
+
+def pick(a : Float32, b : Float32)
+  a
+end
+
+test "takes the one overload the variable allows, not calling the literal ambiguous" do
+  assert_eq "Float64", static_type(begin
+    x = 3
+    pick(2, x)
+  end)
+end

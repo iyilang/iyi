@@ -1,0 +1,21 @@
+module test/language/generic_multi_test
+
+trait Show
+  abstract def show : Int32
+end
+
+struct Pair(X, Y)
+  def initialize(@x : X, @y : Y)
+  end
+end
+
+impl Show for Pair(X, Y) forall X, Y
+  def show : Int32
+    7
+  end
+end
+
+test "parses a generic impl with several parameters" do
+  assert_eq 7, Pair(Int32, String).new(1, "x").show
+  assert_eq 7, Pair(String, Int32).new("x", 1).show
+end

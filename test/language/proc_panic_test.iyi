@@ -1,0 +1,31 @@
+module test/language/proc_panic_test
+
+import std/process::{Process, ProcessResult}
+
+def wrap(r : R) : String forall R
+  "wrapped"
+end
+
+def reg(&block : Int32 -> B) : Nil forall B
+  pr = ->(x : Int32) : String do
+    puts "the proc ran"
+    wrap(block.call(x))
+  end
+  puts pr.call(1)
+end
+
+if Program.env("IYI_PROC_PANIC_CHILD") == "1"
+  reg do |x|
+    puts "the block ran"
+    raise "fire"
+  end
+  exit(0)
+end
+
+test "runs the body and the block, and panics with the block's message" do
+  result = Process.run(Process.executable || "", env: {"IYI_PROC_PANIC_CHILD" => "1"}).as(ProcessResult)
+  assert_eq false, result.success?
+  assert_eq "the proc ran\nthe block ran\n", result.stdout
+  assert_eq true, result.stderr.includes?("iyi: panic: fire")
+  assert_eq false, result.stderr.includes?("can't execute")
+end

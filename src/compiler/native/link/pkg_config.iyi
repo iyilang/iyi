@@ -1,0 +1,39 @@
+module compiler/native/link/pkg_config
+
+# What pkg-config says of a C library: the flags that link it. Hosted asks it for the package a `@[Link]` names and
+# for each library's own name (link.cr `lib_flags_posix`), which is how a library outside the system's directories,
+# Homebrew's for one, is found. It is started directly, never through a shell.
+
+import compiler/native/link/libc_link::{shell_words}
+import std/process::{Process, ProcessError, ProcessResult}
+import std/text
+
+# Whether *name* is written as a package's name is: what is not is never handed to pkg-config, which reads a word
+# that starts with a dash as an option and one with a space as several packages.
+pub def package_name?(name : String) : Bool
+  return false if name.empty? || name.starts_with?("-")
+  name.each_char { |c| return false unless c.ascii_alphanumeric? || c == '.' || c == '+' || c == '-' || c == '_' } # package-name-characters
+  true
+end
+
+# The words that link the package *name*, with what its own libraries need where the program is linked statically; nil
+# where there is no such package or no pkg-config.
+pub def package_flags(name : String, static_link : Bool) : Array(String)?
+  return nil unless package_name?(name)
+  args = ["--libs"]
+  args << "--static" if static_link
+  args << name
+  ran = Process.run("pkg-config", args)
+  return nil unless ran.is_a?(ProcessResult) && ran.success?
+  words = shell_words(ran.stdout)
+  words.is_a?(String) ? nil : words
+end
+
+# Why the package *name* gave no flags.
+pub def package_failure(name : String) : String
+  written = "`pkg_config: #{name.inspect}`"
+  return "#{written} is not a package's name: letters, digits, `.`, `+`, `-` and `_`" unless package_name?(name)
+  asked = Process.run("pkg-config", ["--version"])
+  return "the program links with #{written}, and pkg-config is not installed" if asked.is_a?(ProcessError)
+  "the program links with #{written}, and pkg-config knows no package #{name}: install its development files, or put the directory of its #{name}.pc in PKG_CONFIG_PATH"
+end

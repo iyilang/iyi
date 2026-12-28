@@ -1,5 +1,5 @@
-# A class, module or struct a type body's inline `{% for %}`, `{% if %}` or `{% begin %}` site declares is typed where
-# the site is expanded again, in nodes the declarations pass never saw: the definition names the type its declaration
+# A class, module or struct a type body's inline `{% for %}`, `{% if %}` or `{% begin %}` site declares is typed in the
+# nodes the declarations pass made of the site: the definition names the type its declaration
 # found (hosted keeps it on the node, `resolved_type`), a prefix included, so its body runs, its getter and class
 # variable are typed and its class variable without an initializer is refused (pipeline_decl_path_site_cvar_broken).
 class Foo

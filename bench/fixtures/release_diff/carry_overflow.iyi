@@ -1,0 +1,15 @@
+module carry_overflow
+
+import std/int
+
+# A carry added without a register sets the overflow of the sum as the addition would: the last of these ends the program.
+@[NoInline]
+def carried(bits : UInt64, n : Int32, start : Int64) : Int64
+  sum = start
+  sum = sum + 1_i64 if (bits & 1_u64.unsafe_shl(n & 63)) != 0_u64
+  sum
+end
+
+puts carried(5_u64, 0, 9223372036854775806_i64)
+puts carried(5_u64, 1, 9223372036854775807_i64)
+puts carried(5_u64, 2, 9223372036854775807_i64)

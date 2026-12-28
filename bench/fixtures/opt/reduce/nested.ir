@@ -1,0 +1,64 @@
+; iyi-ir 1
+source_filename = "nested"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; What the inner loop adds to its product is itself a counter of the loop around it.
+define external void @link(i64 %n, i64 %m, i64 %a, ptr %out) {
+entry:
+  br label %outer
+outer:
+  %i = phi i64 [ 0, label %entry ], [ %i.next, label %after ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %row, label %done
+row:
+  %p = mul i64 %i, 13
+  %q = add i64 %p, %a
+  %t = add i64 %q, 5
+  br label %inner
+inner:
+  %j = phi i64 [ 0, label %row ], [ %j.next, label %cell ]
+  %within = icmp slt i64 %j, %m
+  br i1 %within, label %cell, label %after
+cell:
+  %u = mul i64 %j, 7
+  %v = add i64 %u, %t
+  %w = add i64 %v, %a
+  store i64 %w, ptr %out, align 8
+  %j.next = add i64 %j, 1
+  br label %inner
+after:
+  %i.next = add i64 %i, 1
+  br label %outer
+done:
+  ret void
+}
+; Here it is what the inner product is made with, and where the inner counter starts.
+define external void @factor(i32 %n, i32 %m, i32 %a, ptr %out) {
+entry:
+  br label %outer
+outer:
+  %i = phi i32 [ 0, label %entry ], [ %i.next, label %after ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %row, label %done
+row:
+  %p = mul i32 %i, 11
+  %q = add i32 %p, %a
+  %t = sub i32 %q, 9
+  br label %inner
+inner:
+  %j = phi i32 [ %t, label %row ], [ %j.next, label %cell ]
+  %within = icmp slt i32 %j, %m
+  br i1 %within, label %cell, label %after
+cell:
+  %u = mul i32 %j, %t
+  %v = add i32 %u, %a
+  %w = add i32 %v, 3
+  store i32 %w, ptr %out, align 4
+  %j.next = add i32 %j, 1
+  br label %inner
+after:
+  %i.next = add i32 %i, 1
+  br label %outer
+done:
+  ret void
+}

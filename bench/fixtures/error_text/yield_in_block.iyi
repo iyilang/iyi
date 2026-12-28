@@ -1,0 +1,7 @@
+def each_pair(& : Int32 -> Bool) : Nil
+  [1, 2].each do |x|
+    puts "a" if yield x
+  end
+end
+
+each_pair { |x| x + 1 }

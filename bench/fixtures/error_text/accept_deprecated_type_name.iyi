@@ -1,0 +1,5 @@
+@[Deprecated("use Other")]
+struct T
+end
+
+puts [1, 2].size, T.new.is_a?(T)

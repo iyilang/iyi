@@ -1,0 +1,9 @@
+while [1, 2, 3]
+until [1, 2, 3]
+loop [1, 2, 3]
+block [1, 2, 3]
+one copy [3, 3, 3]
+given on [1, 0, 3]
+answered ["a", "bb", "ccc"] ["a", "bb", "ccc"] ["<a", "<bb", "<ccc"]
+top level [3]
+tasks 6

@@ -1624,6 +1624,7 @@ module Iyi
       types["ReturnsTwice"] = @returns_twice_annotation = AnnotationType.new self, self, "ReturnsTwice"
       types["ThreadLocal"] = @thread_local_annotation = AnnotationType.new self, self, "ThreadLocal"
       types["Deprecated"] = @deprecated_annotation = AnnotationType.new self, self, "Deprecated"
+      types["MustUse"] = @must_use_annotation = AnnotationType.new self, self, "MustUse"
       types["Experimental"] = @experimental_annotation = AnnotationType.new self, self, "Experimental"
       types["TargetFeature"] = @target_feature_annotation = AnnotationType.new self, self, "TargetFeature"
       # iyi: `@[Share]` on a struct or class is the trust half of SPEC.md
@@ -2026,7 +2027,7 @@ module Iyi
                      packed_annotation thread_local_annotation no_inline_annotation target_feature_annotation
                      always_inline_annotation effect_annotation naked_annotation returns_twice_annotation
                      raises_annotation primitive_annotation call_convention_annotation
-                     flags_annotation link_annotation extern_annotation deprecated_annotation experimental_annotation
+                     flags_annotation link_annotation extern_annotation deprecated_annotation must_use_annotation experimental_annotation
                      share_annotation no_preempt_annotation safe_reach_annotation unsafe_reach_annotation unsafe_annotation error_trait) %}
       def {{name.id}}
         @{{name.id}}.not_nil!

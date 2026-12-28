@@ -1,0 +1,15 @@
+require "./shapes"
+
+# A block that is kept has the answer as its parameter, and uses it through a local.
+def keeping(value : V, &block : V, String -> Nil) : Nil forall V
+  block.call(value, "kept")
+end
+
+def answer(s : Shape) : Nil
+  keeping(side(s)) do |held, _name|
+    kept = held
+    puts kept * 3
+  end
+end
+
+answer(Tile.new(3))

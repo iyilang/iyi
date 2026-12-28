@@ -7,7 +7,7 @@ module compiler/native/amd64/encode
 # way: segment, mandatory or operand-size prefix, lock, REX, opcode, ModRM, SIB,
 # displacement, immediate. A field that names a symbol is written as zero and
 # recorded as a relocation, with the object model's addend:
-#   - a pc-relative field (PcRel32, X86Branch32, X86GotPcRel) has addend
+#   - a pc-relative field (PcRel32, X86Branch32, X86GotPcRel, X86GotTpOff) has addend
 #     value - 4 - (bytes after the field), the ELF convention;
 #   - an absolute field (Abs64, X86TpOff32) has addend value.
 #
@@ -226,6 +226,21 @@ pub def test_rr(size : Int32, reg : Int32, rm : Int32) : XForm
   op_rr(size == 8 ? 0x84 : 0x85, size, reg, rm)
 end
 
+# test r, imm: the flags of rm and imm, in the shortest form that has them. A mask of the low seven bits asks the low byte, where the register has one without
+# a prefix; one of the low thirty-one asks the low half. The zero, sign and parity flags are those of the wider test.
+pub def test_mask(size : Int32, rm : Int32, imm : Int64) : XForm
+  if rm < 4 && imm >= 0 && imm <= 127
+    return with_imm(rm == 0 ? xf(0xA8, 8) : op_digit(0xF6, 8, 0, rm), imm, 1)
+  end
+  size = 32 if size == 64 && imm >= 0
+  with_imm(rm == 0 ? xf(0xA9, size) : op_digit(0xF7, size, 0, rm), imm, 4)
+end
+
+# bt r/m, r: the bit of rm that reg names, modulo the size, goes to the carry flag.
+pub def bt_rr(size : Int32, reg : Int32, rm : Int32) : XForm
+  two_byte(op_rr(0xA3, size, reg, rm))
+end
+
 pub def test_imm(size : Int32, rm : Int32, imm : Int64) : XForm
   if rm == 0
     return with_imm(xf(size == 8 ? 0xA8 : 0xA9, size), imm, imm_width(size))
@@ -325,6 +340,15 @@ pub def shrd_cl(size : Int32, reg : Int32, rm : Int32) : XForm
   two_byte(op_rr(0xAD, size, reg, rm))
 end
 
+# The same by a number (shld 0F A4, shrd 0F AC).
+pub def shld_imm(size : Int32, reg : Int32, rm : Int32, count : Int64) : XForm
+  with_imm(two_byte(op_rr(0xA4, size, reg, rm)), count, 1)
+end
+
+pub def shrd_imm(size : Int32, reg : Int32, rm : Int32, count : Int64) : XForm
+  with_imm(two_byte(op_rr(0xAC, size, reg, rm)), count, 1)
+end
+
 # A shift by one: the D0/D1 form, with no count byte.
 pub def shift_one(digit : Int32, size : Int32, rm : Int32) : XForm
   op_digit(size == 8 ? 0xD0 : 0xD1, size, digit, rm)
@@ -406,6 +430,15 @@ pub def ret : XForm
   xf(0xC3, 32)
 end
 
+# rd <- its bytes the other way round (0F C8+r).
+pub def bswap(size : Int32, rd : Int32) : XForm
+  f = xf(0xC8, size)
+  f.two_byte = true
+  f.opc_reg = true
+  f.rm = rd
+  f
+end
+
 pub def push(reg : Int32) : XForm
   f = xf(0x50, 32)
   f.opc_reg = true
@@ -450,6 +483,13 @@ pub def sse(pfx : Int32, opc : Int32, rex_w : Bool, reg : Int32, rm : Int32) : X
   f.two_byte = true
   f.pfx = pfx
   f.rex_w = rex_w
+  f
+end
+
+# A shift of the lanes of xmm by an immediate (66 0F 71, 72 or 73, with the operation in the digit).
+pub def packed_digit(opc : Int32, digit : Int32, rm : Int32) : XForm
+  f = sse(0x66, opc, false, digit, rm)
+  f.digit = true
   f
 end
 
@@ -569,7 +609,7 @@ pub class XWriter
 end
 
 pub def pc_relative?(kind : RelocKind) : Bool
-  kind == RelocKind::PcRel32 || kind == RelocKind::X86Branch32 || kind == RelocKind::X86GotPcRel
+  kind == RelocKind::PcRel32 || kind == RelocKind::X86Branch32 || kind == RelocKind::X86GotPcRel || kind == RelocKind::X86GotTpOff
 end
 
 # A relocated field of `count` bytes. `after` is the number of bytes the
@@ -606,7 +646,7 @@ end
 
 # The ModRM byte (and SIB and displacement) of the r/m operand, or of the
 # register operand when there is no memory operand.
-def emit_modrm(w : XWriter, f : XForm) : Nil
+pub def emit_modrm(w : XWriter, f : XForm) : Nil
   reg_field = hw(f.reg).to_i64 & 7_i64
   if !f.has_mem
     w.byte(192_i64 | (reg_field << 3) | (hw(f.rm).to_i64 & 7_i64))

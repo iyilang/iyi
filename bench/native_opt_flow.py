@@ -56,12 +56,17 @@ def generate(rng, name):
     if rng.random() < .7:
         asked = asked[:2] if rng.random() < .5 else [asked[0]] * 3 + asked[2:3]
     ranged = rng.choice("xyz") if rng.random() < .4 else None
-    made, text, joined = {}, [], {}
+    made, text, joined, tests = {}, [], {}, {}
     for k in order:
         phis = [fresh() for _ in range(rng.choice([0, 1, 1, 2]))] if len(preds[k]) > 1 else []
         own, body = list(phis), []
         seen = [v for d in above[k] - {k} for v in made[d]] + ["%x", "%y", "%z"] + phis
         bare = ranged and len(preds[k]) == 1 and rng.random() < .8
+        # The compares of the blocks above: one is asked again, or kept as a number.
+        behind = [v for d in sorted(above[k] - {k}) for v in tests.get(d, [])]
+        if behind and rng.random() < .25:
+            kept = fresh()
+            body += [f"  {kept} = zext i1 {rng.choice(behind)} to {kind}", f"  store {kind} {kept}, ptr %p, align 1"]
         for _ in range(0 if bare else rng.choice([0, 0, 1, 1, 2, 3])):
             if rng.random() < .45:
                 body.append(f"  store {kind} {rng.choice(seen)}, ptr %p, align 1")
@@ -76,17 +81,19 @@ def generate(rng, name):
         elif len(succs[k]) == 1:
             body.append(f"  br label %b{succs[k][0]}")
         else:
-            cond = rng.choice(asked)
+            cond = rng.choice(behind if behind and rng.random() < .25 else asked)
             if len(preds[k]) > 1 and rng.random() < .3:
                 cond = joined[k] = fresh()
             if k not in joined and rng.random() < (.9 if ranged else .2):
                 cond = fresh()
+                tests[k] = [cond]
                 body.append(f"  {cond} = icmp {rng.choice(ORDERS)} {kind} %{ranged or rng.choice('xyz')}, {rng.randint(-6, 20)}")
             body.append(f"  br i1 {cond}, label %b{succs[k][0]}, label %b{succs[k][1]}")
         text.append((k, phis, body))
-    lines = []
+    blocks = []
     for k, phis, body in text:
-        lines.append(f"b{k}:")
+        lines = [f"b{k}:"]
+        blocks.append(lines)
         for v in phis:
             values = [rng.choice([w for d in above[p] for w in made[d]] + ["%x", "%y", "%z", str(rng.randint(-3, 9))]) for p in preds[k]]
             lines.append(f"  {v} = phi {kind} " + ", ".join(f"[ {w}, label %b{p} ]" for w, p in zip(values, preds[k])))
@@ -95,6 +102,11 @@ def generate(rng, name):
             values = [rng.choice(["true", "false", "false", "%c", "%d"]) for _ in preds[k]]
             lines.append(f"  {joined[k]} = phi i1 " + ", ".join(f"[ {w}, label %b{p} ]" for w, p in zip(values, preds[k])))
         lines += (first if k == 0 else []) + body
+    if rng.random() < .5:  # the blocks behind the first need not stand in the order the program goes
+        rest = blocks[1:]
+        rng.shuffle(rest)
+        blocks[1:] = rest
+    lines = [line for block in blocks for line in block]
     return f"define external {kind} @{name}({kind} %x, {kind} %y, {kind} %z, i1 %c, i1 %d, ptr %p) {{\n" + "\n".join(lines) + "\n}\n"
 
 

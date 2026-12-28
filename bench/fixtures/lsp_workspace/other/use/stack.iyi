@@ -1,0 +1,5 @@
+module use/stack
+
+import zoo/hay::{make_hay}
+
+puts make_hay("straw")

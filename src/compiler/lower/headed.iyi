@@ -55,18 +55,10 @@ pub def headed_types(program : SemanticProgram, ids : LowerTypeIds) : Hash(UInt6
   headed
 end
 
-# Rule 3 via a precomputed census table.
+# The `:headed` answer for *type* (hosted `iyi_headed?`, gc_layouts.cr 173-177), *census* being headed_types' set.
 pub def headed_with_census?(type : Type, ids : LowerTypeIds, census : Hash(UInt64, Bool)) : Bool
   return true if type.full_name == "String"
   return false unless headed_candidate?(type)
   return true if ids.type_id(type) > headed_id_limit
   census.has_key?(type.object_id)
-end
-
-# The `:headed` answer for *type* (hosted `iyi_headed?`, gc_layouts.cr 173-177).
-pub def headed?(type : Type, program : SemanticProgram, ids : LowerTypeIds) : Bool
-  return true if type.full_name == "String"
-  return false unless headed_candidate?(type)
-  return true if ids.type_id(type) > headed_id_limit
-  headed_types(program, ids).has_key?(type.object_id)
 end

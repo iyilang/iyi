@@ -1,0 +1,25 @@
+module test/language/semantic_allows_an_impl_for_a_bdjd_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Show
+    trait Showable
+      abstract def show : Int32
+    end
+
+    impl Showable for Int32
+      def show : Int32
+        1
+      end
+    end
+  end
+end
+
+test "allows an impl for a module-less type from the trait's own module" do
+  assert_eq "Int32", static_type(begin
+    1
+  end)
+end

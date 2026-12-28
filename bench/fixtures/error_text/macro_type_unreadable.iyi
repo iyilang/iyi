@@ -1,0 +1,6 @@
+macro made(name)
+  {% puts parse_type(name).stringify %}
+end
+
+made("Int32")
+made("Array(")

@@ -1,0 +1,41 @@
+# Yields that lend a block scopes of different types, and one that lends none, where no call of the block is the scope's.
+class First
+  def name : String
+    "first"
+  end
+end
+
+class Second
+  def name : String
+    "second"
+  end
+end
+
+class Made
+  @@count = 0
+
+  def self.count : Int32
+    @@count
+  end
+
+  def self.second : Second
+    @@count += 1
+    Second.new
+  end
+end
+
+def each_way(&) : Int32
+  a = with First.new yield 1
+  b = with Made.second yield 2
+  c = yield 3
+  a + b + c
+end
+
+puts each_way { |n| n * 10 }
+puts Made.count
+total = 0
+each_way do |n|
+  total += n
+  n
+end
+puts total

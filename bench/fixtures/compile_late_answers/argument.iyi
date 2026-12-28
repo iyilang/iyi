@@ -1,0 +1,8 @@
+require "./shapes"
+
+# The answer is an argument.
+def answer(s : Shape) : Int32
+  3 + side(s)
+end
+
+puts answer(Tile.new(3))

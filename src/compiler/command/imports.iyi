@@ -1,0 +1,110 @@
+# What a file imports, read by parsing and never by compiling (hosted test.cr test_imports_of, mod_context.cr
+# mod_context_collect): what `mod tidy` requires, and which files a change can reach.
+
+module compiler/command/imports
+
+import compiler/loader::{IyiPath}
+import compiler/mod/installer::{Installer}
+import compiler/mod/modfile::{ModErrors, ModFile}
+import compiler/mod/sum::{Sum}
+import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, ModuleDef}
+import compiler/syntax/parser::{Parser}
+import std/dir::{Dir}
+import std/file::{File}
+
+pub class SourceImports
+  # The module paths *path* imports, or nil when it cannot be read or does not parse.
+  def self.of(path : String) : Array(String)?
+    text = File.read?(path)
+    return nil unless text.is_a?(String)
+    found = [] of String
+    refused = ModErrors.caught { SourceImports.collect(Parser.new(text, path).parse, found) }
+    refused ? nil : found.uniq
+  end
+
+  def self.collect(node : ASTNode, found : Array(String)) : Nil
+    if node.is_a?(ImportDecl)
+      found << node.path.join("/")
+    elsif node.is_a?(Expressions)
+      node.expressions.each { |child| SourceImports.collect(child, found) }
+    elsif node.is_a?(ModuleDef)
+      SourceImports.collect(node.body, found)
+    end
+  end
+
+  # The `.iyi` files under *dir* that are this module's source, sorted: no hidden directory, no `lib`, no directory with
+  # a manifest of its own, and no link to a directory.
+  def self.sources(dir : String) : Array(String)
+    found = [] of String
+    SourceImports.walk(dir, found)
+    found.sorted
+  end
+
+  def self.walk(dir : String, found : Array(String)) : Nil
+    Dir.each_child(dir) do |entry|
+      full = File.join(dir, entry)
+      info = File.info?(full, false)
+      if info && info.directory?
+        next if entry.starts_with?('.') || entry == "lib" || File.file?(File.join(full, Installer::MANIFEST))
+        SourceImports.walk(full, found)
+      elsif entry.ends_with?(".iyi")
+        found << full
+      end
+    end
+  end
+
+  # The files *file* reaches through its imports, itself among them, as absolute paths: a file that is not there is in
+  # it by the path its import names. Nil when *file* itself does not parse.
+  def self.closure(file : String, roots : Array(String)) : Set(String)?
+    entry = File.expand_path(file)
+    text = File.read?(entry)
+    return nil unless text.is_a?(String)
+    entry_dir = IyiPath.header_root_of(entry, text) || File.dirname(entry)
+    written = SourceImports.of(entry)
+    return nil if written.nil?
+    table = Installer.table_for(entry_dir)
+    closure = Set(String).new
+    closure.add(entry)
+    queue = written.map { |path| SourceImports.file_of(path, entry_dir, table, roots) }
+    while path = queue.pop?
+      next if closure.includes?(path)
+      closure.add(path)
+      (SourceImports.of(path) || [] of String).each { |named| queue << SourceImports.file_of(named, entry_dir, table, roots) }
+    end
+    closure
+  end
+
+  # Whether no closure can hold *path*: a file that is no module (a template, a fixture), or one of the prelude's, which
+  # every program compiles and no import names.
+  def self.unimported?(path : String, roots : Array(String)) : Bool
+    return true unless File.extname(path).downcase == ".iyi"
+    key = Sum.file_key(File.expand_path(path))
+    roots.each do |root|
+      prelude = File.expand_path(File.join(root, "iyi"))
+      next unless File.file?(File.join(prelude, "prelude.iyi"))
+      return key.starts_with?(Sum.file_key(prelude) + "/")
+    end
+    false
+  end
+
+  # The file the module path *written* names from *entry_dir* (hosted mod_context_names).
+  def self.file_of(written : String, entry_dir : String, table : Array(Tuple(String, String)), roots : Array(String)) : String
+    path = Installer.expand(written, table)
+    table.each do |row|
+      prefix = row[0]
+      inner = if path == prefix
+                ModFile.root_module(prefix)
+              elsif path.starts_with?(prefix + "/")
+                path[prefix.bytesize + 1, path.bytesize - prefix.bytesize - 1]
+              end
+      return File.expand_path(File.join(row[1], "#{inner}.iyi")) if inner
+    end
+    local = File.expand_path(File.join(entry_dir, "#{path}.iyi"))
+    return local if File.file?(local)
+    roots.each do |root|
+      candidate = File.expand_path(File.join(root, "#{path}.iyi"))
+      return candidate if File.file?(candidate)
+    end
+    local
+  end
+end

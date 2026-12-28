@@ -1,0 +1,30 @@
+module test/language/semantic_accepts_the_implementing_type_where_bbca_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+trait Cmp
+  abstract def cmp(other : self) : Int32
+end
+
+struct Foo
+  def initialize(@v : Int32)
+  end
+
+  def v : Int32
+    @v
+  end
+end
+
+impl Cmp for Foo
+  def cmp(other : Foo) : Int32
+    other.v
+  end
+end
+
+test "accepts the implementing type where a requirement says self" do
+  assert_eq "Int32", static_type(begin
+    Foo.new(2).cmp(Foo.new(1))
+  end)
+end

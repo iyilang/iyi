@@ -1,0 +1,36 @@
+# How a call was written, where only an error about it asks: with a `!` after it, or behind a `//`. Kept by the call's place,
+# which a clone of it keeps.
+
+module compiler/foundation/call_marks
+
+import compiler/foundation/location::{Location}
+
+pub class CallMarks
+  @@banged : Set(String) = Set(String).new
+  @@divided : Hash(String, Location) = Hash(String, Location).new
+
+  def self.reset : Nil
+    @@banged = Set(String).new
+    @@divided = Hash(String, Location).new
+    nil
+  end
+
+  def self.bang(place : Location?) : Nil
+    @@banged.add(place.to_s) unless place.nil?
+    nil
+  end
+
+  def self.banged?(place : Location?) : Bool
+    !place.nil? && @@banged.includes?(place.to_s)
+  end
+
+  # The call at *place* is on the right of the `//` at *division*.
+  def self.divide(place : Location?, division : Location) : Nil
+    @@divided[place.to_s] = division unless place.nil?
+    nil
+  end
+
+  def self.after_division(place : Location?) : Location?
+    place.nil? ? nil : @@divided[place.to_s]?
+  end
+end

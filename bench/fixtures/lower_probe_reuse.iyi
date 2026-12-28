@@ -1,9 +1,21 @@
-# A constant that is the quotient of two floats, which the port's lowering refuses by name where it is read (hosted builds
-# it); one def reads it and two defs call that one, so the refusal is made once for the def that reads it.
-FRACTION = 3.0_f64 / 2.0_f64
+# A type id hosted answers wrongly (`crystal_type_id` of a nilable generic class, 2274-co-v2d), which the port's lowering
+# refuses by name where it is read (hosted builds it); one def reads it and two defs call that one, so the refusal is made
+# once for the def that reads it.
+class Base
+end
+
+class GB(T) < Base
+end
+
+class GD(T) < GB(T)
+end
+
+def made(i : Int32) : Base
+  i == 0 ? Base.new : (i == 1 ? GB(Int32).new : GD(UInt8).new)
+end
 
 def callee
-  fraction = FRACTION
+  id = made(1).as?(GB).crystal_type_id
   1
 end
 

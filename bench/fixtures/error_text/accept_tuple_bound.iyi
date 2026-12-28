@@ -1,0 +1,22 @@
+import std/traits::{Hashable}
+import std/list::{List}
+
+def key(value : U) : U forall U : Hashable
+  value
+end
+
+puts key({1, 2})
+puts key({a: 1})
+puts key(nil).inspect
+puts key(:a)
+puts List.new([1, 2, 3]).group_by { |x| {x % 2, x % 3} }.size
+puts List.new([1, 2, 3]).group_by { |x| x > 1 ? "a" : nil }.size
+
+# As a parameter's type the trait takes them too.
+def twice(value : Hashable) : Int32
+  value.hash == value.hash ? 2 : 1
+end
+
+puts twice({1, 2})
+puts twice({a: 1})
+puts twice([1])

@@ -295,6 +295,18 @@ static i64 spilled_checked(i64 x) {
   return mix((i64)bits, (i64)acc);
 }
 
+static long in_frame(long n) {
+  long a[8]; int b[6]; unsigned long i;
+  for (i = 0; i < 8; i++) { a[i] = (long)i * n; b[i % 6] = (int)i; }
+  for (i = 0; i < 20; i++) {
+    unsigned long from = i + (unsigned long)n;
+    long v = a[from & 7];
+    b[from % 6] += 3;
+    a[i & 7] = v * 3 + b[from % 6];
+  }
+  return a[n & 7];
+}
+
 int main(void) {
   printf("%ld\n", sub_shift(1000, 7, -123456789, 45));
   printf("%ld\n", sub_shift(-5, 9000000000ll, 77, -3));
@@ -324,5 +336,7 @@ int main(void) {
   printf("%ld\n", spilled_checked(-2ll));
   printf("%ld\n", spilled_checked(123456789012345ll));
   printf("%ld\n", spilled_checked(-987654321987654ll));
+  printf("%ld\n", in_frame(5));
+  printf("%ld\n", in_frame(1002));
   return 0;
 }

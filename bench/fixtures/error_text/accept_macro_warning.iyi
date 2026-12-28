@@ -1,0 +1,7 @@
+macro checked(value)
+  {% value.warning "look at this" %}
+  {% warning "and at the call" %}
+  {{ value }}
+end
+
+puts checked(1)

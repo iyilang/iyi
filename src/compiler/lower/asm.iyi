@@ -19,6 +19,7 @@ module compiler/lower/asm
 # exception typing beyond the `can_throw` flag (passed as the asm's `unwind`)
 # are not branches of the hosted method, so nothing here is skipped for them.
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, AsmOperand, PointerOf}
 
 import compiler/ir/inst::{AsmDialect}
@@ -27,6 +28,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{BodyVisit, Lowerer}
 import compiler/lower/helpers::{llvm_nil, store_aligned}
 import compiler/lower/pending::{pending_visit_node}
+import compiler/lower/run_effects::{RunEffects}
 import compiler/semantic/top_level::{Type}
 # The AST node is named by its full path because this module is itself
 # `compiler/lower/asm`: inside it the bare name `Asm` means this module, and an
@@ -35,6 +37,7 @@ alias SyntaxAsm = ::Compiler::Syntax::Ast::Asm
 
 # The hosted `visit(node : Asm)` (codegen/asm.cr 4-75).
 pub def codegen_asm(low : Lowerer, node : SyntaxAsm) : Nil
+  RunEffects.foreign(low, node, "asm")
   constraints = asm_constraints(node)
   output_ir = asm_output_types(low, node)
   if output_ir.size > 1

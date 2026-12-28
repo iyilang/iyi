@@ -13,8 +13,8 @@ seen from four sides: a module is compiled against its dependencies'
 |---|---|
 | **Developer experience** | edit one module in a 7,207-line project and rebuild: **0.13 s**, against Crystal's 1.17 s and `go build`'s 0.16 s |
 | **Agentic experience** | `iyi mod context` hands an edit the exact surface of every import at **52–59%** of the sources' size, and a model writing against it spent **31–43% fewer prompt tokens** (`bench/context_pack.py`, AI_FIRST.md §5) |
-| **Portability** | an iyi program compiles for **ten targets**; CI runs x86-64 glibc, x86-64 musl, aarch64 under emulation, wasm32-wasi under wasmtime, freestanding wasm in Node and Chrome, and aarch64-darwin natively |
-| **Performance** | native code through LLVM, and a front end that answers `hello` in **0.034 s**. At run time, within noise of Crystal's library wherever both do the same work |
+| **Portability** | one compiler writes programs for Linux on x86-64 and arm64, with glibc or musl, for macOS on arm64, for Windows on x86-64, and for WebAssembly, under WASI or in a browser |
+| **Performance** | native code the compiler writes itself for x86-64 and arm64, with no LLVM and no C compiler installed, and a front end that answers `hello` in **0.034 s**. At run time, within noise of Crystal's library wherever both do the same work |
 | **Efficiency** | that `hello` is a **36 KB** binary that starts in **1.6 ms**; the same program with Crystal's library is 1,553 KB and 3.2 ms |
 
 <sup>Build times: AMD Ryzen AI 9 465 under WSL2; size and start-up: macOS arm64. Every number names the
@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | sh
 ~/.local/bin/iyi run ~/.local/share/iyi/samples/hello.iyi
 ```
 
-Windows x86-64, with the Visual C++ build tools installed:
+Windows x86-64:
 
 ```powershell
 irm https://raw.githubusercontent.com/iyilang/iyi/master/install.ps1 | iex
@@ -116,6 +116,7 @@ Consumers have to be rebuilt: what they compile against moved.
 - `iyi check -f json` is the verdict as data, with `suggested_edit` spans; `iyi fix` applies them.
 - `iyi test --affected` runs only what an edit can reach; `iyi run --sandbox` runs generated code against a runtime holding nothing.
 - `iyi lsp` and `iyi mcp` serve the same verbs over stdio. There is no agent mode.
+- `iyi guide` is the language guide, offline in the binary, and every example in it compiles. `iyi guide skill > .claude/skills/iyi/SKILL.md` teaches a coding agent the loop.
 
 The token figures are the model's, over the runs written up in AI_FIRST.md §5:
 31–43% fewer prompt tokens, with rounds to green tied three times and lost
@@ -167,33 +168,10 @@ Error: Array(Int32) does not implement Kemal::Router::IntoBody, required by `B` 
 
 ## Coming from Crystal
 
-**iyi is its own language, and it is compatible with [Crystal](https://crystal-lang.org).**
-The same compiler builds `.cr` files, and `iyi build --crystal` gives an iyi
-program Crystal's standard library instead of 37,416 lines of iyi's own prelude:
-
-```crystal
-module site
-
-require "kemal"
-
-get "/" do |env|
-  "Hello from an iyi program"
-end
-
-get "/json" do |env|
-  env.response.content_type = "application/json"
-  {message: "iyi"}.to_json
-end
-
-Kemal.run
-```
-
-```console
-$ iyi build --crystal -o site site.iyi
-$ ./site &
-$ curl localhost:3000/json
-{"message":"iyi"}
-```
+**iyi began as a fork of [Crystal](https://crystal-lang.org) and is its own language.**
+The syntax will look familiar; the compiler, the back end and the library are
+written in iyi. It builds `.iyi` files and no Crystal source: iyi 0.22.0 is the
+last release that takes `.cr` files, `--crystal` and shards.
 
 | Crystal | iyi | why |
 |---|---|---|
@@ -202,16 +180,15 @@ $ curl localhost:3000/json
 | reopen any class, anywhere, including `String` | you may not reopen | R-3: what a type is, is settled where it is written |
 | `include`/`extend` a module into a class | `trait` and `impl Trait for Type`, in the trait's module or the type's | R-3's orphan rule, which is what makes coherence checkable without reading the program |
 | everything is public unless `private` | everything is the module's own unless `pub`, and `pub` writes its types | R-2 |
-| shards, `shard.yml` | `--crystal` can `require` shards from `IYI_PATH`; `iyi bind` puts every shard under `lib/` behind a boundary, one `.iyimod` each | a required shard's source is compiled into the program, a bound one's object code is linked (SPEC.md III.6) |
-| a Crystal project you already have | `iyi migrate SRC --out DIR --annotate` writes it as iyi modules | SPEC.md III.6 |
+| shards, `shard.yml` | packages: `iyi get`, `iyi.mod`, `iyi.sum` | a dependency is a module path and a git tag (SPEC.md III.7) |
 | `sort!`, `not_nil!` | `a = a.sort`, `maybe.as(String)`: `!` propagates an error, so a `.iyi` file cannot call these; Crystal's standard library has **50 such names** | |
 | macros, `Nil`, union types, blocks, local inference | kept | |
 
 ## What is young, and what is not here
 
 - **The syntax is not stable.** 0.22.0 is a language still moving; SPEC.md marks what will move as PROPOSED.
-- **The library is small on purpose.** iyi's own library is 37,416 lines, and that library is 1,582 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
-- **No registry and no self-hosting.** Dependencies resolve from git tags (`iyi get`, `iyi.mod`, `iyi.sum`).
+- **The library is small on purpose.** iyi's own library is 38,306 lines, and that library is 1,621 KB on disk beside the binary. Sockets, format strings and TLS are opt-in `std/` modules; `std/tls` is not audited.
+- **No registry.** Dependencies resolve from git tags (`iyi get`, `iyi.mod`, `iyi.sum`).
 - **Concurrency** runs on Linux, macOS arm64 and Windows x86-64, not on wasm32-wasi.
 
 ## Where things are
@@ -219,7 +196,8 @@ $ curl localhost:3000/json
 | | |
 |---|---|
 | [`samples/iyi`](samples/iyi) | twenty-eight programs: twenty documenting a part of it, seven being a first hour, and `calc`, a language |
-| [`src/iyi`](src/iyi) | iyi's own library, 37,416 lines. `--crystal` swaps it for Crystal's |
+| [`src/iyi`](src/iyi) | iyi's own library, 38,306 lines |
+| [`src/compiler`](src/compiler) | the compiler, written in iyi. The `.cr` files beside it are the one it was translated from: the gates compare the two, and it is in no release |
 
 The design is [SPEC.md](SPEC.md), the agent runs [AI_FIRST.md](AI_FIRST.md), the
 measurements [BENCHMARKS.md](BENCHMARKS.md) and [`bench/`](bench/), editor configs
@@ -229,11 +207,9 @@ vulnerabilities per [SECURITY.md](SECURITY.md), changes per [CONTRIBUTING.md](CO
 
 ## Licence and provenance
 
-iyi's compiler is built on the Crystal compiler and carries Crystal's licence
-and copyright: Apache 2.0, Copyright 2012-2026 Manas Technology Solutions. See
-[LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). Everything here that is not
-Crystal's is a change to Crystal's source. `iyi --version` reports
-`iyi 0.22.0 (built on Crystal 1.22.0-dev)`: the language first, then what it
-is built on. The compatibility binary in the same checkout still reports itself
-as `Crystal 1.22.0-dev`, because that is what it is. This paragraph is a licence
-obligation and an accurate one; the language above it is iyi's own.
+iyi's compiler is derived from the Crystal compiler, translated into iyi file by
+file, and carries Crystal's licence and copyright: Apache 2.0, Copyright
+2012-2026 Manas Technology Solutions. See [LICENSE](LICENSE) and
+[NOTICE.md](NOTICE.md), which every release carries too. No Crystal and no LLVM
+is needed to build iyi, and neither is in a release: iyi builds itself, and the
+first iyi that did was built once by the compiler written in Crystal.

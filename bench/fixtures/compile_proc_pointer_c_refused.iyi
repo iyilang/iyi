@@ -1,0 +1,16 @@
+# A pointer to a method of an object holds the object, and C takes a function's address alone.
+@[Unsafe("calls C")]
+lib LibPointerC
+  fun abs(x : Int32) : Int32
+  fun qsort(base : Void*, count : UInt64, size : UInt64, compare : Void*, Void* -> Int32)
+end
+
+class Order
+  def compare(left : Pointer(Void), right : Pointer(Void)) : Int32
+    LibPointerC.abs(-1)
+  end
+end
+
+order = Order.new
+place = Pointer(Int32).malloc(1_u64)
+LibPointerC.qsort(place, 1_u64, 4_u64, ->order.compare(Pointer(Void), Pointer(Void)))

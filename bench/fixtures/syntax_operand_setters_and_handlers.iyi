@@ -1,0 +1,14 @@
+# What an operand may be: a setter call, a suffix handler, a wrapping sign, an index after a dot. Parsed only (bench/selfhost_parser_exercise.sh).
+a = b.c ? b.d = 1 : b.e = 2
+a && b.c = 3
+b.f = (1).g
+b.h=(*a)
+b.i? = b.j = 4
+x = foo rescue nil
+bar((foo rescue 1))
+baz ensure 2
+s = &-1
+t = &+a
+a.[0]
+a.[b + 1, 2].c
+a.[0] = 1

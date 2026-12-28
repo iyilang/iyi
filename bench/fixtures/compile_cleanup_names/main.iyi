@@ -1,0 +1,76 @@
+# A `defer` reads a variable of the scope while a block there has one of its own of that name and assigns it: a name its parameters
+# take a tuple apart into, or a parameter written again. The cleanup's is the scope's. What the block writes of the scope's own
+# is read by the cleanup. Hosted gives the cleanup's variable the block's type too, so what is asked of it here fits both.
+class Shelf
+  getter size : Int32 = 7
+end
+
+class Tall < Shelf
+end
+
+struct Pair
+  getter a : Int32 = 1
+  getter b : String = "b"
+end
+
+def flag(open : Bool) : Nil
+  defer puts open, open ? 1 : 2
+  [{2, 3}].each { |(a, open)| puts a + open }
+end
+
+def missing : Nil
+  v = nil
+  defer puts v.nil?, v.inspect
+  [3].each { |v| v = "s" }
+end
+
+def shelf : Nil
+  v = Shelf.new
+  defer puts v.size
+  [{2, {4, Tall.new}}].each { |(a, (b, v))| puts a + b + v.size }
+end
+
+def pair : Nil
+  v = Pair.new
+  defer begin
+    f = -> { v }
+    held = f.call
+    puts v.b if v.is_a?(Pair)
+    puts held.a if held.is_a?(Pair)
+  end
+  [{2, 3}].each { |(a, v)| puts a + v }
+end
+
+def early(k : Int32) : Int32
+  v = 'c'
+  defer puts v, "#{v}"
+  [{k, "s"}].each { |(b, v)| return b if v == "s" && k > 1 }
+  v = 'd'
+  k
+end
+
+def nested : Nil
+  v = 5_i64
+  w = 1
+  defer puts v, w.inspect
+  2.times do |i|
+    [{i, "n"}].each { |(j, v)| w = "#{v}#{j}" }
+    [{i, 2}].each { |(j, v)| [j].each { |q| v = q + v } }
+  end
+end
+
+def both(k : Int32) : Nil
+  v = 1
+  defer puts v.inspect
+  [{2, "own"}].each { |(a, v)| puts v }
+  [3].each { |a| v = k == 1 ? "written" : 'w' }
+end
+
+flag(true)
+missing
+shelf
+pair
+puts early(1), early(2)
+nested
+both 1
+both 2

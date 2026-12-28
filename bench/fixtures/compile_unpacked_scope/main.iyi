@@ -1,0 +1,69 @@
+# The names a block's parameters take a tuple apart into (`|(a, b), i|`) are the block's own, as its parameters are: a
+# variable of that name around the block keeps its value and its type.
+import std/enumerable
+
+def twice(&)
+  yield({1, "x"})
+  yield({2, "y"})
+end
+
+def kept(& : {Int32, String} -> U) : Array(U) forall U
+  answers = [] of U
+  twice { |pair| answers << yield pair }
+  answers
+end
+
+class Table
+  @rows = [{"a", {1, 2}}, {"b", {3, 4}}]
+
+  def show : String
+    b = @rows.size
+    text = @rows.map { |(name, (a, b))| "#{name}#{a + b}" }
+    "#{text} #{b}"
+  end
+end
+
+def scopes
+  pairs = [{3, 4}, {1, 2}]
+  pairs.each_with_index { |(a, pairs), i| puts a + pairs + i }
+  puts pairs
+
+  a = "outer"
+  twice { |(a, b)| a += 1; puts a, b }
+  puts a, typeof(a)
+  puts kept { |(a, b)| "#{b}#{a}" }, a
+  puts kept { |(a, _)| a * 2 }, a
+
+  # Nested: the inner block writes its own b, reads the outer block's a.
+  twice { |(a, b)| twice { |(b, c)| print "#{a}#{b}#{c} " }; puts a, b }
+  puts a
+
+  # Kept by a proc: the proc closes over the block's own a, another over the outer one.
+  outer = -> { a }
+  made = [] of Proc(Int32)
+  twice { |(a, b)| made << -> { a + b.size } }
+  puts made.map { |f| f.call }, outer.call
+  a = "changed"
+  puts outer.call
+
+  # A declared local, a local the block also writes, and a loop.
+  n : Int32 = 7
+  total = 0
+  twice { |(b, n)| total += b; print "#{n} " }
+  puts n, total
+  i = 0
+  while i < 2
+    last = i
+    twice { |(last, b)| print "#{last + i}#{b} " }
+    puts last
+    i += 1
+  end
+end
+
+scopes
+puts Table.new.show
+k = 5
+[{"v", 6}].each { |(v, k)| puts v, k }
+puts k
+[{1, 2, 3}].each_with_index { |(k, _, z), v| puts k + z + v }
+puts k

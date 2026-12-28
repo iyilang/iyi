@@ -1,0 +1,93 @@
+# What bench/debug_info.py asks a debugger about in an optimized program: the arguments of functions that are not inlined, which
+# are read where they are or are said to be gone, and a class variable at a line whose own work is done ahead of the loop.
+class Tally
+  @@made = 0
+
+  def self.made : Int32
+    @@made
+  end
+
+  def self.add : Nil
+    @@made += 1
+  end
+end
+
+class Shelf
+  getter name : String
+  getter width : Int32
+
+  def initialize(@name : String, @width : Int32)
+  end
+
+  @[NoInline]
+  def fits(depth : Int64, ratio : Float64, firm : Bool, mark : Char) : Int32
+    told(1) # at-entry
+    held = @width.to_i64 * depth
+    told(2)
+    told(held.to_i32 + (firm ? 1 : 0) + mark.ord + ratio.to_i) # at-end
+  end
+end
+
+@[NoInline]
+def passed(n : Int32, twice : Int32, more : Int32, share : Float64) : Int32
+  n &+ (share > 1000.0 ? twice &+ more : 0)
+end
+
+# What it keeps over a call, and what it passes on, is in the registers its caller's arguments were in.
+@[NoInline]
+def told(n : Int32) : Int32
+  twice = n &+ n
+  more = twice &* n
+  back = passed(n, twice, more, more * 0.25)
+  Tally.add if back < 0 # in-told
+  more &- twice &+ passed(back, more, twice, 0.5) &* 2
+end
+
+@[NoInline]
+def counted(times : Int32, by : Int32) : Int32
+  sum = 0
+  i = 0
+  while i < times
+    Tally.add
+    sum += by &* by &* 3 # at-hoisted
+    told(sum)            # at-turn
+    i += 1
+  end
+  sum
+end
+
+# More arguments than there are registers for them. No code of it comes behind its return.
+@[NoInline]
+def many(a : Int64, b : Int64, c : Int64, d : Int64, e : Int64, f : Int64, g : Int64, h : Int64, nine : Int64) : Int64
+  told(9)
+  both = a &+ nine
+  told(both.to_i32)
+  both
+end
+
+# The result is made where the first argument stands, by an instruction that is two in the code of x86-64.
+@[NoInline]
+def widened(whole : Float64, part : Int64) : Float64
+  part.to_f64
+end
+
+@[NoInline]
+def raised(x : Float64) : Float64
+  x + 1.0
+end
+
+# What it was called with outlives two calls: on x86-64 in the frame, where the first sum reads it.
+@[NoInline]
+def summed(whole : Float64, part : Float64) : Float64
+  both = raised(part) + whole
+  more = raised(both) # at-summed
+  more * whole
+end
+
+shelf = Shelf.new("oak", 7)
+puts many(1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64, 8_i64, 9_i64)
+puts shelf.fits(6_i64, 2.5, true, 'K') + shelf.fits(1_i64, 1.0, false, 'A')
+puts counted(3, 5) + counted(1, 2)
+puts Tally.made
+puts widened(5.0, 4_i64)
+puts summed(5.0, 4.0)

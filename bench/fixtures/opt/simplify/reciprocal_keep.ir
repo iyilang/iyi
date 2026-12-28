@@ -1,0 +1,65 @@
+; iyi-ir 1
+source_filename = "simplify-reciprocal_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Divisors with no reciprocal, or with one that is not normal: 3, the number next to 2, 2^1023, one below the normal ones, zeros, infinity
+; and a NaN. And a power of two that is divided.
+define external double @three(double %x) {
+entry:
+  %r = fdiv double %x, 3.0
+  ret double %r
+}
+
+define external double @next_to_two(double %x) {
+entry:
+  %r = fdiv double %x, 0x4000000000000001
+  ret double %r
+}
+
+define external double @top(double %x) {
+entry:
+  %r = fdiv double %x, 0x7fe0000000000000
+  ret double %r
+}
+
+define external double @below_normal(double %x) {
+entry:
+  %r = fdiv double %x, 0x0008000000000000
+  ret double %r
+}
+
+define external double @zero(double %x) {
+entry:
+  %r = fdiv double %x, 0x8000000000000000
+  ret double %r
+}
+
+define external double @infinity(double %x) {
+entry:
+  %r = fdiv double %x, 0x7ff0000000000000
+  ret double %r
+}
+
+define external double @nan(double %x) {
+entry:
+  %r = fdiv double %x, 0x7ff8000000000000
+  ret double %r
+}
+
+define external float @top_small(float %x) {
+entry:
+  %r = fdiv float %x, 0x47E0000000000000
+  ret float %r
+}
+
+define external float @below_normal_small(float %x) {
+entry:
+  %r = fdiv float %x, 0x3800000000000000
+  ret float %r
+}
+
+define external double @divided(double %x) {
+entry:
+  %r = fdiv double 2.0, %x
+  ret double %r
+}

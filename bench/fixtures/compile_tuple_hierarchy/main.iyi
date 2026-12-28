@@ -1,0 +1,197 @@
+# A tuple of a Shape and a tuple of a Shape or a Square print alike and are two types: a def called with both, an array of
+# each and a variable that holds one after the other call the object's own method.
+@[Unsafe("takes the address of a local to hand a def a pointer to it")]
+class Shape
+  def self.word : String
+    "shape"
+  end
+
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def self.word : String
+    "square"
+  end
+
+  def sides : Int32
+    4
+  end
+end
+
+class Counter
+  def of(pair) : Int32
+    pair[0].sides
+  end
+end
+
+class Kept(T)
+  getter value : T
+
+  def initialize(@value : T)
+  end
+end
+
+def some(n : Int32 = 0) : Int32
+  n
+end
+
+def of(pair) : Int32
+  pair[0].sides
+end
+
+def of_named(pair) : Int32
+  pair[:shape].sides
+end
+
+def handed_on(pair)
+  pair
+end
+
+def first(pairs) : Int32
+  pairs[0][0].sides
+end
+
+def through(pointer) : Int32
+  pointer.value.sides
+end
+
+def word(pair) : String
+  pair[0].word
+end
+
+pair = {Shape.new, 1}
+puts of(pair), Counter.new.of(pair), handed_on(pair)[0].sides
+pair = {Square.new, 2} if some == 0
+puts of(pair), Counter.new.of(pair), handed_on(pair)[0].sides, typeof(pair)
+
+named = {shape: Shape.new, n: 1}
+puts of_named(named)
+named = {shape: Square.new, n: 2} if some == 0
+puts of_named(named)
+
+classes = {Shape, 1}
+puts word(classes)
+classes = {Square, 1} if some == 0
+puts word(classes)
+
+puts first([{Shape.new, 1}]), first([{Square.new, 1}]), first([{Square.new, 1}, {Shape.new, 1}])
+one = [{Shape.new, 1}]
+either = [{Square.new, 1}, {Shape.new, 1}]
+held = some == 0 ? either : one
+puts held[0][0].sides, typeof(held)
+
+nested = { {Shape.new, 1}, {shape: Shape.new} }
+turn = 0
+while turn < 2
+  puts nested[0][0].sides, nested[1][:shape].sides
+  nested = { {Square.new, 1}, {shape: Square.new} }
+  turn += 1
+end
+
+plain = Shape.new
+puts through(pointerof(plain))
+any = some == 0 ? Square.new : Shape.new
+puts through(pointerof(any))
+
+puts Kept.new({Shape.new, 1}).value[0].sides, Kept.new({some == 0 ? Square.new : Shape.new, 1}).value[0].sides
+
+# One closed over holds both.
+closed = {Shape.new, 1}
+read = -> { closed[0].sides }
+closed = {Square.new, 2}
+puts closed[0].sides, read.call
+
+# A def that calls itself answers both.
+def deep(n : Int32) : Tuple(Shape, Int32)
+  return {Shape.new, 0} if n == 0
+  return deep(n - 1) if n > 2
+  {Square.new, n}
+end
+
+puts deep(0)[0].sides, deep(1)[0].sides, deep(4)[0].sides
+
+# Two arrays, told apart as the program runs.
+class Named
+  def to_s : String
+    "named"
+  end
+end
+
+class Other < Named
+  def to_s : String
+    "other"
+  end
+end
+
+lists = some == 1 ? [{Named.new, 1}] : [{(some == 0 ? Other.new : Named.new), 1}]
+puts lists, [{Shape.new, 1}].class == [{Square.new, 1}, {Shape.new, 2}].class
+
+# A union that holds the one takes the other from a union that holds nil too, and a call finds the type it holds.
+struct Nil
+  def told : String
+    "nil"
+  end
+end
+
+struct Tuple
+  def told : String
+    self[0].to_s
+  end
+end
+
+def held(k : Int32) : Nil
+  wide = {(k > 5 ? Named.new : Other.new), 1} if k > 0
+  one = k == 0 ? {Named.new, 1} : wide
+  puts one.told, one.nil?
+  puts wide.told
+end
+
+held(0)
+held(1)
+
+def pick(k : Int32)
+  k == 0 ? {a: Named.new} : k == 1 ? {a: (k > 5 ? Named.new : Other.new)} : k
+end
+
+3.times do |k|
+  got = pick(k)
+  case got
+  when NamedTuple(a: Named) then puts got[:a]
+  when Int32                then puts got
+  else                           puts "neither"
+  end
+end
+
+# A list, or an object, of each beside one of a third class: the type is asked of the object as the program runs, and none is nil.
+class Leaf < Named
+end
+
+class Boxed(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+end
+
+def any(k : Int32) : Named
+  k == 0 ? Leaf.new : Named.new
+end
+
+def beside(k : Int32) : Nil
+  above = Boxed.new({any(k), 1})
+  alone = Boxed.new({Named.new, 2})
+  third = k > 5 ? above : Boxed.new({Leaf.new, 3})
+  puts third.v[1], third.is_a?(Boxed(Tuple(Named, Int32))), alone.v[1]
+  more = [{any(k), 1}]
+  exact = [{Named.new, 2}]
+  other = k > 5 ? more : [{Leaf.new, 3}]
+  puts other[0][1], other.nil?, exact[0][1]
+  perhaps = k > 5 ? above : nil
+  puts perhaps.nil?, perhaps ? perhaps.v[1] : 0
+end
+
+beside(0)
+beside(8)

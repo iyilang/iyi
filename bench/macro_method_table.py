@@ -24,6 +24,7 @@ PORT_MACRO_AST = os.path.join(REPO, "src/compiler/macros/ast.iyi")
 # floor's check on the other language's name does not fire on this line.
 HOSTED_NAMESPACE = "Crys" + "tal"
 HOSTED_PROGRAM = os.path.join(REPO, "src/compiler/iyi/program.cr")
+HOSTED_FICTITIOUS_AST = os.path.join(REPO, "src/compiler/iyi/semantic/ast.cr")
 OUT = os.path.join(REPO, "src/compiler/macros/answers.iyi")
 CLASS_LINE = re.compile(r"^  class (\w+)(?:\s*<\s*(\w+))?")
 INHERIT = re.compile(r"^\s*(?:class|struct)\s+(\w+)\s*<\s*(\w+)")
@@ -150,6 +151,21 @@ def builtin_type_names():
     return names
 
 
+def class_names():
+    """{class: name} for the classes whose hosted `class_desc` writes a name of its own."""
+    names = {}
+    current = None
+    with open(HOSTED_FICTITIOUS_AST, encoding="utf-8") as f:
+        lines = f.read().split("\n")
+    for line, following in zip(lines, lines[1:]):
+        m = CLASS_LINE.match(line)
+        if m:
+            current = m.group(1)
+        elif current and line.strip() == "def self.class_desc":
+            names[current] = QUOTED.search(following).group(1)
+    return names
+
+
 def port_macro_classes():
     """The AST classes the port declares in macros/ast.iyi."""
     with open(PORT_MACRO_AST, encoding="utf-8") as f:
@@ -203,6 +219,7 @@ def emit():
     types = set(parent_of) | set(blocks)
     types.discard("MacroInterpreter")
     port = port_node_classes()
+    named = class_names()
     lines = []
     lines.append("module compiler/macros/answers")
     lines.append("")
@@ -220,7 +237,12 @@ def emit():
     lines.append("pub class MacroAnswers")
     lines.append("  # Whether the hosted compiler answers `method` on a receiver of `class_name`.")
     lines.append("  def self.receiver?(class_name : String, method : String) : Bool")
-    lines.append("    includes_name?(receiver_names(class_name), method)")
+    lines.append("    names = @@receivers[class_name]?")
+    lines.append("    if names.nil?")
+    lines.append("      names = receiver_names(class_name)")
+    lines.append("      @@receivers[class_name] = names")
+    lines.append("    end")
+    lines.append("    includes_name?(names, method)")
     lines.append("  end")
     lines.append("")
     lines.append("  # Whether the hosted compiler answers a receiverless call named `name`.")
@@ -233,7 +255,11 @@ def emit():
     lines.append("    includes_name?(builtin_type_names, name)")
     lines.append("  end")
     lines.append("")
-    lines.append("  # Search the existing list at word boundaries without padding and copying it.")
+    lines.append("  # The names of each list asked so far, by the list: a literal, so its address is its own for the whole run.")
+    lines.append("  @@split = Hash(UInt64, Set(String)).new")
+    lines.append("  # The list of each class asked about so far.")
+    lines.append("  @@receivers = Hash(String, String).new")
+    lines.append("")
     lines.append("  private def self.includes_name?(names : String, name : String) : Bool")
     lines.append("    if name.empty?")
     lines.append("      return true if names.empty?")
@@ -241,15 +267,13 @@ def emit():
     lines.append('      return names.includes?("  ")')
     lines.append("    end")
     lines.append("")
-    lines.append("    offset = 0")
-    lines.append("    while index = names.byte_index(name, offset)")
-    lines.append("      finish = index + name.bytesize")
-    lines.append("      starts = index == 0 || names.byte_at(index - 1) == 32_u8")
-    lines.append("      ends = finish == names.bytesize || names.byte_at(finish) == 32_u8")
-    lines.append("      return true if starts && ends")
-    lines.append("      offset = index + 1")
+    lines.append("    if known = @@split[names.object_id]?")
+    lines.append("      return known.includes?(name)")
     lines.append("    end")
-    lines.append("    false")
+    lines.append("    made = Set(String).new")
+    lines.append("    names.split(' ').each { |word| made.add(word) }")
+    lines.append("    @@split[names.object_id] = made")
+    lines.append("    made.includes?(name)")
     lines.append("  end")
     lines.append("")
     lines.append("  def self.builtin_type_names : String")
@@ -264,7 +288,7 @@ def emit():
     lines.append("  # class is tested first, so a subclass is never named by its parent.")
     lines.append("  def self.class_name_of(node : ASTNode) : String")
     for name in sorted(port, key=lambda n: (-depth(n, port), n)):
-        lines.append(f'    return "{name}" if node.is_a?({name})')
+        lines.append(f'    return "{named.get(name, name)}" if node.is_a?({name})')
     lines.append('    "ASTNode"')
     lines.append("  end")
     lines.append("")
@@ -275,7 +299,7 @@ def emit():
         answers = answered(types, blocks, parent_of, name)
         if not answers:
             continue
-        lines.append(f'    when "{name}"')
+        lines.append(f'    when "{named.get(name, name)}"')
         lines.append(f'      "{" ".join(answers)}"')
     lines.append("    else")
     lines.append('      ""')

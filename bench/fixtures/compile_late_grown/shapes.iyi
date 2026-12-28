@@ -1,0 +1,34 @@
+# What the programs of this directory use: where a def that calls `side` is typed first, the one Tile there is holds an Int32, and
+# beside an `Int32 | String` its side fits nothing that takes two values of one type. The Tile made last holds a String, and
+# typed with it each program is right: what a def was refused for before may not be taken for its own error (LateInstances,
+# bench/selfhost_compile_exercise.sh). The compiler 0.22.0 came with refuses them.
+abstract class Shape
+end
+
+class Tile(T) < Shape
+  getter side : T
+
+  def initialize(@side : T)
+  end
+end
+
+def small : Shape
+  Tile.new(1)
+end
+
+def side(s : Shape)
+  return s.side if s.is_a?(Tile)
+  1
+end
+
+def same(first : T, second : T) : String forall T
+  "#{first} #{second}"
+end
+
+def given(value, &) : Nil
+  yield value
+end
+
+def shapes : Array(Shape)
+  [small, Tile.new("a")] of Shape
+end

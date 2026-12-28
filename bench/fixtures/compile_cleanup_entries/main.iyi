@@ -1,0 +1,167 @@
+# A `defer` whose cleanup calls something with a block, or loops, leaves every variable after its scope with all the types the
+# scope assigned, as one it writes; one with an `if`, or an array's literal, before that leaves them as the scope did.
+def given(x, &)
+  yield x
+end
+
+def after(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  if k == 3
+    defer given(1) { |q| q }
+    v = true
+    v = "s"
+  end
+  puts typeof(v), typeof(w)
+  while v.is_a?(String)
+    defer 1.times { w = 2 }
+    v = nil
+    v = 2.5
+  end
+  puts typeof(v)
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+      end
+    end
+    w = "a"
+    w = nil
+  end
+  puts typeof(w)
+end
+
+def before(k : Int32) : Nil
+  v = 'c'
+  if k == 3
+    defer begin
+      puts "three" if k == 3
+      given(1) { |q| q }
+    end
+    v = true
+    v = "s"
+  end
+  puts typeof(v)
+  if k == 3
+    defer [1].each { |q| puts q }
+    v = 2.5
+    v = nil
+  end
+  puts typeof(v)
+end
+
+# What a `defer` in the cleanup itself calls with a block is as good.
+def within(k : Int32) : Nil
+  v = 'c'
+  if k == 3
+    defer begin
+      defer 1.times { puts 1 }
+      puts 3
+    end
+    v = true
+    v = "s"
+  end
+  puts typeof(v)
+end
+
+after(3)
+before(3)
+within(3)
+
+# What the loop itself assigns is what the variables are where the loop's body ends, or where an `if` of it begins; an `if`
+# around the `defer` adds what the variable is without it.
+def loops(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+        w = 2.5
+      end
+    end
+    v = true
+    v = "s"
+  end
+  puts typeof(v), typeof(w), v, w
+end
+
+def nested(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+        j = 0
+        while j < 2
+          j += 1
+          w = 2.5
+        end
+        v = nil
+      end
+    end
+    v = "s"
+  end
+  puts typeof(v), typeof(w), w
+end
+
+def branched(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+        v = 2.5 if i == 2
+        w = nil
+      end
+    end
+    v = "s"
+  end
+  puts typeof(v), typeof(w)
+end
+
+def passes(k : Int32) : Nil
+  v = 'c'
+  w = 1
+  z = true
+  if k == 3
+    defer begin
+      i = 0
+      while i < 3
+        i += 1
+        w = v
+        v = z
+        z = 2.5
+      end
+    end
+    v = "s"
+  end
+  puts typeof(w), typeof(z), z
+end
+
+def given_there(k : Int32) : Nil
+  v = 'c'
+  if k == 3
+    defer begin
+      i = 0
+      while i < 2
+        i += 1
+        given(1) { |q| v = 2.5 }
+      end
+    end
+    v = "s"
+  end
+  puts typeof(v), v
+end
+
+loops(3)
+nested(3)
+branched(3)
+passes(3)
+given_there(3)

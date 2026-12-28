@@ -1,0 +1,12 @@
+# A thread-local variable of a C library.
+@[Unsafe("reads and writes a C library's thread-local variable")]
+@[Link("zorkthread")]
+lib LibZorkThread
+  @[ThreadLocal]
+  $zork_own : Int32
+  fun zork_own_read : Int32
+end
+
+puts LibZorkThread.zork_own
+LibZorkThread.zork_own = 9
+puts LibZorkThread.zork_own_read

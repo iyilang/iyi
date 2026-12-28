@@ -1,0 +1,208 @@
+; iyi-ir 1
+source_filename = "loop_site_deep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @padding(i32 %a) {
+entry:
+  %p0 = mul i32 %a, 3
+  %p1 = mul i32 %p0, 4
+  %p2 = mul i32 %p1, 5
+  %p3 = mul i32 %p2, 6
+  %p4 = mul i32 %p3, 7
+  %p5 = mul i32 %p4, 8
+  %p6 = mul i32 %p5, 9
+  %p7 = mul i32 %p6, 10
+  %p8 = mul i32 %p7, 11
+  %p9 = mul i32 %p8, 12
+  %p10 = mul i32 %p9, 13
+  %p11 = mul i32 %p10, 14
+  %p12 = mul i32 %p11, 15
+  %p13 = mul i32 %p12, 16
+  %p14 = mul i32 %p13, 17
+  %p15 = mul i32 %p14, 18
+  %p16 = mul i32 %p15, 19
+  %p17 = mul i32 %p16, 20
+  %p18 = mul i32 %p17, 21
+  %p19 = mul i32 %p18, 22
+  %p20 = mul i32 %p19, 23
+  %p21 = mul i32 %p20, 24
+  %p22 = mul i32 %p21, 25
+  %p23 = mul i32 %p22, 26
+  %p24 = mul i32 %p23, 27
+  %p25 = mul i32 %p24, 28
+  %p26 = mul i32 %p25, 29
+  %p27 = mul i32 %p26, 30
+  %p28 = mul i32 %p27, 31
+  %p29 = mul i32 %p28, 32
+  %p30 = mul i32 %p29, 33
+  %p31 = mul i32 %p30, 34
+  %p32 = mul i32 %p31, 35
+  %p33 = mul i32 %p32, 36
+  %p34 = mul i32 %p33, 37
+  %p35 = mul i32 %p34, 38
+  %p36 = mul i32 %p35, 39
+  %p37 = mul i32 %p36, 40
+  %p38 = mul i32 %p37, 41
+  %p39 = mul i32 %p38, 42
+  %p40 = mul i32 %p39, 43
+  %p41 = mul i32 %p40, 44
+  %p42 = mul i32 %p41, 45
+  %p43 = mul i32 %p42, 46
+  %p44 = mul i32 %p43, 47
+  %p45 = mul i32 %p44, 48
+  %p46 = mul i32 %p45, 49
+  %p47 = mul i32 %p46, 50
+  %p48 = mul i32 %p47, 51
+  %p49 = mul i32 %p48, 52
+  %p50 = mul i32 %p49, 53
+  %p51 = mul i32 %p50, 54
+  %p52 = mul i32 %p51, 55
+  %p53 = mul i32 %p52, 56
+  %p54 = mul i32 %p53, 57
+  %p55 = mul i32 %p54, 58
+  %p56 = mul i32 %p55, 59
+  %p57 = mul i32 %p56, 60
+  %p58 = mul i32 %p57, 61
+  %p59 = mul i32 %p58, 62
+  %p60 = mul i32 %p59, 63
+  %p61 = mul i32 %p60, 64
+  %p62 = mul i32 %p61, 65
+  %p63 = mul i32 %p62, 66
+  %p64 = mul i32 %p63, 67
+  %p65 = mul i32 %p64, 68
+  %p66 = mul i32 %p65, 69
+  %p67 = mul i32 %p66, 70
+  %p68 = mul i32 %p67, 71
+  %p69 = mul i32 %p68, 72
+  %p70 = mul i32 %p69, 73
+  %p71 = mul i32 %p70, 74
+  %p72 = mul i32 %p71, 75
+  %p73 = mul i32 %p72, 76
+  %p74 = mul i32 %p73, 77
+  %p75 = mul i32 %p74, 78
+  %p76 = mul i32 %p75, 79
+  %p77 = mul i32 %p76, 80
+  %p78 = mul i32 %p77, 81
+  %p79 = mul i32 %p78, 82
+  %p80 = mul i32 %p79, 83
+  %p81 = mul i32 %p80, 84
+  %p82 = mul i32 %p81, 85
+  %p83 = mul i32 %p82, 86
+  %p84 = mul i32 %p83, 87
+  %p85 = mul i32 %p84, 88
+  %p86 = mul i32 %p85, 89
+  %p87 = mul i32 %p86, 90
+  %p88 = mul i32 %p87, 91
+  %p89 = mul i32 %p88, 92
+  %p90 = mul i32 %p89, 93
+  %p91 = mul i32 %p90, 94
+  %p92 = mul i32 %p91, 95
+  %p93 = mul i32 %p92, 96
+  %p94 = mul i32 %p93, 97
+  %p95 = mul i32 %p94, 98
+  %p96 = mul i32 %p95, 99
+  %p97 = mul i32 %p96, 100
+  %p98 = mul i32 %p97, 101
+  %p99 = mul i32 %p98, 102
+  %p100 = mul i32 %p99, 103
+  %p101 = mul i32 %p100, 104
+  %p102 = mul i32 %p101, 105
+  %p103 = mul i32 %p102, 106
+  %p104 = mul i32 %p103, 107
+  %p105 = mul i32 %p104, 108
+  %p106 = mul i32 %p105, 109
+  %p107 = mul i32 %p106, 110
+  %p108 = mul i32 %p107, 111
+  %p109 = mul i32 %p108, 112
+  %p110 = mul i32 %p109, 113
+  %p111 = mul i32 %p110, 114
+  %p112 = mul i32 %p111, 115
+  %p113 = mul i32 %p112, 116
+  %p114 = mul i32 %p113, 117
+  %p115 = mul i32 %p114, 118
+  %p116 = mul i32 %p115, 119
+  %p117 = mul i32 %p116, 120
+  %p118 = mul i32 %p117, 121
+  %p119 = mul i32 %p118, 122
+  ret i32 %p119
+}
+define internal i32 @midsize(i32 %a) {
+entry:
+  %t0 = add i32 %a, 1
+  %t1 = add i32 %t0, 2
+  %t2 = add i32 %t1, 3
+  %t3 = add i32 %t2, 4
+  %t4 = add i32 %t3, 5
+  %t5 = add i32 %t4, 6
+  %t6 = add i32 %t5, 7
+  %t7 = add i32 %t6, 8
+  %t8 = add i32 %t7, 9
+  %t9 = add i32 %t8, 10
+  %t10 = add i32 %t9, 11
+  %t11 = add i32 %t10, 12
+  %t12 = add i32 %t11, 13
+  %t13 = add i32 %t12, 14
+  %t14 = add i32 %t13, 15
+  %t15 = add i32 %t14, 16
+  %t16 = add i32 %t15, 17
+  %t17 = add i32 %t16, 18
+  %t18 = add i32 %t17, 19
+  %t19 = add i32 %t18, 20
+  %t20 = add i32 %t19, 21
+  %t21 = add i32 %t20, 22
+  %t22 = add i32 %t21, 23
+  %t23 = add i32 %t22, 24
+  %t24 = add i32 %t23, 25
+  %t25 = add i32 %t24, 26
+  %t26 = add i32 %t25, 27
+  %t27 = add i32 %t26, 28
+  %t28 = add i32 %t27, 29
+  %t29 = add i32 %t28, 30
+  %t30 = add i32 %t29, 31
+  %t31 = add i32 %t30, 32
+  %t32 = add i32 %t31, 33
+  %t33 = add i32 %t32, 34
+  %t34 = add i32 %t33, 35
+  %t35 = add i32 %t34, 36
+  %t36 = add i32 %t35, 37
+  %t37 = add i32 %t36, 38
+  %t38 = add i32 %t37, 39
+  %t39 = add i32 %t38, 40
+  %t40 = add i32 %t39, 41
+  %t41 = add i32 %t40, 42
+  %t42 = add i32 %t41, 43
+  %t43 = add i32 %t42, 44
+  %t44 = add i32 %t43, 45
+  %t45 = add i32 %t44, 46
+  %t46 = add i32 %t45, 47
+  %t47 = add i32 %t46, 48
+  %t48 = add i32 %t47, 49
+  %t49 = add i32 %t48, 50
+  ret i32 %t49
+}
+
+declare void @note(i32)
+
+define internal i32 @in_loop(i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %latch ]
+  %sum = phi i32 [ 0, label %entry ], [ %acc, label %latch ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %v = call i32 (i32) @midsize(i32 %i)
+  %v2 = call i32 (i32) @midsize(i32 %v)
+  %acc = xor i32 %sum, %v2
+  %next = add i32 %i, 1
+  %odd = icmp eq i32 %acc, 7
+  br i1 %odd, label %extra, label %latch
+extra:
+  call void (i32) @note(i32 %acc)
+  br label %latch
+latch:
+  br label %head
+done:
+  ret i32 %sum
+}

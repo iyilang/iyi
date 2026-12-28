@@ -271,7 +271,7 @@ check_at_or_above_floor() {
   case "$replacement" in
     *UndefinedType12345*) expected='undefined constant UndefinedType12345' ;;
     *UndefinedType9876*) expected='undefined constant UndefinedType9876' ;;
-    'require %%%') expected="expecting token 'DELIMITER_START', not '%'" ;;
+    'require %%%') expected="expected string literal for require, not %" ;;
     *) expected="expecting token 'CONST', not '%'" ;;
   esac
   case "$replacement" in

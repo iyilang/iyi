@@ -1,0 +1,9 @@
+module test/language/case_it_in_test
+
+test "reads `it` in a case branch as a variable" do
+  x = 7
+  value = case x
+          in Int32 then it
+          end
+  assert_eq 7, value
+end

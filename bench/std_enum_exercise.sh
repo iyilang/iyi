@@ -178,10 +178,19 @@ prove_fails "valid? accepts everything" valid_all "plain: a member is valid, 9 i
   's/    !from_value?(val.value).nil?/    true/'
 prove_fails "+ steps backwards" plus_back "Info + 1 is Warn" \
   's/    self.class.new(value + other)/    self.class.new(value - other)/'
-# Without std/int an Int8 enum's values have no `==` but `Object`'s, which
-# answers false: the module as it was.
-prove_fails "std/int not loaded" no_int "an Int8 enum compares by value" \
-  's/^import std\/int$//'
+# from_value of an Int8 enum compares an Int32 with an Int8, which is std/int's: without its import the module is refused.
+mkdir -p "$WORK/no_int/std"
+sed 's/^import std\/int$//' "$REPO/src/std/enum.iyi" > "$WORK/no_int/std/enum.iyi"
+if IYI_PATH="$WORK/no_int${PSEP}$REPO/src" "$IYI" build -o "$WORK/no_int/program" "$REPO/bench/std_enum_exercise.iyi" >"$WORK/no_int/build.log" 2>&1; then
+  echo "  std/int not loaded: the exercise still builds, so the module does not need it"
+  status=1
+elif grep -q "in \`std/int\`: \`import std/int\`" "$WORK/no_int/build.log"; then
+  echo "  std/int not loaded: refused with $(grep -m1 "^Error" "$WORK/no_int/build.log")"
+else
+  echo "  std/int not loaded: refused, but not for std/int"
+  sed -n '1,12p' "$WORK/no_int/build.log"
+  status=1
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

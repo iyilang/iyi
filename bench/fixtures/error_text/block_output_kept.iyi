@@ -1,0 +1,7 @@
+class Table(T)
+  def later(&b : Int32 -> T?) : Nil
+    b.call(1)
+  end
+end
+
+Table(Int32).new.later { |i| i.to_s }

@@ -17,6 +17,7 @@
 # Access::Write.value # => 2
 # ```
 #
+# * `MustUse`: discarding a call's result warns at compile time.
 # * `Deprecated`: a call to the annotated def or type warns at compile
 #   time, with the message given.
 # * `Flags`: numbers an enum's members as bits (1, 2, 4, ...) and adds
@@ -49,6 +50,8 @@ module std/annotations
 # Warns at compile time where the annotated def or type is used, with the
 # message given as the annotation's argument.
 pub alias Deprecated = ::Deprecated
+# Warns when a caller discards the annotated method's return value.
+pub alias MustUse = ::MustUse
 # Makes an enum a set of bit flags: members are numbered 1, 2, 4, ..., and
 # `None` (0) and `All` (every bit) are added.
 pub alias Flags = ::Flags

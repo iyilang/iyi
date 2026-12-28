@@ -1,0 +1,5 @@
+# `private` before a call that is no macro's modifies nothing.
+def foo : Nil
+end
+
+private foo

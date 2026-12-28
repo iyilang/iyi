@@ -1,0 +1,13 @@
+# A declaration is read before any size is known.
+struct Point
+  @x : Int64 = 1_i64
+end
+
+struct Held
+  @bytes : UInt8[sizeof(Point)]
+
+  def initialize(@bytes)
+  end
+end
+
+puts sizeof(Held)

@@ -1,0 +1,161 @@
+# Lists tests without running them, and follows their typed calls when asked for a definition.
+module compiler/command/test_list
+
+import compiler/command/analysis::{Analysis}
+import compiler/command/driver::{CompilerOptions}
+import compiler/command/imports::{SourceImports}
+import compiler/command/path_filter::{PathFilter}
+import compiler/command/unreachable::{UnreachableTool}
+import compiler/loader::{IyiPath}
+import compiler/mod/installer::{Installer}
+import std/dir::{Dir}
+import std/file::{File}
+import std/json::{JSON}
+import std/levenshtein
+import std/text
+
+pub class TestList
+  def self.run(files : Array(String), name : String?, as_json : Bool, skipped : Int32, flags : Array(String), config_path : String?) : Int32
+    return print_list(files, nil, as_json, skipped, [] of String) unless name
+
+    definitions = Set(String).new
+    reached = Hash(String, Set(String)).new
+    broken = [] of String
+    roots = Analysis.search_path(config_path).entries
+    candidates = files.select { |file| may_reach?(file, name, roots) }
+    candidates = files if candidates.empty?
+    candidates.each do |file|
+      options = CompilerOptions.new
+      options.filenames = [File.expand_path(file)]
+      options.prelude = "iyi/prelude"
+      options.no_codegen = true
+      options.n_threads = 1
+      flags.each do |flag|
+        if flag.starts_with?("-D")
+          options.flags << flag[2, flag.size - 2]
+        elsif flag == "--release"
+          options.flags << "release"
+        end
+      end
+      compiler = Analysis.compiler(options, "test-list", config_path)
+      if compiler.is_a?(String)
+        STDERR.puts "#{file} does not type-check, so it is listed: #{compiler}"
+        broken << file
+        next
+      end
+      source = File.read?(options.filenames[0])
+      if source.is_a?(String)
+        root = IyiPath.header_root_of(options.filenames[0], source) || File.dirname(options.filenames[0])
+        compiler.loader.answer_from(root, Installer.table_for(root))
+      end
+      compiler.compile(options.filenames[0])
+      if refusal = compiler.refusal
+        if text = compiler.error_text
+          if last = text.strip.split('\n').last?
+            refusal = last.starts_with?("Error: ") ? last[7, last.size - 7] : last
+          end
+        end
+        STDERR.puts "#{file} does not type-check, so it is listed: #{refusal}"
+        broken << file
+        next
+      end
+      typed = compiler.analysed
+      if typed.nil?
+        broken << file
+        next
+      end
+      found = Set(String).new
+      filter = PathFilter.new([] of String, [] of String, [] of String)
+      UnreachableTool.new(typed, filter, true).tallies.each do |tally|
+        definitions.add(tally.name)
+        found.add(tally.name) if tally.count > 0
+      end
+      reached[file] = found
+    end
+    name = by_type(name)
+    matches = definitions.to_a.select { |label| names?(label, name) }.sorted
+    if matches.empty? && broken.empty?
+      candidates = definitions.to_a.sorted
+      short = Hash(String, String).new
+      candidates.each { |label| short[label.split("::").last] = label }
+      suggestion = Levenshtein.find(name, candidates)
+      if suggestion.nil?
+        if key = Levenshtein.find(name, short.keys.sorted)
+          suggestion = short[key]?
+        end
+      end
+      detail = suggestion ? ". Did you mean '#{suggestion}'?" : ""
+      STDERR.puts "Error: no definition is named '#{name}'#{detail}"
+      return 1
+    end
+    if matches.size > 1
+      STDERR.puts "Error: '#{name}' names #{matches.size} definitions: #{matches.join(", ")}. Say which"
+      return 1
+    end
+    listed = files.select do |file|
+      if broken.includes?(file)
+        true
+      elsif found = reached[file]?
+        matches.any? { |label| found.includes?(label) }
+      else
+        false
+      end
+    end
+    print_list(listed, matches.first? || name, as_json, skipped, broken)
+  end
+
+  private def self.may_reach?(file : String, name : String, roots : Array(String)) : Bool
+    separator = name.index('#') || name.index('.')
+    return true unless separator
+    owner = name[0, separator].split("::").last
+    return true if owner.empty?
+    closure = SourceImports.closure(file, roots)
+    return true unless closure
+    closure.each do |path|
+      text = File.read?(path)
+      return true unless text.is_a?(String)
+      return true if text.includes?(owner)
+    end
+    roots.each do |root|
+      Dir.glob(File.join(root, "iyi", "*.iyi")).each do |path|
+        text = File.read?(path)
+        return true unless text.is_a?(String)
+        return true if text.includes?(owner)
+      end
+    end
+    false
+  end
+
+  private def self.by_type(name : String) : String
+    parts = name.partition("::")
+    path = parts[0]
+    after = parts[2]
+    return name if parts[1].empty? || !path.includes?("/")
+    scope = path.split('/').map { |part| part.split('_').map { |word| word.capitalize }.join }.join("::")
+    after.includes?("#") || after.includes?(".") ? "#{scope}::#{after}" : "#{scope}.#{after}"
+  end
+
+  private def self.names?(label : String, name : String) : Bool
+    return true if label == name
+    if name.includes?("#") || name.includes?(".") || name.includes?("::")
+      return label.ends_with?("::#{name}")
+    end
+    label.ends_with?("##{name}") || label.ends_with?(".#{name}") || label.ends_with?("::#{name}")
+  end
+
+  private def self.print_list(files : Array(String), name : String?, as_json : Bool, skipped : Int32, broken : Array(String)) : Int32
+    unless as_json
+      files.each { |file| STDOUT.puts file }
+      return 0
+    end
+    text = "{"
+    text += "\"reaching\":#{JSON.to_json(name)}," if name
+    text += "\"tests\":[" + files.map do |file|
+      item = "{\"file\":#{JSON.to_json(file)}"
+      item += ",\"type_checks\":false" if broken.includes?(file)
+      item + "}"
+    end.join(",") + "],\"skipped\":#{skipped}}"
+    STDOUT.puts text
+    0
+  end
+end

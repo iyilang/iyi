@@ -1,0 +1,52 @@
+# A proc literal given with `&` to a method that yields: it reads and writes the variables around it, in a def, in a block,
+# at the top level and in a proc.
+def two(&)
+  yield 1
+  yield 2
+end
+
+def pair(&)
+  yield "a", 5
+end
+
+def one(&)
+  yield 10
+end
+
+def gather
+  notes = [] of String
+  count = 0
+  two(&->(x : Int32) { notes << "n#{x}"; count += x })
+  pair(&->(name : String, n : Int32) { notes << name * n })
+  puts notes, count
+end
+
+class Tally
+  getter seen : Array(Int32) = [] of Int32
+
+  def fill(extra : Int32)
+    two(&->(x : Int32) { @seen << x + extra })
+    [7, 8].each(&->(x : Int32) { @seen << x * extra })
+    self
+  end
+end
+
+gather
+puts Tally.new.fill(100).seen
+
+one do |base|
+  kept = [] of Int32
+  two(&->(x : Int32) { kept << x + base })
+  puts kept, [1, 2].map(&->(x : Int32) { x * base })
+end
+
+words = [] of String
+two(&->(x : Int32) { words << x.to_s })
+puts words
+
+later = -> do
+  held = 1
+  two(&->(x : Int32) { held += x })
+  held
+end
+puts later.call, {"k" => 3}.map(&->(k : String, v : Int32) { "#{k}#{v}#{words.size}" })

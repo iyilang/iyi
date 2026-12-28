@@ -264,7 +264,7 @@ prove_fails "take leaves an empty pull uncounted" take_uncounted "assertion fail
   '/^pub class TakeIterator/,/^pub class TakeWhileIterator/s/^      @iter\.next$/      took = @iter.next; @count = @count - 1 if took.is_a?(Stop); took/'
 
 # 17. A nil element read as the end, as it was when the end was nil
-prove_fails "a nil element read as the end" nil_as_end "assertion failed for a nil element is an element" \
+prove_fails "a nil element read as the end" nil_as_end "assertion failed for reduce? from a nil element" \
   's/^    until (item = self\.next)\.is_a?(Stop)$/    until (item = self.next).is_a?(Stop) || item.nil?/'
 echo
 if [ "$status" -eq 0 ]; then

@@ -1,0 +1,9 @@
+# A bound is a trait.
+module Helpers
+end
+
+def f(x : T) : Int32 forall T : Helpers
+  1
+end
+
+f(1)

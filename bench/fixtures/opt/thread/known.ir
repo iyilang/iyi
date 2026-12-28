@@ -1,0 +1,163 @@
+; iyi-ir 1
+source_filename = "thread-known"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The second test of a flag: the block that holds it goes behind each way in, with the store and the sum in it.
+define external i32 @twice(i1 %c, ptr %p, i32 %n) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  %a = load i32, ptr %p, align 4
+  br label %join
+no:
+  br label %join
+join:
+  %x = phi i32 [ %a, label %yes ], [ 7, label %no ]
+  %y = add i32 %x, %n
+  store i32 %y, ptr %p, align 4
+  br i1 %c, label %then, label %out
+then:
+  store i32 9, ptr %p, align 4
+  br label %out
+out:
+  %r = phi i32 [ %y, label %join ], [ 1, label %then ]
+  ret i32 %r
+}
+
+; A way straight from the first test, and one from deep behind its other side.
+define external i32 @straight(i1 %c, i1 %d, ptr %p) {
+entry:
+  br i1 %c, label %join, label %no
+no:
+  br i1 %d, label %deep, label %join2
+join2:
+  ret i32 5
+deep:
+  store i32 4, ptr %p, align 4
+  br label %join
+join:
+  store i32 3, ptr %p, align 4
+  br i1 %c, label %then, label %else
+then:
+  ret i32 1
+else:
+  ret i32 2
+}
+
+; A test of the same flag behind a copied one, which reads what the first copy carried.
+define external i32 @chain(i1 %c, ptr %p) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %join
+no:
+  br label %join
+join:
+  %x = phi i32 [ 1, label %yes ], [ 2, label %no ]
+  store i32 %x, ptr %p, align 4
+  br i1 %c, label %then, label %else
+then:
+  br label %last
+else:
+  br label %last
+last:
+  %y = phi i32 [ 3, label %then ], [ 4, label %else ]
+  store i32 %y, ptr %p, align 4
+  br i1 %c, label %one, label %two
+one:
+  ret i32 1
+two:
+  ret i32 2
+}
+
+; The first copied block reads what a block behind it in the list makes: that block keeps its place.
+define external i32 @carried_off(i1 %c, ptr %p) {
+entry:
+  br i1 %c, label %yes, label %no
+later:
+  %x = phi i32 [ %v, label %sooner ], [ 3, label %other ]
+  store i32 %x, ptr %p, align 4
+  br i1 %c, label %then, label %else
+then:
+  ret i32 1
+else:
+  ret i32 2
+yes:
+  br label %sooner
+no:
+  br label %sooner
+sooner:
+  %v = load i32, ptr %p, align 4
+  br i1 %c, label %later, label %other
+other:
+  br label %later
+}
+
+; Behind the first test's other side, once its one side goes to a copy: what the copy knows holds for the copy alone.
+define external i32 @other_side(i1 %c, i1 %d, ptr %p) {
+entry:
+  br i1 %c, label %join, label %no
+no:
+  br i1 %d, label %deep, label %low
+deep:
+  store i32 4, ptr %p, align 4
+  br label %join
+join:
+  store i32 3, ptr %p, align 4
+  br i1 %c, label %then, label %else
+then:
+  ret i32 1
+else:
+  ret i32 2
+low:
+  %e = load i1, ptr %p, align 1
+  br i1 %e, label %left, label %right
+left:
+  store i32 5, ptr %p, align 4
+  br label %last
+right:
+  br label %last
+last:
+  store i32 6, ptr %p, align 4
+  br i1 %c, label %one, label %two
+one:
+  ret i32 3
+two:
+  ret i32 4
+}
+
+; The copies of the first test all go to one side; the other is then entered from a block that never asked.
+define external i32 @left_to_another(i1 %c, i1 %d, i1 %e, ptr %p) {
+entry:
+  br i1 %d, label %ask, label %free
+ask:
+  br i1 %c, label %known, label %out
+known:
+  br i1 %e, label %a, label %b
+a:
+  store i32 1, ptr %p, align 4
+  br label %join
+b:
+  br label %join
+join:
+  br i1 %c, label %then, label %else
+then:
+  ret i32 1
+free:
+  br label %else
+else:
+  br i1 %e, label %x, label %y
+x:
+  store i32 2, ptr %p, align 4
+  br label %last
+y:
+  br label %last
+last:
+  br i1 %c, label %one, label %two
+one:
+  ret i32 3
+two:
+  ret i32 4
+out:
+  ret i32 5
+}

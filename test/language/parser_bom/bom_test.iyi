@@ -1,0 +1,14 @@
+module test/language/parser_bom/bom_test
+
+import std/process::{Process, ProcessResult}
+import app/leading
+
+if Program.env("PARSER_BOM_CHILD") == "1"
+  exit(0)
+end
+
+test "skips a leading byte order mark" do
+  result = Process.run(Process.executable || "", env: {"PARSER_BOM_CHILD" => "1"}).as(ProcessResult)
+  assert_eq "1\n", result.stdout
+  assert_eq true, result.success?
+end

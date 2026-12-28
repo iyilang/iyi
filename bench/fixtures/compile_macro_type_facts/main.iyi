@@ -1,0 +1,62 @@
+# What a macro reads of a type, a parameter and its own call: ancestors, annotations, type arguments, the place of a node,
+# an argument written `{{ }}`, and versions.
+annotation Tag
+end
+
+annotation Other
+end
+
+module Shared
+end
+
+class Base
+end
+
+@[Tag(1)]
+@[Other]
+@[Tag(2)]
+class Item < Base
+  include Shared
+end
+
+LIMIT = 5
+
+def marked(@[Tag(7)] value : Int32, plain : Int32) : Int32
+  {{ @def.args[0].annotation(Tag)[0] }} + {{ @def.args[1].annotations.size }}
+end
+
+macro kind(node)
+  puts "{{ node.class_name.id }} {{ node }}"
+end
+
+macro where(node)
+  puts {{ node.line_number }}, {{ @caller.first.line_number }}
+end
+
+macro nested
+  where(1)
+end
+
+macro outer
+  kind({{ LIMIT }})
+  kind({{ Item }})
+end
+
+puts {{ Item.ancestors.map(&.stringify).join(" ") }}
+puts {{ Item.annotations.size }}, {{ Item.annotations(Tag).map { |tag| tag[0] } }}, {{ Base.annotations.size }}
+puts {{ Array(Int32).type_vars.stringify }}, {{ Hash.type_vars.stringify }}
+puts marked(1, 2)
+kind({{ LIMIT }})
+kind({{ Item }})
+outer
+where(1)
+nested
+puts {{ compare_versions("1.2.3", "1.2.3-rc.1") }}, {{ compare_versions("1.2.3-rc.1", "1.2.3-rc.2") }}, {{ compare_versions("1.10.0", "1.9.9+build") }}
+
+class Paired(K, *V)
+  def written : String
+    {{ @type.type_vars.stringify }}
+  end
+end
+
+puts Paired(Int32, Char, Bool).new.written, {{ parse_type("Array(Int32) | Nil") }}

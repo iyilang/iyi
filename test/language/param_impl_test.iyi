@@ -1,0 +1,18 @@
+module test/language/param_impl_test
+
+trait Into(T)
+  abstract def into : T
+end
+
+struct User
+end
+
+impl Into(String) for User
+  def into : String
+    "value"
+  end
+end
+
+test "parses an impl of a trait with parameters" do
+  assert_eq "value", User.new.into
+end

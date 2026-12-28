@@ -106,10 +106,14 @@ pub class Encoder
 
   # Loads or stores `rt` at [rn, #off] for a scale of 1, 2, 4 or 8 bytes. `base` is the unsigned-offset
   # opcode with the register fields clear. An offset that is not a multiple of the scale, or does not fit
-  # the twelve-bit field, is formed in x16 first.
+  # the twelve-bit field, takes the unscaled form, which holds any of -256 to 255; past that it is formed in x16 first.
   def mem_access(base : Int64, rt : Int32, rn : Int32, off : Int64, scale : Int64) : Nil
     if off >= 0 && (off % scale) == 0 && (off // scale) < 4096
       word(base | ((off // scale) << 10) | (field(rn) << 5) | field(rt))
+      return
+    end
+    if off >= -256 && off <= 255 # unscaled-offset
+      word((base ^ 0x01000000_i64) | ((off & 511_i64) << 12) | (field(rn) << 5) | field(rt))
       return
     end
     add_base(16, rn, off)
@@ -173,8 +177,17 @@ pub class Encoder
       return
     elsif op == MOp::Mov
       word(0xAA0003E0_i64 | (field(inst.uses[0].reg) << 16) | field(inst.defs[0].reg))
+    elsif op == MOp::FMov && inst.size == 128 # packed-whole-copy
+      word(0x4EA01C00_i64 | (field(inst.uses[0].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::Packed
+      word(inst.imm | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::PackedOne
+      word(inst.imm | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FMov
       word(fp_word(inst.size == 64, 0x1E204000_i64, 0x1E604000_i64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::FMovImm
+      # movi d, #0 for zero
+      word(inst.imm < 0_i64 ? 0x2F00E400_i64 | field(inst.defs[0].reg) : fp_word(inst.size == 64, 0x1E201000_i64, 0x1E601000_i64) | (inst.imm << 13) | field(inst.defs[0].reg))
     elsif op == MOp::FMovToFp
       word(fp_word(inst.size == 64, 0x1E270000_i64, 0x9E670000_i64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FMovToGp
@@ -288,6 +301,8 @@ pub class Encoder
       word(0x9B008000_i64 | (field(inst.uses[2].reg) << 16) | (field(inst.uses[0].reg) << 10) | (field(inst.uses[1].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::Madd
       word(0x9B000000_i64 | (field(inst.uses[2].reg) << 16) | (field(inst.uses[0].reg) << 10) | (field(inst.uses[1].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::Rev
+      word((inst.size == 32 ? 0x5AC00800_i64 : 0xDAC00C00_i64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::Neg
       word(0xCB0003E0_i64 | (field(inst.uses[0].reg) << 16) | field(inst.defs[0].reg))
     elsif op == MOp::Lsl
@@ -310,6 +325,14 @@ pub class Encoder
       raise "the encoder cannot encode #{inst.imm} as a logical immediate" unless mask
       base = op == MOp::OrrImm ? 0xB2000000_i64 : 0xD2000000_i64
       word(base | mask.as(Int64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::RorImm
+      # extr d, a, a, #imm
+      shift = inst.imm
+      width = inst.size == 32 ? 32_i64 : 64_i64
+      raise "invalid rotate #{shift}" if shift < 0_i64 || shift >= width
+      base = inst.size == 32 ? 0x13800000_i64 : 0x93C00000_i64
+      source = field(inst.uses[0].reg)
+      word(base | (source << 16) | (shift << 10) | (source << 5) | field(inst.defs[0].reg))
     elsif op == MOp::LslImm || op == MOp::LsrImm || op == MOp::AsrImm
       shift = inst.imm
       raise "invalid immediate shift #{shift}" if shift < 0_i64 || shift >= 64_i64
@@ -352,6 +375,8 @@ pub class Encoder
       word(fp_word(inst.size == 64, 0x1E207800_i64, 0x1E607800_i64) | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FMaxNm
       word(fp_word(inst.size == 64, 0x1E206800_i64, 0x1E606800_i64) | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::FMAdd
+      word(fp_word(inst.size == 64, 0x1F000000_i64, 0x1F400000_i64) | (field(inst.uses[1].reg) << 16) | (field(inst.uses[2].reg) << 10) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::FCmp
       word(fp_word(inst.size == 64, 0x1E202000_i64, 0x1E602000_i64) | (field(inst.uses[1].reg) << 16) | (field(inst.uses[0].reg) << 5))
     elsif op == MOp::FCvt
@@ -403,6 +428,16 @@ pub class Encoder
     elsif op == MOp::AddTprelLo
       reloc(RelocKind::A64TprelLo12Nc, inst.sym)
       word(0x91000000_i64 | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
+    elsif op == MOp::TprelOffset
+      reloc(RelocKind::A64TprelMovwG1, inst.sym)
+      word(0xD2A00000_i64 | field(inst.defs[0].reg))
+      reloc(RelocKind::A64TprelMovwG0Nc, inst.sym)
+      word(0xF2800000_i64 | field(inst.defs[0].reg))
+    elsif op == MOp::LoadGotTprel
+      reloc(RelocKind::A64GotTprelPage21, inst.sym)
+      word(0x90000000_i64 | field(inst.defs[0].reg))
+      reloc(RelocKind::A64GotTprelLo12, inst.sym)
+      word(0xF9400000_i64 | (field(inst.defs[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::InlineAsm
       emit_asm(inst)
     else
@@ -451,17 +486,7 @@ pub class Encoder
   # module does not define is a failure, which encode_function reports.
   def emit_asm(inst : MInst) : Nil
     body = inst.asm.as(AsmBody)
-    names = [] of String
-    k = 0
-    while k < body.outputs
-      names << reg_name(inst.defs[k].reg)
-      k = k + 1
-    end
-    k = 0
-    while k < body.inputs
-      names << reg_name(inst.uses[k].reg)
-      k = k + 1
-    end
+    names = body.names(inst) { |r, bits| r == 31 ? "sp" : (r >= 32 ? "v#{r - 32}" : "x#{r}") }
     encoding = AsmAssembler.new(body.macho).assemble(body.template, names)
     if msg = encoding.failure
       @failure = msg
@@ -522,7 +547,9 @@ pub class Encoder
   # Integer loads and stores. A load of `size` bits into a register is zero-extended unless `signed`.
   def load_store(inst : MInst, rt : Int32, rn : Int32, off : Int64, is_load : Bool) : Nil
     if inst.fp
-      if inst.size == 64
+      if inst.size == 128
+        mem_access(is_load ? 0x3DC00000_i64 : 0x3D800000_i64, rt, rn, off, 16_i64)
+      elsif inst.size == 64
         base = is_load ? 0xFD400000_i64 : 0xFD000000_i64
         mem_access(base, rt, rn, off, 8_i64)
       else
@@ -640,6 +667,7 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
     end
     offsets = [] of Int64
     rows = [] of {Int32, Int32}
+    starts = [] of Int32
     events = [] of FrameEvent
     pop_end = -1_i64 # past the frame record's pop, until the return that follows it
     push_code = MOp::StpFpLr.value.to_i32
@@ -651,7 +679,8 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
       b.insts.each do |inst|
         start = enc.here
         enc.emit(inst)
-        rows << {start.to_i32, inst.loc} if inst.loc >= 0
+        starts << start.to_i32 unless fn.debug_homes.nil?
+        rows << {start.to_i32, inst.loc} if inst.loc != -1
         code = inst.opcode
         if code == push_code
           events << FrameEvent.new(enc.here.to_i32, FrameOp::PushFrameRecord, 0, 0_i64)
@@ -681,6 +710,7 @@ pub def encode_function(fn : MFunction) : EncodedFunction | EncodeError
     end
     encoded = EncodedFunction.new(enc.bytes, enc.relocs, offsets)
     encoded.rows = rows
+    encoded.starts = starts
     encoded.frame_events = events
     return encoded
   end

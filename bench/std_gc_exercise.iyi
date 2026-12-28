@@ -170,6 +170,8 @@ churn(300_000)
 s1 = GC.stats
 check(s1.collections > c0, "churn crossed the trigger: collections #{c0} -> #{s1.collections}")
 check(s1.mapped_bytes >= 16_777_216_u64, "mapped_bytes stays at the first arena's floor (#{s1.mapped_bytes})")
+# From a collection on: the count goes up by whole pages, and one that came within these rounds would leave it at zero.
+GC.collect
 churn(1_000)
 check(GC.stats.bytes_since_collection > 0_u64, "bytes_since_collection climbs after allocation")
 c1 = GC.stats.collections

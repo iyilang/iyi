@@ -13,13 +13,15 @@
 # wrong:
 #
 # 1. In a program's IR, the field tag is only on a load or store through a
-#    field of an `Array` instance, the element tag only in `array_at` and
-#    `array_put` and only on a scalar slot (never a struct's, so never a
-#    `ReferenceStorage`'s object), and the object marks only on an element
-#    whose type is one class: not on a nilable one, nor a struct.
+#    field of an `Array` instance, the element tag only in `array_at`,
+#    `array_put` and `array_forget` and only on a scalar slot (never a
+#    struct's, so never a `ReferenceStorage`'s object), and the object marks
+#    only on an element whose type is one class: not on a nilable one, nor a
+#    struct.
 # 2. A program of the cases a wrong tag would break - nilable class
-#    elements, reads after a shrink to empty, struct elements written in place, a
-#    product loop - answers right, plain and with --release.
+#    elements, reads after a shrink to empty, elements taken out, struct
+#    elements written in place, a product loop - answers right, plain and with
+#    --release.
 # 3. The check of 1 is proved capable of failing: a prelude whose
 #    `Pointer#[]` reads through `array_slot` puts the element tag on memory
 #    that is not an array's, and the check must refuse it.
@@ -95,6 +97,14 @@ check(shrunk[0]?.nil? && shrunk.size == 0, "reads after emptying")
 shrunk << 7
 check(shrunk[0] == 7 && shrunk[-1] == 7, "reads after a push into an emptied array")
 
+# Elements taken out, whose slots are zeroed: an object's, a nilable one's
+# and a union's, which is no scalar.
+mixed = [1, "two", 3, "four"] of Int32 | String
+check(objects.pop.value == 49 && leaves.pop.nil? == false && mixed.pop == "four", "elements taken out of the end")
+check(objects.shift.value == 0 && leaves.shift.nil? == false && mixed.shift == 1, "elements taken out of the front")
+check(objects.size == 48 && objects[0].value == 1 && objects[-1].value == 48, "objects beside slots taken out of")
+check(leaves.size == 1 && leaves[0].nil? && mixed.size == 2 && mixed[0] == "two" && mixed[1] == 3, "nilables and unions beside them")
+
 # Struct elements written in place, then read.
 pairs = Array.new(20) { |i| Pair.new(i, i * 3) }
 (0...20).each { |i| pairs[i] = Pair.new(pairs[i].b, pairs[i].a) }
@@ -150,7 +160,7 @@ for line in text.split("\n"):
             problems.append("field tag off an Array field: %s | %s" % (fn[:110], line.strip()[:100]))
         if t.group(1) in element:
             if "^Pointer(T)#array_" not in fn:
-                problems.append("element tag outside array_at/array_put: %s | %s" % (fn[:110], line.strip()[:100]))
+                problems.append("element tag outside array_at/array_put/array_forget: %s | %s" % (fn[:110], line.strip()[:100]))
             if type_.startswith('%') or type_.startswith('{') or type_.startswith('['):
                 problems.append("element tag on an aggregate: %s | %s" % (fn[:110], line.strip()[:100]))
     if "!nonnull" in line or "!dereferenceable" in line:

@@ -94,6 +94,11 @@ assert_true URI.parse?("https://ex.com/a b").nil?, "space refused"
 puts "  a space in the reference is refused"
 
 puts "\n== form parameters"
+paired = Params.new(["a", "b"], ["1", "2"])
+assert_str "2", paired["b"], "Params.new pairs keys and values of the same length"
+assert_panics("Params.new: keys and values must be the same length, not 2 and 1") { Params.new(["a", "b"], ["1"]) }
+assert_panics("Params.new: keys and values must be the same length, not 1 and 2") { Params.new(["a"], ["1", "2"]) }
+puts "  Params.new pairs equal lengths and refuses mismatched arrays"
 form = Params.parse("a=100%&b=%zz&c=%4&d=%41+b&%&e")
 assert_str "100%", form["a"], "a trailing % is itself"
 assert_str "%zz", form["b"], "a % without hex digits is itself"

@@ -1,0 +1,5 @@
+def greet(name : Striing = "ada") : Int32
+  1
+end
+
+puts greet

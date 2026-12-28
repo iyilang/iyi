@@ -1,0 +1,24 @@
+# The atomic operations on a float: a swap, an addition and a subtraction answer what the word held, and a compare and
+# exchange compares bits. Hosted takes the swap alone; LLVM refuses its other forms.
+@[Unsafe("the atomic primitives, on this program's own words")]
+import std/float
+
+x = 1.5
+puts IyiAtomic.rmw(:add, pointerof(x), 2.25, :sequentially_consistent, false), x
+puts IyiAtomic.rmw(:sub, pointerof(x), 0.75, :acquire_release, false), x
+puts IyiAtomic.rmw(:xchg, pointerof(x), 8.5, :monotonic, false), x
+
+taken = IyiAtomic.cmpxchg(pointerof(x), 8.5, 1.0, :sequentially_consistent, :sequentially_consistent)
+puts taken[0], taken[1], x
+missed = IyiAtomic.cmpxchg(pointerof(x), 2.0, 9.0, :acquire_release, :monotonic)
+puts missed[0], missed[1], x
+
+y = 0.5_f32
+puts IyiAtomic.rmw(:add, pointerof(y), 0.25_f32, :sequentially_consistent, false) == 0.5_f32, y == 0.75_f32
+puts IyiAtomic.rmw(:sub, pointerof(y), 1.0_f32, :sequentially_consistent, false) == 0.75_f32, y == -0.25_f32
+
+# No number equals a NaN, itself neither: the addition ends because its bits are the same.
+zero = 0.0
+nan = zero.fdiv(zero)
+IyiAtomic.rmw(:add, pointerof(nan), 1.0, :sequentially_consistent, false)
+puts nan == nan

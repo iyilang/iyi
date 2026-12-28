@@ -1,0 +1,279 @@
+# The stacks tasks give back and get, held to the pool's rules (SPEC.md
+# III.4, `IyiScheduler.give_stack`): a thread keeps 16, the rest go to the
+# process, and a thread with none looks there before it maps one.
+#
+#   ./bin/iyi run bench/stack_pool.iyi              # every check
+#   ./bin/iyi run bench/stack_pool.iyi waves 5000   # 5000 waves of 200 tasks
+#   ./bin/iyi run bench/stack_pool.iyi overflow     # ends in a stack overflow
+#
+# bench/concurrency_exercise.sh runs it at several pool sizes, and on broken
+# copies of the runtime.
+@[Unsafe("counts stacks in raw words by their address, and writes frames through pointerof to know which bytes of a stack are its own")]
+module stack_pool
+
+def fail(message : String) : NoReturn
+  text = "FAIL: #{message}\n"
+  __iyi_write(1, text.to_unsafe.as(Void*), text.bytesize.to_u64)
+  __iyi_exit(1)
+end
+
+# What the runtime's STACKS_KEPT is, written again so a copy that keeps more
+# is held to it.
+KEPT = 16
+
+# Every stack a task of this program ran on, by its top, and how many live
+# tasks stand on each. The words are the process's own mapping's worth of
+# atomics, so a task on any worker counts without a lock.
+@[Share(owns: true)]
+class Stacks
+  SLOTS = 65536_i64
+
+  @tops : Pointer(UInt64)
+  @live : Pointer(UInt64)
+  @seen : Atomic(Int64)
+  @ran : Atomic(Int64)
+
+  def initialize
+    @tops = Pointer(UInt64).malloc(SLOTS.to_u64)
+    @live = Pointer(UInt64).malloc(SLOTS.to_u64)
+    @seen = Atomic(Int64).new(0_i64)
+    @ran = Atomic(Int64).new(0_i64)
+  end
+
+  private def word(at : Pointer(UInt64)) : Pointer(Atomic(UInt64))
+    Pointer(Atomic(UInt64)).new(at.address)
+  end
+
+  private def slot(top : UInt64) : Int64
+    index = ((top // 4096_u64) % SLOTS.to_u64).to_i64
+    while true
+      held = word(@tops + index).value.get
+      return index if held == top
+      if held == 0_u64
+        taken = word(@tops + index).value.compare_and_set(0_u64, top)
+        @seen.add(1_i64) if taken[1]
+        return index if taken[1] || taken[0] == top
+      end
+      index = (index + 1_i64) % SLOTS
+    end
+    0_i64
+  end
+
+  # The stack whose top is *top* is one fiber's until `leave`.
+  def claim(top : UInt64) : Nil
+    fail("shared: a stack was handed out while a fiber had it") if word(@live + slot(top)).value.add(1_u64) != 0_u64
+  end
+
+  # The calling task's stack, claimed.
+  def enter : UInt64
+    top = IyiScheduler.current_stack_top
+    claim(top)
+    @ran.add(1_i64)
+    top
+  end
+
+  def leave(top : UInt64) : Nil
+    word(@live + slot(top)).value.sub(1_u64)
+  end
+
+  def holds?(top : UInt64) : Bool
+    index = ((top // 4096_u64) % SLOTS.to_u64).to_i64
+    while (held = word(@tops + index).value.get) != 0_u64
+      return true if held == top
+      index = (index + 1_i64) % SLOTS
+    end
+    false
+  end
+
+  def seen : Int64
+    @seen.get
+  end
+
+  def ran : Int64
+    @ran.get
+  end
+end
+
+# Goes down until *bytes* of stack are used below *from*, writing a word of
+# each frame and reading it back on the way up.
+def descend(from : UInt64, bytes : UInt64) : UInt64
+  pad = uninitialized StaticArray(UInt64, 64)
+  here = pointerof(pad).as(Pointer(UInt64))
+  here.value = here.address
+  below = from - here.address >= bytes ? 0_u64 : descend(from, bytes)
+  fail("depth: a frame's word changed under a deeper call") if here.value != here.address
+  below + 1_u64
+end
+
+# One task: 2 KiB of its stack filled with its own number across a park.
+def stand(stacks : Stacks, number : UInt64) : Int32
+  top = stacks.enter
+  pad = uninitialized StaticArray(UInt64, 256)
+  words = pointerof(pad).as(Pointer(UInt64))
+  index = 0
+  while index < 256
+    words[index] = number &+ index.to_u64
+    index = index + 1
+  end
+  sleep(1)
+  index = 0
+  while index < 256
+    fail("shared: a parked task's stack was written by another") if words[index] != number &+ index.to_u64
+    index = index + 1
+  end
+  stacks.leave(top)
+  0
+end
+
+# *count* fibers' stacks taken and given back: how many of them *stacks* held.
+def take_and_give(stacks : Stacks, count : Int32) : Int32
+  held = 0
+  fibers = [] of IyiFiber
+  count.times do
+    fiber = IyiFiber.new
+    fiber.prepare_stack
+    held += 1 if stacks.holds?(fiber.stack_top)
+    stacks.claim(fiber.stack_top)
+    fibers << fiber
+  end
+  fibers.each do |fiber|
+    stacks.leave(fiber.stack_top)
+    fiber.release_stack
+  end
+  held
+end
+
+# A stack past a thread's own goes to a thread with none, and no stack is
+# handed out twice. Exact, on two threads one after the other.
+def handed_over : Nil
+  stacks = Stacks.new
+  take_and_give(stacks, KEPT + 24)
+  thread = IyiThread.start do
+    held = take_and_give(stacks, KEPT + 24)
+    fail("handed over: a second thread got #{held} of the 24 stacks the first had past its #{KEPT}") if held != 24
+    nil
+  end
+  thread.join
+  take_and_give(stacks, KEPT + 24)
+  puts "handed over: a second thread took the 24 stacks the first had past its #{KEPT}"
+end
+
+# Waves of tasks that end on another worker than they started on: the
+# stacks mapped stay within the most alive at once and 16 a worker.
+def waves(count : Int32) : Nil
+  stacks = Stacks.new
+  number = 0
+  while number < count
+    group do |g|
+      200.times { |n| g.spawn(unit: :new) { stand(stacks, n.to_u64 * 1000_u64) } }
+    end
+    number = number + 1
+  end
+  fail("waves: #{stacks.ran} of #{count.to_i64 * 200_i64} tasks ran") if stacks.ran != count.to_i64 * 200_i64
+  most = 200 + (IyiWorkers.count + 1) * KEPT
+  fail("waves: #{stacks.ran} tasks, 200 at once, ran on #{stacks.seen} stacks, past #{most}") if stacks.seen > most
+  puts "waves: #{stacks.ran} tasks, 200 at once, ran on #{stacks.seen} stacks, #{most} at most"
+end
+
+# 10,000 tasks parked at once, twice: the second peak runs on the first's.
+def peak : Nil
+  stacks = Stacks.new
+  first = 0_i64
+  2.times do |round|
+    gate = Channel(Int32).new
+    group do |g|
+      10000.times do
+        g.spawn(unit: :new) do
+          top = stacks.enter
+          gate.receive
+          stacks.leave(top)
+          0
+        end
+      end
+      while stacks.ran < 10000 * (round + 1)
+        sleep(1)
+      end
+      gate.close
+    end
+    first = stacks.seen if round == 0
+  end
+  fail("peak: 10000 tasks parked at once stood on #{first} stacks") if first != 10000_i64
+  most = 10000 + (IyiWorkers.count + 1) * KEPT
+  fail("peak: a second 10000 at once made it #{stacks.seen} stacks, past #{most}") if stacks.seen > most
+  puts "peak: 10000 tasks parked at once, twice, ran on the first 10000 stacks"
+end
+
+# Stacks that went round are whole: tasks go 160 KiB down, keep a list only
+# their parked stack names across collections, and panic.
+def used_again : Nil
+  stacks = Stacks.new
+  panicked = Atomic(Int64).new(0_i64)
+  round = 0
+  while round < 10
+    group do |g|
+      100.times do |n|
+        task = g.spawn(unit: :new) do
+          top = stacks.enter
+          here = 0_u64
+          descend(pointerof(here).address, 163840_u64)
+          list = [] of String
+          20.times { |k| list << "task #{n} item #{k}" }
+          sleep(1)
+          list.each_with_index do |item, k|
+            fail("used again: a parked task's list read #{item}") if item != "task #{n} item #{k}"
+          end
+          stacks.leave(top)
+          raise "as it was meant to" if n % 10 == 0
+          0
+        end
+        if n % 10 == 0
+          g.spawn(unit: :same) do
+            panicked.add(1_i64) if task.value.is_a?(Panicked)
+            0
+          end
+        end
+      end
+      IyiMark.collect
+    end
+    round = round + 1
+  end
+  fail("used again: #{panicked.get} of 100 panics were read") if panicked.get != 100_i64
+  puts "used again: 1000 tasks went 160 KiB down, kept their lists across collections, and 100 panicked"
+end
+
+# A task on a stack that went round runs off its end, 64 KiB past it: into
+# the stack mapped below, were there no guard page between.
+def overflow : Nil
+  stacks = Stacks.new
+  3.times do
+    group do |g|
+      200.times { |n| g.spawn(unit: :new) { stand(stacks, n.to_u64 * 1000_u64) } }
+    end
+  end
+  gate = Channel(Int32).new
+  divers = Atomic(Int64).new(0_i64)
+  group do |g|
+    200.times do
+      g.spawn(unit: :new) do
+        top = stacks.enter
+        gate.receive if stacks.ran < 700_i64 || !stacks.holds?(top - IyiFiber.stack_bytes) || divers.add(1_i64) != 0_i64
+        descend(top, IyiFiber.stack_bytes + 65536_u64)
+        fail("overflow: a task went 64 KiB past its stack and came back")
+        0
+      end
+    end
+  end
+end
+
+arguments = Program.args
+if arguments.size == 2 && arguments[0] == "waves"
+  waves(arguments[1].to_i)
+elsif arguments.size == 1 && arguments[0] == "overflow"
+  overflow
+else
+  handed_over
+  waves(100)
+  peak
+  used_again
+  puts "stack pool: every check held on #{IyiWorkers.count} workers"
+end

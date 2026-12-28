@@ -1,0 +1,9 @@
+module app/mixed
+
+import app/mixes::{Both, Later, Plain, asked, listed, tools_of, tools_told, which_told}
+
+puts asked(Both.new), asked(Plain.new)
+puts Both.new.worded
+puts listed(Both.new)
+puts Later.new.which, which_told
+puts tools_told, tools_of("s")

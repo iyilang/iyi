@@ -1,0 +1,29 @@
+module test/language/semantic_still_lets_an_impl_register_ijc_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Show
+    trait Showable
+      abstract def show : Int32
+    end
+
+    struct Foo
+    end
+
+    impl Showable for Foo
+      def show : Int32
+        1
+      end
+    end
+  end
+end
+
+test "still lets an impl register the trait" do
+  assert_eq "Bool", static_type(begin
+    App::Show::Foo.new.is_a?(App::Show::Showable)
+  end)
+  assert_eq true, App::Show::Foo.new.is_a?(App::Show::Showable)
+end

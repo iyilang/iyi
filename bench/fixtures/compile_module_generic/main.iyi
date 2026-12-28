@@ -1,0 +1,92 @@
+# is_a? of a generic class with subclasses, asked of a value whose type is a module the class includes.
+module Sized
+  abstract def size : Int32
+end
+
+class Shelf(T)
+  include Sized
+
+  getter items = [] of T
+
+  def size : Int32
+    items.size
+  end
+
+  def <<(x : T) : self
+    items << x
+    self
+  end
+end
+
+class Capped(T) < Shelf(T)
+end
+
+class Labelled < Shelf(String)
+end
+
+struct Other
+  include Sized
+
+  def size : Int32
+    -1
+  end
+end
+
+def kind(s : Sized) : String
+  case s
+  when Capped then "capped #{s.size}"
+  when Shelf  then "shelf #{s.size}"
+  else             "other"
+  end
+end
+
+xs = [Capped(Int32).new << 1, Other.new, Shelf(String).new << "a" << "b", Labelled.new, Capped(Char).new] of Sized
+puts xs.map { |s| s.is_a?(Shelf) }
+puts xs.map { |s| s.is_a?(Capped) }
+puts xs.map { |s| s.is_a?(Labelled) }
+puts xs.map { |s| s.is_a?(Shelf(String)) }
+puts xs.map { |s| kind(s) }
+puts xs.sum { |s| (x = s.as?(Shelf)) ? x.size : 0 }
+
+# An abstract def of a generic whose argument is a class itself.
+abstract class Rule(T)
+  abstract def pick(x : T) : String
+end
+
+class Animal
+  def self.kind : String
+    "animal"
+  end
+end
+
+class Cat < Animal
+  def self.kind : String
+    "cat"
+  end
+end
+
+class Stone
+  def self.kind : String
+    "stone"
+  end
+end
+
+class Kind < Rule(Animal.class)
+  def pick(x : Animal.class) : String
+    x.kind
+  end
+end
+
+class Plain < Rule(Stone.class)
+  def pick(x : Stone.class) : String
+    x.kind
+  end
+end
+
+class Boxed < Rule(Array(Int32).class)
+  def pick(x : Array(Int32).class) : String
+    x.new.size.to_s
+  end
+end
+
+puts Kind.new.pick(Cat), Kind.new.pick(Animal), Plain.new.pick(Stone), Boxed.new.pick(Array(Int32))

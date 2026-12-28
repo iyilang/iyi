@@ -1,0 +1,5 @@
+class Foo
+end
+
+alias Rows = Array(Foo(Int32))
+puts 1

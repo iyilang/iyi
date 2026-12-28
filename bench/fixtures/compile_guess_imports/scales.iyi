@@ -1,0 +1,15 @@
+@[Unsafe("memcmp of no bytes reads neither address")]
+module scales
+
+import numbers::{Numbers}
+
+# @rest is what memcmp's second parameter points to, of a lib this file reaches by its import and main.iyi does not.
+pub class Reading
+  def initialize(text : String)
+    @value = Numbers::LibNumber.memcmp(text.to_unsafe, out @rest, 0_u64)
+  end
+
+  def show : String
+    "#{@value} #{typeof(@rest)}"
+  end
+end

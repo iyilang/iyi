@@ -1,0 +1,11 @@
+# A macro parameter with an external name is passed by that name and read by its own.
+macro scaled(value, *, by factor = 10, plus offset = 0)
+  {{ value }} * {{ factor }} + {{ offset }}
+end
+
+macro rest(from first, **others)
+  puts {{ first }}, {{ others.keys.map(&.stringify).join(",") }}
+end
+
+puts scaled(2), scaled(2, by: 3), scaled(2, plus: 1, by: 4)
+rest(from: 1, by: 2, first: 3)

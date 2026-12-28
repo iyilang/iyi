@@ -11,7 +11,7 @@ entry:
 mid:
   ret i64 0
 yes:
-  br label %mid
+  ret i64 1
 no:
   ret i64 2
 }

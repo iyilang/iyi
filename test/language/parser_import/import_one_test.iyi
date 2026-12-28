@@ -1,0 +1,7 @@
+module test/language/parser_import/import_one_test
+
+import app/greeter::{polite}
+
+test "parses a selective import of polite" do
+  assert_eq 7, polite
+end

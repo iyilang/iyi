@@ -1,0 +1,113 @@
+# An alias of a generic instance where a type names its parents, and overloads whose parameters are compared through aliases.
+module Source(T)
+  abstract def item : T
+
+  def twice : Array(T)
+    [item, item]
+  end
+end
+
+module Tagged(N)
+  def tag : Int32
+    N
+  end
+end
+
+class Base(T)
+  @held : T
+
+  def initialize(@held : T)
+  end
+
+  def held : T
+    @held
+  end
+end
+
+module Names
+  alias Ints = Source(Int32)
+  alias Kept = Base(String)
+
+  class Reader
+    include Ints
+
+    def item : Int32
+      7
+    end
+  end
+end
+
+alias Texts = Source(String)
+
+class Words < Names::Kept
+  include Texts
+
+  def item : String
+    held + "!"
+  end
+end
+
+class Named
+  extend Tagged(9)
+end
+
+puts Names::Reader.new.twice, Words.new("w").twice, Words.new("held").held, Named.tag
+puts Words.new("a").is_a?(Base(String)), Words.new("a").is_a?(Source(String))
+
+module Sizes
+  FOUR = 1 + 3
+end
+
+struct Row(*T)
+end
+
+module Kind(T)
+end
+
+class Both
+  include Kind(Int32)
+  include Kind(String)
+end
+
+alias Three = StaticArray(Int32, 3)
+alias Four = StaticArray(Int32, Sizes::FOUR)
+alias Two = Row(Int32, Int32)
+alias Many = Row(Int32, String, Int32)
+alias IntsClass = Array(Int32).class
+alias TextKind = Kind(String)
+
+def which(x : Three) : String
+  "three"
+end
+
+def which(x : Four) : String
+  "four"
+end
+
+def which(x : Two) : String
+  "two"
+end
+
+def which(x : Many) : String
+  "many"
+end
+
+def which(x : IntsClass) : String
+  "ints"
+end
+
+def which(x : Class) : String
+  "class"
+end
+
+def which(x : TextKind) : String
+  "text kind"
+end
+
+def which(x : Both) : String
+  "both"
+end
+
+puts which(StaticArray(Int32, 3).new), which(StaticArray(Int32, 4).new)
+puts which(Row(Int32, Int32).new), which(Row(Int32, String, Int32).new)
+puts which(Array(Int32)), which(Array(String)), which(Both.new)

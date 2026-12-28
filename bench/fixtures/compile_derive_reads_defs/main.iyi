@@ -1,0 +1,72 @@
+# A derive macro's own `{% if %}` reads the defs the derive wrote above it, and not the ones below.
+macro model(declaration)
+  def self.early : Int32
+    1
+  end
+
+  \{% if @type.class.methods.any? { |m| m.name == "early" } %}
+    def self.a : String
+      "early seen"
+    end
+  \{% else %}
+    def self.a : String
+      "early missing"
+    end
+  \{% end %}
+
+  \{% if @type.class.methods.any? { |m| m.name == "late" } %}
+    def self.b : String
+      "late seen"
+    end
+  \{% else %}
+    def self.b : String
+      "late missing"
+    end
+  \{% end %}
+
+  def self.late : Int32
+    2
+  end
+end
+
+class Tag
+  property name : String = "x"
+
+  derive model
+end
+
+puts Tag.a, Tag.b
+
+macro fields(declaration)
+  def self.load(records : Array(self), name : String) : String?
+    return nil if records.empty?
+    records[0].link(records, name)
+  end
+
+  \{% if @type.has_method?("nope") %}
+    def nope2 : Int32
+      1
+    end
+  \{% end %}
+
+  \{% unless @type.methods.any? { |m| m.name == "link" } %}
+    def link(records : Array(self), name : String) : String?
+      "no association " + name
+    end
+  \{% end %}
+
+  def after : Int32
+    \{% for m in @type.methods.select { |m| m.name.starts_with?("before__") } %}
+      \{{ m.name.id }}
+    \{% end %}
+    3
+  end
+end
+
+class Note
+  property name : String = "x"
+
+  derive fields
+end
+
+puts Note.load([Note.new], "a").inspect, Note.new.after

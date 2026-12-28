@@ -1,0 +1,46 @@
+# Implementations that take more than the abstract def's parameter: an instance's generic, a subclass's generic parent, an
+# ancestor, a tuple of ancestors, and a class's `Object`.
+class Shelf(T)
+end
+
+class IntShelf < Shelf(Int32)
+end
+
+class Item
+end
+
+class Book < Item
+end
+
+abstract class Sink
+  abstract def shelf(value : Shelf(Int32)) : String
+  abstract def ints(value : IntShelf) : String
+  abstract def items(value : Array(Book)) : String
+  abstract def pair(value : Tuple(Book, Int32)) : String
+  abstract def kind(value : Book.class) : String
+end
+
+class Wide < Sink
+  def shelf(value : Shelf) : String
+    "shelf"
+  end
+
+  def ints(value : Shelf) : String
+    "ints"
+  end
+
+  def items(value : Object) : String
+    "items"
+  end
+
+  def pair(value : Tuple(Item, Int32)) : String
+    "pair"
+  end
+
+  def kind(value : Object) : String
+    "kind"
+  end
+end
+
+wide = Wide.new
+puts wide.shelf(Shelf(Int32).new), wide.ints(IntShelf.new), wide.items([Book.new]), wide.pair({Book.new, 1}), wide.kind(Book)

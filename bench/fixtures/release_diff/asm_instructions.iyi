@@ -1,0 +1,318 @@
+# The instructions a program writes an `asm` for, each with an answer known from elsewhere: the clock runs forward, the
+# counts and the checksums are arithmetic, and the AES, SHA and carry-less products are published examples (Intel's
+# AES-NI and PCLMULQDQ papers). bench/native_asm_exercise.sh holds the bytes of every other form; aarch64's AES and SHA
+# are there alone, because the hosted compiler refuses them for the processor it takes unasked.
+@[Unsafe("the program holds inline asm")]
+module asm_instructions
+
+import std/int
+import std/static_array
+
+def show(name : String, value : UInt64) : Nil
+  puts "#{name} #{value}"
+end
+
+{% if flag?(:x86_64) %}
+  # Whether bit `bit` of ebx (0), ecx (1) or edx (2) is set in the leaf: what a processor, or a virtual one, may lack.
+  def has?(leaf : UInt32, register : Int32, bit : Int32) : Bool
+    a = 0_u32
+    b = 0_u32
+    c = 0_u32
+    d = 0_u32
+    asm("cpuid" : "={eax}"(a), "={ebx}"(b), "={ecx}"(c), "={edx}"(d) : "{eax}"(leaf), "{ecx}"(0_u32))
+    word = register == 0 ? b : (register == 1 ? c : d)
+    return true if (word >> bit) & 1_u32 == 1_u32
+    puts "leaf #{leaf} register #{register} bit #{bit}: not on this processor"
+    false
+  end
+
+  def clock : UInt64
+    low = 0_u32
+    high = 0_u32
+    asm("rdtsc" : "={eax}"(low), "={edx}"(high) ::: "volatile")
+    (high.to_u64 << 32) | low.to_u64
+  end
+
+  def ordered_clock : UInt64
+    low = 0_u32
+    high = 0_u32
+    core = 0_u32
+    asm("lfence\nrdtscp\nlfence" : "={eax}"(low), "={edx}"(high), "={ecx}"(core) ::: "volatile")
+    core < 1000000_u32 ? (high.to_u64 << 32) | low.to_u64 : 0_u64
+  end
+
+  def popcount(x : UInt64) : UInt64
+    n = 0_u64
+    asm("popcntq $1, $0" : "=r"(n) : "r"(x) : "cc")
+    n
+  end
+
+  def leading(x : UInt64) : UInt64
+    n = 0_u64
+    asm("lzcntq $1, $0" : "=r"(n) : "r"(x) : "cc")
+    n
+  end
+
+  def trailing(x : UInt32) : UInt32
+    n = 0_u32
+    asm("tzcntl $1, $0" : "=r"(n) : "r"(x) : "cc")
+    n
+  end
+
+  def swapped(x : UInt64) : UInt64
+    asm("bswapq $0" : "=r"(x) : "0"(x))
+    x
+  end
+
+  def swapped_half(x : UInt32) : UInt32
+    asm("bswap $0" : "=r"(x) : "0"(x))
+    x
+  end
+
+  def product(a : UInt64, b : UInt64) : UInt64
+    high = 0_u64
+    low = 0_u64
+    asm("mulq $3" : "={rdx}"(high), "={rax}"(low) : "{rax}"(a), "r"(b) : "cc")
+    high ^ low
+  end
+
+  # The largest leaf and the maker's name, summed, out of the one instruction that writes four registers.
+  def vendor_twice : Bool
+    same = true
+    first = 0_u32
+    2.times do |turn|
+      a = 0_u32
+      b = 0_u32
+      c = 0_u32
+      d = 0_u32
+      asm("cpuid" : "={eax}"(a), "={ebx}"(b), "={ecx}"(c), "={edx}"(d) : "{eax}"(0_u32), "{ecx}"(0_u32) :: "volatile")
+      sum = a ^ b ^ c ^ d
+      same = false if turn == 1 && sum != first
+      first = sum
+    end
+    same
+  end
+
+  def saved_state : UInt32
+    low = 0_u32
+    asm("xorl %ecx, %ecx\nxgetbv" : "={eax}"(low) :: "ecx", "edx" : "volatile")
+    low & 1_u32
+  end
+
+  def crc(text : String) : UInt32
+    crc = 0xffffffff_u32
+    k = 0
+    while k < text.bytesize
+      asm("crc32b $1, $0" : "=r"(crc) : "r"(text.byte_at(k)), "0"(crc))
+      k += 1
+    end
+    crc ^ 0xffffffff_u32
+  end
+
+  def crc_wide(x : UInt64) : UInt64
+    crc = 0_u64
+    asm("crc32q $1, $0\ncrc32l ${1:k}, ${0:k}\ncrc32w ${1:w}, ${0:k}" : "=&r"(crc) : "r"(x), "0"(crc))
+    crc
+  end
+
+  # The locked forms, on one word.
+  def locked : UInt64
+    cell = 5_u64
+    old = 0_u64
+    seen = 0_u64
+    p = pointerof(cell)
+    asm("lock addq $$3, ($0)\nlock; incq ($0)\nlock orl $$16, ($0)" :: "r"(p) : "memory", "cc" : "volatile")
+    asm("lock xaddq $0, ($1)" : "=r"(old) : "r"(p), "0"(100_u64) : "memory", "cc" : "volatile")
+    asm("lock cmpxchgq $2, ($1)" : "={rax}"(seen) : "r"(p), "r"(7_u64), "{rax}"(125_u64) : "memory", "cc" : "volatile")
+    asm("lock btsq $$40, ($0)\nmfence\nsfence\npause" :: "r"(p) : "memory", "cc" : "volatile")
+    asm("xchgq $0, ($1)" : "=r"(seen) : "r"(p), "0"(seen) : "memory" : "volatile")
+    cell &* 1000000_u64 &+ old &* 1000_u64 &+ (seen & 1023_u64)
+  end
+
+  def flag_of(a : Int64, b : Int64) : UInt8
+    below = 0_u8
+    asm("cmpq $2, $1\nsetl $0" : "=r"(below) : "r"(a), "r"(b) : "cc")
+    below
+  end
+
+  def words(low : UInt64, high : UInt64) : StaticArray(UInt64, 2)
+    pair = StaticArray(UInt64, 2).new(0_u64)
+    pair[0] = low
+    pair[1] = high
+    pair
+  end
+
+  puts clock < clock
+  if has?(0x80000001_u32, 2, 27)
+    start = ordered_clock
+    puts start < ordered_clock
+  end
+  show("popcnt", popcount(0xf0f0f0f0f0f0f0f1_u64)) if has?(1_u32, 1, 23)
+  if has?(0x80000001_u32, 1, 5) && has?(7_u32, 0, 3)
+    show("lzcnt", leading(0x0000100000000000_u64))
+    show("tzcnt", trailing(0x00800000_u32).to_u64)
+  end
+  show("bswap", swapped(0x0102030405060708_u64))
+  show("bswapl", swapped_half(0x01020304_u32).to_u64)
+  show("mul", product(0xffffffffffffffff_u64, 0x123456789abcdef1_u64))
+  puts vendor_twice
+  show("xgetbv", saved_state.to_u64) if has?(1_u32, 1, 27)
+  if has?(1_u32, 1, 20)
+    show("crc32", crc("123456789").to_u64)
+    show("crc32q", crc_wide(0x0123456789abcdef_u64))
+  end
+  show("lock", locked)
+  puts flag_of(-5_i64, 3_i64)
+  puts flag_of(5_i64, 3_i64)
+
+  # AES: one round each way, the last rounds, a key turned round and a step of the key schedule.
+  state = words(0x63746f725d53475d_u64, 0x7b5b546573745665_u64)
+  key = words(0x5b477565726f6e5d_u64, 0x4869285368617929_u64)
+  result = words(0_u64, 0_u64)
+  if has?(1_u32, 1, 25)
+    ["aesenc", "aesenclast", "aesdec", "aesdeclast"].each_with_index do |name, k|
+      a = pointerof(state)
+      b = pointerof(key)
+      c = pointerof(result)
+      if k == 0
+        asm("movdqu ($0), %xmm1\nmovdqu ($1), %xmm2\naesenc %xmm2, %xmm1\nmovdqu %xmm1, ($2)" :: "r"(a), "r"(b), "r"(c) : "xmm1", "xmm2", "memory" : "volatile")
+      elsif k == 1
+        asm("movdqu ($0), %xmm1\nmovdqu ($1), %xmm2\naesenclast %xmm2, %xmm1\nmovdqu %xmm1, ($2)" :: "r"(a), "r"(b), "r"(c) : "xmm1", "xmm2", "memory" : "volatile")
+      elsif k == 2
+        asm("movdqu ($0), %xmm11\nmovdqu ($1), %xmm2\naesdec %xmm2, %xmm11\nmovdqu %xmm11, ($2)" :: "r"(a), "r"(b), "r"(c) : "xmm11", "xmm2", "memory" : "volatile")
+      else
+        asm("movdqu ($0), %xmm1\nmovdqu ($1), %xmm12\naesdeclast %xmm12, %xmm1\nmovdqu %xmm1, ($2)" :: "r"(a), "r"(b), "r"(c) : "xmm1", "xmm12", "memory" : "volatile")
+      end
+      show(name, result[0])
+      show(name, result[1])
+    end
+    asm("movdqu ($0), %xmm3\naesimc %xmm3, %xmm4\naeskeygenassist $$1, %xmm3, %xmm5\npxor %xmm5, %xmm4\nmovdqu %xmm4, ($1)" :: "r"(pointerof(key)), "r"(pointerof(result)) : "xmm3", "xmm4", "xmm5", "memory" : "volatile")
+    show("aeskey", result[0])
+    show("aeskey", result[1])
+  end
+
+  # Carry-less products of the low and of the high halves.
+  if has?(1_u32, 1, 1)
+    asm("movdqu ($0), %xmm3\nmovdqu ($1), %xmm4\nmovdqa %xmm3, %xmm5\npclmulqdq $$0, %xmm4, %xmm3\npclmulhqhqdq %xmm4, %xmm5\npxor %xmm5, %xmm3\nmovdqu %xmm3, ($2)" :: "r"(pointerof(state)), "r"(pointerof(key)), "r"(pointerof(result)) : "xmm3", "xmm4", "xmm5", "memory" : "volatile")
+    show("pclmul", result[0])
+    show("pclmul", result[1])
+  end
+
+  # SHA-256: two rounds and the two schedule steps, SHA-1: four rounds.
+  if has?(7_u32, 0, 29)
+    asm("movdqu ($0), %xmm1\nmovdqu ($1), %xmm0\nmovdqa %xmm0, %xmm2\nsha256rnds2 %xmm1, %xmm2\nsha256msg1 %xmm1, %xmm2\nsha256msg2 %xmm0, %xmm2\nsha1rnds4 $$2, %xmm1, %xmm2\nsha1nexte %xmm0, %xmm2\nmovdqu %xmm2, ($2)" :: "r"(pointerof(state)), "r"(pointerof(key)), "r"(pointerof(result)) : "xmm0", "xmm1", "xmm2", "memory" : "volatile")
+    show("sha", result[0])
+    show("sha", result[1])
+  end
+
+  # Eight numbers at once.
+  if has?(7_u32, 0, 5) && has?(1_u32, 1, 27)
+    wide = StaticArray(Int32, 8).new(0)
+    8.times { |k| wide[k] = k * 11 }
+    sum = 0
+    asm("vmovdqu ($1), %ymm6\nvpaddd %ymm6, %ymm6, %ymm6\nvextracti128 $$1, %ymm6, %xmm7\nvpaddd %xmm7, %xmm6, %xmm6\nvphaddd %xmm6, %xmm6, %xmm6\nvphaddd %xmm6, %xmm6, %xmm6\nvmovd %xmm6, $0\nvzeroupper" : "=r"(sum) : "r"(pointerof(wide)) : "xmm6", "xmm7", "memory" : "volatile")
+    puts sum
+  end
+  root = 0.0
+  asm("sqrtsd $1, $0" : "=x"(root) : "x"(2.25))
+  puts root
+  bits = 0_u64
+  asm("movq $1, $0" : "=r"(bits) : "x"(1.5))
+  show("movq", bits)
+  total = 0_i64
+  asm("xorl %ecx, %ecx\nagain: addq %rcx, $0\nincq %rcx\ncmpq $1, %rcx\njne again" : "=&r"(total) : "i"(101), "0"(total) : "rcx", "cc" : "volatile")
+  puts total
+{% else %}
+  def clock : UInt64
+    now = 0_u64
+    asm("isb\nmrs $0, cntvct_el0" : "=r"(now) ::: "volatile")
+    now
+  end
+
+  def frequency : UInt64
+    hertz = 0_u64
+    asm("mrs $0, cntfrq_el0" : "=r"(hertz))
+    hertz
+  end
+
+  def leading(x : UInt64) : UInt64
+    n = 0_u64
+    asm("clz $0, $1" : "=r"(n) : "r"(x))
+    n
+  end
+
+  def leading_half(x : UInt32) : UInt32
+    n = 0_u32
+    asm("clz ${0:w}, ${1:w}" : "=r"(n) : "r"(x))
+    n
+  end
+
+  def trailing(x : UInt64) : UInt64
+    n = 0_u64
+    asm("rbit $0, $1\nclz $0, $0" : "=r"(n) : "r"(x))
+    n
+  end
+
+  def swapped(x : UInt64) : UInt64
+    asm("rev $0, $0" : "=r"(x) : "0"(x))
+    x
+  end
+
+  def product(a : UInt64, b : UInt64) : UInt64
+    high = 0_u64
+    low = 0_u64
+    asm("umulh $0, $2, $3\nmul $1, $2, $3" : "=&r"(high), "=&r"(low) : "r"(a), "r"(b))
+    high ^ low
+  end
+
+  # A word added to under the exclusive monitor, with the acquiring and releasing forms.
+  def exclusive(p : Pointer(UInt64), by : UInt64) : UInt64
+    old = 0_u64
+    asm("1: ldxr $0, [$1]\nadd x9, $0, $2\nstxr w10, x9, [$1]\ncbnz w10, 1b" : "=&r"(old) : "r"(p), "r"(by) : "x9", "x10", "memory" : "volatile")
+    asm("again:\nldaxr x9, [$1]\nadd x9, x9, $2\nstlxr w10, x9, [$1]\ncbnz w10, again\nmov $0, x9" : "=&r"(old) : "r"(p), "r"(by) : "x9", "x10", "memory" : "volatile")
+    old
+  end
+
+  def flag_of(a : Int64, b : Int64) : UInt8
+    below = 0_u8
+    asm("cmp $1, $2\ncset ${0:w}, lt" : "=r"(below) : "r"(a), "r"(b) : "cc")
+    below
+  end
+
+  def popcount(x : UInt64) : UInt64
+    n = 0_u64
+    asm("fmov d1, $1\ncnt v1.8b, v1.8b\naddv b1, v1.8b\nfmov ${0:w}, s1" : "=r"(n) : "r"(x) : "v1")
+    n & 255_u64
+  end
+
+  start = clock
+  k = 0
+  while k < 1000
+    asm("yield\nnop" :::: "volatile")
+    k += 1
+  end
+  puts start <= clock
+  puts frequency > 1000000_u64
+  show("clz", leading(0x0000100000000000_u64))
+  show("clzw", leading_half(0x00100000_u32).to_u64)
+  show("ctz", trailing(0x00800000_u64))
+  show("rev", swapped(0x0102030405060708_u64))
+  show("mul", product(0xffffffffffffffff_u64, 0x123456789abcdef1_u64))
+  cell = 5_u64
+  show("ldxr", exclusive(pointerof(cell), 7_u64))
+  asm("dmb ish\ndsb ish\nisb\ndmb ishld\nprfm pldl1keep, [$0]" :: "r"(pointerof(cell)) : "memory" : "volatile")
+  show("cell", cell)
+  puts flag_of(-5_i64, 3_i64)
+  puts flag_of(5_i64, 3_i64)
+  show("cnt", popcount(0xf0f0f0f0f0f0f0f1_u64))
+
+  root = 0.0
+  asm("fsqrt ${0:d}, ${1:d}" : "=w"(root) : "w"(2.25))
+  puts root
+  bits = 0_u64
+  asm("fmov $0, ${1:d}" : "=r"(bits) : "w"(1.5))
+  show("fmov", bits)
+  total = 0_i64
+  asm("mov x9, #0\n1: add $0, $0, x9\nadd x9, x9, #1\ncmp x9, #$1\nb.ne 1b" : "=&r"(total) : "i"(101), "0"(total) : "x9", "cc" : "volatile")
+  puts total
+{% end %}

@@ -1,0 +1,15 @@
+# A name nothing has, where no argument makes the compiler read it: an array's type for an argument that is no array.
+class Shelf(T)
+  def put(item : Array(T) | Array(Striing) | T = 1) : Int32
+    1
+  end
+end
+
+def pair(value : {Int32, Striing} | Int32, *, more : Array(Striing) | Nil = nil) : Int32
+  1
+end
+
+puts Shelf(Int32).new.put
+puts Shelf(Int32).new.put(2)
+puts pair(1)
+puts pair(1, more: nil)

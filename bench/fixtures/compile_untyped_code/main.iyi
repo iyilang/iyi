@@ -20,7 +20,6 @@ def loops(k : Int32) : Nil
       puts w
     end
     puts w.@bytesize
-    w.@bytesize
   end
   puts "loops"
 end

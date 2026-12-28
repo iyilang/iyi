@@ -8,6 +8,9 @@ def asked(k : Int32) : Nil
   if k > 0 && (w.is_a?(String))
     puts sizeof(typeof(w))
   end
+  if k > 1 && (w.is_a?(String))
+    w.@bytesize
+  end
   puts "asked"
 end
 

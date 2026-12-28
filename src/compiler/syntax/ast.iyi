@@ -5322,6 +5322,9 @@ end
 
 pub class Include < ASTNode
   property name : ASTNode
+  # Read from the artifact of the module *name* is in, of a type of another module: that type's own text says where its
+  # includes stand.
+  property noted : Bool = false
 
   def initialize(@name : ASTNode)
   end

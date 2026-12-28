@@ -5,7 +5,7 @@ module compiler/artifact/declarations
 
 import compiler/artifact/iyimod::{Artifact, ClassVarDecl, IyiMod, Signature, SourcePosition, TypeDecl}
 import compiler/foundation/location::{Location, LocMark}
-import compiler/syntax/ast::{Annotation, ASTNode, Call, Def, ExceptionHandler, Expressions, ImplDef, Nop, ProcLiteral, VisibilityModifier}
+import compiler/syntax/ast::{Annotation, ASTNode, Call, ClassDef, Def, ExceptionHandler, Expressions, ImplDef, Include, ModuleDef, Nop, ProcLiteral, VisibilityModifier}
 import compiler/syntax/visitor::{Visitor}
 import std/text
 
@@ -204,6 +204,27 @@ pub class HeaderMarker < Visitor
   def visit(node : Annotation) : Bool
     @primitive = true if node.path.names.last == "Primitive"
     false
+  end
+
+  def visit(node : ClassDef) : Bool
+    note_includes(node.body) if node.name.global
+    @primitive = false
+    true
+  end
+
+  def visit(node : ModuleDef) : Bool
+    note_includes(node.body) if node.name.global
+    @primitive = false
+    true
+  end
+
+  # An artifact holds a type of another module, by its absolute name, for what it has of this one.
+  private def note_includes(body : ASTNode) : Nil
+    if body.is_a?(Expressions)
+      body.expressions.each { |item| note_includes(item) }
+    elsif body.is_a?(Include)
+      body.noted = true
+    end
   end
 
   def visit(node : ASTNode) : Bool

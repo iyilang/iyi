@@ -4,6 +4,21 @@
 
 ### Changed
 
+- **A `defer` reads what a macro wrote from within a block, in the self-hosted
+  compiler.** With `macro put(name, value); {{name}} = {{value}}; end`, an `x`
+  that `list.each { |e| put x, "s" }` had made a string was read as the number
+  it had been, which printed an address or ended the program.
+- **A closure's local is its own though a constant's value has one of the same
+  name, in the self-hosted compiler.** With `K = begin; n = 1; n + 1; end` in the
+  file, the `n` of every kept block and proc of its text was one variable, and
+  a proc that called another read what that one had left. The same went for the
+  locals of the value a class or an instance variable begins with, and for one
+  set in a `typeof`.
+- **A `next` or a `break` out of the scope of a `defer` takes along what its
+  cleanup writes, in the self-hosted compiler.** `[1, 2, 3].each { |i| if i ==
+  3; defer err = "late"; next; end; err = nil }; puts err.inspect` printed nil,
+  and a string written where a number stood was printed as a number. The hosted
+  compiler still does.
 - **A build without a flag optimizes.** The self-hosted compiler now runs
   the cheap passes there too: locals leave memory, constants fold, and what
   nothing reads goes. Over 48 programs that is 26% fewer instructions on

@@ -1431,6 +1431,22 @@ constant_cycle_port() {
     fi
   done
 }
+# What a macro writes from within a block reaches the `defer` around it.
+macro_block_writes_port() {
+  prelude_port macro_block_writes "$REPO/bench/fixtures/compile_macro_block_writes" main.iyi
+}
+# The locals of a constant's value, of the one a class or an instance variable begins with and of a `typeof` are no variables the
+# program's closures share. The shipped compiler stops at the fixture's `K`, so the port is held to the written answer.
+initializer_locals_port() {
+  cp "$REPO/bench/fixtures/compile_initializer_locals/main.txt" "$WORK/out_cr_initializer_locals.txt"
+  prelude_port initializer_locals "$REPO/bench/fixtures/compile_initializer_locals" main.iyi
+}
+# What a cleanup wrote is there where a `next` or a `break` left its scope. The shipped compiler reads the local as the scope had
+# left it, so the port is held to the written answer.
+defer_jumps_port() {
+  cp "$REPO/bench/fixtures/compile_defer_jumps/main.txt" "$WORK/out_cr_defer_jumps.txt"
+  prelude_port defer_jumps "$REPO/bench/fixtures/compile_defer_jumps" main.iyi
+}
 # What a turn of a `while` leaves in a local first bound in it is there in the next turn. The shipped compiler types a read of
 # it without that and reads the wrong memory, so the port is held to what it answers with each local declared before its loop,
 # and where the local is another one by the text, or a `next` leaves the turn, to the written answer.
@@ -2876,6 +2892,27 @@ if nil_answer_apart_port; then
   echo "  compile_nil_answer/hosted_apart: the port answers nil where the shipped build takes what the def ends in"
 else
   echo "  FAIL: compile_nil_answer/hosted_apart: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_block_writes "$REPO/bench/fixtures/compile_macro_block_writes" main.iyi && macro_block_writes_port; then
+  echo "  compile_macro_block_writes: identical stdout ($(tr -d '\r' < "$WORK/out_iyi_macro_block_writes.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_block_writes: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if initializer_locals_port; then
+  echo "  compile_initializer_locals: each value its own ($(tr -d '\r' < "$WORK/out_iyi_initializer_locals.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_initializer_locals: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if defer_jumps_port; then
+  echo "  compile_defer_jumps: what the cleanup wrote ($(tr -d '\r' < "$WORK/out_iyi_defer_jumps.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_defer_jumps: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7751,6 +7788,56 @@ mutate_compiler_source "a block a list keeps is held to be gone" \
   '    @kept = true if it?(node) || node.is_a?(Primitive)' \
   '    @kept = true if it?(node)' \
   -- check_port_fn passing_blocks_port
+mutate_compiler_source "what a macro writes in a block is lost to the defer around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # What a macro wrote.\n    if node.is_a?(Call) && (expanded = node.as(Call).expanded)\n' \
+  $'    # What a macro wrote.\n    if node.is_a?(Call) && (expanded = node.as(Call).expanded) && false\n' \
+  -- check_port_fn macro_block_writes_port
+mutate_compiler_source "the locals of a constant's value are the program's" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  $'    return false if walk_initializer?(node.target, node.value)\n    node.value.accept(self)\n' \
+  $'    node.value.accept(self)\n' \
+  -- check_port_fn initializer_locals_port
+mutate_compiler_source "the locals of the value a class or an instance variable begins with are the program's" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  $'      return !walk_initializer?(var_node, initial)\n' \
+  $'      return true\n' \
+  -- check_port_fn initializer_locals_port
+mutate_compiler_source "a local a typeof sets is the program's" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  $'    elsif @in_typeof\n' \
+  $'    elsif @in_typeof && false\n' \
+  -- check_port_fn initializer_locals_port
+mutate_compiler_source "a next or a break leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'          leave_through_cleanup(states[i], writes, after_cleanup, swap)\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "a break out of a block leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if exits = @jump_block_exits\n      lists << exits\n    end\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "a next out of a block leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    lists = [@block_next_states]\n' \
+  $'    lists = [[] of LocalTable]\n' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "a break out of a loop leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    lists << @while_break_vars.last unless @while_break_vars.empty?\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "a next out of a loop leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    lists << @while_next_vars.last unless @while_next_vars.empty?\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "what a block of the cleanup wrote is lost where a next leaves" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      state[name] = @program.type_merge(state[name]? || @program.nil_type, type)\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
 mutate_compiler_source "a turn of a while forgets what the one before left in a local first bound in it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          if kept_for_next_turn?(node, name, end_t, turns_mark, break_vars_list)' \

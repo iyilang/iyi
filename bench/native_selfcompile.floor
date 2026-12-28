@@ -6,10 +6,6 @@
 # importing std/regex, and 0.22.0 refuses it too (its String#gsub and #split are std/regex's).
 # src/compiler/native/wasm/code.iyi and generate.iyi stand at declarations: alone, the first shifts a UInt64 without std/int and the second
 # names File.basename without std/file, and 0.22.0 refuses both with the same words.
-# src/compiler/artifact/written.iyi and semantic/abstract_def_checker.iyi, definition_typing.iyi, instance_vars.iyi and type_nodes.iyi stand at
-# declarations since 0.23.0, verify before: alone, they see only TypeNodeHost itself, whose methods all raise, so `type` in measured_argument
-# never gets a value, and the port refuses `!type.devirtualize.class?`, a call on a value that never comes, where 0.22.0 builds that code,
-# which never runs. With main_visitor.iyi beside them, as in the compiler, they reach verify.
 src/compiler/artifact/collect.iyi verify
 src/compiler/artifact/declarations.iyi verify
 src/compiler/artifact/iyimod.iyi verify
@@ -17,7 +13,7 @@ src/compiler/artifact/shelf.iyi verify
 src/compiler/artifact/travel.iyi verify
 src/compiler/artifact/travelling_text.iyi verify
 src/compiler/artifact/write.iyi verify
-src/compiler/artifact/written.iyi declarations
+src/compiler/artifact/written.iyi verify
 src/compiler/backend/backend.iyi verify
 src/compiler/backend/llvm/emit.iyi parse
 src/compiler/backend/llvm/import.iyi declarations
@@ -333,7 +329,7 @@ src/compiler/platform/cpu_names.iyi verify
 src/compiler/platform/flags.iyi verify
 src/compiler/platform/linker.iyi verify
 src/compiler/platform/target.iyi verify
-src/compiler/semantic/abstract_def_checker.iyi declarations
+src/compiler/semantic/abstract_def_checker.iyi verify
 src/compiler/semantic/arrival_hints.iyi verify
 src/compiler/semantic/call.iyi verify
 src/compiler/semantic/call_error.iyi verify
@@ -345,14 +341,14 @@ src/compiler/semantic/closures.iyi verify
 src/compiler/semantic/constant_cycles.iyi verify
 src/compiler/semantic/cover.iyi verify
 src/compiler/semantic/default_arguments.iyi verify
-src/compiler/semantic/definition_typing.iyi declarations
+src/compiler/semantic/definition_typing.iyi verify
 src/compiler/semantic/deprecations.iyi verify
 src/compiler/semantic/error_hints.iyi verify
 src/compiler/semantic/error_report.iyi verify
 src/compiler/semantic/error_sites.iyi verify
 src/compiler/semantic/exhaustiveness.iyi verify
 src/compiler/semantic/inline_macros.iyi verify
-src/compiler/semantic/instance_vars.iyi declarations
+src/compiler/semantic/instance_vars.iyi verify
 src/compiler/semantic/late_instances.iyi verify
 src/compiler/semantic/lib_call.iyi verify
 src/compiler/semantic/lib_checks.iyi verify
@@ -380,7 +376,7 @@ src/compiler/semantic/std_hints.iyi verify
 src/compiler/semantic/thread_locals.iyi verify
 src/compiler/semantic/top_level.iyi verify
 src/compiler/semantic/type_node_host.iyi verify
-src/compiler/semantic/type_nodes.iyi declarations
+src/compiler/semantic/type_nodes.iyi verify
 src/compiler/semantic/typed.iyi verify
 src/compiler/semantic/unsafe_check.iyi verify
 src/compiler/stage1.iyi verify

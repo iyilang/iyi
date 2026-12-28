@@ -4461,7 +4461,7 @@ pub class Def < ASTNode
   property calls_previous_def : Bool = false
   property uses_block_arg : Bool = false
   property macro_yields : Bool = false
-  # The body CallMatch.yields? walked last and what it found there. A clone does not carry them.
+  # The body DeclarationOrder.yields? walked last and what it found there. A clone does not carry them.
   property yields_walked : ASTNode? = nil
   property yields_found : Bool = false
   # Its lists say whether they are plain (Expressions#plain).

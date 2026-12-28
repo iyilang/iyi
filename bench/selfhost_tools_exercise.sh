@@ -322,7 +322,8 @@ prove_mutation "fix writes a conversion no module gives" "$INTEGERS" \
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix converts the last name of an expression" "$INTEGERS" \
-  'converted_bare?(operand, text) ? text : "(#{text})"' 'text' \
+  '    converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", type)' \
+  '    converted = integer_converted(operand, text, type)' \
   -- asks_integers || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

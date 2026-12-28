@@ -31,6 +31,7 @@ pub class LateInstances
   @@relevant = Set(String).new
   @@discovering = false
   @@harvest = [] of String
+  @@typed_again = [] of String
   @@missed = [] of String
   # What the run now typing has met (begin_run): the clock (SemanticProgram#type_clock) at its first call on each
   # generic class, by name; how many such calls it typed or took typed; that count where the root being typed (a
@@ -49,6 +50,7 @@ pub class LateInstances
   # A compilation starts with nothing.
   def self.reset : Nil
     @@seed = [] of String
+    @@typed_again = [] of String
     @@relevant = Set(String).new
     @@discovering = false
     @@harvest = [] of String
@@ -66,6 +68,33 @@ pub class LateInstances
     @@deferred = nil
     @@harvested = false
     @@late = false
+    nil
+  end
+
+  # Whether what the run put off may be cured by typing again, in this run, the defs that met such a call: an instance was made
+  # after one (harvest), and hosted's lookup misses none.
+  def self.local? : Bool
+    !@@discovering && @@seed.empty? && !@@deferred.nil? && @@late && @@missed.empty?
+  end
+
+  # What the run noted is noted again, by the defs typed again. The instances made so far are there for every call; their
+  # names are kept for a run from source, which is what follows when this one is refused (Compiler#compile).
+  def self.begin_again : Nil
+    @@typed_again = @@harvest
+    @@harvest = [] of String
+    begin_run
+  end
+
+  # Whether the run typed defs again (begin_again): what it refuses then is no answer.
+  def self.typed_again? : Bool
+    !@@typed_again.empty?
+  end
+
+  # A run from source follows one whose defs were typed again (begin_again), with the instances that one found made first.
+  def self.restart : Nil
+    seed = @@typed_again
+    reset
+    @@seed = seed
     nil
   end
 

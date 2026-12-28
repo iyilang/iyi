@@ -1,0 +1,45 @@
+# The constant SHOW holds a proc that calls what reads a `Held`, and is typed once, before Kept(T) has an instance: the program is
+# typed from source again, with the instances made first.
+abstract class Held
+  abstract def fetch(type : V.class) : V? forall V
+  abstract def kind : String
+end
+
+class Kept(T) < Held
+  def initialize(@value : T)
+  end
+
+  def fetch(type : V.class) : V? forall V
+    value = @value
+    value.is_a?(V) ? value : nil
+  end
+
+  def kind : String
+    T.to_s
+  end
+end
+
+class Box
+  property held : Held? = nil
+
+  def put(value : T) : Nil forall T
+    @held = Kept(T).new(value)
+  end
+
+  def get(type : T.class) forall T
+    held = @held
+    held ? held.fetch(T) : nil
+  end
+end
+
+def shown(box : Box) : String
+  held = box.held
+  held ? held.kind : "none"
+end
+
+SHOW = ->(box : Box) { shown(box) }
+
+box = Box.new
+puts SHOW.call(box)
+box.put(4)
+puts SHOW.call(box), shown(box)

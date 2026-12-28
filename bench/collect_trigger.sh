@@ -391,8 +391,9 @@ prove_fails "debt never assisted" noassist "debt:" \
 # The copy runs twice the step's rounds. A program of 0.23.0 allocates less
 # (43 collections where 54 ran before), so fewer epochs are drawn from: held
 # to 4 of 24 vCPU the copy peaked at 184 to 316 MiB in 27 runs, one of them
-# within the bound, and CI's run 52260161470 met such a one. Over twice the
-# rounds it peaked at 262 to 366 in 12, and the runtime as it is at 115 to 128.
+# within the bound, and from 192 up in 420 on seven of CI's runners; CI's run
+# 52260161470 met one of 187. Over twice the rounds it peaked at 262 to 366 in
+# 12, and the runtime as it is at 115 to 128.
 if [ "$PARTITIONS" -eq 1 ]; then
   # Under partitions the twelve workers are pool units (`unit: :new`)
   # allocating in partitions of their own: a partition's slice never

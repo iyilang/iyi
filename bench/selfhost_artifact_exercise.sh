@@ -136,7 +136,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/string_late.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -188,6 +188,14 @@ mixed_alone() {
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/mixes" -o "$WORK/second" app/mixed.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/mixed" -
 }
+# strings_alone TOOL: what modules include in a type of the library, which no module's text says again.
+strings_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/strings" -o "$WORK/first" app/string_late.iyi) || return 1
+  "$WORK/first" 2>&1 | diff <(printf 'mid\nmid\nmid\n') - || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/strings" -o "$WORK/second" app/string_late.iyi) || return 1
+  "$WORK/second" 2>&1 | diff <(printf 'mid\nmid\nmid\n') -
+}
+if strings_alone "$PORT"; then echo "  and a type of the library keeps the order of what was included"; else fail "a build from artifacts that include modules in String"; fi
 if mixed_alone "$PORT"; then echo "  and an exported type includes what it did"; else fail "a build from an artifact whose exported type includes a module"; fi
 (cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"
 # shares_alone TOOL: `@[Share]` in an artifact is what the producer found of the types it knew. The program that adds none to
@@ -285,6 +293,11 @@ orders_alone() {
 mixes_alone() {
   mutant || return 2
   mixed_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# strings_again: what is included in a type of the library.
+strings_again() {
+  mutant || return 2
+  strings_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # shares_again: what is Share in an artifact, of what the program adds.
 shares_again() {
@@ -384,6 +397,9 @@ prove "what a type includes is read back the last one first" "$SOURCE/artifact/d
 prove "an include the included module's artifact notes keeps that place" "$SOURCE/artifact/declarations.iyi" \
   '      body.noted = true' '      nil' \
   -- mixes_alone
+prove "what an artifact includes in a type of the library is a note" "$SOURCE/semantic/top_level.iyi" \
+  '    !place.nil? && @program.artifact_sources.has_key?(place.filename)' '    true' \
+  -- strings_again
 prove "the claim on a class variable stays behind" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)' '    if claim = nil.as(String?)' \
   -- cleans_alone

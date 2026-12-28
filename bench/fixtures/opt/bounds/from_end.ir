@@ -1,0 +1,36 @@
+; iyi-ir 1
+source_filename = "from_end"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+declare external void @refuse()
+
+; `xs[k - i]` counts from the end where k - i is below zero, which the copy of the loop has settled that it is not: the index is k - i.
+define external i64 @back(ptr %xs, i32 %size, i32 %k, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %fine ]
+  %total = phi i64 [ 0, label %entry ], [ %total1, label %fine ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %turn, label %end
+turn:
+  %j = sub nsw i32 %k, %i
+  %below = icmp slt i32 %j, 0
+  %around = add i32 %j, %size
+  %at = select i1 %below, i32 %around, i32 %j
+  %in = icmp ult i32 %at, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  %wide = sext i32 %at to i64
+  %p = getelementptr inbounds i64, ptr %xs, i64 %wide
+  %v = load i64, ptr %p, align 8
+  %total1 = add i64 %total, %v
+  %i1 = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @refuse()
+  unreachable
+end:
+  ret i64 %total
+}

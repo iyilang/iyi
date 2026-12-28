@@ -1248,6 +1248,9 @@ class LoopCopy
       end
     when Op::Add, Op::Sub, Op::Mul
       return same(inst, into, inst.op, inst.aux_int | 2_i64) if known
+    when Op::Select
+      # An index from the end where it is below zero, which it is not here.
+      return value(inst.args[2]) if known # bounds-from-the-end
     else
     end
     same(inst, into)

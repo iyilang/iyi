@@ -8145,11 +8145,6 @@ mutate_compiler_source "a tuple of a bare generic class is named without the cla
   '    name.includes?("+") || holds_generic? ? printed_name : name' \
   '    name.includes?("+") ? printed_name : name' \
   -- check_port_fn class_object_facts_port
-mutate_compiler_source "a class object's copy of an overload is the one written over above it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  ' unless copies.any? { |copy| copy[0].object_id == holder.object_id && copy[1].name == cloned.name && holder.same_def_signature?(copy[1], cloned) }' \
-  '' \
-  -- check_port_fn class_object_facts_port
 mutate_compiler_source "a generic class's field values are read with the names of the file that makes the instance" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          enter_file_scope(value)

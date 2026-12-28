@@ -16967,20 +16967,37 @@ pub class MainVisitor < TypeNodeHost
     change_owner = subtype
     change_owner = subtype.as(GenericInstanceType).generic_type if subtype.is_a?(GenericInstanceType)
     copied = [] of Match
-    full.matches.each do |match|
+    full.matches.each_with_index do |match, index|
+      if message = copied_twice(full.matches, index, subtype)
+        return Matches.new([] of Match, false, message)
+      end
       cloned = match.definition.clone
       cloned.previous = match.definition.previous
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
-        # The full lookup of a class object goes on above a def that takes some of a union, and finds the one it is written over
-        # too: the nearest is the type's own.
-        holder = change_owner.as(ModuleType)
-        copies << {holder, cloned} unless copies.any? { |copy| copy[0].object_id == holder.object_id && copy[1].name == cloned.name && holder.same_def_signature?(copy[1], cloned) }
+        copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end
     Matches.new(copied, full.cover_all?)
+  end
+
+  # Why *subtype* cannot have a copy of each of *matches*: the one at *index* is what a nearer class wrote again, with a macro
+  # that asks for `@type`. The lookup of a class object goes on above a def that takes some of a union, finds both, and the
+  # farther copy lies on top: 0.22.0 runs the nearer def in the first such call and the farther one in the next.
+  private def copied_twice(matches : Array(Match), index : Int32, subtype : Type) : String?
+    return nil unless index > 0 && subtype.is_a?(MetaclassType)
+    far = matches[index].definition
+    near : Def? = nil
+    index.times do |i|
+      written = matches[i].definition
+      near = written if written.macro_def && subtype.as(MetaclassType).same_def_signature?(written, far)
+    end
+    return nil if near.nil?
+    below = TypeQueries.instance_type(subtype).to_s
+    writer = (owner = @program.written_owner(near)) ? TypeQueries.instance_type(owner).to_s : below
+    "`#{far.name}` is called on one of several classes with an argument of several types, and #{writer} writes it again with a macro that asks for `@type`: which def #{below} would run then hangs on the calls before. Call it on each class by its name, or give the argument one type"
   end
 
   def virtual_superclass_covered?(subtype : Type, base : Type, covered : Hash(String, Bool)) : Bool

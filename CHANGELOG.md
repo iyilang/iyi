@@ -9,9 +9,10 @@
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,
   `ancestors`, `instance_vars` and `class?` in a `def self.` were the class
   object's own: `Reference.class` for `Reference`, and 0 variables.
-- **A class method runs the nearest class's overload for an argument that is a
-  union, in the self-hosted compiler.** Where the nearer one asks a macro for
-  `@type`, `book.class.add(page)` ran the overload it is written over.
+- **A class method called on one of several classes with an argument of several
+  types is refused where a class between writes it again with a macro that asks
+  for `@type`.** Which of the two ran hung on the calls before, with 0.22.0 too.
+  Call it on each class by its name, or give the argument one type.
 - **An object read from a module's artifact keeps its own `to_s`, in the
   self-hosted compiler.** Where a function of the module printed `typeof(shape)`,
   a program built with `--use-iyimod` alone printed the class's name for the

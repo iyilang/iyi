@@ -634,10 +634,10 @@ pub struct X509
       return "#{algorithm} with parameters" unless parameters.nil?
       return "an Ed25519 signature under #{signer}'s #{X509Keys.kind(key)} key" unless key.is_a?(Ed25519PublicKey)
       return nil if key.verify(signed, signature)
-    when X509Oids::ML_DSA_44
+    when X509Oids::ML_DSA_44, X509Oids::ML_DSA_65, X509Oids::ML_DSA_87
       # RFC 9881 section 4: the parameters MUST be absent.
       return "#{algorithm} with parameters, which RFC 9881 says are absent" unless parameters.nil?
-      return "an ML-DSA-44 signature under #{signer}'s #{X509Keys.kind(key)} key" unless key.is_a?(MlDsaPublicKey)
+      return "an ML-DSA signature under #{signer}'s #{X509Keys.kind(key)} key" unless key.is_a?(MlDsaPublicKey)
       return nil if key.verify(signed, signature)
     when X509Oids::SHA1_RSA, X509Oids::ECDSA_SHA1
       return "#{what} is signed under SHA-1, which is refused"
@@ -1078,6 +1078,8 @@ struct X509Oids
   EC_PUBLIC_KEY          = "1.2.840.10045.2.1"
   ED25519                = "1.3.101.112"
   ML_DSA_44              = "2.16.840.1.101.3.4.3.17"
+  ML_DSA_65              = "2.16.840.1.101.3.4.3.18"
+  ML_DSA_87              = "2.16.840.1.101.3.4.3.19"
   SUBJECT_KEY_ID         = "2.5.29.14"
   KEY_USAGE              = "2.5.29.15"
   SUBJECT_ALT_NAME       = "2.5.29.17"
@@ -1293,9 +1295,9 @@ struct X509Keys
       key = Ed25519PublicKey.from_bytes(X509Asn1.bytes(fields[1].bit_string)!)
       return X509Error.new(key.message) if key.is_a?(CurveError)
       key
-    when X509Oids::ML_DSA_44
+    when X509Oids::ML_DSA_44, X509Oids::ML_DSA_65, X509Oids::ML_DSA_87
       # RFC 9881 section 4: the parameters MUST be absent.
-      return X509Error.new("an ML-DSA-44 key with parameters, which RFC 9881 says are absent") unless algorithm.size == 1
+      return X509Error.new("an ML-DSA key with parameters, which RFC 9881 says are absent") unless algorithm.size == 1
       key = MlDsaPublicKey.from_bytes(X509Asn1.bytes(fields[1].bit_string)!)
       return X509Error.new(key.message) if key.is_a?(MlDsaError)
       key
@@ -1325,7 +1327,7 @@ struct X509Keys
     case key
     when RsaPublicKey   then "RSA"
     when EcdsaPublicKey then "ECDSA"
-    when MlDsaPublicKey then "ML-DSA-44"
+    when MlDsaPublicKey then "ML-DSA-#{key.level}"
     else                     "Ed25519"
     end
   end
@@ -1892,7 +1894,8 @@ pub struct SigningKey
       algorithm = X509Der.sequence([X509Der.oid(X509Oids::EC_PUBLIC_KEY), X509Der.oid(key.curve.oid)])
       X509Der.sequence([algorithm, X509Der.bit_string(point)])
     when MlDsaPublicKey
-      X509Der.sequence([X509Der.sequence([X509Der.oid(X509Oids::ML_DSA_44)]), X509Der.bit_string(key.bytes)])
+      oid = key.level == 65 ? X509Oids::ML_DSA_65 : (key.level == 87 ? X509Oids::ML_DSA_87 : X509Oids::ML_DSA_44)
+      X509Der.sequence([X509Der.sequence([X509Der.oid(oid)]), X509Der.bit_string(key.bytes)])
     when RsaPublicKey
       numbers = X509Der.sequence([X509Der.integer(X509Der.unsigned(key.modulus)), X509Der.integer(X509Der.unsigned(key.exponent))])
       algorithm = X509Der.sequence([X509Der.oid(X509Oids::RSA_ENCRYPTION), X509Der.null])

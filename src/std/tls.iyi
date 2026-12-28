@@ -506,7 +506,7 @@ import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash, EcdsaError}
 import std/p256::{P256PrivateKey}
 import std/p384::{P384PrivateKey}
 import std/curve25519::{X25519, Ed25519, Ed25519PublicKey, CurveError}
-import std/mldsa::{MlDsa44, MlDsaPublicKey, MlDsaError}
+import std/mldsa::{MlDsa44, MlDsa65, MlDsa87, MlDsaPublicKey, MlDsaError}
 import std/mlkem::{MlKem768, MlKem768PrivateKey, MlKemError}
 import std/asn1::{Der, Asn1Error}
 import std/ocsp::{OcspResponse, OcspSingleResponse, OcspCertStatus, OcspError, Ocsp}
@@ -1815,8 +1815,9 @@ pub abstract class TlsConnection
            hash = scheme == 0x0403 ? EcdsaHash::SHA256 : (scheme == 0x0503 ? EcdsaHash::SHA384 : EcdsaHash::SHA512)
            return TlsError.new("CertificateVerify scheme 0x#{scheme.to_s(16)} for a key that is not on its curve", TlsAlert::ILLEGAL_PARAMETER) unless key.is_a?(EcdsaPublicKey) && key.curve == curve
            key.verify(hash, signed, signature)
-         when 0x0904
-           return TlsError.new("CertificateVerify scheme 0x904 for a key that is not ML-DSA-44", TlsAlert::ILLEGAL_PARAMETER) unless key.is_a?(MlDsaPublicKey)
+         when 0x0904, 0x0905, 0x0906
+           want = scheme == 0x0905 ? 65 : (scheme == 0x0906 ? 87 : 44)
+           return TlsError.new("CertificateVerify scheme 0x#{scheme.to_s(16)} for a key that is not ML-DSA-#{want}", TlsAlert::ILLEGAL_PARAMETER) unless key.is_a?(MlDsaPublicKey) && key.level == want
            key.verify(signed, signature)
          when 0x0804, 0x0805, 0x0806
            return TlsError.new("CertificateVerify scheme 0x#{scheme.to_s(16)} for a key that is not RSA", TlsAlert::ILLEGAL_PARAMETER) unless key.is_a?(RsaPublicKey)
@@ -2244,7 +2245,7 @@ pub class TlsClient < TlsConnection
   getter early_data : TlsEarlyData = TlsEarlyData::Unused
 
   @[SafeReach("set before the first parallel task starts, then only read")]
-  SIGNATURE_SCHEMES = [0x0403, 0x0503, 0x0603, 0x0807, 0x0804, 0x0805, 0x0806, 0x0904, 0x0401, 0x0501, 0x0601]
+  SIGNATURE_SCHEMES = [0x0403, 0x0503, 0x0603, 0x0807, 0x0804, 0x0805, 0x0806, 0x0904, 0x0905, 0x0906, 0x0401, 0x0501, 0x0601]
 
   # A client over *socket* for *host*, before its handshake; `connect`
   # and `over` make one and run it.
@@ -3744,6 +3745,8 @@ pub class TlsIdentity
 
   ED25519        = 0x0807
   ML_DSA44       = 0x0904
+  ML_DSA65       = 0x0905
+  ML_DSA87       = 0x0906
   P256           = 0x0403
   P384           = 0x0503
   RSA_PSS_SHA256 = 0x0804
@@ -3856,8 +3859,9 @@ pub class TlsIdentity
       rsa = RsaPrivateKey.from_pkcs8(pkcs8[0])
       return TlsError.new("the private key: #{rsa.message}") if rsa.is_a?(RsaError)
       from_der(chain, rsa)
-    when "2.16.840.1.101.3.4.3.17"
-      sk = TlsKeys.mldsa_key(pkcs8[0])
+    when "2.16.840.1.101.3.4.3.17", "2.16.840.1.101.3.4.3.18", "2.16.840.1.101.3.4.3.19"
+      lv = algorithm == "2.16.840.1.101.3.4.3.18" ? 65 : (algorithm == "2.16.840.1.101.3.4.3.19" ? 87 : 44)
+      sk = TlsKeys.mldsa_key(pkcs8[0], lv)
       return sk if sk.is_a?(TlsError)
       ml_dsa(chain, sk)
     else
@@ -3865,22 +3869,32 @@ pub class TlsIdentity
     end
   end
 
-  # The identity for the 2,560-byte ML-DSA-44 secret key *sk* (FIPS 204
-  # expandedKey) and its chain, leaf first: the leaf's key must be ML-DSA-44
-  # and sign under it.
+  # The identity for the ML-DSA secret key *sk* (FIPS 204 expandedKey,
+  # 2560, 4032 or 4896 bytes for 44, 65 and 87) and its chain, leaf first:
+  # the leaf's key must be the same level and sign under it.
   def self.ml_dsa(chain : Array(Array(UInt8)), sk : Array(UInt8)) : TlsIdentity | TlsError
-    return TlsError.new("the private key: an ML-DSA-44 secret key is 2560 bytes, not #{sk.size}") unless sk.size == 2560
+    lv = sk.size == 4032 ? 65 : (sk.size == 4896 ? 87 : 44)
+    unless sk.size == 2560 || sk.size == 4032 || sk.size == 4896
+      return TlsError.new("the private key: an ML-DSA secret key is 2560, 4032 or 4896 bytes, not #{sk.size}")
+    end
     leaf = leaf_of(chain)
     return leaf if leaf.is_a?(TlsError)
     key = leaf.public_key
-    return TlsError.new("the certificate's key is not ML-DSA-44, as the private key is") unless key.is_a?(MlDsaPublicKey)
+    return TlsError.new("the certificate's key is not ML-DSA-#{lv}, as the private key is") unless key.is_a?(MlDsaPublicKey) && key.level == lv
     probe = TlsBytes.of("iyi tls identity check")
-    sig = MlDsa44.sign(sk, probe)
+    sig = if lv == 65
+            MlDsa65.sign(sk, probe)
+          elsif lv == 87
+            MlDsa87.sign(sk, probe)
+          else
+            MlDsa44.sign(sk, probe)
+          end
     return TlsError.new("the private key: #{sig.message}") if sig.is_a?(MlDsaError)
     unless key.verify(probe, sig.as(Array(UInt8)))
       return TlsError.new("the private key does not match the certificate's key")
     end
-    TlsIdentity.new(chain, leaf, [ML_DSA44], nil, nil, nil, nil, sk.dup)
+    scheme = lv == 65 ? ML_DSA65 : (lv == 87 ? ML_DSA87 : ML_DSA44)
+    TlsIdentity.new(chain, leaf, [scheme], nil, nil, nil, nil, sk.dup)
   end
 
   # The identity for an EC private key, PKCS #8 (*pkcs8*) or SEC 1, read
@@ -4011,8 +4025,14 @@ pub class TlsIdentity
     elsif seed = @seed
       TlsBytes.of(Ed25519.sign(seed, content))
     elsif sk = @ml_dsa
-      signed = MlDsa44.sign(sk, content)
-      return TlsError.new("the ML-DSA-44 signature: #{signed.message}") if signed.is_a?(MlDsaError)
+      signed = if scheme == ML_DSA65
+                 MlDsa65.sign(sk, content)
+               elsif scheme == ML_DSA87
+                 MlDsa87.sign(sk, content)
+               else
+                 MlDsa44.sign(sk, content)
+               end
+      return TlsError.new("the ML-DSA signature: #{signed.message}") if signed.is_a?(MlDsaError)
       signed.as(Array(UInt8))
     elsif rsa = @rsa
       signed = if pkcs1
@@ -4033,6 +4053,8 @@ pub class TlsIdentity
     when P384           then "ecdsa_secp384r1_sha384"
     when ED25519        then "ed25519"
     when ML_DSA44       then "ML-DSA-44"
+    when ML_DSA65       then "ML-DSA-65"
+    when ML_DSA87       then "ML-DSA-87"
     when RSA_PSS_SHA256 then "rsa_pss_rsae_sha256"
     when RSA_PSS_SHA384 then "rsa_pss_rsae_sha384"
     when RSA_PSS_SHA512 then "rsa_pss_rsae_sha512"
@@ -4824,10 +4846,12 @@ struct TlsKeys
     oid
   end
 
-  # The 2,560-byte expanded ML-DSA-44 private key of a OneAsymmetricKey
-  # (RFC 9881 section 6): the privateKey OCTET STRING holds an OCTET STRING
-  # of the 32-byte seed or the 2560-byte key, or a SEQUENCE of both.
-  def self.mldsa_key(der : Array(UInt8)) : Array(UInt8) | TlsError
+  # The ML-DSA private key of a OneAsymmetricKey (RFC 9881 section 6) at
+  # *level* (44, 65 or 87): the privateKey OCTET STRING holds an OCTET
+  # STRING of the 32-byte seed or the expanded key (2560, 4032 or 4896
+  # bytes), or a SEQUENCE of both.
+  def self.mldsa_key(der : Array(UInt8), level : Int32) : Array(UInt8) | TlsError
+    exp_size = level == 65 ? 4032 : (level == 87 ? 4896 : 2560)
     top = Der.parse(der)
     return TlsError.new("the private key: #{top.message}") if top.is_a?(Asn1Error)
     fields = top.sequence
@@ -4839,31 +4863,38 @@ struct TlsKeys
     return TlsError.new("the private key: the privateKey holds DER that is not read") if inner.is_a?(Asn1Error)
     seed = inner.octet_string
     if seed.is_a?(Array(UInt8))
-      if seed.size == 2560
-        return seed
-      end
+      return seed if seed.size == exp_size
       if seed.size == 32
-        pair = MlDsa44.keygen(seed)
-        return TlsError.new("the private key: #{pair.message}") if pair.is_a?(MlDsaError)
-        return pair.as({Array(UInt8), Array(UInt8)})[1]
+        return mldsa_from_seed(seed, level)
       end
-      return TlsError.new("the private key: an ML-DSA-44 key of #{seed.size} bytes, not 32 or 2560")
+      return TlsError.new("the private key: an ML-DSA-#{level} key of #{seed.size} bytes, not 32 or #{exp_size}")
     end
     parts = inner.sequence
     return TlsError.new("the private key: the privateKey holds neither an OCTET STRING nor a SEQUENCE") if parts.is_a?(Asn1Error)
     parts.each do |part|
       value = part.octet_string
-      return value if value.is_a?(Array(UInt8)) && value.size == 2560
+      return value if value.is_a?(Array(UInt8)) && value.size == exp_size
     end
     parts.each do |part|
       value = part.octet_string
       if value.is_a?(Array(UInt8)) && value.size == 32
-        pair = MlDsa44.keygen(value)
-        return TlsError.new("the private key: #{pair.message}") if pair.is_a?(MlDsaError)
-        return pair.as({Array(UInt8), Array(UInt8)})[1]
+        return mldsa_from_seed(value, level)
       end
     end
-    TlsError.new("the private key: an ML-DSA-44 SEQUENCE with no 32 or 2560-byte OCTET STRING")
+    TlsError.new("the private key: an ML-DSA-#{level} SEQUENCE with no 32 or #{exp_size}-byte OCTET STRING")
+  end
+
+  # The expanded ML-DSA private key *level* derives from its 32-byte *seed*.
+  def self.mldsa_from_seed(seed : Array(UInt8), level : Int32) : Array(UInt8) | TlsError
+    pair = if level == 65
+             MlDsa65.keygen(seed)
+           elsif level == 87
+             MlDsa87.keygen(seed)
+           else
+             MlDsa44.keygen(seed)
+           end
+    return TlsError.new("the private key: #{pair.message}") if pair.is_a?(MlDsaError)
+    pair.as({Array(UInt8), Array(UInt8)})[1]
   end
 
   # The curve an EC private key is on, by its OID: what PKCS #8's

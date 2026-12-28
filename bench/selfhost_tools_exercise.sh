@@ -311,6 +311,11 @@ prove_mutation "fix widens a variable that is added to" "$INTEGERS" \
   -- asks_integers || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix writes an integer right of a slash" "$INTEGERS" \
+  '    widened = false if node.name == "/"' '    nil' \
+  -- asks_integers || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix writes a conversion no module gives" "$INTEGERS" \
   '      return MainVisitor.import_edit(lines, "std/int") if found.empty?' '      nil' \
   -- asks_integers || status=1

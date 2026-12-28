@@ -15167,6 +15167,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if place.line_number < 1 || place.line_number > lines.size
     compound = lines[place.line_number - 1][place.column_number - 1 + node.name.size]? == '='
     widened = !compound && integer_holds?(right, left)
+    widened = false if node.name == "/"
     operand = widened ? obj : arg
     start = operand.location
     finish = operand.end_location
@@ -15175,6 +15176,9 @@ pub class MainVisitor < TypeNodeHost
     size = finish.column_number + 1 - start.column_number
     return nil if size < 1
     text = lines[start.line_number - 1][start.column_number - 1, size]
+    if node.name == "/"
+      return ErrorEdit.new(start.line_number, start.column_number, size, (converted_bare?(operand, text) ? text : "(#{text})") + ".to_f")
+    end
     type = widened ? right : left
     converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", type)
     return nil if converted.nil?
@@ -15488,6 +15492,11 @@ pub class MainVisitor < TypeNodeHost
   def mixed_integer_message(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : String
     left_text = integer_operand_text(obj)
     right_text = integer_operand_text(arg)
+    # `/` answers a float and takes one: no integer on its right builds.
+    if node.name == "/"
+      return "`#{left.full_name} / #{right.full_name}`: integer operands of different types; convert one: `#{left_text} / #{right_text}.to_f`" \
+             "\n\niyi does not choose a type for mixed integer arithmetic (SPEC.md, \"0.1.0\", item 3)"
+    end
     to_left : String? = nil
     if converted = integer_converted(arg, right_text, left)
       to_left = "#{left_text} #{node.name} #{converted}"

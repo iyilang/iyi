@@ -25,6 +25,8 @@ def sums(a : Int32, b : Int64, u : UInt32) : Nil
   puts (-a).to_i64 - b
   puts (a + 1).to_i64 * b
   puts 5_i64 + b
+  puts a / b.to_f
+  puts a / (b + 1).to_f
   puts "#{a.to_i64 + b}"
   puts Box.new(a).add(b)
 end

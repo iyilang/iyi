@@ -42,7 +42,7 @@ BOUNDS = {
     ("linux-x86_64", "hosted"): (15_900, 502, 619),
     ("linux-x86_64", "native"): (479, 373, 258),
     ("darwin-arm64", "hosted"): (13_400, 424, 272),
-    ("darwin-arm64", "native"): (482, 286, 237),
+    ("darwin-arm64", "native"): (482, 286, 220),
     ("windows-x86_64", "hosted"): (17_600, 249, 186),
     ("windows-x86_64", "native"): (480, 239, 193),
 }

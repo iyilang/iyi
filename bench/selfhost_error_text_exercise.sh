@@ -200,6 +200,10 @@ prove_mutation "a block of a def a constant calls is looked for by itself" "$SEM
   '    if (writer = @current_def || @literal_enclosing) && false
       key =' \
   -- told_own block_of_def constant_def_block || status=1
+prove_mutation "a cast of a local a block assigns is told as a fault of the compiler" "$REPO/src/compiler/lower/lower.iyi" \
+  '(message = low.analysed.impossible_cast_message(node, false))' \
+  '(message = nil)' \
+  -- told_the_same cast_in_block || status=1
 prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_text.iyi" \
   'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
   'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \

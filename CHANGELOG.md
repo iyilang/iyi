@@ -10,6 +10,10 @@
   value calls a `def self` of the trait. A macro of an enum is read back from an
   artifact too.
   value calls a `def self` of the trait.
+- **A cast that can never hold, of a local a block or a loop assigns, is told as
+  one, in the self-hosted compiler.** `held = turn + 1` and `held.as(String)` in
+  a block: "can't cast Int32 to String", as anywhere else, for "lower: visit(...)
+  is not ported yet".
 - **Code that cannot run for the types at hand is built whatever it holds, in the
   self-hosted compiler.** Behind `until a.is_a?(Int32)` whose body returns, `a`
   was refused for a text with "variable 'a' cannot be typed"; a block or a `defer`

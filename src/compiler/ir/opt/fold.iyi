@@ -64,6 +64,10 @@ pub def fold_binary(b : Builder, op : Op, type : IrType, lhs : Value, rhs : Valu
             else
               return nil
             end
+    # A NaN made of no NaN: the machine that compiles sets its sign (x86-64) or does not (arm64), LLVM's constant does not.
+    if value != value && a == a && c == c
+      return Inst.new(Op::ConstFloat, type, [] of Value, 9221120237041090560_i64, nil, [] of Block, [] of Int64) # fold-nan
+    end
     return b.const_float(type, value)
   end
   return nil unless type.int? && type.bits <= 64 && rhs.type == type

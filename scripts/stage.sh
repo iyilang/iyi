@@ -11,6 +11,8 @@
 # know, and does not optimise what it writes: LLVM, in 0.22.0, takes more than
 # 11 GB to. The first stage alone is built so, and it writes the second.
 #
+# STAGE_TARGET is the triple of the system OUT is for, when that is not this one.
+#
 # IYI_CONFIG_BUILD_COMMIT and SOURCE_DATE_EPOCH are what `iyi version` says,
 # read from Git unless they are set.
 set -eu
@@ -70,4 +72,4 @@ env -u IYI_OPTS -u CRYSTAL_OPTS -u CRYSTAL_PATH -u IYI_LIBRARY_PATH -u CRYSTAL_L
   SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH-$(git -C "$root" show -s --format=%ct HEAD 2>/dev/null || true)}" \
   IYI_CONFIG_PATH="$config" \
   IYI_CONFIG_LIBRARY_PATH="\$ORIGIN$slash..${slash}lib${slash}iyi" \
-  "$builder" build $optimised --threads "${THREADS:-4}" -o "$(native "$out")" "$source"
+  "$builder" build $optimised ${STAGE_TARGET:+--target "$STAGE_TARGET"} --threads "${THREADS:-4}" -o "$(native "$out")" "$source"

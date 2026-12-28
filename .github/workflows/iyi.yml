@@ -5570,13 +5570,13 @@ jobs:
         run: make -f Makefile.win iyi-zip threads=4
 
       - name: The weight of a program and of artifacts, with the zip's compiler
-        shell: cmd
-        run: python bench\size_budget.py .build\iyi-package\bin
+        shell: pwsh
+        run: python bench\size_budget.py (Resolve-Path .build\iyi-*-windows-x86_64\bin).Path
 
       - name: The language guide
         shell: pwsh
         run: |
-          $env:IYI = (Resolve-Path .build\iyi-package\bin\iyi.exe).Path
+          $env:IYI = (Resolve-Path .build\iyi-*-windows-x86_64\bin\iyi.exe).Path
           python bench\guide.py
 
       # What a person who downloads it does: unpack it somewhere that is not

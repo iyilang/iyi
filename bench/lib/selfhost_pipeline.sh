@@ -3713,8 +3713,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      if node.obj && arm.receiver.is_a?(MetaclassType)' '      if false' -- \
     closure_run_mutation_check pipeline_metaclass_proc_union || status=1
   prove_mutation "a union's or generic instance's name prints its virtual members devirtualized" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)' '      if false' -- \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    name.includes?("+") || holds_generic? ? printed_name : name' '    name' -- \
     closure_run_mutation_check pipeline_metaclass_proc_union || status=1
   # Passing a plain metaclass's id as self prints the same, so the arms are checked in the module: `g == Int32` on
   # `Int32.class | Box(Int32).class` defines `==` for Int32.class with no self and for Box(Int32).class with its id as
@@ -4022,8 +4022,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'type_args = g.type_vars.map { |t| lookup_type_node(t, current_type) }' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "a union's or generic instance's name prints its virtual members devirtualized" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)' '      if false' -- \
+    "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    name.includes?("+") || holds_generic? ? printed_name : name' '    name' -- \
     closure_run_mutation_check pipeline_typeof_value || status=1
   prove_mutation "Nil's metaclass takes class methods" \
     "$REPO/src/compiler/lower/call.iyi" \

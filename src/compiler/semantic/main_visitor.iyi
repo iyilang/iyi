@@ -7012,15 +7012,7 @@ pub class MainVisitor < TypeNodeHost
       # name `Box(T)`, as hosted does (Type#macro_scope_name).
       # Class itself is its own `@type` (`Int32.class.to_s` prints "Class"), not its instance type Object.
       return scope.macro_scope_name if TypeQueries.class_itself?(scope)
-      inst = TypeQueries.instance_type(scope).devirtualize
-      name = inst.macro_scope_name
-      # Hosted prints `@type` with `to_s`, which devirtualizes a union's members and a generic instance's arguments
-      # (types.cr `type.devirtualize unless codegen`): `(Int32 | Shape)`, `Array(Int32 | Shape)`. The port's names
-      # keep the virtual `Shape+`, so such a name is printed the hosted way.
-      if name.includes?("+") && !inst.is_a?(GenericClassType) && !inst.is_a?(GenericModuleType)
-        return TypeRenderer.render(inst)
-      end
-      return name
+      return TypeQueries.instance_type(scope).devirtualize.macro_scope_name
     end
     @current_type.macro_scope_name
   end

@@ -8137,8 +8137,13 @@ mutate_compiler_source "@type of a class method called on a hierarchy's class ob
   -- check_port_fn class_object_facts_port
 mutate_compiler_source "a macro names a class that has heirs with a plus inside an array of a union" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    name.includes?("+") || holds_generic? ? printed_name : name' \
+  '    holds_generic? ? printed_name : name' \
+  -- check_port_fn class_object_facts_port
+mutate_compiler_source "a tuple of a bare generic class is named without the class's parameters" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    name.includes?("+") || holds_generic? ? printed_name : name' \
   '    name.includes?("+") ? printed_name : name' \
-  '    name' \
   -- check_port_fn class_object_facts_port
 mutate_compiler_source "a class object's copy of an overload is the one written over above it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

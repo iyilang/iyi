@@ -28,6 +28,9 @@
 - **A macro and a failed cast name `Array(Shape | Int32)` without a `+`, in the
   self-hosted compiler.** With a subclass of `Shape`, `{{ T.name }}`, the type of
   a field and "Cast from ... failed" said `Array(Shape+ | Int32)`.
+- **A tuple of a value that was asked for a generic class alone is printed with
+  the class's parameters, in the self-hosted compiler.** After `if item.is_a?(Box)`,
+  `typeof({item, 1})` said `Tuple(Box, Int32)` for `Tuple(Box(T), Int32)`.
 - **A block that only leaves is taken whatever its method wants of a block, in
   the self-hosted compiler.** `[1].reduce(0) { |sum, x| break sum }` was refused
   with "expected block to return Int32, not NoReturn".

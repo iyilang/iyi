@@ -83,3 +83,28 @@ page = Program.args.empty? ? 1 : "s"
 book : Book = Map.new
 book = Atlas.new if Program.args.size > 5
 puts book.class.add(page)
+
+# A value that was asked for a generic class without its arguments, inside another type: the parameters are printed.
+class Case(T) < Tool
+end
+
+module Kept(T)
+end
+
+class Shelf < Tool
+  include Kept(Int32)
+end
+
+def named(value : T) : String forall T
+  {{ T.name.stringify + " " + T.stringify }}
+end
+
+[Case(Int32).new, Shelf.new, Saw.new].each do |tool|
+  case tool
+  when Case
+    puts typeof(tool), typeof({tool, 1}), typeof({a: tool}), typeof(-> { tool }), typeof({ {tool, 2}, 3 }), typeof({true ? tool : nil})
+    puts({tool, 1}.class, named({tool, 1}), named(true ? {tool, 1} : 'a'))
+  when Kept
+    puts typeof({tool, 1})
+  end
+end

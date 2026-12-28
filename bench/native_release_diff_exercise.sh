@@ -188,8 +188,14 @@ mutation 'isel: a multiply by 3 is an lea of the wrong scale' "$ISEL" \
 mutation 'isel: every narrow add, subtract and multiply is taken as one that cannot wrap' "$ISEL" \
   '(i.aux_int & 2_i64) != 0_i64 && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' \
   'true && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon' default,release narrow_wrap
-mutation 'data: a global after a struct starts inside the padding of the struct' src/compiler/native/emit.iyi \
-  '  w.pad_to(layout.abi_align(g.value_type).to_i64) # global-trailing-padding' '' default global_padding
+# The program's class variables start as zero, so an ELF object has them in .bss and the others in .data.
+if [ "$HOST_OS" = linux ]; then
+  mutation 'bss: a global after a struct starts inside the padding of the struct' src/compiler/native/driver.iyi \
+    '      size = layout.alloc_size(g.value_type) # zero-global-size' '      size = layout.store_size(g.value_type) # zero-global-size' default global_padding
+else
+  mutation 'data: a global after a struct starts inside the padding of the struct' src/compiler/native/emit.iyi \
+    '  w.pad_to(layout.abi_align(g.value_type).to_i64) # global-trailing-padding' '' default global_padding
+fi
 mutation 'tbss: a thread-local after a struct starts inside the padding of the struct' src/compiler/native/thread_locals.iyi \
   '    size = layout.alloc_size(g.value_type) # tbss-global-size' '    size = layout.store_size(g.value_type)' default global_padding
 mutation 'peephole: a test after an add is dropped, though an add leaves the overflow flag set' "$PEEP" \

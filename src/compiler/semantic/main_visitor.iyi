@@ -1929,7 +1929,7 @@ pub class MainVisitor < TypeNodeHost
     refuse(node, "`#{keyword}` can't leave a `defer`\n\nA `defer` runs while its scope is already being left — by a return, by `!`, by a panic — so its cleanup has no answer of its own to give and nowhere to jump to. Let it run to its end, and answer from the scope. See SPEC.md III.1.4.")
   end
 
-  # An `if` (and so a `case`, `&&`, `||`, a ternary), a `while` and a `typeof` (and so an array or hash literal with elements
+  # An `if` (and so a `case`, `&&`, `||`, a ternary), an `until` and a `typeof` (and so an array or hash literal with elements
   # and no `of`) in a cleanup end what note_cleanup_renewal notes of it.
   def note_cleanup_swap : Nil
     if (writes = @handler_writes.last?) && (swap = @cleanup_swaps[writes.object_id]?)
@@ -1943,18 +1943,6 @@ pub class MainVisitor < TypeNodeHost
   def note_cleanup_renewal : Nil
     if swap = open_cleanup
       @vars.each { |name, _| swap.renewed.add(name) }
-    end
-    nil
-  end
-
-  # A pass over a loop of a cleanup is typed again: what the pass before noted of *swap* is taken back, *writes* being what the
-  # cleanup had written before the loop.
-  private def restart_cleanup_swap(swap : CleanupSwap, writes : Set(String)) : Nil
-    swap.replaced = false
-    if held = @handler_writes.last?
-      since = [] of String
-      held.each { |name| since << name unless writes.includes?(name) }
-      since.each { |name| held.delete(name) }
     end
     nil
   end
@@ -5753,8 +5741,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # A name is a local of this scope from its first assignment in the text on, whatever branch that stands in: a block or a proc
-  # whose *body* writes one that an earlier branch alone has set writes that one. It holds nil here, as its slot does, or in a
-  # `while` what an earlier turn left.
+  # whose *body* writes one that an earlier branch alone has set writes that one. It holds nil here, as its slot does: what an
+  # earlier turn of a loop left is in the flow already.
   def hold_unset(body : ASTNode, own : Block?) : Nil
     names = @vars.unset
     return if names.nil?
@@ -5766,8 +5754,8 @@ pub class MainVisitor < TypeNodeHost
         body.accept(writes)
       end
       next unless writes.macros || writes.written?(name) || writes.declared.includes?(name)
-      held = give_type(@var_unions, name, @program.nil_type)
-      @vars[name] = @jump_whiles.empty? ? @program.nil_type : held
+      give_type(@var_unions, name, @program.nil_type)
+      @vars[name] = @program.nil_type
       merge_nil_if_read(name)
       @nil_resets.add(name)
     end
@@ -8470,11 +8458,6 @@ pub class MainVisitor < TypeNodeHost
 
   def visit(node : While) : Bool
     note_cleanup_renewal
-    cleanup_swap = open_cleanup
-    cleanup_writes = Set(String).new
-    if cleanup_swap && (written = @handler_writes.last?)
-      written.each { |name| cleanup_writes.add(name) }
-    end
     note_rebind_all
     before_cond_vars_copy = @vars.dup
     before_cond_untyped = @untyped_locals.dup
@@ -8531,7 +8514,6 @@ pub class MainVisitor < TypeNodeHost
       pass_start_vars = @vars.dup
       head_vars = pass_start_vars
       @type_filters = nil
-      restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap
       renew_cleanup_entries
       @needs_type_filters = @needs_type_filters + 1
       node.cond.accept(self)
@@ -8553,7 +8535,6 @@ pub class MainVisitor < TypeNodeHost
       @handler_direct_exit = false
       @dead_depth = @dead_depth + 1 if body_dead
       node.body.accept(self)
-      note_cleanup_swap if cleanup_swap
       body_unreachable = @unreachable
       @dead_depth = @dead_depth - 1 if body_dead
       @jump_whiles.pop

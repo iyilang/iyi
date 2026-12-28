@@ -1233,6 +1233,10 @@ extended_super_port() {
 class_object_hierarchy_port() {
   prelude_port class_object_hierarchy "$REPO/bench/fixtures/compile_class_object_hierarchy" main.iyi
 }
+# What a class method and a macro say of a class object of a hierarchy, and the names of what holds a union with such a class.
+class_object_facts_port() {
+  prelude_port class_object_facts "$REPO/bench/fixtures/compile_class_object_facts" main.iyi
+}
 # A generic module included twice, with two arguments.
 module_twice_port() {
   prelude_port module_twice "$REPO/bench/fixtures/compile_module_twice" main.iyi
@@ -3837,6 +3841,15 @@ if prelude_shipped class_object_hierarchy "$REPO/bench/fixtures/compile_class_ob
   echo "  compile_class_object_hierarchy: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_object_hierarchy.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_class_object_hierarchy diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_object_facts "$REPO/bench/fixtures/compile_class_object_facts" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_facts.txt" | sed -n '4p;17,18p;20p')" = "$(printf 'Main::Saw < Main::Tool, 2 true\nArray(Int32 | Main::Tool)\nTuple(Int32 | Main::Tool, Int32)\nProc((Int32 | Main::Tool))')" ] \
+   && class_object_facts_port; then
+  echo "  compile_class_object_facts: identical stdout ($(grep -c "" "$WORK/out_cr_class_object_facts.txt") lines)"
+else
+  echo "  FAIL: compile_class_object_facts diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8052,6 +8065,20 @@ mutate_compiler_source "a class method called on one class object of several rea
   '    TypeQueries.instance_type(owner).devirtualize.as?(GenericInstanceType)' \
   '    (owner.is_a?(VirtualMetaclassType) ? owner : TypeQueries.instance_type(owner)).devirtualize.as?(GenericInstanceType)' \
   -- check_port_fn class_object_hierarchy_port
+mutate_compiler_source "@type of a class method called on a hierarchy's class object is the class object" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  '    owner = TypeQueries.instance_type(scope.as(Type)).devirtualize
+    # Hosted `@type`' \
+  '    owner = scope.as(Type)
+    owner = owner.as(MetaclassType).instance_type if owner.is_a?(MetaclassType)
+    owner = owner.devirtualize
+    # Hosted `@type`' \
+  -- check_port_fn class_object_facts_port
+mutate_compiler_source "a macro names a class that has heirs with a plus inside an array of a union" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    name.includes?("+") ? printed_name : name' \
+  '    name' \
+  -- check_port_fn class_object_facts_port
 mutate_compiler_source "what a field's proc answers is the class an alias names, and none below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '          result = remove_alias_if_simple(found)' \

@@ -2391,8 +2391,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     'shape.kind == "tuple" || shape.kind == "named_tuple", shape.facts' 'false, shape.facts' -- \
     builds_mutation_check pipeline_macro_union_types "undefined method 'size' for TypeNode of type Tuple(Int32)" || status=1
   prove_mutation "a type bound to a macro variable prints its virtual type with the +" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    'MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)' \
-    'MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)' -- \
+    'MacroFreeBinding.new(name, type.devirtualize.spelled, "type", [] of String, splat)' \
+    'MacroFreeBinding.new(name, type.spelled, "type", [] of String, splat)' -- \
     closure_run_mutation_check pipeline_macro_union_types || status=1
   prove_mutation "a derive's union lists Nil last whatever the other member is" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    return members unless derive_nil_first?(other)' '    return members' -- \
@@ -7509,8 +7509,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      fact.type_shape = nil' \
     -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   prove_mutation "the type of an instance variable is printed virtual" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-    '               MacroFreeBinding.new(name, type.devirtualize.to_s, "type", [] of String, splat)' \
-    '               MacroFreeBinding.new(name, type.to_s, "type", [] of String, splat)' \
+    '               MacroFreeBinding.new(name, type.devirtualize.spelled, "type", [] of String, splat)' \
+    '               MacroFreeBinding.new(name, type.spelled, "type", [] of String, splat)' \
     -- prelude_mutation pipeline_macro_type_instance_vars || status=1
   prove_mutation "a virtual type is a class for class?" "$TOP_LEVEL" \
     '    if type.virtual?

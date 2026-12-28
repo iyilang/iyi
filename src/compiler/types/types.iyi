@@ -47,6 +47,10 @@ pub class VirtualType < Type
     remember_full_name("#{@base_type.full_name}+")
   end
 
+  def printed_name(bare : Bool = false) : String
+    "#{@base_type.printed_name}+"
+  end
+
   def to_s : String
     full_name
   end
@@ -164,6 +168,10 @@ pub class VirtualMetaclassType < Type
 
   def full_name : String
     "#{@instance_type.full_name}.class"
+  end
+
+  def printed_name(bare : Bool = false) : String
+    "#{@instance_type.printed_name}.class"
   end
 
   def to_s : String
@@ -322,6 +330,11 @@ pub abstract class GenericInstanceType < Type
     end
     names = @type_args.map { |arg| arg.devirtualize.arg_full_name }
     remember_full_name("#{@generic_type.base_full_name}(#{names.join(", ")})")
+  end
+
+  def printed_name(bare : Bool = false) : String
+    names = @type_args.map(&.devirtualize.printed_name(true))
+    "#{@generic_type.base_full_name}(#{names.join(", ")})"
   end
 
   def to_s : String
@@ -911,6 +924,10 @@ pub class TupleInstanceType < GenericClassInstanceType
     remember_full_name("Tuple(#{types_s.join(", ")})")
   end
 
+  def printed_name(bare : Bool = false) : String
+    "Tuple(#{@tuple_types.map(&.devirtualize.printed_name(true)).join(", ")})"
+  end
+
   def to_s : String
     full_name
   end
@@ -1011,6 +1028,11 @@ pub class NamedTupleInstanceType < GenericClassInstanceType
     end
     entries_s = @entries.map { |e| "#{quote_for_named_argument(e.name)}: #{e.type.devirtualize.arg_full_name}" }
     remember_full_name("NamedTuple(#{entries_s.join(", ")})")
+  end
+
+  def printed_name(bare : Bool = false) : String
+    entries = @entries.map { |entry| "#{quote_for_named_argument(entry.name)}: #{entry.type.devirtualize.printed_name(true)}" }
+    "NamedTuple(#{entries.join(", ")})"
   end
 
   def to_s : String
@@ -1123,6 +1145,13 @@ pub class ProcInstanceType < GenericClassInstanceType
     remember_full_name("Proc(#{all_parts.join(", ")})")
   end
 
+  # The one generic whose arguments keep a union's parentheses.
+  def printed_name(bare : Bool = false) : String
+    parts = @arg_types.map(&.devirtualize.printed_name)
+    parts << @return_type.devirtualize.printed_name
+    "Proc(#{parts.join(", ")})"
+  end
+
   def to_s : String
     full_name
   end
@@ -1157,6 +1186,10 @@ pub class PointerInstanceType < GenericClassInstanceType
       return remembered
     end
     remember_full_name("Pointer(#{@element_type.devirtualize.arg_full_name})")
+  end
+
+  def printed_name(bare : Bool = false) : String
+    "Pointer(#{@element_type.devirtualize.printed_name(true)})"
   end
 
   def to_s : String
@@ -1214,6 +1247,10 @@ pub class StaticArrayInstanceType < GenericClassInstanceType
 
   def full_name : String
     "StaticArray(#{@element_type.devirtualize.arg_full_name}, #{size_text})"
+  end
+
+  def printed_name(bare : Bool = false) : String
+    "StaticArray(#{@element_type.devirtualize.printed_name(true)}, #{size_text})"
   end
 
   def to_s : String

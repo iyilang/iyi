@@ -129,3 +129,22 @@ end
 pub def class_told : String
   "#{counted(5)} #{lent}"
 end
+
+# A class method an `included` hook writes and one of the file: they stay in the order they had, though the hook runs again.
+module Hooked
+  macro included
+    def self.picked(x : Int32 | String) : String
+      "hook"
+    end
+  end
+end
+
+def self.picked(x : String, times : Int32 = 3) : String
+  "file #{times}"
+end
+
+include Hooked
+
+pub def picked_told : String
+  "#{picked("s")} #{picked(1)}"
+end

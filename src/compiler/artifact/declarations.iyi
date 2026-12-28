@@ -47,11 +47,13 @@ pub class Declarations
     exports.functions.each { |signature| add_function(signature, true) }
     exports.carried_functions.each { |signature| add_function(signature, false) }
     IyiMod.inheritance_order(exports.types).each { |declaration| add_type(declaration, "", declaration.name) }
+    # Before the includes, whose hooks make theirs again: a def made again keeps its place among the overloads.
+    add_class_functions if @whole
     if @whole && (modules = artifact.held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)]?)
       line("")
       modules.split("\n").reverse_each { |name| line("include #{name}") }
     end
-    add_class_functions if @whole
+    add_extended if @whole
     # After the types: an impl needs its target declared.
     exports.impls.each do |record|
       container = IyiMod.mono_body_container(record.trait_name, record.type_name)
@@ -98,13 +100,17 @@ pub class Declarations
     add_def(signature, IyiMod.mono_body_key(@artifact.module_name, signature), exported, "")
   end
 
-  # What the module extends and its class methods (ModuleCollector#hold_class_functions).
-  private def add_class_functions : Nil
-    claims = @artifact.held_claims
-    if modules = claims[IyiMod.claim_key("", IyiMod::EXTENDED)]?
+  # The modules the module extends (ModuleCollector#hold_class_functions).
+  private def add_extended : Nil
+    if modules = @artifact.held_claims[IyiMod.claim_key("", IyiMod::EXTENDED)]?
       line("")
       modules.split("\n").reverse_each { |name| line("extend #{name}") }
     end
+  end
+
+  # The class methods of the module (ModuleCollector#hold_class_functions).
+  private def add_class_functions : Nil
+    claims = @artifact.held_claims
     index = 0
     while header = claims[key = IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}")]?
       line("")

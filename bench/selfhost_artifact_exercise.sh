@@ -116,7 +116,7 @@ cd ..
 printf 'scope\nscope, scope in, scope, scopes\n' | diff "$WORK/scoped" - || fail "what a type imports for itself, from source"
 "$PORT" build -o "$WORK/from_source" app/mixed.iyi || fail "the program whose types include modules did not build from source"
 "$WORK/from_source" >"$WORK/mixed"
-printf 'true\nfalse\nworded\nworded [4] true\nlate\nlate late far early kind Int32 early\ntooled 5 tool\ntooled s tool\ncounted 5 lent\n' | diff "$WORK/mixed" - || fail "the modules an exported type includes, from source"
+printf 'true\nfalse\nworded\nworded [4] true\nlate\nlate late far early kind Int32 early\ntooled 5 tool\ntooled s tool\ncounted 5 lent\nfile 3 hook\n' | diff "$WORK/mixed" - || fail "the modules an exported type includes, from source"
 "$PORT" build -o "$WORK/from_source" app/keeps.iyi || fail "the program whose module keeps traits to itself did not build from source"
 "$WORK/from_source" >"$WORK/keeps"
 printf 'saytag!\nx 7 9 saytag!\n3 7 9 saytag!\ninside\n' | diff "$WORK/keeps" - || fail "the traits a module keeps to itself, from source"
@@ -411,7 +411,20 @@ prove "what a module itself includes stays behind" "$SOURCE/artifact/declaration
   '    if @whole && (modules = artifact.held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)]?)' '    if modules = nil.as(String?)' \
   -- mixes_alone
 prove "what a module extends stays behind" "$SOURCE/artifact/declarations.iyi" \
-  '    if modules = claims[IyiMod.claim_key("", IyiMod::EXTENDED)]?' '    if modules = nil.as(String?)' \
+  '    if modules = @artifact.held_claims[IyiMod.claim_key("", IyiMod::EXTENDED)]?' '    if modules = nil.as(String?)' \
+  -- mixes_alone
+prove "a class method a hook makes again goes before those of the file" "$SOURCE/artifact/declarations.iyi" \
+  '    add_class_functions if @whole
+    if @whole && (modules = artifact.held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)]?)
+      line("")
+      modules.split("\n").reverse_each { |name| line("include #{name}") }
+    end
+' '    if @whole && (modules = artifact.held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)]?)
+      line("")
+      modules.split("\n").reverse_each { |name| line("include #{name}") }
+    end
+    add_class_functions if @whole
+' \
   -- mixes_alone
 prove "a class method of a module's file stays behind" "$SOURCE/artifact/collect.iyi" \
   '        next if compiler_made?(item) || item.body.is_a?(Primitive)' '        next' \

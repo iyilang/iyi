@@ -51,6 +51,7 @@ pub class Declarations
       line("")
       modules.split("\n").reverse_each { |name| line("include #{name}") }
     end
+    add_class_functions if @whole
     # After the types: an impl needs its target declared.
     exports.impls.each do |record|
       container = IyiMod.mono_body_container(record.trait_name, record.type_name)
@@ -95,6 +96,26 @@ pub class Declarations
   private def add_function(signature : Signature, exported : Bool) : Nil
     line("")
     add_def(signature, IyiMod.mono_body_key(@artifact.module_name, signature), exported, "")
+  end
+
+  # What the module extends and its class methods (ModuleCollector#hold_class_functions).
+  private def add_class_functions : Nil
+    claims = @artifact.held_claims
+    if modules = claims[IyiMod.claim_key("", IyiMod::EXTENDED)]?
+      line("")
+      modules.split("\n").reverse_each { |name| line("extend #{name}") }
+    end
+    index = 0
+    while header = claims[key = IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}")]?
+      line("")
+      header.split("\n").each { |text| line(text) }
+      if held = @artifact.held_bodies
+        body = held[key]? || ""
+        body.strip.empty? ? line("  nil") : add_body(body, @artifact.held_positions[key]? || [] of SourcePosition, "  ", true)
+      end
+      line("end")
+      index += 1
+    end
   end
 
   private def add_def(signature : Signature, key : String, exported : Bool, indent : String) : Nil

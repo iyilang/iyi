@@ -1,7 +1,7 @@
 module app/mixes
 
 import app/afar
-import app/afar::{tooled}
+import app/afar::{counted, tooled}
 
 # Exported types that include modules of their file: a body of the module asks for them.
 module Worded
@@ -107,4 +107,25 @@ end
 
 pub def tools_of(value : T) : String forall T
   "#{tooled(value)} #{tool}"
+end
+
+# Class methods of the file and a module it extends: they go before a def another module has and one of the file's own.
+def self.counted(x : Int32) : String
+  "counted #{x}"
+end
+
+module Lent
+  def lent : String
+    "lent"
+  end
+end
+
+extend Lent
+
+def lent : String
+  "plain"
+end
+
+pub def class_told : String
+  "#{counted(5)} #{lent}"
 end

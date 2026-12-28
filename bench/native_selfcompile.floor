@@ -68,9 +68,11 @@ src/compiler/foundation/output_files.iyi declarations
 src/compiler/foundation/panics.iyi verify
 src/compiler/foundation/parallel.iyi verify
 src/compiler/foundation/port_warnings.iyi verify
+src/compiler/foundation/seen_ids.iyi verify
 src/compiler/foundation/stage_clock.iyi declarations
 src/compiler/foundation/string_pool.iyi verify
 src/compiler/foundation/suggestions.iyi declarations
+src/compiler/foundation/text_scan.iyi verify
 src/compiler/foundation/working_dir.iyi verify
 src/compiler/ir/builder.iyi verify
 src/compiler/ir/function.iyi verify

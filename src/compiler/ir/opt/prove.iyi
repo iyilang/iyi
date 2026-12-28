@@ -1044,7 +1044,69 @@ class Prover
     return -1 if possible == 0
     return 1 if (possible & query_mask) == possible
     return 0 if (possible & query_mask) == 0
-    -1
+    return -1 if unsigned_order?(query)
+    beyond = beside(a, b)
+    if beyond == 0 && (turned = beside(b, a)) != 0
+      beyond = 5 - turned
+    end
+    return -1 if beyond == 0
+    (beyond & query_mask) != 0 ? 1 : 0
+  end
+
+  # The one order `a` and `b` can have, as `outcomes` writes it, when `a` is a constant away from a value whose order to `b` is known
+  # and the sum did not wrap: with x == b, x + 1 is above b. An array that is full asks so whether it has room for one more. 0 when
+  # that says nothing.
+  def beside(a : Value, b : Value) : Int32
+    return 0 unless a.is_a?(Inst)
+    inst = a.as(Inst)
+    op = inst.op
+    args = inst.args
+    if op == Op::ExtractValue && inst.aux_int == 0_i64 && args[0].is_a?(Inst) && args[0].as(Inst).op == Op::Intrinsic && args[0].as(Inst).aux.is_a?(IntrinsicAux)
+      pair = args[0].as(Inst)
+      id = pair.aux.as(IntrinsicAux).id
+      op = id == IntrinsicId::SAddOverflow ? Op::Add : (id == IntrinsicId::SSubOverflow ? Op::Sub : op)
+      return 0 unless kept_whole?(pair) # prove-beside-checked
+      args = pair.args
+    elsif (inst.aux_int & 2_i64) == 0_i64 # prove-beside-nsw
+      return 0
+    end
+    return 0 unless (op == Op::Add || op == Op::Sub) && args.size == 2
+    step = int_value(args[1])
+    return 0 if step.nil? || step == 0_i64 || step == min_int(64)
+    step = -step if op == Op::Sub
+    order = known_order(canonical_value(args[0]), b)
+    return 4 if step > 0_i64 && (order & 1) == 0 # prove-beside-above
+    return 1 if step < 0_i64 && (order & 4) == 0
+    0
+  end
+
+  # Whether the walk came over the edge on which a checked sum did not wrap.
+  def kept_whole?(pair : Inst) : Bool
+    @du.uses(pair).any? do |use|
+      flag = use.user
+      flag.op == Op::ExtractValue && flag.aux_int == 1_i64 && known_truth(flag, 0) == 0
+    end
+  end
+
+  # The orders two values can have by what was asked of them on the way here: 7 when nothing was.
+  def known_order(x : Value, b : Value) : Int32
+    return 2 if same?(x, b)
+    order = 7
+    list = @facts[x]?
+    return order unless list
+    index = list.size - 1
+    count = 0
+    while index >= 0 && count < 16
+      fact = list[index]
+      if same?(fact.left, x) && same?(fact.right, b)
+        order = order & outcomes(fact.pred) unless unsigned_order?(fact.pred)
+      elsif same?(fact.left, b) && same?(fact.right, x)
+        order = order & outcomes(swap_pred(fact.pred)) unless unsigned_order?(fact.pred)
+      end
+      index = index - 1
+      count = count + 1
+    end
+    order
   end
 
   def overflow_safe?(extract : Inst) : Bool

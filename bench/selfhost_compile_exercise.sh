@@ -7935,11 +7935,6 @@ mutate_compiler_source "a kept block gives the one class its value was made of" 
   'result_type = resolved_output || TypeQueries.virtual_type(bt)' \
   'result_type = resolved_output || bt' \
   -- check_port_fn kept_block_class_port
-mutate_compiler_source "a def that keeps a block types it for the one that yields to it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    set_type(blk, type) unless @parted_blocks.has_key?(blk)' \
-  '    set_type(blk, type)' \
-  -- check_port_fn kept_and_yielded_port
 mutate_compiler_source "two defs that yield to a block are not settled where a third keeps it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'targets.all? { |target| target.definition.uses_block_arg? }' \

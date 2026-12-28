@@ -6162,7 +6162,8 @@ pub class SemanticProgram < NonGenericModuleType
   @def_owners : Hash(UInt64, ModuleType)
   # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
   @inherited_copies : Set(UInt64) = Set(UInt64).new
-  @farther_copies : Set(UInt64) = Set(UInt64).new
+  # The copies a type was not given, a def nearer to it taking some of their arguments: by the type, then by the def they are of.
+  @copies_aside : Hash(UInt64, Hash(UInt64, Def)) = Hash(UInt64, Hash(UInt64, Def)).new
 
   # The types those copies are written in, by node id of the copy and of each clone typed of it (written_owner).
   @written_owners : Hash(UInt64, ModuleType) = Hash(UInt64, ModuleType).new
@@ -6797,15 +6798,14 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
-  # *definition* is a copy that is found before a nearer class's def of some of the same arguments
-  # (MainVisitor#hides_nearer?).
-  def record_farther_copy(definition : Def) : Nil
-    @farther_copies.add(definition.node_id)
+  # *copy* is what a call runs of *original* on *owner*, whose own calls find a nearer def first (MainVisitor#hides_nearer?).
+  def record_copy_aside(original : Def, owner : ModuleType, copy : Def) : Nil
+    (@copies_aside[owner.object_id] ||= Hash(UInt64, Def).new)[original.node_id] = copy
     nil
   end
 
-  def farther_copy?(definition : Def) : Bool
-    @farther_copies.includes?(definition.node_id)
+  def copies_aside(owner : ModuleType) : Hash(UInt64, Def)?
+    @copies_aside[owner.object_id]?
   end
 
   def inherited_copy?(definition : Def) : Bool

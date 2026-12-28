@@ -1,0 +1,40 @@
+module app/coin
+
+pub abstract struct Coin
+  getter worth : Int32
+
+  def initialize(@worth : Int32)
+  end
+end
+
+pub struct Token < Coin
+end
+
+# Equal where they are worth nearly the same: what `Struct#==` says of two of them is another thing.
+pub struct Worn < Coin
+  def ==(other : self) : Bool
+    (@worth - other.worth).abs < 2
+  end
+end
+
+# Kept as they are by one that compares all it inherits.
+pub abstract struct Minted < Coin
+  def ==(other : self) : Bool
+    @worth % 10 == other.worth % 10
+  end
+end
+
+pub struct Penny < Minted
+end
+
+pub def struck(worth : Int32) : Coin
+  worth > 9 ? Penny.new(worth) : Worn.new(worth)
+end
+
+# A Token is no Worn: comparing one with every Coin asks `Struct#==` for it, and leaves Worn's own where it was.
+pub def told : Nil
+  puts Worn.new(1) == struck(2), Penny.new(11) == struck(21)
+  puts [struck(1), struck(11)].includes?(Token.new(1)), Set(Coin).new.includes?(Token.new(2))
+  puts Worn.new(1) == struck(2), Penny.new(11) == struck(21)
+  puts [struck(1), struck(11)] == [struck(2), struck(21)], struck(3) == Worn.new(4)
+end

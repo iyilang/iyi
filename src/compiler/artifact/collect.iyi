@@ -418,6 +418,7 @@ pub class ModuleCollector
   # One side of a type's methods; *side* is *type* or its metaclass.
   private def collect_methods(container : String, type : ModuleType, side : Type, travels : Bool, methods : Array(Signature)) : Nil
     return unless side.is_a?(ModuleType)
+    check_aside(container, side.as(ModuleType)) if @held
     side.as(ModuleType).defs.each_value do |defs|
       defs.each do |item|
         next if from_impl?(item) || compiler_made?(item) || class_object_copy?(side, type, item)
@@ -435,6 +436,7 @@ pub class ModuleCollector
     [type, type.metaclass].each do |side|
       next unless side.is_a?(ModuleType)
       own = side.object_id == type.object_id
+      check_aside(container, side.as(ModuleType)) if @held
       side.as(ModuleType).defs.each_value do |defs|
         defs.each do |item|
           # What a trait requires is part of it.
@@ -464,16 +466,26 @@ pub class ModuleCollector
   end
 
   # Refuses *item*, a copy the compiler gave *owner* of a def it inherits, where it goes on to `super` or `previous_def`: a copy
-  # read back is a def of the type's own, and would go on from there, to the def it is of. Nor can it hold a copy that is found before
-  # what a nearer class wrote for some of the same arguments: from source the call had found the nearer one.
+  # read back is a def of the type's own, and would go on from there, to the def it is of.
   private def check_copy(owner : String, item : Def) : Nil
-    if @program.farther_copy?(item)
-      raise_at item, "`#{item.name}` is written again in a class above `#{IyiMod.drop_prefix(owner, "::")}`, a macro in one of its overloads asks for `@type`, and a call through a class above it gives it the farther one: an artifact cannot hold that. Write `#{item.name}` in that class too, or build without `--emit-iyimod`"
-    end
     finder = HandOnFinder.new
     item.body.accept(finder)
     if finder.found || item.calls_super? || item.calls_previous_def?
       raise_at item, "`#{item.name}` calls the def above it and asks a macro for `@type`, and a call through a class above it reaches it for `#{IyiMod.drop_prefix(owner, "::")}`: an artifact cannot hold that. Write `#{item.name}` in that class too, or build without `--emit-iyimod`"
+    end
+  end
+
+  # Refuses a def that asks a macro for `@type` and runs on *side* where a nearer def takes some of its arguments: *side* has no copy
+  # of it (MainVisitor#copy_macro_def_arms), and the module's text of it is the one of the type it is written in. What std's prelude
+  # says of every struct is no module's, and is read as it is written.
+  private def check_aside(owner : String, side : ModuleType) : Nil
+    copies = @program.copies_aside(side)
+    return if copies.nil?
+    copies.each_value do |item|
+      written = @program.written_owner(item)
+      next if written.nil? || @program.unit_around(written).nil?
+      name = IyiMod.drop_prefix(owner, "::")
+      raise_at item, "`#{item.name}` is written again in `#{name}` or a class above it, a macro in one of its overloads asks for `@type`, and a call through a class above gives `#{name}` the farther one: an artifact cannot hold that. Write `#{item.name}` in `#{name}` for every argument, or build without `--emit-iyimod`"
     end
   end
 

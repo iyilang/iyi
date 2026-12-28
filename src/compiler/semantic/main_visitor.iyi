@@ -17040,6 +17040,8 @@ pub class MainVisitor < TypeNodeHost
   # copy goes onto its generic type, where the instance's lookup finds it. During
   # that lookup `self` in a restriction of a base macro def names *base*, not the
   # subtype (hosted method_lookup.cr:534-541, 566).
+  # A copy of a def that a nearer class, or the subtype itself, writes for some of the same arguments is not added: every later
+  # call would find it first, and run std's `==` for the struct's own.
   def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
     base_matches.matches.each do |match|
       @self_restrictions[match.definition.node_id] = base if match.definition.macro_def
@@ -17054,30 +17056,45 @@ pub class MainVisitor < TypeNodeHost
       if message = copied_twice(full.matches, index, subtype)
         return Matches.new([] of Match, false, message)
       end
-      cloned = match.definition.clone
-      cloned.previous = match.definition.previous
-      if change_owner.is_a?(ModuleType)
-        @program.copy_def_owner(match.definition, cloned)
-        @program.record_inherited_copy(cloned, match.definition)
-        @program.record_farther_copy(cloned) if hides_nearer?(match.definition, subtype)
-        copies << {change_owner.as(ModuleType), cloned}
+      aside = change_owner.is_a?(ModuleType) && hides_nearer?(match.definition, subtype)
+      made : Def? = nil
+      if aside && (kept = @program.copies_aside(change_owner.as(ModuleType)))
+        made = kept[match.definition.node_id]?
+      end
+      cloned = made || match.definition.clone
+      if made.nil?
+        cloned.previous = match.definition.previous
+        if change_owner.is_a?(ModuleType)
+          @program.copy_def_owner(match.definition, cloned)
+          @program.record_inherited_copy(cloned, match.definition)
+          if aside
+            @program.record_copy_aside(match.definition, change_owner.as(ModuleType), cloned)
+          else
+            copies << {change_owner.as(ModuleType), cloned}
+          end
+        end
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end
     Matches.new(copied, full.cover_all?)
   end
 
-  # Whether a copy of *far* on *subtype* would be found before a def that a class nearer to it wrote for some of the same arguments.
+  # Whether a copy of *far* on *subtype* would be found before a def that a class nearer to it wrote for some of the same arguments,
+  # or stand in the place of *subtype*'s own or before it (ModuleType#place_by_strictness).
   private def hides_nearer?(far : Def, subtype : Type) : Bool
     writer = @program.written_owner(far)
     return false if writer.nil?
     declared_arm_levels(subtype, far.name, ArmWalk::Parents).each do |level|
-      next if level.object_id == subtype.object_id
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
       return false if declaring.object_id == writer.object_id
       next unless declaring.is_a?(ModuleType)
       written = MethodLookup.own_defs(declaring.as(ModuleType), far.name)
-      return true if written && written.any? { |near| !near.abstract && !@program.inherited_copy?(near) && takes_same?(near, far) }
+      next if written.nil?
+      own = level.object_id == subtype.object_id
+      written.each do |near|
+        next if near.abstract || @program.inherited_copy?(near) || !takes_same?(near, far)
+        return true if !own || DeclarationOrder.stricter?(far, near, declaring.as(ModuleType))
+      end
     end
     false
   end

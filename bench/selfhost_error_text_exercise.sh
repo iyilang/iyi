@@ -190,6 +190,14 @@ prove_mutation "a cast of a local a block assigns is told as a fault of the comp
   '(message = low.analysed.impossible_cast_message(node, false))' \
   '(message = nil)' \
   -- told_the_same cast_in_block || status=1
+prove_mutation "a stop of the compiler's own names no place" "$REPO/src/compiler/compiler.iyi" \
+  '        if own_fault?(message) && @config.tell_errors && (statement = lower_context[0].statement)' \
+  '        if false && (statement = lower_context[0].statement)' \
+  -- told_own fault_place own_fault || status=1
+prove_mutation "a stop of the compiler's own is told in its own words" "$REPO/src/compiler/compiler.iyi" \
+  '    message.starts_with?("BUG: ") || message.starts_with?("lower: ") || message.starts_with?("the IR verifier refused ")' \
+  '    false' \
+  -- told_own fault_words own_fault || status=1
 prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_text.iyi" \
   'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
   'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \

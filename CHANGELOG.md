@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **Where the self-hosted compiler stops on a fault of its own, it says so, and
+  at which statement.** It printed "BUG: the analysed program has no type for a
+  block (hosted codegen.cr: visit(Yield))" and no place; now the statement, that
+  the fault is not the program's, what may help, and where to report it.
 - **A cast that can never hold, of a local a block or a loop assigns, is told as
   one, in the self-hosted compiler.** `held = turn + 1` and `held.as(String)` in
   a block: "can't cast Int32 to String", as anywhere else, for "lower: visit(...)

@@ -2390,7 +2390,7 @@ pub class MainVisitor < TypeNodeHost
     if t = @node_types[node]?
       t
     else
-      raise("BUG: node has no type: #{node.to_s}\n  written at #{node.location}")
+      raise(ErrorSites.at(node, "BUG: node has no type: #{node.to_s}\n  written at #{node.location}"))
     end
   end
 
@@ -2413,7 +2413,7 @@ pub class MainVisitor < TypeNodeHost
         raise(reason)
       end
       return nil if leaf_call_below?(node)
-      raise("BUG: node has no type: #{node.to_s}\n  written at #{node.location}")
+      raise(ErrorSites.at(node, "BUG: node has no type: #{node.to_s}\n  written at #{node.location}"))
     end
     nil
   end

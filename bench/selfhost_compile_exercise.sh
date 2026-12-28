@@ -1102,6 +1102,10 @@ macro_bound_names_port() {
 macro_import_scope_port() {
   prelude_port macro_import_scope "$REPO/bench/fixtures/compile_macro_import_scope" main.iyi
 }
+# A type parameter of the name of a constant.
+constant_and_parameter_port() {
+  prelude_port constant_and_parameter "$REPO/bench/fixtures/compile_constant_and_parameter" main.iyi
+}
 # `super` in a def of a module a class extends. Hosted prints a type parameter for an argument, so the port is held to what the
 # program says.
 extended_super_port() {
@@ -1427,6 +1431,22 @@ constant_cycle_port() {
     fi
   done
 }
+# What a macro writes from within a block reaches the `defer` around it.
+macro_block_writes_port() {
+  prelude_port macro_block_writes "$REPO/bench/fixtures/compile_macro_block_writes" main.iyi
+}
+# The locals of a constant's value, of the one a class or an instance variable begins with and of a `typeof` are no variables the
+# program's closures share. The shipped compiler stops at the fixture's `K`, so the port is held to the written answer.
+initializer_locals_port() {
+  cp "$REPO/bench/fixtures/compile_initializer_locals/main.txt" "$WORK/out_cr_initializer_locals.txt"
+  prelude_port initializer_locals "$REPO/bench/fixtures/compile_initializer_locals" main.iyi
+}
+# What a cleanup wrote is there where a `next` or a `break` left its scope. The shipped compiler reads the local as the scope had
+# left it, so the port is held to the written answer.
+defer_jumps_port() {
+  cp "$REPO/bench/fixtures/compile_defer_jumps/main.txt" "$WORK/out_cr_defer_jumps.txt"
+  prelude_port defer_jumps "$REPO/bench/fixtures/compile_defer_jumps" main.iyi
+}
 # What a turn of a `while` leaves in a local first bound in it is there in the next turn. The shipped compiler types a read of
 # it without that and reads the wrong memory, so the port is held to what it answers with each local declared before its loop,
 # and where the local is another one by the text, or a `next` leaves the turn, to the written answer.
@@ -1738,7 +1758,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names"
+TYPING_FIXTURES="condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -2875,6 +2895,27 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped macro_block_writes "$REPO/bench/fixtures/compile_macro_block_writes" main.iyi && macro_block_writes_port; then
+  echo "  compile_macro_block_writes: identical stdout ($(tr -d '\r' < "$WORK/out_iyi_macro_block_writes.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_block_writes: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if initializer_locals_port; then
+  echo "  compile_initializer_locals: each value its own ($(tr -d '\r' < "$WORK/out_iyi_initializer_locals.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_initializer_locals: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if defer_jumps_port; then
+  echo "  compile_defer_jumps: what the cleanup wrote ($(tr -d '\r' < "$WORK/out_iyi_defer_jumps.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_defer_jumps: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if kept_turns_port; then
   echo "  compile_kept_turns: the port's stdout is the shipped build's with the locals declared before their loops ($(tr -d '\r' < "$WORK/out_iyi_kept_turns.txt" | tr '\n' ' '))"
 else
@@ -3453,6 +3494,15 @@ if prelude_shipped macro_import_scope "$REPO/bench/fixtures/compile_macro_import
   echo "  compile_macro_import_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_import_scope.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_import_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped constant_and_parameter "$REPO/bench/fixtures/compile_constant_and_parameter" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_constant_and_parameter.txt")" = "$(printf '["s1"]\n["a1"]\n["1", "2"]\nString Int32\nHash(Int8, Array(Int8))\n6\nArray(Char) Float64\n7 5\n3\nStaticArray(Int8, 4) Int32')" ] \
+   && constant_and_parameter_port; then
+  echo "  compile_constant_and_parameter: identical stdout ($(tr -d '\r' < "$WORK/out_cr_constant_and_parameter.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_constant_and_parameter diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6966,8 +7016,8 @@ mutate_compiler_source "the size of an object as a type argument is a reference'
   -- check_port_fn measured_arguments_port
 mutate_compiler_source "a class under an alias of an instance does not take the instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      if instance = @program.written_ancestor?(named)' \
-  '      if false && (instance = @program.written_ancestor?(named))' \
+  '      if named.is_a?(AliasType) && (instance = @program.written_ancestor?(named))' \
+  '      if false && named.is_a?(AliasType) && (instance = @program.written_ancestor?(named))' \
   -- check_port_fn alias_parents_port
 mutate_compiler_source "every include of a generic module is the first one written's" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -7313,6 +7363,11 @@ mutate_compiler_source "an instance of a generic sees the macros an import broug
   'generic_type.as(ModuleType).lookup_call_macro?(node, imports: false)' \
   'generic_type.as(ModuleType).lookup_call_macro?(node)' \
   -- check_port_fn macro_import_scope_port
+mutate_compiler_source "a constant of a type parameter name goes before what it is bound to" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '    known ||= bound_name?(visitor, arg, visitor.child_type(arg))' \
+  '    nil' \
+  -- check_port_fn constant_and_parameter_port
 mutate_compiler_source "what a generic class below extends does not answer for its class object" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'if actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)' \
@@ -7733,6 +7788,56 @@ mutate_compiler_source "a block a list keeps is held to be gone" \
   '    @kept = true if it?(node) || node.is_a?(Primitive)' \
   '    @kept = true if it?(node)' \
   -- check_port_fn passing_blocks_port
+mutate_compiler_source "what a macro writes in a block is lost to the defer around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # What a macro wrote.\n    if node.is_a?(Call) && (expanded = node.as(Call).expanded)\n' \
+  $'    # What a macro wrote.\n    if node.is_a?(Call) && (expanded = node.as(Call).expanded) && false\n' \
+  -- check_port_fn macro_block_writes_port
+mutate_compiler_source "the locals of a constant's value are the program's" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  $'    return false if walk_initializer?(node.target, node.value)\n    node.value.accept(self)\n' \
+  $'    node.value.accept(self)\n' \
+  -- check_port_fn initializer_locals_port
+mutate_compiler_source "the locals of the value a class or an instance variable begins with are the program's" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  $'      return !walk_initializer?(var_node, initial)\n' \
+  $'      return true\n' \
+  -- check_port_fn initializer_locals_port
+mutate_compiler_source "a local a typeof sets is the program's" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  $'    elsif @in_typeof\n' \
+  $'    elsif @in_typeof && false\n' \
+  -- check_port_fn initializer_locals_port
+mutate_compiler_source "a next or a break leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'          leave_through_cleanup(states[i], writes, after_cleanup, swap)\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "a break out of a block leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    if exits = @jump_block_exits\n      lists << exits\n    end\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "a next out of a block leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    lists = [@block_next_states]\n' \
+  $'    lists = [[] of LocalTable]\n' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "a break out of a loop leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    lists << @while_break_vars.last unless @while_break_vars.empty?\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "a next out of a loop leaves the scope of a defer without its cleanup" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    lists << @while_next_vars.last unless @while_next_vars.empty?\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
+mutate_compiler_source "what a block of the cleanup wrote is lost where a next leaves" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      state[name] = @program.type_merge(state[name]? || @program.nil_type, type)\n' \
+  '' \
+  -- check_port_fn defer_jumps_port
 mutate_compiler_source "a turn of a while forgets what the one before left in a local first bound in it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          if kept_for_next_turn?(node, name, end_t, turns_mark, break_vars_list)' \
@@ -9527,6 +9632,13 @@ mutate_compiler_source "a closure assigns a local of its own for one first assig
   '      home = @frame.awaiting?(name) || @frame' \
   '      home = @frame' \
   -- check_port_fn typing_port closure_first_in_dead_code
+mutate_compiler_source "what a macro's text assigns is a local of the program's" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '  def visit(node : Macro) : Bool
+    false' \
+  '  def visit(node : Macro) : Bool
+    true' \
+  -- check_port_fn typing_port closure_macro_names
 mutate_compiler_source "a captured local keeps every type an assignment had while the others were typed" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
   '      given = program.type_merge(before, type) if @version >= REPLACES' \

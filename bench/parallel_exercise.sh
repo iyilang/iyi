@@ -217,7 +217,7 @@ function check(text) {
   if (text ~ /(^|[^A-Za-z0-9_])_?exit\(/) refuse("an exit call")
   if (text ~ /(^|[^A-Za-z0-9_])abort\(/) refuse("an abort call")
   if (text ~ /(^|[^A-Za-z0-9_])svc([^A-Za-z0-9_]|$)/) refuse("an svc instruction")
-  if (text ~ /__iyi_write\(|LibC\.write\(/) refuse("a raw write")
+  if (text ~ /(^|[^.A-Za-z0-9_])__iyi_write\(|LibC\.write\(/) refuse("a raw write")
   if (text ~ /FAIL: / && (text !~ /(end_run|fail|progress_hang|setup_[A-Za-z_]*|held_exit)\([^";]*"FAIL: / || split(text, parts, "FAIL: ") != 2)) refuse("a FAIL: sentence that is not an argument of end_run, fail, progress_hang, setup_* or held_exit")
 }
 AWK

@@ -156,7 +156,7 @@ src/compiler/ir/opt/mem2reg.iyi 30
 src/compiler/ir/opt/pack.iyi 54
 src/compiler/ir/opt/pipeline.iyi 60
 src/compiler/ir/opt/pool.iyi 6
-src/compiler/ir/opt/prove.iyi 90
+src/compiler/ir/opt/prove.iyi 93
 src/compiler/ir/opt/reduce.iyi 25
 src/compiler/ir/opt/rejoin.iyi 14
 src/compiler/ir/opt/simplify.iyi 48
@@ -344,7 +344,7 @@ src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/link/pkg_config.iyi 4
 src/compiler/native/link/wasi_link.iyi 12
 src/compiler/native/lower.iyi 47
-src/compiler/native/mir.iyi 367
+src/compiler/native/mir.iyi 385
 src/compiler/native/mir.iyi@darwin 336
 src/compiler/native/mir.iyi@linux 383
 src/compiler/native/mir.iyi@windows 383
@@ -363,7 +363,7 @@ src/compiler/native/obj/object.iyi 236
 src/compiler/native/obj/pdb.iyi 39
 src/compiler/native/obj/pdb_info.iyi 34
 src/compiler/native/regalloc.iyi 6
-src/compiler/native/regalloc_linear.iyi 206
+src/compiler/native/regalloc_linear.iyi 223
 src/compiler/native/rows.iyi 11
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/helpers_wasm32_text.iyi 5

@@ -151,7 +151,7 @@ src/compiler/ir/opt/mem2reg.iyi 48
 src/compiler/ir/opt/pack.iyi 80
 src/compiler/ir/opt/pipeline.iyi 95
 src/compiler/ir/opt/pool.iyi 20
-src/compiler/ir/opt/prove.iyi 110
+src/compiler/ir/opt/prove.iyi 113
 src/compiler/ir/opt/reduce.iyi 45
 src/compiler/ir/opt/rejoin.iyi 32
 src/compiler/ir/opt/simplify.iyi 76
@@ -340,7 +340,7 @@ src/compiler/native/link/pe_imports.iyi 5
 src/compiler/native/link/pkg_config.iyi 11
 src/compiler/native/link/wasi_link.iyi 36
 src/compiler/native/lower.iyi 64
-src/compiler/native/mir.iyi 202
+src/compiler/native/mir.iyi 203
 src/compiler/native/mir_clean.iyi 16
 src/compiler/native/mir_const.iyi 15
 src/compiler/native/obj/codeview.iyi 15
@@ -356,7 +356,7 @@ src/compiler/native/obj/object.iyi 134
 src/compiler/native/obj/pdb.iyi 51
 src/compiler/native/obj/pdb_info.iyi 49
 src/compiler/native/regalloc.iyi 18
-src/compiler/native/regalloc_linear.iyi 190
+src/compiler/native/regalloc_linear.iyi 214
 src/compiler/native/rows.iyi 13
 src/compiler/native/rt/builtins_text.iyi 4
 # file shrank: the file holds 4 nodes and every one matches; this row was 5 while the file held more

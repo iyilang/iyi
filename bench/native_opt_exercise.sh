@@ -750,7 +750,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds pack sink reduce pool; do
+for pass in bounds pack sink reduce pool unroll; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -1573,6 +1573,31 @@ prove_mutation 'LB9: an index that is not below zero is counted from the end' sr
   '      return value(inst.args[1]) if known # bounds-from-the-end' \
   -- mutation_check LB9 bounds from_end || fail 'LB9 was not caught'
 mutation_result LB9
+prove_mutation 'UN1: the last test goes into the body' src/compiler/ir/opt/unroll.iyi \
+  '      side = inside?(term.targets[0]) == !following.nil? ? 0 : 1 # unroll-side' \
+  '      side = inside?(term.targets[0]) ? 0 : 1 # unroll-side' \
+  -- mutation_check UN1 unroll few || fail 'UN1 was not caught'
+mutation_result UN1
+prove_mutation 'UN2: a loop is written out a turn short' src/compiler/ir/opt/unroll.iyi \
+  '      return turns unless inside?(' \
+  '      return turns - 1 unless inside?(' \
+  -- mutation_check UN2 unroll few || fail 'UN2 was not caught'
+mutation_result UN2
+prove_mutation 'UN3: every turn begins as the first' src/compiler/ir/opt/unroll.iyi \
+  'turn == 0 ? incoming(phi, entry) : ' \
+  'turn >= 0 ? incoming(phi, entry) : ' \
+  -- mutation_check UN3 unroll few || fail 'UN3 was not caught'
+mutation_result UN3
+prove_mutation 'UN4: a loop is written out whatever it comes to' src/compiler/ir/opt/unroll.iyi \
+  '      next if size_of(header, entry, blocks) * (turns + 1) > SIZE_MOST # unroll-size' \
+  '      # unroll-size' \
+  -- mutation_check UN4 unroll few_keep || fail 'UN4 was not caught'
+mutation_result UN4
+prove_mutation 'UN5: a call is made in every copy' src/compiler/ir/opt/unroll.iyi \
+  '      inst.op == Op::Call || inst.op == Op::Alloca' \
+  '      inst.op == Op::Alloca' \
+  -- mutation_check UN5 unroll few_keep || fail 'UN5 was not caught'
+mutation_result UN5
 prove_mutation 'LB10: a question asked before the copy is taken for its opposite' src/compiler/ir/opt/bounds.iyi \
   'pair[1] ? [pair[0], total.as(Value), never]' \
   '!pair[1] ? [pair[0], total.as(Value), never]' \

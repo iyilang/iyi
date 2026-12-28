@@ -21,6 +21,7 @@ import compiler/ir/opt/pack::{run_pack}
 import compiler/ir/opt/sink::{run_sink}
 import compiler/ir/opt/reduce::{run_reduce}
 import compiler/ir/opt/pool::{run_pool}
+import compiler/ir/opt/unroll::{run_unroll}
 import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
 import compiler/ir/opt/rejoin::{run_rejoin}
@@ -62,6 +63,7 @@ pub enum PassId
   Sink
   Reduce
   Pool
+  Unroll
 end
 
 pub enum OptTier
@@ -112,6 +114,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Sink         then "sink"
   when PassId::Reduce       then "reduce"
   when PassId::Pool         then "pool"
+  when PassId::Unroll       then "unroll"
   else
     raise "BUG: unknown IR pass"
   end
@@ -147,6 +150,7 @@ pub def pass_named(name : String) : PassId?
   when "sink"          then PassId::Sink
   when "reduce"        then PassId::Reduce
   when "pool"          then PassId::Pool
+  when "unroll"        then PassId::Unroll
   else
     nil
   end
@@ -160,6 +164,7 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
             PassId::CfgSimplify, PassId::Sroa, PassId::Simplify, PassId::Dce, PassId::CfgSimplify,
             PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
+            PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
             PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
             PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
@@ -226,6 +231,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Sink         then run_sink(mod, fn)
   when PassId::Reduce       then run_reduce(mod, fn)
   when PassId::Pool         then run_pool(mod, fn)
+  when PassId::Unroll       then run_unroll(mod, fn)
   else
     raise "BUG: unknown IR pass"
   end
@@ -265,7 +271,7 @@ end
 def local_pass?(id : PassId, contained : Bool) : Bool
   case id
   when PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::Sroa, PassId::Switch, PassId::IfConv,
-       PassId::Prove, PassId::Thread, PassId::Licm, PassId::Divide, PassId::Bounds, PassId::Reduce
+       PassId::Prove, PassId::Thread, PassId::Licm, PassId::Divide, PassId::Bounds, PassId::Reduce, PassId::Unroll
     true
   when PassId::Cse
     contained

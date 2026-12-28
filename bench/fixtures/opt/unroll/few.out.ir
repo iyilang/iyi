@@ -1,0 +1,89 @@
+; iyi-ir 1
+source_filename = "few"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external i64 @few(ptr %a, ptr %c) {
+entry:
+  %0 = getelementptr inbounds i64, ptr %c, i64 1
+  %1 = load i64, ptr %0, align 8
+  %2 = getelementptr inbounds i64, ptr %a, i64 0
+  store i64 %1, ptr %2, align 8
+  %3 = add i64 0, %1
+  %4 = getelementptr inbounds i64, ptr %c, i64 2
+  %5 = load i64, ptr %4, align 8
+  %6 = getelementptr inbounds i64, ptr %a, i64 1
+  store i64 %5, ptr %6, align 8
+  %7 = add i64 %3, %5
+  %8 = getelementptr inbounds i64, ptr %c, i64 3
+  %9 = load i64, ptr %8, align 8
+  %10 = getelementptr inbounds i64, ptr %a, i64 2
+  store i64 %9, ptr %10, align 8
+  %11 = add i64 %7, %9
+  %12 = getelementptr inbounds i64, ptr %c, i64 4
+  %13 = load i64, ptr %12, align 8
+  %14 = getelementptr inbounds i64, ptr %a, i64 3
+  store i64 %13, ptr %14, align 8
+  %15 = add i64 %11, %13
+  %16 = getelementptr inbounds i64, ptr %c, i64 0
+  %17 = load i64, ptr %16, align 8
+  %18 = getelementptr inbounds i64, ptr %a, i64 4
+  store i64 %17, ptr %18, align 8
+  %19 = add i64 %15, %17
+  %last = sext i32 5 to i64
+  %r = add i64 %19, %last
+  ret i64 %r
+}
+
+define external void @nested(ptr %a) {
+entry:
+  %0 = getelementptr inbounds i32, ptr %a, i64 2
+  store i32 2, ptr %0, align 4
+  %1 = getelementptr inbounds i32, ptr %a, i64 1
+  store i32 1, ptr %1, align 4
+  %2 = getelementptr inbounds i32, ptr %a, i64 0
+  store i32 0, ptr %2, align 4
+  %3 = getelementptr inbounds i32, ptr %a, i64 5
+  store i32 5, ptr %3, align 4
+  %4 = getelementptr inbounds i32, ptr %a, i64 4
+  store i32 4, ptr %4, align 4
+  %5 = getelementptr inbounds i32, ptr %a, i64 3
+  store i32 3, ptr %5, align 4
+  ret void
+}
+
+define external i32 @found(ptr %a, i32 %k) {
+entry:
+  %0 = getelementptr inbounds i32, ptr %a, i64 1
+  %1 = load i32, ptr %0, align 4
+  %2 = icmp eq i32 %1, %k
+  br i1 %2, label %out, label %turn6
+bad:
+  intrinsic llvm.trap()
+  unreachable
+out:
+  %r = phi i32 [ -1, label %turn13 ], [ 1, label %entry ], [ 2, label %turn7 ], [ 3, label %turn10 ]
+  %q = add i32 %r, %k
+  ret i32 %q
+turn6:
+  %3 = intrinsic llvm.sadd.with.overflow.i32(i32 1, i32 1)
+  br i1 false, label %bad, label %turn7
+turn7:
+  %4 = getelementptr inbounds i32, ptr %a, i64 2
+  %5 = load i32, ptr %4, align 4
+  %6 = icmp eq i32 %5, %k
+  br i1 %6, label %out, label %turn9
+turn9:
+  %7 = intrinsic llvm.sadd.with.overflow.i32(i32 2, i32 1)
+  br i1 false, label %bad, label %turn10
+turn10:
+  %8 = getelementptr inbounds i32, ptr %a, i64 3
+  %9 = load i32, ptr %8, align 4
+  %10 = icmp eq i32 %9, %k
+  br i1 %10, label %out, label %turn12
+turn12:
+  %11 = intrinsic llvm.sadd.with.overflow.i32(i32 3, i32 1)
+  br i1 false, label %bad, label %turn13
+turn13:
+  br label %out
+}
+

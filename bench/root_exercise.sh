@@ -448,6 +448,10 @@ prove_fails() {
   fi
   "$WORK/$dir/program" >"$WORK/$dir/out" 2>&1
   local exit_code=$?
+  if [ "$exit_code" -eq 0 ] && [ "${THEN_RELEASE:-no}" = yes ]; then
+    THEN_RELEASE=no prove_fails "$label" "$dir" "$phrase" "$program" "$@" --release
+    return
+  fi
   if [ "$exit_code" -eq 0 ]; then
     echo "  $label: the exercise still passed, so the check proves nothing"
     status=1
@@ -465,8 +469,10 @@ prove_fails() {
 
 # The spill is what puts the callee-saved registers where the scan can see
 # them. Both architectures' blocks go, so the copy is wrong everywhere rather
-# than only here.
-prove_fails "no register spill" nospill "register root:" '
+# than only here. A build whose defs save every register the exercise asks on
+# the scan's way finds them all without the spill: then the optimised build is
+# asked, which saves others.
+THEN_RELEASE=yes prove_fails "no register spill" nospill "register root:" '
   /asm\("stp x19|asm\("movq %rbx/ { skip = 1 }
   skip && /"volatile"\)/          { skip = 0; next }
   skip                            { next }
@@ -660,6 +666,11 @@ else
   loader_run noclear "$WORK/noclear${PSEP}$REPO/src"
   if [ $? -eq 1 ] && grep -q '^loader words: [1-9]' "$WORK/loader-noclear.out"; then
     echo "  failure proof: without the clear, exits 1 at \"$(cat "$WORK/loader-noclear.out")\""
+  elif [ "$(uname -s)" = Linux ] && ! LC_ALL=C grep -aq '/ld-' "$WORK/loader-noclear"; then
+    # The self-hosted compiler links a program that needs no library without
+    # an interpreter: the kernel starts it on a stack nothing ran on.
+    echo "  failure proof: no loader runs ahead of this program and none leaves it a word, so unmeasured here"
+    unmeasured=$((unmeasured + 1))
   else
     echo "  failure proof: without the clear the array still read zero, so this proves nothing"
     sed 's/^/    /' "$WORK/loader-noclear.out" | tail -3; status=1

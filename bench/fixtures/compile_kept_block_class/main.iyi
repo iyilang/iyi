@@ -1,0 +1,48 @@
+# What a kept block gives is any class of its value's hierarchy, as with a proc literal.
+class Shape
+  def name
+    "shape"
+  end
+end
+
+class Square < Shape
+  def name
+    4
+  end
+end
+
+class Cube < Square
+end
+
+def hold(&b : -> U) : Proc(U) forall U
+  b
+end
+
+def keep(&b : -> U) forall U
+  b
+end
+
+def boxed(&b : -> U) : Array(Proc(U)) forall U
+  [b]
+end
+
+def turns(count : Array(Int32), &b : Int32 -> U) : Array(U) forall U
+  count.map { |turn| b.call(turn) }
+end
+
+puts typeof(hold { Shape.new }.call.name), typeof(keep { Shape.new }.call.name)
+puts typeof(boxed { Shape.new }[0].call.name)
+
+# The proc is made while `last` holds a Shape, and called when it holds a Square.
+last = Shape.new
+held = turns([1, 2]) do |turn|
+  now = hold { last }
+  last = Square.new
+  now
+end
+held.each { |proc| puts proc.call.name }
+
+# A class or nil.
+some = Program.args.empty? ? Square.new : nil
+asked = hold { some }
+puts typeof(asked), asked.call.nil?

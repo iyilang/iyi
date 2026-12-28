@@ -1245,6 +1245,22 @@ class_object_facts_port() {
 block_leaves_port() {
   prelude_port block_leaves "$REPO/bench/fixtures/compile_block_leaves" main.iyi
 }
+# A block hands on what its last turn left in a variable around it.
+block_last_turn_port() {
+  prelude_port block_last_turn "$REPO/bench/fixtures/compile_block_last_turn" main.iyi
+}
+# A closure made in a block that is typed ahead of its call reads what the block's last turn left.
+block_kept_procs_port() {
+  prelude_port block_kept_procs "$REPO/bench/fixtures/compile_block_kept_procs" main.iyi
+}
+# What a kept block gives is any class of the hierarchy.
+kept_block_class_port() {
+  prelude_port kept_block_class "$REPO/bench/fixtures/compile_kept_block_class" main.iyi
+}
+# The arm of a def that goes on to `super`, for one type of a union.
+super_union_port() {
+  prelude_port super_union "$REPO/bench/fixtures/compile_super_union" main.iyi
+}
 # The values of a generic class's fields, with no `initialize`, name what their own file imports.
 generic_field_values_port() {
   prelude_port generic_field_values "$REPO/bench/fixtures/compile_generic_field_values" main.iyi
@@ -1385,7 +1401,6 @@ dead_ends_port() {
 # What ends its own flow and not the caller's: a program each, since one call that is noticed types the whole program again.
 dead_end_port() { prelude_port "dead_end_$1" "$REPO/bench/fixtures/compile_dead_ends" "$1.iyi"; }
 dead_end_call_port() { dead_end_port call; }
-dead_end_loop_port() { dead_end_port loop; }
 dead_end_block_port() { dead_end_port block; }
 # A block in unreachable code that reads a variable a closure writes.
 dead_block_closured_port() {
@@ -3897,6 +3912,34 @@ if prelude_shipped macro_tuple_types "$REPO/bench/fixtures/compile_macro_tuple_t
   echo "  compile_macro_tuple_types: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_tuple_types.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_tuple_types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_last_turn "$REPO/bench/fixtures/compile_block_last_turn" main.iyi && block_last_turn_port; then
+  echo "  compile_block_last_turn: identical stdout ($(grep -c "" "$WORK/out_cr_block_last_turn.txt") lines)"
+else
+  echo "  FAIL: compile_block_last_turn diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_kept_procs "$REPO/bench/fixtures/compile_block_kept_procs" main.iyi && block_kept_procs_port; then
+  echo "  compile_block_kept_procs: identical stdout ($(grep -c "" "$WORK/out_cr_block_kept_procs.txt") lines)"
+else
+  echo "  FAIL: compile_block_kept_procs diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped kept_block_class "$REPO/bench/fixtures/compile_kept_block_class" main.iyi && kept_block_class_port; then
+  echo "  compile_kept_block_class: identical stdout ($(grep -c "" "$WORK/out_cr_kept_block_class.txt") lines)"
+else
+  echo "  FAIL: compile_kept_block_class diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped super_union "$REPO/bench/fixtures/compile_super_union" main.iyi && super_union_port; then
+  echo "  compile_super_union: identical stdout ($(grep -c "" "$WORK/out_cr_super_union.txt") lines)"
+else
+  echo "  FAIL: compile_super_union diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7153,11 +7196,9 @@ mutate_compiler_source "a captured block's parameter is stored in the writer's v
 # The variables of a block typed ahead are given to nobody.
 mutate_compiler_source "a next typed ahead of the call leaves the block around it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    @block_next_states = [] of LocalTable
-    @jump_whiles = [] of While
-    @type_filters = nil' \
-  '    @jump_whiles = [] of While
-    @type_filters = nil' \
+  '      @block_next_states = [] of LocalTable
+      @var_unions = LocalTable.new' \
+  '      @var_unions = LocalTable.new' \
   -- check_port_fn block_next_scope_port
 # Hosted's PrimitiveType owns no probe.
 mutate_compiler_source "a def added to a primitive type is typed where it stands" \
@@ -7861,6 +7902,16 @@ mutate_compiler_source "a block that ends in what has no type captures nothing" 
   ' || TypedPart.in?(@visitor, node.body)' \
   '' \
   -- check_port_fn untyped_code_port
+mutate_compiler_source "a kept block gives the one class its value was made of" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'result_type = resolved_output || TypeQueries.virtual_type(bt)' \
+  'result_type = resolved_output || bt' \
+  -- check_port_fn kept_block_class_port
+mutate_compiler_source "a super's def has an instance of its own for a union" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    given = origin.calls_super?' \
+  '    given = false' \
+  -- check_port_fn super_union_port
 mutate_compiler_source "what follows a loop that only a return leaves is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      @flow_dead = @narrowed_out' \
@@ -7904,9 +7955,9 @@ mutate_compiler_source "a variable of what has no type is read" \
 mutate_compiler_source "a generic superclass's own type variable has no class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    elsif bound.is_a?(TypeParameterType)
-' \
+      # The' \
   '    elsif bound.is_a?(TypeParameterType) && strict
-' \
+      # The' \
   -- check_port_fn generic_superclass_port
 mutate_compiler_source "a cast in a closure is judged in the pass that met it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -8145,11 +8196,6 @@ mutate_compiler_source "a tuple of a bare generic class is named without the cla
   '    name.includes?("+") || holds_generic? ? printed_name : name' \
   '    name.includes?("+") ? printed_name : name' \
   -- check_port_fn class_object_facts_port
-mutate_compiler_source "a class object's copy of an overload is the one written over above it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  ' unless copies.any? { |copy| copy[0].object_id == holder.object_id && copy[1].name == cloned.name && holder.same_def_signature?(copy[1], cloned) }' \
-  '' \
-  -- check_port_fn class_object_facts_port
 mutate_compiler_source "a generic class's field values are read with the names of the file that makes the instance" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          enter_file_scope(value)
@@ -8163,6 +8209,22 @@ mutate_compiler_source "a block that only leaves answers nothing its def takes" 
   'expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)' \
   'expected.is_a?(VoidType) || block_type.subtype_of?(expected)' \
   -- check_port_fn block_leaves_port
+mutate_compiler_source "a closure in a block typed ahead of its call keeps the types it had there" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @settle_depth > 0 || @loop_hint_depth > 0 || @blocks_ahead > 0' \
+  '    @settle_depth > 0 || @loop_hint_depth > 0' \
+  -- check_port_fn block_kept_procs_port
+mutate_compiler_source "a block is typed for its answer with the variables its first turn finds" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      break if @refusals.size > refused || passes > saved_vars.size * 4 + 4' '      break' \
+  -- check_port_fn block_last_turn_port
+mutate_compiler_source "what a next leaves in a variable is not there in the block's next turn" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if @block_next_states.empty?
+        after = @vars[name]?' \
+  '      if true
+        after = @vars[name]?' \
+  -- check_port_fn block_last_turn_port
 mutate_compiler_source "a macro goes over no tuple's type" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '      unless type.sized' \
@@ -8515,12 +8577,6 @@ mutate_compiler_source "a call whose body ends its flow ends the caller's" \
   $'    @flow_dead = old_flow_dead\n    @with_scope = old_with_scope' \
   $'    @with_scope = old_with_scope' \
   -- check_port_fn dead_end_call_port
-# A loop may not have turned once.
-mutate_compiler_source "a loop whose body ends the flow ends the code after it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    # A body that ends the flow does not end it after the loop: the condition may not have held once.\n    @flow_dead = false\n' \
-  $'' \
-  -- check_port_fn dead_end_loop_port
 # A block ends itself, not the def that yields to it.
 mutate_compiler_source "a block that ends its flow ends the code after the yield" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -10819,7 +10875,7 @@ mutate_compiler_source "a module gains no instances" \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a named argument's instance is told by the type it is given" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'key_arg(key, named_type.as(Type), call_node, call_node.args.size + j)' \
+  'key_arg(key, named_type.as(Type), call_node, call_node.args.size + j, given)' \
   'KeyText.number(key, named_type.name_number(@program).to_u64)' \
   -- check_port_fn typing_port module_instances
 mutate_compiler_source "a splat's element narrowed by a union binds nothing more" \

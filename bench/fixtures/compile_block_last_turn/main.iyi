@@ -1,0 +1,119 @@
+# What a block's last turn left in a variable around it, handed on by the next one: the variable has both types where the block
+# begins, and the def's free output (`& : T -> U`) is what the block answers then.
+module main
+
+class Node
+  getter value : Int32
+  property after : Node? = nil
+
+  def initialize(@value : Int32)
+  end
+end
+
+def pairs(list : Array(T)) forall T
+  last = nil
+  list.map do |item|
+    was = last
+    last = item
+    {was, item}
+  end
+end
+
+def runs(xs : Array(Int32))
+  prev = nil
+  n = 0
+  xs.map do |x|
+    n = prev == x ? n + 1 : 1
+    prev = x
+    {x, n, prev}
+  end
+end
+
+def mixed(xs : Array(Int32))
+  a = nil
+  b = nil
+  xs.map do |x|
+    out = {a, b}
+    b = a
+    a = x > 2 ? "big" : x
+    out
+  end
+end
+
+def skip(xs : Array(Int32))
+  seen = nil
+  xs.map do |x|
+    next seen if x > 2
+    seen = x.to_s
+    nil
+  end
+end
+
+def leave(xs : Array(Int32))
+  held = nil
+  r = xs.map do |x|
+    break {held, x} if x == 3
+    held = x
+    held
+  end
+  r
+end
+
+def inner(xs : Array(Int32))
+  last = nil
+  xs.map do |x|
+    [1, 2].map do |y|
+      was = last
+      last = x * y
+      was
+    end
+  end
+end
+
+def sums(xs : Array(Int32))
+  t = 0
+  xs.map { |x| t += x * 0.5; t }
+end
+
+def chain(xs : Array(Int32))
+  head = nil
+  xs.map do |x|
+    node = Node.new(x)
+    node.after = head
+    before = head
+    head = node
+    before ? before.value : 0
+  end
+end
+
+xs = [1, 2, 3]
+puts typeof(pairs(xs)), pairs(xs).inspect, pairs(["a", "b"]).inspect
+puts typeof(runs([1, 1, 2])), runs([1, 1, 2]).inspect
+puts typeof(mixed([1, 2, 3, 4])), mixed([1, 2, 3, 4]).inspect
+puts typeof(skip([1, 3])), skip([1, 3]).inspect
+puts typeof(leave(xs)), leave(xs).inspect, leave([1]).inspect
+puts typeof(inner(xs)), inner(xs).inspect
+puts typeof(sums(xs)), sums(xs).inspect
+puts chain(xs).inspect
+k = nil
+h = xs.reduce(0) { |sum, x| was = k; k = x; sum + (was || 0) }
+puts h
+g = nil
+puts xs.select { |x| ok = g.nil?; g = x; ok }.inspect
+puts ["x", "y"].map { |s| was = g; g = s; was }.inspect
+
+# In a macro's text, in a block in a block, and with a proc that keeps the value.
+macro told(list)
+  before = nil
+  puts {{ list }}.map { |x| w = before; before = x; w }.inspect
+end
+
+told [1, 2]
+told ["a", "b"]
+kept = nil
+procs = xs.map do |x|
+  was = kept
+  kept = x
+  -> { was ? was + x : x }
+end
+puts procs.map(&.call).inspect

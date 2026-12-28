@@ -485,6 +485,11 @@ end
 
 Write `include Fields` in `Saucer` too, and its line is `salt size cup`.
 
+The same can happen without a module, where `Plate` writes such a method and
+`Dish` one that asks for nothing: 0.22.0 and 0.23.0 may leave the field out in
+different calls. Write the method once, in `Dish`, and every class is told its
+own fields.
+
 And where `super` stands in such a method, or leads to one, the method can run
 twice or more for a class below that does not write it. How often can hang on
 which call comes first, so the two releases may differ:

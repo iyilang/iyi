@@ -48,7 +48,14 @@ pub class ArtifactWriter
     @written = WrittenIndex.new(@typed.prog)
   end
 
-  # The imported modules, each described and hashed. A module of a package is among them, for the edges that name it.
+  # Whether the module is a package's: its path is its requirement's. It gets no artifact, so a module that imports it is always
+  # compiled from source.
+  def self.packaged?(module_name : String) : Bool
+    module_name.includes?(".")
+  end
+
+  # The imported modules, each described and hashed. A module of a package is among them by its name alone, for the edges that
+  # name it: what an artifact asks of a module's text is not asked of it.
   def prepare : Array(Artifact)
     # The program's tables name a file as the build spelled it, which is relative for an entry given so.
     spelled = Hash(String, String).new
@@ -74,7 +81,7 @@ pub class ArtifactWriter
   # Writes each at its module path under *dir*.
   def self.write(artifacts : Array(Artifact), dir : String) : Nil
     artifacts.each do |artifact|
-      next if ModuleCollector.packaged?(artifact.module_name)
+      next if ArtifactWriter.packaged?(artifact.module_name)
       path = File.join(dir, "#{artifact.module_name}.iyimod")
       Dir.mkdir_p(File.dirname(path))
       IyiMod.write(artifact, path)
@@ -87,7 +94,7 @@ pub class ArtifactWriter
   def self.note_moves(artifacts : Array(Artifact), dir : String) : Nil
     artifacts.each do |artifact|
       path = File.join(dir, "#{artifact.module_name}.iyimod")
-      next if artifact.spawns.empty? || ModuleCollector.packaged?(artifact.module_name) || !File.file?(path)
+      next if artifact.spawns.empty? || ArtifactWriter.packaged?(artifact.module_name) || !File.file?(path)
       read = [] of Artifact
       ModErrors.caught { read << IyiMod.read(path) }
       before = read[0]?
@@ -122,6 +129,11 @@ pub class ArtifactWriter
   private def describe(file : String, name : String, key : String) : Artifact
     prog = @typed.prog
     source = EntrySource.read(file)
+    if ArtifactWriter.packaged?(name)
+      artifact = Artifact.new(name, HostNames.of(file), @build.compiler_version, @build.target, @build.flags)
+      artifact.hashes = IyiMod.hashes_for(artifact, source)
+      return artifact
+    end
     collector = ModuleCollector.new(prog, @travel, @share, @written, name, file, key, prog.loaded_units[key]?, !@build.declarations_only)
     handed = prog.exported_edges[key]? || [] of String
     imports = (prog.module_edges[key]? || [] of String).map do |edge|

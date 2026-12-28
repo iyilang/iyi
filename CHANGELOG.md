@@ -557,9 +557,16 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `ancestors`, `instance_vars` and `class?` in a `def self.` were the class
   object's own: `Reference.class` for `Reference`, and 0 variables.
 
-- **A class method runs the nearest class's overload for an argument that is a
-  union, in the self-hosted compiler.** Where the nearer one asks a macro for
-  `@type`, `book.class.add(page)` ran the overload it is written over.
+- **A block a method keeps gives any class of its value's hierarchy, in the
+  self-hosted compiler.** With `def hold(&b : -> U) : Proc(U) forall U`, a proc
+  from `hold { last }` could answer with the base class's method where `last`
+  held a subclass's object, and `hold { x }`, `x` a class with subclasses or nil,
+  was refused with "must return Proc((Square+ | Nil))".
+
+- **A method that calls `super`, called with an argument of two types, runs a
+  method above it once, in the self-hosted compiler.** Where that method asks a
+  macro for `@type` and a class between writes neither, it ran twice: "fern Tuft
+  fern Tuft" for "fern Tuft". With an argument of one type it was right.
 
 - **An object read from a module's artifact keeps its own `to_s`, in the
   self-hosted compiler.** Where a function of the module printed `typeof(shape)`,
@@ -570,9 +577,9 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `super`, where a class below runs it too, in the self-hosted compiler.** An
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
 
-- **`--emit-iyimod` asks a package's modules for no written types, in the
-  self-hosted compiler.** They get no artifact. A program that imports iyi-pg
-  was refused: "`received` is exported and takes a block it does not describe".
+- **`--emit-iyimod` asks a package's modules nothing, in the self-hosted
+  compiler.** They get no artifact. A program that imports iyi-pg was refused:
+  "`received` is exported and takes a block it does not describe".
 
 - **`--emit-iyimod` takes a method whose macro code adds to a local, in the
   self-hosted compiler.** `text += ...` inside a `{% for %}` stopped the build
@@ -585,6 +592,15 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **A tuple of a value that was asked for a generic class alone is printed with
   the class's parameters, in the self-hosted compiler.** After `if item.is_a?(Box)`,
   `typeof({item, 1})` said `Tuple(Box, Int32)` for `Tuple(Box(T), Int32)`.
+
+- **A proc made in a block reads what the block's last turn left, in the
+  self-hosted compiler.** In `last = nil; list.map { |x| was = last; last = x; -> {
+  was } }` the proc kept the type `was` has in the first turn: it answered nil in
+  every turn, and the program could die where the types were text and number.
+
+- **A block may hand on what its last turn left in a variable, in the self-hosted
+  compiler.** `last = nil; list.map { |item| was = last; last = item; {was, item} }`
+  was refused: "expected block to return Tuple(Nil, Int32)".
 
 - **A block that only leaves is taken whatever its method wants of a block, in
   the self-hosted compiler.** `[1].reduce(0) { |sum, x| break sum }` was refused
@@ -2235,6 +2251,11 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   pooled stack or second thread; setting the same size remains permitted.
   Fibers record their spans for pooling, guard checks and stack-window lookup.
   Thread stacks and the 4,785-line library ceiling are unchanged.
+
+- **A class method called on one of several classes with an argument of several
+  types is refused where a class between writes it again with a macro that asks
+  for `@type`.** Which of the two ran hung on the calls before, with 0.22.0 too.
+  Call it on each class by its name, or give the argument one type.
 
 - **Text is copied eight bytes at a time in a build without `--release`.**
   `text + "x"` copied `text` byte by byte, two calls for each. A loop that

@@ -3,14 +3,16 @@ may be one another or lie across each other, read and written in loops, on both 
 behind stores through another address. What holds an object is one of them for the whole function, one picked anew every turn, or one
 that a turn hands to the next. Between two reads of a field stand calls: of functions of the module that write one object and read
 another, which the inliner takes, and of functions in C that write the object they are given, or the one they were given long before, as
-another task would; and atomic operations. An object may be on the frame, and may be reached through a pointer read from memory. Beside them stand loops of a few turns that their own numbers count. Kind `field` of
+another task would; and atomic operations. An object may be on the frame, and may be reached through a pointer read from memory; and what is an array or an element's address,
+as a flag says, is read as the one and written as the other. Beside them stand loops of a few turns that their own numbers count. Kind `field` of
 native_code_flow.py."""
 import native_code_flow as code
 
 CELL = "%Cell"
 FIELDS = [("i32", 0), ("i32", 4), ("i64", 8), ("i64", 16), ("double", 24), ("i8", 32), ("i16", 34), ("i32", 36)]
 HEADER = code.HEADER + f"{CELL} = type {{ {', '.join(kind for kind, _ in FIELDS)} }}\n"
-HEADER += """declare external void @hold(ptr)
+HEADER += """%"Array(Int32)" = type { i32, i32, ptr }
+declare external void @hold(ptr)
 declare external void @other(i64)
 declare external void @touch(ptr, i64)
 
@@ -58,6 +60,7 @@ end:
   ret i64 %sum
 }
 """
+VIEW = 'getelementptr inbounds %"Array(Int32)", ptr'
 ORDERS = ["eq", "ne", "ult", "ugt", "slt", "sgt"]
 
 
@@ -168,6 +171,49 @@ class FieldFunction(code.Function):
                 self.make(f"atomicrmw {rng.choice(['add', 'xchg', 'or'])} ptr {at}, i32 {rng.choice([1, 2, -1])}, align 4 seq_cst")
             self.emit(f"store i64 {self.make(f'xor i64 {self.make(f'load i64, ptr {self.sum}, align 8')}, {self.make(f'sext i32 {v} to i64')}')}, ptr {self.sum}, align 8")
 
+    def guise(self):
+        """An array or the address of an element, as a flag says, read as the one and written as the other between two reads of an element."""
+        rng = self.rng
+        k, tag = rng.randrange(3), self.asked()
+        it = self.make(f"select i1 {tag}, ptr {self.array}, ptr {self.make(f'getelementptr inbounds i32, ptr {self.elements}, i64 {k}')}")
+
+        def when(way, body):
+            yes, end = self.label(), self.label()
+            self.emit(f"br i1 {tag}, label %{yes if way else end}, label %{end if way else yes}")
+            self.start(yes)
+            body()
+            self.jump(end)
+            self.start(end)
+
+        def add(v):
+            v = self.make(f"sext i32 {v} to i64")
+            self.emit(f"store i64 {self.make(f'add i64 {self.make(f'mul i64 {self.make(f'load i64, ptr {self.sum}, align 8')}, 31')}, {v}')}, ptr {self.sum}, align 8")
+
+        def buffer():
+            return self.make(f"load ptr, ptr {self.make(f'{VIEW} {self.array}, i32 0, i32 2')}, align 8")
+
+        held = buffer()
+
+        def element():
+            data = held if rng.random() < .8 else buffer()
+            add(self.make(f"load i32, ptr {self.make(f'getelementptr inbounds i32, ptr {data}, i64 {k}') if k or rng.random() < .5 else data}, align 4"))
+
+        def field():
+            at = self.make(f"{VIEW} {it}, i32 0, i32 {rng.randrange(2)}")
+            if rng.random() < .6:
+                add(self.make(f"load i32, ptr {at}, align 4"))
+            else:
+                self.emit(f"store i32 {rng.randint(0, 9)}, ptr {at}, align 4")
+
+        def write():
+            self.emit(f"store i32 {self.integer(32, 0)}, ptr {it}, align 4")
+
+        steps = [lambda: when(True, field), element, lambda: when(False, write), element, lambda: when(False, lambda: add(self.make(f"load i32, ptr {it}, align 4")))]
+        if rng.random() < .3:
+            rng.shuffle(steps)
+        for one in steps:
+            one()
+
     def disturb(self):
         """The block written by something that names no field."""
         rng, roll = self.rng, self.rng.random()
@@ -195,6 +241,8 @@ class FieldFunction(code.Function):
             self.outside()
         elif roll < .78:
             self.atomic()
+        elif roll < .81:
+            self.guise()
         elif roll < .9 or depth >= 3:
             self.test(depth)
         elif rng.random() < .4:
@@ -326,6 +374,11 @@ class FieldFunction(code.Function):
             self.emit(f"store i64 0, ptr {self.sum}, align 8")
             for _ in range(rng.randint(1, 3)):
                 self.objects.append(self.object())
+            self.array = self.own_slot('%"Array(Int32)"')
+            self.elements = self.make(f"getelementptr inbounds i8, ptr %m, i64 {rng.randrange(0, 60) * 8}")
+            for k, v in enumerate((3, 4)):
+                self.emit(f"store i32 {v}, ptr {self.make(f'{VIEW} {self.array}, i32 0, i32 {k}')}, align 4")
+            self.emit(f"store ptr {self.elements}, ptr {self.make(f'{VIEW} {self.array}, i32 0, i32 2')}, align 8")
             self.emit(f"call void (ptr) @hold(ptr {rng.choice([one for one in self.objects if '%own' not in one] or ['%m'])})")
         self.liked = rng.sample(range(len(FIELDS)), rng.randint(1, 4))
         self.near = [rng.choice(self.objects)]

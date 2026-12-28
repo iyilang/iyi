@@ -1638,6 +1638,11 @@ prove_mutation 'RE6: a store through another address leaves what was read' src/c
   '        set(writes, n) unless n == k || place.base != other.base || apart?(place, other)' \
   -- mutation_check RE6 reload walk_keep || fail 'RE6 was not caught'
 mutation_result RE6
+prove_mutation 'RE7: a place is what its first address says' src/compiler/ir/opt/reload.iyi \
+  '      if known.disputed || known.cls != memory_class(address) # reload-class' \
+  '      if false # reload-class' \
+  -- mutation_check RE7 reload two_things || fail 'RE7 was not caught'
+mutation_result RE7
 prove_mutation 'LB10: a question asked before the copy is taken for its opposite' src/compiler/ir/opt/bounds.iyi \
   'pair[1] ? [pair[0], total.as(Value), never]' \
   '!pair[1] ? [pair[0], total.as(Value), never]' \

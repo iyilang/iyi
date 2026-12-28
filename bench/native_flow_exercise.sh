@@ -173,6 +173,10 @@ if runs_code; then
     '      return ahead.unsafe_to_u64 >= one.size.unsafe_to_u64 && (0_i64 &- ahead).unsafe_to_u64 >= other.size.unsafe_to_u64 # reload-apart' \
     '      return true # reload-apart' \
     -- changes_a_function ir_opt field || fail "the fields' code does not see a place across another"
+  prove_mutation 'optimizer: a place is what its first address says' src/compiler/ir/opt/reload.iyi \
+    '      if known.disputed || known.cls != memory_class(address) # reload-class' \
+    '      if false # reload-class' \
+    -- changes_a_function ir_opt field || fail "the fields' code does not see what is one of two things"
   prove_mutation 'optimizer: a field held on one way is held on both' src/compiler/ir/opt/reload.iyi \
     '              word = word & there' \
     '              word = word | there' \

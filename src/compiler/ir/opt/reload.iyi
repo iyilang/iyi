@@ -42,7 +42,10 @@ class Place
   getter size : Int64
   getter type : IrType
   getter address : Value
-  getter cls : Int32
+  # What its addresses say of it, an array's field or an element; 0 for nothing, and where they do not agree: a value that is one of
+  # two things is named as each of them in the branch where it is that.
+  property cls : Int32
+  property disputed : Bool
   # The struct type it is a field of, one step from the base; nil for another address.
   getter owner : IrType?
   property loads : Int32
@@ -53,6 +56,7 @@ class Place
   def initialize(@base : Value, @offset : Int64, @size : Int64, @type : IrType, @address : Value, @cls : Int32, @owner : IrType?, @align : Int32)
     @loads = 0
     @slot = nil
+    @disputed = false
   end
 end
 
@@ -160,6 +164,10 @@ class Reload
       known = @places[k]
       next unless known.offset == found[1] && known.type == type
       known.align = align if known.align == 0 || (align > 0 && align < known.align) # reload-align
+      if known.disputed || known.cls != memory_class(address) # reload-class
+        known.cls = 0
+        known.disputed = true
+      end
       return k
     end
     return -1 if @places.size >= PLACES_MOST
@@ -383,6 +391,7 @@ class Reload
 
   # Whether the ways into a block that lead nowhere else can make the place's address.
   def readable_before?(b : Int32, place : Place) : Bool
+    return false if place.disputed # its first address says what holds on that way alone
     ok = true
     @cfg.preds(b).each do |pred|
       next unless @cfg.reachable?(pred) && @cfg.succs(pred).size == 1

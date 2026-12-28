@@ -3480,7 +3480,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped macro_bound_names "$REPO/bench/fixtures/compile_macro_bound_names" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt")" = "$(printf '(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)\nInt64\npair\nlow\nother\nInt64, String\nTuple(String | Nil, Int8)\nTuple(Lower | Nil, Int8)\nHash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)\n(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)\nNil, Low\nMost(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object\n4\n(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)\n(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt")" = "$(printf '(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)\nInt64\npair\nlow\nother\nInt64, String\nTuple(String | Nil, Int8)\nTuple(Lower | Nil, Int8)\nHash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)\n(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)\nNil, Low\nMost(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object\n4\n(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)\n(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)\ntrue\nfalse')" ] \
    && macro_bound_names_port; then
   echo "  compile_macro_bound_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt" | tr '\n' ' '))"
 else
@@ -7335,6 +7335,11 @@ mutate_compiler_source "a macro does not know what a generic module includes" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
   'MacroTypeLinks.collect_ancestors(owner, found)' \
   'owner.macro_ancestry.each { |parent| found << parent }' \
+  -- check_port_fn macro_bound_names_port
+mutate_compiler_source "an alias that names itself is read without end where a def has parameters" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  '    copy.written_type = copy if @written_type' \
+  '    nil' \
   -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a macro one module imports is the whole program's" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

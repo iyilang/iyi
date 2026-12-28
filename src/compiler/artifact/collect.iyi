@@ -99,17 +99,10 @@ pub class ModuleCollector
 
   # One of them, behind the def its `previous_def` calls. The index of the next.
   private def hold_class_function(item : Def, index : Int32) : Int32
-    if item.calls_previous_def? && (earlier = item.previous)
+    if asks_previous?(item) && (earlier = item.previous)
       index = hold_class_function(earlier, index)
     end
-    signature = IyiMod.signature(item)
-    key = IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}")
-    @held_claims[key] = (signature.annotations + [IyiMod.render_signature(signature)]).join("\n")
-    text = TravellingText.of(item.body)
-    if held = @held
-      held[key] = text.text
-      @held_positions[key] = text.positions
-    end
+    hold_whole(IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}"), item)
     index + 1
   end
 
@@ -479,6 +472,7 @@ pub class ModuleCollector
     held = @held
     return if !travels && (held.nil? || item.body.is_a?(Primitive))
     key = IyiMod.mono_body_key(container, signature)
+    hold_previous(key, item) if held && asks_previous?(item)
     text = TravellingText.of(item.body)
     if travels
       @bodies[key] = text.text
@@ -487,6 +481,37 @@ pub class ModuleCollector
       held[key] = text.text
       @held_positions[key] = text.positions
     end
+  end
+
+  # The defs *item* was written over, as far as its `previous_def` reaches, the first one written first: the declarations name
+  # the last alone.
+  private def hold_previous(key : String, item : Def) : Nil
+    earlier = [] of Def
+    current = item
+    while asks_previous?(current) && (previous = current.previous)
+      earlier << previous
+      current = previous
+    end
+    earlier.reversed.each_with_index do |previous, index|
+      hold_whole(IyiMod.previous_key(key, index), previous) unless previous.body.is_a?(Primitive)
+    end
+  end
+
+  # Whether *item* calls the def it was written over; what macro code in it calls is known where it is expanded.
+  private def asks_previous?(item : Def) : Bool
+    item.calls_previous_def? || item.macro_def
+  end
+
+  # A def the declarations have no place for: the text above its body as a claim, and its body.
+  private def hold_whole(key : String, item : Def) : Nil
+    signature = IyiMod.signature(item)
+    @held_claims[key] = (signature.annotations + [IyiMod.render_signature(signature)]).join("\n")
+    text = TravellingText.of(item.body)
+    if held = @held
+      held[key] = text.text
+      @held_positions[key] = text.positions
+    end
+    nil
   end
 
   private def by_name(signatures : Array(Signature)) : Array(Signature)

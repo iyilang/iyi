@@ -30,6 +30,9 @@
 - **`{% for name, type in T %}` goes over the type of a tuple and of a named
   tuple, in the self-hosted compiler.** It was refused with "`for` expression must
   be an array, hash, tuple, named tuple or a range literal".
+- **`previous_def` works in a program built from a module's artifact alone, in
+  the self-hosted compiler.** It was refused with "there is no previous definition
+  of".
 - **A method with a block that expands without end is told at once, in the
   self-hosted compiler and its language server.** Where it calls itself in two
   places or more, each was followed 16 deep, for minutes and gigabytes.

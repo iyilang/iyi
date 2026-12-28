@@ -40,6 +40,45 @@ pub class Cube < Square
   end
 end
 
+# Asks for no type itself: `super` does, of each object.
+pub class Slab < Square
+  def told : String
+    super + "^"
+  end
+end
+
+# The defs a `previous_def` calls, one in what macro code writes.
+pub class Card
+  def kept(size : Int32) : String
+    "a size"
+  end
+
+  def kept(name : String) : String
+    "a name"
+  end
+
+  def kept(size : Int32) : String
+    previous_def + " again"
+  end
+
+  def kept(size : Int32) : String
+    "<" + previous_def + ">"
+  end
+
+  macro layer(name)
+    def layers : String
+      {% if @type.methods.any? { |held| held.name == "layers" } %}
+        previous_def + {{ name }}
+      {% else %}
+        {{ name }}
+      {% end %}
+    end
+  end
+
+  layer "a"
+  layer "b"
+end
+
 pub def shown(shape : Shape) : String
   puts typeof(shape)
   shape.to_s

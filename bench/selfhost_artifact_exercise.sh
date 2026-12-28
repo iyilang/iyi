@@ -222,7 +222,7 @@ if marks_alone "$PORT"; then echo "  and a type has the variables of the trait i
 # them. No copy is a def of the type's own there, and macro code that adds to a local is read as its module's is.
 kinds_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/kinds" -o "$WORK/first" app/kinds.iyi) || return 1
-  printf 'App::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\nshape+App::Kind::Cube\nshape+App::Kind::Square\nfields\nsides=6;deep="d";\n' >"$WORK/kinds.told"
+  printf 'App::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\nshape+App::Kind::Cube\nshape+App::Kind::Square\nfields\nsides=6;deep="d";\nshape+App::Kinds::Tile^\nshape+App::Kind::Slab^\n<a size again>\na name\nab\n' >"$WORK/kinds.told"
   "$WORK/first" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/kinds" -o "$WORK/second" app/kinds.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/kinds.told" -
@@ -453,7 +453,7 @@ prove "a class method of a module's file stays behind" "$SOURCE/artifact/collect
   '        next if compiler_made?(item) || copied?(item) || item.body.is_a?(Primitive)' '        next' \
   -- mixes_alone
 prove "the def a class method's previous_def calls stays behind" "$SOURCE/artifact/collect.iyi" \
-  '    if item.calls_previous_def? && (earlier = item.previous)' '    if false && (earlier = item.previous)' \
+  '    if asks_previous?(item) && (earlier = item.previous)' '    if false && (earlier = item.previous)' \
   -- mixes_alone
 prove "what a type includes is read back the last one first" "$SOURCE/artifact/declarations.iyi" \
   '    declaration.includes.reverse_each { |name| line("#{inner}include #{name}") }' '    declaration.includes.each { |name| line("#{inner}include #{name}") }' \
@@ -483,6 +483,14 @@ prove "a def copied for a class is written down as its own" "$SOURCE/artifact/co
 prove "macro code read for what is Share knows no local but the parameters" "$SOURCE/semantic/share.iyi" \
   '    @locals << target.as(Var).name if target.is_a?(Var)' \
   '    nil' \
+  -- kinds_again
+prove "the def that previous_def calls is left out of a type's defs" "$SOURCE/artifact/collect.iyi" \
+  '    hold_previous(key, item) if held && asks_previous?(item)' \
+  '    nil' \
+  -- kinds_again
+prove "macro code's previous_def is not looked for" "$SOURCE/artifact/collect.iyi" \
+  '    item.calls_previous_def? || item.macro_def' \
+  '    item.calls_previous_def?' \
   -- kinds_again
 prove "the claim on a class variable stays behind" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)' '    if claim = nil.as(String?)' \

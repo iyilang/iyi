@@ -44,7 +44,8 @@
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
   Nor can it where a class above writes one of the method's overloads again, or
   one that takes some of the same arguments, and a class below is given the
-  farther one: `--use-iyimod` ran that one.
+  farther one: `--use-iyimod` ran that one. Nor where the method takes a `self`:
+  that is the class above, and `--use-iyimod` read it as the class below.
 - **More programs build with `--use-iyimod`, in the self-hosted compiler.** A
   lib whose functions a `{% if %}` writes, a field named by a word of the
   language (`def initialize(@using : String)`), and a call of `std/digest` or

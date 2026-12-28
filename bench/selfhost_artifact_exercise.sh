@@ -233,7 +233,9 @@ kinds_alone() {
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/shelved" -o "$WORK/first" app/shelves.iyi) >"$WORK/refused" 2>&1 || return 1
   grep -q "\`add\` is written again in a class above \`Map\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused" || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/racked" -o "$WORK/first" app/racks.iyi) >"$WORK/refused" 2>&1 || return 1
-  grep -q "\`put\` is written again in a class above \`Slot\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused"
+  grep -q "\`put\` is written again in a class above \`Slot\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused" || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/tags.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "\`same\` takes a \`self\`, a macro in it or in one of its overloads asks for \`@type\`" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
@@ -518,6 +520,10 @@ prove "a def the class object was given is written down as the objects' own" "$S
 prove "a copy that lies on a nearer class's def is written down" "$SOURCE/artifact/collect.iyi" \
   '    if @program.farther_copy?(item)' \
   '    if false' \
+  -- kinds_again
+prove "a copy's self is the class it was given to" "$SOURCE/artifact/collect.iyi" \
+  '(type = arg.restriction) && ArgRestriction.mentions_self?(type)' \
+  '(type = arg.restriction) && false' \
   -- kinds_again
 prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/collect.iyi" \
   '    if finder.found || item.calls_super? || item.calls_previous_def?' \

@@ -11,6 +11,7 @@ import compiler/artifact/written::{WrittenIndex}
 import compiler/foundation/location::{Location}
 import compiler/semantic/definition_typing::{WITNESS_PREFIX}
 import compiler/semantic/error_sites::{raise_at}
+import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
 import compiler/syntax/ast::{Annotation, ASTNode, Def, Macro, MacroLiteral, NilLiteral, Path, Primitive, Visibility}
@@ -465,10 +466,15 @@ pub class ModuleCollector
 
   # Refuses *item*, a copy the compiler gave *owner* of a def it inherits, where it goes on to `super` or `previous_def`: a copy
   # read back is a def of the type's own, and would go on from there, to the def it is of. Nor can it hold a copy that is found before
-  # what a nearer class wrote for some of the same arguments: from source the call had found the nearer one.
+  # what a nearer class wrote for some of the same arguments: from source the call had found the nearer one. Nor one whose `self`
+  # is the class the call was on; std's prelude has such a one in `Struct#==`, which says the same of every class.
   private def check_copy(owner : String, item : Def) : Nil
     if @program.farther_copy?(item)
       raise_at item, "`#{item.name}` is written again in a class above `#{IyiMod.drop_prefix(owner, "::")}`, a macro in one of its overloads asks for `@type`, and a call through a class above it gives it the farther one: an artifact cannot hold that. Write `#{item.name}` in that class too, or build without `--emit-iyimod`"
+    end
+    if (written = @program.written_owner(item)) && @program.unit_around(written) && item.args.any? { |arg| (type = arg.restriction) && ArgRestriction.mentions_self?(type) }
+      name = IyiMod.drop_prefix(owner, "::")
+      raise_at item, "`#{item.name}` takes a `self`, a macro in it or in one of its overloads asks for `@type`, and a call through a class above gives `#{name}` one of its own: there `self` is that class, and an artifact would read it as `#{name}`. Write that class's name for `self`, or build without `--emit-iyimod`"
     end
     finder = HandOnFinder.new
     item.body.accept(finder)

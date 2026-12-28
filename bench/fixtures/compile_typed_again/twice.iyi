@@ -28,15 +28,4 @@ def kept(x : T) : String forall T
   "#{typeof(mine)} #{at.value.sides}"
 end
 
-# The local is of the hierarchy by a write behind the pointer, and the pointer's own write is refused before that is known.
-class Tile < Square
-end
-
-def widened(shape : Shape, other : Bool) : Int32
-  at = pointerof(shape)
-  shape = Shape.new if other
-  at.value = Shape.new
-  shape.sides
-end
-
-puts changed, kept(Shape.new), kept(Square.new), widened(Tile.new, false)
+puts changed, kept(Shape.new), kept(Square.new)

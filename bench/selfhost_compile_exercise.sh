@@ -827,24 +827,27 @@ closed_over_port() {
   printf '%s\n' "closed_over was typed $runs times, once is enough" > "$WORK/why"
   return 1
 }
-# typed_again FIXTURE OUTPUT REASON: the program prints OUTPUT, with `|` for each line's end, and is typed from source once and, with a REASON, a second time
-# for that. The shipped compiler ends with "you've found a bug" on twice.iyi.
+# typed_again FIXTURE OUTPUT REASON..: the program prints OUTPUT, with `|` for each line's end, and is typed from source once and once more for each REASON,
+# in this order. The shipped compiler ends with "you've found a bug" on twice.iyi.
 typed_again() {
-  local runs why times=1
-  [ -z "$3" ] || times=2
+  local runs why times=$(($# - 1)) reasons
+  reasons=$(printf '%s\n' "${@:3}")
   printf '%s' "$2" | tr '|' '\n' > "$WORK/out_cr_typed_$1.txt"
   prelude_port "typed_$1" "$REPO/bench/fixtures/compile_typed_again" "$1.iyi" || return 1
   "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_typed_again/$1.iyi" -o "$WORK_NATIVE/typings$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/typings.log" 2>&1
   runs=$(grep -c '^\[phase\] bodies: start' "$WORK/typings.log" || true)
   why=$(tr -d '\r' < "$WORK/typings.log" | sed -n 's/^typed again: //p')
-  [ "$runs" -eq "$times" ] && [ "$why" = "$3" ] && return 0
+  [ "$runs" -eq "$times" ] && [ "$why" = "$reasons" ] && return 0
   printf '%s\n' "$1.iyi was typed $runs times, $times expected; typed again for: ${why:-nothing}" > "$WORK/why"
   return 1
 }
 # A channel of a class with a class below it takes the address of a local that is of the hierarchy already; a local read as its
-# one class before its address is taken has the program typed again.
+# one class before its address is taken has the program typed again. A refused write through a pointer has it typed twice more: for the pointer
+# to both classes, then for the local.
 typed_again_port() {
-  typed_again once "4|3|Square|4|" "" && typed_again twice "34|Shape 3|Square 4|3|" "\`local\`, a local whose address is taken"
+  typed_again once "4|3|Square|4|" &&
+    typed_again twice "34|Shape 3|Square 4|" "\`local\`, a local whose address is taken" &&
+    typed_again refused "3|" "\`shape\`, a local whose address is taken" "\`shape\`, a local whose address is taken"
 }
 # A test for one of two classes is not a test for the class both come from.
 is_a_union_port() {
@@ -2522,7 +2525,7 @@ else
 fi
 rm -f "$WORK/why"
 if typed_again_port; then
-  echo "  compile_typed_again: a channel of a hierarchy is typed once, a local written through its address twice"
+  echo "  compile_typed_again: a channel of a hierarchy is typed once, a local written through its address twice, a refused write three times"
 else
   echo "  FAIL: compile_typed_again: $(cat "$WORK/why" 2>/dev/null)"
   status=1

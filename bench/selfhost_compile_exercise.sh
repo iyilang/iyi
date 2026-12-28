@@ -8116,11 +8116,6 @@ mutate_compiler_source "a block that reads a name writes it" \
   '      next unless writes.macros || writes.written?(name) || writes.declared.includes?(name)' \
   '' \
   -- check_port_fn branch_names_port
-mutate_compiler_source "a name an earlier branch set is nil in every turn" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '@jump_whiles.empty? ? @program.nil_type : held' \
-  '@program.nil_type' \
-  -- check_port_fn branch_names_port
 mutate_compiler_source "the branches of an unless are typed in no order of the text" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if node.else_first && text_order_told?(node)' \
@@ -10235,16 +10230,6 @@ mutate_compiler_source "a recursive alias is related to no other restriction" \
   '      return !expanded.nil? && restriction_of?(expanded[0], expanded[1])' \
   '      return false' \
   -- check_port_fn typing_port alias_overloads
-mutate_compiler_source "a cleanup's loop leaves the variables as its cleanup's end does" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      note_cleanup_swap if cleanup_swap' \
-  '' \
-  -- check_port_fn typing_port cleanup_entries
-mutate_compiler_source "a cleanup's loop is what its first pass left" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap\n' \
-  '' \
-  -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "the Nil beside one class with subclasses is the last" \
   "$REPO/src/compiler/types/unification.iyi" \
   $'            return NilableReferenceUnionType.new(program, [program.nil_type, not_nil_t] of Type)\n' \

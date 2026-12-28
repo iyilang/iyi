@@ -1,0 +1,5 @@
+module app/labels
+
+import app/label::{stick}
+
+stick(false)

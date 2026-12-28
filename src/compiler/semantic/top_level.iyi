@@ -7477,6 +7477,11 @@ pub class SemanticProgram < NonGenericModuleType
     end
   end
 
+  # Whether *definition* is written in the prelude, which is no module's.
+  def prelude_def?(definition : Def) : Bool
+    (place = definition.location) ? in_prelude?(place.filename) : false
+  end
+
   private def in_prelude?(filename : String) : Bool
     (dir = @iyi_prelude_dir) ? filename.starts_with?(dir + "/") : false
   end

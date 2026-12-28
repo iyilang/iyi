@@ -45,7 +45,9 @@
   Nor can it where a class above writes one of the method's overloads again, or
   one that takes some of the same arguments, and a class below is given the
   farther one: `--use-iyimod` ran that one. Nor where the method takes a `self`:
-  that is the class above, and `--use-iyimod` read it as the class below.
+  that is the class above, and `--use-iyimod` read it as the class below. Nor
+  std's `==`, which a comparison through the class above gives a struct with
+  its own `==`: write `def ==(other : Coin)`, the class above, in both.
 - **More programs build with `--use-iyimod`, in the self-hosted compiler.** A
   lib whose functions a `{% if %}` writes, a field named by a word of the
   language (`def initialize(@using : String)`), and a call of `std/digest` or

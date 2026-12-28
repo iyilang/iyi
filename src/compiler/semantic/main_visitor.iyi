@@ -17059,7 +17059,8 @@ pub class MainVisitor < TypeNodeHost
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
-        @program.record_farther_copy(cloned) if hides_nearer?(match.definition, subtype)
+        own = @program.prelude_def?(match.definition) && hides_own?(match.definition, change_owner.as(ModuleType))
+        @program.record_farther_copy(cloned) if own || hides_nearer?(match.definition, subtype)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
@@ -17077,9 +17078,23 @@ pub class MainVisitor < TypeNodeHost
       return false if declaring.object_id == writer.object_id
       next unless declaring.is_a?(ModuleType)
       written = MethodLookup.own_defs(declaring.as(ModuleType), far.name)
-      return true if written && written.any? { |near| !near.abstract && !@program.inherited_copy?(near) && takes_same?(near, far) }
+      return true if written && written.any? { |near| !near.abstract && counts?(near) && takes_same?(near, far) }
     end
     false
+  end
+
+  # A copy that stands where a def the program wrote stood counts for that one, or the next copy would hide nothing.
+  private def counts?(near : Def) : Bool
+    !@program.inherited_copy?(near) || @program.farther_copy?(near)
+  end
+
+  # Whether a copy of *far* on *type* stands in the place of one of its own defs, or before it (ModuleType#place_by_strictness).
+  private def hides_own?(far : Def, type : ModuleType) : Bool
+    written = MethodLookup.own_defs(type, far.name)
+    return false if written.nil?
+    written.any? do |near|
+      !near.abstract && counts?(near) && takes_same?(near, far) && DeclarationOrder.stricter?(far, near, type)
+    end
   end
 
   # Whether some call is taken by both defs: false only where what a parameter of each says has no value in common.

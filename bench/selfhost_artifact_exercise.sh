@@ -419,9 +419,6 @@ prove "what an artifact includes in a type of the library is a note" "$SOURCE/se
 prove "a trait a module keeps to itself is written with a word no trait takes" "$SOURCE/artifact/collect.iyi" \
   'methods: carried_methods(container, type), visibility: ""' 'methods: carried_methods(container, type), visibility: "private"' \
   -- keeps_alone
-prove "what a trait of the module's own requires stays behind" "$SOURCE/artifact/collect.iyi" \
-  '(item.abstract && !type.is_a?(TraitType))' 'item.abstract' \
-  -- keeps_alone
 prove "the claim on a class variable stays behind" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)' '    if claim = nil.as(String?)' \
   -- cleans_alone

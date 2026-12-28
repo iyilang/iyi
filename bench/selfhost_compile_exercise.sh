@@ -11411,9 +11411,9 @@ mutate_compiler_source "the expressions of a typeof among type arguments stay as
   '' \
   -- check_port_fn typing_port default_values
 mutate_compiler_source "a yield in a parameter's default takes no block" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '    definition.args.each { |arg| arg.accept(finder) }' \
-  '' \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    definition.args.each { |arg| arg.accept(finder) }\n    body.accept(finder)' \
+  '    body.accept(finder)' \
   -- check_port_fn typing_port default_values
 mutate_compiler_source "a block given between brackets is dropped" \
   "$REPO/src/compiler/syntax/parser.iyi" \

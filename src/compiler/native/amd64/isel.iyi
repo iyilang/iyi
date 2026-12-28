@@ -400,7 +400,7 @@ class X64Isel
 
   # Signed or unsigned division of two 64-bit registers: [quotient, remainder]. The dividend is rdx:rax, with rdx
   # the sign of rax (cqo) or zero; the quotient comes back in rax and the remainder in rdx.
-  def divide(a : Int32, b : Int32, signed : Bool) : Array(Int32)
+  def divide(a : Int32, b : Int32, signed : Bool, bits : Int32 = 64) : Array(Int32)
     move(phys(rax), vop(a), false)
     if signed
       m = xop(XOp::Cqo)
@@ -414,6 +414,7 @@ class X64Isel
       emit(z)
     end
     d = xop(signed ? XOp::Idiv : XOp::Div)
+    d.size = bits
     d.uses << vop(b)
     d.uses << phys(rax)
     d.uses << phys(rdx)
@@ -2323,12 +2324,16 @@ class X64Isel
       return if lower_constant_division(i)
       b = first_leaf(i.args[1])
       signed = op == Op::SDiv || op == Op::SRem
-      unless signed
+      half = half_division?(i, signed)
+      unless signed || t.bits == 32
         a = zext(a, t)
         b = zext(b, t)
       end
-      parts = divide(a, b, signed)
-      bind_result(i, [canon(op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1], t)])
+      # Neither side below zero: the signed quotient and remainder are the unsigned ones.
+      parts = divide(a, b, signed && !half, half ? 32 : 64)
+      result = op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1]
+      # The instruction on 32 bits clears the high half: an i64 result is whole, and any other is made canonical as ever.
+      bind_result(i, [half && t.bits == 64 ? result : canon(result, t)])
       return
     end
     if op == Op::Mul
@@ -3471,6 +3476,8 @@ class X64Isel
     when Op::LShr, Op::ZExt
       # It is extended with zeros first, unless it is known to be canonical that way.
       user.args[0] == arg && (user.op == Op::ZExt || user.args[1] != arg) && !not_negative?(arg) && !(arg.is_a?(Inst) && arg.as(Inst).op == Op::Load) # low-half-zeros
+    when Op::UDiv, Op::URem
+      !not_negative?(arg) && !(arg.is_a?(Inst) && arg.as(Inst).op == Op::Load) # low-half-divided
     when Op::Store
       user.args[0] == arg && user.args[1] != arg && user.aux.as(MemAux).ordering == Ordering::NotAtomic
     when Op::ICmp

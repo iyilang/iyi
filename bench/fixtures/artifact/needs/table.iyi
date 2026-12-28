@@ -1,0 +1,7 @@
+module table
+
+import example.com/kit
+
+pub def laid : String
+  "laid with #{Kit.plates} plates"
+end

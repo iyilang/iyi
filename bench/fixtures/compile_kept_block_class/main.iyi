@@ -46,3 +46,21 @@ held.each { |proc| puts proc.call.name }
 some = Program.args.empty? ? Square.new : nil
 asked = hold { some }
 puts typeof(asked), asked.call.nil?
+
+# A generic class that keeps its block, made with its argument written and without.
+class Lazy(T)
+  def initialize(&@made : -> T)
+  end
+
+  def get : T
+    @made.call
+  end
+
+  def then(&next_one : T -> U) : Lazy(U) forall U
+    first = @made
+    Lazy(U).new { next_one.call(first.call) }
+  end
+end
+
+one = Lazy.new { 1 }
+puts one.then { |number| number + 1 }.get, one.then { |number| number.to_s + "!" }.get

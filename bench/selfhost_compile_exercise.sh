@@ -1032,6 +1032,11 @@ macro_type_links_port() {
 defer_left_port() {
   prelude_port defer_left "$REPO/bench/fixtures/compile_defer_left" main.iyi
 }
+# What a name first set on the right of an `&&` holds. Hosted reads nil there as another type, so the port is held to what the
+# program says.
+and_names_port() {
+  prelude_port and_names "$REPO/bench/fixtures/compile_and_names" main.iyi
+}
 # A pointer to a local of a class is to its hierarchy. The hosted compiler has two such types, and does not build a program that
 # writes an object of a class below through one: the output here is what the program says.
 pointer_hierarchy_port() {
@@ -3254,6 +3259,14 @@ if defer_left_port; then
   echo "  compile_defer_left: what each cleanup left ($(tr -d '\r' < "$WORK/out_iyi_defer_left.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_defer_left diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf 'nil\nNil\nnil\nnil\n5\nInt32\n5\n5\n"s"\nString\n"s"\n"s"\nnil\n7\nnil\n1\n7\nnil\nnone\nnil\ntrue\nfalse\n4\n0\n6\n0\nnil\nnil\n' > "$WORK/out_cr_and_names.txt"
+if and_names_port; then
+  echo "  compile_and_names: nil stays nil ($(tr -d '\r' < "$WORK/out_iyi_and_names.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_and_names diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6940,6 +6953,11 @@ mutate_compiler_source "a pointer to a local that may be Nil is to its class alo
   '      return wider ? type_node_system(@program).type_merge(members) : type' \
   '      return type' \
   -- check_port_fn pointer_hierarchy_port
+mutate_compiler_source "a name an && is the first to set is truthy behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          assigned.pos[name] = TypeFilterSpec.new("is_a", left)' \
+  '          assigned.pos[name] = TypeFilterSpec.new("truthy")' \
+  -- check_port_fn and_names_port
 mutate_compiler_source "a closure keeps a local whose address is taken as its class" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   'held << seen[1] if of_hierarchy?(seen[1]) && held.none? { |type| type.flow_name == seen[1].flow_name }' \
@@ -7289,7 +7307,7 @@ mutate_compiler_source "a call keeps the dispatch of a loop pass whose types its
   -- check_port_fn loop_redispatch_port
 mutate_compiler_source "what the left side of a && tested holds after the right side assigned it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'left_filters = unassigned_filters(cond_type_filters, node.then, then_frame, false, through_right(node, node.then, then_frame, then_vars))' \
+  'left_filters = unassigned_filters(cond_type_filters, node.then, then_frame, false, through)' \
   'left_filters = cond_type_filters' \
   -- check_port_fn assigned_tests_port
 mutate_compiler_source "what the left side of a || tested holds after the right side assigned it" \

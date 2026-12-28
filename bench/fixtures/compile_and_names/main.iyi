@@ -1,0 +1,76 @@
+# A local the right side of an `&&` is the first to set has, behind both sides, what the right side gave it: nil where that was nil.
+# It is not nil for the condition's own sake where that tests it (`k > 0 && (x = y)`).
+class Shape
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+end
+
+def told(y : Int32 | String | Nil, k : Int32) : Nil
+  if k > 0 && ((x = y).is_a?(Int32) || k == 1)
+    puts x.inspect, typeof(x)
+  end
+  if k > 0 && ((z = y).nil? || k == 1)
+    puts z.inspect
+  end
+  if k > 0 && ((w = y) || true)
+    puts w.inspect
+  end
+end
+
+def turns(y : Int32?) : Nil
+  i = 0
+  while i < 3 && ((x = y).nil? || true)
+    i += 1
+    puts x.inspect
+    y = i == 1 ? 7 : nil
+  end
+end
+
+def flags(open : Bool?) : Nil
+  ready = true
+  if ready && (state = open).nil?
+    puts "none", state.inspect
+  elsif ready && ((other = open) || !other)
+    puts other
+  end
+end
+
+# What is tested has no nil.
+def tested(shape : Shape?, k : Int32) : Int32
+  if k > 0 && (found = shape)
+    return found.sides
+  end
+  if k > 0 && ((other = shape) || k == 9) && other
+    return other.sides
+  end
+  if k == 0 && (first = shape) && (second = first)
+    return first.sides + second.sides
+  end
+  0
+end
+
+def only_nil : Nil
+  i = 0
+  while i < 2 && ((x = nil).nil? || true)
+    i += 1
+    puts x.inspect
+  end
+end
+
+told nil, 1
+told 5, 1
+told "s", 1
+turns nil
+turns 1
+flags nil
+flags true
+flags false
+puts tested(Square.new, 1), tested(nil, 1), tested(Shape.new, 0), tested(nil, 9)
+only_nil

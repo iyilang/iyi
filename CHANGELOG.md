@@ -10,9 +10,9 @@
   `ancestors`, `instance_vars` and `class?` in a `def self.` were the class
   object's own: `Reference.class` for `Reference`, and 0 variables.
 - **A class method called on one of several classes with an argument of several
-  types is refused where a class between writes it again with a macro that asks
-  for `@type`.** Which of the two ran hung on the calls before, with 0.22.0 too.
-  Call it on each class by its name, or give the argument one type.
+  types is refused where a macro in it asks for `@type` and a class between
+  writes it again.** Which of the two ran hung on the calls before, with 0.22.0
+  too. Call it on each class by its name, or give the argument one type.
 - **A generic class that keeps its block may be made with its argument written
   and without, in the self-hosted compiler.** `Lazy.new { 1 }` beside
   `Lazy(Int32).new { 2 }`, `def initialize(&@made : -> T)`, was refused: "a fault

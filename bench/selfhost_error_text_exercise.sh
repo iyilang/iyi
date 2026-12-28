@@ -208,6 +208,10 @@ prove_mutation "a class is given two copies of one overload, the farther one on 
   '    return nil
     below =' \
   -- told_own overload_union class_overload_union || status=1
+prove_mutation "a class writes an overload again without asking for its name, and nobody says it" "$SEMANTIC/main_visitor.iyi" \
+  'near = written if subtype.as(MetaclassType).same_def_signature?(written, far)' \
+  'near = written if written.macro_def && subtype.as(MetaclassType).same_def_signature?(written, far)' \
+  -- told_own overload_plain class_overload_plain || status=1
 prove_mutation "a cast of a local a block assigns is told as a fault of the compiler" "$REPO/src/compiler/lower/lower.iyi" \
   '(message = low.analysed.impossible_cast_message(node, false))' \
   '(message = nil)' \

@@ -1,0 +1,29 @@
+# The overloads of the class at the top ask for `@type`, and the class between writes one of them again without.
+class Shape
+end
+
+class Square < Shape
+end
+
+class Book
+  def self.add(page : Shape) : String
+    "shape " + {{ @type.name.stringify }}
+  end
+
+  def self.add(page : Square) : String
+    "square " + {{ @type.name.stringify }}
+  end
+end
+
+class Atlas < Book
+  def self.add(page : Square) : String
+    "atlas"
+  end
+end
+
+class Map < Atlas
+end
+
+b : Book = Map.new
+b = Atlas.new unless Program.args.empty?
+puts b.class.add(Program.args.empty? ? Square.new : Shape.new)

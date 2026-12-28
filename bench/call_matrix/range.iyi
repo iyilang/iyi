@@ -1,0 +1,70 @@
+# Calls of the standard library: range. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/iterator::{Iterator}
+import std/steppable
+import std/traits::{Comparable}
+import std/int
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Range#===
+say((0...4) === 1)
+
+# Range#each
+noting do |notes|
+  (1_u8...5_u8).each do |x|
+    break if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  (1..5).each do |x|
+    break "early" if x == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  ('a'..'e').each(&->(x : Char) { notes << "#{x.to_s}" })
+end
+
+# Range#exclusive?
+say((1_i64..4_i64).exclusive?)
+say((0...4).exclusive?)
+
+# Range#map
+say(('a'..'e').map(&.ord))
+say((1_i64..4_i64).map { |x| x })
+say((1..5).map(&.abs))
+
+# Range#select
+say(('a'..'e').select(&.letter?))
+say((1_u8...5_u8).select(&.even?))
+say((1_i64..4_i64).select do |x|
+  break if x.to_i == 1
+  (x.to_i) > 2
+end)
+
+# Range#size
+say(('a'..'e').size)
+say((1_i64..4_i64).size)
+
+# Range#sum
+say((0...4).sum)
+say((1_i64..4_i64).sum)
+
+# Range#to_a
+say((1_u8...5_u8).to_a)
+say((1..5).to_a)
+
+# Range#to_s
+say((1_u8...5_u8).to_s)
+say(('a'..'e').to_s)

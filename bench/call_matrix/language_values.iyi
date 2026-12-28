@@ -1,0 +1,1184 @@
+# What the compiler itself provides, no def of the library: tuples, named tuples, enums, a struct, classes and an abstract one, nil and a nilable value, a value of one of several types, pointers and static arrays.
+# Judged by hosted (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/bool
+import std/enum
+import std/enumerable
+import std/float
+import std/int
+import std/iterator
+import std/kernel
+import std/named_tuple
+import std/regex
+import std/set
+import std/slice
+import std/static_array
+import std/text
+import std/traits::{Comparable, Num}
+import std/tuple
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+# Tuples.
+def use_0
+  t = {1, "a", 2.5}
+  say(t[0])
+end
+
+def use_1
+  t = {1, "a", 2.5}
+  say(t[-1])
+end
+
+def use_2
+  t = {1, "a", 2.5}
+  say(t[0..1])
+end
+
+def use_3
+  t = {1, "a", 2.5}
+  say(t[1..])
+end
+
+def use_4
+  t = {1, "a", 2.5}
+  say(t[..1])
+end
+
+def use_5
+  t = {1, "a", 2.5}
+  say(t[-2..-1])
+end
+
+def use_6
+  t = {1, "a", 2.5}
+  say(t[0...0])
+end
+
+def use_7
+  t = {1, "a", 2.5}
+  say(t[3]?)
+end
+
+def use_8
+  t = {1, "a", 2.5}
+  say(t[1]?)
+end
+
+def use_9
+  t = {1, "a", 2.5}
+  say(t[0] + 1)
+end
+
+def use_10
+  t = {1, "a", 2.5}
+  say(t.size)
+end
+
+def use_11
+  t = {1, "a", 2.5}
+  say(t.to_a)
+end
+
+def use_12
+  t = {1, "a", 2.5}
+  say(t == {1, "a", 2.5})
+end
+
+def use_13
+  t = {1, "a", 2.5}
+  say(t != {1, "a", 2.5})
+end
+
+def use_14
+  t = {1, "a", 2.5}
+  say(t.map { |x| x.to_s })
+end
+
+def use_15
+  t = {1, "a", 2.5}
+  say(t.each { |x| puts x })
+end
+
+def use_16
+  t = {1, "a", 2.5}
+  say(t.class)
+end
+
+def use_17
+  t = {1, "a", 2.5}
+  say(typeof(t))
+end
+
+def use_18
+  t = {1, "a", 2.5}
+  say(typeof(t[0..1]))
+end
+
+def use_19
+  t = {1, "a", 2.5}
+  say(({t[0], *t[1..]}))
+end
+
+def use_20
+  t = {1, "a", 2.5}
+  say(t.first)
+end
+
+def use_21
+  t = {1, "a", 2.5}
+  say(t.last)
+end
+
+def use_22
+  t = {1, "a", 2.5}
+  say(({1, {2, 3}}[1][0]))
+end
+
+def use_23
+  t = {1, "a", 2.5}
+  say(t.is_a?(Tuple(Int32, String, Float64)))
+end
+
+def use_24
+  t = {1, "a", 2.5}
+  say(({t, t}.size))
+end
+
+def use_25
+  t = {1, "a", 2.5}
+  say(({1, nil}[1]))
+end
+
+def use_26
+  t = {1, "a", 2.5}
+  say(({1, nil}[1].nil?))
+end
+
+def use_27
+  t = {1, "a", 2.5}
+  say(Tuple.new(1, "x"))
+end
+
+def use_28
+  t = {1, "a", 2.5}
+  say(Tuple(Int32, String))
+end
+
+def use_29
+  t = {1, "a", 2.5}
+  i = 1
+  say(({1, 2, 3}[i]))
+end
+
+def use_30
+  t = {1, "a", 2.5}
+  say(({1, 2, 3}.each_with_index { |x, i| puts x * i }))
+end
+
+def use_31
+  t = {1, "a", 2.5}
+  a, b = {1, 2}
+  say(a + b)
+end
+
+def use_32
+  t = {1, "a", 2.5}
+  a, b, c = t
+  say("#{a}#{b}#{c}")
+end
+
+# Named tuples.
+def use_33
+  t = {name: "n", size: 3}
+  say(t[:name])
+end
+
+def use_34
+  t = {name: "n", size: 3}
+  say(t["size"])
+end
+
+def use_35
+  t = {name: "n", size: 3}
+  say(t[:zz]?)
+end
+
+def use_36
+  t = {name: "n", size: 3}
+  say(t[:size]?)
+end
+
+def use_37
+  t = {name: "n", size: 3}
+  say(t.size)
+end
+
+def use_38
+  t = {name: "n", size: 3}
+  say(t.keys)
+end
+
+def use_39
+  t = {name: "n", size: 3}
+  say(t.values)
+end
+
+def use_40
+  t = {name: "n", size: 3}
+  say(t.to_a)
+end
+
+def use_41
+  t = {name: "n", size: 3}
+  say(t.to_h)
+end
+
+def use_42
+  t = {name: "n", size: 3}
+  say(t.has_key?(:name))
+end
+
+def use_43
+  t = {name: "n", size: 3}
+  say(t == {name: "n", size: 3})
+end
+
+def use_44
+  t = {name: "n", size: 3}
+  say(t == {size: 3, name: "n"})
+end
+
+def use_45
+  t = {name: "n", size: 3}
+  say(t.merge({size: 4}))
+end
+
+def use_46
+  t = {name: "n", size: 3}
+  say(t.merge(extra: 1))
+end
+
+def use_47
+  t = {name: "n", size: 3}
+  say(t.each { |k, v| puts "#{k}#{v}" })
+end
+
+def use_48
+  t = {name: "n", size: 3}
+  say(t.class)
+end
+
+def use_49
+  t = {name: "n", size: 3}
+  say(typeof(t))
+end
+
+def use_50
+  t = {name: "n", size: 3}
+  say(({"a b": 1}["a b"]))
+end
+
+def use_51
+  t = {name: "n", size: 3}
+  say(t[:size] + 1)
+end
+
+def use_52
+  t = {name: "n", size: 3}
+  say(NamedTuple(a: Int32))
+end
+
+def use_53
+  t = {name: "n", size: 3}
+  say(t.each_with_index { |k, v, i| puts k, v, i })
+end
+
+# Enums.
+def use_54
+  c = Color::Green
+  say(c)
+end
+
+def use_55
+  c = Color::Green
+  say(c.to_s)
+end
+
+def use_56
+  c = Color::Green
+  say(c.value)
+end
+
+def use_57
+  c = Color::Green
+  say(c.to_i)
+end
+
+def use_58
+  c = Color::Green
+  say(c.red?)
+end
+
+def use_59
+  c = Color::Green
+  say(c.green?)
+end
+
+def use_60
+  c = Color::Green
+  say(c == Color::Green)
+end
+
+def use_61
+  c = Color::Green
+  say(c == :green)
+end
+
+def use_62
+  c = Color::Green
+  say(c.in?(Color::Red, Color::Green))
+end
+
+def use_63
+  c = Color::Green
+  say(Color.values)
+end
+
+def use_64
+  c = Color::Green
+  say(Color.names)
+end
+
+def use_65
+  c = Color::Green
+  say(Color.from_value(2))
+end
+
+def use_66
+  c = Color::Green
+  say(Color.from_value?(9))
+end
+
+def use_67
+  c = Color::Green
+  say(Color.parse("blue"))
+end
+
+def use_68
+  c = Color::Green
+  say(Color.parse?("zz"))
+end
+
+def use_69
+  c = Color::Green
+  say(Color.new(1))
+end
+
+def use_70
+  c = Color::Green
+  say(Color.each { |v| puts v })
+end
+
+def use_71
+  c = Color::Green
+  say(c <=> Color::Blue)
+end
+
+def use_72
+  c = Color::Green
+  say(c < Color::Blue)
+end
+
+def use_73
+  c = Color::Green
+  say(c + 1)
+end
+
+def use_74
+  c = Color::Green
+  say(c - 1)
+end
+
+def use_75
+  c = Color::Green
+  say(c.hash == Color::Green.hash)
+end
+
+def use_76
+  c = Color::Green
+  say((case c
+  when .red?   then "r"
+  when .green? then "g"
+  else              "z"
+  end))
+end
+
+def use_77
+  c = Color::Green
+  say((case c
+  when Color::Red, Color::Blue then 1
+  else                              2
+  end))
+end
+
+def use_78
+  c = Color::Green
+  say((case c
+  in .red?   then 1
+  in .green? then 2
+  in .blue?  then 3
+  end))
+end
+
+def use_79
+  c = Color::Green
+  say((case c
+  in Color::Red   then 1
+  in Color::Green then 2
+  in Color::Blue  then 3
+  end))
+end
+
+def use_80
+  c = Color::Green
+  say([Color::Blue, Color::Red].map(&.value))
+end
+
+def use_81
+  c = Color::Green
+  say(({Color::Red => 1}[Color::Red]))
+end
+
+def use_82
+  c = Color::Green
+  say(Color.class)
+end
+
+def use_83
+  c = Color::Green
+  say(Color::Red.class)
+end
+
+def use_84
+  c = Color::Green
+  say("#{Color::Red}")
+end
+
+def use_85
+  c = Color::Green
+  say([Color::Red].includes?(Color::Red))
+end
+
+def use_86
+  c = Color::Green
+  say(c.is_a?(Color))
+end
+
+def use_87
+  c = Color::Green
+  say(Color::Red.value.to_s)
+end
+
+# A struct.
+def use_88
+  q = Pt.new(1, 2)
+  say(q == Pt.new(1, 2))
+end
+
+def use_89
+  q = Pt.new(1, 2)
+  say(q != Pt.new(1, 3))
+end
+
+def use_90
+  q = Pt.new(1, 2)
+  say(q)
+end
+
+def use_91
+  q = Pt.new(1, 2)
+  say(q.to_s)
+end
+
+def use_92
+  q = Pt.new(1, 2)
+  say(q.inspect)
+end
+
+def use_93
+  q = Pt.new(1, 2)
+  say(q.hash == Pt.new(1, 2).hash)
+end
+
+def use_94
+  q = Pt.new(1, 2)
+  say(q.class)
+end
+
+def use_95
+  q = Pt.new(1, 2)
+  say(q.x)
+end
+
+def use_96
+  q = Pt.new(1, 2)
+  say(q.responds_to?(:x))
+end
+
+def use_97
+  q = Pt.new(1, 2)
+  say(q.responds_to?(:zz))
+end
+
+def use_98
+  q = Pt.new(1, 2)
+  say(q.is_a?(Pt))
+end
+
+def use_99
+  q = Pt.new(1, 2)
+  say(q.nil?)
+end
+
+def use_100
+  q = Pt.new(1, 2)
+  say(q.in?([Pt.new(1, 2)]))
+end
+
+def use_101
+  q = Pt.new(1, 2)
+  say(({q => 1}[Pt.new(1, 2)]))
+end
+
+def use_102
+  q = Pt.new(1, 2)
+  say([q, q].uniq.size)
+end
+
+def use_103
+  q = Pt.new(1, 2)
+  say([q].index(q))
+end
+
+def use_104
+  q = Pt.new(1, 2)
+  say(sizeof(Pt))
+end
+
+def use_105
+  q = Pt.new(1, 2)
+  say(q.as(Pt).x)
+end
+
+# Classes and an abstract one.
+def use_106
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(i)
+end
+
+def use_107
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(i.to_s)
+end
+
+def use_108
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say("#{i}")
+end
+
+def use_109
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(i == i)
+end
+
+def use_110
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(i == Item.new("n", 3))
+end
+
+def use_111
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(i.class)
+end
+
+def use_112
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(i.class == Item)
+end
+
+def use_113
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(s.area)
+end
+
+def use_114
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(s.label)
+end
+
+def use_115
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(s.class)
+end
+
+def use_116
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(s.is_a?(Sq))
+end
+
+def use_117
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(s.as(Sq).area)
+end
+
+def use_118
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(s.as?(Ci))
+end
+
+def use_119
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say([Sq.new(1), Ci.new(2)].map(&.area))
+end
+
+def use_120
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say([Sq.new(1), Ci.new(2)].sum(&.area))
+end
+
+def use_121
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say([Sq.new(1), Ci.new(2)].max_by(&.area).area)
+end
+
+def use_122
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say(typeof([Sq.new(1), Ci.new(2)]))
+end
+
+def use_123
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say((case s
+  when Sq then "sq"
+  when Ci then "ci"
+  else         "x"
+  end))
+end
+
+def use_124
+  i = Item.new("n", 3)
+  s : Shape = Sq.new(2)
+  say((case s
+  when Sq, Ci then s.area
+  end))
+end
+
+# Nil and a nilable value.
+def use_125
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(v)
+end
+
+def use_126
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(v.nil?)
+end
+
+def use_127
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(w.nil?)
+end
+
+def use_128
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(v || 5)
+end
+
+def use_129
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(w || 5)
+end
+
+def use_130
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(v.to_s)
+end
+
+def use_131
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(v.inspect)
+end
+
+def use_132
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(w.is_a?(Int32))
+end
+
+def use_133
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say((if x = w
+    x + 1
+  else
+    0
+  end))
+end
+
+def use_134
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say((unless v
+    "none"
+  end))
+end
+
+def use_135
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(w ? w + 1 : 0)
+end
+
+def use_136
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(v == nil)
+end
+
+def use_137
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(nil.to_s)
+end
+
+def use_138
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(nil.inspect)
+end
+
+def use_139
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(nil == false)
+end
+
+def use_140
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(v.as?(Int32))
+end
+
+def use_141
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(w.as(Int32))
+end
+
+def use_142
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(typeof(v))
+end
+
+def use_143
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say([v, w].compact)
+end
+
+def use_144
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(w && w > 0)
+end
+
+def use_145
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say((!v))
+end
+
+def use_146
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say(v.class)
+end
+
+def use_147
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say((case w
+  when nil   then 0
+  when Int32 then w + 1
+  end))
+end
+
+def use_148
+  v = [1, nil, 3][1]
+  w = [1, nil, 3][0]
+  say((case w
+  in Nil   then 0
+  in Int32 then w
+  end))
+end
+
+# A value of one of several types.
+def use_149
+  m = [1, "s", 2.5, nil, 'c'][3]
+  say(m.is_a?(Int32))
+end
+
+def use_150
+  m = [1, "s", 2.5, nil, 'c'][4]
+  say(m.as?(String))
+end
+
+def use_151
+  m = [1, "s", 2.5, nil, 'c'][0]
+  say(m.as(Int32 | String | Float64 | Nil | Char))
+end
+
+def use_152
+  m = [1, "s", 2.5, nil, 'c'][1]
+  say(m.class)
+end
+
+def use_153
+  m = [1, "s", 2.5, nil, 'c'][2]
+  say(typeof(m))
+end
+
+def use_154
+  m = [1, "s", 2.5, nil, 'c'][3]
+  say(m.to_s)
+end
+
+def use_155
+  m = [1, "s", 2.5, nil, 'c'][4]
+  say(m.inspect)
+end
+
+def use_156
+  m = [1, "s", 2.5, nil, 'c'][0]
+  say(m.nil?)
+end
+
+def use_157
+  m = [1, "s", 2.5, nil, 'c'][1]
+  say(m.hash == m.hash)
+end
+
+def use_158
+  m = [1, "s", 2.5, nil, 'c'][2]
+  say(m == 1)
+end
+
+def use_159
+  m = [1, "s", 2.5, nil, 'c'][3]
+  say(m.responds_to?(:upcase))
+end
+
+def use_160
+  m = [1, "s", 2.5, nil, 'c'][4]
+  say(m.is_a?(String) ? m.upcase : "no")
+end
+
+def use_161
+  m = [1, "s", 2.5, nil, 'c'][0]
+  say(m.is_a?(Int32 | Float64) ? m + 1 : 0)
+end
+
+def use_162
+  m = [1, "s", 2.5, nil, 'c'][1]
+  say((if m.is_a?(Int32) && m > 0
+    m * 2
+  end))
+end
+
+def use_163
+  m = [1, "s", 2.5, nil, 'c'][2]
+  say((case m
+  when Int32, Float64 then m + 1
+  when String         then m.size
+  else                     0
+  end))
+end
+
+def use_164
+  m = [1, "s", 2.5, nil, 'c'][3]
+  say((case m
+  when Nil  then "nil"
+  when Char then m.ord
+  else           m.to_s
+  end))
+end
+
+def use_165
+  m = [1, "s", 2.5, nil, 'c'][4]
+  say(m.is_a?(Number))
+end
+
+def use_166
+  m = [1, "s", 2.5, nil, 'c'][0]
+  say(m || "d")
+end
+
+use_0
+use_1
+use_2
+use_3
+use_4
+use_5
+use_6
+use_7
+use_8
+use_9
+use_10
+use_11
+use_12
+use_13
+use_14
+use_15
+use_16
+use_17
+use_18
+use_19
+use_20
+use_21
+use_22
+use_23
+use_24
+use_25
+use_26
+use_27
+use_28
+use_29
+use_30
+use_31
+use_32
+use_33
+use_34
+use_35
+use_36
+use_37
+use_38
+use_39
+use_40
+use_41
+use_42
+use_43
+use_44
+use_45
+use_46
+use_47
+use_48
+use_49
+use_50
+use_51
+use_52
+use_53
+use_54
+use_55
+use_56
+use_57
+use_58
+use_59
+use_60
+use_61
+use_62
+use_63
+use_64
+use_65
+use_66
+use_67
+use_68
+use_69
+use_70
+use_71
+use_72
+use_73
+use_74
+use_75
+use_76
+use_77
+use_78
+use_79
+use_80
+use_81
+use_82
+use_83
+use_84
+use_85
+use_86
+use_87
+use_88
+use_89
+use_90
+use_91
+use_92
+use_93
+use_94
+use_95
+use_96
+use_97
+use_98
+use_99
+use_100
+use_101
+use_102
+use_103
+use_104
+use_105
+use_106
+use_107
+use_108
+use_109
+use_110
+use_111
+use_112
+use_113
+use_114
+use_115
+use_116
+use_117
+use_118
+use_119
+use_120
+use_121
+use_122
+use_123
+use_124
+use_125
+use_126
+use_127
+use_128
+use_129
+use_130
+use_131
+use_132
+use_133
+use_134
+use_135
+use_136
+use_137
+use_138
+use_139
+use_140
+use_141
+use_142
+use_143
+use_144
+use_145
+use_146
+use_147
+use_148
+use_149
+use_150
+use_151
+use_152
+use_153
+use_154
+use_155
+use_156
+use_157
+use_158
+use_159
+use_160
+use_161
+use_162
+use_163
+use_164
+use_165
+use_166

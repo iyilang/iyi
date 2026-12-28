@@ -56,6 +56,46 @@ def nta_arms(x : NamedTuple(a: String))
   "string"
 end
 
+class NtaBase
+end
+
+class NtaKid < NtaBase
+end
+
+# A proc whose result is a subclass's: the arrow restricts it part by part.
+def nta_proc(x)
+  "other"
+end
+
+def nta_proc(x : NamedTuple(a: Int32 -> NtaBase))
+  "proc"
+end
+
+# An arrow that names Nil takes no proc of another result, though the type it names does; and a union takes no class its
+# members come from.
+def nta_drop(x)
+  "other"
+end
+
+def nta_drop(x : NamedTuple(a: Int32 -> Nil))
+  "nil"
+end
+
+class NtaPup < NtaBase
+end
+
+def nta_closed(x)
+  "other"
+end
+
+def nta_closed(x : NamedTuple(a: NtaKid | NtaPup))
+  "closed"
+end
+
+def nta_any(x : NamedTuple(a: _, b: Int32))
+  "any"
+end
+
 puts nta_only({a: 1})
 puts nta_only({a: "s"})
 puts nta_only(1)
@@ -71,3 +111,8 @@ puts nta_nil({a: 1})
 puts NtaOwner(Int32).new.take({a: 1})
 puts nta_arms({a: 1})
 puts nta_arms({a: "x"})
+puts nta_proc({a: ->(x : Int32) { NtaKid.new }})
+puts nta_any({a: 'c', b: 1})
+puts nta_drop({a: ->(x : Int32) { NtaKid.new }}), nta_drop({a: ->(x : Int32) { nil }})
+base = [NtaBase.new, NtaKid.new][0]
+puts nta_closed({a: base}), nta_closed({a: NtaKid.new})

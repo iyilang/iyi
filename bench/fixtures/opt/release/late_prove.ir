@@ -1,0 +1,55 @@
+; iyi-ir 1
+source_filename = "late_prove"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare void @out_of_range(i32) noreturn
+; An element is read as the library reads one: an index the unsigned test refuses may count from the end. This index is
+; never negative, so that way always raises; but it is the first proof, and what is cleaned up behind it, that leaves the
+; comparison of the index and the size to be seen. Then the test has one way out, and the store behind it need not ask again:
+; the proof runs a second time.
+define external void @read_then_write(ptr %data, i32 %size, i32 %k) {
+entry:
+  %i = and i32 %k, 1023
+  %wide = sext i32 %i to i64
+  %wide_size = sext i32 %size to i64
+  %inside = icmp ult i64 %wide, %wide_size
+  br i1 %inside, label %read, label %outside
+read:
+  %from = getelementptr inbounds i64, ptr %data, i64 %wide
+  %fast = load i64, ptr %from, align 8
+  br label %ready
+outside:
+  %negative = icmp slt i32 %i, 0
+  br i1 %negative, label %from_end, label %as_is
+from_end:
+  %turned = add i32 %size, %i
+  br label %settled
+as_is:
+  br label %settled
+settled:
+  %index = phi i32 [ %turned, label %from_end ], [ %i, label %as_is ]
+  %before = icmp slt i32 %index, 0
+  br i1 %before, label %bad, label %high
+high:
+  %past = icmp sge i32 %index, %size
+  br i1 %past, label %bad, label %slow
+bad:
+  call void (i32) @out_of_range(i32 %i)
+  unreachable
+slow:
+  %wide_index = sext i32 %index to i64
+  %other = getelementptr inbounds i64, ptr %data, i64 %wide_index
+  %late = load i64, ptr %other, align 8
+  br label %ready
+ready:
+  %value = phi i64 [ %fast, label %read ], [ %late, label %slow ]
+  %more = mul i64 %value, 3
+  br i1 %inside, label %write, label %bad2
+write:
+  %to = getelementptr inbounds i64, ptr %data, i64 %wide
+  store i64 %more, ptr %to, align 8
+  ret void
+bad2:
+  call void (i32) @out_of_range(i32 %i)
+  unreachable
+}

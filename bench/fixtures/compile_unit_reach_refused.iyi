@@ -1,0 +1,22 @@
+# A parallel unit calls a def that reads a set every thread would share.
+import std/set
+
+class Gate
+  DROPPED = Set(String).new
+
+  def initialize
+    DROPPED << "a"
+  end
+
+  def answer(s : String) : Bool
+    DROPPED.includes?(s)
+  end
+end
+
+gate = Gate.new
+group do |g|
+  g.spawn(unit: :new) do
+    puts Gate.new.answer("a")
+    nil
+  end
+end

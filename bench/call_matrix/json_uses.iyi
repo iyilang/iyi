@@ -1,0 +1,315 @@
+# Calls of the standard library: json uses. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/json::{JSON, Any, Builder, PullParser}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["a"].as_a.map { |v| v.to_s }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["a"].as_a.each_with_index { |v, i| puts "#{i}:#{v}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["a"].as_a.map(&.kind)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["b"]["c"].as_bool
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j.as_h.keys
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j.as_h.each { |k, v| puts k, v }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j.as_h.map { |k, v| "#{k}=#{v}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6
+
+def use_7
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["a"][0].as_i
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_7
+
+def use_8
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["n"].as_i64
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_8
+
+def use_9
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["n"].as_s?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_9
+
+def use_10
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.build { |b| b.object { b.field("x", 1); b.field("y") { b.array { b.string("s"); b.number(2); b.null } } } }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_10
+
+def use_11
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.build(indent: 2) { |b| b.array { b.bool(true) } }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_11
+
+def use_12
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j.dig("a", 3).as_s
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_12
+
+def use_13
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j.dig("b", "c")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_13
+
+def use_14
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j.dig?("b", "q")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_14
+
+def use_15
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.from_json("[1, 2]", Array(Int32))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_15
+
+def use_16
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.from_json("\"s\"", String)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_16
+
+def use_17
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.from_json("3", Int64)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_17
+
+def use_18
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.from_json("{\"a\": 1}", Hash(String, Int32))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_18
+
+def use_19
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.from_json("{\"a\": [1.5]}", Hash(String, Array(Float64)))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_19
+
+def use_20
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["a"]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_20
+
+def use_21
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["zz"]?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_21
+
+def use_22
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = PullParser.new("[1, 2]").read_any.to_s
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_22
+
+def use_23
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j == JSON.parse(j.to_json)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_23
+
+def use_25
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.parse?("{bad")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_25
+
+def use_26
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j["a"].size
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_26
+
+def use_27
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.to_json({1 => "x"})
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_27
+
+def use_28
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.to_json([1, 2])
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_28
+
+def use_29
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.to_json([{"a" => "b"}])
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_29
+
+def use_30
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j.to_json
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_30
+
+def use_31
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.to_json({"a" => nil, "b" => 3})
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_31
+
+def use_32
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.to_json({"a" => [1, 2]})
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_32
+
+def use_33
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = JSON.to_json("q\"x")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_33
+
+def use_34
+  j = JSON.parse("{\"a\": [1, 2.5, null, \"x\"], \"b\": {\"c\": true}, \"n\": 12}")
+  r = j.to_pretty_json
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_34
+
+def use_35
+  p = PullParser.new("{\"a\": 1, \"b\": [\"x\", \"y\"]}")
+  seen = [] of String
+  p.read_object { |key| key == "b" ? p.read_array { seen << p.read_string } : p.skip }
+  r = seen
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_35
+
+def use_36
+  p = PullParser.new("{\"a\": 1, \"b\": [\"x\", \"y\"]}")
+  seen = [] of String
+  p.read_object { |key| seen << key; p.skip }
+  r = seen
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_36
+
+def use_37
+  p = PullParser.new("{\"a\": 1, \"b\": [\"x\", \"y\"]}")
+  seen = [] of String
+  p.on_key("b") { p.read_array { seen << p.read_string } }
+  r = seen
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_37

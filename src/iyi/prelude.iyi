@@ -89,6 +89,14 @@ require "./atomic"
     \{% raise "sleep is not available on wasm32-wasi: it parks a task on the scheduler, and wasm32-wasi has no runtime to park it on (SPEC.md III.4)" %}
   end
 
+  # The two raises a compiler calls by name, which concurrency.iyi has for every other target.
+  fun __iyi_raise_cast_failed(from : Void*, to : Void*, at : Void*) : NoReturn
+    raise TypeCastError.new(at ? "Cast from #{from.as(String)} to #{to.as(String)} failed, at #{at.as(String)}" : "Cast from #{from.as(String)} to #{to.as(String)} failed")
+  end
+  fun __iyi_raise_closure_to_c : NoReturn
+    raise("passing a closure to C is not allowed", "??", 0)
+  end
+
   {% if flag?(:iyi_chaos) %}
     {% raise "-Diyi_chaos is not available on wasm32-wasi: there is no scheduler here for it to drive (SPEC.md III.4.17)" %}
   {% end %}
@@ -154,6 +162,46 @@ require "./atomic"
     end
 
     def self.pin : Nil
+    end
+  end
+
+  # `IyiPanic.hook` (concurrency.iyi says what it is), which `raise` calls
+  # itself here. The runtime starts no thread on these targets, so the
+  # program dies once and one flag says it was told: the hook's own panic
+  # does not call it again, nor does one a defer raises.
+  class IyiPanic
+    {% unless flag?(:wasm32) && !flag?(:wasi) %}
+      struct Report
+        getter message : String
+        getter file : String
+        getter line : Int32
+
+        def initialize(@message : String, @file : String, @line : Int32)
+        end
+      end
+
+      # A program may declare an `IyiThread.start` of its own, and its block is
+      # checked as a thread's: any `raise` in it reaches this.
+      @[UnsafeReach("set once, by the program before any task starts, then only read")]
+      @@hook : Proc(Report, Nil)? = nil
+
+      def self.hook=(h : Proc(Report, Nil)?) : Nil
+        @@hook = h
+      end
+
+      def self.hook : Proc(Report, Nil)?
+        @@hook
+      end
+    {% end %}
+
+    @@told : Bool = false
+
+    def self.call_hook(message : String, file : String, line : Int32) : Nil
+      return if @@told
+      if h = @@hook
+        @@told = true
+        h.call(Report.new(message, file, line))
+      end
     end
   end
 {% end %}
@@ -1867,27 +1915,27 @@ require "./file"
   # Every block the allocator hands out, counted for std/budget. Built in only
   # when asked: without the flag no allocation pays for it.
   class IyiAllocations
-    @@count = Atomic(UInt64).new(0_u64)
-    @@bytes = Atomic(UInt64).new(0_u64)
+    # Plain words: a first value that is made would be made by the first allocation, which allocates.
+    @@count : UInt64 = 0_u64
+    @@bytes : UInt64 = 0_u64
 
     def self.record(size : UInt64) : Nil
-      @@count.add(1_u64)
-      @@bytes.add(size)
+      IyiAtomic.rmw(:add, pointerof(@@count), 1_u64, :sequentially_consistent, false)
+      IyiAtomic.rmw(:add, pointerof(@@bytes), size, :sequentially_consistent, false)
     end
 
     def self.count : UInt64
-      @@count.get
+      IyiAtomic.load(pointerof(@@count), :sequentially_consistent, false)
     end
 
     def self.bytes : UInt64
-      @@bytes.get
+      IyiAtomic.load(pointerof(@@bytes), :sequentially_consistent, false)
     end
 
-    # The totals as the program ends, in the file IYI_ALLOC_REPORT names
-    # (`iyi perf` reads it). The last write wins.
+    # Snapshot before opening the report, so writing it does not count itself.
     def self.finish : Nil
-      count = @@count.get
-      bytes = @@bytes.get
+      count = IyiAllocations.count
+      bytes = IyiAllocations.bytes
       path = Program.env("IYI_ALLOC_REPORT")
       return unless path.is_a?(String)
       File.open(path, "w") do |io|
@@ -2152,10 +2200,7 @@ require "./file"
     {% elsif flag?(:win32) %}
       fun __iyi_mmap(length : UInt64) : Pointer(Void)
         result = LibC.VirtualAlloc(nil, length, 0x3000_i32, 4_i32)
-        if result.address == 0_u64
-          __iyi_write(2, "iyi: out of memory\n".to_unsafe.as(Void*), 19_u64)
-          __iyi_exit(1)
-        end
+        IyiRoots.out_of_memory("a mapping", length) if result.address == 0_u64
         Pointer(Void).new(result.address)
       end
 
@@ -2252,9 +2297,9 @@ require "./file"
         __iyi_madvise(address, length, 15_i64)
       end
 
-      # Pages back to the kernel, the mapping kept: they read as zero when
-      # touched again, and the touch is what makes them resident again.
+      # Pages back to the kernel, the mapping kept: they read as zero when touched again, and are resident again then.
       fun __iyi_release_pages(address : UInt64, length : UInt64) : Nil
+        {% if flag?(:aarch64) %} address, length = IyiKernelPage.whole(address, length) {% end %}
         __iyi_madvise(address, length, 4_i64)
       end
 
@@ -2376,7 +2421,9 @@ require "./file"
       # stamp and never cleared, so an entry of zero is a chunk above the
       # frontier - what the mark's inner loop refuses by the entry it
       # reads anyway, rather than by the frontier and the idle bitmap,
-      # two words the carve writes beside (`shade_word`).
+      # two words the carve writes beside (`shade_word`). On Windows the
+      # entry of a chunk above the frontier's slab is not committed, and
+      # `OFF_TABLE_END` is read first.
       CARVED_FLAG = 128_u64
       LARGE_USER = 32_u64
       LARGE_HEAD = 24_u64
@@ -2417,14 +2464,25 @@ require "./file"
       OFF_LIVE = 48_u64
       # The words set when the arena is mapped and never written again -
       # its chunk, the grid's origin and reciprocal, the mark table's
-      # address - on a line of their own: the mark's helpers read them
-      # for every pointer they shade, and beside the cursor the carve
-      # moves they were fetched again from the carving core's cache at
-      # every shade. `OFF_MARKS` is the mark table's address, a byte per
+      # address - on a line of their own, which only Windows' table
+      # bound shares, written once a slab (`OFF_TABLE_END`): the mark's
+      # helpers read them for every pointer they shade, and beside the
+      # cursor the carve moves they came from the carving core's cache
+      # each time. `OFF_MARKS` is the mark table's address, a byte per
       # chunk, `WHITE` or the mark's colour, after the entries.
       OFF_CHUNK = 1736_u64
       OFF_GRID = 1744_u64
       OFF_MARKS = 1752_u64
+      # Windows only: how far the tables are committed, as the bytes of
+      # grid past its first head whose chunks have an entry and a colour
+      # byte to read - a whole number of chunks, set when the arena is
+      # mapped, moved up by `next_slab` and never down (`commit_tables`).
+      # The mark refuses a word past it before it reads the word's entry.
+      # Not the frontier, though it says the same thing a slab later:
+      # `OFF_HIGH` is on the line the carve writes at every refill, and
+      # this one is on the line of `OFF_GRID`, which the mark has read by
+      # then and the carve writes once in 64 KiB of chunks.
+      OFF_TABLE_END = 1728_u64
       # The carve frontier: no chunk above it was ever handed out, and the
       # sweep walks up to it. The cursor bumps within a region that ends at
       # `OFF_BUMP_END` - the frontier's is the mapping's end; a run of pages
@@ -4096,6 +4154,11 @@ require "./file"
         stop = top if stop > top
         count = (stop - high).unsafe_div(chunk)
         commit(high, high + count * chunk)
+        # The slab's entries before any chunk of it is carved, and the
+        # mark's bound past them (`commit_tables`).
+        {% if flag?(:win32) %}
+          commit_tables(arena, chunk, read64(arena + OFF_TABLE_END), high + count * chunk - arena_first(arena))
+        {% end %}
         Pointer(Atomic(UInt64)).new(arena + OFF_CURSOR).value.set(high)
         write64(arena + OFF_CURSOR_BYTE, meta(arena, high))
         write64(arena + OFF_BUMP_END, high + count * chunk)
@@ -4410,18 +4473,32 @@ require "./file"
       # retried whatever the error was, a program filling arenas under a
       # 300 MB job limit spun at 100% CPU here and never ended. The middle
       # is reserved, not committed; `commit` charges it as it is carved.
+      #
+      # Under the runtime lock on Windows. Two threads a step apart took
+      # each other's freed range turn by turn, sixty-four times running,
+      # and a program with gigabytes free ended "out of memory". `map_arena`
+      # takes the lock after this call, so no caller holds it here, and a
+      # stop takes it before it suspends a thread, so none is stopped with
+      # it. What is left to lose the range to is a mapping that is no
+      # arena's, which does not come round again.
       @[Effect(:collector)]; def self.map_aligned : UInt64
         {% if flag?(:win32) %}
           races = 0
+          lock
           loop do
             raw = LibC.VirtualAlloc(nil, MAP * 2_u64, 0x2000_i32, 4_i32).address
             if raw != 0_u64
               base = (raw + MAP - 1_u64) & (0_u64 &- MAP)
               LibC.VirtualFree(Pointer(Void).new(raw), 0_u64, 0x8000_i32)
-              return base if LibC.VirtualAlloc(Pointer(Void).new(base), MAP, 0x2000_i32, 4_i32).address == base
+              if LibC.VirtualAlloc(Pointer(Void).new(base), MAP, 0x2000_i32, 4_i32).address == base
+                unlock
+                return base
+              end
               races = races + 1
+              IyiRoots.out_of_memory("an arena", MAP) if LibC.GetLastError != 487 || races == 64
+            else
+              IyiRoots.out_of_memory("a reservation", MAP * 2_u64)
             end
-            IyiRoots.fatal("iyi: out of memory\n") if raw == 0_u64 || LibC.GetLastError != 487 || races == 64
           end
         {% else %}
           raw = __iyi_mmap(MAP * 2_u64).address
@@ -4435,17 +4512,50 @@ require "./file"
 
       # Windows charges a committed page to the commit limit whether it is
       # touched or not, so an arena is committed as it is used: its head
-      # and tables and first slab when it is mapped, a slab at a time as
-      # the frontier moves (`next_slab`). The tables are committed whole,
-      # because the mark reads the entry of any word that lands in the
-      # arena. Committed whole, an arena was 16 MiB of charge from its
-      # first object: `puts 1` held 128 MiB, and eight threads of thirty
-      # short strings 995 MiB, out of memory under a 200 MB job limit with
-      # a few kilobytes live. Elsewhere an untouched page is charged
-      # nothing, and this is no call.
+      # and first slab when it is mapped, a slab at a time as the frontier
+      # moves (`next_slab`), and with each slab the tables of its chunks
+      # (`commit_tables`). Committed whole, an arena was 16 MiB of charge
+      # from its first object: `puts 1` held 128 MiB, and eight threads of
+      # thirty short strings 995 MiB, out of memory under a 200 MB job
+      # limit with a few kilobytes live. Elsewhere an untouched page is
+      # charged nothing, and this is no call.
       @[Effect(:collector)]; def self.commit(low : UInt64, high : UInt64) : Nil
         {% if flag?(:win32) %}
-          IyiRoots.fatal("iyi: out of memory\n") if LibC.VirtualAlloc(Pointer(Void).new(low), high - low, 0x1000_i32, 4_i32).address == 0_u64
+          IyiRoots.out_of_memory("a commit", high - low) if LibC.VirtualAlloc(Pointer(Void).new(low), high - low, 0x1000_i32, 4_i32).address == 0_u64
+        {% end %}
+      end
+
+      # The tables are committed with the slabs, not whole: the entries
+      # and the colour bytes of the chunks in the `to` bytes of grid past
+      # the first head, `from` of them committed already, and then the
+      # bound the mark reads (`OFF_TABLE_END`). Whole, they were four
+      # bytes for every chunk the mapping could hold - 4 MiB of a 16 MiB
+      # arena of 16-byte chunks, 2.7 MiB at 24 bytes - charged from the
+      # arena's first object, and an arena is a thread's and a class's: a
+      # program of sixteen threads with 36 MB live held 530 arenas and
+      # 510 MB of commit in them, 364 MB of it tables no chunk stood
+      # behind (iyilang/iyi#390).
+      #
+      # The bound is stored after the pages are committed and is never
+      # lowered, so a reader that sees it reads committed tables, whatever
+      # it races with; one that sees the bound before refuses a word into
+      # the new slab, which is what the zero entry of an unstamped chunk
+      # told it. The low ends round down, to the page the last call ended
+      # in: the colour table begins inside a page, and committing a page
+      # twice keeps what is in it. Under the class's lock, or on an arena
+      # no one else has yet. Elsewhere no call, and no bound.
+      @[Effect(:collector)]; def self.commit_tables(arena : UInt64, chunk : UInt64, from : UInt64, to : UInt64) : Nil
+        {% if flag?(:win32) %}
+          # Nothing new: a commit of no bytes is one Windows refuses.
+          return if to <= from
+          low = from.unsafe_div(chunk)
+          high = to.unsafe_div(chunk)
+          mask = 0_u64 &- PAGE
+          entries = arena + META
+          commit((entries + low * META_ENTRY) & mask, (entries + high * META_ENTRY + PAGE - 1_u64) & mask)
+          marks = read64(arena + OFF_MARKS)
+          commit((marks + low) & mask, (marks + high + PAGE - 1_u64) & mask)
+          write64(arena + OFF_TABLE_END, to)
         {% end %}
       end
 
@@ -4491,11 +4601,21 @@ require "./file"
         stop = first + slab_for(chunk)
         stop = base + MAP if stop > base + MAP
         count = (stop - first).unsafe_div(chunk)
-        commit(base, first + count * chunk)
+        # On Windows the header page, then the first slab and the tables
+        # that stand behind it (`commit_tables`, which reads `OFF_MARKS`).
+        {% if flag?(:win32) %}
+          commit(base, base + HEAD)
+          commit(first, first + count * chunk)
+        {% else %}
+          commit(base, first + count * chunk)
+        {% end %}
         write64(base + OFF_MAP, MAP)
         write64(base + OFF_CHUNK, chunk)
         write64(base + OFF_GRID, first_offset.unsafe_shl(GRID_SHIFT) | magic)
         write64(base + OFF_MARKS, base + META + chunks * META_ENTRY)
+        {% if flag?(:win32) %}
+          commit_tables(base, chunk, 0_u64, count * chunk)
+        {% end %}
         write64(base + OFF_CURSOR, first)
         write64(base + OFF_CURSOR_BYTE, base + META)
         write64(base + OFF_LEFT, count)
@@ -5057,6 +5177,20 @@ require "./file"
       byte = value.unsafe_to_u8
 
       word = byte.to_u64 * 0x0101010101010101_u64
+      # AArch64 stores pairs: 32 bytes a turn, then the last 32 bytes, which
+      # may overlap the last turn's. Unaligned stores are fine on this memory.
+      {% if flag?(:aarch64) %}
+        if count >= 32_u64
+          asm("mov x0, $0\nmov x2, $2\ncbz x2, 2f\n1:\nstp $1, $1, [x0], #16\nstp $1, $1, [x0], #16\nsub x2, x2, #1\ncbnz x2, 1b\n2:\nsub x0, $3, #32\nstp $1, $1, [x0]\nstp $1, $1, [x0, #16]"
+            :: "r"(destination.address), "r"(word), "r"((count &- 1_u64).unsafe_shr(5_u64)), "r"(destination.address &+ count) : "x0", "x2", "memory" : "volatile")
+          return destination
+        end
+        if count >= 16_u64
+          asm("stp $1, $1, [$0]\nsub x0, $2, #16\nstp $1, $1, [x0]"
+            :: "r"(destination.address), "r"(word), "r"(destination.address &+ count) : "x0", "memory" : "volatile")
+          return destination
+        end
+      {% end %}
       words = destination.as(Pointer(UInt64))
       filled = 0_u64
       while filled + 8_u64 <= count
@@ -5090,6 +5224,13 @@ require "./file"
       fun bzero(destination : Void*, count : UInt64) : Nil
         address = destination.address
         filled = 0_u64
+        {% if flag?(:aarch64) %}
+          if count >= 32_u64
+            asm("mov x0, $0\nmov x2, $1\ncbz x2, 2f\n1:\nstp xzr, xzr, [x0], #16\nstp xzr, xzr, [x0], #16\nsub x2, x2, #1\ncbnz x2, 1b\n2:\nsub x0, $2, #32\nstp xzr, xzr, [x0]\nstp xzr, xzr, [x0, #16]"
+              :: "r"(address), "r"((count &- 1_u64).unsafe_shr(5_u64)), "r"(address &+ count) : "x0", "x2", "memory" : "volatile")
+            return
+          end
+        {% end %}
         while filled + 8_u64 <= count
           {% if flag?(:aarch64) %}
             asm("str xzr, [$0]" :: "r"(address + filled) : "memory" : "volatile")
@@ -5243,6 +5384,52 @@ require "./file"
         __iyi_write(2, message.to_unsafe.as(Void*), message.bytesize.to_u64)
         __iyi_exit(1)
       end
+
+      {% if flag?(:win32) %}
+        # The end of a program Windows gave no memory: "iyi: out of memory
+        # (a commit of 65536 bytes, error 1455)". Which of the runtime's
+        # calls it was, how much it asked for and what Windows answered,
+        # read before any other call can change it: 1455 is the commit
+        # limit, 87 a size that cannot be, 487 an address that is taken.
+        # One write from the stack, since there is no memory to put it in.
+        @[NoInline]
+        @[Effect(:collector)]; def self.out_of_memory(what : String, size : UInt64) : NoReturn
+          error = LibC.GetLastError
+          line = uninitialized UInt64[16]
+          at = pointerof(line).address
+          put = put_text(at, "iyi: out of memory (")
+          put = put_text(put, what)
+          put = put_text(put, " of ")
+          put = put_number(put, size)
+          put = put_text(put, " bytes, error ")
+          put = put_number(put, error.to_i64.to_u64)
+          put = put_text(put, ")\n")
+          __iyi_write(2, Pointer(Void).new(at), put - at)
+          __iyi_exit(1)
+        end
+
+        private def self.put_text(put : UInt64, text : String) : UInt64
+          index = 0
+          while index < text.bytesize
+            Pointer(UInt8).new(put + index.to_i64.to_u64).value = text.to_unsafe[index]
+            index = index + 1
+          end
+          put + index.to_i64.to_u64
+        end
+
+        private def self.put_number(put : UInt64, value : UInt64) : UInt64
+          scale = 1_u64
+          while value.unsafe_div(scale) >= 10_u64
+            scale = scale * 10_u64
+          end
+          while scale > 0_u64
+            Pointer(UInt8).new(put).value = (48_u64 + value.unsafe_div(scale).unsafe_mod(10_u64)).unsafe_to_u8
+            put = put + 1_u64
+            scale = scale.unsafe_div(10_u64)
+          end
+          put
+        end
+      {% end %}
 
       # One page of its own for the register spill, mapped on first use the
       # way the allocator's directory is. It is deliberately not heap memory:
@@ -5453,8 +5640,22 @@ require "./file"
           ctx_ptr = Pointer(Void).new(ctx_addr)
           # CONTEXT_AMD64 | CONTROL | INTEGER, and CONTEXT_EXCEPTION_REQUEST.
           Pointer(UInt32).new(ctx_addr + 48_u64).value = 0x40100003_u32
-          if LibC.GetThreadContext(thread_handle, ctx_ptr) == 0
-            return 0_u64
+          # Windows can refuse a live, suspended thread's context for a
+          # moment (ERROR_GEN_FAILURE, 31), so a refusal is asked again. It
+          # was answered as a stack pointer of 0, and the scan up from there
+          # ran off the end of the shared page at 0x7FFE0000 (issue #397).
+          # A thread left out would lose its roots, so one whose registers
+          # never come ends the program: at once if the thread has ended,
+          # after a thousand 1 ms waits (16 s at the default tick) if not.
+          tries = 0
+          while LibC.GetThreadContext(thread_handle, ctx_ptr) == 0
+            if tries < 100
+              LibC.SwitchToThread
+            elsif tries == 1100 || LibC.WaitForSingleObject(thread_handle, 1_i32) == 0
+              fatal("iyi: a stopped thread's registers could not be read\n")
+            end
+            tries = tries + 1
+            Pointer(UInt32).new(ctx_addr + 48_u64).value = 0x40100003_u32
           end
           # CONTEXT_EXCEPTION_REPORTING and CONTEXT_SERVICE_ACTIVE.
           flags = IyiHeap.read64(ctx_addr + 48_u64) & 0xFFFFFFFF_u64
@@ -5508,7 +5709,11 @@ require "./file"
         @[Effect(:collector)]; def self.discover_stack_base : UInt64
           buffer = __iyi_mmap(MAPS).address
           handle = __iyi_open_read("/proc/self/maps".to_unsafe)
-          fatal("iyi: /proc/self/maps unreadable\n") if handle < 0
+          # No descriptor left, or no /proc (a bare chroot).
+          if handle < 0
+            __iyi_munmap(buffer, MAPS)
+            return stack_end_by_page(ARGV_UNSAFE.address)
+          end
           kept = 0_u64
           base = 0_u64
           while base == 0_u64
@@ -5541,6 +5746,23 @@ require "./file"
           __iyi_munmap(buffer, MAPS)
           fatal("iyi: no mapping in /proc/self/maps holds the program's arguments\n") if base == 0
           base
+        end
+
+        # The first page above *probe* the kernel has no mapping for, asked a
+        # page at a time (`msync` with MS_ASYNC writes nothing back and
+        # answers ENOMEM for a hole). The arguments and the environment are
+        # all there is above the arguments' page, so a few pages answer. A
+        # mapping right above the stack would be counted with it, which the
+        # maps file tells apart: this is asked when that cannot be read.
+        @[Effect(:collector)]; def self.stack_end_by_page(probe : UInt64) : UInt64
+          page = probe - probe % 4096_u64
+          asked = 0_i64
+          while asked == 0{% if flag?(:aarch64) %} || asked == -22{% end %} # EINVAL: no start of a longer page
+            page = page + 4096_u64
+            asked = __iyi_conc_syscall3(IYI_SYS_MSYNC, page.to_i64, 4096_i64, 1_i64)
+          end
+          fatal("iyi: /proc/self/maps unreadable\n") if asked != -12 # ENOMEM
+          page
         end
       {% end %}
 
@@ -6090,9 +6312,11 @@ require "./file"
       # semaphore per sleeper, and darwin makes no call when there is
       # nobody to wake (`wake_helpers`).
       POOL_SLEEPERS = 1216_u64
-      # When the mark in flight is next reported as overdue, or 0 when no
-      # mark is in flight (`watch_overdue`).
+      # When the mark in flight is next looked at, or 0 when no mark is in
+      # flight (`watch_overdue`).
       POOL_OVERDUE_AT = 1280_u64
+      # What the mark had done at the last look (`mark_work`).
+      POOL_WORK_SEEN = 1344_u64
       NO_PERMIT = 0xFFFFFFFFFFFFFFFF_u64
 
       # A mark's permit, or NO_PERMIT: the slot is the order of taking,
@@ -6446,7 +6670,12 @@ require "./file"
         end
         grid = IyiHeap.read64(arena &+ IyiHeap::OFF_GRID)
         first = arena &+ grid.unsafe_shr(IyiHeap::GRID_SHIFT)
-        return if word < first
+        # `shade_word`'s bound.
+        {% if flag?(:win32) %}
+          return if (word &- first) >= IyiHeap.read64(arena &+ IyiHeap::OFF_TABLE_END)
+        {% else %}
+          return if word < first
+        {% end %}
         index = ((word &- first).unsafe_shr(3_u64) &* (grid & (1_u64.unsafe_shl(IyiHeap::GRID_SHIFT) &- 1_u64))).unsafe_shr(IyiHeap::MAGIC_SHIFT)
         bits = IyiHeap.read8(arena &+ IyiHeap::META &+ index &* IyiHeap::META_ENTRY)
         return if bits & IyiHeap::CARVED_FLAG == 0 || bits & IyiHeap::FREE_FLAG != 0
@@ -6684,7 +6913,15 @@ require "./file"
         end
         grid = IyiHeap.read64(arena &+ IyiHeap::OFF_GRID)
         first = arena &+ grid.unsafe_shr(IyiHeap::GRID_SHIFT)
-        return if word < first
+        # Below the grid, or - on Windows, where the tables are committed
+        # with the slabs - past the last chunk whose entry is there to
+        # read: one compare for both, the difference wrapping for a word
+        # below. The bound is on the line of `OFF_GRID`, read a line ago.
+        {% if flag?(:win32) %}
+          return if (word &- first) >= IyiHeap.read64(arena &+ IyiHeap::OFF_TABLE_END)
+        {% else %}
+          return if word < first
+        {% end %}
         index = ((word &- first).unsafe_shr(3_u64) &* (grid & (1_u64.unsafe_shl(IyiHeap::GRID_SHIFT) &- 1_u64))).unsafe_shr(IyiHeap::MAGIC_SHIFT)
         # The entry for carved, free and headed, the colour byte for
         # white. An uncarved chunk's entry is zero (`CARVED_FLAG`), a
@@ -6872,6 +7109,16 @@ require "./file"
         IyiHeap.write64(w + W_LIVE_ARENA, 0_u64)
       end
 
+      # The helpers a mark in the stop asks for, by the work: one per MiB
+      # the last mark found live, up to the number wanted — fifteen helpers
+      # on a three-MiB heap spent the mark waking, contending for the pool
+      # and detecting the end (94 ms across binary trees against 47 with
+      # three), and a large live set is where they pay.
+      def self.mark_helpers : UInt64
+        helpers = IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(PARALLEL_FROM)
+        helpers > @@helpers_wanted ? @@helpers_wanted : helpers
+      end
+
       # One mark phase. Returns how many objects came out black, which is the
       # live count the exercise checks and the number Stage 6 will sweep
       # against.
@@ -6895,13 +7142,7 @@ require "./file"
         # mark's clock started (`watch_overdue`).
         expect_idle(w, true)
         mark_begins
-        # Helpers by the work: one per MiB the last mark found live, up to
-        # the number wanted — fifteen helpers on a three-MiB heap spent
-        # the mark waking, contending for the pool and detecting the end
-        # (94 ms across binary trees against 47 with three), and a large
-        # live set is where they pay.
-        helpers = IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(PARALLEL_FROM)
-        helpers = @@helpers_wanted if helpers > @@helpers_wanted
+        helpers = mark_helpers
         if helpers > 0_u64
           start_helpers(helpers)
           helpers = @@helpers if @@helpers < helpers
@@ -7055,11 +7296,15 @@ require "./file"
       # again. A round that begins with a worker counted in, or a mark
       # with work in its pool, is a count or a batch the protocol lost:
       # fatal at the stop, before the round can hang on it. And a mark in
-      # flight past MARK_OVERDUE_NS is said, by whichever thread looks
-      # first - an assist every OVERDUE_LOOK assists, a drain every
+      # flight is looked at every MARK_OVERDUE_NS, by whichever thread
+      # comes first - an assist every OVERDUE_LOOK assists, a drain every
       # OVERDUE_SPINS spins with nothing to do, a `collect` waiting for it
-      # - once per doubling of its age, and the mark goes on: a long mark
-      # is not a wrong one, and the line is what shows a stuck one. Ten
+      # - and said when it did nothing between two looks (`mark_work`),
+      # then once per doubling of its age; the mark goes on. Its age alone
+      # said every long mark, and a long mark is not a stuck one: a heap
+      # past the memory the program may use is read back from swap a page
+      # at a time, and the compiler building itself so, or under valgrind,
+      # marked for 10 to 36 s, ended, and printed the line for a bug. Ten
       # seconds is far past a working mark: from first stop to second the
       # longest was 42 ms over bench/mark_stall.iyi's 1,151 collections on
       # twelve workers, and 21 ms in bench/concurrent_mark.iyi, whose
@@ -7074,6 +7319,8 @@ require "./file"
       def self.mark_begins : Nil
         began = now_ns
         IyiStat.set(IyiStat::MARK_BEGAN_NS, began)
+        # No work is all ones, so the first look only remembers.
+        pool_word(POOL_WORK_SEEN).value.set(0xFFFFFFFFFFFFFFFF_u64)
         pool_word(POOL_OVERDUE_AT).value.set(began + MARK_OVERDUE_NS)
       end
 
@@ -7098,20 +7345,41 @@ require "./file"
         say_mark(w, line_text(w, w + W_LINE, "iyi: a round of the mark began with a worker counted in or work in its pool: "), true)
       end
 
-      # The mark in flight, said if it is past its due time: whoever moves
-      # the due time on to twice the mark's age says it, so one line per
-      # doubling, from whichever thread looked.
+      # The mark in flight, looked at if a look is due: whoever moves the
+      # due time on makes the look, and says the mark if it did nothing
+      # since the last one.
       def self.watch_overdue(w : UInt64) : Nil
         due = pool_word(POOL_OVERDUE_AT)
         at = due.value.get
         return if at == 0_u64
         now = now_ns
         return if now < at
+        return unless due.value.compare_and_set(at, now + MARK_OVERDUE_NS)[1]
+        work = mark_work
+        return if pool_word(POOL_WORK_SEEN).value.swap(work) != work
         age = now - IyiStat.get(IyiStat::MARK_BEGAN_NS)
-        return unless due.value.compare_and_set(at, now + age)[1]
+        due.value.compare_and_set(now + MARK_OVERDUE_NS, now + age)
         line = line_text(w, w + W_LINE, "iyi: the collector's mark has run ")
         line = line_number(w, line, age.unsafe_div(1000000_u64))
-        say_mark(w, line_text(w, line, " ms and is not over: "), false)
+        say_mark(w, line_text(w, line, " ms and has done nothing since the last look at it: "), false)
+      end
+
+      # A number that moves when the mark does: every worker's bytes
+      # blackened and stack length, the round, its permits and its helpers
+      # done. The pages are never unmapped and the list only grows at its
+      # head, so it is read with no lock; a word read while its worker
+      # writes it is one value or the other, and either is an answer.
+      def self.mark_work : UInt64
+        work = pool_word(POOL_GENERATION).value.get
+        work = work &* 31_u64 &+ pool_word(POOL_MARK_PERMITS).value.get
+        work = work &* 31_u64 &+ pool_word(POOL_HELPERS_DONE).value.get
+        page = @@worker_pages
+        while page != 0
+          work = work &* 31_u64 &+ IyiHeap.read64(page + W_BYTES)
+          work = work &* 31_u64 &+ IyiHeap.read64(page + W_LEN)
+          page = IyiHeap.read64(page + W_NEXT)
+        end
+        work
       end
 
       # The line begun at `line` on this worker's page, finished with the
@@ -7240,6 +7508,14 @@ require "./file"
             IyiHeap.write64(w + W_BYTES, 0_u64)
             IyiHeap.write64(w + W_BLACK, drain(w))
             fold_helper(w)
+            # Whether this round asks a finish, read before this helper
+            # counts itself done: the round waits for that count, and past
+            # it the flag may be the next mark's. Read after it, the first
+            # taker of a round that asks none - a stopped mark, a second
+            # stop's remainder - held off its core until the next mark had
+            # raised the flag took that mark's finish, before its permits
+            # were open, and the second stop ran beside its helpers.
+            finishes = slot == 0_u64 && pool_word(POOL_FINISH).value.get != 0_u64
             pool_word(POOL_HELPERS_DONE).value.add(1_u64)
             # Beside the program, the drain's end is not the mark's: the
             # first taker closes the round, so that a helper still waking
@@ -7247,7 +7523,7 @@ require "./file"
             # for the helpers that took one - never for a count asked, a
             # promise a missing helper would have to keep - and takes the
             # second stop.
-            if slot == 0_u64 && pool_word(POOL_FINISH).value.get != 0_u64
+            if finishes
               pool_word(POOL_FINISH).value.set(0_u64)
               takers = close_mark_permits
               while pool_word(POOL_HELPERS_DONE).value.get < takers
@@ -8287,6 +8563,38 @@ require "./file"
         continuing = low > first && (IyiHeap.page_idle?(arena, low - chunk) || IyiHeap.page_listed?(arena, low - chunk))
         page_low = low & (0_u64 &- IyiHeap::PAGE) if continuing
         page_high = high & (0_u64 &- IyiHeap::PAGE)
+        # A whole page inside the run that is idle already is no idle
+        # run's: the walk steps over idle pages, so every chunk it met has
+        # its head on a page that is not, and the bit is one an earlier
+        # epoch left under a chunk longer than a page. A run that
+        # continues no other lists its whole pages from the boundary past
+        # its first chunk's head, that chunk's own pages among them; no
+        # cache took the batch, the pause made them idle, and the chunk
+        # was free on no list with its head on the page before. This walk
+        # links it again by that head. Left set, the bits lay under the
+        # object a refill then made of it, and the idle trim
+        # (`IyiHeap.cool_warm`), which keeps a run's first page for the
+        # chunk that reaches into it, handed back the rest:
+        # `bench/trim_rest.iyi` read 5,109 words of 31 live blocks of
+        # 7,000 bytes as zero after one trim, three collections after
+        # they were freed, every run on Windows 10 x86-64 (the user's
+        # machine). The pages were counted twice besides, listed or
+        # cooled again below with their idle count standing: the
+        # 14,336-byte class's arenas counted 24 pages past their bitmaps
+        # in the pass of three collections and 1,060 in the pass of five. So the
+        # bits come off here, their counts with them, and the pages are
+        # the run's to list or hand back like any other. A slice clears
+        # bits at and above its cursor as it sets them (`set_page_bits`).
+        stale = page_low
+        while stale < page_high
+          if IyiHeap.page_idle?(arena, stale)
+            cold = IyiHeap.page_cold?(arena, stale)
+            IyiHeap.set_idle(arena, stale, stale + IyiHeap::PAGE, false)
+            IyiHeap.set_cold(arena, stale, stale + IyiHeap::PAGE, false) if cold
+            IyiHeap.idle_sub(arena, 1_u64, !cold)
+          end
+          stale = stale + IyiHeap::PAGE
+        end
         return batch_head unless page_low < page_high && (continuing || page_high - page_low >= RELEASE_PAGES * IyiHeap::PAGE)
         pages = (page_high - page_low).unsafe_shr(IyiHeap::PAGE_SHIFT)
         # The run's first pages warm up to the room, the rest cold: a run
@@ -9317,14 +9625,6 @@ require "./file"
 
       def self.collect_locked(eager : Bool) : Nil
         decide_helpers
-        {% if flag?(:win32) && flag?(:x86_64) %}
-          # Every helper a mark may ask for, made before anything stops.
-          # `mark` makes the ones missing inside the stop, and a thread
-          # made there runs the C runtime's and every DLL's thread attach
-          # under the loader lock, which a thread suspended while holding
-          # it would never release.
-          start_helpers(@@helpers_wanted)
-        {% end %}
         # Debt left from the last epoch: an unswept arena wears the last
         # mark's colours, and a mark over them would call last cycle's
         # black this cycle's live — and, worse, never re-count it, so an
@@ -9339,6 +9639,15 @@ require "./file"
         while sweep_one_before_stop
           IyiStat.bump(IyiStat::DEBT_PAID_BEFORE_STOP, 1_u64)
         end
+        {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
+          # Every helper this mark asks for, made before anything stops.
+          # `mark` makes the ones missing inside the stop, and a thread made
+          # there needs what a stopped thread may hold and never release:
+          # the loader lock on Windows, where it runs every DLL's thread
+          # attach, and the C library's allocator everywhere else, where
+          # `pthread_create` calls it.
+          start_helpers(mark_helpers)
+        {% end %}
         started = now_ns
         {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
           others = IyiThread.stop_others
@@ -9539,19 +9848,20 @@ require "./file"
             finish_stopped(started, others)
             return false
           end
-          # A large live set. Every helper there is, and the reason is the
-          # opposite of the stop's: a mark inside a pause pays for waking
-          # and for detecting its end on the critical path, so fifteen
-          # helpers over a three-megabyte heap cost twice what three did;
-          # beside the program the mark's length is what the mutator pays
-          # for - in barrier work, in assists and in a budget it cannot
-          # reset - and the cores are otherwise idle. Sized by the last
-          # mark's live bytes here, binary trees ran a tenth slower than
-          # with all of them.
+          # A mark beyond the bound goes beside the program. For a single
+          # program thread, ask for two helpers and one more for every 8 MiB
+          # the last mark found live: held at three, a program with 100 MiB
+          # live ran a tenth longer on eight cores. A multithreaded program
+          # may need the whole pool to keep up with allocation and barrier
+          # work.
           helpers = @@helpers
+          if IyiThread.program_threads <= 1_u64
+            helpers = 2_u64 &+ IyiStat.get(IyiStat::LAST_MARKED).unsafe_div(8388608_u64)
+            helpers = @@helpers if helpers > @@helpers
+          end
           {% if flag?(:win32) %}
-            # Every helper there is, while the cores are otherwise idle -
-            # and not past them: a program running threads of its own has
+            # Do not ask for more helpers than there are cores available:
+            # a program running threads of its own has
             # them on those cores, and each helper beyond the cores it
             # leaves took one from a thread of the program's. Measured on
             # twelve cores with eleven helpers, four threads allocating
@@ -11328,8 +11638,11 @@ require "./file"
 # copied that way, and which the floor gates (`bench/dependency_floor.sh` and
 # the exercises') would read as a dependency taken on.
 #
-# `memcpy` goes 32 bytes a turn while both ends are word-aligned, then a word,
-# and a byte at a time otherwise and for the tail. LLVM's loop-idiom pass
+# On AArch64 `memcpy` moves 32 bytes a turn as two register pairs, at any
+# alignment, and ends with the last 32 bytes, which may overlap the turn
+# before; 8 to 31 bytes are two moves from each end. Elsewhere it goes 32
+# bytes a turn while both ends are word-aligned, then a word, and a byte at a
+# time otherwise and for the tail. LLVM's loop-idiom pass
 # leaves `memcpy` alone, so its loops are not folded into calls to itself.
 # It does not leave `memmove` alone, and folds a copy loop whose ends may
 # overlap into exactly the `llvm.memmove` that calls this function: so
@@ -11341,6 +11654,23 @@ require "./file"
   fun memcpy(destination : Void*, source : Void*, count : UInt64) : Void*
     to = destination.address
     from = source.address
+    {% if flag?(:aarch64) %}
+      if count >= 32_u64
+        asm("mov x0, $0\nmov x1, $1\nmov x2, $2\ncbz x2, 2f\n1:\nldp x3, x4, [x1], #16\nldp x5, x6, [x1], #16\nstp x3, x4, [x0], #16\nstp x5, x6, [x0], #16\nsub x2, x2, #1\ncbnz x2, 1b\n2:\nsub x1, $3, #32\nsub x0, $4, #32\nldp x3, x4, [x1]\nldp x5, x6, [x1, #16]\nstp x3, x4, [x0]\nstp x5, x6, [x0, #16]"
+          :: "r"(to), "r"(from), "r"((count &- 1_u64).unsafe_shr(5_u64)), "r"(from &+ count), "r"(to &+ count) : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "memory" : "volatile")
+        return destination
+      end
+      if count >= 16_u64
+        asm("ldp x3, x4, [$0]\nsub x0, $2, #16\nldp x5, x6, [x0]\nstp x3, x4, [$1]\nsub x0, $3, #16\nstp x5, x6, [x0]"
+          :: "r"(from), "r"(to), "r"(from &+ count), "r"(to &+ count) : "x0", "x3", "x4", "x5", "x6", "memory" : "volatile")
+        return destination
+      end
+      if count >= 8_u64
+        asm("ldr x3, [$0]\nsub x0, $2, #8\nldr x4, [x0]\nstr x3, [$1]\nsub x0, $3, #8\nstr x4, [x0]"
+          :: "r"(from), "r"(to), "r"(from &+ count), "r"(to &+ count) : "x0", "x3", "x4", "memory" : "volatile")
+        return destination
+      end
+    {% end %}
     done = 0_u64
     if (to | from) & 7_u64 == 0_u64
       # Four words read before any is written, then the rest one at a time.
@@ -11372,8 +11702,20 @@ require "./file"
     from = source.address
     return destination if to == from
     return memcpy(destination, source, count) if to &+ count <= from || from &+ count <= to
+    # AArch64 moves whole 32-byte blocks first, each loaded before it is
+    # stored, so an overlap cannot overwrite a byte not yet read: from the low
+    # end when the destination is below, from the high end when it is above.
+    # The loops below then move what is left a byte at a time.
+    blocks = count.unsafe_shr(5_u64)
     if to < from
       done = 0_u64
+      {% if flag?(:aarch64) %}
+        if blocks > 0_u64
+          asm("mov x0, $0\nmov x1, $1\nmov x2, $2\n1:\nldp x3, x4, [x1], #16\nldp x5, x6, [x1], #16\nstp x3, x4, [x0], #16\nstp x5, x6, [x0], #16\nsub x2, x2, #1\ncbnz x2, 1b"
+            :: "r"(to), "r"(from), "r"(blocks) : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "memory" : "volatile")
+          done = blocks.unsafe_shl(5_u64)
+        end
+      {% end %}
       while done < count
         {% if flag?(:aarch64) %}
           asm("ldrb w9, [$1]\nstrb w9, [$0]" :: "r"(to &+ done), "r"(from &+ done) : "x9", "memory" : "volatile")
@@ -11384,6 +11726,13 @@ require "./file"
       end
     else
       left = count
+      {% if flag?(:aarch64) %}
+        if blocks > 0_u64
+          asm("mov x0, $0\nmov x1, $1\nmov x2, $2\n1:\nsub x1, x1, #32\nsub x0, x0, #32\nldp x3, x4, [x1]\nldp x5, x6, [x1, #16]\nstp x3, x4, [x0]\nstp x5, x6, [x0, #16]\nsub x2, x2, #1\ncbnz x2, 1b"
+            :: "r"(to &+ count), "r"(from &+ count), "r"(blocks) : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "memory" : "volatile")
+          left = count &- blocks.unsafe_shl(5_u64)
+        end
+      {% end %}
       while left > 0_u64
         left = left &- 1_u64
         {% if flag?(:aarch64) %}
@@ -11409,6 +11758,30 @@ struct Pointer(T)
       self[index] = source[index]
       index = index + 1
     end
+  end
+end
+
+# iyi: what an array or a table has taken out, zeroed: *count* elements, or
+# the one at *offset*. The collector scans a chunk whole, past the size and
+# what `shift` stepped over, and what a slot still named stayed alive with
+# the array (#439). The compiler writes these, as it knows whether a `T`
+# holds a pointer: where none does the chunk is never scanned, and nothing
+# is written. No write barrier: that shades what a store makes reachable,
+# and a zero makes nothing so. What the slot named is on the taker's stack,
+# which the last stop of a mark reads, or is stored through a barrier of its
+# own.
+struct Pointer(T)
+  @[Primitive(:pointer_forget)]
+  def forget_run(count : Int64) : Nil
+  end
+
+  # One slot, tagged as an element where it is one scalar (array_tbaa.cr).
+  @[Primitive(:pointer_forget)]
+  def array_slot_forget : Nil
+  end
+
+  def array_forget(offset : Int32) : Nil
+    (self + offset.to_i64).array_slot_forget
   end
 end
 
@@ -12175,36 +12548,50 @@ end
 # to pause with, and no second thread to hold it.
 fun __iyi_once(flag : Bool*, initializer : Void*) : Nil
   byte = flag.as(Pointer(UInt8))
-  return if IyiAtomic.load(byte, :acquire, false) != 0_u8
-  {% if flag?(:heap_verify) %}IyiRuntimeLock.once_unheld; IyiOnce.run(byte, initializer){% else %}IyiOnce.run(byte, initializer){% end %}
+  return if IyiAtomic.load(byte, :acquire, false) == IyiOnce::MADE
+  {% if flag?(:heap_verify) %}IyiRuntimeLock.once_unheld; {% end %}
+  IyiOnce.run(byte, initializer, "")
+end
+
+# The same for a constant whose first value may need the constant itself,
+# through another one or a def: every read of such a one comes here, with
+# its *name*, a String, so that the panic can say which two they are.
+fun __iyi_once_named(flag : Bool*, initializer : Void*, name : Void*) : Nil
+  byte = flag.as(Pointer(UInt8))
+  return if IyiAtomic.load(byte, :acquire, false) == IyiOnce::MADE
+  {% if flag?(:heap_verify) %}IyiRuntimeLock.once_unheld; {% end %}
+  IyiOnce.run(byte, initializer, name.as(String))
 end
 
 class IyiOnce
-  @@holder : UInt64 = 0_u64
-  @@depth : Int32 = 0
+  # What a flag's byte says: 0 for a value nobody has made.
+  MADE   = 1_u8
+  MAKING = 2_u8
 
-  def self.run(flag : Pointer(UInt8), initializer : Void*) : Nil
-    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-      me = IyiScheduler.current.as(Void*).address
-      if IyiAtomic.load(pointerof(@@holder), :acquire, false) != me
-        until IyiAtomic.cmpxchg(pointerof(@@holder), 0_u64, me, :acquire, :monotonic)[1]
-          IyiThread.spin_pause
-        end
-      end
-      @@depth = @@depth + 1
-    {% end %}
-    if IyiAtomic.load(flag, :acquire, false) == 0_u8
-      # A proc is its function and its closure; this one closes over
-      # nothing.
+  {% if !((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) || (flag?(:wasm32) && !flag?(:wasi))) %}
+    # The constant being made, the innermost one.
+    @@making : String = ""
+
+    # Where concurrency.iyi is not loaded there is one thread and no task,
+    # and so no turn to wait for.
+    def self.run(flag : Pointer(UInt8), initializer : Void*, name : String) : Nil
+      needs_itself(name, @@making) if flag.value == MAKING
+      flag.value = MAKING
+      outer = @@making
+      @@making = name
       cell = {initializer.address, 0_u64}
-      # In the shared heap: contract amendment 6b, at `IyiCross.shared`.
-      IyiCross.shared { pointerof(cell).as(Pointer(Proc(Nil))).value.call }
-      IyiAtomic.store(flag, 1_u8, :release, false)
+      pointerof(cell).as(Pointer(Proc(Nil))).value.call
+      @@making = outer
+      flag.value = MADE
     end
-    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
-      @@depth = @@depth - 1
-      IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false) if @@depth == 0
-    {% end %}
+  {% end %}
+
+  # The first value of the constant *name* reads the constant, by way of
+  # *reader*'s: there is no value to give, and there will be none.
+  private def self.needs_itself(name : String, reader : String = "") : NoReturn
+    raise "a constant's or a class variable's first value needs that value itself" if name.empty?
+    raise "the first value of `#{name}` needs `#{name}` itself" if reader == name || reader.empty?
+    raise "the first value of `#{name}` needs `#{reader}`, and the first value of `#{reader}` needs `#{name}`"
   end
 end
 
@@ -12390,13 +12777,13 @@ class IyiPanic
   @@capturer : Proc(Pointer(Void*), Int32, UInt64, Int32)? = nil
   {% if flag?(:wasm32) && !flag?(:wasi) %}
     @[UnsafeReach("installed by the first wasm task on the single scheduler thread")]
-    @@fiber_handler : Proc(String, Nil)? = nil
+    @@fiber_handler : Proc(String, String, Int32, Nil)? = nil
 
-    def self.fiber_handler=(handler : Proc(String, Nil)?) : Nil
+    def self.fiber_handler=(handler : Proc(String, String, Int32, Nil)?) : Nil
       @@fiber_handler = handler
     end
 
-    def self.fiber_handler : Proc(String, Nil)?
+    def self.fiber_handler : Proc(String, String, Int32, Nil)?
       @@fiber_handler
     end
   {% end %}
@@ -12453,11 +12840,6 @@ end
 {% end %}
 
 @[Effect(:panic_backtrace)]; def raise(message : String, file : String = __FILE__, line : Int32 = __LINE__) : NoReturn
-  {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
-    # A quiet task's panic goes to its boundary unprinted (`quiet_panics`).
-    fiber = IyiScheduler.current?
-    IyiScheduler.panic_current(message) if fiber && fiber.quiet_panics
-  {% end %}
   {% if flag?(:darwin) %}
     callstack = uninitialized Void*[64]
     count = LibC.backtrace(pointerof(callstack).as(Void**), 64)
@@ -12489,6 +12871,11 @@ end
     {% if !flag?(:gc_none) && !flag?(:gc_boehm) %}
       IyiThread.lower_stopper
     {% end %}
+  {% end %}
+  {% if (std = @top_level.constant("Std")) && std.has_constant?("Property") && !flag?(:wasm32) %}
+    # A program that imports std/property alone asks: the values a property
+    # tries panic by the hundred, and only the one it keeps is printed.
+    IyiScheduler.panic_current(message) if Std::Property.trying?
   {% end %}
   space = uninitialized StaticArray(UInt8, 4096)
   room = pointerof(space).as(Pointer(UInt8))
@@ -12567,11 +12954,12 @@ end
     end
   {% end %}
   {% if (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64)) %}
-    IyiScheduler.panic_current(message)
+    IyiScheduler.panic_current(message, file, line)
   {% elsif flag?(:wasm32) && !flag?(:wasi) %}
     if handler = IyiPanic.fiber_handler
-      handler.call(message)
+      handler.call(message, file, line)
     end
+    IyiPanic.call_hook(message, file, line)
     IyiDefers.drain
     __iyi_flush_std
     __iyi_exit(1)
@@ -12579,6 +12967,7 @@ end
     {% if flag?(:iyi_observe) %}
       Std::Observe.abandon_frames
     {% end %}
+    IyiPanic.call_hook(message, file, line)
     IyiDefers.drain
     __iyi_flush_std
     __iyi_exit(1)
@@ -13230,6 +13619,27 @@ end
     0
   end
 
+  # The vectored handler. It is asked before any frame, so also about a fault
+  # that the DLL it happened in handles itself: `IsBadReadPtr` reads a bad
+  # address under its own `__except` and answers 1, and the program died
+  # there. A fault in a DLL is therefore left to the frames, and the filter
+  # names it when none takes it. Two are still named at once: a fault in the
+  # program's own code, whoever called it, and any fault in a task, whose
+  # stack has no frame at its bottom that asks the filter.
+  fun __iyi_win_first_fault(info : Void*) : Int32
+    record = Pointer(UInt64).new(info.address).value
+    if Pointer(Int32).new(record).value == IYI_WIN_ACCESS_VIOLATION && IyiScheduler.current_stack_top == 0
+      # The program's image: SizeOfImage is at 80 in the header that
+      # `e_lfanew`, at 60, points at. Both are 32 bits wide.
+      base = LibC.GetModuleHandleA(nil).address
+      header = base + (Pointer(UInt64).new(base + 60_u64).value & 0xFFFFFFFF_u64)
+      size = Pointer(UInt64).new(header + 80_u64).value & 0xFFFFFFFF_u64
+      at = Pointer(UInt64).new(record + 16_u64).value
+      return 0 if at < base || at >= base + size
+    end
+    __iyi_win_fault(info)
+  end
+
   @[Effect(:signal)]; def __iyi_win_install_fault_handler : Nil
     LibC.SetErrorMode(3)
     guarantee = 16384_i32
@@ -13252,7 +13662,8 @@ end
     # frame-based one. The filter answers only for the two codes it names,
     # so a C++ exception (0xE06D7363, which is how `rescue` travels on
     # msvc) passes straight through.
-    LibC.AddVectoredExceptionHandler(1, address)
+    first = ->__iyi_win_first_fault(Void*)
+    LibC.AddVectoredExceptionHandler(1, Pointer(Void).new(Pointer(UInt64).new(pointerof(first).address).value))
     LibC.SetUnhandledExceptionFilter(address)
     nil
   end
@@ -13378,5 +13789,57 @@ end
 
   fun iyi_free(pointer : Int32) : Nil
     IyiWasmRuntime.free(pointer)
+  end
+{% end %}
+
+{% if flag?(:linux) && flag?(:aarch64) %}
+  # An arm64 kernel's page is 4 KiB, 16 (the Raspberry Pi 5's, Asahi's) or 64
+  # (RHEL's and Ubuntu's `64k`); the heap's is 4 (`IyiHeap::PAGE`). `madvise`
+  # rounds a length up to the kernel's page and refuses a start that is not
+  # one's. A run of the heap's pages handed back took the live objects behind
+  # it along - 40 of 5,200 read zero after a collection on a 16 KiB kernel -
+  # or stayed, with bytes where the carve reads zeroes. Here, past the code
+  # every platform has, so that no line of it moves.
+  class IyiKernelPage
+    @@bytes : UInt64 = 0_u64
+
+    # Read once, from the auxiliary vector (`IyiClock.find` says where that
+    # is): AT_PAGESZ is 6. The longest page there is where `__iyi_main` has
+    # not run or the vector names none.
+    def self.bytes : UInt64
+      return @@bytes if @@bytes != 0_u64
+      return 65536_u64 if ARGV_UNSAFE.address == 0_u64
+      at = ARGV_UNSAFE.as(Pointer(UInt64)) + (ARGC_UNSAFE.to_i64 + 1_i64)
+      while at.value != 0_u64
+        at = at + 1_i64
+      end
+      at = at + 1_i64
+      while at.value != 0_u64 && at.value != 6_u64
+        at = at + 2_i64
+      end
+      @@bytes = at.value == 6_u64 ? at[1] : 65536_u64
+    end
+
+    # The kernel's pages inside *length* bytes at *address*, whose others are
+    # cleared here: they read as zero either way.
+    @[Effect(:collector)]
+    def self.whole(address : UInt64, length : UInt64) : Tuple(UInt64, UInt64)
+      page = bytes
+      return {address, length} if page == 4096_u64
+      stop = address &+ length
+      low = (address &+ page &- 1_u64) & (0_u64 &- page)
+      high = stop & (0_u64 &- page)
+      low = high = stop if low >= high # kernel-page-none-whole
+      clear(address, low)
+      clear(high, stop)
+      {low, high &- low}
+    end
+
+    private def self.clear(low : UInt64, high : UInt64) : Nil
+      while low < high
+        Pointer(UInt64).new(low).value = 0_u64
+        low = low &+ 8_u64
+      end
+    end
   end
 {% end %}

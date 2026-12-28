@@ -6,4 +6,4 @@ lib LibMsvcCrt
   fun GetCurrentProcessId : UInt32
 end
 
-puts LibMsvcCrt.GetCurrentProcessId != 0
+puts LibMsvcCrt.GetCurrentProcessId != 0_u32

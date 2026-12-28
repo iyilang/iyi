@@ -1,0 +1,6 @@
+# The `else` of this case ran.
+x = 1_i16
+case x
+when 1 then puts "one"
+else        puts "neither"
+end

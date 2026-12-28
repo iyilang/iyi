@@ -1,0 +1,668 @@
+# Calls of the standard library: modules. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/digest::{MD5, SHA1, SHA256, SHA512, CRC32}
+import std/crypto::{HMAC}
+import std/format::{sprintf, printf}
+import std/heap::{Heap}
+import std/kernel::{p, pp, puts_all, print_all}
+import std/lazy::{Lazy}
+import std/log::{Log, MemoryBackend, Severity}
+import std/io::{Memory}
+import std/option_parser::{OptionParser}
+import std/string_scanner::{StringScanner}
+import std/regex::{Regex}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+def use_0
+  n = 1
+  r = CRC32.checksum("abc")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_0
+
+def use_1
+  n = 1
+  r = SHA512.digest("a").size
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_1
+
+def use_2
+  n = 1
+  r = HMAC.hexdigest(SHA256, "k", "data")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_2
+
+def use_3
+  n = 1
+  r = MD5.hexdigest("a")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_3
+
+def use_4
+  n = 1
+  r = SHA1.hexdigest([1_u8, 2_u8])
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_4
+
+def use_5
+  n = 1
+  r = SHA256.hexdigest("a")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_5
+
+def use_6
+  n = 1
+  d = SHA256.new
+  d.update("a")
+  d.update("b")
+  r = d.hexfinal
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_6
+
+def use_7
+  n = 0
+  r = sprintf("%05.2f|%-5s|%5s|", 3.14159, "ab", "cd")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_7
+
+def use_8
+  n = 0
+  r = sprintf("%e %g", 1234.5, 0.0001)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_8
+
+def use_9
+  n = 0
+  r = printf("%d\n", 3)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_9
+
+def use_10
+  n = 0
+  r = sprintf("%+d % d %%", 3, 4)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_10
+
+def use_12
+  n = 0
+  r = sprintf("%c%c", 'a', 'b')
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_12
+
+def use_13
+  n = 0
+  r = sprintf("%d %s", 3, "x")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_13
+
+def use_14
+  n = 0
+  r = sprintf("%s %s", [1, "b"])
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_14
+
+def use_16
+  n = 0
+  r = sprintf("%s-%s", {1, "b"})
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_16
+
+def use_17
+  n = 0
+  r = sprintf("%x %X %o %b %08b", 255, 255, 8, 5, 5)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_17
+
+def use_18
+  h = Heap(Int32).new
+  [3, 1, 2].each { |x| h.push(x) }
+  out = [] of Int32
+  until h.empty?
+    out << h.pop
+  end
+  r = out
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_18
+
+def use_19
+  h = Heap(Int32).new
+  [3, 1, 2].each { |x| h.push(x) }
+  r = h.peek
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_19
+
+def use_20
+  h = Heap(Int32).new
+  [3, 1, 2].each { |x| h.push(x) }
+  r = h.pop
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_20
+
+def use_21
+  h = Heap(Int32).new
+  [3, 1, 2].each { |x| h.push(x) }
+  r = h.size
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_21
+
+def use_22
+  a = [1, 2]
+  p
+  r = 0
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_22
+
+def use_23
+  a = [1, 2]
+  p a, 3
+  r = 0
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_23
+
+def use_24
+  a = [1, 2]
+  p "x"
+  r = 0
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_24
+
+def use_25
+  a = [1, 2]
+  r = p(a)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_25
+
+def use_26
+  a = [1, 2]
+  r = pp({"a" => 1})
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_26
+
+def use_27
+  a = [1, 2]
+  r = print_all(1, "b")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_27
+
+def use_28
+  a = [1, 2]
+  r = puts_all(1, "b", nil)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_28
+
+def use_29
+  l = Lazy(Int32).new
+  k = 0
+  r = l.get { k += 1; 5 }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_29
+
+def use_30
+  l = Lazy(Int32).new
+  k = 0
+  l.get { k += 1; 5 }
+  l.get { k += 1; 6 }
+  r = k
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_30
+
+def use_31
+  be = MemoryBackend.new
+  Log.setup(Severity::Debug, be)
+  l = Log.for("app")
+  l.warn("w")
+  r = be.entries.map { |e| "#{e.severity} #{e.source}" }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_31
+
+def use_32
+  be = MemoryBackend.new
+  Log.setup(Severity::Debug, be)
+  l = Log.for("app")
+  l.info("hi", user: 3)
+  r = be.entries.size
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_32
+
+def use_33
+  be = MemoryBackend.new
+  Log.setup(Severity::Debug, be)
+  l = Log.for("app")
+  l.info("hi")
+  r = be.entries.map(&.message)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_33
+
+def use_34
+  be = MemoryBackend.new
+  Log.setup(Severity::Debug, be)
+  l = Log.for("app")
+  l.debug { "lazy" }
+  r = be.entries.map { |e| e.message }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_34
+
+def use_35
+  be = MemoryBackend.new
+  Log.setup(Severity::Debug, be)
+  l = Log.for("app")
+  r = l.level
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_35
+
+def use_36
+  be = MemoryBackend.new
+  Log.setup(Severity::Debug, be)
+  l = Log.for("app")
+  r = Log.with_context(id: 7) { l.error("x"); Log.context }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_36
+
+def use_37
+  io = Memory.new("line1\nline2\n\nend")
+  r = io.each_line { |l| print l.size }
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_37
+
+def use_38
+  io = Memory.new("line1\nline2\n\nend")
+  r = io.read_all
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_38
+
+def use_39
+  io = Memory.new("line1\nline2\n\nend")
+  r = io.read_byte
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_39
+
+def use_40
+  io = Memory.new("line1\nline2\n\nend")
+  r = io.read_bytes(3)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_40
+
+def use_41
+  io = Memory.new("line1\nline2\n\nend")
+  r = io.read_line
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_41
+
+def use_42
+  io = Memory.new("line1\nline2\n\nend")
+  io.pos = 6
+  r = io.read_line
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_42
+
+def use_43
+  io = Memory.new("line1\nline2\n\nend")
+  r = io.read_line(chomp: true)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_43
+
+def use_44
+  io = Memory.new("line1\nline2\n\nend")
+  io.read_line
+  io.rewind
+  r = io.read_line
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_44
+
+def use_45
+  io = Memory.new("line1\nline2\n\nend")
+  r = io.size
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_45
+
+def use_46
+  io = Memory.new("line1\nline2\n\nend")
+  w = Memory.new
+  w << "a" << 1 << 'c'
+  r = w.to_s
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_46
+
+def use_47
+  io = Memory.new("line1\nline2\n\nend")
+  w = Memory.new
+  w.puts "x"
+  w.print 3
+  r = w.to_s
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_47
+
+def use_48
+  v = false
+  name = ""
+  rest = [] of String
+  o = OptionParser.new
+  o.banner = "Usage: x"
+  o.separator("Sep")
+  o.on("-h", "--help", "Help") { |_| name = "h" }
+  r = o.help
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_48
+
+def use_49
+  v = false
+  name = ""
+  rest = [] of String
+  o = OptionParser.new
+  o.banner = "Usage: x"
+  o.missing_option { |f| name = f }
+  o.on("-n NAME", "Name") { |n| name = "got" }
+  o.parse(["-n"])
+  r = name
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_49
+
+def use_50
+  v = false
+  name = ""
+  rest = [] of String
+  o = OptionParser.new
+  o.banner = "Usage: x"
+  o.on("-n NAME", "--name=NAME", "Name") { |n| name = n }
+  o.parse(["-n", "bob"])
+  r = name
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_50
+
+def use_51
+  v = false
+  name = ""
+  rest = [] of String
+  o = OptionParser.new
+  o.banner = "Usage: x"
+  o.invalid_option { |f| name = f }
+  o.parse(["-z"])
+  r = name
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_51
+
+def use_52
+  v = false
+  name = ""
+  rest = [] of String
+  o = OptionParser.new
+  o.banner = "Usage: x"
+  o.on("--name=NAME", "Name") { |n| name = n }
+  r = o.parse(["--name=al", "x"])
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_52
+
+def use_53
+  v = false
+  name = ""
+  rest = [] of String
+  o = OptionParser.new
+  o.banner = "Usage: x"
+  o.unknown_args { |before, after| rest = before + after }
+  o.parse(["a", "--", "b"])
+  r = rest
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_53
+
+def use_54
+  v = false
+  name = ""
+  rest = [] of String
+  o = OptionParser.new
+  o.banner = "Usage: x"
+  o.on("-v", "Talk") { |_| v = true }
+  r = o.to_s
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_54
+
+def use_55
+  v = false
+  name = ""
+  rest = [] of String
+  o = OptionParser.new
+  o.banner = "Usage: x"
+  o.on("-v", "--verbose", "Talk") { |_| v = true }
+  o.parse(["-v", "file"])
+  r = v
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_55
+
+def use_56
+  s = StringScanner.new("key = 12; rest")
+  r = s.check("key")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_56
+
+def use_57
+  s = StringScanner.new("key = 12; rest")
+  r = s.check_until(Regex.new("\\d+"))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_57
+
+def use_58
+  s = StringScanner.new("key = 12; rest")
+  s.terminate
+  r = s.eos?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_58
+
+def use_59
+  s = StringScanner.new("key = 12; rest")
+  r = s.eos?
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_59
+
+def use_60
+  s = StringScanner.new("key = 12; rest")
+  s.scan("key")
+  r = s.offset
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_60
+
+def use_61
+  s = StringScanner.new("key = 12; rest")
+  r = s.peek(4)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_61
+
+def use_62
+  s = StringScanner.new("key = 12; rest")
+  s.scan("key")
+  r = s.rest
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_62
+
+def use_63
+  s = StringScanner.new("key = 12; rest")
+  s.scan(Regex.new("(\\w)(\\w+)"))
+  r = s[2]
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_63
+
+def use_64
+  s = StringScanner.new("key = 12; rest")
+  r = s.scan(Regex.new("\\w+"))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_64
+
+def use_65
+  s = StringScanner.new("key = 12; rest")
+  r = s.scan('k')
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_65
+
+def use_66
+  s = StringScanner.new("key = 12; rest")
+  r = s.scan("key")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_66
+
+def use_67
+  s = StringScanner.new("key = 12; rest")
+  r = s.scan(3)
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_67
+
+def use_68
+  s = StringScanner.new("key = 12; rest")
+  r = s.scan_until("=")
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_68
+
+def use_69
+  s = StringScanner.new("key = 12; rest")
+  r = s.skip(Regex.new("\\w+"))
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_69
+
+def use_70
+  s = StringScanner.new("key = 12; rest")
+  r = s.skip_until(' ')
+  puts "#{typeof(r)} #{r.inspect}"
+end
+
+use_70

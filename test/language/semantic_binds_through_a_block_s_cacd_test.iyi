@@ -1,0 +1,29 @@
+module test/language/semantic_binds_through_a_block_s_cacd_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Router
+    trait IntoBody
+      abstract def into_body : Int32
+    end
+
+    impl IntoBody for Char
+      def into_body : Int32
+        1
+      end
+    end
+
+    def self.add_route(&block : Int32 -> B) : Int32 forall B : IntoBody
+      1
+    end
+  end
+end
+
+test "binds through a block's return type" do
+  assert_eq "Int32", static_type(begin
+    App::Router.add_route { |x| 'a' }
+  end)
+end

@@ -803,6 +803,8 @@ class ModuleImporter
       refuse("a global alias is not in the IR")
       return
     end
+    read_dso_local
+    return if failed?
     @llvm_globals.each_with_index do |g, i|
       read_global(g, @ir_globals[i])
       return if failed?
@@ -821,11 +823,64 @@ class ModuleImporter
     Visibility::Default
   end
 
-  # LLVM 22's C API has no accessor for dso_local, so it is read from the printed header of the value:
-  # `define dso_local ...` or `@x = dso_local global ...`.
-  def dso_local_of(ref : LibLLVM::ValueRef) : Bool
-    text = string_and_dispose(LibLLVM.print_value_to_string(ref))
-    text.split('\n')[0].includes?(" dso_local ")
+  # LLVM 22's C API has no accessor for dso_local, so it is read from the printed headers, `@x = dso_local global ...` and
+  # `define dso_local ...`, in the module's order. The module is printed once: LLVM numbers the whole module for each value
+  # it prints, which took an hour for the compiler's own.
+  def read_dso_local : Nil
+    text = LibLLVM.print_module_to_string(@llvm)
+    globals = 0
+    functions = 0
+    line = text
+    while line.value != 0_u8
+      if line.value == 64_u8
+        @ir_globals[globals].dso_local = header_words(after_name(line)).includes?("dso_local") if globals < @ir_globals.size
+        globals = globals + 1
+      elsif starts?(line, "define ") || starts?(line, "declare ")
+        @ir_functions[functions].dso_local = header_words(line).includes?("dso_local") if functions < @ir_functions.size
+        functions = functions + 1
+      end
+      while line.value != 0_u8 && line.value != 10_u8
+        line = line + 1
+      end
+      line = line + 1 if line.value == 10_u8
+    end
+    LibLLVM.dispose_message(text)
+    unless globals == @ir_globals.size && functions == @ir_functions.size
+      refuse("the printed module has #{globals} globals and #{functions} functions, not #{@ir_globals.size} and #{@ir_functions.size}")
+    end
+  end
+
+  # What follows a global's name in the line that prints it, which may hold spaces when it is quoted.
+  def after_name(line : UInt8*) : UInt8*
+    at = line + 1
+    if at.value == 34_u8
+      at = at + 1
+      while at.value != 34_u8
+        at = at + 1
+      end
+    end
+    while at.value != 32_u8
+      at = at + 1
+    end
+    at
+  end
+
+  def starts?(line : UInt8*, word : String) : Bool
+    i = 0
+    while i < word.bytesize
+      return false if line[i] != word.byte_at(i)
+      i = i + 1
+    end
+    true
+  end
+
+  # The words of a printed header before what it declares: a function's name, or `global` and `constant`.
+  def header_words(line : UInt8*) : Array(String)
+    size = 0
+    while line[size] != 64_u8 && line[size] != 10_u8 && line[size] != 0_u8 && !starts?(line + size, " global ") && !starts?(line + size, " constant ")
+      size = size + 1
+    end
+    String.new(size) { |bytes| bytes.copy_from(line, size) }.split(' ')
   end
 
   # An integer constant wider than 64 bits. The C API reads an integer constant only up to 64 bits, so the printed
@@ -842,7 +897,6 @@ class ModuleImporter
 
   def read_global(ref : LibLLVM::ValueRef, global : Global) : Nil
     global.visibility = visibility_of(LibLLVM.get_visibility_int(ref), global.name)
-    global.dso_local = dso_local_of(ref)
     return if failed?
     if LibLLVM.is_externally_initialized(ref) != 0
       refuse("global #{global.name} is externally initialized, which the IR does not model")
@@ -876,7 +930,6 @@ class ModuleImporter
 
   def read_function(ref : LibLLVM::ValueRef, fn : Function) : Nil
     fn.visibility = visibility_of(LibLLVM.get_visibility_int(ref), fn.name)
-    fn.dso_local = dso_local_of(ref)
     return if failed?
     if LibLLVM.get_dll_storage_class_int(ref) != 0
       refuse("function #{fn.name} has a DLL storage class, which the IR does not model")

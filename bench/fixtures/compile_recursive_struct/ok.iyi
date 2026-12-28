@@ -1,0 +1,39 @@
+# Behind a class, an array or a proc the struct has a size.
+abstract struct Base
+  abstract def sum : Int32
+end
+
+struct Leaf < Base
+  def initialize(@n : Int32)
+  end
+
+  def sum : Int32
+    @n
+  end
+end
+
+struct Branch < Base
+  def initialize(@kids : Array(Base), @more : Proc(Base)? = nil)
+  end
+
+  def sum : Int32
+    n = 0
+    @kids.each { |kid| n += kid.sum }
+    if more = @more
+      n += more.call.sum
+    end
+    n
+  end
+end
+
+alias Tree = Int32 | Array(Tree)
+
+def total(tree : Tree) : Int32
+  return tree if tree.is_a?(Int32)
+  n = 0
+  tree.each { |kid| n += total(kid) }
+  n
+end
+
+puts Branch.new([Leaf.new(1), Branch.new([Leaf.new(2)] of Base)] of Base, -> { Leaf.new(4).as(Base) }).sum
+puts total([1, [2, 3] of Tree, 4] of Tree)

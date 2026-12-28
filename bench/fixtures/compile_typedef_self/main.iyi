@@ -1,0 +1,107 @@
+# A value of a lib's `type N = Int32` has the defs of Int32 with itself as their `self`: its class, what a def that answers
+# `self` gives, what `self` in a restriction takes. A generic that is written out takes none of a pointer's.
+@[Unsafe("c")]
+lib LibX
+  type Num = Int32
+  type Fl = Float64
+  type Hnd = Void*
+  type Ptr = Int32*
+
+  struct Pt
+    x : Int32
+  end
+
+  type Spt = Pt
+  fun abs(n : Int32) : Num
+  fun atof(text : UInt8*) : Fl
+  fun calloc(count : UInt64, size : UInt64) : Ptr
+  fun malloc(size : UInt64) : Hnd
+  fun spot = realloc(old : Void*, size : UInt64) : Spt*
+end
+
+struct Int32
+  def me
+    self
+  end
+
+  def twice
+    me + me
+  end
+
+  def kind
+    {self.class, typeof(self)}
+  end
+
+  def like(x : self) : String
+    "same"
+  end
+
+  def like(x) : String
+    "other"
+  end
+
+  def kept
+    -> { self }
+  end
+
+  def each_way(&)
+    yield self, me
+  end
+
+  def pair : Tuple(self, self | Nil)
+    {self, self}
+  end
+end
+
+struct Pointer(T)
+  def element
+    T
+  end
+end
+
+def pick(x : LibX::Num) : String
+  "num"
+end
+
+def pick(x : Int32) : String
+  "int"
+end
+
+def place(x : Int32*) : String
+  "pointer"
+end
+
+def place(x) : String
+  "any"
+end
+
+class Keep
+  getter n : LibX::Num
+
+  def initialize(@n, @h : LibX::Hnd?)
+  end
+
+  def kinds
+    {@n.class, @h.class, typeof(@n + 1)}
+  end
+end
+
+def run(n, f, h, p, s) : Nil
+  puts n, n.class, typeof(n.me), n.twice, typeof(n.twice), n.kind.to_s
+  puts pick(n), pick(n + 1), pick(1 + n), pick(n.me), pick(7)
+  puts n.like(n), n.like(1), 1.like(n), n.class == Int32, n.class == LibX::Num
+  puts n.kept.call.class, n.each_way { |a, b| a + b }, typeof(n.pair)
+  puts n.to_i64, n.to_f, [n, n], typeof(-n), 1 - n, typeof(1 - n)
+  puts f, f.class, typeof(f + 1), f.to_i
+  p.value = 5
+  p[1] = 6
+  puts p.value, p[1], (p + 1).class, p.element, typeof(p.value), place(p), h.class, place(h)
+  s.value.x = 3
+  spot = s.value
+  spot.x = 4
+  puts s.value.x, spot.x, spot.class, spot == spot
+  puts [n, "a", nil].map(&.class), [n, 1].map { |x| x + 1 }, [h, nil].map(&.nil?)
+  puts Keep.new(n, h).kinds, Keep.new(n, nil).kinds, Keep.new(n, h).n.class
+end
+
+run(LibX.abs(-7), LibX.atof("0.25"), LibX.malloc(16), LibX.calloc(2, 4), LibX.spot(nil, 16))

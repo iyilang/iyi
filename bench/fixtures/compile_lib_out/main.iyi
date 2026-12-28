@@ -1,0 +1,24 @@
+# `out @x` has C write the instance variable where it is, `out _` drops the value.
+@[Unsafe("calls C")]
+lib LibOut
+  fun frexp(x : Float64, exponent : Int32*) : Float64
+end
+
+class Parts
+  @before = 1
+  @exponent = 0
+  @after = 2
+
+  def split(x : Float64) : String
+    fraction = LibOut.frexp(x, out @exponent)
+    "#{fraction} #{@before} #{@exponent} #{@after}"
+  end
+
+  def fraction(x : Float64) : Float64
+    LibOut.frexp(x, out _)
+  end
+end
+
+parts = Parts.new
+puts parts.split(8.0), parts.fraction(48.0), parts.split(0.375)
+puts LibOut.frexp(20.0, out exponent), exponent

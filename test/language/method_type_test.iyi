@@ -1,0 +1,11 @@
+module test/language/method_type_test
+
+Elem = 7
+
+def type(value : Int32) : Int32
+  value
+end
+
+test "keeps `type` a method call outside a trait or an impl" do
+  assert_eq 7, type Elem
+end

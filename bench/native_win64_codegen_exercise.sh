@@ -194,7 +194,8 @@ echo "compiled $fixture_total fixtures: $(echo $objects | wc -w | tr -d ' ') obj
 
 # check_target DRV: an x86_64 Windows module is a COFF object under either spelling of its triple, the one LLVM
 # prints and the one the hosted compiler writes; and a module for a triple no native target compiles for is
-# refused by its triple, with one line, no object and a nonzero exit. Returns 0 when all are so and 1 otherwise.
+# refused by its triple, with one line, no object and a nonzero exit. A wasm32 module is a WebAssembly object. Returns 0 when
+# all are so and 1 otherwise.
 check_target() {
   local drv=$1 triple layout want status begins bad=0
   while IFS='|' read -r triple layout want; do
@@ -203,10 +204,10 @@ check_target() {
     rm -f "$WORK/target.obj"
     "$drv" obj "$(native_path "$WORK/target.ir")" "$(native_path "$WORK/target.obj")" >"$WORK/target.log" 2>&1
     status=$?
-    if [ "$want" = COFF ]; then
+    if [ "$want" = 6486 ] || [ "$want" = 0061 ]; then
       begins=$(head -c 2 "$WORK/target.obj" 2>/dev/null | od -An -tx1 | tr -d ' \n')
       printf '%s: exit %s: an object that begins %s\n' "$triple" "$status" "${begins:-with nothing}"
-      [ "$status" -eq 0 ] && [ "$begins" = 6486 ] || bad=1
+      [ "$status" -eq 0 ] && [ "$begins" = "$want" ] || bad=1
       continue
     fi
     printf '%s: exit %s: %s\n' "$triple" "$status" "$(head -n 1 "$WORK/target.log" | tr -d '\r')"
@@ -215,19 +216,19 @@ check_target() {
       bad=1
     fi
   done <<'TRIPLES'
-x86_64-pc-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|COFF
-x86_64-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|COFF
-wasm32-wasi|e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20|native_cg: no native target for wasm32-wasi
+x86_64-pc-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|6486
+x86_64-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|6486
+wasm32-wasi|e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20|0061
 x86_64-pc-windows-gnu|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|x86_64-pc-windows-gnu
 TRIPLES
   return "$bad"
 }
-echo "== 2b. an x86_64 Windows module is a COFF object under either spelling of its triple; another triple is refused by name"
+echo "== 2b. an x86_64 Windows module is a COFF object under either spelling of its triple, a wasm32 one WebAssembly; another triple is refused by name"
 if check_target "$DRV" >"$WORK/target.check.log" 2>&1; then
   sed -e 's/^/  /' "$WORK/target.check.log"
 else
   cat "$WORK/target.check.log"
-  fail "an x86_64 Windows module is not a COFF object, or a module for a triple with no native target was not refused by name"
+  fail "an x86_64 Windows module is not a COFF object, or a wasm32 one not WebAssembly, or a module for a triple with no native target was not refused by name"
 fi
 
 # check_refusals DRV: what the x86_64 Linux selector lowers and Windows does not is refused by name, with one line,

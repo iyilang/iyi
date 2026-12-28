@@ -1,0 +1,5 @@
+trait Shown(T)
+end
+
+f = ->(a : Shown) { 1 }
+puts 1

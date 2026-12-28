@@ -1,0 +1,7 @@
+@[Unsafe("a C struct")]
+module main
+
+@[Extern(union: 1)]
+struct Either
+  @whole : Int32 = 0
+end

@@ -1,0 +1,16 @@
+class Point
+  @X : Int32 = 1
+
+  def sum(extra? : Int32) : Int32
+    @X
+  end
+end
+
+macro fresh
+  %Total = 1
+  %a{0} = 2
+  puts %Total + %a{0}
+end
+
+puts Point.new.sum(1)
+fresh

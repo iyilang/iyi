@@ -753,6 +753,51 @@ entry:
   ret i64 %res
 }
 
+; Elements of two arrays in the frame, each at an index in a register: the access holds the frame's base, the index and its size.
+define external i64 @in_frame(i64 %n) {
+entry:
+  %a = alloca [8 x i64], align 8
+  %b = alloca [6 x i32], align 4
+  br label %fill
+fill:
+  %k = phi i64 [ 0, label %entry ], [ %k1, label %fill ]
+  %ak = getelementptr inbounds [8 x i64], ptr %a, i64 0, i64 %k
+  %kn = mul i64 %k, %n
+  store i64 %kn, ptr %ak, align 8
+  %h = urem i64 %k, 6
+  %bk = getelementptr inbounds [6 x i32], ptr %b, i64 0, i64 %h
+  %kt = trunc i64 %k to i32
+  store i32 %kt, ptr %bk, align 4
+  %k1 = add i64 %k, 1
+  %again = icmp ult i64 %k1, 8
+  br i1 %again, label %fill, label %turn
+turn:
+  %i = phi i64 [ 0, label %fill ], [ %i1, label %turn ]
+  %from = add i64 %i, %n
+  %f7 = and i64 %from, 7
+  %pf = getelementptr inbounds [8 x i64], ptr %a, i64 0, i64 %f7
+  %v = load i64, ptr %pf, align 8
+  %j = urem i64 %from, 6
+  %pb = getelementptr inbounds [6 x i32], ptr %b, i64 0, i64 %j
+  %w = load i32, ptr %pb, align 4
+  %w1 = add i32 %w, 3
+  store i32 %w1, ptr %pb, align 4
+  %we = sext i32 %w1 to i64
+  %v3 = mul i64 %v, 3
+  %sum = add i64 %v3, %we
+  %i7 = and i64 %i, 7
+  %pi = getelementptr inbounds [8 x i64], ptr %a, i64 0, i64 %i7
+  store i64 %sum, ptr %pi, align 8
+  %i1 = add i64 %i, 1
+  %more = icmp ult i64 %i1, 20
+  br i1 %more, label %turn, label %done
+done:
+  %n7 = and i64 %n, 7
+  %pr = getelementptr inbounds [8 x i64], ptr %a, i64 0, i64 %n7
+  %r = load i64, ptr %pr, align 8
+  ret i64 %r
+}
+
 define i32 @main() {
 entry:
   %a1 = call i64 (i64, i64, i64, i64) @sub_shift(i64 1000, i64 7, i64 -123456789, i64 45)
@@ -811,5 +856,9 @@ entry:
   %px6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %x6)
   %x7 = call i64 (i64) @spilled_checked(i64 -987654321987654)
   %px7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %x7)
+  %x8 = call i64 (i64) @in_frame(i64 5)
+  %px8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %x8)
+  %x9 = call i64 (i64) @in_frame(i64 1002)
+  %px9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %x9)
   ret i32 0
 }

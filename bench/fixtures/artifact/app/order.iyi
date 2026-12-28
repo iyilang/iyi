@@ -1,0 +1,55 @@
+# Overloads an artifact has in the order the module's compile put them in: its text writes a def before the class it is
+# restricted to, and one written before its class as well.
+module app/order
+
+import app/order_base::{Shape}
+
+pub class Square < Shape
+end
+
+def pick(x : Shape) : String
+  "shape"
+end
+
+def pick(x : Square) : String
+  "square"
+end
+
+def late(x : Shape) : String
+  "shape"
+end
+
+def late(x : Round) : String
+  "round"
+end
+
+class Round < Shape
+end
+
+pub class Teller
+  def tell(x : Shape) : String
+    "shape"
+  end
+
+  def tell(x : Square) : String
+    "square"
+  end
+end
+
+# A name with a def that is exported and one that is not.
+pub def mixed(x : Shape) : String
+  "shape"
+end
+
+def mixed(x : Square) : String
+  "square"
+end
+
+pub def run(& : String -> _) : Nil
+  s : Shape = Square.new
+  r : Shape = Round.new
+  yield pick(s)
+  yield late(r)
+  yield mixed(s)
+  yield Teller.new.tell(s)
+end

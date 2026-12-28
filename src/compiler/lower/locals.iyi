@@ -1,33 +1,37 @@
 module compiler/lower/locals
 
-import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, Def, FunDef, If, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroVerbatim, ModuleDef, Out, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
+import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, Def, Expressions, FunDef, If, LibDef, Macro, ModuleDef, Out, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/ir/values::{Value}
 import compiler/lower/cast::{assign}
 import compiler/lower/helpers::{llvm_nil}
+import compiler/lower/closure::{allocate_closure}
+import compiler/lower/debug::{describe_variables}
 import compiler/lower/context::{Lowerer, LowerVar}
+import compiler/lower/pending::{refuse_port}
+import compiler/semantic/closures::{ClosureFacts}
+import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{NoReturnType, Type, VoidType}
+import compiler/semantic/top_level::{NoReturnType, Type, UnionType, VoidType}
+import compiler/types/types::{TypeQueries, VirtualMetaclassType}
 
 # Collect locals in the order analysis first creates them, following the same
-# expansions that lowering uses while keeping nested scopes separate.
+# expansions that lowering uses while keeping nested scopes separate. *types* has what is written to each, merged, where
+# the caller asks for it (*typed*).
 pub class LocalOrder < Visitor
   getter vars : Array(Var)
   getter types : Hash(String, Type)
-  getter declared : Bool
 
-  def initialize(@analysed : MainVisitor)
+  def initialize(@analysed : MainVisitor, @typed : Bool)
     @vars = [] of Var
     @types = Hash(String, Type).new
     @names = Set(String).new
-    @declared = false
-    @macro_depth = 0
   end
 
   def record(node : ASTNode, written_type : Type? = nil) : Nil
     if node.is_a?(Var)
       var = node.as(Var)
-      if type = written_type || @analysed.type_of?(var)
+      if @typed && (type = written_type || @analysed.type_of?(var))
         if previous = @types[var.name]?
           @types[var.name] = @analysed.program.type_merge(previous, type)
         else
@@ -42,28 +46,24 @@ pub class LocalOrder < Visitor
   end
 
   def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Expressions) && node.code_of
     return false if node.is_a?(Block) || node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ProcLiteral) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro)
     return false if node.is_a?(If) && node.as(If).iyi_definition_probe
     return false if node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)
+    return false if node.is_a?(TypeDeclaration) && node.as(TypeDeclaration).var.is_a?(Path)
 
-    macro_node = node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || node.is_a?(MacroVerbatim)
     if expanded = @analysed.expansions[node]?
-      @macro_depth += 1 if macro_node
       expanded.accept(self)
-      @macro_depth -= 1 if macro_node
       return false
     end
     if node.is_a?(Call)
       if expanded = node.as(Call).expanded
-        @macro_depth += 1
         expanded.accept(self)
-        @macro_depth -= 1
         return false
       end
     end
 
     if node.is_a?(TypeDeclaration)
-      @declared = true if @macro_depth == 0
       declaration = node.as(TypeDeclaration)
       # Hosted codegen.cr:2562-2583 allocates the MetaVar's write-union,
       # not its freeze_type. An initializer contributes its actual type.
@@ -85,10 +85,34 @@ pub class LocalOrder < Visitor
   end
 end
 
+# The place a local is kept in has room for every value written to it, and for nil where a read finds it unset. It is made of
+# all the typing noted for the local, and a note it lost is seen here alone, after the cast that found no fault: the read would
+# take what an earlier call left there for a value, silently. Any other type of a read is one no write brings.
+pub def check_slot(low : Lowerer, node : Var, slot : Type, type : Type, write : Bool) : Nil
+  return if slot.object_id == type.object_id
+  return if write ? slot_holds?(slot, type) : !type.nilable? || slot_holds?(slot, low.analysed.program.nil_type)
+  moved = write ? "is assigned #{type.to_s}" : "is read as #{type.to_s}"
+  raise_at(node, "'#{node.name}' #{moved} here, but its place in memory holds #{slot.to_s} only. This is a fault of the compiler, not of the program, which would have gone on with a wrong value: please report it with this program (https://github.com/iyilang/iyi/issues). Until it is repaired, give '#{node.name}' its type where it is first assigned (#{node.name} : #{type.to_s} = ...)")
+end
+
+private def slot_holds?(slot : Type, type : Type) : Bool
+  return type.union_types.all? { |member| slot_holds?(slot, member) } if type.is_a?(UnionType)
+  return slot.union_types.any? { |room| slot_holds?(room, type) } if slot.is_a?(UnionType)
+  return true if slot.object_id == type.object_id || type.is_a?(NoReturnType)
+  # An alias that names itself is no union until it is opened.
+  return true if slot.alias? || type.alias?
+  # The class object of a hierarchy has room for each class of it, a generic one's instances too.
+  return slot_holds?(slot.instance_type, TypeQueries.instance_type(type)) if slot.is_a?(VirtualMetaclassType) && TypeQueries.metaclass?(type)
+  type.implements?(slot) || type.subtype_of?(slot) || type.flow_name == slot.flow_name
+end
+
 pub def reset_nil_slot(low : Lowerer, pointer : Value, type : Type) : Nil
   old = low.builder.insert_block
+  loc = low.builder.debug_loc
   low.builder.position_at_end(low.current_alloca_block)
+  low.builder.set_debug_loc(nil) if low.module.debug # as the function starts, not at the statement around it
   assign(low, pointer, type, low.analysed.program.nil_type, llvm_nil(low))
+  low.builder.set_debug_loc(loc) if low.module.debug
   if block = old
     low.builder.position_at_end(block)
   end
@@ -107,8 +131,9 @@ pub def reset_nilable_locals(low : Lowerer) : Nil
 end
 
 pub def preallocate_locals(low : Lowerer, body : ASTNode, skip : Array(String)) : Nil
-  collector = LocalOrder.new(low.analysed)
-  body.accept(collector)
+  collector = LocalOrder.new(low.analysed, false)
+  # A file's code is walked for itself alone (LocalOrder#visit_any).
+  body.is_a?(Expressions) && body.code_of ? body.expressions.each { |node| node.accept(collector) } : body.accept(collector)
   resets = low.current_context.nil_resets
   collector.vars.each do |var|
     name = var.name
@@ -122,9 +147,26 @@ pub def preallocate_locals(low : Lowerer, body : ASTNode, skip : Array(String)) 
     type = t.nil? ? low.analysed.program.nil_type : t.as(Type)
     next if type.is_a?(VoidType) || type.is_a?(NoReturnType)
     pointer = low.alloca(low.typer.llvm_type(type), name)
-    low.current_context.vars[name] = LowerVar.new(pointer, type, false)
+    low.current_context.vars[name] = LowerVar.new(pointer, type, false, var.location)
     if r = resets
       reset_nil_slot(low, pointer, type) if r.includes?(name) && type.nilable?
     end
   end
+end
+
+# The locals of a constant's or class variable's initializer and what its proc literals and captured blocks close over, as
+# hosted analyses the vars of the def it wraps the value in (const.cr create_initialize_const_function, class_var.cr).
+pub def prepare_initializer(low : Lowerer, value : ASTNode) : Nil
+  facts = ClosureFacts.new(low.analysed)
+  frame = facts.analyse_program(value)
+  if reason = facts.refusal
+    refuse_port(reason)
+  end
+  low.current_context.var_unions = low.analysed.def_var_unions[value]?
+  low.current_context.nil_resets = low.analysed.def_nil_resets[value]?
+  low.current_context.closure_facts = facts
+  captured = frame.closured.map { |var| var.name }
+  preallocate_locals(low, value, captured)
+  allocate_closure(low, frame)
+  describe_variables(low, low.current_context.vars, low.current_context.debug_scope)
 end

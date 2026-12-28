@@ -1,0 +1,10 @@
+class Counter
+  def initialize(@current : Int32)
+  end
+
+  def step : Int32
+    @current = @curent + 1
+  end
+end
+
+puts Counter.new(1).step

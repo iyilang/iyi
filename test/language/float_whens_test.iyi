@@ -1,0 +1,14 @@
+module test/language/float_whens_test
+
+def choose(x : Float64) : Int32
+  case x
+  when 1e400; 1
+  when   2.0; 2
+  else        0
+  end
+end
+
+test "accepts a when on a float literal out of Float64's range" do
+  assert_eq 1, choose(1e400)
+  assert_eq 2, choose(2.0)
+end

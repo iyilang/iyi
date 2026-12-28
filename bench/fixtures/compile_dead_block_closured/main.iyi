@@ -1,0 +1,30 @@
+# A block in code a type test leaves unreachable gives the call its type when it reads a variable a closure writes, which no test
+# narrows.
+def answered(k : Int32, & : Int32 -> T) : T forall T
+  yield k
+end
+
+def keep(&block : -> Nil) : Nil
+  block.call
+end
+
+def tested(k : Int32) : Int32
+  v = 4
+  keep { v = 2.5; nil }
+  if v.is_a?(String)
+    x = answered(3) { |a| v }
+    puts x
+  end
+  puts typeof(v), v
+  0
+end
+
+def returned(k : Int32) : Int32
+  v = 4
+  return 1 unless v.is_a?(Nil)
+  keep { v = 2.5; nil }
+  puts answered(3) { |a| v }
+  0
+end
+
+puts tested(1), returned(1)

@@ -1,0 +1,11 @@
+def show(x : Strng, y : Int32) : Nil
+end
+
+def show(x : Int32, y : Int32) : Nil
+end
+
+def outer : Nil
+  show("a", 1)
+end
+
+outer

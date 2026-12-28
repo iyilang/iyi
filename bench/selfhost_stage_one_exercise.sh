@@ -22,7 +22,6 @@ require_test_host || exit 1
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 BOOTSTRAP="$REPO/bin/iyi"
 ENTRY="$REPO/src/compiler/stage1.iyi"
-MUT_TARGET="$REPO/src/compiler/command/driver.iyi"
 WORK="$(mktemp -d)"
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
@@ -62,12 +61,10 @@ show_failure() {
   return 1
 }
 
-# The target stage one builds for on this host, and another one it must refuse.
+# The target stage one builds for on this host.
 NATIVE_TARGET=aarch64-apple-darwin
-OTHER_TARGET=x86_64-unknown-linux-gnu
 if [ "$HOST_ID" = linux-x86_64 ]; then
   NATIVE_TARGET=x86_64-unknown-linux-gnu
-  OTHER_TARGET=aarch64-apple-darwin
 fi
 if [ "$HOST_ID" = windows-x86_64 ]; then
   NATIVE_TARGET=x86_64-pc-windows-msvc
@@ -245,21 +242,9 @@ probe_stage1() {
   local ok=1
   # version answers
   run_stage1 version > "$out" 2>&1 || ok=0
-  expected_version="iyi $(tr -d ' \r\n' < "$REPO/src/IYI_VERSION")"
-  grep -qF "$expected_version" "$out" || ok=0
-  local expected_target="${IYI_CONFIG_TARGET:-}"
-  if [ -z "$expected_target" ]; then
-    case "$HOST_ID" in
-      darwin-arm64) expected_target=aarch64-apple-darwin ;;
-      darwin-x86_64) expected_target=x86_64-apple-darwin ;;
-      linux-arm64) expected_target=aarch64-unknown-linux-gnu ;;
-      linux-x86_64) expected_target=x86_64-unknown-linux-gnu ;;
-      windows-x86_64) expected_target=x86_64-pc-windows-msvc ;;
-      *) echo "unsupported stage-one target: $HOST_ID" >&2; return 1 ;;
-    esac
-  fi
-  case "$expected_target" in arm64-*) expected_target="aarch64-${expected_target#arm64-}" ;; esac
-  grep -Fq "Default target: $expected_target" "$out" || ok=0
+  # The version alone, or with the commit and the day of the source where the build was told them.
+  expected_version="iyi $(tr -d ' \r\n' < "$REPO/src/IYI_VERSION" | sed 's/\./\\./g')"
+  tr -d '\r' < "$out" | head -n 1 | grep -qE "^$expected_version( \([^()]+\))?$" || ok=0
   if grep -q '^LLVM:' "$out"; then ok=0; fi
   # help answers with the command banner
   run_stage1 help > "$out" 2>&1 || ok=0
@@ -270,7 +255,7 @@ probe_stage1() {
   # unknown command is refused with exit 1
   run_stage1 definitely_not_a_command > "$out" 2>&1
   [ "$?" -eq 1 ] || ok=0
-  grep -q "unknown command: definitely_not_a_command" "$out" || ok=0
+  grep -qx "iyi: unknown command or missing file: definitely_not_a_command" <(tr -d '\r' < "$out") || ok=0
   if [ "$ok" -eq 1 ]; then
     echo "dispatch"
   else
@@ -322,8 +307,9 @@ check_hello_paths() {
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
   # `ls -i`, not stat: BSD stat spells it `-f %i` and GNU stat (first on PATH on a
   # GitHub-hosted mac) `-c %i`; ls prints the inode first on both.
+  # Without --force nothing is linked: the program is up to date.
   before="$(ls -i "$WORK/out/hello$EXE" | awk '{ print $1 }')"
-  invoke_stage1 build "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/hello$EXE"
+  invoke_stage1 build --force "$REPO/samples/iyi/hello.iyi" -o "$WORK/out/hello$EXE"
   [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "rebuild exited $RC"; return 1; }
   after="$(ls -i "$WORK/out/hello$EXE" | awk '{ print $1 }')"
@@ -470,12 +456,12 @@ check_run_path() {
 }
 
 check_unsupported_verb() {
-  invoke_stage1 check "$REPO/samples/iyi/hello.iyi"
-  [ "$RC" -eq 1 ] && grep -Fq 'check' "$WORK/stderr" ||
-    { show_failure "check did not refuse by name"; return 1; }
-  invoke_stage1 run --sandbox "$REPO/samples/iyi/hello.iyi"
-  [ "$RC" -eq 1 ] && grep -Fq 'run --sandbox' "$WORK/stderr" ||
-    { show_failure "run --sandbox did not refuse by name"; return 1; }
+  invoke_stage1 migrate "$REPO/samples/iyi"
+  [ "$RC" -eq 1 ] && grep -Fq '`iyi migrate` was removed in 0.23.0, ' "$WORK/stderr" ||
+    { show_failure "migrate did not refuse by name"; return 1; }
+  IYI_WASMTIME="$WORK/none" invoke_stage1 run --sandbox "$REPO/samples/iyi/hello.iyi"
+  [ "$RC" -eq 1 ] && grep -Fq 'run --sandbox: IYI_WASMTIME is' "$WORK/stderr" ||
+    { show_failure "run --sandbox did not name the wasmtime that is not there"; return 1; }
   invoke_stage1 build --not-a-real-option
   [ "$RC" -eq 1 ] && grep -Fq -- '--not-a-real-option' "$WORK/stderr" ||
     { show_failure "unknown build option did not refuse by name"; return 1; }
@@ -496,84 +482,34 @@ refuse_build() {
 
 check_unsupported_options() {
   local failed=0
-  refuse_build 'multiple source' "$REPO/samples/iyi/hello.iyi" || failed=1
-  invoke_stage1 build -o "$WORK/out/refused" --stdin-filename stdin.iyi
-  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq -- '--stdin-filename' "$WORK/stderr" ||
-    { show_failure '--stdin-filename'; failed=1; }
-  refuse_build --crystal --crystal || failed=1
-  refuse_build --prelude --prelude prelude || failed=1
-  refuse_build --prelude --prelude other || failed=1
-  refuse_build --target --target "$OTHER_TARGET" || failed=1
-  # Another Windows triple is not this host's target: the code generator has a description for the MSVC
-  # environment and no other.
-  if [ "$HOST_OS" = windows ]; then refuse_build --target --target x86_64-pc-windows-gnu || failed=1; fi
-  refuse_build --cross-compile --cross-compile || failed=1
-  refuse_build --emit --emit llvm-ir || failed=1
-  refuse_build --emit --emit llvm-bc || failed=1
-  refuse_build --emit --emit obj || failed=1
-  refuse_build --emit --emit asm || failed=1
-  refuse_build --ll --ll || failed=1
-  refuse_build --x86-asm-syntax --x86-asm-syntax intel || failed=1
-  refuse_build --debug --debug || failed=1
-  local flag flag_file
-  for flag in stale-key stale-accept stale-block stale-dump-elements stale-inputs; do
-    flag_file="$WORK/out/$flag"
-    rm -f "$WORK/out/refused" "$WORK/out/refused.o" "$flag_file"
-    invoke_stage1 build -o "$WORK/out/refused" "--$flag" "$flag_file" "$REPO/samples/iyi/hello.iyi"
-    printf 'Error: --%s is not in the self-hosted compiler yet\n' "$flag" >"$WORK/stale.expected"
-    if [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] &&
-       [ ! -e "$WORK/out/refused" ] && [ ! -e "$WORK/out/refused.o" ] && [ ! -e "$flag_file" ] &&
-       cmp -s "$WORK/stale.expected" "$WORK/stderr"; then
-      echo "  --$flag refused without creating output"
-    else
-      show_failure "--$flag did not refuse exactly or created output (exit $RC)"
-      failed=1
-    fi
-  done
-  local level
-  for level in 1 2 s z; do
-    refuse_build "-O $level is not in the self-hosted compiler yet" -O "$level" || failed=1
-  done
-  refuse_build '-D custom=1 is not in the self-hosted compiler yet' -D custom=1 || failed=1
-  refuse_build --mcpu --mcpu generic || failed=1
+  refuse_build "--crystal was removed in 0.23.0: " --crystal || failed=1
+  refuse_build "--prelude prelude was removed in 0.23.0: " --prelude prelude || failed=1
+  refuse_build "can't find file 'other'" --prelude other || failed=1
+  refuse_build x86_64-pc-windows-gnu --target x86_64-pc-windows-gnu || failed=1
+  refuse_build aarch64-unknown-linux-android --target aarch64-linux-android || failed=1
+  refuse_build "Invalid target triple: zz" --target zz || failed=1
+  refuse_build "--emit llvm-ir was removed in 0.23.0, with LLVM: " --emit llvm-ir || failed=1
+  refuse_build "--emit llvm-bc was removed in 0.23.0, with LLVM: " --emit llvm-bc || failed=1
+  refuse_build "--emit asm was removed in 0.23.0, with LLVM: " --emit asm || failed=1
+  refuse_build "--ll was removed in 0.23.0, with LLVM: " --ll || failed=1
+  refuse_build "--x86-asm-syntax was removed in 0.23.0, with LLVM: " --x86-asm-syntax intel || failed=1
   refuse_build --mattr --mattr +test || failed=1
-  refuse_build --mcmodel --mcmodel small || failed=1
-  refuse_build --link-flags --link-flags -ltest || failed=1
+  local needed=sse2
+  [ "$HOST_OS" = darwin ] && needed=neon
+  refuse_build "--mattr -$needed" --mattr "+aes,-$needed" || failed=1
+  refuse_build "--mcmodel was removed in 0.23.0: " --mcmodel large || failed=1
+  refuse_build "--mcmodel was removed in 0.23.0: " --mcmodel small || failed=1
+  # The C compiler driver takes the flags, once they are a shell's words; Microsoft's linker takes every word.
+  if [ "$HOST_OS" != windows ]; then refuse_build --link-flags --link-flags '-L"' || failed=1; fi
   # darwin cannot link libSystem statically; an x86_64 Linux executable is static whether asked or not
   # (check_accepted_options builds with --static there).
   if [ "$HOST_OS" = darwin ]; then refuse_build --static --static || failed=1; fi
-  refuse_build --no-codegen --no-codegen || failed=1
-  refuse_build '-f json' -f json || failed=1
-  refuse_build --error-on-warnings --error-on-warnings || failed=1
-  refuse_build --exclude-warnings --exclude-warnings test || failed=1
-  refuse_build --stats --stats || failed=1
-  refuse_build --progress --progress || failed=1
-  refuse_build --time --time || failed=1
-  refuse_build --iyi-keep --iyi-keep Test || failed=1
-  refuse_build --emit-bind --emit-bind "$WORK/bind" || failed=1
-  refuse_build --emit-iyimod --emit-iyimod "$WORK/mods-out" || failed=1
+  refuse_build "--iyi-keep was removed in 0.23.0, with \`iyi bind\`: " --iyi-keep Test || failed=1
   refuse_build --use-iyimod --use-iyimod "$WORK/mods-in" || failed=1
   printf 'puts 1\n' >"$WORK/foreign.cr"
   invoke_stage1 build -o "$WORK/out/refused" "$WORK/foreign.cr"
-  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq 'foreign.cr' "$WORK/stderr" ||
+  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq 'foreign.cr is no .iyi file, and iyi builds no other since 0.23.0. ' "$WORK/stderr" ||
     { show_failure '.cr boundary'; failed=1; }
-  mkdir -p "$WORK/workspace/mods"
-  printf 'puts 1\n' >"$WORK/workspace/main.iyi"
-  invoke_stage1 build -o "$WORK/out/refused" "$WORK/workspace/main.iyi"
-  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq 'workspace mods' "$WORK/stderr" ||
-    { show_failure 'workspace mods'; failed=1; }
-  env -u IYI_PATH -u CRYSTAL_PATH TMPDIR="$WORK/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" \
-    IYI_OPTS=--release "$STAGE1" build -o "$WORK/out/refused" "$REPO/samples/iyi/hello.iyi" \
-    >"$WORK/stdout" 2>"$WORK/stderr"
-  RC=$?
-  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq IYI_OPTS "$WORK/stderr" ||
-    { show_failure 'IYI_OPTS'; failed=1; }
-  env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS TMPDIR="$WORK/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" \
-    CRYSTAL_OPTS=--release "$STAGE1" build -o "$WORK/out/refused" "$REPO/samples/iyi/hello.iyi" \
-    >"$WORK/stdout" 2>"$WORK/stderr"
-  RC=$?
-  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/refused" ] && grep -Fq CRYSTAL_OPTS "$WORK/stderr" ||
-    { show_failure 'CRYSTAL_OPTS'; failed=1; }
   [ "$failed" -eq 0 ]
 }
 
@@ -583,18 +519,34 @@ check_accepted_options() {
   invoke_stage1 build -o "$WORK/out/accepted$EXE" --no-debug --frame-pointers always \
     --single-module --threads 2 --no-color --error-trace --force --verbose \
     -O 0 --warnings none -f text --target "$NATIVE_TARGET" ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
-  [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
+  [ "$RC" -eq 0 ] && [ "$(tr -d '\r' <"$WORK/stdout")" = "Up-to-date check: rebuilding: --force" ] && [ ! -s "$WORK/stderr" ] ||
     { show_failure "accepted options exited $RC"; return 1; }
   execute_native "$WORK/out/accepted$EXE" && [ "$NATIVE_RC" -eq 0 ] &&
     cmp -s "$WORK/hello.expected" "$WORK/native.stdout" || return 1
+  # What names no more than the native backend does: every level above 0 is the one release tier, and the code is the
+  # target's baseline, which any CPU --mcpu names runs.
+  local named
+  for named in "-O 1" "-O 2" "-O s" "-O z" "--mcpu generic" \
+    "-D custom=1" "-f json" --error-on-warnings "--exclude-warnings lib"; do
+    rm -f "$WORK/out/accepted$EXE"
+    # shellcheck disable=SC2086
+    invoke_stage1 build -o "$WORK/out/accepted$EXE" $named "$REPO/samples/iyi/hello.iyi"
+    [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] ||
+      { show_failure "build $named exited $RC"; return 1; }
+  done
+  rm -f "$WORK/out/accepted$EXE"
+  invoke_stage1 build -o "$WORK/out/accepted$EXE" --no-codegen "$REPO/samples/iyi/hello.iyi"
+  [ "$RC" -eq 0 ] && [ ! -s "$WORK/stdout" ] && [ ! -s "$WORK/stderr" ] && [ ! -e "$WORK/out/accepted$EXE" ] ||
+    { show_failure "build --no-codegen exited $RC or wrote a program"; return 1; }
   # The release tier. The plain hello, the --release hello and the -O 3 hello are each written under one name in a
   # directory of its own: the darwin linker signs an executable under its name, so another name alone changes the
   # bytes. A tier's hello runs as the plain one does and is not the plain one, on every host stage one builds for.
   local tier
   local -a tier_flags
-  mkdir -p "$WORK/tier/plain" "$WORK/tier/release" "$WORK/tier/o3" || return 1
-  for tier in plain release o3; do
+  mkdir -p "$WORK/tier/plain" "$WORK/tier/o0" "$WORK/tier/release" "$WORK/tier/o3" || return 1
+  for tier in plain o0 release o3; do
     tier_flags=()
+    [ "$tier" = o0 ] && tier_flags=(-O 0)
     [ "$tier" = release ] && tier_flags=(--release)
     [ "$tier" = o3 ] && tier_flags=(-O 3)
     invoke_stage1 build -o "$WORK/tier/$tier/hello$EXE" ${tier_flags[@]+"${tier_flags[@]}"} ${static_option[@]+"${static_option[@]}"} "$REPO/samples/iyi/hello.iyi"
@@ -606,6 +558,9 @@ check_accepted_options() {
   done
   if cmp -s "$WORK/tier/plain/hello$EXE" "$WORK/tier/release/hello$EXE"; then
     echo "  FAIL: --release built the plain hello"; return 1
+  fi
+  if cmp -s "$WORK/tier/o0/hello$EXE" "$WORK/tier/release/hello$EXE"; then
+    echo "  FAIL: --release built the -O 0 hello"; return 1
   fi
   if cmp -s "$WORK/tier/plain/hello$EXE" "$WORK/tier/o3/hello$EXE"; then
     echo "  FAIL: -O 3 built the plain hello"; return 1
@@ -624,6 +579,43 @@ check_accepted_options() {
     { show_failure "empty-prelude fixture exited $RC"; return 1; }
   execute_native "$WORK/out/empty$EXE" && [ "$NATIVE_RC" -eq "$expected_rc" ] &&
     cmp -s "$WORK/empty.expected" "$WORK/native.stdout"
+}
+
+# A program for each of the three targets, from this host. The one for this host is the program a build without --target
+# writes, byte for byte; the others are files of their target's format, and the object of each is one too. That
+# another host writes the same bytes for a target takes two hosts, and is not asked here.
+check_targets() {
+  local triple exe obj magic
+  mkdir -p "$WORK/targets/own" "$WORK/targets/named" || return 1
+  invoke_stage1 build -o "$WORK/targets/own/probe$EXE" "$WORK/probe.iyi"
+  [ "$RC" -eq 0 ] || { show_failure "the probe did not build"; return 1; }
+  for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+    exe="" obj=.o
+    case "$triple" in
+      aarch64-apple-darwin) magic=cffaedfe ;;
+      x86_64-pc-windows-msvc) magic=4d5a exe=.exe obj=.obj ;;
+      *) magic=7f454c46 ;;
+    esac
+    invoke_stage1 build --target "$triple" -o "$WORK/targets/named/probe$exe" "$WORK/probe.iyi"
+    [ "$RC" -eq 0 ] && [ ! -s "$WORK/stderr" ] && has_magic "$WORK/targets/named/probe$exe" "$magic" ||
+      { show_failure "the program for $triple (exit $RC)"; return 1; }
+    if [ "$triple" = "$NATIVE_TARGET" ] && ! cmp -s "$WORK/targets/own/probe$EXE" "$WORK/targets/named/probe$exe"; then
+      echo "  FAIL: --target $triple is not the program this host builds without it"; return 1
+    fi
+    [ "$magic" = 4d5a ] && magic=6486
+    invoke_stage1 build --cross-compile --target "$triple" -o "$WORK/targets/$triple$obj" "$WORK/probe.iyi"
+    [ "$RC" -eq 0 ] && [ ! -s "$WORK/stderr" ] && grep -Fq "$triple" "$WORK/stdout" && has_magic "$WORK/targets/$triple$obj" "$magic" ||
+      { show_failure "the object for $triple (exit $RC)"; return 1; }
+  done
+  # Nor does the program hold the directory it was written in, which Windows may spell with either separator.
+  [ "$HOST_OS" = windows ] || return 0
+  invoke_stage1 build -o "$(cygpath -w "$WORK/targets/named/probe.exe")" "$WORK/probe.iyi"
+  [ "$RC" -eq 0 ] && cmp -s "$WORK/targets/own/probe.exe" "$WORK/targets/named/probe.exe" ||
+    { show_failure "a program written at a path with backslashes is another one (exit $RC)"; return 1; }
+}
+
+has_magic() {
+  [ "$(od -An -tx1 -N$((${#2} / 2)) "$1" | tr -d ' \n')" = "$2" ]
 }
 
 # The `release` compile-time flag follows the hosted compiler's rule, `-O 3` in a single module: `--release` asks for
@@ -656,17 +648,17 @@ check_release_flag() {
 
 # A program that calls a C function outside the C subset (rt/libc_linux_x86_64.ir, which has getpid): on x86_64 Linux
 # it links libc, by the host's C compiler driver (native/link/libc_link.iyi), so the executable has an interpreter
-# and runs; the PE linker's import table lists no getpid, so a Windows program that calls it is refused by that name
-# and nothing is written. On Windows the fixture takes its process id from kernel32's GetCurrentProcessId, which the
+# and runs; the PE linker's import table lists no getpid and Microsoft's linker, which then looks, finds none in the
+# system's libraries, so a Windows program that calls it is refused by that name and nothing is written. On Windows the fixture takes its process id from kernel32's GetCurrentProcessId, which the
 # table lists, so the case writes a program that calls getpid.
 check_calls_c() {
   rm -f "$WORK/out/calls-c"
   if [ "$HOST_OS" = windows ]; then
     printf 'lib LibC\n  fun getpid : Int32\nend\n\nLibC.getpid\n' >"$WORK/calls-c.iyi"
     invoke_stage1 build --prelude empty -o "$WORK/out/calls-c" "$WORK/calls-c.iyi"
-    printf 'Error: link: undefined symbol getpid, referenced from object 1: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor\n' >"$WORK/calls-c.expected"
-    tr -d '\r' <"$WORK/stderr" >"$WORK/stderr.lf" && cp "$WORK/stderr.lf" "$WORK/stderr"
-    [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$WORK/out/calls-c" ] && cmp -s "$WORK/calls-c.expected" "$WORK/stderr" ||
+    [ "$RC" -eq 1 ] && [ ! -s "$WORK/stdout" ] && [ ! -e "$WORK/out/calls-c" ] &&
+      grep -Fq "Error: the program calls getpid, which no library this compiler links itself has, so Microsoft's linker links it, which failed" "$WORK/stderr" &&
+      grep -Fq 'unresolved external symbol getpid' "$WORK/stderr" ||
       { show_failure "a program that calls C was not refused by the symbol's name (exit $RC)"; return 1; }
     return 0
   fi
@@ -683,28 +675,30 @@ IYI
   "$WORK/out/calls-c" >/dev/null 2>&1 || { show_failure "the program that calls getppid, linked with libc, exits $?"; return 1; }
 }
 
-# A used lib's library that is not libSystem: only a used lib's `@[Link]` is linked, as hosted links it. On x86_64
-# Linux it goes on the libc link line as `-lz`, so the executable needs libz and runs; elsewhere the native linker
-# refuses it by its name, and nothing is written.
+# A used lib's library that is not libSystem: only a used lib's `@[Link]` is linked, as hosted links it. On Linux and
+# macOS it goes on the C compiler's link line as `-lz`, so the executable needs libz and runs; on Windows the program
+# names a library that is nowhere (Crystal's package brings a z.lib), so it is refused by its name, and nothing is
+# written. bench/selfhost_link_libraries_exercise.sh links libraries on all three.
 check_link_annotation() {
-  cat >"$WORK/library.iyi" <<'IYI'
-@[Link("z")]
-lib LibZ
-  fun zlibVersion : UInt8*
-end
-LibZ.zlibVersion
-IYI
+  if [ "$HOST_OS" = windows ]; then
+    printf '@[Link("nosuchzork")]\nlib LibZork\n  fun zork_answer : Int32\nend\nLibZork.zork_answer\n' >"$WORK/library.iyi"
+  else
+    printf '@[Link("z")]\nlib LibZ\n  fun zlibVersion : UInt8*\nend\nLibZ.zlibVersion\n' >"$WORK/library.iyi"
+  fi
   rm -f "$WORK/out/library"
-  # On Linux the link runs the host's cc (libc); elsewhere the tripwire still guards it.
-  STAGE1_PATH="$([ "$HOST_OS" = linux ] && printf %s "$ORIGINAL_PATH")" invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"
+  STAGE1_PATH="$ORIGINAL_PATH" invoke_stage1 build --prelude empty -o "$WORK/out/library" "$WORK/library.iyi"
   if [ "$HOST_OS" = linux ]; then
     [ "$RC" -eq 0 ] && [ -x "$WORK/out/library" ] && readelf -dW "$WORK/out/library" 2>/dev/null | grep -q 'NEEDED.*libz\.so' ||
       { show_failure 'the library annotation was not linked as -lz with libc'; return 1; }
-    "$WORK/out/library" >/dev/null 2>&1 || { show_failure "the program linked with libz exits $?"; return 1; }
+  elif [ "$HOST_OS" = darwin ]; then
+    [ "$RC" -eq 0 ] && [ -x "$WORK/out/library" ] && otool -L "$WORK/out/library" | grep -q '/libz\.' ||
+      { show_failure 'the library annotation was not linked as -lz'; return 1; }
+  else
+    [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/library" ] && grep -Fq 'the program links with nosuchzork.lib, and nosuchzork.lib is not found' "$WORK/stderr" ||
+      { show_failure 'the library that is nowhere was not refused by its name'; return 1; }
     return 0
   fi
-  [ "$RC" -eq 1 ] && [ ! -e "$WORK/out/library" ] && grep -Fq 'library z' "$WORK/stderr" ||
-    { show_failure 'library annotation was not refused by the linker'; return 1; }
+  "$WORK/out/library" >/dev/null 2>&1 || { show_failure "the program linked with libz exits $?"; return 1; }
 }
 
 check_source_protection() {
@@ -1047,9 +1041,7 @@ check_test_discovery() {
   same_as_hosted dups "$WORK/tests" dups/d_test.iyi dups/../dups/d_test.iyi "$third" &&
     same_as_hosted stored "$WORK/tests" stored/X_TEST.iyi &&
     same_as_hosted miscased "$WORK/tests" miscased/ &&
-    same_as_hosted empty "$WORK/tests" empty/ &&
-    same_as_hosted list_path "$WORK/tests" --list-imports empty/ &&
-    same_as_hosted list_both "$WORK/tests" --list-imports --clear-imports || return 1
+    same_as_hosted empty "$WORK/tests" empty/ || return 1
   if [ -f "$WORK/tests/stored/ä_TEST.iyi" ]; then
     same_as_hosted stored_unicode "$WORK/tests" stored/ä_TEST.iyi &&
       grep -q 'stored/Ä_test.iyi: fail' "$WORK/base/stored_unicode.out" || return 1
@@ -1081,54 +1073,16 @@ check_test_windows_exits() {
     { echo "  the hosted report lacks an exit status's sentence"; cat "$WORK/base/winexit.out"; return 1; }
 }
 
-check_test_refusal() {
-  local token="$1" expected rc
-  shift
-  run_stage_at "$WORK/tests" "$WORK/tmp" test "$@" runs/r_plain_test.iyi >"$WORK/port.out" 2>"$WORK/port.err"
-  rc=$?
-  printf 'Error: the self-hosted compiler does not run `test %s` yet\n' "$token" >"$WORK/refusal.expected"
-  [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp ||
-    { echo "decisive: refusal for $token differed"; cat "$WORK/port.err"; return 1; }
-}
-
-check_test_json_refusal() { check_test_refusal --json --json; }
-
-check_test_refusals() {
-  check_test_json_refusal &&
-  check_test_refusal --timeout --timeout 1 &&
-  check_test_refusal --affected --affected changed.iyi &&
-  check_test_refusal --cached --cached &&
-  check_test_refusal --fresh --fresh &&
-  check_test_refusal --explain --explain &&
-  check_test_refusal --shard --shard 1/2 &&
-  check_test_refusal --import-index --import-index ns=file &&
-  check_test_refusal --export-index --export-index ns=file &&
-  check_test_refusal --chaos --chaos &&
-  check_test_refusal --chaos=123 --chaos=123 &&
-  check_test_refusal --chaos-runs --chaos-runs 2 &&
-  check_test_refusal -p -p 1 &&
-  check_test_refusal --parallel --parallel 1 &&
-  check_test_refusal -v -v &&
-  check_test_refusal --verbose --verbose || return 1
-  local action rc
-  for action in --list-imports --clear-imports; do
-    run_stage_at "$WORK/tests" "$WORK/tmp" test "$action" >"$WORK/port.out" 2>"$WORK/port.err"
-    rc=$?
-    printf 'Error: the self-hosted compiler does not run `test %s` yet\n' "$action" >"$WORK/refusal.expected"
-    [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp || return 1
-  done
-  run_stage_at "$WORK/tests" "$WORK/tmp" test -D custom=1 runs/r_plain_test.iyi >"$WORK/port.out" 2>"$WORK/port.err"
-  rc=$?
-  printf 'Error: -D custom=1 is not in the self-hosted compiler yet\n' >"$WORK/refusal.expected"
-  [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp || return 1
-  local variable
+# The options of the environment stand before the command line's own.
+check_options_variable() {
+  local variable rc
   for variable in IYI_OPTS CRYSTAL_OPTS; do
     (cd "$WORK/tests" && env -u IYI_PATH -u CRYSTAL_PATH -u IYI_OPTS -u CRYSTAL_OPTS \
-      "$variable=--release" TMPDIR="$WORK_NATIVE/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" \
-      "$STAGE1" test runs/r_plain_test.iyi) >"$WORK/port.out" 2>"$WORK/port.err"
+      "$variable=-D custom_test_flag" TMPDIR="$WORK_NATIVE/tmp" PATH="$TRIPWIRE_PATH:$ORIGINAL_PATH" \
+      "$STAGE1" run flags/define.iyi) >"$WORK/port.out" 2>"$WORK/port.err"
     rc=$?
-    printf 'Error: %s is not in the self-hosted compiler yet\n' "$variable" >"$WORK/refusal.expected"
-    [ "$rc" -eq 1 ] && [ ! -s "$WORK/port.out" ] && cmp -s "$WORK/refusal.expected" "$WORK/port.err" && empty_tmp || return 1
+    [ "$rc" -eq 0 ] && [ "$(tr -d '\r' <"$WORK/port.out")" = true ] && [ ! -s "$WORK/port.err" ] ||
+      { echo "  FAIL: $variable was not read"; cat "$WORK/port.out" "$WORK/port.err"; return 1; }
   done
 }
 
@@ -1196,6 +1150,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
       case_run "the link leaves what is at its file's name after the rename" check_build_named_as_link
     fi
     case_run "accepted options and empty prelude" check_accepted_options
+    case_run "programs and objects of the three targets" check_targets
     case_run "--release sets the release flag and -O 3 does not" check_release_flag
     make_test_fixtures
     case_run "test walks and reports programs with no named test" check_test_walk_plain
@@ -1215,7 +1170,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
     else
       case_run "test reports a test that exits with an abnormal status" check_test_windows_exits
     fi
-    case_run "test refuses unsupported options and environments" check_test_refusals
+    case_run "the options of the environment" check_options_variable
     if check_define_flag; then
       touch "$WORK/base/define.ok"
       echo "  PASS: build passes -D to flag?"
@@ -1309,13 +1264,13 @@ check_run_regresses() {
   return 0
 }
 
-# A stage one that gives --release no tier builds the plain hello for it.
+# A stage one that gives --release no tier builds the -O 0 hello for it.
 check_tier_regresses() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
   mkdir -p "$WORK/mut-tier/plain" "$WORK/mut-tier/release" || return 2
   rm -f "$WORK/mut-tier/plain/hello$EXE" "$WORK/mut-tier/release/hello$EXE"
-  invoke_stage1 build -o "$WORK/mut-tier/plain/hello$EXE" "$REPO/samples/iyi/hello.iyi"
+  invoke_stage1 build -O 0 -o "$WORK/mut-tier/plain/hello$EXE" "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/plain/hello$EXE" ] || return 2
   invoke_stage1 build --release -o "$WORK/mut-tier/release/hello$EXE" "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/release/hello$EXE" ] || return 2
@@ -1371,13 +1326,10 @@ check_taken_name_regresses() {
   return 0
 }
 
-check_windows_triple_regresses() {
+check_targets_regress() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
-  rm -f "$WORK/out/mut-gnu$EXE"
-  invoke_stage1 build -o "$WORK/out/mut-gnu$EXE" --target x86_64-pc-windows-gnu "$REPO/samples/iyi/hello.iyi"
-  if [ "$RC" -eq 0 ] && [ -e "$WORK/out/mut-gnu$EXE" ]; then return 1; fi
-  return 0
+  check_targets
 }
 
 check_test_mutant() {
@@ -1398,12 +1350,6 @@ check_test_mutant() {
   return "$rc"
 }
 
-check_refusal_mutant() {
-  [ -f "$WORK/base/walk_plain.ok" ] || return 2
-  build_mutant || return 2
-  check_test_json_refusal
-}
-
 check_define_mutant() {
   [ -f "$WORK/base/define.ok" ] || return 2
   build_mutant || return 2
@@ -1420,8 +1366,8 @@ prove_test_mutation() {
 }
 
 mutations_run=$((mutations_run + 1))
-if prove_mutation "version banner severed from the driver" "$MUT_TARGET" \
-  "puts CommandDriver.version_description" 'puts "mutated"' \
+if prove_mutation "the version line severed from the command" "$REPO/src/compiler/command/front.iyi" \
+  "      return said(description)" '      return said("mutated")' \
   -- check_dispatch_regresses; then
   mutations_caught=$((mutations_caught + 1))
 else
@@ -1455,7 +1401,7 @@ if [ "$STAGE1_FLOOR" = run ]; then
   if [ "$HOST_OS" != windows ]; then
     mutations_run=$((mutations_run + 1))
     if prove_mutation "the link deletes what is at its file's name after the rename" "$REPO/src/compiler/lower/program.iyi" \
-      '  renamed = true' '  renamed = false' \
+      $'    File.rename(temp, output)\n    renamed = true' $'    File.rename(temp, output)\n    renamed = false' \
       -- check_named_as_link_regresses; then
       mutations_caught=$((mutations_caught + 1))
     else
@@ -1472,23 +1418,23 @@ if [ "$STAGE1_FLOOR" = run ]; then
   fi
   mutations_run=$((mutations_run + 1))
   if prove_mutation "run drops the child exit status" "$REPO/src/compiler/command/execute.iyi" \
-    '      return child.exit_code' '      return 0' \
+    '      return ended.exit_code if sentence.nil?' '      return 0 if sentence.nil?' \
     -- check_run_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else
     status=1
   fi
   mutations_run=$((mutations_run + 1))
-  if prove_mutation "--release is given no tier" "$REPO/src/compiler/command/execute.iyi" \
-    '    config.opt_tier = OptTier::Release if opts.optimization_mode == "3"' \
-    '    config.opt_tier = OptTier::None if opts.optimization_mode == "3"' \
+  if prove_mutation "--release is given no tier" "$REPO/src/compiler/command/analysis.iyi" \
+    '    config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"' \
+    '    config.opt_tier = OptTier::None unless opts.optimization_mode == "0"' \
     -- check_tier_regresses; then
     mutations_caught=$((mutations_caught + 1))
   else
     status=1
   fi
   mutations_run=$((mutations_run + 1))
-  if prove_mutation "--release does not set the release flag" "$REPO/src/compiler/command/execute.iyi" \
+  if prove_mutation "--release does not set the release flag" "$REPO/src/compiler/command/analysis.iyi" \
     '    config.release = opts.optimization_mode == "3" && opts.single_module' '    config.release = false' \
     -- check_release_flag_regresses; then
     mutations_caught=$((mutations_caught + 1))
@@ -1527,17 +1473,14 @@ if [ "$STAGE1_FLOOR" = run ]; then
       -- check_test_mutant sigself "$WORK/tests" sigself/
   fi
   prove_test_mutation "test build flags omitted" "$RUNNER" \
-    '    arguments = ["build", file, "-o", binary] + build_flags' '    arguments = ["build", file, "-o", binary]' \
+    '    arguments = ["build", file, "-o", binary] + @options.build_flags' '    arguments = ["build", file, "-o", binary]' \
     -- check_test_mutant flags_both "$WORK/tests" --release -D custom_test_flag flags/flag_test.iyi
   prove_test_mutation "test executable left in temp" "$RUNNER" \
-    '    File.delete(binary) if File.exists?(binary)' '    nil' \
+    '    OutputFiles.remove(binary)' '    nil' \
     -- check_test_mutant walk_plain "$WORK/tests" "$WORK/tests/plain"
   prove_test_mutation "default test deadline changed" "$DRIVER" \
     '    timeout = 60.0' '    timeout = 1.0' \
     -- check_test_mutant hung "$WORK/tests" hung/h_test.iyi
-  prove_test_mutation "test json refusal omitted" "$DRIVER" \
-    '      if option.in?("--json", "--timeout"' '      if option.in?("--not-json", "--timeout"' \
-    -- check_refusal_mutant
   third=dups/../dups/d_test.iyi
   [ "$HOST_OS" = windows ] || third=dups/alias.iyi
   prove_test_mutation "test path deduplication omitted" "$DRIVER" \
@@ -1545,26 +1488,22 @@ if [ "$STAGE1_FLOOR" = run ]; then
     -- check_test_mutant dups "$WORK/tests" dups/d_test.iyi dups/../dups/d_test.iyi "$third"
   if [ "$HOST_OS" != linux ]; then
     prove_test_mutation "test stored filename ignored" "$DRIVER" \
-      '        files << stored_test_name(path)' '        files << path' \
+      '        files << CommandDriver.stored_name(path)' '        files << path' \
       -- check_test_mutant stored "$WORK/tests" stored/X_TEST.iyi
   else
     host_limited "stored filename mutation needs darwin or Windows"
   fi
   # "nilable type answered false" is proven above, beside the other proofs that run a named test.
-  prove_test_mutation "build does not pass its defines" "$REPO/src/compiler/command/execute.iyi" \
-    '    config.flags = opts.flags' '    config.flags = [] of String' \
+  prove_test_mutation "build does not pass its defines" "$REPO/src/compiler/command/analysis.iyi" \
+    '    config.flags = opts.flags.dup' '    config.flags = [] of String' \
     -- check_define_mutant
-  if [ "$HOST_OS" = windows ]; then
-    mutations_run=$((mutations_run + 1))
-    if prove_mutation "another Windows triple is taken for this host's target" "$REPO/src/compiler/command/execute.iyi" \
-      ' && target.linux? == host.linux? && target.msvc? == host.msvc?' ' && target.linux? == host.linux?' \
-      -- check_windows_triple_regresses; then
-      mutations_caught=$((mutations_caught + 1))
-    else
-      status=1
-    fi
+  mutations_run=$((mutations_run + 1))
+  if prove_mutation "--target is not passed on" "$REPO/src/compiler/command/analysis.iyi" \
+    '    config = CompilerConfig.new(output, target.to_s)' '    config = CompilerConfig.new(output, host_target)' \
+    -- check_targets_regress; then
+    mutations_caught=$((mutations_caught + 1))
   else
-    host_limited "mutation: another Windows triple is taken for this host's target: its detector builds on a Windows x86_64 host"
+    status=1
   fi
 fi
 if tripwire_fired "$WORK/tripwire.log"; then
@@ -1575,6 +1514,11 @@ fi
 
 echo "  Mutation summary: $mutations_caught/$mutations_run regressions caught"
 if ! STAGE1="$STAGE1" IYI_PATH="$REPO_NATIVE/src" bash "$REPO/bench/up_to_date_typed.sh"; then
+  status=1
+fi
+# The code kept from build to build: a program edited at random is what it is without it, whatever the edit and whatever
+# became of the kept file.
+if ! "$PY" "$REPO/bench/code_cache_edits.py" --iyi "$STAGE1" --iyi-path "$REPO_NATIVE/src" --edits 40 --work "$WORK_NATIVE/edits"; then
   status=1
 fi
 

@@ -1,0 +1,39 @@
+module pipeline_module_bare_dispatch
+
+# A bare call in a class with a subclass that goes to several functions of the file's module by the argument's type: they have
+# no self, whatever the class of the object the call is made in.
+def told(value : Int32) : String
+  "int #{value}"
+end
+
+def told(value : String) : String
+  "text #{value}"
+end
+
+def told(value : Bool | Float64) : String
+  "other #{value}"
+end
+
+class Note
+  def initialize(@value : Int32 | String | Bool)
+  end
+
+  def told(value : Char) : String
+    "note #{value}"
+  end
+
+  def tell : String
+    told(@value) + " " + told('c')
+  end
+end
+
+class Memo < Note
+end
+
+class Card < Note
+  def told(value : Char) : String
+    "card #{value}"
+  end
+end
+
+puts [Note.new(1), Memo.new("m"), Card.new(true), Card.new(2)].map { |note| note.tell }.join(", ")

@@ -1,0 +1,299 @@
+# Calls of the standard library: iterator. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/iterator::{Iterator}
+import std/enumerable
+import std/traits::{Comparable}
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Iterator#all?
+say((Iterator.of([3, nil, 1] of Int32?)).all?(&->(x : Int32?) { (((x || nil) ? 1 : 0)) > 2 }))
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).all? do |x|
+  w = (x[:n]) > 2
+  w
+end)
+say((Iterator.of([3, "pear", 2] of Int32 | String)).all? { (7) > 2 })
+
+# Iterator#any?
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).any? { |x| (x[:n]) > 2 })
+say((Iterator.of([3, "pear", 2] of Int32 | String)).any? do |x|
+  next false if x.to_s.size == 1
+  (x.to_s.size) > 2
+end)
+say((Iterator.of([3, "pear", 2] of Int32 | String)).any? do |x|
+  w = (x.to_s.size) > 2
+  w
+end)
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).any?)
+say(Iterator.of([{"pear", 3}, {"fig", 1}, {"apple", 2}]).any?)
+
+# Iterator#chain
+say(Iterator.of(["pear", "fig", "apple"]).chain(other: Iterator.of([1, 2])).to_a)
+say(Iterator.of([3, 1, 2]).chain(Iterator.of([1, 2])).to_a)
+
+# Iterator#compact_map
+say((Iterator.of([3, nil, 1] of Int32?)).compact_map { (7) > 2 ? "k" : nil }.to_a)
+say((Iterator.of([3, "pear", 2] of Int32 | String)).compact_map do |x|
+  w = (x.to_s.size) > 2 ? "#{x.to_s}" : nil
+  w
+end.to_a)
+say((Iterator.of([3, nil, 1] of Int32?)).compact_map(&->(x : Int32?) { (((x || nil) ? 1 : 0)) > 2 ? "#{x.inspect}" : nil }).to_a)
+
+# Iterator#count
+say((Iterator.of([3, "pear", 2] of Int32 | String)).count(&->(x : Int32 | String) { (x.to_s.size) > 2 }))
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).count do |x|
+  break "early" if x.size == 1
+  (x.size) > 2
+end)
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).count(&.empty?))
+say((Iterator.of([3, "pear", 2] of Int32 | String)).count)
+say(Iterator.of(["pear", "fig", "apple"]).count)
+
+# Iterator#cycle
+say((Iterator.of([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape)).cycle.first(7).to_a)
+say(Iterator.of([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).cycle.first(7).to_a)
+
+# Iterator#cycle
+say((Iterator.of([3, nil, 1] of Int32?)).cycle(n: 3).first(7).to_a)
+say((Iterator.of([3, "pear", 2] of Int32 | String)).cycle(1).first(7).to_a)
+
+# Iterator#each
+noting do |notes|
+  (Iterator.of([3, "pear", 2] of Int32 | String)).each(&->(x : Int32 | String) { notes << "#{x.to_s}" })
+end
+noting do |notes|
+  Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).each do |x|
+    break "early" if x[:n] == 1
+    notes << "#{x[:name]}"
+  end
+end
+noting do |notes|
+  (Iterator.of([3, nil, 1] of Int32?)).each do |x|
+    next if ((x || nil) ? 1 : 0) == 1
+    notes << "#{x.inspect}"
+  end
+end
+
+# Iterator#each_cons
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).each_cons(n: 3).to_a)
+say((Iterator.of([3, "pear", 2] of Int32 | String)).each_cons(2).to_a)
+
+# Iterator#each_slice
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).each_slice(n: 3).to_a)
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).each_slice(1).to_a)
+
+# Iterator#find
+say((Iterator.of([3, nil, 1] of Int32?)).find { |x| (((x || nil) ? 1 : 0)) > 2 })
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).find do |x|
+  break if x.size == 1
+  (x.size) > 2
+end)
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).find { (7) > 2 })
+
+# Iterator#first
+say((Iterator.of([3, "pear", 2] of Int32 | String)).first)
+say(Iterator.of([3, 1, 2]).first)
+
+# Iterator#first
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).first(n: 3).to_a)
+say((Iterator.of([3, nil, 1] of Int32?)).first(1).to_a)
+
+# Iterator#first?
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).first?)
+say(Iterator.of([{"pear", 3}, {"fig", 1}, {"apple", 2}]).first?)
+
+# Iterator#flat_map
+say((Iterator.of([3, nil, 1] of Int32?)).flat_map { [7, 7] }.to_a)
+say(Iterator.of(["pear", "fig", "apple"]).flat_map do |x|
+  w = [x, x]
+  w
+end.to_a)
+say((Iterator.of([3, "pear", 2] of Int32 | String)).flat_map(&->(x : Int32 | String) { [x, x] }).to_a)
+
+# Iterator#map
+say((Iterator.of([3, nil, 1] of Int32?)).map(&.inspect).to_a)
+say((Iterator.of([3, "pear", 2] of Int32 | String)).map { |x| [x] }.to_a)
+say((Iterator.of([3, "pear", 2] of Int32 | String)).map(&.to_s).to_a)
+
+# Iterator#max
+say(Iterator.of([3, 1, 2]).max)
+
+# Iterator#max?
+say(Iterator.of([3, 1, 2]).max?)
+
+# Iterator#none?
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).none? { |x| (x.size) > 2 })
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).none? do |x|
+  next false if x[:n] == 1
+  (x[:n]) > 2
+end)
+say((Iterator.of([3, nil, 1] of Int32?)).none? do |x|
+  w = (((x || nil) ? 1 : 0)) > 2
+  w
+end)
+
+# Iterator#of_entries
+say(Iterator.of_entries({:b => {"pear", 3}, :a => {"fig", 1}, :c => {"apple", 2}}).to_a)
+say(Iterator.of_entries({3 => "pear", 1 => "fig", 2 => "apple"}).count)
+
+# Iterator#of_keys
+say(Iterator.of_keys({:b => {"pear", 3}, :a => {"fig", 1}, :c => {"apple", 2}}).count)
+say(Iterator.of_keys({:b => {"pear", 3}, :a => {"fig", 1}, :c => {"apple", 2}}).map { |x| x }.to_a)
+
+# Iterator#of_values
+say(Iterator.of_values({3 => "pear", 1 => "fig", 2 => "apple"}).count)
+say(Iterator.of_values({3 => "pear", 1 => "fig", 2 => "apple"}).first)
+
+# Iterator#reduce
+say((Iterator.of([3, nil, 1] of Int32?)).reduce(3) { |_, y| ((y || nil) ? 1 : 0) })
+say((Iterator.of([3, "pear", 2] of Int32 | String)).reduce(initial: 3) { |x, y| x })
+say((Iterator.of([3, nil, 1] of Int32?)).reduce("pear") { |x, _| x })
+
+# Iterator#reduce?
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).reduce? { |x, _| x })
+say((Iterator.of([3, "pear", 2] of Int32 | String)).reduce? { |_, y| y })
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).reduce? do |x, y|
+  next x if x.size == 1
+  x
+end)
+
+# Iterator#reject
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).reject(&->(x : {name: String, n: Int32}) { (x[:n]) > 2 }).to_a)
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).reject do |x|
+  w = (x[:n]) > 2
+  w
+end.to_a)
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).reject { |x| (x.size) > 2 }.to_a)
+
+# Iterator#select
+say((Iterator.of([3, "pear", 2] of Int32 | String)).select do |x|
+  next false if x.to_s.size == 1
+  (x.to_s.size) > 2
+end.to_a)
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).select(&.empty?).to_a)
+say(Iterator.of([3, 1, 2]).select(&.even?).to_a)
+
+# Iterator#size
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).size)
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).size)
+
+# Iterator#skip
+say((Iterator.of([3, nil, 1] of Int32?)).skip(2).to_a)
+say((Iterator.of([3, nil, 1] of Int32?)).skip(n: 3).to_a)
+
+# Iterator#skip_while
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).skip_while { (7) > 2 }.to_a)
+say(Iterator.of(["pear", "fig", "apple"]).skip_while(&->(x : String) { (x.size) > 2 }).to_a)
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).skip_while do |x|
+  next false if x[:n] == 1
+  (x[:n]) > 2
+end.to_a)
+
+# Iterator#step
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).step(1).to_a)
+say((Iterator.of([3, nil, 1] of Int32?)).step(n: 3).to_a)
+
+# Iterator#take
+say((Iterator.of([3, "pear", 2] of Int32 | String)).take(2).to_a)
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).take(n: 3).to_a)
+
+# Iterator#take_while
+say((Iterator.of([3, nil, 1] of Int32?)).take_while { |x| (((x || nil) ? 1 : 0)) > 2 }.to_a)
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).take_while(&->(x : Array(Int32)) { (x.size) > 2 }).to_a)
+say(Iterator.of([[3, 1, 2], [3, 1], [2]]).take_while do |x|
+  w = (x.size) > 2
+  w
+end.to_a)
+
+# Iterator#to_a
+say((Iterator.of([3, "pear", 2] of Int32 | String)).to_a)
+say(Iterator.of([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)]).to_a)
+
+# Iterator#with_index
+noting do |notes|
+  (Iterator.of([3, "pear", 2] of Int32 | String)).with_index(3) { |x, y| notes << "#{x.to_s}-#{y.to_s}" }
+end
+noting do |notes|
+  Iterator.of(["pear", "fig", "apple"]).with_index(offset: 2) { |x, y| notes << "#{x}-#{y.to_s}" }
+end
+noting do |notes|
+  Iterator.of([[3, 1, 2], [3, 1], [2]]).with_index { |x| notes << "#{x.inspect}" }
+end
+say(Iterator.of([{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}]).with_index(offset: 2).to_a)
+say((Iterator.of([3, nil, 1] of Int32?)).with_index(3).to_a)
+
+# Iterator#zip
+say(Iterator.of([3, 1, 2]).zip(Iterator.of(["u", "v"])).to_a)
+say(Iterator.of([{"pear", 3}, {"fig", 1}, {"apple", 2}]).zip(Iterator.of([1, 2])).to_a)

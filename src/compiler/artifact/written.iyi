@@ -1,0 +1,117 @@
+# Which file of a typed program writes what, for the artifacts of its modules.
+
+module compiler/artifact/written
+
+import compiler/foundation/location::{Location}
+import compiler/semantic/definition_typing::{WITNESS_PREFIX}
+import compiler/semantic/top_level::{AliasType, Const, ImplRecord, MetaclassType, ModuleType, SemanticProgram, TopLevelVisitor, Type}
+import compiler/types/types::{GenericClassInstanceType}
+
+# What each file of the program writes, found in one walk: the types it declares, adds to, or has a module of its own
+# included in, in the program's order, and its impls.
+pub class WrittenIndex
+  @types : Hash(String, Array(Type)) = {} of String => Array(Type)
+  @impls : Hash(String, Array(ImplRecord)) = {} of String => Array(ImplRecord)
+  @names : Hash(String, String) = {} of String => String
+  # The class variables written with their type, by the type and the name.
+  @typed_vars : Set(String) = Set(String).new
+  # The default written beside each instance variable, by its type.
+  @defaults : Hash(UInt64, Hash(String, String)) = {} of UInt64 => Hash(String, String)
+
+  def initialize(program : SemanticProgram)
+    program.impls.each do |record|
+      node = record.declaration
+      # A type the compiler made to type what no call reaches is no one's to read.
+      next if node.nil? || record.target_type.full_name.starts_with?(WITNESS_PREFIX)
+      if place = node.location
+        keep(@impls, file_of(place), record)
+      end
+    end
+    program.instance_var_initializers.each do |entry|
+      owner = entry.owner.object_id
+      defaults = @defaults[owner]? || {} of String => String
+      defaults[entry.name] = entry.value.to_s
+      @defaults[owner] = defaults
+    end
+    program.declared_cvars.each { |entry| @typed_vars.add("#{entry.owner.object_id} #{entry.name}") }
+    pending = [program] of Type
+    until pending.empty?
+      type = pending.pop
+      next unless type.is_a?(ModuleType)
+      index(type.as(ModuleType)) unless type.object_id == program.object_id
+      inner = [] of Type
+      type.as(ModuleType).types.each_value do |nested|
+        inner << nested unless nested.is_a?(Const) || nested.is_a?(AliasType) || nested.is_a?(MetaclassType) || nested.is_a?(GenericClassInstanceType) || nested.name.starts_with?(WITNESS_PREFIX)
+      end
+      inner.reverse_each { |nested| pending << nested }
+    end
+  end
+
+  def types(file : String) : Array(Type)
+    @types[file]? || [] of Type
+  end
+
+  def impls(file : String) : Array(ImplRecord)
+    @impls[file]? || [] of ImplRecord
+  end
+
+  # *type*'s class variables in the order hosted declares them: those written with a type, then those whose type is
+  # guessed, each in the order written.
+  def class_vars(type : ModuleType) : Array(String)
+    return type.class_vars.keys if type.class_vars.size < 2
+    type.class_vars.keys.sorted do |a, b|
+      a_guessed = @typed_vars.includes?("#{type.object_id} #{a}") ? 0 : 1
+      b_guessed = @typed_vars.includes?("#{type.object_id} #{b}") ? 0 : 1
+      order = a_guessed <=> b_guessed
+      a_place = type.class_vars[a].location
+      b_place = type.class_vars[b].location
+      if order == 0 && a_place && b_place && a_place.filename == b_place.filename
+        # What one macro site wrote is in the order of its text.
+        order = a_place.expanded_line <=> b_place.expanded_line
+        order = a_place.expanded_column <=> b_place.expanded_column if order == 0
+        order = a_place.line_number <=> b_place.line_number if order == 0
+        order = a_place.column_number <=> b_place.column_number if order == 0
+      end
+      order
+    end
+  end
+
+  def defaults(type : Type) : Hash(String, String)?
+    @defaults[type.object_id]?
+  end
+
+  # The file *place* is in, as TopLevelVisitor.expanded_source names it; what a macro wrote is where it was called (hosted
+  # Location#original_filename).
+  def file_of(place : Location) : String
+    name = place.import_file
+    @names[name]? || (@names[name] = TopLevelVisitor.expanded_source(name))
+  end
+
+  private def index(type : ModuleType) : Nil
+    files = Set(String).new
+    (type.locations || [] of Location).each { |place| files.add(file_of(place)) }
+    type.parents.each { |parent| (parent.locations || [] of Location).each { |place| files.add(file_of(place)) } }
+    [type, type.metaclass].each do |side|
+      next unless side.is_a?(ModuleType)
+      side.as(ModuleType).defs.each_value { |defs| defs.each { |item| add(files, item.location) } }
+    end
+    type.macros.each_value { |overloads| overloads.each { |item| add(files, item.location) } }
+    type.hooks.each { |hook| add(files, hook.a_macro.location) }
+    type.class_vars.each_value do |variable|
+      add(files, variable.location)
+      value = variable.initializer
+      add(files, value.location) if value
+    end
+    files.each { |file| keep(@types, file, type.as(Type)) }
+  end
+
+  private def add(files : Set(String), place : Location?) : Nil
+    files.add(file_of(place)) if place
+  end
+
+  private def keep(lists : Hash(String, Array(T)), file : String, item : T) : Nil forall T
+    list = lists[file]? || [] of T
+    list << item
+    lists[file] = list
+  end
+end

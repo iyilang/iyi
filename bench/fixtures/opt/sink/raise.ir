@@ -1,0 +1,80 @@
+; iyi-ir 1
+source_filename = "sink-raise"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%"Array(Int32)" = type { i32, i32, ptr }
+; The size is compared, and told where the index does not fit: it is read again there. What is made for the raise alone is made there.
+define external i32 @at(ptr %a, i32 %i) {
+entry:
+  %size.p = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %buffer.p = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
+  %size = load i32, ptr %size.p, align 4
+  %told = add i32 %i, 7
+  %w = sext i32 %i to i64
+  %count = sext i32 %size to i64
+  %in = icmp ult i64 %w, %count
+  br i1 %in, label %fine, label %bad
+fine:
+  %buffer = load ptr, ptr %buffer.p, align 8
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+bad:
+  call void (i32, i32) @tell(i32 %told, i32 %size)
+  unreachable
+}
+
+; One raise for two checks: each way there reads its own size again.
+define external i32 @both(ptr %a, ptr %b, i32 %i) {
+entry:
+  %one = load i32, ptr %a, align 4
+  %in = icmp ult i32 %i, %one
+  br i1 %in, label %next, label %bad
+next:
+  %two = load i32, ptr %b, align 4
+  %in.too = icmp ult i32 %i, %two
+  br i1 %in.too, label %fine, label %bad
+fine:
+  ret i32 %i
+bad:
+  %size = phi i32 [ %one, label %entry ], [ %two, label %next ]
+  call void (i32, i32) @tell(i32 %i, i32 %size)
+  unreachable
+}
+declare external void @tell(i32, i32)
+
+; The raise reads what the check hands it by a phi: the reading stands ahead of that block, not in it.
+define external i32 @handed(ptr %a, i32 %i) {
+entry:
+  %size = load i32, ptr %a, align 4
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  ret i32 %i
+bad:
+  %told = phi i32 [ %size, label %entry ]
+  call void (i32, i32) @tell(i32 %i, i32 %told)
+  unreachable
+}
+
+; An index that does not fit may count from the end: the size is read again there.
+define external i32 @from_the_end(ptr %a, i32 %i) {
+entry:
+  %size = load i32, ptr %a, align 4
+  %w = sext i32 %i to i64
+  %count = sext i32 %size to i64
+  %in = icmp ult i64 %w, %count
+  br i1 %in, label %fine, label %else
+else:
+  %back = add i32 %i, %size
+  %negative = icmp slt i32 %i, 0
+  %which = select i1 %negative, i32 %back, i32 %i
+  %still = icmp ult i32 %which, %size
+  br i1 %still, label %fine, label %bad
+fine:
+  %at = phi i32 [ %i, label %entry ], [ %which, label %else ]
+  ret i32 %at
+bad:
+  call void (i32, i32) @tell(i32 %i, i32 %size)
+  unreachable
+}

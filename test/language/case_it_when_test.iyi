@@ -1,0 +1,13 @@
+module test/language/case_it_when_test
+
+def value(x : Int32 | String) : String
+  case x
+  when Int32 then it.to_s
+  else            it
+  end
+end
+
+test "reads `it` in a `when` branch and in the else" do
+  assert_eq "7", value(7)
+  assert_eq "other", value("other")
+end

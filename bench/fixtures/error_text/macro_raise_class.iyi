@@ -1,0 +1,9 @@
+macro want(kind)
+  {% raise "no such kind: #{kind}" %}
+end
+
+module M
+  class A
+    want :red
+  end
+end

@@ -1,0 +1,5 @@
+def pairs(a : Array(T), b : Hash(T, V)) : Int32 forall T, V
+  1
+end
+
+puts pairs([1], [2])

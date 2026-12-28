@@ -1,0 +1,1214 @@
+# What the compiler itself provides, no def of the library: procs, operators, literals, conditions, loops and assignments.
+# Judged by hosted (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/bool
+import std/enum
+import std/enumerable
+import std/float
+import std/int
+import std/iterator
+import std/kernel
+import std/named_tuple
+import std/regex
+import std/set
+import std/slice
+import std/static_array
+import std/text
+import std/traits::{Comparable, Num}
+import std/tuple
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+# Procs.
+def use_0
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  say(f.call(1))
+end
+
+def use_1
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  say(f.class)
+end
+
+def use_2
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  say(typeof(f))
+end
+
+def use_3
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  say([1, 2].map(&f))
+end
+
+def use_4
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  say([3].each(&->(x : Int32) { puts x }))
+end
+
+def use_5
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  say(f == f)
+end
+
+def use_6
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  say((-> { 5 }).call)
+end
+
+def use_7
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  say(->(a : Int32, b : String) { b * a }.call(2, "x"))
+end
+
+def use_8
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  z = -> { puts "hi"; nil }
+  say(z.call)
+end
+
+def use_9
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  p = ->(x : Int32) : Int64 { x.to_i64 }
+  say(p.call(4))
+end
+
+def use_10
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  n = 5; q = -> { n += 1; n }; q.call
+  say(n)
+end
+
+def use_11
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  fs = [f, f]
+  say(fs.map(&.call(3)))
+end
+
+def use_12
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  fs = {"a" => f}
+  say(fs["a"].call(9))
+end
+
+def use_13
+  f = ->(x : Int32) { x + 1 }
+  g = ->(s : String) { s.size }
+  hs = [1, 2].map { |i| -> { i * 10 } }
+  say(hs.map(&.call))
+end
+
+# Operators.
+def use_14
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a // b)
+end
+
+def use_15
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a % b)
+end
+
+def use_16
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a / b)
+end
+
+def use_17
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a ** b)
+end
+
+def use_18
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a & b)
+end
+
+def use_19
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a | b)
+end
+
+def use_20
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a ^ b)
+end
+
+def use_21
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(~a)
+end
+
+def use_22
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(-a)
+end
+
+def use_23
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(+a)
+end
+
+def use_24
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a << 2)
+end
+
+def use_25
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a >> 1)
+end
+
+def use_26
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a <=> b)
+end
+
+def use_27
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a &+ b)
+end
+
+def use_28
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a &- b)
+end
+
+def use_29
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a &* b)
+end
+
+def use_30
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a == 7.0)
+end
+
+def use_31
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a < f)
+end
+
+def use_32
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  a += 1
+  say(a)
+end
+
+def use_33
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  a ||= 4
+  say(a)
+end
+
+def use_34
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  a &&= 4
+  say(a)
+end
+
+def use_35
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  a //= 2
+  say(a)
+end
+
+def use_36
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  a **= 2
+  say(a)
+end
+
+def use_37
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  a |= 8
+  say(a)
+end
+
+def use_38
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  a <<= 1
+  say(a)
+end
+
+def use_39
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  h["a"] += 4
+  say(h)
+end
+
+def use_40
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  h["b"] ||= 9
+  say(h)
+end
+
+def use_41
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  l[0] += 5
+  say(l)
+end
+
+def use_42
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(l[5]? || 0)
+end
+
+def use_43
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(l << 3 << 4)
+end
+
+def use_44
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say((!(a > b)))
+end
+
+def use_45
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a.zero? || b.zero?)
+end
+
+def use_46
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(a > b && b > 1)
+end
+
+def use_47
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  not = !a.zero?
+  say(not)
+end
+
+def use_48
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say((1...3).to_a)
+end
+
+def use_49
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(('a'..'e').to_a)
+end
+
+def use_50
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say(1 <= a <= 10)
+end
+
+def use_51
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say("a" + 'b'.to_s)
+end
+
+def use_52
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say("x" * 3)
+end
+
+def use_53
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say('a' + 1)
+end
+
+def use_54
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say('a'.ord)
+end
+
+def use_55
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say("a" < "b")
+end
+
+def use_56
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say("abc" =~ /b/)
+end
+
+def use_57
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say("abc"[1])
+end
+
+def use_58
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say("abc"[0, 2])
+end
+
+def use_59
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say("abc"[0..1])
+end
+
+def use_60
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say("abc"[-1])
+end
+
+def use_61
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say("abc"[9]?)
+end
+
+def use_62
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2, 3][0, 2])
+end
+
+def use_63
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2, 3][1..])
+end
+
+def use_64
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2, 3][-1])
+end
+
+def use_65
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2, 3][9]?)
+end
+
+def use_66
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2] + [3])
+end
+
+def use_67
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2, 2] - [2])
+end
+
+def use_68
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2] & [2, 3])
+end
+
+def use_69
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2] | [2, 3])
+end
+
+def use_70
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2] * 2)
+end
+
+def use_71
+  a = 7
+  b = 3
+  f = 2.5
+  h = {"a" => 1}
+  l = [1, 2]
+  say([1, 2] == [1, 2])
+end
+
+# Literals.
+def use_72
+  n = 3
+  say(0xff)
+end
+
+def use_73
+  n = 3
+  say(0b101)
+end
+
+def use_74
+  n = 3
+  say(0o17)
+end
+
+def use_75
+  n = 3
+  say(1_000_000)
+end
+
+def use_76
+  n = 3
+  say(1_u8)
+end
+
+def use_77
+  n = 3
+  say(1_i64)
+end
+
+def use_78
+  n = 3
+  say(1.5_f32)
+end
+
+def use_79
+  n = 3
+  say(1e3)
+end
+
+def use_80
+  n = 3
+  say('\n')
+end
+
+def use_81
+  n = 3
+  say('\u{1F600}')
+end
+
+def use_82
+  n = 3
+  say("\u{41}b")
+end
+
+def use_83
+  n = 3
+  say("a#{n}b#{n + 1}")
+end
+
+def use_84
+  n = 3
+  say("a\tb")
+end
+
+def use_85
+  n = 3
+  say(%(x "q" #{n}))
+end
+
+def use_86
+  n = 3
+  say(%w(a b c))
+end
+
+def use_87
+  n = 3
+  say(%i(a b))
+end
+
+def use_88
+  n = 3
+  say(%q(raw #{n}))
+end
+
+def use_89
+  n = 3
+  say(:sym)
+end
+
+def use_90
+  n = 3
+  say(:"a b")
+end
+
+def use_91
+  n = 3
+  say(:a.to_s)
+end
+
+def use_92
+  n = 3
+  say([] of Int32)
+end
+
+def use_93
+  n = 3
+  say(({} of String => Int32))
+end
+
+def use_94
+  n = 3
+  say([1, "a", nil])
+end
+
+def use_95
+  n = 3
+  say([1, 2] of Int64)
+end
+
+def use_96
+  n = 3
+  say(({"a" => 1, 2 => "b"}))
+end
+
+def use_97
+  n = 3
+  say(({a: 1}))
+end
+
+def use_98
+  n = 3
+  say(/a.c/i)
+end
+
+def use_99
+  n = 3
+  say(/#{n}x/)
+end
+
+def use_100
+  n = 3
+  say("3x" =~ /#{n}x/)
+end
+
+def use_101
+  n = 3
+  say(__LINE__ > 0)
+end
+
+def use_102
+  n = 3
+  say(true && false)
+end
+
+def use_103
+  n = 3
+  say(nil)
+end
+
+def use_104
+  n = 3
+  say(1..3)
+end
+
+def use_105
+  n = 3
+  say(1...n)
+end
+
+def use_106
+  n = 3
+  say((1..n).sum)
+end
+
+def use_107
+  n = 3
+  say(Array(Int32).new(3, 0))
+end
+
+def use_108
+  n = 3
+  say(Array.new(3) { |i| i * i })
+end
+
+def use_109
+  n = 3
+  say(Hash(String, Int32).new(0)["z"])
+end
+
+def use_110
+  n = 3
+  say(Hash(String, Array(Int32)).new { |h, k| h[k] = [] of Int32 }["q"])
+end
+
+def use_111
+  n = 3
+  say(Set{1, 2})
+end
+
+# Conditions, loops and assignments.
+def use_112
+  l = [1, 2, 3]
+  n = 3
+  say((if n > 2
+    "big"
+  else
+    "small"
+  end))
+end
+
+def use_113
+  l = [1, 2, 3]
+  n = 3
+  say((if n > 5
+    1
+  end))
+end
+
+def use_114
+  l = [1, 2, 3]
+  n = 3
+  x = if n > 2
+        1
+      else
+        "s"
+      end
+  say(x)
+end
+
+def use_115
+  l = [1, 2, 3]
+  n = 3
+  x = n > 2 ? 1 : nil
+  say(x)
+end
+
+def use_116
+  l = [1, 2, 3]
+  n = 3
+  x = while true
+    break 5
+  end
+  say(x)
+end
+
+def use_117
+  l = [1, 2, 3]
+  n = 3
+  x = until n == 0
+    n -= 1
+  end
+  say(n)
+end
+
+def use_118
+  l = [1, 2, 3]
+  n = 3
+  i = 0
+  say((while i < 3
+    i += 1; next if i == 2; puts i
+  end))
+end
+
+def use_119
+  l = [1, 2, 3]
+  n = 3
+  say((l.each { |x| next if x == 2; puts x }))
+end
+
+def use_120
+  l = [1, 2, 3]
+  n = 3
+  say(l.each { |x| break x * 10 if x == 2 })
+end
+
+def use_121
+  l = [1, 2, 3]
+  n = 3
+  say((l.map { |x| next 0 if x == 2; x }))
+end
+
+def use_122
+  l = [1, 2, 3]
+  n = 3
+  say(loop { break 7 })
+end
+
+def use_123
+  l = [1, 2, 3]
+  n = 3
+  say((l.each do |x|
+    puts x
+  end))
+end
+
+def use_124
+  l = [1, 2, 3]
+  n = 3
+  x = case n
+      when 1..2 then "low"
+      when 3    then "three"
+      else           "hi"
+      end
+  say(x)
+end
+
+def use_125
+  l = [1, 2, 3]
+  n = 3
+  x = case
+      when n > 2 then "gt"
+      else            "le"
+      end
+  say(x)
+end
+
+def use_126
+  l = [1, 2, 3]
+  n = 3
+  x = case n
+      when Int32  then "i"
+      when String then "s"
+      end
+  say(x)
+end
+
+def use_127
+  l = [1, 2, 3]
+  n = 3
+  x = case {n, 1}
+      when {3, 1} then "p"
+      else             "q"
+      end
+  say(x)
+end
+
+def use_128
+  l = [1, 2, 3]
+  n = 3
+  x = case {n, "a"}
+      in {Int32, String} then "is"
+      end
+  say(x)
+end
+
+def use_129
+  l = [1, 2, 3]
+  n = 3
+  x = case "abc"
+      when /b/ then "re"
+      when "z" then "zz"
+      end
+  say(x)
+end
+
+def use_130
+  l = [1, 2, 3]
+  n = 3
+  x = begin
+    5
+  end
+  say(x)
+end
+
+def use_131
+  l = [1, 2, 3]
+  n = 3
+  x = (1; 2)
+  say(x)
+end
+
+def use_132
+  l = [1, 2, 3]
+  n = 3
+  n.times { |i| puts i }
+end
+
+def use_133
+  l = [1, 2, 3]
+  n = 3
+  say(l.each_slice(2) { |s| puts s.size })
+end
+
+def use_134
+  l = [1, 2, 3]
+  n = 3
+  puts 1 if n == 3
+end
+
+def use_135
+  l = [1, 2, 3]
+  n = 3
+  puts 1 unless n == 3
+end
+
+def use_136
+  l = [1, 2, 3]
+  n = 3
+  x = 1
+  x = "s" if n > 5
+  say(x)
+end
+
+def use_137
+  l = [1, 2, 3]
+  n = 3
+  a, b = 1, 2
+  a, b = b, a
+  say(({a, b}))
+end
+
+def use_138
+  l = [1, 2, 3]
+  n = 3
+  a = b = 3
+  say(a + b)
+end
+
+def use_139
+  l = [1, 2, 3]
+  n = 3
+  l[0], l[1] = 9, 8
+  say(l)
+end
+
+use_0
+use_1
+use_2
+use_3
+use_4
+use_5
+use_6
+use_7
+use_8
+use_9
+use_10
+use_11
+use_12
+use_13
+use_14
+use_15
+use_16
+use_17
+use_18
+use_19
+use_20
+use_21
+use_22
+use_23
+use_24
+use_25
+use_26
+use_27
+use_28
+use_29
+use_30
+use_31
+use_32
+use_33
+use_34
+use_35
+use_36
+use_37
+use_38
+use_39
+use_40
+use_41
+use_42
+use_43
+use_44
+use_45
+use_46
+use_47
+use_48
+use_49
+use_50
+use_51
+use_52
+use_53
+use_54
+use_55
+use_56
+use_57
+use_58
+use_59
+use_60
+use_61
+use_62
+use_63
+use_64
+use_65
+use_66
+use_67
+use_68
+use_69
+use_70
+use_71
+use_72
+use_73
+use_74
+use_75
+use_76
+use_77
+use_78
+use_79
+use_80
+use_81
+use_82
+use_83
+use_84
+use_85
+use_86
+use_87
+use_88
+use_89
+use_90
+use_91
+use_92
+use_93
+use_94
+use_95
+use_96
+use_97
+use_98
+use_99
+use_100
+use_101
+use_102
+use_103
+use_104
+use_105
+use_106
+use_107
+use_108
+use_109
+use_110
+use_111
+use_112
+use_113
+use_114
+use_115
+use_116
+use_117
+use_118
+use_119
+use_120
+use_121
+use_122
+use_123
+use_124
+use_125
+use_126
+use_127
+use_128
+use_129
+use_130
+use_131
+use_132
+use_133
+use_134
+use_135
+use_136
+use_137
+use_138
+use_139

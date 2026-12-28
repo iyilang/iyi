@@ -1,0 +1,4 @@
+# The library belongs to an imported module, read from its artifact.
+import boundary/zork::{answer}
+
+puts answer

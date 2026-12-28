@@ -1,6 +1,8 @@
 module compiler/native/mir
 
-import compiler/ir/inst::{DebugLoc}
+import compiler/ir/inst::{DebugLoc, Inst, Op, IntrinsicAux}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/opt/fold::{int_value}
 import compiler/native/obj/object::{RelocKind}
 import std/slice::{Slice}
 
@@ -122,6 +124,7 @@ pub enum MOp
   FRint # imm: the rounding mode field (0 nearest-even, 1 up, 2 down, 3 toward zero, 4 away, 6 current mode exact)
   FMinNm
   FMaxNm
+  FMAdd  # defs[0] = uses[0] * uses[1] + uses[2], rounded once
   FCmp   # flags <- a ? b (fp); size 32 or 64
   FCvt   # fpr <- fpr; size is the destination width
   Scvtf  # fpr <- signed 64-bit gpr; size is the destination width
@@ -134,34 +137,41 @@ pub enum MOp
   Blr    # call through uses[0]
   Br     # branch through uses[0]
   Ret
-  Brk        # trap with imm
-  AddrTable  # gpr <- address of jump table `table` (adrp, add); the symbol is the table's, set once the object has one
-  LdrIdx     # dst <- [base + index * 8]; uses[0] base, uses[1] index; 64-bit only
-  BrTable    # branch through uses[0] to one of the entries of jump table `table`; the successors are those entries
-  Mrs        # dst <- system register imm: 0 tpidr_el0 (Linux), 1 tpidrro_el0 (darwin)
-  LoadTlvp   # dst <- address of the TLV descriptor of sym (adrp, ldr through the TLVP relocs)
-  AndImm     # dst <- uses[0] & imm, imm a 64-bit logical immediate (the encoder raises on any other value)
-  AddTprelHi # dst <- uses[0] + the high 12 bits of sym's local-exec offset (add, lsl 12; ELF)
-  AddTprelLo # dst <- uses[0] + the low 12 bits of sym's local-exec offset (add; ELF)
-  InlineAsm  # the raw bytes of an inline asm template over its operands (see AsmBody)
-  CmnImm     # flags <- a + imm
-  OrrImm     # dst <- a | logical immediate
-  EorImm     # dst <- a ^ logical immediate
-  LslImm     # dst <- a << imm
-  LsrImm     # dst <- a >> imm, unsigned
-  AsrImm     # dst <- a >> imm, signed
-  Cbz        # branch to target when uses[0] is zero
-  Cbnz       # branch to target when uses[0] is nonzero
-  Tbz        # branch when bit imm of uses[0] is zero
-  Tbnz       # branch when bit imm of uses[0] is one
-  LdrReg     # dst <- [uses[0] + uses[1] * access size]
-  StrReg     # [uses[1] + uses[2] * access size] <- uses[0]
-  Madd       # dst <- uses[0] + uses[1] * uses[2]
-  Neg        # dst <- -uses[0]
-  Ldp        # two defs <- [uses[0] + imm], then the adjacent element
-  Stp        # [uses[2] + imm] <- uses[0], then uses[1]
-  AddsImm    # dst <- a + imm, sets flags; size 32 or 64
-  SubsImm    # dst <- a - imm, sets flags; size 32 or 64
+  Brk          # trap with imm
+  AddrTable    # gpr <- address of jump table `table` (adrp, add); the symbol is the table's, set once the object has one
+  LdrIdx       # dst <- [base + index * 8]; uses[0] base, uses[1] index; 64-bit only
+  BrTable      # branch through uses[0] to one of the entries of jump table `table`; the successors are those entries
+  Mrs          # dst <- system register imm: 0 tpidr_el0 (Linux), 1 tpidrro_el0 (darwin)
+  LoadTlvp     # dst <- address of the TLV descriptor of sym (adrp, ldr through the TLVP relocs)
+  AndImm       # dst <- uses[0] & imm, imm a 64-bit logical immediate (the encoder raises on any other value)
+  AddTprelHi   # dst <- uses[0] + the high 12 bits of sym's local-exec offset (add, lsl 12; ELF)
+  AddTprelLo   # dst <- uses[0] + the low 12 bits of sym's local-exec offset (add; ELF)
+  InlineAsm    # the raw bytes of an inline asm template over its operands (see AsmBody)
+  CmnImm       # flags <- a + imm
+  OrrImm       # dst <- a | logical immediate
+  EorImm       # dst <- a ^ logical immediate
+  LslImm       # dst <- a << imm
+  LsrImm       # dst <- a >> imm, unsigned
+  AsrImm       # dst <- a >> imm, signed
+  Cbz          # branch to target when uses[0] is zero
+  Cbnz         # branch to target when uses[0] is nonzero
+  Tbz          # branch when bit imm of uses[0] is zero
+  Tbnz         # branch when bit imm of uses[0] is one
+  LdrReg       # dst <- [uses[0] + uses[1] * access size]
+  StrReg       # [uses[1] + uses[2] * access size] <- uses[0]
+  Madd         # dst <- uses[0] + uses[1] * uses[2]
+  Neg          # dst <- -uses[0]
+  Ldp          # two defs <- [uses[0] + imm], then the adjacent element
+  Stp          # [uses[2] + imm] <- uses[0], then uses[1]
+  AddsImm      # dst <- a + imm, sets flags; size 32 or 64
+  SubsImm      # dst <- a - imm, sets flags; size 32 or 64
+  Packed       # dst <- uses[0] op uses[1] on the lanes of 128 bits: imm is the instruction's word without its registers
+  PackedOne    # the same of one register, which a general one may be (dup)
+  RorImm       # aarch64: dst <- a rotated right by imm; size 32 or 64
+  Rev          # dst <- the bytes of uses[0] the other way round; size 32 (the high half clear) or 64
+  TprelOffset  # dst <- sym's local-exec offset from the thread pointer (movz lsl 16, movk; ELF)
+  LoadGotTprel # dst <- sym's initial-exec offset from the thread pointer, out of its GOT entry (adrp, ldr; ELF)
+  FMovImm      # fpr <- the number an fmov's 8 bits say, imm (see float_immediate), or zero for -1; size 32 or 64
 end
 
 pub struct Operand
@@ -176,15 +186,40 @@ end
 # An inline asm body (SPEC 2.2 step 3). `outputs` says how many of the MInst's defs are outputs (the first
 # defs, in order; any later defs are clobbers), and `inputs` how many of its uses are inputs, in order. The
 # encoder assembles the template once regalloc has named every operand's register, so the bytes and the
-# relocations are those of the registers the allocator chose. `syms` names the module's symbols.
+# relocations are those of the registers the allocator chose. `syms` names the module's symbols. `$N` is the N-th of
+# `texts`: what the template holds for that operand when it is no register (a constant), or "" for the next register,
+# whose name is the one of `bits` bits where registers have several.
 pub class AsmBody
   getter template : String
   getter outputs : Int32
   getter inputs : Int32
   getter syms : Hash(String, Int32)
   getter macho : Bool
+  getter texts : Array(String)
+  getter bits : Array(Int32)
+  # Whether it does no more than write its outputs and the registers it names: it has no side effect and leaves memory alone. The
+  # allocator then takes it for an instruction like any other, and for a call where it does more.
+  property quiet : Bool = false
 
-  def initialize(@template : String, @outputs : Int32, @inputs : Int32, @syms : Hash(String, Int32), @macho : Bool)
+  def initialize(@template : String, @outputs : Int32, @inputs : Int32, @syms : Hash(String, Int32), @macho : Bool, @texts : Array(String), @bits : Array(Int32))
+  end
+
+  # The operands' texts, each register named by the block from its number and its bits.
+  def names(inst : MInst, &name : (Int32, Int32) -> String) : Array(String)
+    acc = [] of String
+    used = 0
+    @texts.each_with_index do |text, k|
+      if text.bytesize > 0
+        acc << text
+        used = used + 1 if k >= @outputs && @bits[k] != 0
+      elsif k < @outputs
+        acc << (yield inst.defs[k].reg, @bits[k])
+      else
+        acc << (yield inst.uses[used].reg, @bits[k])
+        used = used + 1
+      end
+    end
+    acc
   end
 end
 
@@ -270,6 +305,7 @@ pub class MInst
   property fp : Bool      # operates on the floating-point register file
   property signed : Bool  # loads: sign-extending
   property cond : Int32   # aarch64 condition code 0..15
+  property scale : Int32  # x86_64, an indexed access: what the index is multiplied by, 0 for the width of the access
   property imm : Int64
   property defs : Array(Operand)
   property uses : Array(Operand)
@@ -289,9 +325,11 @@ pub class MInst
     @fp = false
     @signed = false
     @cond = 0
+    @scale = 0
     @imm = 0_i64
-    @defs = [] of Operand
-    @uses = [] of Operand
+    # The room most instructions need: a list that begins empty takes room for four at its first operand.
+    @defs = Array(Operand).new(1)
+    @uses = Array(Operand).new(2)
     @clobbers = RegList.new
     @sym = -1
     @reloc = nil
@@ -311,12 +349,23 @@ pub class MBlock
   property insts : Array(MInst)
   property funclet : Int32         # -1: the function's own code; k: the Windows exception funclet k (MFunction#eh)
   property eh_succs : Array(Int32) # where control resumes after the unwinder takes it from an invoke here: liveness only
+  property seldom : Int32          # the successor the program says is hardly ever gone to, -1 for none: what is worth a register asks it
 
   def initialize(@index : Int32, @name : String)
     @insts = [] of MInst
     @funclet = -1
     @eh_succs = [] of Int32
+    @seldom = -1
   end
+end
+
+# The way of a two-way branch that llvm.expect says is not the one, or -1.
+pub def seldom_way(branch : Inst) : Int32
+  hint = branch.args[0]
+  return -1 unless hint.is_a?(Inst) && hint.as(Inst).op == Op::Intrinsic && hint.as(Inst).aux.is_a?(IntrinsicAux)
+  return -1 unless hint.as(Inst).aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+  expected = int_value(hint.as(Inst).args[1])
+  expected.nil? ? -1 : (expected == 0_i64 ? 0 : 1)
 end
 
 # Frame slots (allocas and spills), the outgoing-argument area and the saved
@@ -414,17 +463,32 @@ pub class EhInfo
   end
 end
 
+# How an argument of an optimized function arrives, for a debugger: its register, and the bits of it that are the value's. With
+# -1 it lies in the caller's outgoing area, *offset* from where that begins.
+pub struct DebugArrival
+  getter register : Int32
+  getter bits : Int32
+  getter offset : Int64
+
+  def initialize(@register : Int32, @bits : Int32, @offset : Int64)
+  end
+end
+
 pub class MFunction
   getter name : String
   property blocks : Array(MBlock)
   property frame : FrameInfo
   property jump_tables : Array(JumpTable)
   property vreg_classes : Array(RegClass)
+  # Whether it computes with integers of two registers: a half of one may have no reader (amd64/peephole.iyi, drop_unread_halves).
+  property wide : Bool
   property vreg_home : Array(Int32)   # regalloc: physical register, or -1 for a spill slot
   property vreg_slot : Array(Int32)   # regalloc: spill slot index when vreg_home is -1
   property vreg_pointer : Array(Bool) # the vreg holds a pointer or a copy of one's bits; see mark_pointer
+  property vreg_wide : Array(Bool)    # the vreg holds 16 bytes, in a floating-point register; its spill slot is as wide
   property naked : Bool               # a naked body: no prologue, epilogue, probe or callee-saved save
   property omit_frame_pointer : Bool  # the prologue saves the frame record and leaves the frame pointer as it was
+  property no_frame_record : Bool     # the prologue saves no frame record: the frame pointer is a register like any other
   property isa : Int32                # the target whose opcode enum MInst#opcode holds (target.iyi)
   property regs : RegFile?            # the target's register sets, set by the selector (target.iyi: regs_of)
   property eh : EhInfo?               # Windows exception funclets and their tables, or nil
@@ -435,17 +499,30 @@ pub class MFunction
   property vreg_rematerializable : Array(Bool)
   # A negative count retains every target scratch register until allocation chooses a count.
   property spill_count : Int32
+  # The frame slot each of the function's variables lives in, -1 for none, by DebugBody#variables; nil unless a debugger is
+  # told of them. The passes that move code between the program's lines leave such a function alone.
+  property debug_homes : Array(Int32)? = nil
+  # Whether that is told of optimized code, which is the same code as with nothing told. An instruction that has no place in
+  # that build then has one that nothing but the encoder's rows sees: below -1, `add_quiet_loc`'s.
+  property debug_optimized : Bool = false
+  # By DebugBody#variables, how the ones that are an argument arrive: nil for any other.
+  property debug_arrivals : Array(DebugArrival?) = [] of DebugArrival?
+  # Whether a stop at a place finds the program between two of its steps, by `locs`; kept for optimized code alone.
+  getter stops : Array(Bool) = [] of Bool
 
   def initialize(@name : String)
     @blocks = [] of MBlock
     @frame = FrameInfo.new
     @jump_tables = [] of JumpTable
     @vreg_classes = [] of RegClass
+    @wide = false
     @vreg_home = [] of Int32
     @vreg_slot = [] of Int32
     @vreg_pointer = [] of Bool
+    @vreg_wide = [] of Bool
     @naked = false
     @omit_frame_pointer = false
+    @no_frame_record = false
     @isa = 0
     @regs = nil
     @vreg_remat = [] of Int64
@@ -455,17 +532,40 @@ pub class MFunction
     @locs = [] of DebugLoc
   end
 
+  # Whether every instruction is to stay on the line it is of.
+  def debug_in_place? : Bool
+    !@debug_homes.nil? && !@debug_optimized
+  end
+
   def add_loc(loc : DebugLoc) : Int32
+    return @locs.size - 1 if debug_in_place? && !@locs.empty? && @locs[@locs.size - 1].object_id == loc.object_id
     @locs << loc
+    @stops << true if @debug_optimized
     @locs.size - 1
+  end
+
+  def add_quiet_loc(loc : DebugLoc, stop : Bool) : Int32
+    unless !@locs.empty? && @locs[@locs.size - 1].object_id == loc.object_id && @stops[@stops.size - 1] == stop
+      @locs << loc
+      @stops << stop
+    end
+    -1 - @locs.size
   end
 
   def new_vreg(cls : RegClass) : Int32
     @vreg_classes << cls
     @vreg_pointer << false
+    @vreg_wide << false
     @vreg_remat << 0_i64
     @vreg_rematerializable << false
     @vreg_classes.size - 1
+  end
+
+  # A vreg of 16 bytes.
+  def new_wide_vreg : Int32
+    v = new_vreg(RegClass::Fpr)
+    @vreg_wide[v] = true
+    v
   end
 
   # Flags a vreg as holding a pointer, or a copy of one's bits. The collector's constraint is checked on the flag.

@@ -9,12 +9,12 @@
 # t.first              # => 1
 # t.last               # => 3.0
 # t.reverse            # => {3.0, "two", 1}
-# t + {:x}             # => {1, "two", 3.0, x}
+# t + {:x}             # => {1, "two", 3.0, :x}
 # t.map { |v| v.to_s } # => {"1", "two", "3.0"}
 # t.to_a               # => [1, "two", 3.0]
 #
 # n = {name: "Alice", age: 30}
-# n.keys                        # => {name, age}
+# n.keys                        # => {:name, :age}
 # n == {age: 30, name: "Alice"} # => true
 # n.to_s                        # => "{name: \"Alice\", age: 30}"
 # ```
@@ -129,6 +129,7 @@ struct ::Tuple
     {% for i in 0...T.size %}
       yield self[{{i}}]
     {% end %}
+    nil
   end
 
   # Yields each member and its position, from 0.
@@ -144,6 +145,7 @@ struct ::Tuple
     {% for i in 0...T.size %}
       yield self[{{i}}], {{i}}
     {% end %}
+    nil
   end
 
   # The empty tuple's is `[] of NoReturn`, the union of no types: the
@@ -288,8 +290,8 @@ struct ::NamedTuple
   end
 
   # Any named tuple: the keys are sorted and compared, then the values in
-  # that order as tuples compare (src/iyi/object.iyi), member by member
-  # where one type holds the other. `self` took `{a: 1, b: 2}` for `{a: 1,
+  # that order as tuples compare (src/iyi/object.iyi), member by member.
+  # `self` took `{a: 1, b: 2}` for `{a: 1,
   # b: y}` (y : Int32?) and not back, so the pair answered true one way and
   # false the other, and `case` over them did not match.
 
@@ -348,6 +350,7 @@ struct ::NamedTuple
     {% for key in T.keys %}
       yield {{key.symbolize}}, self[{{key.symbolize}}]
     {% end %}
+    nil
   end
 
   # Yields each value in key order.
@@ -355,6 +358,7 @@ struct ::NamedTuple
     {% for key in T.keys %}
       yield self[{{key.symbolize}}]
     {% end %}
+    nil
   end
 
   # Built with
@@ -366,7 +370,7 @@ struct ::NamedTuple
   # ```iyi
   # import std/tuple
   #
-  # {b: 1, a: 2}.keys # => {b, a}
+  # {b: 1, a: 2}.keys # => {:b, :a}
   # ```
   def keys
     {% begin %}

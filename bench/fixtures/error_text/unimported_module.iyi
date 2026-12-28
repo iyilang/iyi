@@ -1,0 +1,1 @@
+puts Shop::Stock.label("pen")

@@ -82,13 +82,13 @@ SPDX-License-Identifier = "BSD-2-Clause"
 # Sumdb note, checkpoint and tile verification adapted from
 # golang.org/x/mod v0.29.0. The Go license is also beside the source.
 [[annotations]]
-path = ["src/compiler/iyi/mod/sumdb/client.cr", "src/compiler/iyi/mod/sumdb/note.cr", "src/compiler/iyi/mod/sumdb/tlog.cr"]
+path = ["src/compiler/mod/sumdb.iyi", "src/compiler/iyi/mod/sumdb/client.cr", "src/compiler/iyi/mod/sumdb/note.cr", "src/compiler/iyi/mod/sumdb/tlog.cr"]
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright 2019 The Go Authors"
 SPDX-License-Identifier = "BSD-3-Clause"
 
 [[annotations]]
-path = ["src/compiler/iyi/mod/sumdb/GO_LICENSE"]
+path = ["src/compiler/mod/GO_LICENSE", "src/compiler/iyi/mod/sumdb/GO_LICENSE"]
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright 2009 The Go Authors"
 SPDX-License-Identifier = "BSD-3-Clause"

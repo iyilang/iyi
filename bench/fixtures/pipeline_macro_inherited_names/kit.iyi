@@ -1,0 +1,87 @@
+module pipeline_macro_inherited_names/kit
+
+import pipeline_macro_inherited_names/other::{Far, FarClass, FAR}
+
+annotation Zone
+end
+
+class Hid
+  def self.tag : String
+    "kit"
+  end
+end
+
+private class Own
+end
+
+SEP = ","
+alias Num = Int32
+
+pub class Base
+  def by_annotation : Bool
+    {{ @type.annotation(Zone) ? true : false }}
+  end
+
+  def by_imported : String
+    {{ (@type.annotation(Far) ? "far " : "near ") + FarClass.name.stringify }} + FAR.to_s
+  end
+
+  def by_class : Bool
+    {{ @type <= Hid ? true : false }}
+  end
+
+  def by_private : String
+    {{ @type.name.stringify + Own.name.stringify + Num.name.stringify }}
+  end
+
+  def by_constant : String
+    {{ @type.name.size > 0 ? SEP : "" }}
+  end
+
+  # What the rest of a body with such a macro names is the module's too, and so are its restrictions and defaults.
+  def in_body(x : Hid | Int32 = 1, *, last : String = Hid.tag) : String
+    out = {{ @type.name.stringify }} + SEP
+    [1].each { |i| out += Hid.tag + i.to_s }
+    out + (x.is_a?(Int32) ? last : "")
+  end
+
+  def answers : Hid
+    {{ @type.name.size }}
+    Hid.new
+  end
+
+  def fields : String
+    out = ""
+    {% for field in @type.instance_vars %}
+      out += {{ field.name.stringify + (field.annotation(Zone) ? "!" : "") }} + SEP
+    {% end %}
+    out
+  end
+
+  def self.made : String
+    {{ @type.name.stringify }} + Hid.tag
+  end
+end
+
+pub class Mid < Base
+  def in_body(x : Hid | Int32 = 1, *, last : String = Hid.tag) : String
+    "mid " + {{ @type.name.stringify }} + super(x, last: last)
+  end
+
+  def twice : String
+    "first " + {{ @type.name.stringify }}
+  end
+
+  def twice : String
+    "second " + {{ @type.name.stringify }} + Hid.tag + SEP + previous_def
+  end
+end
+
+pub class Bag(T)
+  def initialize(@x : T)
+  end
+
+  def show(y : T) : String
+    {{ @type.name.stringify + T.name.stringify }} + Hid.tag + y.to_s
+  end
+end

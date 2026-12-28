@@ -13,13 +13,61 @@ prints `X: fail: <message>` and `reached: <last pass>` and writes no output.
 
 The `opt` phase runs the optimizer tier the build names (`tier_passes` in `compiler/ir/opt/pipeline.iyi`), then
 verifies the module again. `--release` and `-O3` name the release tier, and `--release` also sets the `release`
-compile-time flag, as the hosted compiler's does and as `-O3` alone does not. With no `-O` flag, and with `-O0`, no
-pass runs: there is no `opt` phase in the trace and the build writes the bytes it wrote before the tiers were wired.
+compile-time flag, as the hosted compiler's does and as `-O3` alone does not. With no `-O` flag the default tier
+runs, and `-O0` runs no pass. The default tier's passes read one function each and nothing beside it, so they have no
+phase either: a thread of the native phase verifies a function, runs them on a copy of it and makes the code of that, and a
+function whose code the last build left is not optimized again (`native/driver.iyi`, `NativeStream`). Only `--emit ir`,
+`IYI_VERIFY_PASSES=1` and `IYI_TIME_PASSES=1` run the default tier as an `opt` phase, with the same code from it. A build
+for wasm32 without a flag runs no pass, and neither does one with `--debug` alone: each variable stays where a debugger
+reads it.
 `-O1`, `-O2`, `-Os` and `-Oz` are refused by name, and so are `--release` and `-O3` on an IR input, which runs no
 pass. The command (`iyi build`) takes `--release`, `-O 3` and `-O 0` the same
 way. `IYI_VERIFY_PASSES=1` also verifies each function a pass changed, after that pass; the module is verified after
 the tier either way. `IYI_TIME_PASSES=1` prints each pass's time. `bench/native_opt_pipeline_exercise.sh` holds all
 of this.
+
+The verifier and the native phase take the functions of a module on several threads (`compiler/foundation/parallel`):
+one for each 20,000 and each 4,000 IR instructions, eight at the most, so a small module stays on the compile's own
+thread. A function's MIR, registers and bytes are made from the module, the symbol table and the target, which no thread
+writes, and what a thread remembers of a type's layout is its own (`DataLayout#fresh`). The compile's own thread then
+places the functions in the module's order and gives the jump tables their symbols, so the object is the same bytes at
+any number of threads, and a refusal is the first in that order. `IYI_COMPILER_THREADS` names the number, 1 for none
+but its own. `bench/native_parallel_exercise.sh` holds this.
+
+The files are parsed on several threads too (`compiler/parse_ahead`), before the loader reads them: the files the program
+names are guessed from the lines that import and require, a long one is parsed in pieces of 16 KB and more, and the loader
+takes the tree of a file it reaches when text, name and package are the ones it was parsed with. It parses the file itself
+otherwise, and every refusal is the loader's own. A type of more than 64 KB is a piece with gaps, and the runs of its members
+that belong there are pieces too. What an inline macro of the top level writes is parsed the same way from 32 KB on: the
+prelude's heap is one such text. `bench/selfhost_parse_ahead_exercise.sh` compares the trees with whole parses.
+
+A build that runs no optimizer pass and writes no IR, and whose heap is under 768 MiB when its program is typed
+(`CollectorGrowth::STREAM_HEAP`), does not wait for the lowering to end: the lowering, which stays on
+one thread and in its order, hands each function to the threads once nothing more is written in it (`hand_over` in
+`compiler/lower/preempt.iyi`), and they verify and compile it (`NativeStream` in `compiler/native/driver.iyi`). A
+thread reads no table that grows meanwhile: it numbers the symbols it meets itself and makes the types it needs in a
+table of its own. A function whose code depends on what the lowering may still do (it takes the address of a symbol the
+module has only declared, or gets a check when its call cycle is known) is compiled when the module is whole. The `verify`
+and `native` phases then only gather. `bench/native_stream_exercise.sh` holds the output to the one thread's.
+
+The command keeps the machine code of a program's functions in the cache directory from one build to the next
+(`compiler/native/code_cache.iyi`): a file `code-…` for each program, target and kind of build, which `build`, `run` and
+`test` share. A function is looked up by a digest of its final IR, of what the selector asks of the functions and globals it
+names, of the target and of the compiler, and one that is there is neither verified nor compiled. The program is still
+lowered whole, so a layout, a type id or an inlined body that another file changed is in the digest; a symbol and a source
+line are not, and are taken from the build at hand, so code whose lines moved is kept. A file that is damaged, of another
+compiler or not there is as good as an empty one. The files take 256 MiB at the most, and the least lately used go first.
+`iyi build --stats` says how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds without them. An optimizing
+build looks its functions up after the passes. `bench/native_code_cache_exercise.sh` holds the digest and the file, and
+`bench/code_cache_edits.py` compares builds of a program edited at random with builds that start from nothing.
+
+What the up-to-date check goes by (`compiler/command/build_inputs.iyi`) is each file's bytes, and for a file of the program's
+own that nothing but the parser read, its code: the lexer notes where the comments begin, the record holds their lines and
+columns and a digest of the code without their words (`SourceCode`), and a file with other words there, or with other
+comments and blank lines after its last line of code, is the same program.
+The environment counts but for what a shell or a terminal says of itself (`SESSION`), unless a macro asked for it.
+`iyi run` keeps its program in the cache under the same rules (`ran-…`, one for each directory and command line without the
+program's own arguments). `bench/up_to_date_typed.sh` holds the check, and `bench/selfhost_parse_ahead_exercise.sh` that no tree depends on a comment.
 
 `--keep-going` (probe only) switches the body typer to total mode before the bodies phase: a construct it
 cannot type is recorded on its node with its reason, and typing goes on. After the bodies phase the tool prints
@@ -229,15 +277,38 @@ can show it.
 - Instance-variable getters (a def whose body is one instance variable) are read at the call (call.iyi 207, hosted
   call.cr 614) and are not listed as functions in the names. Their lowering still counts as clean.
 
+## Known differences from the hosted compiler
+
+Hosted is wrong in these programs and the port is right, so the gates hold the port to the written answer, not to hosted's:
+
+- `pointerof(@@x)`: hosted runs the variable's initializer again at each `pointerof` and loses what the program wrote there. The
+  port points at the value it has (fixture compile_class_var_pointer).
+- `x.is_a?(M)`, M a module: hosted answers false for an instance of a generic class that is first made after the method
+  holding the test was typed, or runs into undefined behaviour. The port answers true (fixture compile_late_narrowing).
+- `def f(x : Reference) : Int32`: hosted refuses a def with a declared return type that takes a `Reference`, called or not
+  ("can't use Reference as the type of a variable yet"), and accepts the same def without the return type. The port accepts both.
+
+- A proc called with a Bool or an integer narrower than 32 bits: the port says in the call how the number is extended
+  (`zeroext`, `signext`; not integers on Windows), since the proc may hold a C function, and one clang compiled reads all 32 bits. Hosted leaves it
+  out, and such a function reads -7 as 65529. One call serves a def's proc and a C function's, so the lowering gates drop the
+  attribute from a call through a proc before they compare (bench/lib/lower_gate.iyi without_proc_extension);
+  bench/native_c_abi_exercise.sh checks it.
+
+In these the port is wrong:
+
+- A class nobody makes whose `initialize` takes an `Array(Int32, Int32)` is accepted; hosted refuses the second argument.
+- The body of a loop whose condition can never hold (`while t.is_a?(C)`, where no value of t is a C) is not checked: an
+  undefined method called there is refused by hosted and built by the port. The body never runs.
+
 ## Table
 
 <!-- table:begin: generated by bench/lib/selfhost_pipeline.sh; do not edit by hand -->
 ```text
-table: hello defs-reached=982 defs-typed-clean=982 root-refusals=0 refusal-sites=0
-table: hello defs-lowered-clean=803 defs-probed=803 lowering-refusal-sites=0
-table: parse defs-reached=5888 defs-typed-clean=5888 root-refusals=0 refusal-sites=0
-table: parse defs-lowered-clean=5079 defs-probed=5079 lowering-refusal-sites=0
-table: compile_native defs-reached=58128 defs-typed-clean=58128 root-refusals=0 refusal-sites=0
-table: compile_native defs-lowered-clean=52623 defs-probed=52623 lowering-refusal-sites=0
+table: hello defs-reached=1024 defs-typed-clean=1024 root-refusals=0 refusal-sites=0
+table: hello defs-lowered-clean=832 defs-probed=832 lowering-refusal-sites=0
+table: parse defs-reached=8999 defs-typed-clean=8999 root-refusals=0 refusal-sites=0
+table: parse defs-lowered-clean=7867 defs-probed=7867 lowering-refusal-sites=0
+table: compile_native defs-reached=92081 defs-typed-clean=92081 root-refusals=0 refusal-sites=0
+table: compile_native defs-lowered-clean=83386 defs-probed=83386 lowering-refusal-sites=0
 ```
 <!-- table:end -->

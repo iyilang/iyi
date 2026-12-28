@@ -8,6 +8,9 @@
 #   native_asm oracle-macho OBJ         the bytes and relocations of each
 #                                       asm_case_N in a Mach-O object (C1's reader)
 #   native_asm oracle-elf OBJ           the same for an ELF object (a reader here)
+#   native_asm forms ARCH FILE          FORM, bytes and text of each statement
+#                                       (one a line; ARCH x86_64 or aarch64),
+#                                       or REFUSED with the reason
 #   native_asm refuse FILE              ACCEPTED, or REFUSED with the reason
 #
 # Every dump is one line per fact: FUNC name hex, RELOC name offset kind symbol
@@ -18,7 +21,8 @@ module compiler/tools/native_asm
 
 import compiler/native/asm/inventory::{AsmScanner, AsmSite, AsmInventory, AsmFlags}
 import compiler/native/asm/constraints::{parse_operand, parse_clobber, parse_option, expand_template, OperandConstraint, ConstraintError, ConstraintClass}
-import compiler/native/aarch64/asm::{AsmAssembler, AsmEncoding, AsmReloc}
+import compiler/native/aarch64/asm::{AsmAssembler, AsmEncoding, AsmReloc, a64_modified}
+import compiler/native/amd64/asm::{assemble_att}
 import compiler/native/obj/object::{ObjectFile, ObjError, RelocKind, SectionKind}
 import compiler/native/obj/macho::{read_object}
 import compiler/platform/target::{Target}
@@ -61,6 +65,8 @@ module NativeAsmTool
       oracle_elf(args[1])
     elsif command == "constraints"
       constraints(args[1])
+    elsif command == "forms" && args.size == 3
+      forms(args[1], args[2])
     elsif command == "refuse"
       refuse(args[1])
     else
@@ -446,7 +452,7 @@ module NativeAsmTool
     i = 0
     while i < list.size
       c = list[i]
-      expanded = expand_template(c.template, c.registers)
+      expanded = expand_template(c.template, c.registers) { |text, letter| a64_modified(text, letter) }
       if expanded.is_a?(ConstraintError)
         raise "case #{c.index}: #{expanded.as(ConstraintError).message}"
       end
@@ -774,6 +780,30 @@ module NativeAsmTool
         end
       end
       i += 1
+    end
+  end
+
+  # ---- forms ------------------------------------------------------------
+
+  # The bytes of each statement of PATH alone. A line of `//` is a comment.
+  def self.forms(arch : String, path : String) : Nil
+    raise "forms: the architecture is x86_64 or aarch64, not #{arch}" unless arch == "x86_64" || arch == "aarch64"
+    none = [] of String
+    File.read(path).split('\n').each do |line|
+      text = line.strip
+      next if text.bytesize == 0 || text.starts_with?("//")
+      message = nil.as(String?)
+      hex = ""
+      if arch == "x86_64"
+        enc = assemble_att(text, none)
+        message = enc.failure
+        hex = hex_of(enc.bytes)
+      else
+        words = AsmAssembler.new(false).assemble(text, none)
+        message = words.failure
+        hex = hex_of(words.bytes)
+      end
+      print message.nil? ? "FORM\t#{hex}\t#{text}\n" : "REFUSED\t#{message}\t#{text}\n"
     end
   end
 

@@ -1,0 +1,16 @@
+# A class method called through a virtual metaclass with an argument it does not take: hosted names the base type's
+# class method (`User.own`), not a method of the instance.
+class User
+  def self.own(x : Int32) : Int32
+    x
+  end
+end
+
+class Admin < User
+end
+
+def pick(flag : Bool) : User.class
+  flag ? User : Admin
+end
+
+pick(true).own("a")

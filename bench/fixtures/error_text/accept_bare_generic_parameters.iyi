@@ -1,0 +1,19 @@
+class Box(T)
+  getter value : T
+
+  def initialize(@value : T)
+  end
+end
+
+def either(a : Box | Int32) : Int32
+  a.is_a?(Int32) ? a : 0
+end
+
+# A bare generic is a parameter's type where it names the variable too: each call says which one.
+class Held
+  def initialize(@value : Box)
+  end
+end
+
+puts either(Box.new(1))
+puts either(2)

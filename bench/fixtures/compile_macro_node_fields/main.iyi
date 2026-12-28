@@ -1,0 +1,53 @@
+# What a node answers about its own parts in macro code (hosted macros/methods.cr). The port refused most of these fields and
+# answered nil for the receiver, the block or the value a node does not have, where hosted answers nothing.
+macro show(*values)
+  {% for value in values %}
+    puts {{ value.stringify }}
+  {% end %}
+end
+
+macro call(n)
+  show({{ n.name }}, {{ n.args }}, {{ n.named_args.map { |arg| arg.name } }}, {{ n.named_args.first.value }}, {{ n.block.args }}, {{ n.block.body }})
+  puts {{ n.receiver.stringify }}, {{ n.block_arg.stringify }}, {{ n.global? }}
+end
+
+macro parts(iff, decl, plain, cast, asked, both, pair, proc, kase, path)
+  puts {{ iff.cond.stringify }}, {{ iff.then.stringify }}, {{ iff.else.stringify }}
+  puts {{ decl.var.stringify }}, {{ decl.type.stringify }}, {{ decl.value.stringify }}, {{ plain.value.stringify }}
+  puts {{ cast.obj.stringify }}, {{ cast.to.stringify }}, {{ asked.receiver.stringify }}, {{ asked.arg.stringify }}
+  puts {{ both.left.stringify }}, {{ both.right.stringify }}, {{ pair.expressions.stringify }}
+  puts {{ proc.args.map(&.restriction).stringify }}, {{ proc.body.stringify }}, {{ proc.return_type.stringify }}
+  puts {{ kase.expressions[0].cond.stringify }}, {{ kase.expressions[0].whens.map(&.conds).stringify }}, {{ kase.expressions[0].else.stringify }}
+  puts {{ path.names.stringify }}, {{ path.global?.stringify }}, {{ path.class_name }}
+end
+
+class Shape
+  macro methods_of
+    {% for m in @type.methods.select { |m| m.name == "area" } %}
+      puts {{ m.args.map(&.default_value).stringify }}, {{ m.return_type.stringify }}, {{ m.block_arg.stringify }}
+      puts {{ m.double_splat.stringify }}, {{ m.splat_index.stringify }}, {{ m.visibility.stringify }}, {{ m.abstract?.stringify }}
+    {% end %}
+  end
+
+  def area(a : Int32, *b, c = 2, **d, &e : Int32 ->) : Int32
+    1
+  end
+end
+
+call foo(1, "b", k: 2) { |x| x + 1 }
+parts(a ? b : c, x : Int32 = 5, y : String, v.as(Int32), v.is_a?(String), p && q, "a#{1}b", ->(i : Int32) { i }, (case z
+when 1 then 2
+else        3
+end), ::Foo::Bar)
+Shape.methods_of
+
+# Where each argument is written: a literal, a parenthesized list and an assignment end where they close.
+macro places(*nodes)
+  {% for node in nodes %}
+    puts "{{ node.class_name.id }} {{ node.column_number }}-{{ node.end_line_number - node.line_number }}:{{ node.end_column_number }}"
+  {% end %}
+end
+
+places([1, "a"], [] of Int32, {1, 2}, {3}, {a: 1}, {"a" => 1}, {} of Int32 => Int32, (1 + 2), {
+  "b" => 2,
+}, 1 + 2, -c, k = 1, k += 1, %w(a b), w.as(Int32))

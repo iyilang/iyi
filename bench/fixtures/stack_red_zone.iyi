@@ -1,0 +1,67 @@
+@[Unsafe("a buffer held by one word under the stack pointer")]
+import std/gc::{GC}
+
+# A leaf with more values than registers: *buffer* is read again after the loop only, so it waits in the frame - or, in a leaf
+# LLVM compiles, in the 128 bytes under the stack pointer.
+@[NoInline]
+def leaf(buffer : Pointer(Int64), turns : Int64, s : Int64, sink : Pointer(Int64)) : Int64
+  a = s; b = s &+ 1; c = s &+ 2; d = s &+ 3; e = s &+ 4; f = s &+ 5; g = s &+ 6; h = s &+ 7
+  i = s &+ 8; j = s &+ 9; k = s &+ 10; l = s &+ 11; m = s &+ 12; n = s &+ 13; o = s &+ 14
+  t = 0_i64
+  while t < turns
+    a = a &* 3 &+ b
+    b = b ^ c
+    c = c &+ d &* 5
+    d = d ^ e
+    e = e &+ f &* 7
+    f = f ^ g
+    g = g &+ h &* 9
+    h = h ^ i
+    i = i &+ j &* 11
+    j = j ^ k
+    k = k &+ l &* 13
+    l = l ^ m
+    m = m &+ n &* 15
+    n = n ^ o
+    o = o &+ a
+    t = t &+ 1
+  end
+  x = a ^ b ^ c ^ d ^ e ^ f ^ g ^ h ^ i ^ j ^ k ^ l ^ m ^ n ^ o
+  sink.value = x
+  buffer.value
+end
+
+@[NoInline]
+def made(value : Int64) : Pointer(Int64)
+  p = Pointer(Int64).malloc(6)
+  n = 0
+  while n < 6
+    p[n] = value
+    n += 1
+  end
+  p
+end
+
+SINK = Pointer(Int64).malloc(1)
+STOP = Atomic(Int32).new(0)
+
+other = IyiThread.start do
+  while STOP.get == 0
+    GC.collect
+    n = 0
+    while n < 300
+      made(9_i64)
+      n += 1
+    end
+  end
+end
+
+lost = 0
+round = 0
+while round < 200
+  lost += 1 if leaf(made(41_i64), 2_000_000_i64, round.to_i64, SINK) != 41_i64
+  round += 1
+end
+STOP.set(1)
+other.join
+puts "#{lost} of 200 lost"

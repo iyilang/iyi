@@ -460,16 +460,16 @@ echo
 echo "== 3b. Recursive declared defs that reach each other are typed within a bound"
 # bench/fixtures/recursive_declared_cycles.iyi: ten declared defs that each call the other nine and a ladder of
 # thirty, every recursive call reached before any return. The port retypes a body whose calls read another type
-# than the one it settles at (MainVisitor#recursive_answer); a retyped def that types its callees from the
-# declared type again, not from the type their last pass settled at, takes exponential time and memory here.
+# than the one it settles at (MainVisitor#recursive_answer), in passes of the outermost def over all of them; a def
+# that is retyped from the declared type again, not from the type it settled at in the last pass, never settles.
 # The driver types the program (--expr-count: the --expr dumps of both sides follow every call into its target's
 # body, so they never end on a recursive def) and must end, with a count, within the bound. What the recursive
 # calls are typed is checked against hosted by lower_core 2c2b (lower_recursive_declared_flow).
 . "$REPO/bench/lib/bounded_run.sh"
 CYCLES_SECONDS=20
 CYCLES="$REPO_NATIVE/bench/fixtures/recursive_declared_cycles.iyi"
-# cycles_check DRIVER: 0 when DRIVER types the fixture within the bound, 1 when it runs past the bound, 2 when its
-# run could not be observed or it refused the fixture.
+# cycles_check DRIVER: 0 when DRIVER types the fixture within the bound, 1 when it runs past the bound or refuses the
+# fixture, 2 when its run could not be observed.
 cycles_check() {
   bounded_run "$CYCLES_SECONDS" "$1" "$WORK/cycles" "$CYCLES" --expr-count
   case $? in
@@ -478,8 +478,8 @@ cycles_check() {
     *) echo "the run on recursive_declared_cycles.iyi could not be observed"; return 2 ;;
   esac
   if [ "$(cat "$WORK/cycles.status")" != 0 ] || ! grep -Eqx '[1-9][0-9]*' "$WORK/cycles.out"; then
-    echo "recursive_declared_cycles.iyi refused: $(head -n 1 "$WORK/cycles.err")"
-    return 2
+    echo "decisive: recursive_declared_cycles.iyi refused: $(head -n 1 "$WORK/cycles.err")"
+    return 1
   fi
   return 0
 }
@@ -492,7 +492,7 @@ check_cycles_unbounded() {
 if cycles_check "$WORK/exercise$EXE"; then
   echo "  bench/fixtures/recursive_declared_cycles.iyi: $(cat "$WORK/cycles.out") typed nodes, within the $CYCLES_SECONDS second bound"
   # The mutant drops the type a retyped def settled at, so the enclosing frame's next pass types it from the
-  # declared type again: the same types, exponentially later.
+  # declared type again.
   prove_mutation "a def retyped inside an enclosing recursive frame starts again from its declared type" "$SEM_MAIN" \
     '          if return_fits?(settled_type, seed_contract)' \
     '          if false' -- check_cycles_unbounded || status=1
@@ -1067,21 +1067,6 @@ check_inherited_hook_diverge() {
   return 0
 }
 
-check_super_order_diverge() {
-  if ! "$IYI" build -o "$WORK_NATIVE/mut-super$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
-    echo "INVALID MUTANT: visitor driver did not build"
-    return 0
-  fi
-  local fixture="$REPO/bench/fixtures/sem_expr_super_forward_overload.iyi"
-  "$WORK/dump_hosted$EXE" "$(native_path "$fixture")" --expr > "$WORK/super-oracle.ast" 2>/dev/null || return 0
-  "$WORK/exercise$EXE" "$(native_path "$fixture")" --expr > "$WORK/super-baseline.ast" 2>/dev/null || return 0
-  cmp -s "$WORK/super-oracle.ast" "$WORK/super-baseline.ast" || return 0
-  "$WORK/mut-super$EXE" "$(native_path "$fixture")" --expr > "$WORK/super-mutant.ast" 2>/dev/null || return 0
-  grep -Fq 'target_def: choose: String' "$WORK/super-oracle.ast" || return 0
-  grep -Fq 'target_def: choose: Int32' "$WORK/super-mutant.ast" || return 0
-  cmp -s "$WORK/super-oracle.ast" "$WORK/super-mutant.ast"
-}
-
 check_ordinary_order_diverge() {
   if ! "$IYI" build -o "$WORK_NATIVE/mut-ordinary$EXE" "$REPO_NATIVE/bench/selfhost_semantic_exercise.iyi" >/dev/null 2>&1; then
     echo "INVALID MUTANT: visitor driver did not build"
@@ -1160,13 +1145,13 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The first mutant looks in the base type's metaclass and accepts scopemacro_virtual_metaclass_in_def; the second
 # finds no top-level macro and refuses the control sem_expr_virtual_metaclass_top_macro, which hosted types.
 prove_mutation "a virtual metaclass scope finds its base type's macros" "$SEM_MAIN" \
-  "        a_macro = @program.lookup_call_macro?(node)" \
+  "        a_macro = @program.lookup_call_macro?(node, imports: false)" \
   "        a_macro = lookup_type.as(VirtualMetaclassType).instance_type.base_type.as(ModuleType).metaclass.as(ModuleType).lookup_call_macro?(node)" \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a virtual metaclass scope finds no top-level macro" "$SEM_MAIN" \
-  "        a_macro = @program.lookup_call_macro?(node)" \
+  "        a_macro = @program.lookup_call_macro?(node, imports: false)" \
   "        a_macro = nil" \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1174,16 +1159,16 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A receiverless call that names no def is worded by how it is written (scopemacro_nested*_in_def): the mutant gives
 # the overload text instead.
 prove_mutation "a receiverless call that names no def is worded as an overload mismatch" "$SEM_MAIN" \
-  $'    if candidates.empty?\n      refuse_call(call_node, undefined_receiverless(' \
-  $'    if false\n      refuse_call(call_node, undefined_receiverless(' \
+  $'    if candidates.empty?\n      refuse_call(call_node, told_undefined(call_node, name, rec_type, args.size, undefined_receiverless(' \
+  $'    if false\n      refuse_call(call_node, told_undefined(call_node, name, rec_type, args.size, undefined_receiverless(' \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# The failure names the base type's metaclass, as hosted's virtual lookup reports it (scopemacro_virtual_metaclass_in_def:
-# "for User.class"); the mutant names the virtual instance type.
+# The failure names the base type's metaclass, as hosted's virtual lookup reports it (scopemacro_virtual_metaclass_args_in_def:
+# "User.own"); the mutant looks for an instance method.
 prove_mutation "a virtual metaclass's uncovered call names the virtual instance type" "$SEM_MAIN" \
-  "      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args)" \
-  "      refuse_uncovered(node, receiver, node.name, node.args)" \
+  $'\n      refuse_uncovered(node, metaclass ? lookup_base : receiver, node.name, node.args, base_matches.matches)' \
+  $'\n      refuse_uncovered(node, receiver, node.name, node.args, base_matches.matches)' \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1340,8 +1325,8 @@ prove_mutation "an impl that leaves a required method unwritten is accepted" "$S
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an impl is accepted without the impl of its trait's supertrait" "$SEM" \
-  '      missing << impl_type_label(supertrait) unless impl_implements?(target, supertrait)' \
-  '      missing << impl_type_label(supertrait) if false' \
+  '      elsif !impl_implements?(target, supertrait)' \
+  '      elsif false' \
   -- check_decl_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1399,7 +1384,7 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "instance variable lookup returns nil instead of inferred type" "$SEM_MAIN" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
-        set_type(node, ivar.type)" \
+        set_type(node, field_read(ivar))" \
   "if ivar = target_type.as(ModuleType).lookup_instance_var?(node.name)
         check_initialize_read(node, ivar, target_type)
         set_type(node, @program.nil_type)" \
@@ -1407,7 +1392,7 @@ prove_mutation "instance variable lookup returns nil instead of inferred type" "
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "class variable non-nilable initializer check is bypassed" "$SEM_MAIN" \
-  "if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\")) && !cvar.type.nilable?" \
+  "if (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\")) && !cvar.uninitialized && !cvar.type.nilable?" \
   "if false && (cvar.initializer.nil? || @program.nested_only_class_vars.includes?(\"#{cls.full_name} #{cvar.name}\"))" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1557,13 +1542,6 @@ prove_mutation "the variables a runtime type carries are taken as the program's 
   -- check_ivarinit_nilable_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "the variable an initialize parameter makes is a written declaration of the owner" "$INST" \
-  "      next if pi.virtual && !pi.explicit
-      declared << pi.name" \
-  "      declared << pi.name" \
-  -- check_ivarinit_nilable_valid_refused || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 prove_mutation "an ancestor that is a generic's instance is named without its arguments" "$INST" \
   "        label = holder_label(og.owner, holder.as(ModuleType))" \
   "        label = holder.as(ModuleType).full_name" \
@@ -1577,7 +1555,7 @@ prove_mutation "the setter sentence is worded otherwise" "$INST" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a variable only ever assigned nil is accepted" "$INST" \
-  "      raise \"instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information\"" \
+  "      raise_at_place(guess.location, \"instance variable #{name} of #{og.owner} was inferred to be Nil, but Nil alone provides no information\")" \
   "      next" \
   -- check_err_text_diverge sem_err_ivar_nil_only || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1635,14 +1613,15 @@ prove_mutation "a class's declaration over a generic module's instance is compar
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a subclass may redeclare a superclass's variable with another type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "  return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
-  "  return nil" \
+  "  if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
+  "  return nil
+  if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
   -- check_err_text_diverge sem_err_ivar_redeclared_superclass || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a subclass may not redeclare a superclass's variable with the same type" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "  return nil if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
-  "  nil" \
+  "  if existing.type.object_id == declared.object_id || existing.type.to_s == declared.to_s" \
+  "  if false" \
   -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1686,13 +1665,13 @@ prove_mutation "a subclass's declaration is a copy replacement when a superclass
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's copy is not compared with what a superclass declares" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      check_module_copies(program, og.owner) if og.owner.is_a?(NonGenericClassType)" \
   "      nil" \
   -- check_err_text_diverge sem_err_ivar_module_copy_superclass || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a module's copy is not compared with what a superclass guesses" "$REPO/src/compiler/semantic/instance_vars.iyi" \
-  "      check_module_copies(og.owner) if og.owner.is_a?(NonGenericClassType)" \
+  "      check_module_copies(program, og.owner) if og.owner.is_a?(NonGenericClassType)" \
   "      nil" \
   -- check_err_text_diverge sem_err_ivar_module_copy_guessed || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1749,15 +1728,9 @@ prove_mutation "an owner whose initializers are macro defs is not assumed to ass
   -- check_ivarinit_valid_refused || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation_all "the body of a class or module that is one inline macro site loses its expansion" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "      body = Expressions.new([body] of ASTNode)" \
-  "      nil" \
-  -- check_ivarinit_valid_refused || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 prove_mutation "recursive struct check cycle detection is bypassed" "$SEM_REC" \
-  "if target.full_name == current.full_name" \
-  "if false && target.full_name == current.full_name" \
+  "    refuse(target) if target.object_id == current.object_id" \
+  "    refuse(target) if false" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -1768,27 +1741,9 @@ prove_mutation "wrong arity is reported as a type mismatch" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "declaration overload order ignores strictness" "$SEM" \
-  '      break if DeclarationOrder.before?(a_def, l[at], self, yields)' \
-  '      break if false && DeclarationOrder.before?(a_def, l[at], self, yields)' \
+  '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
+  $'        unless DeclarationOrder.stricter?(l[at], a_def, self)\n          at += 1\n          next\n        end' \
   -- check_declaration_order_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-prove_mutation "super lookup re-ranks declaration-ordered overloads" "$SEM_MAIN" \
-  '      selected = exact_matches.first' \
-  '      selected = exact_matches.first
-      exact_matches.each do |candidate|
-        next if candidate.args.empty? || selected.args.empty?
-        candidate_restriction = candidate.args[0].restriction
-        selected_restriction = selected.args[0].restriction
-        if candidate_restriction && selected_restriction
-          candidate_type = restriction_type(candidate_restriction, rec_type)
-          selected_type = restriction_type(selected_restriction, rec_type)
-          if candidate_type && selected_type && candidate_type != selected_type && candidate_type.subtype_of?(selected_type)
-            selected = candidate
-          end
-        end
-      end' \
-  -- check_super_order_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "ordinary lookup re-ranks declaration-ordered overloads" "$SEM_MAIN" \
@@ -1835,7 +1790,7 @@ prove_mutation "macro expansion in semantic traversal is bypassed" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a macro site in a nested body forgets the locals typed before it" "$SEM_MAIN" \
-  "    @vars.keys.each { |name| names << name unless names.includes?(name) }" \
+  "    written_locals.each { |name| names << name unless names.includes?(name) }" \
   "    nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1890,6 +1845,12 @@ prove_mutation "an implementation with more required parameters than the abstrac
   -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
+prove_mutation "an instance of a generic answers any plain type" "$SEM" \
+  "    return impl_has_ancestor?(below, other_plain, Set(UInt64).new) ? 1 : 0 if other_plain" \
+  "    return 1 if other_plain" \
+  -- check_abstract_def_diverge || status=1
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+
 prove_mutation "an implementation's restriction is not compared with the abstract def's" "$SEM" \
   "    impl_term_implements(rt2, rt1)" \
   "    1" \
@@ -1929,7 +1890,7 @@ prove_mutation "a generic base's bound return type is not compared" "$SEM_ABS" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an abstract def's unresolved return type is let through" "$SEM_ABS" \
-  "      raise \"can't resolve return type #{base_node}\"" \
+  "      raise_at base_node, \"can't resolve return type #{base_node}\" if base_free.nil?" \
   "      return nil" \
   -- check_abstract_def_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2147,14 +2108,14 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # type is written (sem_err_static_array_big, _big_suffix, _fraction; the constant's, _big_const), even for an alias
 # nothing uses. sem_expr_static_array_sizes holds the sizes it takes, up to the largest Int32.
 prove_mutation "a StaticArray of a size past an Int32 is accepted" "$REPO/src/compiler/types/lookup.iyi" \
-  "      return size_not_integer(size_node.as(NumberLiteral)) unless size_node.as(NumberLiteral).value.to_i?" \
-  "      nil" \
+  "    return size_not_integer(number) unless number.value.to_i?" \
+  "    nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a StaticArray sized by a big constant is accepted" "$REPO/src/compiler/types/lookup.iyi" \
-  "          return size_not_integer(value.as(NumberLiteral)) unless value.as(NumberLiteral).value.to_i?" \
-  "          nil" \
+  "    return size_not_integer(number) unless number.value.to_i?" \
+  "    nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2173,8 +2134,8 @@ prove_mutation "a number literal written to a declared local keeps its own type"
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a number literal declared to a float type keeps its own type" "$SEM_MAIN" \
-  "        autocast = autocast_number_literal(val, decl_type)" \
-  "        autocast = nil" \
+  "        if cast = autocast_number_literal(val, decl_type)" \
+  "        if false && (cast = autocast_number_literal(val, decl_type))" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2223,8 +2184,8 @@ prove_mutation "an uninitialized local takes any later value" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a declaration's value of another type is refused without hosted's text" "$SEM_MAIN" \
-  "        return refuse(node.var, \"type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}\") if node.var.is_a?(Var)" \
-  "        nil" \
+  "          return refuse(node.var, ErrorSites.at(node.var, \"type must be #{shown_name(decl_type)}, not #{shown_name(val_type)}\", ValueHint.new(val, decl_type)))" \
+  "          nil" \
   -- check_err_text_diverge sem_err_local_value.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2285,8 +2246,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Hosted checks a value written to a declared instance variable before binding it, and names the value's type alone
 # (sem_err_local_declared_ivar).
 prove_mutation "an instance variable's refusal names the declared type joined to the value's" "$SEM_MAIN" \
-  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
-  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\")"$'\n'"          end"$'\n'"          check_initialize_assign(node, ivar_node.name, ivar, mod_type)"$'\n'"          set_type(ivar_node, ivar.type)"$'\n'"        else"$'\n'"          ivar = MetaTypeVar" \
+  "must be #{shown_name(ivar.type)}, not #{shown_name(val_type)}\""$'\n'"            return refuse(ivar_node, ErrorSites.at(ivar_node, message, ValueHint.new(node.value, ivar.type)))"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
+  "must be #{ivar.type.full_name}, not (#{ivar.type.full_name} | #{val_type.full_name})\""$'\n'"            return refuse(ivar_node, ErrorSites.at(ivar_node, message, ValueHint.new(node.value, ivar.type)))"$'\n'"          end"$'\n'"          if message = block_first_ivar_assign?(node, ivar_node, ivar, mod_type.full_name)" \
   -- check_err_text_diverge sem_err_local_declared_ivar.iyi || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2307,7 +2268,7 @@ prove_mutation "a pass thrown away leaves its writes in block parameters, storag
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a yield in a pass thrown away keeps its argument in the block's parameter" "$SEM_MAIN" \
-  "          note_settle_type(b_arg) if @own_settle_depth > 0" \
+  "          restore_blocks(pass.held_blocks)" \
   "          nil" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -2315,8 +2276,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # A yield in an instance typed with the local's earlier type is hosted's earlier instantiation: the block parameter
 # keeps its type (sem_expr_declared_block_param: (Box(Int32 | String) | Box(Int32))).
 prove_mutation "a pass thrown away takes back what a callee's yield gave a block parameter" "$SEM_MAIN" \
-  "          note_settle_type(b_arg) if @own_settle_depth > 0" \
-  "          note_settle_type(b_arg) if @settle_depth > 0" \
+  "          set_type(b_arg, new_arg_t)" \
+  "          note_settle_type(b_arg)"$'\n'"          set_type(b_arg, new_arg_t)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2375,8 +2336,8 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # given, whose flow widens: when the clone is typed again in place, the instance holds only for the entry of that block
 # (sem_expr_declared_forward: every level's call and yield are (Int32 | String), as hosted's).
 prove_mutation "a forwarding block's instance holds whatever the block its yields run reads" "$SEM_MAIN" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context) : nil, scan.types, reads)" \
-  "    BlockFlow.new(storage, walk.names, entry, delta, nil, scan.types, reads)" \
+  "    flow = BlockFlow.new(storage, walk.names, entry, delta, walk.yields ? yield_entry(outer_block, outer_context, tables) : nil, scan.types, reads)" \
+  "    flow = BlockFlow.new(storage, walk.names, entry, delta, nil, scan.types, reads)" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -2388,42 +2349,10 @@ prove_mutation "a forwarding block's instance never holds in a pass typed again"
   -- check_declared_chain_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-# The instance a pass thrown away typed with a block is reused with the writes its typing made, a return from the
-# block among them (`early` in sem_expr_declared_escape: (Int32 | String)).
-prove_mutation "a reused instance does not make again the writes a pass thrown away took back" "$SEM_MAIN" \
-  "          redo_settle_writes(writes)" \
-  "          nil" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-# A proc literal reading a declared local before the widening write is typed again with the wider type
-# (sem_expr_declared_proc: Proc((Int32 | String)), as hosted binds the captured read to the MetaVar).
-prove_mutation "a proc literal typed in a pass thrown away keeps its narrower type" "$SEM_MAIN" \
-  "      note_settle_type(node)"$'\n'"      set_type(node, TypeQueries.proc_of" \
-  "      set_type(node, TypeQueries.proc_of" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-# A literal in a literal is typed by the outer one's visitor, which journals into the same list (`nested` in
-# sem_expr_declared_proc: Proc(Proc((Bool | Int32)))).
-prove_mutation "a proc literal's body keeps its own journal" "$SEM_MAIN" \
-  "    inner.settle_undo = @settle_undo" \
-  "    inner.settle_undo = [] of SettleUndo" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
-# An instance typed without a block in a pass thrown away is kept, so its own writes stay (`in_def` in
-# sem_expr_declared_proc).
-prove_mutation "a pass thrown away takes back the writes of an instance it keeps" "$SEM_MAIN" \
-  "    @settle_undo.truncate(0, undo_mark) if block.nil? && @settle_undo.size > undo_mark" \
-  "    nil" \
-  -- check_expr_outputs_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 # sem_expr_declared_unsettled: 35 declared locals each widened by the next one's write, a pass per link of the chain;
 # the passes a list may settle in grow with the locals it declares (the typed trees equal hosted's, section 3).
 prove_mutation "a list settles in 32 passes whatever the locals it declares" "$SEM_MAIN" \
-  "    @declared_settle_limit[node] = SETTLE_PASSES + declared" \
+  "    @declared_settle_limit[node] = SETTLE_PASSES + scan.declared.size" \
   "    @declared_settle_limit[node] = SETTLE_PASSES" \
   -- check_expr_outputs_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

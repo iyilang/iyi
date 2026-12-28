@@ -252,7 +252,8 @@ stage() {
   printf "%s %s: rc=%s phase=%s peak_rss=%s MB time=%s s md5=%s\n" "$([ "$p" = s ] && echo stage || echo "proof stage")" \
     "$n" "$rc" "$phase" "$rss" "$wall" "$([ -f "$out" ] && md5_of "$out" || echo none)"
   if [ "$rc" != 0 ] || [ ! -x "$out" ]; then
-    tail -20 "$log" "$WORK/$p$n.out" 2>/dev/null
+    # Windows keeps what the measuring script itself says apart, in the .time file.
+    tail -n 20 "$log" "$log.time" "$WORK/$p$n.out" "$WORK/$p$n.probe" 2>/dev/null
     setup_fail "$([ "$p" = s ] || echo "proof ")stage $n did not build (log $log)"
   fi
   [ "$rss" != "?" ] && [ "$wall" != "?" ] ||

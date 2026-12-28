@@ -1,0 +1,23 @@
+# `&.abs` given to a block parameter of several inputs takes the first; the proc's other arguments have names of their
+# own, whatever name the file's `&.` calls have reached.
+import std/enumerable
+
+def one(x : Int32, &work : Int32 -> Int32) : Int32
+  work.call(x)
+end
+
+def two(x : Int32, y : Int32, &work : Int32, Int32 -> Int32) : Int32
+  work.call(x, y)
+end
+
+def mixed(x : Int32, y : String, z : Float64, &work : Int32, String, Float64 -> String) : String
+  work.call(x, y, z)
+end
+
+puts one(-3, &.abs)
+puts two(-4, 5, &.abs)
+puts mixed(-5, "abc", 1.5, &.to_s)
+puts two(6, 7, &.abs)
+puts two(8, 9) { |x| x }, two(8, 9) { 1 }
+puts [3, -1, 2].map(&.abs)
+puts [two(-1, 2, &.abs), mixed(1, "x", 2.0) { |_, y| y }.size].sum

@@ -110,9 +110,9 @@ echo "  built .build/iyi-stage1-tests$EXE"
 
 echo '== 4. Port identity'
 rc=0
-run_port test --cached test/ > "$WORK/refusal.out" 2>&1 || rc=$?
+run_port migrate test > "$WORK/refusal.out" 2>&1 || rc=$?
 cat "$WORK/refusal.out"
-[ "$rc" -eq 1 ] && grep -Fq 'the self-hosted compiler does not run `test --cached` yet' "$WORK/refusal.out" || fail 'stage-one identity'
+[ "$rc" -eq 1 ] && grep -Fq '`iyi migrate` was removed in 0.23.0, ' "$WORK/refusal.out" || fail 'stage-one identity'
 
 echo '== 5. Port run'
 if ! run_port test test/ > "$WORK/port.out" 2> "$WORK/port.err"; then
@@ -124,11 +124,14 @@ cmp -s "$WORK/hosted.out" "$WORK/port.out" && [ ! -s "$WORK/port.err" ] || fail 
 
 echo '== 6. Every named case'
 while IFS= read -r file; do
+  counted=()
+  # `iyi test` gives a test of allocations the build that counts them.
+  grep -q '^import std/budget' "$file" && counted=(-Diyi_count_allocs)
   for compiler in hosted port; do
     if [ "$compiler" = hosted ]; then
-      run_hosted build "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
+      run_hosted build ${counted[@]+"${counted[@]}"} "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
     else
-      run_port build "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
+      run_port build ${counted[@]+"${counted[@]}"} "$file" -o "$WORK/$compiler$EXE" > "$WORK/$compiler.build" 2>&1
     fi
     rc=$?
     if [ "$rc" -ne 0 ]; then cat "$WORK/$compiler.build"; fail "$compiler could not build $file"; fi

@@ -1,0 +1,11 @@
+# A claim here would not be proven, and the refusal says so.
+NAMES = ["a"]
+
+def add : Nil
+  NAMES << "b"
+  nil
+end
+
+group do |g|
+  g.spawn(unit: :new) { add }
+end

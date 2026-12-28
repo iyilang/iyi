@@ -1,0 +1,450 @@
+# A name is a local of its scope from its first assignment in the text on, whatever branch that stands in: a block or a proc in a later
+# branch writes that one. One that stands in the text before has a local of its own. What it holds is what was written last.
+
+def once(&) : Nil
+  yield 1
+end
+
+def held(&block : ->) : Nil
+  block.call
+end
+
+macro set(x, v)
+  {{x}} = {{v}}
+end
+
+macro hidden
+  kept = "macro"
+end
+
+def tasks(k : Int32) : Nil
+  if k == 1
+    t = 1
+  else
+    group do |g|
+      t = "task"
+      g.spawn { puts t }
+    end
+  end
+  puts t.inspect
+end
+
+def built(k : Int32) : Nil
+  if k == 1
+    n = "none"
+  else
+    s = String.build { |io| n = 5; io << "x" }
+    puts s
+  end
+  puts n.inspect
+end
+
+def macros(k : Int32) : Nil
+  if k == 1
+    m = 1
+    kept = 2
+  else
+    once { |e| set m, "in" }
+    once { |e| hidden }
+  end
+  puts m.inspect, kept.inspect
+end
+
+def early(k : Int32) : Nil
+  if k == 1
+    e = 1
+    puts e
+    return
+  end
+  once { |i| e = "late" }
+  puts e.inspect
+end
+
+def early3(k : Int32) : Nil
+  if k == 2
+    puts "then"
+  else
+    e = 1
+    puts e
+    return
+  end
+  once { |i| e = "late" }
+  puts e.inspect
+end
+
+# Both branches end: only the text behind them knows the name.
+def ended(k : Int32) : Nil
+  if k < 3
+    if k == 1
+      puts "one"
+      return
+    else
+      e = 1
+      puts e
+      return
+    end
+  end
+  once { |i| e = "late" }
+  puts e.inspect
+end
+
+def ended2(k : Int32) : Nil
+  if k < 3
+    unless k == 1
+      once { |i| first = "two"; puts first }
+      return
+    else
+      e = 1
+      puts e
+      return
+    end
+  end
+  once { |i| e = "late" }
+  puts e.inspect
+end
+
+def early2(k : Int32) : Nil
+  unless k == 1
+    once { |i| first = 1; puts first }
+  else
+    e = 1
+    puts e
+    return
+  end
+  once { |i| e = "late" }
+  puts e.inspect
+end
+
+def nested(k : Int32) : Nil
+  if k == 1
+    a = 1
+  elsif k == 2
+    b = 2
+    once { |i| a = "two"; once { |j| b = "deep" } }
+  else
+    held { a = 'c'; once { |j| b = 2.5 } }
+  end
+  puts a.inspect, b.inspect
+end
+
+def turns(l : Array(String)) : Nil
+  i = 0
+  while i < 4
+    i += 1
+    if i == 1
+      c = 1
+    elsif i == 3
+      l.each { |s| c = s }
+      puts c.inspect
+    else
+      puts i
+      l.each { |s| c = s if i == 4 }
+      puts c.inspect
+    end
+    next if i == 2
+    puts c.inspect
+  end
+  puts c.inspect
+end
+
+def inner(l : Array(String)) : Nil
+  l.each do |s|
+    if s == "a"
+      d = 1
+    else
+      once { |i| d = s }
+    end
+    puts d.inspect
+    if s == "b"
+      once { |i| own = 1; puts own }
+    else
+      own = "x"
+    end
+    puts own.inspect
+  end
+end
+
+def later(k : Int32) : Nil
+  if k == 1
+    once { |i| z = 1; puts z }
+  else
+    z = "z"
+  end
+  puts z.inspect
+end
+
+def loops(k : Int32) : Nil
+  j = 0
+  until j == 2
+    j += 1
+    if k == 1
+      q = j
+      break
+    end
+    once { |i| q = "q" }
+  end
+  once { |i| q = 1.5 if k == 3 }
+  puts q.inspect
+end
+
+def cleanup(k : Int32) : Nil
+  if k == 1
+    r = 1
+  else
+    defer once { |i| r = "r"; puts r.inspect }
+    puts "body"
+  end
+  puts r.inspect
+end
+
+def swaps(k : Int32) : Nil
+  if k == 1
+    u = 1
+  else
+    p1 = -> { u = "one"; nil }
+    p2 = -> { puts u.inspect }
+    p2.call
+    p1.call
+    p2.call
+    u = 2.5
+    p2.call
+  end
+  puts u.inspect
+end
+
+def own(k : Int32) : Nil
+  unless k == 1
+    once { |i| c = 1; puts c }
+  else
+    c = "x"
+  end
+  puts c.inspect
+end
+
+def own2(k : Int32) : Nil
+  unless k == 1
+    held { c = 1; puts c }
+  else
+    c = "x"
+  end
+  puts c.inspect
+end
+
+def own3(k : Int32) : Nil
+  unless k == 1
+    p = -> { c = 1; puts c }
+    p.call
+  else
+    c = "x"
+  end
+  puts c.inspect
+end
+
+def same(k : Int32) : Nil
+  unless k == 1
+    c = "x"
+  else
+    once { |i| c = 1 }
+  end
+  puts c.inspect
+end
+
+def same2(k : Int32) : Nil
+  unless k == 1
+    c = "x"
+  else
+    held { c = 1 }
+  end
+  puts c.inspect
+end
+
+def same3(k : Int32) : Nil
+  unless k == 1
+    c = "x"
+  else
+    p = -> { c = 1; nil }
+    p.call
+  end
+  puts c.inspect
+end
+
+def dead(k : Int32) : Nil
+  if false
+    c = 1
+    d = 2
+  else
+    once { |i| c = "dead" }
+    held { d = "kept" }
+  end
+  puts c.inspect, d.inspect
+end
+
+def ruled(x : Int32?) : Nil
+  if x.nil?
+    c = x
+    d = 'd'
+  elsif x > 1
+    once { |i| c = "s"; d = x }
+  end
+  puts c.inspect, d.inspect
+end
+
+def outs(k : Int32) : Nil
+  while true
+    if k == 1
+      w = 1
+      break
+    end
+    once { |i| w = "w" }
+    break
+  end
+  puts w.inspect
+end
+
+def turns2(l : Array(String)) : Nil
+  i = 0
+  while i < 4
+    i += 1
+    if i == 1
+      c = 1
+    else
+      l.each { |s| c = s if i == 3 }
+      puts c.inspect
+    end
+  end
+  puts c.inspect
+end
+
+def later2(l : Array(String)) : Nil
+  i = 0
+  while i < 3
+    i += 1
+    l.each { |s| b = s }
+    if i == 1
+      l.each { |s| b = "own" }
+    else
+      b = i
+    end
+    if i == 2
+      l.each { |s| b = "outer" }
+    end
+    puts b.inspect if i > 1
+  end
+end
+
+def left(k : Int32) : Nil
+  j = 0
+  while true
+    j += 1
+    if j == k
+      f = j
+      next
+    end
+    break
+  end
+  once { |i| f = "f" }
+  puts f.inspect
+end
+
+def widened(k : Int32) : Nil
+  if k == 1
+    g = 1
+  else
+    j = 0
+    h = nil
+    while j < 2
+      j += 1
+      once { |i| g = h; h = j }
+    end
+  end
+  puts g.inspect
+end
+
+# The loop stands in the branch behind the one that set the name.
+def behind(k : Int32) : Nil
+  if k == 1
+    e = 1
+  else
+    i = 0
+    while i < 2
+      i += 1
+    end
+    once { |q| e = "late" }
+  end
+  puts e.inspect
+end
+
+macro told(k, v)
+  once { |i| {{v}} = 1 }
+end
+
+def written(k : Int32) : Nil
+  unless k == 1
+    told k, o
+  else
+    o = "o"
+  end
+  puts o.inspect
+end
+
+def forms(k : Int32) : Nil
+  if k == 1
+    x = "a"
+  elsif k == 2
+    held { x = "b" }
+  elsif k == 3
+    p = -> { x = 3; nil }
+    p.call
+  else
+    once { |e| once { |g| x = 4.5 } }
+  end
+  puts x.nil?, x.is_a?(String), x.inspect
+  case k
+  when 1 then y = 1
+  when 2 then once { |e| y = 2 }
+  else        once { |e| y = "s" }
+  end
+  puts y.inspect
+  k == 1 ? (w = 1) : once { |e| w = 2 }
+  puts w.inspect
+  (k == 1 && (v = 1)) || once { |e| v = 2 }
+  puts v.inspect
+end
+
+[1, 2].each { |k| tasks(k) }
+[1, 2].each { |k| built(k) }
+[1, 2].each { |k| macros(k) }
+[1, 2].each { |k| early(k) }
+[1, 2, 3].each { |k| nested(k) }
+turns(["a", "b"])
+turns([] of String)
+inner(["a", "b", "c"])
+[1, 2].each { |k| later(k) }
+[1, 2, 3].each { |k| loops(k) }
+[1, 2].each { |k| cleanup(k) }
+[1, 2].each { |k| swaps(k) }
+[1, 2].each { |k| own k }
+[1, 2].each { |k| own2 k }
+[1, 2].each { |k| own3 k }
+[1, 2].each { |k| same k }
+[1, 2].each { |k| same2 k }
+[1, 2].each { |k| same3 k }
+dead 1
+ruled nil
+ruled 1
+ruled 2
+outs 1
+outs 2
+turns2 ["a", "b"]
+turns2 [] of String
+later2 ["a"]
+later2 [] of String
+[1, 2, 3, 4].each { |k| forms(k) }
+[1, 2].each { |k| left(k) }
+[1, 2].each { |k| widened(k) }
+[1, 2].each { |k| written(k) }
+[1, 2].each { |k| early2(k) }
+[1, 2].each { |k| early3(k) }
+[1, 2, 3].each { |k| ended(k) }
+[1, 2, 3].each { |k| ended2(k) }
+[1, 2].each { |k| behind(k) }

@@ -1,0 +1,17 @@
+module test/language/free_unbounded_test
+
+struct Unmarked
+  def value : Int32
+    11
+  end
+end
+
+def f(x : T) : T forall T
+  x
+end
+
+test "leaves an unbounded forall alone" do
+  assert_eq 7, f(7)
+  assert_eq "x", f("x")
+  assert_eq 11, f(Unmarked.new).value
+end

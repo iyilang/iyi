@@ -1,0 +1,18 @@
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+
+def named(f : Proc(Box, Int32)) : Int32
+  1
+end
+
+def written(f : Box -> Int32) : Int32
+  2
+end
+
+def pair(f : Tuple(Box, Int32)) : Int32
+  3
+end
+
+puts named(->(b : Box(Int32)) { 1 }) + written(->(b : Box(Int32)) { 1 }) + pair({Box.new(1), 2})

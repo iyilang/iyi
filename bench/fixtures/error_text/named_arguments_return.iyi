@@ -1,0 +1,6 @@
+# A def that takes named arguments by `**` is told by its own name, not by the one it is expanded under.
+def double(**written) : String
+  1
+end
+
+double(a: 1)

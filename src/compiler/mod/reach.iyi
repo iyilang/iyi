@@ -36,6 +36,11 @@ pub class ModReach
     ModReach.new([] of String, [] of String, [] of String, [] of String)
   end
 
+  # What *self* reaches that *other* does not.
+  def -(other : ModReach) : ModReach
+    ModReach.new(@std - other.std, @prelude - other.prelude, @links - other.links, @c - other.c)
+  end
+
   def empty? : Bool
     @std.empty? && @prelude.empty? && @links.empty? && @c.empty?
   end

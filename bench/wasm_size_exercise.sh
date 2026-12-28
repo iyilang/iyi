@@ -72,8 +72,6 @@ build size --release -O z
 check_release "$WORK/size"
 build plain
 check_debug "$WORK/plain"
-build debug --release -d
-check_debug "$WORK/debug"
 build no-debug --release --no-debug
 check_release "$WORK/no-debug"
 
@@ -95,11 +93,11 @@ if check_release "$WORK/release" > "$WORK/broken.log" 2>&1; then
   echo 'size gate accepted a release built without --strip-debug' >&2
   exit 1
 fi
-if ! grep -q 'size regression:' "$WORK/broken.log"; then
-  echo 'unstripped mutation failed for a reason other than the size budget' >&2
+if ! grep -Eq 'size regression:|unexpected DWARF section' "$WORK/broken.log"; then
+  echo 'unstripped mutation failed for a reason other than its DWARF' >&2
   exit 1
 fi
 check_debug "$WORK/release"
 mv "$WORK/release.good" "$WORK/release"
 check_release "$WORK/release"
-echo 'size gate: missing --strip-debug exceeded the budget as expected'
+echo 'size gate: a release linked without --strip-debug is caught'

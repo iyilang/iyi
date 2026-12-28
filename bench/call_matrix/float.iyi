@@ -1,0 +1,208 @@
+# Calls of the standard library: float. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/int
+import std/float
+import std/number
+import std/number_format
+import std/text
+import std/traits::{Comparable, Num}
+import std/math
+import std/steppable
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Float#!=
+say(2.5_f32 != -3.75)
+say(2.5_f32 != "a")
+
+# Float#%
+say(1234567.891 % 2)
+say((-2.75) % 1.25)
+
+# Float#**
+say(2.5_f32 ** 2)
+say(2.5_f32 ** 1)
+
+# Float#*
+say(2.5_f32 * 1.5_f32)
+say(1234567.891 * 2)
+
+# Float#+
+say(+2.5_f32)
+say(+(-2.75))
+
+# Float#+
+say(2.5_f32 + 3_i64)
+say(2.5_f32 + 1.5_f32)
+
+# Float#-
+say(-2.5_f32)
+say(-(-2.75))
+
+# Float#-
+say(-2.75 - 1.5_f32)
+say(1234567.891 - 0.5)
+
+# Float#
+say((-2.75) // 12_i64)
+say((-2.75) // 1_i64)
+
+# Float#
+say(2.5_f32 / -3.75)
+say(1234567.891 / 1.25_f32)
+
+# Float#<
+say(2.5_f32 < -3.75)
+say(2.5_f32 < 1.25)
+
+# Float#<=
+say(2.5_f32 <= -3.75)
+say(2.5_f32 <= 1.25_f32)
+
+# Float#<=>
+say(1234567.891 <=> -3.75)
+say(2.5_f32 <=> 1.25_f32)
+
+# Float#==
+say(2.5_f32 == -3.75)
+say(2.5_f32 == 1.25_f32)
+
+# Float#===
+say(2.5_f32 === "a")
+say(2.5_f32 === 1)
+
+# Float#>
+say((-2.75) > -3.75)
+say((-2.75) > 1.25)
+
+# Float#>=
+say(1234567.891 >= -3.75)
+say(2.5_f32 >= 1.25_f32)
+
+# Float#abs
+say(2.5_f32.abs)
+say(1234567.891.abs)
+
+# Float#abs2
+say(2.5_f32.abs2)
+say(1234567.891.abs2)
+
+# Float#add
+say(2.5_f32.add(other: 2.5_f32))
+say((-2.75).add(-3.75))
+
+# Float#between?
+say(2.5_f32.between?(min: 2.5_f32, max: 2.5_f32))
+say(1234567.891.between?(-3.75, -3.75))
+
+# Float#ceil
+say(2.5_f32.ceil)
+say(1234567.891.ceil)
+
+# Float#clamp
+say(1234567.891.clamp(range: 1..2))
+say(1234567.891.clamp(1..2))
+
+# Float#clamp
+say(2.5_f32.clamp(min: 2.5_f32, max: 2.5_f32))
+say((-2.75).clamp(-3.75, -3.75))
+
+# Float#divmod
+say((-2.75).divmod(number: 1))
+say((-2.75).divmod(1))
+
+# Float#fdiv
+say((-2.75).fdiv(other: 2.5))
+say(1234567.891.fdiv(-3.75))
+
+# Float#finite?
+say(2.5_f32.finite?)
+say((-2.75).finite?)
+
+# Float#floor
+say(2.5_f32.floor)
+say((-2.75).floor)
+
+# Float#format
+say(2.5_f32.format(decimal_places: 3, group: 3))
+say((-2.75).format(decimal_places: 3, group: 3))
+
+# Float#humanize
+say(2.5_f32.humanize(precision: 3))
+say((-2.75).humanize(precision: 3))
+
+# Float#in?
+say(2.5_f32.in?(3, 1, 2))
+say((-2.75).in?(3, 1))
+
+# Float#infinite?
+say(2.5_f32.infinite?)
+say((-2.75).infinite?)
+
+# Float#inspect
+say(2.5_f32.inspect)
+say(1234567.891.inspect)
+
+# Float#mul
+say(2.5_f32.mul(other: 2.5_f32))
+say(1234567.891.mul(-3.75))
+
+# Float#nan?
+say(1234567.891.nan?)
+say((-2.75).nan?)
+
+# Float#negative?
+say(2.5_f32.negative?)
+say((-2.75).negative?)
+
+# Float#positive?
+say(2.5_f32.positive?)
+say(1234567.891.positive?)
+
+# Float#remainder
+say(2.5_f32.remainder(other: 2.5_f32))
+say(1234567.891.remainder(-3.75))
+
+# Float#round
+say(2.5_f32.round)
+say((-2.75).round)
+
+# Float#round
+say(1234567.891.round(digits: 2))
+say(2.5_f32.round(2))
+
+# Float#sign
+say(2.5_f32.sign)
+say(1234567.891.sign)
+
+# Float#to_f
+say(2.5_f32.to_f)
+say(1234567.891.to_f)
+
+# Float#to_f32
+say(1234567.891.to_f32)
+say((-2.75).to_f32)
+
+# Float#to_f64
+say(2.5_f32.to_f64)
+say(1234567.891.to_f64)
+
+# Float#to_s
+say(2.5_f32.to_s)
+say((-2.75).to_s)
+
+# Float#trunc
+say(2.5_f32.trunc)
+say(1234567.891.trunc)
+
+# Float#zero?
+say(2.5_f32.zero?)
+say((-2.75).zero?)

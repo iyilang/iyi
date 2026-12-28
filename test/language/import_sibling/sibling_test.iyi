@@ -1,0 +1,8 @@
+module test/language/import_sibling/sibling_test
+
+import lib/tuple
+import lib/pair::{pair}
+
+test "does not let a sibling module namespace hide a prelude type" do
+  assert_eq({1, 2}, pair)
+end

@@ -1,0 +1,396 @@
+module compiler/native/wasm/relocatable
+
+# The object file of a program for a linker that is not ours: wasi-sdk's clang and wasm-ld, which put it together with
+# wasi-libc and C of the program's own. The format is LLVM's (tool-conventions, Linking.md, version 2): a wasm module
+# whose imports are the memory, the stack pointer, the table and what it does not define, with the symbols in a section
+# `linking` and what the linker is to fill in in `reloc.CODE` and `reloc.DATA`.
+#
+# Every function and every global is there, for a linker to leave out what nothing reaches. The fields a relocation
+# names hold what they would in a module of this object alone, as the ones LLVM writes do: linkers compare them.
+
+import compiler/native/emit::{to_bytes}
+import compiler/native/obj/object::{Reloc, Section}
+import compiler/native/wasm/debug::{WasmDebug}
+import compiler/native/wasm/leb::{sleb, uleb_i}
+import compiler/native/wasm/module::{wasm_name, wasm_section, i32_const_expr}
+import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSymbolKind, WasmReloc, WasmRelocKind, WasmSegment}
+import compiler/native/wasm/symbols::{WasmTogether, align_address, append_range, put_address, put_wasm_locals}
+import std/slice::{Bytes}
+
+class WasmSymbolFlag
+  LOCAL         =  2
+  UNDEFINED     = 16
+  EXPORTED      = 32
+  EXPLICIT_NAME = 64
+end
+
+# One object file of all of *objects*. A name one of them defines and another asks for is one symbol in it.
+pub def wasm_relocatable(objects : Array(WasmObject)) : Bytes
+  WasmObjectWriter.new(objects).write
+end
+
+# An unsigned integer below 2^32 in the five bytes a linker can put any other in.
+def put_wide_uleb(dst : Array(UInt8), value : Int64) : Nil
+  k = 0
+  while k < 5
+    b = ((value >> (k * 7)) & 127_i64).to_u8
+    dst << (k < 4 ? b | 128_u8 : b)
+    k = k + 1
+  end
+  nil
+end
+
+class WasmObjectWriter
+  @all : WasmTogether
+  # Whether a relocation names the symbol that stands for each name: one nothing asks for is not asked of the linker.
+  @named : Array(Bool)
+  # For each symbol that stands for its name: its place in the symbol table, and where nothing defines its function the
+  # index of the import.
+  @place : Array(Int32)
+  @import_index : Array(Int32)
+  @imports : Array(Int32) = [] of Int32
+  # The functions whose address is taken, by their index, and the place of each in the table.
+  @table : Array(Int32) = [] of Int32
+  @slots : Hash(Int32, Int32) = Hash(Int32, Int32).new
+  @address : Array(Int64) = [] of Int64
+  @symbol_count : Int32 = 0
+  @calls_table : Bool = false
+  @moves_stack : Bool = false
+  @sections : Int32 = 0
+  @dst : Array(UInt8)
+
+  def initialize(objects : Array(WasmObject))
+    @all = WasmTogether.new(objects)
+    raise "BUG: #{@all.clashes.join("; ")}" unless @all.clashes.empty?
+    @named = Array(Bool).new(@all.symbols.size, false)
+    @place = Array(Int32).new(@all.symbols.size, -1)
+    @import_index = Array(Int32).new(@all.symbols.size, -1)
+    @dst = [0_u8, 97_u8, 115_u8, 109_u8, 1_u8, 0_u8, 0_u8, 0_u8]
+  end
+
+  def section(id : UInt8, content : Array(UInt8)) : Int32
+    wasm_section(@dst, id, content)
+    @sections = @sections + 1
+    @sections - 1
+  end
+
+  # The symbol a relocation of one object names, by the one that stands for it.
+  def target(object : Int32, r : WasmReloc) : Int32
+    @all.stands_for[@all.symbol(object, r.symbol)]
+  end
+
+  def function_index(symbol : Int32) : Int32
+    f = @all.function(symbol)
+    f < 0 ? @import_index[symbol] : @imports.size + f
+  end
+
+  # Notes what the relocations of one function or segment ask for.
+  def note(object : Int32, relocs : Array(WasmReloc)) : Nil
+    relocs.each do |r|
+      if r.kind == WasmRelocKind::TypeIndexLeb
+        @calls_table = true
+      else
+        @named[target(object, r)] = true
+        @moves_stack = true if r.kind == WasmRelocKind::GlobalIndexLeb
+      end
+    end
+    nil
+  end
+
+  def note_address(object : Int32, relocs : Array(WasmReloc)) : Nil
+    relocs.each do |r|
+      next unless r.kind == WasmRelocKind::TableIndexSleb || r.kind == WasmRelocKind::TableIndexI32
+      index = function_index(target(object, r))
+      next if @slots.has_key?(index)
+      @table << index
+      @slots[index] = @table.size # the first place stays empty: it is the null function pointer
+    end
+    nil
+  end
+
+  # What a field holds in a module of this object alone; an address nothing here defines is 0.
+  def value_of(object : Int32, r : WasmReloc) : Int64
+    return @all.object_type(object, r.symbol).to_i64 if r.kind == WasmRelocKind::TypeIndexLeb
+    symbol = target(object, r)
+    case r.kind
+    when WasmRelocKind::GlobalIndexLeb
+      0_i64
+    when WasmRelocKind::FunctionIndexLeb
+      function_index(symbol).to_i64
+    when WasmRelocKind::TableIndexSleb, WasmRelocKind::TableIndexI32
+      @slots[function_index(symbol)].to_i64
+    else
+      g = @all.segment(symbol)
+      g < 0 ? 0_i64 : (@address[g] + @all.symbols[symbol].offset + r.addend) & 4294967295_i64
+    end
+  end
+
+  # One entry of a relocation section: the field is at *at* in its section.
+  def put_reloc(dst : Array(UInt8), object : Int32, r : WasmReloc, at : Int32) : Nil
+    uleb_i(dst, r.kind.value)
+    uleb_i(dst, at)
+    if r.kind == WasmRelocKind::TypeIndexLeb
+      uleb_i(dst, @all.object_type(object, r.symbol))
+      return
+    end
+    uleb_i(dst, @place[target(object, r)])
+    if r.kind == WasmRelocKind::MemoryAddrLeb || r.kind == WasmRelocKind::MemoryAddrSleb || r.kind == WasmRelocKind::MemoryAddrI32
+      sleb(dst, r.addend)
+    end
+    nil
+  end
+
+  # The same in a section of the debug information: the address of a function's body (8), or a place in another of those
+  # sections (9), whose symbols stand from *first* on.
+  def put_debug_reloc(dst : Array(UInt8), debug : WasmDebug, r : Reloc, first : Int32) : Nil
+    table = debug.section_named(r.symbol)
+    uleb_i(dst, table < 0 ? 8 : 9)
+    uleb_i(dst, r.offset.to_i32)
+    uleb_i(dst, table < 0 ? @place[@all.symbol_number(debug.functions[r.symbol])] : first + table)
+    sleb(dst, r.addend)
+    nil
+  end
+
+  def write : Bytes
+    @all.functions.each_with_index { |f, k| note(@all.function_object[k], f.relocs) }
+    @all.segments.each_with_index { |s, k| note(@all.segment_object[k], s.relocs) }
+    @all.symbols.each_with_index do |s, k|
+      next unless @named[k] && s.kind == WasmSymbolKind::Function && !s.defined?
+      @import_index[k] = @imports.size
+      @imports << k
+    end
+    @all.functions.each_with_index { |f, k| note_address(@all.function_object[k], f.relocs) }
+    @all.segments.each_with_index { |s, k| note_address(@all.segment_object[k], s.relocs) }
+    memory = 0_i64
+    @all.segments.each do |s|
+      memory = align_address(memory, s.align.to_i64)
+      @address << memory
+      memory = memory + s.size
+    end
+    symbols = symbol_table
+
+    imports = import_section(memory)
+    declared = [] of UInt8
+    uleb_i(declared, @all.functions.size)
+    code = [] of UInt8
+    uleb_i(code, @all.functions.size)
+    code_relocs = [] of UInt8
+    code_reloc_count = 0
+    head = [] of UInt8
+    debug = WasmDebug.new(@all)
+    @all.functions.each_with_index do |f, k|
+      object = @all.function_object[k]
+      uleb_i(declared, @all.object_type(object, @all.symbol_of(k).type))
+      head.clear
+      put_wasm_locals(head, f.locals)
+      uleb_i(code, head.size + f.code.size)
+      code.concat(head)
+      start = code.size
+      debug.add(k, (start - head.size).to_i64, head.size + f.code.size, f.lines.map { |line| head.size + line.offset })
+      at = 0
+      f.relocs.each do |r|
+        append_range(code, f.code, at, r.offset)
+        put_reloc(code_relocs, object, r, start + r.offset)
+        value = value_of(object, r)
+        # A signed field holds an address of the upper half as the negative number its bits are.
+        if r.kind == WasmRelocKind::MemoryAddrSleb && value >= 2147483648_i64
+          value = value - 4294967296_i64
+        end
+        put_wide_uleb(code, value)
+        at = r.offset + 5
+      end
+      append_range(code, f.code, at, f.code.size)
+      code_reloc_count = code_reloc_count + f.relocs.size
+    end
+
+    section(1_u8, @all.type_section)
+    section(2_u8, imports)
+    section(3_u8, declared)
+    exports = export_section
+    section(7_u8, exports) unless exports.empty?
+    unless @table.empty?
+      elements = [1_u8, 0_u8]
+      elements.concat(i32_const_expr(1))
+      uleb_i(elements, @table.size)
+      @table.each { |index| uleb_i(elements, index) }
+      section(9_u8, elements)
+    end
+    code_section = section(10_u8, code)
+    data_relocs = [] of UInt8
+    data_section = @all.segments.empty? ? -1 : section(11_u8, data(data_relocs))
+    data_reloc_count = 0
+    @all.segments.each { |s| data_reloc_count = data_reloc_count + s.relocs.size }
+
+    # Each section of the debug information is a symbol too: the others name places in it.
+    tables = debug.functions.empty? ? [] of Section : debug.sections
+    first_table = @symbol_count
+    tables.each do |s|
+      symbols << 3_u8
+      uleb_i(symbols, WasmSymbolFlag::LOCAL)
+      uleb_i(symbols, section(0_u8, debug.content(s)))
+      @symbol_count = @symbol_count + 1
+    end
+    table = [] of UInt8
+    uleb_i(table, @symbol_count)
+    table.concat(symbols)
+    linking = [] of UInt8
+    wasm_name(linking, "linking")
+    linking << 2_u8
+    wasm_section(linking, 8_u8, table)
+    wasm_section(linking, 5_u8, segment_table) unless @all.segments.empty?
+    section(0_u8, linking)
+    reloc_section("reloc.CODE", code_section, code_reloc_count, code_relocs)
+    reloc_section("reloc.DATA", data_section, data_reloc_count, data_relocs)
+    tables.each_with_index do |s, k|
+      entries = [] of UInt8
+      s.relocs.each { |r| put_debug_reloc(entries, debug, r, first_table) }
+      reloc_section("reloc.#{s.name}", code_section + (data_section < 0 ? 1 : 2) + k, s.relocs.size, entries)
+    end
+    features = @all.feature_section
+    section(0_u8, features) unless features.empty?
+    to_bytes(@dst)
+  end
+
+  def reloc_section(name : String, of : Int32, count : Int32, entries : Array(UInt8)) : Nil
+    return if count == 0
+    content = [] of UInt8
+    wasm_name(content, name)
+    uleb_i(content, of)
+    uleb_i(content, count)
+    content.concat(entries)
+    section(0_u8, content)
+    nil
+  end
+
+  def import_section(memory : Int64) : Array(UInt8)
+    dst = [] of UInt8
+    uses_table = @calls_table || !@table.empty?
+    uleb_i(dst, 1 + (@moves_stack ? 1 : 0) + @imports.size + (uses_table ? 1 : 0))
+    wasm_name(dst, "env")
+    wasm_name(dst, "__linear_memory")
+    dst << 2_u8
+    dst << 0_u8
+    uleb_i(dst, ((memory + 65535_i64) // 65536_i64).to_i32)
+    if @moves_stack
+      wasm_name(dst, "env")
+      wasm_name(dst, "__stack_pointer")
+      dst << 3_u8
+      dst << 127_u8
+      dst << 1_u8
+    end
+    @imports.each do |k|
+      s = @all.symbols[k]
+      host = s.import_module
+      wasm_name(dst, host || "env")
+      wasm_name(dst, host ? s.import_name || s.name : s.name)
+      dst << 0_u8
+      uleb_i(dst, @all.object_type(@all.symbol_object[k], s.type))
+    end
+    if uses_table
+      wasm_name(dst, "env")
+      wasm_name(dst, "__indirect_function_table")
+      dst << 1_u8
+      dst << 112_u8
+      dst << 0_u8
+      uleb_i(dst, @table.size + 1)
+    end
+    dst
+  end
+
+  # The functions the finished module exports whatever reaches them; empty for none.
+  def export_section : Array(UInt8)
+    dst = [] of UInt8
+    count = 0
+    @all.symbols.each_with_index do |s, k|
+      name = s.export_name
+      next if name.nil? || @all.function(k) < 0
+      count = count + 1
+      wasm_name(dst, name)
+      dst << 0_u8
+      uleb_i(dst, @imports.size + @all.function(k))
+    end
+    return dst if count == 0
+    section = [] of UInt8
+    uleb_i(section, count)
+    section.concat(dst)
+    section
+  end
+
+  # The bytes of every segment, those that are all zero too: which are is said by their names.
+  def data(relocs : Array(UInt8)) : Array(UInt8)
+    dst = [] of UInt8
+    uleb_i(dst, @all.segments.size)
+    @all.segments.each_with_index do |s, g|
+      dst << 0_u8
+      dst.concat(i32_const_expr(@address[g].to_i32))
+      uleb_i(dst, s.size.to_i32)
+      start = dst.size
+      dst.concat(s.bytes)
+      while dst.size < start + s.size.to_i32
+        dst << 0_u8
+      end
+      s.relocs.each do |r|
+        put_reloc(relocs, @all.segment_object[g], r, start + r.offset)
+        put_address(dst, start + r.offset, value_of(@all.segment_object[g], r))
+      end
+    end
+    dst
+  end
+
+  def segment_table : Array(UInt8)
+    dst = [] of UInt8
+    uleb_i(dst, @all.segments.size)
+    @all.segments.each do |s|
+      wasm_name(dst, s.name)
+      power = 0
+      while (1 << power) < s.align
+        power = power + 1
+      end
+      uleb_i(dst, power)
+      dst << 0_u8
+    end
+    dst
+  end
+
+  # The symbols, without their count: every definition, and of the others those a relocation names.
+  def symbol_table : Array(UInt8)
+    dst = [] of UInt8
+    @all.symbols.each_with_index do |s, k|
+      next unless @all.stands_for[k] == k && (s.defined? || @named[k])
+      @place[k] = @symbol_count
+      @symbol_count = @symbol_count + 1
+      put_symbol(dst, k, s)
+    end
+    dst
+  end
+
+  def put_symbol(dst : Array(UInt8), k : Int32, s : WasmSymbol) : Nil
+    flags = s.local ? WasmSymbolFlag::LOCAL : 0
+    flags = flags | WasmSymbolFlag::UNDEFINED unless s.defined?
+    case s.kind
+    when WasmSymbolKind::Function
+      explicit = !s.defined? && !s.import_module.nil?
+      flags = flags | WasmSymbolFlag::EXPLICIT_NAME if explicit
+      flags = flags | WasmSymbolFlag::EXPORTED if s.defined? && s.export_name
+      dst << 0_u8
+      uleb_i(dst, flags)
+      uleb_i(dst, function_index(k))
+      wasm_name(dst, s.name) if s.defined? || explicit
+    when WasmSymbolKind::Data
+      dst << 1_u8
+      uleb_i(dst, flags)
+      wasm_name(dst, s.name)
+      if s.defined?
+        uleb_i(dst, @all.segment(k))
+        uleb_i(dst, s.offset.to_i32)
+        uleb_i(dst, s.size.to_i32)
+      end
+    else
+      # The stack pointer, by the name it is imported under.
+      dst << 2_u8
+      uleb_i(dst, flags)
+      dst << 0_u8
+    end
+    nil
+  end
+end

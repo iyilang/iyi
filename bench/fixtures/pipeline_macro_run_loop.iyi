@@ -1,5 +1,4 @@
-# One evaluation of a site that runs a program three times (a loop) runs it three times, as hosted does; and a site
-# evaluated again by a later pass is answered from the first evaluation's runs.
+# One evaluation of a site that runs a program three times (a loop) runs it three times, as hosted does.
 {% for i in [1, 2, 3] %}
 puts {{ run("./pipeline_macro_run/count_value") }}
 {% end %}

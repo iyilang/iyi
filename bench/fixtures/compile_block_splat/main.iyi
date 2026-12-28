@@ -1,0 +1,45 @@
+# A block's splat parameter takes the values the parameters around it leave, as one tuple, and `yield *tuple` yields a tuple's
+# members.
+def three(&)
+  yield 1, "two", 3.5
+end
+
+def typed(& : Int32, String, Float64 -> U) : U forall U
+  yield 1, "two", 3.5
+end
+
+def lone(x : {Int32, String}, & : {Int32, String} -> U) : U forall U
+  yield x
+end
+
+def spread(x, &)
+  yield *x
+end
+
+def around(x, &)
+  yield 0, *x, 'z'
+end
+
+def twice(&)
+  yield 1, "a"
+  yield "b", 2
+end
+
+three { |*all| puts all }
+three { |first, *rest| puts first, rest }
+three { |*most, last| puts most, last }
+three { |a, *middle, c| puts a, middle, c }
+three { |a, b, c, *none| puts a, b, c, none }
+three { |a, *_| puts a }
+puts typed { |*all| all.size }
+puts typed { |a, *rest| rest[0] * a }
+puts typeof(typed { |a, *rest| rest })
+puts lone({1, "x"}) { |*all| all }
+puts lone({1, "x"}) { |a, *rest| {a, rest.size} }
+spread({1, "x"}) { |a, b| puts b * 2, a }
+spread({ {4, 5} }) { |a, b| puts a + b }
+spread({1, 'c', nil}) { |*all| puts all }
+around({1, "x"}) { |a, b, c, d| puts a + b, c, d }
+around({1, "x"}) { |a, *rest| puts a, rest }
+twice { |*both| puts both, typeof(both) }
+puts typed { |*all| next "none" if all.size > 9; all[1] }

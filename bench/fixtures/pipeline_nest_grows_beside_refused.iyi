@@ -1,0 +1,35 @@
+# The variables of `grows` hold each other and never settle, and `wrong` calls what is not there: two errors. The variables of
+# `right` and `later` settle, and are not refused with those of `grows`.
+def right(n : Int32) : Nil
+  a = nil
+  b = nil
+  f = -> { b = a; a = 1; nil }
+  puts b.inspect
+  f.call
+  puts a.inspect
+  puts b.inspect
+end
+
+def grows(n : Int32) : Nil
+  x = 1
+  y = 2
+  f = -> { x = {x, y}; y = [x]; nil }
+  f.call
+  puts x.inspect
+end
+
+def later(n : Int32) : Nil
+  a = nil
+  b = nil
+  f = -> { b = a; a = 1; nil }
+  puts b.inspect
+  f.call
+  puts a.inspect
+  puts b.inspect
+end
+
+def wrong(n : Int32) : Nil
+  n.nope
+end
+
+puts 1

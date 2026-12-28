@@ -1,0 +1,41 @@
+module main
+
+# Three files whose top-level code calls its variables the same: each file's are its own, whatever closes over them.
+
+import texts
+import numbers
+import kept::{Kept}
+
+n = 5
+g = -> { n }
+n = 6
+Kept.show("one")
+puts g.call
+
+value = 1_u8
+size = {1, "x"}
+f = -> { "#{value} #{size[1]}" }
+value = 2_u8
+puts f.call
+
+count = 0
+sum = ""
+Kept.on { |x| sum += x.to_s }
+while count < 3
+  count += 1
+  Kept.show("turn #{count}")
+end
+puts sum, typeof(sum), typeof(count)
+
+group do |t|
+  puts t.spawn { n * 2 }.value
+end
+
+# What the collector finds through a file's variables is what that file wrote there.
+20.times do
+  3000.times { |i| "#{i}" * 10 }
+end
+only = 3
+puts only
+defer puts "main leaves #{n}"
+Kept.show("last")

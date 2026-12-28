@@ -1,0 +1,7 @@
+# A tuple holds its elements in place.
+struct Pair
+  def initialize(@rest : Tuple(Int32, Pair | Int32))
+  end
+end
+
+Pair.new({1, 2})

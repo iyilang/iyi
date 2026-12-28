@@ -52,6 +52,7 @@ class Iyi::Command
         init                     generate a new project
         get                      add a requirement to iyi.mod, or move one; -u brings all up to date
         doc                      print a module's exported surface, docs included
+        guide                    print the language guide, a page at a time
         build                    build an executable
         clear_cache              clear the compiler cache
         check                    type-check only: no codegen, no binary; errors are the exit code
@@ -168,6 +169,10 @@ class Iyi::Command
       # Exact: `d` would be ambiguous with `daemon` and `deps`.
       options.shift
       doc
+    when command == "guide"
+      # Exact: `g` stays `get`'s.
+      options.shift
+      guide
     when command == "test"
       # Exact, like `doc`: `t` stays `tool`'s.
       options.shift
@@ -206,6 +211,12 @@ class Iyi::Command
     when "tool".starts_with?(command)
       options.shift
       tool
+    when command == "clean" && Command.program_name == "iyi"
+      options.shift
+      clean
+    when command == "doctor" && Command.program_name == "iyi"
+      options.shift
+      doctor
     when command == "clear_cache"
       options.shift
       clear_cache
@@ -580,6 +591,26 @@ class Iyi::Command
     end
   end
 
+  private def project_entry(command : String) : String
+    {"src/main.iyi", "main.iyi"}.each do |entry|
+      return entry if File.file?(entry)
+    end
+
+    manifest = Mod::Installer::MANIFEST
+    if File.file?(manifest)
+      root = Mod::ModFile.parse(File.read(manifest), manifest)
+      if name = Mod::ModFile.package_name(root.path)
+        entry = "#{name}.iyi"
+        return entry if File.file?(entry)
+      end
+    end
+    abort! "#{command}: no entry file found in this directory. Create src/main.iyi or pass a file to `iyi #{command}`.", :USAGE_ERROR
+  rescue ex : Mod::ModError
+    abort! "#{command}: #{ex.message}", :USAGE_ERROR
+  rescue ex : IO::Error
+    abort! ex, :CODE_ERROR
+  end
+
   private def run_command(single_file = false)
     config = create_compiler "run", run: true, single_file: single_file
     if config.specified_output
@@ -856,8 +887,10 @@ class Iyi::Command
     tallies = false
     specified_prelude = false
 
+    accepts_project = Command.program_name == "iyi" && (run || command == "build")
     option_parser = parse_with_iyi_opts do |opts|
-      opts.banner = "Usage: #{Command.program_name} #{command} [options] [programfile] [--] [arguments]\n\nOptions:"
+      entry = accepts_project ? "<programfile | .>" : "[programfile]"
+      opts.banner = "Usage: #{Command.program_name} #{command} [options] #{entry} [--] [arguments]\n\nOptions:"
 
       unless no_codegen
         unless run
@@ -1100,7 +1133,7 @@ class Iyi::Command
         opts.on("--release", "Compile in release mode (-O3 --single-module)") do
           compiler.release!
         end
-        opts.on("-O LEVEL", "Optimization mode: 0 (default), 1, 2, 3, s, z") do |level|
+        opts.on("-O LEVEL", "Optimization mode: 0, 1, 2, 3, s, z") do |level|
           if mode = Compiler::OptimizationMode.from_level?(level)
             compiler.optimization_mode = mode
           else
@@ -1198,6 +1231,8 @@ class Iyi::Command
     if has_stdin_filename
       sources << Compiler::Source.new(filenames.shift, STDIN.gets_to_end)
       @stdin_source = true
+    elsif accepts_project && filenames == ["."]
+      filenames[0] = project_entry(command)
     end
     sources.concat gather_sources(filenames)
 
@@ -1431,7 +1466,7 @@ class Iyi::Command
     opts.on("--release", "Compile in release mode (-O3 --single-module)") do
       compiler.release!
     end
-    opts.on("-O LEVEL", "Optimization mode: 0 (default), 1, 2, 3, s, z") do |level|
+    opts.on("-O LEVEL", "Optimization mode: 0, 1, 2, 3, s, z") do |level|
       if mode = Compiler::OptimizationMode.from_level?(level)
         compiler.optimization_mode = mode
       else

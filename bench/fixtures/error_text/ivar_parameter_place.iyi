@@ -1,0 +1,6 @@
+class Meter
+  def set(@start)
+  end
+end
+
+Meter.new.set(1)

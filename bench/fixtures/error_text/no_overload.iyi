@@ -1,0 +1,9 @@
+def add(a : Int32, b : Int32) : Int32
+  a + b
+end
+
+def add(a : String, b : String) : String
+  a + b
+end
+
+puts add(1, "b")

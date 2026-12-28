@@ -1,0 +1,91 @@
+# A call in a loop: the first typing of the body meets it with types its variable no longer has there once the loop's writes are
+# known, and it dispatches over them.
+struct Point
+end
+
+abstract class Load
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+end
+
+class Crate < Load
+end
+
+def tell(x : Load) : String
+  "crate #{x.n}"
+end
+
+def tell(x : Array) : String
+  "crates"
+end
+
+def say(x : Point) : String
+  "point"
+end
+
+def say(x : Bool | Int64 | Float64) : String
+  "number #{x}"
+end
+
+def say(x : Nil) : String
+  "nothing"
+end
+
+def swap(k : Int32) : Nil
+  y = Point.new.as(Point | Float64)
+  while (k -= 1) > 0
+    if y
+      y = false.as(Bool | Int64)
+    else
+      puts "off #{typeof(y)} #{say(y)}"
+      y = 2.5
+    end
+  end
+  puts say(y)
+end
+
+def drain(k : Int32) : Nil
+  y = 1.5
+  until (k -= 1) <= 0 || (y = 3_i64.as(Int64 | Point | Nil)).nil?
+    puts "on #{typeof(y)} #{say(y)}"
+    y = nil.as(Nil | Point)
+  end
+  puts say(y)
+end
+
+swap(1)
+swap(2)
+swap(4)
+drain(1)
+drain(3)
+
+# The other way round: the first pass finds the branch reachable, and the last one types nothing there.
+def echo(k : Int32) : Nil
+  y = Point.new
+  1.times do |t|
+    if (!y && y)
+      puts "both #{typeof(y)} #{say(y)}"
+      y = nil
+    end
+    y = nil if k == t
+  end
+  puts "after #{typeof(y)} #{say(y)}"
+end
+
+# Only code no type reaches writes the variable, so the pass that reaches it is the first one after that.
+def quiet : Nil
+  y = Crate.new(4)
+  1.times do |t|
+    if (!y && y)
+      puts "never #{typeof(y)} #{tell(y)}"
+      y = nil
+    end
+  end
+end
+
+echo(0)
+echo(3)
+quiet
+puts "quiet"

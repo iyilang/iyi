@@ -1,0 +1,7 @@
+macro m(x)
+  n({{x}})
+end
+macro n(x)
+  {{x}}.foo
+end
+puts m(1)

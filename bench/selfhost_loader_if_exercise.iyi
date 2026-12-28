@@ -24,7 +24,7 @@ if args[0] == "--collapse"
 end
 # `--init-order ENTRY`: the files whose top-level code runs, in the order Loader.initialiser_order runs them.
 if args[0] == "--init-order"
-  Loader.initialiser_order(Loader.new.resolve(args[1])).each { |mod| puts mod.filename }
+  Loader.initialiser_order(Loader.new.resolve(args[1]), false).each { |mod| puts mod.filename }
   exit 0
 end
 # `--single ROOT`: the name a single-file build (Loader#resolve_single) gives its root.

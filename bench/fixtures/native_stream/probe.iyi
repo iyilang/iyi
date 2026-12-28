@@ -1,0 +1,76 @@
+@[Unsafe("a C callback takes two pointers into an array that outlives the call")]
+
+# What the threads that compile the functions of a program while it is lowered may meet: functions on a cycle, which get
+# their entry's check when the last function is there; a `fun` whose address is taken before its body is lowered; copies
+# through `memcpy`; a `defer`, closures, tasks, and constants made at run time.
+import std/static_array
+
+struct Wide
+  getter cells : StaticArray(Int64, 24)
+
+  def initialize(seed : Int64)
+    @cells = StaticArray(Int64, 24).new { |k| seed * k.to_i64 }
+  end
+
+  def sum : Int64
+    total = 0_i64
+    k = 0
+    while k < 24
+      total += @cells[k]
+      k += 1
+    end
+    total
+  end
+end
+
+def even?(n : Int32) : Bool
+  steps = 0
+  while steps < 2
+    steps += 1
+  end
+  n == 0 ? true : odd?(n - 1)
+end
+
+def odd?(n : Int32) : Bool
+  n == 0 ? false : even?(n - 1)
+end
+
+def depth(tree : Array(Int32), at : Int32) : Int32
+  deepest = 0
+  child = 2 * at + 1
+  while child <= 2 * at + 2 && child < tree.size
+    below = depth(tree, child)
+    deepest = below if below > deepest
+    child += 1
+  end
+  deepest + tree[at]
+end
+
+def compared(numbers : Array(Int32)) : Int32
+  order = ->compare_numbers(Pointer(Int32), Pointer(Int32))
+  total = 0
+  (1...numbers.size).each { |k| total += order.call(numbers.to_unsafe + (k - 1), numbers.to_unsafe + k) }
+  total
+end
+
+def guarded(text : String) : Int32
+  defer LOG << text
+  text.to_i? || -1
+end
+
+fun compare_numbers(a : Int32*, b : Int32*) : Int32
+  a.value - b.value
+end
+
+LOG   = [] of String
+WIDES = Array(Wide).new(5) { |k| Wide.new(k.to_i64) }
+
+wide = WIDES[3]
+kept = [wide, Wide.new(9_i64)]
+scale = 3
+scaled = ->(n : Int32) { n * scale + kept.size }
+group do |g|
+  g.spawn { print "#{depth([2, 4], 0)}\n" }
+end
+print "#{even?(41)} #{even?(40)} #{depth([1, 2, 3, 4, 5, 6], 0)} #{compared([5, 3, 9])}\n"
+print "#{guarded("12")} #{guarded("x")} #{LOG.join(",")} #{scaled.call(4)} #{kept[0].sum + kept[1].sum}\n"

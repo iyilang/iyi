@@ -1,0 +1,43 @@
+# Macro text the formatter keeps or formats: verbatim, fresh variables, a struct's fields, bodies that are not code.
+macro define(name,*args)
+  {% verbatim   do %}
+    {{ x }}
+  {% end %}
+  %value{name,i}  = 1
+  %tmp = {{name}}
+  {%for a,i in args%}{{a}}{%end%}
+end
+macro text
+  a {b} c
+    d
+end
+macro code
+  if   true
+ puts "x"
+   end
+end
+{% begin %}
+  puts   1
+{% end %}
+{%unless flag?(:a)%}
+puts  <<-TEXT
+    a  
+  TEXT
+{%else%}
+  puts 2
+{%end%}
+lib LibText
+  SIZE = 1
+  WIDTH =  20
+  struct Row
+    {%if flag?(:a)%}
+   a : Int32
+    {%end%}
+    b,c : Int32
+  end
+end
+macro top
+
+
+{{ 1 }}
+  end

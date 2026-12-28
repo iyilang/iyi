@@ -1,0 +1,213 @@
+# Calls of the standard library: path. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/path::{Path}
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Path#
+say(Path.new("a/../b.txt") / "apple")
+say(Path.new("a/../b.txt") / Path.new("/usr/lib/x.tar.gz"))
+
+# Path#<=>
+say(Path.new("a/../b.txt") <=> Path.new("a/../b.txt"))
+say(Path.new("/usr/lib/x.tar.gz") <=> Path.new("/usr/lib/x.tar.gz"))
+
+# Path#==
+say(Path.new("a/../b.txt") == Path.new("a/../b.txt"))
+say(Path.new("/usr/lib/x.tar.gz") == Path.new("/usr/lib/x.tar.gz"))
+
+# Path#[]
+say(Path[name: "zz"])
+say(Path["zz"])
+
+# Path#[]
+say(Path[["apple"]])
+say(Path[["pear", "fig"]])
+
+# Path#[]
+say(Path["apple", "apple"])
+say(Path[Path.new("/usr/lib/x.tar.gz"), Path.new("/usr/lib/x.tar.gz")])
+
+# Path#[]
+say(Path["apple", "apple", "apple"])
+say(Path[Path.new("/usr/lib/x.tar.gz"), Path.new("/usr/lib/x.tar.gz"), Path.new("/usr/lib/x.tar.gz")])
+
+# Path#absolute?
+say(Path.new("/usr/lib/x.tar.gz").absolute?)
+say(Path.new("a/../b.txt").absolute?)
+
+# Path#anchor
+say(Path.new("a/../b.txt").anchor)
+say(Path.new("/usr/lib/x.tar.gz").anchor)
+
+# Path#basename
+say(Path.new("/usr/lib/x.tar.gz").basename(suffix: "fig"))
+say(Path.new("/usr/lib/x.tar.gz").basename("pear"))
+
+# Path#compare_strings
+say(Path.compare_strings("apple", "apple"))
+say(Path.compare_strings(s1: "pear", s2: "pear"))
+
+# Path#compare_strings_ci
+say(Path.compare_strings_ci("apple", "apple"))
+say(Path.compare_strings_ci(s1: "pear", s2: "pear"))
+
+# Path#dirname
+say(Path.new("/usr/lib/x.tar.gz").dirname)
+say(Path.new("a/../b.txt").dirname)
+
+# Path#drive
+say(Path.new("/usr/lib/x.tar.gz").drive)
+say(Path.new("a/../b.txt").drive)
+
+# Path#each_parent
+noting do |notes|
+  Path.new("/usr/lib/x.tar.gz").each_parent(&->(x : Path) { notes << "#{x.inspect}" })
+end
+noting do |notes|
+  Path.new("/usr/lib/x.tar.gz").each_parent { notes << "k" }
+end
+noting do |notes|
+  Path.new("a/../b.txt").each_parent do |x|
+    next if x.inspect.size == 1
+    notes << "#{x.inspect}"
+  end
+end
+
+# Path#each_part
+noting do |notes|
+  Path.new("a/../b.txt").each_part do |x|
+    w = x
+    notes << "#{x}"
+  end
+end
+noting do |notes|
+  Path.new("/usr/lib/x.tar.gz").each_part { |x| notes << "#{x}" }
+end
+noting do |notes|
+  Path.new("a/../b.txt").each_part { notes << "k" }
+end
+
+# Path#empty?
+say(Path.new("/usr/lib/x.tar.gz").empty?)
+say(Path.new("a/../b.txt").empty?)
+
+# Path#ends_with_separator?
+say(Path.new("/usr/lib/x.tar.gz").ends_with_separator?)
+say(Path.new("a/../b.txt").ends_with_separator?)
+
+# Path#expand
+# The directory the program runs in is the harness's, another for each compiler.
+say(Path.new("a/../b.txt").expand(home: false).basename)
+# On Windows a base without a drive is not absolute, and `expand` ends the program.
+say(Path.new("/usr/lib/x.tar.gz").expand(Path.new({% if flag?(:win32) %} "C:/usr/lib/x.tar.gz" {% else %} "/usr/lib/x.tar.gz" {% end %})))
+
+# Path#extension
+say(Path.new("/usr/lib/x.tar.gz").extension)
+say(Path.new("a/../b.txt").extension)
+
+# Path#inspect
+say(Path.new("a/../b.txt").inspect)
+say(Path.new("/usr/lib/x.tar.gz").inspect)
+
+# Path#join
+say(Path.new("a/../b.txt").join(["apple"]))
+say(Path.new("a/../b.txt").join(parts: ["pear", "fig", "apple"]))
+
+# Path#join
+say(Path.new("a/../b.txt").join("apple", "apple"))
+say(Path.new("a/../b.txt").join(Path.new("/usr/lib/x.tar.gz"), Path.new("/usr/lib/x.tar.gz")))
+
+# Path#join
+say(Path.new("/usr/lib/x.tar.gz").join("apple", "apple", "apple"))
+say(Path.new("/usr/lib/x.tar.gz").join(first: "pear", second: "pear", third: "pear"))
+
+# Path#native?
+say(Path.new("/usr/lib/x.tar.gz").native?)
+say(Path.new("a/../b.txt").native?)
+
+# Path#new
+say(Path.new(Path.new("a/../b.txt")))
+say(Path.new(path: Path.new("/usr/lib/x.tar.gz")))
+
+# Path#normalize
+say(Path.new("a/../b.txt").normalize)
+say(Path.new("/usr/lib/x.tar.gz").normalize)
+
+# Path#parent
+say(Path.new("/usr/lib/x.tar.gz").parent)
+say(Path.new("a/../b.txt").parent)
+
+# Path#parents
+say(Path.new("/usr/lib/x.tar.gz").parents)
+say(Path.new("a/../b.txt").parents)
+
+# Path#parts
+say(Path.new("a/../b.txt").parts)
+say(Path.new("/usr/lib/x.tar.gz").parts)
+
+# Path#posix
+say(Path.posix(name: "zz"))
+say(Path.posix("zz"))
+
+# Path#posix?
+say(Path.new("a/../b.txt").posix?)
+say(Path.new("/usr/lib/x.tar.gz").posix?)
+
+# Path#relative?
+say(Path.new("/usr/lib/x.tar.gz").relative?)
+say(Path.new("a/../b.txt").relative?)
+
+# Path#relative_to
+
+# Path#relative_to?
+say(Path.new("/usr/lib/x.tar.gz").relative_to?(Path.new("a/../b.txt")))
+say(Path.new("a/../b.txt").relative_to?(base: Path.new("/usr/lib/x.tar.gz")))
+
+# Path#root
+say(Path.new("a/../b.txt").root)
+say(Path.new("/usr/lib/x.tar.gz").root)
+
+# Path#sibling
+say(Path.new("a/../b.txt").sibling("apple"))
+say(Path.new("/usr/lib/x.tar.gz").sibling(Path.new("/usr/lib/x.tar.gz")))
+
+# Path#stem
+say(Path.new("/usr/lib/x.tar.gz").stem)
+say(Path.new("a/../b.txt").stem)
+
+# Path#to_native
+say(Path.new("/usr/lib/x.tar.gz").to_native)
+say(Path.new("a/../b.txt").to_native)
+
+# Path#to_posix
+say(Path.new("/usr/lib/x.tar.gz").to_posix)
+say(Path.new("a/../b.txt").to_posix)
+
+# Path#to_s
+say(Path.new("/usr/lib/x.tar.gz").to_s)
+say(Path.new("a/../b.txt").to_s)
+
+# Path#to_windows
+say(Path.new("a/../b.txt").to_windows)
+say(Path.new("/usr/lib/x.tar.gz").to_windows)
+
+# Path#windows
+say(Path.windows(name: "zz"))
+say(Path.windows("zz"))
+
+# Path#windows?
+say(Path.new("a/../b.txt").windows?)
+say(Path.new("/usr/lib/x.tar.gz").windows?)
+
+# Path#windows_fold
+say(Path.windows_fold("apple"))
+say(Path.windows_fold(s: "pear"))

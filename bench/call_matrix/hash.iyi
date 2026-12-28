@@ -1,0 +1,358 @@
+# Calls of the standard library: hash. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/traits::{Comparable, Hashable}
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Hash#==
+say({'c' => true, 'a' => false, 'b' => true} == {'c' => false})
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75} == {Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75})
+
+# Hash#[]
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}["apple"])
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}["fig"])
+
+# Hash#[]=
+say({'c' => true, 'a' => false, 'b' => true}['b'] = false)
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?)["fig"] = nil)
+
+# Hash#[]?
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}["apple"]?)
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape)["fig"]?)
+
+# Hash#all?
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).all? { |x, _| (x.to_s.size) > 2 })
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.all? { |x, (a, b)| (x.size + a.size + b) > 2 })
+say({3 => "pear", 1 => "fig", 2 => "apple"}.all? { |_, y| (y.size) > 2 })
+
+# Hash#any?
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.any? { |x| (x.size) > 2 })
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.any? { |x, _| (x.to_i) > 2 })
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).any? { |_, y| (y.to_s.size) > 2 })
+
+# Hash#clear
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.clear)
+
+# Hash#compact
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.compact)
+say({'c' => true, 'a' => false, 'b' => true}.compact)
+
+# Hash#count
+say({3 => "pear", 1 => "fig", 2 => "apple"}.count { |x| (x) > 2 })
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).count { |_, y| (y.area) > 2 })
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.count { |x, _| (x.size) > 2 })
+
+# Hash#delete
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.delete(Color::Blue) { |x| "#{x.to_s}" })
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).delete(key: :b) { |x| "#{x.to_s}" })
+say({3 => "pear", 1 => "fig", 2 => "apple"}.delete(1) { |x| "#{x.to_s}" })
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.delete(key: "pear"))
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.delete("apple"))
+
+# Hash#dig
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).dig(key: "pear"))
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.dig(12_i64))
+
+# Hash#dig
+
+# Hash#dig?
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.dig?(key: "pear"))
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.dig?(12_i64))
+
+# Hash#dig?
+say({3 => "pear", 1 => "fig", 2 => "apple"}.dig?(2, 1, "a"))
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).dig?(:a, 1, "a"))
+
+# Hash#dup
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).dup)
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.dup)
+
+# Hash#each
+noting do |notes|
+  {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.each { |x, (a, b)| notes << "#{x}-#{a}-#{b.to_s}" }
+end
+noting do |notes|
+  {"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.each { |x| notes << "#{x}" }
+end
+noting do |notes|
+  {3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.each { |_, y| notes << "#{y[:name]}" }
+end
+
+# Hash#each_key
+noting do |notes|
+  {'c' => true, 'a' => false, 'b' => true}.each_key do |x|
+    w = x.to_s
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  ({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).each_key { |x| notes << "#{x}" }
+end
+noting do |notes|
+  {3 => "pear", 1 => "fig", 2 => "apple"}.each_key do |x|
+    break if x == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# Hash#each_value
+noting do |notes|
+  {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.each_value { |a, b| notes << "#{a}-#{b.to_s}" }
+end
+noting do |notes|
+  {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.each_value { |(a, b)| notes << "#{a}-#{b.to_s}" }
+end
+noting do |notes|
+  {"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.each_value { |_, b| notes << "#{b.to_s}" }
+end
+
+# Hash#empty?
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).empty?)
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).empty?)
+
+# Hash#fetch
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.fetch(key: "pear") { |x| "#{x}" })
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.fetch("apple") { |x| "#{x}" })
+say({'c' => true, 'a' => false, 'b' => true}.fetch('c', &.ord))
+
+# Hash#fetch
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.fetch(key: Color::Green, default: 3))
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.fetch("apple", 2))
+
+# Hash#first_key
+say({'c' => true, 'a' => false, 'b' => true}.first_key)
+say({"pear" => 3, "fig" => 1, "apple" => 2}.first_key)
+
+# Hash#first_key?
+say({3 => "pear", 1 => "fig", 2 => "apple"}.first_key?)
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.first_key?)
+
+# Hash#first_value
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.first_value)
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.first_value)
+
+# Hash#first_value?
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.first_value?)
+say({"pear" => 3, "fig" => 1, "apple" => 2}.first_value?)
+
+# Hash#has_key?
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.has_key?(key: 3_i64))
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.has_key?("fig"))
+
+# Hash#has_value?
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.has_value?(value: 2.5))
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.has_value?([2]))
+
+# Hash#inspect
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).inspect)
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).inspect)
+
+# Hash#invert
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.invert)
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.invert)
+
+# Hash#key_for
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).key_for(value: 3))
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).key_for(2))
+
+# Hash#key_for?
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.key_for?(value: {"pear" => 3, "fig" => 1, "apple" => 2}))
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).key_for?("pear"))
+
+# Hash#keys
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.keys)
+say({'c' => true, 'a' => false, 'b' => true}.keys)
+
+# Hash#map
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.map { |x, _| "#{x}" })
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.map { |_, y| "#{y.name}" })
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.map { |x, y| (x.to_i + y[:n]) > 2 ? 1 : "s" })
+
+# Hash#merge
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).merge({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape) do |x, y, z|
+  break if x.size == 1
+  y
+end)
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).merge({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String) { |x| 3 })
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.merge({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}) { |x, y, (a, b)| y })
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.merge(other: {3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}))
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.merge({"pear" => Item.new("c", 3)}))
+
+# Hash#merge_in_place
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).merge_in_place({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape) do |x, y, z|
+  break "early" if x.size == 1
+  y
+end)
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.merge_in_place({"pear" => {"pear" => 2}}) { |x, y, z| y })
+say({3 => "pear", 1 => "fig", 2 => "apple"}.merge_in_place({3 => "pear", 1 => "fig", 2 => "apple"}) { |x, y, z| y })
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).merge_in_place(other: {"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape))
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).merge_in_place({"pear" => 1} of String => Int32?))
+
+# Hash#put_if_absent
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.put_if_absent(Color::Green) do |x|
+  break if x.value == 1
+  2.5
+end)
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).put_if_absent("pear") do |x|
+  w = 3
+  w
+end)
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.put_if_absent(3_i64, &->(x : Int64) { {name: "pear", n: 3} }))
+
+# Hash#put_if_absent
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.put_if_absent(key: "pear", value: {"pear", 3}))
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).put_if_absent(:c, 2))
+
+# Hash#reject
+say({'c' => true, 'a' => false, 'b' => true}.reject { |x| (x.ord) > 2 })
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).reject { |_, y| (((y || nil) ? 1 : 0)) > 2 })
+say({'c' => true, 'a' => false, 'b' => true}.reject(&.letter?))
+
+# Hash#reject_in_place
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.reject_in_place { |x| (x.to_i) > 2 })
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).reject_in_place { |x, _| (x.size) > 2 })
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.reject_in_place { |x, (a, b)| (x.size + a.size + b) > 2 })
+
+# Hash#select
+say({3 => "pear", 1 => "fig", 2 => "apple"}.select(&.even?))
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.select { |_, y| (y.size) > 2 })
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.select { |x, _| (x.value) > 2 })
+
+# Hash#select_in_place
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).select_in_place { |x| (x.size) > 2 })
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.select_in_place(&.empty?))
+say({'c' => true, 'a' => false, 'b' => true}.select_in_place(&.letter?))
+
+# Hash#shift
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.shift)
+say({'c' => true, 'a' => false, 'b' => true}.shift)
+
+# Hash#shift?
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).shift?)
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.shift?)
+
+# Hash#size
+say(({:b => 3, :a => "pear", :c => 2} of Symbol => Int32 | String).size)
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).size)
+
+# Hash#sorted_by
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.sorted_by { |x, _| "#{x}" })
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.sorted_by(&.value))
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.sorted_by { |x| "#{x}" })
+
+# Hash#sum
+say({3 => "pear", 1 => "fig", 2 => "apple"}.sum(&.abs))
+say({"pear" => Item.new("b", 2), "fig" => Item.new("a", 1), "apple" => Item.new("c", 3)}.sum(&.size))
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).sum { |x, y| x.size + ((y || nil) ? 1 : 0) })
+
+# Hash#to_a
+say(({"pear" => 3, "fig" => nil, "apple" => 1} of String => Int32?).to_a)
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.to_a)
+
+# Hash#to_h
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.to_h)
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.to_h)
+
+# Hash#to_s
+say({"pear" => {"pear" => 3, "fig" => 1, "apple" => 2}, "fig" => {"pear" => 2}, "apple" => {"pear" => 3, "fig" => 1, "apple" => 2}}.to_s)
+say({Color::Green => 2.5, Color::Red => 1.25, Color::Blue => -3.75}.to_s)
+
+# Hash#transform_values_in_place
+say({3 => "pear", 1 => "fig", 2 => "apple"}.transform_values_in_place do |x, y|
+  next x if x.size == 1
+  x
+end)
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.transform_values_in_place { |(a, b), y| {"pear", 3} })
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.transform_values_in_place do |x, y|
+  break if x.size == 1
+  x
+end)
+
+# Hash#update
+say({"pear" => {"pear", 3}, "fig" => {"fig", 1}, "apple" => {"apple", 2}}.update("pear") { |a, _| {"pear", 3} })
+say({"pear" => [3, 1, 2], "fig" => [3, 1], "apple" => [2]}.update("pear") { [3, 1, 2] })
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.update(3_i64) do |x|
+  w = x
+  w
+end)
+
+# Hash#values
+say({3_i64 => {name: "pear", n: 3}, 1_i64 => {name: "fig", n: 1}, 12_i64 => {name: "apple", n: 2}}.values)
+say({"pear" => 3, "fig" => 1, "apple" => 2}.values)
+
+# Hash#values_at
+say(({"pear" => Sq.new(2), "fig" => Ci.new(1), "apple" => Sq.new(3)} of String => Shape).values_at("pear", "fig", "apple"))
+say({'c' => true, 'a' => false, 'b' => true}.values_at('c', 'a'))

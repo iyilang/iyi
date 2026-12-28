@@ -1,0 +1,90 @@
+; iyi-ir 1
+source_filename = "array_field_first_turn"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+%"Array(Int32)" = type { i32, i32, ptr }
+declare external i32 @quiet(i32)
+
+define internal i32 @counted(ptr %a) {
+entry:
+  %buf_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
+  %buf = load ptr, ptr %buf_ptr, align 8
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %sum = phi i32 [ 0, label %entry ], [ %total, label %body ]
+  %more = icmp slt i32 %i, 100
+  br i1 %more, label %body, label %done
+body:
+  %slot = getelementptr inbounds i32, ptr %buf, i32 %i
+  %element = load i32, ptr %slot, align 4
+  %total = add i32 %sum, %element
+  %next = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %sum
+}
+
+define internal i32 @never_entered(ptr %a) {
+entry:
+  %0 = icmp slt i32 100, 100
+  br i1 %0, label %licm.enter, label %licm.never
+head:
+  %i = phi i32 [ 100, label %licm.enter ], [ %next, label %body ]
+  %more = icmp slt i32 %i, 100
+  br i1 %more, label %body, label %licm.ended
+body:
+  %next = add i32 %i, %size
+  br label %head
+done:
+  %1 = phi i32 [ %i, label %licm.ended ], [ 100, label %licm.never ]
+  ret i32 %1
+licm.enter:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size = load i32, ptr %size_ptr, align 4
+  br label %head
+licm.never:
+  br label %done
+licm.ended:
+  br label %done
+}
+
+define internal i32 @after_a_call(ptr %a) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %i, 100
+  br i1 %more, label %body, label %done
+body:
+  %k = call i32 (i32) @quiet(i32 %i)
+  %size = load i32, ptr %size_ptr, align 4
+  %step = add i32 %k, %size
+  %next = add i32 %i, %step
+  br label %head
+done:
+  ret i32 %i
+}
+
+define internal i32 @one_way(ptr %a, i1 %c) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %latch ]
+  %more = icmp slt i32 %i, 100
+  br i1 %more, label %body, label %done
+body:
+  br i1 %c, label %read, label %latch
+read:
+  %size = load i32, ptr %size_ptr, align 4
+  br label %latch
+latch:
+  %step = phi i32 [ 1, label %body ], [ %size, label %read ]
+  %next = add i32 %i, %step
+  br label %head
+done:
+  ret i32 %i
+}
+

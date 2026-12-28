@@ -33,8 +33,8 @@
 # `T` is one of the four integers `primitives.iyi` gives arithmetic to.
 # A pointer or a reference is refused by name rather than admitted
 # untested: the arena list that will want one is the caller that will
-# bring it. The verbs and their answers are Crystal's, so a program that
-# reads the same under `--crystal` means the same: `add`, `sub` and
+# bring it. The verbs and their answers are Crystal's, so what reads the
+# same in the two languages means the same: `add`, `sub` and
 # `swap` answer the value the word held before; `compare_and_set`
 # answers that value and whether the exchange happened, which is what a
 # retry loop needs without a second load.

@@ -1,0 +1,10 @@
+# `@[Extern(union: ...)]` is true or false.
+@[Unsafe("declares a C struct")]
+module compile_extern_union_refused
+
+@[Extern(union: 5)]
+struct Row
+  @count = 1
+end
+
+puts 1

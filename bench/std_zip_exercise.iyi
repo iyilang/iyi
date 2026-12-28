@@ -12,7 +12,7 @@
 # other half of that conversation. Without one, a scratch directory is
 # used for the file and extraction checks and removed after.
 
-@[Unsafe("its test helpers read and write archives' bytes through strings' buffers, to check std/zip byte for byte")]
+@[Unsafe("its test helpers read and write archives' bytes through strings' buffers, to check std/zip byte for byte, and on Windows probe CreateSymbolicLinkW with to_unsafe")]
 module bench/std_zip_exercise
 
 import std/zip::{ZipReader, ZipWriter, ZipEntry, ZipEntryReader, ZipError, ZipMethod}
@@ -474,6 +474,127 @@ assert_str "top", File.read(good + "/top.txt"), "extract: top.txt"
 assert_str text, File.read(good + "/deep/er/file.txt"), "extract: a parent made as needed"
 assert_str binary, File.read(good + "/deep/stored.bin"), "extract: stored bytes"
 assert_true Dir.exists?(good + "/empty-dir"), "extract: a directory entry"
+# Windows refuses symbolic links without a privilege or Developer Mode:
+# probe once, as std_file_exercise does, and skip only the link cases.
+symlinks_allowed = true
+{% if flag?(:win32) %}
+  probe = work + "/std_zip_ex_probe.txt"
+  File.delete(probe) if File.exists?(probe)
+  probe_wide = __iyi_wide_path(probe.to_unsafe)
+  target_wide = __iyi_wide_path((good + "/top.txt").to_unsafe)
+  symlinks_allowed = probe_wide.address != 0_u64 && target_wide.address != 0_u64 &&
+                     Std::File::LibKernel32.CreateSymbolicLinkW(probe_wide, target_wide, 0x2_u32) != 0_u8
+  File.delete(probe) if symlinks_allowed
+  assert_true !File.exists?(probe) && !File.symlink?(probe), "the symlink capability probe leaves no entry"
+{% end %}
+if symlinks_allowed
+  # Into a directory that has the files already: replaced, not written
+  # through a link that stands where a file goes.
+  File.delete(good + "/top.txt")
+  outside = work + "/outside.txt"
+  File.write(outside, "outside")
+  File.symlink(outside, good + "/top.txt")
+  again = opened(mem.to_s, "extract again")
+  done = again.extract(good)
+  raise "ASSERTION FAILED: extract again: #{done.message}" if done.is_a?(ZipError)
+  assert_str "outside", File.read(outside), "extract again: a link where a file goes is replaced, not written through"
+  assert_true !File.symlink?(good + "/top.txt"), "extract again: the file is a file"
+  assert_str "top", File.read(good + "/top.txt"), "extract again: the file has the archive's bytes"
+  # A parent that is a symbolic link is refused, and nothing is written
+  # through it.
+  FileUtils.rm_rf(work + "/through")
+  FileUtils.rm_rf(work + "/through-out")
+  Dir.mkdir_p(work + "/through")
+  Dir.mkdir_p(work + "/through-out")
+  File.symlink(work + "/through-out", work + "/through/link")
+  mem = Memory.new
+  w = ZipWriter.new(mem)
+  w.add("link/pwn.txt", "owned", ZipMethod::Stored, t0)
+  w.finish
+  got = opened(mem.to_s, "extract through symlink").extract(work + "/through")
+  assert_true got.is_a?(ZipError), "extract through symlink: refused"
+  if got.is_a?(ZipError)
+    assert_true got.message.includes?("would be written through the symbolic link \"link\"") && got.message.includes?("(zip slip)"), "extract through symlink: #{got.message}"
+    puts "  #{got.message}"
+  end
+  assert_true !File.exists?(work + "/through-out/pwn.txt"), "extract through symlink: nothing written outside"
+else
+  puts "  symlink checks skipped: this machine refuses a symbolic link (no create-symlink privilege, no Developer Mode)"
+end
+# A file entry naming the directory itself is refused; a directory entry
+# naming it is skipped and the rest extracted.
+mem = Memory.new
+w = ZipWriter.new(mem)
+w.add(".", "x", ZipMethod::Stored, t0)
+w.finish
+got = opened(mem.to_s, "a file named .").extract(work + "/dot-file")
+assert_true got.is_a?(ZipError), "a file named .: refused"
+if got.is_a?(ZipError)
+  assert_true got.message.includes?("names the directory itself, and is not a directory"), "a file named .: #{got.message}"
+  puts "  #{got.message}"
+end
+FileUtils.rm_rf(work + "/dotdir")
+mem = Memory.new
+w = ZipWriter.new(mem)
+w.add_directory(".", t0)
+w.add("ok.txt", "ok", ZipMethod::Stored, t0)
+w.finish
+got = opened(mem.to_s, "a directory named .").extract(work + "/dotdir")
+raise "ASSERTION FAILED: a directory named .: #{got.message}" if got.is_a?(ZipError)
+assert_str "ok", File.read(work + "/dotdir/ok.txt"), "a directory named . is skipped and the rest extracted"
+# A parent that is a file on disk is refused, and left as it was.
+blocked = work + "/blocked"
+FileUtils.rm_rf(blocked)
+Dir.mkdir_p(blocked)
+File.write(blocked + "/blocker", "file")
+mem = Memory.new
+w = ZipWriter.new(mem)
+w.add("blocker/child.txt", "x", ZipMethod::Stored, t0)
+w.finish
+got = opened(mem.to_s, "a parent that is a file").extract(blocked)
+assert_true got.is_a?(ZipError), "a parent that is a file: refused"
+if got.is_a?(ZipError)
+  assert_true got.message.includes?("needs \"blocker\" to be a directory, and it is not one"), "a parent that is a file: #{got.message}"
+  puts "  #{got.message}"
+end
+assert_str "file", File.read(blocked + "/blocker"), "a parent that is a file: left as it was"
+# A file entry landing on a directory on disk is refused, not written
+# over the directory.
+clash = work + "/clash"
+FileUtils.rm_rf(clash)
+Dir.mkdir_p(clash + "/sub")
+mem = Memory.new
+w = ZipWriter.new(mem)
+w.add("sub", "not a directory", ZipMethod::Stored, t0)
+w.finish
+got = opened(mem.to_s, "a file over a directory").extract(clash)
+assert_true got.is_a?(ZipError), "a file over a directory: refused"
+if got.is_a?(ZipError)
+  assert_true got.message.includes?("\"sub\" is a directory on disk, and a file in the archive"), "a file over a directory: #{got.message}"
+  puts "  #{got.message}"
+end
+assert_true Dir.exists?(clash + "/sub"), "a file over a directory: the directory is still a directory"
+# A directory entry replaces a file or a symbolic link where it goes.
+swap = work + "/swap"
+FileUtils.rm_rf(swap)
+FileUtils.rm_rf(work + "/swap-out")
+Dir.mkdir_p(swap)
+File.write(swap + "/plain", "was a file")
+mem = Memory.new
+w = ZipWriter.new(mem)
+w.add_directory("plain", t0)
+if symlinks_allowed
+  Dir.mkdir_p(work + "/swap-out")
+  File.symlink(work + "/swap-out", swap + "/link")
+  w.add_directory("link", t0)
+end
+w.finish
+got = opened(mem.to_s, "a directory over a file and a link").extract(swap)
+raise "ASSERTION FAILED: a directory over a file and a link: #{got.message}" if got.is_a?(ZipError)
+assert_true Dir.exists?(swap + "/plain") && !File.symlink?(swap + "/plain"), "a directory entry replaces a file on disk"
+if symlinks_allowed
+  assert_true Dir.exists?(swap + "/link") && !File.symlink?(swap + "/link"), "a directory entry replaces a symbolic link on disk"
+end
 {
   {"../evil.txt", "climbs out with .."},
   {"a/../../evil.txt", "climbs out with .."},

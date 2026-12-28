@@ -1,0 +1,30 @@
+# A constant whose value is an operator on floats, on a call or on such a constant is no compile-time value: it is initialised
+# when the program reaches it, or at its first read. The port refused each by name: `1.0 / 3.0`, `4.0 * Math::PI ** 2`.
+import std/math::{Math}
+
+def early : String
+  "#{THIRD} #{MORE} #{AGAIN}"
+end
+
+def two : Int32
+  2
+end
+
+puts early
+THIRD = 1.0 / 3.0
+SOLAR = 4.0 * Math::PI ** 2
+YEAR  = 365.24 * 24 * 3600
+MORE  = two + 1
+AGAIN = MORE
+SCALE = AGAIN * THIRD
+OVER  = THIRD > 0.25
+
+class Rate
+  HALF = 1 / 2.0
+
+  def self.half : Float64
+    HALF
+  end
+end
+
+puts THIRD, SOLAR, YEAR, MORE, AGAIN, SCALE, OVER, Rate.half, Rate::HALF

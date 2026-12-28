@@ -1,0 +1,343 @@
+# The places of one variable, a local or an instance variable, off the parse alone (hosted lsp/locals.cr).
+#
+# A def, a type's body and the file's top level are each a scope of locals, and a block is one of its parameters. An
+# instance variable's scope is the class body around it, and an accessor (`getter count : Int32`) declares it. A place is
+# a write where the variable is bound or assigned; the first write declares it.
+
+module compiler/lsp/locals
+
+import compiler/foundation/location::{Location}
+import compiler/lsp/text::{WireText}
+import compiler/syntax/ast::{Arg, ASTNode, Assign, Block, Call, ClassDef, Def, InstanceVar, ModuleDef, MultiAssign, OpAssign, TypeDeclaration, UninitializedVar, Var}
+import compiler/syntax/visitor::{Visitor}
+
+# A name written in a file: where, and how many characters.
+pub class Site
+  getter file : String
+  getter line : Int32
+  getter column : Int32
+  getter size : Int32
+  getter write : Bool
+
+  def initialize(@file : String, @line : Int32, @column : Int32, @size : Int32, @write : Bool = false)
+  end
+
+  def self.at(place : Location, size : Int32, write : Bool = false) : Site
+    Site.new(place.filename, place.line_number, place.column_number, size, write)
+  end
+
+  def same?(other : Site) : Bool
+    @line == other.line && @column == other.column && @file == other.file
+  end
+
+  def before?(other : Site) : Bool
+    @line < other.line || (@line == other.line && @column < other.column)
+  end
+end
+
+pub class LocalSites
+  ACCESSORS = ["getter", "getter?", "getter!", "property", "property?", "property!", "setter"]
+
+  getter name : String
+  getter scope : ASTNode
+  # In the order of the source.
+  getter sites : Array(Site) = [] of Site
+  # Whether the scope calls a method of this name as the variable is read, and whether a block in it has a parameter of it.
+  property called : Bool = false
+  property bound_in_block : Bool = false
+
+  def initialize(@name : String, @scope : ASTNode)
+  end
+
+  def instance_var? : Bool
+    @name.starts_with?('@')
+  end
+
+  # The variable at *line* and *column* of *root*, or nil when none is there.
+  def self.at(root : ASTNode, line : Int32, column : Int32, lines : Array(String)) : LocalSites?
+    finder = LocalFinder.new(line, column, lines)
+    root.accept(finder)
+    name = finder.name
+    return nil if name.nil?
+    scope = finder.scope
+    return nil if name.starts_with?('@') && scope.nil?
+    LocalSites.collect(name, scope || root, lines)
+  end
+
+  def self.collect(name : String, scope : ASTNode, lines : Array(String)) : LocalSites
+    collector = LocalCollector.new(LocalSites.new(name, scope), lines)
+    scope.accept(collector)
+    collector.result
+  end
+
+  # The place that declares the variable, or nil.
+  def declaration : Site?
+    @sites.find { |site| site.write }
+  end
+
+  # Whether *other* is a name of the scope already.
+  def taken?(other : String, lines : Array(String)) : Bool
+    found = LocalSites.collect(other, @scope, lines)
+    !found.sites.empty? || found.called || found.bound_in_block
+  end
+
+  def add(place : Location, size : Int32, write : Bool) : Nil
+    site = Site.at(place, size, write)
+    at = @sites.size
+    while at > 0 && site.before?(@sites[at - 1])
+      at -= 1
+    end
+    @sites.insert(at, site)
+  end
+
+  # Where *name* is written on its line from *place* on: a parameter's place is that of its outside name.
+  def self.written_at(place : Location, name : String, lines : Array(String)) : Location?
+    line = lines[place.line_number - 1]?
+    return nil if line.nil?
+    chars = line.chars
+    from = place.column_number
+    while at = WireText.index_from(line, name, from)
+      before = at > 1 && WireText.name_char?(chars[at - 2])
+      after = at - 1 + name.size
+      return Location.new(place.filename, place.line_number, at) unless before || (after < chars.size && WireText.name_char?(chars[after]))
+      from = at + 1
+    end
+    nil
+  end
+
+  # Whether an `@` is written at *place*: the parameter and the assignment the parser makes of `def m(@x)` are there, and
+  # they are the instance variable's.
+  def self.at_sign?(place : Location?, lines : Array(String)) : Bool
+    return false if place.nil?
+    line = lines[place.line_number - 1]?
+    return false if line.nil?
+    at = WireText.byte_of(line, place.column_number)
+    at < line.bytesize && line.byte_at(at) == 64_u8
+  end
+
+  def self.binds?(node : Block, name : String) : Bool
+    node.args.any? { |arg| arg.name == name }
+  end
+
+  # The names an accessor declares, each where it is written; nil when the call is none.
+  def self.accessors(node : Call) : Array(Tuple(String, Location))?
+    return nil unless node.obj.nil? && ACCESSORS.includes?(node.name)
+    names = [] of Tuple(String, Location)
+    node.args.each do |arg|
+      var = arg
+      if arg.is_a?(TypeDeclaration)
+        var = arg.var
+      elsif arg.is_a?(Assign)
+        var = arg.target
+      end
+      if var.is_a?(Var) && (place = var.location)
+        names << {var.name, place}
+      end
+    end
+    names
+  end
+end
+
+# The name under the cursor, and the scope that binds it.
+class LocalFinder < Visitor
+  getter name : String? = nil
+  getter scope : ASTNode? = nil
+  @around : Array(ASTNode) = [] of ASTNode
+
+  def initialize(@line : Int32, @column : Int32, @lines : Array(String))
+  end
+
+  def visit(node : Def) : Bool
+    @around << node
+    true
+  end
+
+  def visit(node : ClassDef) : Bool
+    @around << node
+    true
+  end
+
+  def visit(node : ModuleDef) : Bool
+    @around << node
+    true
+  end
+
+  def visit(node : Block) : Bool
+    @around << node
+    true
+  end
+
+  def end_visit(node : Def) : Nil
+    @around.pop
+  end
+
+  def end_visit(node : ClassDef) : Nil
+    @around.pop
+  end
+
+  def end_visit(node : ModuleDef) : Nil
+    @around.pop
+  end
+
+  def end_visit(node : Block) : Nil
+    @around.pop
+  end
+
+  def visit(node : InstanceVar) : Bool
+    field(node.name) if hit?(node.name, node.location)
+    false
+  end
+
+  def visit(node : Call) : Bool
+    names = LocalSites.accessors(node)
+    return true if names.nil?
+    names.each { |entry| field("@#{entry[0]}") if hit?(entry[0], entry[1]) }
+    false
+  end
+
+  def visit(node : Var) : Bool
+    consider(node.name, node.location) unless LocalSites.at_sign?(node.location, @lines)
+    true
+  end
+
+  def visit(node : Arg) : Bool
+    place = node.location
+    unless place.nil? || LocalSites.at_sign?(place, @lines)
+      consider(node.name, LocalSites.written_at(place, node.name, @lines))
+    end
+    true
+  end
+
+  private def hit?(name : String, place : Location?) : Bool
+    return false if @name || name.empty? || place.nil?
+    @line == place.line_number && @column >= place.column_number && @column <= place.column_number + name.size - 1
+  end
+
+  # An instance variable is of the innermost class around it.
+  private def field(name : String) : Nil
+    @name = name
+    @scope = @around.reversed.find { |node| node.is_a?(ClassDef) }
+  end
+
+  private def consider(name : String, place : Location?) : Nil
+    return if name == "self" || !hit?(name, place)
+    @name = name
+    @scope = @around.reversed.find { |node| node.is_a?(Block) ? LocalSites.binds?(node, name) : true }
+  end
+end
+
+class LocalCollector < Visitor
+  getter result : LocalSites
+  @name : String
+  @field : Bool
+
+  def initialize(@result : LocalSites, @lines : Array(String))
+    @name = @result.name
+    @field = @result.instance_var?
+  end
+
+  private def scope?(node : ASTNode) : Bool
+    node.object_id == @result.scope.object_id
+  end
+
+  # A local ends at a def or type inside its scope; an instance variable is its class's in every def, and ends at a type.
+  def visit(node : Def) : Bool
+    @field || scope?(node)
+  end
+
+  def visit(node : ClassDef) : Bool
+    scope?(node)
+  end
+
+  def visit(node : ModuleDef) : Bool
+    scope?(node)
+  end
+
+  def visit(node : Block) : Bool
+    return true if @field || scope?(node) || !LocalSites.binds?(node, @name)
+    @result.bound_in_block = true
+    false
+  end
+
+  def visit(node : Assign) : Bool
+    write(node.target)
+    node.value.accept(self)
+    false
+  end
+
+  def visit(node : OpAssign) : Bool
+    write(node.target)
+    node.value.accept(self)
+    false
+  end
+
+  def visit(node : MultiAssign) : Bool
+    node.targets.each { |target| write(target) }
+    node.values.each { |value| value.accept(self) }
+    false
+  end
+
+  def visit(node : TypeDeclaration) : Bool
+    write(node.var)
+    if value = node.value
+      value.accept(self)
+    end
+    false
+  end
+
+  def visit(node : UninitializedVar) : Bool
+    write(node.var)
+    false
+  end
+
+  def visit(node : Arg) : Bool
+    place = node.location
+    return false if LocalSites.at_sign?(place, @lines)
+    if node.name == @name && place && (at = LocalSites.written_at(place, @name, @lines))
+      @result.add(at, @name.size, true)
+    end
+    if value = node.default_value
+      value.accept(self)
+    end
+    false
+  end
+
+  def visit(node : Var) : Bool
+    place = node.location
+    return false if place.nil? || node.name != @name || LocalSites.at_sign?(place, @lines)
+    scope = @result.scope
+    bound = scope.is_a?(Block) && scope.args.any? { |arg| arg.object_id == node.object_id }
+    @result.add(place, @name.size, bound)
+    false
+  end
+
+  def visit(node : InstanceVar) : Bool
+    if node.name == @name && (place = node.location)
+      @result.add(place, @name.size, false)
+    end
+    false
+  end
+
+  def visit(node : Call) : Bool
+    if @field && (names = LocalSites.accessors(node)) && !names.empty?
+      names.each { |entry| @result.add(entry[1], entry[0].size, true) if "@#{entry[0]}" == @name }
+      return false
+    end
+    @result.called = true if node.name == @name && node.obj.nil? && node.args.empty? && node.named_args.nil?
+    true
+  end
+
+  private def write(target : ASTNode) : Nil
+    named = false
+    if target.is_a?(InstanceVar)
+      named = target.name == @name
+    elsif target.is_a?(Var)
+      named = target.name == @name && !LocalSites.at_sign?(target.location, @lines)
+    end
+    if named && (place = target.location)
+      @result.add(place, @name.size, true)
+    else
+      target.accept(self)
+    end
+  end
+end

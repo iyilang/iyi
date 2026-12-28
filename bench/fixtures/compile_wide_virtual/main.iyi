@@ -1,0 +1,81 @@
+# A value of an abstract struct whose subclasses take more than 128 bytes together, where a class, a number or nil can stand
+# in its place: at the end of a branch, of a `case`, behind `||`, out of a block and through a `break`.
+
+struct Big
+  property a : Int64 = 1_i64
+  property b : Int64 = 2_i64
+  property c : Int64 = 3_i64
+  property d : Int64 = 4_i64
+end
+
+abstract struct Shape
+  abstract def side : Int32
+end
+
+struct Dot < Shape
+  def side : Int32
+    2
+  end
+end
+
+struct Tile < Shape
+  property a : Big = Big.new
+  property b : Big = Big.new
+  property c : Big = Big.new
+  property d : Big = Big.new
+  property n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def side : Int32
+    @n &+ @d.d.to_i32
+  end
+end
+
+class Pen
+  def side : Int32
+    1
+  end
+end
+
+def shape(n : Int32) : Shape
+  n % 3 == 2 ? Dot.new : Tile.new(n)
+end
+
+def branch(n : Int32) : Shape | Pen
+  n == 1 ? Pen.new : shape(n)
+end
+
+def choice(n : Int32) : Shape | Pen | Int32
+  case n
+  when 1 then Pen.new
+  when 4 then 40
+  else        shape(n)
+  end
+end
+
+def maybe(n : Int32) : Shape?
+  shape(n) if n > 2
+end
+
+def pick(n : Int32, &) : Shape | Pen
+  k = 0
+  while k < n
+    yield k
+    k = k + 1
+  end
+  Pen.new
+end
+
+n = 1
+while n < 7
+  puts branch(n).side
+  a = choice(n)
+  puts a.is_a?(Int32) ? a : a.side
+  puts a.is_a?(Tile), a.is_a?(Dot), a.is_a?(Pen)
+  puts (maybe(n) || Pen.new).side
+  puts pick(n) { |k| break shape(k) if k == 3 }.side
+  puts pick(n) { |k| break shape(k &+ n) if k == 2 }.is_a?(Tile)
+  n = n + 1
+end

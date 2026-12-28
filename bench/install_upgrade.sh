@@ -3,30 +3,15 @@
 #
 # `install.sh` unpacks a tarball into a prefix. `tar` writes the files it
 # carries and knows nothing about the ones the release deleted, so an
-# upgrade used to leave them lying in the prefix - and `share/iyi/crystal`
-# is a library, not a pile of files: `crystal/dwarf.cr` requires
-# `./dwarf/**`, so a file a release removed is still *required* by the
-# glob that outlived it.
+# upgrade used to leave them lying in the prefix - and `share/iyi/src` is a
+# library, not a pile of files: a module a release removed is still found by
+# the import that names it. On a machine that had upgraded in place, one file
+# of an older release broke every build against the library it was in.
 #
-# That is measured, not imagined. On a machine that had upgraded in
-# place, `crystal/dwarf/line_numbers.cr` from an older release stayed
-# behind and every `--crystal` build died with:
-#
-#     Error: undefined constant FORM
-#
-# naming a file inside the install that the person never wrote and cannot
-# find in the repository. The fresh-install gate beside this one could
-# never see it: it installs into an empty directory, which is the path
-# only a first-time user takes.
-#
-# So this gate takes the other path. It installs, plants a file of the
-# exact shape that broke it - a `.cr` under the library that does not
-# compile and that a `**` require will reach - installs again, and asks
-# for two things: the planted file is gone, and a `--crystal` program
-# still builds out of the prefix.
-#
-# Teeth: against the commit before the fix, both fail - the file survives
-# and the build dies on it.
+# The fresh-install gate beside this one could never see it: it installs into
+# an empty directory, which is the path only a first-time user takes. This one
+# installs, plants a module no release has, installs again, and asks for two
+# things: the planted file is gone, and no program finds it any more.
 #
 #   bash bench/install_upgrade.sh <directory holding the tarball>
 #
@@ -96,37 +81,35 @@ step() {
   fi
 }
 
-# A program of the kind a stale library file breaks, to prove the bite
-# rather than only the tidiness.
-cat > "$work/compat.cr" <<'PROG'
-require "json"
-puts({"answer" => 42}.to_json)
+# Python lists what Apple's tar keeps to itself: the `._f` it writes for the extended attributes of `f`, which another
+# tar unpacks as files, sources of the library among them.
+if extra="$(python3 -c 'import sys, tarfile
+print(sum(name.rsplit("/", 1)[-1].startswith("._") for name in tarfile.open(sys.argv[1]).getnames()))' "$newest")" && [ "$extra" = 0 ]; then
+  step "the archive holds no file of Apple's attributes" "ok"
+else
+  step "the archive holds no file of Apple's attributes" "FAIL" "$extra of them"
+fi
+
+# A program that imports the stale module, to prove the bite rather than only
+# the tidiness.
+cat > "$work/stale.iyi" <<'PROG'
+module stale
+
+import std/gone_in_the_next_release::{left_behind}
+
+puts left_behind
 PROG
 
-stale_path="share/iyi/crystal/crystal/dwarf/gone_in_the_next_release.cr"
+stale_path="share/iyi/src/std/gone_in_the_next_release.iyi"
 
-# The shape that broke a real machine: a source file under the library,
-# in a directory something requires with a glob, that does not compile.
+# A module an older release shipped and this one does not.
 plant() {
   mkdir -p "$(dirname "$prefix/$stale_path")"
-  cat > "$prefix/$stale_path" <<'STALE'
-# A file an older release shipped and this one does not. `crystal/dwarf.cr`
-# requires `./dwarf/**`, so leaving it behind is not untidiness: it is a
-# compile error in every program that reaches the library.
-module Crystal::DWARF
-  record LeftBehind, format : A_CONSTANT_THAT_IS_NOT_THERE
-end
-STALE
+  printf 'module std/gone_in_the_next_release\n\npub def left_behind : String\n  "left behind"\nend\n' > "$prefix/$stale_path"
 }
 
-# `--no-codegen`, and the reason is the room this runs in: a `--crystal`
-# program links Crystal's runtime, which wants bdw-gc, and the clean room
-# is a machine with nothing on it - that is its whole claim. The question
-# here is whether the *library* is whole, and the front end answers it:
-# a file a release deleted is a compile error, not a link error.
-builds() {
-  env -u IYI_PATH -u CRYSTAL_PATH "$prefix/bin/iyi" build --crystal \
-      --no-codegen "$work/compat.cr" > "$1" 2>&1
+finds_stale() {
+  env -u IYI_PATH -u CRYSTAL_PATH "$prefix/bin/iyi" check "$work/stale.iyi" > "$1" 2>&1
 }
 
 install_again() {
@@ -138,19 +121,30 @@ install_again() {
 #
 # An install from before this script wrote down what it owns. There is no
 # list to remove, so the library directory - which iyi owns whole - is
-# replaced. This is the path that was broken: the machine this gate was
-# written on had `crystal/dwarf/line_numbers.cr` from an older release
-# still in it and could not build a `--crystal` program at all.
+# replaced.
+# An old daemon beside the new compiler would serve its builds: it is the archive's own afterwards, or gone.
+daemon_settled() {
+  local said="$1" want
+  if want="$(tar -xzOf "$work/$tarball" ./bin/iyi-daemon 2>/dev/null | cksum)"; then
+    if [ "$(cksum < "$prefix/bin/iyi-daemon")" = "$want" ]; then step "$said" "ok" "the archive's own is there"
+    else step "$said" "FAIL" "it is not the archive's"; fi
+  elif [ -e "$prefix/bin/iyi-daemon" ]; then
+    step "$said" "FAIL" "the old one is still there"
+  else
+    step "$said" "ok" "the old one is gone"
+  fi
+}
+
 install_again "$work/first.log"
 rm -f "$prefix/share/iyi/installed-files"
 plant
+echo old > "$prefix/bin/iyi-daemon"
 
-if builds "$work/poisoned.log"; then
-  step "a stale library file breaks a --crystal build" "FAIL" \
-       "it built anyway, so this gate is no longer watching what it says"
+if finds_stale "$work/poisoned.log"; then
+  step "a stale library file is found by an import" "ok"
 else
-  step "a stale library file breaks a --crystal build" "ok" \
-       "$(grep -o 'Error.*' "$work/poisoned.log" | head -n 1 | cut -c1-60)"
+  step "a stale library file is found by an import" "FAIL" \
+       "it is not, so this gate is no longer watching what it says: $(grep -o 'Error.*' "$work/poisoned.log" | head -n 1 | cut -c1-100)"
 fi
 
 install_again "$work/second.log"
@@ -162,13 +156,15 @@ else
        "the planted file is gone"
 fi
 
-if builds "$work/after.log"; then
-  step "and a --crystal program compiles out of the prefix" "ok" \
-       "the library is whole again"
+if ! finds_stale "$work/after.log" && grep -q "gone_in_the_next_release" "$work/after.log"; then
+  step "and no import finds it" "ok" \
+       "$(grep -o 'Error.*' "$work/after.log" | head -n 1 | cut -c1-60)"
 else
-  step "and a --crystal program compiles out of the prefix" "FAIL" \
+  step "and no import finds it" "FAIL" \
        "$(tail -n 3 "$work/after.log" | tr '\n' ' ' | cut -c1-140)"
 fi
+
+daemon_settled "a daemon of an install with no file list does not stay"
 
 # ── And the upgrade from an install this script wrote ──────────────────
 #
@@ -177,7 +173,11 @@ fi
 # away. Adding the path by hand is not cheating: it is what the older
 # install's own `tar -tzf` would have recorded.
 plant
-echo "$stale_path" >> "$prefix/share/iyi/installed-files"
+echo old > "$prefix/bin/iyi-daemon"
+gone_dir=share/iyi/gone_in_the_next_release
+mkdir -p "$prefix/$gone_dir"
+ln -s .. "$prefix/$gone_dir/link"
+printf '%s\n' "$stale_path" bin/iyi-daemon "$gone_dir/" "$gone_dir/link" >> "$prefix/share/iyi/installed-files"
 install_again "$work/third.log"
 
 if [ -e "$prefix/$stale_path" ]; then
@@ -186,6 +186,14 @@ if [ -e "$prefix/$stale_path" ]; then
 else
   step "a file the last release shipped and this one does not is removed" \
        "ok" "removed by the list the last install wrote"
+fi
+
+daemon_settled "nor one the last release shipped"
+
+if [ -e "$prefix/$gone_dir" ]; then
+  step "nor a directory that held a link to a directory" "FAIL" "$gone_dir is still there"
+else
+  step "nor a directory that held a link to a directory" "ok" "gone with its link"
 fi
 
 # What the list must *not* do: reach outside the prefix or take a file no

@@ -1,0 +1,10 @@
+module app/races_plain
+
+import app/tally::{Tally, count}
+import app/relay::{relayed}
+
+group do |g|
+  g.spawn { puts Tally.add("a") }
+  g.spawn { puts Tally.plain(1) }
+  g.spawn { puts relayed("q") }
+end

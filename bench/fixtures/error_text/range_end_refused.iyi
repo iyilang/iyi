@@ -1,0 +1,2 @@
+# The end of a range that macro code walks is told where it is written, not at the walk.
+puts {{(1..(-> { 1 })).to_a.size}}

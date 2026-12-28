@@ -1,0 +1,69 @@
+# The bounds met, an exported def fully typed, a yield of what the block takes: all build.
+trait Showable
+  abstract def show : String
+end
+
+struct Name
+  def initialize(@text : String)
+  end
+end
+
+impl Showable for Name
+  def show : String
+    @text
+  end
+end
+
+def render(x : T) : String forall T : Showable
+  x.show
+end
+
+def each_one(& : Int32, String -> Nil)
+  yield 1, "a"
+end
+
+struct Counts
+  @first : Pointer(Counts)?
+  @rest : Array(Counts)?
+end
+
+puts render(Name.new("ada"))
+each_one { |x, y| puts y }
+
+# A bound names a trait bare whose implementers answer its associated type.
+trait Held
+  type Elem
+
+  abstract def first : Elem
+end
+
+struct Ints
+  def initialize
+  end
+end
+
+impl Held for Ints
+  type Elem = Int32
+
+  def first : Int32
+    1
+  end
+end
+
+def head(x : T) : String forall T : Held
+  "held"
+end
+
+puts head(Ints.new)
+
+# A declaration written again in its own class may carry an annotation.
+annotation Tag
+end
+
+class Twice
+  @x : Int32 = 1
+  @[Tag]
+  @x : Int32 = 2
+end
+
+Twice.new

@@ -3,9 +3,12 @@
 # ```iyi compile
 # import std/budget::{assert_max_allocs}
 #
-# test "joining three words allocates at most once" do
-#   words = ["a", "b", "c"]
-#   assert_max_allocs(1) { words.join }
+# def greeting(name : String) : String
+#   "hello, " + name
+# end
+#
+# test "a greeting is one allocation" do
+#   assert_max_allocs(1) { greeting("ada") }
 # end
 # ```
 #
@@ -14,8 +17,10 @@
 # the flag these calls panic, so a budget never passes unchecked.
 #
 # A count belongs to one build: `--release` puts some objects on the stack that
-# a debug build allocates. Allocations other tasks make while the block runs
-# are counted too.
+# a plain build allocates. Allocations other tasks make while the block runs
+# are counted too, on whichever core, and so are the runtime's own: a task is
+# a few, and a program's first collection may be one. A collection takes
+# nothing back from the count.
 
 module std/budget
 

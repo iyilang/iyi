@@ -1,0 +1,132 @@
+# What a call gives a variable again after a pass thrown away is what it gave, not all the variable held in that pass: `once` reads
+# *x* as nil, and the Char it had while *wide* was an Int32 stays with the pass. A pointer shows the variable's own type.
+@[Unsafe("the program writes nothing through the pointer")]
+
+def conv(x : Int32) : Char
+  'c'
+end
+
+def conv(x : String) : Bool
+  true
+end
+
+def times(n : Int32, &) : Int32
+  i = 0
+  while i < n
+    i += 1
+    yield i
+  end
+  i
+end
+
+def once(x, &)
+  yield x
+end
+
+def fwd(x, &)
+  once(x) { |q| yield q }
+end
+
+def keep(&b : Int32 -> T) : Proc(Int32, T) forall T
+  b
+end
+
+def kind(x : T) forall T
+  {% if T == Int32 %}
+    'c'
+  {% else %}
+    2.5
+  {% end %}
+end
+
+def reset(p : Pointer(T)) : String forall T
+  T.to_s
+end
+
+def run(k : Int32)
+  wide : Int32 | String = 1
+  x = kind(wide)
+  puts x.inspect
+  x = k == 1 ? 3 : nil
+  once(5) do |g|
+    puts x.inspect
+    g
+  end
+  puts reset(pointerof(x))
+  wide = "s"
+  puts wide
+  k
+end
+
+puts run(1), run(2)
+
+# A kept block taken as it was typed gives its own locals their types again.
+def kept(&b : ->) : Nil
+  b.call
+end
+
+def twice(&)
+  [1, 2].each { |x| yield x }
+end
+
+def kept_slots : Nil
+  s : Int32 | String = 1
+  kept do
+    p = 'c'
+    m = 0
+    while m < 2
+      m += 1
+      p = 1
+      n = 0
+      while n < 2
+        n += 1
+        twice { |e| puts p.inspect }
+        p = "z"
+      end
+    end
+    nil
+  end
+  s = "s"
+end
+
+def around_kept : Nil
+  t : Int32 | String = 1
+  kept_slots
+  t = "s"
+end
+
+around_kept
+
+# The reads a declaration reaches start from every type a pass wrote, and the last one may not write them all: *a* is read with the
+# String `turned` gave the first, which has no place in memory and needs none.
+class Node
+  def initialize(@n : Int32)
+  end
+end
+
+class Leaf < Node
+end
+
+def turned(x : Int32) : String
+  "t#{x}"
+end
+
+def turned(x) : Nil
+end
+
+def read_wider(k : Int32, &) : Nil
+  a : Int32 | String | Float64 | Node | Nil = 2.5
+  b = Leaf.new(4)
+  i = 0
+  while i < k
+    i += 1
+    a = (b || 2)
+  end
+  if a
+    a = yield
+  end
+  a = turned(a)
+  puts a.nil?
+end
+
+read_wider(3) { nil }

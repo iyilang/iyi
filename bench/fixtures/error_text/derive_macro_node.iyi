@@ -1,0 +1,12 @@
+import parts/derives::{points}
+
+struct Point
+  @x : Int32
+
+  def initialize(@x : Int32)
+  end
+
+  derive points
+end
+
+puts Point.new(1).@x

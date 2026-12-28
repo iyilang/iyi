@@ -1,0 +1,110 @@
+module app/mixes
+
+import app/afar
+import app/afar::{tooled}
+
+# Exported types that include modules of their file: a body of the module asks for them.
+module Worded
+  def worded : String
+    "worded"
+  end
+end
+
+module Holding(T)
+  def held(value : T) : Array(T)
+    [value] of T
+  end
+end
+
+# Two with a def of one name: a type that includes both has the later one's.
+module Early
+  def which : String
+    "early"
+  end
+end
+
+module Late
+  def which : String
+    "late"
+  end
+end
+
+pub class Plain
+end
+
+pub class Later
+  include Early
+  include Late
+end
+
+class Kept
+  include Early
+  include Late
+end
+
+# One of this file and one of another module, whose artifact notes the include as well.
+pub class FarLast
+  include Early
+  include App::Afar::Far
+end
+
+pub class FarFirst
+  include App::Afar::Far
+  include Early
+end
+
+pub class KindLast
+  include Early
+  include App::Afar::Kind(Int32)
+end
+
+class KindFirst
+  include App::Afar::Kind(Int32)
+  include Early
+end
+
+pub class Both < Plain
+  include Worded
+  include Holding(Int32)
+end
+
+pub def asked(value : Plain) : Bool
+  value.is_a?(Worded)
+end
+
+def told(value : Worded) : String
+  value.worded
+end
+
+def told(value : Plain) : String
+  "plain"
+end
+
+pub def listed(value : Both) : String
+  "#{told(value)} #{value.held(4)} #{value.is_a?(Holding(Int32))}"
+end
+
+pub def which_told : String
+  "#{Later.new.which} #{Kept.new.which} #{FarLast.new.which} #{FarFirst.new.which} #{KindLast.new.which} #{KindFirst.new.which}"
+end
+
+# What the module itself includes: its macro goes before the def of the name another module has.
+module Tools
+  macro tooled(x)
+    "tooled #{ {{x}} }"
+  end
+
+  def tool : String
+    "tool"
+  end
+end
+
+include Tools
+
+pub def tools_told : String
+  "#{tooled(5)} #{tool}"
+end
+
+pub def tools_of(value : T) : String forall T
+  "#{tooled(value)} #{tool}"
+end

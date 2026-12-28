@@ -267,17 +267,23 @@ actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").re
 fast_jobs = set(planner.FAST)
 selfhost_jobs = set(planner.SELFHOST)
 selfhost_plan = selfhost_jobs | {"build", "darwin-build", "docs"}
+port_source_plan = selfhost_plan | {"selfbuilt"}
+# The job with wasi-sdk and wasmtime runs a native gate of its own, of the tarball's compiler.
+wasi_plan = {"wasi-run", "binary", "cross-objects"}
 for label, files, expected in [
     ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"],
-     selfhost_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | {"binary", "format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A2: the native IR runtime", ["src/compiler/native/rt/builtins.ir"],
-     selfhost_plan | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | {"binary"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A3: a self-host gate", ["bench/selfhost_parser_exercise.sh"], selfhost_plan),
     ("A4: the self-host weights", ["bench/selfhost_gates.weights"], selfhost_plan),
-    ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan),
-    ("A6: the host helper", ["bench/lib/host.sh"], selfhost_plan),
-    ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests"}),
-    ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests"}),
+    ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan | wasi_plan),
+    # bench/debug_info.py takes its reader of DWARF from bench/lib, so what runs it reads that directory.
+    ("A6: the host helper", ["bench/lib/host.sh"], port_source_plan | wasi_plan | {"samples", "samples-surfaces", "windows-gates"}),
+    ("A16: the port's wasm32 linker", ["src/compiler/native/wasm/link.iyi"],
+     port_source_plan | wasi_plan | {"format", "wasm32-collector", "wasm-freestanding"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+    ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests", "selfbuilt"}),
+    ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests", "selfbuilt"}),
     ("A15: test documentation", ["test/README.md"], {"docs"}),
 ]:
     reason, selected = planned(*files)
@@ -320,15 +326,15 @@ for module, driver in [
 ]:
     driver_reason, driver_jobs = planned("bench/" + driver)
     reason, selected = planned(f"src/std/{module}.iyi")
-    expected = fast_jobs | driver_jobs
+    expected = fast_jobs | driver_jobs | {"selfbuilt"}
     check(f"std {module}: a module selects its exercise's jobs and the fast tier",
           selected == expected, f"{reason}: got {sorted(selected)}, expected {sorted(expected)}; {driver_reason}")
 reason, selected = planned("bench/std_docs.py")
 check("the documentation checker selects the job that runs its examples, not the language tests",
       "iyi" in selected and "iyi-tests" not in selected, f"{reason}: {sorted(selected)}")
 reason, selected = planned("src/std/list.iyi")
-check("std list: a module without its own driver selects only the fast tier",
-      not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs,
+check("std list: a module without its own driver selects only the fast tier and the self-built tests",
+      not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs | {"selfbuilt"},
       f"{reason}: {sorted(selected)}")
 
 reason, selected = planned("src/iyi/string.iyi")
@@ -373,8 +379,66 @@ check("iyi-tests is required by the result and runs the ledger and the tests und
       and "permissions: {contents: read, id-token: write}" in tests_steps
       and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"])
       and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
+selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
+check("selfbuilt is read by the result, does not fail the run, fetches the seed, and runs its tests",
+      "selfbuilt" in actual_jobs["result"]["needs"]
+      and actual_jobs["selfbuilt"]["needs"] == ["plan"]
+      and "\n    continue-on-error: true\n" in selfbuilt_steps
+      and "permissions: {contents: read, actions: read}" in selfbuilt_steps
+      and 'bench/seed_fetch.py --host "$SELFHOST_HOST"' in selfbuilt_steps
+      and 'run: bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" '
+          '--work "$RUNNER_TEMP/selfbuilt"' in selfbuilt_steps)
+# The seeds of the hosts may stand in several runs: IYI_SEED_RUN names them with commas, and the first that has the wanted one
+# is taken. Runs 1 and 2 are done, 1 without a seed; 3 still runs; there is no 9.
+def seed_of(named, broken=None):
+    source = (ROOT / "bench" / "seed_fetch.py").read_text(encoding="utf-8")
+    if broken:
+        assert source.count(broken[0]) == 1, broken
+        source = source.replace(*broken)
+    fetch = {"__name__": "seed_fetch_under_test"}
+    exec(compile(source, "seed_fetch.py", "exec"), fetch)
+
+    def answer(url, headers):
+        run = int(url.split("/runs/")[1].split("/")[0])
+        if "/artifacts?" in url:
+            kept = [{"name": "iyi-seed-probe", "expired": False, "id": 20 + run}] if run == 2 else []
+            return {"total_count": len(kept), "artifacts": kept}
+        if run > 3:
+            raise fetch["FetchError"]("API request failed: HTTP Error 404: Not Found")
+        return {"id": run, "path": fetch["WORKFLOW"], "repository": {"full_name": "o/r"}, "event": "workflow_dispatch", "head_branch": "b",
+                "head_sha": "c", "created_at": "d", "status": "in_progress" if run == 3 else "completed"}
+    fetch["api_json"] = answer
+    try:
+        found = fetch["choose_seed"]("http://api", "o/r", fetch["named_runs"](named), "iyi-seed-probe", {})
+        return found[0]["id"] if found else None
+    except fetch["FetchError"] as why:
+        return str(why)
+
+
+seeds = {"2": 2, "1,2": 2, "2,1": 2, "1": None, "1,1": None, "2,9": "API request failed: HTTP Error 404: Not Found",
+         "2,3": "run 3 is not completed", "1,": "run must be a positive numeric id, or several with commas between them"}
+check("the seed comes from the first run named that has it, and a wrong run in the list is an error",
+      {named: seed_of(named) for named in seeds} == seeds, str({named: seed_of(named) for named in seeds}))
+passed_over = ("            if artifact:\n                return run, artifact\n        return None\n\n    query",
+               "            return (run, artifact) if artifact else None\n        return None\n\n    query")
+check("a copy that stops at a run without the seed is caught", seed_of("1,2", passed_over) != 2)
+for path in ("src/compiler/probe.iyi", "src/iyi/prelude.iyi", "src/std/bool.iyi", "bench/std_bool_test.iyi",
+             "bench/selfbuilt_tests.sh", "bench/seed_fetch.py"):
+    reason, selected = planned(path)
+    check(f"{path} selects the self-built tests", "selfbuilt" in selected, f"{reason}: {sorted(selected)}")
+for path in ("README.md", "src/compiler/iyi/parser.cr", "bench/selfhost_gates.weights"):
+    reason, selected = planned(path)
+    check(f"{path} does not select the self-built tests", "selfbuilt" not in selected, f"{reason}: {sorted(selected)}")
 check("a release waits for the formatter and iyi's own tests, which ran in the iyi job before they moved",
       {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
+check("a release comes of a tag's push alone, not of a dispatch that names shards",
+      re.search(r"^    if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)$", actual_jobs["release"]["text"], re.M))
+# The archives' `iyi` is the compiler the self-host gates are about, and a release that did not wait for them would
+# publish it with one of them red. The builds and the reference job come before a gate that needs them.
+judged = set(actual_jobs["result"]["needs"]) - {"plan", "vscode", "build", "darwin-build", "selfhost-build-linux",
+                                                "selfhost-build-windows", "selfhost-ir-oracle"}
+check("a release waits for every gate the result waits for", judged <= set(actual_jobs["release"]["needs"]),
+      str(sorted(judged - set(actual_jobs["release"]["needs"]))))
 for label, path in [("a hosted compiler source", "src/compiler/iyi/parser.cr"),
                     ("a spec, which the test ledger reads", "spec/compiler/semantic/iyi_spec.cr"),
                     ("a library module a test imports", "src/std/process.iyi")]:
@@ -469,7 +533,8 @@ def fast_port_violations(jobs, bench, sources, make_text=None):
     if make_text is not None:
         # The hosted compiler's prerequisites determine which source tree it reads.
         declarations = {
-            "SOURCES": [(":=", "$(shell find src -name '*.cr') src/VERSION src/IYI_VERSION")],
+            "SOURCES": [(":=", "$(shell find src -name '*.cr') src/VERSION src/IYI_VERSION "
+                               "$(wildcard src/compiler/command/guide/*.md)")],
             "SPEC_SOURCES": [(":=", "$(shell find spec -name '*.cr')")],
             "DEPS": [("=", "$(LLVM_EXT_OBJ)"), ("=", "")],
         }
@@ -556,7 +621,7 @@ check("V3: comments and scratch program strings do not trip either declaration",
       and not fast_port_violations(indirect_jobs, clean_bench, ()))
 check("V3: V2 rejects a Crystal source reading the port",
       bool(fast_port_violations(probe_jobs("true"), {}, [("src/probe.cr", 'File.read("src/compiler/probe.iyi")')])))
-changed_make = make_text.replace("src/IYI_VERSION", "src/IYI_VERSION test/probe.iyi", 1)
+changed_make = make_text.replace("src/VERSION src/IYI_VERSION", "src/VERSION src/IYI_VERSION test/probe.iyi", 1)
 check("V3: V2 rejects additional hosted compiler prerequisites",
       changed_make != make_text and bool(fast_port_violations(probe_jobs("true"), {}, (), changed_make)))
 added_assignment = make_text + "\nSOURCES += src/compiler/probe.iyi\n"
@@ -611,6 +676,8 @@ for what, selected, verdicts, passes in [
     ("a missing selected job blocks the result", ["probe"], {}, False),
     ("a skipped plan blocks the result", ["probe"], {"plan": "skipped", "probe": "success"}, False),
     ("an intentionally empty plan can pass", [], {"unused": "skipped"}, True),
+    ("the self-built tests are not required", ["probe", "selfbuilt"], {"probe": "success", "selfbuilt": "failure"}, True),
+    ("a required job beside them is", ["probe", "selfbuilt"], {"probe": "failure", "selfbuilt": "failure"}, False),
 ]:
     results = {name: {"result": verdict} for name, verdict in verdicts.items()}
     results.setdefault("plan", {"result": "success"})["outputs"] = {"jobs": json.dumps(selected)}

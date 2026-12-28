@@ -1,0 +1,4 @@
+def row(id : Int32, cells : Array(String), last : Bool = true)
+end
+
+row(*{1, "s"}, 'z')

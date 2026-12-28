@@ -1,0 +1,12 @@
+trait Coll
+  type Elem
+
+  abstract def head : Elem
+end
+
+class K
+  @e : Coll
+
+  def initialize(@e : Coll)
+  end
+end

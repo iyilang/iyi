@@ -1,0 +1,99 @@
+; iyi-ir 1
+source_filename = "copy_known"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define internal i32 @f(ptr %dst, ptr %src) {
+entry:
+  br i1 true, label %idiom.check, label %while
+while:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ], [ 0, label %idiom.check ]
+  %c = icmp slt i32 %i, 256
+  br i1 %c, label %body, label %fail
+body:
+  %x = sext i32 %i to i64
+  %sp = getelementptr inbounds i8, ptr %src, i64 %x
+  %v = load i8, ptr %sp, align 1
+  %dp = getelementptr inbounds i8, ptr %dst, i64 %x
+  store i8 %v, ptr %dp, align 1
+  %next = add nsw i32 %i, 1
+  br label %while
+fail:
+  ret i32 0
+idiom.check:
+  %0 = ptrtoint ptr %dst to i64
+  %1 = ptrtoint ptr %src to i64
+  %2 = sub i64 %0, %1
+  %3 = sub i64 %2, 256
+  %4 = icmp ule i64 %3, -512
+  br i1 %4, label %idiom, label %while
+idiom:
+  intrinsic llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 256, i1 false)
+  br label %fail
+}
+
+define internal i32 @g(ptr %dst, ptr %src) {
+entry:
+  br i1 true, label %idiom.check, label %while
+while:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ], [ 0, label %idiom.check ]
+  %c = icmp slt i32 %i, 257
+  br i1 %c, label %body, label %fail
+body:
+  %x = sext i32 %i to i64
+  %sp = getelementptr inbounds i8, ptr %src, i64 %x
+  %v = load i8, ptr %sp, align 1
+  %dp = getelementptr inbounds i8, ptr %dst, i64 %x
+  store i8 %v, ptr %dp, align 1
+  %next = add nsw i32 %i, 1
+  br label %while
+fail:
+  ret i32 0
+idiom.check:
+  %0 = ptrtoint ptr %dst to i64
+  %1 = ptrtoint ptr %src to i64
+  %2 = sub i64 %0, %1
+  %3 = sub i64 %2, 257
+  %4 = icmp ule i64 %3, -514
+  br i1 %4, label %idiom.way, label %while
+idiom.way:
+  br i1 true, label %idiom.wide, label %idiom.words
+idiom.words:
+  %5 = phi i64 [ 0, label %idiom.way ], [ %9, label %idiom.words ]
+  %6 = getelementptr i8, ptr %src, i64 %5
+  %7 = getelementptr i8, ptr %dst, i64 %5
+  %8 = load i64, ptr %6, align 1
+  store i64 %8, ptr %7, align 1
+  %9 = add i64 %5, 8
+  %10 = icmp ult i64 %9, 249
+  br i1 %10, label %idiom.words, label %idiom.tail1
+idiom.wide:
+  %11 = phi i64 [ 0, label %idiom.way ], [ %18, label %idiom.wide ]
+  %12 = getelementptr i8, ptr %src, i64 %11
+  %13 = getelementptr i8, ptr %dst, i64 %11
+  %14 = load <2 x i64>, ptr %12, align 1
+  store <2 x i64> %14, ptr %13, align 1
+  %15 = getelementptr i8, ptr %12, i64 16
+  %16 = getelementptr i8, ptr %13, i64 16
+  %17 = load <2 x i64>, ptr %15, align 1
+  store <2 x i64> %17, ptr %16, align 1
+  %18 = add i64 %11, 32
+  %19 = icmp ult i64 %18, 225
+  br i1 %19, label %idiom.wide, label %idiom.tail
+idiom.tail:
+  %20 = getelementptr i8, ptr %src, i64 225
+  %21 = getelementptr i8, ptr %dst, i64 225
+  %22 = load <2 x i64>, ptr %20, align 1
+  store <2 x i64> %22, ptr %21, align 1
+  %23 = getelementptr i8, ptr %20, i64 16
+  %24 = getelementptr i8, ptr %21, i64 16
+  %25 = load <2 x i64>, ptr %23, align 1
+  store <2 x i64> %25, ptr %24, align 1
+  br label %fail
+idiom.tail1:
+  %26 = getelementptr i8, ptr %src, i64 249
+  %27 = getelementptr i8, ptr %dst, i64 249
+  %28 = load i64, ptr %26, align 1
+  store i64 %28, ptr %27, align 1
+  br label %fail
+}
+

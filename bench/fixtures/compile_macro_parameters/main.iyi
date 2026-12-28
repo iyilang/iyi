@@ -1,0 +1,89 @@
+# Macro code in a def of a generic module, trait or class names the parameters of the instance the def was found in.
+module Named(U)
+  macro shown
+    {{ U.stringify }}
+  end
+
+  def written : String
+    {{ U.stringify }}
+  end
+
+  def fields : Int32
+    {{ U.instance_vars.size }}
+  end
+
+  def through : String
+    shown
+  end
+end
+
+module Outer(W)
+  include Named(Array(W))
+end
+
+struct Point
+  @x = 1
+  @y = 2
+
+  def sum : Int32
+    @x + @y
+  end
+end
+
+class Single
+  include Named(Point)
+end
+
+class Twice(X)
+  include Named(X)
+end
+
+class Below
+  include Outer(Int32)
+end
+
+class Extended
+  extend Named(Char)
+end
+
+abstract class Held(T)
+  macro held
+    {{ T.stringify }}
+  end
+
+  def written : String
+    {{ T.stringify }} + held
+  end
+
+  def self.made : String
+    {{ T.stringify }}
+  end
+end
+
+class First < Held(Int32)
+end
+
+class Second < Held(Int32)
+end
+
+class Third(Z) < Held(Z)
+end
+
+trait Into(T)
+  abstract def value : T
+
+  def target : String
+    {{ T.stringify }}
+  end
+end
+
+impl Into(String) for Point
+  def value : String
+    "point"
+  end
+end
+
+puts Single.new.written, Single.new.fields, Single.new.through
+puts Twice(UInt8).new.written, Below.new.written, Extended.written
+puts [First.new, Second.new].map(&.written), Third(Bool).new.written, First.made
+puts Point.new.target, Point.new.sum

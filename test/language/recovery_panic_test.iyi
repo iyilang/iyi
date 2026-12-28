@@ -1,0 +1,29 @@
+module test/language/recovery_panic_test
+
+import std/process::{Process, ProcessResult}
+
+struct SyntaxFailure
+end
+
+impl Error for SyntaxFailure
+  def message : String
+    "broken"
+  end
+end
+
+def read(path : String) : Int32 | SyntaxFailure
+  return SyntaxFailure.new if path == "bad"
+  7
+end
+
+if Program.env("PARSER_PANIC_CHILD") == "1"
+  read("bad").or_panic
+  exit(0)
+end
+
+test "reads `.or_panic` as recovery with no default" do
+  assert_eq 7, read("good").or_panic
+  result = Process.run(Process.executable || "", env: {"PARSER_PANIC_CHILD" => "1"}).as(ProcessResult)
+  assert_eq false, result.success?
+  assert_eq true, result.stderr.includes?("broken")
+end

@@ -1,0 +1,182 @@
+; iyi-ir 1
+source_filename = "thread-known"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external i32 @twice(i1 %c, ptr %p, i32 %n) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  %a = load i32, ptr %p, align 4
+  br label %thread
+no:
+  br label %thread1
+then:
+  store i32 9, ptr %p, align 4
+  br label %out
+out:
+  %r = phi i32 [ 1, label %then ], [ %1, label %thread1 ]
+  ret i32 %r
+thread:
+  %0 = add i32 %a, %n
+  store i32 %0, ptr %p, align 4
+  br label %then
+thread1:
+  %1 = add i32 7, %n
+  store i32 %1, ptr %p, align 4
+  br label %out
+}
+
+define external i32 @straight(i1 %c, i1 %d, ptr %p) {
+entry:
+  br i1 %c, label %thread, label %no
+no:
+  br i1 %d, label %deep, label %join2
+join2:
+  ret i32 5
+deep:
+  store i32 4, ptr %p, align 4
+  br label %thread1
+then:
+  ret i32 1
+else:
+  ret i32 2
+thread:
+  store i32 3, ptr %p, align 4
+  br label %then
+thread1:
+  store i32 3, ptr %p, align 4
+  br label %else
+}
+
+define external i32 @chain(i1 %c, ptr %p) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  br label %thread
+no:
+  br label %thread1
+then:
+  br label %thread2
+else:
+  br label %thread3
+one:
+  ret i32 1
+two:
+  ret i32 2
+thread:
+  store i32 1, ptr %p, align 4
+  br label %then
+thread1:
+  store i32 2, ptr %p, align 4
+  br label %else
+thread2:
+  store i32 3, ptr %p, align 4
+  br label %one
+thread3:
+  store i32 4, ptr %p, align 4
+  br label %two
+}
+
+define external i32 @carried_off(i1 %c, ptr %p) {
+entry:
+  br i1 %c, label %yes, label %no
+then:
+  ret i32 1
+else:
+  ret i32 2
+yes:
+  br label %thread2
+no:
+  br label %thread3
+other:
+  br label %thread1
+thread:
+  %0 = phi i32 [ %1, label %thread2 ]
+  store i32 %0, ptr %p, align 4
+  br label %then
+thread1:
+  store i32 3, ptr %p, align 4
+  br label %else
+thread2:
+  %1 = load i32, ptr %p, align 4
+  br label %thread
+thread3:
+  %2 = load i32, ptr %p, align 4
+  br label %other
+}
+
+define external i32 @other_side(i1 %c, i1 %d, ptr %p) {
+entry:
+  br i1 %c, label %thread, label %no
+no:
+  br i1 %d, label %deep, label %low
+deep:
+  store i32 4, ptr %p, align 4
+  br label %thread1
+then:
+  ret i32 1
+else:
+  ret i32 2
+low:
+  %e = load i1, ptr %p, align 1
+  br i1 %e, label %left, label %right
+left:
+  store i32 5, ptr %p, align 4
+  br label %thread2
+right:
+  br label %thread3
+one:
+  ret i32 3
+two:
+  ret i32 4
+thread:
+  store i32 3, ptr %p, align 4
+  br label %then
+thread1:
+  store i32 3, ptr %p, align 4
+  br label %else
+thread2:
+  store i32 6, ptr %p, align 4
+  br label %two
+thread3:
+  store i32 6, ptr %p, align 4
+  br label %two
+}
+
+define external i32 @left_to_another(i1 %c, i1 %d, i1 %e, ptr %p) {
+entry:
+  br i1 %d, label %ask, label %free
+ask:
+  br i1 %c, label %known, label %out
+known:
+  br i1 %e, label %a, label %b
+a:
+  store i32 1, ptr %p, align 4
+  br label %thread
+b:
+  br label %thread1
+then:
+  ret i32 1
+free:
+  br label %else
+else:
+  br i1 %e, label %x, label %y
+x:
+  store i32 2, ptr %p, align 4
+  br label %last
+y:
+  br label %last
+last:
+  br i1 %c, label %one, label %two
+one:
+  ret i32 3
+two:
+  ret i32 4
+out:
+  ret i32 5
+thread:
+  br label %then
+thread1:
+  br label %then
+}
+

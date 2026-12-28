@@ -1,0 +1,22 @@
+# A list that declares a local a later write widens is typed in passes, and a def called in a pass that is thrown away
+# keeps the types its own body got, a block's parameters among them.
+def twice(&)
+  yield 1
+  yield 2
+end
+
+def in_def : Nil
+  mark : Int32 | Char = 1
+  twice { |count| puts count, typeof(count), mark }
+  [3, 4].each { |count| puts count, mark }
+  mark = 'z'
+  twice { |count| puts count, mark }
+end
+
+flag : Int32 | Bool = 1
+read = -> { flag }
+in_def
+puts flag
+flag = true
+in_def
+puts read.call

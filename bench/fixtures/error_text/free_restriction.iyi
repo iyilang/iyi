@@ -1,0 +1,12 @@
+class Bag(T)
+  getter items : Array(T)
+
+  def initialize(@items : Array(T))
+  end
+
+  def -(other : Bag(U)) : Int32 forall U
+    items.size - other.items.size
+  end
+end
+
+puts Bag.new([1, 2]) - 1

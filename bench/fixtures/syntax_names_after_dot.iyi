@@ -1,0 +1,54 @@
+# What stands after a `.` is a name, an operator or `!` included, and the shapes around a call or a range that end one.
+def names(x : Bool, y : Int32, box : Box) : Nil
+  x.!
+  x.!.inspect
+  [x].map(&.!)
+  [y].map(&.even?.!)
+  y.%(4)
+  y./(2)
+  y.<<(1)
+  y.<=>(2)
+  y
+    .+(3)
+  box./(2).%(3)
+end
+
+def ranges(from : Int32) : Nil
+  first = {1.. => "a", 2... => "b"}
+  second = {(1..) => "a"}
+  (return)..3
+  (from..)
+end
+
+def braces(name : Int32) : Nil
+  name { 1 }
+  other { 2 }
+  ::other { |x| x }
+  group { |g| g.spawn { 3 } }
+  name
+end
+
+def nested : Nil
+  defer begin
+    twice = ->(k : Int32) : (Int32 | Failure) {
+      half(k)! + 1
+    }
+    twice.call(1)
+  end
+end
+
+text = <<-'TWO WORDS'
+  as it #{is} \t
+  TWO WORDS
+tab = <<-text
+  a	b\tc
+  text
+
+trait Counted : Convert(Int32), Named
+  abstract def counted : Int32
+end
+
+macro fresh
+  %total{1, "a"} = 2
+  %total{1, "a"}
+end

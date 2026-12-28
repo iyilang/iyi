@@ -1,0 +1,7 @@
+module shop/labels
+
+import shop/showing::{Shown}
+
+pub def note(times : Int32 = 1, &block : Int32 -> B) : Nil forall B : Shown
+  puts block.call(times).shown
+end

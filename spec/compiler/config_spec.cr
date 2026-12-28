@@ -18,8 +18,16 @@ describe Iyi::Config do
       Iyi::Config.macos_link_version(nil, nil).should be_nil
       Iyi::Config.macos_link_version("27.10", "27.9").should eq "27.9"
       Iyi::Config.macos_link_version("x", nil).should be_nil
+      Iyi::Config.macos_link_version("26.5", "26.0").should eq "26.0"
+      Iyi::Config.macos_link_version("15.4", "26.0").should eq "15.4"
     end
   end
+
+  {% if flag?(:darwin) %}
+    it ".macos_os_version is the kernel's, without a minor version" do
+      Iyi::Config.macos_os_version.should match(/\A\d+\.0\z/)
+    end
+  {% end %}
 
   {% if flag?(:linux) %}
     it ".linux_runtime_libc" do

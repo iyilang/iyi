@@ -1,5 +1,4 @@
-# A union's metaclass stored in a slot of another type (`@t : Class`): hosted refuses the slot ("can't use Class as
-# the type of instance variable"), and the port would store a bare type id; the port refuses the store by name.
+# `Class` is the type of no instance variable: both refuse the slot, where a bare type id would be stored.
 class Holder
   def initialize(@t : Class)
   end

@@ -1,0 +1,8 @@
+# A program's own `fun` is matched as a def is: nil is no pointer there, though C's functions take it as one.
+@[Unsafe("declares a fun")]
+
+fun own_length(place : Pointer(UInt8)) : Int32
+  place.value == 0_u8 ? 0 : 1
+end
+
+puts own_length(nil)

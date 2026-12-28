@@ -1,0 +1,7 @@
+import zoo/animal::*
+
+def helper(animal : Animal) : Int32
+  animal.feed("one")
+end
+
+puts helper(Dog.new("one"))

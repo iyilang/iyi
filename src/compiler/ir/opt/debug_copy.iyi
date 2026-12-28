@@ -1,0 +1,48 @@
+module compiler/ir/opt/debug_copy
+
+import compiler/ir/debug::{DebugBody, DebugInlined, DebugVariable}
+import compiler/ir/function::{DebugSubprogram}
+import compiler/ir/inst::{DebugLoc}
+import compiler/ir/numbering::{ValueMap}
+import compiler/ir/values::{Value}
+
+# What the copy of a function's code into another carries over: the scopes, the variables and the place of each instruction.
+pub class DebugCopy
+  @base : Int32
+  @places = Hash(UInt64, DebugLoc).new
+
+  # *into* takes the code of the function *name*, which *named* says where to find, told of by *from*, where the call at *call* was.
+  def initialize(@into : DebugBody, @from : DebugBody?, name : String, named : DebugSubprogram?, call : DebugLoc)
+    scope = call.scope
+    @base = scope
+    if from = @from
+      @base = @into.scopes.size
+      from.scopes.each_with_index { |parent, k| @into.scopes << (k == 0 ? scope : parent + @base) }
+      @into.inlined[@base] = DebugInlined.new(name, named ? named.file : call.file, named ? named.line : call.line, call)
+      from.inlined.each { |k, held| @into.inlined[k + @base] = DebugInlined.new(held.name, held.file, held.line, place(held.place).as(DebugLoc)) }
+    end
+  end
+
+  # The place of a copied instruction.
+  def place(loc : DebugLoc?) : DebugLoc?
+    return nil if loc.nil?
+    if known = @places[loc.object_id]?
+      return known
+    end
+    made = DebugLoc.new(loc.file, loc.line, loc.column, @from ? loc.scope + @base : @base)
+    @places[loc.object_id] = made
+    made
+  end
+
+  # The variables, once *values* has what each value of the function became.
+  def variables(values : ValueMap(Value)) : Nil
+    from = @from
+    return if from.nil?
+    from.variables.each do |variable|
+      home = variable.home
+      home = values[home]? || home if home
+      @into.variables << DebugVariable.new(variable.name, variable.type, home, variable.indirect, variable.argument, variable.scope + @base, variable.file, variable.line)
+    end
+    nil
+  end
+end

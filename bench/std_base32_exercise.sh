@@ -82,7 +82,7 @@ fi
 
 echo
 echo "== every base32 section reported"
-for phrase in "== RFC 4648 section 10" "== round trips" "== what decode reads leniently" "== what decode refuses, as a value"; do
+for phrase in "== RFC 4648 section 10" "== round trips" "== what decode reads leniently" "== what decode refuses, as a value" "== decoding in a unit of its own"; do
   if ! grep -q "$phrase" "$WORK/base32-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -353,6 +353,11 @@ prove_broken "a last group of six characters taken" "a last group of 6" \
   'if rest == 1 || rest == 3 || rest == 6' 'if rest == 1 || rest == 3'
 prove_broken "data after the padding taken" "data after padding" \
   '        return Base32Error.new("#{name}: data after the padding, at byte #{j}")' ''
+claim='@[SafeReach("set before the first parallel task starts, then only read")]'
+prove_broken "Base32's table without its claim" "reaches \`BASE32_VALUES" "$claim
+BASE32_VALUES " "BASE32_VALUES "
+prove_broken "Base32Hex's table without its claim" "reaches \`BASE32HEX_VALUES" "$claim
+BASE32HEX_VALUES " "BASE32HEX_VALUES "
 
 echo
 if [ "$status" -eq 0 ]; then

@@ -1,0 +1,104 @@
+; iyi-ir 1
+module "helpers_wasm32"
+target triple = "wasm32-wasi"
+target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+
+; What a wasm32 program needs beside rt/builtins.ir: the code generator (native/wasm/body.iyi) calls these where wasm
+; has no instruction. A linker leaves out the ones a program does not call.
+
+; The high 64 bits of the product of two unsigned 64-bit numbers, by its four 32-bit parts.
+define i64 @__iyi_wasm_multiply_high(i64 %a, i64 %b) {
+entry:
+  %al = and i64 %a, 4294967295
+  %ah = lshr i64 %a, 32
+  %bl = and i64 %b, 4294967295
+  %bh = lshr i64 %b, 32
+  %ll = mul i64 %al, %bl
+  %lh = mul i64 %al, %bh
+  %hl = mul i64 %ah, %bl
+  %hh = mul i64 %ah, %bh
+  %llh = lshr i64 %ll, 32
+  %hll = and i64 %hl, 4294967295
+  %lhl = and i64 %lh, 4294967295
+  %m0 = add i64 %llh, %hll
+  %m = add i64 %m0, %lhl
+  %mh = lshr i64 %m, 32
+  %hlh = lshr i64 %hl, 32
+  %lhh = lshr i64 %lh, 32
+  %h0 = add i64 %hh, %hlh
+  %h1 = add i64 %h0, %lhh
+  %h = add i64 %h1, %mh
+  ret i64 %h
+}
+
+; Whether the product of two signed 64-bit numbers is not %r, what is left of it in 64 bits. The least number times -1 is
+; asked for by itself: the division that shows every other loss would trap on it.
+define i32 @__iyi_wasm_signed_product_lost(i64 %a, i64 %b, i64 %r) {
+entry:
+  %none = icmp eq i64 %a, 0
+  br i1 %none, label %fits, label %some
+some:
+  %minus = icmp eq i64 %a, -1
+  br i1 %minus, label %negated, label %divided
+negated:
+  %least = icmp eq i64 %b, -9223372036854775808
+  %least32 = zext i1 %least to i32
+  ret i32 %least32
+divided:
+  %q = sdiv i64 %r, %a
+  %lost = icmp ne i64 %q, %b
+  %lost32 = zext i1 %lost to i32
+  ret i32 %lost32
+fits:
+  ret i32 0
+}
+
+define i32 @__iyi_wasm_unsigned_product_lost(i64 %a, i64 %b, i64 %r) {
+entry:
+  %none = icmp eq i64 %a, 0
+  br i1 %none, label %fits, label %divided
+divided:
+  %q = udiv i64 %r, %a
+  %lost = icmp ne i64 %q, %b
+  %lost32 = zext i1 %lost to i32
+  ret i32 %lost32
+fits:
+  ret i32 0
+}
+
+declare i128 @__iyi_native_divti3(i128, i128)
+declare i128 @__iyi_native_udivti3(i128, i128)
+
+; The same of 128-bit numbers.
+define i32 @__iyi_wasm_signed_wide_product_lost(i128 %a, i128 %b, i128 %r) {
+entry:
+  %none = icmp eq i128 %a, 0
+  br i1 %none, label %fits, label %some
+some:
+  %minus = icmp eq i128 %a, -1
+  br i1 %minus, label %negated, label %divided
+negated:
+  %least = icmp eq i128 %b, -170141183460469231731687303715884105728
+  %least32 = zext i1 %least to i32
+  ret i32 %least32
+divided:
+  %q = call i128 (i128, i128) @__iyi_native_divti3(i128 %r, i128 %a)
+  %lost = icmp ne i128 %q, %b
+  %lost32 = zext i1 %lost to i32
+  ret i32 %lost32
+fits:
+  ret i32 0
+}
+
+define i32 @__iyi_wasm_unsigned_wide_product_lost(i128 %a, i128 %b, i128 %r) {
+entry:
+  %none = icmp eq i128 %a, 0
+  br i1 %none, label %fits, label %divided
+divided:
+  %q = call i128 (i128, i128) @__iyi_native_udivti3(i128 %r, i128 %a)
+  %lost = icmp ne i128 %q, %b
+  %lost32 = zext i1 %lost to i32
+  ret i32 %lost32
+fits:
+  ret i32 0
+}

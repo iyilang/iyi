@@ -1,0 +1,70 @@
+# A @[ThreadLocal] class variable declared before every read of it, with a value to compute. Hosted computes it once, on the
+# thread that starts the program, and every other thread's copy stays zero; the port has each thread compute it at its own
+# first read, behind a flag of its own (lower/class_var.iyi each_thread_initializes?). cvar_tls_start.txt is what
+# the gate's comparison says of the two modules; compile_thread_local_start runs such variables on several threads.
+@[Unsafe("declares __iyi_once, the runtime the compiler calls by name, and the C entry")]
+class IyiRuntimeLock
+end
+
+struct Pointer(T)
+  @[Primitive(:pointer_get)]
+  def value : T
+  end
+
+  @[Primitive(:pointer_set)]
+  def value=(value : T)
+  end
+
+  @[Primitive(:pointer_address)]
+  def address : UInt64
+  end
+end
+
+struct Proc
+  @[Primitive(:proc_call)]
+  def call(*args : *T) : R
+  end
+end
+
+fun __iyi_once(flag : Bool*, initializer : Void*) : Nil
+  if !flag.value
+    cell = {initializer.address, 0_u64}
+    pointerof(cell).as(Pointer(Proc(Nil))).value.call
+    flag.value = true
+  end
+end
+
+# An MSVC program names its C runtime, as the hosted empty prelude does (src/empty.cr): `mainCRTStartup`, which
+# calls `main`, and `exit` are there. Every other target's linker driver adds its own.
+{% if flag?(:msvc) %}
+  @[Link("msvcrt")]
+{% end %}
+lib LibIyiMain
+  fun __iyi_main(argc : Int32, argv : UInt8**)
+end
+
+fun main(argc : Int32, argv : UInt8**) : Int32
+  LibIyiMain.__iyi_main(argc, argv)
+  0
+end
+
+class Seed
+  def self.mk : Int32
+    7
+  end
+end
+
+class Early
+  @[ThreadLocal]
+  @@value : Int32 = Seed.mk
+
+  def self.value : Int32
+    @@value
+  end
+end
+
+lib LibC
+  fun exit(status : Int32) : NoReturn
+end
+
+LibC.exit(Early.value)

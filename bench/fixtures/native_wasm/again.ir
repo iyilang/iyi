@@ -1,0 +1,268 @@
+; iyi-ir 1
+module "again"
+target triple = "wasm32-wasi"
+target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+; Three times four functions of 4,016 bytes, with two between them that call each other and have no frame: they take nothing, and
+; what is below them does. The one they are entered by is written while what the other needs is not known.
+@table = internal global [512 x i64] zeroinitializer, align 8
+declare external void @__iyi_print_i64(i64)
+
+define internal i64 @again2(i64 %n) noinline {
+entry:
+  %end = icmp eq i64 %n, 0
+  br i1 %end, label %stop, label %more
+more:
+  %m = sub i64 %n, 1
+  %r = call i64 (i64) @again2_back(i64 %m)
+  ret i64 %r
+stop:
+  %e = call i64 (i64) @c0(i64 1)
+  ret i64 %e
+}
+
+define internal i64 @again2_back(i64 %n) noinline {
+entry:
+  %r = call i64 (i64) @again2(i64 %n)
+  ret i64 %r
+}
+
+define internal i64 @again1(i64 %n) noinline {
+entry:
+  %end = icmp eq i64 %n, 0
+  br i1 %end, label %stop, label %more
+more:
+  %m = sub i64 %n, 1
+  %r = call i64 (i64) @again1_back(i64 %m)
+  ret i64 %r
+stop:
+  %e = call i64 (i64) @b0(i64 1)
+  ret i64 %e
+}
+
+define internal i64 @again1_back(i64 %n) noinline {
+entry:
+  %r = call i64 (i64) @again1(i64 %n)
+  ret i64 %r
+}
+
+define internal i64 @a0(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @a1(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @a1(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @a2(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @a2(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @a3(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @a3(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @again1_back(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @b0(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @b1(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @b1(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @b2(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @b2(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @b3(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @b3(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @again2_back(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @c0(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @c1(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @c1(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @c2(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @c2(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = call i64 (i64) @c3(i64 1)
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @c3(i64 %n) noinline {
+entry:
+  %room = alloca [502 x i64], align 8
+  %last = getelementptr [502 x i64], ptr %room, i32 0, i32 501
+  store i64 %n, ptr %room, align 8
+  store i64 %n, ptr %last, align 8
+  %r = add i64 %n, 0
+  %a = load i64, ptr %room, align 8
+  %b = load i64, ptr %last, align 8
+  %s = add i64 %a, %b
+  %t = add i64 %s, %r
+  ret i64 %t
+}
+
+define internal i64 @down(i64 %n) noinline {
+entry:
+  %room = alloca [50 x i64], align 8
+  store i64 %n, ptr %room, align 8
+  %end = icmp eq i64 %n, 0
+  br i1 %end, label %stop, label %more
+more:
+  %m = sub i64 %n, 1
+  %r = call i64 (i64) @down(i64 %m)
+  %v = load i64, ptr %room, align 8
+  %s = add i64 %r, %v
+  ret i64 %s
+stop:
+  %e = call i64 (i64) @a0(i64 1)
+  ret i64 %e
+}
+
+define internal i64 @written() noinline {
+entry:
+  br label %next
+next:
+  %k = phi i32 [ 0, label %entry ], [ %k2, label %next ]
+  %all = phi i64 [ 0, label %entry ], [ %both, label %next ]
+  %at = getelementptr [512 x i64], ptr @table, i32 0, i32 %k
+  %v = load i64, ptr %at, align 8
+  %both = or i64 %all, %v
+  %k2 = add i32 %k, 1
+  %more = icmp slt i32 %k2, 512
+  br i1 %more, label %next, label %done
+done:
+  ret i64 %both
+}
+
+define external i32 @main() {
+entry:
+  call void (i64) @__iyi_print_i64(i64 7)
+  br label %next
+next:
+  %k = phi i64 [ 2200, label %entry ], [ %k2, label %on ]
+  %r = call i64 (i64) @down(i64 %k)
+  %w = call i64 () @written()
+  %clean = icmp eq i64 %w, 0
+  br i1 %clean, label %on, label %wrong
+wrong:
+  call void (i64) @__iyi_print_i64(i64 %k)
+  ret i32 5
+on:
+  %k2 = add i64 %k, 1
+  %more = icmp slt i64 %k2, 2700
+  br i1 %more, label %next, label %done
+done:
+  ret i32 3
+}

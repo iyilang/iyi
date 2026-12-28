@@ -38,7 +38,7 @@ naked_source_check() {
     return 2
   fi
   if [ "$HOST_ID" = darwin-arm64 ] && ! native_signature_ok "$WORK/stage1$EXE"; then return 2; fi
-  if ! "$WORK/stage1$EXE" "$fixture" -o "$WORK_NATIVE/naked.ir" --pipeline typed --emit ir > "$WORK/emit.log" 2>&1; then
+  if ! "$WORK/stage1$EXE" "$fixture" -o "$WORK_NATIVE/naked.ir" --pipeline typed --emit ir -O0 > "$WORK/emit.log" 2>&1; then
     cat "$WORK/emit.log"
     return 2
   fi

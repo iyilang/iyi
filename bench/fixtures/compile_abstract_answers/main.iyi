@@ -1,0 +1,76 @@
+# What a class writes for an abstract def's parameter answers it when it is written alike, `self` and a class's own parameter
+# too, or when it names no type to compare: a `_`, or `self` as a type argument in a generic class.
+abstract class Weight
+  abstract def same?(other : self) : Bool
+  abstract def among(others : Array(self)) : Int32
+  abstract def told(by : Int32 | String) : String
+  abstract def kept(by : Int32) : Int32
+end
+
+class Stone < Weight
+  def initialize(@grams : Int32)
+  end
+
+  getter grams : Int32
+
+  def same?(other : self) : Bool
+    other.grams == grams
+  end
+
+  def among(others : Array(self)) : Int32
+    others.size
+  end
+
+  def told(by : Union(Int32, String)) : String
+    "#{grams} #{by}"
+  end
+
+  def kept(by : _) : Int32
+    grams + 1
+  end
+end
+
+abstract class Pile(T)
+  abstract def same?(other : self) : Bool
+  abstract def joined(other : self) : Int32
+  abstract def with(others : Array(self), more : Array(T)) : Int32
+  abstract def top(from : Array(T)) : T
+end
+
+class Heap(T) < Pile(T)
+  def initialize(@held : Array(T))
+  end
+
+  getter held : Array(T)
+
+  def same?(other : self) : Bool
+    other.held.size == held.size
+  end
+
+  def joined(other) : Int32
+    other.held.size + held.size
+  end
+
+  def with(others : Array(self), more : Array(T)) : Int32
+    more.size
+  end
+
+  def top(from : Array(_)) : T
+    held[0]
+  end
+end
+
+trait Counts
+  abstract def count(from : Int32) : Int32
+end
+
+impl Counts for Stone
+  def count(from : _) : Int32
+    2
+  end
+end
+
+a, b = Stone.new(3), Stone.new(4)
+puts a.same?(b), a.same?(Stone.new(3)), a.among([a, b]), a.told("s"), a.told(1), a.kept(5), a.count(1)
+c, d = Heap.new([1, 2]), Heap.new([3])
+puts c.same?(d), c.joined(d), c.with([] of Heap(Int32), [1]), c.top([9]), Heap.new(["x"]).top(["y"])

@@ -1,0 +1,30 @@
+module test/language/semantic_binds_the_impl_s_own_bgjb_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+trait Showable
+  abstract def show
+end
+
+struct Pair(A, B)
+  def initialize(@first : A, @second : B)
+  end
+
+  def second
+    @second
+  end
+end
+
+impl Showable for Pair(X, Y) forall X, Y
+  def show : Y
+    second
+  end
+end
+
+test "binds the impl's own parameter names positionally" do
+  assert_eq "Bool", static_type(begin
+    Pair.new(1, true).show
+  end)
+end

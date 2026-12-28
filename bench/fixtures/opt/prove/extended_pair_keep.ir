@@ -1,0 +1,30 @@
+; iyi-ir 1
+source_filename = "extended_pair_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; A zero extension keeps the unsigned order, not the signed one, and two types have no compare of their own.
+define internal i1 @zeros(i32 %a, i32 %b) {
+entry:
+  %x = zext i32 %a to i64
+  %y = zext i32 %b to i64
+  %c = icmp slt i64 %x, %y
+  br i1 %c, label %less, label %other
+less:
+  %d = icmp slt i32 %a, %b
+  ret i1 %d
+other:
+  ret i1 false
+}
+
+define internal i1 @one_of_each(i32 %a, i32 %b) {
+entry:
+  %x = sext i32 %a to i64
+  %y = zext i32 %b to i64
+  %c = icmp slt i64 %x, %y
+  br i1 %c, label %less, label %other
+less:
+  %d = icmp slt i32 %a, %b
+  ret i1 %d
+other:
+  ret i1 false
+}

@@ -1,0 +1,60 @@
+# A `break` gives a `while` its value; a loop its condition ends is nil.
+struct Point
+  getter x : Int64
+  getter y : Int64
+
+  def initialize(@x : Int64, @y : Int64)
+  end
+end
+
+def first_over(list : Array(Int32), limit : Int32) : Int32?
+  i = 0
+  while i < list.size
+    v = list[i]
+    i += 1
+    next if v < 0
+    break v if v > limit
+  end
+end
+
+def kind(k : Int32)
+  w = while k < 5
+    k += 1
+    break "three" if k == 3
+    break 1.5 if k == 4
+  end
+  puts typeof(w)
+  w
+end
+
+def endless(k : Int32) : Point
+  while true
+    k += 1
+    [1, 2].each { |q| break if q > k }
+    defer puts "left #{k}"
+    break Point.new(k.to_i64, 7_i64) if k > 2
+  end
+end
+
+def unwanted(k : Int32) : Nil
+  while k < 9
+    k += 1
+    break puts("dropped #{k}") if k == 6
+  end
+  puts "after #{k}"
+end
+
+puts first_over([1, -5, 8, 9], 4).inspect, first_over([1, 2], 4).inspect
+puts kind(0), kind(3), kind(7).inspect
+puts endless(0).x, endless(0).y
+unwanted(1)
+puts((until false
+  inner = while true
+    break 5
+  end
+  break inner + 1
+end))
+puts((while true
+  break nil if true
+  break Point.new(1_i64, 2_i64)
+end).inspect == "nil")

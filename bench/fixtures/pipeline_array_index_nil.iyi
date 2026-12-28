@@ -1,0 +1,66 @@
+# `a[i]?` for every kind of element: inside, past the end, from the end and before the start. The element comes back as
+# `T?`: an alias that names itself, returned alone, was held against the members it names and refused (redis' values).
+alias Reply = Nil | String | Int32 | Array(Reply)
+alias Rec = Int32 | Array(Rec)
+
+struct Spot
+  getter x : Int32
+  getter y : Float64
+
+  def initialize(@x : Int32, @y : Float64)
+  end
+end
+
+class Node
+  getter name : String
+
+  def initialize(@name : String)
+  end
+end
+
+class Leaf < Node
+end
+
+def ask(label : String, items : Array(T), & : T -> String) : Nil forall T
+  parts = [] of String
+  [0, 1, 2, -1, -2, -3, 2147483647, -2147483648].each do |index|
+    if found = items[index]?
+      parts << yield(found)
+    else
+      parts << (items[index]?.nil? ? "-" : "false")
+    end
+  end
+  puts "#{label}: #{parts.join(" ")}"
+end
+
+ask("numbers", [7, 0]) { |x| x.to_s }
+ask("words", ["a", ""]) { |x| x.inspect }
+ask("structs", [Spot.new(1, 2.5), Spot.new(3, 4.5)]) { |x| "#{x.x}/#{x.y}" }
+ask("classes", [Node.new("n"), Leaf.new("l")]) { |x| x.name }
+ask("flags", [true, false]) { |x| x.to_s }
+ask("a union", [1, "two"]) { |x| x.is_a?(Int32) ? (x + 1).to_s : x.upcase }
+
+holes = [nil, 5] of Int32?
+puts holes[0]?.nil?, holes[1]?.inspect, holes[2]?.nil?
+if x = holes[1]?
+  puts x + 1
+end
+
+values = [1, "x", nil, ["in"] of Reply] of Reply
+puts values[0]?.inspect, values[-1]?.inspect, values[2]?.nil?, values[4]?.nil?
+if inner = values[3]?
+  puts inner.is_a?(Array(Reply)) ? inner[0]?.inspect : "none"
+end
+
+deep = [[1, 2] of Rec, 3] of Rec
+first = deep[0]?
+puts first.is_a?(Array(Rec)) ? first[1]?.inspect : "none"
+puts deep[9]?.inspect, typeof(deep[0]?) == typeof(deep.first?)
+
+empty = [] of Rec
+puts empty[0]?.nil?, empty[-1]?.nil?
+
+total = 0
+numbers = [3, 1, 4]
+(-4..4).each { |i| total = total * 10 + (numbers[i]? || 0) }
+puts total

@@ -1,0 +1,21 @@
+module test/language/index_format_test
+
+test "indexes from the end, writes bases, and pads" do
+  a = [10, 20, 30]
+  assert_eq "30", a[-1].to_s
+  assert_eq "10", a[-a.size].to_s
+  a[-1] = 99
+  assert_eq "99", a[-1].to_s
+  assert_eq "99", a[-1].inspect
+  assert_eq "nil", a[-4]?.inspect
+
+  s = "hello"
+  assert_eq "o", s[-1].to_s
+  assert_eq "lo", s[-2, 2]
+
+  assert_eq "ff", 255.to_s(16)
+  assert_eq "101", 5.to_s(2)
+  assert_eq "   ab", "ab".rjust(5)
+  assert_eq "ab***", "ab".ljust(5, '*')
+  assert_eq "ababab", "ab" * 3
+end

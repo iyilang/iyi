@@ -2,6 +2,8 @@
 source_filename = "cold_edge_scc"
 target triple = "aarch64-apple-darwin"
 target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @sink()
+
 define internal i64 @b(i64 %x) {
 entry:
   %neg = icmp slt i64 %x, 0
@@ -16,6 +18,7 @@ good:
 
 define internal i64 @a(i64 %x) {
 entry:
+  call void () @sink()
   br label %entry1
 entry1:
   %0 = icmp slt i64 %x, 0
@@ -36,6 +39,7 @@ define external i64 @outside(i64 %x) {
 entry:
   br label %entry1
 entry1:
+  call void () @sink()
   br label %entry12
 entry12:
   %0 = icmp slt i64 %x, 0

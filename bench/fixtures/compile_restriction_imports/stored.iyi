@@ -1,0 +1,6 @@
+module stored
+
+import made::{Maker}
+
+pub class Kept < Maker(Int32)
+end

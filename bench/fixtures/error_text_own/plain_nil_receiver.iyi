@@ -1,0 +1,8 @@
+def run(list : Array(String)) : Nil
+  x = list[0]?
+  read = -> { x.size }
+  [1].each { |n| x = n }
+  puts read.call
+end
+
+run(["a"])

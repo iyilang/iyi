@@ -579,8 +579,8 @@ prove_mutation_all "virtual instance variable types lose their marker" "$MUT_SEM
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "macro elsif prints as if" "$REPO/src/compiler/syntax/ast.iyi" \
-  '      sb << (first ? "{% if " : "{% elsif ")' \
-  '      sb << "{% if "' \
+  'first ? "{% if " : "{% elsif ")' \
+  '"{% if ")' \
   -- check_inline_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -767,8 +767,8 @@ prove_mutation "a required file finishes its pending ivars at once, before a lat
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a site inside a lib body is parsed as an ordinary body" "$MUT_INL" \
-  "parsed = in_lib ? parser.parse_lib_body : parser.parse" \
-  "parsed = parser.parse" \
+  "  in_lib ? parser.parse_lib_body : parser.parse" \
+  "  parser.parse" \
   -- check_lib_parser_mode || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -996,7 +996,7 @@ check_body_lowering() {
   local tool="$1" output="$WORK/body_lower$EXE" rc=0
   rm -f "$WORK/body_lower.ir" "$output"
   "$tool" "$REPO_NATIVE/bench/fixtures/seminl_reach/body_lower_if.iyi" \
-    -o "$WORK_NATIVE/body_lower.ir" --pipeline typed --probe-phase --emit ir > "$WORK/body_lower.log" 2>&1 || rc=$?
+    -o "$WORK_NATIVE/body_lower.ir" --pipeline typed --probe-phase --emit ir -O0 > "$WORK/body_lower.log" 2>&1 || rc=$?
   if [ "$rc" -ne 0 ] || [ ! -s "$WORK/body_lower.ir" ] ||
      ! grep -Fxq '[phase] verify: pass' "$WORK/body_lower.log"; then
     echo "INVALID: single macro body did not produce verified IR (status $rc)"
@@ -1319,7 +1319,7 @@ prove_mutation "type-body macro paths ignore the enclosing type's constants" "$M
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a raise in a taken type-body macro branch is dropped" "$REPO/src/compiler/macros/interpreter.iyi" \
-  "fail_at(node, raise_message(node.args))" \
+  "fail_at(node, raise_message(node.args), noted: false)" \
   "nil" -- check_type_const_mutation raise || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -68,6 +68,7 @@ def corpus_triples : Array(String)
     "x86_64-pc-windows-gnu",
     "wasm32-wasi",
     "wasm32-unknown-wasi",
+    "wasm32-unknown-unknown",
     "arm-unknown-linux-gnueabihf",
     "x86_64-unknown-freebsd13.2",
     "x86_64-unknown-openbsd",
@@ -112,6 +113,13 @@ def run_self_checks : Nil
   assert_true(t4.unix?, "t4 is unix")
   assert_equal_i32(t4.pointer_bit_width, 32, "t4 pointer width 32")
   assert_equal(t4.object_extension, ".wasm", "t4 object extension is .wasm")
+  asked = Linker.linker_command(t4, ["a.wasm"], "a", "-O2", default_linker: "clang", strip_debug: true)
+  assert_equal(asked.cmd, %(clang "${@}" -o a -O2 --target=wasm32-wasi ), "a wasi program is linked by the C compiler, which keeps its DWARF")
+  bare = Target.new("wasm32-unknown-unknown")
+  plain = Linker.linker_command(bare, ["a.wasm"], "a")
+  assert_equal(plain.cmd, %(wasm-ld "${@}" -o a --no-entry ), "a freestanding module is linked by wasm-ld")
+  asked = Linker.linker_command(bare, ["a.wasm"], "a", "-O2", export_stack_pointer: true, strip_debug: true)
+  assert_equal(asked.cmd, %(wasm-ld "${@}" -o a --no-entry -O2 --export=__stack_pointer --strip-debug), "one with tasks exports its stack pointer, and --release strips DWARF")
   assert_equal(t4.executable_extension, "", "t4 executable extension is empty")
 
   puts "== 2. Target triple equality"

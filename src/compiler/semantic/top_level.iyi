@@ -5439,6 +5439,8 @@ pub class SemanticProgram < NonGenericModuleType
   getter instance_var_initializers : Array(InstanceVarInitializer)
   getter pending_generic_superclasses : Array(PendingGenericSuperclass)
   getter pending_generic_includes : Array(PendingGenericInclude)
+  # The includes of a type that stand where an artifact noted them (Include#noted), by the object ids of the type and the module.
+  getter noted_includes : Set(String) = Set(String).new
   # iyi: the typed dump's mode. Strict (the default) refuses a name the program
   # cannot resolve, as it always has; total mode records it and goes on.
   property total_mode : Bool = false
@@ -7422,9 +7424,9 @@ pub class SemanticProgram < NonGenericModuleType
   # Whether *owner* includes an instance of *base* written *written* already, the same instance: each argument names
   # the same type where it is written (a Foo before and after a class Foo is declared is two; a type variable of the owner is
   # a new object at each lookup, so it is the same when it has the same name).
-  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : Bool
+  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : PendingGenericInclude?
     probe = PendingGenericInclude.new(owner, written, base, @current_imports, ancestors, own_names)
-    @pending_generic_includes.any? do |entry|
+    @pending_generic_includes.find do |entry|
       next false unless entry.owner.object_id == owner.object_id && entry.base.object_id == base.object_id
       next false unless entry.node.type_vars.size == written.type_vars.size
       same = true
@@ -8500,6 +8502,8 @@ pub class PendingGenericInclude
   # the names of its own types so far.
   getter ancestors : Array(Type)
   getter own_names : Array(String)
+  # Include#noted
+  property noted : Bool = false
 
   def initialize(@owner : ModuleType, @node : Generic, @base : Type, @imports : Hash(String, Type), @ancestors : Array(Type) = [] of Type, @own_names : Array(String) = [] of String)
   end
@@ -13201,16 +13205,42 @@ pub class TopLevelVisitor < Visitor
     # instance written the same twice is the same instance.
     ancestors = @current_type.parents.dup
     own_names = @current_type.types.keys
-    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)
+    repeated : PendingGenericInclude? = nil
+    repeated = @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names) if node.name.is_a?(Generic) && @program.merge_hook.nil?
+    if repeated && repeated.noted && !node.noted
+      @program.pending_generic_includes.delete(repeated)
+      leave_noted(type)
+      repeated = nil
+    end
     unless repeated
+      key = "#{@current_type.object_id} #{type.object_id}"
+      if node.noted
+        @program.noted_includes.add(key) unless node.name.is_a?(Generic) || @current_type.parents.any? { |parent| parent.object_id == type.object_id }
+      elsif !@program.noted_includes.empty? && @program.noted_includes.includes?(key)
+        @program.noted_includes.delete(key)
+        leave_noted(type)
+      end
       @current_type.include(type)
       if node.name.is_a?(Generic) && @program.merge_hook.nil?
-        @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
+        entry = PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
+        entry.noted = node.noted
+        @program.pending_generic_includes << entry
         type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)
       end
     end
     run_module_hooks(node.name, type, "included", node)
     false
+  end
+
+  # Takes *type* from among the parents, for the include that is written in the type's own text to put it in its place.
+  private def leave_noted(type : Type) : Nil
+    parents = @current_type.parents
+    parents.each_with_index do |parent, i|
+      if parent.object_id == type.object_id
+        parents.delete_at(i)
+        return
+      end
+    end
   end
 
   def visit(node : Extend) : Bool

@@ -603,9 +603,10 @@ mutation 'peephole: an address is folded back into its loads behind a call' "$PE
   '    nil # address-over-call' release held_kinds
 
 # Words read in part, joined and put together again.
+# Where a pass runs, the product is gone ahead of the back end: -O0 and --debug builds keep it.
 mutation 'isel: a wrapped product times one keeps the high half of its register' "$ISEL" \
   '      bind_result(i, [fits ? a : canon_result(i, a, t)]) # multiply-by-one' \
-  '      bind_result(i, [a]) # multiply-by-one' default word_forms
+  '      bind_result(i, [a]) # multiply-by-one' O0 word_forms
 mutation 'isel: a truncation that keeps its operand is taken to read the low half only' "$ISEL" \
   '      (user.aux_int & 2_i64) == 0_i64 && !not_negative?(user) # low-half-cut' \
   '      true # low-half-cut' release word_forms
@@ -670,7 +671,7 @@ X86_PRESSURE=1 mutation 'regalloc: a copy whose source is redefined while its de
 X86_PRESSURE=1 mutation 'regalloc: a reload of a spilled copy goes to the wrong register' "$RA" \
   'acc << reload_inst(fn, s.reg, fn.vreg_home[d.reg])' \
   'acc << reload_inst(fn, s.reg, fn.vreg_home[d.reg] == 0 ? 1 : 0)' default,release coalesce_spill
-X86_PRESSURE=1 mutation 'regalloc: a store to a spill slot is dropped though the slot is read between the two' "$RA" \
+mutation 'regalloc: a store to a spill slot is dropped though the slot is read between the two' "$RA" \
   'pending[slot] = -1 if slot >= 0 && slot <= top' \
   'nil' default,release coalesce_spill
 # spill-end

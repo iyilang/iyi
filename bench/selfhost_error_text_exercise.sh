@@ -204,6 +204,10 @@ prove_mutation "a cast of a local a block assigns is told as a fault of the comp
   '(message = low.analysed.impossible_cast_message(node, false))' \
   '(message = nil)' \
   -- told_the_same cast_in_block || status=1
+prove_mutation "a constant a method its value calls reads names no way out" "$SEMANTIC/main_visitor.iyi" \
+  '`def name : Type`" unless @speculation.recursive_frames.empty?' \
+  '`def name : Type`" if false' \
+  -- told_own constant_way constant_through_method || status=1
 prove_mutation "a stop of the compiler's own names no place" "$REPO/src/compiler/compiler.iyi" \
   '        if own_fault?(message) && @config.tell_errors && (statement = lower_context[0].statement)' \
   '        if false && (statement = lower_context[0].statement)' \

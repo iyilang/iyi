@@ -6723,7 +6723,9 @@ pub class MainVisitor < TypeNodeHost
           return false
         end
         assigned = @program.const_targets[c.initializer_id]?
-        return refuse(node, ErrorSites.at_place((assigned || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
+        message = "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"
+        message += "\n\nA method its value calls reads it before its type is known: write what that method answers, `def name : Type`" unless @speculation.recursive_frames.empty?
+        return refuse(node, ErrorSites.at_place((assigned || node).location, message))
       else
         # Hosted main_visitor.cr:205-214 types the initializer in its owner's
         # lexical scope with fresh locals, not in the scope of the reader.

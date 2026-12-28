@@ -10,6 +10,9 @@
   value calls a `def self` of the trait. A macro of an enum is read back from an
   artifact too.
   value calls a `def self` of the trait.
+- **"can't infer type of constant" names the way out where a method the value
+  calls reads the constant, in the self-hosted compiler:** write what that method
+  answers.
 - **Where the self-hosted compiler stops on a fault of its own, it says so, and
   at which statement.** It printed "BUG: the analysed program has no type for a
   block (hosted codegen.cr: visit(Yield))" and no place; now the statement, that

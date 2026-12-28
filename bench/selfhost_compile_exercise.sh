@@ -1090,6 +1090,10 @@ include_names_port() {
 generic_module_methods_port() {
   prelude_port generic_module_methods "$REPO/bench/fixtures/compile_generic_module_methods" main.iyi
 }
+# A macro of a generic type, called in a class method of an instance.
+generic_macros_port() {
+  prelude_port generic_macros "$REPO/bench/fixtures/compile_generic_macros" main.iyi
+}
 # `super` in a def of a module a class extends. Hosted prints a type parameter for an argument, so the port is held to what the
 # program says.
 extended_super_port() {
@@ -3385,6 +3389,15 @@ if prelude_shipped generic_module_methods "$REPO/bench/fixtures/compile_generic_
   echo "  compile_generic_module_methods: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_module_methods.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_generic_module_methods diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_macros "$REPO/bench/fixtures/compile_generic_macros" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_macros.txt")" = "$(printf 'up\nup\n4\nup\n1\n2\nupup{"a", "b", String}\nup\n5\nup{"c", Int8}\nup\nhides\nhides\nup\n2\n8')" ] \
+   && generic_macros_port; then
+  echo "  compile_generic_macros: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_macros.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_macros diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7167,6 +7180,11 @@ mutate_compiler_source "a class method of a generic module is not called by its 
   'inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType)' \
   'inst.is_a?(TraitType) || inst.is_a?(GenericClassType)' \
   -- check_port_fn generic_module_methods_port
+mutate_compiler_source "a class method of a generic instance has no macro" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'macro_parent?(self.as(MetaclassType).instance_type)' \
+  'self.as(MetaclassType).instance_type.as?(ModuleType)' \
+  -- check_port_fn generic_macros_port
 mutate_compiler_source "what a generic class below extends does not answer for its class object" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'if actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)' \

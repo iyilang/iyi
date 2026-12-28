@@ -749,6 +749,10 @@
 - **Class methods of a generic module can be called by its bare name, and can
   call `super` (self-hosted compiler).** `Lifted.who` for a `module Lifted(T)`
   and `super` in its `def self.who` were "not ported".
+- **A class method of a generic class or module can call its macros
+  (self-hosted compiler).** In `class A(T)`, `def self.name; tag; end` with
+  `macro tag` beside it was "undefined local variable or method 'tag' for
+  A(Int32).class".
 - **`super` in a def of a module a class extends goes on to the next one
   (self-hosted compiler).** With `extend Base` and `extend Loud`, `super` in
   `Loud`'s `who` was refused as "not ported", and in a module that extends

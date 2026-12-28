@@ -1390,7 +1390,7 @@ pub abstract class ModuleType < NamedType
   # is asked this and nothing more (hosted Call#in_macro_target asks it first, then the call's own scope, Object, the
   # program and the file's private macros).
   def lookup_scope_macro?(call : Call) : Macro | Bool | Nil
-    instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
+    instance = self.is_a?(MetaclassType) ? macro_parent?(self.as(MetaclassType).instance_type) : nil
     instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)
   end
 

@@ -8272,8 +8272,8 @@ mutate_compiler_source "a proc literal in a class method of a generic class has 
 # A block's input and a generic's argument written under free variables are the virtual type of a class with subclasses.
 mutate_compiler_source "a captured block's input is the class written, not its virtual type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))' \
-  '        types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition))' \
+  '        types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, definition))' \
+  '        types << lookup_def_return(input, rec_type, definition)' \
   -- check_port_fn virtual_args_port
 mutate_compiler_source "a generic's argument under a free variable is the class written, not its virtual type" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
@@ -8753,8 +8753,8 @@ mutate_compiler_source "a free variable's type node has no type arguments" \
 # A block's input types are virtual types.
 mutate_compiler_source "a block's input type is the plain class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))' \
-  '        types << @program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition))' \
+  '        types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, definition))' \
+  '        types << lookup_def_return(input, rec_type, definition)' \
   -- check_port_fn block_input_virtual_port
 mutate_compiler_source "a union is stored into one of another alignment as it is" \
   "$REPO/src/compiler/lower/cast.iyi" \

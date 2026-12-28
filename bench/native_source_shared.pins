@@ -101,7 +101,7 @@ compile_previous_def_const_refused iyi-compile-native: bodies: there is no previ
 compile_probe_errors_called_refused iyi-compile-native: bodies: undefined method 'nope' for Int32
 compile_probe_errors_once_refused iyi-compile-native: bodies: method ::first_value must return Int32 but it is returning Nil
 compile_probe_errors_refused iyi-compile-native: bodies: method ::first_value must return Int32 but it is returning Nil
-compile_probe_loop iyi-compile-native: bodies: undefined method 'puts' for top-level
+compile_probe_loop iyi-compile-native: bodies: undefined method 'beside' for Int64
 compile_probe_many_refused iyi-compile-native: bodies: undefined method 'side' for Tile(Int32)
 compile_probe_raise_refused iyi-compile-native: bodies: private constant Outer::Hidden referenced
 compile_proc_covariant_refused iyi-compile-native: bodies: type must be Proc(Animal), not Proc(Dog)
@@ -131,6 +131,7 @@ compile_toplevel_def_cvar_refused iyi-compile-native: declarations: can't use cl
 compile_toplevel_receiver_def_ivar_refused iyi-compile-native: declarations: @instance_vars are not yet allowed in metaclasses: use @@class_vars instead
 compile_toplevel_self_refused iyi-compile-native: bodies: there's no self in this scope
 compile_trait_array_refused iyi-compile-native: bodies: can't use Coll in unions yet, use a more specific type
+compile_trait_class_variables iyi-compile-native: bodies: undefined method 'inspect' for Nil (compile-time type is (String | Nil))
 compile_trait_ivar_refused iyi-compile-native: bodies: can't use Coll as the type of an instance variable yet, use a more specific type
 compile_trait_nilable_ivar_refused iyi-compile-native: declarations: can't use Coll in unions yet, use a more specific type
 compile_trait_union_refused iyi-compile-native: bodies: can't use Coll in unions yet, use a more specific type

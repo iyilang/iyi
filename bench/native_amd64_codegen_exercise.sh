@@ -161,10 +161,10 @@ done
 echo "compiled $fixture_total fixtures: $(echo $objects | wc -w | tr -d ' ') objects, $(grep -c "$(printf '\trefused\t')" "$WORK/measured") refusals"
 
 # check_no_target DRV: a module whose triple no native target compiles for is refused by its triple: one line, no
-# object, a nonzero exit. wasm32 is a triple the IR reads and the native targets refuse; x86_64 FreeBSD is one the
-# IR itself refuses. x86_64 Windows is a target of its own (bench/native_win64_codegen_exercise.sh holds it): its
-# module must come out as a COFF object, whose first two bytes are the machine 0x8664, and never as the ELF object
-# of an x86_64 Linux module. Returns 0 when all three are so and 1 otherwise.
+# object, a nonzero exit: x86_64 FreeBSD is one the IR itself refuses. x86_64 Windows and wasm32 are targets of their
+# own (bench/native_win64_codegen_exercise.sh and bench/native_wasm_exercise.sh hold them): the module must come out as a
+# COFF object, whose first two bytes are the machine 0x8664, and as a WebAssembly one, whose first two are 0x0061, and
+# never as the ELF object of an x86_64 Linux module. Returns 0 when all three are so and 1 otherwise.
 check_no_target() {
   local drv=$1 triple layout want status bad=0
   while IFS='|' read -r triple layout want; do
@@ -173,9 +173,9 @@ check_no_target() {
     rm -f "$WORK/no_target.o"
     "$drv" obj "$(native_path "$WORK/no_target.ir")" "$(native_path "$WORK/no_target.o")" >"$WORK/no_target.log" 2>&1
     status=$?
-    if [ "$want" = COFF ]; then
+    if [ "$want" = 6486 ] || [ "$want" = 0061 ]; then
       printf '%s: exit %s: an object that begins %s\n' "$triple" "$status" "$(head -c 2 "$WORK/no_target.o" 2>/dev/null | od -An -tx1 | tr -d ' \n')"
-      if [ "$status" -ne 0 ] || [ "$(head -c 2 "$WORK/no_target.o" 2>/dev/null | od -An -tx1 | tr -d ' \n')" != 6486 ]; then
+      if [ "$status" -ne 0 ] || [ "$(head -c 2 "$WORK/no_target.o" 2>/dev/null | od -An -tx1 | tr -d ' \n')" != "$want" ]; then
         bad=1
       fi
       continue
@@ -186,18 +186,18 @@ check_no_target() {
       bad=1
     fi
   done <<'TRIPLES'
-x86_64-pc-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|COFF
-wasm32-wasi|e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20|native_cg: no native target for wasm32-wasi
+x86_64-pc-windows-msvc|e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|6486
+wasm32-wasi|e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20|0061
 x86_64-unknown-freebsd14.0|e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128|x86_64-unknown-freebsd14.0
 TRIPLES
   return "$bad"
 }
-echo "== 2b. a triple no native target compiles for is refused by name, with no object; an x86_64 Windows module is a COFF object"
+echo "== 2b. a triple no native target compiles for is refused by name, with no object; an x86_64 Windows module is a COFF object, a wasm32 one WebAssembly"
 if check_no_target "$DRV" >"$WORK/no_target.check.log" 2>&1; then
   sed -e 's/^/  /' "$WORK/no_target.check.log"
 else
   cat "$WORK/no_target.check.log"
-  fail "a module for a triple with no native target was not refused by name with no object, or an x86_64 Windows module is not a COFF object"
+  fail "a module for a triple with no native target was not refused by name with no object, or an x86_64 Windows module is not a COFF object, or a wasm32 one not WebAssembly"
 fi
 
 # check_switch_forms DRV: each switch of the jump fixtures takes on x86_64 the form it takes on aarch64. The rule
@@ -1359,11 +1359,6 @@ prove_mutation "targets: any x86_64 triple takes the System V description, so a 
   src/compiler/native/targets.iyi \
   '  if arch == "x86_64" && mod.target.linux? # x86_64-linux-only' \
   '  if arch == "x86_64" # x86_64-linux-only' \
-  check_no_target
-prove_mutation "targets: a triple with no native target falls back to aarch64" \
-  src/compiler/native/targets.iyi \
-  '  "no native target for #{mod.target.original_triple}" # refuse-unknown-triple' \
-  '  aarch64_target(darwin) # refuse-unknown-triple' \
   check_no_target
 ABI=src/compiler/native/amd64/abi.iyi
 prove_mutation "i128 add: the high halves add without the carry" "$ISEL" \

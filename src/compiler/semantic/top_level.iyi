@@ -1074,7 +1074,7 @@ pub abstract class ModuleType < NamedType
   # stricter than takes it in front.
   def place_by_strictness(l : Array(Def), a_def : Def) : Nil
     yields = DeclarationOrder.yields?(a_def)
-    at = 0
+    at = @program.placed_by_artifact(l, a_def)
     # Nothing is declared while the def finds its place, so a path in a restriction names one type throughout.
     @program.placing_paths = l.empty? ? nil : Hash(UInt64, Type?).new
     while at < l.size
@@ -5440,6 +5440,8 @@ pub class SemanticProgram < NonGenericModuleType
   getter instance_var_initializers : Array(InstanceVarInitializer)
   getter pending_generic_superclasses : Array(PendingGenericSuperclass)
   getter pending_generic_includes : Array(PendingGenericInclude)
+  # The includes of a type that stand where an artifact noted them (Include#noted), by the object ids of the type and the module.
+  getter noted_includes : Set(String) = Set(String).new
   # iyi: the typed dump's mode. Strict (the default) refuses a name the program
   # cannot resolve, as it always has; total mode records it and goes on.
   property total_mode : Bool = false
@@ -5648,6 +5650,20 @@ pub class SemanticProgram < NonGenericModuleType
       @artifact_files = files
     end
     files.includes?(place.filename)
+  end
+
+  # How many of *placed* stand before *added* whatever they are restricted to: an artifact holds the overloads of a name in the
+  # order its module's compile put them in, and its text has them before the types that order was made from.
+  def placed_by_artifact(placed : Array(Def), added : Def) : Int32
+    return 0 if @artifact_sources.empty? || placed.empty?
+    file = (place = added.location) ? place.filename : nil
+    return 0 if file.nil? || !@artifact_sources.has_key?(file)
+    i = placed.size
+    while i > 0
+      return i if (other = placed[i - 1].location) && other.filename == file
+      i -= 1
+    end
+    0
   end
 
   # The names each file's imports bring, `a/b::{x, y}` as written (hosted Program#iyi_usings), and those of an import
@@ -7409,9 +7425,9 @@ pub class SemanticProgram < NonGenericModuleType
   # Whether *owner* includes an instance of *base* written *written* already, the same instance: each argument names
   # the same type where it is written (a Foo before and after a class Foo is declared is two; a type variable of the owner is
   # a new object at each lookup, so it is the same when it has the same name).
-  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : Bool
+  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : PendingGenericInclude?
     probe = PendingGenericInclude.new(owner, written, base, @current_imports, ancestors, own_names)
-    @pending_generic_includes.any? do |entry|
+    @pending_generic_includes.find do |entry|
       next false unless entry.owner.object_id == owner.object_id && entry.base.object_id == base.object_id
       next false unless entry.node.type_vars.size == written.type_vars.size
       same = true
@@ -7708,7 +7724,7 @@ pub class SemanticProgram < NonGenericModuleType
       type_merge(types)
     elsif node.is_a?(Metaclass)
       m = node.as(Metaclass)
-      base = lookup_type_node(m.name, current_type)
+      base = remove_alias_if_simple(lookup_type_node(m.name, current_type))
       if base.is_a?(ModuleType)
         base.as(ModuleType).metaclass
       elsif base.is_a?(TypeParameterType)
@@ -7733,11 +7749,11 @@ pub class SemanticProgram < NonGenericModuleType
         if inputs = notation.inputs
           inputs.each do |input|
             return hook.resolve_node(node, current_type) if input.is_a?(Splat)
-            members << lookup_type_node(input, current_type)
+            members << remove_alias_if_simple(lookup_type_node(input, current_type))
           end
         end
         if output = notation.output
-          members << lookup_type_node(output, current_type)
+          members << remove_alias_if_simple(lookup_type_node(output, current_type))
         else
           members << nil_type
         end
@@ -7880,7 +7896,8 @@ pub class SemanticProgram < NonGenericModuleType
       type_merge(resolved)
     elsif node.is_a?(Metaclass)
       m = node.as(Metaclass)
-      if base = lookup_type_node?(m.name, current_type)
+      if named = lookup_type_node?(m.name, current_type)
+        base = remove_alias_if_simple(named)
         if base.is_a?(ModuleType)
           base.as(ModuleType).metaclass
         elsif base.is_a?(TypeParameterType)
@@ -7902,14 +7919,14 @@ pub class SemanticProgram < NonGenericModuleType
           inputs.each do |input|
             found = lookup_type_node?(input, current_type)
             return nil unless found
-            args << found
+            args << remove_alias_if_simple(found)
           end
         end
         result : Type = nil_type
         if output = notation.output
           found = lookup_type_node?(output, current_type)
           return nil unless found
-          result = found
+          result = remove_alias_if_simple(found)
         end
         args << result
         return hook.instantiate_type(proc_type, args)
@@ -8486,6 +8503,8 @@ pub class PendingGenericInclude
   # the names of its own types so far.
   getter ancestors : Array(Type)
   getter own_names : Array(String)
+  # Include#noted
+  property noted : Bool = false
 
   def initialize(@owner : ModuleType, @node : Generic, @base : Type, @imports : Hash(String, Type), @ancestors : Array(Type) = [] of Type, @own_names : Array(String) = [] of String)
   end
@@ -13192,16 +13211,50 @@ pub class TopLevelVisitor < Visitor
     # instance written the same twice is the same instance.
     ancestors = @current_type.parents.dup
     own_names = @current_type.types.keys
-    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)
+    noted = node.noted && own_text_ahead?(@current_type)
+    repeated : PendingGenericInclude? = nil
+    repeated = @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names) if node.name.is_a?(Generic) && @program.merge_hook.nil?
+    if repeated && repeated.noted && !noted
+      @program.pending_generic_includes.delete(repeated)
+      leave_noted(type)
+      repeated = nil
+    end
     unless repeated
+      key = "#{@current_type.object_id} #{type.object_id}"
+      if noted
+        @program.noted_includes.add(key) unless node.name.is_a?(Generic) || @current_type.parents.any? { |parent| parent.object_id == type.object_id }
+      elsif !@program.noted_includes.empty? && @program.noted_includes.includes?(key)
+        @program.noted_includes.delete(key)
+        leave_noted(type)
+      end
       @current_type.include(type)
       if node.name.is_a?(Generic) && @program.merge_hook.nil?
-        @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
+        entry = PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
+        entry.noted = noted
+        @program.pending_generic_includes << entry
         type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)
       end
     end
     run_module_hooks(node.name, type, "included", node)
     false
+  end
+
+  # Whether *type* is there by an artifact's text so far, so that the text of its own module, which says where its includes stand,
+  # is still to be read. A type of the library, `String`, has none: what an artifact includes in it was written there.
+  private def own_text_ahead?(type : ModuleType) : Bool
+    place = type.first_location
+    !place.nil? && @program.artifact_sources.has_key?(place.filename)
+  end
+
+  # Takes *type* from among the parents, for the include that is written in the type's own text to put it in its place.
+  private def leave_noted(type : Type) : Nil
+    parents = @current_type.parents
+    parents.each_with_index do |parent, i|
+      if parent.object_id == type.object_id
+        parents.delete_at(i)
+        return
+      end
+    end
   end
 
   def visit(node : Extend) : Bool

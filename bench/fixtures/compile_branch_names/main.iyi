@@ -72,6 +72,37 @@ def early3(k : Int32) : Nil
   puts e.inspect
 end
 
+# Both branches end: only the text behind them knows the name.
+def ended(k : Int32) : Nil
+  if k < 3
+    if k == 1
+      puts "one"
+      return
+    else
+      e = 1
+      puts e
+      return
+    end
+  end
+  once { |i| e = "late" }
+  puts e.inspect
+end
+
+def ended2(k : Int32) : Nil
+  if k < 3
+    unless k == 1
+      once { |i| first = "two"; puts first }
+      return
+    else
+      e = 1
+      puts e
+      return
+    end
+  end
+  once { |i| e = "late" }
+  puts e.inspect
+end
+
 def early2(k : Int32) : Nil
   unless k == 1
     once { |i| first = 1; puts first }
@@ -400,3 +431,5 @@ later2 [] of String
 [1, 2].each { |k| written(k) }
 [1, 2].each { |k| early2(k) }
 [1, 2].each { |k| early3(k) }
+[1, 2, 3].each { |k| ended(k) }
+[1, 2, 3].each { |k| ended2(k) }

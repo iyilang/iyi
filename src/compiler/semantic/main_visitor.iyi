@@ -1905,6 +1905,7 @@ pub class MainVisitor < TypeNodeHost
     @misread_vars.delete(key)
     nil
   end
+
   property handler_inside_ensure : Bool = false
   property handler_inside_defer : Bool = false
   property handler_direct_exit : Bool = false
@@ -2840,7 +2841,8 @@ pub class MainVisitor < TypeNodeHost
       return found.as(Type) unless found.is_a?(LookupError)
     end
     if quiet = @program.lookup_type_node?(node, @current_type)
-      return TypeQueries.virtual_type(quiet)
+      # An alias is the type it names, of a class its hierarchy.
+      return TypeQueries.virtual_type(@program.remove_alias_if_simple(quiet))
     end
     if answers = supertrait_answers(owner)
       if bound = free
@@ -2849,7 +2851,7 @@ pub class MainVisitor < TypeNodeHost
       found = ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, owner, answers)
       return found.as(Type) unless found.is_a?(LookupError)
     end
-    TypeQueries.virtual_type(@program.lookup_type_node(node, @current_type))
+    TypeQueries.virtual_type(@program.remove_alias_if_simple(@program.lookup_type_node(node, @current_type)))
   end
 
   # iyi: a class variable that is replaced keeps the @[ThreadLocal] flag of the one it replaces (hosted
@@ -10422,6 +10424,18 @@ pub class MainVisitor < TypeNodeHost
     exact
   end
 
+  # The names *match* bound and those of *level*, the module's instance its def was found in, when *receiver* includes the
+  # module more than once and the body would read them in another (current_module_instance).
+  private def other_include_names(match : Match, level : Type, receiver : Type) : Hash(String, Type)?
+    return nil unless level.is_a?(GenericModuleInstanceType)
+    generic = level.generic_type
+    known = ArgRestriction.extended_instance(receiver, generic) || included_module_instance(receiver, generic, Set(UInt64).new)
+    return nil if known.nil? || known.object_id == level.object_id
+    names = level.type_vars.dup
+    match.bound.each { |name, type| names[name] = type }
+    names
+  end
+
   def lookup_arm_levels(levels : Array(Type), owner : Type, name : String, args : Array(ASTNode), call_node : Call, walk : ArmWalk, signature : CallSignature) : Matches
     matches = [] of Match
     # With the literals cast every def of a level is tried, as hosted tries them, for the ambiguity of a literal two of
@@ -10464,9 +10478,13 @@ pub class MainVisitor < TypeNodeHost
         match_owner = owner
         match_owner = level if level.is_a?(GenericTraitInstanceType) || level.is_a?(GenericModuleInstanceType)
         if owner.is_a?(MetaclassType)
-          # A class method of a generic module the class extends reads the module's own parameters.
-          extended = defining.is_a?(GenericModuleType) ? ArgRestriction.extended_instance(owner, defining) : nil
-          match_owner = extended if extended
+          # A class method of a generic module the class extends reads the module's own parameters: of the one it was found
+          # in, with the arguments of a generic class's instance put in.
+          if level.is_a?(GenericModuleInstanceType)
+            match_owner = ArgRestriction.at_holder(level, owner)
+          elsif defining.is_a?(GenericModuleType) && (extended = ArgRestriction.extended_instance(owner, defining))
+            match_owner = extended
+          end
         end
         # `self` in a restriction is the receiver, not the module or trait instance its def is written in (hosted
         # restrictions.cr 866-869, `context.instantiated_type.instance_type`).
@@ -10484,6 +10502,11 @@ pub class MainVisitor < TypeNodeHost
           arm = match
           if match_owner != owner
             arm = Match.new(match.definition, match.arg_types, owner, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
+            arm.kept_bound = match.kept_bound
+            if names = other_include_names(match, match_owner, call_node.super? ? @scope || owner : owner)
+              arm.kept_bound ||= names
+              arm.through = match_owner
+            end
           end
           considered << arm if casting
           next if taken_whole
@@ -11333,18 +11356,24 @@ pub class MainVisitor < TypeNodeHost
   # named argument it is told by the receiver, the def and the argument types.
   def matched_instance_key(match : Match, rec_type : Type, node : Call) : String?
     unless match.shared && node.block.nil? && node.named_args.nil?
-      return def_instance_key(match.definition, rec_type, node)
+      return through_key(match, def_instance_key(match.definition, rec_type, node))
     end
     if (key = match.instance_key) && (owner = match.instance_owner) && owner.object_id == rec_type.object_id
       return key
     end
-    key = def_instance_key(match.definition, rec_type, node)
+    key = through_key(match, def_instance_key(match.definition, rec_type, node))
     if key && !new_expansion?(node, match.definition)
       match.instance_key = key
       match.instance_owner = rec_type
       match.instance_slot = @def_instances.slot(key)
     end
     key
+  end
+
+  # *key* of the instance *match* takes of a module included more than once (Match#through).
+  private def through_key(match : Match, key : String?) : String?
+    level = match.through
+    level && key ? "#{key}|through=#{level.full_name}" : key
   end
 
   # Whether the instance *match* remembers for *owner* stands: the call takes it, and no body is typed with the match.
@@ -12654,6 +12683,8 @@ pub class MainVisitor < TypeNodeHost
                 saved_proc_handler_direct_exit = @handler_direct_exit
                 saved_proc_handler_inside_ensure = @handler_inside_ensure
                 saved_proc_handler_inside_defer = @handler_inside_defer
+                saved_proc_handler_vars = @handler_vars
+                saved_proc_handler_writes = @handler_writes
                 proc_nexts = [] of Type?
                 @jump_proc = literal_def
                 @jump_block = nil
@@ -12682,6 +12713,9 @@ pub class MainVisitor < TypeNodeHost
                 @handler_direct_exit = false
                 @handler_inside_ensure = false
                 @handler_inside_defer = false
+                # A `defer` around the call holds none of the block's own locals.
+                @handler_vars = [] of LocalTable
+                @handler_writes = [] of Set(String)
                 captured_refusal_mark = @dead_refusal_nodes.size
                 # Hosted types a captured block as a proc literal, with a visitor of its own whose with_scope is nil
                 # (main_visitor.cr visit(ProcLiteral)): a with ... yield block around it lends it no scope.
@@ -12740,6 +12774,8 @@ pub class MainVisitor < TypeNodeHost
                 @handler_direct_exit = saved_proc_handler_direct_exit
                 @handler_inside_ensure = saved_proc_handler_inside_ensure
                 @handler_inside_defer = saved_proc_handler_inside_defer
+                @handler_vars = saved_proc_handler_vars
+                @handler_writes = saved_proc_handler_writes
                 @vars = saved_vars
                 @untyped_locals = saved_untyped
                 record_closure_typing(blk, block_body, saved_vars, captured_read_mark, captured_refusals, captured_undo)
@@ -16393,7 +16429,7 @@ pub class MainVisitor < TypeNodeHost
         raise "BUG: dispatch target has no argument types" if params.nil?
         @matched_call_args[node] = params.as(Array(Type))
         keep_free_bound(node, arms[i])
-        key = def_instance_key(arms[i].definition, owner, node)
+        key = through_key(arms[i], def_instance_key(arms[i].definition, owner, node))
         @call_target_defs[node] = target.definition
         result = type_method_body(target.definition, owner, arguments[i], block, node, key, node, true)
         result = @program.no_return_type if result.nil? && pending_recursion?(target.definition)

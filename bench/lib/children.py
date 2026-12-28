@@ -61,8 +61,19 @@ else:
         parents = {int(row[0]): row[2] for row in rows if len(row) == 3}
         return [int(row[0]) for row in rows if len(row) == 3 and int(row[1]) == pid and row[2] != parents.get(pid)]
 
-    def resident(pid):
-        return int(ps("-o", "rss=", "-p", str(pid)) or 0) * 1024
+    if sys.platform == "darwin":
+        library = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+
+        def resident(pid):
+            """What the kernel charges the process for (`footprint`): its resident set also falls when the machine runs short and
+            pages are compressed, though the process gave nothing back."""
+            usage = (ctypes.c_uint64 * 64)()  # rusage_info_v2: a uuid, six numbers, the resident size, the footprint
+            if library.proc_pid_rusage(pid, 2, ctypes.byref(usage)):
+                raise OSError(ctypes.get_errno(), "proc_pid_rusage")
+            return usage[9]
+    else:
+        def resident(pid):
+            return int(ps("-o", "rss=", "-p", str(pid)) or 0) * 1024
 
     def stop(pid):
         try:

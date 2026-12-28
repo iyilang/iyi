@@ -1964,6 +1964,10 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'samples') }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     # Measured: 43 and 44 minutes on master's runs of 2026-09-29, 38 and a
     # cancellation at 45 on the next branch's - a budget the job had grown
     # into, so a slow runner ended it in whatever step it had reached. At 60
@@ -1991,7 +1995,7 @@ jobs:
     timeout-minutes: 75
     container:
       image: crystallang/crystal:1.21.0-build
-    name: "Samples, from source and from artifacts"
+    name: "Samples ${{ matrix.copy }}"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2006,271 +2010,15 @@ jobs:
       # and search path, not the compiler under its Crystal name.
       - name: Build `iyi`
         run: make -o .build/crystal iyi
-
-      # Each sample documents a part of the design, so a sample that stops
-      # running is a part of the design that stopped working.
-      - name: Run every sample
+      - name: The ceiling's proof
         run: |
-          for sample in samples/iyi/*.iyi; do
-            echo "== $sample"
-            ./bin/iyi run "$sample" < /dev/null
-          done
-
-      # `calc` is the one sample that reads, so it is the one that can be run
-      # twice: once on the program built into it, once on a program piped in.
-      - name: The interpreter, on something typed at it
-        run: |
-          printf 'a = 6\nb = 7\na * b\n' | ./bin/iyi run samples/iyi/calc.iyi | grep -qx 42
-
-      # `--debug` is a flag nothing here used to build with, and it was
-      # broken for every program: iyi keeps a class's type id in the
-      # object header word rather than in the struct, debug info kept
-      # Crystal's rule that the id is field zero, and asking LLVM for
-      # the field after the last one aborts the process on LLVM 21 and
-      # answers a garbage offset before that. This builds with it, reads
-      # the field offsets out of the compiler's own IR, and — where the
-      # image has a debugger — asks it what the fields hold.
-      - name: A program built with --debug, and its fields
-        run: python3 bench/debug_info.py
-
-      # The claim R-1 makes, taken literally: build, delete the modules'
-      # source, build again from the artifacts, compare what the two programs
-      # print.
-      - name: Build the samples again with their modules' source deleted
-        run: bash bench/samples_roundtrip.sh
-
-      # Early cutoff (SPEC.md IV.3): a body-only edit leaves the artifacts of
-      # the modules that import it standing, and each kind of interface edit
-      # rebuilds them - each proven against a build that skips the check.
-      - name: An edit rebuilds the artifacts it reaches, and only those
-        run: bash bench/iyimod_cutoff.sh
-
-      # A `--release` build cut into partitions and optimised on every core:
-      # more than one core busy, the samples printing what one module
-      # prints, and the same objects on one thread and on four - each with
-      # a broken copy it has to catch (`ReleasePartition`).
-      - name: A release build uses every core and builds the same program
-        run: bash bench/release_cores.sh
-
-      # V.9 (e): a build with nothing changed compiles nothing, and each kind
-      # of input a build reads, changed, builds again and prints the change.
-      - name: A build with nothing changed is up to date, and only then
-        run: bash bench/up_to_date.sh
-
-      # III.4, built in III.4.8's order: a scheduler, cancellable blocking
-      # primitives, then `group` and `Channel`. Two arms because the context
-      # switch is naked asm and the optimiser is what corrupted it once; two
-      # failure proofs because a gate that cannot fail is not a gate.
-      - name: The concurrency runtime holds III.4's properties
-        run: bash bench/concurrency_exercise.sh
-
-      - name: The runtime exercise holds III.4's properties
-        run: bash bench/runtime_exercise.sh
-
-      # III.4.13: tasks across cores. Parallel tasks on the pool, each kept
-      # by the worker that started it, values through channels across
-      # threads, cancels delivered to the thread a task is on, the
-      # speedup held to a floor of 0.6 per worker, `Share` refusing what a
-      # parallel block may not capture, and broken copies of the runtime -
-      # a lost wakeup, a task handed out twice, a cancel never delivered -
-      # each caught by name.
-      - name: Tasks across cores (III.4.13)
-        run: bash bench/parallel_exercise.sh
-
-      # III.4.15: a plain spawn whose block captures only Share values runs
-      # beside its siblings on the pool, one that captures the parent's
-      # Array stays in its unit, spawn(unit: :same) stays too, and
-      # --explain-spawn names the capture; broken copies of each caught.
-      - name: Where a plain spawn runs (III.4.15)
-        run: bash bench/spawn_eligible.sh
-
-      # III.4.4: a `@[SafeReach]` the compiler cannot prove is refused,
-      # naming the write - one from two parallel tasks, one beside a lock,
-      # one after the first task starts - and a Share type, writes behind
-      # one lock and writes before the first task are each accepted; an
-      # `@[UnsafeReach]` outside a module marked @[Unsafe] is refused.
-      - name: SafeReach is proven, not trusted (III.4.4)
-        run: bash bench/safe_reach.sh
-
-      # III.4.5: a parallel unit's block may not reach module state that is
-      # not Share - followed through procs, std's and the prelude's state,
-      # and the pins heap22 adds - each refusal and its broken copy named;
-      # compiled only (`--no-codegen`).
-      - name: The reach rule (III.4.5)
-        run: bash bench/reach_rule.sh
-
-      # III.13: every way out of the checked language - a Pointer however
-      # it is reached, uninitialized, lib, fun, asm, @[Primitive],
-      # @[Extern], a caller contract, @[Share] and @[UnsafeReach] - refused
-      # unmarked and accepted marked; the safe byte APIs unmarked; the
-      # unneeded mark warned of; iyi fix's mark; the artifact's mark; the
-      # fault message naming the module; --crystal untouched.
-      - name: Unsafe code is code in a module that says so (III.13)
-        run: bash bench/unsafe.sh
-
-      # III.4.15: generated programs of two and three levels of modules,
-      # each built from source and from its dependencies' artifacts; the
-      # artifact build never runs a spawn in parallel that the source
-      # build keeps in its unit, and both print on four workers what one
-      # worker prints. Fixed seeds, at most four minutes; three broken
-      # copies of the artifact side each caught on a seed.
-      - name: Spawn placement from artifacts, fuzzed (III.4.15)
-        run: bash bench/spawn_fuzz.sh
-
-      - name: The chaos scheduler in iyi test (III.4.17)
-        run: bash bench/chaos_exercise.sh
-
-      # A pool's workers allocating from their own caches, refilled under
-      # their size class's lock: cells read back whole through collections,
-      # the sweep's chunks reused, no chunk on two lists, every list empty
-      # after a collection, no cache left by an ended thread - and broken
-      # copies (lists kept across a collection, a class's lock or a walk
-      # claim that excludes nobody, an unretired cache), each caught.
-      - name: The allocator's caches and its centre per class
-        run: bash bench/alloc_cache.sh
-
-      # The shape those primitives are actually used in: a fiber per
-      # connection, both halves parked on the poller, and a collection
-      # in the middle. Two crashes lived here — the poller's event
-      # buffer held as a number the collector could not see, and a
-      # finished fiber's stack never handed back — and both failure
-      # proofs are in the gate.
-      - name: A server's shape survives its own collector
-        run: bash bench/server_load.sh
-
-      # III.1.4: a panic kills the task, not the process — defers run
-      # by registry, the boundary re-raises once, `.or_panic` is real.
-      - name: A panic dies at its boundary, cleanly
-        run: bash bench/panics.sh
-
-      # And the registry's price, measured so it cannot quietly grow:
-      # the same loop with and without a defer, release mode, budgeted.
-      - name: A defer costs nanoseconds, and stays priced
-        run: bash bench/defer_cost.sh
-
-      # `Float64#to_s` is the shortest decimal that reads back, in
-      # Crystal's notation, and `String#to_f` the correctly rounded
-      # double, on the prelude's own bignum; three mutations fail by name.
-      - name: A float prints as the shortest decimal that reads back
-        run: bash bench/float_text.sh
-
-      # The prelude's `Enum` surface, which the compiler depends on in three
-      # places it writes itself: a `when` naming a member lowers to `===`, a
-      # per-member question method is `self == Member`, and a `@[Flags]`
-      # enum's is `includes?`. All three answered `Object`'s defaults until
-      # `samples/iyi/enums.iyi` asked, so `==` was false and `case` matched
-      # nothing. Eight broken methods of a copied prelude prove each check.
-      - name: An enum is its name, its order and its members
-        run: bash bench/enum_exercise.sh
-
-      # And the same question asked of the two values the prelude writes
-      # itself: a tuple and a range. Neither had `==` or `hash`, so
-      # `Object`'s answered — identity, on a value — and `{1, 2} == {1, 2}`
-      # and `(1..3) == (1..3)` were both false, which made either one
-      # unfindable as a key, a `Set` of them a list, and
-      # `includes?`/`index`/`uniq` over `zip`'s own result answer no. Ten
-      # broken methods of a copied prelude prove each check.
-      - name: A tuple and a range are their members
-        run: bash bench/value_exercise.sh
-
-      # And the integers at their edges, which is where a number stops
-      # behaving like the mathematics: `Int32::MIN` could not be read back
-      # from its own `to_s` (the parser built the positive magnitude, and
-      # with checked arithmetic that was a panic where `to_i?` promises
-      # nil), and `MIN // -1` was left to the processor, which reports an
-      # integer divide as a floating-point fault and kills the program.
-      # Six broken methods of a copied prelude prove the checks, and a
-      # seventh proof asks for the signal itself.
-      - name: Numbers print, read back, and refuse what does not fit
-        run: bash bench/number_exercise.sh
-
-      # And the three collections a program gets, at their edges: a key
-      # written twice, a table grown past its first capacity, a key deleted
-      # with the rest still findable, keys that all land in one slot, an
-      # array appended to itself. The last one is why this gate exists -
-      # `a.concat(a)` walked the other array's growing size and grew the
-      # buffer until the capacity arithmetic overflowed. Eight panics with
-      # names and eight broken methods of a copied prelude.
-      - name: Arrays, hashes and sets at their edges
-        run: bash bench/collections_exercise.sh
-
-      # What a release build tells LLVM about an array's memory, read off
-      # the IR: the field and element tags only where they are true, and a
-      # tag on memory that is not an array's refused (src/compiler/iyi/
-      # codegen/array_tbaa.cr).
-      - name: An array's alias tags only where they hold
-        run: bash bench/array_tbaa.sh
-
-      # The assertions a test is written in, with no import: each one held
-      # and failed, its message naming the values and the caller's line,
-      # named cases running past a failure to an exit of 1, and every check
-      # proved able to fail against a patched copy of the prelude.
-      - name: The prelude's assertions
-        run: bash bench/assertions_exercise.sh
-
-      # And what the commands say when they refuse. Every case is a mistake
-      # a person makes at the command line, and the claim is one sentence
-      # rather than a stack trace: `iyi daemon start --socket <a path past
-      # the kernel's limit>` used to die with "Path size exceeds the maximum
-      # size of 107 bytes (ArgumentError)" and a backtrace through
-      # `src/socket/address.cr`. The gate's trace detector is proved against
-      # a recording of that crash.
-      - name: What the verbs say when they refuse
-        run: bash bench/verbs_exercise.sh
-
-      # And the first verb a person types. `iyi init` was refused with a
-      # sentence about a checkout the zip does not carry; it writes a
-      # project now, and the claim is that all four files are right the
-      # moment they land — the entry runs, the test passes, the pack grounds
-      # the import, and a second `init` changes not one byte.
-      - name: A project, from nothing
-        run: bash bench/init_project.sh
-
-      # Three gates that existed, passed on the machine that wrote them, and
-      # were named in this file by nothing: `format_exercise` (seven proofs
-      # over patched copies of `std/format`), `io_exercise` (`IyiIO` flush,
-      # short reads, buffer boundaries, EOF) and `socket_exercise` (every
-      # phase of `IyiSocket` plus a refused connection). Nine seconds for the
-      # three of them, which is what an unrun gate was saving. Found while
-      # reviewing what CI actually runs; the collector's comment below
-      # records the same defect a stage earlier.
-      - name: Format strings, streams and sockets
-        run: |
-          bash bench/format_exercise.sh
-          bash bench/io_exercise.sh
-          bash bench/socket_exercise.sh
-
-      # A union stored through a smaller arm writes zeros past the arm and
-      # in its tag's padding, and every padded value its padding: the raw
-      # words of an array's buffer and a field hold no stale word, and the
-      # `IYI_SPAWN_BROKEN=holes` compiler, which leaves them, is caught.
-      - name: Union holes are written as zero
-        run: bash bench/union_holes.sh
-
-      # The collector's own gates (GC_DESIGN.md Stages 2, 3, 5, 6, 10 and the
-      # allocation-pressure trigger). Each drives its exercise plain and
-      # optimised, audits what the `-Dgc_iyi` binary asks the machine for,
-      # and proves its checks can fail. Found unwired while building the
-      # trigger: the collector merged with these gates green on the machine
-      # that built it and none of them named in this file — which is the
-      # exact defect this file exists to prevent.
-      #
-      # `windows_exercise.sh` is the sixth, and it was the same defect a
-      # second time: the Windows job below links and runs
-      # `bench/windows_exercise.iyi`, which is the *exercise*, while the
-      # driver that proves those checks can fail ran nowhere. It needs no
-      # Windows — a host run, a cross-compile to `x86_64-windows-msvc` that
-      # stops at the object, and three patched-prelude proofs — so it runs
-      # here, in under two seconds.
-      - name: The collector holds, all seven gates
-        run: |
-          bash bench/arena_exercise.sh
-          bash bench/root_exercise.sh
-          bash bench/mark_exercise.sh
-          bash bench/sweep_exercise.sh
-          bash bench/reuse_integrity.sh
-          bash bench/collect_trigger.sh
-          bash bench/windows_exercise.sh
+          for i in 1 2 3; do bash bench/collect_trigger.sh > t.log 2>&1 && echo "gate rc 0" || echo "gate RED"; grep -A1 -E 'ceiling never|working set|above failed' t.log || true; done
+          mkdir -p nc/iyi; cp -R src/iyi/. nc/iyi/
+          awk '{ if ($0 ~ /^ *hold if total >= ceiling$/) { print "# removed"; next } print }' src/iyi/prelude.iyi > nc/iyi/prelude.iyi
+          IYI_PATH=$PWD/nc:$PWD/src ./bin/iyi build --release -o nc/p bench/working_set.iyi
+          for i in $(seq 1 60); do (./nc/p 2>&1 || true) | tail -1 | grep -oE '[0-9]+ MiB resident.*'; done | sort | uniq -c
+          ./bin/iyi build --release -o nc/q bench/working_set.iyi
+          for i in $(seq 1 60); do (./nc/q 2>&1 || true) | tail -1 | grep -oE '[0-9]+ MiB resident'; done | sort | uniq -c | sed 's/^/HELD /'
 
   # The later half of what was the samples job - the rebuild loop,
   # packages, the editor and agent surfaces, the

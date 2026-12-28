@@ -1054,6 +1054,10 @@
   block that allocates more often than it promised, `bytes:` bounds the bytes
   too, and `count_allocs { ... }` answers both. `iyi test` builds a test that
   imports it with the counters, `-Diyi_count_allocs`; no other program has them.
+- **There is an archive for Linux on arm64**, `iyi-<version>-linux-arm64.tar.gz`,
+  and `install.sh` takes it. Its compiler is one static program that asks for
+  no C library, no C compiler and no LLVM. `make iyi_for target=TRIPLE` builds
+  the compiler another system begins with.
 - **The self-hosted compiler builds for arm64 Linux.** `iyi build --target
   aarch64-linux-gnu` (or `-musl`) writes a static executable from any host,
   with no C tool: threads, tasks across cores, preemption, the collector and

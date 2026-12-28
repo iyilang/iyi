@@ -1,0 +1,9 @@
+# The value of a field of a generic class with no `initialize` names what its own file imports.
+module main
+
+import app/book::{Book, Diary}
+import app/other::{Pen, SIZE, shade, width}
+
+puts Book(Int32).new.told
+puts Diary(String).new.told
+puts Pen.new.ink, SIZE, shade, width(2_u8)

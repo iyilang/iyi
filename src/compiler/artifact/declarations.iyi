@@ -120,17 +120,29 @@ pub class Declarations
     index = 0
     while header = claims[key = IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}")]?
       line("")
-      header.split("\n").each { |text| line(text) }
-      if held = @artifact.held_bodies
-        body = held[key]? || ""
-        body.strip.empty? ? line("  nil") : add_body(body, @artifact.held_positions[key]? || [] of SourcePosition, "  ", true)
-      end
-      line("end")
+      add_whole(key, header, "")
       index += 1
     end
   end
 
+  # A def held whole (ModuleCollector#hold_whole).
+  private def add_whole(key : String, header : String, indent : String) : Nil
+    header.split("\n").each { |text| line("#{indent}#{text}") }
+    if held = @artifact.held_bodies
+      body = held[key]? || ""
+      body.strip.empty? ? line("#{indent}  nil") : add_body(body, @artifact.held_positions[key]? || [] of SourcePosition, "#{indent}  ", true)
+    end
+    line("#{indent}end")
+  end
+
   private def add_def(signature : Signature, key : String, exported : Bool, indent : String) : Nil
+    if @whole
+      index = 0
+      while header = @artifact.held_claims[earlier = IyiMod.previous_key(key, index)]?
+        add_whole(earlier, header, indent)
+        index += 1
+      end
+    end
     add_doc(signature.doc, indent)
     signature.annotations.each { |source| line("#{indent}#{source}") }
     line("#{indent}#{exported && signature.visibility.empty? ? "pub " : ""}#{IyiMod.render_signature(signature)}")

@@ -1601,6 +1601,11 @@ pub class IyiMod
   EXTENDED       = "extend"
   CLASS_FUNCTION = "def self."
 
+  # What a def is held by that `previous_def` calls from the one held by *key*, in the order they were written.
+  def self.previous_key(key : String, index : Int32) : String
+    "#{key} previous_def #{index}"
+  end
+
   # What a class variable's claim is held by: *path* is its type's, inside the module or absolute, without parameters.
   def self.claim_key(path : String, name : String) : String
     "#{path.split("::").map { |part| part.split('(').first }.join("::")} #{name}"

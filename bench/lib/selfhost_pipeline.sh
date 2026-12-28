@@ -6534,7 +6534,7 @@ if [ "$decl_baseline" -eq 1 ]; then
     '      @is_macro_def = true if @in_macro_expression && @token.value == "@type"' '      nil' \
     -- decl_mutation lower_macro_type_subclass 118 || status=1
   prove_mutation "a macro def's self restriction names the subclass while its copy is looked up" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      @self_restrictions[match.definition.node_id] = base if match.definition.macro_def' '      nil' \
+    '      @self_restrictions[match.definition.node_id] = base if asks_type?(match.definition, subtype)' '      nil' \
     -- decl_mutation lower_macro_type_subclass 118 || status=1
   # A generic instance's copy goes on its generic type once the walk is done, where Box(UInt8)'s `@type.methods` sees
   # it; put on the instance, or not put anywhere, Box's methods stay 1. (Adding each copy during the walk instead of

@@ -19,9 +19,20 @@
 - **A macro and a failed cast name `Array(Shape | Int32)` without a `+`, in the
   self-hosted compiler.** With a subclass of `Shape`, `{{ T.name }}`, the type of
   a field and "Cast from ... failed" said `Array(Shape+ | Int32)`.
-- **`super` runs a method once, in the self-hosted compiler.** With `super +
-  {{ @type.name }}` in `Plate#told` and `class Saucer < Plate`, a call through a
-  variable of a class above ran `Plate#told` twice for a `Saucer`, as 0.22.0 does.
+- **`super` runs a method once and knows the object it is for, in the
+  self-hosted compiler.** With `super + {{ @type.name }}` in `Plate#told` and
+  `class Saucer < Plate`, a call through a variable of a class above ran
+  `Plate#told` twice for a `Saucer`, as 0.22.0 does. And a method that only calls
+  `super` on such a one was told the class of the variable, not of the object.
+- **A generic class without an `initialize` is made in another file, whatever its
+  fields' values name, in the self-hosted compiler.** `@pen : Pen = Pen.new` with
+  an imported `Pen` was refused with "undefined constant Pen".
+- **`{% for name, type in T %}` goes over the type of a tuple and of a named
+  tuple, in the self-hosted compiler.** It was refused with "`for` expression must
+  be an array, hash, tuple, named tuple or a range literal".
+- **`previous_def` works in a program built from a module's artifact alone, in
+  the self-hosted compiler.** It was refused with "there is no previous definition
+  of".
 - **A method with a block that expands without end is told at once, in the
   self-hosted compiler and its language server.** Where it calls itself in two
   places or more, each was followed 16 deep, for minutes and gigabytes.

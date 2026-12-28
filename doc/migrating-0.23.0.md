@@ -368,6 +368,7 @@ These build with both releases and print something else. Most were faults.
 | a field's start value `@id = next_id` in a generic subclass, first object | `2` | `1` |
 | `shape.show(v, v.move(7))`, `v` a struct, two classes of shape | `8 and 8` | `1 and 8` |
 | `super + {{ @type.name }}` in `Plate#told`, called on a `Saucer < Plate` held as a `Dish` | `dish+Saucer+Saucer` | `dish+Saucer` |
+| `super + "^"` in `Tray < Plate`, `Plate#told` as above, on a `Board < Tray` held as a `Tray` | `dish+Board^^` | `dish+Board^` |
 | `if x.nil? && (x = 7)`, then `x + 1` | dies | `8` |
 | `a, b = "s", 2.5`, three turns of a `while` with `a, b = b, a; next if b.is_a?(String)`, then `b` | `4.8e-310` | `"s"` |
 | `late = "s" if turn == 3; puts late.inspect; late = 5` in a `while`, second turn | dies | `5` |

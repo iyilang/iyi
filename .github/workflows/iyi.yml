@@ -407,10 +407,11 @@ jobs:
       matrix:
         include:
           - {host: linux-x86_64, runner: ubuntu-24.04}
-          # GitHub's runner, not the project's Macs: the self-host shards wait on those.
-          - {host: darwin-arm64, runner: macos-15}
+          - {host: darwin-arm64}
           - {host: windows-x86_64, runner: windows-2025}
-    runs-on: ${{ matrix.runner }}
+    # The project's Mac runners, or GitHub's macos-15 for a fork's pull
+    # request (the darwin job's comment says why).
+    runs-on: ${{ matrix.runner || fromJSON(needs.plan.outputs.darwin_runner) }}
     timeout-minutes: 30
     name: "iyi's tests on the self-built compiler, ${{ matrix.host }}"
     env:
@@ -430,6 +431,10 @@ jobs:
           "$PY" bench/seed_fetch.py --host "$SELFHOST_HOST" --out "$RUNNER_TEMP/seed"
       - name: The branch's compiler from the seed, twice by itself, and the tests
         shell: bash
+        env:
+          # A Mac of the project keeps its home between jobs.
+          IYI_CACHE_DIR: ${{ runner.temp }}/iyi-selfbuilt-cache
+          TMPDIR: ${{ runner.temp }}
         run: bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" --work "$RUNNER_TEMP/selfbuilt"
 
   iyi:

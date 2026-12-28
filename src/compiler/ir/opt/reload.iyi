@@ -1,0 +1,574 @@
+module compiler/ir/opt/reload
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value, Param}
+import compiler/ir/inst::{Op, Inst, Block, GepAux, MemAux}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/numbering::{ValueInts}
+import compiler/ir/rows::{bit_row, low_bit}
+import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables, local_value?}
+import compiler/ir/opt/callgraph::{cold_blocks}
+import compiler/ir/opt/cse::{gep_delta, memory_class, flag_derived?}
+import compiler/ir/opt/effects::{opaque?, writes_memory?, function_returns_twice?}
+import compiler/ir/opt/edit::{new_inst}
+import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/mem2reg::{run_mem2reg}
+
+# What a program has read or written and nothing has written since is not read again.
+#
+#   while @pos < @size            pos = @pos; size = @size; bytes = @bytes
+#     c = @bytes[@pos]            while pos < size
+#     ...                           c = bytes[pos]
+#     @pos = @pos + 1               ...
+#   end                             pos = pos + 1; @pos = pos
+#
+# A place is a base and a distance: a field of an object, or what an address points to. A store writes its own place, leaves the other
+# places of its base alone that it does not reach, and may write any place of another base. A call may write them all. Every store stays
+# where it is, so whoever reads the object later, or another function, finds what it always did; only reads go, and each has the value
+# the program holds: across a loop's way back, and where two ways meet.
+#
+# Where a value is held on some ways to a block and not on others, the others read it first, when the block reads it whatever comes. A
+# field every turn of a loop reads is read before the loop, when the loop's head looks at the same object in any case.
+#
+# The values go by slots, one a place, which mem2reg turns into values.
+
+# The most places looked at in a function: the ones named first.
+PLACES_MOST = 256
+
+class Place
+  getter base : Value
+  getter offset : Int64
+  getter size : Int64
+  getter type : IrType
+  getter address : Value
+  getter cls : Int32
+  # The struct type it is a field of, one step from the base; nil for another address.
+  getter owner : IrType?
+  property loads : Int32
+  # The least alignment an access of it asks for, 0 for the type's own.
+  property align : Int32
+  property slot : Inst?
+
+  def initialize(@base : Value, @offset : Int64, @size : Int64, @type : IrType, @address : Value, @cls : Int32, @owner : IrType?, @align : Int32)
+    @loads = 0
+    @slot = nil
+  end
+end
+
+class Reload
+  def initialize(@mod : Module, @fn : Function, @cfg : Cfg, @dom : DomTree)
+    @places = [] of Place
+    @by_base = Hash(Value, Array(Int32)).new
+    # The place a load or a store names, plus one, and the block of every instruction.
+    @named = ValueInts.new(@fn)
+    @block_of = ValueInts.new(@fn)
+    @fn.blocks.each_with_index { |block, b| block.insts.each { |inst| @block_of[inst] = b } }
+    # By place: what a store of it may write beside it, and the places a look at says it can be read.
+    @writes = [] of Array(UInt64)
+    @beside = [] of Array(UInt64)
+    # By block: what it holds at its end, and what it makes unknown; what it reads, and what it looks at, before that.
+    @holds = [] of Array(UInt64)
+    @loses = [] of Array(UInt64)
+    @reads = [] of Array(UInt64)
+    @looks = [] of Array(UInt64)
+    @hides = [] of Array(UInt64)
+    @any = [] of Array(UInt64)
+    # By block: what is held where it begins, and what the ways into it may read first.
+    @known = [] of Array(UInt64)
+    @first = [] of Array(UInt64)
+  end
+
+  def run : Bool
+    return false unless number_places
+    note_writes
+    walk_blocks
+    note_first
+    solve
+    write
+  end
+
+  # The base and the distance of an address, through steps of numbers alone.
+  def split(address : Value) : {Value, Int64}
+    offset = 0_i64
+    current = address
+    while current.is_a?(Inst)
+      inst = current.as(Inst)
+      if inst.op == Op::BitCast && inst.args[0].type.pointer?
+        current = inst.args[0]
+      elsif inst.op == Op::Gep && inst.aux.is_a?(GepAux) && (delta = gep_delta(@mod.layout, inst))
+        offset = offset &+ delta
+        current = inst.args[0]
+      elsif (inst.op == Op::IntToPtr || inst.op == Op::PtrToInt) && word?(inst.type) && word?(inst.args[0].type)
+        current = inst.args[0]
+      elsif inst.op == Op::Add && inst.type.int? && inst.type.bits == 64 && (by = int_value(inst.args[1]))
+        offset = offset &+ by
+        current = inst.args[0]
+      else
+        break
+      end
+    end
+    {current, offset}
+  end
+
+  def word?(type : IrType) : Bool
+    type.pointer? ? @mod.layout.pointer_size(0) == 8 : type.int? && type.bits == 64
+  end
+
+  def plain_load?(inst : Inst) : Bool
+    return false unless inst.op == Op::Load && inst.args.size == 1 && !opaque?(inst)
+    type = inst.type
+    (type.int? && type.bits <= 64) || type.float32? || type.double? || type.pointer?
+  end
+
+  def plain_store?(inst : Inst) : Bool
+    inst.op == Op::Store && inst.args.size == 2 && !opaque?(inst)
+  end
+
+  # Gives the plain loads and stores their places. False when there is nothing to gain: no loop, and no place named twice.
+  def number_places : Bool
+    named = 0
+    twice = false
+    @cfg.rpo.each do |b|
+      @cfg.block(b).insts.each do |inst|
+        load = plain_load?(inst)
+        next unless load || plain_store?(inst)
+        at = load ? place(inst.args[0], inst.type, inst) : place(inst.args[1], inst.args[0].type, inst)
+        next if at < 0
+        @named[inst] = at + 1
+        named = named + 1
+        @places[at].loads = @places[at].loads + 1 if load
+      end
+      @cfg.succs(b).each { |s| twice = true if @cfg.rpo_number(s) <= @cfg.rpo_number(b) }
+    end
+    (twice || named > @places.size) && @places.any? { |place| place.loads > 0 }
+  end
+
+  def place(address : Value, type : IrType, access : Inst) : Int32
+    align = access.aux.is_a?(MemAux) ? access.aux.as(MemAux).align : 0
+    found = split(address)
+    base = found[0]
+    # Another thread's news may come through a global; a constant address is one, and a thread's own changes with the thread.
+    return -1 unless local_value?(base)
+    return -1 if base.is_a?(Inst) && (base.as(Inst).op == Op::ThreadLocalAddr || base.as(Inst).op == Op::ThreadPointer)
+    list = @by_base[base]?
+    if list.nil?
+      list = [] of Int32
+      @by_base[base] = list
+    end
+    list.each do |k|
+      known = @places[k]
+      next unless known.offset == found[1] && known.type == type
+      known.align = align if known.align == 0 || (align > 0 && align < known.align) # reload-align
+      return k
+    end
+    return -1 if @places.size >= PLACES_MOST
+    owner = nil.as(IrType?)
+    if address.is_a?(Inst) && address.as(Inst).op == Op::Gep && address.as(Inst).args[0] == base
+      source = address.as(Inst).aux.as(GepAux).source_type
+      owner = source if source.struct?
+    end
+    list << @places.size
+    @places << Place.new(base, found[1], @mod.layout.store_size(type), type, address, memory_class(address), owner, align)
+    @places.size - 1
+  end
+
+  # Whether two places never share a byte.
+  def apart?(one : Place, other : Place) : Bool
+    if one.base == other.base
+      ahead = other.offset &- one.offset
+      return ahead.unsafe_to_u64 >= one.size.unsafe_to_u64 && (0_i64 &- ahead).unsafe_to_u64 >= other.size.unsafe_to_u64 # reload-apart
+    end
+    return true if (one.cls == 1 && other.cls == 2) || (one.cls == 2 && other.cls == 1) # an array's fields and its elements
+    frame?(one.base) && frame?(other.base) || frame?(one.base) && other.base.is_a?(Param) || one.base.is_a?(Param) && frame?(other.base)
+  end
+
+  def frame?(base : Value) : Bool
+    base.is_a?(Inst) && base.as(Inst).op == Op::Alloca
+  end
+
+  def note_writes : Nil
+    count = @places.size
+    @places.each_with_index do |place, k|
+      writes = bit_row(count)
+      beside = bit_row(count)
+      @places.each_with_index do |other, n|
+        set(writes, n) unless n == k || apart?(place, other)
+        set(beside, n) if n == k || (place.base == other.base && !place.owner.nil? && place.owner == other.owner)
+      end
+      @writes << writes
+      @beside << beside
+    end
+    nil
+  end
+
+  def set(row : Array(UInt64), k : Int32) : Nil
+    row[k >> 6] = row[k >> 6] | 1_u64.unsafe_shl(k & 63)
+  end
+
+  def set?(row : Array(UInt64), k : Int32) : Bool
+    (row[k >> 6].unsafe_shr(k & 63) & 1_u64) != 0_u64
+  end
+
+  def each_set(row : Array(UInt64), & : Int32 -> Nil) : Nil
+    w = 0
+    while w < row.size
+      word = row[w]
+      while word != 0_u64
+        yield w * 64 + low_bit(word)
+        word = word & (word &- 1_u64)
+      end
+      w = w + 1
+    end
+  end
+
+  def take(row : Array(UInt64), from : Array(UInt64)) : Nil
+    row.each_with_index { |word, w| row[w] = word & ~from[w] }
+  end
+
+  def add(row : Array(UInt64), more : Array(UInt64)) : Nil
+    row.each_with_index { |word, w| row[w] = word | more[w] }
+  end
+
+  def meets?(row : Array(UInt64), other : Array(UInt64)) : Bool
+    row.each_with_index { |word, w| return true if (word & other[w]) != 0_u64 }
+    false
+  end
+
+  def fill(row : Array(UInt64), word : UInt64) : Nil
+    row.each_with_index { |_, w| row[w] = word }
+  end
+
+  # What an instruction makes unknown: 0 nothing, 1 what `@writes` says of its place, 2 everything.
+  def effect(inst : Inst) : Int32
+    return @named[inst] > 0 ? 1 : 2 if plain_store?(inst)
+    return 0 if inst.op == Op::ThreadLocalAddr || inst.op == Op::ThreadPointer
+    writes_memory?(inst) || opaque?(inst) ? 2 : 0 # reload-calls
+  end
+
+  # What each block does to the places.
+  def walk_blocks : Nil
+    count = @places.size
+    all = bit_row(count)
+    fill(all, 0xFFFFFFFFFFFFFFFF_u64)
+    @fn.blocks.each do |block|
+      holds = bit_row(count)
+      loses = bit_row(count)
+      reads = bit_row(count)
+      looks = bit_row(count)
+      hides = bit_row(count)
+      any = bit_row(count)
+      block.insts.each do |inst|
+        # What a loop's next turn does by a base it makes anew says nothing of the places the base names now.
+        if own = @by_base[inst]?
+          own.each do |k|
+            set(loses, k)
+            set(hides, k) # reload-base-anew
+          end
+        end
+        k = @named[inst] - 1
+        if k >= 0
+          set(looks, k) unless set?(hides, k)
+          if inst.op == Op::Load
+            set(reads, k) unless set?(loses, k) || set?(holds, k)
+            set(any, k)
+            set(holds, k)
+            next
+          end
+        end
+        case effect(inst)
+        when 1
+          take(holds, @writes[k])
+          add(loses, @writes[k])
+          set(loses, k)
+          set(holds, k)
+        when 2
+          fill(holds, 0_u64)
+          add(loses, all)
+          add(hides, all) unless inst.op == Op::Store
+        else
+        end
+      end
+      @holds << holds
+      @loses << loses
+      @reads << reads
+      @looks << looks
+      @hides << hides
+      @any << any
+    end
+    nil
+  end
+
+  # What the ways into each block may read first: what the block looks at whatever comes, and reads, or every turn of the loop it is
+  # the head of.
+  def note_first : Nil
+    count = @places.size
+    cold = cold_blocks(@fn)
+    # The least answer for what is looked at, for a way that goes round for ever looks at nothing; the greatest for what is read, which
+    # only says what is worth it.
+    looked = Array(Array(UInt64)).new(@cfg.size) { bit_row(count) }
+    asked = Array(Array(UInt64)).new(@cfg.size) { row = bit_row(count); fill(row, 0xFFFFFFFFFFFFFFFF_u64); row }
+    order = @cfg.rpo
+    changed = true
+    while changed
+      changed = false
+      k = order.size - 1
+      while k >= 0
+        b = order[k]
+        k = k - 1
+        w = 0
+        words = asked[b].size
+        while w < words
+          look = 0xFFFFFFFFFFFFFFFF_u64
+          ask = 0xFFFFFFFFFFFFFFFF_u64
+          ways = 0
+          asking = 0
+          @cfg.succs(b).each do |s|
+            ways = ways + 1
+            look = look & looked[s][w]
+            unless cold[s]
+              asking = asking + 1
+              ask = ask & asked[s][w]
+            end
+          end
+          look = 0_u64 if ways == 0
+          ask = 0_u64 if asking == 0
+          look = @looks[b][w] | (look & ~@hides[b][w])
+          ask = @reads[b][w] | (ask & ~@loses[b][w])
+          if look != looked[b][w] || ask != asked[b][w]
+            looked[b][w] = look
+            asked[b][w] = ask
+            changed = true
+          end
+          w = w + 1
+        end
+      end
+    end
+    @cfg.size.times do |b|
+      first = bit_row(count)
+      if @cfg.reachable?(b) && b != 0
+        worth = asked[b].dup
+        turn = every_turn(b, count)
+        add(worth, turn) if turn
+        each_set(worth) do |k|
+          next if k >= count
+          set(first, k) if meets?(looked[b], @beside[k]) && readable_before?(b, @places[k]) # reload-looked-at
+        end
+      end
+      @first << first
+    end
+    nil
+  end
+
+  # What every turn of the loop reads that `b` is the head of; nil when it is none's.
+  def every_turn(b : Int32, count : Int32) : Array(UInt64)?
+    read = nil.as(Array(UInt64)?)
+    @cfg.preds(b).each do |latch|
+      next unless @cfg.reachable?(latch) && @dom.dominates?(b, latch)
+      row = bit_row(count)
+      at = latch
+      while true
+        add(row, @any[at])
+        break if at == b
+        at = @dom.idom(at)
+      end
+      if before = read
+        before.each_with_index { |word, w| before[w] = word & row[w] }
+      else
+        read = row
+      end
+    end
+    read
+  end
+
+  # Whether the ways into a block that lead nowhere else can make the place's address.
+  def readable_before?(b : Int32, place : Place) : Bool
+    ok = true
+    @cfg.preds(b).each do |pred|
+      next unless @cfg.reachable?(pred) && @cfg.succs(pred).size == 1
+      ok = false unless there?(place.address, pred) || (one_step?(place) && there?(place.base, pred))
+    end
+    ok
+  end
+
+  def there?(value : Value, b : Int32) : Bool
+    return true unless value.is_a?(Inst) && @block_of.has_key?(value)
+    @dom.dominates?(@block_of[value], b)
+  end
+
+  def one_step?(place : Place) : Bool
+    place.address.is_a?(Inst) && place.address.as(Inst).op == Op::Gep && place.address.as(Inst).args[0] == place.base
+  end
+
+  def left(b : Int32, w : Int32) : UInt64
+    @holds[b][w] | (@known[b][w] & ~@loses[b][w])
+  end
+
+  # What is held where each block begins: the most that agrees with itself, where a way in without it may read it first. A read first
+  # is for nothing where no way in holds the value, and is taken back.
+  def solve : Nil
+    count = @places.size
+    @cfg.size.times do |b|
+      row = bit_row(count)
+      fill(row, 0xFFFFFFFFFFFFFFFF_u64) if b != 0 && @cfg.reachable?(b)
+      @known << row
+    end
+    while true
+      changed = true
+      while changed
+        changed = false
+        @cfg.rpo.each do |b|
+          next if b == 0
+          w = 0
+          while w < @known[b].size
+            word = @known[b][w]
+            @cfg.preds(b).each do |pred|
+              next unless @cfg.reachable?(pred)
+              there = left(pred, w)
+              there = there | @first[b][w] if @cfg.succs(pred).size == 1
+              word = word & there
+            end
+            if word != @known[b][w]
+              @known[b][w] = word
+              changed = true
+            end
+            w = w + 1
+          end
+        end
+      end
+      idle = false
+      @cfg.rpo.each do |b|
+        w = 0
+        while w < @known[b].size
+          held = 0_u64
+          @cfg.preds(b).each { |pred| held = held | left(pred, w) if @cfg.reachable?(pred) }
+          useless = @known[b][w] & @first[b][w] & ~held
+          if useless != 0_u64
+            @first[b][w] = @first[b][w] & ~useless
+            idle = true
+          end
+          w = w + 1
+        end
+      end
+      break unless idle
+    end
+    nil
+  end
+
+  # Takes the reads out. False when there is none.
+  def write : Bool
+    wanted = bit_row(@places.size)
+    any = false
+    each_read do |k, held|
+      if held
+        set(wanted, k)
+        any = true
+      end
+    end
+    return false unless any
+    front = @cfg.block(0)
+    each_set(wanted) do |k|
+      slot = new_inst(Op::Alloca, @mod.types.ptr, [] of Value, 0_i64, GepAux.new(@places[k].type))
+      @places[k].slot = slot
+    end
+    read_first(wanted)
+    rewrite(wanted)
+    slots = [] of Inst
+    each_set(wanted) { |k| slots << @places[k].slot.as(Inst) }
+    front.insts[0, 0] = slots
+    true
+  end
+
+  # Every plain load with its place and whether the value is held there.
+  def each_read(& : Int32, Bool -> Nil) : Nil
+    @cfg.rpo.each do |b|
+      held = @known[b].dup
+      @cfg.block(b).insts.each do |inst|
+        k = @named[inst] - 1
+        if k >= 0 && inst.op == Op::Load
+          yield k, set?(held, k)
+          set(held, k)
+        else
+          step(inst, k, held)
+        end
+      end
+    end
+  end
+
+  # What is held behind an instruction that is no plain load.
+  def step(inst : Inst, k : Int32, held : Array(UInt64)) : Nil
+    case effect(inst)
+    when 1
+      take(held, @writes[k])
+      set(held, k)
+    when 2
+      fill(held, 0_u64)
+    else
+    end
+  end
+
+  # The reads on the ways into a block.
+  def read_first(wanted : Array(UInt64)) : Nil
+    @cfg.rpo.each do |b|
+      @cfg.preds(b).each do |pred|
+        next unless @cfg.reachable?(pred) && @cfg.succs(pred).size == 1
+        lacking = bit_row(@places.size)
+        lacking.each_with_index { |_, w| lacking[w] = @known[b][w] & ~left(pred, w) & wanted[w] }
+        each_set(lacking) do |k|
+          place = @places[k]
+          block = @cfg.block(pred)
+          address = place.address
+          unless there?(address, pred)
+            step = address.as(Inst)
+            address = new_inst(Op::Gep, step.type, step.args.dup, step.aux_int, step.aux)
+            block.insts.insert(block.insts.size - 1, address)
+          end
+          value = new_inst(Op::Load, place.type, [address] of Value, 0_i64, MemAux.plain(place.align))
+          block.insts.insert(block.insts.size - 1, value)
+          block.insts.insert(block.insts.size - 1, keep(place, value))
+        end
+      end
+    end
+    nil
+  end
+
+  def keep(place : Place, value : Value) : Inst
+    new_inst(Op::Store, @mod.types.void, [value, place.slot.as(Inst)] of Value, 0_i64, MemAux.plain)
+  end
+
+  def rewrite(wanted : Array(UInt64)) : Nil
+    @cfg.rpo.each do |b|
+      held = @known[b].dup
+      block = @cfg.block(b)
+      made = Array(Inst).new(block.insts.size + 4)
+      block.insts.each do |inst|
+        k = @named[inst] - 1
+        made << inst
+        if k >= 0 && inst.op == Op::Load
+          if set?(wanted, k)
+            if set?(held, k)
+              inst.args[0] = @places[k].slot.as(Inst)
+            else
+              made << keep(@places[k], inst)
+            end
+          end
+          set(held, k)
+        else
+          step(inst, k, held)
+          made << keep(@places[k], inst.args[0]) if k >= 0 && set?(wanted, k)
+        end
+      end
+      block.insts = made
+    end
+    nil
+  end
+end
+
+# contained is marking_contained?(mod): the collector's marking flag is read through its own name alone.
+pub def run_reload(mod : Module, fn : Function, contained : Bool) : Bool
+  return false if fn.declaration? || !contained || function_returns_twice?(fn) || flag_derived?(fn)
+  return false unless Reload.new(mod, fn, KeptTables.cfg(fn), KeptTables.dom(fn)).run
+  KeptTables.forget(fn)
+  run_mem2reg(mod, fn)
+  true
+end

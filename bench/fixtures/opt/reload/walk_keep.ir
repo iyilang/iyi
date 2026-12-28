@@ -1,0 +1,106 @@
+; iyi-ir 1
+source_filename = "walk_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+%Reader = type { ptr, i32, i32, i32 }
+
+@word = external global i32
+declare external void @touch(ptr)
+
+; A call may write the object, and so may a store through another address, or across the field.
+define external i32 @called(ptr %r) {
+entry:
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  %v = load i32, ptr %at, align 4
+  call void (ptr) @touch(ptr %r)
+  %w = load i32, ptr %at, align 4
+  %s = add i32 %v, %w
+  ret i32 %s
+}
+define external i32 @through(ptr %r, ptr %o) {
+entry:
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  %v = load i32, ptr %at, align 4
+  store i32 5, ptr %o, align 4
+  %w = load i32, ptr %at, align 4
+  %s = add i32 %v, %w
+  ret i32 %s
+}
+define external i32 @across(ptr %r) {
+entry:
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  %v = load i32, ptr %at, align 4
+  %near = getelementptr inbounds i8, ptr %r, i64 6
+  store i32 5, ptr %near, align 1
+  %w = load i32, ptr %at, align 4
+  %s = add i32 %v, %w
+  ret i32 %s
+}
+define external i32 @across_too(ptr %r) {
+entry:
+  %near = getelementptr inbounds i8, ptr %r, i64 6
+  %v = load i32, ptr %near, align 1
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  store i32 5, ptr %at, align 4
+  %w = load i32, ptr %near, align 1
+  %s = add i32 %v, %w
+  ret i32 %s
+}
+
+; Another thread's news comes through a global, and through a volatile read.
+define external i32 @news(ptr %r) {
+entry:
+  %v = load i32, ptr @word, align 4
+  %w = load i32, ptr @word, align 4
+  %x = load volatile i32, ptr %r, align 4
+  %y = load volatile i32, ptr %r, align 4
+  %s = add i32 %v, %w
+  %t = add i32 %x, %y
+  %u = add i32 %s, %t
+  ret i32 %u
+}
+
+; Whether there is an object is asked first: nothing of it is read before.
+define external i32 @asked(ptr %r, i32 %n) {
+entry:
+  %none = icmp eq ptr %r, null
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %on ]
+  %s = phi i32 [ 0, label %entry ], [ %s2, label %on ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %turn, label %end
+turn:
+  br i1 %none, label %on, label %read
+read:
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  %v = load i32, ptr %at, align 4
+  %s1 = add i32 %s, %v
+  br label %on
+on:
+  %s2 = phi i32 [ %s, label %turn ], [ %s1, label %read ]
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret i32 %s
+}
+
+; Every turn reads the field, and there may be no turn: nothing says that there is an object then.
+define external i32 @never(ptr %r, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %turn ]
+  %s = phi i32 [ 0, label %entry ], [ %s1, label %turn ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %turn, label %end
+turn:
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  %v = load i32, ptr %at, align 4
+  %s1 = add i32 %s, %v
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret i32 %s
+}

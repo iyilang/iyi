@@ -750,7 +750,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds pack sink reduce pool unroll; do
+for pass in bounds pack sink reduce pool unroll reload; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -1598,6 +1598,36 @@ prove_mutation 'UN5: a call is made in every copy' src/compiler/ir/opt/unroll.iy
   '      inst.op == Op::Alloca' \
   -- mutation_check UN5 unroll few_keep || fail 'UN5 was not caught'
 mutation_result UN5
+prove_mutation 'RE1: a call leaves what was read' src/compiler/ir/opt/reload.iyi \
+  '    writes_memory?(inst) || opaque?(inst) ? 2 : 0 # reload-calls' \
+  '    0 # reload-calls' \
+  -- mutation_check RE1 reload walk_keep || fail 'RE1 was not caught'
+mutation_result RE1
+prove_mutation 'RE2: no two places of an object share a byte' src/compiler/ir/opt/reload.iyi \
+  '(0_i64 &- ahead).unsafe_to_u64 >= other.size.unsafe_to_u64 # reload-apart' \
+  'true # reload-apart' \
+  -- mutation_check RE2 reload walk_keep || fail 'RE2 was not caught'
+mutation_result RE2
+prove_mutation 'RE3: a field is read before anything looks at the object' src/compiler/ir/opt/reload.iyi \
+  'if meets?(looked[b], @beside[k]) && readable_before?(b, @places[k]) # reload-looked-at' \
+  'if readable_before?(b, @places[k]) # reload-looked-at' \
+  -- mutation_check RE3 reload walk_keep || fail 'RE3 was not caught'
+mutation_result RE3
+prove_mutation 'RE4: a read made anew has the alignment of its type' src/compiler/ir/opt/reload.iyi \
+  'MemAux.plain(place.align))' \
+  'MemAux.plain)' \
+  -- mutation_check RE4 reload walk || fail 'RE4 was not caught'
+mutation_result RE4
+prove_mutation 'RE5: a look at the next object is one at this' src/compiler/ir/opt/reload.iyi \
+  '            set(hides, k) # reload-base-anew' \
+  '            # reload-base-anew' \
+  -- mutation_check RE5 reload handed_keep || fail 'RE5 was not caught'
+mutation_result RE5
+prove_mutation 'RE6: a store through another address leaves what was read' src/compiler/ir/opt/reload.iyi \
+  '        set(writes, n) unless n == k || apart?(place, other)' \
+  '        set(writes, n) unless n == k || place.base != other.base || apart?(place, other)' \
+  -- mutation_check RE6 reload walk_keep || fail 'RE6 was not caught'
+mutation_result RE6
 prove_mutation 'LB10: a question asked before the copy is taken for its opposite' src/compiler/ir/opt/bounds.iyi \
   'pair[1] ? [pair[0], total.as(Value), never]' \
   '!pair[1] ? [pair[0], total.as(Value), never]' \

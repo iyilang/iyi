@@ -19,7 +19,7 @@ names the text it was made from; --write makes it.
 With --kind heap the functions allocate too, and the runtime beside them is native_heap_flow.py's. With --kind rule they are made of
 the code the optimizer's and the back end's rules look for (native_rule_flow.py), with --kind loop of walks over arrays
 (native_loop_flow.py), with --kind int of the integer rules' own (native_int_flow.py), with --kind float of what doubles and floats go
-through (native_float_flow.py).
+through (native_float_flow.py), with --kind field of what is read again and of loops of a few turns (native_field_flow.py).
 
 With --target win64 the back end writes x86_64 Windows code, which native_win64_loader.c runs on Linux: the calls between C and the
 functions are Windows', and the registers that convention keeps are checked. --target darwin is for a Mac with arm64 and --known.
@@ -823,6 +823,9 @@ def llvm_text(text):
 
     body = re.sub(r"(?m)^(  (?:%\S+ = )?)intrinsic (\S+?)\((.*)\)$", call, text)
     body = re.sub(r"(?m)^(  \S+ = phi .*)$", lambda found: found[1].replace("label ", ""), body)
+    if " atomic " in body or "atomicrmw" in body:
+        body = re.sub(r"(?m)^(  (?:%\S+ = )?)(load|store) (.*), align (\d+) atomic (\w+)$", r"\1\2 atomic \3 \5, align \4", body)
+        body = re.sub(r"(?m)^(  \S+ = atomicrmw .*), align (\d+) (\w+)$", r"\1 \3, align \2", body)
     if "threadlocaladdr" in body:
         body = re.sub(r"threadlocaladdr ptr (\S+)", r"call ptr @llvm.threadlocal.address.p0(ptr \1)", body)
         declared["threadlocal"] = "declare ptr @llvm.threadlocal.address.p0(ptr)"
@@ -948,11 +951,12 @@ def main():
     if options["kind"] != "code":
         sys.path.insert(0, str(Path(__file__).with_name("lib")))
         import native_float_flow
+        import native_field_flow
         import native_heap_flow
         import native_int_flow
         import native_loop_flow
         import native_rule_flow
-        options["maker"] = {"float": native_float_flow, "heap": native_heap_flow, "int": native_int_flow, "rule": native_rule_flow, "loop": native_loop_flow}[options["kind"]]
+        options["maker"] = {"field": native_field_flow, "float": native_float_flow, "heap": native_heap_flow, "int": native_int_flow, "rule": native_rule_flow, "loop": native_loop_flow}[options["kind"]]
     options["wasm_cc"] = [str(Path(os.environ.get("WASI_SDK_PATH", "/opt/wasi-sdk")) / "bin/clang"), "--target=wasm32-wasi"]
     for name, source in options["maker"].sources().items():
         (options["work"] / f"{name}.c").write_text(source)

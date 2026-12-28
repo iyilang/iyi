@@ -22,6 +22,7 @@ import compiler/ir/opt/sink::{run_sink}
 import compiler/ir/opt/reduce::{run_reduce}
 import compiler/ir/opt/pool::{run_pool}
 import compiler/ir/opt/unroll::{run_unroll}
+import compiler/ir/opt/reload::{run_reload}
 import compiler/ir/opt/switch::{run_switch}
 import compiler/ir/opt/idiom::{run_idiom}
 import compiler/ir/opt/rejoin::{run_rejoin}
@@ -64,6 +65,7 @@ pub enum PassId
   Reduce
   Pool
   Unroll
+  Reload
 end
 
 pub enum OptTier
@@ -115,6 +117,7 @@ pub def pass_name(id : PassId) : String
   when PassId::Reduce       then "reduce"
   when PassId::Pool         then "pool"
   when PassId::Unroll       then "unroll"
+  when PassId::Reload       then "reload"
   else
     raise "BUG: unknown IR pass"
   end
@@ -151,6 +154,7 @@ pub def pass_named(name : String) : PassId?
   when "reduce"        then PassId::Reduce
   when "pool"          then PassId::Pool
   when "unroll"        then PassId::Unroll
+  when "reload"        then PassId::Reload
   else
     nil
   end
@@ -166,6 +170,7 @@ pub def tier_passes(tier : OptTier) : Array(PassId)
             PassId::DeadFn, # over half of the functions were taken in where they were called: nothing behind this need look at them
             PassId::Unroll, PassId::Sroa, PassId::Simplify, PassId::Cse, PassId::Dce, PassId::CfgSimplify,
             PassId::Escape, PassId::BarrierStack, PassId::Sroa, PassId::Simplify, PassId::Dce,
+            PassId::Reload,
             PassId::Prove, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Switch, PassId::Idiom, PassId::Rejoin,
             PassId::IfConv, PassId::Licm, PassId::Cse, PassId::Prove, PassId::Simplify, PassId::Divide, PassId::Dce, PassId::CfgSimplify, PassId::Bounds,
             PassId::Barrier, PassId::Thread, PassId::CfgSimplify, PassId::Reduce, PassId::Cse, PassId::Simplify, PassId::Dce, PassId::CfgSimplify, PassId::Entry, PassId::Pack, PassId::Sink, PassId::Pool, PassId::Layout, PassId::StackShare, PassId::DeadFn]
@@ -232,6 +237,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   when PassId::Reduce       then run_reduce(mod, fn)
   when PassId::Pool         then run_pool(mod, fn)
   when PassId::Unroll       then run_unroll(mod, fn)
+  when PassId::Reload       then run_reload(mod, fn, marking_contained?(mod))
   else
     raise "BUG: unknown IR pass"
   end
@@ -247,6 +253,8 @@ def run_scheduled_pass(mod : Module, fn : Function, id : PassId, graph : CallGra
     escape.as(EscapeInfo).run(fn)
   when PassId::Cse
     run_cse(mod, fn, contained)
+  when PassId::Reload
+    run_reload(mod, fn, contained)
   when PassId::Barrier
     run_barrier_checked(mod, fn, partitioned)
   when PassId::BarrierStack
@@ -273,7 +281,7 @@ def local_pass?(id : PassId, contained : Bool) : Bool
   when PassId::CfgSimplify, PassId::Mem2Reg, PassId::Simplify, PassId::Dce, PassId::Sroa, PassId::Switch, PassId::IfConv,
        PassId::Prove, PassId::Thread, PassId::Licm, PassId::Divide, PassId::Bounds, PassId::Reduce, PassId::Unroll
     true
-  when PassId::Cse
+  when PassId::Cse, PassId::Reload
     contained
   else
     false
@@ -389,12 +397,12 @@ pub def run_passes(mod : Module, passes : Array(PassId), options : PassOptions) 
     while end_at < passes.size && !module_pass?(passes[end_at])
       if end_at > begin_at
         id = passes[end_at]
-        break if id == PassId::Prove || id == PassId::Licm || id == PassId::Entry || id == PassId::Layout || id == PassId::Escape
+        break if id == PassId::Prove || id == PassId::Licm || id == PassId::Entry || id == PassId::Layout || id == PassId::Escape || id == PassId::Reload
         break if id == PassId::Barrier || (id == PassId::BarrierStack && (!release || passes[begin_at] != PassId::Escape))
         break if id == PassId::Inline && passes[begin_at] == PassId::Escape
       end
       has_inline = true if passes[end_at] == PassId::Inline
-      has_cse = true if passes[end_at] == PassId::Cse
+      has_cse = true if passes[end_at] == PassId::Cse || passes[end_at] == PassId::Reload
       end_at = end_at + 1
     end
     graph = has_inline ? CallGraph.new(mod) : nil

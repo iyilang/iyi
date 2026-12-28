@@ -33,6 +33,9 @@ loop_flow() { "$PY" bench/native_code_flow.py "$WORK/loop" "$1" "$2" none 1 "$LO
 int_flow() { "$PY" bench/native_code_flow.py "$WORK/int" "$1" "$2" none 1 "$FUNCTIONS" --kind int --known "$KNOWN/int.txt" --passes "$3" --jobs 2; }
 # What doubles and floats go through, bit for bit (bench/lib/native_float_flow.py).
 float_flow() { "$PY" bench/native_code_flow.py "$WORK/float" "$1" "$2" none 1 "$LOOPS" --kind float --known "$KNOWN/float.txt" --passes "$3" --jobs 2; }
+# What is read again and what may have written it since: calls, atomic operations, other addresses, other turns of a loop
+# (bench/lib/native_field_flow.py).
+field_flow() { "$PY" bench/native_code_flow.py "$WORK/field" "$1" "$2" none 1 "$FUNCTIONS" --kind field --known "$KNOWN/field.txt" --passes "$3" --jobs 2; }
 # The second check is written for Python 3.12, which every Linux host of the gates has.
 runs_code() { [ "$HOST_OS" = linux ] && [ "$HOST_ARCH" = x86_64 ]; }
 
@@ -54,6 +57,7 @@ if runs_code; then
     loop_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the loops' code differs (passes: ${passes:-none})"
     int_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the integers' code differs (passes: ${passes:-none})"
     float_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the floats' code differs (passes: ${passes:-none})"
+    field_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the fields' code differs (passes: ${passes:-none})"
   done
 else
   host_limited 'the machine code is x86_64 Linux code'
@@ -143,6 +147,34 @@ if runs_code; then
     '    inverse = (bits & (1_i64 << (inst.type.float32? ? 31 : 63))) | ((top - 1_i64 - exponent) << fraction)' \
     '    inverse = (top - 1_i64 - exponent) << fraction' \
     -- changes_a_function ir_opt float || fail "the floats' code does not see a quotient"
+  prove_mutation 'optimizer: a field is what it was before a call' src/compiler/ir/opt/reload.iyi \
+    '    writes_memory?(inst) || opaque?(inst) ? 2 : 0 # reload-calls' \
+    '    writes_memory?(inst) && inst.op != Op::Call ? 2 : 0 # reload-calls' \
+    -- changes_a_function ir_opt field || fail "the fields' code does not see a call"
+  prove_mutation 'optimizer: a field is what it was before a fill' src/compiler/ir/opt/reload.iyi \
+    '    writes_memory?(inst) || opaque?(inst) ? 2 : 0 # reload-calls' \
+    '    inst.op != Op::Intrinsic && (writes_memory?(inst) || opaque?(inst)) ? 2 : 0 # reload-calls' \
+    -- changes_a_function ir_opt field || fail "the fields' code does not see a fill"
+  prove_mutation 'optimizer: an atomic operation writes nothing' src/compiler/ir/opt/reload.iyi \
+    '    writes_memory?(inst) || opaque?(inst) ? 2 : 0 # reload-calls' \
+    '    inst.op == Op::Call || inst.op == Op::Invoke || inst.op == Op::Intrinsic ? 2 : 0 # reload-calls' \
+    -- changes_a_function ir_opt field || fail "the fields' code does not see an atomic operation"
+  prove_mutation 'optimizer: no pointer leads to an object of the frame' src/compiler/ir/opt/reload.iyi \
+    ' && other.base.is_a?(Param) || one.base.is_a?(Param) && frame?(other.base)' \
+    ' || frame?(other.base)' \
+    -- changes_a_function ir_opt field || fail "the fields' code does not see a pointer to the frame"
+  prove_mutation 'optimizer: two places of an object share no byte' src/compiler/ir/opt/reload.iyi \
+    '      return ahead.unsafe_to_u64 >= one.size.unsafe_to_u64 && (0_i64 &- ahead).unsafe_to_u64 >= other.size.unsafe_to_u64 # reload-apart' \
+    '      return true # reload-apart' \
+    -- changes_a_function ir_opt field || fail "the fields' code does not see a place across another"
+  prove_mutation 'optimizer: a field held on one way is held on both' src/compiler/ir/opt/reload.iyi \
+    '              word = word & there' \
+    '              word = word | there' \
+    -- changes_a_function ir_opt field || fail "the fields' code does not see a way"
+  prove_mutation 'optimizer: a loop is written out a turn short' src/compiler/ir/opt/unroll.iyi \
+    '      return turns unless inside?' \
+    '      return turns - 1 unless inside?' \
+    -- changes_a_function ir_opt field || fail "the fields' code does not see a turn"
   prove_mutation 'encoder: a register is cleared though the instruction behind reads it' src/compiler/native/amd64/encode_fn.iyi \
     '    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared' \
     '    put(sse(0, 0x57, false, d, d)) # partial-write-cleared' \

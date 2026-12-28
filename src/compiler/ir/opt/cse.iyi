@@ -376,6 +376,14 @@ class FlagFlow
   end
 end
 
+# Whether the function makes another address of the flag's own.
+pub def flag_derived?(fn : Function) : Bool
+  flow = FlagFlow.new(fn, FlagRoots.new, nil)
+  work = [] of Inst
+  flow.seed(work)
+  !work.empty?
+end
+
 # The marking-root rule reads a load as the flag only when its pointer derives from a root in the same function. That
 # is sound only while the flag's address never leaves the function naming it. Stored to memory, passed to or returned
 # from a call, or held in a global's initializer, it reaches other functions as a loaded value, a call result or a

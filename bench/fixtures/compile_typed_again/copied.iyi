@@ -1,0 +1,67 @@
+# The call in `ask` gives C to F their copies of A's `ov`, which asks for the class it is of. `ask` reads what Kept(Float64), made
+# after it, answers, so it would be typed again by itself; but its call would find the copies as the classes' own defs and go
+# through B's `super` once for each class. The program is typed from source.
+abstract class Held
+end
+
+class Kept(T) < Held
+  def initialize(@value : T)
+  end
+
+  def raw
+    @value
+  end
+end
+
+class Store
+  property item : Held? = nil
+
+  def put(value : T) : Nil forall T
+    @item = Kept(T).new(value)
+    nil
+  end
+
+  def raw
+    item = @item
+    item.is_a?(Held) ? item.raw : nil
+  end
+end
+
+STORE = Store.new
+
+module Marked
+  def ov : String
+    super + "+N"
+  end
+end
+
+class A
+  def ov : String
+    "A" + {{ @type.name.stringify }}
+  end
+end
+
+class B < A
+  include Marked
+end
+
+class C < B
+end
+
+class D < C
+end
+
+class E < D
+end
+
+class F < E
+end
+
+def ask : Nil
+  held = Program.args.empty? ? F.new : D.new
+  puts held.ov
+  puts STORE.raw.nil?
+end
+
+STORE.put(1.5)
+ask

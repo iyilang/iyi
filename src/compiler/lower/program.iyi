@@ -205,7 +205,10 @@ pub def type_bodies(typed : TypedProgram) : Nil
   typed.visitor.note_declared_calls
   typed.root.accept(typed.visitor)
   end_typing(typed)
-  end_typing(typed) if typed.visitor.retype_late(typed.root)
+  if typed.visitor.retype_late(typed.root)
+    end_typing(typed)
+    typed.visitor.refuse_met_copies(typed.root)
+  end
   # Neither a struct that holds itself nor an unsafe operation is cured by an instance made earlier.
   LateInstances.begin_root
   RecursiveStructChecker.new(typed.prog).run

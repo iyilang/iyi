@@ -836,8 +836,10 @@ pub abstract class ModuleType < NamedType
   # does not see it there. A class's is not made until then, here too.
   def macro_methods(top_site : Bool) : Array(Def)
     methods = [] of Def
+    copied = @program.inherited_copy_count > 0
     defs.each_value do |overloads|
       overloads.each do |method|
+        @program.copies_listed = true if copied && @program.inherited_copy?(method)
         # Hosted adds the argless `new` and `initialize` and a generic's `new`s when the program is typed, after the
         # top-level sites.
         next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))
@@ -6164,6 +6166,8 @@ pub class SemanticProgram < NonGenericModuleType
   @inherited_copies : Set(UInt64) = Set(UInt64).new
   @farther_copies : Set(UInt64) = Set(UInt64).new
   @copies_told_above : Set(UInt64) = Set(UInt64).new
+  # Whether a macro was told the defs of a type that has one of those copies.
+  property copies_listed : Bool = false
 
   # The types those copies are written in, by node id of the copy and of each clone typed of it (written_owner).
   @written_owners : Hash(UInt64, ModuleType) = Hash(UInt64, ModuleType).new
@@ -6817,6 +6821,10 @@ pub class SemanticProgram < NonGenericModuleType
 
   def farther_copy?(definition : Def) : Bool
     @farther_copies.includes?(definition.node_id)
+  end
+
+  def inherited_copy_count : Int32
+    @inherited_copies.size
   end
 
   def inherited_copy?(definition : Def) : Bool

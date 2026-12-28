@@ -869,6 +869,11 @@ typed_again_port() {
     typed_again twice "34|Shape 3|Square 4|" "\`local\`, a local whose address is taken" &&
     typed_again refused "3|" "\`shape\`, a local whose address is taken" "\`shape\`, a local whose address is taken"
 }
+# A def that calls the copies of a def that asks for its class is not typed again by itself, and neither is one that makes them
+# then, or whose macro lists them.
+late_copies_port() {
+  typed_again copied "AD+N|false|" "" && typed_again copies "none|C|B|C|" "" && typed_again listed '["names"]|nil|C1|["names"]|4|' ""
+}
 # A test for one of two classes is not a test for the class both come from.
 is_a_union_port() {
   prelude_port is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
@@ -2657,6 +2662,13 @@ if prelude_shipped pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_uni
   echo "  compile_pointer_of_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_pointer_of_union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if late_copies_port; then
+  echo "  compile_typed_again: a program whose late defs call or make copies of an inherited def is typed from source again"
+else
+  echo "  FAIL: compile_typed_again, copies: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7104,6 +7116,16 @@ mutate_compiler_source "a captured block typed before the hints is taken as it w
   '    return false unless made.epoch == ClosuredHints.active.epoch' \
   '    nil' \
   -- check_port_fn closed_over_port
+mutate_compiler_source "a def typed again calls the copies an earlier call made for a class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    met = calls_copies?(stays) unless met' \
+  '    nil' \
+  -- check_port_fn late_copies_port
+mutate_compiler_source "a macro in a def typed again lists the copies made since" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    met = @program.copies_listed || @program.inherited_copy_count > @late_copies' \
+  '    met = @program.inherited_copy_count > @late_copies' \
+  -- check_port_fn late_copies_port
 # Another typing from source is asked for only where it can say more.
 mutate_compiler_source "every local of a hierarchy whose address is taken has the program typed again" \
   "$REPO/src/compiler/compiler.iyi" \

@@ -1,4 +1,4 @@
-# A sum of two integer types that the left one does not hold, the one the argument names: each ends in a panic.
+# An answer of two integer types that the left one does not hold, the one the argument names: each ends in a panic.
 import std/int
 
 most = 170141183460469231731687303715884105727_i128
@@ -19,3 +19,14 @@ puts small - 1_u8 if asked == 10
 puts 9223372036854775807_i64 + 1_u32 if asked == 11
 puts 18446744073709551615_u64 + 1_u8 if asked == 12
 puts 0_u128 - 1_u64 if asked == 13
+puts 5_u32 + -6_i32 if asked == 14
+puts 5_u64 - 6_i32 if asked == 15
+puts 4294967295_u32 + 1_i8 if asked == 16
+puts 1_u64 * -1_i32 if asked == 17
+puts 2147483647_i32 + 1_u32 if asked == 18
+puts -9223372036854775808_i64 - 1_u64 if asked == 19
+puts 4611686018427387904_i64 * 2_u64 if asked == 20
+puts 340282366920938463463374607431768211455_u128 + 1_i128 if asked == 21
+puts least - 1_u128 if asked == 22
+puts 1_u128 * -1_i128 if asked == 23
+puts most * 2_u128 if asked == 24

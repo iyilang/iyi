@@ -13205,16 +13205,17 @@ pub class TopLevelVisitor < Visitor
     # instance written the same twice is the same instance.
     ancestors = @current_type.parents.dup
     own_names = @current_type.types.keys
+    noted = node.noted && own_text_ahead?(@current_type)
     repeated : PendingGenericInclude? = nil
     repeated = @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names) if node.name.is_a?(Generic) && @program.merge_hook.nil?
-    if repeated && repeated.noted && !node.noted
+    if repeated && repeated.noted && !noted
       @program.pending_generic_includes.delete(repeated)
       leave_noted(type)
       repeated = nil
     end
     unless repeated
       key = "#{@current_type.object_id} #{type.object_id}"
-      if node.noted
+      if noted
         @program.noted_includes.add(key) unless node.name.is_a?(Generic) || @current_type.parents.any? { |parent| parent.object_id == type.object_id }
       elsif !@program.noted_includes.empty? && @program.noted_includes.includes?(key)
         @program.noted_includes.delete(key)
@@ -13223,13 +13224,20 @@ pub class TopLevelVisitor < Visitor
       @current_type.include(type)
       if node.name.is_a?(Generic) && @program.merge_hook.nil?
         entry = PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
-        entry.noted = node.noted
+        entry.noted = noted
         @program.pending_generic_includes << entry
         type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)
       end
     end
     run_module_hooks(node.name, type, "included", node)
     false
+  end
+
+  # Whether *type* is there by an artifact's text so far, so that the text of its own module, which says where its includes stand,
+  # is still to be read. A type of the library, `String`, has none: what an artifact includes in it was written there.
+  private def own_text_ahead?(type : ModuleType) : Bool
+    place = type.first_location
+    !place.nil? && @program.artifact_sources.has_key?(place.filename)
   end
 
   # Takes *type* from among the parents, for the include that is written in the type's own text to put it in its place.

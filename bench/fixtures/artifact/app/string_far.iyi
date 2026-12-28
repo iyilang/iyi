@@ -1,0 +1,15 @@
+module app/string_far
+
+module Far
+  def which : String
+    "far"
+  end
+end
+
+class ::String
+  include App::StringFar::Far
+end
+
+pub def far : String
+  "x".which
+end

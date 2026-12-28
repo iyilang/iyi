@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **`asm` for x86-64 takes `.p2align`, `.balign` and the address of a label of
+  its own, in the self-hosted compiler.** `leaq 2b(%rip), %r11` reads a table the
+  text holds; the boundary counts from where the function starts, up to 16.
 - **A local a macro sets on one path only can be captured, and one name can be
   a local of two types in the bodies of two classes, in the self-hosted
   compiler.** `a = 4 if k == 1` and a proc that reads `a`, both in a macro, and

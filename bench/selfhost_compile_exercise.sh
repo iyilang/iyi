@@ -1120,6 +1120,10 @@ integer_refused_port() {
     refusal_port "integer_$one" "$REPO/bench/fixtures/compile_integer_operands_refused" "$one.iyi" prelude || return 1
   done
 }
+# A table inside the text of an asm, on a boundary.
+asm_align_port() {
+  prelude_port asm_align "$REPO/bench/fixtures/compile_asm_align" main.iyi
+}
 # One name in the bodies of two types, captured there.
 body_locals_port() {
   prelude_port body_locals "$REPO/bench/fixtures/compile_body_locals" main.iyi
@@ -3646,6 +3650,15 @@ if integer_refused_port; then
   echo "  compile_integer_operands_refused: ${INTEGER_REFUSED[*]} in the shipped compiler's words"
 else
   echo "  FAIL: compile_integer_operands_refused: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped asm_align "$REPO/bench/fixtures/compile_asm_align" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_asm_align.txt")" = "$(printf '7\n5\n1\n12\n23\n34')" ] \
+   && asm_align_port; then
+  echo "  compile_asm_align: identical stdout ($(tr -d '\r' < "$WORK/out_cr_asm_align.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_asm_align diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7526,6 +7539,18 @@ mutate_compiler_source "an integer of any width fits" \
   'signed == integer_kind(held).signed? ? held_bits <= bits' \
   'signed == integer_kind(held).signed? ? held_bits > 0' \
   -- check_port_fn integer_refused_port
+if [[ "$PORT_TARGET" == x86_64* ]]; then
+  mutate_compiler_source ".p2align counts from the start of the asm" \
+    "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
+    'assemble_att(body.template, names, here)' \
+    'assemble_att(body.template, names)' \
+    -- check_port_fn asm_align_port
+  mutate_compiler_source "an address of a label forgets the bytes behind it" \
+    "$REPO/src/compiler/native/amd64/asm.iyi" \
+    '    delta = target + j.more - (j.field + j.size.to_i64)' \
+    '    delta = target - (j.field + j.size.to_i64)' \
+    -- check_port_fn asm_align_port
+fi
 mutate_compiler_source "a captured local of a type's body is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \

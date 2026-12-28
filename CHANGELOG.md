@@ -56,6 +56,10 @@
   (`==`, `includes?`, a `Set`) gave the struct std's `==` instead of its own, for
   the calls after and in its module's artifact: `Worn.new(1) == Worn.new(2)`,
   equal by its own `==`, was false. 0.22.0 does it too.
+- **A method that a class writes again is run by the classes below it too, in the
+  self-hosted compiler.** Where the first one asks a macro for `@type`, and
+  `Leaf < Node` writes `def same(other : self)` again, `bud.same(bud)` of a `Bud <
+  Leaf` ran `Node`'s after a call through a `Node`. 0.22.0 does it too.
 - **A constant that only a method nobody calls names is left out when its module
   comes from an artifact, in the self-hosted compiler.** With `--use-iyimod`,
   `LOG = open_log("app.log")` opened the file as the program started; from source

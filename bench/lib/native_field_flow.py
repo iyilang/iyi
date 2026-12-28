@@ -253,6 +253,23 @@ class FieldFunction(code.Function):
         self.emit(f"br i1 {self.make(f'icmp slt i32 {now}, {rng.randint(1, 5)}')}, label %{head}, label %{end}")
         self.start(end)
 
+    def far(self):
+        """An access so far off that its distance goes round, on a way no run takes and no rule sees through."""
+        rng, yes, end = self.rng, self.label(), self.label()
+        self.emit(f"br i1 {self.make(f'icmp eq ptr {self.make('call ptr () @edge()')}, null')}, label %{yes}, label %{end}")
+        self.start(yes)
+        at, kind = self.holder(), rng.choice(["i32", "i64", CELL])
+        for _ in range(rng.randint(1, 3)):
+            by = rng.choice([1 << 60, 1 << 61, 384307168202282325, 9223372036854775807, -9223372036854775808, -(1 << 60) - 1]) + rng.randrange(3)
+            at = self.make(f"getelementptr inbounds {kind}, ptr {at}, i64 {min(by, 9223372036854775807)}")
+        if rng.random() < .5:
+            self.emit(f"store i32 {rng.randint(0, 9)}, ptr {at}, align 4")
+        else:
+            v = self.make(f"sext i32 {self.make(f'load i32, ptr {at}, align 4')} to i64")
+            self.emit(f"store i64 {v}, ptr {self.sum}, align 8")
+        self.jump(end)
+        self.start(end)
+
     def disturb(self):
         """The block written by something that names no field."""
         rng, roll = self.rng, self.rng.random()
@@ -284,6 +301,8 @@ class FieldFunction(code.Function):
             self.guise()
         elif roll < .825 and depth < 3:
             self.short()
+        elif roll < .832:
+            self.far()
         elif roll < .9 or depth >= 3:
             self.test(depth)
         elif rng.random() < .4:

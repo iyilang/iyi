@@ -873,7 +873,7 @@ pub class WasmFunctionCode
     offset = 0_i64
     while atom.unit >= 0 && (inst = @plan.written_in[atom.unit]) && inst.op == Op::Gep && inst.aux.as(GepAux).inbounds
       plan = plan_gep(@tables.layout, inst.aux.as(GepAux).source_type, inst.args)
-      break if plan.is_a?(String) || !plan.terms.empty? || plan.const_off < 0_i64
+      break if plan.is_a?(String) || !plan.terms.empty? || plan.const_off < 0_i64 || plan.const_off > 2147483647_i64 - offset
       offset += plan.const_off
       atom = @plan.atoms(inst.args[0])[0]
     end

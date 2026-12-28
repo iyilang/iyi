@@ -229,7 +229,7 @@ def split_pointer(layout : DataLayout, value : Value) : CseAddress
         if delta.nil?
           exact = false
         else
-          offset = offset + delta.as(Int64)
+          offset = offset &+ delta.as(Int64)
         end
         current = inst.args[0]
         moving = true
@@ -901,7 +901,7 @@ class Cse
     result = below.as(CseAddress)
     k = nodes.size - 1
     while k >= 0
-      result = CseAddress.new(result.base, result.offset + deltas[k], result.exact && exacts[k])
+      result = CseAddress.new(result.base, result.offset &+ deltas[k], result.exact && exacts[k])
       @addresses[nodes[k]] = result
       k = k - 1
     end
@@ -982,8 +982,8 @@ class Cse
         return false unless window_ok?(inst, target.base)
         address = address_of(inst.args[1])
         if address.exact && address.base == target.base && plain_scalar?(inst.args[0].type)
-          first = address.offset - target.offset
-          last = first + @mod.layout.store_size(inst.args[0].type)
+          first = address.offset &- target.offset
+          last = first &+ @mod.layout.store_size(inst.args[0].type)
           first = 0_i64 if first < 0_i64
           last = length if last > length
           position = first

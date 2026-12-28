@@ -358,7 +358,7 @@ def scan_words(mod : Module, slot : AggregateSlot, roots : ValueMap(AggregateSlo
         return nil unless inst.aux.is_a?(GepAux)
         step = gep_delta(mod.layout, inst)
         return nil if step.nil?
-        next_offset = offset + step.as(Int64)
+        next_offset = offset &+ step.as(Int64)
         return nil if next_offset < 0_i64 || next_offset > size
         found[inst] = next_offset
         work << inst

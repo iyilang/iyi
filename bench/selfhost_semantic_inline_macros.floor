@@ -61,6 +61,8 @@ src/compiler/command/doc.iyi 22
 src/compiler/command/doctor.iyi 4
 # file shrank: the file holds 265 declarations and every one agrees; this row was 294 while the file held more
 src/compiler/command/driver.iyi 267
+# the guide's pages are read from `__DIR__`, which the two write with other separators there: D:\a and D:/a
+src/compiler/command/driver.iyi@windows 266
 src/compiler/command/endings.iyi 7
 src/compiler/command/endings.iyi@windows 11
 src/compiler/command/environment.iyi 15

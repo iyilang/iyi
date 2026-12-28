@@ -712,6 +712,17 @@ check_quiet_asm() {
   return "$rc"
 }
 
+# check_float_places DRV: zero is made in its register, a field of a global is read by its name, what lies outside it through its address.
+check_float_places() {
+  local drv=$1 fn want rc=0
+  for fn in zero:ClearF inside:LoadSym beyond:LeaSym; do
+    want=${fn#*:} fn=${fn%:*}
+    "$drv" mir "$(native_path "$XFIX/float_places.ir")" "$fn" >"$WORK/s.places.txt" 2>&1 && grep -q "^function $fn" "$WORK/s.places.txt" || { cat "$WORK/s.places.txt"; return 124; }
+    grep -q "^  $want/" "$WORK/s.places.txt" || { echo "$fn has no $want"; rc=1; }
+  done
+  return "$rc"
+}
+
 # check_atomic_shape DRV: the disassembly of atomic.ir, compiled by DRV, has the instructions its text asks for:
 # a lock cmpxchg for each cmpxchg and each atomicrmw with no instruction of its own, a lock xadd for each add and
 # sub, an xchg for each exchange and each seq_cst store, an mfence for each seq_cst fence, and no cmpxchg or xadd
@@ -1125,6 +1136,7 @@ if [ "$runs" -eq 1 ]; then
   echo "== 8d. an instruction that writes the low part of an xmm register finds the register cleared"
   check_partial_write "$DRV" || fail "a partial write waits for what its register held"
 
+  check_float_places "$DRV" || fail "a float is taken from the wrong place"
   check_quiet_asm "$DRV" || fail "what lives over an asm statement is in the wrong place"
 
   echo "== 9. differential run: generated programs print what the Python reference computed"
@@ -1478,6 +1490,14 @@ prove_mutation "partial writes: a statement's register is cleared though it read
   ' && !inst.uses.any? { |u| u.reg == inst.defs[0].reg }' \
   '' \
   check_partial_write
+prove_mutation "float: zero is made in a general register" "$ISEL" \
+  ' unless bits == 0_i64 # float-zero' \
+  ' # float-zero' \
+  check_float_places
+prove_mutation "global: what lies outside one is read by its name" "$ISEL" \
+  '    return nil unless offset >= 0_i64 && offset < @layout.alloc_size(gep.args[0].as(Global).value_type) # direct-inside' \
+  '    # direct-inside' \
+  check_float_places
 prove_mutation "asm: every statement is taken for a call" "$ISEL" \
   '    statement.quiet = !aux.side_effects' \
   '    statement.quiet = false && !aux.side_effects' \

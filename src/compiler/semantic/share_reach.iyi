@@ -37,10 +37,22 @@ end
 # *path* being that function; a record with an empty kind says the artifact recorded nothing.
 pub class ReachFound
   getter named : ReachNamed
-  getter path : Array(Def)
   getter record : ReachRecord?
 
-  def initialize(@named : ReachNamed, @path : Array(Def), @record : ReachRecord? = nil)
+  # *from* names it, and *parent* says how the walk that found it came to each def. The path is made for the few that are told.
+  def initialize(@named : ReachNamed, @from : Def, @parent : Hash(UInt64, Def?), @record : ReachRecord? = nil)
+  end
+
+  def path : Array(Def)
+    ReachFound.path_to(@from, @parent)
+  end
+
+  def self.path_to(from : Def, parent : Hash(UInt64, Def?)) : Array(Def)
+    path = [from] of Def
+    while step = parent[path.last.node_id]?
+      path << step
+    end
+    path.reversed
   end
 end
 
@@ -199,7 +211,7 @@ pub class ShareReach
   # first fact the walk could not read as hosted does.
   def reach(block_def : Def, uncertain : Array(String)) : Array(ReachFound)
     found = [] of ReachFound
-    each_reached(block_def, uncertain) { |named, from, record| found << ReachFound.new(named, path_to(from), record) }
+    each_reached(block_def, uncertain) { |named, from, record| found << ReachFound.new(named, from, @parent, record) }
     found
   end
 
@@ -209,7 +221,8 @@ pub class ShareReach
     start = facts_of(block_def)
     seen = Set(UInt64).new
     start.named.each { |named| seen.add(named.key) }
-    @parent.clear
+    # What an earlier walk found still reads its own (ReachFound#path).
+    @parent = Hash(UInt64, Def?).new
     queue = [] of Def
     if why = start.uncertain
       uncertain << why
@@ -407,11 +420,7 @@ pub class ShareReach
   end
 
   def path_to(a_def : Def) : Array(Def)
-    path = [a_def] of Def
-    while step = @parent[path.last.node_id]?
-      path << step
-    end
-    path.reversed
+    ReachFound.path_to(a_def, @parent)
   end
 
   def meet(target : Def, from : Def?, queue : Array(Def)) : Nil

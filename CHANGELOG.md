@@ -4,6 +4,16 @@
 
 ### Changed
 
+- **Integer code with `--release` needs fewer steps.** `a <= x <= b` and
+  the test of a checked conversion are one compare. The low half of a
+  product or a sum is made at 32 bits, a product by 10, 24 or 31 takes no
+  multiply, and a division whose sides fit 32 bits divides at 32 (these on
+  x86-64). Memory is cleared 32 bytes a turn, the borrow of a long
+  subtraction is a choice and no branch, `i < 0 ? i + size : i` goes where
+  a loop's index is known, and a `new` that its own `initialize` calls
+  takes it in. On x86-64 Brainfuck2 of iyi-metric executes 18% fewer
+  instructions and Pidigits 27% fewer; on an M2 Pidigits takes 13 to 29%
+  fewer cycles and Fannkuchredux 7% fewer.
 - **A build without a flag optimizes.** The self-hosted compiler now runs
   the cheap passes there too: locals leave memory, constants fold, and what
   nothing reads goes. Over 48 programs that is 26% fewer instructions on

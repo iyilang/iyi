@@ -1091,7 +1091,7 @@ if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi"
   prove_mutation "a type's instance-variable table is rebuilt per path to it" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    memo[object_id] = all_ivars' '    nil' -- module_diamond_mutation_check || status=1
   prove_mutation "the ancestors a name is looked up in are searched once per path to them" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'    memo = Set(UInt64).new if memo.nil? && parents.size > 1\n    parents.each do |parent|\n      if answer = parent.type_var?(name)' \
+    $'    memo = SeenIds.new if memo.nil? && parents.size > 1\n    parents.each do |parent|\n      if answer = parent.type_var?(name)' \
     $'    parents.each do |parent|\n      if answer = parent.type_var?(name)' -- module_diamond_mutation_check || status=1
 else
   echo "  FAIL: a call through a diamond of modules over an abstract def"

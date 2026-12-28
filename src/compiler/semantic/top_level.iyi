@@ -1,5 +1,6 @@
 module compiler/semantic/top_level
 
+import compiler/foundation/seen_ids::{SeenIds}
 import compiler/syntax/lexer::{Lexer}
 import compiler/artifact/iyimod::{Artifact, ReachRecord}
 import compiler/foundation/port_warnings::{PortWarnings}
@@ -1437,7 +1438,7 @@ pub abstract class ModuleType < NamedType
   end
 
   def lookup_call_macro_in_scope?(call : Call) : Macro | Bool | Nil
-    lookup_call_macro_in_scope?(call, Set(UInt64).new)
+    lookup_call_macro_in_scope?(call, SeenIds.new)
   end
 
   # What this type alone answers for a macro call written in its scope (hosted `Type#lookup_macro` of the scope): the macro,
@@ -1451,7 +1452,7 @@ pub abstract class ModuleType < NamedType
 
   # The macros named *name* a call in this type's scope finds, whatever they take (hosted Type#lookup_macros); none in the
   # list when a def of the name hides them.
-  def macros_named(name : String, seen : Set(UInt64) = Set(UInt64).new) : Array(Macro)?
+  def macros_named(name : String, seen : SeenIds = SeenIds.new) : Array(Macro)?
     return nil if seen.includes?(object_id)
     seen.add(object_id)
     if list = @macros[name]?
@@ -1472,7 +1473,7 @@ pub abstract class ModuleType < NamedType
   # re-searched once per path to it — exponential in the diamond depth. The
   # first hit in the walk's order does not depend on the path, so the first
   # search decides it, as the hosted walk's first search does.
-  def lookup_call_macro_in_scope?(call : Call, seen : Set(UInt64)) : Macro | Bool | Nil
+  def lookup_call_macro_in_scope?(call : Call, seen : SeenIds) : Macro | Bool | Nil
     return nil if seen.includes?(object_id)
     seen.add(object_id)
     if list = @macros[call.name]?
@@ -1506,11 +1507,11 @@ pub abstract class ModuleType < NamedType
   # (types.cr:641-667). The type's own macros (the port keeps them on the type, hosted on its metaclass), then,
   # unless its metaclass has a def of that name (hosted DefInMacroLookup, true here), each parent's in turn.
   def lookup_path_macro_in_scope?(call : Call) : Macro | Bool | Nil
-    lookup_path_macro_in_scope?(call, Set(UInt64).new)
+    lookup_path_macro_in_scope?(call, SeenIds.new)
   end
 
   # As lookup_call_macro_in_scope?: a type already searched is not searched again.
-  def lookup_path_macro_in_scope?(call : Call, seen : Set(UInt64)) : Macro | Bool | Nil
+  def lookup_path_macro_in_scope?(call : Call, seen : SeenIds) : Macro | Bool | Nil
     return nil if seen.includes?(object_id)
     seen.add(object_id)
     if list = @macros[call.name]?
@@ -1534,11 +1535,11 @@ pub abstract class ModuleType < NamedType
 
   # The type among this one and its ancestors whose own macros hold `a_macro` (hosted `Macro#owner`).
   def macro_owner?(a_macro : Macro) : ModuleType?
-    macro_owner?(a_macro, Set(UInt64).new)
+    macro_owner?(a_macro, SeenIds.new)
   end
 
   # As lookup_call_macro_in_scope?: a type already searched is not searched again.
-  def macro_owner?(a_macro : Macro, seen : Set(UInt64)) : ModuleType?
+  def macro_owner?(a_macro : Macro, seen : SeenIds) : ModuleType?
     return nil if seen.includes?(object_id)
     seen.add(object_id)
     if list = @macros[a_macro.name]?
@@ -7274,12 +7275,12 @@ pub class SemanticProgram < NonGenericModuleType
   # path_lookup.cr 156-162, the parent's lookup_path_item with no self and no namespace). A generic
   # instance parent answers its type variables first and then the types of its generic (path_lookup.cr
   # GenericInstanceType#lookup_path_item), as the first-name lookup in lookup_type_path? does.
-  def lookup_path_item_in_parents(type : ModuleType, name : String, seen : Set(UInt64)? = nil) : Type?
+  def lookup_path_item_in_parents(type : ModuleType, name : String, seen : SeenIds? = nil) : Type?
     parents = type.parents
     # A diamond of modules reaches one type along many paths (each failing the same way): once a type has more than
     # one parent, the types searched are remembered.
     memo = seen
-    memo = Set(UInt64).new if memo.nil? && parents.size > 1
+    memo = SeenIds.new if memo.nil? && parents.size > 1
     parents.each do |parent|
       if answer = parent.type_var?(name)
         return answer
@@ -7410,7 +7411,7 @@ pub class SemanticProgram < NonGenericModuleType
   # the parent's own lookup does), then (*imports*) the names this file imports. A generic's type variable is none
   # of them; a generic instance answers its type variables before its generic's types, and a generic parent the
   # declarations pass holds as the generic alone answers them from the arguments written for it.
-  def lookup_type_def_path_item(owner : Type, name : String, lookup_self : Bool, include_private : Bool, imports : Bool, seen : Set(UInt64)? = nil) : Type?
+  def lookup_type_def_path_item(owner : Type, name : String, lookup_self : Bool, include_private : Bool, imports : Bool, seen : SeenIds? = nil) : Type?
     if owner.is_a?(AliasType)
       aliased = remove_alias_if_simple(owner)
       return nil if aliased.is_a?(AliasType)
@@ -7443,7 +7444,7 @@ pub class SemanticProgram < NonGenericModuleType
     end
     parents = scope.parents
     memo = seen
-    memo = Set(UInt64).new if memo.nil? && parents.size > 1
+    memo = SeenIds.new if memo.nil? && parents.size > 1
     parents.each do |parent|
       if searched = memo
         next if searched.includes?(parent.object_id)

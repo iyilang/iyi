@@ -1,5 +1,6 @@
 module compiler/semantic/main_visitor
 
+import compiler/foundation/seen_ids::{SeenIds}
 import compiler/syntax/lexer::{Lexer}
 import std/unicode::{Unicode}
 import compiler/collector_growth::{settle_growth}
@@ -10380,7 +10381,7 @@ pub class MainVisitor < TypeNodeHost
       return cached
     end
     levels = [] of Type
-    collect_arm_levels(actual, name, walk, levels, Set(UInt64).new)
+    collect_arm_levels(actual, name, walk, levels, SeenIds.new)
     declared = [] of Type
     levels.each do |level|
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
@@ -10396,7 +10397,7 @@ pub class MainVisitor < TypeNodeHost
   # each owner so cover and module stopping happen at the same boundaries.
   # A generic instance metaclass can have the same printed name as its
   # generic metaclass parent; both levels still need to be visited.
-  def collect_arm_levels(type : Type, name : String, walk : ArmWalk, levels : Array(Type), visited : Set(UInt64)) : Nil
+  def collect_arm_levels(type : Type, name : String, walk : ArmWalk, levels : Array(Type), visited : SeenIds) : Nil
     actual = type
     actual = actual.as(VirtualType).base_type if actual.is_a?(VirtualType)
     declaring = actual.is_a?(GenericInstanceType) ? actual.as(GenericInstanceType).generic_type : actual

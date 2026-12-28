@@ -24,6 +24,7 @@ module compiler/semantic/abstract_def_checker
 # The hosted positional-parameter-name warning (`check_positional_param_names`) is
 # a warning: the port reports no warnings, and it changes no verdict.
 
+import compiler/foundation/seen_ids::{SeenIds}
 import compiler/foundation/errors::{raise}
 import compiler/semantic/error_sites::{raise_at, raise_at_place}
 import compiler/syntax/ast::{ASTNode, Arg, Def, Generic, Metaclass, NamedArgument, Path, ProcNotation, Union}
@@ -176,11 +177,11 @@ pub class AbstractDefChecker
   # The hosted `ancestors`, each a holder of defs: a generic parent's generic.
   def ancestors(type : ModuleType) : Array(ModuleType)
     found = [] of ModuleType
-    collect_ancestors(type, found, Set(UInt64).new)
+    collect_ancestors(type, found, SeenIds.new)
     found
   end
 
-  def collect_ancestors(type : ModuleType, found : Array(ModuleType), seen : Set(UInt64)) : Nil
+  def collect_ancestors(type : ModuleType, found : Array(ModuleType), seen : SeenIds) : Nil
     type.parents.each do |parent|
       holder = holder_of(parent)
       next if holder.nil?

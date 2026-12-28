@@ -37,3 +37,19 @@ def one(k : Int32) : Nil
 end
 
 4.times { |k| one(k) }
+
+# What is taken away turn by turn is asked about once, ahead of the loop, when no turn can take more than a byte.
+@[NoInline]
+def drained(x : Array(UInt64), start : Int32) : Int32
+  left = start
+  i = 0
+  while i < x.size
+    left = left - (x[i] & 255_u64).unsafe_to_i32
+    i = i + 1
+  end
+  left
+end
+
+puts drained(filled, 5000), drained(filled, -2147477000)
+# Here the turns take it past the least number.
+puts drained(filled, -2147483000)

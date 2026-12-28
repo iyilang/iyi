@@ -584,6 +584,9 @@ mutation 'rejoin: a field written since is taken to be what was read' src/compil
 mutation 'thread: a block inside a run is taken to be entered from the way into the run' src/compiler/ir/opt/thread.iyi \
   '          arg = inst.args[inst.targets.index(n == 0 ? pred : run[n - 1]).as(Int32)] # thread-run-way' \
   '          arg = inst.args[inst.targets.index(pred).as(Int32)] # thread-run-way' release shifted_pairs
+mutation 'bounds: what is taken away turn by turn is taken to be added' src/compiler/ir/opt/bounds.iyi \
+  '    by = Span.new(0_i64 - by.high, 0_i64 - by.low) if op == Op::Sub # bounds-drift-sub' \
+  '    nil # bounds-drift-sub' release shifted_pairs
 mutation 'sink: a way through a block of its own is looked up in the graph' src/compiler/ir/opt/sink.iyi \
   '      return !@put_between.has_key?(from) && @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' \
   '      return @dom.dominates?(@to, @cfg.index(from)) # sink-known-way' release raise_ways

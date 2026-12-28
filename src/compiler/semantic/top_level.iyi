@@ -5568,6 +5568,8 @@ pub class SemanticProgram < NonGenericModuleType
   getter instance_var_initializers : Array(InstanceVarInitializer)
   getter pending_generic_superclasses : Array(PendingGenericSuperclass)
   getter pending_generic_includes : Array(PendingGenericInclude)
+  # The includes of a type that stand where an artifact noted them (Include#noted), by the object ids of the type and the module.
+  getter noted_includes : Set(String) = Set(String).new
   # iyi: the typed dump's mode. Strict (the default) refuses a name the program
   # cannot resolve, as it always has; total mode records it and goes on.
   property total_mode : Bool = false
@@ -7567,9 +7569,9 @@ pub class SemanticProgram < NonGenericModuleType
   # Whether *owner* includes an instance of *base* written *written* already, the same instance: each argument names
   # the same type where it is written (a Foo before and after a class Foo is declared is two; a type variable of the owner is
   # a new object at each lookup, so it is the same when it has the same name).
-  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : Bool
+  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : PendingGenericInclude?
     probe = PendingGenericInclude.new(owner, written, base, @current_imports, ancestors, own_names)
-    @pending_generic_includes.any? do |entry|
+    @pending_generic_includes.find do |entry|
       next false unless entry.owner.object_id == owner.object_id && entry.base.object_id == base.object_id
       next false unless entry.node.type_vars.size == written.type_vars.size
       same = true
@@ -8668,6 +8670,8 @@ pub class PendingGenericInclude
   # the names of its own types so far.
   getter ancestors : Array(Type)
   getter own_names : Array(String)
+  # Include#noted
+  property noted : Bool = false
 
   def initialize(@owner : ModuleType, @node : Generic, @base : Type, @imports : Hash(String, Type), @ancestors : Array(Type) = [] of Type, @own_names : Array(String) = [] of String)
   end
@@ -13387,22 +13391,54 @@ pub class TopLevelVisitor < Visitor
 
     # Hosted ModuleType#include skips an instance the type includes already; the generic is held alone here, so an
     # instance written the same twice is the same instance.
-    include_once(@current_type, type, node.name, node)
+    include_once(@current_type, type, node.name, node, node.noted && own_text_ahead?(@current_type))
     run_module_hooks(node.name, type, "included", node)
     false
   end
 
-  # *type* among the parents of *owner*, the class or its metaclass, unless the same instance is there.
-  private def include_once(owner : ModuleType, type : Type, written : ASTNode, node : ASTNode) : Nil
+  # *type* among the parents of *owner*, the class or its metaclass, unless the same instance is there. *noted*: an artifact says so,
+  # and *owner*'s own text, which puts it in its place, is still to be read.
+  private def include_once(owner : ModuleType, type : Type, written : ASTNode, node : ASTNode, noted : Bool) : Nil
     ancestors = owner.parents.dup
     own_names = owner.types.keys
     generic = @program.merge_hook.nil? ? written.as?(Generic) : nil
-    return nil if generic && @program.repeated_generic_include?(owner, generic, type, ancestors, own_names)
+    if generic && (repeated = @program.repeated_generic_include?(owner, generic, type, ancestors, own_names))
+      return nil if noted || !repeated.noted
+      @program.pending_generic_includes.delete(repeated)
+      leave_noted(owner, type)
+    end
+    key = "#{owner.object_id} #{type.object_id}"
+    if noted
+      @program.noted_includes.add(key) unless written.is_a?(Generic) || owner.parents.any? { |parent| parent.object_id == type.object_id }
+    elsif !@program.noted_includes.empty? && @program.noted_includes.includes?(key)
+      @program.noted_includes.delete(key)
+      leave_noted(owner, type)
+    end
     owner.include(type)
     return nil if generic.nil?
-    @program.pending_generic_includes << PendingGenericInclude.new(owner, generic, type, @program.current_imports, ancestors, own_names)
+    entry = PendingGenericInclude.new(owner, generic, type, @program.current_imports, ancestors, own_names)
+    entry.noted = noted
+    @program.pending_generic_includes << entry
     type.include_log << GenericInclude.new(owner, node.location) if type.is_a?(GenericModuleType)
     nil
+  end
+
+  # Whether *type* is there by an artifact's text so far, so that the text of its own module, which says where its includes stand,
+  # is still to be read. A type of the library, `String`, has none: what an artifact includes in it was written there.
+  private def own_text_ahead?(type : ModuleType) : Bool
+    place = type.first_location
+    !place.nil? && @program.artifact_sources.has_key?(place.filename)
+  end
+
+  # Takes *type* from among the parents of *owner*, for the include that is written in the type's own text to put it in its place.
+  private def leave_noted(owner : ModuleType, type : Type) : Nil
+    parents = owner.parents
+    parents.each_with_index do |parent, i|
+      if parent.object_id == type.object_id
+        parents.delete_at(i)
+        return
+      end
+    end
   end
 
   def visit(node : Extend) : Bool
@@ -13423,7 +13459,7 @@ pub class TopLevelVisitor < Visitor
     # The program is its own metaclass (hosted Program#metaclass): its functions are called on no receiver.
     # As for an include: `extend Source(Int32)` binds T to Int32 for the metaclass
     # (hosted includes the instance), once a type system can make the instance.
-    include_once(@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass, type, node.name, node)
+    include_once(@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass, type, node.name, node, false)
     run_module_hooks(node.name, type, "extended", node)
     false
   end

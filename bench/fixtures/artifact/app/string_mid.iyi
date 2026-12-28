@@ -1,0 +1,17 @@
+module app/string_mid
+
+import app/string_far::{far}
+
+module Mid
+  def which : String
+    "mid"
+  end
+end
+
+class ::String
+  include App::StringMid::Mid
+end
+
+pub def mid : String
+  "x".which
+end

@@ -7046,8 +7046,8 @@ mutate_compiler_source "what a class above extends is read at the arguments of t
   -- check_port_fn module_twice_port
 mutate_compiler_source "a class that extends a module again extends another" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  'return nil if generic && @program.repeated_generic_include?(' \
-  'return nil if generic && !owner.is_a?(MetaclassType) && @program.repeated_generic_include?(' \
+  'if generic && (repeated = @program.repeated_generic_include?(' \
+  'if generic && !owner.is_a?(MetaclassType) && (repeated = @program.repeated_generic_include?(' \
   -- check_port_fn module_twice_port
 mutate_compiler_source "an instance of a generic module has not what the module extends" \
   "$REPO/src/compiler/types/types.iyi" \

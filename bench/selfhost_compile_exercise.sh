@@ -1098,6 +1098,10 @@ generic_macros_port() {
 macro_bound_names_port() {
   prelude_port macro_bound_names "$REPO/bench/fixtures/compile_macro_bound_names" main.iyi
 }
+# A macro is seen where it is imported.
+macro_import_scope_port() {
+  prelude_port macro_import_scope "$REPO/bench/fixtures/compile_macro_import_scope" main.iyi
+}
 # `super` in a def of a module a class extends. Hosted prints a type parameter for an argument, so the port is held to what the
 # program says.
 extended_super_port() {
@@ -3440,6 +3444,15 @@ if prelude_shipped macro_bound_names "$REPO/bench/fixtures/compile_macro_bound_n
   echo "  compile_macro_bound_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_bound_names diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_import_scope "$REPO/bench/fixtures/compile_macro_import_scope" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_import_scope.txt")" = "$(printf 'def 9\nmacro 1\nother macro 2\ndef 3\ndef 4\ndef 5\ndef 8\ndef 6\ndef 7\nmacro 10\nmacro 11\nown 1\nmacro 12\nmacro 13\ndef 14\nshouted 15\nshouted 16')" ] \
+   && macro_import_scope_port; then
+  echo "  compile_macro_import_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_import_scope.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_import_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -6327,7 +6340,7 @@ mutate_compiler_source "a tuple member of a union assigned into a union is not c
 # A macro another module exports and the file imported is found by its calls.
 mutate_compiler_source "an imported macro is not found by a call" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    @program.lookup_imported_macro?(call)' \
+  '    imports ? @program.lookup_imported_macro?(call, self) : nil' \
   '    nil' \
   -- check_port_fn import_macro_port
 # A struct under a trait member of a union is copied as it is, from a union and as one value.
@@ -7273,6 +7286,33 @@ mutate_compiler_source "a macro does not know what a generic module includes" \
   'MacroTypeLinks.collect_ancestors(owner, found)' \
   'owner.macro_ancestry.each { |parent| found << parent }' \
   -- check_port_fn macro_bound_names_port
+mutate_compiler_source "a macro one module imports is the whole program's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      @program.file_import_macros[loc.filename] = @import_macros if @file_headerless' \
+  '      @program.file_import_macros[loc.filename] = @import_macros' \
+  -- check_port_fn macro_import_scope_port
+mutate_compiler_source "a module does not see the macros its imports brought" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      unless @import_macros.empty?' \
+  '      if false' \
+  -- check_port_fn macro_import_scope_port
+mutate_compiler_source "a macro an import in a class brought is the file's" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    unless @current_type.is_a?(SemanticProgram)
+      table = ' \
+  '    if false
+      table = ' \
+  -- check_port_fn macro_import_scope_port
+mutate_compiler_source "a def of a module hides the macro an import brought" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    in_body = true if @iyi_unit' \
+  '    nil' \
+  -- check_port_fn macro_import_scope_port
+mutate_compiler_source "an instance of a generic sees the macros an import brought" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'generic_type.as(ModuleType).lookup_call_macro?(node, imports: false)' \
+  'generic_type.as(ModuleType).lookup_call_macro?(node)' \
+  -- check_port_fn macro_import_scope_port
 mutate_compiler_source "what a generic class below extends does not answer for its class object" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'if actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)' \

@@ -1348,9 +1348,13 @@ pub abstract class ModuleType < NamedType
   # types.cr:641-667): a class method of the name hides them, and the ancestors' follow (`lookup_path_macro_in_scope?`).
   # *in_body*: the call stands in the type's body, whose scope is the metaclass (hosted `@scope || current_type.metaclass`): a
   # class method hides the macros of its name there, and an instance method hides none. A `::name` is looked up in the
-  # program alone.
-  def lookup_call_macro?(call : Call, in_body : Bool = false) : Macro?
+  # program alone. *imports*: whether the scope is a named type, around which hosted looks for a macro an import brought; an
+  # instance of a generic and a hierarchy are none.
+  # The defs a file's module holds outside its types are read from its metaclass too, and hide no macro (hosted types a call in
+  # them in the scope of the metaclass, which has none of them).
+  def lookup_call_macro?(call : Call, in_body : Bool = false, imports : Bool = true) : Macro?
     return @program.lookup_call_macro?(call) if call.global && self != @program
+    in_body = true if @iyi_unit
     found = in_body && self != @program ? lookup_path_macro_in_scope?(call) : lookup_scope_macro?(call)
     return found.as(Macro) if found.is_a?(Macro)
     return nil if found == true
@@ -1375,8 +1379,8 @@ pub abstract class ModuleType < NamedType
       found = file.lookup_call_macro_in_scope?(call)
       return found.as(Macro) if found.is_a?(Macro)
     end
-    # Hosted Call#lookup_macro: then a macro a module exported and this file imported (lookup_using_macro).
-    @program.lookup_imported_macro?(call)
+    # Hosted Call#lookup_macro: then a macro a module exported and this scope imported (lookup_using_macro).
+    imports ? @program.lookup_imported_macro?(call, self) : nil
   end
 
   def macro_matches_call?(a_macro : Macro, call : Call) : Bool
@@ -1568,6 +1572,9 @@ pub abstract class ModuleType < NamedType
     end
     nil
   end
+
+  # The macros the imports written in this type's body brought it, by name, with the modules that export one.
+  property imported_macros : Hash(String, Array(ModuleType))? = nil
 
   # The type whose names the text of this one's body reads: itself, for a class object its class.
   def naming_type : ModuleType
@@ -6186,22 +6193,32 @@ pub class SemanticProgram < NonGenericModuleType
     answer
   end
 
-  # The macros each file imported (hosted using_modules with UsingModule#exports?): name to the modules that export one.
+  # The macros each file with no `module` header imported (hosted using_modules with UsingModule#exports?): name to the modules
+  # that export one. A module's are its own (ModuleType#imported_macros).
   getter file_import_macros : Hash(String, Hash(String, Array(ModuleType))) = Hash(String, Hash(String, Array(ModuleType))).new
 
-  # Hosted Call#lookup_using_macro (call.cr:1635-1663): the macro another module exported and the file of *call* imported;
-  # two modules may not both supply it.
-  def lookup_imported_macro?(call : Call) : Macro?
+  # Hosted Call#lookup_using_macro (call.cr:1635-1663): the macro another module exported and *scope*, or a type or module around it,
+  # imported; two modules may not both supply it. The program is around them all.
+  def lookup_imported_macro?(call : Call, scope : Type) : Macro?
+    at = (scope.is_a?(MetaclassType) ? scope.instance_type : scope).as?(ModuleType)
+    # Hosted walks the namespaces of a named type: from an instance of a generic, and from a hierarchy, an import brings none.
+    return nil if at.nil?
+    while at && at != self
+      if table = at.imported_macros
+        found = imported_macro_in(table, call)
+        return found unless found.nil?
+      end
+      at = at.namespace
+    end
     location = call.location
     return nil if location.nil?
-    table = @file_import_macros[location.import_file]? || @file_import_macros[normalize_path(location.import_file)]?
-    unless table.nil?
-      found = imported_macro_in(table.as(Hash(String, Array(ModuleType))), call)
+    if @surveyed && (table = @file_import_macros[location.import_file]? || @file_import_macros[normalize_path(location.import_file)]?)
+      found = imported_macro_in(table, call)
       return found unless found.nil?
     end
-    # Hosted keeps the modules a file imports on the program's scope, merged across files (TopLevelVisitor visit(ImportDecl):
-    # current_type.add_using_module), so a macro one file imported is found by a call another file wrote, or a macro's
-    # expansion wrote in the file of the macro (`content_for` in the code a `run` program prints, in iyi-web's templates).
+    # Hosted keeps the modules a file with no header imports on the program's scope, merged across files (TopLevelVisitor
+    # visit(ImportDecl): current_type.add_using_module), so a macro one such file imported is found by a call another file wrote,
+    # or a macro's expansion wrote in the file of the macro (`content_for` in the code a `run` program prints, in iyi-web's templates).
     if @surveyed && (reading = SemanticProgram.declaring) && (table = @file_import_macros[reading]?)
       # The file read now would be the program.
       found = imported_macro_in(table, call)
@@ -9454,7 +9471,6 @@ pub class TopLevelVisitor < Visitor
       @program.import_tables_made += 1
       @program.file_imports[file] = @program.current_imports
       @program.file_import_defs[file] = @program.current_import_defs
-      @program.file_import_macros[file] = @import_macros
     end
   end
 
@@ -9686,7 +9702,7 @@ pub class TopLevelVisitor < Visitor
       @program.import_tables_made += 1
       @program.file_imports[loc.filename] = @program.current_imports
       @program.file_import_defs[loc.filename] = @program.current_import_defs
-      @program.file_import_macros[loc.filename] = @import_macros
+      @program.file_import_macros[loc.filename] = @import_macros if @file_headerless
     end
     resolution = import_resolution(written, @file)
     file = import_file(written, @file)
@@ -9913,8 +9929,8 @@ pub class TopLevelVisitor < Visitor
     locations.any? { |location| files.includes?(location.filename) }
   end
 
-  # The modules whose exported macro of each name this file imported (hosted
-  # using_modules with UsingModule#exports?). A derive finds its macro here.
+  # The modules whose exported macro of each name this file imported outside its types (hosted using_modules with
+  # UsingModule#exports?). With a `module` header the imports stand before the module's body, and are the module's.
   @import_macros : Hash(String, Array(ModuleType)) = Hash(String, Array(ModuleType)).new
 
   def import_macro(unit : ModuleType, name : String) : Bool
@@ -9923,15 +9939,22 @@ pub class TopLevelVisitor < Visitor
     exported = false
     list.each { |item| exported = true unless iyi_unexported?(unit, item.visibility) }
     return false unless exported
-    units = @import_macros[name]?
+    table = @import_macros
+    unless @current_type.is_a?(SemanticProgram)
+      table = @current_type.imported_macros || (@current_type.imported_macros = Hash(String, Array(ModuleType)).new)
+    end
+    keep_import_macro(table, name, unit)
+    true
+  end
+
+  private def keep_import_macro(table : Hash(String, Array(ModuleType)), name : String, unit : ModuleType) : Nil
+    units = table[name]?
     if units.nil?
       units = [] of ModuleType
-      @import_macros[name] = units
+      table[name] = units
     end
-    known = false
-    units.each { |item| known = true if item.object_id == unit.object_id }
-    units << unit unless known
-    true
+    units << unit if units.none? { |item| item.object_id == unit.object_id }
+    nil
   end
 
   # Hosted Call#lookup_macro (call.cr:1161-1213): the scope's own macro, where a def of
@@ -9947,23 +9970,7 @@ pub class TopLevelVisitor < Visitor
       found = file.lookup_call_macro_in_scope?(call)
       return found.as(Macro) if found.is_a?(Macro)
     end
-    units = @import_macros[call.name]?
-    return nil if units.nil?
-    chosen : Macro? = nil
-    chosen_in : ModuleType? = nil
-    i = 0
-    while i < units.size
-      unit = units[i]
-      i += 1
-      result = unit.lookup_call_macro_in_scope?(call)
-      next unless result.is_a?(Macro)
-      if chosen_in
-        raise("'#{call.name}' is ambiguous here: it is exported as a macro by both #{chosen_in.to_s} and #{unit.to_s}. Qualify the call, or narrow one of the imports' name lists.")
-      end
-      chosen = result.as(Macro)
-      chosen_in = unit
-    end
-    chosen
+    @program.lookup_imported_macro?(call, @current_type)
   end
 
   # Whether the file this visitor reads has no `module` header (hosted keeps such a file's imports in the program's own
@@ -10115,7 +10122,6 @@ pub class TopLevelVisitor < Visitor
       # The bodies an artifact carries are placed in the module's source, and read their names as its declarations do.
       @program.file_imports[source] = @program.current_imports
       @program.file_import_defs[source] = @program.current_import_defs
-      @program.file_import_macros[source] = @program.file_import_macros[file]
     end
     nodes.accept(inner)
     SemanticProgram.declaring = outer
@@ -10800,6 +10806,10 @@ pub class TopLevelVisitor < Visitor
       @unit = type
       type.iyi_unit = true
       type.iyi_unit_place = node.location if type.iyi_unit_place.nil?
+      unless @import_macros.empty?
+        table = type.imported_macros || (type.imported_macros = Hash(String, Array(ModuleType)).new)
+        @import_macros.each { |macro_name, units| units.each { |unit| keep_import_macro(table, macro_name, unit) } }
+      end
     end
     if loc = node.location
       type.add_location(loc)

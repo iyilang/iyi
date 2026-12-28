@@ -1,0 +1,7 @@
+module pages
+
+import other::{render}
+
+pub def page : Nil
+  render 2
+end

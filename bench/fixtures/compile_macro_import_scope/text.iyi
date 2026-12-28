@@ -1,0 +1,5 @@
+module text
+
+pub def render(n : Int32) : Nil
+  puts "def #{n}"
+end

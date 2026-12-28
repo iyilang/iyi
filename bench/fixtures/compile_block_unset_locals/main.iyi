@@ -476,3 +476,5 @@ end
 
 in_the_callee(1, nil)
 in_the_callee(5, nil)
+# Once more where the call before it left its own locals.
+in_the_callee(1, nil)

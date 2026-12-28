@@ -160,7 +160,7 @@ import sys
 from pathlib import Path
 
 source = Path(sys.argv[1]).read_text(encoding="utf-8")
-names = re.findall(r'^test "([^"\n]+)"', source, re.M)
+names = re.findall(r'^(?:test|for_all) "([^"\n]+)"', source, re.M)
 lines = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
 if not names or any(lines.count("ok - " + name) != 1 for name in names):
     sys.exit(f"missing or repeated named verdict in {sys.argv[1]}")

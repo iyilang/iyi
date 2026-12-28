@@ -175,7 +175,7 @@ PY
 
 # The text grown by `+` a piece at a time again, as `to_s` was written: the
 # bound beside `to_a.to_s` catches it.
-prove_fails "to_s grown by + again" broken_to_s "ASSERTION FAILED: to_s: 10,000 elements took" \
+prove_fails "to_s grown by + again" broken_to_s "ASSERTION FAILED: to_s: 40,000 elements took" \
   '    String.build do |io|
       io << "StaticArray["
       i = 0

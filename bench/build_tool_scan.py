@@ -142,7 +142,13 @@ def scan_build(repo):
                     elif inner in ["CRYSTAL"]:
                         found_build.setdefault("crystal", []).append(f"Makefile:{idx}")
                         break
+                    elif inner in ["INSTALL", "MAKE"]:
+                        # Known tools: what follows is theirs.
+                        break
                     continue
+                # `commit=$$(git rev-parse HEAD)` runs git.
+                if "=$$(" in tok:
+                    tok = tok.split("=$$(", 1)[1]
                 if "=" in tok:
                     continue
                 # A flag is not a tool. `install -d`, `mkdir -m`, `make -B` were

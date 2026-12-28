@@ -9669,7 +9669,7 @@ mutate_compiler_source "@[Extern(union: 5)] is a union" \
   -- check_refusal_rebuilt "$REPO/bench/fixtures/compile_extern_union_refused.iyi" --prelude
 mutate_compiler_source "a free variable's type node has no type arguments" \
   "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  'type_var_lookup = -> { type_var_nodes(owner) }' \
+  'type_var_lookup = -> : Array(MacroMemberNode)? { type_var_nodes(owner) }' \
   'type_var_lookup = -> { nil.as(Array(MacroMemberNode)?) }' \
   -- check_port_fn macro_type_class_port
 # A block's input types are virtual types.

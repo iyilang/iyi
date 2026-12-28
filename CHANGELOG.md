@@ -4,6 +4,8 @@
 
 ### Changed
 
+- **`Int128` with an unsigned right operand in `+` and `-` answers right, in the
+  self-hosted compiler.** The overflow check looked at 64 bits.
 - **`std/tuple` over a pointer needs no mark of its own, in the self-hosted
   compiler.** `{place, place}.each { |x| ... }` in a module marked `@[Unsafe]`
   was refused inside the library's file: "`self[0]` answers `Pointer(UInt8)` ...

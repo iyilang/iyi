@@ -1794,7 +1794,7 @@ end
 # remains, and the result is biased back.
 pub def addsub_with_overflow(low : Lowerer, op : String, t1 : IntShape, t2 : IntShape, p1 : Value, p2 : Value) : Value
   if t1.signed != t2.signed
-    bias = int_const(low, sign_bit_value(t1.bytes), t1)
+    bias = t1.bytes == 16 ? low.builder.const_wide(t1.ir, sign_bit_value(8), 0_i64) : int_const(low, sign_bit_value(t1.bytes), t1)
     p1_biased = low.builder.build_xor(p1, bias)
     biased = IntShape.new(t1.bytes, !t1.signed, t1.ir)
     result_biased = same_signedness_addsub(low, op, biased, t2, p1_biased, p2)

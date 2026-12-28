@@ -1094,6 +1094,25 @@ unsafe_tuples_port() {
 integer_operands_port() {
   prelude_port integer_operands "$REPO/bench/fixtures/compile_integer_operands" main.iyi
 }
+# Every pair of two types over the edges of both, and the sums that end in a panic.
+integer_pairs_port() {
+  prelude_port integer_pairs "$REPO/bench/fixtures/compile_integer_pairs" main.iyi "$@"
+}
+integer_overflow_port() {
+  local asked rc
+  (cd "$REPO/bench/fixtures/compile_integer_pairs" && "$COMPILE" overflow.iyi -o "$WORK_NATIVE/iyi_integer_overflow$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_integer_overflow.log" 2>&1 || {
+    echo "integer_overflow is refused: $(port_message "$WORK/iyi_integer_overflow.log")" > "$WORK/why"
+    return 1
+  }
+  for asked in 1 2 3 4 5 6 7 8 9 10 11 12 13; do
+    rc=0
+    "$WORK/iyi_integer_overflow$EXE" "$asked" > "$WORK/out_iyi_integer_overflow.txt" 2>&1 || rc=$?
+    if [ "$rc" -ne 1 ] || ! grep -q 'arithmetic overflow' "$WORK/out_iyi_integer_overflow.txt"; then
+      echo "integer_overflow $asked ends with $rc: $(cat "$WORK/out_iyi_integer_overflow.txt")" > "$WORK/why"
+      return 1
+    fi
+  done
+}
 INTEGER_REFUSED=(wider signed unsigned narrow_signed union)
 integer_refused_port() {
   local one
@@ -3598,6 +3617,14 @@ if integer_operands_port; then
   echo "  compile_integer_operands: $(tr '\n' ' ' < "$WORK/out_cr_integer_operands.txt")"
 else
   echo "  FAIL: compile_integer_operands diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf 'Int8 Int16 89710509470320405\nInt8 Int32 89710509470320405\nInt8 Int64 89710509470320405\nInt8 Int128 89710509470320405\nInt8 UInt8 11258202544242781709\nInt8 UInt16 11258202544242781709\nInt8 UInt32 11258202544242781709\nInt8 UInt64 11258202544242781709\nInt8 UInt128 11258202544242781709\nInt16 Int8 14650456996931656176\nInt16 Int32 89710509470320405\nInt16 Int64 89710509470320405\nInt16 Int128 89710509470320405\nInt16 UInt8 16582109268282252260\nInt16 UInt16 11258202544242781709\nInt16 UInt32 11258202544242781709\nInt16 UInt64 11258202544242781709\nInt16 UInt128 11258202544242781709\nInt32 Int8 13543838906583240621\nInt32 Int16 4080530630348566953\nInt32 Int64 89710509470320405\nInt32 Int128 89710509470320405\nInt32 UInt8 14302186751923873638\nInt32 UInt16 3218239881192498862\nInt32 UInt32 11258202544242781709\nInt32 UInt64 11258202544242781709\nInt32 UInt128 11258202544242781709\nInt64 Int8 14484903638020639134\nInt64 Int16 14332949185644806798\nInt64 Int32 3027616265038383302\nInt64 Int128 89710509470320405\nInt64 UInt8 13501330225776400957\nInt64 UInt16 18273773113503410384\nInt64 UInt32 5391243598559711346\nInt64 UInt64 11258202544242781709\nInt64 UInt128 11258202544242781709\nInt128 Int8 11644780937517573133\nInt128 Int16 201277668966807155\nInt128 Int32 16864357371073272149\nInt128 Int64 10628967509824390314\nInt128 UInt8 14903985973365715122\nInt128 UInt16 11538093278672462306\nInt128 UInt32 5249762874239077979\nInt128 UInt64 7814439635657088718\nInt128 UInt128 11258202544242781709\nUInt8 Int8 8160513356691997037\nUInt8 Int16 16412017632496215245\nUInt8 Int32 16412017632496215245\nUInt8 Int64 16412017632496215245\nUInt8 Int128 16412017632496215245\nUInt8 UInt16 9140853442999461808\nUInt8 UInt32 9140853442999461808\nUInt8 UInt64 9140853442999461808\nUInt8 UInt128 9140853442999461808\nUInt16 Int8 8160513356691997037\nUInt16 Int16 8160513356691997037\nUInt16 Int32 16412017632496215245\nUInt16 Int64 16412017632496215245\nUInt16 Int128 16412017632496215245\nUInt16 UInt8 11108516136531681304\nUInt16 UInt32 9140853442999461808\nUInt16 UInt64 9140853442999461808\nUInt16 UInt128 9140853442999461808\nUInt32 Int8 8160513356691997037\nUInt32 Int16 8160513356691997037\nUInt32 Int32 8160513356691997037\nUInt32 Int64 16412017632496215245\nUInt32 Int128 16412017632496215245\nUInt32 UInt8 17697181067197728754\nUInt32 UInt16 14711253880285718440\nUInt32 UInt64 9140853442999461808\nUInt32 UInt128 9140853442999461808\nUInt64 Int8 8160513356691997037\nUInt64 Int16 8160513356691997037\nUInt64 Int32 8160513356691997037\nUInt64 Int64 8160513356691997037\nUInt64 Int128 16412017632496215245\nUInt64 UInt8 5613663805227258910\nUInt64 UInt16 4564750990078231410\nUInt64 UInt32 12592544049891170748\nUInt64 UInt128 9140853442999461808\nUInt128 Int8 8160513356691997037\nUInt128 Int16 8160513356691997037\nUInt128 Int32 8160513356691997037\nUInt128 Int64 8160513356691997037\nUInt128 Int128 8160513356691997037\nUInt128 UInt8 4369090780021553282\nUInt128 UInt16 13401565928570988172\nUInt128 UInt32 6865473364919269938\nUInt128 UInt64 17508373214142623445\n' > "$WORK/out_cr_integer_pairs.txt"
+if integer_pairs_port && integer_overflow_port && integer_pairs_port --release; then
+  echo "  compile_integer_pairs: $(wc -l < "$WORK/out_cr_integer_pairs.txt") pairs of integer types answer as 0.22.0"
+else
+  echo "  FAIL: compile_integer_pairs: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7423,6 +7450,11 @@ mutate_compiler_source "a tuple's body over the caller's pointer needs a mark of
   '!owner.is_a?(PointerInstanceType) && pointer_in?(owner)' \
   '!owner.is_a?(PointerInstanceType) && owner.type_vars.values.any? { |held| pointer_in?(held) }' \
   -- check_port_fn unsafe_tuples_port
+mutate_compiler_source "the sign of an Int128 is asked at 64 bits" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '    bias = t1.bytes == 16 ?' \
+  '    bias = false ?' \
+  -- check_port_fn integer_overflow_port
 mutate_compiler_source "a smaller integer right of a wider one is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return true if integer_holds?(obj_type, arg_type)' \

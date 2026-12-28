@@ -380,7 +380,9 @@
   as one program: the first references in iyi-web (161 files) come after
   8 s on a desktop and 18 s on a machine at three times its load, where they
   took 7 and a half minutes and a hover waited as long. The next ones take
-  milliseconds until a file changes, and 5 s then.
+  milliseconds until a file changes, and 5 s then. Five minutes after the
+  last question the server gives back the memory of its programs, some 90 of
+  145 MB with one small file open.
 - **References and renames of the self-hosted compiler find the calls they
   left out:** those in a `case`, beside `||` and `&&`, in an interpolation, in
   a list, and in what a macro is called with. A rename takes along the defs

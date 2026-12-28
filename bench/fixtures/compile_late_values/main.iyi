@@ -1,5 +1,5 @@
-# Values that are typed once, a constant's, an instance variable's and a class variable's, call what reads a `Held` before
-# Kept(T) has an instance: the program is typed from source again, with the instances made first.
+# The value an instance variable has in its class's body calls what reads a `Held`, and is typed once, where Page(Int32) is made,
+# before Kept(T) has an instance: the program is typed from source again, with the instances made first.
 abstract class Held
   abstract def fetch(type : V.class) : V? forall V
   abstract def kind : String
@@ -37,28 +37,13 @@ def shown(box : Box) : String
   held ? held.kind : "none"
 end
 
-def full : Box
-  box = Box.new
-  box.put(4)
-  box
+BOX = Box.new
+
+class Page(T)
+  @text : String = shown(BOX)
+  getter text : String
 end
 
-FULL  = full
-FOUR  = FULL.get(Int32)
-AFTER = (four = FOUR) ? four + 1 : 0
-SHOW  = ->(box : Box) { shown(box) }
-
-class Page
-  @text : String = shown(FULL)
-  @@all : String = shown(Box.new) + "!"
-
-  def text : String
-    @text + @@all
-  end
-end
-
-box = Box.new
-puts SHOW.call(box), Page.new.text, box.get(String).inspect
-box.put("words")
-puts SHOW.call(box), Page.new.text, box.get(String).inspect
-puts FOUR, AFTER, typeof(FOUR)
+puts Page(Int32).new.text
+BOX.put("words")
+puts Page(Int32).new.text, shown(BOX)

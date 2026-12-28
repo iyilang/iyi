@@ -1086,6 +1086,10 @@ class_objects_port() {
 free_beside_number_port() {
   prelude_port free_beside_number "$REPO/bench/fixtures/compile_free_beside_number" main.iyi
 }
+# Bodies of the library over a pointer the caller's module says it handles.
+unsafe_tuples_port() {
+  prelude_port unsafe_tuples "$REPO/bench/fixtures/compile_unsafe_tuples" main.iyi
+}
 # What a function of a module's file calls bare, and what `self` is there.
 class_functions_port() {
   prelude_port class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi
@@ -3566,6 +3570,15 @@ if prelude_shipped free_beside_number "$REPO/bench/fixtures/compile_free_beside_
   echo "  compile_free_beside_number: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_beside_number.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_free_beside_number diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped unsafe_tuples "$REPO/bench/fixtures/compile_unsafe_tuples" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_unsafe_tuples.txt")" = "$(printf '5\n5\n0\n1\n5\n2\na 5\nb 5\n{:a, :b}\n[1]')" ] \
+   && unsafe_tuples_port; then
+  echo "  compile_unsafe_tuples: identical stdout ($(tr -d '\r' < "$WORK/out_cr_unsafe_tuples.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_unsafe_tuples diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7373,6 +7386,11 @@ mutate_compiler_source "a number does not fit a union beside a free name it does
   '    return true if free.empty? || system.nil? || !FreeBindings.mentions?(node, free)' \
   '    return true if free.empty? || system.nil?' \
   -- check_port_fn free_beside_number_port
+mutate_compiler_source "a tuple's body over the caller's pointer needs a mark of its own" \
+  "$REPO/src/compiler/semantic/unsafe_check.iyi" \
+  '!owner.is_a?(PointerInstanceType) && pointer_in?(owner)' \
+  '!owner.is_a?(PointerInstanceType) && owner.type_vars.values.any? { |held| pointer_in?(held) }' \
+  -- check_port_fn unsafe_tuples_port
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return true if meta.defs[name]?' \

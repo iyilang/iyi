@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **`std/tuple` over a pointer needs no mark of its own, in the self-hosted
+  compiler.** `{place, place}.each { |x| ... }` in a module marked `@[Unsafe]`
+  was refused inside the library's file: "`self[0]` answers `Pointer(UInt8)` ...
+  and `std/tuple` is not marked unsafe".
 - **`1` fits a `Float64?` parameter of a def with a `forall`, in the self-hosted
   compiler.** `def f(min : Float64? = nil) forall T` refused `f(1)` with "no
   overload matches"; without the `forall` it was taken.

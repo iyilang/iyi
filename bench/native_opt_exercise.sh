@@ -1573,6 +1573,16 @@ prove_mutation 'LB9: an index that is not below zero is counted from the end' sr
   '      return value(inst.args[1]) if known # bounds-from-the-end' \
   -- mutation_check LB9 bounds from_end || fail 'LB9 was not caught'
 mutation_result LB9
+prove_mutation 'LB10: a question asked before the copy is taken for its opposite' src/compiler/ir/opt/bounds.iyi \
+  'pair[1] ? [pair[0], total.as(Value), never]' \
+  '!pair[1] ? [pair[0], total.as(Value), never]' \
+  -- mutation_check LB10 bounds asked || fail 'LB10 was not caught'
+mutation_result LB10
+prove_mutation 'LB11: a question every turn asks stays in the copy' src/compiler/ir/opt/bounds.iyi \
+  '    if outside_value?(value) && b != @header && int_value(value).nil? # bounds-asked-before' \
+  '    if false # bounds-asked-before' \
+  -- mutation_check LB11 bounds asked || fail 'LB11 was not caught'
+mutation_result LB11
 prove_mutation 'NF1: a number goes to the right and the order stays' src/compiler/ir/opt/simplify.iyi \
   '[inst.args[1], inst.args[0]] of Value, swap_pred(inst.aux_int))' \
   '[inst.args[1], inst.args[0]] of Value, inst.aux_int)' \

@@ -1,0 +1,36 @@
+; iyi-ir 1
+source_filename = "asked"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+declare external void @refuse()
+
+; Whether the elements may be written is one question for all turns: it is asked where the loop is entered, and the copy has it no more.
+define external void @fill(ptr %xs, i32 %size, i1 %shut, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %next ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %turn, label %end
+turn:
+  br i1 %shut, label %bad, label %open
+open:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  %wide = sext i32 %i to i64
+  %p = getelementptr inbounds i64, ptr %xs, i64 %wide
+  store i64 %wide, ptr %p, align 8
+  %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %i, i32 1)
+  %i1 = extractvalue { i32, i1 } %sum, 0
+  %over = extractvalue { i32, i1 } %sum, 1
+  br i1 %over, label %bad, label %next
+next:
+  br label %head
+bad:
+  call void () @refuse()
+  unreachable
+end:
+  ret void
+}

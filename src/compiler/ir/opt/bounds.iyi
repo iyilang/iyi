@@ -32,6 +32,9 @@ import compiler/ir/opt/mem2reg::{run_mem2reg}
 # two times. The sums are of the numbers as they are, not of what is left of them in 32 bits, and reckoned in 64: that no step of an
 # index wraps is one more thing that has to hold.
 #
+# A check of something no turn changes, a flag of the object the loop writes, is one the copy has no part of: when it would raise, the
+# limit is before the first turn.
+#
 # The counter is widened once a turn, at the head of the copy, and every index of 64 bits is made of that.
 
 # way * counter + fixed + the values of `plus` - those of `minus`.
@@ -169,6 +172,8 @@ class CountedLoop
   getter sums : Hash(Value, Sum?)
   # The pairs whose sum is what it says.
   getter exact : Hash(Value, Bool)
+  # Truth values the loop does not change, each with what it has to be for no turn to raise by it.
+  getter asked : Array({Value, Bool})
 
   def initialize(@cfg : Cfg, @places : ValueInts, @header : Int32, @entry : Int32, @latch : Int32, @blocks : Array(Int32), @inside : Array(Bool))
     @counter = nil
@@ -180,6 +185,7 @@ class CountedLoop
     # The values found, in their order: what stands on a need that is taken back is found anew.
     @found = [] of Value
     @exact = Hash(Value, Bool).new
+    @asked = [] of {Value, Bool}
     @drifts = Hash(Value, Drift?).new
     @live = Hash(Int32, Bool).new
     @arrivals = Hash({Int32, Int32}, Bool).new
@@ -737,6 +743,11 @@ class CountedLoop
       end
       steps = steps + 1
     end
+    # A question no turn answers another way is asked where the loop is entered.
+    if outside_value?(value) && b != @header && int_value(value).nil? # bounds-asked-before
+      @asked << {value, truth}
+      return stays
+    end
     return -1 unless value.is_a?(Inst) && value.as(Inst).op == Op::ICmp && !outside_value?(value)
     test = value.as(Inst)
     pred = truth ? test.aux_int : inverse(test.aux_int)
@@ -859,7 +870,7 @@ class Bounds
     end
     place = place_of(loop, limits, begins)
     # Two instructions go with each check a turn, and as many or one more reckon each limit where the loop is entered.
-    reckoned = place == loop.entry ? 2 * limits.size + 3 * begins.size : 0
+    reckoned = place == loop.entry ? 2 * limits.size + 3 * begins.size + loop.asked.size : 0
     return false if turns_of(loop) * 2 * (loop.ways.size - 1) <= reckoned + 4 # bounds-worth
     return false unless read_outside(loop)
     LoopCopy.new(@mod, @fn, @cfg, @places, @builder, loop, @slots).write(limits, begins, place)
@@ -912,6 +923,7 @@ class Bounds
     values = [] of Value
     limits.each { |sum| values.concat(sum.plus).concat(sum.minus) }
     begins.each { |sum| values.concat(sum.plus).concat(sum.minus) }
+    loop.asked.each { |pair| values << pair[0] }
     place = loop.entry
     header = loop.header
     outer = @dom.idom(header)
@@ -1062,6 +1074,10 @@ class LoopCopy
     end
     begins.each do |asked|
       total = ahead(Op::Select, i64, [below_zero(asked), total.as(Value), number(up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)] of Value) # bounds-none
+    end
+    @loop.asked.each do |pair|
+      never = number(up ? -9223372036854775807_i64 - 1_i64 : 9223372036854775807_i64)
+      total = ahead(Op::Select, i64, pair[1] ? [pair[0], total.as(Value), never] : [pair[0], never, total.as(Value)]) # bounds-asked
     end
     total.as(Value)
   end

@@ -660,6 +660,7 @@ check_twin() {
 }
 check_abi() { check_twin "$1" abi "$WORK/abi_twin" "$XFIX/abi_c.c"; }
 check_hazards() { check_twin "$1" hazards "$WORK/hazards_twin"; }
+check_short_jumps() { check_twin "$1" short_jumps "$WORK/short_jumps_twin"; }
 check_wide_move() { check_twin "$1" wide_move "$WORK/wide_move_twin" "$XFIX/wide_move_c.c" "$FIX/rt_stub.c"; }
 check_wide_abi() { check_twin "$1" wide_abi "$WORK/wide_abi_twin" "$XFIX/wide_abi_c.c"; }
 check_atomic() { check_twin "$1" atomic "$WORK/atomic_twin" "$XFIX/atomic_c.c" -lpthread; }
@@ -1019,10 +1020,12 @@ if [ "$runs" -eq 1 ]; then
       && run_program "$WORK/fpint_twin.bin" "$WORK/fpint_twin" && [ "$(cat "$WORK/fpint_twin.status")" = 0 ] \
       && cc -O1 -fwrapv "$XFIX/hazards_twin.c" -o "$WORK/hazards_twin.bin" >"$WORK/hazards_twin.log" 2>&1 \
       && run_program "$WORK/hazards_twin.bin" "$WORK/hazards_twin" && [ "$(cat "$WORK/hazards_twin.status")" = 0 ] \
+      && cc -O1 -fwrapv "$XFIX/short_jumps_twin.c" -o "$WORK/short_jumps_twin.bin" >"$WORK/short_jumps_twin.log" 2>&1 \
+      && run_program "$WORK/short_jumps_twin.bin" "$WORK/short_jumps_twin" && [ "$(cat "$WORK/short_jumps_twin.status")" = 0 ] \
       && cc -O1 "$XFIX/wide_move_twin.c" "$XFIX/wide_move_c.c" -o "$WORK/wide_move_twin.bin" >"$WORK/wide_move_twin.log" 2>&1 \
       && run_program "$WORK/wide_move_twin.bin" "$WORK/wide_move_twin" && [ "$(cat "$WORK/wide_move_twin.status")" = 0 ]; then
     for allocator in linear pin; do
-      for check in check_abi check_wide_abi check_wide_ops check_atomic check_tls_abi check_asm_rt check_fpint check_hazards check_wide_move; do
+      for check in check_abi check_wide_abi check_wide_ops check_atomic check_tls_abi check_asm_rt check_fpint check_hazards check_short_jumps check_wide_move; do
         if IYI_NATIVE_REGALLOC=$allocator "$check" "$DRV" >"$WORK/$check.$allocator.log" 2>&1; then
           echo "$check under $allocator: $(wc -l <"$WORK/${check#check_}_twin.out" | tr -d ' ') lines equal"
         else
@@ -1032,7 +1035,7 @@ if [ "$runs" -eq 1 ]; then
       done
     done
   else
-    cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/wide_ops_twin.log" "$WORK/atomic_twin.log" "$WORK/tls_abi_twin.log" "$WORK/hazards_twin.log" "$WORK/wide_move_twin.log" 2>/dev/null
+    cat "$WORK/abi_twin.log" "$WORK/wide_abi_twin.log" "$WORK/wide_ops_twin.log" "$WORK/atomic_twin.log" "$WORK/tls_abi_twin.log" "$WORK/hazards_twin.log" "$WORK/short_jumps_twin.log" "$WORK/wide_move_twin.log" 2>/dev/null
     fail "the C twins do not build and run"
   fi
 
@@ -1295,6 +1298,22 @@ prove_mutation "widths: a zero extension from 8 or 16 bits is a 32-bit move, whi
   '        put(movzx(inst.imm.to_i32, 32, reg(inst.defs[0]), reg(inst.uses[0])))' \
   '        put(mov(32, reg(inst.uses[0]), reg(inst.defs[0])))' \
   check_hazards
+prove_mutation "short jumps: one byte reaches 128 bytes ahead" "$ENCODE" \
+  'delta >= -128_i64 && delta <= 127_i64 # short-jump-reach' \
+  'delta >= -128_i64 && delta <= 128_i64 # short-jump-reach' \
+  check_short_jumps
+prove_mutation "short jumps: one byte reaches 129 bytes back" "$ENCODE" \
+  'delta >= -128_i64 && delta <= 127_i64 # short-jump-reach' \
+  'delta >= -129_i64 && delta <= 127_i64 # short-jump-reach' \
+  check_short_jumps
+prove_mutation "short jumps: a condition is the opposite in the short form" "$ENCODE" \
+  '@bytes[jump + 1] &- 0x10_u8' \
+  '(@bytes[jump + 1] ^ 1_u8) &- 0x10_u8' \
+  check_short_jumps
+prove_mutation "short jumps: the relocations stay where they were behind the jumps made short" "$ENCODE" \
+  '    @relocs.each_with_index { |r, i| @relocs[i] = Reloc.new(moved(r.offset), r.kind, r.symbol, r.addend) } # short-jump-relocs' \
+  '    nil # short-jump-relocs' \
+  check_short_jumps
 prove_mutation "immediates: a 64-bit constant is written as a sign-extended 32-bit one" "$ENCODE" \
   '      put(movabs(rd, value)) # movabs-64' \
   '      put(mov_imm(64, rd, value)) # movabs-64' \

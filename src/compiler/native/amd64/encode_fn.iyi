@@ -10,8 +10,8 @@ module compiler/native/amd64/encode_fn
 # never used. In a Windows exception funclet rsp is the funclet's own and rbp the parent's, so a slot is addressed
 # from rbp there (AMD64.md, "Exception funclets").
 #
-# A branch to a block is the rel32 form, fixed up once every block is placed. A constant is never written as
-# `xor`: MovImm leaves the flags alone (amd64/opcodes.iyi, "Flags").
+# A branch to a block is written with four bytes for the distance, and made short where one does once every block is placed. A
+# constant is never written as `xor`: MovImm leaves the flags alone (amd64/opcodes.iyi, "Flags").
 
 import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, FrameInfo}
 import compiler/native/obj/object::{Reloc, RelocKind, FrameEvent, FrameOp}
@@ -21,12 +21,16 @@ import compiler/native/amd64/regs::{rsp, rbp}
 import compiler/native/amd64/encode::{XForm, XMem, XWriter, EncodedForm, encode_form, encode_form_into, mem_base, mem_base_sym, mem_index, mem_abs, mem_abs_sym, mem_rip_sym, with_mem, two_byte, xf, alu, alu_imm, alu_imm_mem, test_rr, bt_rr, test_mask, mov, mov_load, mov_imm, mov_reg_imm, movabs, lea, movzx, movsx, movsxd, shift_cl, shift_imm, shld_cl, shrd_cl, shld_imm, shrd_imm, bswap, imul_rm, imul_imm, unary, sign_extend_acc, setcc, cmov, jcc32, jmp32, jmp_ind, call_ind, call_sym, ret, push, pop, locked, cmpxchg, xadd, xchg, alu_load, mfence, sse, packed_digit, with_imm, sse_arith, sse_load, sse_store, ucomi, cvtt, cvt_from_int, cvt_fp, movq_to_xmm, movq_from_xmm, movaps, movaps_store, movups_load, movups_store}
 import compiler/native/amd64/asm::{assemble_att, att_name}
 
-# A rel32 field the encoder must write once the target block is placed.
+# The distance to a block, which the encoder must write once the block is placed: four bytes, or one in a jump that was made short.
 class BranchFixup
-  getter at : Int64
+  property at : Int64
   getter target : Int32
+  # What a short form of the instruction would save, 0 where it has none: 3 bytes of `jmp`, 4 of a conditional jump.
+  getter spare : Int32
+  property short : Bool
 
-  def initialize(@at : Int64, @target : Int32)
+  def initialize(@at : Int64, @target : Int32, @spare : Int32)
+    @short = false
   end
 end
 
@@ -47,12 +51,17 @@ pub class FnEncoder
   property parent_rbp : Int64
   # Appends to @bytes and @relocs, the function's own: an instruction is written where it goes.
   @writer : XWriter
+  # Where the distances of all jumps lay ahead of `shorten`, and what the short ones up to each saved.
+  @cuts : Array(Int64)
+  @saved : Array(Int64)
 
   def initialize(@frame : FrameInfo)
     @bytes = [] of UInt8
     @relocs = [] of Reloc
     @writer = XWriter.new(@bytes, @relocs)
     @fixups = [] of BranchFixup
+    @cuts = [] of Int64
+    @saved = [] of Int64
     @failure = nil
     @table_syms = [] of Int32
     @in_funclet = false
@@ -173,8 +182,8 @@ pub class FnEncoder
     put(alu_imm(digit, width(inst), reg(inst.defs[0]), inst.imm))
   end
 
-  def branch_fixup(target : Int32) : Nil
-    @fixups << BranchFixup.new(here - 4_i64, target)
+  def branch_fixup(target : Int32, spare : Int32 = 0) : Nil
+    @fixups << BranchFixup.new(here - 4_i64, target, spare)
   end
 
   def emit(inst : MInst) : Nil
@@ -387,10 +396,10 @@ pub class FnEncoder
       put(cmov(inst.cond, 64, reg(inst.defs[0]), reg(inst.uses[1])))
     elsif op == XOp::Jmp
       put(jmp32(0_i64))
-      branch_fixup(inst.target)
+      branch_fixup(inst.target, 3)
     elsif op == XOp::Jcc
       put(jcc32(inst.cond, 0_i64))
-      branch_fixup(inst.target)
+      branch_fixup(inst.target, 4)
     elsif op == XOp::Call
       put(call_sym(inst.sym))
     elsif op == XOp::CallInd
@@ -524,16 +533,103 @@ pub class FnEncoder
     end
   end
 
-  # Writes every branch's rel32 field: the distance from the end of the field to the target block.
+  # Makes every jump short whose block one signed byte reaches, and takes the spare bytes out: half of all jumps. A jump is taken as long
+  # until it is known not to be, and what is made short only brings others nearer, so nothing has to be made long again. The block
+  # offsets move with the code; `moved` says where any other offset went.
+  def shorten(offsets : Array(Int64)) : Bool
+    n = @fixups.size
+    # The first of the jumps at or behind each block's beginning.
+    first = Array(Int32).new(offsets.size, n)
+    k = 0
+    offsets.each_with_index do |offset, b|
+      while k < n && @fixups[k].at < offset
+        k = k + 1
+      end
+      first[b] = k
+    end
+    # What the short ones ahead of each jump saved.
+    saved = Array(Int64).new(n + 1, 0_i64)
+    any = false
+    again = true
+    while again
+      again = false
+      @fixups.each_with_index do |f, i|
+        next if f.short || f.spare == 0
+        delta = offsets[f.target] - (f.at + 4_i64)
+        if first[f.target] > i
+          delta = delta - (saved[first[f.target]] - saved[i + 1])
+        else
+          delta = delta + (saved[i] - saved[first[f.target]]) + f.spare.to_i64 # short-jump-back
+        end
+        next unless delta >= -128_i64 && delta <= 127_i64 # short-jump-reach
+        f.short = true
+        any = true
+        again = true
+      end
+      @fixups.each_with_index { |f, i| saved[i + 1] = saved[i] + (f.short ? f.spare.to_i64 : 0_i64) } if again
+    end
+    return false unless any
+    close_up(saved)
+    offsets.each_with_index { |offset, b| offsets[b] = offset - saved[first[b]] }
+    true
+  end
+
+  # Moves the code over the spare bytes, with each short jump's opcode ahead of its one byte.
+  def close_up(saved : Array(Int64)) : Nil
+    @cuts = @fixups.map { |f| f.at }
+    @saved = saved
+    from = 0
+    to = 0
+    @fixups.each_with_index do |f, i|
+      next unless f.short
+      jump = f.at.to_i32 - (f.spare == 4 ? 2 : 1)
+      code = f.spare == 4 ? @bytes[jump + 1] &- 0x10_u8 : 0xEB_u8 # short-jump-code
+      while from < jump
+        @bytes[to] = @bytes[from]
+        from = from + 1
+        to = to + 1
+      end
+      @bytes[to] = code
+      from = f.at.to_i32 + 4
+      to = to + 2
+    end
+    while from < @bytes.size
+      @bytes[to] = @bytes[from]
+      from = from + 1
+      to = to + 1
+    end
+    @bytes.truncate(0, to)
+    @fixups.each_with_index { |f, i| f.at = f.short ? f.at - saved[i] - (f.spare == 4 ? 1_i64 : 0_i64) : f.at - saved[i] }
+    @relocs.each_with_index { |r, i| @relocs[i] = Reloc.new(moved(r.offset), r.kind, r.symbol, r.addend) } # short-jump-relocs
+    nil
+  end
+
+  # Where what was at `offset` is now: every offset that is kept begins or ends an instruction, or lies in one that is no jump.
+  def moved(offset : Int64) : Int64
+    low = 0
+    high = @cuts.size
+    while low < high
+      mid = (low + high) // 2
+      if @cuts[mid] < offset
+        low = mid + 1
+      else
+        high = mid
+      end
+    end
+    offset - @saved[low]
+  end
+
+  # Writes every distance: from the end of its field to the target block.
   def finish(block_offsets : Array(Int64)) : Nil
     @fixups.each do |f|
-      delta = block_offsets[f.target] - (f.at + 4_i64)
+      size = f.short ? 1 : 4
+      delta = block_offsets[f.target] - (f.at + size.to_i64)
       unless simm32?(delta)
         refuse("branch displacement #{delta} is outside the signed 32-bit range")
         return
       end
       i = 0
-      while i < 4
+      while i < size
         @bytes[(f.at + i.to_i64).to_i32] = ((delta >> (i * 8)) & 255_i64).to_u8
         i = i + 1
       end
@@ -618,6 +714,12 @@ pub def amd64_encode_function(fn : MFunction) : EncodedFunction | EncodeError
         end
       end
     end
+  end
+  if enc.failure.nil? && enc.shorten(offsets)
+    rows.each_with_index { |row, i| rows[i] = {enc.moved(row[0].to_i64).to_i32, row[1]} } # short-jump-rows
+    starts.each_with_index { |start, i| starts[i] = enc.moved(start.to_i64).to_i32 }
+    calls.each_with_index { |call, i| calls[i] = {enc.moved(call[0]), enc.moved(call[1]), call[2], call[3]} }
+    events.each_with_index { |event, i| events[i] = FrameEvent.new(enc.moved(event.offset.to_i64).to_i32, event.op, event.reg, event.value) } # short-jump-events
   end
   enc.finish(offsets)
   if msg = enc.failure

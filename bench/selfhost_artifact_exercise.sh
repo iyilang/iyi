@@ -220,10 +220,10 @@ marks_alone() {
 if marks_alone "$PORT"; then echo "  and a type has the variables of the trait it takes"; else fail "a build from an artifact whose trait has class variables"; fi
 # kinds_alone TOOL: a def that asks for `@type` is copied for each class a call reaches, the class object of a hierarchy among
 # them. The artifact holds the copies, as `@type.methods` counts them from source. Macro code that adds to a local is read as its module's.
-# A copy that goes on to `super` has nothing to go on from there, and is refused.
+# A copy that goes on to `super` has nothing to go on from there, and is refused. A def whose `&` the body never names takes a block.
 kinds_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/kinds" -o "$WORK/first" app/kinds.iyi) || return 1
-  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\n' >"$WORK/kinds.told"
+  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\nwalked 3\nwalked 6 in the fair\n' >"$WORK/kinds.told"
   "$WORK/first" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/kinds" -o "$WORK/second" app/kinds.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/kinds.told" - || return 1
@@ -502,6 +502,10 @@ prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/c
 prove "a package's module is described as the program's own" "$SOURCE/artifact/write.iyi" \
   '    if ArtifactWriter.packaged?(name)' '    if false' \
   -- needs_again
+prove "a bare block parameter is left out of a def's header" "$SOURCE/artifact/iyimod.iyi" \
+  'a_def.macro_yields ? "&" : ""' \
+  '""' \
+  -- kinds_again
 prove "a longer word is taken for super" "$SOURCE/syntax/lexer.iyi" \
   '      return true unless (found > 0 && word_byte?(text.byte_at(found - 1))) || (after < text.bytesize && word_byte?(text.byte_at(after)))' \
   '      return true' \

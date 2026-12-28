@@ -617,7 +617,7 @@ pub def codegen_call_node(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret
       value = low.last
       raise "BUG: captured block literal produced no value" if value.nil?
       values << value.as(Value)
-      func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner)
+      func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner, name_owner)
       emit_def_call(low, node, def_node, func, self_value, values, ret)
     else
       codegen_call_with_block(low, node, block.as(Block), def_node, ret, self_type, self_value, arg_types, values, class_owner, address)

@@ -1,6 +1,6 @@
 module app/kinds
 
-import app/kind::{Card, Cube, Ring, Shape, Square, Wire, shown, tell}
+import app/kind::{Card, Cube, Ring, Shape, Square, Wire, shown, tell, walk}
 
 puts Cube.new(5).written
 one = Shape.new(1)
@@ -11,3 +11,4 @@ puts Cube.new(6).fields
 size = Program.args.empty? ? 1 : "small"
 [Ring.new, Wire.new].each { |ring| puts ring.sized(size), ring.sized("small") }
 puts Card.new.kept(1), Card.new.kept("t"), Card.new.layers
+walk(nil)

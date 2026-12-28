@@ -7961,8 +7961,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '      nil' \
     -- prelude_mutation pipeline_declared_lists || status=1
   prove_mutation "a list with a macro that declares a local is plain" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'      @kept += 1\n      @macros += 1' \
-    '      @macros += 1' \
+    $'    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || (node.is_a?(Call) && node.expanded)\n      @kept += 1' \
+    '    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || (node.is_a?(Call) && node.expanded)' \
     -- prelude_mutation pipeline_declared_lists || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2

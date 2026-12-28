@@ -71,7 +71,9 @@ pub class ShareFacts
     return true if places.nil? || places.empty?
     marked = type.program.unsafe_files
     places.any? do |place|
-      marked.has_key?(place.filename) || marked.has_key?(TopLevelVisitor.expanded_source(place.filename))
+      # A module read from its artifact is marked by the name its producer gave the file (Compiler.typed_declare).
+      file = type.program.artifact_sources[place.filename]? || place.filename
+      marked.has_key?(file) || marked.has_key?(TopLevelVisitor.expanded_source(file))
     end
   end
 

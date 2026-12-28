@@ -36,6 +36,10 @@
 - **A method that takes a block and never yields to it itself keeps its block in
   a module's artifact, in the self-hosted compiler.** Where such a method called
   `super { ... }`, a build with `--use-iyimod` ran the one above it instead.
+- **A `Mutex` read from its module's artifact may be guarded by another, in the
+  self-hosted compiler.** With `--use-iyimod`, a program that imports `std/log`
+  was refused: "the block Mutex.new makes the Mutex's value in captures ... which
+  is not Share".
 - **`--emit-iyimod` asks a package's modules nothing, in the self-hosted
   compiler.** They get no artifact. A program that imports iyi-pg was refused:
   "`received` is exported and takes a block it does not describe".

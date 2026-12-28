@@ -3408,7 +3408,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped include_names "$REPO/bench/fixtures/compile_include_names" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_include_names.txt")" = "$(printf 'Table::Row\nArray(Table::Row)\nProc(Table::Row, Node)\nTuple(Table::Row, Node | Nil)\nInt32\nHash(Int32, Kept::Row)\nArray(Int16)\nTuple(Late, Array(Late))\nArray(Late)\nHash(Tree::Kind, Tree::Node)\n(Array(Tree::Node) | Row)\nArray(Lent::Row)\nArray(Lent::Row | Nil)\nArray(Late)\nTuple(Late, Int32)\nLate\nTuple(Late, Int32)\n(Late | Nil)\nLate\none Late\nother Tuple(One::Late, Int8)\none (One::Late | Nil)\n(Array(Early::Coming) | Nil) (Tuple(Early::Coming, Int32) | Nil)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_include_names.txt")" = "$(printf 'Table::Row\nArray(Table::Row)\nProc(Table::Row, Node)\nTuple(Table::Row, Node | Nil)\nInt32\nHash(Int32, Kept::Row)\nArray(Int16)\nTuple(Late, Array(Late))\nArray(Late)\nHash(Tree::Kind, Tree::Node)\n(Array(Tree::Node) | Row)\nArray(Lent::Row)\nArray(Lent::Row | Nil)\nArray(Late)\nTuple(Late, Int32)\nLate\nTuple(Late, Int32)\n(Late | Nil)\nLate\none Late\nother Tuple(One::Late, Int8)\none (One::Late | Nil)\none Int8\none Int8\n(Array(Early::Coming) | Nil) (Tuple(Early::Coming, Int32) | Nil)')" ] \
    && include_names_port; then
   echo "  compile_include_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_include_names.txt" | tr '\n' ' '))"
 else
@@ -7226,6 +7226,11 @@ mutate_compiler_source "an include written again is the first one whatever its n
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' && same_names?(names_in(argument, names), names_in(other, entry.names))' \
   '' \
+  -- check_port_fn include_names_port
+mutate_compiler_source "an instance included again in other words is another module" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @pending_generic_includes.each { |pending| drop_repeated_instances(pending.owner.parents) }' \
+  '    nil' \
   -- check_port_fn include_names_port
 mutate_compiler_source "a class variable has no type declared below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

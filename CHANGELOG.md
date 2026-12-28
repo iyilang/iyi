@@ -754,6 +754,10 @@
   `Row` of its own, `include Has(Array(Row))` and `extend Has(Row)` took the
   `Row` outside the class if there was one, and were refused if not. A `Row`
   declared further down in the class around it no longer takes the name either.
+- **A module included again in other words is the one that is there
+  (self-hosted compiler).** `include Has(Key); include Has(Int32); include
+  Has(Same)` with `alias Same = Key` put `Has(Key)` before `Has(Int32)`, and
+  a method both have was the other one's.
 - **`@@rows : Array(Row)? = nil` may stand above `class Row` (self-hosted
   compiler).** It was "undefined constant Row".
 - **Class methods of a generic module can be called by its bare name, and can

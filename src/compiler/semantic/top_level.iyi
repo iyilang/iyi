@@ -7924,8 +7924,22 @@ pub class SemanticProgram < NonGenericModuleType
       end
       raise "BUG: pending generic include is missing from #{pending.owner.full_name}" if index == parents.size
     end
+    # One instance written in two ways (`Has(Key)`, `Has(Same)`) is one module, where it was written first; parents stand the last
+    # one first.
+    @pending_generic_includes.each { |pending| drop_repeated_instances(pending.owner.parents) }
     @current_imports = saved_imports
     @pending_generic_includes.clear
+    nil
+  end
+
+  private def drop_repeated_instances(parents : Array(Type)) : Nil
+    kept = [] of Type
+    parents.reverse_each do |parent|
+      kept << parent if parent.is_a?(ModuleType) || kept.none? { |other| other.object_id == parent.object_id }
+    end
+    return nil if kept.size == parents.size
+    parents.clear
+    kept.reverse_each { |parent| parents << parent }
     nil
   end
 

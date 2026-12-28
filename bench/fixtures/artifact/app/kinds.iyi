@@ -1,7 +1,8 @@
 module app/kinds
 
-import app/kind::{Shape, Square, shown}
+import app/kind::{Cube, Shape, Square, shown, tell}
 
 one = Shape.new(1)
 two = Square.new(2)
 puts shown(one), shown(two), one, two, two.to_s
+tell(Cube.new(6))

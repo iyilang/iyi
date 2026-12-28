@@ -10,12 +10,41 @@ pub class Shape
   def to_s : String
     "own #{@sides}"
   end
+
+  def told : String
+    "shape"
+  end
 end
 
+# A def that asks for `@type` is copied for each class below that a call reaches: `super` in it is `Shape#told` for a cube too.
 pub class Square < Shape
+  def told : String
+    super + "+" + {{ @type.name.stringify }}
+  end
+
+  def written : String
+    {{ @type.methods.map(&.name.stringify).join(",") }}
+  end
+end
+
+pub class Cube < Square
+  @deep : String = "d"
+
+  # The macro code adds to a local that stands before it.
+  def fields : String
+    text = ""
+    {% for held in @type.instance_vars %}
+      text += {{ held.name.stringify }} + "=" + @{{ held.name }}.inspect + ";"
+    {% end %}
+    text
+  end
 end
 
 pub def shown(shape : Shape) : String
   puts typeof(shape)
   shape.to_s
+end
+
+pub def tell(cube : Cube) : Nil
+  puts cube.told, Square.new(4).told, cube.written, cube.fields
 end

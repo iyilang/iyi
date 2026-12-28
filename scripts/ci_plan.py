@@ -411,8 +411,10 @@ def only_selection(jobs, only):
 
 
 def darwin_jobs(jobs):
-    """The jobs that run where the plan puts darwin's: what a dispatch with darwin_label runs when it names no jobs."""
-    return sorted(name for name, job in jobs.items() if "needs.plan.outputs.darwin_" in job["text"])
+    """The jobs that run where the plan puts darwin's, and nowhere else: what a dispatch with darwin_label runs when it names
+    no jobs. A job whose matrix names the other hosts' runners (`selfbuilt`) is not one."""
+    return sorted(name for name, job in jobs.items()
+                  if "needs.plan.outputs.darwin_" in job["text"] and "runs-on: ${{ matrix.runner ||" not in job["text"])
 
 
 def touches_ci(files):

@@ -17,5 +17,6 @@ runtime_gate collect_trigger
 
 echo "== a broken copy of the compiler"
 prove_mutation "an object's reference is told at another place" "$REPO/src/compiler/lower/gc_table.iyi" \
-  '  offsets.each { |offset| words << offset }' '  offsets.each { |offset| words << 0_i64 }' -- program_fails mark_exercise || status=1
+  '  offsets.each { |offset| words << offset }' '  offsets.each { |offset| words << 0_i64 }' \
+  -- program_fails mark_exercise "iyi: panic: typed child: 0x[0-9a-f]+ should be black" || status=1
 runtime_verdict

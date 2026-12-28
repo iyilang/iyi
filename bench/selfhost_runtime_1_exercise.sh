@@ -18,6 +18,11 @@ else
 fi
 
 echo "== a broken copy of the compiler"
-prove_mutation "a reference is stored without its barrier" "$REPO/src/compiler/lower/instance_var.iyi" \
-  '  assign(low, ptr, ivar_t, value_type, value)' '  store_aligned(low, value, ptr)' -- program_fails concurrent_mark || status=1
+# The moves are forced under a held mark, as concurrent_mark.sh forces them, by its own change to the runtime.
+eval "$(sed -n '/^hold_moves() {$/,/^}$/p' "$REPO/bench/concurrent_mark.sh")"
+mkdir -p "$WORK/held/iyi" && cp "$REPO"/src/iyi/*.iyi "$WORK/held/iyi/" || exit 1
+hold_moves "$REPO/src/iyi/prelude.iyi" "$WORK/held/iyi/prelude.iyi"
+RUNTIME="$WORK/held" prove_mutation "a reference is stored without its barrier" "$REPO/src/compiler/lower/cast.iyi" \
+  'value) if low.module.target.architecture == "wasm32"' 'value) if low.module.target.architecture != "wasm32"' \
+  -- program_fails concurrent_mark "FAIL: round [0-9]+: .*the barrier lost it" -Dmove_force || status=1
 runtime_verdict

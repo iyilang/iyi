@@ -497,6 +497,7 @@
   under_mark = 0
   round = 0
   concurrent_before = IyiMark.concurrent_collections
+  decoy = Cell.new(nil, Payload.new(0_u64))
   while round < 24
     IyiMark.auto = false
     seed = 1000_u64 + round.to_u64
@@ -538,7 +539,12 @@
     {% if flag?(:move_force) %}
       IyiMark.release_move
     {% end %}
+    # `scrub_stack` zeroes its array and not the slot above it, where the
+    # self-hosted compiler's `tail_white?` had saved the payload over its
+    # call: copies of the compiler that wrote no barrier at all kept every
+    # payload. Asked of the decoy, it saves the decoy's there.
     {% if flag?(:heap_partitions) || flag?(:move_force) %}
+      tail_white?(decoy)
       scrub_stack
     {% end %}
     # The chain is garbage from here; the payload lives in the holder only.

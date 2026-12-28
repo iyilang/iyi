@@ -18,6 +18,8 @@ REPO_NATIVE="$(native_path "$REPO")" || exit 1
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
+PATHS=:
+[ "$HOST_OS" = windows ] && PATHS=";"
 . "$REPO/bench/lib/mutation.sh"
 export IYI_PATH="$REPO_NATIVE/src"
 status=0
@@ -54,15 +56,19 @@ runtime_gate() { # gate, its arguments
   echo "  every check held, $((SECONDS - started)) s"
 }
 
-# A copy of the compiler that is broken, held to one program of a gate.
-program_fails() { # program
+# A copy of the compiler that is broken, held to one program of a gate: the program ends at the sentence VERDICT, a regular
+# expression, begins with. RUNTIME names a changed copy of the runtime to build with.
+program_fails() { # program, verdict, flags of the build
+  local program="$1" verdict="$2"
+  shift 2
   build_port mutant || return 2
-  "$WORK/mutant$EXE" build --no-color --release -o "$WORK_NATIVE/broken$EXE" "$REPO_NATIVE/bench/$1.iyi" > "$WORK/broken.log" 2>&1 || {
-    echo "  bench/$1.iyi did not build:"; tail -5 "$WORK/broken.log"; return 2
+  IYI_PATH="${RUNTIME:+$(native_path "$RUNTIME")$PATHS}$REPO_NATIVE/src" "$WORK/mutant$EXE" build --no-color --release "$@" \
+    -o "$WORK_NATIVE/broken$EXE" "$REPO_NATIVE/bench/$program.iyi" > "$WORK/broken.log" 2>&1 || {
+    echo "  bench/$program.iyi did not build:"; tail -5 "$WORK/broken.log"; return 2
   }
   timeout -k 5 300 "$WORK/broken$EXE" > "$WORK/broken.out" 2>&1 && return 0
-  tail -1 "$WORK/broken.out" | cut -c1-200
-  return 1
+  grep -m1 -E "^$verdict" "$WORK/broken.out" | cut -c1-200 | grep . && return 1
+  echo "  the program failed for something else:"; tail -5 "$WORK/broken.out"; return 2
 }
 
 runtime_verdict() {

@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **A cast in a closure is judged with every type its variable has, in the
+  self-hosted compiler.** `held = 3.5`, `run = -> { held.as(String) }` and then
+  `held = "text"` was refused with "can't cast Float64 to String".
 - **A class variable of a trait or an `impl` works in three more places, in the
   self-hosted compiler:** in an enum that takes the trait, in an `impl` for a
   class the program does not import itself, and from an artifact where the first

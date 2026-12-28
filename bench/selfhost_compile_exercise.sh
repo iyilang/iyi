@@ -1162,6 +1162,10 @@ unset_locals_port() {
 trait_class_variables_port() {
   prelude_port trait_class_variables "$REPO/bench/fixtures/compile_trait_class_variables" main.iyi
 }
+# A cast in a closure, of a variable a later assignment gives another type.
+cast_in_closure_port() {
+  prelude_port cast_in_closure "$REPO/bench/fixtures/compile_cast_in_closure" main.iyi
+}
 # Code that never runs, whose variables a test left no value.
 untyped_code_port() {
   prelude_port untyped_code "$REPO/bench/fixtures/compile_untyped_code" main.iyi &&
@@ -3633,6 +3637,15 @@ else
 fi
 rm -f "$WORK/why"
 echo asked > "$WORK/out_cr_untyped_asked.txt"
+if prelude_shipped cast_in_closure "$REPO/bench/fixtures/compile_cast_in_closure" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_cast_in_closure.txt")" = "$(printf '"t"\n1\nproc\nblock\n3\n4\nprogram')" ] \
+   && cast_in_closure_port; then
+  echo "  compile_cast_in_closure: identical stdout ($(tr -d '\r' < "$WORK/out_cr_cast_in_closure.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_cast_in_closure diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped untyped_code "$REPO/bench/fixtures/compile_untyped_code" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_untyped_code.txt")" = "$(printf 'loops\ntext\n101\n3\nInt32\n(Int32 | String)\n1\n(Int32 | String)\ns\n(Int32 | String)\n1\n3\nabc\n1\n1\nsxx\n1\nString')" ] \
    && untyped_code_port; then
@@ -7755,6 +7768,21 @@ mutate_compiler_source "a variable of what has no type is read" \
 ' \
   '' \
   -- check_port_fn untyped_code_port
+mutate_compiler_source "a cast in a closure is judged in the pass that met it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(@speculation.depth == 0 || closured)' \
+  '@speculation.depth == 0' \
+  -- check_port_fn cast_in_closure_port
+mutate_compiler_source "a cast in a closure outlives the pass that was thrown away" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          next unless live.includes?(home.object_id)' \
+  '          nil' \
+  -- check_port_fn cast_in_closure_port
+mutate_compiler_source "a cast in a closure of a def no code had reached keeps the type it was met with" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if check.late && (cast = check.node).is_a?(Cast)' \
+  '        if false && (cast = check.node).is_a?(Cast)' \
+  -- check_port_fn cast_in_closure_port
 mutate_compiler_source "a captured local of a type's body is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \

@@ -2766,6 +2766,7 @@ class SetAside
     ahead = Array(Array(MInst)).new(@fn.blocks.size) { [] of MInst }
     behind = Array(Array(MInst)).new(@fn.blocks.size) { [] of MInst }
     any = false
+    kept = [] of Int32
     spilled.each do |v|
       slot = -1
       taken = [] of Int32
@@ -2773,7 +2774,10 @@ class SetAside
         next if taken.any? { |other| within?(c, other) }
         ends = ends_for(v, c)
         next if ends.nil?
-        slot = @fn.frame.add_slot(8_i64, 8) if slot < 0
+        if slot < 0
+          slot = @fn.frame.add_slot(8_i64, 8)
+          kept << slot
+        end
         ahead[c] << access(false, v, slot)
         @cost = @cost + @scan.block_factor[c]
         ends.as(Array(Int32)).each do |b|
@@ -2784,8 +2788,10 @@ class SetAside
         any = true
       end
     end
-    write(ahead, behind) if any
-    any
+    return false unless any
+    @fn.aside_slots = kept
+    write(ahead, behind)
+    true
   end
 
   # Takes the stores and loads out again.
@@ -3103,6 +3109,7 @@ def set_aside(fn : MFunction, scan : LinearScan) : LinearScan
   return again if aside.cost < scan.spill_cost && again.spill_cost < scan.spill_cost - aside.cost # aside-gain
   aside.undo
   fn.frame.slots.truncate(0, slots)
+  fn.aside_slots = nil
   scan
 end
 

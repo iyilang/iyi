@@ -425,6 +425,11 @@ def argument_steps(work, gdb, lldb):
     step("a line whose work is done ahead of the loop is stopped at in the loop", bool(re.search(r"(?:= |\) )1$", made)), made)
     seen = values_said(ask("at-summed", *asked[:1])[0])
     step("an argument is still told of behind the first instruction that reads it", ("whole", "5") in seen, f"{seen}")
+    if gdb:
+        # Where the array's elements have been copied: in the way the loop seldom takes, the copying of `<<` in it.
+        grown = next(k for k, line in enumerate((REPO / "src/iyi/array.iyi").read_text(encoding="utf-8").split("\n"), 1) if line.strip() == "buffer.copy_from(@buffer, @size)")
+        frames, = gdb_says(gdb, binary, f"array.iyi:{grown}", "backtrace")
+        step("an argument set aside on a way seldom taken is read there", bool(re.search(r"gathered ?\(.*a=1, b=2, c=3, d=4\)", frames)), frames[:600])
 
 
 def may_be_started(binary):

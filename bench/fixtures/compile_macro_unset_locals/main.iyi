@@ -1,0 +1,26 @@
+# A local a macro's text sets on one path only and a proc of it reads: nil where it was not set, as without the macro.
+macro told(name)
+  value = 4 if count == 1
+  show = -> { puts "#{ {{name}} } #{value.inspect}" }
+  show.call
+end
+
+def tell(count : Int32) : Nil
+  told("def")
+end
+
+def whole(count : Int32) : Nil
+  {% begin %}
+    text = "one" if count == 1
+    first = -> { text.inspect }
+    second = ->(more : String) { "#{more} #{text.inspect}" }
+    puts first.call, second.call("and")
+  {% end %}
+end
+
+tell(1)
+tell(0)
+whole(1)
+whole(0)
+count = 0
+told("program")

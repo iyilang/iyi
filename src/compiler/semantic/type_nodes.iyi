@@ -244,6 +244,8 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
     # A name bound to a number: the instance's own `N`, or a free variable a match bound.
     counted : StaticSize | LookupError = if named.is_a?(NumberValueType)
       StaticSize.new(named.static_size, named.literal)
+    elsif bound_name?(visitor, size_node, named)
+      LookupError.new("can't instantiate StaticArray(T, N) with N = #{named.to_s} (N must be an integer)")
     elsif measured = measured_argument(visitor, size_node)
       StaticSize.new(measured.value.to_i64, measured)
     else
@@ -274,6 +276,7 @@ pub def generic_of_typed_args(visitor : TypeNodeHost, node : Generic) : Type?
   while i < node.type_vars.size
     arg = node.type_vars[i]
     known = arg.is_a?(Splat) || visitor.child_type(arg).is_a?(NumberValueType)
+    known ||= bound_name?(visitor, arg, visitor.child_type(arg))
     number = known ? nil : measured_argument(visitor, arg) || lookup.number_argument(visitor.current_type, arg)
     if number.is_a?(LookupError)
       visitor.refuse(arg, number.message)
@@ -346,6 +349,12 @@ def wrong_type_var_count(lookup : TypeLookup, base_type : Type, given : Int32) :
   end
   return nil if given == wanted
   "wrong number of type vars for #{lookup.generic_text(base_type)} (given #{given}, expected #{wanted})"
+end
+
+# Whether the type argument *arg* names a type, *held*, and no constant: a def's own type parameter stands before a constant of
+# its name.
+private def bound_name?(visitor : TypeNodeHost, arg : ASTNode, held : Type?) : Bool
+  !held.nil? && !held.is_a?(TypeParameterType) && arg.is_a?(Path) && !visitor.names_constant?(arg)
 end
 
 # `NamedTuple(a: Int32, b: String)` from the types its named arguments were visited to, as hosted `Generic#update`

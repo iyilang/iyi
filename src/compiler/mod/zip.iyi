@@ -4,6 +4,7 @@ import std/file
 import std/dir::{Dir}
 import std/text
 import std/unicode::{Unicode}
+import compiler/foundation/text_scan::{TextScan}
 import compiler/mod/modfile::{mod_fail}
 
 # The module archive is a ZIP of stored files, rooted at path@version; it never contains links, devices or paths outside
@@ -118,12 +119,8 @@ pub class ModZip
   def self.malformed_at(text : String) : Int32?
     size = text.bytesize
     i = 0
-    while i < size
+    while (i = TextScan.past_ascii(text, i)) < size
       b = text.byte_at(i)
-      if b < 0x80_u8
-        i += 1
-        next
-      end
       extra = 0
       low = 0x80_u8
       high = 0xbf_u8

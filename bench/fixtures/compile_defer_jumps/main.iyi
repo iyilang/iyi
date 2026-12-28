@@ -1,0 +1,155 @@
+# A `next` or a `break` that leaves the scope of a `defer` runs the cleanup on its way: behind the loop or the call a local holds
+# what the cleanup wrote. Hosted takes it as the scope had left it there, so what is right is written in main.txt.
+def show(v) : Nil
+  puts v.inspect
+end
+
+def once(&)
+  yield 1
+end
+
+def by_next(k : Int32) : Nil
+  err = nil
+  [1, 2, 3].each do |i|
+    if i == 3
+      defer err = "late"
+      next if k > 0
+    end
+    err = nil
+  end
+  show err
+end
+
+def in_a_while(k : Int32) : Nil
+  i = 0
+  b = 0
+  while i < 2
+    i += 1
+    b = 1
+    if i == 2
+      defer b = "s"
+      next if i > k
+    end
+    b = 2
+  end
+  puts typeof(b)
+  show b
+end
+
+def by_break(k : Int32) : Nil
+  b = nil
+  i = 0
+  while i < 2
+    i += 1
+    if i == 2
+      defer b = 5
+      break if k > 0
+    end
+    b = nil
+  end
+  show b
+end
+
+def break_of_a_block(k : Int32) : Nil
+  b = 'c'
+  [1, 2, 3].each do |i|
+    if i == 2
+      defer b = 2.5
+      break if k > 0
+    end
+    b = 'd'
+  end
+  show b
+end
+
+# The outer cleanup runs last.
+def two(k : Int32) : Nil
+  b = nil
+  c = nil
+  i = 0
+  while i < 3
+    i += 1
+    if i > 1
+      defer b = c
+      if i == 3
+        defer c = "inner"
+        defer b = 7
+        break if k > 0
+      end
+      next if i == 2
+    end
+    b = nil
+    c = nil
+  end
+  show b
+  show c
+end
+
+# The cleanup writes on some ways only, or through a block.
+def at_times(k : Int32) : Nil
+  b = 1
+  c = 1
+  i = 0
+  while i < 2
+    i += 1
+    if i == 2
+      defer (b = "s" if k == 1)
+      defer once { c = 'q' if k == 2 }
+      next if k > 0
+    end
+    b = 2
+    c = 2
+  end
+  show b
+  show c
+end
+
+# Read in the next turn, and first set by the cleanup.
+def next_turn : Nil
+  i = 0
+  while i < 4
+    i += 1
+    a = i if i == 9
+    show a
+    if i < 4
+      defer a = (a.is_a?(Int32) ? "two" : i)
+      next if i > 0
+    end
+    a = 2.5
+  end
+  show a
+end
+
+def held(k : Int32, &block : Int32 -> Nil) : Nil
+  block.call(k)
+end
+
+def kept(k : Int32) : Nil
+  held(k) do |i|
+    b = nil
+    [1, 2].each do |j|
+      if j == i
+        defer b = "kept"
+        next
+      end
+      b = nil if j < i
+    end
+    show b
+  end
+end
+
+by_next 0
+by_next 1
+in_a_while 1
+in_a_while 5
+by_break 0
+by_break 1
+break_of_a_block 0
+break_of_a_block 1
+two 0
+two 1
+[0, 1, 2].each { |k| at_times k }
+next_turn
+kept 1
+kept 2
+kept 3

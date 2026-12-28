@@ -224,7 +224,8 @@ def stale(session):
         session.close(server)
 
 
-# A client that asks nothing for a while gets the memory of the typed programs back, and its next question an answer.
+# A client that asks nothing for a while gets the memory of the typed programs back, and its next question an answer: under
+# half is left (53 to 56 of 142 to 148 MB on Linux), and where the programs stay the garbage alone goes, 84 to 89 left.
 def rest(session):
     server = session.server(IYI_LSP_REST="1000")
     try:
@@ -233,12 +234,12 @@ def rest(session):
         before = server.ask("textDocument/hover", place).get("result")
         held = server.memory()
         for _ in range(200):
-            if server.memory() < held * 0.6:
+            if server.memory() < held * 0.5:
                 break
             threading.Event().wait(0.05)
         left = server.memory()
         print(f"  memory held {held} MB, after the rest {left} MB")
-        expect(f"memory given back of {held} MB, {left} left", left < held * 0.6, True)
+        expect(f"memory given back of {held} MB, {left} left", left < held * 0.5, True)
         expect("a hover after it", server.ask("textDocument/hover", place).get("result"), before)
     finally:
         session.close(server)

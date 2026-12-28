@@ -1145,13 +1145,13 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The first mutant looks in the base type's metaclass and accepts scopemacro_virtual_metaclass_in_def; the second
 # finds no top-level macro and refuses the control sem_expr_virtual_metaclass_top_macro, which hosted types.
 prove_mutation "a virtual metaclass scope finds its base type's macros" "$SEM_MAIN" \
-  "        a_macro = @program.lookup_call_macro?(node)" \
+  "        a_macro = @program.lookup_call_macro?(node, imports: false)" \
   "        a_macro = lookup_type.as(VirtualMetaclassType).instance_type.base_type.as(ModuleType).metaclass.as(ModuleType).lookup_call_macro?(node)" \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a virtual metaclass scope finds no top-level macro" "$SEM_MAIN" \
-  "        a_macro = @program.lookup_call_macro?(node)" \
+  "        a_macro = @program.lookup_call_macro?(node, imports: false)" \
   "        a_macro = nil" \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1966,8 +1966,8 @@ prove_mutation "a requirement's free variable a class of its name shares is refu
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a type parameter is equal to a class of its name" "$REPO/src/compiler/semantic/top_level.iyi" \
-  "    return false if self.is_a?(TypeParameterType) != other.is_a?(TypeParameterType)" \
-  "    nil" \
+  "    self.is_a?(TypeParameterType) == other.is_a?(TypeParameterType) && hierarchy_marks(false)" \
+  "    hierarchy_marks(false)" \
   -- check_free_var_shared_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

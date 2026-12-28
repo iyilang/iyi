@@ -22,12 +22,13 @@ version=$(awk '$1 == "version" { print $2 }' "$root/seed.lock")
 exe=
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) asset=iyi-$version-linux-x86_64.tar.gz ;;
+  Linux-aarch64) asset=iyi-$version-linux-arm64.tar.gz ;;
   Darwin-arm64) asset=iyi-$version-darwin-arm64.tar.gz ;;
   MINGW*-x86_64 | MSYS*-x86_64 | CYGWIN*-x86_64) asset=iyi-$version-windows-x86_64.zip exe=.exe ;;
-  *) die "iyi $version was released for linux-x86_64, darwin-arm64 and windows-x86_64, and this is $(uname -s) $(uname -m): name an iyi that runs here as \`make seed=PATH\`" ;;
+  *) asset= ;;
 esac
 expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$root/seed.lock")
-[ -n "$expected" ] || die "seed.lock has no checksum for $asset"
+[ -n "$expected" ] || die "iyi $version was released for $(awk -v head="iyi-$version-" 'index($2, head) == 1 { sub(/\.(tar\.gz|zip)$/, "", $2); printf "%s%s", comma, substr($2, length(head) + 1); comma = ", " }' "$root/seed.lock"), and this is $(uname -s) $(uname -m): name an iyi that runs here as \`make seed=PATH\` (\`make iyi_for target=TRIPLE\` makes one where iyi runs already)"
 
 there=$into/$(printf %.16s "$expected")
 if [ ! -x "$there/bin/iyi$exe" ]; then

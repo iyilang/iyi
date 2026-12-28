@@ -1,5 +1,6 @@
 module compiler/semantic/macro_bindings
 
+import compiler/foundation/seen_ids::{SeenIds}
 import compiler/lower/layouts::{has_inner_pointers?}
 import compiler/macros/interpreter::{MacroFreeBinding}
 import compiler/macros/type_facts::{MacroAncestorFact, MacroInstanceVarFact, MacroMemberNode, MacroTypeFacts}
@@ -123,7 +124,7 @@ pub class MacroBindings
     reach = reaching_owners(owner)
     written = [] of InstanceVarInitializer
     program.instance_var_initializers.each do |entry|
-      written << entry if entry.name == name && reach.includes?(entry.owner.object_id)
+      written << entry if entry.name.bytesize == name.bytesize && entry.name == name && reach.includes?(entry.owner.object_id)
     end
     return IvarInitial.new(written.empty? ? nil : written[0].value, true) if written.size <= 1
     # Several values written by one type are copied in the order written, so the first is the one hosted finds.
@@ -168,7 +169,7 @@ pub class MacroBindings
   # The types a copy of a value or a declaration written for a variable of *owner* comes from (hosted's copies reach a type
   # from its superclass chain, the modules these include, and the generic type of an instance among them), *owner* first.
   def self.reaching_types(owner : Type) : Array(Type)
-    seen = Set(UInt64).new
+    seen = SeenIds.new
     order = [] of Type
     pending = [owner] of Type
     while step = pending.shift?
@@ -201,7 +202,7 @@ pub class MacroBindings
   # instance of, which holds the record).
   def self.annotation_declarers(owner : Type, name : String) : Array(Type)
     program = owner.program
-    seen = Set(UInt64).new
+    seen = SeenIds.new
     found = [] of Type
     reaching_types(owner).each do |step|
       held = step.generic_base || step

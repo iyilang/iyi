@@ -1,0 +1,55 @@
+# A table inside the text of an `asm`, which the processor reads as sixteen bytes on a boundary of sixteen: `.p2align` counts from
+# where the function starts, whatever stands before the statement, and an address of a label is one inside the text.
+@[Unsafe("reads a table its own asm holds")]
+module main
+
+import std/int
+
+{% if flag?(:x86_64) %}
+  @[NoInline]
+  def added(into : Pointer(UInt32), more : Int32) : Int64
+    kept = more * 3 + 1
+    place = 0_i64
+    asm("jmp 3f
+         .p2align 4
+         2:
+         .long 1, 2, 3, 4
+         3:
+         movdqu ($1), %xmm0
+         leaq 2b(%rip), %rcx
+         paddd (%rcx), %xmm0
+         movdqu %xmm0, ($1)
+         movq %rcx, $0" : "=r"(place) : "r"(into) : "rcx", "xmm0", "memory" : "volatile")
+    place % 16 + kept.to_i64
+  end
+
+  @[NoInline]
+  def halved(more : Int32) : Int64
+    place = 0_i64
+    asm("jmp 3f
+         .balign 8
+         table: .long 5, 6
+         3:
+         leaq table(%rip), $0
+         cmpl $$6, table+4(%rip)
+         je 4f
+         addq $$1, $0
+         4:" : "=r"(place) :: "cc" : "volatile")
+    place % 8 + more.to_i64
+  end
+{% else %}
+  def added(into : Pointer(UInt32), more : Int32) : Int64
+    4.times { |i| into[i] += (i + 1).to_u32 }
+    more.to_i64 * 3 + 1
+  end
+
+  def halved(more : Int32) : Int64
+    more.to_i64
+  end
+{% end %}
+
+room = uninitialized UInt32[4]
+words = pointerof(room).as(Pointer(UInt32))
+4.times { |i| words[i] = (i * 10).to_u32 }
+puts added(words, 2), halved(5)
+4.times { |i| puts words[i] }

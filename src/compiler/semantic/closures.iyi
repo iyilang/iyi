@@ -1,6 +1,6 @@
 module compiler/semantic/closures
 
-import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, Out, Primitive, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
+import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Macro, Next, NodeMap, Not, Or, Out, Path, Primitive, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{ProcInstanceType, VirtualType}
@@ -113,6 +113,8 @@ pub class ClosureBinding
   getter assign_keys : Array(String)
   # Each typed read: its position key, its type, and whether a cleanup's read it is.
   getter reads_seen : Array(Tuple(String, Type, Bool))
+  # Whether a read found the variable unassigned on a path, one a macro wrote included, which has no key.
+  property read_nil : Bool = false
   # The entries of the reads a test had left no type (MainVisitor#narrowed_out_read?).
   getter untyped_reads : Array(String) = [] of String
   # The reads and assignments the hints of this run typed with the union (ClosuredHints.active).
@@ -139,9 +141,7 @@ pub class ClosureBinding
   def held_types(program : SemanticProgram) : Array(Type)
     held = @assigned_types.dup
     unless held.any? { |type| type.nilable? }
-      if @reads_seen.any? { |seen| seen[1].nilable? }
-        held << program.nil_type
-      end
+      held << program.nil_type if @read_nil
     end
     # A local whose address is taken is read as the hierarchy of its class, which no assignment says (ClosuredHints#addressed).
     unless ClosuredHints.active.addressed.empty?
@@ -375,7 +375,7 @@ pub class ClosureFrame
           end
         end
         # A read of the scope can find it unassigned where only cleanups close over it: its slot needs the room (held_types).
-        if !binding.variable.type.nilable? && binding.reads_seen.any? { |seen| seen[1].nilable? }
+        if !binding.variable.type.nilable? && binding.read_nil
           binding.variable.type = TypeMerge.combined_union_of(program, [binding.variable.type, program.nil_type] of Type)
         end
       end
@@ -609,7 +609,24 @@ pub class ClosureWalk < Visitor
     false
   end
 
+  # A macro's text is not the program's code: what `{% name = ... %}` assigns is a variable of the macro language. Walked here,
+  # `name` was a local of the program's top level that awaits its value (ClosureFrame#await), and every closure's own `name`
+  # there was that one. What a call of the macro writes is walked where the call stands.
+  def visit(node : Macro) : Bool
+    false
+  end
+
+  # The value of a constant, or the one a class or instance variable begins with, has locals of its own: it is walked for itself, as
+  # it is lowered (prepare_initializer).
+  private def walk_initializer?(target : ASTNode, value : ASTNode) : Bool
+    return false unless @frame.kind == FrameKind::Program
+    return false unless target.is_a?(Path) || target.is_a?(ClassVar) || target.is_a?(InstanceVar)
+    @facts.analyse_program(value) unless @in_typeof
+    true
+  end
+
   def visit(node : Assign) : Bool
+    return false if walk_initializer?(node.target, node.value)
     node.value.accept(self)
     target = node.target
     if target.is_a?(Var)
@@ -628,6 +645,9 @@ pub class ClosureWalk < Visitor
   # type (restrict_type_to_freeze_type), as one with no value does.
   def visit(node : TypeDeclaration) : Bool
     var_node = node.var
+    if !var_node.is_a?(Var) && (initial = node.value)
+      return !walk_initializer?(var_node, initial)
+    end
     return true unless var_node.is_a?(Var)
     variable = var_node.as(Var)
     declared = @visitor.type_of?(variable)
@@ -671,6 +691,8 @@ pub class ClosureWalk < Visitor
       capture(name, true)
       hosted_assign(binding, target, true)
       note_write(binding, target, value)
+    elsif @in_typeof
+      # A local a `typeof` alone sets is no variable of the frame: nothing in it runs.
     elsif type = fresh
       home = @frame.awaiting?(name) || @frame
       bound = home.bind(ClosureBinding.new(ClosureVar.new(name, type)))
@@ -928,6 +950,7 @@ pub class ClosureWalk < Visitor
       end
       if binding = capture(node.name, false, own ? nil : read_type)
         counted = hosted_read(binding, node, own)
+        binding.read_nil = true if (counted || ClosuredHints.key(node, node.name).nil?) && read_type && read_type.nilable? && !bound_cleanup_read?(closure_context(@frame), node.name)
         if counted && read_type.nil? && @visitor.narrowed_out_read?(node)
           if key = read_key(node, binding, own)
             binding.untyped_reads << "R|#{key}"

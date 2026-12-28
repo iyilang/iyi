@@ -75,7 +75,7 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 38,306 lines, of which 4,903 are the library held to the 4,906 ceiling (7,957 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| iyi's own prelude | 38,328 lines, of which 4,906 are the library held to the 4,906 ceiling (7,960 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
 | hosted compiler | 159,265 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
@@ -100,7 +100,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 38,306 lines
+> "No standard library worth the name" is still true of iyi's own 38,328 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -282,8 +282,8 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 38,306 lines,
-primitives included, of which the library is 4,903.** Not a standard library:
+**3. A deliberately tiny prelude, written in iyi. Done: 38,328 lines,
+primitives included, of which the library is 4,906.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
 bits of a `@[Flags]` one. **Its scope is set by what the
@@ -314,11 +314,11 @@ the scheduler and the kernel thread (III.4, `concurrency.iyi` and
 seed under `-Diyi_chaos`, `chaos.iyi` and `chaos_points.iyi`, III.4.17),
 the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
-**4,903 lines** of the 21,556, measured by `bench/doc_numbers.py` as
+**4,906 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
 floor of 3,054 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,957 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,960 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -365,11 +365,12 @@ Both are panics with names now, and the minimum `% -1` answers the zero it
 mathematically is. `bench/number_exercise.sh` holds all of it, with a proof
 that asks for SIGFPE itself to show the guard is load-bearing.
 
-**And integers of two types have no winner.** Crystal gives the left operand's
+**And of integers of two types the left one's wins only where it holds the
+other.** Crystal gives the left operand's
 type to `+`, `-`, `*` and the rest, so swapping the operands of a commutative
 operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
 `Int64` and `2 * big` an `Int32` that type-checked and then panicked with
-"arithmetic overflow" (#320). In an iyi file the rule is Go's and Rust's:
+"arithmetic overflow" (#320). In an iyi file:
 
 - An integer literal written without a suffix takes the other operand's
   integer type, on either side: `2 * big` and `big * 2` are both `Int64`, and
@@ -390,10 +391,10 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   call's or a variable a loop widens does, the tree takes it then: `2 * 1 *
   g(n - 1)` with `g` answering `Int64` is an `Int64`. A macro call or a `{{
   }}` expression is not a literal, even when it expands to one, so `one * x`
-  with a macro `one` expanding to `2` is two typed operands and refused;
-  write the literal, or splice it inside a macro body.
+  with a macro `one` expanding to `2` is two typed operands, and refused where
+  `x` is an `Int64`; write the literal, or splice it inside a macro body.
 - A suffix is a type. `9_i64 * rounds`, with `rounds` an `Int32`, is two typed
-  operands, as it is in Rust; taking the literal as untyped would have made it
+  operands, an `Int64`; taking the literal as untyped would have made it
   an `Int32`, the very overflow this rule removes, and two lines of the bench
   (`parallel_exercise`, `ct_timing`) were written exactly so. The lexer keeps
   whether a suffix was written, so `2_i32` is typed and `3000000000`, an
@@ -401,17 +402,28 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   way it was written, which is how a body travels in an artifact. The rule
   asks where a body was written, not which file it was read from, so a body
   read from an `.iyimod` follows it as its source does.
-- Two typed operands of different types, in width or in signedness, are a
-  compile error in `+ - * / // % ** &+ &- &* & | ^` and their compound
-  assignments, naming both types and both conversions: "`Int32 * Int64`:
-  integer operands of different types; convert one: `a.to_i64 * b`, or `a *
-  b.to_i32`". A suffixed literal is converted by its suffix: `9_i32 *
-  rounds`, or the suffix dropped, and a tree of literals by suffixing its
+- Of two typed operands of different types in `+ - * / // % ** &+ &- &* & | ^`
+  and their compound assignments, the right one's type has to fit the left's:
+  every value of it is one of the left's. The answer is of the left's type, as
+  in 0.22.0: `Int64 + Int32`, `Int32 | UInt8`, `Int64 * UInt32`. The other pairs
+  are a compile error naming both types and both conversions, since the answer
+  would be of a type that does not hold an operand: `Int32 + Int64`, `UInt32 +
+  Int32`, `Int32 + UInt32`, `UInt64 + Int8`. "`Int32 * Int64`: integer operands
+  of different types; convert one: `a.to_i64 * b`, or `a * b.to_i32`". `iyi
+  fix` writes the one that loses nothing, the left operand in the right's wider
+  type; where there is none, and in `a += b`, whose variable keeps its type,
+  the right operand in the left's, which panics on a value that does not fit.
+  The compiler that was built on Crystal refuses every pair of two types, and
+  so do the sources it builds: the compiler's own and the library's.
+  A suffixed literal is converted by its suffix: `9_i32 *
+  big` as `9_i64 * big`, or the suffix dropped, and a tree of literals by suffixing its
   literals: `2_i64 ** 40 * x`, since `(2 ** 40).to_i64` would compute the
   power in `Int32` first. A conversion that cannot succeed, such as a literal
   the other type does not hold, is not offered.
 - A union is checked member by member, since it reaches each member's method:
-  `(Int32 | Int64) + Int64` is refused. A literal on its right only has to
+  each integer member on the right has to fit each one on the left, so
+  `(Int32 | Int64) + UInt8` is taken and `(Int32 | Int64) + Int64` refused. A
+  literal on its right only has to
   fit every integer member, because each member's method answers its own
   type. A tree on its right is computed before any member's method is
   reached, so it takes the union's integer type when there is one: with `z :
@@ -1213,7 +1225,7 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 159,265 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 38,306-line own prelude + 159,902 in std |
+| Library | 8,161 lines (3,551 of it core) | 38,328-line own prelude + 159,902 in std |
 | Specs | 21,146 lines | 20,164 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -4947,6 +4959,9 @@ hash, std's and already checked, 0 to 8. Now:
   A copy of one run or less calls `copy_run` without the loop of runs,
   whose check sits at its latch and so ran once even for a copy of three
   bytes (below).
+  Without `--release` a run of bytes goes eight at a time where the target
+  does not begin inside the source's first eight; the optimizer does that,
+  and for every element, with it.
 - *Recursion.* Before optimisation the compiler finds call cycles among
   the functions that check (Tarjan over direct calls, across modules) and
   puts a call to `__iyi_preempt_entry` at each one's entry, which LLVM is
@@ -10393,7 +10408,7 @@ it in pieces, allocating nothing.
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-108 marked programs of 251, and none of `samples/iyi`'s 28 programs
+108 marked programs of 252, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -14803,7 +14818,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 38,306-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 38,328-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler

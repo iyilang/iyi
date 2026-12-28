@@ -484,7 +484,7 @@ pub class FnEncoder
       return
     end
     names = body.names(inst) { |r, bits| att_name(r, bits) } # asm-operand-register
-    encoding = assemble_att(body.template, names)
+    encoding = assemble_att(body.template, names, here)
     if msg = encoding.failure
       refuse(msg)
       return

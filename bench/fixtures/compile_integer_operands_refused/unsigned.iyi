@@ -1,0 +1,4 @@
+n = 3
+count = 5_u32
+n += count
+puts n

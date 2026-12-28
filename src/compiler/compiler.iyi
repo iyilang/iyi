@@ -481,8 +481,7 @@ pub class Compiler
   # The old one is emptied: the collector reads the stack word by word, and one word left there that points at the old loader
   # would keep every tree it parsed (57 MB for a program over the iyi prelude) beside those of the next run.
   def fresh_loader(old : Loader) : Loader
-    old.modules.each { |_, info| info.ast = Expressions.new([] of ASTNode) }
-    old.macros = Hash(String, Array(Macro)).new
+    empty(old)
     made = Loader.new(old.iyi_path)
     made.working_dir = old.working_dir
     made.header_root = old.header_root
@@ -496,6 +495,21 @@ pub class Compiler
     made.left_out = Hash(String, String).new if old.left_out
     made.shelf = old.shelf
     made
+  end
+
+  private def empty(loader : Loader) : Nil
+    loader.modules.each { |_, info| info.ast = Expressions.new([] of ASTNode) }
+    loader.macros = Hash(String, Array(Macro)).new
+  end
+
+  # Lets go of the program once nothing more is asked of it. A thread that waits for work can still name the last task it
+  # ran, and that task's block this compiler: the program is not to stay with it.
+  def let_go : Nil
+    empty(@loader)
+    @analysed = nil
+    @analysed_modules = [] of ModuleInfo
+    @untyped = [] of UntypedStatement
+    @macro_runner = nil
   end
 
   # Drops what the process keeps of the last run's typed program by name: the macro type keys, the cover's answers and

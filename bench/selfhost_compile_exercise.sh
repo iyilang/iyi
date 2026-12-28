@@ -7704,6 +7704,18 @@ mutate_compiler_source "sizeof of what has no type has one" \
 ' \
   '' \
   -- check_port_fn untyped_code_port
+mutate_compiler_source "a variable read of what has no type has one" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '  when ReadInstanceVar     then [node.obj] of ASTNode
+' \
+  '' \
+  -- check_port_fn untyped_code_port
+mutate_compiler_source "a variable of what has no type is read" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    return codegen_node(low, read.obj) if owner_opt.nil? && reads_untyped_local?(low, read.obj)
+' \
+  '' \
+  -- check_port_fn untyped_code_port
 mutate_compiler_source "a captured local of a type's body is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \

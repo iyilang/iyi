@@ -19,6 +19,8 @@ def loops(k : Int32) : Nil
       defer puts k
       puts w
     end
+    puts w.@bytesize
+    w.@bytesize
   end
   puts "loops"
 end

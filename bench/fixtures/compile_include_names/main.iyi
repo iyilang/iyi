@@ -1,0 +1,175 @@
+# What an `include` or an `extend` names is looked up where it is written: in the class as it stands there, its types so far and
+# those of what is above it, then around the class. A type of the same name outside is another one.
+module Has(T)
+  def told : String
+    "#{T}"
+  end
+end
+
+class Row
+end
+
+class Node
+end
+
+class Late
+end
+
+alias Pair = Array(Late)
+
+class Table
+  class Row
+  end
+
+  extend Has(Row)
+  include Has(Array(Row))
+
+  class Low
+    include Has({Row, Node?})
+    extend Has(Row -> Node)
+  end
+end
+
+class Kept(U)
+  class Row
+  end
+
+  extend Has(Row)
+  extend Has(U)
+  extend Has(Row)
+  include Has(Hash(U, Row))
+end
+
+class Two(T, U)
+  extend Has(U)
+  extend Has(Array(U))
+  extend Has(U)
+end
+
+# Its own come behind the include, and the include does not see them.
+class Before
+  include Has(Array(Late))
+  extend Has({Late, Pair})
+
+  class Late
+  end
+
+  alias Pair = Int32
+end
+
+class Tree
+  class Node
+  end
+
+  enum Kind
+    Leaf
+  end
+end
+
+class Oak < Tree
+  extend Has(Hash(Kind, Node))
+  include Has(Array(Node) | Row)
+end
+
+module Lent
+  class Row
+  end
+end
+
+class Lender
+  include Lent
+  include Has(Array(Row?))
+  extend Has(Array(Row))
+end
+
+class Box(T)
+  def held : String
+    "#{T}"
+  end
+end
+
+# A name is the type it was at the class, though a nearer one of the name is declared further down.
+class Shelf
+  class Low < Box(Array(Late))
+  end
+
+  class Side
+    include Has({Late, Int32})
+    extend Has(Late)
+  end
+
+  class Late
+  end
+end
+
+# A class of its own is no part of what its superclass names, whatever the argument is.
+class Crate(T) < Box({Late, T})
+  class Late
+  end
+end
+
+class Drawer(T) < Box(Late?)
+end
+
+class Drawer(T)
+  class Late
+  end
+end
+
+class Case(T) < Box(Late)
+  class Late
+  end
+end
+
+# A module's own types are there behind its include.
+module One(T)
+  class Late
+  end
+
+  def one : String
+    "one #{T}"
+  end
+end
+
+module Other(T)
+  class Late
+  end
+
+  def other : String
+    "other #{T}"
+  end
+end
+
+class Taker
+  include One(Late)
+  include Other({Late, Int8})
+end
+
+# Written again it is the same module, but another where a name in it is by then another type.
+class Again
+  include One(Late?)
+  include One(Late?)
+end
+
+# The type of a class variable is read once everything is declared.
+class Early
+  @@one : Array(Coming)? = nil
+  @@two : {Coming, Int32}? = nil
+
+  class Coming
+  end
+
+  def self.types : String
+    "#{typeof(@@one)} #{typeof(@@two)}"
+  end
+end
+
+puts Table.told, Table.new.told, Table::Low.told, Table::Low.new.told
+puts Kept(Int32).told, Kept(Int32).new.told, Two(Int8, Int16).told
+puts Before.told, Before.new.told
+puts Oak.told, Oak.new.told
+puts Lender.told, Lender.new.told
+puts Shelf::Low.new.held, Shelf::Side.new.told, Shelf::Side.told
+puts Crate(Int32).new.held, Drawer(Int32).new.held, Case(Int32).new.held
+puts Taker.new.one, Taker.new.other, Again.new.one
+puts Early.types

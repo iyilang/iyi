@@ -261,6 +261,8 @@ pub enum XOp
   FrameMul
   # tied: dst <- the bytes of dst the other way round, size 32 (the high half clear) or 64
   Bswap
+  # dst <- zero, all 128 bits (xorps): the flags are kept
+  ClearF
 end
 
 pub def packed_plain : Int64
@@ -367,7 +369,7 @@ pub def amd64_typed_fpr_value?(inst : MInst) : Bool
   op = amd64_op(inst.opcode)
   return true if op == XOp::Load || op == XOp::LoadFrame || op == XOp::LoadIdx || op == XOp::LoadSym || op == XOp::LoadTpOff
   op == XOp::FAdd || op == XOp::FSub || op == XOp::FMul || op == XOp::FDiv || op == XOp::FSqrt || op == XOp::CvtI2F || op == XOp::CvtF2F ||
-    op == XOp::Packed || op == XOp::PackedShift || op == XOp::PackedShuffle
+    op == XOp::Packed || op == XOp::PackedShift || op == XOp::PackedShuffle || op == XOp::ClearF
 end
 
 # Inverts a conditional branch in place: a condition code's inverse is the code with its low bit flipped.
@@ -446,4 +448,10 @@ pub def amd64_reads_frame?(inst : MInst, v : Int32) : Bool
   return false unless last.kind == OperandKind::Virtual && last.reg == v
   return inst.uses.size == 2 && !(inst.uses[0].kind == OperandKind::Virtual && inst.uses[0].reg == v) if register_alu_digit(op) >= 0
   inst.uses.size == 1 && (op == XOp::CmpImm || frame_alu_digit(op) >= 0)
+end
+
+# Whether the instruction has its operand in memory and only reads it there.
+pub def amd64_leaves_slots?(inst : MInst) : Bool
+  op = amd64_op(inst.opcode)
+  op == XOp::OpMem || op == XOp::OpMemIdx || op == XOp::FrameAlu || op == XOp::FrameMul
 end

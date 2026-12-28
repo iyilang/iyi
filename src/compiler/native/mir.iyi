@@ -171,6 +171,7 @@ pub enum MOp
   Rev          # dst <- the bytes of uses[0] the other way round; size 32 (the high half clear) or 64
   TprelOffset  # dst <- sym's local-exec offset from the thread pointer (movz lsl 16, movk; ELF)
   LoadGotTprel # dst <- sym's initial-exec offset from the thread pointer, out of its GOT entry (adrp, ldr; ELF)
+  FMovImm      # fpr <- the number an fmov's 8 bits say, imm (see float_immediate), or zero for -1; size 32 or 64
 end
 
 pub struct Operand
@@ -196,6 +197,9 @@ pub class AsmBody
   getter macho : Bool
   getter texts : Array(String)
   getter bits : Array(Int32)
+  # Whether it does no more than write its outputs and the registers it names: it has no side effect and leaves memory alone. The
+  # allocator then takes it for an instruction like any other, and for a call where it does more.
+  property quiet : Bool = false
 
   def initialize(@template : String, @outputs : Int32, @inputs : Int32, @syms : Hash(String, Int32), @macho : Bool, @texts : Array(String), @bits : Array(Int32))
   end

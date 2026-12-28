@@ -142,7 +142,7 @@ def passes(k : Int32) : Nil
     end
     v = "s"
   end
-  puts typeof(v), typeof(w), typeof(z), z
+  puts typeof(w), typeof(z), z
 end
 
 def given_there(k : Int32) : Nil

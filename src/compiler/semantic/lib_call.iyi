@@ -1,14 +1,15 @@
 module compiler/semantic/lib_call
 
-import compiler/syntax/ast::{ASTNode, NumberLiteral, Out}
-import compiler/semantic/top_level::{EnumType, LibFun, LibType, ModuleType, NilType, NonGenericClassType, SemanticProgram, Type, TypeDefType, VoidType}
-import compiler/types/types::{PointerInstanceType, ProcInstanceType}
+import compiler/syntax/ast::{ASTNode, Call, NumberLiteral, Out}
+import compiler/semantic/top_level::{ClassType, EnumType, LibFun, LibType, ModuleType, NilType, NonGenericClassType, SemanticProgram, Type, TypeDefType, UnionType, VoidType}
+import compiler/types/types::{GenericInstanceType, PointerInstanceType, ProcInstanceType, VirtualType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/type_system::{TypeSystem}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/lib_checks::{LibChecks}
 import compiler/semantic/match::{CallSignature}
 import compiler/semantic/call::{CallRecalculation, CallTarget}
+import compiler/semantic/type_node_host::{TypeNodeHost}
 
 # One argument of a call on a lib, as the call writes it: the node (an `out` argument
 # is the Out node), its type when it has one, and the parameter name when it is a
@@ -33,9 +34,9 @@ end
 # arguments). `literal_index` and `literal_type` say which number literal arguments
 # take which numeric type (the hosted rewrite of the literal's value). `out_index` and
 # `out_type` say which `out` arguments are pointers and the pointee type each takes.
-# `to_unsafe_index` and `to_unsafe_target` say which arguments the hosted pass
-# replaces with a call to their `to_unsafe` method: the target is that call's lookup,
-# and the caller builds the call on the argument node.
+# `to_unsafe_index` and `to_unsafe_call` say which arguments the hosted pass
+# replaces with a call to their `to_unsafe` method: the call, where the check had to
+# type it, or nil, and the caller builds the call on the argument node.
 pub class LibCallTarget
   getter lib_fun : LibFun?
   getter result_type : Type?
@@ -46,26 +47,37 @@ pub class LibCallTarget
   getter out_index : Array(Int32)
   getter out_type : Array(Type)
   getter to_unsafe_index : Array(Int32)
-  getter to_unsafe_target : Array(CallTarget)
+  getter to_unsafe_call : Array(ASTNode?)
   # Whether an argument has no type: hosted lib.cr 14-19 (`unless obj_and_args_types_set?`) then gives the call the
   # fun's declared type and checks nothing more. Only a narrowed-out branch keeps such a call (see record_lib_call).
   property untyped_args : Bool = false
   # The argument the refusal is about; the call itself when nil.
   property refused_at : ASTNode? = nil
 
-  def initialize(@lib_fun : LibFun?, @result_type : Type?, @error : String?, @arg_nodes : Array(ASTNode), @literal_index : Array(Int32), @literal_type : Array(Type), @out_index : Array(Int32), @out_type : Array(Type), @to_unsafe_index : Array(Int32), @to_unsafe_target : Array(CallTarget))
+  def initialize(@lib_fun : LibFun?, @result_type : Type?, @error : String?, @arg_nodes : Array(ASTNode), @literal_index : Array(Int32), @literal_type : Array(Type), @out_index : Array(Int32), @out_type : Array(Type), @to_unsafe_index : Array(Int32), @to_unsafe_call : Array(ASTNode?))
   end
 
   def self.failed(message : String, at : ASTNode? = nil) : LibCallTarget
-    target = LibCallTarget.new(nil, nil, message, [] of ASTNode, [] of Int32, [] of Type, [] of Int32, [] of Type, [] of Int32, [] of CallTarget)
+    target = LibCallTarget.new(nil, nil, message, [] of ASTNode, [] of Int32, [] of Type, [] of Int32, [] of Type, [] of Int32, [] of ASTNode?)
     target.refused_at = at
     target
   end
 
   def self.untyped_arguments(lib_fun : LibFun, result_type : Type) : LibCallTarget
-    target = LibCallTarget.new(lib_fun, result_type, nil, [] of ASTNode, [] of Int32, [] of Type, [] of Int32, [] of Type, [] of Int32, [] of CallTarget)
+    target = LibCallTarget.new(lib_fun, result_type, nil, [] of ASTNode, [] of Int32, [] of Type, [] of Int32, [] of Type, [] of Int32, [] of ASTNode?)
     target.untyped_args = true
     target
+  end
+end
+
+# What an argument's `to_unsafe` answers: its type, and the typed call where typing it was what told (*call*). Without a
+# type, *error* says why.
+class UnsafeAnswer
+  getter type : Type?
+  getter call : ASTNode?
+  getter error : String?
+
+  def initialize(@type : Type?, @call : ASTNode?, @error : String? = nil)
   end
 end
 
@@ -79,10 +91,9 @@ end
 # The primitive types are the prelude's classes, matched by name against the program's
 # types (the port models Int32 and the others as classes, not as IntegerType).
 #
-# Not ported, and refused with a `not ported:` message: a to_unsafe
-# method with no declared return type, and a variadic argument whose type is a proc or
-# a C struct. The program's C-call flag (hosted iyi_calls_c), which the threads runtime
-# reads, is set by the caller (MainVisitor#note_c_call).
+# The visitor (*host*) types the `to_unsafe` of an argument whose lookup alone does not tell what it answers: one that
+# declares no type, or stands in a union, a class with subclasses or a generic class. The program's C-call flag (hosted
+# iyi_calls_c), which the threads runtime reads, is set by the caller (MainVisitor#note_c_call).
 pub class LibCall
   INTEGER_NAMES = ["Int8", "UInt8", "Int16", "UInt16", "Int32", "UInt32", "Int64", "UInt64", "Int128", "UInt128"]
 
@@ -90,12 +101,12 @@ pub class LibCall
 
   SCALAR_NAMES = ["Char", "Bool"]
 
-  def self.recalculate(target_lib : LibType, prog : SemanticProgram, ts : TypeSystem, name : String, args : Array(LibCallArgument)) : LibCallTarget
+  def self.recalculate(target_lib : LibType, prog : SemanticProgram, ts : TypeSystem, name : String, args : Array(LibCallArgument), host : TypeNodeHost? = nil) : LibCallTarget
     found = target_lib.lookup_fun(name)
     if found.nil?
       return LibCallTarget.failed("undefined fun '#{name}' for #{target_lib.to_s}")
     end
-    target = LibCall.recalculate_fun(found.as(LibFun), "#{target_lib.full_name}##{name}", prog, ts, args)
+    target = LibCall.recalculate_fun(found.as(LibFun), "#{target_lib.full_name}##{name}", prog, ts, args, host: host)
     if target.error.nil? && !target.untyped_args
       target_lib.used = true
       found.as(LibFun).used = true
@@ -107,7 +118,7 @@ pub class LibCall
   # program declares at its top level, which a call names with no receiver.
   # The arguments of a program's own `fun` (*own*) are a def's, which the caller matches (MainVisitor#own_fun_matches?):
   # no conversion of C's is made for them.
-  def self.recalculate_fun(lib_fun : LibFun, owner : String, prog : SemanticProgram, ts : TypeSystem, args : Array(LibCallArgument), own : Bool = false) : LibCallTarget
+  def self.recalculate_fun(lib_fun : LibFun, owner : String, prog : SemanticProgram, ts : TypeSystem, args : Array(LibCallArgument), own : Bool = false, host : TypeNodeHost? = nil) : LibCallTarget
     positional = [] of LibCallArgument
     named = [] of LibCallArgument
     args.each do |arg|
@@ -221,7 +232,7 @@ pub class LibCall
     literal_index = [] of Int32
     literal_type = [] of Type
     to_unsafe_index = [] of Int32
-    to_unsafe_target = [] of CallTarget
+    to_unsafe_call = [] of ASTNode?
     check_error : String? = nil
     i = 0
     while i < ordered.size
@@ -234,9 +245,9 @@ pub class LibCall
             literal_type << LibCall.unalias(lib_fun.arg_types[i])
           end
         elsif i < lib_fun.args.size
-          check_error = LibCall.check_fixed(prog, owner, lib_fun, i, arg.node, actual, ts, literal_index, literal_type, to_unsafe_index, to_unsafe_target)
+          check_error = LibCall.check_fixed(prog, owner, lib_fun, i, arg.node, actual, ts, host, literal_index, literal_type, to_unsafe_index, to_unsafe_call)
         else
-          check_error = LibCall.check_variadic(prog, owner, i, actual, ts, to_unsafe_index, to_unsafe_target)
+          check_error = LibCall.check_variadic(owner, i, arg.node, actual, ts, host, to_unsafe_index, to_unsafe_call)
         end
         return LibCallTarget.failed(check_error.as(String), arg.node) if check_error
       end
@@ -247,7 +258,7 @@ pub class LibCall
     ordered.each do |arg|
       nodes << arg.node
     end
-    LibCallTarget.new(lib_fun, result_type, nil, nodes, literal_index, literal_type, out_index, out_type, to_unsafe_index, to_unsafe_target)
+    LibCallTarget.new(lib_fun, result_type, nil, nodes, literal_index, literal_type, out_index, out_type, to_unsafe_index, to_unsafe_call)
   end
 
   # The position of the parameter named *name*, or -1.
@@ -311,31 +322,41 @@ pub class LibCall
     false
   end
 
-  # The `to_<kind>!` call hosted's Conversions.numeric_argument makes to convert a number to the numeric type *expected*
-  # (the kind is `i16`, `u8`, `f64`, ...): whether *actual* defines it. Nil when *expected* is no number.
-  def self.numeric_conversion?(prog : SemanticProgram, actual : Type, expected : Type) : Bool?
-    unaliased = LibCall.unalias(expected)
-    kind = nil
-    if LibCall.primitive_in?(prog, unaliased, INTEGER_NAMES) || LibCall.primitive_in?(prog, unaliased, FLOAT_NAMES)
-      name = unaliased.full_name
-      kind = name.starts_with?("Float") ? "f" + name[5, name.size - 5] : (name.starts_with?("UInt") ? "u" + name[4, name.size - 4] : "i" + name[3, name.size - 3])
-    end
-    return nil if kind.nil?
-    actual.is_a?(ModuleType) && MethodLookup.defines?(actual.as(ModuleType), "to_#{kind}!")
+  # Whether a value of *type* has a `to_unsafe`: of a union each member, of a class with subclasses the class, or where it is
+  # abstract each class below it.
+  def self.answers_to_unsafe?(type : Type) : Bool
+    return type.union_types.all? { |member| answers_to_unsafe?(member) } if type.is_a?(UnionType)
+    type = type.base_type if type.is_a?(VirtualType)
+    type = type.generic_type if type.is_a?(GenericInstanceType)
+    return false unless type.is_a?(ModuleType)
+    return true if MethodLookup.defines?(type, "to_unsafe")
+    type.is_a?(ClassType) && type.abstract? && !type.subclasses.empty? && type.subclasses.all? { |below| answers_to_unsafe?(below) }
   end
 
-  # The to_unsafe call of an argument's type, as the hosted pass looks it up: nil when
-  # the type has no to_unsafe method, else the lookup of `to_unsafe()` on the type.
-  def self.to_unsafe_target(actual : Type, ts : TypeSystem) : CallTarget?
-    return nil if !(actual.is_a?(ModuleType) && MethodLookup.defines?(actual.as(ModuleType), "to_unsafe"))
-    CallRecalculation.recalculate_signature(actual, ts, CallSignature.new("to_unsafe", [] of Type, nil, false), false)
+  # What the `to_unsafe` of the argument *node* answers, nil when its type *actual* has none (hosted
+  # Conversions.try_to_unsafe, which types the call; a lookup that finds a declared answer tells the same).
+  def self.unsafe_answer(node : ASTNode, actual : Type, ts : TypeSystem, host : TypeNodeHost?) : UnsafeAnswer?
+    return nil unless answers_to_unsafe?(actual)
+    if host
+      # Its body tells more than the type it declares: `: UInt8* | Nil` may answer a pointer alone.
+      call = Call.new(node.clone, "to_unsafe").at(node)
+      call.accept(host)
+      return UnsafeAnswer.new(host.child_type(call), call)
+    end
+    if actual.is_a?(ModuleType)
+      lookup = CallRecalculation.recalculate_signature(actual, ts, CallSignature.new("to_unsafe", [] of Type, nil, false), false)
+      if lookup.error.nil? && (declared = lookup.declared_return)
+        return UnsafeAnswer.new(declared, nil)
+      end
+    end
+    UnsafeAnswer.new(nil, nil, "the to_unsafe of #{actual.to_s} is not typed here")
   end
 
   # The argument of a fixed parameter: the error line, or nil when it checks. A number
   # literal to a numeric parameter is recorded in *literal_index* and *literal_type*; an
   # argument converted by its to_unsafe method is recorded in *to_unsafe_index* and
-  # *to_unsafe_target*.
-  def self.check_fixed(prog : SemanticProgram, owner : String, lib_fun : LibFun, index : Int32, node : ASTNode, actual : Type, ts : TypeSystem, literal_index : Array(Int32), literal_type : Array(Type), to_unsafe_index : Array(Int32), to_unsafe_target : Array(CallTarget)) : String?
+  # *to_unsafe_call*.
+  def self.check_fixed(prog : SemanticProgram, owner : String, lib_fun : LibFun, index : Int32, node : ASTNode, actual : Type, ts : TypeSystem, host : TypeNodeHost?, literal_index : Array(Int32), literal_type : Array(Type), to_unsafe_index : Array(Int32), to_unsafe_call : Array(ASTNode?)) : String?
     expected = lib_fun.arg_types[index]
     if actual == expected || LibCall.implicitly_converted(actual, expected)
       return nil
@@ -350,21 +371,18 @@ pub class LibCall
       end
     end
     arg_name = LibCall.lib_arg_name(lib_fun, index)
-    target = LibCall.to_unsafe_target(actual, ts)
-    if target.nil?
+    answer = LibCall.unsafe_answer(node, actual, ts, host)
+    if answer.nil?
       if expected.is_a?(ProcInstanceType) && actual.is_a?(ProcInstanceType) && LibCall.same_types(expected.as(ProcInstanceType).arg_types, actual.as(ProcInstanceType).arg_types)
         return "argument #{arg_name} of '#{owner}' must be a Proc returning #{expected.as(ProcInstanceType).return_type.to_s}, not #{actual.as(ProcInstanceType).return_type.to_s}"
       end
       return "argument #{arg_name} of '#{owner}' must be #{expected.to_s}, not #{actual.to_s}"
     end
-    converted = target.as(CallTarget)
-    return "not ported: to_unsafe lookup: #{converted.error.to_s}" if converted.error
-    implicit = converted.declared_return
-    return "not ported: to_unsafe without a declared return type" if implicit.nil?
-    returned = implicit.as(Type)
+    returned = answer.type
+    return answer.error || "tried to convert #{actual.to_s} to #{expected.to_s} invoking to_unsafe, but can't deduce its type" if returned.nil?
     if returned == expected || LibCall.implicitly_converted(returned, expected)
       to_unsafe_index << index
-      to_unsafe_target << converted
+      to_unsafe_call << answer.call
       return nil
     end
     "argument #{arg_name} of '#{owner}' must be #{expected.to_s}, not #{actual.to_s} (nor #{returned.to_s} returned by '#{actual.to_s}#to_unsafe')"
@@ -372,23 +390,20 @@ pub class LibCall
 
   # A variadic argument: the error line, or nil when it passes unconverted or is
   # converted by its to_unsafe method, which is recorded as for a fixed parameter.
-  def self.check_variadic(prog : SemanticProgram, owner : String, index : Int32, actual : Type, ts : TypeSystem, to_unsafe_index : Array(Int32), to_unsafe_target : Array(CallTarget)) : String?
+  def self.check_variadic(owner : String, index : Int32, node : ASTNode, actual : Type, ts : TypeSystem, host : TypeNodeHost?, to_unsafe_index : Array(Int32), to_unsafe_call : Array(ASTNode?)) : String?
     return nil if actual.is_a?(NilType)
     return nil if LibChecks.allowed?(actual)
-    target = LibCall.to_unsafe_target(actual, ts)
-    if target.nil?
+    answer = LibCall.unsafe_answer(node, actual, ts, host)
+    if answer.nil?
       return "argument #" + (index + 1).to_s + " of '" + owner + "' is not a primitive type and no " + actual.to_s + "#to_unsafe method found"
     end
-    converted = target.as(CallTarget)
-    return "not ported: to_unsafe lookup: #{converted.error.to_s}" if converted.error
-    implicit = converted.declared_return
-    return "not ported: to_unsafe without a declared return type" if implicit.nil?
-    returned = implicit.as(Type)
+    returned = answer.type
+    return answer.error || "tried to convert #{actual.to_s} invoking to_unsafe, but can't deduce its type" if returned.nil?
     unless LibChecks.allowed?(returned)
       return "converted #{actual.to_s} invoking to_unsafe, but #{returned.to_s} is not a primitive type"
     end
     to_unsafe_index << index
-    to_unsafe_target << converted
+    to_unsafe_call << answer.call
     nil
   end
 end

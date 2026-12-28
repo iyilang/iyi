@@ -28,6 +28,8 @@ code_flow() { "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FU
 rule_flow() { "$PY" bench/native_code_flow.py "$WORK/rule" "$1" "$2" none 1 "$FUNCTIONS" --kind rule --known "$KNOWN/rule.txt" --passes "$3" --jobs 2; }
 # Walks over arrays: what the rules of loops ask, and what lies in the arrays after them (bench/lib/native_loop_flow.py).
 loop_flow() { "$PY" bench/native_code_flow.py "$WORK/loop" "$1" "$2" none 1 "$LOOPS" --kind loop --known "$KNOWN/loop.txt" --passes "$3" --jobs 2; }
+# What doubles and floats go through, bit for bit (bench/lib/native_float_flow.py).
+float_flow() { "$PY" bench/native_code_flow.py "$WORK/float" "$1" "$2" none 1 "$LOOPS" --kind float --known "$KNOWN/float.txt" --passes "$3" --jobs 2; }
 # The second check is written for Python 3.12, which every Linux host of the gates has.
 runs_code() { [ "$HOST_OS" = linux ] && [ "$HOST_ARCH" = x86_64 ]; }
 
@@ -47,6 +49,7 @@ if runs_code; then
     code_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "machine code differs (passes: ${passes:-none})"
     rule_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the rules' code differs (passes: ${passes:-none})"
     loop_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the loops' code differs (passes: ${passes:-none})"
+    float_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the floats' code differs (passes: ${passes:-none})"
   done
 else
   host_limited 'the machine code is x86_64 Linux code'
@@ -108,6 +111,42 @@ if runs_code; then
     '      offset = offset + sum[1] # index-sum' \
     '      offset = offset - sum[1] # index-sum' \
     -- changes_a_function native_cg loop || fail "the loops' code does not see an index"
+  prove_mutation 'optimizer: a negative divisor turns no sign' src/compiler/ir/opt/simplify.iyi \
+    '    inverse = (bits & (1_i64 << (inst.type.float32? ? 31 : 63))) | ((top - 1_i64 - exponent) << fraction)' \
+    '    inverse = (top - 1_i64 - exponent) << fraction' \
+    -- changes_a_function ir_opt float || fail "the floats' code does not see a quotient"
+  prove_mutation 'encoder: a register is cleared though the instruction behind reads it' src/compiler/native/amd64/encode_fn.iyi \
+    '    put(sse(0, 0x57, false, d, d)) unless d == source # partial-write-cleared' \
+    '    put(sse(0, 0x57, false, d, d)) # partial-write-cleared' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a register"
+  prove_mutation 'selector: one test of an and goes where all of them go' src/compiler/native/amd64/isel.iyi \
+    'any, any ? t_dest : f_dest) } # tests-way' 'any, t_dest) } # tests-way' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a way"
+  prove_mutation 'selector: a number is equal to one that is none' src/compiler/native/amd64/isel.iyi \
+    '      branch_if(cc_p, target) # tests-unordered' '      # tests-unordered' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a NaN"
+  prove_mutation 'selector: an equality is asked in the middle of an or' src/compiler/native/amd64/isel.iyi \
+    'test.aux_int == (op == Op::Or ? 13_i64 : 1_i64)) # tests-equality' 'true) # tests-equality' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see an equality"
+  prove_mutation 'selector: a test that does not hold is one that does' src/compiler/native/amd64/isel.iyi \
+    'holds ? cc : cc_invert(cc), target) # tests-inverse' 'cc, target) # tests-inverse' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see an opposite"
+  prove_mutation 'peephole: a float met with itself is met with what its register held before' src/compiler/native/amd64/peephole.iyi \
+    '(lop == XOp::LoadFrame && user.size < load.size)) && user.uses.size == 2 && user.uses[1].reg == r && user.uses[0].reg != r' \
+    '(lop == XOp::LoadFrame && user.size < load.size)) && user.uses.size == 2 && user.uses[1].reg == r' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see an operand"
+  prove_mutation 'selector: a field of a global is read at its first' src/compiler/native/amd64/isel.iyi \
+    'load_leaf_sym(place[0], place[1] + l[0], l[1]' 'load_leaf_sym(place[0], l[0], l[1]' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a global's field"
+  prove_mutation 'selector: a field of a global is written at its first' src/compiler/native/amd64/isel.iyi \
+    'direct[0], direct[1] + flat[k][0], lt)' 'direct[0], flat[k][0], lt)' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a global's field written"
+  prove_mutation 'selector: what an asm statement writes over is not said' src/compiler/native/amd64/isel.iyi \
+    '    clobbered.each { |d| defs << d }' '    nil' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a statement's registers"
+  prove_mutation 'selector: a magnitude has its sign' src/compiler/native/amd64/isel.iyi \
+    'sign ? 6_i64 : 2_i64' '6_i64' \
+    -- changes_a_function native_cg float || fail "the floats' code does not see a sign"
 else
   host_limited 'the proofs of the machine code check need Linux x86_64'
 fi

@@ -1,0 +1,11 @@
+; iyi-ir 1
+source_filename = "pool-wasm_keep"
+target triple = "wasm32-unknown-wasi"
+target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+define external double @line(double %x) {
+entry:
+  %a = fmul double 0x3fb999999999999a, %x
+  %b = fadd double %a, 0x3fb999999999999a
+  %c = fsub double 0x4008000000000000, %b
+  ret double %c
+}

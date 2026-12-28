@@ -385,8 +385,8 @@ prove_mutation "a given positional argument is replaced by its default" "$DEFAUL
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a lib fun's owner is written with a dot, not a hash" "$LIB_FILE" \
-  '    target = LibCall.recalculate_fun(found.as(LibFun), "#{target_lib.full_name}##{name}", prog, ts, args)' \
-  '    target = LibCall.recalculate_fun(found.as(LibFun), "#{target_lib.full_name}.#{name}", prog, ts, args)' \
+  '    target = LibCall.recalculate_fun(found.as(LibFun), "#{target_lib.full_name}##{name}", prog, ts, args, host: host)' \
+  '    target = LibCall.recalculate_fun(found.as(LibFun), "#{target_lib.full_name}.#{name}", prog, ts, args, host: host)' \
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

@@ -1933,6 +1933,7 @@ pub def declare_guessed_instance_vars(program : SemanticProgram) : Nil
           program.current_imports = imports
         end
         program.check_written_arguments(pi.restriction, pi.owner)
+        program.refuse_written_sizes(pi.restriction)
       end
     end
     program.current_imports = saved_imports

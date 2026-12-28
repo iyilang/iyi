@@ -6,13 +6,41 @@
 
 - **A build without a flag optimizes.** The self-hosted compiler now runs
   the cheap passes there too: locals leave memory, constants fold, and what
-  nothing reads goes. Over 48 programs that is 24% fewer instructions on
-  x86-64, 20% fewer cycles on an M2, and executables 8% smaller. The passes
+  nothing reads goes. Over 48 programs that is 26% fewer instructions on
+  x86-64, 18% fewer cycles on an M2, and executables 8% smaller. The passes
   run on the threads that make the machine code, and a function whose code
   the last build left is not optimized again, so a build after an edit
   executes no more instructions than before. `-O 0` builds without a pass,
   and so do `--debug` alone, which keeps every variable readable, and a
   build for wasm32 (@jwaldrip).
+- **What a turn writes to a variable of the loop's condition is there behind
+  the loop, in the self-hosted compiler.** `while i < 2 && (x = Shape.new);
+  x = Square.new; i += 1; end; puts x.sides if x` called the method of
+  `Shape`, and a `Float64` written where the condition writes an `Int32`
+  was read as another number or crashed. The part behind the `&&` does not
+  run as the loop ends, so `x` holds what the last turn left.
+- **A loop that turns integers into floats is up to six times as fast on
+  x86-64.** `cvtsi2sd`, `sqrtsd` and the conversions between `Float32` and
+  `Float64` write a part of their register, and each waited for what the turn
+  before had left in it, often a division. The self-hosted compiler clears the
+  register ahead, as LLVM does. iyi-metric's Spectralnorm takes 0.39 s where it
+  took 2.50 s, with the next change (`--release`).
+- **A division by a power of two is a multiplication.** `x / 2.0` becomes
+  `x * 0.5` in self-hosted `--release` builds, bit for bit the same, wherever
+  the divisor and its reciprocal are normal numbers.
+- **A branch on floats is one branch.** On AArch64 a compare of floats was
+  made a number and that number tested; on x86-64 this was so for `==` and
+  `!=`, and on both for two tests joined with `||` or `&&`, as in the check
+  ahead of `to_i`. The compares are now branched on themselves.
+- **A float constant is read from memory where it is used** in `--release`
+  builds, instead of being built in a general register at every use, and on
+  x86-64 a float kept in the frame is an operand of its operation.
+- **Rounding a float down leaves the others in their registers.** On x86-64
+  `floor` and `ceil` are an asm statement, and the self-hosted compiler took
+  any for a call: every float that lived over one was kept in memory. One with
+  no effect but its output is now an instruction like another. iyi-metric's
+  Noise takes 0.15 s where it took 0.23 s, with the changes above
+  (`--release`; 0.14 s with 0.22.0).
 - **An interpolation copies each piece into its string once.** `"a#{b}c"`
   made a new string for every piece it appended, and `String::Builder#<<`
   wrote an integer through a string of its own. A loop of interpolations
@@ -45,6 +73,10 @@
   now refuses both as it does without the union, and names the member it is
   about: ask which it is first (`is_a?`), and give each a block of its own.
   The hosted compiler builds them.
+- **A `defer` reads its variable beside a block that has one of the same
+  name.** `v = true; defer puts v; [{2, 3}].each { |(b, v)| puts b }` was
+  refused by the self-hosted compiler: the cleanup's `v` was given the type
+  of the block's.
 - **A variable a proc closes over and a loop widens is no longer refused.**
   `2.times { x = [y]; p = -> { x = [2.5]; nil }; puts x; y = "s" }` ended in
   "not ported: variable 'x' is captured by a proc literal": the type `x` had
@@ -451,6 +483,12 @@
   there: `while (job = jobs.receive).is_a?(Int32); sums.lock { |l| l << job
   }; end` builds. So does a literal called where it is written,
   `-> { line.size }.call`.
+- **What a turn of a `while` leaves in a variable is there in the next turn
+  and behind the loop, in the self-hosted compiler.** A variable first
+  assigned inside the loop was read there without the type an earlier turn or
+  a `next` gave it, and the program printed a wrong value or died. It prints
+  the value now, and `typeof` names its type. A program that calls a method
+  such a value lacks is refused. The hosted compiler still reads it wrongly.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler
@@ -745,6 +783,39 @@
   compiler).** With `include Has(Int32)` and `include Has(String)`, a def of
   `Has(T)` that took an `Int32` read `T` as `String`: `y.is_a?(T)`,
   `sizeof(T)` and `typeof([] of T)` were of the wrong type.
+- **What a class extends is read at the arguments of that class (self-hosted
+  compiler).** With `class Base(T)`, `extend Maker(T)` in it and
+  `class Down(T) < Base(Array(T))`, `Down(Int32).take([1])` read `Maker`'s `T`
+  as `Int32`. An `extend` written a second time counted as another one, and
+  what a generic module extends was not found.
+- **A local may hold the class object of a generic class, then of one below
+  it (self-hosted compiler).** `kind = Box(Int32)`, then `kind = Wide(Int32)`,
+  was refused, and so was a class method that reads `T` called on it.
+- **`responds_to?` tells which class methods one of several class objects has
+  (self-hosted compiler).** With `kind = few ? Low : Up`, `kind.responds_to?(:put)`
+  was false for a `def self.put` in `Up`, and the `if` took the other branch.
+- **One of several class objects of a generic hierarchy makes its objects
+  (self-hosted compiler).** `kind = few ? Low(Int32) : Up(Int32)`, then
+  `kind.new(4)` or a class method that takes a `T`, was refused, and so was
+  `Low(Int32)` given to a variable written `Up(Int32).class`.
+- **A name in the arguments of an `include`, an `extend` or a superclass is
+  the type it names in that place (self-hosted compiler).** In a class with a
+  `Row` of its own, `include Has(Array(Row))` and `extend Has(Row)` took the
+  `Row` outside the class if there was one, and were refused if not. A `Row`
+  declared further down in the class around it no longer takes the name either.
+- **`@@rows : Array(Row)? = nil` may stand above `class Row` (self-hosted
+  compiler).** It was "undefined constant Row".
+- **Class methods of a generic module can be called by its bare name, and can
+  call `super` (self-hosted compiler).** `Lifted.who` for a `module Lifted(T)`
+  and `super` in its `def self.who` were "not ported".
+- **A class method of a generic class or module can call its macros
+  (self-hosted compiler).** In `class A(T)`, `def self.name; tag; end` with
+  `macro tag` beside it was "undefined local variable or method 'tag' for
+  A(Int32).class".
+- **`super` in a def of a module a class extends goes on to the next one
+  (self-hosted compiler).** With `extend Base` and `extend Loud`, `super` in
+  `Loud`'s `who` was refused as "not ported", and in a module that extends
+  another too.
 - **What an exported type includes is kept in its module's artifact
   (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
   in a body of the module was false for a class that includes `Worded`, and a
@@ -769,6 +840,78 @@
   (self-hosted compiler).** With `defer once { ... }` before
   `kept { x = 1 }`, a later `once { x = "s" }` set the method's `x`, and
   `puts x.inspect` printed `"s"` for a local nothing had set.
+- **A `lib` may bind more of LLVM's intrinsics (self-hosted compiler).** The
+  larger and smaller of two integers, saturating sums, the operations that
+  tell whether they overflowed (`: {Int32, Bool}`), `abs`, `bitreverse`,
+  `powi`, `fmuladd`, `minimum`, `maximum` and the bit intrinsics of 128 bits
+  were refused. `sin`, `exp`, `pow` and their like are calls into libm, as
+  before: such a lib says `@[Link("m")]`.
+- **Any object with a `to_unsafe` may be given to C (self-hosted
+  compiler).** An array, an object of a generic class, one of several
+  classes, and one whose `to_unsafe` declares no type were refused as
+  arguments of a `fun`, and every object was as the value of a C struct's
+  field: `stream.next_in = text` stores the text's address. As before, a
+  struct's field does not keep the object alive: hold it for as long as C
+  reads it.
+- **`UInt8[sizeof(Point)]` builds with the self-hosted compiler.** A type
+  argument may be the `sizeof`, `alignof` or `instance_sizeof` of any type
+  whose size is known, where only a number's or a pointer's was taken.
+- **`include Ints`, with `alias Ints = Source(Int32)`, builds with the
+  self-hosted compiler.** `include`, `extend` and a superclass may be an
+  alias of a generic instance, and overloads whose parameters are aliases may
+  differ in a computed size, in a splat's arguments, in `Array(Int32).class`
+  and in a generic module one class includes twice.
+- **`macro finished` may be written in an enum and in a trait** (self-hosted
+  compiler).
+- **A C struct may include a struct of another `lib`** (self-hosted
+  compiler). Its fields keep the types that lib names.
+- **A method may `yield` to one block with several scopes when no call of
+  the block is a scope's** (self-hosted compiler). Where one is, the refusal
+  says to yield the scope as a parameter.
+- **`TypeNode#superclass`, `type_vars` and `instance_vars` answer for more
+  types, and `includers` in the order written (self-hosted compiler).** A
+  superclass that is a generic instance and the variables of a module that
+  has none were refused, and the types that include `Source(Int32)` were
+  listed the last one first, or left out where they are instances of a
+  generic class: those are refused by name.
+- **The code behind a `defer` reads what the cleanup wrote (self-hosted
+  compiler).** After `defer x = ["s"]` with `x = [7]` before it, the next
+  turn of a block printed an address as a number, and a read right behind it
+  was refused. `typeof(x)` there is the type `x` has.
+- **A name an `&&` is the first to set keeps its nil (self-hosted
+  compiler).** Behind `i < 2 && ((x = y).is_a?(Int32) || i == 0)`, with `y`
+  nil, `x` was read as an Int32: `x.inspect` printed 0, or the program
+  stopped. The hosted compiler still does. Such a name is tested before it is
+  used as what is not nil, as any other: `i < 2 && (x = y)` tests it.
+- **A closure's variable may be left unassigned on a path (self-hosted
+  compiler).** With `x = 1 if k > 0`, a block or proc that reads `x`, and
+  `x ||= 2` in a loop behind it, the build was refused as "not ported".
+  So was a variable that a `defer` tests and a proc also closes over, and
+  `x = 5; return` behind a proc of such an `x`.
+- **A module with a trait that is not `pub` can be built from its artifact
+  (self-hosted compiler).** The artifact said `private trait`, which no
+  compiler reads: "can't apply visibility modifier".
+- **A task may call a def of `Proc` that calls the proc (self-hosted
+  compiler).** `def told` with `call` in it, in a reopened `struct Proc`, was
+  refused in a `spawn` as "spawn classification is not ported".
+- **A proc literal may be written to answer a module (self-hosted
+  compiler).** `->(k : Int32) : Told { k == 0 ? One.new : Two.new }` was
+  refused as "expected Proc to return Told, not (One | Two)".
+- **`new` runs the `initialize` that takes the names it is given
+  (self-hosted compiler).** With `initialize(*b)` and
+  `initialize(a : Int32, **o)`, `Open.new(a: 1)` ran the first.
+- **A module's own def and an import's of one name are both called
+  (self-hosted compiler).** With `import app/base::{f}` and a `def f` of the
+  module's own, a call only the import's `f` takes was refused.
+- **A task may hold a loop that its argument never enters (self-hosted
+  compiler).** `while x.is_a?(Int32) && i < 3` in a `spawn` of a def called
+  with a `String` was refused as "spawn classification is not ported".
+- **A pointer to a local of a class is a pointer to its hierarchy
+  (self-hosted compiler).** In a loop or a list, `pointerof(one)` with
+  `one = Shape.new` and `pointerof(two)`, where `two` may be a `Square`,
+  were one type and `x.value.sides` called the method of `Shape` for both.
+  A `Square` may now be written through such a pointer, and is what the
+  local's name gives after it: that was refused.
 
 ### Removed
 

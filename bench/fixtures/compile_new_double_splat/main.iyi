@@ -1,0 +1,53 @@
+# `new` hands a named argument on by its name, so the `initialize` that takes it is the one the call chose.
+class Open
+  getter told : String
+
+  def initialize(*b)
+    @told = "list #{b.size}"
+  end
+
+  def initialize(a : Int32, **o)
+    @told = "a #{a} #{o}"
+  end
+
+  def self.make(*b) : String
+    "list #{b.size}"
+  end
+
+  def self.make(a : Int32, **o) : String
+    "a #{a} #{o}"
+  end
+end
+
+class Wide
+  getter told : String
+
+  def initialize(x : Int32, *b)
+    @told = "more #{x} #{b.size}"
+  end
+
+  def initialize(x : Int32, y : Int32 = 5, **o)
+    @told = "pair #{x} #{y} #{o}"
+  end
+end
+
+class Held(T)
+  getter told : String
+
+  def initialize(*b : T)
+    @told = "list #{b.size}"
+  end
+
+  def initialize(a : T, **o)
+    @told = "a #{a} #{o}"
+  end
+end
+
+class Below < Open
+end
+
+puts Open.new(a: 1).told, Open.new(1).told, Open.new(1, 2).told, Open.new.told, Open.new(1, z: 3).told, Open.new(z: 3, a: 1).told
+puts Open.make(a: 1), Open.make(1), Open.make(1, 2), Open.make, Open.make(1, z: 3)
+puts Wide.new(1, y: 1).told, Wide.new(1).told, Wide.new(1, 2).told, Wide.new(1, 2, 3).told, Wide.new(1, z: 2).told
+puts Held(Int32).new(a: 1).told, Held(Int32).new(1, 2).told, Held(Int32).new(a: 1, z: "s").told
+puts Below.new(a: 1).told, Below.new(1).told

@@ -1187,7 +1187,7 @@ else
   prove_mutation "virtual receivers skip subtype groups" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if receiver.is_a?(VirtualType)' '    if false' -- lower_calls_check "^no overload matches '(Answer|Left)#code'$" lowcall_block_cached_writes src/compiler/semantic/main_visitor.iyi || status=1
   prove_mutation "super uses dynamic scope instead of lexical owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      super_ancestors(owner, parents)' '      super_ancestors(self_base, parents)' -- super_check || status=1
+    '      super_ancestors(owner, parents, holder)' '      super_ancestors(self_base, parents, holder)' -- super_check || status=1
   prove_mutation "super recursion key loses defining owner" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      key << "^" << owner.full_name' '      key = String::Builder.new(64)
       key << rec_type.full_name << "#" << target_def.name' -- super_check || status=1

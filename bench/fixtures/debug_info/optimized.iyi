@@ -65,8 +65,29 @@ def many(a : Int64, b : Int64, c : Int64, d : Int64, e : Int64, f : Int64, g : I
   both
 end
 
+# The result is made where the first argument stands, by an instruction that is two in the code of x86-64.
+@[NoInline]
+def widened(whole : Float64, part : Int64) : Float64
+  part.to_f64
+end
+
+@[NoInline]
+def raised(x : Float64) : Float64
+  x + 1.0
+end
+
+# What it was called with outlives two calls: on x86-64 in the frame, where the first sum reads it.
+@[NoInline]
+def summed(whole : Float64, part : Float64) : Float64
+  both = raised(part) + whole
+  more = raised(both) # at-summed
+  more * whole
+end
+
 shelf = Shelf.new("oak", 7)
 puts many(1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64, 8_i64, 9_i64)
 puts shelf.fits(6_i64, 2.5, true, 'K') + shelf.fits(1_i64, 1.0, false, 'A')
 puts counted(3, 5) + counted(1, 2)
 puts Tally.made
+puts widened(5.0, 4_i64)
+puts summed(5.0, 4.0)

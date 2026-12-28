@@ -1940,7 +1940,14 @@ class SpawnWitnessWalk
         return unless @untransformed
       end
       walk(loop_node.cond)
-      walk(loop_node.body) unless no_return?(loop_node.cond)
+      unless no_return?(loop_node.cond)
+        # A condition no value of this instance meets (`while x.is_a?(Int32) && m < 2` with a String): the body is not typed.
+        if cleanup_status(@visitor, loop_node.cond) == -1
+          walk_untransformed(loop_node.body)
+        else
+          walk(loop_node.body)
+        end
+      end
     elsif node.is_a?(Assign)
       assign = node.as(Assign)
       unless @visitor.type_of?(assign.value)

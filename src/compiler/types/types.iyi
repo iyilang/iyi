@@ -441,6 +441,10 @@ pub class GenericClassInstanceType < GenericInstanceType
     fresh
   end
 
+  def includes_instance?(mod : Type) : Bool
+    parents.any? { |parent| parent.object_id == mod.object_id }
+  end
+
   def initialize(program : SemanticProgram, generic_type : Type, type_vars : Hash(String, Type), type_args : Array(Type), @superclass : Type? = nil)
     super(program, generic_type, type_vars, type_args)
     @subclasses = [] of Type
@@ -827,6 +831,9 @@ end
 pub class GenericModuleInstanceMetaclassType < MetaclassType
   def initialize(program : SemanticProgram, instance_type : GenericModuleInstanceType)
     super(program, instance_type.namespace, "#{instance_type.name}:Class", instance_type)
+    # As a generic class's instance: what the generic extends is reached through the generic's metaclass.
+    parents.clear
+    parents << instance_type.generic_type.as(ModuleType).metaclass
   end
 
   def generic_instance_type : GenericModuleInstanceType
@@ -1701,12 +1708,9 @@ pub class TypeQueries
   # A Void result is Nil (hosted ProcType#instantiate).
   def self.proc_of(program : SemanticProgram, arg_types : Array(Type), return_type : Type) : ProcInstanceType
     # A simple alias is the type it stands for wherever a type is written (hosted type_lookup.cr:176), so two procs that
-    # differ only by one are one type.
+    # differ only by one are one type. The arguments' lookups have taken it off.
     ret = program.remove_alias_if_simple(return_type)
     ret = program.nil_type if ret.is_a?(VoidType)
-    if arg_types.any? { |arg| arg.is_a?(AliasType) }
-      arg_types = arg_types.map { |arg| program.remove_alias_if_simple(arg) }
-    end
     generic = program.types["Proc"].as(GenericClassType)
     key = "#{arg_types.map { |arg| cache_name(arg) }.join(", ")} -> #{cache_name(ret)}"
     if cached = generic.builtin_instances[key]?

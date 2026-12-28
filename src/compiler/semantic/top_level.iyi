@@ -11,7 +11,7 @@ import compiler/foundation/error_text::{KeptNames}
 import compiler/semantic/error_sites::{raise_at, ErrorHint, ErrorSites}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/token::{NumberKind}
-import compiler/syntax/ast::{AnnotationDef, UsingDecl}
+import compiler/syntax/ast::{AlignOf, AnnotationDef, InstanceAlignOf, InstanceSizeOf, SizeOf, UsingDecl}
 import compiler/syntax/ast::{ASTNode, Alias, And, Annotation, Arg, Assign, AssocTypeDecl, BoolLiteral, Call, CStructOrUnionDef, ClassDef, ClassVar, Def, EnumDef, Expressions, Extend, ExternalVar, FunDef, Generic, ImplDef, Include, ImportDecl, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, Metaclass, ModuleDef, ModuleHeader, Nop, Not, NumberLiteral, Or, Path, Primitive, ProcNotation, Require, Self, Splat, StringLiteral, SymbolLiteral, TraitDef, TypeDeclaration, TypeDef, TypeOf, Union, Var, Visibility, VisibilityModifier}
 import compiler/syntax/ast::{NamedArgument, Splat, Underscore, Yield, MultiAssign, Out, UninitializedVar}
 import compiler/syntax/ast::{HashLiteral, MacroVerbatim, NodeMap, OffsetOf, ProcLiteral, ProcPointer, ReadInstanceVar, RegexLiteral, Rescue}
@@ -384,6 +384,11 @@ pub abstract class Type
     [] of Type
   end
 
+  # Whether this instance of a generic class includes *mod*, an instance of a generic module, itself.
+  def includes_instance?(mod : Type) : Bool
+    false
+  end
+
   # Hosted `raw_including_types` of a module: the types that include it, in order.
   def macro_includers : Array(Type)
     [] of Type
@@ -540,6 +545,12 @@ pub abstract class Type
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
     return subtype_of?(target, walk) unless target == other
+    # The class object of a generic's instance has its generic's for a parent, which knows no arguments: Low(Int32).class is below
+    # Up(Int32).class as Low(Int32) is below Up(Int32).
+    if self.is_a?(MetaclassType) && other.is_a?(MetaclassType)
+      held = self.as(MetaclassType).instance_type
+      return true if held.generic_base && other.instance_type.generic_base && held.subtype_of?(other.instance_type)
+    end
     if self.is_a?(UnionType)
       sut = self.as(UnionType)
       i = 0
@@ -1379,7 +1390,7 @@ pub abstract class ModuleType < NamedType
   # is asked this and nothing more (hosted Call#in_macro_target asks it first, then the call's own scope, Object, the
   # program and the file's private macros).
   def lookup_scope_macro?(call : Call) : Macro | Bool | Nil
-    instance = self.is_a?(MetaclassType) ? self.as(MetaclassType).instance_type : nil
+    instance = self.is_a?(MetaclassType) ? macro_parent?(self.as(MetaclassType).instance_type) : nil
     instance.is_a?(ModuleType) ? instance.as(ModuleType).lookup_path_macro_in_scope?(call) : lookup_call_macro_in_scope?(call)
   end
 
@@ -1491,6 +1502,11 @@ pub abstract class ModuleType < NamedType
     nil
   end
 
+  # The type whose names the text of this one's body reads: itself, for a class object its class.
+  def naming_type : ModuleType
+    self
+  end
+
   # Whether *mod*, or a module it includes, is this module: including it would make a cycle (hosted ModuleType#include).
   def include_cycle?(mod : Type) : Bool
     return true if mod.object_id == object_id
@@ -1567,11 +1583,13 @@ end
 class NamedPathFinder < Visitor
   getter found : Array(Path) = [] of Path
 
-  def initialize(@names : Array(String))
+  # *names* nil finds every path that is not global.
+  def initialize(@names : Array(String)?)
   end
 
   def visit(node : Path) : Bool
-    @found << node if !node.global && node.names.size == 1 && @names.includes?(node.names[0])
+    names = @names
+    @found << node if !node.global && (names.nil? || node.names.size == 1 && names.includes?(node.names[0]))
     false
   end
 end
@@ -2313,6 +2331,8 @@ pub class ResolvedRestriction
     Param
     # a number argument
     Literal
+    # the metaclass of a generic instance, `args[0]` (`Array(Int32).class`); any other type's is Plain
+    Meta
   end
 
   getter kind : Kind
@@ -2358,6 +2378,10 @@ pub class ResolvedRestriction
     @kind == Kind::Literal
   end
 
+  def meta? : Bool
+    @kind == Kind::Meta
+  end
+
   # The type or generic, for Plain and Instance; the alias, for Cycle.
   def base : Type
     @target.as(Type)
@@ -2370,6 +2394,7 @@ pub class ResolvedRestriction
     return @args.map(&.to_s).join(" | ") if @kind == Kind::Members
     return base.full_name if @kind == Kind::Plain || @kind == Kind::Cycle
     return @node.to_s if @kind == Kind::Literal
+    return "#{@args[0].to_s}.class" if @kind == Kind::Meta
     @name
   end
 end
@@ -2488,9 +2513,12 @@ pub class RestrictionResolver
         return nil unless in_args
         value = found.as(Const).value
         unless value.is_a?(NumberLiteral)
-          raise "the constant #{path.to_s} as a generic argument of a restriction compared through an alias (hosted MathInterpreter) is not ported yet"
+          # Hosted reads it as an enum member's value (type_lookup.cr:344-377).
+          folded = MathInterpreter.new(nil, ScopePaths.new(@program, found.namespace || @program)).interpret(value)
+          raise "can't use constant #{path.to_s} (value = #{value}) as generic type argument, it must be a numeric constant" unless folded.is_a?(MathValue)
+          value = NumberLiteral.new(folded.decimal, folded.kind)
         end
-        return ResolvedRestriction.literal(value.as(NumberLiteral))
+        return ResolvedRestriction.literal(value)
       end
       if found.is_a?(AliasType)
         return ResolvedRestriction.new(ResolvedRestriction::Kind::Cycle, found, [] of ResolvedRestriction) if in_args && recursive_alias?(found.as(AliasType))
@@ -2535,6 +2563,7 @@ pub class RestrictionResolver
       if inner.plain? && inner.base.is_a?(ModuleType)
         return ResolvedRestriction.plain(inner.base.as(ModuleType).metaclass)
       end
+      return ResolvedRestriction.new(ResolvedRestriction::Kind::Meta, nil, [inner]) if inner.instance?
       raise "the metaclass restriction #{node.to_s} compared through an alias (hosted type_lookup.cr Metaclass lookup) is not ported yet"
     end
     if node.is_a?(ProcNotation)
@@ -2758,6 +2787,7 @@ pub class RestrictionResolver
     if a.literal?
       return a.node.as(NumberLiteral) == b.node.as(NumberLiteral)
     end
+    return same?(a.args[0], b.args[0]) if a.meta?
     a.name == b.name
   end
 
@@ -2818,6 +2848,7 @@ pub class RestrictionResolver
     if b.virtual
       return implements?(a, b.with_virtual(false))
     end
+    return meta_implements?(a, b) if a.meta? || b.meta?
     if a.plain?
       return a.base.subtype_of?(b.base) if b.plain?
       if b.instance?
@@ -2841,10 +2872,8 @@ pub class RestrictionResolver
       return implements?(a, b) if a.base == @program.tuple_type || a.base.full_name == "NamedTuple"
       # A ProcInstanceType holds T, a tuple of its inputs, and R, its output (types.cr:2775-2790): with as
       # many inputs, the loop below holds each input and the output to implements?, as hosted holds T and R.
-      return false if a.base == @program.proc_type && a.args.size != b.args.size
-      unless RestrictionResolver.generic_splat(a.base).nil? || a.base == @program.proc_type
-        raise "the restrictions #{a.to_s} and #{b.to_s} compared through an alias (hosted restrictions.cr GenericInstanceType#restriction_of?) are not ported yet"
-      end
+      # Any other splat holds a tuple of the arguments it takes, which is compared one by one as the loop does.
+      return false if a.args.size != b.args.size
       # GenericInstanceType#restriction_of?(GenericInstanceType) (restrictions.cr:1157-1172).
       i = 0
       while i < a.args.size
@@ -2874,6 +2903,7 @@ pub class RestrictionResolver
     end
     return implements?(a, b.with_virtual(false)) if b.virtual
     return implements?(a.with_virtual(false), b) if a.virtual
+    return meta_implements?(a, b) if a.meta? || b.meta?
     if a.plain?
       return a.base.subtype_of?(b.base) if b.plain?
       if b.instance?
@@ -2922,19 +2952,42 @@ pub class RestrictionResolver
         own_return = a.args[last]
         return own_return.plain? && own_return.base.full_name == "NoReturn"
       end
-      unless RestrictionResolver.generic_splat(a.base).nil?
-        raise "the restrictions #{a.to_s} and #{b.to_s} compared through an alias (hosted types.cr GenericInstanceType#implements?) are not ported yet"
-      end
-      # Invariant arguments (types.cr:2440-2452), else the parents.
-      equal = true
+      # Invariant arguments (types.cr:2440-2452), else the parents. The ones a splat takes stand in a tuple, which is
+      # compared as it is.
+      equal = a.args.size == b.args.size
+      splat = RestrictionResolver.generic_splat(a.base)
+      after = splat ? RestrictionResolver.generic_vars(a.base).size - splat - 1 : 0
       i = 0
-      while i < a.args.size
-        equal = false unless same?(a.args[i].with_virtual(false), b.args[i].with_virtual(false))
+      while equal && i < a.args.size
+        if splat && i >= splat && i < a.args.size - after
+          equal = false unless same?(a.args[i], b.args[i])
+        else
+          equal = false unless same?(a.args[i].with_virtual(false), b.args[i].with_virtual(false))
+        end
         i += 1
       end
       return true if equal
     end
     parents(a).any? { |parent| implements?(parent, b) }
+  end
+
+  # Whether *a* implements *b* where one of them is the metaclass of a generic instance: the instances' own relation up the
+  # classes above *a*'s, and to any other type that of the generic's metaclass (types.cr GenericClassInstanceMetaclassType).
+  private def meta_implements?(a : ResolvedRestriction, b : ResolvedRestriction) : Bool
+    return true if same?(a, b)
+    if a.meta?
+      held = a.args[0]
+      return held.base.as(ModuleType).metaclass.subtype_of?(b.base) if b.plain?
+    else
+      return false unless a.plain? && (above = a.base).is_a?(MetaclassType)
+      held = ResolvedRestriction.plain(above.instance_type)
+      return false if RestrictionResolver.generic_type?(held.base)
+    end
+    return false unless b.meta?
+    parents(held).any? do |parent|
+      next false unless parent.base.is_a?(ClassType)
+      meta_implements?(parent.instance? ? ResolvedRestriction.new(ResolvedRestriction::Kind::Meta, nil, [parent]) : ResolvedRestriction.plain(parent.base.as(ModuleType).metaclass), b)
+    end
   end
 
   # The parents of a type or generic instance as hosted holds them: the superclass and included
@@ -2945,18 +2998,31 @@ pub class RestrictionResolver
     return result unless owner.is_a?(ModuleType)
     mod = owner.as(ModuleType)
     subst : Hash(String, ResolvedRestriction)? = nil
-    if resolved.instance? && RestrictionResolver.generic_splat(mod).nil?
+    if resolved.instance?
       map = Hash(String, ResolvedRestriction).new
-      RestrictionResolver.generic_vars(mod).each_with_index { |var, i| map[var] = resolved.args[i] }
+      vars = RestrictionResolver.generic_vars(mod)
+      splat = RestrictionResolver.generic_splat(mod)
+      taken = resolved.args.size - vars.size + 1
+      vars.each_with_index do |var, i|
+        if splat && i == splat
+          map[var] = ResolvedRestriction.instance(@program.tuple_type, resolved.args[i, taken])
+        else
+          map[var] = resolved.args[splat && i > splat ? i + taken - 1 : i]
+        end
+      end
       subst = map
     end
-    mod.parents.each do |parent|
-      result << parent_of(mod, parent, subst, resolved)
+    mod.parents.each_with_index do |parent, at|
+      # Each include of one generic module is a parent of its own, the last one written first.
+      later = 0
+      mod.parents.each_with_index { |other, i| later += 1 if i < at && other.object_id == parent.object_id }
+      result << parent_of(mod, parent, later, subst, resolved)
     end
     result
   end
 
-  def parent_of(mod : ModuleType, parent : Type, subst : Hash(String, ResolvedRestriction)?, resolved : ResolvedRestriction) : ResolvedRestriction
+  # *later*: how many includes of the same generic module are written after this one.
+  def parent_of(mod : ModuleType, parent : Type, later : Int32, subst : Hash(String, ResolvedRestriction)?, resolved : ResolvedRestriction) : ResolvedRestriction
     if mod.is_a?(ClassType)
       cls = mod.as(ClassType)
       if written = cls.superclass_node
@@ -2968,10 +3034,7 @@ pub class RestrictionResolver
       end
     end
     pending = @program.pending_generic_includes.select { |entry| entry.owner.object_id == mod.object_id && entry.base.object_id == parent.object_id }
-    if pending.size > 1
-      raise "#{mod.to_s} includes #{parent.to_s} more than once, and a restriction compared through an alias reads its parents (hosted restrictions.cr Type#restriction_of?): this pass refuses it"
-    end
-    return written_parent(pending.first.node, mod, mod, subst, resolved) if pending.size == 1
+    return written_parent(pending[pending.size - 1 - later].node, mod, mod, subst, resolved) if later < pending.size
     return from_type(parent, subst) if parent.generic_base
     if RestrictionResolver.generic_type?(parent)
       if parent.is_a?(GenericTraitType)
@@ -3125,6 +3188,10 @@ end
 
 pub class MetaclassType < ClassType
   getter instance_type : Type
+
+  def naming_type : ModuleType
+    @instance_type.as?(ModuleType) || self
+  end
 
   # Hosted MetaclassType delegates generic_nest to its instance type (types.cr 3310).
   def hierarchy_marks(held : Bool) : String
@@ -3940,6 +4007,8 @@ class AliasNames < Visitor
   getter? recursive : Bool = false
   # Whether the last one stands in its own value: hosted keeps such an alias as a type of its own.
   getter? own : Bool = false
+  # Whether a name is of no type declared so far, and stands as it is written.
+  getter? unknown : Bool = false
 
   def initialize(@program : SemanticProgram, @scope : ModuleType, @open : Array(AliasType))
   end
@@ -3952,9 +4021,12 @@ class AliasNames < Visitor
 
   def visit(node : Path) : Bool
     found = @program.lookup_type_path_any?(node, @scope)
-    return false if found.nil?
+    if found.nil?
+      @unknown = true
+      return false
+    end
     if found.is_a?(AliasType)
-      if @open[@open.size - 1].object_id == found.object_id
+      if (last = @open.last?) && last.object_id == found.object_id
         @own = true
         node.written_type = node
       elsif @open.any? { |one| one.object_id == found.object_id }
@@ -4352,6 +4424,25 @@ end
 # system installs itself here, so the program resolves written types and merges
 # unions the way the hosted Program does. Until one is installed, the program
 # keeps its plain builders.
+# A size read as a type argument at *node* while bodies were being typed.
+pub class TakenMeasure
+  getter node : ASTNode
+  getter type : Type
+  getter measure : TypeMeasure
+  getter value : Int64
+
+  def initialize(@node : ASTNode, @type : Type, @measure : TypeMeasure, @value : Int64)
+  end
+end
+
+# What `sizeof`, `alignof`, `instance_sizeof` and `instance_alignof` ask of a type.
+pub enum TypeMeasure
+  Size
+  Align
+  InstanceSize
+  InstanceAlign
+end
+
 pub abstract class TypeHook
   abstract def merge_members(types : Array(Type)) : Type
   abstract def merge_pair(first : Type, second : Type) : Type
@@ -4686,6 +4777,18 @@ pub class MacroTypeLinks
     node
   end
 
+  # The type arguments of an instance (hosted TypeNode.type_vars, methods.cr:2602-2632); nil where one is a number.
+  private def self.argument_nodes(type : Type, generic : ModuleType) : Array(MacroMemberNode)?
+    members = [] of MacroMemberNode
+    RestrictionResolver.generic_vars(generic).each do |name|
+      argument = type.type_var?(name)
+      return nil unless argument && argument.macro_answerable?
+      shape = node(argument, generic)
+      members << MacroMemberNode.new(shape.name, shape.type_args, shape.sized, shape.facts || MacroTypeFacts.new, shape.member_facts)
+    end
+    members
+  end
+
   # *facts* of a type by name: what its methods, relatives and tables are when the macro asks (hosted TypeNode
   # methods read the type itself).
   def self.named(type : Type, facts : MacroTypeFacts) : MacroTypeFacts
@@ -4695,6 +4798,7 @@ pub class MacroTypeLinks
       return add(type, facts, holder)
     end
     if generic = type.generic_base.as?(ModuleType)
+      facts.type_var_lookup = -> : Array(MacroMemberNode)? { argument_nodes(type, generic) }
       facts.methods_lookup = ->(top_site : Bool) : Array(Def) { generic.macro_methods(top_site) }
     end
     add(type, facts)
@@ -4939,15 +5043,45 @@ pub class MacroTypeLinks
       return nil if MacroMethods.top_site? && !MacroMethods.all_declared? && (open.any? { |held| held.object_id == anchor.object_id } || reopened?(anchor))
       listed << member
     end
+    if (generic = type.generic_base) && generic.is_a?(GenericModuleType)
+      return nil if instance_includes?(generic, type)
+      listed = in_written_order(generic, listed)
+    end
     seen = visible_types(listed)
     return nil if seen.nil?
     type_nodes(seen, scope)
   end
 
+  # Whether an instance of a generic includes *mod*, an instance of *generic*: hosted lists it from the moment it is made, which
+  # is not known here, and `including_types` holds it only once its own modules have been asked for.
+  private def self.instance_includes?(generic : GenericModuleType, mod : Type) : Bool
+    generic.include_log.any? do |written|
+      owner = written.owner
+      next false unless owner.is_a?(GenericClassType)
+      owner.instantiated_types.any? { |made| made.includes_instance?(mod) }
+    end
+  end
+
+  # *types*, the includers of one instance of *generic*, in the order their includes are written (the program records them
+  # the last one first, as it resolves them).
+  private def self.in_written_order(generic : GenericModuleType, types : Array(Type)) : Array(Type)
+    ordered = [] of Type
+    generic.include_log.each do |written|
+      owner = written.owner
+      next if ordered.any? { |known| known.object_id == owner.object_id }
+      ordered << owner if types.any? { |type| type.object_id == owner.object_id }
+    end
+    ordered
+  end
+
   def self.superclass_node(type : Type, scope : ModuleType?) : ASTNode?
-    # A superclass written as a generic instance is held here as its generic, which hosted prints with its arguments.
-    if type.is_a?(ClassType) && type.as(ClassType).superclass_node
-      return nil
+    if type.is_a?(ClassType) && (written = type.superclass_node) && (sc = type.superclass)
+      return node(sc, scope) if sc.generic_base
+      # Held as its generic until the program's types make the instance: the macro reads the instance as it is written.
+      return nil if type.is_a?(GenericClassType)
+      named = TypeNode.new(sc.to_s)
+      named.written = type.program.closed_names(written, type.superclass_scope || type.namespace || type.program, type, [] of AliasType)
+      return named
     end
     if sc = type.macro_superclass
       return nil if sc.is_a?(GenericClassType)
@@ -5294,6 +5428,11 @@ pub class SemanticProgram < NonGenericModuleType
   property macro_fields : Proc(Type, Proc(Array(MacroInstanceVarFact))?)? = nil
   # Whether a value of a type holds a pointer (lower/layouts).
   property macro_pointers : Proc(Type, Bool)? = nil
+  # The bytes a type measures, once bodies are typed (lower/layouts.iyi measured_type): what a `sizeof` written as a type
+  # argument stands for.
+  property measured : Proc(Type, TypeMeasure, Int64)? = nil
+  # What it answered so far, each to be asked again when the bodies are typed (MainVisitor#refuse_grown_sizes).
+  getter taken_measures : Array(TakenMeasure) = [] of TakenMeasure
   # The annotations written before each instance variable, by the type that declares it and its name
   # (record_ivar_annotations): what a macro's `annotation` on the variable reads. Hosted keeps a variable's annotations as
   # its declaration gave them (type_declaration_processor.cr:157-196, type_guess_visitor.cr:422): the last explicit
@@ -5440,6 +5579,8 @@ pub class SemanticProgram < NonGenericModuleType
   getter instance_var_initializers : Array(InstanceVarInitializer)
   getter pending_generic_superclasses : Array(PendingGenericSuperclass)
   getter pending_generic_includes : Array(PendingGenericInclude)
+  # The includes of a type that stand where an artifact noted them (Include#noted), by the object ids of the type and the module.
+  getter noted_includes : Set(String) = Set(String).new
   # iyi: the typed dump's mode. Strict (the default) refuses a name the program
   # cannot resolve, as it always has; total mode records it and goes on.
   property total_mode : Bool = false
@@ -6507,6 +6648,7 @@ pub class SemanticProgram < NonGenericModuleType
       # As a variable of the program's own files is typed (resolve_declared_types): the type an alias names, and of a class its
       # hierarchy.
       resolved = declared_ivar_type?(dc.restriction, dc.owner, true) || lookup_type_node(dc.restriction, dc.owner)
+      refuse_written_sizes(dc.restriction)
       mv = MetaTypeVar.new(dc.name, resolved, dc.initializer, dc.location)
       mv.owner = dc.owner
       mv.thread_local = dc.thread_local
@@ -6791,6 +6933,21 @@ pub class SemanticProgram < NonGenericModuleType
     end
     return nil if wanted == written.type_vars.size
     "wrong number of type vars for #{base.to_s} (given #{written.type_vars.size}, expected #{wanted})"
+  end
+
+  # Refuses a `sizeof` as an argument of a variable's declared type, which is read before any size is known.
+  def refuse_written_sizes(node : ASTNode) : Nil
+    if node.is_a?(Generic)
+      node.type_vars.each do |arg|
+        if arg.is_a?(SizeOf) || arg.is_a?(AlignOf) || arg.is_a?(InstanceSizeOf) || arg.is_a?(InstanceAlignOf) || arg.is_a?(OffsetOf)
+          raise_at(arg, "can't use #{arg} as a generic type argument\n\nA declaration is read before any size is known: write the number")
+        end
+        refuse_written_sizes(arg)
+      end
+    elsif node.is_a?(Union)
+      node.types.each { |member| refuse_written_sizes(member) }
+    end
+    nil
   end
 
   private def check_written_argument(node : ASTNode, scope : ModuleType) : Nil
@@ -7422,10 +7579,10 @@ pub class SemanticProgram < NonGenericModuleType
 
   # Whether *owner* includes an instance of *base* written *written* already, the same instance: each argument names
   # the same type where it is written (a Foo before and after a class Foo is declared is two; a type variable of the owner is
-  # a new object at each lookup, so it is the same when it has the same name).
-  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String)) : Bool
+  # a new object at each lookup, so it is the same when it has the same name). *names*: names_here of *written*.
+  def repeated_generic_include?(owner : ModuleType, written : Generic, base : Type, ancestors : Array(Type), own_names : Array(String), names : Array({Path, Type, ASTNode})) : PendingGenericInclude?
     probe = PendingGenericInclude.new(owner, written, base, @current_imports, ancestors, own_names)
-    @pending_generic_includes.any? do |entry|
+    @pending_generic_includes.find do |entry|
       next false unless entry.owner.object_id == owner.object_id && entry.base.object_id == base.object_id
       next false unless entry.node.type_vars.size == written.type_vars.size
       same = true
@@ -7436,11 +7593,23 @@ pub class SemanticProgram < NonGenericModuleType
           before = parent_argument_type?(other, owner, entry.node, entry)
           same = false unless now && before && now.macro_same?(before)
         else
-          same = false unless argument.to_s == other.to_s
+          same = false unless argument.to_s == other.to_s && same_names?(names_in(argument, names), names_in(other, entry.names))
         end
       end
       same
     end
+  end
+
+  private def names_in(argument : ASTNode, names : Array({Path, Type, ASTNode})) : Array(Type)
+    found = [] of Type
+    names.each { |_, type, place| found << type if place.object_id == argument.object_id }
+    found
+  end
+
+  private def same_names?(one : Array(Type), other : Array(Type)) : Bool
+    return false unless one.size == other.size
+    one.each_with_index { |type, index| return false unless type.object_id == other[index].object_id }
+    true
   end
 
   # Hosted include_in (top_level_visitor.cr 3030-3032): a generic module written without its type arguments is no
@@ -7467,8 +7636,10 @@ pub class SemanticProgram < NonGenericModuleType
   # namespace; for a superclass the scope the class is written in.
   def parent_argument_type?(argument : ASTNode, owner : ModuleType, written : Generic, entry : PendingGenericInclude?) : Type?
     if entry.nil? || !argument.is_a?(Path) || argument.as(Path).global
+      argument = named_at_include(argument, owner, written, entry) if entry && !argument.is_a?(Path)
       return lookup_type_node?(argument, parent_argument_scope(argument, owner, written))
     end
+    owner = owner.naming_type
     names = argument.as(Path).names
     first = names[0]
     start : Type? = nil
@@ -7493,6 +7664,57 @@ pub class SemanticProgram < NonGenericModuleType
     found = start
     found = remove_alias_if_simple(found) if found.is_a?(AliasType)
     lookup_path_names(names[1, names.size - 1], found.as(Type))
+  end
+
+  # *argument*, which is no plain path (`Array(Node)`, `Node?`), of the include *entry*: each name in it that the type as it stood
+  # at the include answers otherwise than the scope the argument is looked up in is written out in full.
+  private def named_at_include(argument : ASTNode, owner : ModuleType, written : Generic, entry : PendingGenericInclude) : ASTNode
+    scope = parent_argument_scope(argument, owner, written)
+    copy = argument.clone
+    finder = NamedPathFinder.new(nil)
+    copy.accept(finder)
+    finder.found.each do |path|
+      found = parent_argument_type?(path, owner, written, entry)
+      next if found.nil? || found.is_a?(TypeParameterType) || !found.is_a?(NamedType)
+      next if (plain = lookup_type_path_any?(path, scope)) && plain.object_id == found.object_id
+      write_out(path, found)
+    end
+    copy
+  end
+
+  # The names in the arguments of *written*, a parent of *owner*, each with the type it is in *scope* now and the argument it stands
+  # in. The arguments are looked up at the end of the pass, when a class declared further down may stand nearer by the same name.
+  def names_here(written : Generic, scope : ModuleType, owner : ModuleType) : Array({Path, Type, ASTNode})
+    names = [] of {Path, Type, ASTNode}
+    vars = owner.generic_type_vars
+    written.type_vars.each do |argument|
+      finder = NamedPathFinder.new(nil)
+      argument.accept(finder)
+      finder.found.each do |path|
+        next if vars && vars.includes?(path.names[0])
+        found = lookup_type_path_any?(path, scope)
+        names << {path, found, argument} if found.is_a?(NamedType) && !found.is_a?(TypeParameterType)
+      end
+    end
+    names
+  end
+
+  # Whether *written* has a name nothing has in *scope* yet.
+  def names_later_type?(written : ASTNode, scope : ModuleType) : Bool
+    finder = NamedPathFinder.new(nil)
+    written.accept(finder)
+    finder.found.any? { |path| lookup_type_path_any?(path, scope).nil? }
+  end
+
+  # Writes *path* out as the name of *type*, which it was where it is written, when it is *now* another.
+  private def keep_name(path : Path, type : Type, now : Type?) : Nil
+    write_out(path, type) if now && now.object_id != type.object_id
+  end
+
+  private def write_out(path : Path, type : Type) : Nil
+    path.names = type.full_name.split("::")
+    path.global = true
+    path.iyi_synthetic = true
   end
 
   # The instance *alias_type* writes, through other aliases, and the scope it is written in; nil for any other alias.
@@ -7528,13 +7750,36 @@ pub class SemanticProgram < NonGenericModuleType
     false
   end
 
+  # The instance *type* stands for where it is an alias of one (`alias Ints = Source(Int32)`, `include Ints`), written so
+  # that it reads the same in any scope: each name from the program down. Nil for any other type.
+  def written_ancestor?(type : Type) : Generic?
+    return nil unless type.is_a?(AliasType) && (written = written_instance?(type))
+    return nil unless written.node.is_a?(Generic)
+    closed_names(written.node, written.scope, type, [type]).as?(Generic)
+  end
+
+  # *node* with each of its names written from the program down, as *scope* reads them in the file *owner* is declared in.
+  # Nil where one of them is an alias that stands in its own value, or is not declared yet; *open* are the aliases that lead
+  # to *node*.
+  def closed_names(node : ASTNode, scope : ModuleType, owner : Type, open : Array(AliasType)) : ASTNode?
+    saved = @current_imports
+    if (places = owner.locations) && (place = places.first?)
+      @current_imports = file_imports[place.filename]? || file_imports[normalize_path(place.filename)]? || saved
+    end
+    names = AliasNames.new(self, scope, open)
+    closed = names.close(node)
+    @current_imports = saved
+    names.recursive? || names.own? || names.unknown? ? nil : closed
+  end
+
   # The type an `include`, `extend` or `< Super` names: an alias is the type it aliases (hosted removes it, `include_in`
   # and the superclass lookup). An alias of a generic instance is held as its generic alone here, which is not the
-  # instance hosted includes: refused by name.
+  # instance hosted includes: the visit writes the instance in its place (written_ancestor?), and one that cannot be
+  # written from the program down is refused.
   def ancestor_of_alias(type : Type, what : String) : Type
     return type unless type.is_a?(AliasType)
     if alias_of_generic_instance?(type.as(AliasType))
-      raise("not ported: #{what} of #{type.full_name}, an alias of a generic instance (hosted takes the instance)")
+      raise("#{what} of #{type.full_name}, an alias of a generic instance, is not taken here: write the instance itself")
     end
     remove_alias_if_simple(type)
   end
@@ -7629,6 +7874,7 @@ pub class SemanticProgram < NonGenericModuleType
       owner = pending.owner
       old = owner.superclass
       @current_imports = pending.imports
+      pending.names.each { |path, type, argument| keep_name(path, type, lookup_type_path_any?(path, parent_argument_scope(argument, owner, pending.node))) }
       resolved = lookup_generic_superclass(pending.node, pending.base, owner)
       if old && old != resolved
         owner.parents.delete(old)
@@ -7660,6 +7906,7 @@ pub class SemanticProgram < NonGenericModuleType
     saved_imports = @current_imports
     @pending_generic_includes.reversed.each do |pending|
       @current_imports = pending.imports
+      pending.names.each { |path, type| keep_name(path, type, parent_argument_type?(path, pending.owner, pending.node, pending)) }
       resolved = lookup_generic_superclass(pending.node, pending.base, pending.owner, pending)
       parents = pending.owner.parents
       index = 0
@@ -8487,8 +8734,10 @@ pub class PendingGenericSuperclass
   getter node : Generic
   getter base : Type
   getter imports : Hash(String, Type)
+  # What the names of the arguments were where the class is written (SemanticProgram#names_here).
+  getter names : Array({Path, Type, ASTNode})
 
-  def initialize(@owner : ClassType, @node : Generic, @base : Type, @imports : Hash(String, Type))
+  def initialize(@owner : ClassType, @node : Generic, @base : Type, @imports : Hash(String, Type), @names : Array({Path, Type, ASTNode}))
   end
 end
 
@@ -8501,6 +8750,10 @@ pub class PendingGenericInclude
   # the names of its own types so far.
   getter ancestors : Array(Type)
   getter own_names : Array(String)
+  # Include#noted
+  property noted : Bool = false
+  # What the names of the arguments were at the include (SemanticProgram#names_here).
+  property names : Array({Path, Type, ASTNode}) = [] of {Path, Type, ASTNode}
 
   def initialize(@owner : ModuleType, @node : Generic, @base : Type, @imports : Hash(String, Type), @ancestors : Array(Type) = [] of Type, @own_names : Array(String) = [] of String)
   end
@@ -9986,7 +10239,14 @@ pub class TopLevelVisitor < Visitor
     superclass : Type? = nil
     superclass_display : String? = nil
     subclass_of : Type? = nil
+    aliased : Type? = nil
     if sc_node = node.superclass
+      named = @program.lookup_superclass_node(sc_node, @current_type)
+      if instance = @program.written_ancestor?(named)
+        aliased = named.as(AliasType)
+        sc_node = instance.at(sc_node)
+        node.superclass = sc_node
+      end
       if sc_node.is_a?(Generic)
         g = sc_node.as(Generic)
         base_sc = @program.lookup_type_node(g.name, @current_type)
@@ -10049,7 +10309,7 @@ pub class TopLevelVisitor < Visitor
     if superclass && (created_new_type || type.superclass.nil?)
       sc_cls = superclass
       if node.struct != sc_cls.struct?
-        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{(node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s}'")
+        raise("can't make #{node.struct ? "struct" : "class"} '#{node.name.names.last}' inherit #{sc_cls.type_desc} '#{(aliased ? aliased.value : node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s}'")
       end
 
       if sc_cls.struct? && !sc_cls.abstract?
@@ -10079,7 +10339,7 @@ pub class TopLevelVisitor < Visitor
         # Total mode already carried a missing base and chose the default parent.
         # Only a resolved base can have its generic arguments bound later.
         unless base.is_a?(UnresolvedType)
-          @program.pending_generic_superclasses << PendingGenericSuperclass.new(type, generic, base, @program.current_imports)
+          @program.pending_generic_superclasses << PendingGenericSuperclass.new(type, generic, base, @program.current_imports, @program.names_here(generic, @current_type, type))
         end
       end
     end
@@ -12778,15 +13038,20 @@ pub class TopLevelVisitor < Visitor
       raise_at(node.name, "can only include C struct, not #{found.type_desc}")
     end
     base = found.as(NonGenericClassType)
-    if base.namespace.as(ModuleType).object_id != type.namespace.as(ModuleType).object_id
-      refuse_port("include in a C struct of a struct of another lib is not ported yet")
-    end
+    base_lib = base.namespace.as(ModuleType)
+    other_lib = base_lib.object_id != type.namespace.as(ModuleType).object_id
     c_fields_of(base).each do |field|
       field_name = field.name[1, field.name.bytesize - 1]
       if c_field_declared?(type, field.name)
         raise_at(node, "struct #{base.to_s} has a field named '#{field_name}', which #{type.to_s} already defines")
       end
-      declare_c_field(type, field_name, field.restriction, field.location || node.location)
+      written = field.restriction
+      if other_lib
+        # The field's type is named as the other lib reads it.
+        written = @program.closed_names(written, base_lib, base, [] of AliasType)
+        raise_at(node, "#{type.to_s} includes #{base.to_s}, whose field '#{field_name}' has a type declared below it: write `lib #{base_lib.to_s}` with that type above the struct") if written.nil?
+      end
+      declare_c_field(type, field_name, written, field.location || node.location)
     end
     nil
   end
@@ -13176,7 +13441,8 @@ pub class TopLevelVisitor < Visitor
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
       thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
       @program.thread_locals << {@current_type, node.var.as(ClassVar).name, node.location} if thread_local
-      if @imported_unit || @defer_class_vars
+      # A type declared further down has no name yet: the variable is typed when the program's declarations are read.
+      if @imported_unit || @defer_class_vars || (@program.merge_hook.nil? && @program.names_later_type?(node.declared_type, @current_type))
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local, node.location)
         return false
       end
@@ -13193,6 +13459,9 @@ pub class TopLevelVisitor < Visitor
   end
 
   def visit(node : Include) : Bool
+    if instance = @program.written_ancestor?(@program.lookup_type_node(node.name, @current_type))
+      node.name = instance.at(node.name)
+    end
     type = @program.ancestor_of_alias(@program.lookup_type_node(node.name, @current_type), "an include")
     if type.trait?
       raise_at(node.name, "can't include #{type.to_s}, it's a trait. A type implements a trait by having an `impl #{type.to_s} for #{@current_type.to_s}`, which is what lets the orphan rule check it — see SPEC.md R-3")
@@ -13205,22 +13474,66 @@ pub class TopLevelVisitor < Visitor
 
     # Hosted ModuleType#include skips an instance the type includes already; the generic is held alone here, so an
     # instance written the same twice is the same instance.
-    ancestors = @current_type.parents.dup
-    own_names = @current_type.types.keys
-    repeated = node.name.is_a?(Generic) && @program.merge_hook.nil? && @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names)
-    unless repeated
-      @current_type.include(type)
-      if node.name.is_a?(Generic) && @program.merge_hook.nil?
-        @program.pending_generic_includes << PendingGenericInclude.new(@current_type, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
-        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)
-      end
-    end
+    include_once(@current_type, type, node.name, node, node.noted && own_text_ahead?(@current_type))
     run_module_hooks(node.name, type, "included", node)
     false
   end
 
+  # *type* among the parents of *owner*, the class or its metaclass, unless the same instance is there. *noted*: an artifact says so,
+  # and *owner*'s own text, which puts it in its place, is still to be read.
+  private def include_once(owner : ModuleType, type : Type, written : ASTNode, node : ASTNode, noted : Bool) : Nil
+    # What an `extend` names is looked up in the class that writes it, as what its `include` names is.
+    writer = owner.naming_type
+    ancestors = writer.parents.dup
+    own_names = writer.types.keys
+    generic = @program.merge_hook.nil? ? written.as?(Generic) : nil
+    # Before the module is there: its own types are no part of what its arguments name.
+    names = generic ? @program.names_here(generic, writer, writer) : [] of {Path, Type, ASTNode}
+    if generic && (repeated = @program.repeated_generic_include?(owner, generic, type, ancestors, own_names, names))
+      return nil if noted || !repeated.noted
+      @program.pending_generic_includes.delete(repeated)
+      leave_noted(owner, type)
+    end
+    key = "#{owner.object_id} #{type.object_id}"
+    if noted
+      @program.noted_includes.add(key) unless written.is_a?(Generic) || owner.parents.any? { |parent| parent.object_id == type.object_id }
+    elsif !@program.noted_includes.empty? && @program.noted_includes.includes?(key)
+      @program.noted_includes.delete(key)
+      leave_noted(owner, type)
+    end
+    owner.include(type)
+    return nil if generic.nil?
+    entry = PendingGenericInclude.new(owner, generic, type, @program.current_imports, ancestors, own_names)
+    entry.noted = noted
+    entry.names = names
+    @program.pending_generic_includes << entry
+    type.include_log << GenericInclude.new(owner, node.location) if type.is_a?(GenericModuleType)
+    nil
+  end
+
+  # Whether *type* is there by an artifact's text so far, so that the text of its own module, which says where its includes stand,
+  # is still to be read. A type of the library, `String`, has none: what an artifact includes in it was written there.
+  private def own_text_ahead?(type : ModuleType) : Bool
+    place = type.first_location
+    !place.nil? && @program.artifact_sources.has_key?(place.filename)
+  end
+
+  # Takes *type* from among the parents of *owner*, for the include that is written in the type's own text to put it in its place.
+  private def leave_noted(owner : ModuleType, type : Type) : Nil
+    parents = owner.parents
+    parents.each_with_index do |parent, i|
+      if parent.object_id == type.object_id
+        parents.delete_at(i)
+        return
+      end
+    end
+  end
+
   def visit(node : Extend) : Bool
     raise_at(node.name, "there's no self in this scope") if node.name.is_a?(Self) && @current_type.is_a?(SemanticProgram)
+    if instance = @program.written_ancestor?(@program.lookup_type_node(node.name, @current_type))
+      node.name = instance.at(node.name)
+    end
     type = @program.ancestor_of_alias(@program.lookup_type_node(node.name, @current_type), "an extend")
     if type.trait?
       raise_at(node.name, "can't extend #{type.to_s}, it's a trait. A type implements a trait by having an `impl #{type.to_s} for #{@current_type.to_s}`, which is what lets the orphan rule check it — see SPEC.md R-3")
@@ -13232,16 +13545,9 @@ pub class TopLevelVisitor < Visitor
     @program.refuse_bare_generic_module(node, node.name, type, @current_type)
 
     # The program is its own metaclass (hosted Program#metaclass): its functions are called on no receiver.
-    meta = @current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass
-    ancestors = meta.parents.dup
-    own_names = meta.types.keys
-    meta.include(type)
     # As for an include: `extend Source(Int32)` binds T to Int32 for the metaclass
     # (hosted includes the instance), once a type system can make the instance.
-    if node.name.is_a?(Generic) && @program.merge_hook.nil?
-      @program.pending_generic_includes << PendingGenericInclude.new(meta, node.name.as(Generic), type, @program.current_imports, ancestors, own_names)
-      type.as(GenericModuleType).include_log << GenericInclude.new(meta, node.location) if type.is_a?(GenericModuleType)
-    end
+    include_once(@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass, type, node.name, node, false)
     run_module_hooks(node.name, type, "extended", node)
     false
   end
@@ -14439,6 +14745,8 @@ pub def finished_scope_node(scope : ModuleType, expansion : ASTNode) : ASTNode
   if scope.is_a?(NonGenericClassType)
     return ClassDef.new(path, expansion, nil, nil, false, scope.struct?)
   end
+  return ClassDef.new(path, expansion) if scope.is_a?(EnumType)
+  return TraitDef.new(path, expansion) if scope.is_a?(TraitType)
   if scope.is_a?(GenericModuleType)
     return ModuleDef.new(path, expansion, scope.as(GenericModuleType).type_vars, scope.as(GenericModuleType).splat_index)
   end

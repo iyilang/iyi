@@ -235,7 +235,7 @@ prove_mutation "a def is told under the name its named arguments give it" "$SEMA
   "    if false && (expanded = definition.name.index(':'))" \
   -- told_the_same named_arguments_return || status=1
 prove_mutation "a struct's generic class is told with its parameters" "$SEMANTIC/top_level.iyi" \
-  '(node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s' \
+  '(aliased ? aliased.value : node.superclass.is_a?(Generic) ? node.superclass : sc_cls).to_s' \
   'sc_cls.to_s' \
   -- told_the_same struct_under_class_instance || status=1
 prove_mutation "a macro site that writes nothing is expanded again" "$SEMANTIC/inline_macros.iyi" \

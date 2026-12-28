@@ -142,11 +142,12 @@ src/compiler/ir/opt/layout.iyi 22
 src/compiler/ir/opt/licm.iyi 39
 src/compiler/ir/opt/mem2reg.iyi 30
 src/compiler/ir/opt/pack.iyi 54
-src/compiler/ir/opt/pipeline.iyi 56
+src/compiler/ir/opt/pipeline.iyi 57
+src/compiler/ir/opt/pool.iyi 6
 src/compiler/ir/opt/prove.iyi 90
 src/compiler/ir/opt/reduce.iyi 25
 src/compiler/ir/opt/rejoin.iyi 14
-src/compiler/ir/opt/simplify.iyi 44
+src/compiler/ir/opt/simplify.iyi 47
 src/compiler/ir/opt/sink.iyi 21
 src/compiler/ir/opt/sroa.iyi 79
 src/compiler/ir/opt/stack_share.iyi 51
@@ -281,7 +282,7 @@ src/compiler/native/aarch64/asm_vector.iyi 35
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
 src/compiler/native/aarch64/encode.iyi 46
 src/compiler/native/aarch64/fold.iyi 15
-src/compiler/native/aarch64/isel.iyi 211
+src/compiler/native/aarch64/isel.iyi 229
 src/compiler/native/aarch64/opcodes.iyi 6
 src/compiler/native/aarch64/peephole.iyi 3
 src/compiler/native/aarch64/regs.iyi 37
@@ -289,9 +290,9 @@ src/compiler/native/alloc_check.iyi 22
 src/compiler/native/amd64/abi.iyi 44
 src/compiler/native/amd64/asm.iyi 65
 src/compiler/native/amd64/encode.iyi 157
-src/compiler/native/amd64/encode_fn.iyi 41
-src/compiler/native/amd64/isel.iyi 297
-src/compiler/native/amd64/opcodes.iyi 142
+src/compiler/native/amd64/encode_fn.iyi 43
+src/compiler/native/amd64/isel.iyi 309
+src/compiler/native/amd64/opcodes.iyi 146
 src/compiler/native/amd64/peephole.iyi 54
 src/compiler/native/amd64/regs.iyi 40
 # file shrank: the file holds 18 declarations and every one agrees; this row was 19 while the file held more
@@ -301,6 +302,7 @@ src/compiler/native/asm/constraints.iyi 33
 src/compiler/native/asm/inventory.iyi 76
 src/compiler/native/code_cache.iyi 108
 src/compiler/native/const_expr.iyi 11
+src/compiler/native/debug_places.iyi 17
 src/compiler/native/driver.iyi 105
 src/compiler/native/emit.iyi 38
 src/compiler/native/frame.iyi 22
@@ -323,7 +325,7 @@ src/compiler/native/link/pe_exe.iyi 220
 src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/link/pkg_config.iyi 4
 src/compiler/native/lower.iyi 47
-src/compiler/native/mir.iyi 234
+src/compiler/native/mir.iyi 367
 src/compiler/native/mir.iyi@darwin 336
 src/compiler/native/mir.iyi@linux 344
 src/compiler/native/mir.iyi@windows 344
@@ -346,7 +348,7 @@ src/compiler/native/rt/start_linux_amd64_text.iyi 5
 src/compiler/native/rt/start_wasm32_text.iyi 5
 src/compiler/native/rt/start_windows_amd64_text.iyi 5
 # file shrank: the file holds 50 declarations and every one agrees; this row was 51 while the file held more
-src/compiler/native/target.iyi 61
+src/compiler/native/target.iyi 62
 src/compiler/native/targets.iyi 4
 src/compiler/native/thread_locals.iyi 3
 src/compiler/native/wasm/leb.iyi 14

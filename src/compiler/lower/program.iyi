@@ -26,7 +26,8 @@ import compiler/foundation/errors::{raise}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/ast::{ASTNode, ClassDef, Def, Expressions, FunDef, LibDef, Nop, Primitive, Arg, Path, Self, Splat, InstanceVar, And, Assign, Call, Case, ClassVar, If, Not, Or, Unless, Var, While}
 import compiler/semantic/error_sites::{raise_at}
-import compiler/semantic/top_level::{GenericClassType, GenericModuleType, AliasType, LibType, LinkAnnotationRecord, MetaclassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, normalize_path}
+import compiler/lower/layouts::{measured_type}
+import compiler/semantic/top_level::{GenericClassType, GenericModuleType, AliasType, LibType, LinkAnnotationRecord, MetaclassType, ModuleType, NamedType, NonGenericClassType, SemanticProgram, TopLevelVisitor, Type, TypeMeasure, normalize_path}
 import compiler/types/types::{TypeQueries}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal, TypedInstance, node_class_name}
 import compiler/semantic/match::{YieldFinder}
@@ -226,6 +227,16 @@ end
 # Match hosted gc_layouts.cr:40-44: the iyi prelude and its runtime lock select the layout.
 pub def iyi_object_layout?(prog : SemanticProgram) : Bool
   prog.iyi_prelude? && !prog.types["IyiRuntimeLock"]?.nil?
+end
+
+# What measures a type of *prog* for the target while its bodies are typed (SemanticProgram#measured). Each question has its
+# own typer: a union of a module's types grows as the bodies make them.
+pub def type_measurer(prog : SemanticProgram, triple : String) : ::Proc(Type, TypeMeasure, Int64)
+  ->(type : Type, measure : TypeMeasure) : Int64 do
+    made = Module.for_target("measure", Target.new(triple))
+    raise made.to_s if made.is_a?(LayoutError)
+    measured_type(LowerTyper.new(made.types, made.layout, iyi_object_layout?(prog)), type, measure)
+  end
 end
 
 # The lowering phase: the program's IR module for the target, with its entry and the rest of the program. *stream* makes what

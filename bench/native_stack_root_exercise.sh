@@ -8,7 +8,7 @@
 # collector has to be given the stack pointer: given the address of a local, as it once was, it did not see what
 # `IyiThread.stop_here` itself had saved. The hosted compiler saves above the locals and is run for the same answer.
 #
-# The broken copy is the old line. Only --release saves a register there, and on Windows the native backend pushes above the
+# The broken copy is the old line, its local set: unset, it can hold a copy of the register from an earlier call. Only --release saves a register there, and on Windows the native backend pushes above the
 # locals as well: the program is run there, and the broken copy cannot be told from the right one.
 #
 # bench/fixtures/stack_red_zone.iyi is the same for a thread a signal stops, on Linux x86-64: a function without calls that the
@@ -98,5 +98,5 @@ fi
 native_release_holds() { native_holds --release; }
 prove_mutation 'the stopped stack begins at a local' "$REPO/src/iyi/thread.iyi" \
   '      IyiHeap.write64(line + IYI_TL_SP, IyiRoots.stack_pointer)' \
-  '      here = uninitialized UInt64
+  '      here = 0_u64
       IyiHeap.write64(line + IYI_TL_SP, pointerof(here).address)' -- native_release_holds || exit 1

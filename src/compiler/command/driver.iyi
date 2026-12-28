@@ -1526,7 +1526,7 @@ pub class CommandDriver
     # JSON retains the named-case results of a full run, which receipts do not
     # store. Other modes that change the run also keep their plain behavior.
     {% unless flag?(:win32) %}
-      if !cached && !fresh && !no_cached && !as_json && !only && !@test_seed && !verbose && build_flags.empty? && !chaos && !explain && !shard
+      if !cached && !fresh && !no_cached && !as_json && !only && !@test_seed && !verbose && build_flags.empty? && !chaos && !shard
         cached = true
       end
     {% end %}

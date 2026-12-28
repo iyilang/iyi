@@ -185,11 +185,19 @@ def main():
         told = checks.cached(test)
         checks.check(name, kept and told[1].get(test) == "miss: the receipt is damaged", (kept, told))
 
-    name = "a plain run neither reads nor writes one"
+    name = "a --no-cached run neither reads nor writes one"
     if checks.wanted(name):
         shutil.rmtree(os.path.join(checks.dir, "cache", "test-receipts"), ignore_errors=True)
-        subprocess.run([checks.iyi, "test", test], cwd=checks.project, env=checks.env, capture_output=True)
+        subprocess.run([checks.iyi, "test", "--no-cached", test], cwd=checks.project, env=checks.env, capture_output=True)
         checks.check(name, not os.path.exists(os.path.join(checks.dir, "cache", "test-receipts")), "a receipt was written")
+
+    # A plain run keeps what passed and answers from it (Windows keeps none by default).
+    name = "a plain run answers from what the run before it kept"
+    if checks.wanted(name) and not WINDOWS:
+        shutil.rmtree(os.path.join(checks.dir, "cache", "test-receipts"), ignore_errors=True)
+        checks.cached(test, flags=())
+        again = subprocess.run([checks.iyi, "test", test], cwd=checks.project, env=checks.env, capture_output=True)
+        checks.check(name, again.returncode == 0 and "from receipts" in again.stdout.decode(), again.stdout.decode())
 
     print(f"  {checks.ran - checks.bad} of {checks.ran} receipt checks hold")
     unknown = checks.only and checks.ran != len(checks.only)

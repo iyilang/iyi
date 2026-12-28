@@ -47,13 +47,12 @@ pub class Declarations
     exports.functions.each { |signature| add_function(signature, true) }
     exports.carried_functions.each { |signature| add_function(signature, false) }
     IyiMod.inheritance_order(exports.types).each { |declaration| add_type(declaration, "", declaration.name) }
-    # Before the includes, whose hooks make theirs again: a def made again keeps its place among the overloads.
-    add_class_functions if @whole
-    if @whole && (modules = artifact.held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)]?)
-      line("")
-      modules.split("\n").reverse_each { |name| line("include #{name}") }
+    if @whole
+      # The hooks of what the module takes in run again here. Its class methods stand before them, for a def made again keeps its
+      # place among the overloads, and behind them, for the last one written is the one there is.
+      add_class_functions
+      add_class_functions if add_taken_modules
     end
-    add_extended if @whole
     # After the types: an impl needs its target declared.
     exports.impls.each do |record|
       container = IyiMod.mono_body_container(record.trait_name, record.type_name)
@@ -100,12 +99,15 @@ pub class Declarations
     add_def(signature, IyiMod.mono_body_key(@artifact.module_name, signature), exported, "")
   end
 
-  # The modules the module extends (ModuleCollector#hold_class_functions).
-  private def add_extended : Nil
-    if modules = @artifact.held_claims[IyiMod.claim_key("", IyiMod::EXTENDED)]?
-      line("")
-      modules.split("\n").reverse_each { |name| line("extend #{name}") }
-    end
+  # The modules the module itself includes and extends, the first one last. Answers whether there are any.
+  private def add_taken_modules : Bool
+    claims = @artifact.held_claims
+    included = claims[IyiMod.claim_key("", IyiMod::INCLUDED)]?
+    extended = claims[IyiMod.claim_key("", IyiMod::EXTENDED)]?
+    line("") if included || extended
+    included.split("\n").reverse_each { |name| line("include #{name}") } if included
+    extended.split("\n").reverse_each { |name| line("extend #{name}") } if extended
+    !included.nil? || !extended.nil?
   end
 
   # The class methods of the module (ModuleCollector#hold_class_functions).

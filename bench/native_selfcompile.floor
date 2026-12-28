@@ -81,6 +81,7 @@ src/compiler/ir/module.iyi verify
 src/compiler/ir/numbering.iyi verify
 src/compiler/ir/opt/analysis.iyi verify
 src/compiler/ir/opt/barrier.iyi verify
+src/compiler/ir/opt/between.iyi verify
 src/compiler/ir/opt/bounds.iyi verify
 src/compiler/ir/opt/bytes.iyi verify
 src/compiler/ir/opt/callgraph.iyi verify
@@ -93,6 +94,7 @@ src/compiler/ir/opt/edit.iyi verify
 src/compiler/ir/opt/effects.iyi verify
 src/compiler/ir/opt/entry.iyi verify
 src/compiler/ir/opt/escape.iyi verify
+src/compiler/ir/opt/fills.iyi verify
 src/compiler/ir/opt/fold.iyi verify
 src/compiler/ir/opt/idiom.iyi verify
 src/compiler/ir/opt/ifconv.iyi verify

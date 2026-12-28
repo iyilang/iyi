@@ -170,6 +170,7 @@ import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash, EcdsaError}
 import std/p256::{P256PrivateKey}
 import std/p384::{P384PrivateKey}
 import std/curve25519::{Ed25519, Ed25519PublicKey, CurveError}
+import std/mldsa::{MlDsa44, MlDsaPublicKey, MlDsaError}
 import std/random::{Random}
 import std/big::{BigInt}
 import std/time::{Time}
@@ -260,7 +261,7 @@ pub class Certificate
   # The last moment the certificate is valid, in UTC, inclusive.
   getter not_after : Time
   # The subject's key: RSA, ECDSA (P-256, P-384, P-521) or Ed25519.
-  getter public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey
+  getter public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaPublicKey
   # The signature algorithm's OID, `"1.2.840.113549.1.1.11"` for
   # sha256WithRSAEncryption.
   getter signature_algorithm : String
@@ -326,7 +327,7 @@ pub class Certificate
   # *raw*.
   def initialize(@raw : Array(UInt8), @tbs : Array(UInt8), @version : Int32, @serial : Array(UInt8),
                  @issuer : Array(UInt8), @subject : Array(UInt8), @subject_name : String, @issuer_name : String,
-                 @not_before : Time, @not_after : Time, @public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey,
+                 @not_before : Time, @not_after : Time, @public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaPublicKey,
                  @signature_algorithm : String, @signature_parameters : DerValue?, @signature : Array(UInt8),
                  @public_key_info : Array(UInt8), @public_key_bits : Array(UInt8), extensions : X509Extensions)
     @basic_constraints = extensions.basic_constraints
@@ -602,7 +603,7 @@ pub struct X509
   # *algorithm* (an OID) and its *parameters*, or nil; *what* names what
   # was signed, for the sentence. A certificate's signature is checked
   # here, and an OCSP response's (std/ocsp).
-  def self.signature_error(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey, algorithm : String, parameters : DerValue?,
+  def self.signature_error(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaPublicKey, algorithm : String, parameters : DerValue?,
                            signed : Array(UInt8), signature : Array(UInt8), what : String, signer : String) : String?
     case algorithm
     when X509Oids::SHA256_RSA, X509Oids::SHA384_RSA, X509Oids::SHA512_RSA
@@ -632,6 +633,11 @@ pub struct X509
     when X509Oids::ED25519
       return "#{algorithm} with parameters" unless parameters.nil?
       return "an Ed25519 signature under #{signer}'s #{X509Keys.kind(key)} key" unless key.is_a?(Ed25519PublicKey)
+      return nil if key.verify(signed, signature)
+    when X509Oids::ML_DSA_44
+      # RFC 9881 section 4: the parameters MUST be absent.
+      return "#{algorithm} with parameters, which RFC 9881 says are absent" unless parameters.nil?
+      return "an ML-DSA-44 signature under #{signer}'s #{X509Keys.kind(key)} key" unless key.is_a?(MlDsaPublicKey)
       return nil if key.verify(signed, signature)
     when X509Oids::SHA1_RSA, X509Oids::ECDSA_SHA1
       return "#{what} is signed under SHA-1, which is refused"
@@ -1071,6 +1077,7 @@ struct X509Oids
   RSA_ENCRYPTION         = "1.2.840.113549.1.1.1"
   EC_PUBLIC_KEY          = "1.2.840.10045.2.1"
   ED25519                = "1.3.101.112"
+  ML_DSA_44              = "2.16.840.1.101.3.4.3.17"
   SUBJECT_KEY_ID         = "2.5.29.14"
   KEY_USAGE              = "2.5.29.15"
   SUBJECT_ALT_NAME       = "2.5.29.17"
@@ -1265,7 +1272,7 @@ end
 
 # Keys from a SubjectPublicKeyInfo, and RSASSA-PSS's parameters.
 struct X509Keys
-  def self.read(spki : DerValue) : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | X509Error
+  def self.read(spki : DerValue) : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaPublicKey | X509Error
     fields = X509Asn1.values(spki.sequence)!
     return X509Error.new("a SubjectPublicKeyInfo of #{fields.size} values, not 2") unless fields.size == 2
     algorithm = X509Asn1.values(fields[0].sequence)!
@@ -1285,6 +1292,12 @@ struct X509Keys
       return X509Error.new("an Ed25519 key with parameters, which RFC 8410 says are absent") unless algorithm.size == 1
       key = Ed25519PublicKey.from_bytes(X509Asn1.bytes(fields[1].bit_string)!)
       return X509Error.new(key.message) if key.is_a?(CurveError)
+      key
+    when X509Oids::ML_DSA_44
+      # RFC 9881 section 4: the parameters MUST be absent.
+      return X509Error.new("an ML-DSA-44 key with parameters, which RFC 9881 says are absent") unless algorithm.size == 1
+      key = MlDsaPublicKey.from_bytes(X509Asn1.bytes(fields[1].bit_string)!)
+      return X509Error.new(key.message) if key.is_a?(MlDsaError)
       key
     else
       X509Error.new("a key for #{oid}, which this does not read")
@@ -1308,10 +1321,11 @@ struct X509Keys
   end
 
   # A key's kind, for a sentence.
-  def self.kind(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey) : String
+  def self.kind(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaPublicKey) : String
     case key
     when RsaPublicKey   then "RSA"
     when EcdsaPublicKey then "ECDSA"
+    when MlDsaPublicKey then "ML-DSA-44"
     else                     "Ed25519"
     end
   end
@@ -1835,7 +1849,7 @@ pub struct SigningKey
   end
 
   # The public half of the key.
-  def public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey
+  def public_key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaPublicKey
     if key = @p256
       return key.public_key
     end
@@ -1877,6 +1891,8 @@ pub struct SigningKey
       point = narrow ? narrow.public_point : (wide ? wide.public_point : [] of UInt8)
       algorithm = X509Der.sequence([X509Der.oid(X509Oids::EC_PUBLIC_KEY), X509Der.oid(key.curve.oid)])
       X509Der.sequence([algorithm, X509Der.bit_string(point)])
+    when MlDsaPublicKey
+      X509Der.sequence([X509Der.sequence([X509Der.oid(X509Oids::ML_DSA_44)]), X509Der.bit_string(key.bytes)])
     when RsaPublicKey
       numbers = X509Der.sequence([X509Der.integer(X509Der.unsigned(key.modulus)), X509Der.integer(X509Der.unsigned(key.exponent))])
       algorithm = X509Der.sequence([X509Der.oid(X509Oids::RSA_ENCRYPTION), X509Der.null])

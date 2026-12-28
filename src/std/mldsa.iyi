@@ -1128,3 +1128,24 @@ pub struct MlDsa44
     verify_mu_raw(mldsa_bytes(pk), mldsa_bytes(mu), mldsa_bytes(sig))
   end
 end
+
+# An ML-DSA-44 public key: the 1,312 bytes a SubjectPublicKeyInfo carries.
+pub struct MlDsaPublicKey
+  getter bytes : Array(UInt8)
+
+  # Reads *bytes* (1,312 of them), or an `MlDsaError` for another length.
+  def self.from_bytes(bytes : Array(UInt8)) : MlDsaPublicKey | MlDsaError
+    return MlDsaError.new("a public key is 1312 bytes, not #{bytes.size}") unless bytes.size == 1312
+    new(bytes)
+  end
+
+  # Wraps *bytes* whole.
+  def initialize(@bytes : Array(UInt8))
+  end
+
+  # True when *sig* is a signature of *msg* under this key (FIPS 204
+  # Algorithm 8), the context empty.
+  def verify(msg : Array(UInt8), sig : Array(UInt8)) : Bool
+    MlDsa44.verify(@bytes, msg, sig)
+  end
+end

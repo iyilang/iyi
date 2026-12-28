@@ -18,6 +18,10 @@
   now refuses both as it does without the union, and names the member it is
   about: ask which it is first (`is_a?`), and give each a block of its own.
   The hosted compiler builds them.
+- **A `defer` reads its variable beside a block that has one of the same
+  name.** `v = true; defer puts v; [{2, 3}].each { |(b, v)| puts b }` was
+  refused by the self-hosted compiler: the cleanup's `v` was given the type
+  of the block's.
 - **A variable a proc closes over and a loop widens is no longer refused.**
   `2.times { x = [y]; p = -> { x = [2.5]; nil }; puts x; y = "s" }` ended in
   "not ported: variable 'x' is captured by a proc literal": the type `x` had
@@ -430,6 +434,12 @@
   there: `while (job = jobs.receive).is_a?(Int32); sums.lock { |l| l << job
   }; end` builds. So does a literal called where it is written,
   `-> { line.size }.call`.
+- **What a turn of a `while` leaves in a variable is there in the next turn
+  and behind the loop, in the self-hosted compiler.** A variable first
+  assigned inside the loop was read there without the type an earlier turn or
+  a `next` gave it, and the program printed a wrong value or died. It prints
+  the value now, and `typeof` names its type. A program that calls a method
+  such a value lacks is refused. The hosted compiler still reads it wrongly.
 - **The self-hosted compiler reads a variable a condition assigned as what
   was assigned.** `if x.nil? && (x = compute)` panicked in its branch, and
   `if !x && (x = 'c')` read the character as a `Bool`. The hosted compiler

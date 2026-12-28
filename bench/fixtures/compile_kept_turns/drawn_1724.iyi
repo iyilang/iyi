@@ -1,0 +1,203 @@
+# A drawn program (nx, seed 1, 1724): a list that settles puts back what the loop's last turn left, too.
+class Node
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def inspect : String
+    "node#{@n}"
+  end
+end
+
+def two(&)
+  [1, 2].each { |x| yield x }
+end
+
+def once(&)
+  yield 1
+end
+
+def deep(&)
+  two { |x| once { |y| yield x } }
+end
+
+def held(&b : ->) : Nil
+  b.call
+end
+
+def pick(k : Int32) : Int32 | String | Nil
+  k == 1 ? 1 : k == 2 ? "p" : nil
+end
+
+def run0(k : Int32) : Nil
+  i1 = 0
+  while i1 < 3
+    i1 += 1
+    b = 2.5
+    two do |x2|
+      puts x2.inspect
+      a = pick(k)
+      puts a.inspect
+      i3 = 0
+      while i3 < 2
+        i3 += 1
+        if a.nil?
+          break if a.nil?
+        else
+          break if pick(k)
+          puts b.inspect
+        end
+        puts b.inspect
+        next if k < 3
+        break if a.is_a?(Int32)
+      end
+    end
+    c = 2
+    p4 = -> {
+      if k > 1
+        puts k
+      end
+      a = [1]
+      nil
+    }
+    p4.call
+    puts b.inspect
+  end
+  c, b = b, c
+  puts c.nil?
+  a = nil
+  b, c = c, b
+  [1, 2].each do |b|
+    puts b.inspect
+    next if k == 1
+    a = b
+  end
+  p6 = -> {
+    if a
+      c = nil
+    else
+      puts 0
+    end
+    nil
+  }
+  p6.call
+  puts a.inspect
+  puts b.inspect
+  puts c.inspect
+end
+
+def run1(k : Int32) : Nil
+  w : Int32 | String = 1
+  b = "t"
+  puts b.inspect
+  held do
+    if b.is_a?(Int32)
+      puts k
+    end
+    i8 = 0
+    while i8 < 2
+      i8 += 1
+      next if k < 3
+      b = [1]
+      if pick(k)
+        b = true
+      end
+      once do |a|
+        puts a.inspect
+        a = b
+      end
+    end
+    nil
+  end
+  i10 = 0
+  while i10 < 2
+    i10 += 1
+    puts b.inspect
+    b = 2.5
+  end
+  i11 = 0
+  while i11 < 2
+    i11 += 1
+    2.times do |x12|
+      puts x12.inspect
+      c = "s"
+      b = [1]
+      if k > 1
+        next if k == 1
+        a = "t"
+      else
+        c = 2
+      end
+      puts b.inspect
+    end
+    i13 = 0
+    while i13 < 3
+      i13 += 1
+      if b.nil?
+        c = b
+      else
+        if b.nil?
+          if k > 1
+            break if k == 1
+            next if k > 1
+          end
+          if k == 1
+            a = 1
+            next if k == 2
+          end
+        else
+          next if k == 1
+          break if pick(k)
+        end
+        puts a.inspect
+      end
+      if k > 1
+        a, b = b, a
+      else
+        if k > 1
+          break if b.is_a?(Int32)
+          next if b.is_a?(Int32)
+        else
+          next if a.nil?
+        end
+        next if k < 3
+      end
+      i14 = 0
+      while i14 < 3
+        i14 += 1
+        break if c.nil?
+        if b.nil?
+          b = Node.new(1)
+        end
+        break if k > 1
+        next if b.is_a?(Int32)
+        break if k == 2
+      end
+      a = nil
+    end
+    c = a
+    i15 = 0
+    while i15 < 2
+      i15 += 1
+      puts b.inspect
+      if c.is_a?(Int32)
+        next if k == 2
+        puts b.inspect
+      end
+      b = 1
+    end
+  end
+  puts a.inspect
+  puts b.inspect
+  puts c.inspect
+  w = "w"
+  puts w
+end
+
+run0(1)
+run0(2)
+run0(3)
+run1(1)
+run1(2)
+run1(3)

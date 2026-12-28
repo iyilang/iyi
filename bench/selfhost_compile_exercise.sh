@@ -1419,6 +1419,28 @@ constant_cycle_port() {
     fi
   done
 }
+# What a turn of a `while` leaves in a local first bound in it is there in the next turn. The shipped compiler types a read of
+# it without that and reads the wrong memory, so the port is held to what it answers with each local declared before its loop,
+# and where the local is another one by the text, or a `next` leaves the turn, to the written answer.
+kept_turns_port() {
+  local fixtures="$REPO/bench/fixtures/compile_kept_turns" name
+  mkdir -p "$WORK/kept_turns"
+  awk '{ if ($0 == "  k = 0") print "  late = nil"; print }' "$fixtures/main.iyi" > "$WORK/kept_turns/declared.iyi"
+  prelude_shipped kept_turns "$WORK/kept_turns" declared.iyi || { set_why "the shipped compiler does not build or run the declared form"; return 1; }
+  prelude_port kept_turns "$fixtures" main.iyi || return 1
+  for name in by_text drawn_139 drawn_1724; do
+    cp "$fixtures/$name.txt" "$WORK/out_cr_kept_$name.txt"
+    prelude_port "kept_$name" "$fixtures" "$name.iyi" || return 1
+  done
+  # The shipped compiler's wrong answer, beside the right one: when it mends this, the two need no telling apart.
+  prelude_shipped kept_apart "$fixtures" hosted_apart.iyi || return 1
+  printf '(String | Nil)\n(String | Nil)\n' | cmp -s - "$WORK/out_cr_kept_apart.txt" || {
+    printf '%s\n' "the shipped compiler no longer answers (String | Nil) for hosted_apart.iyi: $(cat "$WORK/out_cr_kept_apart.txt")" > "$WORK/why"
+    return 1
+  }
+  printf '(Int32 | String | Nil)\n(Int32 | String | Nil)\n' > "$WORK/out_cr_kept_apart.txt"
+  prelude_port kept_apart "$fixtures" hosted_apart.iyi
+}
 # refusal_typings FIXTURE LIMIT: the port refuses the program with hosted's error lines, having typed it at most LIMIT times.
 refusal_typings_port() {
   local fixture=$1 limit=$2 runs tag
@@ -1708,7 +1730,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code"
+TYPING_FIXTURES="condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -2842,6 +2864,13 @@ if nil_answer_apart_port; then
   echo "  compile_nil_answer/hosted_apart: the port answers nil where the shipped build takes what the def ends in"
 else
   echo "  FAIL: compile_nil_answer/hosted_apart: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if kept_turns_port; then
+  echo "  compile_kept_turns: the port's stdout is the shipped build's with the locals declared before their loops ($(tr -d '\r' < "$WORK/out_iyi_kept_turns.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_kept_turns: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7605,6 +7634,66 @@ mutate_compiler_source "a block a list keeps is held to be gone" \
   '    @kept = true if it?(node) || node.is_a?(Primitive)' \
   '    @kept = true if it?(node)' \
   -- check_port_fn passing_blocks_port
+mutate_compiler_source "a turn of a while forgets what the one before left in a local first bound in it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          if kept_for_next_turn?(node, name, end_t, turns_mark, break_vars_list)' \
+  '          if false' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a break takes along what its own turn set and no more" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return keep_turns(loop, name) if type && type.nilable?' \
+  '      return keep_turns(loop, name) if false && type && type.nilable?' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "what a next leaves in a local first bound in a while is forgotten" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return body_end if next_states.empty?' \
+  '    return body_end' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a loop typed again asks again what its turns keep" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if (kept = @kept_turns[loop]?) && kept.includes?(name)' \
+  '    if false' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a break leaves a loop without what the last turn left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if !all_have && !before_cond_vars.has_key?(name) && ' \
+  'if false && ' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a local no turn gets to has no type behind the loop" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    unset.each do |name|' \
+  '    ([] of String).each do |name|' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a block's own local is the one the last turn left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      block_context = @vars.written' \
+  '      block_context = @vars.dup' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a kept block's own local is the one the last turn left" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                @vars = @vars.written' \
+  '                @vars = @vars.dup' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a local a turn has written stays the last turn's" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @vars.wrote(name)' \
+  '' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "what an inner loop writes stays the last turn's behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    after_while.release(body_vars)' \
+  '' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "what a branch writes stays the last turn's in the other" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @vars.release(before.vars)' \
+  '' \
+  -- check_port_fn kept_turns_port
+mutate_compiler_source "a copy of the locals forgets what is the last turn's alone" \
+  "$REPO/src/compiler/semantic/local_table.iyi" \
+  'LocalTable.new(@names, @types, @bits, @places, @unset, @kept)' \
+  'LocalTable.new(@names, @types, @bits, @places, @unset, nil)' \
+  -- check_port_fn kept_turns_port
 mutate_compiler_source "a closure's read of a late nil is told as any" \
   "$REPO/src/compiler/semantic/error_report.iyi" \
   '    return "#{lead}#{late_sentence(late)}" if late' \
@@ -7687,8 +7776,8 @@ mutate_compiler_source "a local an out defines takes any value" \
   -- check_port_fn out_locals_port
 mutate_compiler_source "an out defines a name an earlier branch has" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if @vars[name]? || (unset && unset.includes?(name))' \
-  '    if @vars[name]?' \
+  '    if @vars.written?(name) || (unset && unset.includes?(name))' \
+  '    if @vars.written?(name)' \
   -- check_port_fn out_locals_port
 mutate_compiler_source "a proc that writes an out local has one of its own" \
   "$REPO/src/compiler/semantic/closures.iyi" \
@@ -7715,6 +7804,16 @@ mutate_compiler_source "any method of a literal calls it" \
   '(called = call.obj).is_a?(ProcLiteral) && call.name == "call"' \
   '(called = call.obj).is_a?(ProcLiteral)' \
   -- check_port_fn passing_blocks_port
+mutate_compiler_source "a name a block takes a tuple apart into is the scope's for a defer" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      type = @blocks.any? { |block| block.declares?(name) } ? nil : @visitor.type_of?(target)' \
+  '      type = @visitor.type_of?(target)' \
+  -- check_port_fn typing_port cleanup_names
+mutate_compiler_source "a block inside another has no names of its own for a defer" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'      @blocks << node\n' \
+  $'      @blocks << @blocks[0]\n' \
+  -- check_port_fn typing_port cleanup_names
 mutate_compiler_source "what a turn leaves in a local of the condition is lost behind the loop" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   $'    keep_condition_locals(node.cond, before_cond_vars_copy, before_cond_untyped, after_cond_vars, body_vars, next_states) unless endless_while\n' \

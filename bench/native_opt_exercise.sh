@@ -684,6 +684,9 @@ fixture_check ifconv choice changed
 fixture_check ifconv choice_keep keep
 fixture_check ifconv range changed
 fixture_check ifconv range_keep keep
+# Two ways that end in the same store are one, with the number chosen.
+fixture_check ifconv same_store changed
+fixture_check ifconv same_store_keep keep
 fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep

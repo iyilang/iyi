@@ -1,0 +1,828 @@
+# SLH-DSA (FIPS 205), the stateless hash-based signature scheme, the SHAKE
+# family: SLH-DSA-SHAKE-128s/128f, 192s/192f and 256s (256f to come). Everything is
+# built on SHAKE256 from std/digest: WOTS+ chains, XMSS trees, the hypertree
+# and FORS, driven by one parameter record.
+#
+# ```iyi
+# import std/slhdsa::{SlhDsaShake128f, SlhDsaError}
+#
+# seed = Array(UInt8).new(48, 7_u8)          # SK.seed, SK.prf, PK.seed (n each)
+# pair = SlhDsaShake128f.keygen(seed).as({Array(UInt8), Array(UInt8)})
+# pk, sk = pair[0], pair[1]
+# pk.size                                    # => 32
+# sk.size                                    # => 64
+#
+# sig = SlhDsaShake128f.sign(sk, "hello").as(Array(UInt8))
+# sig.size                                   # => 17088
+# SlhDsaShake128f.verify(pk, "hello", sig)   # => true
+# ```
+#
+# Signatures are pure SLH-DSA (FIPS 205 section 10.2): the message the
+# scheme sees is `0x00 || len(ctx) || ctx || msg`, the context 255 bytes at
+# most. With empty `rnd` signing is deterministic (FIPS 205 Algorithm 19
+# with opt_rand = PK.seed); `rnd` of n bytes signs hedged. Randomness comes
+# from the caller; nothing here reads an RNG or a clock.
+#
+# Parameters (FIPS 205 Table 2): all levels share q=8380417-like constants
+# w=16, lg_w=4; n is 16, 24 or 32; h=63/66 (128), 63/66 (192), 64/68 (256);
+# d=7/22, 7/22, 8/17; a=12/6, 14/8, 14/9; k=14/33, 17/33, 22/35; m=30/34,
+# 39/42, 47/49 for the s/f sets.
+module std/slhdsa
+
+import std/digest::{SHAKE256}
+
+# What is wrong with a seed, key, context or signature: `message` is the
+# sentence.
+pub struct SlhDsaError
+  getter message : String
+
+  def initialize(message : String)
+    @message = message.starts_with?("slhdsa: ") ? message : "slhdsa: #{message}"
+  end
+
+  def to_s : String
+    @message
+  end
+end
+
+impl Error for SlhDsaError
+  def message : String
+    @message
+  end
+end
+
+# FIPS 205 parameters of one set.
+struct SlhParams
+  getter n : Int32
+  getter h : Int32
+  getter d : Int32
+  getter hp : Int32
+  getter a : Int32
+  getter k : Int32
+  getter m : Int32
+
+  def initialize(@n : Int32, @h : Int32, @d : Int32, @hp : Int32, @a : Int32, @k : Int32, @m : Int32)
+  end
+
+  def len1 : Int32
+    2 * @n
+  end
+
+  def len2 : Int32
+    3
+  end
+
+  def wlen : Int32
+    len1 + len2
+  end
+
+  def pk_bytes : Int32
+    2 * @n
+  end
+
+  def sk_bytes : Int32
+    4 * @n
+  end
+
+  def sig_bytes : Int32
+    @n * (1 + @k * (@a + 1) + @h + @d * wlen)
+  end
+end
+
+# The 32-byte address ADRS: layer(4) || tree(12) || type(4) || w0 || w1 || w2.
+struct SlhAdrs
+  property layer : Int64
+  property tree : Int64
+  property typ : Int64
+  property w0 : Int64
+  property w1 : Int64
+  property w2 : Int64
+
+  def initialize(@layer : Int64 = 0_i64, @tree : Int64 = 0_i64, @typ : Int64 = 0_i64, @w0 : Int64 = 0_i64, @w1 : Int64 = 0_i64, @w2 : Int64 = 0_i64)
+  end
+
+  def copy : SlhAdrs
+    SlhAdrs.new(@layer, @tree, @typ, @w0, @w1, @w2)
+  end
+end
+
+# The SLH-DSA core: one parameter record drives every level.
+struct Slh
+  WOTS_HASH  = 0
+  WOTS_PK    = 1
+  TREE       = 2
+  FORS_TREE  = 3
+  FORS_ROOTS = 4
+  WOTS_PRF   = 5
+  FORS_PRF   = 6
+  W          = 16
+
+  def self.p128s : SlhParams
+    SlhParams.new(16, 63, 7, 9, 12, 14, 30)
+  end
+
+  def self.p128f : SlhParams
+    SlhParams.new(16, 66, 22, 3, 6, 33, 34)
+  end
+
+  def self.p192s : SlhParams
+    SlhParams.new(24, 63, 7, 9, 14, 17, 39)
+  end
+
+  def self.p192f : SlhParams
+    SlhParams.new(24, 66, 22, 3, 8, 33, 42)
+  end
+
+  def self.p256s : SlhParams
+    SlhParams.new(32, 64, 8, 8, 14, 22, 47)
+  end
+
+  def self.p256f : SlhParams
+    SlhParams.new(32, 68, 17, 4, 9, 35, 49)
+  end
+
+  def self.cat(a : Array(UInt8), b : Array(UInt8)) : Array(UInt8)
+    o = Array(UInt8).new(a.size + b.size, 0_u8)
+    i = 0
+    while i < a.size
+      o[i] = a[i]
+      i = i + 1
+    end
+    i = 0
+    while i < b.size
+      o[a.size + i] = b[i]
+      i = i + 1
+    end
+    o
+  end
+
+  def self.put_be(x : Int64, len : Int32) : Array(UInt8)
+    b = Array(UInt8).new(len, 0_u8)
+    v = x
+    i = len - 1
+    while i >= 0
+      b[i] = (v & 255_i64).to_u8
+      v = v >> 8
+      i = i - 1
+    end
+    b
+  end
+
+  def self.adrs_bytes(a : SlhAdrs) : Array(UInt8)
+    o = Array(UInt8).new(32, 0_u8)
+    [[0, 4, a.layer], [4, 12, a.tree], [16, 4, a.typ], [20, 4, a.w0], [24, 4, a.w1], [28, 4, a.w2]].each do |f|
+      b = put_be(f[2].as(Int64), f[1].as(Int32))
+      i = 0
+      while i < b.size
+        o[f[0].as(Int32) + i] = b[i]
+        i = i + 1
+      end
+    end
+    o
+  end
+
+  def self.base2b(buf : Array(UInt8), bits : Int32, out_len : Int32) : Array(Int32)
+    ob = Array(Int32).new(out_len, 0)
+    bitpos = 0
+    i = 0
+    while i < out_len
+      v = 0
+      j = 0
+      while j < bits
+        byte = buf[bitpos // 8]
+        v = (v << 1) | ((byte >> (7 - bitpos % 8)) & 1)
+        bitpos = bitpos + 1
+        j = j + 1
+      end
+      ob[i] = v
+      i = i + 1
+    end
+    ob
+  end
+
+  def self.fx(p : SlhParams, pkseed : Array(UInt8), a : SlhAdrs, m : Array(UInt8)) : Array(UInt8)
+    data = Array(UInt8).new(p.n + 32 + m.size, 0_u8)
+    i = 0
+    while i < pkseed.size
+      data[i] = pkseed[i]
+      i = i + 1
+    end
+    ab = adrs_bytes(a)
+    i = 0
+    while i < 32
+      data[p.n + i] = ab[i]
+      i = i + 1
+    end
+    i = 0
+    while i < m.size
+      data[p.n + 32 + i] = m[i]
+      i = i + 1
+    end
+    SHAKE256.hash_bytes(data, p.n)
+  end
+
+  def self.prf(p : SlhParams, pkseed : Array(UInt8), skseed : Array(UInt8), a : SlhAdrs) : Array(UInt8)
+    data = Array(UInt8).new(p.n + 32 + skseed.size, 0_u8)
+    i = 0
+    while i < pkseed.size
+      data[i] = pkseed[i]
+      i = i + 1
+    end
+    ab = adrs_bytes(a)
+    i = 0
+    while i < 32
+      data[p.n + i] = ab[i]
+      i = i + 1
+    end
+    i = 0
+    while i < skseed.size
+      data[p.n + 32 + i] = skseed[i]
+      i = i + 1
+    end
+    SHAKE256.hash_bytes(data, p.n)
+  end
+
+  def self.prf_msg(p : SlhParams, skprf : Array(UInt8), opt : Array(UInt8), msg : Array(UInt8)) : Array(UInt8)
+    data = Array(UInt8).new(skprf.size + opt.size + msg.size, 0_u8)
+    i = 0
+    while i < skprf.size
+      data[i] = skprf[i]
+      i = i + 1
+    end
+    i = 0
+    while i < opt.size
+      data[skprf.size + i] = opt[i]
+      i = i + 1
+    end
+    i = 0
+    while i < msg.size
+      data[skprf.size + opt.size + i] = msg[i]
+      i = i + 1
+    end
+    SHAKE256.hash_bytes(data, p.n)
+  end
+
+  def self.h_msg(p : SlhParams, r : Array(UInt8), pkseed : Array(UInt8), pkroot : Array(UInt8), msg : Array(UInt8)) : Array(UInt8)
+    data = Array(UInt8).new(r.size + pkseed.size + pkroot.size + msg.size, 0_u8)
+    off = 0
+    [r, pkseed, pkroot, msg].each do |part|
+      i = 0
+      while i < part.size
+        data[off + i] = part[i]
+        i = i + 1
+      end
+      off = off + part.size
+    end
+    SHAKE256.hash_bytes(data, p.m)
+  end
+
+  def self.chain(p : SlhParams, x : Array(UInt8), beg : Int32, steps : Int32, pkseed : Array(UInt8), a : SlhAdrs) : Array(UInt8)
+    ob = x
+    j = beg
+    while j < beg + steps
+      aa = a.copy
+      aa.w2 = j.to_i64
+      ob = fx(p, pkseed, aa, ob)
+      j = j + 1
+    end
+    ob
+  end
+
+  def self.wots_pkgen(p : SlhParams, skseed : Array(UInt8), pkseed : Array(UInt8), layer : Int64, tree : Int64, kp : Int64) : Array(UInt8)
+    tmp = [] of UInt8
+    i = 0
+    while i < p.wlen
+      prf = SlhAdrs.new(layer, tree, WOTS_PRF.to_i64, kp, i.to_i64, 0_i64)
+      sk = prf(p, pkseed, skseed, prf)
+      a = SlhAdrs.new(layer, tree, WOTS_HASH.to_i64, kp, i.to_i64, 0_i64)
+      tmp.concat(chain(p, sk, 0, W - 1, pkseed, a))
+      i = i + 1
+    end
+    fx(p, pkseed, SlhAdrs.new(layer, tree, WOTS_PK.to_i64, kp, 0_i64, 0_i64), tmp)
+  end
+
+  def self.fmt(p : SlhParams, msg : Array(UInt8)) : Array(Int32)
+    digits = base2b(msg, 4, p.len1)
+    csum = 0
+    digits.each do |d|
+      csum = csum + W - 1 - d
+    end
+    shift = (8 - ((p.len2 * 4) % 8)) % 8
+    csum = csum << shift
+    cb = put_be(csum.to_i64, (p.len2 * 4 + 7) // 8)
+    digits.concat(base2b(cb, 4, p.len2))
+    digits
+  end
+
+  def self.wots_sign(p : SlhParams, msg : Array(UInt8), skseed : Array(UInt8), pkseed : Array(UInt8), layer : Int64, tree : Int64, kp : Int64) : Array(UInt8)
+    digits = fmt(p, msg)
+    ob = [] of UInt8
+    i = 0
+    while i < p.wlen
+      prf = SlhAdrs.new(layer, tree, WOTS_PRF.to_i64, kp, i.to_i64, 0_i64)
+      sk = prf(p, pkseed, skseed, prf)
+      a = SlhAdrs.new(layer, tree, WOTS_HASH.to_i64, kp, i.to_i64, 0_i64)
+      ob.concat(chain(p, sk, 0, digits[i], pkseed, a))
+      i = i + 1
+    end
+    ob
+  end
+
+  def self.wots_pkfromsig(p : SlhParams, sig : Array(UInt8), msg : Array(UInt8), pkseed : Array(UInt8), layer : Int64, tree : Int64, kp : Int64) : Array(UInt8)
+    digits = fmt(p, msg)
+    tmp = [] of UInt8
+    i = 0
+    while i < p.wlen
+      a = SlhAdrs.new(layer, tree, WOTS_HASH.to_i64, kp, i.to_i64, 0_i64)
+      piece = Array(UInt8).new(p.n, 0_u8)
+      j = 0
+      while j < p.n
+        piece[j] = sig[i * p.n + j]
+        j = j + 1
+      end
+      tmp.concat(chain(p, piece, digits[i], W - 1 - digits[i], pkseed, a))
+      i = i + 1
+    end
+    fx(p, pkseed, SlhAdrs.new(layer, tree, WOTS_PK.to_i64, kp, 0_i64, 0_i64), tmp)
+  end
+
+  def self.xmss_node(p : SlhParams, skseed : Array(UInt8), cur : Int64, dep : Int32, pkseed : Array(UInt8), layer : Int64, tree : Int64) : Array(UInt8)
+    if dep == 0
+      return wots_pkgen(p, skseed, pkseed, layer, tree, cur)
+    end
+    left = xmss_node(p, skseed, cur * 2_i64, dep - 1, pkseed, layer, tree)
+    right = xmss_node(p, skseed, cur * 2_i64 + 1_i64, dep - 1, pkseed, layer, tree)
+    fx(p, pkseed, SlhAdrs.new(layer, tree, TREE.to_i64, 0_i64, dep.to_i64, cur), cat(left, right))
+  end
+
+  def self.xmss_sign(p : SlhParams, msg : Array(UInt8), skseed : Array(UInt8), idx : Int64, pkseed : Array(UInt8), layer : Int64, tree : Int64) : Array(UInt8)
+    ob = [] of UInt8
+    ob.concat(wots_sign(p, msg, skseed, pkseed, layer, tree, idx))
+    j = 0
+    while j < p.hp
+      k = (idx >> j) ^ 1_i64
+      ob.concat(xmss_node(p, skseed, k, j, pkseed, layer, tree))
+      j = j + 1
+    end
+    ob
+  end
+
+  def self.xmss_pkfromsig(p : SlhParams, idx : Int64, sig : Array(UInt8), msg : Array(UInt8), pkseed : Array(UInt8), layer : Int64, tree : Int64) : Array(UInt8)
+    wlen = p.wlen * p.n
+    wots = Array(UInt8).new(wlen, 0_u8)
+    i = 0
+    while i < wlen
+      wots[i] = sig[i]
+      i = i + 1
+    end
+    node = wots_pkfromsig(p, wots, msg, pkseed, layer, tree, idx)
+    j = 0
+    while j < p.hp
+      sib = Array(UInt8).new(p.n, 0_u8)
+      i = 0
+      while i < p.n
+        sib[i] = sig[wlen + j * p.n + i]
+        i = i + 1
+      end
+      t = SlhAdrs.new(layer, tree, TREE.to_i64, 0_i64, (j + 1).to_i64, idx >> (j + 1))
+      node = if ((idx >> j) & 1_i64) == 1_i64
+               fx(p, pkseed, t, cat(sib, node))
+             else
+               fx(p, pkseed, t, cat(node, sib))
+             end
+      j = j + 1
+    end
+    node
+  end
+
+  def self.ht_sign(p : SlhParams, msg : Array(UInt8), skseed : Array(UInt8), pkseed : Array(UInt8), idx_tree : Int64, idx_leaf : Int64) : Array(UInt8)
+    ob = [] of UInt8
+    part = xmss_sign(p, msg, skseed, idx_leaf, pkseed, 0_i64, idx_tree)
+    ob.concat(part)
+    root = xmss_pkfromsig(p, idx_leaf, part, msg, pkseed, 0_i64, idx_tree)
+    j = 1
+    while j < p.d
+      leaf = idx_tree & ((1_i64 << p.hp) - 1_i64)
+      ttree = idx_tree >> p.hp
+      idx_tree = ttree
+      idx_leaf = leaf
+      part = xmss_sign(p, root, skseed, idx_leaf, pkseed, j.to_i64, idx_tree)
+      ob.concat(part)
+      if j < p.d - 1
+        root = xmss_pkfromsig(p, idx_leaf, part, root, pkseed, j.to_i64, idx_tree)
+      end
+      j = j + 1
+    end
+    ob
+  end
+
+  def self.ht_verify(p : SlhParams, msg : Array(UInt8), sig : Array(UInt8), pkseed : Array(UInt8), idx_tree_in : Int64, idx_leaf_in : Int64, pkroot : Array(UInt8)) : Bool
+    step = (p.wlen + p.hp) * p.n
+    idx_tree = idx_tree_in
+    idx_leaf = idx_leaf_in
+    part = Array(UInt8).new(step, 0_u8)
+    i = 0
+    while i < step
+      part[i] = sig[i]
+      i = i + 1
+    end
+    node = xmss_pkfromsig(p, idx_leaf, part, msg, pkseed, 0_i64, idx_tree)
+    j = 1
+    while j < p.d
+      idx_leaf = idx_tree & ((1_i64 << p.hp) - 1_i64)
+      idx_tree = idx_tree >> p.hp
+      part = Array(UInt8).new(step, 0_u8)
+      i = 0
+      while i < step
+        part[i] = sig[j * step + i]
+        i = i + 1
+      end
+      node = xmss_pkfromsig(p, idx_leaf, part, node, pkseed, j.to_i64, idx_tree)
+      j = j + 1
+    end
+    same = true
+    i = 0
+    while i < p.n
+      same = false if node[i] != pkroot[i]
+      i = i + 1
+    end
+    same
+  end
+
+  def self.fors_skgen(p : SlhParams, skseed : Array(UInt8), pkseed : Array(UInt8), layer : Int64, tree : Int64, kp : Int64, cur : Int64) : Array(UInt8)
+    prf(p, pkseed, skseed, SlhAdrs.new(layer, tree, FORS_PRF.to_i64, kp, 0_i64, cur))
+  end
+
+  def self.fors_node(p : SlhParams, skseed : Array(UInt8), cur : Int64, dep : Int32, pkseed : Array(UInt8), layer : Int64, tree : Int64, kp : Int64) : Array(UInt8)
+    if dep == 0
+      sk = fors_skgen(p, skseed, pkseed, layer, tree, kp, cur)
+      return fx(p, pkseed, SlhAdrs.new(layer, tree, FORS_TREE.to_i64, kp, 0_i64, cur), sk)
+    end
+    left = fors_node(p, skseed, cur * 2_i64, dep - 1, pkseed, layer, tree, kp)
+    right = fors_node(p, skseed, cur * 2_i64 + 1_i64, dep - 1, pkseed, layer, tree, kp)
+    fx(p, pkseed, SlhAdrs.new(layer, tree, FORS_TREE.to_i64, kp, dep.to_i64, cur), cat(left, right))
+  end
+
+  def self.fors_sign(p : SlhParams, md : Array(UInt8), skseed : Array(UInt8), pkseed : Array(UInt8), layer : Int64, tree : Int64, kp : Int64) : Array(UInt8)
+    idxs = base2b(md, p.a, p.k)
+    ob = [] of UInt8
+    i = 0
+    while i < p.k
+      leaf = i.to_i64 * (1_i64 << p.a) + idxs[i].to_i64
+      ob.concat(fors_skgen(p, skseed, pkseed, layer, tree, kp, leaf))
+      j = 0
+      while j < p.a
+        s = ((idxs[i] >> j) ^ 1).to_i64
+        sub = i.to_i64 * (1_i64 << (p.a - j)) + s
+        ob.concat(fors_node(p, skseed, sub, j, pkseed, layer, tree, kp))
+        j = j + 1
+      end
+      i = i + 1
+    end
+    ob
+  end
+
+  def self.fors_pkfromsig(p : SlhParams, sig : Array(UInt8), md : Array(UInt8), pkseed : Array(UInt8), layer : Int64, tree : Int64, kp : Int64) : Array(UInt8)
+    idxs = base2b(md, p.a, p.k)
+    roots = [] of UInt8
+    i = 0
+    while i < p.k
+      base = i * (p.a + 1) * p.n
+      sk = Array(UInt8).new(p.n, 0_u8)
+      j = 0
+      while j < p.n
+        sk[j] = sig[base + j]
+        j = j + 1
+      end
+      leaf = i.to_i64 * (1_i64 << p.a) + idxs[i].to_i64
+      node = fx(p, pkseed, SlhAdrs.new(layer, tree, FORS_TREE.to_i64, kp, 0_i64, leaf), sk)
+      j = 0
+      while j < p.a
+        sib = Array(UInt8).new(p.n, 0_u8)
+        t = 0
+        while t < p.n
+          sib[t] = sig[base + (1 + j) * p.n + t]
+          t = t + 1
+        end
+        a2 = SlhAdrs.new(layer, tree, FORS_TREE.to_i64, kp, (j + 1).to_i64, leaf >> (j + 1))
+        node = if ((idxs[i] >> j) & 1) == 1
+                 fx(p, pkseed, a2, cat(sib, node))
+               else
+                 fx(p, pkseed, a2, cat(node, sib))
+               end
+        j = j + 1
+      end
+      roots.concat(node)
+      i = i + 1
+    end
+    fx(p, pkseed, SlhAdrs.new(layer, tree, FORS_ROOTS.to_i64, kp, 0_i64, 0_i64), roots)
+  end
+
+  def self.read_be(buf : Array(UInt8), off : Int32, count : Int32) : UInt64
+    v = 0_u64
+    i = 0
+    while i < count
+      v = (v << 8) | buf[off + i].to_u64
+      i = i + 1
+    end
+    v
+  end
+
+  def self.split_digest(p : SlhParams, digest : Array(UInt8)) : {Array(UInt8), Int64, Int64}
+    k_a = (p.k * p.a + 7) // 8
+    md = Array(UInt8).new(k_a, 0_u8)
+    i = 0
+    while i < k_a
+      md[i] = digest[i]
+      i = i + 1
+    end
+    hh = p.h - p.hp
+    tb = (hh + 7) // 8
+    lb = (p.hp + 7) // 8
+    maskt = (1_u64 << hh) - 1_u64
+    idx_tree = (read_be(digest, k_a, tb) & maskt).to_i64
+    maskl = (1_u64 << p.hp) - 1_u64
+    idx_leaf = (read_be(digest, k_a + tb, lb) & maskl).to_i64
+    {md, idx_tree, idx_leaf}
+  end
+
+  def self.keygen(p : SlhParams, seed : Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
+    return SlhDsaError.new("a seed is 3n bytes (#{3 * p.n}), not #{seed.size}") unless seed.size == 3 * p.n
+    skseed = Array(UInt8).new(p.n, 0_u8)
+    skprf = Array(UInt8).new(p.n, 0_u8)
+    pkseed = Array(UInt8).new(p.n, 0_u8)
+    i = 0
+    while i < p.n
+      skseed[i] = seed[i]
+      skprf[i] = seed[p.n + i]
+      pkseed[i] = seed[2 * p.n + i]
+      i = i + 1
+    end
+    root = xmss_node(p, skseed, 0_i64, p.hp, pkseed, (p.d - 1).to_i64, 0_i64)
+    pk = cat(pkseed, root)
+    sk = Array(UInt8).new(4 * p.n, 0_u8)
+    i = 0
+    while i < 4 * p.n
+      if i < p.n
+        sk[i] = skseed[i]
+      elsif i < 2 * p.n
+        sk[i] = skprf[i - p.n]
+      elsif i < 3 * p.n
+        sk[i] = pkseed[i - 2 * p.n]
+      else
+        sk[i] = root[i - 3 * p.n]
+      end
+      i = i + 1
+    end
+    {pk, sk}
+  end
+
+  def self.sign_internal(p : SlhParams, sk : Array(UInt8), mprime : Array(UInt8), opt : Array(UInt8)) : Array(UInt8)
+    n = p.n
+    skseed = Array(UInt8).new(n, 0_u8)
+    skprf = Array(UInt8).new(n, 0_u8)
+    pkseed = Array(UInt8).new(n, 0_u8)
+    pkroot = Array(UInt8).new(n, 0_u8)
+    i = 0
+    while i < n
+      skseed[i] = sk[i]
+      skprf[i] = sk[n + i]
+      pkseed[i] = sk[2 * n + i]
+      pkroot[i] = sk[3 * n + i]
+      i = i + 1
+    end
+    r = prf_msg(p, skprf, opt, mprime)
+    digest = h_msg(p, r, pkseed, pkroot, mprime)
+    sp = split_digest(p, digest)
+    md = sp[0]
+    idx_tree = sp[1]
+    idx_leaf = sp[2]
+    ob = [] of UInt8
+    ob.concat(r)
+    sf = fors_sign(p, md, skseed, pkseed, 0_i64, idx_tree, idx_leaf)
+    ob.concat(sf)
+    pkf = fors_pkfromsig(p, sf, md, pkseed, 0_i64, idx_tree, idx_leaf)
+    ob.concat(ht_sign(p, pkf, skseed, pkseed, idx_tree, idx_leaf))
+    ob
+  end
+
+  def self.verify_internal(p : SlhParams, pk : Array(UInt8), mprime : Array(UInt8), sig : Array(UInt8)) : Bool
+    n = p.n
+    pkseed = Array(UInt8).new(n, 0_u8)
+    pkroot = Array(UInt8).new(n, 0_u8)
+    i = 0
+    while i < n
+      pkseed[i] = pk[i]
+      pkroot[i] = pk[n + i]
+      i = i + 1
+    end
+    r = Array(UInt8).new(n, 0_u8)
+    i = 0
+    while i < n
+      r[i] = sig[i]
+      i = i + 1
+    end
+    digest = h_msg(p, r, pkseed, pkroot, mprime)
+    sp = split_digest(p, digest)
+    md = sp[0]
+    idx_tree = sp[1]
+    idx_leaf = sp[2]
+    fsz = p.k * (p.a + 1) * n
+    sf = Array(UInt8).new(fsz, 0_u8)
+    i = 0
+    while i < fsz
+      sf[i] = sig[n + i]
+      i = i + 1
+    end
+    hsz = p.d * (p.wlen + p.hp) * n
+    sh = Array(UInt8).new(hsz, 0_u8)
+    i = 0
+    while i < hsz
+      sh[i] = sig[n + fsz + i]
+      i = i + 1
+    end
+    pkf = fors_pkfromsig(p, sf, md, pkseed, 0_i64, idx_tree, idx_leaf)
+    ht_verify(p, pkf, sh, pkseed, idx_tree, idx_leaf, pkroot)
+  end
+
+  # pure SLH-DSA (FIPS 205 section 10.2): M' = 0x00 || len(ctx) || ctx || msg
+  def self.pure_message(ctx : Array(UInt8), msg : Array(UInt8)) : Array(UInt8)
+    o = Array(UInt8).new(2 + ctx.size + msg.size, 0_u8)
+    o[0] = 0_u8
+    o[1] = ctx.size.to_u8
+    i = 0
+    while i < ctx.size
+      o[2 + i] = ctx[i]
+      i = i + 1
+    end
+    i = 0
+    while i < msg.size
+      o[2 + ctx.size + i] = msg[i]
+      i = i + 1
+    end
+    o
+  end
+
+  def self.bytes_of(data : String | Array(UInt8)) : Array(UInt8)
+    if data.is_a?(String)
+      obuf = Array(UInt8).new(data.bytesize, 0_u8)
+      i = 0
+      while i < data.bytesize
+        obuf[i] = data.byte_at(i)
+        i = i + 1
+      end
+      return obuf
+    end
+    data.as(Array(UInt8))
+  end
+
+  def self.sign(p : SlhParams, sk : Array(UInt8), msg : Array(UInt8), ctx : Array(UInt8), rnd : Array(UInt8)) : Array(UInt8) | SlhDsaError
+    return SlhDsaError.new("a secret key is #{p.sk_bytes} bytes, not #{sk.size}") unless sk.size == p.sk_bytes
+    return SlhDsaError.new("a context is at most 255 bytes, not #{ctx.size}") if ctx.size > 255
+    return SlhDsaError.new("a signing randomness is #{p.n} bytes or empty, not #{rnd.size}") unless rnd.size == 0 || rnd.size == p.n
+    n = p.n
+    pkseed = Array(UInt8).new(n, 0_u8)
+    i = 0
+    while i < n
+      pkseed[i] = sk[2 * n + i]
+      i = i + 1
+    end
+    opt = rnd.size == n ? rnd : pkseed
+    sign_internal(p, sk, pure_message(ctx, msg), opt)
+  end
+
+  def self.verify(p : SlhParams, pk : Array(UInt8), msg : Array(UInt8), sig : Array(UInt8), ctx : Array(UInt8)) : Bool
+    return false unless pk.size == p.pk_bytes && sig.size == p.sig_bytes && ctx.size <= 255
+    verify_internal(p, pk, pure_message(ctx, msg), sig)
+  end
+end
+
+# SLH-DSA-SHAKE-128s (FIPS 205): small signature (7,856 bytes), slower signing.
+pub struct SlhDsaShake128s
+  PUBLIC_KEY_BYTES = 32
+  SECRET_KEY_BYTES = 64
+  SIGNATURE_BYTES  = 7856
+  SEED_BYTES       = 48
+  MAX_CTX_BYTES    = 255
+  N                = 16
+
+  def self.params : SlhParams
+    Slh.p128s
+  end
+
+  def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
+    Slh.keygen(params, Slh.bytes_of(seed))
+  end
+
+  def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
+    Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
+  end
+
+  def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
+    Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
+  end
+end
+
+# SLH-DSA-SHAKE-128f (FIPS 205): fast signing, 17,088-byte signature.
+pub struct SlhDsaShake128f
+  PUBLIC_KEY_BYTES = 32
+  SECRET_KEY_BYTES = 64
+  SIGNATURE_BYTES  = 17088
+  SEED_BYTES       = 48
+  MAX_CTX_BYTES    = 255
+  N                = 16
+
+  def self.params : SlhParams
+    Slh.p128f
+  end
+
+  def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
+    Slh.keygen(params, Slh.bytes_of(seed))
+  end
+
+  def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
+    Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
+  end
+
+  def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
+    Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
+  end
+end
+
+# SLH-DSA-SHAKE-192s (FIPS 205).
+pub struct SlhDsaShake192s
+  PUBLIC_KEY_BYTES = 48
+  SECRET_KEY_BYTES = 96
+  SIGNATURE_BYTES  = 16224
+  SEED_BYTES       = 72
+  MAX_CTX_BYTES    = 255
+  N                = 24
+
+  def self.params : SlhParams
+    Slh.p192s
+  end
+
+  def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
+    Slh.keygen(params, Slh.bytes_of(seed))
+  end
+
+  def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
+    Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
+  end
+
+  def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
+    Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
+  end
+end
+
+# SLH-DSA-SHAKE-192f (FIPS 205).
+pub struct SlhDsaShake192f
+  PUBLIC_KEY_BYTES = 48
+  SECRET_KEY_BYTES = 96
+  SIGNATURE_BYTES  = 35664
+  SEED_BYTES       = 72
+  MAX_CTX_BYTES    = 255
+  N                = 24
+
+  def self.params : SlhParams
+    Slh.p192f
+  end
+
+  def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
+    Slh.keygen(params, Slh.bytes_of(seed))
+  end
+
+  def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
+    Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
+  end
+
+  def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
+    Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
+  end
+end
+
+# SLH-DSA-SHAKE-256s (FIPS 205).
+pub struct SlhDsaShake256s
+  PUBLIC_KEY_BYTES = 64
+  SECRET_KEY_BYTES = 128
+  SIGNATURE_BYTES  = 29792
+  SEED_BYTES       = 96
+  MAX_CTX_BYTES    = 255
+  N                = 32
+
+  def self.params : SlhParams
+    Slh.p256s
+  end
+
+  def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
+    Slh.keygen(params, Slh.bytes_of(seed))
+  end
+
+  def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
+    Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
+  end
+
+  def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
+    Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
+  end
+end

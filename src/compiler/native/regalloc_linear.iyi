@@ -1232,15 +1232,34 @@ class LinearScan
     @hint_next = [] of Int32
     @hint_to = [] of Int32
     @hint_is_reg = [] of Bool
+    @order = [] of Int32
     @nest = nil
+    @cold = [] of Int32
     @loop_loads = [] of LoopLoad
     @callee_fpr_pool = regs.callee_fprs.to_a
   end
 
+  getter cold : Array(Int32)
+  getter nest : LoopNest?
+
   # Runs every stage and leaves the homes and the frame slots on the function.
   def run : Nil
-    assign_homes
+    keep_in_loops
     finish_frame
+  end
+
+  # What the values without a register cost, each access and each save around a call by how often it is made.
+  def spill_cost : Int64
+    cost = 0_i64
+    v = 0
+    while v < @vcount
+      if live?(v)
+        more = @homes[v] < 0 ? @weights[v] : (@saver[v] ? 2_i64 * @cross_cost[v] : 0_i64)
+        cost = cost > spill_weight_limit - more ? spill_weight_limit : cost + more
+      end
+      v = v + 1
+    end
+    cost
   end
 
   # Whether a value that is live somewhere has no register: it is reloaded from its slot or rebuilt where it is read.
@@ -1285,6 +1304,7 @@ class LinearScan
     @nest = nest
     depths = nest.depth
     cold = block_coldness(@fn, @succs, depths)
+    @cold = cold
     limit = spill_weight_limit
     b = 0
     while b < @fn.blocks.size
@@ -2039,6 +2059,11 @@ class LinearScan
     -1
   end
 
+  # What using a callee-saved register for the first time costs: a store and a load, or half of each where they go in pairs.
+  def fresh_register_cost : Int64
+    @fn.isa == isa_aarch64 ? entry_frequency : 2_i64 * entry_frequency
+  end
+
   # Every value in turn, the densest first, takes a register that is free wherever it is live, or none. A hot value so never
   # waits for a register a colder one holds, and two values share one when they are not live together, whatever order they
   # start in.
@@ -2055,15 +2080,14 @@ class LinearScan
       v = v + 1
     end
     order = sort_by_key(order, keys)
-    # What using a callee-saved register for the first time costs: a store and a load, or half of each where they go in pairs.
-    fresh = @fn.isa == isa_aarch64 ? entry_frequency : 2_i64 * entry_frequency
+    fresh = fresh_register_cost
     order.each do |iv|
       place(iv, fresh)
       return if @optimistic && @homes[iv] < 0 # the caller allocates again with the scratch registers kept back
     end
     take_over(order, keys, fresh) unless @optimistic
     give_back_lone(order)
-    keep_in_loops(order, fresh)
+    @order = order
     nil
   end
 
@@ -2204,11 +2228,12 @@ class LinearScan
 
   # A value without a register is read from its slot at every use. Where a loop reads it and never writes it, and a register
   # is free all through the loop, one load ahead of the loop and one after each call in it do for all of those reads.
-  def keep_in_loops(order : Array(Int32), fresh : Int64) : Nil
+  def keep_in_loops : Nil
     nest = @nest.as(LoopNest)
     return unless @fn.eh.nil? && nest.header.any? { |h| h }
-    spilled = order.select { |v| @homes[v] < 0 && !@fn.vreg_rematerializable[v] }
+    spilled = @order.select { |v| @homes[v] < 0 && !@fn.vreg_rematerializable[v] }
     return if spilled.empty?
+    fresh = fresh_register_cost
     loops = LoopReloads.new(self, nest, spilled)
     spilled.each { |v| loops.settle(v, fresh) }
   end
@@ -2703,6 +2728,164 @@ class LoopReloads
   end
 end
 
+# Values set aside where the program seldom goes. An array's growth copied into a loop holds more values than there are registers, and
+# those the loop reads on every turn, live all through the growth though it reads none of them, then have no register there or
+# anywhere: each lies in the frame, read and written on every turn.
+#
+# Such a value is stored ahead of the rare way and read again behind it, and is not live on it: elsewhere it may have a register then.
+# The way is the blocks the first of them dominates, entered from one block alone, which goes there a sixteenth of the time or less
+# (block_coldness). It has to be left at the ends of blocks that go nowhere else, where the value is read again.
+class SetAside
+  @fn : MFunction
+  @scan : LinearScan
+  @nest : LoopNest
+  @preds : Array(Array(Int32))
+  # The blocks that name each value: only of the spilled ones.
+  @blocks_of : Array(Array(Int32))
+  @before : Array(Array(MInst))
+  # What the stores and loads written cost.
+  getter cost : Int64
+
+  def initialize(@fn : MFunction, @scan : LinearScan)
+    @nest = @scan.nest.as(LoopNest)
+    @preds = [] of Array(Int32)
+    @blocks_of = [] of Array(Int32)
+    @before = [] of Array(MInst)
+    @cost = 0_i64
+  end
+
+  # Writes the stores and loads. Whether there are any.
+  def run : Bool
+    return false unless @fn.eh.nil? && !@nest.dom_first.empty?
+    ways = rare_ways
+    return false if ways.empty?
+    n = @scan.vcount
+    spilled = (0...n).to_a.select { |v| @scan.live?(v) && @scan.homes[v] < 0 && !@fn.vreg_rematerializable[v] && !@fn.vreg_wide[v] && @scan.weights[v] > entry_frequency }
+    return false if spilled.empty?
+    note_blocks(spilled)
+    ahead = Array(Array(MInst)).new(@fn.blocks.size) { [] of MInst }
+    behind = Array(Array(MInst)).new(@fn.blocks.size) { [] of MInst }
+    any = false
+    spilled.each do |v|
+      slot = -1
+      taken = [] of Int32
+      ways.each do |c|
+        next if taken.any? { |other| within?(c, other) }
+        ends = ends_for(v, c)
+        next if ends.nil?
+        slot = @fn.frame.add_slot(8_i64, 8) if slot < 0
+        ahead[c] << access(false, v, slot)
+        @cost = @cost + @scan.block_factor[c]
+        ends.as(Array(Int32)).each do |b|
+          behind[b] << access(true, v, slot)
+          @cost = @cost + @scan.block_factor[b]
+        end
+        taken << c
+        any = true
+      end
+    end
+    write(ahead, behind) if any
+    any
+  end
+
+  # Takes the stores and loads out again.
+  def undo : Nil
+    @fn.blocks.each_with_index { |block, b| block.insts = @before[b] }
+    nil
+  end
+
+  # The first blocks of the ways gone seldom, the outermost first, which is the order of the dominator tree.
+  def rare_ways : Array(Int32)
+    @preds = Array(Array(Int32)).new(@fn.blocks.size) { [] of Int32 }
+    @scan.succs.each_with_index { |list, b| list.each { |s| @preds[s] << b } }
+    found = [] of Int32
+    @preds.each_with_index do |from, c|
+      next unless c > 0 && from.size == 1 && @nest.dom_first[c] >= 0
+      g = from[0]
+      next unless @scan.cold[c] > @scan.cold[g] && @scan.block_factor[g] > entry_frequency # aside-in-a-loop
+      found << c
+    end
+    keys = Array(Int64).new(@fn.blocks.size, 0_i64)
+    found.each { |c| keys[c] = 0_i64 - @nest.dom_first[c].to_i64 }
+    sort_by_key(found, keys)
+  end
+
+  def within?(b : Int32, c : Int32) : Bool
+    @nest.dom_first[c] <= @nest.dom_first[b] && @nest.dom_first[b] <= @nest.dom_last[c]
+  end
+
+  def note_blocks(spilled : Array(Int32)) : Nil
+    none = [] of Int32
+    @blocks_of = Array(Array(Int32)).new(@scan.vcount, none)
+    spilled.each { |v| @blocks_of[v] = [] of Int32 }
+    wanted = bool_row(@scan.vcount)
+    spilled.each { |v| wanted[v] = true }
+    @fn.blocks.each_with_index do |block, b|
+      block.insts.each do |inst|
+        inst.uses.each { |op| @blocks_of[op.reg] << b if op.kind == OperandKind::Virtual && wanted[op.reg] }
+        inst.defs.each { |op| @blocks_of[op.reg] << b if op.kind == OperandKind::Virtual && wanted[op.reg] }
+      end
+    end
+    nil
+  end
+
+  # The blocks a value is read again at the end of when it is set aside on the way that begins at c; nil when it cannot be, is not live
+  # there, or is worth less than that costs.
+  def ends_for(v : Int32, c : Int32) : Array(Int32)?
+    return nil unless bit?(@scan.live_in[c], v)
+    return nil if @blocks_of[v].any? { |b| within?(b, c) } # aside-unread
+    cost = @scan.block_factor[c]
+    ends = [] of Int32
+    b = 0
+    while b < @fn.blocks.size
+      if @nest.dom_first[b] >= 0 && within?(b, c)
+        @scan.succs[b].each do |s|
+          next if within?(s, c) || !bit?(@scan.live_in[s], v)
+          return nil unless @scan.succs[b].size == 1 && leaves_last?(b) # aside-ends-alone
+          ends << b
+          cost = cost + @scan.block_factor[b]
+        end
+      end
+      b = b + 1
+    end
+    return nil if ends.empty? || cost > @scan.weights[v] >> 1 # aside-worth
+    ends
+  end
+
+  # Whether nothing leaves the block before its last instruction.
+  def leaves_last?(b : Int32) : Bool
+    insts = @fn.blocks[b].insts
+    insts.each_with_index { |inst, i| return false if i < insts.size - 1 && terminator?(@fn.isa, inst) }
+    true
+  end
+
+  def access(load : Bool, v : Int32, slot : Int32) : MInst
+    m = new_inst(@fn.isa, load ? Role::SlotLoad : Role::SlotStore)
+    m.size = 64
+    m.fp = @fn.vreg_classes[v] == RegClass::Fpr
+    value = Operand.new(OperandKind::Virtual, v)
+    load ? m.defs << value : m.uses << value
+    m.uses << Operand.new(OperandKind::FrameSlot, slot, 0_i64)
+    m
+  end
+
+  def write(ahead : Array(Array(MInst)), behind : Array(Array(MInst))) : Nil
+    @before = @fn.blocks.map { |block| block.insts }
+    @fn.blocks.each_with_index do |block, b|
+      next if ahead[b].empty? && behind[b].empty?
+      insts = block.insts
+      last = insts.size > 0 && terminator?(@fn.isa, insts[insts.size - 1]) ? insts.size - 1 : insts.size
+      rebuilt = Array(MInst).new(insts.size + ahead[b].size + behind[b].size)
+      ahead[b].each { |m| rebuilt << m }
+      (0...last).each { |i| rebuilt << insts[i] }
+      behind[b].each { |m| rebuilt << m }
+      rebuilt << insts[last] if last < insts.size
+      block.insts = rebuilt
+    end
+    nil
+  end
+end
+
 # The count alone: the fixtures that test copy merging call this. Allocation calls coalesce_copies_solved.
 pub def coalesce_copies(fn : MFunction) : Int32
   coalesce_copies_solved(fn, false)[0]
@@ -2910,6 +3093,19 @@ pub def coalesce_rounds : Int32
   4
 end
 
+# The allocation with values set aside on rare ways, where that costs less than the one at hand; else that one.
+def set_aside(fn : MFunction, scan : LinearScan) : LinearScan
+  aside = SetAside.new(fn, scan)
+  slots = fn.frame.slots.size
+  return scan unless aside.run
+  again = LinearScan.new(fn)
+  again.assign_homes
+  return again if aside.cost < scan.spill_cost && again.spill_cost < scan.spill_cost - aside.cost # aside-gain
+  aside.undo
+  fn.frame.slots.truncate(0, slots)
+  scan
+end
+
 pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
   round = coalesce_copies_solved(fn, carry_liveness)
   solved = round[1]
@@ -2936,6 +3132,8 @@ pub def allocate_linear(fn : MFunction, carry_liveness : Bool = true) : Nil
   end
   scan = LinearScan.new(fn)
   scan.adopt_liveness(solved.as(LinearScan)) if carry_liveness && !solved.nil?
+  scan.assign_homes
+  scan = set_aside(fn, scan)
   scan.run
   scan.insert_call_saves
   rewrite_spills(fn)

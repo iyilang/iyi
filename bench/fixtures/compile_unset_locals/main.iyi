@@ -1,0 +1,69 @@
+# A local that no path has set where it is read is nil: in the body of a class, a module, a trait, an `impl` and in a module's
+# file, as in the program's own code. The first value of a class variable or a constant has locals of its own, of the same names.
+import app/foo
+
+if false
+  late = 1
+end
+puts late.inspect
+
+class Held
+  @@sum : Int32 = begin
+    late = 7
+    found = 1_i64
+    late + found.to_i32
+  end
+
+  KEPT = begin
+    found = "kept"
+    found
+  end
+
+  kind = nil
+  if kind.is_a?(Int32)
+    found = "found"
+  end
+  puts found.inspect, late.inspect
+  tell = -> { found.inspect }
+  puts tell.call
+
+  def self.sum : Int32
+    @@sum
+  end
+end
+
+module Turns
+  turn = 0
+  while turn < 2
+    if false
+      word = "word"
+    end
+    puts word.inspect
+    turn += 1
+  end
+  word ||= "set"
+  puts word
+end
+
+class Box(T)
+  if false
+    deep = [1]
+  end
+  puts deep.inspect
+end
+
+trait Shown
+  if false
+    seen = 2.5
+  end
+  puts seen.inspect
+end
+
+impl Shown for Held
+  if false
+    made = 'c'
+  end
+  puts made.inspect
+end
+
+puts Held.sum, Held::KEPT, App::Foo.go

@@ -2702,6 +2702,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "what only the port cannot build is refused in code the cleanup drops" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if @inert_depth > 0 && message.starts_with?("not ported: ")' '    if false' -- \
     closure_run_refusal_check pipeline_noreturn_cut panic || status=1
+  prove_mutation "the \`!\` of a call that is never made gives what holds it no type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      set_type(node, @program.no_return_type)
+      return refuse(node, "not ported: the `!`' '      return refuse(node, "not ported: the `!`' -- \
+    closure_run_refusal_check pipeline_noreturn_cut panic || status=1
   prove_mutation "dropped code a type filter emptied is refused with the branch it is in" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if @inert_depth > 0 && message.starts_with?("not ported: ")' '    if @dead_depth == 0 && @inert_depth > 0 && message.starts_with?("not ported: ")' -- \
     closure_run_refusal_check pipeline_noreturn_cut panic || status=1

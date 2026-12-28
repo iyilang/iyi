@@ -3074,16 +3074,25 @@ pub class MainVisitor < TypeNodeHost
   # Impl declarations are already registered; only their body is visited here.
   def visit(node : ImplDef) : Bool
     old_type = @current_type
-    @program.impls.each do |record|
-      declared = record.declaration
-      next if declared.nil? || declared.object_id != node.object_id
-      target = record.target_type
-      @current_type = target if target.is_a?(ModuleType)
+    if target = impl_target(node)
+      @current_type = target
     end
     node.body.accept(self)
     @current_type = old_type
     set_type(node, @program.nil_type)
     false
+  end
+
+  # The type an `impl` is for, in whose body it stands.
+  private def impl_target(node : ImplDef) : ModuleType?
+    found : ModuleType? = nil
+    @program.impls.each do |record|
+      declared = record.declaration
+      next if declared.nil? || declared.object_id != node.object_id
+      target = record.target_type
+      found = target if target.is_a?(ModuleType)
+    end
+    found
   end
 
   # iyi: the visibility modifier types what it modifies and is nil itself. A call
@@ -3959,6 +3968,8 @@ pub class MainVisitor < TypeNodeHost
     operand = node.exp
     operand = operand.as(Expressions).expressions[0] if operand.is_a?(Expressions) && operand.as(Expressions).expressions.size == 1
     if operand.is_a?(Call) && no_return_operand?(operand.as(Call))
+      # In code the cleanup drops nothing is refused, and what holds it (`!value.small? || ...`) asks for its type.
+      set_type(node, @program.no_return_type)
       return refuse(node, "not ported: the `!` of a call with a NoReturn argument (`#{node}`), which is never made: write what ends the program there as a statement of its own")
     end
     exp_type = type_of?(node.exp)
@@ -5007,6 +5018,15 @@ pub class MainVisitor < TypeNodeHost
       t = declared_scope_in_file(node, node.as(ModuleDef).name, owner)
       raise("the module #{node.as(ModuleDef).name} names no declared type where its initializers are collected") if t.nil?
       collect_initializers(node.as(ModuleDef).body, t.as(ModuleType), ivars, owners, cvars) if t.is_a?(ModuleType)
+    elsif node.is_a?(TraitDef)
+      # A class variable here has a first value too, in the bodies of a trait and of an `impl` (0.22.0 knows none there), whose
+      # locals are its own as anywhere.
+      t = declared_scope_in_file(node, node.as(TraitDef).name, owner)
+      collect_initializers(node.as(TraitDef).body, t, ivars, owners, cvars) if t.is_a?(TraitType)
+    elsif node.is_a?(ImplDef)
+      if target = impl_target(node)
+        collect_initializers(node.as(ImplDef).body, target, ivars, owners, cvars)
+      end
     elsif node.is_a?(Assign)
       refuse_unguessed_ivar(node, owner)
       collect_initializer(node.as(Assign).target, node.as(Assign).value, owner, ivars, owners, cvars)

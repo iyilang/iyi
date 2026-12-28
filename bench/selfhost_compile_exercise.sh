@@ -1124,6 +1124,14 @@ integer_refused_port() {
 asm_align_port() {
   prelude_port asm_align "$REPO/bench/fixtures/compile_asm_align" main.iyi
 }
+# A constant whose value reaches a body that reads it.
+constant_in_its_value_port() {
+  prelude_port constant_in_its_value "$REPO/bench/fixtures/compile_constant_in_its_value" main.iyi
+}
+# What `super` is given in a branch no value enters.
+dead_super_port() {
+  prelude_port dead_super "$REPO/bench/fixtures/compile_dead_super" main.iyi
+}
 # One name in the bodies of two types, captured there.
 body_locals_port() {
   prelude_port body_locals "$REPO/bench/fixtures/compile_body_locals" main.iyi
@@ -3659,6 +3667,24 @@ if prelude_shipped asm_align "$REPO/bench/fixtures/compile_asm_align" main.iyi \
   echo "  compile_asm_align: identical stdout ($(tr -d '\r' < "$WORK/out_cr_asm_align.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_asm_align diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped constant_in_its_value "$REPO/bench/fixtures/compile_constant_in_its_value" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_constant_in_its_value.txt")" = "$(printf '4 7 Array(Pointer(Pointer(Void)))\n4\n7\n7\n5\nArray(Int32 | Int64)\nKinder\n2\nArray(Kept)')" ] \
+   && constant_in_its_value_port; then
+  echo "  compile_constant_in_its_value: identical stdout ($(tr -d '\r' < "$WORK/out_cr_constant_in_its_value.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_constant_in_its_value diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped dead_super "$REPO/bench/fixtures/compile_dead_super" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_dead_super.txt")" = "$(printf 'false\ntrue\ntrue\nfalse\ntrue')" ] \
+   && dead_super_port; then
+  echo "  compile_dead_super: identical stdout ($(tr -d '\r' < "$WORK/out_cr_dead_super.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_dead_super diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7539,6 +7565,31 @@ if [[ "$PORT_TARGET" == x86_64* ]]; then
     '    delta = target - (j.field + j.size.to_i64)' \
     -- check_port_fn asm_align_port
 fi
+mutate_compiler_source "a constant is of no type in what its value reaches" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if early = c.early_type || written_const_type(c)' \
+  '        if early = c.early_type' \
+  -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a constant is told of what its number is, not of what it is declared" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if written = const.declared_type' \
+  '      if false && (written = const.declared_type)' \
+  -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a constant is told of a class without its subclasses" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      type = TypeQueries.virtual_type(type)' \
+  '      nil' \
+  -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "super in a dead branch asks for the type of its arguments" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    node.args.any? { |arg| child_type(arg).nil? } ||' \
+  '    false && node.args.any? { |arg| child_type(arg).nil? } ||' \
+  -- check_port_fn dead_super_port
+mutate_compiler_source "super in a dead branch asks for the type of a named argument" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' || !named.nil? && named.any? { |arg| child_type(arg.value).nil? }' \
+  '' \
+  -- check_port_fn dead_super_port
 mutate_compiler_source "a captured local of a type's body is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \

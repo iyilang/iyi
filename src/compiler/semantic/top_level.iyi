@@ -3905,6 +3905,8 @@ pub class Const < NamedType
   property pointer_read : Bool = false
   # Whether its value is being typed, so that a read of it in there ends.
   property typing : Bool = false
+  # The type a read in there was given, which the value has to have in the end (MainVisitor#written_const_type).
+  property early_type : Type? = nil
   # Whether it is among the program's typed_const_initializers.
   property initializer_typed : Bool = false
   # iyi: the `@[SafeReach("...")]` or `@[UnsafeReach("...")]` on the constant (hosted Const#iyi_safe_reach,

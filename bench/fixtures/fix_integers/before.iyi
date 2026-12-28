@@ -23,6 +23,8 @@ def sums(a : Int32, b : Int64, u : UInt32) : Nil
   puts -a - b
   puts (a + 1) * b
   puts 5_i32 + b
+  puts a / b
+  puts a / (b + 1)
   puts "#{a + b}"
   puts Box.new(a).add(b)
 end

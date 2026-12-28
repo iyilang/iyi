@@ -1,6 +1,6 @@
 module compiler/semantic/closures
 
-import compiler/syntax/ast::{ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, Out, Primitive, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
+import compiler/syntax/ast::{Path, ASTNode, And, Assign, Block, Break, Call, Case, ClassVar, Def, Expressions, FunDef, If, InstanceVar, Next, NodeMap, Not, Or, Out, Primitive, ProcLiteral, Return, Self, TypeDeclaration, TypeOf, UninitializedVar, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, NoReturnType, SemanticProgram, Type, UnionType}
 import compiler/types/types::{ProcInstanceType, VirtualType}
@@ -609,7 +609,17 @@ pub class ClosureWalk < Visitor
     false
   end
 
+  # The value of a constant, or the one a class or instance variable begins with, has locals of its own: it is walked for itself, as
+  # it is lowered (prepare_initializer).
+  private def walk_initializer?(target : ASTNode, value : ASTNode) : Bool
+    return false unless @frame.kind == FrameKind::Program
+    return false unless target.is_a?(Path) || target.is_a?(ClassVar) || target.is_a?(InstanceVar)
+    @facts.analyse_program(value) unless @in_typeof
+    true
+  end
+
   def visit(node : Assign) : Bool
+    return false if walk_initializer?(node.target, node.value)
     node.value.accept(self)
     target = node.target
     if target.is_a?(Var)
@@ -628,6 +638,9 @@ pub class ClosureWalk < Visitor
   # type (restrict_type_to_freeze_type), as one with no value does.
   def visit(node : TypeDeclaration) : Bool
     var_node = node.var
+    if !var_node.is_a?(Var) && (initial = node.value)
+      return !walk_initializer?(var_node, initial)
+    end
     return true unless var_node.is_a?(Var)
     variable = var_node.as(Var)
     declared = @visitor.type_of?(variable)
@@ -671,6 +684,8 @@ pub class ClosureWalk < Visitor
       capture(name, true)
       hosted_assign(binding, target, true)
       note_write(binding, target, value)
+    elsif @in_typeof
+      # A local a `typeof` alone sets is no variable of the frame: nothing in it runs.
     elsif type = fresh
       home = @frame.awaiting?(name) || @frame
       bound = home.bind(ClosureBinding.new(ClosureVar.new(name, type)))

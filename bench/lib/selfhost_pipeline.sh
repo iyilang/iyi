@@ -9886,7 +9886,7 @@ echo "  the def bodies typed grow with the depth of the calls, not with its powe
 if python3 "$REPO/bench/lib/typed_defs.py" "$WORK_NATIVE/tool$EXE" "$WORK_NATIVE"; then
   echo "    unmutated: pass"
   prove_mutation "a pass that takes no other entry's typings types every call again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        LateInstances.take_noted if latest.late_noted' '        return nil if @speculation.fresh' -- typed_defs_mutation_check || status=1
+    '        LateInstances.take_noted if latest.late_noted' '        return nil if @settle_depth > 0' -- typed_defs_mutation_check || status=1
   prove_mutation "a call keeps every write its typing made, not one of each place" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '        if place = names[undo.name]?' '        if place = nil.as(Int32?)' -- typed_defs_mutation_check || status=1
 else

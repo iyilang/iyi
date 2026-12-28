@@ -739,6 +739,16 @@
   (self-hosted compiler).** `kind = few ? Low(Int32) : Up(Int32)`, then
   `kind.new(4)` or a class method that takes a `T`, was refused, and so was
   `Low(Int32)` given to a variable written `Up(Int32).class`.
+- **A name in the arguments of an `include`, an `extend` or a superclass is
+  the type it names in that place (self-hosted compiler).** In a class with a
+  `Row` of its own, `include Has(Array(Row))` and `extend Has(Row)` took the
+  `Row` outside the class if there was one, and were refused if not. A `Row`
+  declared further down in the class around it no longer takes the name either.
+- **`@@rows : Array(Row)? = nil` may stand above `class Row` (self-hosted
+  compiler).** It was "undefined constant Row".
+- **Class methods of a generic module can be called by its bare name, and can
+  call `super` (self-hosted compiler).** `Lifted.who` for a `module Lifted(T)`
+  and `super` in its `def self.who` were "not ported".
 - **`super` in a def of a module a class extends goes on to the next one
   (self-hosted compiler).** With `extend Base` and `extend Loud`, `super` in
   `Loud`'s `who` was refused as "not ported", and in a module that extends

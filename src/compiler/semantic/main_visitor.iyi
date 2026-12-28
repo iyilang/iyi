@@ -17144,7 +17144,7 @@ pub class MainVisitor < TypeNodeHost
   # is looked up in.
   def super_meta_instance?(inst : Type) : Bool
     return !inst.is_a?(SemanticProgram) && !inst.is_a?(FileModule) && !inst.is_a?(LibType) if inst.is_a?(NonGenericModuleType)
-    inst.is_a?(NonGenericClassType) || inst.is_a?(GenericClassInstanceType) || inst.is_a?(GenericClassType) || inst.is_a?(EnumType)
+    inst.is_a?(NonGenericClassType) || inst.is_a?(GenericClassInstanceType) || inst.is_a?(GenericClassType) || inst.is_a?(EnumType) || inst.is_a?(GenericModuleInstanceType) || inst.is_a?(GenericModuleType)
   end
 
   def super_target_def(node : Call) : Def?

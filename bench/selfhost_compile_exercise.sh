@@ -1077,6 +1077,14 @@ block_alias_output_port() {
 class_objects_port() {
   prelude_port class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi
 }
+# What the arguments of an include, an extend or a superclass name.
+include_names_port() {
+  prelude_port include_names "$REPO/bench/fixtures/compile_include_names" main.iyi
+}
+# Class methods of a generic module.
+generic_module_methods_port() {
+  prelude_port generic_module_methods "$REPO/bench/fixtures/compile_generic_module_methods" main.iyi
+}
 # `super` in a def of a module a class extends. Hosted prints a type parameter for an argument, so the port is held to what the
 # program says.
 extended_super_port() {
@@ -3346,6 +3354,24 @@ if prelude_shipped block_alias_output "$REPO/bench/fixtures/compile_block_alias_
   echo "  compile_block_alias_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_alias_output.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_alias_output diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped include_names "$REPO/bench/fixtures/compile_include_names" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_include_names.txt")" = "$(printf 'Table::Row\nArray(Table::Row)\nProc(Table::Row, Node)\nTuple(Table::Row, Node | Nil)\nInt32\nHash(Int32, Kept::Row)\nArray(Int16)\nTuple(Late, Array(Late))\nArray(Late)\nHash(Tree::Kind, Tree::Node)\n(Array(Tree::Node) | Row)\nArray(Lent::Row)\nArray(Lent::Row | Nil)\nArray(Late)\nTuple(Late, Int32)\nLate\n(Array(Early::Coming) | Nil) (Tuple(Early::Coming, Int32) | Nil)')" ] \
+   && include_names_port; then
+  echo "  compile_include_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_include_names.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_include_names diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_module_methods "$REPO/bench/fixtures/compile_generic_module_methods" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_module_methods.txt")" = "$(printf 'lifted low\nlifted lowlifted low 2\nlifted low\nlifted lowlifted low 5\nlifted low s\nlifted lowlifted low 9\nInt8 lifted low\nlifted lowlifted low 2\nlifted low\n5\n5\nlifted low\nLifted(T)\nClass')" ] \
+   && generic_module_methods_port; then
+  echo "  compile_generic_module_methods: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_module_methods.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_module_methods diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7084,6 +7110,45 @@ mutate_compiler_source "the new of a generic class has no access to an initializ
   '    descends?(from, to) || descends?(to, from) || same_namespace?(from, to)' \
   '    from.implements?(to) || to.implements?(from) || same_namespace?(from, to)' \
   -- check_port_fn class_objects_port
+mutate_compiler_source "a name inside an argument of an include is looked up outside the class" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'argument = named_at_include(argument, owner, written, entry) if entry && !argument.is_a?(Path)' \
+  'nil' \
+  -- check_port_fn include_names_port
+mutate_compiler_source "what an extend names is not looked up in the class" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @instance_type.as?(ModuleType) || self
+' \
+  '    self
+' \
+  -- check_port_fn include_names_port
+mutate_compiler_source "a class declared below a superclass takes the name in its argument" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'pending.names.each { |path, type| keep_name(path, type, lookup_type_path_any?(path, parent_argument_scope(path, owner, pending.node))) }' \
+  'nil' \
+  -- check_port_fn include_names_port
+mutate_compiler_source "a class declared below an include takes the name in its argument" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'pending.names.each { |path, type| keep_name(path, type, parent_argument_type?(path, pending.owner, pending.node, pending)) }' \
+  'nil' \
+  -- check_port_fn include_names_port
+mutate_compiler_source "a class variable has no type declared below it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  ' || (@program.merge_hook.nil? && @program.names_later_type?(node.declared_type, @current_type))' \
+  '' \
+  -- check_port_fn include_names_port
+mutate_compiler_source "super in a generic module has no self" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  ' || inst.is_a?(GenericModuleInstanceType) || inst.is_a?(GenericModuleType)
+' \
+  '
+' \
+  -- check_port_fn generic_module_methods_port
+mutate_compiler_source "a class method of a generic module is not called by its bare name" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  'inst.is_a?(TraitType) || inst.is_a?(GenericClassType) || inst.is_a?(GenericModuleType)' \
+  'inst.is_a?(TraitType) || inst.is_a?(GenericClassType)' \
+  -- check_port_fn generic_module_methods_port
 mutate_compiler_source "what a generic class below extends does not answer for its class object" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'if actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)' \

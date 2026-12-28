@@ -1502,6 +1502,11 @@ pub abstract class ModuleType < NamedType
     nil
   end
 
+  # The type whose names the text of this one's body reads: itself, for a class object its class.
+  def naming_type : ModuleType
+    self
+  end
+
   # Whether *mod*, or a module it includes, is this module: including it would make a cycle (hosted ModuleType#include).
   def include_cycle?(mod : Type) : Bool
     return true if mod.object_id == object_id
@@ -1578,11 +1583,13 @@ end
 class NamedPathFinder < Visitor
   getter found : Array(Path) = [] of Path
 
-  def initialize(@names : Array(String))
+  # *names* nil finds every path that is not global.
+  def initialize(@names : Array(String)?)
   end
 
   def visit(node : Path) : Bool
-    @found << node if !node.global && node.names.size == 1 && @names.includes?(node.names[0])
+    names = @names
+    @found << node if !node.global && (names.nil? || node.names.size == 1 && names.includes?(node.names[0]))
     false
   end
 end
@@ -3181,6 +3188,10 @@ end
 
 pub class MetaclassType < ClassType
   getter instance_type : Type
+
+  def naming_type : ModuleType
+    @instance_type.as?(ModuleType) || self
+  end
 
   # Hosted MetaclassType delegates generic_nest to its instance type (types.cr 3310).
   def hierarchy_marks(held : Bool) : String
@@ -7613,8 +7624,10 @@ pub class SemanticProgram < NonGenericModuleType
   # namespace; for a superclass the scope the class is written in.
   def parent_argument_type?(argument : ASTNode, owner : ModuleType, written : Generic, entry : PendingGenericInclude?) : Type?
     if entry.nil? || !argument.is_a?(Path) || argument.as(Path).global
+      argument = named_at_include(argument, owner, written, entry) if entry && !argument.is_a?(Path)
       return lookup_type_node?(argument, parent_argument_scope(argument, owner, written))
     end
+    owner = owner.naming_type
     names = argument.as(Path).names
     first = names[0]
     start : Type? = nil
@@ -7639,6 +7652,55 @@ pub class SemanticProgram < NonGenericModuleType
     found = start
     found = remove_alias_if_simple(found) if found.is_a?(AliasType)
     lookup_path_names(names[1, names.size - 1], found.as(Type))
+  end
+
+  # *argument*, which is no plain path (`Array(Node)`, `Node?`), of the include *entry*: each name in it that the type as it stood
+  # at the include answers otherwise than the scope the argument is looked up in is written out in full.
+  private def named_at_include(argument : ASTNode, owner : ModuleType, written : Generic, entry : PendingGenericInclude) : ASTNode
+    scope = parent_argument_scope(argument, owner, written)
+    copy = argument.clone
+    finder = NamedPathFinder.new(nil)
+    copy.accept(finder)
+    finder.found.each do |path|
+      found = parent_argument_type?(path, owner, written, entry)
+      next if found.nil? || found.is_a?(TypeParameterType) || !found.is_a?(NamedType)
+      next if (plain = lookup_type_path_any?(path, scope)) && plain.object_id == found.object_id
+      write_out(path, found)
+    end
+    copy
+  end
+
+  # The names in the arguments of *written*, a parent of *owner*, with the types they are in *scope* now. The arguments are looked
+  # up at the end of the pass, when a class declared further down may stand nearer by the same name.
+  def names_here(written : Generic, scope : ModuleType, owner : ModuleType) : Array({Path, Type})
+    names = [] of {Path, Type}
+    vars = owner.generic_type_vars
+    finder = NamedPathFinder.new(nil)
+    written.type_vars.each { |argument| argument.accept(finder) }
+    finder.found.each do |path|
+      next if vars && vars.includes?(path.names[0])
+      found = lookup_type_path_any?(path, scope)
+      names << {path, found} if found.is_a?(NamedType) && !found.is_a?(TypeParameterType)
+    end
+    names
+  end
+
+  # Whether *written* has a name nothing has in *scope* yet.
+  def names_later_type?(written : ASTNode, scope : ModuleType) : Bool
+    finder = NamedPathFinder.new(nil)
+    written.accept(finder)
+    finder.found.any? { |path| lookup_type_path_any?(path, scope).nil? }
+  end
+
+  # Writes *path* out as the name of *type*, which it was where it is written, when it is *now* another.
+  private def keep_name(path : Path, type : Type, now : Type?) : Nil
+    write_out(path, type) if now && now.object_id != type.object_id
+  end
+
+  private def write_out(path : Path, type : Type) : Nil
+    path.names = type.full_name.split("::")
+    path.global = true
+    path.iyi_synthetic = true
   end
 
   # The instance *alias_type* writes, through other aliases, and the scope it is written in; nil for any other alias.
@@ -7798,6 +7860,7 @@ pub class SemanticProgram < NonGenericModuleType
       owner = pending.owner
       old = owner.superclass
       @current_imports = pending.imports
+      pending.names.each { |path, type| keep_name(path, type, lookup_type_path_any?(path, parent_argument_scope(path, owner, pending.node))) }
       resolved = lookup_generic_superclass(pending.node, pending.base, owner)
       if old && old != resolved
         owner.parents.delete(old)
@@ -7829,6 +7892,7 @@ pub class SemanticProgram < NonGenericModuleType
     saved_imports = @current_imports
     @pending_generic_includes.reversed.each do |pending|
       @current_imports = pending.imports
+      pending.names.each { |path, type| keep_name(path, type, parent_argument_type?(path, pending.owner, pending.node, pending)) }
       resolved = lookup_generic_superclass(pending.node, pending.base, pending.owner, pending)
       parents = pending.owner.parents
       index = 0
@@ -8656,8 +8720,10 @@ pub class PendingGenericSuperclass
   getter node : Generic
   getter base : Type
   getter imports : Hash(String, Type)
+  # What the names of the arguments were where the class is written (SemanticProgram#names_here).
+  getter names : Array({Path, Type})
 
-  def initialize(@owner : ClassType, @node : Generic, @base : Type, @imports : Hash(String, Type))
+  def initialize(@owner : ClassType, @node : Generic, @base : Type, @imports : Hash(String, Type), @names : Array({Path, Type}))
   end
 end
 
@@ -8672,6 +8738,8 @@ pub class PendingGenericInclude
   getter own_names : Array(String)
   # Include#noted
   property noted : Bool = false
+  # What the names of the arguments were at the include (SemanticProgram#names_here).
+  property names : Array({Path, Type}) = [] of {Path, Type}
 
   def initialize(@owner : ModuleType, @node : Generic, @base : Type, @imports : Hash(String, Type), @ancestors : Array(Type) = [] of Type, @own_names : Array(String) = [] of String)
   end
@@ -10257,7 +10325,7 @@ pub class TopLevelVisitor < Visitor
         # Total mode already carried a missing base and chose the default parent.
         # Only a resolved base can have its generic arguments bound later.
         unless base.is_a?(UnresolvedType)
-          @program.pending_generic_superclasses << PendingGenericSuperclass.new(type, generic, base, @program.current_imports)
+          @program.pending_generic_superclasses << PendingGenericSuperclass.new(type, generic, base, @program.current_imports, @program.names_here(generic, @current_type, type))
         end
       end
     end
@@ -13359,7 +13427,8 @@ pub class TopLevelVisitor < Visitor
       @program.record_type_declaration(@current_type, [node.declared_type] of ASTNode)
       thread_local = annotations.any? { |ann| ann.path.names.last == "ThreadLocal" }
       @program.thread_locals << {@current_type, node.var.as(ClassVar).name, node.location} if thread_local
-      if @imported_unit || @defer_class_vars
+      # A type declared further down has no name yet: the variable is typed when the program's declarations are read.
+      if @imported_unit || @defer_class_vars || (@program.merge_hook.nil? && @program.names_later_type?(node.declared_type, @current_type))
         @program.deferred_cvars << DeferredClassVar.new(@current_type, node.var.as(ClassVar).name, node.declared_type, node.value, @program.current_imports, thread_local, node.location)
         return false
       end
@@ -13399,8 +13468,10 @@ pub class TopLevelVisitor < Visitor
   # *type* among the parents of *owner*, the class or its metaclass, unless the same instance is there. *noted*: an artifact says so,
   # and *owner*'s own text, which puts it in its place, is still to be read.
   private def include_once(owner : ModuleType, type : Type, written : ASTNode, node : ASTNode, noted : Bool) : Nil
-    ancestors = owner.parents.dup
-    own_names = owner.types.keys
+    # What an `extend` names is looked up in the class that writes it, as what its `include` names is.
+    writer = owner.naming_type
+    ancestors = writer.parents.dup
+    own_names = writer.types.keys
     generic = @program.merge_hook.nil? ? written.as?(Generic) : nil
     if generic && (repeated = @program.repeated_generic_include?(owner, generic, type, ancestors, own_names))
       return nil if noted || !repeated.noted
@@ -13418,6 +13489,7 @@ pub class TopLevelVisitor < Visitor
     return nil if generic.nil?
     entry = PendingGenericInclude.new(owner, generic, type, @program.current_imports, ancestors, own_names)
     entry.noted = noted
+    entry.names = @program.names_here(generic, writer, writer)
     @program.pending_generic_includes << entry
     type.include_log << GenericInclude.new(owner, node.location) if type.is_a?(GenericModuleType)
     nil

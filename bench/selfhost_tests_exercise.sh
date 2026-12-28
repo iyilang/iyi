@@ -144,6 +144,13 @@ while IFS= read -r file; do
       grep -vE '^(iyi: panic: assert_max_allocs failed|  expected: at most [0-9]+ (allocations|bytes)|    actual: [0-9]+ .*|  at .*/budget_test\.iyi:[0-9]+)$' "$WORK/$compiler.err" > "$WORK/$compiler.other" || true
       mv "$WORK/$compiler.other" "$WORK/$compiler.err"
     fi
+    # So has a test that asks a property to fail: the same lines from both compilers.
+    if grep -q '^import std/property' "$file"; then
+      cp "$WORK/$compiler.err" "$WORK/$compiler.asked"
+      grep -vE '^(iyi: panic: (property "nothing to check" checked nothing: .*|no such value)|property "broken": its generator panics on case [0-9]+ of 100|  at .*/property_test\.iyi:[0-9]+)$' "$WORK/$compiler.err" > "$WORK/$compiler.other" || true
+      mv "$WORK/$compiler.other" "$WORK/$compiler.err"
+      [ "$compiler" = hosted ] || cmp -s "$WORK/hosted.asked" "$WORK/port.asked" || { diff "$WORK/hosted.asked" "$WORK/port.asked"; fail "the panics asked for differ for $file"; }
+    fi
     [ ! -s "$WORK/$compiler.err" ] || { cat "$WORK/$compiler.err"; fail "$compiler wrote to stderr for $file"; }
   done
   cmp -s "$WORK/hosted.cases" "$WORK/port.cases" || { diff -u "$WORK/hosted.cases" "$WORK/port.cases"; fail "output differs for $file"; }

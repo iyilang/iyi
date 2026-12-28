@@ -25,6 +25,14 @@ def negated(run : Bool) : Int32
   3
 end
 
+# What an `||` holds its left side in is given its type by it.
+def joined(run : Bool) : Int32
+  return 1 unless run
+  value = never
+  return 2 if !stored?(value) || run
+  3
+end
+
 def filled(run : Bool) : Int32
   return 1 unless run
   value = never
@@ -90,5 +98,5 @@ def decided : Int32
   4
 end
 
-puts negated(false), filled(false), looped(3), hosted(nil), asked(nil), decided
+puts negated(false), joined(false), filled(false), looped(3), hosted(nil), asked(nil), decided
 negated(true)

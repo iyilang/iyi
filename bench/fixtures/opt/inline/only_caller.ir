@@ -80,3 +80,62 @@ entry:
   %t = call ptr (i32) @new(i32 5)
   ret ptr %t
 }
+
+; Each asks the other for a count below zero alone: the call stays, and the one that is asked from outside stays small.
+define internal i32 @right(i32 %x, i32 %n) [noinline] {
+entry:
+  %c = icmp slt i32 %n, 0
+  br i1 %c, label %turn, label %shift
+turn:
+  %m = sub i32 0, %n
+  %l = call i32 (i32, i32) @left(i32 %x, i32 %m)
+  ret i32 %l
+shift:
+  %r = ashr i32 %x, %n
+  ret i32 %r
+}
+
+define internal i32 @left(i32 %x, i32 %n) {
+entry:
+  %c = icmp slt i32 %n, 0
+  br i1 %c, label %turn, label %shift
+turn:
+  %m = sub i32 0, %n
+  %l = call i32 (i32, i32) @right(i32 %x, i32 %m)
+  ret i32 %l
+shift:
+  %r = shl i32 %x, %n
+  ret i32 %r
+}
+
+define external i32 @half(i32 %x) {
+entry:
+  %r = call i32 (i32, i32) @right(i32 %x, i32 1)
+  ret i32 %r
+}
+
+; `pong` has another caller, so it is not gone when it is copied into the one it leads back to: it stays a call there.
+define internal i32 @ping(i32 %n) [noinline] {
+entry:
+  %t = call ptr (i64) @take(i64 8)
+  %r = call i32 (i32) @pong(i32 %n)
+  ret i32 %r
+}
+
+define internal i32 @pong(i32 %n) {
+entry:
+  %c = icmp sgt i32 %n, 0
+  br i1 %c, label %more, label %done
+more:
+  %m = sub i32 %n, 1
+  %r = call i32 (i32) @ping(i32 %m)
+  ret i32 %r
+done:
+  ret i32 %n
+}
+
+define external i32 @serve(i32 %n) {
+entry:
+  %r = call i32 (i32) @pong(i32 %n)
+  ret i32 %r
+}

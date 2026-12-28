@@ -44,8 +44,12 @@ fp_result_call main 0
 live_in_backward late 0
 live_in_backward main 0
 live_out_call scrub 0
-live_out_call live_out 0
+live_out_call live_out 1
 live_out_call main 0
+lone_save keeps_one 1
+lone_save crosses_two 0
+lone_save keeps_two 0
+lone_save in_a_loop 0
 loop_backedge loopy 0
 loop_backedge main 0
 pointer_fixed_asm collector_boundary 0
@@ -56,7 +60,7 @@ pointer_flag_fp main 1
 pointer_fp_call churn 0
 pointer_fp_call main 1
 pressure_fpr fwork 8
-pressure_fpr main 0
+pressure_fpr main 1
 pressure_gpr work 2
 pressure_gpr main 0
 straight_line chain 0

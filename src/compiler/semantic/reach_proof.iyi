@@ -28,7 +28,7 @@ import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/share_reach::{CellProof, ClassVarWrite, ShareReach}
 import compiler/semantic/spawn_placement::{OwnedValue, SpawnAnalysis, SpawnTarget, cleanup_status, group_type?}
-import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, ReachMark, SemanticProgram, TopLevelVisitor, Type, UnionType, VoidType, normalize_path}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, EnumType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, NoReturnType, NonGenericClassType, ReachMark, SemanticProgram, TopLevelVisitor, Type, UnionType, VoidType, normalize_path}
 import compiler/syntax/ast::{Alias, Annotation, AnnotationDef, Arg, ASTNode, Assign, Block, BoolLiteral, Break, Call, Cast, ClassDef, ClassVar, Def, EnumDef, ExceptionHandler, Expressions, FunDef, If, ImplDef, InstanceVar, LibDef, Macro, ModuleDef, NamedTupleLiteral, Next, NilableCast, Nop, Path, PointerOf, Primitive, ProcLiteral, ReadInstanceVar, Return, TraitDef, TupleLiteral, TypeDeclaration, TypeOf, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PrimitiveType, ProcInstanceType, TupleInstanceType, VirtualMetaclassType}
@@ -1360,7 +1360,23 @@ pub class ReachProof
     cause = explain(write.event.cause, write.escape)
     what = cause.empty? ? "" : " (#{cause})"
     verb = write.escape ? "keeps a copy of it where the proof cannot follow" : "writes it"
-    "@[SafeReach] on `#{claim.label}` is refused: nothing proves every thread may reach it safely. #{text_of(write.event)} in #{write.callable.named} at #{show(write.event.at)} #{verb}#{what}, and #{why}. #{PROOFS}"
+    "@[SafeReach] on `#{claim.label}` is refused: nothing proves every thread may reach it safely. #{text_of(write.event)} in #{write.callable.named} at #{show(write.event.at)} #{verb}#{what}, and #{why}. #{own_copy(claim, write)}#{PROOFS}"
+  end
+
+  # What to write where a field is given the state itself, a collection it could have a copy of; hosted names the proofs alone.
+  private def own_copy(claim : ReachState, write : ReachWrite) : String
+    return "" unless write.escape
+    value = write.event.node
+    if value.is_a?(Assign)
+      return "" unless value.target.is_a?(InstanceVar)
+      value = value.value
+    elsif value.object_id != write.callable.body.object_id
+      return ""
+    end
+    type = claim.type
+    return "" unless (value.is_a?(Path) || value.is_a?(ClassVar)) && type.is_a?(GenericClassInstanceType)
+    return "" unless ["Array", "Hash", "Set"].includes?(type.generic_type.as(GenericClassType).name)
+    "Give it a copy of its own, `#{value}.dup`: nothing written to that is written to `#{claim.label}`. "
   end
 
   # An event's expression as a message spells it: a call that takes a block by its receiver and name, anything else as

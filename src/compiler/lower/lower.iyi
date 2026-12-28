@@ -1066,7 +1066,9 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
   if node.is_a?(TraitDef)
     wants = low.needs_value
     low.needs_value = false
+    entered = type_body_enter(low, node.as(TraitDef).name)
     codegen_node(low, node.as(TraitDef).body)
+    class_body_leave(low, entered)
     low.needs_value = wants
     low.last = llvm_nil(low)
     return
@@ -1074,7 +1076,12 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
   if node.is_a?(ImplDef)
     wants = low.needs_value
     low.needs_value = false
+    # A statement in the body stands in the type the impl is for.
+    target = node.as(ImplDef).target
+    target = target.as(Generic).name if target.is_a?(Generic)
+    entered = target.is_a?(Path) && type_body_enter(low, target.as(Path))
     codegen_node(low, node.as(ImplDef).body)
+    class_body_leave(low, entered)
     low.needs_value = wants
     low.last = llvm_nil(low)
     return

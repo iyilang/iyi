@@ -448,3 +448,68 @@ later2 [] of String
 [1, 2, 3].each { |k| ended(k) }
 [1, 2, 3].each { |k| ended2(k) }
 [1, 2].each { |k| behind(k) }
+
+# Neither branch changes a variable: what the else branch set goes with its return.
+def left_early(first : Bool, inner : Bool, list : Array(Int32)) : String
+  if first
+    print "first "
+  else
+    if inner
+      last = 7
+      return "early #{last}"
+    end
+    print "second "
+  end
+  list.each { |n| last = n }
+  "last #{last.inspect}"
+end
+
+puts left_early(false, true, [1, 2])
+puts left_early(false, false, [1, 2])
+puts left_early(true, false, [3])
+puts left_early(true, false, [] of Int32)
+
+# Ten locals of ten types: each is asked for by its name, and more than one stands at a guessed place.
+def ten(k : Int32) : Nil
+  one = 1
+  two = "two"
+  three = 3.5
+  four = 'c'
+  five = [5]
+  six = :six
+  seven = 7_i64
+  eight = true
+  nine = {9, "nine"}
+  ten = nil
+  if k == 1
+    ten = ["ten"]
+    two = two + "!"
+  else
+    three = three + 0.5
+    five << one
+  end
+  puts one, two, three, four, five, six, seven, eight, nine, ten
+end
+
+[1, 2].each { |k| ten(k) }
+
+# The else branch writes `x` the very type it had, so neither branch changed the table; the block behind them writes that `x`.
+def kept_by_a_turn(y : Int32?) : Nil
+  i = 0
+  while i < 3
+    if i > 0
+    else
+      x = y
+    end
+    print "#{x.inspect} "
+    [1].each { x = nil }
+    print "#{x.inspect} "
+    y = i == 0 ? 'c' : i + 50
+    x = y
+    i += 1
+  end
+  puts x.inspect
+end
+
+kept_by_a_turn(7)
+kept_by_a_turn(nil)

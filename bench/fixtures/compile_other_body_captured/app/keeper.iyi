@@ -1,0 +1,18 @@
+module app/keeper
+
+pub class Keeper
+  @@held : (-> String) | Nil = nil
+
+  def self.keep(held : -> String) : Nil
+    @@held = held
+  end
+
+  def self.call : String
+    held = @@held
+    held ? held.call : "none"
+  end
+end
+
+word = 1
+Keeper.keep(-> { "#{typeof(word)} #{word.inspect}" })
+[1, 2].each { |turn| word = "text" }

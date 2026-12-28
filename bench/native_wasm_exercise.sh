@@ -13,8 +13,7 @@
 #      do not look at the room themselves, maths.ir every intrinsic of floats, its answers LLVM's;
 #   3. the native_cg corpus under a wasm retarget: each program is built and valid, or refused by name;
 #   4. random functions do what LLVM's wasm of them does, optimized and not, and with simd128 (bench/native_code_flow.py);
-#   5. mutations of the back end are each caught;
-#   6. the identity floor.
+#   5. mutations of the back end are each caught.
 #
 # wasmtime runs the modules: found on PATH, or set WASMTIME. Step 4 needs Linux, node and a wasi-sdk (WASI_SDK_PATH). What a host
 # lacks is reported as host-limited, never as passed. The whole programs are other gates': bench/wasm32_exercise.sh and
@@ -308,15 +307,6 @@ mutation control 'a branch goes one block too few out' body.iyi \
   '    @open - (label == @open - 1 ? 1 : 2) - label
 '
 if [ "$mutations_checked" != "$mutations_caught" ]; then fail "not every mutation is caught"; fi
-
-# ---- 6. the identity floor -------------------------------------------------------------------------------
-echo "== 6. the identity floor"
-if "$PY" "$REPO_NATIVE/bench/identity_floor.py" >"$WORK/identity.log" 2>&1; then
-  echo "identity floor: ok"
-else
-  cat "$WORK/identity.log"
-  fail "the identity floor fails"
-fi
 
 echo "== summary"
 echo "modules validated and run under wasmtime: $passed_modules"

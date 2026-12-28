@@ -1,0 +1,105 @@
+# Every statement in the body of a type runs where it stands: behind the program's code above the type and the statements above it
+# in the body, whatever kind it is.
+SEEN = [] of String
+
+def note(text : String) : Bool
+  SEEN << text
+  puts "#{SEEN.size} #{text}"
+  true
+end
+
+macro counted(name)
+  {{name.id}} = SEEN.size
+  if {{name.id}} > 0
+    note "macro #{ {{name.id}} }"
+  end
+end
+
+note "program"
+
+class Plain
+  note "one"
+  if SEEN.size == 2
+    note "if"
+  else
+    note "else"
+  end
+  note "suffix" if SEEN.size == 3
+  unless SEEN.empty?
+    note "unless"
+  end
+  while SEEN.size < 7
+    note "while"
+  end
+  until SEEN.size > 7
+    note "until"
+  end
+  case SEEN.size
+  when 8 then note "case"
+  end
+  SEEN.size == 9 && note "and"
+  SEEN.empty? || note "or"
+  held = SEEN.size
+  note "local #{held}"
+  held += 1
+  note "written #{held}"
+  one, two = SEEN.size, 2
+  note "both #{one + two}"
+  typed : Int32 = SEEN.size
+  note "typed #{typed}"
+  late : Int32
+  late = SEEN.size
+  note "late #{late}"
+  SEEN.empty? ? note("no") : note("ternary")
+  begin
+    note "begin"
+  end
+  SEEN.each_with_index { |_, i| note "block" if i == 1 }
+  work = -> { note "proc #{SEEN.size}" }
+  work.call
+  "#{note "text"}"
+  [note("array")]
+  @@many : Int32 = SEEN.size
+  note "variable #{@@many}"
+  SIZE = SEEN.size
+  note "constant #{SIZE}"
+  counted here
+
+  class In
+    note "nested"
+    note "nested if" if SEEN.size > 20
+  end
+
+  note "last"
+end
+
+note "between"
+
+class Plain
+  note "again" if SEEN.size > 20
+  note "reopened"
+end
+
+struct Small
+  note "struct"
+  small = SEEN.size
+  note "struct's #{small}" if small > 0
+end
+
+class Generic(T)
+  note "generic"
+  note "generic if" if SEEN.size > 0
+end
+
+module Mod
+  note "module"
+  note "module if" if SEEN.size > 0
+
+  class In
+    note "in a module"
+    inner = SEEN.size
+    note "in a module #{inner}" unless inner == 0
+  end
+end
+
+note "end"

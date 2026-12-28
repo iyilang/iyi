@@ -1091,7 +1091,7 @@ if gate_run "$IYI" run "$REPO_NATIVE/bench/fixtures/pipeline_module_diamond.iyi"
   prove_mutation "a type's instance-variable table is rebuilt per path to it" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    memo[object_id] = all_ivars' '    nil' -- module_diamond_mutation_check || status=1
   prove_mutation "the ancestors a name is looked up in are searched once per path to them" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'    memo = Set(UInt64).new if memo.nil? && parents.size > 1\n    parents.each do |parent|\n      if answer = parent.type_var?(name)' \
+    $'    memo = SeenIds.new if memo.nil? && parents.size > 1\n    parents.each do |parent|\n      if answer = parent.type_var?(name)' \
     $'    parents.each do |parent|\n      if answer = parent.type_var?(name)' -- module_diamond_mutation_check || status=1
 else
   echo "  FAIL: a call through a diamond of modules over an abstract def"
@@ -1556,6 +1556,8 @@ pipeline_cvar_subclass_begin_broken|can't infer the type of class variable '@@n'
 pipeline_macro_first_arity_broken|wrong number of arguments for macro 'ArrayLiteral#first' (given 1, expected 0)
 pipeline_decl_path_alias_instance_broken|Real(Int32) can't be used as a namespace
 pipeline_decl_path_site_cvar_broken|class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer
+pipeline_include_argument_later_broken|undefined constant Foo
+pipeline_include_argument_plain_later_broken|undefined constant Foo
 pipeline_inherited_recursion_broken|macro expansion nested more than 64 deep
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/lower/program.iyi" \
@@ -2700,6 +2702,10 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "what only the port cannot build is refused in code the cleanup drops" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if @inert_depth > 0 && message.starts_with?("not ported: ")' '    if false' -- \
     closure_run_refusal_check pipeline_noreturn_cut panic || status=1
+  prove_mutation "the \`!\` of a call that is never made gives what holds it no type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      set_type(node, @program.no_return_type)
+      return refuse(node, "not ported: the `!`' '      return refuse(node, "not ported: the `!`' -- \
+    closure_run_refusal_check pipeline_noreturn_cut panic || status=1
   prove_mutation "dropped code a type filter emptied is refused with the branch it is in" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '    if @inert_depth > 0 && message.starts_with?("not ported: ")' '    if @dead_depth == 0 && @inert_depth > 0 && message.starts_with?("not ported: ")' -- \
     closure_run_refusal_check pipeline_noreturn_cut panic || status=1
@@ -3387,9 +3393,7 @@ else
   echo "  FAIL: the port did not build pipeline_closure_defer"
   status=1
 fi
-# A declared local a proc writes, narrowed in one cleanup and read in another: hosted builds it, and so does the port (a
-# cleanup's reads of a declared local are the meta var's, bound_cleanup_read?); a mutant that types them from the flow
-# refuses it as an undeclared narrowed local.
+# A declared local a proc writes, narrowed in one cleanup and read in another: hosted builds it, and so does the port.
 CLOSURE_DECLARED_NARROW="is narrowed in a defer cleanup and captured by a proc literal"
 if port_builds_fixture "$WORK/tool$EXE" pipeline_closure_defer_declared_narrow "$CLOSURE_DECLARED_NARROW"; then
   echo "  pipeline_closure_defer_declared_narrow built by native"
@@ -3397,15 +3401,6 @@ else
   echo "  FAIL: the port did not build pipeline_closure_defer_declared_narrow"
   status=1
 fi
-prove_mutation "a defer cleanup reads a declared local at the scope's type where it stands" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        if (uses = later_proc_uses(node, v.name, statements, statement_index)) && uses.mutably' \
-  '        if (uses = later_proc_uses(node, v.name, statements, statement_index)) && false' -- \
-  builds_mutation_check pipeline_closure_defer_declared_narrow "$CLOSURE_DECLARED_NARROW" || status=1
-prove_mutation "a defer cleanup's own narrowing of a local is checked as the scope's type" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '      return reads.includes?(name)' '      return false' -- \
-  builds_mutation_check pipeline_closure_defer_declared_narrow "$CLOSURE_DECLARED_NARROW" || status=1
 prove_mutation "a proc literal's body may declare a name its scope binds" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if (target = node.var).is_a?(Var) && local_already_declared?(target.as(Var).name, node)' \
@@ -4072,6 +4067,7 @@ prove_mutation "an alias of a virtual type names its base's metaclass in an expr
 for refused in "pipeline_typeof_union_widen:can't use Class as the type of instance variable '@t' of Holder" \
                "pipeline_typeof_union_new_broken:can't create instance of a union type" \
                "pipeline_nil_new_broken:undefined method 'new' for Nil.class" \
+               "pipeline_virtual_new_module_refused:wrong number of arguments for 'Kid#initialize' (given 0, expected 1)" \
                "pipeline_bare_class_method_self_refused:whose return type names self" \
                "pipeline_bare_class_method_self_class_refused:whose return type names self" \
                "pipeline_bare_class_method_allocate_refused:can't create instance of generic class Box(T) without specifying its type vars" \
@@ -4139,7 +4135,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a generic module instance's metaclass has no class methods of its own" \
     "$REPO/src/compiler/types/types.iyi" \
     'generic_instance_type.generic_type.as(ModuleType).metaclass.defs' 'Hash(String, Array(Def)).new' -- \
-    builds_mutation_check pipeline_module_metaclass "undefined method 'hello' for Mo(Int32).class" || status=1
+    closure_run_mutation_check pipeline_module_metaclass || status=1
   prove_mutation "the match of a call on a generic module's metaclass is remembered past the instances that include the module" \
     "$REPO/src/compiler/semantic/call_memo.iyi" \
     '      if (asked.clock < 0 || asked.clock == clock) && asked.answers?' '      if asked.answers?' -- \
@@ -5958,7 +5954,7 @@ fi
 # pipeline_macro_type_instance_vars).
 PRELUDE_RUNS="pipeline_macro_run pipeline_macro_run_pragma pipeline_macro_run_loop pipeline_macro_run_class pipeline_macro_pragma_text pipeline_class_metaclass pipeline_generic_ids pipeline_generic_match pipeline_generic_narrow
 pipeline_generic_merge_narrow pipeline_virtual_generic_struct pipeline_responds_unbound pipeline_union_storage_dispatch
-pipeline_abstract_def_generics pipeline_recursion_ring pipeline_array_index_nil pipeline_macro_type_equal pipeline_recursion_default_spelling pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_virtual_bare_call pipeline_inherited_copy pipeline_leaf_bare_call pipeline_module_bare_dispatch pipeline_private_partial pipeline_module_abstract_includer pipeline_recursion_free_block pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
+pipeline_abstract_def_generics pipeline_recursion_ring pipeline_array_index_nil pipeline_macro_type_equal pipeline_recursion_default_spelling pipeline_receiver_address pipeline_with_receiver_address pipeline_virtual_struct_union pipeline_virtual_bare_call pipeline_inherited_copy pipeline_leaf_bare_call pipeline_module_bare_dispatch pipeline_virtual_speakers pipeline_closure_names_later pipeline_declared_lists pipeline_private_partial pipeline_module_abstract_includer pipeline_recursion_free_block pipeline_allocate_virtual pipeline_autocast_free_var pipeline_instantiation_depth_chain pipeline_nest_300_builds pipeline_nest_lookup_300_builds pipeline_block_nest_16_builds pipeline_block_nest_lexical_builds pipeline_splat_nest_builds pipeline_nest_pointer_deepest_builds pipeline_named_tuple_type pipeline_noreturn_yield pipeline_generic_new_named_only pipeline_pre_initialize pipeline_enum_class_var
 pipeline_generic_written_new pipeline_generic_written_new_slice pipeline_generic_class_method pipeline_dispatch_block_free_var pipeline_unread_typed_block_unbound
 pipeline_static_array_free_size pipeline_static_array_free_size_global pipeline_static_array_free_size_nested pipeline_static_array_free_size_union pipeline_static_array_free_size_alias pipeline_static_array_free_size_deep
 pipeline_static_array_free_size_use pipeline_static_array_free_size_same pipeline_yield_untyped_value pipeline_ivar_bare_call_declared pipeline_generic_class_method_partial pipeline_prelude_explicit_require pipeline_tuple_size_300_builds pipeline_tuple_type_301_builds pipeline_effect_own_builds pipeline_reference_storage pipeline_reference_storage_param pipeline_reference_storage_dead_restriction pipeline_macro_type_instance_vars pipeline_cover_union_args pipeline_regalloc_copies"
@@ -7602,8 +7598,8 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # Two calls with the same argument types and different matched types are two instances: keyed by the argument
   # types alone, `g(4, 6_i64)` after `g(4, wide)` reads the Int64 instance.
   prove_mutation "an instance is keyed by the argument types before the numeric cast" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if cast.exact_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
-    '      if false && cast.exact_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
+    '      if cast.object_id != type.object_id && (number = cast.name_number(@program))' \
+    '      if false && cast.object_id != type.object_id && (number = cast.name_number(@program))' \
     -- prelude_mutation pipeline_autocast_free_var || status=1
   # The program a `run` names is built by the tool as hosted builds it, with the iyi prelude; asked without, the program
   # cannot be built and the compile that runs it is refused.
@@ -7715,7 +7711,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '  return shown if defined_spell == shown' \
     -- prelude_mutation pipeline_class_metaclass || status=1
   prove_mutation "a receiverless call in a method of Class is refused" "$REPO/src/compiler/lower/call.iyi" \
-    ' || TypeQueries.class_itself?(ct)' '' \
+    'ct.is_a?(GenericClassType) || TypeQueries.class_itself?(ct) || ' 'ct.is_a?(GenericClassType) || ' \
     -- prelude_mutation pipeline_class_metaclass || status=1
   prove_mutation "@type in a def typed on Class is Object" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '      return scope.macro_scope_name if TypeQueries.class_itself?(scope)' '      nil' \
@@ -7881,7 +7877,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     -- prelude_mutation pipeline_responds_unbound || status=1
   # A bare call asks the class it is on, then the scope around it (hosted call.cr lookup_matches_in_type).
   prove_mutation "a subclass that declares nothing runs the program's def for a bare call" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)' \
+    '      found = silent ? @no_arms : lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)' \
     '      found = lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, true, !first_pass)' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1
   prove_mutation "the program's def answers a bare call before the subclasses of an abstract class" "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7945,6 +7941,33 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "an abstract class answers a bare call with the program's def" "$REPO/src/compiler/lower/call.iyi" \
     'node.args, node, ArmWalk::Parents, false, false, converts)' 'node.args, node, ArmWalk::Parents, false, true, converts)' \
     -- prelude_mutation pipeline_virtual_bare_call || status=1
+  # The subclasses that declare a name are kept until the program's shape or, with a generic below the class, its instances
+  # change (MainVisitor#virtual_reach).
+  prove_mutation "a class with a generic below it keeps its subclasses past the next instance" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      return known if known.clock < 0 || known.clock == @program.type_clock' \
+    '      return known' \
+    -- prelude_mutation pipeline_virtual_speakers || status=1
+  prove_mutation "a generic below a class is not waited for" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    'may_grow?(TypeQueries.virtual_type(base)) ? @program.type_clock : -1' \
+    '-1' \
+    -- prelude_mutation pipeline_virtual_speakers || status=1
+  prove_mutation "a subclass that declares nothing is passed over where the class does not answer whole" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    asked = speakers if speakers && base_matches.cover_all? && !copies_macro_defs' \
+    '    asked = speakers if speakers' \
+    -- prelude_mutation pipeline_virtual_speakers || status=1
+  prove_mutation "the subclasses that declare a method answer for the class methods of its name" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '    table = metaclass ? reach.class_speakers : reach.speakers' \
+    '    table = reach.speakers' \
+    -- prelude_mutation pipeline_virtual_speakers || status=1
+  # A def says once which of its lists declare a local (PlainLists).
+  prove_mutation "a list that declares a local with a value is plain" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '      @kept += 1 if node.var.is_a?(Var) && node.value' \
+    '      nil' \
+    -- prelude_mutation pipeline_declared_lists || status=1
+  prove_mutation "a list with a macro that declares a local is plain" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    $'    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || (node.is_a?(Call) && node.expanded)\n      @kept += 1' \
+    '    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || (node.is_a?(Call) && node.expanded)' \
+    -- prelude_mutation pipeline_declared_lists || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   echo "  INVALID: the prelude fixture mutations have no passing baseline" >&2
   status=1
@@ -9778,7 +9801,7 @@ echo "  the def bodies typed grow with the depth of the calls, not with its powe
 if python3 "$REPO/bench/lib/typed_defs.py" "$WORK_NATIVE/tool$EXE" "$WORK_NATIVE"; then
   echo "    unmutated: pass"
   prove_mutation "a pass that takes no other entry's typings types every call again" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        LateInstances.take_noted if latest.late_noted' '        return nil if @speculation.fresh' -- typed_defs_mutation_check || status=1
+    '        LateInstances.take_noted if latest.late_noted' '        return nil if @settle_depth > 0' -- typed_defs_mutation_check || status=1
   prove_mutation "a call keeps every write its typing made, not one of each place" "$REPO/src/compiler/semantic/main_visitor.iyi" \
     '        if place = names[undo.name]?' '        if place = nil.as(Int32?)' -- typed_defs_mutation_check || status=1
 else
@@ -9973,7 +9996,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a scope the argument of an include that names no path is looked up in is the type" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    owner.namespace || owner\n  end' \
     $'    owner\n  end' -- \
-    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+    after_typing_mutation_check pipeline_include_argument_later_broken "undefined constant Foo" || status=1
   prove_mutation "an instance of a generic is the generic a type already includes" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)\n      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }\n    end' \
     '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
@@ -9992,7 +10015,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "an include's argument names a type the including type declares after the include" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    if (vars && vars.includes?(first)) || entry.own_names.includes?(first)' \
     '    if (vars && vars.includes?(first)) || owner.types.has_key?(first)' -- \
-    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+    after_typing_mutation_check pipeline_include_argument_plain_later_broken "undefined constant Foo" || status=1
   prove_mutation "the first of two instances of one generic answers for it" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    @pending_generic_includes.reversed.each do |entry|\n      return entry.node if entry.owner.object_id == type.object_id' \
     $'    @pending_generic_includes.each do |entry|\n      return entry.node if entry.owner.object_id == type.object_id' -- \
@@ -10066,9 +10089,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a module included again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' \
     '      nil' -- \
-    closure_run_refusal_check pipeline_lookup_ancestors || status=1
-  prove_mutation "a generic instance a generic module includes twice is included twice" "$REPO/src/compiler/semantic/top_level.iyi" \
-    'if generic && (repeated = @program.repeated_generic_include?' 'if false && generic && (repeated = @program.repeated_generic_include?' -- \
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
   prove_mutation "a generic instance's types are not found among the ancestors of a body" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \

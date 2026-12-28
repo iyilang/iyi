@@ -14,6 +14,7 @@ import compiler/lower/run_effects::{RunEffects}
 import compiler/lower/context::{Lowerer}
 import compiler/lower/c_abi::{c_proc?, c_signature, narrow_extension}
 import compiler/lower/c_proc::{make_fun}
+import compiler/lower/class_var::{body_class}
 import compiler/lower/closure::{closure_self_type}
 import compiler/lower/fun::{codegen_fun, def_function_type, def_param_type, safe_mangling}
 import compiler/lower/helpers::{host_filename, load_aligned, note_read, store_aligned, windows_host?}
@@ -22,7 +23,7 @@ import compiler/lower/preempt::{hand_over}
 import compiler/syntax/ast::{ASTNode, Assign, Call, ClassDef, Def, InstanceVar, ModuleDef, OffsetOf, ProcLiteral, Self, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/main_visitor::{MainVisitor}
-import compiler/semantic/top_level::{EnumType, MetaclassType, ModuleType, NilType, NoReturnType, GenericClassType, GenericModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, Type}
+import compiler/semantic/top_level::{EnumType, MetaclassType, ModuleType, NilType, NoReturnType, GenericClassType, GenericModuleType, NonGenericClassType, NonGenericModuleType, SemanticProgram, TraitType, Type}
 import compiler/types/types::{GenericClassInstanceMetaclassType, ProcInstanceType}
 import compiler/foundation/working_dir::{HostNames, hosted_working_dir, relative_to}
 import compiler/types/rendering::{TypeRenderer, symbol_text}
@@ -193,10 +194,10 @@ pub def lower_proc_literal(low : Lowerer, node : ProcLiteral) : Nil
   end
 
   class_owner : Type? = nil
-  frame = low.current_context.type
+  frame = low.current_context.type || body_class(low)
   if (frame.is_a?(NonGenericClassType) || frame.is_a?(NonGenericModuleType) || frame.is_a?(GenericClassType) || frame.is_a?(EnumType)) && !frame.is_a?(NilType) && low.current_context.vars["self"]?.nil?
     class_owner = frame
-  elsif frame.is_a?(GenericModuleType) && low.current_context.vars["self"]?.nil?
+  elsif (frame.is_a?(GenericModuleType) || frame.is_a?(TraitType)) && low.current_context.vars["self"]?.nil?
     class_owner = frame
   end
   # A generic class's method runs on its instance's metaclass, which is passed as self: the literal has no self of its

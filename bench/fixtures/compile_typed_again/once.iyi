@@ -1,0 +1,29 @@
+# `Channel#receive` takes the address of a local of the channel's class. Shape has a class below it, so the local is of the
+# hierarchy from the start, and no second typing of the program could say more. That of a channel of Squares is another local.
+class Shape
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+end
+
+class Tile < Square
+end
+
+shapes = Channel(Shape).new(2)
+shapes.send(Square.new)
+shapes.send(Shape.new)
+2.times do
+  got = shapes.receive
+  puts got.sides if got.is_a?(Shape)
+end
+
+squares = Channel(Square).new(1)
+squares.send(Square.new)
+last = squares.receive
+puts typeof(last), last.sides if last.is_a?(Square)

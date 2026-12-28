@@ -1264,13 +1264,14 @@ check_run_regresses() {
   return 0
 }
 
-# A stage one that gives --release no tier builds the -O 0 hello for it.
+# A stage one that gives --release no tier builds the -O 0 hello for it, of a program that is told `release` as --release tells it:
+# the prelude copies bytes in another way there.
 check_tier_regresses() {
   build_mutant || return 2
   [ "$primary_ok" -eq 1 ] || { echo "  hello baseline failed; mutation detection is unproven"; return 2; }
   mkdir -p "$WORK/mut-tier/plain" "$WORK/mut-tier/release" || return 2
   rm -f "$WORK/mut-tier/plain/hello$EXE" "$WORK/mut-tier/release/hello$EXE"
-  invoke_stage1 build -O 0 -o "$WORK/mut-tier/plain/hello$EXE" "$REPO/samples/iyi/hello.iyi"
+  invoke_stage1 build -O 0 -Drelease -o "$WORK/mut-tier/plain/hello$EXE" "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/plain/hello$EXE" ] || return 2
   invoke_stage1 build --release -o "$WORK/mut-tier/release/hello$EXE" "$REPO/samples/iyi/hello.iyi"
   [ "$RC" -eq 0 ] && [ -e "$WORK/mut-tier/release/hello$EXE" ] || return 2

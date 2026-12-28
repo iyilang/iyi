@@ -1,0 +1,19 @@
+# The set a class keeps is the claimed one itself, and what is written to it may be written anywhere.
+import std/set
+
+@[SafeReach("filled before the first call, then only read")]
+COLOURS = Set{1_u32, 2_u32}
+
+class Term
+  @colours : Set(UInt32)
+
+  def initialize
+    @colours = COLOURS
+  end
+
+  def size : Int32
+    @colours.size
+  end
+end
+
+puts Term.new.size

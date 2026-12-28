@@ -236,9 +236,12 @@ end
 class SiteLoops
   @fn : Function
   @in_loop : Array(Bool)?
+  # Whether the caller was one block, which makes each of its calls on every run.
+  getter straight : Bool
 
   def initialize(@fn : Function)
     @in_loop = nil
+    @straight = @fn.blocks.size == 1
   end
 
   # Whether a site is in a loop: `block` is the block it is in now, `index` the one it was in when the sites were collected.
@@ -390,9 +393,10 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   return false if callee == fn
   only_site = callee.linkage == Linkage::Internal && graph.call_sites(callee) == 1
   # Of functions that lead back to each other one is copied into the other where that is its only caller, `initialize` into a `new` it
-  # calls itself: it is gone then, and every turn makes one call for two.
+  # calls itself: it is gone then, and every turn makes one call for two. A call made on some runs alone stays: `x >> n` asks `<<`
+  # for a negative n, and with `<<` inside it would be too large for its own callers.
   if graph.same_component?(fn, callee) && !only_calls?(fn)
-    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round
+    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round
   end
   # A recursive callee may be copied once into an outside caller, in round 0 only.
   return false if budget.round > 0 && graph.recursive?(callee)

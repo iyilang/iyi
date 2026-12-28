@@ -77,7 +77,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs word_forms shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs copy_words word_forms shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -179,6 +179,15 @@ ISEL=src/compiler/native/amd64/isel.iyi
 PEEP=src/compiler/native/amd64/peephole.iyi
 ENCODE=src/compiler/native/amd64/encode_fn.iyi
 RA=src/compiler/native/regalloc_linear.iyi
+PRELUDE=src/iyi/prelude.iyi
+mutation 'copy_run: a target seven bytes ahead of its source is written eight at a time' "$PRELUDE" \
+  'address &- source.address >= 8_u64 # copy-words-apart' 'address &- source.address >= 7_u64 # copy-words-apart' default,O0 copy_words
+mutation 'copy_run: a target behind its source is asked for as one ahead of it' "$PRELUDE" \
+  'address &- source.address >= 8_u64 # copy-words-apart' 'source.address &- address >= 8_u64 # copy-words-apart' default,O0 copy_words
+mutation 'copy_run: what is left behind the last eight bytes is left out' "$PRELUDE" \
+  '        last = count &- 8' $'        last = count &- 8\n        count = count &- (count & 7)' default,O0 copy_words
+mutation 'copy_run: the last eight bytes begin inside the run and end behind it' "$PRELUDE" \
+  '        last = count &- 8' '        last = count &- 1' default,O0 copy_words
 mutation 'isel: a compare with the constant on the left keeps its condition' "$ISEL" \
   '  return cc_g if cc == cc_l' '  return cc_l if cc == cc_l' default isel_edges
 mutation 'isel: an unsigned narrow compare keeps its constant wider than the type' "$ISEL" \
@@ -604,9 +613,10 @@ mutation 'peephole: an address is folded back into its loads behind a call' "$PE
   '    nil # address-over-call' release held_kinds
 
 # Words read in part, joined and put together again.
+# Where a pass runs, the product is gone ahead of the back end: -O0 and --debug builds keep it.
 mutation 'isel: a wrapped product times one keeps the high half of its register' "$ISEL" \
   '      bind_result(i, [fits ? a : canon_result(i, a, t)]) # multiply-by-one' \
-  '      bind_result(i, [a]) # multiply-by-one' default word_forms
+  '      bind_result(i, [a]) # multiply-by-one' O0 word_forms
 mutation 'isel: a truncation that keeps its operand is taken to read the low half only' "$ISEL" \
   '      (user.aux_int & 2_i64) == 0_i64 && !not_negative?(user) # low-half-cut' \
   '      true # low-half-cut' release word_forms
@@ -671,7 +681,7 @@ X86_PRESSURE=1 mutation 'regalloc: a copy whose source is redefined while its de
 X86_PRESSURE=1 mutation 'regalloc: a reload of a spilled copy goes to the wrong register' "$RA" \
   'acc << reload_inst(fn, s.reg, fn.vreg_home[d.reg])' \
   'acc << reload_inst(fn, s.reg, fn.vreg_home[d.reg] == 0 ? 1 : 0)' default,release coalesce_spill
-X86_PRESSURE=1 mutation 'regalloc: a store to a spill slot is dropped though the slot is read between the two' "$RA" \
+mutation 'regalloc: a store to a spill slot is dropped though the slot is read between the two' "$RA" \
   'pending[slot] = -1 if slot >= 0 && slot <= top' \
   'nil' default,release coalesce_spill
 # spill-end

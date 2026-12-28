@@ -339,6 +339,8 @@ fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
 for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
+# The NaN of 0.0 / 0.0 is one constant whatever machine compiles, and a NaN that was there keeps its bits.
+fixture_check simplify fold_nan changed
 fixture_check simplify review_fold_unsigned_equal changed
 fixture_check simplify review_fold_xor_overlap changed
 # An overflow intrinsic of two constants is its result and its flag, at every width and for both signs; one with a
@@ -393,7 +395,6 @@ for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; 
 fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
 fixture_check inline settled_argument changed
-fixture_check inline only_caller changed
 fixture_check inline settled_argument_keep keep
 fixture_check inline cold_site changed
 for name in straight_site_midsize_keep loop_site_large_keep; do fixture_check inline "$name" keep; done
@@ -436,6 +437,8 @@ unroll_fixture_check inline loop_site_deep inline
 unroll_fixture_check inline loop_site_large inline
 # A function that only makes one call takes the callee in place of it.
 unroll_fixture_check inline wrapper inline
+# One that is the only caller of what leads back to it takes it, where it calls it on every run.
+unroll_fixture_check inline only_caller inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
 # A function named only by an expression or an array inside another constant is still named.
@@ -1889,6 +1892,11 @@ prove_mutation 'DM1: a mask that clears a bit the truncation keeps is dropped' s
   '(kept.as(Int64) & low) != 0_i64 # mask-keeps-all' \
   -- mutation_check DM1 simplify drop_mask_keep || fail 'DM1 was not caught'
 mutation_result DM1
+prove_mutation 'FN1: a NaN a fold makes has its sign set, as x86-64 makes it' src/compiler/ir/opt/fold.iyi \
+  '9221120237041090560_i64, nil, [] of Block, [] of Int64) # fold-nan' \
+  '-2251799813685248_i64, nil, [] of Block, [] of Int64) # fold-nan' \
+  -- mutation_check FN1 simplify fold_nan || fail 'FN1 was not caught'
+mutation_result FN1
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \
@@ -2600,15 +2608,20 @@ prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/
   -- mutation_check R1S release budget_cold_init inline || fail 'R1S was not caught'
 mutation_result R1S
 prove_mutation 'R1A: no inlining between members of one group' src/compiler/ir/opt/inline.iyi \
-  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
-  '    return false unless budget.callee_cost(callee) <= 120 # only-caller-round' \
-  -- mutation_check R1A inline recursive_outside || fail 'R1A was not caught'
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  -- mutation_check R1A inline only_caller || fail 'R1A was not caught'
 mutation_result R1A
 prove_mutation 'R1O: the only caller of a function that leads back to it calls it' src/compiler/ir/opt/inline.iyi \
-  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
   '    return false # only-caller-round' \
   -- mutation_check R1O inline only_caller || fail 'R1O was not caught'
 mutation_result R1O
+prove_mutation 'R1P: a call made on some runs alone takes its callee' src/compiler/ir/opt/inline.iyi \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  -- mutation_check R1P inline only_caller || fail 'R1P was not caught'
+mutation_result R1P
 prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/opt/callgraph.iyi \
   '              @edges[k] << to unless is_cold' \
   '              @edges[k] << to # mutation R1C: raise-path calls form groups' \

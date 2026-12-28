@@ -1,5 +1,6 @@
 module compiler/semantic/share_reach
 
+import compiler/foundation/seen_ids::{SeenIds}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassDef, ClassVar, Def, DoubleSplat, Expressions, If, LibDef, Macro, ModuleDef, MultiAssign, OpAssign, Path, PointerOf, Primitive, ProcLiteral, Splat, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{Const, LibType, MetaTypeVar, MetaclassType, ModuleType, NonGenericModuleType, ReachClaim, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType}
@@ -36,10 +37,22 @@ end
 # *path* being that function; a record with an empty kind says the artifact recorded nothing.
 pub class ReachFound
   getter named : ReachNamed
-  getter path : Array(Def)
   getter record : ReachRecord?
 
-  def initialize(@named : ReachNamed, @path : Array(Def), @record : ReachRecord? = nil)
+  # *from* names it, and *parent* says how the walk that found it came to each def. The path is made for the few that are told.
+  def initialize(@named : ReachNamed, @from : Def, @parent : Hash(UInt64, Def?), @record : ReachRecord? = nil)
+  end
+
+  def path : Array(Def)
+    ReachFound.path_to(@from, @parent)
+  end
+
+  def self.path_to(from : Def, parent : Hash(UInt64, Def?)) : Array(Def)
+    path = [from] of Def
+    while step = parent[path.last.node_id]?
+      path << step
+    end
+    path.reversed
   end
 end
 
@@ -203,7 +216,7 @@ pub class ShareReach
   # first fact the walk could not read as hosted does.
   def reach(block_def : Def, uncertain : Array(String)) : Array(ReachFound)
     found = [] of ReachFound
-    each_reached(block_def, uncertain) { |named, from, record| found << ReachFound.new(named, path_to(from), record) }
+    each_reached(block_def, uncertain) { |named, from, record| found << ReachFound.new(named, from, @parent, record) }
     found
   end
 
@@ -213,7 +226,8 @@ pub class ShareReach
     start = facts_of(block_def)
     seen = Set(UInt64).new
     start.named.each { |named| seen.add(named.key) }
-    @parent.clear
+    # What an earlier walk found still reads its own (ReachFound#path).
+    @parent = Hash(UInt64, Def?).new
     queue = [] of Def
     if why = start.uncertain
       uncertain << why
@@ -411,11 +425,7 @@ pub class ShareReach
   end
 
   def path_to(a_def : Def) : Array(Def)
-    path = [a_def] of Def
-    while step = @parent[path.last.node_id]?
-      path << step
-    end
-    path.reversed
+    ReachFound.path_to(a_def, @parent)
   end
 
   def meet(target : Def, from : Def?, queue : Array(Def)) : Nil
@@ -633,10 +643,17 @@ pub class ShareReach
 
   # Hosted ShareReach#std_at?: a file in a directory, or under one, that holds `iyi/prelude.iyi`.
   def std_file?(file : String) : Bool
+    # The places of one file hold one string, and most questions are of the file asked about last.
+    return @last_std if (last = @last_file) && last.object_id == file.object_id
     known = @std_files[file]?
-    return known unless known.nil?
-    @std_files[file] = std_dir?(File.dirname(File.expand_path(file)))
+    known = @std_files[file] = std_dir?(File.dirname(File.expand_path(file))) if known.nil?
+    @last_file = file
+    @last_std = known
+    known
   end
+
+  @last_file : String? = nil
+  @last_std : Bool = false
 
   def std_dir?(dir : String) : Bool
     known = @std_dirs[dir]?
@@ -1167,8 +1184,8 @@ class ReachScanner < Visitor
   getter defer_pass : Bool = false
   getter uncertain : String? = nil
   getter open_dispatch : Bool = false
-  @keys : Set(UInt64)
-  @defs : Set(UInt64)
+  @keys : SeenIds
+  @defs : SeenIds
   @bound : Array(String)
   # The type whose instance variables' values are being read, whose class variables they name.
   @initialized : Type? = nil
@@ -1178,8 +1195,8 @@ class ReachScanner < Visitor
     @calls = [] of Def
     @procs = [] of ReachProcCall
     @passes = [] of Type
-    @keys = Set(UInt64).new
-    @defs = Set(UInt64).new
+    @keys = SeenIds.new
+    @defs = SeenIds.new
     @bound = bound.dup
   end
 

@@ -126,10 +126,10 @@ if runs_code; then
     '[@half_made.has_key?(i.args[0]) ? a : widen(XOp::Movzx, a, 32)]) # low-word-mask' \
     '[a]) # low-word-mask' \
     -- changes_a_function native_cg int || fail "the integers' code does not see it: a mask of the low half is left out though the high one is not clear"
-  prove_mutation 'selector: a product by one less than a power of two is that by one more' src/compiler/native/amd64/isel.iyi \
-    'product = tied(above ? XOp::Add : XOp::Sub, tied_imm(XOp::ShlImm, a, shift.to_i64), a, half) # multiply-beside-power' \
-    'product = tied(XOp::Add, tied_imm(XOp::ShlImm, a, shift.to_i64), a, half) # multiply-beside-power' \
-    -- changes_a_function native_cg int || fail "the integers' code does not see it: a product by one less than a power of two is that by one more"
+  prove_mutation 'selector: a product by nine is that by five' src/compiler/native/amd64/isel.iyi \
+    'm.size = parts[0] == 3_i64 ? 16 : (parts[0] == 5_i64 ? 32 : 64)' \
+    'm.size = parts[0] == 3_i64 ? 16 : 32' \
+    -- changes_a_function native_cg int || fail "the integers' code does not see it: a product by nine is that by five"
   prove_mutation 'selector: a division of 64 bits takes its sides for 32' src/compiler/native/amd64/isel.iyi \
     '      return false if limit.nil? || limit.as(UInt64) > 4294967295_u64 ' \
     '      return false if limit.nil? ' \

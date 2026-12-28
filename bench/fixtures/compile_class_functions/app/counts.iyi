@@ -1,0 +1,80 @@
+module app/counts
+
+module Hook
+  macro included
+    def self.hooked : Int32
+      40
+    end
+  end
+end
+
+include Hook
+
+@@turns : Int32 = 0
+
+def self.own(x : Int32) : Int32
+  @@turns += 1
+  x + 1
+end
+
+# Of these two the bare call takes the class method.
+def self.twice(x : Int32) : Int32
+  x * 2
+end
+
+def twice(x : Int32) : Int32
+  x * 20
+end
+
+# Of these the one that takes the argument.
+def self.sized(x : String) : Int32
+  x.size
+end
+
+def sized(x : Int32) : Int32
+  x + 100
+end
+
+def self.shown(x : Int32) : String
+  "own #{x}"
+end
+
+def self.puts(x : Int32) : Nil
+  ::puts "put #{x}"
+end
+
+# Without `pub` it need not write its types.
+def self.many(*x)
+  x.size
+end
+
+def self.down(x : Int32) : Int32
+  x > 5 ? x : up(x)
+end
+
+def up(x : Int32) : Int32
+  down(x + 2)
+end
+
+FIRST  = own(1)
+SECOND = self.own(2)
+
+pub def told : String
+  puts 1
+  from_block = [1, 2].map { |x| own(x) }
+  from_proc = ->(x : Int32) { own(x) + self.own(x) }
+  pointed = ->own(Int32)
+  "#{own(1)} #{self.own(2)} #{App::Counts.own(3)} #{twice(4)} #{App::Counts.twice(4)} #{sized("four")} #{sized(5)} #{shown(6)} #{many(1, "a")} " +
+    "#{hooked} #{App::Counts.hooked} #{down(0)} #{from_block} #{from_proc.call(7)} #{pointed.call(8)} #{FIRST} #{SECOND} #{@@turns}"
+end
+
+pub def itself : String
+  me = self
+  "#{self} #{me.own(1)} #{me == App::Counts}"
+end
+
+pub class Row
+  def told : String
+    "row #{App::Counts.own(1)} #{App::Counts.hooked}"
+  end
+end

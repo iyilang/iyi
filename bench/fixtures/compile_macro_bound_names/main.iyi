@@ -92,3 +92,24 @@ end
 
 puts Down.new.above, Down.new.shared
 puts two(Lower.new, Lowest.new), two(Low.new, 1_i8)
+
+# An alias that stands in its own value, where the def has parameters bound.
+alias Reply = Nil | Int32 | Array(Reply)
+
+class Replies(T)
+  def told : Bool
+    {{ T == Array(Reply) }}
+  end
+end
+
+puts Replies(Array(Reply)).new.told, Replies(Reply).new.told
+
+# An alias of a union that names another holds the classes too, not their hierarchies.
+alias Word = Low | Int32
+alias Words = Word | String
+
+def words : String
+  {{ Words.union_types.map(&.stringify).join(", ") }}
+end
+
+puts words

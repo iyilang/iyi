@@ -1,6 +1,7 @@
 module app/mixes
 
 import app/afar
+import app/afar::{counted, tooled}
 
 # Exported types that include modules of their file: a body of the module asks for them.
 module Worded
@@ -85,4 +86,78 @@ end
 
 pub def which_told : String
   "#{Later.new.which} #{Kept.new.which} #{FarLast.new.which} #{FarFirst.new.which} #{KindLast.new.which} #{KindFirst.new.which}"
+end
+
+# What the module itself includes: its macro goes before the def of the name another module has.
+module Tools
+  macro tooled(x)
+    "tooled #{ {{x}} }"
+  end
+
+  def tool : String
+    "tool"
+  end
+end
+
+include Tools
+
+pub def tools_told : String
+  "#{tooled(5)} #{tool}"
+end
+
+pub def tools_of(value : T) : String forall T
+  "#{tooled(value)} #{tool}"
+end
+
+# Class methods of the file and a module it extends: they go before a def another module has and one of the file's own.
+def self.counted(x : Int32) : String
+  "counted #{x}"
+end
+
+module Lent
+  def lent : String
+    "lent"
+  end
+end
+
+extend Lent
+
+def lent : String
+  "plain"
+end
+
+pub def class_told : String
+  "#{counted(5)} #{lent}"
+end
+
+# A class method an `included` hook writes and one of the file: they stay in the order they had, and the last one of a signature is
+# the one there is, though the hook runs again. Its `previous_def` is the file's.
+module Hooked
+  macro included
+    def self.picked(x : Int32 | String) : String
+      "hook"
+    end
+
+    def self.taken : String
+      "hook"
+    end
+  end
+end
+
+def self.picked(x : String, times : Int32 = 3) : String
+  "file #{times}"
+end
+
+include Hooked
+
+pub def picked_told : String
+  "#{picked("s")} #{picked(1)} #{taken}"
+end
+
+def self.taken : String
+  "file"
+end
+
+def self.taken : String
+  "#{previous_def} again"
 end

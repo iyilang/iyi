@@ -1816,17 +1816,31 @@ pub class Global < ASTNode
 end
 
 pub class Path < ASTNode
-  property names : Array(String)
-  property global : Bool
+  getter names : Array(String)
+  getter global : Bool
   property iyi_synthetic : Bool = false
   # The written type a macro's `resolve` asks for in place of the name, which the lookup of the names a macro reads answers
   # (SemanticProgram#macro_path_lookup). Set only on the path made for the question, and to the path itself where an alias
   # stands in its own value.
   property written_type : ASTNode? = nil
+  # -1 once the path was looked up, then the number of what the later lookups found (SemanticProgram#lookup_type_path?), which
+  # the program holds: a tree outlives the program. 0 before, and in a clone.
+  property answer : Int32 = 0
   # Asks for a written union as a type's argument holds it: two classes of one hierarchy are the class above them.
   property written_argument : Bool = false
 
   def initialize(@names : Array(String) = [] of String, @global : Bool = false)
+  end
+
+  # A path given another name is another question: what the first one found is no answer to it.
+  def names=(names : Array(String)) : Array(String)
+    @answer = 0
+    @names = names
+  end
+
+  def global=(global : Bool) : Bool
+    @answer = 0
+    @global = global
   end
 
   def self.new(name : String) : Path
@@ -1845,6 +1859,8 @@ pub class Path < ASTNode
     # The names of a path are not written once it is made, so its copies hold the same list.
     copy = Path.new(@names, @global)
     copy.iyi_synthetic = @iyi_synthetic
+    # An alias told by its name is told by it in a copy too: read as its value it has no end.
+    copy.written_type = copy if @written_type
     copy
   end
 
@@ -2186,6 +2202,8 @@ pub class Expressions < ASTNode
   property keyword : Keyword
   # The file these are the code of, one other than the program's entry (hosted FileNode): its variables are its own.
   getter code_of : String? = nil
+  # Nothing in the list declares a local with a value, and no macro is written in it (semantic PlainLists): a clone has it too.
+  property plain : Bool = false
 
   def initialize(@expressions : Array(ASTNode) = [] of ASTNode, @keyword : Keyword = Keyword::None)
   end
@@ -2245,6 +2263,7 @@ pub class Expressions < ASTNode
     if file = @code_of
       copy.code_of = file
     end
+    copy.plain = @plain
     copy
   end
 
@@ -4442,9 +4461,11 @@ pub class Def < ASTNode
   property calls_previous_def : Bool = false
   property uses_block_arg : Bool = false
   property macro_yields : Bool = false
-  # The body CallMatch.yields? walked last and what it found there. A clone does not carry them.
+  # The body DeclarationOrder.yields? walked last and what it found there. A clone does not carry them.
   property yields_walked : ASTNode? = nil
   property yields_found : Bool = false
+  # Its lists say whether they are plain (Expressions#plain).
+  property lists_told : Bool = false
   # The body holds a `yield`, written or in macro text (hosted block_arity on a def without a block parameter).
   property yields : Bool = false
   property no_inline : Bool = false

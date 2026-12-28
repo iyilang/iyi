@@ -1,0 +1,23 @@
+module app/foo
+
+kind = nil
+if kind.is_a?(Int32)
+  number = 4
+end
+puts number.inspect
+
+if false
+  text = "text"
+end
+[1, 2].each { |turn| puts "#{turn} #{text.inspect}" }
+
+class Inner
+  if false
+    text = 'c'
+  end
+  puts text.inspect
+end
+
+pub def go : String
+  "go"
+end

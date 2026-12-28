@@ -1816,8 +1816,8 @@ pub class Global < ASTNode
 end
 
 pub class Path < ASTNode
-  property names : Array(String)
-  property global : Bool
+  getter names : Array(String)
+  getter global : Bool
   property iyi_synthetic : Bool = false
   # The written type a macro's `resolve` asks for in place of the name, which the lookup of the names a macro reads answers
   # (SemanticProgram#macro_path_lookup). Set only on the path made for the question, and to the path itself where an alias
@@ -1828,6 +1828,17 @@ pub class Path < ASTNode
   property answer : Int32 = 0
 
   def initialize(@names : Array(String) = [] of String, @global : Bool = false)
+  end
+
+  # A path given another name is another question: what the first one found is no answer to it.
+  def names=(names : Array(String)) : Array(String)
+    @answer = 0
+    @names = names
+  end
+
+  def global=(global : Bool) : Bool
+    @answer = 0
+    @global = global
   end
 
   def self.new(name : String) : Path

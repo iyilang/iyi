@@ -317,6 +317,42 @@ def broken_within : Nil
   end
 end
 
+# What the cleanup of a turn leaves is there in the next one, also where it reads the local it writes.
+def left_by_cleanup : Nil
+  i = 0
+  while i < 2
+    i += 1
+    e = nil if i == 3
+    defer e = (e || 5)
+    puts e.inspect
+  end
+end
+
+def told_by_cleanup : Nil
+  i = 0
+  while i < 3
+    i += 1
+    e = "s" if i == 3
+    defer e = (e.is_a?(Int32) ? e + 1 : 5)
+    puts e.inspect, typeof(e)
+  end
+  puts e.inspect, typeof(e)
+end
+
+def by_its_own : Nil
+  i = 0
+  while i < 2
+    i += 1
+    e = nil if i == 3
+    defer begin
+      t = e || 5
+      e = t
+    end
+    puts e.inspect
+  end
+  puts e.inspect
+end
+
 broken_off 1
 broken_off 3
 broken_off 5
@@ -328,3 +364,6 @@ broken_condition 2
 broken_condition 3
 broken_condition 9
 broken_within
+left_by_cleanup
+told_by_cleanup
+by_its_own

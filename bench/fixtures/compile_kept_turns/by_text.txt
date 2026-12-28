@@ -95,3 +95,16 @@ nil
 "z"
 2.5
 3
+nil
+5
+nil
+(Int32 | String | Nil)
+5
+(Int32 | String | Nil)
+"s"
+(Int32 | String | Nil)
+5
+(Int32 | Nil)
+nil
+5
+5

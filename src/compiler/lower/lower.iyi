@@ -922,6 +922,8 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
   end
   if node.is_a?(RespondsTo)
     responds = node.as(RespondsTo)
+    # The receiver is a panic (lower_untyped_expression).
+    return codegen_node(low, responds.obj) if low.analysed.type_of?(responds.obj).nil? && reads_untyped_local?(low, responds.obj)
     if responds_to_value(low, responds).nil?
       codegen_responds_to_at_run_time(low, responds)
       return
@@ -1675,7 +1677,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     codegen_folded_branch(low, node, taken ? then_node : else_node, join_address)
     return
   end
-  if cond_node.is_a?(RespondsTo)
+  if cond_node.is_a?(RespondsTo) && low.analysed.type_of?(cond_node.as(RespondsTo).obj)
     folded = responds_to_value(low, cond_node.as(RespondsTo))
     unless folded.nil?
       codegen_responds_to_receiver(low, cond_node.as(RespondsTo))

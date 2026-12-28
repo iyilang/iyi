@@ -1,0 +1,14 @@
+# As main.iyi, for what the compiler before this one stops at with a fault of its own.
+def asked(k : Int32) : Nil
+  w = 1
+  while k > 0 && w.is_a?(String)
+    puts "sized" if w.responds_to?(:size)
+    puts w.responds_to?(:size)
+  end
+  if k > 0 && (w.is_a?(String))
+    puts sizeof(typeof(w))
+  end
+  puts "asked"
+end
+
+asked(1)

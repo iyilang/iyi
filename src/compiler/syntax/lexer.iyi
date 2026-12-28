@@ -825,6 +825,22 @@ pub class Lexer
     ident_start?(char) || char.ascii_number?
   end
 
+  # A byte of a name: every one beyond ASCII is, in a character of a name or in one no type's text holds.
+  private def self.word_byte?(byte : UInt8) : Bool
+    byte >= 0x80_u8 || ident_part?(byte.unsafe_chr)
+  end
+
+  # Whether *word* stands in *text* as a name of its own, and not inside a longer one.
+  def self.mentions_word?(text : String, word : String) : Bool
+    from = 0
+    while found = text.index(word, from)
+      after = found + word.bytesize
+      return true unless (found > 0 && word_byte?(text.byte_at(found - 1))) || (after < text.bytesize && word_byte?(text.byte_at(after)))
+      from = found + 1
+    end
+    false
+  end
+
   # Hosted lexer.cr 3053: a name is an identifier when its first character starts one, so `limit` and `limit?` both are.
   def self.ident?(name : String) : Bool
     !name.empty? && ident_start?(name[0])

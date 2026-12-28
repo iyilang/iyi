@@ -19,8 +19,13 @@ pub class Square < Shape
     "a " + {{ @type.name.stringify }}
   end
 
+  # "superseded" calls no `super`: a copy of this def is held.
   def written : String
-    {{ @type.methods.map(&.name.stringify).join(",") }}
+    {% if @type.methods.empty? %}
+      "superseded"
+    {% else %}
+      {{ @type.methods.map(&.name.stringify).join(",") }}
+    {% end %}
   end
 end
 

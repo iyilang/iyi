@@ -17058,12 +17058,64 @@ pub class MainVisitor < TypeNodeHost
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
-        @program.record_farther_copy(cloned) if nearer_copy(full.matches, index, change_owner)
+        @program.record_farther_copy(cloned) if hides_nearer?(match.definition, subtype)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end
     Matches.new(copied, full.cover_all?)
+  end
+
+  # Whether a copy of *far* on *subtype* would be found before a def that a class nearer to it wrote for some of the same arguments.
+  private def hides_nearer?(far : Def, subtype : Type) : Bool
+    writer = @program.written_owner(far)
+    return false if writer.nil?
+    declared_arm_levels(subtype, far.name, ArmWalk::Parents).each do |level|
+      next if level.object_id == subtype.object_id
+      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
+      return false if declaring.object_id == writer.object_id
+      next unless declaring.is_a?(ModuleType)
+      written = MethodLookup.own_defs(declaring.as(ModuleType), far.name)
+      return true if written && written.any? { |near| !near.abstract && !@program.inherited_copy?(near) && takes_same?(near, far) }
+    end
+    false
+  end
+
+  # Whether some call is taken by both defs: false only where what a parameter of each says has no value in common.
+  private def takes_same?(near : Def, far : Def) : Bool
+    return false unless CallMatch.yields?(near) == CallMatch.yields?(far)
+    near_least, near_most = min_max_args_sizes(near)
+    far_least, far_most = min_max_args_sizes(far)
+    return false if near_least > far_most || far_least > near_most
+    return true if near.splat_index || far.splat_index
+    near.args.each_with_index do |arg, index|
+      break if index >= far.args.size
+      one = written_type(arg.restriction, near)
+      other = written_type(far.args[index].restriction, far)
+      return false if one && other && apart?(one, other)
+    end
+    true
+  end
+
+  # What a parameter of *definition* says, nil where it says nothing or names what a call binds.
+  private def written_type(restriction : ASTNode?, definition : Def) : Type?
+    return nil if restriction.nil?
+    imports = @program.current_imports
+    import_defs = @program.current_import_defs
+    enter_file_scope(definition, true)
+    found = TypeLookup.new(type_node_system(@program).instances).lookup(@program.written_owner(definition) || @current_type, restriction)
+    @program.current_imports = imports
+    @program.current_import_defs = import_defs
+    found.is_a?(LookupError) ? nil : found.as(Type)
+  end
+
+  # Whether no value is of both types, as far as the types tell: a class may include any module.
+  private def apart?(one : Type, other : Type) : Bool
+    return one.union_types.all? { |member| apart?(member, other) } if one.is_a?(UnionType)
+    return other.union_types.all? { |member| apart?(one, member) } if other.is_a?(UnionType)
+    return false if one.module? || other.module?
+    ts = type_node_system(@program)
+    ArgRestriction.restrict_type(ts, one, other).nil? && ArgRestriction.restrict_type(ts, other, one).nil?
   end
 
   # The def of the same parameters as the one of *matches* at *index* that a class nearer to *subtype* wrote.

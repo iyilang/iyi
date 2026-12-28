@@ -39,8 +39,9 @@
 - **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
   `super`, where a class below runs it too, in the self-hosted compiler.** An
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
-  Nor can it where a class above writes one of the method's overloads again and
-  a class below is given both: `--use-iyimod` ran the farther one.
+  Nor can it where a class above writes one of the method's overloads again, or
+  one that takes some of the same arguments, and a class below is given the
+  farther one: `--use-iyimod` ran that one.
 - **More programs build with `--use-iyimod`, in the self-hosted compiler.** A
   lib whose functions a `{% if %}` writes, a field named by a word of the
   language (`def initialize(@using : String)`), and a call of `std/digest` or

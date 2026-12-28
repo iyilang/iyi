@@ -1,0 +1,27 @@
+module app/rack
+
+pub class Rack
+  def put(thing : Bool) : String
+    "yes or no " + {{ @type.name.stringify }}
+  end
+
+  def put(thing : Int32 | String) : String
+    "rack " + {{ @type.name.stringify }}
+  end
+end
+
+# Takes a number as Rack's second def does, and no String.
+pub class Shelf < Rack
+  def put(thing : Int32 | Nil) : String
+    "shelf"
+  end
+end
+
+# A call with a Bool or a String gives it copies of both of Rack's defs, which are found before Shelf's.
+pub class Slot < Shelf
+end
+
+pub def fill(yes : Bool) : Nil
+  puts Slot.new.put(4)
+  [Rack.new, Shelf.new, Slot.new].each { |rack| puts rack.put(yes ? true : "s") }
+end

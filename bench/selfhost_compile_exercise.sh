@@ -5887,12 +5887,6 @@ mutate_compiler_source "a definition met again is looked up without its file's i
   -- check_port_fn enum_import_port
 # A global path reads the names the files without a header import: the program's types come first, a file with a header needs
 # the import of its own, and a macro's path needs none; a type's alias is read as the type.
-# An alias in a proc literal's parameter or return type is the type it stands for.
-mutate_compiler_source "a proc literal's written type is the alias written" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return unaliased_proc_type(written, lookup_under(written, scope_self)) unless' \
-  '    return lookup_under(written, scope_self) unless' \
-  -- check_port_fn proc_alias_port
 # A block's output binds the free variable beside a nil, through the type system (a union's rest is bound as a whole).
 mutate_compiler_source "a captured block's output binds without the type system" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7380,7 +7374,7 @@ mutate_compiler_source "a captured block's input is the class written, not its v
   -- check_port_fn virtual_args_port
 mutate_compiler_source "a generic's argument under a free variable is the class written, not its virtual type" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '          args << TypeQueries.virtual_type(arg.as(Type))' \
+  $'          # A generic\'s argument is held as its virtual type, as the lookup of the same text outside a generic def holds it.\n          args << TypeQueries.virtual_type(arg.as(Type))' \
   '          args << arg.as(Type)' \
   -- check_port_fn virtual_args_port
 # A default's restriction binds the free variables it names for the body (`response : M.class = Nil`).

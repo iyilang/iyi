@@ -2470,7 +2470,9 @@ def static_responds_to(t : Type, name : String) : Bool?
     TypeFiltering.collect_answering(base, name, answering)
     return answering.empty? ? false : nil
   end
-  TypeFiltering.has_def?(t, name)
+  return true if TypeFiltering.has_def?(t, name)
+  # A class below may answer for its class object.
+  t.is_a?(VirtualMetaclassType) && !TypeFiltering.class_objects_answering(t, name).empty? ? nil : false
 end
 
 # The address of a receiver that is a stored struct variable, which a method takes as its self without a load

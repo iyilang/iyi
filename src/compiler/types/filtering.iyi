@@ -36,6 +36,14 @@ pub class TypeFiltering
       return TypeUnification.union_of(program, TypeMerge.compact_types(program, answering))
     end
 
+    # One of the class objects of a hierarchy: each class of it is asked for its class methods.
+    if type.is_a?(VirtualMetaclassType)
+      return type if has_def?(type, name)
+      answering = class_objects_answering(type, name)
+      return nil if answering.empty?
+      return TypeUnification.union_of(program, TypeMerge.compact_types(program, answering))
+    end
+
     # Hosted NonGenericModuleType#filter_by_responds_to: `including_types.try &.filter_by_responds_to(name)`, the
     # includers that answer (nothing when no type includes the module), not the module's own defs.
     if TypeIndirection.includer_dispatch?(type)
@@ -52,7 +60,7 @@ pub class TypeFiltering
   # modules), as call lookup walks them. A generic instance answers with its generic's defs (hosted delegates
   # `defs` to @generic_type) and its own resolved parents.
   def self.has_def?(type : Type, name : String) : Bool
-    has_def?(type, name, Set(UInt64).new)
+    has_def?(type.devirtualize, name, Set(UInt64).new)
   end
 
   # A type already asked on this walk is not asked again (seen): the parent
@@ -87,6 +95,21 @@ pub class TypeFiltering
       end
       collect_answering(sub, name, answering)
     end
+  end
+
+  # collect_answering for the class objects of a hierarchy: those of the classes below the base that answer.
+  def self.class_objects_answering(type : VirtualMetaclassType, name : String) : Array(Type)
+    answering = [] of Type
+    below = subclasses_of(type.instance_type.base_type).dup
+    while sub = below.shift?
+      held = sub.is_a?(GenericClassType) || TypeQueries.unbound?(sub) ? nil : TypeUnification.metaclass_of(TypeQueries.virtual_type(sub))
+      if held && has_def?(held, name)
+        answering << held
+      else
+        below.concat(subclasses_of(sub))
+      end
+    end
+    answering
   end
 
   def self.subclasses_of(type : Type) : Array(Type)

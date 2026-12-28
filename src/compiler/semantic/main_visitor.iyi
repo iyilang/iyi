@@ -2308,6 +2308,7 @@ pub class MainVisitor < TypeNodeHost
     @late_narrowings = outer ? outer.late_narrowings : [] of LateNarrowing
     @call_arguments = outer ? outer.call_arguments : NodeMap(Array(ASTNode)).new
     @block_owners = outer ? outer.block_owners : NodeMap(BlockOwner).new
+    @parted_blocks = outer ? outer.parted_blocks : NodeMap(Bool).new
     # A call in a closure typed again takes instances that leave a block's `break`s in the list they know (start_breaks).
     @block_breaks = outer ? outer.block_breaks : NodeMap(Array(Type?)).new
     @ruled_out = outer ? outer.ruled_out : NodeMap(Bool).new
@@ -11991,10 +11992,25 @@ pub class MainVisitor < TypeNodeHost
   # How many blocks are being typed ahead of their call.
   property blocks_ahead : Int32 = 0
 
-  # The type of a block its def keeps: what it answers is its proc's. Where another def the same call reaches yields to the
-  # block, the type is what that yield gives, whichever of the two is typed first.
+  # The blocks of calls that reach a def that keeps its block and one that yields to it (part_block).
+  getter parted_blocks : NodeMap(Bool)
+
+  # A call that reaches a def that keeps its block and one that yields to it types one block for both: the proc the first is
+  # given has a body of its own, and the block's types, jumps and calls are what the yields make of them.
+  private def part_block(blk : Block, arms : Array(Match)) : Nil
+    return if @parted_blocks.has_key?(blk)
+    kept = arms.count { |arm| arm.definition.uses_block_arg? }
+    return if kept == 0 || kept == arms.size
+    @parted_blocks[blk] = true
+    # A pass that met the keeping def alone has made the proc of the body written.
+    if (literal = blk.fun_literal).is_a?(ProcLiteral) && literal.def.captured_block?
+      blk.body = blk.body.clone
+    end
+  end
+
+  # The type of a block its def keeps, where no other def yields to it.
   private def type_kept_block(blk : Block, type : Type) : Nil
-    set_type(blk, type) if type_of?(blk).nil?
+    set_type(blk, type) unless @parted_blocks.has_key?(blk)
   end
 
   # Whether the body of a proc literal or a captured block would be typed now as it was: with the same types of the locals
@@ -13108,6 +13124,8 @@ pub class MainVisitor < TypeNodeHost
                   refuse(call_node || blk, "wrong number of block parameters (given #{blk.args.size}, expected #{input_types.size})")
                   return nil
                 end
+                parted = @parted_blocks.has_key?(blk)
+                block_body = block_body.clone if parted
                 saved_vars = @vars
                 saved_type = @current_type
                 saved_imports = @program.current_imports
@@ -13126,16 +13144,16 @@ pub class MainVisitor < TypeNodeHost
                 if tuple_name
                   @vars[tuple_name] = input_types[0]
                   input_types[0].as(TupleInstanceType).tuple_types.each_with_index do |member, index|
-                    set_type(blk.args[index], member) if index < blk.args.size
+                    set_type(blk.args[index], member) if index < blk.args.size && !parted
                   end
                 elsif names = splat_names
                   names.each_with_index { |name, index| @vars[name] = input_types[index] }
-                  block_parameter_types(blk, input_types).each_with_index { |type, index| set_type(blk.args[index], type) }
+                  block_parameter_types(blk, input_types).each_with_index { |type, index| set_type(blk.args[index], type) } unless parted
                 else
                   blk.args.each_with_index do |arg, index|
                     if index < input_types.size
                       @vars[arg.name] = input_types[index]
-                      set_type(arg, input_types[index])
+                      set_type(arg, input_types[index]) unless parted
                     end
                   end
                 end
@@ -17199,12 +17217,18 @@ pub class MainVisitor < TypeNodeHost
     signature
   end
 
+  # Whether every def that yields to the block was typed with it as it is now. One that keeps it has a body of its own (part_block).
+  private def block_settled?(targets : Array(DispatchTarget), signatures : Array(Array(String)), final : Array(String)) : Bool
+    targets.each_with_index { |target, index| return false if !target.definition.uses_block_arg? && signatures[index] != final }
+    true
+  end
+
   def settle_dispatch_block(node : Call, arms : Array(Match), targets : Array(DispatchTarget), results : Array(Type), arguments : Array(Array(ASTNode)), signatures : Array(Array(String))) : Bool
     block = node.block.as(Block)
-    return true if targets.any? { |target| target.definition.uses_block_arg? || target.definition.body.is_a?(Primitive) }
+    return true if targets.any? { |target| target.definition.body.is_a?(Primitive) } || targets.all? { |target| target.definition.uses_block_arg? }
     final = dispatch_block_signature(block)
     passes = 0
-    while signatures.any? { |signature| signature != final }
+    until block_settled?(targets, signatures, final)
       passes += 1
       if passes > 10
         @matched_call_args.delete(node)
@@ -17214,6 +17238,10 @@ pub class MainVisitor < TypeNodeHost
       i = 0
       while i < targets.size
         target = targets[i]
+        if target.definition.uses_block_arg?
+          i += 1
+          next
+        end
         owner = target.receiver
         if node.obj.nil?
           if declared_owner = @program.def_owner(target.definition)
@@ -17253,6 +17281,7 @@ pub class MainVisitor < TypeNodeHost
 
     if blk = node.block
       start_breaks(blk)
+      part_block(blk, arms)
     end
     caller = caller_scope
     i = 0

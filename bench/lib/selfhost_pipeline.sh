@@ -7560,7 +7560,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # The arms of a dispatch bind their free variable from the block once it is typed over every arm's input: without the
   # settling passes the first arm's `U` is the block's result for its own input alone.
   prove_mutation "a dispatch's shared block is not typed over every arm's input" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    while signatures.any? { |signature| signature != final }' '    while signatures.any? { |signature| signature != final } && false' \
+    '    until block_settled?(targets, signatures, final)' '    until true || block_settled?(targets, signatures, final)' \
     -- refuses_with_mutation_check pipeline_dispatch_block_array_broken "Array(Int32), not Array(Bool | Int32)" || status=1
   # A block parameter that takes no value: its reads are untyped (as a local the filters narrowed away), the block is
   # typed apart from the flow of the def that never calls it.

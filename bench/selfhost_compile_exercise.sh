@@ -1257,6 +1257,11 @@ block_kept_procs_port() {
 kept_and_yielded_port() {
   prelude_port kept_and_yielded "$REPO/bench/fixtures/compile_kept_and_yielded" main.iyi
 }
+# The jumps, loops and closures of such a block. The shipped compiler gives none of it: the answers are written down.
+kept_and_yielded_own_port() {
+  cp "$REPO/bench/fixtures/compile_kept_and_yielded/own.txt" "$WORK/out_cr_kept_and_yielded_own.txt"
+  prelude_port kept_and_yielded_own "$REPO/bench/fixtures/compile_kept_and_yielded" own.iyi
+}
 # What a kept block gives is any class of the hierarchy.
 kept_block_class_port() {
   prelude_port kept_block_class "$REPO/bench/fixtures/compile_kept_block_class" main.iyi
@@ -3944,6 +3949,13 @@ if prelude_shipped kept_and_yielded "$REPO/bench/fixtures/compile_kept_and_yield
   echo "  compile_kept_and_yielded: identical stdout ($(grep -c "" "$WORK/out_cr_kept_and_yielded.txt") lines)"
 else
   echo "  FAIL: compile_kept_and_yielded diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if kept_and_yielded_own_port; then
+  echo "  compile_kept_and_yielded, jumps and closures: the language's answers ($(grep -c "" "$WORK/out_iyi_kept_and_yielded_own.txt") lines)"
+else
+  echo "  FAIL: compile_kept_and_yielded, jumps and closures, diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7925,9 +7937,19 @@ mutate_compiler_source "a kept block gives the one class its value was made of" 
   -- check_port_fn kept_block_class_port
 mutate_compiler_source "a def that keeps a block types it for the one that yields to it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    set_type(blk, type) if type_of?(blk).nil?' \
+  '    set_type(blk, type) unless @parted_blocks.has_key?(blk)' \
   '    set_type(blk, type)' \
   -- check_port_fn kept_and_yielded_port
+mutate_compiler_source "two defs that yield to a block are not settled where a third keeps it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'targets.all? { |target| target.definition.uses_block_arg? }' \
+  'targets.any? { |target| target.definition.uses_block_arg? }' \
+  -- check_port_fn kept_and_yielded_port
+mutate_compiler_source "a def that keeps a block shares its body with the one that yields to it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                block_body = block_body.clone if parted' \
+  '' \
+  -- check_port_fn kept_and_yielded_own_port
 mutate_compiler_source "a super's def has an instance of its own for a union" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    given = origin.calls_super?' \

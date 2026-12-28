@@ -54,7 +54,27 @@ def given(x : Int32, & : Int32 -> String) : String
   "yielded #{x} #{yield 8}"
 end
 
+# Two that yield, a number and a text, beside one that keeps.
+class Pot
+  def boil(&done : Int32 | String -> R) : String forall R
+    "pot #{done.call("k")}"
+  end
+end
+
+class Pan < Pot
+  def boil(&) : String
+    "pan #{yield 1}"
+  end
+end
+
+class Wok < Pot
+  def boil(&) : String
+    "wok #{yield "s"}"
+  end
+end
+
 [Tree.new, Leaf.new].each { |tree| puts tree.visit { |at| at + 1 } }
+[Pot.new, Pan.new, Wok.new].each { |pot| puts pot.boil { |at| at } }
 [Queue.new, Stack.new].each { |list| puts list.take { |at| at * 10 }, list.each { |at| at * 10 } }
 [Queue, Stack].each { |list| puts list.told { |at| at * 10 } }
 [1, "u"].each { |x| puts given(x) { |at| at.to_s + "!" } }

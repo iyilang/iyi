@@ -1090,6 +1090,9 @@ class_functions_port() {
 body_statements_port() {
   prelude_port body_statements "$REPO/bench/fixtures/compile_body_statements" main.iyi
 }
+body_order_port() {
+  prelude_port body_order "$REPO/bench/fixtures/compile_body_order" main.iyi
+}
 # What the arguments of an include, an extend or a superclass name.
 include_names_port() {
   prelude_port include_names "$REPO/bench/fixtures/compile_include_names" main.iyi
@@ -3529,6 +3532,15 @@ if prelude_shipped body_statements "$REPO/bench/fixtures/compile_body_statements
   echo "  compile_body_statements: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_statements.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_body_statements diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped body_order "$REPO/bench/fixtures/compile_body_order" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_order.txt")" = "$(printf '1 program\n2 one\n3 if\n4 suffix\n5 unless\n6 while\n7 while\n8 until\n9 case\n10 and\n11 or\n12 local 11\n13 written 12\n14 both 15\n15 typed 14\n16 late 15\n17 ternary\n18 begin\n19 block\n20 proc 19\n21 text\n22 array\n23 variable 22\n24 constant 23\n25 macro 24\n26 nested\n27 nested if\n28 last\n29 between\n30 again\n31 reopened\n32 struct\n33 struct'\''s 32\n34 generic\n35 generic if\n36 module\n37 module if\n38 in a module\n39 in a module 38\n40 end')" ] \
+   && body_order_port; then
+  echo "  compile_body_order: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_order.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_body_order diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7276,6 +7288,21 @@ mutate_compiler_source "a proc in the body of a type is of no type" \
   '  frame = low.current_context.type || body_class(low)' \
   '  frame = low.current_context.type' \
   -- check_port_fn body_statements_port
+mutate_compiler_source "a statement of a class body runs before the program" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    !declaration?(exp)' \
+  '    false' \
+  -- check_port_fn body_order_port
+mutate_compiler_source "a local of a class body is set before the program runs" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      return !exp.as(Assign).target.is_a?(InstanceVar)' \
+  '      return exp.as(Assign).target.is_a?(Path) || exp.as(Assign).target.is_a?(ClassVar)' \
+  -- check_port_fn body_order_port
+mutate_compiler_source "a local declared in a class body is set before the program runs" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      return declared.var.is_a?(Var) || !declared.var.is_a?(InstanceVar) && !declared.value.nil?' \
+  '      return !declared.var.is_a?(InstanceVar) && !declared.var.is_a?(Var) && !declared.value.nil?' \
+  -- check_port_fn body_order_port
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return true if meta.defs[name]?' \

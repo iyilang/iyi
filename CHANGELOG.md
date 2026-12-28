@@ -40,6 +40,11 @@
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
   Nor can it where a class above writes one of the method's overloads again and
   a class below is given both: `--use-iyimod` ran the farther one.
+- **More programs build with `--use-iyimod`, in the self-hosted compiler.** A
+  lib whose functions a `{% if %}` writes, a field named by a word of the
+  language (`def initialize(@using : String)`), and a call of `std/digest` or
+  `std/password` in a `Mutex`'s block were refused when their modules were read
+  back.
 - **`until n >= 3` may stand in a method read from its module's artifact, in the
   self-hosted compiler.** With `--use-iyimod` it was refused: "undefined method
   '>=' for Bool".

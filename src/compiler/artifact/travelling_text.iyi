@@ -103,6 +103,9 @@ pub class ModuleInitialiser
       node.as(Expressions).expressions.any? { |child| lib_body_runs?(child) }
     elsif node.is_a?(FunDef) || node.is_a?(TypeDef) || node.is_a?(CStructOrUnionDef) || node.is_a?(ExternalVar) || node.is_a?(Nop)
       false
+    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+      # What a macro writes in a lib's body is declarations as well.
+      false
     elsif expanded = expansion(node)
       lib_body_runs?(expanded)
     else

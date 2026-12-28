@@ -234,12 +234,14 @@ kinds_alone() {
   grep -q "\`add\` is written again in a class above \`Map\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
-# guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source.
+# guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
+# what std marked in its modules counts. A lib whose functions a macro writes, and a field named by a word of the language, are read back.
 guards_alone() {
+  printf '2\na 2 3\nca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb\ntrue\n' >"$WORK/guards.told"
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/guards" -o "$WORK/first" app/guards.iyi) || return 1
-  [ "$("$WORK/first")" = 2 ] || return 1
+  "$WORK/first" 2>&1 | diff "$WORK/guards.told" - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/guards" -o "$WORK/second" app/guards.iyi) || return 1
-  [ "$("$WORK/second")" = 2 ]
+  "$WORK/second" 2>&1 | diff "$WORK/guards.told" -
 }
 if guards_alone "$PORT"; then echo "  and a module's word for what is Share is read with it"; else fail "a build from an artifact whose class holds a Mutex"; fi
 # needs_alone TOOL: a module of a package gets no artifact, and is asked nothing one would need.
@@ -522,6 +524,20 @@ prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/c
 prove "a package's module is described as the program's own" "$SOURCE/artifact/write.iyi" \
   '    if ArtifactWriter.packaged?(name)' '    if false' \
   -- needs_again
+prove "a module of std read back is not std's" "$SOURCE/semantic/share_reach.iyi" \
+  '      source = @visitor.program.artifact_sources[file]? || file' \
+  '      source = file' \
+  -- guards_again
+prove "a macro in a lib's body is code that runs" "$SOURCE/artifact/travelling_text.iyi" \
+  '    elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression)
+      # What' \
+  '    elsif false
+      # What' \
+  -- guards_again
+prove "a word of the language is no parameter where it stands alone" "$SOURCE/syntax/parser.iyi" \
+  '    return false if @def_nest == 0 ||' \
+  '    return false if true ||' \
+  -- guards_again
 prove "a module's mark is looked for under the name of its artifact" "$SOURCE/semantic/share.iyi" \
   '      file = type.program.artifact_sources[place.filename]? || place.filename' \
   '      file = place.filename' \

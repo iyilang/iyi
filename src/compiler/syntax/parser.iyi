@@ -2020,6 +2020,7 @@ pub class Parser < Lexer
     when TokenKind::OP_MINUS_GT
       parse_fun_literal
     when TokenKind::IDENT
+      return node_and_next_token(Var.new(@token.value).at(location)) if (@token.keyword || @token.value == "defer") && word_parameter?(@token.value)
       if kw = @token.keyword
         # A keyword before ` : ` is a name that takes a type (`getter lib : String?`, `property if : Int32`),
         # hosted check_type_declaration.
@@ -2380,6 +2381,19 @@ pub class Parser < Lexer
   def iyi_refuse_global_local(atomic : ASTNode) : Nil
     return unless atomic.is_a?(Call) && atomic.global && atomic.obj.nil? && atomic.args.empty?
     syntax_error("`::#{atomic.name}` is not a variable: `::` looks a method up at the top level, and a local variable is assigned without it, `#{atomic.name} = ...`", atomic.location)
+  end
+
+  # Whether *name*, a word of the language, is a parameter of the def being read and stands alone: `@using = using`, what a def
+  # with a parameter `@using : String` begins with where its body is read from an artifact. It ended in a refusal otherwise.
+  private def word_parameter?(name : String) : Bool
+    return false if @def_nest == 0 || !["using", "import", "trait", "impl", "defer", "pub", "as", "annotation"].includes?(name) || !var_in_scope?(name)
+    pos = current_pos
+    while current_char == ' ' || current_char == '\t'
+      next_char_no_column_increment
+    end
+    alone = current_char == '\n' || current_char == '\r' || current_char == ';' || current_char == '\0'
+    self.current_pos = pos
+    alone
   end
 
   # hosted parser.cr 6464: whether the next non-blank character is `+` or `-`.

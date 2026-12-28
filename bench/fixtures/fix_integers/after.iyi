@@ -1,0 +1,32 @@
+module before
+
+import std/int
+
+class Box
+  getter n : Int32
+  @all : Int32 = 0
+
+  def initialize(@n : Int32)
+  end
+
+  def add(more : Int64) : Int32
+    @all += more.to_i32
+    @all -= (more * 2).to_i32
+    @all
+  end
+end
+
+def sums(a : Int32, b : Int64, u : UInt32) : Nil
+  puts a.to_i64 + b
+  puts (a * a).to_i64 + b
+  puts Box.new(a).n.to_i64 + b
+  puts u + a.to_u32
+  puts [a][0].to_i64 * b
+  puts (-a).to_i64 - b
+  puts (a + 1).to_i64 * b
+  puts 5_i64 + b
+  puts "#{a.to_i64 + b}"
+  puts Box.new(a).add(b)
+end
+
+sums(1, 2_i64, 3_u32)

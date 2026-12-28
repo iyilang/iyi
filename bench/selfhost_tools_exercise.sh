@@ -91,6 +91,23 @@ echo
 echo "== 4. Receipts of tests that passed"
 receipts() { "$PY" "$REPO/bench/lib/selfhost_receipts.py" --work "$WORK" "$@"; }
 receipts --port "$WORK/instP" || status=1
+# What `iyi fix` writes where two integer operands need a conversion; the hosted compiler offers none. Its import, too.
+integers() {
+  local at="$WORK/integers" said
+  rm -rf "$at" && mkdir -p "$at" && cp "$REPO/bench/fixtures/fix_integers/before.iyi" "$REPO/bench/fixtures/fix_integers/generic.iyi" "$at/" || return 1
+  if ! said="$(cd "$at" && "$1/bin/iyi$EXE" fix before.iyi 2>&1)" ||
+     ! diff "$REPO/bench/fixtures/fix_integers/after.iyi" "$at/before.iyi"; then
+    echo "  FAILED: iyi fix of integer operands: $said"
+    return 1
+  fi
+  if said="$(cd "$at" && "$1/bin/iyi$EXE" fix generic.iyi 2>&1)" ||
+     ! cmp -s "$REPO/bench/fixtures/fix_integers/generic.iyi" "$at/generic.iyi"; then
+    echo "  FAILED: iyi fix wrote into a body several types are made from: $said"
+    return 1
+  fi
+  echo "  iyi fix writes the conversion of integer operands"
+}
+integers "$WORK/instP" || status=1
 
 echo
 echo "== 5. Module downloads under both compilers"
@@ -142,6 +159,7 @@ asks() {
     removed) removed --port "$WORK/instM" "${names[@]}" ;;
     debug_info) debug_info "$WORK/instM" ;;
     receipts) receipts --port "$WORK/instM" "${names[@]}" ;;
+    integers) integers "$WORK/instM" ;;
     *) compare --port "$WORK/instM" "${names[@]}" ;;
   esac
 }
@@ -150,6 +168,7 @@ asks_downloads() { ASKED=downloads asks "$@"; }
 asks_removed() { ASKED=removed asks "$@"; }
 # asks_debug_info: 1 when a program built with --debug describes no variable.
 asks_debug_info() { ASKED=debug_info asks; }
+asks_integers() { ASKED=integers asks; }
 asks_receipts() { ASKED=receipts asks "$@"; }
 asks_places() { ASKED=places asks "$@"; }
 asks_held() { ASKED=held asks "$@"; }
@@ -279,6 +298,32 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix writes nothing" "$COMMAND/fix.iyi" \
   '      ModErrors.write(path, made[0])' '      ModErrors.write(path, text)' \
   -- asks "fix typo.iyi" || status=1
+
+INTEGERS="$REPO/src/compiler/semantic/main_visitor.iyi"
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix narrows the wider operand" "$INTEGERS" \
+  '    widened = !compound && integer_holds?(right, left)' '    widened = false' \
+  -- asks_integers || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix widens a variable that is added to" "$INTEGERS" \
+  '    widened = !compound && integer_holds?(right, left)' '    widened = integer_holds?(right, left)' \
+  -- asks_integers || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix writes a conversion no module gives" "$INTEGERS" \
+  '      return MainVisitor.import_edit(lines, "std/int") if found.empty?' '      nil' \
+  -- asks_integers || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts the last name of an expression" "$INTEGERS" \
+  'converted_bare?(operand, text) ? text : "(#{text})"' 'text' \
+  -- asks_integers || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts in a body several types are made from" "$INTEGERS" \
+  'if (enclosing = @current_def) && (enclosing.free_vars ||' 'if (enclosing = @current_def) && (false ||' \
+  -- asks_integers || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an edit keeps the first byte of a line, not its first character" "$REPO/src/compiler/semantic/unsafe_check.iyi" \

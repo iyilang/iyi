@@ -365,11 +365,12 @@ Both are panics with names now, and the minimum `% -1` answers the zero it
 mathematically is. `bench/number_exercise.sh` holds all of it, with a proof
 that asks for SIGFPE itself to show the guard is load-bearing.
 
-**And integers of two types have no winner.** Crystal gives the left operand's
+**And of integers of two types the left one's wins only where it holds the
+other.** Crystal gives the left operand's
 type to `+`, `-`, `*` and the rest, so swapping the operands of a commutative
 operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
 `Int64` and `2 * big` an `Int32` that type-checked and then panicked with
-"arithmetic overflow" (#320). In an iyi file the rule is Go's and Rust's:
+"arithmetic overflow" (#320). In an iyi file:
 
 - An integer literal written without a suffix takes the other operand's
   integer type, on either side: `2 * big` and `big * 2` are both `Int64`, and
@@ -390,10 +391,10 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   call's or a variable a loop widens does, the tree takes it then: `2 * 1 *
   g(n - 1)` with `g` answering `Int64` is an `Int64`. A macro call or a `{{
   }}` expression is not a literal, even when it expands to one, so `one * x`
-  with a macro `one` expanding to `2` is two typed operands and refused;
-  write the literal, or splice it inside a macro body.
+  with a macro `one` expanding to `2` is two typed operands, and refused where
+  `x` is an `Int64`; write the literal, or splice it inside a macro body.
 - A suffix is a type. `9_i64 * rounds`, with `rounds` an `Int32`, is two typed
-  operands, as it is in Rust; taking the literal as untyped would have made it
+  operands, an `Int64`; taking the literal as untyped would have made it
   an `Int32`, the very overflow this rule removes, and two lines of the bench
   (`parallel_exercise`, `ct_timing`) were written exactly so. The lexer keeps
   whether a suffix was written, so `2_i32` is typed and `3000000000`, an
@@ -401,17 +402,28 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   way it was written, which is how a body travels in an artifact. The rule
   asks where a body was written, not which file it was read from, so a body
   read from an `.iyimod` follows it as its source does.
-- Two typed operands of different types, in width or in signedness, are a
-  compile error in `+ - * / // % ** &+ &- &* & | ^` and their compound
-  assignments, naming both types and both conversions: "`Int32 * Int64`:
-  integer operands of different types; convert one: `a.to_i64 * b`, or `a *
-  b.to_i32`". A suffixed literal is converted by its suffix: `9_i32 *
-  rounds`, or the suffix dropped, and a tree of literals by suffixing its
+- Of two typed operands of different types in `+ - * / // % ** &+ &- &* & | ^`
+  and their compound assignments, the right one's type has to fit the left's:
+  every value of it is one of the left's. The answer is of the left's type, as
+  in 0.22.0: `Int64 + Int32`, `Int32 | UInt8`, `Int64 * UInt32`. The other pairs
+  are a compile error naming both types and both conversions, since the answer
+  would be of a type that does not hold an operand: `Int32 + Int64`, `UInt32 +
+  Int32`, `Int32 + UInt32`, `UInt64 + Int8`. "`Int32 * Int64`: integer operands
+  of different types; convert one: `a.to_i64 * b`, or `a * b.to_i32`". `iyi
+  fix` writes the one that loses nothing, the left operand in the right's wider
+  type; where there is none, and in `a += b`, whose variable keeps its type,
+  the right operand in the left's, which panics on a value that does not fit.
+  The compiler that was built on Crystal refuses every pair of two types, and
+  so do the sources it builds: the compiler's own and the library's.
+  A suffixed literal is converted by its suffix: `9_i32 *
+  big` as `9_i64 * big`, or the suffix dropped, and a tree of literals by suffixing its
   literals: `2_i64 ** 40 * x`, since `(2 ** 40).to_i64` would compute the
   power in `Int32` first. A conversion that cannot succeed, such as a literal
   the other type does not hold, is not offered.
 - A union is checked member by member, since it reaches each member's method:
-  `(Int32 | Int64) + Int64` is refused. A literal on its right only has to
+  each integer member on the right has to fit each one on the left, so
+  `(Int32 | Int64) + UInt8` is taken and `(Int32 | Int64) + Int64` refused. A
+  literal on its right only has to
   fit every integer member, because each member's method answers its own
   type. A tree on its right is computed before any member's method is
   reached, so it takes the union's integer type when there is one: with `z :

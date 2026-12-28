@@ -1090,6 +1090,17 @@ free_beside_number_port() {
 unsafe_tuples_port() {
   prelude_port unsafe_tuples "$REPO/bench/fixtures/compile_unsafe_tuples" main.iyi
 }
+# The right operand of an integer operator fits the left's type, or it is refused; the shipped compiler refuses both.
+integer_operands_port() {
+  prelude_port integer_operands "$REPO/bench/fixtures/compile_integer_operands" main.iyi
+}
+INTEGER_REFUSED=(wider signed unsigned narrow_signed union)
+integer_refused_port() {
+  local one
+  for one in "${INTEGER_REFUSED[@]}"; do
+    refusal_port "integer_$one" "$REPO/bench/fixtures/compile_integer_operands_refused" "$one.iyi" prelude || return 1
+  done
+}
 # What a function of a module's file calls bare, and what `self` is there.
 class_functions_port() {
   prelude_port class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi
@@ -3579,6 +3590,27 @@ if prelude_shipped unsafe_tuples "$REPO/bench/fixtures/compile_unsafe_tuples" ma
   echo "  compile_unsafe_tuples: identical stdout ($(tr -d '\r' < "$WORK/out_cr_unsafe_tuples.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_unsafe_tuples diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf '2999999993 Int64\n2999999991 Int64\n-21000000000 Int64\n-428571428 Int64\n4 Int64\n-428571428.5714286 Float64\n2999999993 Int64\n-1000000000 Int64\n-21000000000 Int64\n3000000000 Int64\n-7 Int32\n1555789312 Int64\n4000000009 UInt32\n2700 UInt16\n-63 Int64\n3000000005 Int64\n428571428 Int64\n12 Int64\n3000000049 Int64\n2999999993 Int64\n6 Int64\n3000000009 (Int32 | Int64)\n2999999993 Int64\n2999999993 Int64\n' > "$WORK/out_cr_integer_operands.txt"
+if integer_operands_port; then
+  echo "  compile_integer_operands: $(tr '\n' ' ' < "$WORK/out_cr_integer_operands.txt")"
+else
+  echo "  FAIL: compile_integer_operands diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+for one in "${INTEGER_REFUSED[@]}"; do
+  if ! refusal_shipped "integer_$one" "$REPO/bench/fixtures/compile_integer_operands_refused" "$one.iyi" prelude; then
+    echo "  FAIL: compile_integer_operands_refused: the shipped compiler builds $one.iyi"
+    status=1
+  fi
+done
+if integer_refused_port; then
+  echo "  compile_integer_operands_refused: ${INTEGER_REFUSED[*]} in the shipped compiler's words"
+else
+  echo "  FAIL: compile_integer_operands_refused: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7391,6 +7423,31 @@ mutate_compiler_source "a tuple's body over the caller's pointer needs a mark of
   '!owner.is_a?(PointerInstanceType) && pointer_in?(owner)' \
   '!owner.is_a?(PointerInstanceType) && owner.type_vars.values.any? { |held| pointer_in?(held) }' \
   -- check_port_fn unsafe_tuples_port
+mutate_compiler_source "a smaller integer right of a wider one is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return true if integer_holds?(obj_type, arg_type)' \
+  '    return true if false' \
+  -- check_port_fn integer_operands_port
+mutate_compiler_source "a smaller integer right of a union is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'rights.any? { |right| !integer_holds?(left, right) }' \
+  'rights.any? { |right| left.object_id != right.object_id }' \
+  -- check_port_fn integer_operands_port
+mutate_compiler_source "a signed integer holds the unsigned one of its width" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'held_bits <= bits : signed && held_bits < bits' \
+  'held_bits <= bits : signed && held_bits <= bits' \
+  -- check_port_fn integer_refused_port
+mutate_compiler_source "an unsigned integer holds a smaller signed one" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'held_bits <= bits : signed && held_bits < bits' \
+  'held_bits <= bits : held_bits < bits' \
+  -- check_port_fn integer_refused_port
+mutate_compiler_source "an integer of any width fits" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'signed == integer_kind(held).signed? ? held_bits <= bits' \
+  'signed == integer_kind(held).signed? ? held_bits > 0' \
+  -- check_port_fn integer_refused_port
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return true if meta.defs[name]?' \

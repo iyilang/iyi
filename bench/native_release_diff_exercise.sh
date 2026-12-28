@@ -77,8 +77,7 @@ diff_programs() {
   "$PY" "$(native_path "$DIFF")" "$(native_path "$WORK/diff")" "$(native_path "$IYI")" "$(native_path "$tool")" "$(native_path "$REPO")" \
     --target "$TRIPLE" --exe "$EXE" --tiers "$tiers" --jobs 3 "${list[@]}"
 }
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs word_forms shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways"
-ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma asm_live asm_instructions"
+ALL_PROGRAMS="array_alias caller_save gc_loop isel_edges overflow_loop panic_loop shrink_wrap memory_ops narrow_wrap rotates addr_fold store_imm coalesce_spill spill_rotate imm_add32 imm_sub32 imm_mul32 imm_add64 imm_sub64 imm_mul64 imm_uadd32 imm_usub32 imm_uadd64 imm_usub64 cold_cross gc_cold narrow_store zero_load narrow_conv globals_addend tls_fold tls_migrate pressure_frame idiom_loops idiom_overlap gc_idiom operand_forms loop_reload flag_tests address_forms carry_overflow deep_loops wide_float fma copy_runs word_forms shifted_pairs raise_ways held_ahead held_kinds held_numbers held_store held_steps held_ways asm_live asm_instructions"
 # The generated programs of inline asm, one a seed.
 ASM_SEEDS="1 2 3 4 5 6 10 12"
 case "$HOST_ARCH" in x86_64) ASM_ARCH=x86_64 ;; *) ASM_ARCH=aarch64 ;; esac
@@ -630,7 +629,7 @@ mutation 'idiom: a choice by bits is made with the wrong word' src/compiler/ir/o
   '      return {mask, set.args[1 - s], clear.args[c]} if set.args[s] == mask # choose-same-mask' release word_forms
 mutation 'sink: the flag of a checked sum is asked one number off' src/compiler/ir/opt/sink.iyi \
   '      left = Builder.new(@mod).const_int(type, -1_i64 - by.as(Int64)) # ask-what-is-left' \
-  '      left = Builder.new(@mod).const_int(type, 0_i64 - by.as(Int64)) # ask-what-is-left' release word_forms
+  '      left = Builder.new(@mod).const_int(type, 0_i64 - by.as(Int64)) # ask-what-is-left' release raise_ways
 mutation 'bytes: bytes read from places that are not in a row are one word' src/compiler/ir/opt/bytes.iyi \
   '      return nil unless here.base == first.as(Spot).base && here.index == first.as(Spot).index && here.offset == first.as(Spot).offset + step * k.to_i64 # bytes-in-a-row' \
   '      return nil unless here.base == first.as(Spot).base && here.index == first.as(Spot).index # bytes-in-a-row' release word_forms

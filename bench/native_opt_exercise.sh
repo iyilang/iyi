@@ -822,7 +822,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi

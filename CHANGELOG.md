@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **A `defer` reads what a macro wrote from within a block, in the self-hosted
+  compiler.** With `macro put(name, value); {{name}} = {{value}}; end`, an `x`
+  that `list.each { |e| put x, "s" }` had made a string was read as the number
+  it had been, which printed an address or ended the program.
 - **A closure's local is its own though a constant's value has one of the same
   name, in the self-hosted compiler.** With `K = begin; n = 1; n + 1; end` in the
   file, the `n` of every kept block and proc of its text was one variable, and

@@ -571,6 +571,11 @@ pub class BlockWrites < Visitor
       expanded.accept(self)
       return false
     end
+    # What a macro wrote.
+    if node.is_a?(Call) && (expanded = node.as(Call).expanded)
+      expanded.accept(self)
+      return false
+    end
     if node.is_a?(Block)
       @blocks << node
       node.body.accept(self)

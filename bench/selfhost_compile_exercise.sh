@@ -1423,6 +1423,10 @@ constant_cycle_port() {
     fi
   done
 }
+# What a macro writes from within a block reaches the `defer` around it.
+macro_block_writes_port() {
+  prelude_port macro_block_writes "$REPO/bench/fixtures/compile_macro_block_writes" main.iyi
+}
 # The locals of a constant's value, of the one a class or an instance variable begins with and of a `typeof` are no variables the
 # program's closures share. The shipped compiler stops at the fixture's `K`, so the port is held to the written answer.
 initializer_locals_port() {
@@ -2880,6 +2884,13 @@ if nil_answer_apart_port; then
   echo "  compile_nil_answer/hosted_apart: the port answers nil where the shipped build takes what the def ends in"
 else
   echo "  FAIL: compile_nil_answer/hosted_apart: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_block_writes "$REPO/bench/fixtures/compile_macro_block_writes" main.iyi && macro_block_writes_port; then
+  echo "  compile_macro_block_writes: identical stdout ($(tr -d '\r' < "$WORK/out_iyi_macro_block_writes.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_block_writes: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7719,6 +7730,11 @@ mutate_compiler_source "a block a list keeps is held to be gone" \
   '    @kept = true if it?(node) || node.is_a?(Primitive)' \
   '    @kept = true if it?(node)' \
   -- check_port_fn passing_blocks_port
+mutate_compiler_source "what a macro writes in a block is lost to the defer around it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  $'    # What a macro wrote.\n    if node.is_a?(Call) && (expanded = node.as(Call).expanded)\n' \
+  $'    # What a macro wrote.\n    if node.is_a?(Call) && (expanded = node.as(Call).expanded) && false\n' \
+  -- check_port_fn macro_block_writes_port
 mutate_compiler_source "the locals of a constant's value are the program's" \
   "$REPO/src/compiler/semantic/closures.iyi" \
   $'    return false if walk_initializer?(node.target, node.value)\n    node.value.accept(self)\n' \

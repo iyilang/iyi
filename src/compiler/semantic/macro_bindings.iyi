@@ -328,6 +328,9 @@ pub class MacroBindings
                MacroFreeBinding.new(name, type.devirtualize.spelled, "type", [] of String, splat)
              end
     result.facts = MacroTypeKeys.keyed(type, MacroTypeFacts.new)
+    if type.is_a?(NamedTupleInstanceType)
+      type.as(NamedTupleInstanceType).entries.each { |entry| result.member_facts << MacroTypeKeys.keyed(entry.type, MacroTypeFacts.new) }
+    end
     if from && !splat
       writer = TypeToRestriction.new(from, true)
       result.written = -> : ASTNode? { writer.convert(type) }

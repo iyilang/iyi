@@ -237,7 +237,9 @@ pub class MacroInterpreter
         if colon = member.index(':')
           key = member[0, colon]
           typ = member[colon + 1, member.bytesize - (colon + 1)]
-          entries << NamedTupleLiteral::Entry.new(key, TypeNode.new(typ))
+          held = TypeNode.new(typ)
+          held.facts = binding.member_facts[i]?
+          entries << NamedTupleLiteral::Entry.new(key, held)
         end
         i = i + 1
       end
@@ -2317,6 +2319,32 @@ pub class MacroInterpreter
           seconds << NumberLiteral.new(idx.to_s, NumberKind::I32)
           current = current + 1
           idx = idx + 1
+        end
+      end
+      run_for_body(mf, firsts, seconds, thirds)
+    elsif exp_val.is_a?(TypeNode)
+      # Hosted goes over the types of a tuple, and over the names and types of a named tuple.
+      type = exp_val.as(TypeNode)
+      unless type.sized
+        # Hosted raises it at the type's node, which has no location.
+        fail_at(Nop.new, "can't iterate TypeNode of type #{type.name}, only tuple or named tuple types")
+        return Nop.new
+      end
+      named = type.name.starts_with?("NamedTuple(")
+      type.type_args.each_with_index do |held, i|
+        position = NumberLiteral.new(i.to_s, NumberKind::I32)
+        if named
+          key = MacroMethods.named_member_key(held)
+          if key.nil?
+            fail_at(mf.exp, "a named tuple's key printed as #{held} is not read by the port")
+            return Nop.new
+          end
+          firsts << MacroId.new(key)
+          seconds << MacroMethods.tuple_member(type, i)
+          thirds << position
+        else
+          firsts << MacroMethods.tuple_member(type, i)
+          seconds << position
         end
       end
       run_for_body(mf, firsts, seconds, thirds)

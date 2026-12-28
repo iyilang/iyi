@@ -27,6 +27,9 @@
 - **A generic class without an `initialize` is made in another file, whatever its
   fields' values name, in the self-hosted compiler.** `@pen : Pen = Pen.new` with
   an imported `Pen` was refused with "undefined constant Pen".
+- **`{% for name, type in T %}` goes over the type of a tuple and of a named
+  tuple, in the self-hosted compiler.** It was refused with "`for` expression must
+  be an array, hash, tuple, named tuple or a range literal".
 - **A method with a block that expands without end is told at once, in the
   self-hosted compiler and its language server.** Where it calls itself in two
   places or more, each was followed 16 deep, for minutes and gigabytes.

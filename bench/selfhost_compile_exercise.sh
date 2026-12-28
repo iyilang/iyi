@@ -1247,6 +1247,10 @@ super_once_port() {
 generic_field_values_port() {
   prelude_port generic_field_values "$REPO/bench/fixtures/compile_generic_field_values" main.iyi
 }
+# `{% for %}` over the type of a tuple and of a named tuple.
+macro_tuple_types_port() {
+  prelude_port macro_tuple_types "$REPO/bench/fixtures/compile_macro_tuple_types" main.iyi
+}
 # A def that expands without end in three calls beside each other: told as the shipped compiler tells it, and at once. A
 # compiler that follows each of them takes gigabytes and never ends, so the clock ends it.
 endless_blocks_port() {
@@ -3883,6 +3887,14 @@ if prelude_shipped generic_field_values "$REPO/bench/fixtures/compile_generic_fi
   echo "  compile_generic_field_values: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_field_values.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_generic_field_values diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_tuple_types "$REPO/bench/fixtures/compile_macro_tuple_types" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_tuple_types.txt" | head -n 1)" = "a:Int32@0i;b:String@1;c:Main::Pen@2;d:Array(Int32 | Main::Pen)@3;çay:Int32@4i;" ] && macro_tuple_types_port; then
+  echo "  compile_macro_tuple_types: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_tuple_types.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_tuple_types diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8144,6 +8156,11 @@ mutate_compiler_source "a generic class's field values are read with the names o
   '          value.accept(inner)
           @program.current_imports = saved_imports' \
   -- check_port_fn generic_field_values_port
+mutate_compiler_source "a macro goes over no tuple's type" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '      unless type.sized' \
+  '      unless false' \
+  -- check_port_fn macro_tuple_types_port
 mutate_compiler_source "a def that expands without end is typed inside itself again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if nest > 15 || (nest > 0 && endless.defs.includes?(written_id))' \

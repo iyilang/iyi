@@ -1,0 +1,45 @@
+# `{% for %}` over the type of a tuple: its types and their places; over a named tuple's: the names, the types and the places.
+module main
+
+class Pen
+end
+
+class Quill < Pen
+end
+
+def named(value : T) : String forall T
+  text = ""
+  {% for name, type, at in T %}
+    text += {{ name.stringify }} + ":" + {{ type.stringify }} + "@" + {{ at.stringify }} + ({{ type <= Int }} ? "i" : "") + ";"
+  {% end %}
+  text
+end
+
+def plain(value : T) : String forall T
+  text = ""
+  {% for type, at in T %}
+    text += {{ type.stringify }} + "@" + {{ at.stringify }} + ({{ type <= Pen }} ? "p" : "") + ";"
+  {% end %}
+  text
+end
+
+struct Row(T)
+  def initialize(@held : T)
+  end
+
+  def told : String
+    text = ""
+    {% for held in @type.instance_vars %}
+      {% for name, type in held.type %}
+        text += {{ name.stringify }} + "=" + @held[{{ name.symbolize }}].to_s + " " + {{ type.stringify }} + ";"
+      {% end %}
+    {% end %}
+    text
+  end
+end
+
+pen = Program.args.empty? ? Quill.new : Pen.new
+mixed = Program.args.empty? ? 1 : pen
+puts named({a: 1, b: "y", c: pen, d: [mixed], çay: 2})
+puts plain({1, "s", pen, {mixed, 2}})
+puts Row.new({a: 1, b: {c: 2_u8}}).told

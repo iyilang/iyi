@@ -1,0 +1,18 @@
+# A closure in a module's file and one in a constant's value each read a local written behind them; the program has a captured
+# local of its own that is written again. The compiler before this one prints the text's address, so what is right is written in
+# the gate.
+import app/keeper::{Keeper}
+
+HELD = begin
+  word = 1
+  keep = -> { [1].map { |q| "#{typeof(word)} #{word.inspect}" }.join }
+  [1, 2].each { |turn| word = "text" }
+  keep
+end
+
+word = 3
+tell = -> { word.inspect }
+if word > 8
+  word = 7
+end
+puts Keeper.call, HELD.call, tell.call

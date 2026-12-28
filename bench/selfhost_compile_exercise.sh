@@ -1132,6 +1132,10 @@ constant_in_its_value_port() {
 dead_super_port() {
   prelude_port dead_super "$REPO/bench/fixtures/compile_dead_super" main.iyi
 }
+# What is captured in another file or in a constant's value, beside a captured local of the program.
+other_body_captured_port() {
+  prelude_port other_body_captured "$REPO/bench/fixtures/compile_other_body_captured" main.iyi
+}
 # One name in the bodies of two types, captured there.
 body_locals_port() {
   prelude_port body_locals "$REPO/bench/fixtures/compile_body_locals" main.iyi
@@ -3685,6 +3689,14 @@ if prelude_shipped dead_super "$REPO/bench/fixtures/compile_dead_super" main.iyi
   echo "  compile_dead_super: identical stdout ($(tr -d '\r' < "$WORK/out_cr_dead_super.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_dead_super diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf '(Int32 | String) "text"\n(Int32 | String) "text"\n3\n' > "$WORK/out_cr_other_body_captured.txt"
+if other_body_captured_port; then
+  echo "  compile_other_body_captured: $(tr '\n' ' ' < "$WORK/out_cr_other_body_captured.txt")"
+else
+  echo "  FAIL: compile_other_body_captured diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7589,7 +7601,7 @@ mutate_compiler_source "a constant is told of what its number is, not of what it
   -- check_port_fn constant_in_its_value_port
 mutate_compiler_source "a constant typed inside a recursion is not typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      elsif (c.typing || !c.provisional) && (c_type = type_of?(c.value))' \
+  '      elsif !unsettled_const?(c) && (c_type = type_of?(c.value))' \
   '      elsif c_type = type_of?(c.value)' \
   -- check_port_fn constant_in_its_value_port
 mutate_compiler_source "a constant is told of a class without its subclasses" \
@@ -7607,6 +7619,16 @@ mutate_compiler_source "super in a dead branch asks for the type of a named argu
   ' || !named.nil? && named.any? { |arg| child_type(arg.value).nil? }' \
   '' \
   -- check_port_fn dead_super_port
+mutate_compiler_source "what is found in another file is taken for typed" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '      @facts.analyse_program(node) unless @facts.alone' \
+  '      @facts.analyse_program(node)' \
+  -- check_port_fn other_body_captured_port
+mutate_compiler_source "what is found in a constant's value is taken for typed" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  '    @facts.analyse_program(value) unless @in_typeof || @facts.alone' \
+  '    @facts.analyse_program(value) unless @in_typeof' \
+  -- check_port_fn other_body_captured_port
 mutate_compiler_source "a captured local of a type's body is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \

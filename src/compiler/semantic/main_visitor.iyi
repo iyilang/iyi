@@ -383,11 +383,24 @@ pub class RecursiveFrame
   getter refusal_mark : Int32
   # Whether a call in its body reached it again.
   property reached : Bool = false
+  # How many times its body was typed again (MainVisitor#restart_body).
+  property passes : Int32 = 0
   # How many frames inside it left their types for its passes to settle while it had begun none: until then what its body
   # meets is speculative (MainVisitor#leave_settling).
   property held : Int32 = 0
 
   def initialize(@key : String?, @definition : Def, @stack_key : String, @refusal_mark : Int32)
+  end
+end
+
+# Where a constant was typed whose value read a type *frame*, the outermost of a recursion around it, had not settled: in that
+# pass of the frame it stands, and later it is typed again (MainVisitor#unsettled_const?).
+pub class UnsettledConst
+  getter frame : RecursiveFrame
+  getter pass : Int32
+
+  def initialize(@frame : RecursiveFrame)
+    @pass = @frame.passes
   end
 end
 
@@ -990,6 +1003,8 @@ pub class SpeculationLedger
   getter entries : Array(SpeculativeEntry) = [] of SpeculativeEntry
   getter dirty_keys : Hash(String, Bool) = Hash(String, Bool).new
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
+  # The constants typed inside a recursion, by object id.
+  getter unsettled_consts : Hash(UInt64, UnsettledConst) = Hash(UInt64, UnsettledConst).new
   getter recursive_cache_writes : Array(String) = [] of String
   # While visit(Expressions) settles (MainVisitor#settle_depth > 0): each key's instances typed with a block, one per
   # entry of the block's flow, the latest last (MainVisitor#held_variant), and the TypedInstance of each clone typed
@@ -6548,7 +6563,7 @@ pub class MainVisitor < TypeNodeHost
       elsif predefined_type = predefined_const_type(c)
         set_type(c.value, predefined_type)
         set_type(node, predefined_type)
-      elsif (c.typing || !c.provisional) && (c_type = type_of?(c.value))
+      elsif !unsettled_const?(c) && (c_type = type_of?(c.value))
         LateInstances.take_const(c.object_id)
         set_type(node, c_type)
       elsif c.typing
@@ -6562,39 +6577,7 @@ pub class MainVisitor < TypeNodeHost
         assigned = @program.const_targets[c.initializer_id]?
         return refuse(node, ErrorSites.at_place((assigned || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
       else
-        # Hosted main_visitor.cr:205-214 types the initializer in its owner's
-        # lexical scope with fresh locals, not in the scope of the reader.
-        saved_imports = @program.current_imports
-        saved_import_defs = @program.current_import_defs
-        inner = sub_visitor(LocalTable.new).as(MainVisitor)
-        inner.reach_owner = c.object_id
-        inner.current_type = c.namespace || @program
-        inner.scope = nil
-        enter_file_scope(c.value)
-        inner.typing_constant = true
-        c.typing = true
-        inner.splice_const_value(c)
-        late_notes = LateInstances.notes
-        was_unsure = @speculation.unsure
-        @speculation.unsure = false
-        outer_lean = @speculation.lean
-        @speculation.lean = SpeculationLedger::SETTLED
-        c.value.accept(inner)
-        c.provisional = @speculation.lean != SpeculationLedger::SETTLED
-        @speculation.lean = outer_lean if outer_lean < @speculation.lean
-        keep_locals(c.value, inner)
-        ClosuredHints.unsure_consts = true if @speculation.unsure
-        @speculation.unsure = was_unsure
-        inner.check_const_type(c)
-        c.typing = false
-        LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
-        # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
-        unless c.initializer_typed
-          c.initializer_typed = true
-          @program.typed_const_initializers << c
-        end
-        @program.current_imports = saved_imports
-        @program.current_import_defs = saved_import_defs
+        type_const_value(c)
         if c_type = child_type(c.value)
           if (early = c.early_type) && early.object_id != c_type.object_id
             return refuse(node, ErrorSites.at_place((@program.const_targets[c.initializer_id]? || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
@@ -6625,6 +6608,61 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, t)
     end
     false
+  end
+
+  # Types the value of *c*, in the scope it is written in.
+  private def type_const_value(c : Const) : Nil
+    # Hosted main_visitor.cr:205-214 types the initializer in its owner's
+    # lexical scope with fresh locals, not in the scope of the reader.
+    saved_imports = @program.current_imports
+    saved_import_defs = @program.current_import_defs
+    inner = sub_visitor(LocalTable.new).as(MainVisitor)
+    inner.reach_owner = c.object_id
+    inner.current_type = c.namespace || @program
+    inner.scope = nil
+    enter_file_scope(c.value)
+    inner.typing_constant = true
+    c.typing = true
+    inner.splice_const_value(c)
+    late_notes = LateInstances.notes
+    was_unsure = @speculation.unsure
+    @speculation.unsure = false
+    outer_lean = @speculation.lean
+    @speculation.lean = SpeculationLedger::SETTLED
+    c.value.accept(inner)
+    if frame = @speculation.recursive_frames[@speculation.lean]?
+      @speculation.unsettled_consts[c.object_id] = UnsettledConst.new(frame)
+    end
+    @speculation.lean = outer_lean if outer_lean < @speculation.lean
+    keep_locals(c.value, inner)
+    ClosuredHints.unsure_consts = true if @speculation.unsure
+    @speculation.unsure = was_unsure
+    inner.check_const_type(c)
+    c.typing = false
+    LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
+    # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
+    unless c.initializer_typed
+      c.initializer_typed = true
+      @program.typed_const_initializers << c
+    end
+    @program.current_imports = saved_imports
+    @program.current_import_defs = saved_import_defs
+    nil
+  end
+
+  # Whether *c* has to be typed again: its value read a type a recursion around it had not settled, and that recursion is in
+  # another pass, or has ended. A reader in the same pass takes the type there is and is as unsettled as it is.
+  private def unsettled_const?(c : Const) : Bool
+    return false if @speculation.unsettled_consts.empty? || c.typing
+    met = @speculation.unsettled_consts[c.object_id]?
+    return false if met.nil?
+    place = @speculation.recursive_frames.index { |frame| frame.object_id == met.frame.object_id }
+    if place && met.pass == met.frame.passes
+      @speculation.lean = place if place < @speculation.lean
+      return false
+    end
+    @speculation.unsettled_consts.delete(c.object_id)
+    true
   end
 
   # The type of a constant whose value is being typed, told from what is written: a body the value reaches reads it
@@ -13878,6 +13916,7 @@ pub class MainVisitor < TypeNodeHost
   def restart_body(body : ASTNode, target_def : Def, block : Block?, frame : RecursiveFrame, start : BodyStart) : Nil
     body.accept(RecursiveClear.new(self))
     discard_recursive_pass(start.cache_mark, start.instance_mark)
+    frame.passes = frame.passes + 1
     @speculation.lean = SpeculationLedger::SETTLED
     @speculation.unsettled = false
     @speculation.entries.truncate(0, start.entry_mark)

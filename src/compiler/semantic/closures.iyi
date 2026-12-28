@@ -553,7 +553,7 @@ pub class ClosureWalk < Visitor
   # macro call whose children do not contain its captured variables.
   def visit_any(node : ASTNode) : Bool
     if node.is_a?(Expressions) && node.code_of && node.object_id != @frame.node.object_id
-      @facts.analyse_program(node)
+      @facts.analyse_program(node) unless @facts.alone
       return false
     end
     if expanded = @visitor.expansions[node]?
@@ -621,7 +621,7 @@ pub class ClosureWalk < Visitor
   private def walk_initializer?(target : ASTNode, value : ASTNode) : Bool
     return false unless @frame.kind == FrameKind::Program
     return false unless target.is_a?(Path) || target.is_a?(ClassVar) || target.is_a?(InstanceVar)
-    @facts.analyse_program(value) unless @in_typeof
+    @facts.analyse_program(value) unless @in_typeof || @facts.alone
     true
   end
 
@@ -1312,7 +1312,11 @@ pub class ClosureFacts
   @ordered : Array(ClosureFrame)
   @expansion_depth : Int32
 
-  def initialize(@visitor : MainVisitor)
+  # Whether only the body it is given is walked: another file's code and the value of a constant are no part of what is typed
+  # again on the spot (ClosuredHints.adopt_in_place), so what is found there has to wait for the next typing of the program.
+  getter alone : Bool
+
+  def initialize(@visitor : MainVisitor, @alone : Bool = false)
     @frames = NodeMap(ClosureFrame).new
     @ordered = [] of ClosureFrame
     @expansion_depth = 0
@@ -1515,7 +1519,7 @@ pub class ClosureProbe < ClosureAnalysis
   end
 
   def walk(def_node : Def?, self_type : Type?, root : ASTNode) : Nil
-    facts = ClosureFacts.new(@visitor)
+    facts = ClosureFacts.new(@visitor, true)
     if d = def_node
       facts.analyse_def(d, self_type)
     else

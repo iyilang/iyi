@@ -10936,7 +10936,7 @@ pub class MainVisitor < TypeNodeHost
             # A recursive alias stays (type_lookup.cr:169-176), and `Class` is told by its name, not as the class of any Object.
             class_type = @program.types["Class"]
             named_class = r.is_a?(Path) && r.names.size == 1 && r.names[0] == "Class" && exp_t == TypeQueries.virtual_type(class_type)
-            e_expected << (named_class ? class_type : @program.remove_alias_if_simple(exp_t))
+            e_expected << (named_class ? class_type : exp_t)
             e_extra << (r.is_a?(Union) ? !union_keeps_none?(r.as(Union), arg_t, rec_type, d) : !ts.restrict(arg_t, exp_t).nil?)
           end
         end
@@ -17875,7 +17875,7 @@ pub class MainVisitor < TypeNodeHost
   # arguments, `Object`).
   # The type a proc literal's parameter or answer is written with; a `typeof` in it is typed where the literal stands.
   def literal_written_type?(written : ASTNode) : Type?
-    return unaliased_proc_type(written, lookup_under(written, scope_self)) unless TypeOfFinder.within?(written)
+    return lookup_under(written, scope_self) unless TypeOfFinder.within?(written)
     bracket_type_args(1)
     written.accept(self)
     bracket_type_args(-1)
@@ -17887,15 +17887,6 @@ pub class MainVisitor < TypeNodeHost
     return true if type.is_a?(UnresolvedType) || TypeLookup.new(type_node_system(@program).instances).can_be_stored?(type)
     refuse(node, "can't use #{type.full_name} as a Proc argument type yet, use a more specific type")
     false
-  end
-
-  # The type a proc literal's parameter or return type names: an alias is the type it stands for (hosted resolves the
-  # written type, which removes the alias), so `Proc(A, A)` is `Proc(Int32, Int32)` and the body returns into it.
-  def unaliased_proc_type(written : ASTNode, found : Type) : Type
-    return found unless found.is_a?(AliasType)
-    resolved = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, written, @scope)
-    return found if resolved.is_a?(LookupError)
-    resolved.as(Type)
   end
 
   def visit(node : Self) : Bool

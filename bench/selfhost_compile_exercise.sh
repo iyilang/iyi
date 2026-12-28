@@ -6408,7 +6408,7 @@ mutate_compiler_source "a struct value under a trait member is not a member" \
 [ "$HOST_OS" = windows ] || mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        target.arg_nodes[position] = converted' \
-  '        target.arg_nodes[position] = original' \
+  '        target.arg_nodes[position] = target.arg_nodes[position]' \
   -- check_port_fn lib_to_unsafe_port
 # A branch typed with no concrete receiver for its call, whose receiver has one at the end, is typed again with the generic instances made first.
 mutate_compiler_source "a branch typed with no concrete receiver is not typed again when a subclass made after has an instance" \

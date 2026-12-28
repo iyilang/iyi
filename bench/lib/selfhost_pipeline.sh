@@ -1557,6 +1557,7 @@ pipeline_macro_first_arity_broken|wrong number of arguments for macro 'ArrayLite
 pipeline_decl_path_alias_instance_broken|Real(Int32) can't be used as a namespace
 pipeline_decl_path_site_cvar_broken|class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer
 pipeline_include_argument_later_broken|undefined constant Foo
+pipeline_include_argument_plain_later_broken|undefined constant Foo
 pipeline_inherited_recursion_broken|macro expansion nested more than 64 deep
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/lower/program.iyi" \
@@ -9993,7 +9994,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "an include's argument names a type the including type declares after the include" "$REPO/src/compiler/semantic/top_level.iyi" \
     '    if (vars && vars.includes?(first)) || entry.own_names.includes?(first)' \
     '    if (vars && vars.includes?(first)) || owner.types.has_key?(first)' -- \
-    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+    after_typing_mutation_check pipeline_include_argument_plain_later_broken "undefined constant Foo" || status=1
   prove_mutation "the first of two instances of one generic answers for it" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    @pending_generic_includes.reversed.each do |entry|\n      return entry.node if entry.owner.object_id == type.object_id' \
     $'    @pending_generic_includes.each do |entry|\n      return entry.node if entry.owner.object_id == type.object_id' -- \

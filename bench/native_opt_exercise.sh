@@ -433,6 +433,7 @@ unroll_fixture_check inline budget_settled_across_callers inline
 # steps of an address and the casts of a number cost nothing.
 unroll_fixture_check inline budget_gone inline
 unroll_fixture_check inline free_steps inline
+unroll_fixture_check inline long_raise inline
 # A call inside a loop takes a callee up to the loop limit, which two calls outside one do not.
 unroll_fixture_check inline loop_site_midsize inline
 # The same with the call two blocks away from the back-edge.
@@ -2428,10 +2429,15 @@ prove_mutation 'IB1: a function whose every call has its copy still takes room' 
   -- mutation_check IB1 inline budget_gone || fail 'IB1 was not caught'
 mutation_result IB1
 prove_mutation 'IB2: a callee that costs less than its call waits for room' src/compiler/ir/opt/inline.iyi \
-  '  return true if cost < 10 # inline-as-the-call' \
+  '  return true if cost < 10 && growth <= 24 # inline-as-the-call' \
   '  nil # inline-as-the-call' \
   -- mutation_check IB2 inline budget_gone || fail 'IB2 was not caught'
 mutation_result IB2
+prove_mutation 'IB4: a long raise is copied with the few instructions ahead of it' src/compiler/ir/opt/inline.iyi \
+  '  return true if cost < 10 && growth <= 24 # inline-as-the-call' \
+  '  return true if cost < 10 # inline-as-the-call' \
+  -- mutation_check IB4 inline long_raise || fail 'IB4 was not caught'
+mutation_result IB4
 prove_mutation 'IB3: a step of an address costs what a sum does' src/compiler/ir/opt/inline.iyi \
   'elsif inst.op == Op::Gep || inst.op == Op::SExt || inst.op == Op::ZExt || inst.op == Op::Trunc || inst.op == Op::ExtractValue' \
   'elsif inst.op == Op::ExtractValue' \

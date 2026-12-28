@@ -441,7 +441,8 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   growth = instruction_count(callee) + (call.type.void? ? 0 : 1)
   return false if instruction_count(fn) + growth > 3000
   # Less than the call it replaces is no growth, wherever the budget stands: the functions looked at last are those that call the others.
-  return true if cost < 10 # inline-as-the-call
+  # What only a raise runs costs little and is copied all the same, so the copy is to be short too.
+  return true if cost < 10 && growth <= 24 # inline-as-the-call
   if !match_helper && cost > 64 && !only_site
     return false if budget.large_used + growth > budget.limit // 6
     budget.large_used = budget.large_used + growth

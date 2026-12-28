@@ -543,8 +543,8 @@ prove "a module's mark is looked for under the name of its artifact" "$SOURCE/se
   '      file = place.filename' \
   -- guards_again
 prove "an until on a comparison is written without its parentheses" "$SOURCE/syntax/ast.iyi" \
-  '    print_in_parenthesis(compares || need_parens?(@exp), @exp, sb)' \
-  '    print_in_parenthesis(need_parens?(@exp), @exp, sb)' \
+  '      call.name != "[]" && call.name != "[]?"' \
+  '      !["[]", "[]?", "<", "<=", ">", ">="].includes?(call.name)' \
   -- kinds_again
 prove "a bare block parameter is left out of a def's header" "$SOURCE/artifact/iyimod.iyi" \
   'a_def.macro_yields ? "&" : ""' \

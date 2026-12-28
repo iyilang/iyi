@@ -46,9 +46,10 @@
   language (`def initialize(@using : String)`), and a call of `std/digest` or
   `std/password` in a `Mutex`'s block were refused when their modules were read
   back.
-- **`until n >= 3` may stand in a method read from its module's artifact, in the
-  self-hosted compiler.** With `--use-iyimod` it was refused: "undefined method
-  '>=' for Bool".
+- **An operator keeps its operands in a method read from its module's artifact,
+  in the self-hosted compiler.** With `--use-iyimod`, `box.on?.!.to_s` was read as
+  `!(box.on?.to_s)` and printed "false" for "true"; `until n >= 3`, `tally += n <
+  3` and `n.<(3).to_s` were refused: "undefined method '>=' for Bool".
 - **A method that takes a block and never yields to it itself keeps its block in
   a module's artifact, in the self-hosted compiler.** Where such a method called
   `super { ... }`, a build with `--use-iyimod` ran the one above it instead.

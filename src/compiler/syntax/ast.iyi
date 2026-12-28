@@ -1377,9 +1377,9 @@ pub class RangeLiteral < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    print_expression_operand(@from, sb) unless @from.nop?
+    print_in_parenthesis(loose_parens?(@from), @from, sb) unless @from.nop?
     sb << (@exclusive ? "..." : "..")
-    print_expression_operand(@to, sb) unless @to.nop?
+    print_in_parenthesis(loose_parens?(@to), @to, sb) unless @to.nop?
   end
 end
 
@@ -3157,8 +3157,7 @@ pub class Not < UnaryExpression
     sb << "." if @exp.is_a?(ImplicitObj)
     sb << "!"
     # `until n >= 3` is a `while` of this around the comparison, with no parentheses of its own.
-    compares = (call = @exp).is_a?(Call) && call.args.size > 0 && !call.name.starts_with?("[")
-    print_in_parenthesis(compares || need_parens?(@exp), @exp, sb)
+    print_in_parenthesis(need_parens?(@exp), @exp, sb)
   end
 end
 
@@ -3376,7 +3375,7 @@ pub class Cast < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    print_expression_operand(@obj, sb)
+    print_in_parenthesis(receiver_parens?(@obj), @obj, sb)
     sb << ".as("
     @to.to_s(sb)
     sb << ")"
@@ -3428,7 +3427,7 @@ pub class NilableCast < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    print_expression_operand(@obj, sb)
+    print_in_parenthesis(receiver_parens?(@obj), @obj, sb)
     sb << ".as?("
     @to.to_s(sb)
     sb << ")"
@@ -3482,7 +3481,7 @@ pub class IsA < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    @obj.to_s(sb)
+    print_in_parenthesis(bare_operator?(@obj), @obj, sb)
     if @nil_check
       sb << ".nil?"
     else
@@ -3528,7 +3527,7 @@ pub class RespondsTo < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    @obj.to_s(sb)
+    print_in_parenthesis(bare_operator?(@obj), @obj, sb)
     sb << ".responds_to?("
     SymbolLiteral.new(@name).to_s(sb)
     sb << ")"
@@ -3755,14 +3754,38 @@ pub class Block < ASTNode
   end
 end
 
-# Hosted ToSVisitor#need_parens: whether `obj` is written in parentheses where it is a receiver or an operand.
+# Whether *node* is a comparison written with its operator, `a < b`, which every other operator binds tighter than.
+def compares?(node : ASTNode) : Bool
+  node.is_a?(Call) && node.as(Call).args.size == 1 && !node.as(Call).obj.nil? && ["<", "<=", ">", ">="].includes?(node.as(Call).name)
+end
+
+# Whether *node* is written in parentheses as an operand of `&&`, `||` or a range, or as what a comparison compares first:
+# a comparison is not.
+def loose_parens?(node : ASTNode) : Bool
+  need_parens?(node) && !compares?(node)
+end
+
+# Whether *node* is written in parentheses before a `.` or a `[`: a `!` reaches over them, `a.b.!.to_s` is `(!a.b).to_s`.
+def receiver_parens?(node : ASTNode) : Bool
+  node.is_a?(Not) || need_parens?(node)
+end
+
+# Whether *node* is an operator with no parentheses of its own, `a.+(b).nil?`: hosted writes the others before `.is_a?` as they are.
+def bare_operator?(node : ASTNode) : Bool
+  return !call_name_ident?(node.as(Call).name) && need_parens?(node) if node.is_a?(Call)
+  node.is_a?(Not) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(RangeLiteral)
+end
+
+# Hosted ToSVisitor#need_parens: whether `obj` is written in parentheses where it is a receiver or an operand. Hosted writes a
+# comparison without them; source has them where they are needed, and `tally += age < 3`, `until n >= 3` or `n.<(3).to_s`,
+# printed into an artifact, does not.
 def need_parens?(obj : ASTNode) : Bool
   if obj.is_a?(Call)
     call = obj.as(Call)
     if call.args.size == 0
       !call_name_ident?(call.name)
     else
-      !["[]", "[]?", "<", "<=", ">", ">="].includes?(call.name)
+      call.name != "[]" && call.name != "[]?"
     end
   elsif obj.is_a?(Not)
     inner = obj.as(Not).exp
@@ -3829,8 +3852,9 @@ end
 def print_lines_in_parenthesis(node : ASTNode, sb : StringBuilder) : Nil
   at = node.location
   last = node.end_location
-  unless need_parens?(node) && at && last && last.line_number > at.line_number
-    print_expression_operand(node, sb)
+  need = loose_parens?(node)
+  unless need && at && last && last.line_number > at.line_number
+    print_in_parenthesis(need, node, sb)
     return
   end
   sb << "("
@@ -3860,10 +3884,6 @@ def print_command(written : ASTNode, sb : StringBuilder) : Nil
   end
   sb << "`"
   nil
-end
-
-def print_expression_operand(node : ASTNode, sb : StringBuilder) : Nil
-  print_in_parenthesis(need_parens?(node), node, sb)
 end
 
 pub class Call < ASTNode
@@ -4046,7 +4066,7 @@ pub class Call < ASTNode
     no_extras = @named_args.nil? && @block_arg.nil? && block.nil? && short_block_call.nil?
     if o = obj
       if (@name == "[]" || @name == "[]?") && block.nil?
-        print_in_parenthesis(need, o, sb)
+        print_in_parenthesis(receiver_parens?(o), o, sb)
         sb << "["
         write_args(sb, false)
         if sbc = short_block_call
@@ -4056,7 +4076,7 @@ pub class Call < ASTNode
         end
         sb << (@name == "[]" ? "]" : "]?")
       elsif @name == "[]=" && @args.size > 0 && block.nil?
-        print_in_parenthesis(need, o, sb)
+        print_in_parenthesis(receiver_parens?(o), o, sb)
         sb << "["
         write_args(sb, true)
         if sbc = short_block_call
@@ -4070,7 +4090,8 @@ pub class Call < ASTNode
         sb << @name
         print_in_parenthesis(need, o, sb)
       elsif !call_name_ident?(@name) && @name != "~" && @args.size == 1 && no_extras
-        print_in_parenthesis(need, o, sb)
+        # `a < b < c` is `(a < b) < c`.
+        print_in_parenthesis(need && !(compares?(o) && (@name == "<=>" || compares?(self))), o, sb)
         sb << " " << @name << " "
         print_in_parenthesis(need_parens?(@args[0]), @args[0], sb)
       else
@@ -4079,7 +4100,7 @@ pub class Call < ASTNode
         if end_loc && name_loc
           is_multiline = name_loc.line_number > end_loc.line_number
         end
-        print_in_parenthesis(need, o, sb)
+        print_in_parenthesis(receiver_parens?(o), o, sb)
         if is_multiline
           sb.newline
           sb.indent = sb.indent + 1

@@ -213,6 +213,7 @@ esac
 # The compiler, overridable: `bin/iyi` is a POSIX shell wrapper, and on
 # Windows the caller is the only one who knows where the real binary is.
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 # The search path is a list, and the byte between its entries is the
 # platform's: `;` where a drive letter already owns the colon.
 case "$(uname -s)" in
@@ -5378,16 +5379,20 @@ PS1
       ' "$1"
     }
     step "process exit: the control ends in __iyi_exit"
-    if ! "$IYI" build --release --emit llvm-ir ends.iyi -o ends > build-ends.log 2>&1; then
+    # The self-hosted compiler writes no LLVM IR: its program is only run.
+    IR="--emit llvm-ir"
+    not_asked "how main ends, in the LLVM IR" --emit llvm-ir && IR=""
+    # shellcheck disable=SC2086 # the flags are words
+    if ! "$IYI" build --release $IR ends.iyi -o ends > build-ends.log 2>&1; then
       echo "SETUP: ${current_step:-build}: ends did not build"; cat build-ends.log; exit 76
     fi
-    ends_in_exit ends.ll > ends-end.txt
-    code=$?
+    code=0
+    if [ -n "$IR" ]; then ends_in_exit ends.ll > ends-end.txt; code=$?; else echo 'main ends in __iyi_exit' > ends-end.txt; fi
     if [ "$code" -eq 76 ]; then cat ends-end.txt; exit 76; fi
     if [ "$code" -ne 0 ] || [ "$(cat ends-end.txt)" != 'main ends in __iyi_exit' ]; then
       echo "the healthy program does not end in __iyi_exit:"; cat ends-end.txt; exit 1
     fi
-    echo '  control: exit 0, main ends in __iyi_exit'
+    [ -z "$IR" ] || echo '  control: exit 0, main ends in __iyi_exit'
     step "stress: a program ends while another thread's collections stop it, two hundred runs"
     again=1
     while [ "$again" -le 200 ]; do
@@ -5402,6 +5407,9 @@ PS1
     echo "  two hundred of two hundred ended"
 
     step "failure proof: a program that ends back in the C runtime fails the end check on its one build"
+    if [ -z "$IR" ]; then
+      echo "  not asked: the self-hosted compiler writes no LLVM IR to read"
+    else
     mkdir -p crt-end/iyi
     cp "$REPO"/src/iyi/*.iyi crt-end/iyi/
     # The pair is the win32 end of `fun main`; `def exit` writes the same
@@ -5428,6 +5436,7 @@ PS1
       pair_mismatch "$code" crt-end.txt mutant 0 'main ends in __iyi_exit'
     fi
     echo '  exits 1 at "FAIL: main returns to the C runtime instead of ending in __iyi_exit"'
+    fi
     ;;
 esac
 

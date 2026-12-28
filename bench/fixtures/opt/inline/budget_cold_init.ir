@@ -4,10 +4,19 @@ target triple = "aarch64-apple-darwin"
 target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
 define internal i64 @scale(i64 %x) {
 entry:
-  %a = mul i64 %x, 3
-  %b = add i64 %a, 1
-  %c = xor i64 %b, 5
-  ret i64 %c
+  %a0 = mul i64 %x, 3
+  %a1 = add i64 %a0, 5
+  %a2 = xor i64 %a1, 7
+  %a3 = mul i64 %a2, 9
+  %a4 = add i64 %a3, 11
+  %a5 = xor i64 %a4, 13
+  %a6 = mul i64 %a5, 15
+  %a7 = add i64 %a6, 17
+  %a8 = xor i64 %a7, 19
+  %a9 = mul i64 %a8, 21
+  %a10 = add i64 %a9, 23
+  %a11 = xor i64 %a10, 25
+  ret i64 %a11
 }
 define external i64 @init00() {
 entry:
@@ -211,10 +220,19 @@ entry:
 }
 define internal i64 @acc(i64 %x) {
 entry:
-  %a = mul i64 %x, 7
-  %b = add i64 %a, 2
-  %c = xor i64 %b, 9
-  ret i64 %c
+  %a0 = mul i64 %x, 7
+  %a1 = add i64 %a0, 9
+  %a2 = xor i64 %a1, 11
+  %a3 = mul i64 %a2, 13
+  %a4 = add i64 %a3, 15
+  %a5 = xor i64 %a4, 17
+  %a6 = mul i64 %a5, 19
+  %a7 = add i64 %a6, 21
+  %a8 = xor i64 %a7, 23
+  %a9 = mul i64 %a8, 25
+  %a10 = add i64 %a9, 27
+  %a11 = xor i64 %a10, 29
+  ret i64 %a11
 }
 define external i64 @user(i64 %n) {
 entry:

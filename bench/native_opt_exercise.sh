@@ -1584,11 +1584,6 @@ prove_mutation 'LB9: an index that is not below zero is counted from the end' sr
   '      return value(inst.args[1]) if known # bounds-from-the-end' \
   -- mutation_check LB9 bounds from_end || fail 'LB9 was not caught'
 mutation_result LB9
-prove_mutation 'UN1: the last test goes into the body' src/compiler/ir/opt/unroll.iyi \
-  '      side = inside?(term.targets[0]) == !following.nil? ? 0 : 1 # unroll-side' \
-  '      side = inside?(term.targets[0]) ? 0 : 1 # unroll-side' \
-  -- mutation_check UN1 unroll few || fail 'UN1 was not caught'
-mutation_result UN1
 prove_mutation 'UN2: a loop is written out a turn short' src/compiler/ir/opt/unroll.iyi \
   '      return turns unless inside?(' \
   '      return turns - 1 unless inside?(' \

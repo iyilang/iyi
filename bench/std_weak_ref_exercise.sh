@@ -7,9 +7,8 @@
 # targets nothing holds cleared, the memory reused without a cleared
 # reference coming back, dead references forgotten, literals never cleared,
 # and threads reading while marks run beside them seeing nothing but nil or
-# the object itself; that the other collectors keep the contract (libgc
-# clears through a disappearing link, -Dgc_none never collects and never
-# clears, wasm32's compiles); that `WeakRef` of a value type is refused when
+# the object itself; that the contract holds without a collector (-Dgc_none
+# never collects and never clears, wasm32's compiles); that `WeakRef` of a value type is refused when
 # it is compiled; and that each part of the collector's side is needed: a
 # broken prelude is caught at the check that names what it broke.
 set -u
@@ -117,27 +116,12 @@ echo "== the same program with optimisation on (--release)"
 build_and_run "release" weak-release --release
 
 echo
-echo "== the other collectors"
-# The contract under each: libgc clears through a disappearing link;
+echo "== without a collector"
 # -Dgc_none never collects, so nothing is cleared and nothing breaks.
 cat >"$WORK/collectors.iyi" <<'IYI'
-@[Unsafe("under -Dgc_boehm the program calls libgc's GC_gcollect through a lib to collect on demand")]
 module main
 
 import std/weak_ref::{WeakRef}
-
-{% if flag?(:gc_boehm) %}
-  lib LibCollect
-    fun gcollect = GC_gcollect
-  end
-
-  def collect_now : Nil
-    LibCollect.gcollect
-  end
-{% else %}
-  def collect_now : Nil
-  end
-{% end %}
 
 class Thing
   getter id : Int32
@@ -159,8 +143,6 @@ end
 held = [] of Thing
 refs = [] of WeakRef(Thing)
 make(held, refs)
-collect_now
-collect_now
 kept = 0
 cleared = 0
 i = 0
@@ -182,55 +164,6 @@ elif [ "$("$WORK/none")" != "held 500 cleared 0" ]; then
   fail "-Dgc_none: '$("$WORK/none")', where every target is kept and none cleared"
 else
   echo "  -Dgc_none: 500 held targets answered, nothing cleared, as nothing is collected"
-fi
-if ! "$IYI" build -Dgc_boehm -o "$WORK/boehm" "$WORK/collectors.iyi" >"$WORK/boehm.build.log" 2>&1; then
-  if grep -qi "cannot find -lgc\|library 'gc' not found\|lgc.*not found\|gc.lib\|bdw-gc" "$WORK/boehm.build.log"; then
-    echo "  -Dgc_boehm: no libgc to link on this machine"
-  else
-    tail -8 "$WORK/boehm.build.log"
-    fail "-Dgc_boehm: build failed"
-  fi
-else
-  boehm="$("$WORK/boehm")"
-  held_count="${boehm#held }"
-  held_count="${held_count%% *}"
-  cleared_count="${boehm##* }"
-  if [ "$held_count" != "500" ] || [ "${cleared_count:-0}" -lt 490 ]; then
-    fail "-Dgc_boehm: '$boehm', where 500 are held and the rest cleared"
-  else
-    echo "  -Dgc_boehm: 500 held targets answered, $cleared_count of 500 cleared through libgc's links"
-  fi
-  # Windows: the gc.dll the program imports is put beside it, so it starts
-  # with only the system's directory on PATH. It was not: the prelude never
-  # named the DLL, the program found it only on PATH, where a Crystal
-  # installation put it, and without one exited 0xC0000135 (Windows 11, 12
-  # logical processors, the user's machine). A copy of the prelude that does
-  # not name it is refused the same way.
-  case "$(uname -s)" in
-    MINGW* | MSYS* | CYGWIN* | Windows_NT)
-      system_path="$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32"
-      alone="$(PATH="$system_path" "$WORK/boehm" 2>&1)"
-      if [ ! -f "$WORK/gc.dll" ]; then
-        fail "-Dgc_boehm: no gc.dll beside the program, which imports it"
-      elif [ "${alone#held 500 cleared }" = "$alone" ]; then
-        fail "-Dgc_boehm: with only $system_path on PATH the program answered '$(echo "$alone" | head -1)'"
-      else
-        echo "  -Dgc_boehm: gc.dll put beside the program, which starts with only $system_path on PATH"
-      fi
-      mkdir -p "$WORK/nodll/iyi" "$WORK/nodll/out"
-      cp -R "$REPO/src/iyi/." "$WORK/nodll/iyi/"
-      if ! awk '/^    @\[Link\(dll: "gc.dll"\)\]$/ { found = 1; next } { print } END { if (!found) exit 3 }' \
-           "$REPO/src/iyi/prelude.iyi" > "$WORK/nodll/iyi/prelude.iyi"; then
-        fail "-Dgc_boehm: the prelude no longer names gc.dll where this proof takes it out"
-      elif ! IYI_PATH="$WORK/nodll${PSEP}$REPO/src" "$IYI" build -Dgc_boehm -o "$WORK/nodll/out/boehm" "$WORK/collectors.iyi" > "$WORK/nodll.build.log" 2>&1; then
-        tail -8 "$WORK/nodll.build.log"
-        fail "-Dgc_boehm: the copy that does not name gc.dll did not build"
-      elif [ -f "$WORK/nodll/out/gc.dll" ] || PATH="$system_path" "$WORK/nodll/out/boehm" > /dev/null 2>&1; then
-        fail "-Dgc_boehm: a prelude that does not name gc.dll still left the program able to start alone"
-      else
-        echo "  -Dgc_boehm: a prelude that does not name gc.dll leaves none beside the program, which does not start alone"
-      fi ;;
-  esac
 fi
 # Windows' LLVM carries x86 and AArch64 only (bench/verbs_exercise.sh holds
 # that refusal); Linux's and darwin's carry WebAssembly, so there a failed

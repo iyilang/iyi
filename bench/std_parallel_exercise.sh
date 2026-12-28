@@ -13,8 +13,7 @@
 #     the lowest failing index's error, a panic in one chunk and a
 #     cancelled caller each reach the caller as SPEC.md says; nested calls.
 #   * The same program with one worker (`IYI_WORKERS=1`) and built under
-#     `-Dgc_none` (and `-Dgc_boehm` where libgc links) runs every chunk on
-#     the caller, starts no pool, and answers the same.
+#     `-Dgc_none` runs every chunk on the caller, starts no pool, and answers the same.
 #   * What the compiler refuses, in its own sentences: an element that is
 #     not Share, at the call; a captured value that is not Share, naming
 #     the lock and the one-thread twin; a captured local the block assigns.
@@ -149,23 +148,10 @@ sed 's/^/  /' "$WORK/one.out" | grep -v "^  ==" | grep -v "^  $"
 reported "$WORK/one.out" "one worker: every chunk ran on the caller's thread, and no pool started" "ALL CHECKS PASSED"
 
 echo
-echo "== no threads: -Dgc_none, and -Dgc_boehm where libgc links"
+echo "== no threads: -Dgc_none"
 build_and_run "std_parallel -Dgc_none" none -Dgc_none >/dev/null
 reported "$WORK/none.out" "one worker: every chunk ran on the caller's thread, and no pool started" "ALL CHECKS PASSED"
 [ "$status" -eq 0 ] && echo "  -Dgc_none: every chunk on the caller, every answer the same"
-if ! "$IYI" build -Dgc_boehm -o "$WORK/boehm" "$EXERCISE" >"$WORK/boehm.build.log" 2>&1; then
-  if grep -qi "cannot find -lgc\|library 'gc' not found\|lgc.*not found\|gc.lib\|bdw-gc" "$WORK/boehm.build.log"; then
-    echo "  -Dgc_boehm: no libgc to link on this machine"
-  else
-    tail -8 "$WORK/boehm.build.log"
-    echo "  -Dgc_boehm: build failed"
-    status=1
-  fi
-else
-  $bounded "$WORK/boehm" >"$WORK/boehm.out" 2>&1 || { echo "  -Dgc_boehm: exited $?"; status=1; }
-  reported "$WORK/boehm.out" "one worker: every chunk ran on the caller's thread, and no pool started" "ALL CHECKS PASSED"
-  [ "$status" -eq 0 ] && echo "  -Dgc_boehm: every chunk on the caller, every answer the same"
-fi
 
 # ---------------------------------------------------------------------------
 # What the compiler refuses

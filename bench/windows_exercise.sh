@@ -1145,26 +1145,23 @@ EOF
     ;;
 esac
 
-# 2b. Standard input in a build with no collector of iyi's own, `-Dgc_none`
-# or `-Dgc_boehm`. Windows reads a pipe or a console on a thread of its own
+# 2b. Standard input in a build with no collector, `-Dgc_none`. Windows reads a pipe or a console on a thread of its own
 # (`IyiStdinReader`), whose page came from the owned collector's
 # `__iyi_mmap`, so on 0.20.0 such a program did not build: "undefined method
 # '__iyi_mmap' for IyiStdinReader.class". Cross-compiled, so every host
 # holds it, and run with a line piped in where the host is Windows; a copy
 # whose reader asks `__iyi_mmap` again is refused the same way.
 echo
-echo "== Standard input with no collector of iyi's own =="
+echo "== Standard input with no collector =="
 printf 'module stdin_line\n\nline = STDIN.gets(chomp: true)\nputs "read #{line}"\n' > "$WORK/stdin_line.iyi"
-for gc in gc_none gc_boehm; do
-  if "$IYI" build "-D$gc" --cross-compile --target x86_64-windows-msvc "$WORK/stdin_line.iyi" \
-       -o "$WORK/stdin-$gc.obj" > "$WORK/stdin-$gc.log" 2>&1; then
-    echo "  -D$gc: a program reading standard input cross-compiles"
-  else
-    echo "  -D$gc: a program reading standard input did not cross-compile:"
-    grep -m1 'Error' "$WORK/stdin-$gc.log" || tail -3 "$WORK/stdin-$gc.log"
-    status=1
-  fi
-done
+if "$IYI" build -Dgc_none --cross-compile --target x86_64-windows-msvc "$WORK/stdin_line.iyi" \
+     -o "$WORK/stdin-gc_none.obj" > "$WORK/stdin-gc_none.log" 2>&1; then
+  echo "  -Dgc_none: a program reading standard input cross-compiles"
+else
+  echo "  -Dgc_none: a program reading standard input did not cross-compile:"
+  grep -m1 'Error' "$WORK/stdin-gc_none.log" || tail -3 "$WORK/stdin-gc_none.log"
+  status=1
+fi
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
     if ! "$IYI" build -Dgc_none "$WORK/stdin_line.iyi" -o "$WORK/stdin-none.exe" > "$WORK/stdin-none.log" 2>&1; then

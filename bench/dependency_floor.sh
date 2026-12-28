@@ -576,58 +576,9 @@ prog_syms="$(sort -u "$found_syms")"
 prog_libs="$(sort -u "$found_libs")"
 
 echo
-echo "== libgc is opt-in, and asking for it is the only way to get it"
-# The default is the owned collector, which links nothing; libgc arrives
-# only with -Dgc_boehm, and -Dgc_none (the bump pointer) must stay as
-# library-free as the default it used to be.
-boehm_libs=""
-if ! "$IYI" build -Dgc_boehm -o "$WORK/boehm" "$REPO/samples/iyi/hello.iyi" >"$WORK/boehm.log" 2>&1; then
-  # A collector that cannot be linked here has not been measured here. libgc
-  # is a library somebody installs, and its absence on this machine is not
-  # the opt-in being broken — reporting it as broken is a claim the run
-  # cannot make.
-  echo "  -Dgc_boehm did not build, so the opt-in was not measured here: $(sed -n '1p' "$WORK/boehm.log")"
-else
-  boehm_libs="$(libraries "$WORK/boehm")"
-  printf '  -Dgc_boehm  %s\n' "$(echo "$boehm_libs" | tr '\n' ' ')"
-  if echo "$boehm_libs" | grep -q 'libgc\.'; then
-    :
-  elif [ -n "$DUMPBIN" ]; then
-    # The import table is what a PE has, and Windows' collector is the
-    # static `gc.lib` that ships beside the bootstrap compiler's libraries
-    # (`CRYSTAL_LIBRARY_PATH`), which leaves no entry in it. So the opt-in
-    # is read off the one thing linking a library in cannot avoid: the
-    # bytes. A build that asked for a collector and got none is the same
-    # size as one that did not ask.
-    # The bytes, and what they can honestly be held against. Not the size
-    # of a plain build: that carries the owned collector, which
-    # `-Dgc_boehm` drops, so the first run of this check read 46 KB
-    # against 124 KB as "no collector" when what it had measured was the
-    # owned one coming out. Not a size *ordering* against `-Dgc_none`
-    # either: on Linux, where libgc is a shared object, the boehm binary
-    # is the smaller of the two (91,056 against 95,920), so "bigger" is a
-    # claim about static linking and not about collectors.
-    #
-    # What is true either way: two different allocators cannot compile to
-    # the same binary. If asking for a collector produces what asking for
-    # none produces, the flag did nothing — which is the failure this
-    # check is for, and the one the import table cannot see.
-    "$IYI" build -Dgc_none -o "$WORK/gc_none_probe" "$REPO/samples/iyi/hello.iyi" >/dev/null 2>&1
-    "$IYI" build -o "$WORK/gc_default" "$REPO/samples/iyi/hello.iyi" >/dev/null 2>&1
-    boehm_size="$(wc -c < "$(readable "$WORK/boehm")" | tr -d ' ')"
-    none_size="$(wc -c < "$(readable "$WORK/gc_none_probe")" | tr -d ' ')"
-    default_size="$(wc -c < "$(readable "$WORK/gc_default")" | tr -d ' ')"
-    printf '  -Dgc_boehm  %s bytes, -Dgc_none %s, the owned collector %s\n' \
-      "$boehm_size" "$none_size" "$default_size"
-    if cmp -s "$(readable "$WORK/boehm")" "$(readable "$WORK/gc_none_probe")"; then
-      echo "  -Dgc_boehm and -Dgc_none built the same binary, so the opt-in did nothing"
-      status=1
-    fi
-  else
-    echo "  -Dgc_boehm did not link a collector, so the opt-in is broken"
-    status=1
-  fi
-fi
+echo "== no program links libgc"
+# The default is the owned collector, which links nothing, and -Dgc_none (the bump pointer) must stay as library-free. The switch
+# that asked for libgc, -Dgc_boehm, is not in 0.23.0.
 if echo "$prog_libs" | grep -q 'libgc\.'; then
   echo "  a plain build linked libgc, so the owned default is not holding the floor"
   status=1
@@ -770,7 +721,7 @@ III.10. A new one needs a reason there before it needs a line here."
 # legitimately inside libLLVM's own dependency list.
 for binary in "$WORK"/* "$COMPILER"; do
   [ -f "$binary" ] || continue
-  case "$binary" in *.log | *.pdb | *syms | *libs | */boehm | */boehm.exe) continue ;; esac
+  case "$binary" in *.log | *.pdb | *syms | *libs) continue ;; esac
   bin_libs="$(libraries "$binary")"
   is_compiler=no
   [ "$binary" = "$COMPILER" ] && is_compiler=yes

@@ -3945,6 +3945,8 @@ pub class MainVisitor < TypeNodeHost
     operand = node.exp
     operand = operand.as(Expressions).expressions[0] if operand.is_a?(Expressions) && operand.as(Expressions).expressions.size == 1
     if operand.is_a?(Call) && no_return_operand?(operand.as(Call))
+      # In code the cleanup drops nothing is refused, and what holds it (`!value.small? || ...`) asks for its type.
+      set_type(node, @program.no_return_type)
       return refuse(node, "not ported: the `!` of a call with a NoReturn argument (`#{node}`), which is never made: write what ends the program there as a statement of its own")
     end
     exp_type = type_of?(node.exp)

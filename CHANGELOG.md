@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **A constant whose value makes, through two methods, an object that reads it is
+  taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and
+  `two` each make a proc with `Item.new` in it and `initialize` reads `BOTH`, was
+  refused with "BUG: the analysed program has no type for a proc literal".
 - **A local that no path has set yet can be read in the body of a class or a
   module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
   (or a branch the types rule out), then `puts x.inspect` was refused with

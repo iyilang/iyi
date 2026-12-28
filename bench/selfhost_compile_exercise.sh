@@ -7628,7 +7628,7 @@ mutate_compiler_source "a constant is told of what its number is, not of what it
   -- check_port_fn constant_in_its_value_port
 mutate_compiler_source "a constant typed inside a recursion is not typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      elsif (c.typing || !c.provisional) && (c_type = type_of?(c.value))' \
+  '      elsif !unsettled_const?(c) && (c_type = type_of?(c.value))' \
   '      elsif c_type = type_of?(c.value)' \
   -- check_port_fn constant_in_its_value_port
 mutate_compiler_source "a constant is told of a class without its subclasses" \

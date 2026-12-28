@@ -102,10 +102,11 @@ ALLOWED_RUNTIME_TOOLS="cc dsymutil git ldd pkg-config wasmtime xcrun"
 # to stay silent.
 #
 #   asciidoctor  renders the man pages in `docs`
+#   cmp          compares the compiler with the one it built, in `fixed_point`
 #   gzip         compresses them
 #   grep, ldd    used by `lint` and by the install checks
 #   shellcheck   lints the shell scripts
-ALLOWED_AUX_TOOLS="asciidoctor grep gzip ldd shellcheck"
+ALLOWED_AUX_TOOLS="asciidoctor cmp grep gzip ldd shellcheck"
 
 FORBIDDEN_TOOLS="ar strip python python3 ruby perl nasm yasm"
 

@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **Text is copied eight bytes at a time in a build without `--release`.**
+  `text + "x"` copied `text` byte by byte, two calls for each. A loop that
+  makes a text of 40,000 bytes that way takes 76% fewer cycles on an M2,
+  and one that puts strings of 1 to 12 bytes together 2% fewer. A copy that
+  begins inside the eight bytes it reads first still repeats them, as
+  before.
 - **What a module's file includes for itself is there over its `.iyimod`
   (self-hosted compiler).** With `module Im; macro shown(x) ...; end` and
   `include Im` in a file, a def of that file called `shown` of another import
@@ -34992,7 +34998,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,306-line library and nothing else. Every other
+  written against iyi's own 38,328-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

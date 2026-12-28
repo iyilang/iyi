@@ -24,6 +24,11 @@
   `class Saucer < Plate`, a call through a variable of a class above ran
   `Plate#told` twice for a `Saucer`, as 0.22.0 does. And a method that only calls
   `super` on such a one was told the class of the variable, not of the object.
+- **`@type` is the object's own class, also where a class between writes the
+  method, in the self-hosted compiler.** With `{{ @type.name }}` or
+  `{{ @type.instance_vars }}` in a method of `Plate`, or of a module it includes,
+  and `class Saucer < Plate`, a `Saucer` held as a `Dish` was told `Plate`, and a
+  method that writes the fields left out those of `Saucer`. 0.22.0 does the same.
 - **A generic class without an `initialize` is made in another file, whatever its
   fields' values name, in the self-hosted compiler.** `@pen : Pen = Pen.new` with
   an imported `Pen` was refused with "undefined constant Pen".

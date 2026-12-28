@@ -16830,6 +16830,21 @@ pub class MainVisitor < TypeNodeHost
     found
   end
 
+  # Whether one of the *speakers* of *name* has a def of it that asks for `@type`.
+  private def speakers_ask?(reach : VirtualReach, speakers : Array(Type), name : String, metaclass : Bool) : Bool
+    table = metaclass ? reach.class_asking : reach.asking
+    known = table[name]?
+    return known unless known.nil?
+    table[name] = speakers.any? do |subtype|
+      looked = metaclass ? (type_node_metaclass(subtype) || subtype) : subtype
+      declared_arm_levels(looked, name, ArmWalk::Modules).any? do |level|
+        declaring = super_declaring(level)
+        definitions = declaring ? declaring.defs[name]? : nil
+        !definitions.nil? && definitions.any? { |definition| asks_type?(definition, looked) }
+      end
+    end
+  end
+
   # The receiver groups follow VirtualTypeLookup: subtype-owned definitions
   # precede the base, while each subtype searches only its own modules.
   # A subtype with no match of its own, when a base match is a macro def (its
@@ -16837,6 +16852,8 @@ pub class MainVisitor < TypeNodeHost
   # owned by the subtype, so `@type` expands for that subtype (hosted
   # method_lookup.cr 526-569). The copies are added to the subtypes after the
   # walk, so a later lookup, virtual or concrete, finds them as its own defs.
+  # The same of a match that a subtype between them has: hosted copies none of
+  # those, and an object of the class below is told the class between as `@type`.
   def virtual_dispatch_arms(node : Call, receiver : VirtualType, infer_class_vars : Bool, metaclass : Bool, first_pass : Bool) : Array(Match)?
     base = receiver.base_type
     lookup_base = metaclass ? (type_node_metaclass(base) || base) : base
@@ -16876,7 +16893,13 @@ pub class MainVisitor < TypeNodeHost
     speakers : Array(Type)? = nil
     speakers = virtual_speakers(reach, node.name, metaclass) if base_matches.error.nil? && !(metaclass && node.name == "new")
     asked = subtypes
-    asked = speakers if speakers && base_matches.cover_all? && !copies_macro_defs
+    # What each subtype has or inherits, where one of them has a def that asks for `@type`: by object id, the type and its arms.
+    held : Hash(UInt64, {Type, Matches})? = nil
+    if speakers && speakers_ask?(reach, speakers, node.name, metaclass)
+      held = Hash(UInt64, {Type, Matches}).new
+    elsif speakers && base_matches.cover_all? && !copies_macro_defs
+      asked = speakers
+    end
     spoken = 0
     i = 0
     while i < asked.size
@@ -16905,8 +16928,17 @@ pub class MainVisitor < TypeNodeHost
         refuse_call(node, virtual_new_message(node, receiver, subtypes)) unless first_pass
         return nil
       end
-      if copies_macro_defs && found.empty?
-        found = copy_macro_def_arms(node, lookup_subtype, owner, infer_class_vars, copies, base, base_matches, first_pass)
+      above = {base, base_matches}
+      copied = copies_macro_defs
+      if held
+        parent = ArgRestriction.superclass_of(subtype)
+        above = held[parent.object_id]? || above if parent
+        above = {subtype, found} unless found.empty?
+        held[subtype.object_id] = above
+        copied = above[1].matches.any? { |match| asks_type?(match.definition, lookup_subtype) } if found.empty?
+      end
+      if copied && found.empty?
+        found = copy_macro_def_arms(node, lookup_subtype, owner, infer_class_vars, copies, above[0], above[1], first_pass)
         if message = found.error
           refuse_call(node, message) unless first_pass
           return nil

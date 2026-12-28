@@ -335,6 +335,7 @@ puts LibM.cbrt(27.0)
 | a `defer` that writes one variable in a loop and again after it, with another type | let a def answer the value: `defer v = after(k)` |
 | a block that two `yield`s call with different `with` scopes | give the scope as the block's parameter: `yield a` |
 | `JSON.from_json(text, Rec)`, where the alias `Rec` names itself | `JSON.from_json("[" + text + "]", Array(Rec))[0]` |
+| `x &- (-2147483648 * 7)`: a value written out that the other side's type does not hold (it panicked when it ran) | the number in the wider type: `-2147483648_i64 * 7` |
 | `-> { self.name }` as a constant's value in a class | `-> { Names.name }` |
 
 ## What 0.23.0 leaves out
@@ -368,6 +369,7 @@ These build with both releases and print something else. Most were faults.
 | a field's start value `@id = next_id` in a generic subclass, first object | `2` | `1` |
 | `shape.show(v, v.move(7))`, `v` a struct, two classes of shape | `8 and 8` | `1 and 8` |
 | `super + {{ @type.name }}` in `Plate#told`, called on a `Saucer < Plate` held as a `Dish` | `dish+Saucer+Saucer` | `dish+Saucer` |
+| a method of `Plate < Dish` that writes `@type.instance_vars`, on a `Saucer < Plate` held as a `Dish` | the fields of `Plate` | the fields of `Saucer` too |
 | `super + "^"` in `Tray < Plate`, `Plate#told` as above, on a `Board < Tray` held as a `Tray` | `dish+Board^^` | `dish+Board^` |
 | `if x.nil? && (x = 7)`, then `x + 1` | dies | `8` |
 | `a, b = "s", 2.5`, three turns of a `while` with `a, b = b, a; next if b.is_a?(String)`, then `b` | `4.8e-310` | `"s"` |

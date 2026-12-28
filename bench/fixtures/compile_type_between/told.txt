@@ -1,0 +1,29 @@
+Main::Leaf:at,text Main::Leaf Main::Leaf~
+Main::Leaf
+Main::Leaf:at,text Main::Leaf Main::Leaf~
+Main::Bud:at,text,open Main::Bud Main::Bud~
+Main::Bud
+Main::Bud:at,text,open Main::Bud Main::Bud~
+Main::Rose:at,text,open,red Main::Rose Main::Rose~
+Main::Rose
+Main::Rose:at,text,open,red Main::Rose Main::Rose~
+Main::Wild:at,text,open,red wild Main::Wild~
+Main::Wild
+Main::Wild:at,text,open,red wild Main::Wild~
+Main::Wilder:at,text,open,red wild Main::Wilder~
+Main::Wilder
+Main::Wilder:at,text,open,red wild Main::Wilder~
+node node node
+node
+Main::Gen(Int32):at,text Main::Gen(Int32) Main::Gen(Int32)~
+Main::Gen(Int32)
+Main::Gen(Int32):at,text Main::Gen(Int32) Main::Gen(Int32)~
+Main::Gen(String):at,text Main::Gen(String) Main::Gen(String)~
+Main::Gen(String)
+Main::Gen(String):at,text Main::Gen(String) Main::Gen(String)~
+Main::GenLow:at,text Main::GenLow Main::GenLow~
+Main::GenLow
+Main::GenLow:at,text Main::GenLow Main::GenLow~
+Main::Saucer
+Main::Plate
+a dish

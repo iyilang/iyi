@@ -5351,6 +5351,9 @@ pub class VirtualReach
   getter speakers : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
   # The same for a call on the class's metaclass.
   getter class_speakers : Hash(String, Array(Type)) = Hash(String, Array(Type)).new
+  # Whether a def of that name one of the speakers has asks for `@type` (MainVisitor#asks_type?).
+  getter asking : Hash(String, Bool) = Hash(String, Bool).new
+  getter class_asking : Hash(String, Bool) = Hash(String, Bool).new
 
   def initialize(@subclasses : Array(Type), @generics : Array(Type), @clock : Int32)
   end

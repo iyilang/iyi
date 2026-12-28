@@ -1243,6 +1243,11 @@ super_once_port() {
   cp "$REPO/bench/fixtures/compile_super_once/told.txt" "$WORK/out_cr_super_once.txt" &&
     prelude_port super_once "$REPO/bench/fixtures/compile_super_once" main.iyi
 }
+# A def that asks for `@type` in a class between: 0.22.0 tells the class below it the class between, so the answer is written down.
+type_between_port() {
+  cp "$REPO/bench/fixtures/compile_type_between/told.txt" "$WORK/out_cr_type_between.txt" &&
+    prelude_port type_between "$REPO/bench/fixtures/compile_type_between" main.iyi
+}
 # The values of a generic class's fields, with no `initialize`, name what their own file imports.
 generic_field_values_port() {
   prelude_port generic_field_values "$REPO/bench/fixtures/compile_generic_field_values" main.iyi
@@ -3895,6 +3900,13 @@ if prelude_shipped macro_tuple_types "$REPO/bench/fixtures/compile_macro_tuple_t
   echo "  compile_macro_tuple_types: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_tuple_types.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_tuple_types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if type_between_port; then
+  echo "  compile_type_between: each object is told its own class"
+else
+  echo "  FAIL: compile_type_between: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8156,6 +8168,11 @@ mutate_compiler_source "a generic class's field values are read with the names o
   '          value.accept(inner)
           @program.current_imports = saved_imports' \
   -- check_port_fn generic_field_values_port
+mutate_compiler_source "a def of a class between that asks for @type is typed once for the classes below it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if speakers && speakers_ask?(reach, speakers, node.name, metaclass)' \
+  '    if false && speakers && speakers_ask?(reach, speakers, node.name, metaclass)' \
+  -- check_port_fn type_between_port
 mutate_compiler_source "a macro goes over no tuple's type" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '      unless type.sized' \

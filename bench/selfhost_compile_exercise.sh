@@ -3702,7 +3702,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped constant_in_its_value "$REPO/bench/fixtures/compile_constant_in_its_value" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_constant_in_its_value.txt")" = "$(printf '4 7 Array(Pointer(Pointer(Void)))\n4\n7\n7\n5\nArray(Int32 | Int64)\nKinder\n2\nArray(Kept)\n3\n3\n4')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_constant_in_its_value.txt")" = "$(printf '4 7 Array(Pointer(Pointer(Void)))\n4\n7\n7\n5\nArray(Int32 | Int64)\nKinder\n2\nArray(Kept)\n3\n3\n4\nArray(Int32 | Nil)\nArray(Int32 | Nil)\nProc(Int32, Nil)\nKeep(Nil)\nArray(Array(Int32 | Nil) | Array(Int32) | Array(Nil))\nArray(Nil)\nArray(Int32)')" ] \
    && constant_in_its_value_port; then
   echo "  compile_constant_in_its_value: identical stdout ($(tr -d '\r' < "$WORK/out_cr_constant_in_its_value.txt" | tr '\n' ' '))"
 else
@@ -7630,6 +7630,30 @@ mutate_compiler_source "a constant typed inside a recursion is not typed again" 
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      elsif !unsettled_const?(c) && (c_type = type_of?(c.value))' \
   '      elsif c_type = type_of?(c.value)' \
+  -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a block of a constant typed again binds its call's free variable again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    block_type = first_output(blk, block_type)' \
+  '    nil' \
+  -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a block of a constructor in a constant typed again binds its type again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '              block_type = first_output(blk, block_type.as(Type))' \
+  '              nil' \
+  -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a proc in a constant typed inside a recursion keeps its type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return unless typed_in_passes? || @speculation.typing_consts > 0
+    walk =' \
+  '    return unless typed_in_passes?
+    walk =' \
+  -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a kept block in a constant typed inside a recursion keeps its type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return unless typed_in_passes? || @speculation.typing_consts > 0
+    if b = block' \
+  '    return unless typed_in_passes?
+    if b = block' \
   -- check_port_fn constant_in_its_value_port
 mutate_compiler_source "a constant is told of a class without its subclasses" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

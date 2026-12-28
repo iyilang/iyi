@@ -85,3 +85,45 @@ end
 
 BOTH = [once, 1, again]
 puts BOTH.size, Twice.new(3).word, BOTH[2]
+
+# What a block gives a call's free variable is bound once, to what the def being typed is written to answer; everywhere else
+# the constant has what the def answers.
+def wide(n : Int32) : Int32 | Nil
+  -> { MAPPED.size + FILLED.size + SPELLED.size }
+  nil
+end
+
+def wide_call(n : Int32) : Int32 | Nil
+  -> { typeof(CALLED) }
+  nil
+end
+
+def wide_turn(n : Int32) : Int32 | Nil
+  -> { typeof(TURNED) }
+  nil
+end
+
+class Keep(T)
+  def initialize(@held : T)
+  end
+
+  def turned(&turn : T -> U) : Keep(U) forall U
+    Keep.new(turn.call(@held))
+  end
+end
+
+# Every expansion has the one place of the macro's text, and an answer of its own.
+macro spelled(value)
+  [1].map { |i| {{ value }} }
+end
+
+def listed(value : T) forall T
+  spelled(value)
+end
+
+MAPPED  = [1, 2].map { |i| wide(i) }
+FILLED  = Array.new(2) { |i| wide(i) }
+CALLED  = ->(n : Int32) { wide_call(n) }
+TURNED  = Keep.new(1).turned { |i| wide_turn(i) }
+SPELLED = [spelled(wide(1)), spelled(nil), spelled(3)]
+puts typeof(MAPPED), typeof(FILLED), typeof(CALLED), typeof(TURNED), typeof(SPELLED), typeof(listed(nil)), typeof(listed(7))

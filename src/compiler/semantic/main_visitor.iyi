@@ -1065,6 +1065,10 @@ pub class SpeculationLedger
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
   # The constants typed inside a recursion, by object id.
   getter unsettled_consts : Hash(UInt64, UnsettledConst) = Hash(UInt64, UnsettledConst).new
+  # How many constants' values are being typed, and what a block in one gave its call's free variable while a type it read was
+  # not settled (MainVisitor#first_output).
+  property typing_consts : Int32 = 0
+  getter first_outputs : NodeMap(Type) = NodeMap(Type).new
   getter recursive_cache_writes : Array(Int32) = [] of Int32
   # While visit(Expressions) settles (MainVisitor#settle_depth > 0): each key's instances typed with a block, one per
   # entry of the block's flow, the latest last (MainVisitor#held_variant), and the TypedInstance of each clone typed
@@ -6714,7 +6718,9 @@ pub class MainVisitor < TypeNodeHost
         @speculation.unsure = false
         outer_lean = @speculation.lean
         @speculation.lean = SpeculationLedger::SETTLED
+        @speculation.typing_consts = @speculation.typing_consts + 1
         c.value.accept(inner)
+        @speculation.typing_consts = @speculation.typing_consts - 1
         if frame = @speculation.recursive_frames[@speculation.lean]?
           @speculation.unsettled_consts[c.object_id] = UnsettledConst.new(frame)
         end
@@ -11874,7 +11880,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def refresh_captured_block(block : Block?) : Nil
-    return unless typed_in_passes?
+    return unless typed_in_passes? || @speculation.typing_consts > 0
     if b = block
       if made = @speculation.captured[b]?
         return if b.fun_literal.nil?
@@ -11907,7 +11913,7 @@ pub class MainVisitor < TypeNodeHost
   # Records the locals the closure body *body* names, as they are in *scope*, the reads typed since *read_mark*, whether
   # anything was refused since *refusal_mark* and the writes journaled from *undo_mark*.
   def record_closure_typing(node : ASTNode, body : ASTNode, scope : LocalTable, read_mark : Int32, refusal_mark : Int32, undo_mark : Int32) : Nil
-    return unless typed_in_passes?
+    return unless typed_in_passes? || @speculation.typing_consts > 0
     walk = BlockNames.new(self)
     body.accept(walk)
     entry = LocalTable.new
@@ -11919,7 +11925,7 @@ pub class MainVisitor < TypeNodeHost
     previous = @speculation.captured[node]?
     generation = previous ? previous.generation : 0
     reads = ClosuredHints.active.reads_since(read_mark)
-    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, @refusals.size > refusal_mark, kept_writes(undo_mark))
+    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, unsettled_value? || @refusals.size > refusal_mark, kept_writes(undo_mark))
     nil
   end
 
@@ -14280,6 +14286,23 @@ pub class MainVisitor < TypeNodeHost
     noted
   end
 
+  # A constant's value is being typed, and something it read is not settled: it is typed again (#unsettled_const?).
+  private def unsettled_value? : Bool
+    @speculation.typing_consts > 0 && @speculation.lean != SpeculationLedger::SETTLED
+  end
+
+  # What the block of a call in a constant's value binds the call's free variable to: hosted binds it once, where the value is
+  # first typed. In a recursion that is what the def being typed is written to answer (`LIST = [1, 2].map { |i| first(i) }`,
+  # `first : Int32 | Nil` with a proc that reads LIST), and it stays an `Array(Int32 | Nil)` where the def answers less.
+  private def first_output(blk : Block, type : Type) : Type
+    return type unless @speculation.typing_consts > 0
+    if first = @speculation.first_outputs[blk]?
+      return return_fits?(type, first) ? first : type
+    end
+    @speculation.first_outputs[blk] = type if unsettled_value?
+    type
+  end
+
   # Hosted Call#match_block_arg types a yielded block where it is written, before
   # check_return_type and the body (call.cr 583, 632-633, 697-714). Its parameters take
   # the restriction's inputs in the callee's match context (call.cr 1262-1334), so `T` is
@@ -14341,6 +14364,7 @@ pub class MainVisitor < TypeNodeHost
       # The def the block is in is called there, and has no type yet: the call waits for the next pass.
       return @speculation.blanks == blanks
     end
+    block_type = first_output(blk, block_type)
     unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.to_s}")
       return false
@@ -15119,6 +15143,7 @@ pub class MainVisitor < TypeNodeHost
               end
               block_type = type_block_before_body(blk, inputs, @current_type)
               return nil if block_type.nil?
+              block_type = first_output(blk, block_type.as(Type))
               return nil unless FreeBindings.bind(output, block_type.as(Type), names, bound.as(Hash(String, Type)), type_node_system(@program), @program.written_owner(definition), owner)
               set_type(blk, block_type.as(Type))
             end

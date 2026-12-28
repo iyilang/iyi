@@ -1094,6 +1094,10 @@ generic_module_methods_port() {
 generic_macros_port() {
   prelude_port generic_macros "$REPO/bench/fixtures/compile_generic_macros" main.iyi
 }
+# Macro code of a generic type: what its parameters are inside a written type, and all ancestors.
+macro_bound_names_port() {
+  prelude_port macro_bound_names "$REPO/bench/fixtures/compile_macro_bound_names" main.iyi
+}
 # `super` in a def of a module a class extends. Hosted prints a type parameter for an argument, so the port is held to what the
 # program says.
 extended_super_port() {
@@ -3404,7 +3408,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped include_names "$REPO/bench/fixtures/compile_include_names" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_include_names.txt")" = "$(printf 'Table::Row\nArray(Table::Row)\nProc(Table::Row, Node)\nTuple(Table::Row, Node | Nil)\nInt32\nHash(Int32, Kept::Row)\nArray(Int16)\nTuple(Late, Array(Late))\nArray(Late)\nHash(Tree::Kind, Tree::Node)\n(Array(Tree::Node) | Row)\nArray(Lent::Row)\nArray(Lent::Row | Nil)\nArray(Late)\nTuple(Late, Int32)\nLate\nTuple(Late, Int32)\n(Late | Nil)\nLate\none Late\nother Tuple(One::Late, Int8)\none (One::Late | Nil)\n(Array(Early::Coming) | Nil) (Tuple(Early::Coming, Int32) | Nil)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_include_names.txt")" = "$(printf 'Table::Row\nArray(Table::Row)\nProc(Table::Row, Node)\nTuple(Table::Row, Node | Nil)\nInt32\nHash(Int32, Kept::Row)\nArray(Int16)\nTuple(Late, Array(Late))\nArray(Late)\nHash(Tree::Kind, Tree::Node)\n(Array(Tree::Node) | Row)\nArray(Lent::Row)\nArray(Lent::Row | Nil)\nArray(Late)\nTuple(Late, Int32)\nLate\nTuple(Late, Int32)\n(Late | Nil)\nLate\none Late\nother Tuple(One::Late, Int8)\none (One::Late | Nil)\none Int8\none Int8\n(Array(Early::Coming) | Nil) (Tuple(Early::Coming, Int32) | Nil)')" ] \
    && include_names_port; then
   echo "  compile_include_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_include_names.txt" | tr '\n' ' '))"
 else
@@ -3427,6 +3431,15 @@ if prelude_shipped generic_macros "$REPO/bench/fixtures/compile_generic_macros" 
   echo "  compile_generic_macros: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_macros.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_generic_macros diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_bound_names "$REPO/bench/fixtures/compile_macro_bound_names" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt")" = "$(printf '(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)\nInt64\npair\nlow\nother\nInt64, String\nTuple(String | Nil, Int8)\nTuple(Lower | Nil, Int8)\nHash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)\n(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)\nNil, Low\nMost(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object\n4\n(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)\n(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)')" ] \
+   && macro_bound_names_port; then
+  echo "  compile_macro_bound_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_bound_names diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7214,6 +7227,11 @@ mutate_compiler_source "an include written again is the first one whatever its n
   ' && same_names?(names_in(argument, names), names_in(other, entry.names))' \
   '' \
   -- check_port_fn include_names_port
+mutate_compiler_source "an instance included again in other words is another module" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    @pending_generic_includes.each { |pending| drop_repeated_instances(pending.owner.parents) }' \
+  '    nil' \
+  -- check_port_fn include_names_port
 mutate_compiler_source "a class variable has no type declared below it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   ' || (@program.merge_hook.nil? && @program.names_later_type?(node.declared_type, @current_type))' \
@@ -7236,6 +7254,36 @@ mutate_compiler_source "a class method of a generic instance has no macro" \
   'macro_parent?(self.as(MetaclassType).instance_type)' \
   'self.as(MetaclassType).instance_type.as?(ModuleType)' \
   -- check_port_fn generic_macros_port
+mutate_compiler_source "a type parameter inside a written type is unbound to a macro" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    (written ? written.call : nil) || node' \
+  '    node' \
+  -- check_port_fn macro_bound_names_port
+mutate_compiler_source "a macro merges the classes of a union it is asked for" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return lookup_type_node?(written, scope) unless hook && written.is_a?(Union)' \
+  '    return lookup_type_node?(written, scope) unless false && hook && written.is_a?(Union)' \
+  -- check_port_fn macro_bound_names_port
+mutate_compiler_source "a union as an argument names both classes to a macro" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  '    resolved = written_type_node(node, true) || resolved if node.is_a?(Union)' \
+  '    nil' \
+  -- check_port_fn macro_bound_names_port
+mutate_compiler_source "a written union holds hierarchies to a macro" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'union.union_types.map(&.devirtualize)' \
+  'union.union_types' \
+  -- check_port_fn macro_bound_names_port
+mutate_compiler_source "a bound union keeps its parentheses among a type arguments" \
+  "$REPO/src/compiler/macros/interpreter.iyi" \
+  'base != "Proc" && text.starts_with?("(")' \
+  'node.is_a?(Union) && text.starts_with?("(")' \
+  -- check_port_fn macro_bound_names_port
+mutate_compiler_source "a macro does not know what a generic module includes" \
+  "$REPO/src/compiler/semantic/macro_bindings.iyi" \
+  'MacroTypeLinks.collect_ancestors(owner, found)' \
+  'owner.macro_ancestry.each { |parent| found << parent }' \
+  -- check_port_fn macro_bound_names_port
 mutate_compiler_source "what a generic class below extends does not answer for its class object" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'if actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)' \

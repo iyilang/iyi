@@ -50,6 +50,10 @@ pub class TypeSystem < TypeHook
     merged
   end
 
+  def union_of(types : Array(Type)) : Type
+    TypeUnification.union_of(@program, TypeMerge.compact_types(@program, types))
+  end
+
   def virtual_of(type : Type) : Type
     TypeQueries.virtual_type(type)
   end

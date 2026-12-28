@@ -37,7 +37,7 @@ EXE = ".exe" if os.name == "nt" else ""
 # more, which leaves room for an ordinary change and not for the proof's heavier library.
 BOUNDS = {
     "linux-x86_64": (479, 373, 258),
-    "darwin-arm64": (482, 286, 237),
+    "darwin-arm64": (482, 286, 220),
     "windows-x86_64": (480, 239, 193),
 }
 

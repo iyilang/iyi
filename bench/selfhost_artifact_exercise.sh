@@ -228,7 +228,7 @@ kinds_alone() {
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/kinds" -o "$WORK/second" app/kinds.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/handed" -o "$WORK/first" app/hands.iyi) >"$WORK/refused" 2>&1 || return 1
-  grep -q "\`told\` calls the def above it and asks a macro for \`@type\`, and a call through a class above it reaches it for \`App::Hands::Saucer\`" "$WORK/refused"
+  grep -q "\`told\` calls the def above it and asks a macro for \`@type\`, and a call through a class above it reaches it for \`Saucer\`" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
 (cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"

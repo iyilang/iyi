@@ -1,18 +1,5 @@
 module app/hands
 
-class Dish
-  def told : String
-    "a dish"
-  end
-end
+import app/hand::{tell}
 
-class Plate < Dish
-  def told : String
-    super + " for " + {{ @type.name.stringify }}
-  end
-end
-
-class Saucer < Plate
-end
-
-[Plate.new, Saucer.new].each { |plate| puts plate.told }
+tell

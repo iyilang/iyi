@@ -1,0 +1,20 @@
+module app/hand
+
+pub class Dish
+  def told : String
+    "a dish"
+  end
+end
+
+pub class Plate < Dish
+  def told : String
+    super + " for " + {{ @type.name.stringify }}
+  end
+end
+
+pub class Saucer < Plate
+end
+
+pub def tell : Nil
+  [Plate.new, Saucer.new].each { |plate| puts plate.told }
+end

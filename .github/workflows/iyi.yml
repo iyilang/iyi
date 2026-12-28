@@ -3142,7 +3142,13 @@ jobs:
     # in the queue for a runner. The `plan` job's darwin_runner output is
     # that choice, and the steps that differ are the static LLVM's two
     # (bench/ci_darwin_llvm.sh says how).
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}
+    # This job and darwin-heap22 print times that are read beside the last
+    # run's (bench/gc_race.py, bench/heap_local_cost.sh), so of several Macs
+    # of different speed they keep to one: the runners that carry the label
+    # the repository variable DARWIN_CLOCK_LABEL names. Without the variable
+    # any of the Macs takes them. No other darwin job needs it: what they
+    # judge is a ratio of one run, or counted work (bench/lib/work.py).
+    runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && needs.plan.outputs.darwin_runner != '"macos-15"' && fromJSON(format('["self-hosted","macOS","ARM64","{0}"]', vars.DARWIN_CLOCK_LABEL)) || fromJSON(needs.plan.outputs.darwin_runner) }}
     # A runner builds for its own major version, which on macos-15 is 15.0:
     # the tarball's `iyi` would refuse every Mac on 14, where 0.19.1's,
     # built on macos-14, says `minos` 14.0. 14.4 is iyi's floor, the
@@ -3672,8 +3678,9 @@ jobs:
   darwin-heap22:
     needs: plan
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-heap22') }}
-    # The debug runner chosen by plan.
-    runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}
+    # The debug runner chosen by plan, and of the Macs the one whose times
+    # are compared (the darwin job's comment says why).
+    runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && needs.plan.outputs.darwin_debug_runner != '"macos-15"' && fromJSON(format('["self-hosted","macOS","ARM64","{0}"]', vars.DARWIN_CLOCK_LABEL)) || fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
     timeout-minutes: 105

@@ -657,12 +657,19 @@ check("the debug runner adds only its opt-in to the release runner's protections
       bool(release_runner and debug_runner and condition in release_runner.group(1)
            and debug_runner.group(1) == expected_debug))
 for job in ("stale-darwin", "stale-darwin-gates", "stale-darwin-fresh",
-            "darwin-std-siblings", "darwin-std", "darwin-heap22"):
+            "darwin-std-siblings", "darwin-std"):
     check(f"{job} uses the debug runner",
           "runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}" in actual_jobs[job]["text"])
-for job in ("darwin-build", "darwin", "selfhost-darwin"):
+for job in ("darwin-build", "selfhost-darwin"):
     check(f"{job} uses the release runner",
           "runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}" in actual_jobs[job]["text"])
+# The two jobs whose printed times are compared from run to run keep to the Mac DARWIN_CLOCK_LABEL names. The label is only
+# ever added to a self-hosted choice: a fork's job must stay on GitHub's runner.
+for job, output in (("darwin", "darwin_runner"), ("darwin-heap22", "darwin_debug_runner")):
+    check(f"{job} uses its runner, on the Mac of the clock label where one is named",
+          "runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && needs.plan.outputs.%s != '\"macos-15\"' && "
+          "fromJSON(format('[\"self-hosted\",\"macOS\",\"ARM64\",\"{0}\"]', vars.DARWIN_CLOCK_LABEL)) || "
+          "fromJSON(needs.plan.outputs.%s) }}" % (output, output) in actual_jobs[job]["text"])
 result_lines = actual_jobs["result"]["text"].splitlines()
 command_lines = []
 for line in result_lines[result_lines.index("        run: |") + 1:]:

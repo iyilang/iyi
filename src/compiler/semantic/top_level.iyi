@@ -3833,6 +3833,8 @@ pub class Const < NamedType
   property typing : Bool = false
   # The type a read in there was given, which the value has to have in the end (MainVisitor#written_const_type).
   property early_type : Type? = nil
+  # Whether what typed it read a type a recursion around it had not settled: the next read types it again.
+  property provisional : Bool = false
   # Whether it is among the program's typed_const_initializers.
   property initializer_typed : Bool = false
   # iyi: the `@[SafeReach("...")]` or `@[UnsafeReach("...")]` on the constant (hosted Const#iyi_safe_reach,

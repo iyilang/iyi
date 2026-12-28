@@ -244,10 +244,16 @@ pub struct MlDsa44
     end
     c = Array(Int64).new(256, 0_i64)
     i = 256 - TAU
+    buf = s.read(128)
+    bp = 0
     while i < 256
       loop do
-        b = s.read(1)
-        j = b[0].to_i32
+        if bp >= 128
+          buf = s.read(128)
+          bp = 0
+        end
+        j = buf[bp].to_i32
+        bp = bp + 1
         if j <= i
           c[i] = c[j]
           c[j] = (signs & 1_i64) == 1_i64 ? -1_i64 : 1_i64
@@ -273,11 +279,15 @@ pub struct MlDsa44
         coeffs = Array(Int64).new(256, 0_i64)
         n = 0
         while n < 256
-          b = s.read(3)
-          v = b[0].to_i64 | (b[1].to_i64 << 8) | ((b[2].to_i64 & 127_i64) << 16)
-          if v < Q
-            coeffs[n] = v
-            n = n + 1
+          buf = s.read(504)
+          bi = 0
+          while bi < 504 && n < 256
+            v = buf[bi].to_i64 | (buf[bi + 1].to_i64 << 8) | ((buf[bi + 2].to_i64 & 127_i64) << 16)
+            if v < Q
+              coeffs[n] = v
+              n = n + 1
+            end
+            bi = bi + 3
           end
         end
         row.push(coeffs)
@@ -628,18 +638,23 @@ pub struct MlDsa44
     c = Array(Int64).new(256, 0_i64)
     n = 0
     while n < 256
-      b = s.read(1)[0].to_i32
-      j0 = b % 16
-      if j0 < 15
-        c[n] = 2_i64 - (j0 % 5).to_i64
-        n = n + 1
-      end
-      if n < 256
-        j1 = b // 16
-        if j1 < 15
-          c[n] = 2_i64 - (j1 % 5).to_i64
+      buf = s.read(136)
+      bi = 0
+      while bi < 136 && n < 256
+        b = buf[bi].to_i32
+        j0 = b % 16
+        if j0 < 15
+          c[n] = 2_i64 - (j0 % 5).to_i64
           n = n + 1
         end
+        if n < 256
+          j1 = b // 16
+          if j1 < 15
+            c[n] = 2_i64 - (j1 % 5).to_i64
+            n = n + 1
+          end
+        end
+        bi = bi + 1
       end
     end
     c

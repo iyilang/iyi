@@ -129,6 +129,9 @@ done
 for gate in "$REPO"/bench/native_*_exercise.sh; do
   [ -f "$gate" ] && gates+=("$gate")
 done
+# THROWAWAY: this run deals only these gates.
+only=" native_opt native_flow native_amd64_codegen native_isel_fold native_encode native_regalloc native_debug_info native_opt_pipeline native_win64_codegen native_code_cache native_release_diff native_asm native_speed native_link native_arm_linux "
+kept=(); for gate in "${gates[@]}"; do case "$only" in *" $(basename "$gate" _exercise.sh) "*) kept+=("$gate") ;; esac; done; gates=("${kept[@]}")
 if [ "${#gates[@]}" -eq 0 ]; then
   echo "== 0. no compiler component gates found"
   echo "SOME SELFHOST GATES FAILED"

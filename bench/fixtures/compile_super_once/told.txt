@@ -5,6 +5,11 @@ dish+Main::Cup/Main::Cup
 dish~Main::Mug
 dish~Main::Jar
 dish+Main::Tin
+dish+Main::Tray^
+dish+Main::Board^
+dish+Main::Board^
+dish+Main::Board^
+dish+Main::Board^
 dish+Main::Saucer
 dish+Main::Cup/Main::Cup
 dish~Main::Jar

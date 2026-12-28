@@ -8119,6 +8119,11 @@ mutate_compiler_source "super in a def copied for a class below goes on from tha
   '    owner : Type? = @program.written_owner(current)' \
   '    owner : Type? = @program.def_owner(current)' \
   -- check_port_fn super_once_port
+mutate_compiler_source "a def that hands on to one that asks for @type is typed for the hierarchy" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      return true if inherits_macro_def?(type, written.name)' \
+  '      nil' \
+  -- check_port_fn super_once_port
 mutate_compiler_source "a def that expands without end is typed inside itself again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if nest > 15 || (nest > 0 && endless.defs.includes?(written_id))' \
@@ -9352,9 +9357,9 @@ mutate_compiler_source "TypeNode#[] of a named tuple reads its entry" \
   -- check_port_fn macro_named_tuple_index_port
 mutate_compiler_source "TypeNode#[] of a named tuple finds the entry by its name" \
   "$REPO/src/compiler/macros/methods.iyi" \
-  '            next unless entry[0, separator.as(Int32)] == key.as(String)
+  '            return tuple_member(tn, i) if held == key
 ' \
-  '            next unless entry[0, separator.as(Int32)] != key.as(String)
+  '            return tuple_member(tn, i) if held != key
 ' \
   -- check_port_fn macro_named_tuple_index_port
 mutate_compiler_source "a macro reads the metaclass of a union" \

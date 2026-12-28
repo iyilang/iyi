@@ -56,6 +56,20 @@ end
 class Tin < Box(Int32)
 end
 
+# No macro code of its own: what `super` answers is still each object's.
+class Tray < Plate
+  def told : String
+    super + "^"
+  end
+end
+
+class Board < Tray
+end
+
+def carried(tray : Tray) : String
+  tray.told
+end
+
 def told(dish : Dish) : String
   dish.told
 end
@@ -65,4 +79,5 @@ def kind(dish : Dish.class) : String
 end
 
 puts told(Plate.new), told(Saucer.new), told(Bowl.new), told(Cup.new), told(Mug.new), told(Jar.new), told(Tin.new)
+puts carried(Tray.new), carried(Board.new), [Board.new, Tray.new][0].told, told(Board.new), Board.new.told
 puts Saucer.new.told, Cup.new.told, Jar.new.told, Tin.new.told, kind(Saucer), Saucer.kind

@@ -4482,7 +4482,7 @@ for fixture in "${FIXTURES[@]}"; do
         continue
       fi
       # The floor's DLLs (src/compiler/native/link/pe_imports.iyi), and no other.
-      outside="$(printf '%s\n' "$needed" | awk 'NF { n = tolower($1); if (n != "kernel32.dll" && n != "ucrtbase.dll" && n != "advapi32.dll" && n != "crypt32.dll" && n != "ws2_32.dll") print n }')"
+      outside="$(printf '%s\n' "$needed" | awk 'NF { n = tolower($1); if (n != "kernel32.dll" && n != "ucrtbase.dll" && n != "advapi32.dll" && n != "crypt32.dll" && n != "ws2_32.dll" && n != "iphlpapi.dll") print n }')"
       if [ -n "$outside" ]; then
         echo "  FAIL: $base imports a DLL outside the floor: $outside"
         status=1

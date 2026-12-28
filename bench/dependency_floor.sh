@@ -691,6 +691,11 @@ link_allowed() {
     # around them. `std/system_roots` is their only caller (SPEC.md
     # III.10's inventory says so); Linux's are a file.
     '@[Link("crypt32")]') ;;
+    # An echo request: a raw socket takes an administrator on Windows, and
+    # iphlpapi's `IcmpSendEcho2` is what `ping.exe` asks instead. It ships
+    # with every Windows, and `std/icmp` is its only caller (SPEC.md
+    # III.10's inventory says so).
+    '@[Link("iphlpapi")]') ;;
     '@[Link(framework: "Security")]') ;;
     '@[Link(framework: "CoreFoundation")]') ;;
     # On wasm32-unknown-unknown these are the host calls in III.12.1, not

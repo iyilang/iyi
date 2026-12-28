@@ -154,6 +154,8 @@ def run_case(index, who, inst, case, options):
         # The other toolchain's library, a directory the port has no program for.
         text = re.sub(re.escape("<INST>/bin/../share/iyi/crystal").replace("/", r"[/\\]") + "(:|;|, )", "", text)
         text = re.sub(r"iyi-(run|test|check|doctor)-[\w.-]+", r"iyi-\1-X", text)
+        # A program `iyi run` keeps for the next run; macOS tells a trace's lines by the program's name.
+        text = re.sub(r"\bran-[0-9a-f]{16}-[^\s/\\]+", "iyi-run-X", text)
         text = re.sub(r"\d+(\.\d+)?(ms|s)\b", "Ns", text)
         text = re.sub(r"\d\d:\d\d:\d\d\.\d+", "TIME", text)
         text = re.sub(r'(\\?"seconds\\?"):[\d.]+', r"\1:N", text)

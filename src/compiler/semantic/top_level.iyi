@@ -4453,6 +4453,8 @@ pub abstract class TypeHook
   # The virtual type of a type, as the hosted `Type#virtual_type` (an explicit instance variable
   # is typed by it: hosted declare_instance_var).
   abstract def virtual_of(type : Type) : Type
+  # The union of the types as they are, classes of one hierarchy side by side.
+  abstract def union_of(types : Array(Type)) : Type
   # The refusal hosted's lookup(Union) gives a member that cannot be stored (type_lookup.cr: `can't use X in unions yet`),
   # nil when it can be.
   abstract def union_member_refusal(type : Type) : String?
@@ -4759,7 +4761,8 @@ pub class MacroTypeLinks
     node = TypeNode.new(union.to_s)
     facts = add(union, union.macro_name_facts, scope)
     node.facts = facts
-    members = union.union_types
+    # A written `Shape?` holds the class, not its hierarchy.
+    members = union.union_types.map(&.devirtualize)
     if members.size == 2 && members[1].nil_type?
       other = members[0]
       if generic = other.is_a?(GenericClassType) ? other : other.generic_base
@@ -8368,12 +8371,32 @@ pub class SemanticProgram < NonGenericModuleType
     found.full_name
   end
 
+  # The type *written* names to a macro: a union keeps the classes it is written with, also those of one hierarchy.
+  private def written_macro_type?(written : ASTNode, scope : ModuleType) : Type?
+    hook = @merge_hook
+    return lookup_type_node?(written, scope) unless hook && written.is_a?(Union)
+    members = [] of Type
+    written.types.each do |type|
+      member = lookup_type_node?(type, scope)
+      return nil if member.nil?
+      members << member.devirtualize
+    end
+    hook.union_of(members)
+  end
+
+  # The type *written* is as another type's argument; nil while the program makes no instances.
+  private def written_argument_type?(written : ASTNode, scope : ModuleType) : Type?
+    return nil if @merge_hook.nil?
+    found = lookup_type_node?(written, scope)
+    found ? found.devirtualize : nil
+  end
+
   # The paths a macro reads, looked up from *scope* (hosted MacroInterpreter#resolve?, interpreter.cr:555-568): a
   # constant reads as its value and a type as its TypeNode, so `{% if A::Inn %}` is true for a declared type.
   def macro_path_lookup(scope : ModuleType) : Proc(Path, ASTNode?)
     ->(path : Path) : ASTNode? do
       if written = path.written_type
-        found = lookup_type_node?(written, scope)
+        found = path.written_argument ? written_argument_type?(written, scope) : written_macro_type?(written, scope)
         return nil if found.nil?
         return found.is_a?(UnionType) ? MacroTypeLinks.written_union(found.as(UnionType), scope) : MacroTypeLinks.node(found, scope)
       end

@@ -763,6 +763,14 @@
   (self-hosted compiler).** In `class A(T)`, `def self.name; tag; end` with
   `macro tag` beside it was "undefined local variable or method 'tag' for
   A(Int32).class".
+- **`parse_type("T?")` in macro code of a generic type reads what `T` is
+  (self-hosted compiler).** In `Box(Int32)`, `parse_type("T?").resolve` was
+  `(T | Nil)`, so a comparison with `Int32?` was false and an `{% if %}` took
+  the other branch; so were `T | String` and `Array(T?)`. `parse_type("Shape?")`
+  now lists `Shape`, not `Shape+`, among its `union_types`.
+- **`@type.ancestors` names what a generic module includes (self-hosted
+  compiler).** With `include Sorted(Int32)` in a class and `include Plain` in
+  `Sorted(T)`, `Plain` was missing.
 - **`super` in a def of a module a class extends goes on to the next one
   (self-hosted compiler).** With `extend Base` and `extend Loud`, `super` in
   `Loud`'s `who` was refused as "not ported", and in a module that extends

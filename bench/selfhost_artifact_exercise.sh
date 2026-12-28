@@ -231,6 +231,13 @@ kinds_alone() {
   grep -q "\`told\` calls the def above it and asks a macro for \`@type\`, and a call through a class above it reaches it for \`Saucer\`" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
+# needs_alone TOOL: a module of a package gets no artifact, and is asked nothing one would need.
+needs_alone() {
+  rm -rf "$WORK/needed"
+  (cd "$WORK/whole/needs" && "$1" build --emit-iyimod "$WORK/needed" -o "$WORK/first" main.iyi) || return 1
+  [ "$("$WORK/first")" = "laid with 2 plates" ] && [ "$(cd "$WORK/needed" && find . -name '*.iyimod')" = ./table.iyimod ]
+}
+if needs_alone "$PORT"; then echo "  and a package's module is asked nothing an artifact would need"; else fail "a build that writes artifacts and imports a package"; fi
 (cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"
 # shares_alone TOOL: `@[Share]` in an artifact is what the producer found of the types it knew. The program that adds none to
 # them builds; one that adds an includer that counts, and one whose `impl` writes a field, are refused.
@@ -342,6 +349,11 @@ keeps_alone() {
 kinds_again() {
   mutant || return 2
   kinds_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# needs_again: a package's modules, which get no artifact.
+needs_again() {
+  mutant || return 2
+  needs_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # marks_again: the variables of a trait in a type that takes it.
 marks_again() {
@@ -487,6 +499,13 @@ prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/c
   '    if finder.found || item.calls_super? || item.calls_previous_def?' \
   '    if finder.found' \
   -- kinds_again
+prove "a package's def is asked for the types a reader would need" "$SOURCE/artifact/collect.iyi" \
+  '    unless @packaged || item.visibility == Visibility::Private' '    unless item.visibility == Visibility::Private' \
+  -- needs_again
+prove "a package's def that goes on to super is refused" "$SOURCE/artifact/collect.iyi" \
+  '    check_copy(container, item) if held && !@packaged && @program.inherited_copy?(item)' \
+  '    check_copy(container, item) if held && @program.inherited_copy?(item)' \
+  -- needs_again
 prove "macro code read for what is Share knows no local but the parameters" "$SOURCE/semantic/share.iyi" \
   '    @locals << target.as(Var).name if target.is_a?(Var)' \
   '    nil' \

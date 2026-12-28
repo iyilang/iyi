@@ -1,0 +1,26 @@
+module kit
+
+# A package's module gets no artifact, so nothing an artifact would need is asked of it: neither what this block is, nor that a
+# class below writes a def that goes on to `super` and asks for `@type`.
+pub abstract class Handler
+  abstract def received(data : String, &) : Nil
+end
+
+pub class Dish
+  def told : String
+    "a dish"
+  end
+end
+
+pub class Plate < Dish
+  def told : String
+    super + " for " + {{ @type.name.stringify }}
+  end
+end
+
+pub class Saucer < Plate
+end
+
+pub def plates : Int32
+  [Plate.new, Saucer.new].map { |plate| plate.told }.size
+end

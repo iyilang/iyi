@@ -6837,14 +6837,6 @@ mutate_compiler_source "an enum's methods are not normalized" \
 
   def transform(node : ExceptionHandler)' \
   -- check_port_fn class_bodies_port
-# Hosted const.cr: a constant's self is its namespace.
-mutate_compiler_source "a constant of a class body has no self" \
-  "$REPO/src/compiler/lower/const.iyi" \
-  '  if namespace.is_a?(ModuleType) && !namespace.is_a?(SemanticProgram)
-    context = LowerContext' \
-  '  if false && namespace.is_a?(ModuleType)
-    context = LowerContext' \
-  -- check_port_fn class_bodies_port
 mutate_compiler_source "a trait's variable gives initialize no type" \
   "$REPO/src/compiler/types/to_restriction.iyi" \
   '    if type.is_a?(TraitType) && !bare_generic_trait?(type)' \

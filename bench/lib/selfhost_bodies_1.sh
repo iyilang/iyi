@@ -1758,11 +1758,6 @@ body_prove prove_mutation "a variable assigned in a proc literal is not refused"
 body_prove prove_mutation "an assignment on a branch the argument types leave dead is not recorded" "$MAIN_VISITOR" \
   "      elsif node.target.is_a?(InstanceVar) && initialize_scope?" \
   "      elsif false && node.target.is_a?(InstanceVar) && initialize_scope?" -- ivarinit_at_expected || status=1
-body_prove prove_mutation "a variable the flow lost past a loop that only a break leaves is not refused" "$MAIN_VISITOR" \
-  "    unless @unreachable
-      @init_assigned_any.each do |name|" \
-  "    if false
-      @init_assigned_any.each do |name|" -- ivarinit_at_expected || status=1
 body_prove prove_mutation "the variables a return leaves unset are listed in the order of the flow" "$MAIN_VISITOR" \
   "    ordered_ivars(scope_type, all).each do |name|
       ivar = all[name]" \

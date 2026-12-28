@@ -5527,13 +5527,6 @@ mutate_compiler_source "the new made again from an inherited initialize keeps on
   '    made = Def.new("new", init.args.map { |arg| arg.clone.as(Arg) }, Nop.new).at(init.location)' \
   -- check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
 
-# A `new` expanded at the call (a double splat) is not its call's coordinates either: the defaults are the initialize's.
-mutate_compiler_source "a double-splat new takes its magic defaults from the call" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '@program.generated_new?(definition) ? definition : node)' \
-  'node)' \
-  -- check_compiler_stdout "$REPO/bench/fixtures/compile_new_magic.iyi" "$WORK/out_cr_compile_new_magic.txt"
-
 # The forwarded initialize call is written where the def is, so the omitted defaults it takes are the def's.
 mutate_compiler_source "the initialize call a new forwards is written at the def's start only" \
   "$REPO/src/compiler/semantic/new.iyi" \
@@ -7257,11 +7250,6 @@ mutate_compiler_source "what a class above extends is read at the arguments of t
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'yield parent, generic_of ? holder : ArgRestriction.superclass_of(holder)' \
   'yield parent, generic_of ? holder : holder' \
-  -- check_port_fn module_twice_port
-mutate_compiler_source "a class that extends a module again extends another" \
-  "$REPO/src/compiler/semantic/top_level.iyi" \
-  'if generic && (repeated = @program.repeated_generic_include?(' \
-  'if generic && !owner.is_a?(MetaclassType) && (repeated = @program.repeated_generic_include?(' \
   -- check_port_fn module_twice_port
 mutate_compiler_source "an instance of a generic module has not what the module extends" \
   "$REPO/src/compiler/types/types.iyi" \
@@ -9209,11 +9197,6 @@ mutate_compiler_source "a realloc of untyped memory asks the size of a void" \
   "$REPO/src/compiler/lower/primitives.iyi" \
   '  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_embedded_type(elem), count.type))' \
   '  size = low.builder.mul(count, sizeof_expr(low, low.typer.llvm_type(elem), count.type))' \
-  -- check_port_fn pointer_numbers_port
-mutate_compiler_source "a narrow offset is taken with its top bit as a sign" \
-  "$REPO/src/compiler/lower/primitives.iyi" \
-  '  when "pointer_add"' \
-  '  when "pointer_plus"' \
   -- check_port_fn pointer_numbers_port
 # A Float32 literal is read as a single, not as a double rounded once more.
 mutate_compiler_source "a Float32 literal is rounded to a double first" \

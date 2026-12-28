@@ -366,6 +366,9 @@ fixture_check simplify remainder_zero_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
+# Memory filled by a pointer that moves on, as the allocator clears it, is filled 32 bytes a turn first.
+fixture_check idiom fill_moving changed
+fixture_check idiom fill_moving_keep keep
 # Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
 for name in copy_bytes copy_bytes_words copy_known copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done

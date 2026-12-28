@@ -14,6 +14,7 @@ import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/analysis::{DefUse, KeptTables}
 import compiler/ir/opt/bytes::{words_from_bytes}
+import compiler/ir/opt/fills::{widen_fills}
 
 # Loop idioms: a loop that copies or fills elements one index at a time is a call of memcpy or memset.
 #
@@ -570,6 +571,7 @@ pub def run_idiom(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
   chosen = choose_by_bits(fn)
   chosen = true if words_from_bytes(mod, fn)
+  chosen = true if widen_fills(mod, fn)
   copies_made(mod, fn) || chosen
 end
 

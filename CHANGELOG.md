@@ -831,6 +831,10 @@
   import brought it and in what is in it; in the whole program where a file
   with no `module` header imports it. There it goes before a def of the
   module, also in the module's own defs, as in the old compiler.
+- **A constant does not take the place of a type parameter of its name
+  (self-hosted compiler).** With `U = 9` in a program, `["a"].map { ... }`
+  ended in "expected argument #1 to 'Array(9)#<<' to be 9": the list of a def
+  with `forall U` was made of the constant. `T = 5` broke `g.spawn` so.
 - **`super` in a def of a module a class extends goes on to the next one
   (self-hosted compiler).** With `extend Base` and `extend Loud`, `super` in
   `Loud`'s `who` was refused as "not ported", and in a module that extends

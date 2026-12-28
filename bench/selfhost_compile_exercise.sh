@@ -1102,6 +1102,10 @@ macro_bound_names_port() {
 macro_import_scope_port() {
   prelude_port macro_import_scope "$REPO/bench/fixtures/compile_macro_import_scope" main.iyi
 }
+# A type parameter of the name of a constant.
+constant_and_parameter_port() {
+  prelude_port constant_and_parameter "$REPO/bench/fixtures/compile_constant_and_parameter" main.iyi
+}
 # `super` in a def of a module a class extends. Hosted prints a type parameter for an argument, so the port is held to what the
 # program says.
 extended_super_port() {
@@ -3453,6 +3457,15 @@ if prelude_shipped macro_import_scope "$REPO/bench/fixtures/compile_macro_import
   echo "  compile_macro_import_scope: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_import_scope.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_import_scope diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped constant_and_parameter "$REPO/bench/fixtures/compile_constant_and_parameter" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_constant_and_parameter.txt")" = "$(printf '["s1"]\n["a1"]\n["1", "2"]\nString Int32\nHash(Int8, Array(Int8))\n6\nArray(Char) Float64\n7 5\n3\nStaticArray(Int8, 4) Int32')" ] \
+   && constant_and_parameter_port; then
+  echo "  compile_constant_and_parameter: identical stdout ($(tr -d '\r' < "$WORK/out_cr_constant_and_parameter.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_constant_and_parameter diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7313,6 +7326,11 @@ mutate_compiler_source "an instance of a generic sees the macros an import broug
   'generic_type.as(ModuleType).lookup_call_macro?(node, imports: false)' \
   'generic_type.as(ModuleType).lookup_call_macro?(node)' \
   -- check_port_fn macro_import_scope_port
+mutate_compiler_source "a constant of a type parameter name goes before what it is bound to" \
+  "$REPO/src/compiler/semantic/type_nodes.iyi" \
+  '    known ||= bound_name?(visitor, arg, visitor.child_type(arg))' \
+  '    nil' \
+  -- check_port_fn constant_and_parameter_port
 mutate_compiler_source "what a generic class below extends does not answer for its class object" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'if actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)' \

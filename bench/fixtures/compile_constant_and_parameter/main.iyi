@@ -1,0 +1,58 @@
+# A type parameter of a def is what the call binds it to, whatever constant of its name the program, a class or a module it includes
+# has.
+import std/static_array
+
+U   = 9
+N   = 3
+ROW = 4
+
+class Pair(A, B)
+  def told : String
+    "#{A} #{B}"
+  end
+end
+
+def listed(& : Int32 -> U) : Array(U) forall U
+  list = [] of U
+  list << yield(1)
+  list
+end
+
+def paired(a : U, b : ROW) : String forall U, ROW
+  Pair(U, ROW).new.told
+end
+
+def keyed(a : U) : String forall U
+  held = {} of U => Array(U)
+  held[a] = Array(U).new
+  held.class.to_s
+end
+
+def sized(a : StaticArray(E, N)) : Int32 forall E, N
+  StaticArray(E, N).new.size
+end
+
+module Limits
+  U = 7
+end
+
+class Holder
+  include Limits
+
+  ROW = 5
+
+  def told(a : U, b : ROW) : String forall U, ROW
+    Pair(Array(U), ROW).new.told
+  end
+
+  def limit : String
+    "#{StaticArray(Int8, U).new.size} #{StaticArray(Int8, ROW).new.size}"
+  end
+end
+
+puts listed { |i| "s#{i}" }
+puts({"a" => 1}.map { |k, v| "#{k}#{v}" })
+puts [1, 2].map { |i| i.to_s }
+puts paired("s", 1), keyed(1_i8), sized(StaticArray(Int8, 6).new)
+puts Holder.new.told('c', 2.5), Holder.new.limit
+puts StaticArray(Int8, N).new.size, Pair(StaticArray(Int8, ROW), Int32).new.told

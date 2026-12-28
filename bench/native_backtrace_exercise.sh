@@ -230,6 +230,10 @@ prove_mutation 'the save of rbp waits for a later block' "$REPO/src/compiler/nat
   '    next if reg == at_entry # rbp-saved-at-entry' '    nil # rbp-saved-at-entry' -- check_rows_mutant || status=1
 prove_mutation 'a call row is written at the end of the call' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
   'rows << {start.to_i32, inst.loc} if inst.loc != -1' 'rows << {enc.here.to_i32, inst.loc} if inst.loc != -1' -- check_mutant || status=1
+prove_mutation 'the lines stay where they were behind the jumps made short' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
+  '    rows.each_with_index { |row, i| rows[i] = {enc.moved(row[0].to_i64).to_i32, row[1]} } # short-jump-rows' '    nil # short-jump-rows' -- check_mutant || status=1
+prove_mutation 'the unwind rows stay where they were behind the jumps made short' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
+  '    events.each_with_index { |event, i| events[i] = FrameEvent.new(enc.moved(event.offset.to_i64).to_i32, event.op, event.reg, event.value) } # short-jump-events' '    nil # short-jump-events' -- check_rows_mutant || status=1
 else
 # macOS arm64 (T20Batch): the same two halves of the compiler's own, for its selector and encoder, and the three things that
 # make its frames the hosted ones: a naked body's row (a fiber's root frame is named by it), and __iyi_main's and the

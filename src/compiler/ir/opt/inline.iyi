@@ -19,6 +19,8 @@ pub class InlineBudget
   # The copies of callees over the usual size, made for calls inside loops: they have a share of their own, so that they do
   # not take the room of the small ones.
   property large_used : Int32
+  # The instructions of the functions whose every call has a copy in its place: nothing calls them any more, and deadfn takes them out.
+  getter gone : Int32
   # The round of run_inline in progress. A recursive callee is copied only in round 0.
   property round : Int32
 
@@ -31,6 +33,8 @@ pub class InlineBudget
     @large_used = 0
     @limit = total + total // 2
     @round = 0
+    @gone = 0
+    @calls = Hash(Function, Int32).new
     @eligible = Hash(Function, Int32).new
     @costs = Hash(Function, Int32).new
     @decided = Hash(Function, Array(Bool)).new
@@ -69,6 +73,23 @@ pub class InlineBudget
       settled = settled + 4 if decides && call.args[k + 1].is_a?(Inst) && call.args[k + 1].as(Inst).op == Op::ConstInt # inline-settled-argument
     end
     settled
+  end
+
+  # Notes a copy of the callee in the place of a call: its own calls are made once more by it.
+  def copied(callee : Function, graph : CallGraph) : Nil
+    left = (@calls[callee]? || graph.call_sites(callee)) - 1
+    @calls[callee] = left
+    last = left == 0 && callee.linkage == Linkage::Internal
+    @gone = @gone + instruction_count(callee) if last # budget-gone
+    return if last
+    callee.blocks.each do |block|
+      block.insts.each do |inst|
+        next unless inst.op == Op::Call && !inst.args.empty? && inst.args[0].is_a?(Function)
+        other = inst.args[0].as(Function)
+        @calls[other] = (@calls[other]? || graph.call_sites(other)) + 1
+      end
+    end
+    nil
   end
 
   def invalidate(fn : Function) : Nil
@@ -215,6 +236,8 @@ def inline_cost(fn : Function) : Int32
           # Free in the cost model.
         elsif inst.op == Op::Intrinsic && inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
           # A branch hint has no machine cost.
+        elsif inst.op == Op::Gep || inst.op == Op::SExt || inst.op == Op::ZExt || inst.op == Op::Trunc || inst.op == Op::ExtractValue
+          # Taken into the instruction that reads it.
         elsif inst.op == Op::BitCast && inst.type.pointer? && !inst.args.empty? && inst.args[0].type.pointer?
           # A pointer-to-pointer cast has no machine cost.
         else
@@ -417,12 +440,14 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   # the body's instruction count, plus a result phi for non-void calls.
   growth = instruction_count(callee) + (call.type.void? ? 0 : 1)
   return false if instruction_count(fn) + growth > 3000
+  # Less than the call it replaces is no growth, wherever the budget stands: the functions looked at last are those that call the others.
+  return true if cost < 10 # inline-as-the-call
   if !match_helper && cost > 64 && !only_site
     return false if budget.large_used + growth > budget.limit // 6
     budget.large_used = budget.large_used + growth
     return true
   end
-  return false if budget.used - budget.large_used + growth > budget.limit
+  return false if budget.used - budget.large_used - budget.gone + growth > budget.limit
   true
 end
 
@@ -584,6 +609,7 @@ pub def run_inline(mod : Module, fn : Function, graph : CallGraph, budget : Inli
       next if !moved && cold[home] && !source_mandated?(callee, site)
       next unless call_allowed?(fn, block, home, loops, site, callee, graph, budget)
       budget.used = budget.used + inline_one(mod, fn, block, position, site, callee)
+      budget.copied(callee, graph)
       block = fn.blocks[-1]
       position = 0
       moved = true

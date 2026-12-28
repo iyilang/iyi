@@ -429,6 +429,10 @@ unroll_fixture_check inline guards inline
 # The budget is the module's size after each function settles: two callers take the callee and the next two are
 # refused. A second run starts from a larger module and a larger budget, so this checks the golden and determinism.
 unroll_fixture_check inline budget_settled_across_callers inline
+# What a function whose every call has its copy took is room for others, and a callee cheaper than its call needs none; the
+# steps of an address and the casts of a number cost nothing.
+unroll_fixture_check inline budget_gone inline
+unroll_fixture_check inline free_steps inline
 # A call inside a loop takes a callee up to the loop limit, which two calls outside one do not.
 unroll_fixture_check inline loop_site_midsize inline
 # The same with the call two blocks away from the back-edge.
@@ -881,13 +885,19 @@ def check(name, required_work, caller_work):
     path = os.path.join(work, name + '.ir')
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(header)
-        f.write('define internal i64 @required(i64 %x) [alwaysinline] {\nentry:\n')
+        f.write('define external i64 @required(i64 %x) [alwaysinline] {\nentry:\n')
         value = '%x'
         for i in range(required_work):
             f.write('  %%r%d = add i64 %s, 1\n' % (i, value))
             value = '%%r%d' % i
         f.write('  ret i64 %s\n}\n' % value)
-        f.write('define internal i64 @ordinary(i64 %x) {\nentry:\n  ret i64 %x\n}\n')
+        # As dear as a call: what is cheaper than one is always copied.
+        f.write('define internal i64 @ordinary(i64 %x) {\nentry:\n')
+        value = '%x'
+        for i in range(10):
+            f.write('  %%o%d = mul i64 %s, 3\n' % (i, value))
+            value = '%%o%d' % i
+        f.write('  ret i64 %s\n}\n' % value)
         f.write('define external i64 @caller(i64 %x) {\nentry:\n')
         f.write('  %forced = call i64 (i64) @required(i64 %x)\n')
         f.write('  %kept = call i64 (i64) @ordinary(i64 %forced)\n')
@@ -2387,6 +2397,21 @@ prove_mutation 'IL2: the loop limit is the limit of every callee' src/compiler/i
   '(loops.include?(block, home))' \
   -- mutation_check IL2 inline loop_site_large_keep || fail 'IL2 was not caught'
 mutation_result IL2
+prove_mutation 'IB1: a function whose every call has its copy still takes room' src/compiler/ir/opt/inline.iyi \
+  '    @gone = @gone + instruction_count(callee) if last # budget-gone' \
+  '    nil # budget-gone' \
+  -- mutation_check IB1 inline budget_gone || fail 'IB1 was not caught'
+mutation_result IB1
+prove_mutation 'IB2: a callee that costs less than its call waits for room' src/compiler/ir/opt/inline.iyi \
+  '  return true if cost < 10 # inline-as-the-call' \
+  '  nil # inline-as-the-call' \
+  -- mutation_check IB2 inline budget_gone || fail 'IB2 was not caught'
+mutation_result IB2
+prove_mutation 'IB3: a step of an address costs what a sum does' src/compiler/ir/opt/inline.iyi \
+  'elsif inst.op == Op::Gep || inst.op == Op::SExt || inst.op == Op::ZExt || inst.op == Op::Trunc || inst.op == Op::ExtractValue' \
+  'elsif inst.op == Op::ExtractValue' \
+  -- mutation_check IB3 inline free_steps || fail 'IB3 was not caught'
+mutation_result IB3
 prove_mutation 'IL3: the copies of larger callees have the whole budget' src/compiler/ir/opt/inline.iyi \
   '    return false if budget.large_used + growth > budget.limit // 6' \
   '    return false if budget.large_used + growth > budget.limit' \

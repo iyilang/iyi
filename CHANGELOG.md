@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **`--release` programs run faster where they walk fields and short loops, in the
+  self-hosted compiler.** A field nothing has written since it was read is not
+  read again, a loop of a few known turns is written out turn by turn, a `case`
+  over scattered numbers finds its branch in a table, and small methods are
+  copied into more of their callers. SHA3 takes half the time it did, and
+  pulling values out of JSON three quarters.
 - **A local that no path has set yet can be read in the body of a class or a
   module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
   (or a branch the types rule out), then `puts x.inspect` was refused with

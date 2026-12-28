@@ -1,0 +1,1 @@
+^(what a macro's text assigns is a local of the program's|a closure assigns a local of its own for one first assigned in dead code)$

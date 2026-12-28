@@ -15331,8 +15331,8 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # The integer operand rule (SPEC.md, "0.1.0", item 3): in an iyi file, a typed right operand of an arithmetic or bitwise
-  # operator is of the left's type or of one whose every value the left's holds, and the answer is of the left's; two others
-  # are refused with the conversion named. A literal (or a tree of them) takes the other operand's type, a literal right of
+  # operator is of the left's type or of one whose every value the left's holds, or, for `+`, `-` and `*`, of any other that is
+  # no wider, and the answer is of the left's; two others are refused with the conversion named. A literal (or a tree of them) takes the other operand's type, a literal right of
   # a union only has to fit each member, a literal left of a union takes its one integer type. Shifts and comparisons are
   # not checked. Hosted (call.cr iyi_check_integer_operands) refuses the smaller right operand too. False after a refusal.
   def integer_operands_agree(node : Call) : Bool
@@ -15365,12 +15365,24 @@ pub class MainVisitor < TypeNodeHost
     if lit = obj_literal
       return adopt_integer_type(node, lit, arg_type)
     end
-    return true if integer_holds?(obj_type, arg_type)
+    return true if integer_operand_fits?(node.name, obj_type, arg_type)
     message = mixed_integer_message(node, obj, obj_type, arg, arg_type)
     if ErrorTelling.on? && (edit = integer_edit(node, obj, obj_type, arg, arg_type))
       message = ErrorSites.at_place(node.name_location, message, node.name.size, nil, edit)
     end
     refuse(node, message)
+  end
+
+  # Whether the operator *name* takes *right* beside *left* with nothing converted. A sum, a difference and a product have one
+  # value whatever the signs of their operands, and it is the answer or the panic of an overflow; the other operators would
+  # read the bits of an operand as another number, or answer one of a sign the left's type has not.
+  def integer_operand_fits?(name : String, left : Type, right : Type) : Bool
+    case name
+    when "+", "-", "*"
+      NumericAutocast.integer_bits(right) <= NumericAutocast.integer_bits(left)
+    else
+      integer_holds?(left, right)
+    end
   end
 
   # Whether every value of the integer type *held* is one of *type*.
@@ -15762,7 +15774,17 @@ pub class MainVisitor < TypeNodeHost
         message += ways.empty? ? "; drop the suffix: `#{dropped}`" : ", or drop the suffix: `#{dropped}`"
       end
     end
-    message + "\n\nThe answer has the type of the left side, and #{left.full_name} does not hold every value of #{right.full_name} (SPEC.md, \"0.1.0\", item 3)"
+    message + "\n\nThe answer has the type of the left side, and #{left.full_name} #{integer_misfit(node.name)} #{right.full_name} (SPEC.md, \"0.1.0\", item 3)"
+  end
+
+  # Why the left side's type does not take the right one's (integer_operand_fits?).
+  def integer_misfit(name : String) : String
+    case name
+    when "+", "-", "*"
+      "is narrower than"
+    else
+      "does not hold every value of"
+    end
   end
 
   # Hosted Call#iyi_converted: a suffixed literal, or a tree of literals, is converted by its suffix (`9_i32`,
@@ -15834,9 +15856,9 @@ pub class MainVisitor < TypeNodeHost
                           "iyi does not choose between them (SPEC.md, \"0.1.0\", item 3)")
     end
     return true if lefts.empty?
-    return true unless lefts.any? { |left| rights.any? { |right| !integer_holds?(left, right) } }
+    return true unless lefts.any? { |left| rights.any? { |right| !integer_operand_fits?(node.name, left, right) } }
     refuse(node, "`#{obj_type.to_s} #{node.name} #{arg_type.to_s}`: integer operands of different types; narrow the union to one integer type first, then convert one where they differ\n\n" \
-                 "The answer has the type of the left side, which has to hold every value of the right one, and a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)")
+                 "The answer has the type of the left side, which #{integer_misfit(node.name)} the right one on one path: a union reaches each of its members' methods (SPEC.md, \"0.1.0\", item 3)")
   end
 
   def integer_members(type : Type) : Array(Type)

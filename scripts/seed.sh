@@ -10,7 +10,8 @@
 # IYI_SEED_ARCHIVE  the archive as a file on this machine, for a build without a
 #                   network; it is checked like a fetched one
 #
-# Needs curl, tar (unzip or bsdtar on Windows) and sha256sum or shasum.
+# Needs curl, tar (on Windows unzip or the tar.exe Windows has) and sha256sum or
+# shasum.
 set -eu
 
 die() { printf 'seed.sh: %s\n' "$*" >&2; exit 1; }
@@ -53,7 +54,14 @@ if [ ! -x "$there/bin/iyi$exe" ]; then
   [ "$actual" = "$expected" ] || die "$asset is not the archive seed.lock names: expected $expected, got $actual. Nothing was unpacked"
   mkdir "$tmp/iyi"
   case "$asset" in
-    *.zip) unzip -q "$tmp/$asset" -d "$tmp/iyi" || die "cannot unpack $asset" ;;
+    *.zip)
+      if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$tmp/$asset" -d "$tmp/iyi" || die "cannot unpack $asset"
+      else
+        # Git's shell may come without unzip, and its tar reads no zip. Windows' own does.
+        "$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe" -xf "$(cygpath -m "$tmp/$asset")" -C "$(cygpath -m "$tmp/iyi")" || die "cannot unpack $asset"
+      fi
+      ;;
     *) tar -xzof "$tmp/$asset" -C "$tmp/iyi" || die "cannot unpack $asset" ;;
   esac
   # Another build of this checkout may have been first.

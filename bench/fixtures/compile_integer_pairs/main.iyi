@@ -1,6 +1,7 @@
 # Every pair of two integer types over the edges of both: what each operator answers, one hash a pair. The checked ones are asked
 # where the wrapping ones say the answer fits; overflow.iyi asks where it does not. A pair of which the left type does not hold
-# the right one compares alone. The hashes are 0.22.0's.
+# the right one has a sum, a difference and a product where the right one is no wider, and compares alone where it is. The
+# hashes are 0.22.0's.
 import std/int
 
 def mixed(hash : UInt64, text : String) : UInt64
@@ -24,6 +25,23 @@ macro compared(left, right)
   {{left.upcase.id}}.each do |a|
     {{right.upcase.id}}.each do |b|
       hash = mixed(hash, "#{a < b} #{a <= b} #{a > b} #{a >= b} #{a == b} #{a != b}")
+    end
+  end
+  puts "{{left.id}} {{right.id}} #{hash}"
+end
+
+# `*` is asked where both are small or one is 0 or 1: a division across signs, which would tell, is refused.
+macro summed(left, right)
+  hash = 14695981039346656037_u64
+  {{left.upcase.id}}.each do |a|
+    {{right.upcase.id}}.each do |b|
+      same = b.unsafe_to_{{left.downcase.gsub(/uint/, "u").gsub(/int/, "i").id}}
+      sum = a &+ same
+      rest = a &- same
+      hash = mixed(hash, "#{a < b} #{a <= b} #{a > b} #{a >= b} #{a == b} #{a != b}")
+      hash = mixed(hash, "+#{a + b}") if b < 0 ? sum < a : sum >= a
+      hash = mixed(hash, "-#{a - b}") if b < 0 ? rest > a : rest <= a
+      hash = mixed(hash, "*#{a * b}") if a == 0 || b == 0 || b == 1 || a == 1 && b > 0 && b <= 7 || a == 7 && b == 7
     end
   end
   puts "{{left.id}} {{right.id}} #{hash}"
@@ -53,7 +71,7 @@ compared("Int8", "Int16")
 compared("Int8", "Int32")
 compared("Int8", "Int64")
 compared("Int8", "Int128")
-compared("Int8", "UInt8")
+summed("Int8", "UInt8")
 compared("Int8", "UInt16")
 compared("Int8", "UInt32")
 compared("Int8", "UInt64")
@@ -63,7 +81,7 @@ compared("Int16", "Int32")
 compared("Int16", "Int64")
 compared("Int16", "Int128")
 computed("Int16", "UInt8")
-compared("Int16", "UInt16")
+summed("Int16", "UInt16")
 compared("Int16", "UInt32")
 compared("Int16", "UInt64")
 compared("Int16", "UInt128")
@@ -73,7 +91,7 @@ compared("Int32", "Int64")
 compared("Int32", "Int128")
 computed("Int32", "UInt8")
 computed("Int32", "UInt16")
-compared("Int32", "UInt32")
+summed("Int32", "UInt32")
 compared("Int32", "UInt64")
 compared("Int32", "UInt128")
 computed("Int64", "Int8")
@@ -83,7 +101,7 @@ compared("Int64", "Int128")
 computed("Int64", "UInt8")
 computed("Int64", "UInt16")
 computed("Int64", "UInt32")
-compared("Int64", "UInt64")
+summed("Int64", "UInt64")
 compared("Int64", "UInt128")
 computed("Int128", "Int8")
 computed("Int128", "Int16")
@@ -93,8 +111,8 @@ computed("Int128", "UInt8")
 computed("Int128", "UInt16")
 computed("Int128", "UInt32")
 computed("Int128", "UInt64")
-compared("Int128", "UInt128")
-compared("UInt8", "Int8")
+summed("Int128", "UInt128")
+summed("UInt8", "Int8")
 compared("UInt8", "Int16")
 compared("UInt8", "Int32")
 compared("UInt8", "Int64")
@@ -103,8 +121,8 @@ compared("UInt8", "UInt16")
 compared("UInt8", "UInt32")
 compared("UInt8", "UInt64")
 compared("UInt8", "UInt128")
-compared("UInt16", "Int8")
-compared("UInt16", "Int16")
+summed("UInt16", "Int8")
+summed("UInt16", "Int16")
 compared("UInt16", "Int32")
 compared("UInt16", "Int64")
 compared("UInt16", "Int128")
@@ -112,29 +130,29 @@ computed("UInt16", "UInt8")
 compared("UInt16", "UInt32")
 compared("UInt16", "UInt64")
 compared("UInt16", "UInt128")
-compared("UInt32", "Int8")
-compared("UInt32", "Int16")
-compared("UInt32", "Int32")
+summed("UInt32", "Int8")
+summed("UInt32", "Int16")
+summed("UInt32", "Int32")
 compared("UInt32", "Int64")
 compared("UInt32", "Int128")
 computed("UInt32", "UInt8")
 computed("UInt32", "UInt16")
 compared("UInt32", "UInt64")
 compared("UInt32", "UInt128")
-compared("UInt64", "Int8")
-compared("UInt64", "Int16")
-compared("UInt64", "Int32")
-compared("UInt64", "Int64")
+summed("UInt64", "Int8")
+summed("UInt64", "Int16")
+summed("UInt64", "Int32")
+summed("UInt64", "Int64")
 compared("UInt64", "Int128")
 computed("UInt64", "UInt8")
 computed("UInt64", "UInt16")
 computed("UInt64", "UInt32")
 compared("UInt64", "UInt128")
-compared("UInt128", "Int8")
-compared("UInt128", "Int16")
-compared("UInt128", "Int32")
-compared("UInt128", "Int64")
-compared("UInt128", "Int128")
+summed("UInt128", "Int8")
+summed("UInt128", "Int16")
+summed("UInt128", "Int32")
+summed("UInt128", "Int64")
+summed("UInt128", "Int128")
 computed("UInt128", "UInt8")
 computed("UInt128", "UInt16")
 computed("UInt128", "UInt32")

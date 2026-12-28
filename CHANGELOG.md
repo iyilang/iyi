@@ -2885,8 +2885,11 @@
   `60 * 60` alone stays an `Int32`. Of two typed operands, a suffixed literal
   included (`9_i64 * rounds`), the left's type is the answer's as before where
   it holds every value of the right's: `Int64 + Int32`, `Int32 | UInt8`,
-  `Int64 * UInt32`. Any other pair (`Int32 + Int64`, `UInt32 + Int32`, `Int32 +
-  UInt32`) is a compile error that names both conversions, a suffixed literal's
+  `Int64 * UInt32`. For `+`, `-` and `*` a right side no wider than the left is
+  enough, whatever the signs (`UInt64 * Int32`, `count += delta`): the answer is
+  exact or the program stops with "arithmetic overflow". Any other pair (`Int32 +
+  Int64`, `Int32 + UInt64`, `UInt32 | Int32`, `UInt64 // Int8`) is a compile
+  error that names both conversions, a suffixed literal's
   as another suffix (`9_i64 * big` for `9_i32 * big`), a tree's by suffixing its
   literals (`2_i64 ** 40 * x`), and `iyi fix` writes one: the left operand in
   the wider type, or, for `total += n`, the right one in the variable's. A tree

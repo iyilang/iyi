@@ -1,0 +1,5 @@
+module other
+
+pub macro render(x)
+  puts "other macro {{ x }}"
+end

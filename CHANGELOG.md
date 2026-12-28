@@ -824,6 +824,13 @@
 - **`@type.ancestors` names what a generic module includes (self-hosted
   compiler).** With `include Sorted(Int32)` in a class and `include Plain` in
   `Sorted(T)`, `Plain` was missing.
+- **A macro one module imports answers calls there, not in every module
+  (self-hosted compiler).** With `import web::*` in one module, a call of
+  `render` in any other ran the macro of `web` in place of the `def render`
+  that module has or imports. A macro is seen in the type or module whose
+  import brought it and in what is in it; in the whole program where a file
+  with no `module` header imports it. There it goes before a def of the
+  module, also in the module's own defs, as in the old compiler.
 - **`super` in a def of a module a class extends goes on to the next one
   (self-hosted compiler).** With `extend Base` and `extend Loud`, `super` in
   `Loud`'s `who` was refused as "not ported", and in a module that extends

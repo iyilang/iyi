@@ -1145,13 +1145,13 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The first mutant looks in the base type's metaclass and accepts scopemacro_virtual_metaclass_in_def; the second
 # finds no top-level macro and refuses the control sem_expr_virtual_metaclass_top_macro, which hosted types.
 prove_mutation "a virtual metaclass scope finds its base type's macros" "$SEM_MAIN" \
-  "        a_macro = @program.lookup_call_macro?(node)" \
+  "        a_macro = @program.lookup_call_macro?(node, imports: false)" \
   "        a_macro = lookup_type.as(VirtualMetaclassType).instance_type.base_type.as(ModuleType).metaclass.as(ModuleType).lookup_call_macro?(node)" \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a virtual metaclass scope finds no top-level macro" "$SEM_MAIN" \
-  "        a_macro = @program.lookup_call_macro?(node)" \
+  "        a_macro = @program.lookup_call_macro?(node, imports: false)" \
   "        a_macro = nil" \
   -- check_scope_macro_errors_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

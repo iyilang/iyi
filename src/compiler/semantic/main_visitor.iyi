@@ -4212,14 +4212,15 @@ pub class MainVisitor < TypeNodeHost
       lookup_type = @scope || @current_type
       # Hosted Call#in_macro_target (call.cr:1215-1239): a virtual scope is looked up as its base type. A virtual
       # metaclass has no macros and no parents of its own (types.cr:641-667), so only the top-level macros answer it.
+      imports = !lookup_type.is_a?(VirtualType)
       lookup_type = lookup_type.as(VirtualType).base_type if lookup_type.is_a?(VirtualType)
       if lookup_type.is_a?(VirtualMetaclassType)
-        a_macro = @program.lookup_call_macro?(node)
+        a_macro = @program.lookup_call_macro?(node, imports: false)
       elsif lookup_type.is_a?(ModuleType)
-        a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node, in_body: @scope.nil?)
+        a_macro = lookup_type.as(ModuleType).lookup_call_macro?(node, in_body: @scope.nil?, imports: imports)
       elsif lookup_type.is_a?(GenericInstanceType) && lookup_type.as(GenericInstanceType).generic_type.is_a?(ModuleType)
         # A generic's macros are written on the generic type, which its instance's defs are typed under.
-        a_macro = lookup_type.as(GenericInstanceType).generic_type.as(ModuleType).lookup_call_macro?(node)
+        a_macro = lookup_type.as(GenericInstanceType).generic_type.as(ModuleType).lookup_call_macro?(node, imports: false)
       end
       # Hosted in_macro_target (call.cr:1665-1669) asks a with ... yield's scope first, and that alone (its own macros and its
       # ancestors', not the program's): a macro it answers is the call's, and a def of the name there (DefInMacroLookup) ends

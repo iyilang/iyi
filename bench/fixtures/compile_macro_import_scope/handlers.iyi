@@ -1,0 +1,7 @@
+module handlers
+
+import web::*
+
+pub def handle : Nil
+  render 1
+end

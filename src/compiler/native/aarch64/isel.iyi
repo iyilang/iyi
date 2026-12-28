@@ -136,6 +136,7 @@ class Isel
     @leaves = [] of Array(Int32)
     @index = FunctionInts.new(own)
     @uses = FunctionInts.new(own)
+    @zero_loaded = FunctionInts.new(own)
     @mem_uses = FunctionInts.new(own)
     @held = HeldAddresses.new(@fn, own)
     @unindexed = FunctionMap(Bool).new(own)
@@ -827,6 +828,10 @@ class Isel
           plan_mul_add(i, block)
         elsif i.op == Op::Select
           plan_select(i, block)
+        elsif i.op == Op::ZExt
+          plan_zero_load(i)
+        elsif i.op == Op::Intrinsic
+          plan_sum_load(i)
         end
       end
       block = block + 1
@@ -881,6 +886,8 @@ class Isel
     a = first.aux.as(MemAux)
     b = second.aux.as(MemAux)
     return false if a.volatile || b.volatile || a.ordering != Ordering::NotAtomic || b.ordering != Ordering::NotAtomic
+    # A pair of words is loaded sign-extended, so a load planned zero-extended stays its own.
+    return false if @zero_loaded.has_key?(first) || @zero_loaded.has_key?(second)
     ta = first.op == Op::Load ? first.type : first.args[0].type
     tb = second.op == Op::Load ? second.type : second.args[0].type
     return false unless (ta.int? || ta.pointer? || ta.float?) && (tb.int? || tb.pointer? || tb.float?)
@@ -1541,13 +1548,37 @@ class Isel
         end
         m.size = mem_bits(lt)
         m.fp = lt.float? || lt.vector?
-        m.signed = lt.int? && lt.bits > 1
+        m.signed = lt.int? && lt.bits > 1 && !@zero_loaded.has_key?(i)
         m.defs << vop(d)
         emit(m)
         regs << d
       end
     end
     bind_result(i, regs)
+  end
+
+  # A byte or half-word loaded for a zero extension alone is loaded zero-extended (`ldrb`, `ldrh`), and is that extension:
+  # `to_unsafe[i].to_i32` was `ldrsb`, `ubfx` and `sxtw`.
+  def plan_zero_load(widening : Inst) : Nil
+    value = widening.args[0]
+    return unless value.is_a?(Inst) && widening.type.int? && widening.type.bits <= 64
+    load = value.as(Inst)
+    return unless load.op == Op::Load && load.type.int? && (load.type.bits == 8 || load.type.bits == 16)
+    return if widening.type.bits <= load.type.bits || acquire_on_load?(load.aux.as(MemAux).ordering) || (@uses[value]? || 0) != 1
+    @zero_loaded[value] = 1
+  end
+
+  # An i32 loaded only for a checked add or subtract is loaded zero-extended (`ldr w`): the 32-bit `adds` and `subs` read
+  # the low half alone. Apple's M5 forwards the last store of the word to a `ldr w` at once, but not to a `ldrsw`, so
+  # `@size = @size + 1` in an append waited on the store of the call before it.
+  def plan_sum_load(sum : Inst) : Nil
+    id = sum.aux.as(IntrinsicAux).id
+    return unless id == IntrinsicId::SAddOverflow || id == IntrinsicId::SSubOverflow
+    value = sum.args[0]
+    return unless value.is_a?(Inst) && value.type.int? && value.type.bits == 32
+    load = value.as(Inst)
+    return if load.op != Op::Load || acquire_on_load?(load.aux.as(MemAux).ordering) || (@uses[value]? || 0) != 1
+    @zero_loaded[value] = 1
   end
 
   def lower_store(i : Inst) : Nil
@@ -1705,12 +1736,29 @@ class Isel
     emit(m)
     if t.bits == 64 || t.bits == 32
       cond = signed ? cond_vs : (sub ? cond_cc : cond_cs)
-      return {t.bits == 32 && needs_value ? canon(raw, t) : raw, cond}
+      return {t.bits == 32 && needs_value && !stored_word_only?(i) ? canon(raw, t) : raw, cond}
     end
     norm = signed ? canon(raw, t) : zext(raw, t)
     result = signed ? norm : (needs_value ? canon(raw, t) : raw)
     compare(raw, norm)
     {result, cond_ne}
+  end
+
+  # Whether only the low half of an i32 checked add or subtract's value is read: every use of it is a 32-bit store. `str w`
+  # takes the `adds` result itself, and the store of a sign extension of it is not forwarded at once on Apple's M5.
+  def stored_word_only?(sum : Inst) : Bool
+    users = @users[sum]?
+    return false unless users
+    users.each do |user|
+      return false unless user.op == Op::ExtractValue
+      next if user.aux_int != 0_i64
+      uses = @users[user]?
+      return false unless uses
+      uses.each do |u|
+        return false unless u.op == Op::Store && u.args[0] == user && u.args[1] != user # stored-word-uses
+      end
+    end
+    true
   end
 
   # Return the shift of a positive power-of-two constant, excluding one.
@@ -2491,8 +2539,11 @@ class Isel
     end
     if op == Op::Trunc
       bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || canonical_already?(i.args[0], t) ? src : canon(src, t)]) # trunc-keeps
+    elsif op == Op::ZExt && @zero_loaded.has_key?(i.args[0])
+      bind_result(i, [src])
     elsif op == Op::ZExt
-      bind_result(i, [canon(zext(src, src_type), t)])
+      # Zero-extended into a wider type, the value is already that type's canonical form.
+      bind_result(i, [t.int? && src_type.int? && t.bits > src_type.bits ? zext(src, src_type) : canon(zext(src, src_type), t)])
     elsif op == Op::SExt
       bind_result(i, [canon(sext64(src, src_type), t)])
     elsif op == Op::PtrToInt
@@ -2825,7 +2876,7 @@ class Isel
       compare(raw, norm)
     end
     if leaf = @overflow_value[i]?
-      bind_result(leaf, [flags32 ? canon(value, t) : value])
+      bind_result(leaf, [flags32 && !stored_word_only?(i) ? canon(value, t) : value])
     end
     cond
   end
@@ -4071,7 +4122,7 @@ class Isel
     if signed && bits == 32
       # A signed i32 add or subtract: the 32-bit flag-setting op sets V on 32-bit overflow.
       flags = binop32(sub ? MOp::Subs : MOp::Adds, a, b)
-      bind_result(i, [canon(flags, t), set_flag(cond_vs)])
+      bind_result(i, [stored_word_only?(i) ? flags : canon(flags, t), set_flag(cond_vs)])
       return
     end
     raw = binop(sub ? MOp::Sub : MOp::Add, a, b)

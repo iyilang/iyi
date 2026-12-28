@@ -187,6 +187,12 @@ struct UInt64
   # by a constant, a multiply; a radix in a register is a hardware division.
   def __iyi_digits(radix : UInt64, negative : Bool) : String
     return "0" if self == 0_u64
+    bytesize = __iyi_length(radix, negative)
+    String.new(bytesize) { |buffer| __iyi_write(buffer, bytesize, radix, negative) }
+  end
+
+  # :nodoc:
+  def __iyi_length(radix : UInt64, negative : Bool) : Int32
     bytesize = negative ? 2 : 1
     bound = radix
     most = 18446744073709551615_u64.unsafe_div(radix)
@@ -195,18 +201,21 @@ struct UInt64
       break if bound > most
       bound = bound &* radix
     end
+    bytesize
+  end
 
-    String.new(bytesize) do |buffer|
-      buffer[0] = 45_u8 if negative
-      at = bytesize - 1
-      rest = self
-      while rest > 0_u64
-        quotient = radix == 10_u64 ? rest.unsafe_div(10_u64) : rest.unsafe_div(radix)
-        d = (rest &- quotient &* radix).unsafe_to_u8
-        buffer[at] = d &+ (d < 10_u8 ? 48_u8 : 87_u8)
-        at = at &- 1
-        rest = quotient
-      end
+  # :nodoc:
+  def __iyi_write(buffer : Pointer(UInt8), bytesize : Int32, radix : UInt64, negative : Bool) : Nil
+    buffer[0] = 45_u8 if negative
+    at = bytesize - 1
+    rest = self
+    while true
+      quotient = radix == 10_u64 ? rest.unsafe_div(10_u64) : rest.unsafe_div(radix)
+      d = (rest &- quotient &* radix).unsafe_to_u8
+      buffer[at] = d &+ (d < 10_u8 ? 48_u8 : 87_u8)
+      at = at &- 1
+      rest = quotient
+      break if rest == 0_u64
     end
   end
 end

@@ -1599,7 +1599,7 @@ prove_mutation 'UN3: every turn begins as the first' src/compiler/ir/opt/unroll.
   -- mutation_check UN3 unroll few || fail 'UN3 was not caught'
 mutation_result UN3
 prove_mutation 'UN4: a loop is written out whatever it comes to' src/compiler/ir/opt/unroll.iyi \
-  '      next if size_of(header, entry, blocks) * (turns + 1) > SIZE_MOST # unroll-size' \
+  '      next if size_of(header, latch, entry, blocks) * (turns + 1) > SIZE_MOST # unroll-size' \
   '      # unroll-size' \
   -- mutation_check UN4 unroll few_keep || fail 'UN4 was not caught'
 mutation_result UN4
@@ -1608,6 +1608,16 @@ prove_mutation 'UN5: a call is made in every copy' src/compiler/ir/opt/unroll.iy
   '      inst.op == Op::Alloca' \
   -- mutation_check UN5 unroll few_keep || fail 'UN5 was not caught'
 mutation_result UN5
+prove_mutation 'UN6: a loop with two ways back is none' src/compiler/ir/opt/unroll.iyi \
+  '      return false if goes_round?(b) || !copyable?(@cfg.block(b)) # unroll-inner' \
+  '      return false if latch_of(b) >= 0 || !copyable?(@cfg.block(b)) # unroll-inner' \
+  -- mutation_check UN6 unroll few_keep || fail 'UN6 was not caught'
+mutation_result UN6
+prove_mutation 'UN7: a sum that begins with a number is one' src/compiler/ir/opt/unroll.iyi \
+  '      going_on = counters.select { |phi| known.has_key?(incoming(phi, latch)) || !int_value(incoming(phi, latch)).nil? } # unroll-counters' \
+  '      going_on = counters # unroll-counters' \
+  -- mutation_check UN7 unroll few_keep || fail 'UN7 was not caught'
+mutation_result UN7
 prove_mutation 'RE1: a call leaves what was read' src/compiler/ir/opt/reload.iyi \
   '    writes_memory?(inst) || opaque?(inst) ? 2 : 0 # reload-calls' \
   '    0 # reload-calls' \

@@ -57,7 +57,7 @@ class Unroll
       turns = turns_of(header, latch, entry)
       next if turns < 0
       blocks = @cfg.rpo.select { |b| @inside[b] }
-      next if size_of(header, entry, blocks) * (turns + 1) > SIZE_MOST # unroll-size
+      next if size_of(header, latch, entry, blocks) * (turns + 1) > SIZE_MOST # unroll-size
       next unless read_outside
       write(header, latch, entry, blocks, turns)
       return true
@@ -96,11 +96,17 @@ class Unroll
     until work.empty?
       b = work.pop
       next if @inside[b]
-      return false if latch_of(b) >= 0 || !copyable?(@cfg.block(b))
+      return false if goes_round?(b) || !copyable?(@cfg.block(b)) # unroll-inner
       @inside[b] = true
       @cfg.preds(b).each { |pred| work << pred if @cfg.reachable?(pred) }
     end
     true
+  end
+
+  # Whether a way goes back to a block of the body: a loop of any kind, one with two ways back or with no head too.
+  def goes_round?(b : Int32) : Bool
+    @cfg.preds(b).each { |pred| return true if @cfg.reachable?(pred) && @cfg.rpo_number(pred) >= @cfg.rpo_number(b) }
+    false
   end
 
   def copyable?(block : Block) : Bool
@@ -208,27 +214,34 @@ class Unroll
     -1
   end
 
-  # The instructions a turn comes to when what is made of the counter alone is a number.
-  def size_of(header : Int32, entry : Int32, blocks : Array(Int32)) : Int32
-    known = Hash(Value, Bool).new
-    size = 0
-    blocks.each do |b|
-      @cfg.block(b).insts.each do |inst|
-        case inst.op
-        when Op::Phi
-          known[inst] = true if b == header && int_value(incoming(inst, entry))
-        when Op::Br, Op::Gep, Op::BitCast
-          # Nothing, or a part of what reads it.
-        else
-          if inst.args.all? { |arg| known.has_key?(arg) || !int_value(arg).nil? } && inst.op != Op::Switch && (inst.op == Op::CondBr || inst.type.int? || inst.op == Op::Intrinsic)
-            known[inst] = true
-          elsif inst.op == Op::CondBr || !(inst.op == Op::SExt || inst.op == Op::ZExt || inst.op == Op::ExtractValue)
-            size = size + 1
+  # The instructions a turn comes to when what is made of the counters alone is a number. A counter begins with a number and goes on to
+  # one: a sum that only begins with one is none.
+  def size_of(header : Int32, latch : Int32, entry : Int32, blocks : Array(Int32)) : Int32
+    phis = @cfg.block(header).insts.take_while { |inst| inst.op == Op::Phi }
+    counters = phis.select { |phi| !int_value(incoming(phi, entry)).nil? }
+    while true
+      known = Hash(Value, Bool).new
+      counters.each { |phi| known[phi] = true }
+      size = 0
+      blocks.each do |b|
+        @cfg.block(b).insts.each do |inst|
+          case inst.op
+          when Op::Phi, Op::Br, Op::Gep, Op::BitCast
+            # Nothing, or a part of what reads it.
+          else
+            if inst.args.all? { |arg| known.has_key?(arg) || !int_value(arg).nil? } && inst.op != Op::Switch && (inst.op == Op::CondBr || inst.type.int? || inst.op == Op::Intrinsic)
+              known[inst] = true
+            elsif inst.op == Op::CondBr || !(inst.op == Op::SExt || inst.op == Op::ZExt || inst.op == Op::ExtractValue)
+              size = size + 1
+            end
           end
         end
       end
+      going_on = counters.select { |phi| known.has_key?(incoming(phi, latch)) || !int_value(incoming(phi, latch)).nil? } # unroll-counters
+      return size if going_on.size == counters.size
+      counters = going_on
     end
-    size
+    0
   end
 
   # Gives every value of the loop that is read behind it a slot. The phis at the loop's ways out take each turn's own. False when one of

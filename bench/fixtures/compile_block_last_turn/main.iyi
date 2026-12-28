@@ -49,6 +49,18 @@ def skip(xs : Array(Int32))
   end
 end
 
+# What a `next` leaves is not what the end of the block does.
+def early(xs : Array(Int32))
+  held = nil
+  xs.map do |x|
+    was = held
+    held = x.to_s
+    next was if x > 1
+    held = nil
+    was
+  end
+end
+
 def leave(xs : Array(Int32))
   held = nil
   r = xs.map do |x|
@@ -91,6 +103,7 @@ puts typeof(pairs(xs)), pairs(xs).inspect, pairs(["a", "b"]).inspect
 puts typeof(runs([1, 1, 2])), runs([1, 1, 2]).inspect
 puts typeof(mixed([1, 2, 3, 4])), mixed([1, 2, 3, 4]).inspect
 puts typeof(skip([1, 3])), skip([1, 3]).inspect
+puts typeof(early([2, 1, 3])), early([2, 1, 3]).inspect
 puts typeof(leave(xs)), leave(xs).inspect, leave([1]).inspect
 puts typeof(inner(xs)), inner(xs).inspect
 puts typeof(sums(xs)), sums(xs).inspect

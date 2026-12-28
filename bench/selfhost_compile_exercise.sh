@@ -2055,7 +2055,9 @@ named_overloads_port() {
   prelude_port named_overloads "$REPO/bench/fixtures/compile_named_overloads" main.iyi
 }
 generic_class_union_port() {
-  prelude_port generic_class_union "$REPO/bench/fixtures/compile_generic_class_union" main.iyi
+  local dir="$REPO/bench/fixtures/compile_generic_class_union"
+  prelude_port generic_class_union "$dir" main.iyi && refusal_shipped generic_class_told "$dir" refused.iyi prelude &&
+    refusal_port generic_class_told "$dir" refused.iyi prelude
 }
 # A class variable written `[] of Alias` or `{} of K => Alias` is typed by the aliases' types.
 classvar_alias_literal_port() {
@@ -8260,8 +8262,8 @@ mutate_compiler_source "a generic class's field values are read with the names o
   -- check_port_fn generic_field_values_port
 mutate_compiler_source "a block that only leaves answers nothing its def takes" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)' \
-  'expected.is_a?(VoidType) || block_type.subtype_of?(expected)' \
+  'leaves = bt.is_a?(NoReturnType) && !FreeBindings.unbound?(out_node, free_names, bound)' \
+  'leaves = false' \
   -- check_port_fn block_leaves_port
 mutate_compiler_source "a closure in a block typed ahead of its call keeps the types it had there" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

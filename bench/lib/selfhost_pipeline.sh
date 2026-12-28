@@ -7760,7 +7760,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_raw.as(Type))' \
     '  filtered = TypeIntersect.common_descendent(low.analysed.program, obj_type, to_type)' \
     -- mutation_with_line "$REPO/src/compiler/lower/lower.iyi" \
-    '    result_t = to_raw.as(Type) if found.as(Type).full_name != res_t.as(Type).full_name' '' \
+    '    result_t = to_raw.as(Type) if !TypeIndirection.one_form?(found.as(Type), res_t.as(Type))' '' \
     prelude_mutation pipeline_generic_match || status=1
   # `o.as?(GB)` is a nilable GB laid out and identified as GB's including union: the id numbers that union before
   # Class; as a nilable reference union it numbers nothing, and laid out as GB itself it is an i1.

@@ -11899,8 +11899,9 @@ pub class MainVisitor < TypeNodeHost
     KeyText.number(key, key_owner.name_number(@program).to_u64)
     key << '('
     # The `super` of a def taken for one type of a union is the one the def has for that type alone: it may have been looked up
-    # before a class between was given a copy (copy_macro_def_arms), and a second instance would find the copy.
-    given = origin.calls_super?
+    # before a class between was given a copy (copy_macro_def_arms), and a second instance would find the copy. A copy's `self` names
+    # the class the call was on in the call that made it, and its own class in every later one.
+    given = origin.calls_super? || @program.inherited_copy?(origin)
     i = 0
     while i < call_node.args.size
       at = child_type(call_node.args[i])

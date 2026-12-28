@@ -1266,6 +1266,10 @@ kept_and_yielded_own_port() {
 kept_block_class_port() {
   prelude_port kept_block_class "$REPO/bench/fixtures/compile_kept_block_class" main.iyi
 }
+# A copied def is typed for what each call gives it.
+struct_family_port() {
+  prelude_port struct_family "$REPO/bench/fixtures/compile_struct_family" main.iyi
+}
 # The arm of a def that goes on to `super`, for one type of a union.
 super_union_port() {
   prelude_port super_union "$REPO/bench/fixtures/compile_super_union" main.iyi
@@ -3956,6 +3960,13 @@ if kept_and_yielded_own_port; then
   echo "  compile_kept_and_yielded, jumps and closures: the language's answers ($(grep -c "" "$WORK/out_iyi_kept_and_yielded_own.txt") lines)"
 else
   echo "  FAIL: compile_kept_and_yielded, jumps and closures, diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped struct_family "$REPO/bench/fixtures/compile_struct_family" main.iyi && struct_family_port; then
+  echo "  compile_struct_family: identical stdout ($(grep -c "" "$WORK/out_cr_struct_family.txt") lines)"
+else
+  echo "  FAIL: compile_struct_family diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7945,6 +7956,11 @@ mutate_compiler_source "a def that keeps a block shares its body with the one th
   '                block_body = block_body.clone if parted' \
   '' \
   -- check_port_fn kept_and_yielded_own_port
+mutate_compiler_source "a copied def is keyed by what the call holds, not by what it is given" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    given = origin.calls_super? || @program.inherited_copy?(origin)' \
+  '    given = origin.calls_super?' \
+  -- check_port_fn struct_family_port
 mutate_compiler_source "a super's def has an instance of its own for a union" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    given = origin.calls_super?' \

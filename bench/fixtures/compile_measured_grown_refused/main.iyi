@@ -1,3 +1,5 @@
+@[Unsafe("a buffer of raw bytes")]
+
 # The size read as a type argument is of a type that holds a module's value, and a larger type that includes the module is made
 # after it.
 module Any

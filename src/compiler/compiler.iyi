@@ -285,6 +285,7 @@ pub class Compiler
     while !@refusal.nil? && !@config.keep_going && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
       break if @typed_through
       first = @refusal
+      asked = @config.probe_phase ? ClosuredHints.asked : ""
       # Another run does not take back a type that grows without end.
       break if first && (ClosuredHints.endless?(first) || @probe_errors.any? { |said| ClosuredHints.endless?(said) })
       retyped = first == RETYPED
@@ -328,6 +329,7 @@ pub class Compiler
         break
       end
       ClosuredHints.certain = false
+      puts "typed again: #{asked}" if @config.probe_phase
       @refusal = nil
       @error_text = nil
       @error_frames = [] of ErrorFrame
@@ -463,6 +465,7 @@ pub class Compiler
   def closured_retry?(typed : TypedProgram) : Bool
     return false if @config.keep_going || @closured_runs >= CLOSURED_RUNS
     ClosuredHints.find_widened_pointers
+    typed.visitor.settle_addressed
     return true if ClosuredHints.found_new?
     return false unless ClosuredHints.closures?
     facts = ClosureFacts.new(typed.visitor)

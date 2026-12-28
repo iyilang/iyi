@@ -709,6 +709,26 @@ class BranchWrites < DeclaredWrites
   end
 end
 
+# Whether each read and each write of one local of a typed def has the type of the hierarchy of the *classes* the local is given.
+class AddressedReads < Visitor
+  getter? settled : Bool = true
+
+  def initialize(@visitor : MainVisitor, @name : String, @classes : Array(String))
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false unless @settled
+    if expanded = @visitor.expansions[node]? || (node.is_a?(Call) ? node.expanded : nil)
+      expanded.accept(self)
+      return false
+    end
+    if node.is_a?(Var) && node.name == @name && (type = @visitor.type_of?(node))
+      @settled = @visitor.of_classes?(type, @classes)
+    end
+    true
+  end
+end
+
 # The locals a condition writes whichever way it goes: not the ones behind an `&&`, an `||` or in one branch alone.
 class CertainWrites < Visitor
   getter names : Set(String)
@@ -18567,11 +18587,62 @@ pub class MainVisitor < TypeNodeHost
     named.is_a?(ClassType) && !named.subclasses.empty? ? type_node_system(@program).virtual_type_of(type) : type
   end
 
-  # The local *name* of the def being typed, by where the def is written, as ClosuredHints#addressed names it. A proc literal or a
-  # kept block reads the locals of the def it is written in.
+  # Takes back what this typing noted of a local whose address is taken where each read and each write of it has the hierarchy's
+  # type already, as `got` in Channel#receive: typed again from source, the program would be the same.
+  def settle_addressed : Nil
+    noted = ClosuredHints.found.addressed
+    settled = [] of String
+    noted.each do |key, names|
+      known = ClosuredHints.active.addressed[key]?
+      next if known && names.all? { |name| known.includes?(name) }
+      settled << key if addressed_settled?(key, known ? known + names : names)
+    end
+    settled.each { |key| noted.delete(key) }
+  end
+
+  private def addressed_settled?(key : String, classes : Array(String)) : Bool
+    place = key.rindex(':')
+    return false if place.nil?
+    name = key[place + 1, key.size - place - 1]
+    within = key[0, place]
+    met = false
+    @typed_instances.each do |instance|
+      written = instance.definition
+      next unless within.includes?(written.name) && instance_text(written, instance.self_type) == within
+      met = true
+      return false if ClosuredHints.closure_def?(written)
+      written.args.each do |arg|
+        return false if arg.name == name && (type = type_of?(arg)) && !of_classes?(type, classes)
+      end
+      reads = AddressedReads.new(self, name, classes)
+      written.body.accept(reads)
+      return false unless reads.settled?
+    end
+    met
+  end
+
+  # Whether a local given *classes* whose address is taken may be read as *type*: it is the hierarchy of them.
+  def of_classes?(type : Type, classes : Array(String)) : Bool
+    hierarchy_of(type, classes).object_id == type.object_id
+  end
+
+  # The local *name* of the def being typed, as ClosuredHints#addressed names it: every instance of a def has locals of its own. A
+  # proc literal or a kept block reads the locals of the def it is written in.
   private def addressed_key(name : String) : String
     written = typing_def
-    written ? "#{written.location}:#{written.name}:#{name}" : name
+    written ? "#{instance_text(written, @scope)}:#{name}" : name
+  end
+
+  # An instance of the def *written* in words another typing of the program says as well: its place, self and arguments.
+  private def instance_text(written : Def, owner : Type?) : String
+    String.build do |io|
+      io << written.location << ':' << written.name
+      io << '|' << owner.exact_name if owner && !owner.is_a?(SemanticProgram)
+      written.args.each do |arg|
+        type = type_of?(arg)
+        io << '|' << (type ? type.exact_name : "")
+      end
+    end
   end
 
   # The local *name* of the def being typed, as ClosuredHints#pointer_type and #pointer_write name it.

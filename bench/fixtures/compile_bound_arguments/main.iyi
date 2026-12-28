@@ -1,0 +1,58 @@
+# What a kept block of a generic class answers and takes, written with a class as a generic's argument: any class below it.
+class Shape
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+end
+
+class Cell(T)
+  getter value : T
+
+  def initialize(@value : T)
+  end
+end
+
+alias Any = Shape
+
+class Keeper(U)
+  def list(&b : -> Array(Shape)) : Int32
+    b.call[0].sides
+  end
+
+  def cell(&b : U -> Cell(Any)) : Int32
+    b.call(nil.as(U)).value.sides
+  end
+
+  def self.table(&b : -> Hash(U, Shape) | Nil) : Int32
+    found = b.call
+    found ? found.values[0].sides : 0
+  end
+
+  def taken(&b : Array(Shape), U -> Nil) : Nil
+    b.call([Square.new] of Shape, nil.as(U))
+  end
+end
+
+class Under < Keeper(Nil)
+end
+
+# The same in a class that is not generic, typed after it.
+class Plain
+  def list(&b : -> Array(Shape)) : Int32
+    b.call[0].sides
+  end
+end
+
+puts Keeper(Nil).new.list { [Square.new] of Shape }
+puts Keeper(Nil).new.cell { Cell(Shape).new(Square.new) }
+puts Keeper(Int32).table { {1 => Square.new} of Int32 => Shape }
+Keeper(Nil).new.taken { |list, _none| puts list[0].sides }
+puts Under.new.list { [Shape.new, Square.new] of Shape }
+puts Under.new.list { [Square.new] of Shape }
+puts Plain.new.list { [Square.new] of Shape }

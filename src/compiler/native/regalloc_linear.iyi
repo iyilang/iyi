@@ -19,7 +19,8 @@ module compiler/native/regalloc_linear
 # result up to the move that takes it, an incoming argument from function entry, and a return value up to
 # the return or branch. No value's range overlaps one.
 #
-# Calls. A value live after a call or inline asm, and not defined by it, needs a callee-saved register or a frame slot.
+# Calls. A value live after a call or an inline asm that does more than write registers (AsmBody#quiet), and not defined by it, needs a
+# callee-saved register or a frame slot.
 # Liveness decides crossing: a value need not be live on a non-returning path between two of its uses.
 # A call in a block with Windows unwind edges (MBlock#eh_succs) also crosses every value live where the unwinder
 # resumes the function, even one the rest of the block redefines: a phi's copies after an invoke's call.
@@ -46,7 +47,7 @@ module compiler/native/regalloc_linear
 # Determinism. Values are taken in (density, vreg id) order and candidate registers in a fixed order.
 # No hash table decides anything.
 
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role, RegFile, RegList}
+import compiler/native/mir::{MFunction, MBlock, MInst, AsmBody, Operand, OperandKind, RegClass, Role, RegFile, RegList}
 import compiler/ir/rows::{add_to, bit_row, bool_row, copy_words, cut, int_row, list_row, long_row, low_bit, word_row}
 import compiler/native/target::{isa_aarch64, isa_amd64, new_inst, new_literal, is_role?, terminator?, leaves_block?, block_branch?, table_branch?, distinct_inputs_and_defs?, bitwise_gpr_value?, integer_literal?, typed_fpr_value?, reads_frame?, regs_of, register_name}
 
@@ -1560,7 +1561,7 @@ class LinearScan
           bit_clear(live, op.reg) if op.kind == OperandKind::Virtual
         end
         add_unwind_live(live, inst, unwind)
-        if inst.call || !inst.asm.nil? # collector-boundary
+        if inst.call || !(inst.asm.nil? || inst.asm.as(AsmBody).quiet) # collector-boundary
           w = 0
           while w < words
             across[w] = across[w] | live[w]

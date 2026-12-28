@@ -258,6 +258,9 @@ prove_mutation 'the locals a block binds itself are not followed' "$LOCAL_FLOW" 
   '    track_own(block)' '    nil' -- local_flow_mutant || status=1
 prove_mutation "a block's own local is there when the block is run again" "$LOCAL_FLOW" \
   '          left[i] = held ? without(left[i], around) : nil' '          left[i] = without(left[i], around)' -- local_flow_mutant || status=1
+prove_mutation 'a local first bound in a while has nothing of the turn before' "$LOCAL_FLOW" \
+  '      entry[i] = Reaching.new(nil, around, list) if list || turns' \
+  '      entry[i] = Reaching.new(nil, around, list) if list' -- local_flow_mutant || status=1
 prove_mutation 'a branch the test before it rules out is followed' "$LOCAL_FLOW" \
   '    if @visitor.ruled_out[arm]?' '    if false' -- local_flow_mutant || status=1
 prove_mutation 'no def is marked as one whose locals took a second type' "$REPO/src/compiler/semantic/main_visitor.iyi" \

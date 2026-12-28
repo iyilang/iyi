@@ -5,6 +5,8 @@
   start_linux_amd64_text.iyi  from start_linux_x86_64.ir  (the x86_64 Linux start code)
   start_windows_amd64_text.iyi  from start_windows_x86_64.ir  (the x86_64 Windows start code)
   libc_linux_amd64_text.iyi   from libc_linux_x86_64.ir   (the x86_64 Linux C subset)
+  start_linux_arm64_text.iyi  from start_linux_aarch64.ir (the aarch64 Linux start code)
+  libc_linux_arm64_text.iyi   from libc_linux_aarch64.ir  (the aarch64 Linux C subset)
 
 The compiler carries each as a string in a module, so a native build needs no file at run time.
 `--check` exits 1 when a committed module differs from what its IR would generate (the gate runs it that way).
@@ -21,6 +23,8 @@ TEXTS = [
     ("start_linux_x86_64.ir", "start_linux_amd64_text", "start_linux_x86_64_ir", "The x86_64 Linux start code's IR text"),
     ("start_windows_x86_64.ir", "start_windows_amd64_text", "start_windows_x86_64_ir", "The x86_64 Windows start code's IR text"),
     ("libc_linux_x86_64.ir", "libc_linux_amd64_text", "libc_linux_x86_64_ir", "The x86_64 Linux C subset's IR text"),
+    ("start_linux_aarch64.ir", "start_linux_arm64_text", "start_linux_aarch64_ir", "The aarch64 Linux start code's IR text"),
+    ("libc_linux_aarch64.ir", "libc_linux_arm64_text", "libc_linux_aarch64_ir", "The aarch64 Linux C subset's IR text"),
 ]
 
 

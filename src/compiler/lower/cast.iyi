@@ -33,7 +33,7 @@ import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer, LowerVar}
 import compiler/lower/helpers::{at_terminator?, llvm_nil, load_aligned, store_aligned, describe_internal_function}
 import compiler/lower/layouts::{has_inner_pointers?}
-import compiler/lower/pending::{pending_visit_node}
+import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/proc_cast::{proc_as}
 import compiler/lower/typer::{primitive_kind, primitive_bytes, passed_by_value?, reference_union?}
@@ -475,6 +475,12 @@ def assign_unbarriered(low : Lowerer, pointer : Value, target : Type, value_type
     store_aligned(low, proc_as(low, value, value_type, target.proc_type), pointer)
     return
   end
+  # Only a tuple keeps a class without the ones below it: what is read from there is called as that class.
+  given = value_type.is_a?(VirtualType) ? value_type.base_type : value_type
+  if !target.is_a?(VirtualType) && TypeQueries.reference_like?(target) && TypeQueries.reference_like?(given) && given.subtype_of?(target)
+    what = value_type.is_a?(VirtualType) ? "a #{given}, or a class below it," : "a #{given}"
+    refuse_port("#{what} is given to a tuple made with a #{target}, which holds no class below it: make the tuple with `.as(#{target})` behind that object, or write the type of what holds it, as in `[] of Tuple(#{target}, Int32)`")
+  end
   pending_visit_node("assign #{value_type.full_name} to #{target.full_name} (hosted assign_distinct, not ported)")
 end
 
@@ -718,15 +724,16 @@ pub def store_in_union(low : Lowerer, union_type : Type, union_pointer : Value, 
   end
   if kind == "bool"
     bits = low.typer.size_of(area) * 8
-    field = union_value_ptr(low, struct_ir, union_pointer)
     if low.module.target.architecture == "wasm32" && bits > 32 && bits % 64 != 0
       # An area of an odd count of 4-byte words is no whole number of wasm's: zeroes, and the Bool in the first.
+      field = union_value_ptr(low, struct_ir, union_pointer)
       store_aligned(low, low.builder.const_zero(area), field)
       store_aligned(low, bool_widened(low, value, low.module.types.int(32)), field)
       clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(area))
       return
     end
     widened = bool_widened(low, value, low.module.types.int(bits.to_i32))
+    field = union_value_ptr(low, struct_ir, union_pointer)
     stored = store_aligned(low, widened, field)
     stored.alignment = low.typer.pointer_size.to_i32
     clear_union_holes(low, struct_ir, union_pointer, low.typer.size_of(area))

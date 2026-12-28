@@ -236,7 +236,9 @@ def rest(session):
             if server.memory() < held * 0.6:
                 break
             threading.Event().wait(0.05)
-        expect(f"memory given back of {held} MB, {server.memory()} left", server.memory() < held * 0.6, True)
+        left = server.memory()
+        print(f"  memory held {held} MB, after the rest {left} MB")
+        expect(f"memory given back of {held} MB, {left} left", left < held * 0.6, True)
         expect("a hover after it", server.ask("textDocument/hover", place).get("result"), before)
     finally:
         session.close(server)

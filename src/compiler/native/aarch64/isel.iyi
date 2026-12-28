@@ -29,7 +29,7 @@ import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
-import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs, xzr_reg}
+import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, cond_invert, reg_name, callee_saved_gprs, xzr_reg}
 import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
@@ -108,6 +108,7 @@ enum DeferredKind
   OverflowFlag
   OverflowValue
   Rotate
+  BranchTests # an or, or an and, of compares, a float's among them, whose one use is a branch: one branch each
 end
 
 class Isel
@@ -143,6 +144,7 @@ class Isel
     @users = FunctionMap(Array(Inst)).new(own)
     @inst_blocks = FunctionInts.new(own)
     @deferred = FunctionMap(DeferredKind).new(own)
+    @branch_tests = FunctionMap(Array(Inst)).new(own)
     @slots = FunctionInts.new(own)
     @overflow_value = Hash(Value, Inst).new
     @rotates = Hash(Value, {Value, Int64}).new
@@ -297,8 +299,7 @@ class Isel
       return [const_gpr(v)]
     end
     if c.op == Op::ConstFloat
-      g = const_gpr(c.aux_int)
-      return [move_bits_to_fp(g, t.bits)]
+      return [float_bits(c.aux_int, t.bits)]
     end
     if c.op == Op::ConstNull || c.op == Op::ConstUndef || c.op == Op::ConstPoison || c.op == Op::ConstZero
       return zero_leaves(t)
@@ -326,12 +327,36 @@ class Isel
     acc = [] of Int32
     flatten_leaves(@layout, t).each do |l|
       if l[1].float?
-        acc << move_bits_to_fp(const_gpr(0_i64), l[1].bits)
+        acc << float_bits(0_i64, l[1].bits)
       else
         acc << const_gpr(0_i64)
       end
     end
     acc
+  end
+
+  # A float of a known pattern: zero, and what an fmov says itself, in one instruction.
+  def float_bits(bits : Int64, width : Int32) : Int32
+    immediate = bits == 0_i64 ? -1_i64 : float_immediate(bits, width)
+    return move_bits_to_fp(const_gpr(bits), width) if immediate.nil?
+    f = @mf.new_vreg(RegClass::Fpr)
+    m = mop(MOp::FMovImm)
+    m.fp = true
+    m.size = width
+    m.imm = immediate.as(Int64)
+    m.defs << vop(f)
+    emit(m)
+    f
+  end
+
+  # The 8 bits by which an fmov names a float: its sign, an exponent from -3 to 4 and four bits of fraction. nil for any other.
+  def float_immediate(bits : Int64, width : Int32) : Int64?
+    return nil unless width == 32 || width == 64
+    fraction = width == 32 ? 23 : 52
+    return nil unless bits & ((1_i64 << (fraction - 4)) - 1_i64) == 0_i64 # float-immediate-fraction
+    exponent = ((bits >> fraction) & (width == 32 ? 255_i64 : 2047_i64)) - (width == 32 ? 124_i64 : 1020_i64)
+    return nil unless exponent >= 0_i64 && exponent <= 7_i64 # float-immediate-exponent
+    (((bits >> (width - 1)) & 1_i64) << 7) | ((exponent ^ 4_i64) << 4) | ((bits >> (fraction - 4)) & 15_i64)
   end
 
   def move_bits_to_fp(g : Int32, bits : Int32) : Int32
@@ -479,6 +504,27 @@ class Isel
   # one (`load ptr, ptr @g` on a `thread_local` global): each such use computes the address afresh, so no
   # address outlives a call that may have moved the fiber to another thread.
   def thread_local_address(g : Global) : Int32
+    if @desc.tls == TlsForm::LocalExec && g.initializer.nil? && g.linkage == Linkage::External && g.tls == TlsModel::GeneralDynamic
+      # C's, in an object or a library of the program's own: the linker or the loader writes its offset (initial-exec,
+      # which a library loaded with the program allows).
+      tp = gpr
+      m = mop(MOp::Mrs)
+      m.imm = 0_i64
+      m.defs << vop(tp)
+      emit(m)
+      offset = gpr
+      m = mop(MOp::LoadGotTprel)
+      m.sym = symbol_index(g.name)
+      m.defs << vop(offset)
+      emit(m)
+      address = gpr
+      m = mop(MOp::Add)
+      m.defs << vop(address)
+      m.uses << vop(tp) # initial-exec-address
+      m.uses << vop(offset)
+      emit(m)
+      return address
+    end
     if @desc.tls == TlsForm::LocalExec && g.tls != TlsModel::LocalExec
       fail("thread-local #{g.name} has the #{g.tls} model; Linux lowers only the local-exec model in this slice")
       return gpr
@@ -1033,11 +1079,65 @@ class Isel
           @deferred[other] = DeferredKind::BitTest
         end
       end
+    elsif producer.op == Op::FCmp && producer.aux_int != 0_i64 && producer.aux_int != 15_i64
+      @deferred[producer] = DeferredKind::Compare
+      @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
+    elsif (producer.op == Op::Or || producer.op == Op::And) && producer.type.int? && producer.type.bits == 1
+      tests = [] of Inst
+      return unless gather_tests(producer, producer.op, block, tests) && tests.any? { |test| test.op == Op::FCmp }
+      tests.each { |test| @deferred[test] = DeferredKind::Compare }
+      @branch_tests[producer] = tests
+      @deferred[producer] = DeferredKind::BranchTests
+      @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
     elsif producer.op == Op::ExtractValue && producer.aux_int == 1_i64
       if plan_overflow(producer, block)
         @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
       end
     end
+  end
+
+  # The compares an or, or an and, is made of, in their order: each read by it alone and made in the branch's block. Those of the same
+  # operation within it are taken with it.
+  def gather_tests(joined : Inst, op : Op, block : Int32, tests : Array(Inst)) : Bool
+    return false if joined.args[0] == joined.args[1]
+    joined.args.all? do |arg|
+      next false unless arg.is_a?(Inst) && single_local_use?(arg, block) && !@deferred.has_key?(arg)
+      test = arg.as(Inst)
+      if test.op == op
+        gather_tests(test, op, block, tests)
+      elsif (test.op == Op::ICmp && !i128?(test.args[0].type)) || (test.op == Op::FCmp && test.aux_int != 0_i64 && test.aux_int != 15_i64)
+        tests << test
+        true
+      else
+        false
+      end
+    end
+  end
+
+  # To `target` when the compare is what `holds` says. A float's less or greater, and its opposite, are two conditions of which one does.
+  def branch_on(test : Inst, holds : Bool, target : Int32) : Nil
+    if test.op == Op::ICmp
+      emit_icmp(test)
+      branch_when(holds ? int_cond(test.aux_int) : cond_invert(int_cond(test.aux_int)), target) # tests-inverse
+      return
+    end
+    cond = select_float_compare(test)
+    if test.aux_int != 6_i64 && test.aux_int != 8_i64
+      branch_when(holds ? cond : cond_invert(cond), target) # tests-float-inverse
+    elsif (test.aux_int == 6_i64) == holds                  # tests-two
+      branch_when(cond_mi, target)
+      branch_when(cond_gt, target)
+    else
+      branch_when(cond_eq, target)
+      branch_when(cond_vs, target)
+    end
+  end
+
+  def branch_when(cond : Int32, target : Int32) : Nil
+    m = mop(MOp::Bcond)
+    m.cond = cond
+    m.target = target
+    emit(m)
   end
 
   # The value leaf may only be consumed after the branch: its definition moves
@@ -2870,8 +2970,19 @@ class Isel
       hint = test.as(Inst)
       test = hint.args[0]
     end
+    if test.is_a?(Inst) && (tests = @branch_tests[test]?)
+      any = test.as(Inst).op == Op::Or
+      tests.each { |one| branch_on(one, any, any ? t_dest : f_dest) } # tests-way
+      emit(branch(any ? f_dest : t_dest))
+      return
+    end
     if test.is_a?(Inst) && @deferred.has_key?(test)
       cmp = test.as(Inst)
+      if cmp.op == Op::FCmp
+        branch_on(cmp, true, t_dest)
+        emit(branch(f_dest))
+        return
+      end
       if @deferred[test]? == DeferredKind::Compare && cmp.op == Op::ICmp
         other = cmp.args[0]
         zero = integer_constant(cmp.args[1]) == 0_i64
@@ -3114,11 +3225,12 @@ class Isel
     @mf
   end
 
-  # The symbol constraint `s`, for the one template the prelude writes with it: the address of a thread-local
-  # global's TLV descriptor on darwin (`adrp $0, ${1:c}@TLVPPAGE` then `ldr $0, [$0, ${1:c}@TLVPPAGEOFF]`, with
-  # constraints `=r,s`). That pair is what LoadTlvp emits, with the same two relocations. Any other template with
-  # a symbol operand is refused by name.
-  def lower_asm_tlv_descriptor(i : Inst, aux : AsmAux) : Nil
+  # The symbol constraint `s`, for the one template of each system the lowering writes with it (constraints `=r,s`): on
+  # darwin the address of a thread-local global's TLV descriptor (`adrp $0, ${1:c}@TLVPPAGE` then `ldr $0, [$0,
+  # ${1:c}@TLVPPAGEOFF]`), which LoadTlvp emits with the same two relocations; on Linux its offset from the thread
+  # pointer (`movz $0, #:tprel_g1:${1:c}` then `movk $0, #:tprel_g0_nc:${1:c}`), TprelOffset. Any other template with a
+  # symbol operand is refused by name.
+  def lower_asm_thread_local(i : Inst, aux : AsmAux) : Nil
     # The template with each run of blanks, tabs and line ends as one blank.
     words = String.build do |io|
       gap = false
@@ -3135,25 +3247,30 @@ class Isel
         k = k + 1
       end
     end
-    unless words == "adrp $0, ${1:c}@TLVPPAGE ldr $0, [$0, ${1:c}@TLVPPAGEOFF]"
-      fail("inline asm with a symbol operand ('s') is lowered only for the TLV descriptor load; this template is not it")
+    offset = words == "movz $0, #:tprel_g1:${1:c} movk $0, #:tprel_g0_nc:${1:c}"
+    unless offset || words == "adrp $0, ${1:c}@TLVPPAGE ldr $0, [$0, ${1:c}@TLVPPAGEOFF]"
+      fail("inline asm with a symbol operand ('s') is lowered only for the TLV descriptor load and the local-exec offset; this template is neither")
       return
     end
-    unless @darwin
-      fail("the TLV descriptor load is a darwin form")
+    if offset == @darwin # thread-local-asm-system
+      fail(offset ? "the local-exec offset is a Linux form" : "the TLV descriptor load is a darwin form")
       return
     end
     target = i.args.size == 2 ? i.args[1] : nil
     unless target.is_a?(Global) && target.as(Global).tls != TlsModel::None
-      fail("the TLV descriptor load names a value that is not a thread-local global")
+      fail("the #{offset ? "local-exec offset" : "TLV descriptor load"} names a value that is not a thread-local global")
       return
     end
-    desc = gpr
-    m = mop(MOp::LoadTlvp)
+    if offset && target.as(Global).tls != TlsModel::LocalExec
+      fail("thread-local #{target.as(Global).name} has the #{target.as(Global).tls} model; Linux lowers only the local-exec model")
+      return
+    end
+    made = gpr
+    m = mop(offset ? MOp::TprelOffset : MOp::LoadTlvp)
     m.sym = symbol_index(target.as(Global).name)
-    m.defs << vop(desc)
+    m.defs << vop(made)
     emit(m)
-    bind_result(i, [desc])
+    bind_result(i, [made])
   end
 
   # The constraint items of an asm call, split at their commas. An empty constraint string has none.
@@ -3297,7 +3414,7 @@ class Isel
       return
     end
     if aux.constraints == "=r,s"
-      lower_asm_tlv_descriptor(i, aux)
+      lower_asm_thread_local(i, aux)
       return
     end
     items = asm_items(aux.constraints)
@@ -3529,7 +3646,9 @@ class Isel
       emit(m)
     end
     body = mop(MOp::InlineAsm)
-    body.asm = AsmBody.new(template, outs.size, uses.size, @syms, @darwin, texts, bits)
+    statement = AsmBody.new(template, outs.size, uses.size, @syms, @darwin, texts, bits)
+    statement.quiet = !aux.side_effects && !aux.unwind && !clobbers.any? { |item| item.includes?("memory") }
+    body.asm = statement
     defs.each do |d|
       body.defs << d
     end

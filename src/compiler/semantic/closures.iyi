@@ -135,17 +135,23 @@ pub class ClosureBinding
   end
 
   # The types hosted's MetaVar holds: every value assigned, and Nil when a read found the variable unassigned on a path
-  # (hosted nil_if_read binds the MetaVar to Nil; the port's flow gives that read a nilable type). Only reads that must
-  # have the union count (a cleanup's, or any once an ordinary closure closes over it): a scope read of a variable only
-  # cleanups close over keeps its own type.
+  # (hosted nil_if_read binds the MetaVar to Nil; the port's flow gives that read a nilable type), the scope's own reads too.
   def held_types(program : SemanticProgram) : Array(Type)
     held = @assigned_types.dup
     unless held.any? { |type| type.nilable? }
-      if @reads_seen.any? { |seen| (seen[2] || @ordinary) && seen[1].nilable? }
+      if @reads_seen.any? { |seen| seen[1].nilable? }
         held << program.nil_type
       end
     end
+    # A local whose address is taken is read as the hierarchy of its class, which no assignment says (ClosuredHints#addressed).
+    unless ClosuredHints.active.addressed.empty?
+      @reads_seen.each { |seen| held << seen[1] if of_hierarchy?(seen[1]) && held.none? { |type| type.flow_name == seen[1].flow_name } }
+    end
     held
+  end
+
+  private def of_hierarchy?(type : Type) : Bool
+    type.is_a?(UnionType) ? type.union_types.any? { |member| member.hierarchy? } : type.hierarchy?
   end
 
   # The variable's type is the merge of its assignments the typing pass uses (program.type_merge), so a union
@@ -167,12 +173,6 @@ pub class ClosureBinding
     if !@cleanup_first.has_key?(id)
       @cleanup_first[id] = type
     end
-  end
-
-  # A `defer` cleanup that reads the variable narrows it (its conditions name it).
-  def narrowed_in_cleanup? : Bool
-    name = @variable.name
-    @cleanup_reads.any? { |entry| entry[0].narrowed.includes?(name) }
   end
 
   # The type the first read in a cleanup that narrows the variable was given, when it is not `whole`, the union of all
@@ -345,9 +345,6 @@ pub class ClosureFrame
           if odd.nil? && binding.untyped_reads.any? { |entry| binding.bound.has_key?(entry) }
             record_hints(binding)
           end
-          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil? && binding.variable.type.is_a?(UnionType)
-            @refusal ||= "not ported: variable '#{name}' is narrowed in a defer cleanup and captured by a proc literal, which hosted types from the meta var of every type assigned to it (#{binding.variable.type.full_name}) in ways the port does not follow (hosted filter_vars, iyi_defer_read?)"
-          end
           if odd
             # A read hosted binds to the variable (the walk's `bound`) is typed with the union: the program is typed again with
             # the hints, and one still odd then is refused. One the walk knows hosted leaves unbound is typed from the flow as
@@ -448,6 +445,9 @@ pub class ClosureFrame
       elsif key.starts_with?("A|")
         found.bound_assigns[key[2, key.bytesize - 2]] = true
       end
+    end
+    binding.reads_seen.each do |seen|
+      found.open_reads[seen[0]] = group.as(String) if seen[1].nilable? && !binding.bound.has_key?("R|#{seen[0]}")
     end
     true
   end
@@ -1319,15 +1319,19 @@ pub class ClosureFacts
   def note_given(call : Call) : Nil
     if (block = call.block) && (literal = block.fun_literal).is_a?(ProcLiteral) && literal.def.captured_block?
       @given[literal.def] = call
+    elsif (called = call.obj).is_a?(ProcLiteral) && call.name == "call"
+      @given[called.def] = call
     end
     nil
   end
 
   # Whether *frame* is a block given to a def of the standard library that runs it before it returns and keeps it nowhere
-  # (`Mutex#lock`). A program's own def keeps the right to keep its block.
+  # (`Mutex#lock`), or a literal called where it is written (`-> { line.size }.call`). A program's own def keeps the right to
+  # keep its block.
   def gone_with_its_call?(frame : ClosureFrame) : Bool
     call = @given[frame.node]?
     return false if call.nil?
+    return true if call.block.nil?
     targets = GivenBlock.targets(@visitor, call)
     !targets.empty? && targets.all? { |target| passes?(target) }
   end

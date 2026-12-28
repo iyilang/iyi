@@ -1,0 +1,50 @@
+# A C struct takes the fields of a struct of another lib, each with its type as that lib names it.
+@[Unsafe("declares C structs and reads their sizes")]
+
+lib LibBase
+  type Handle = Void*
+  alias Number = Int64
+
+  enum Kind
+    One
+    Two
+  end
+
+  struct Inner
+    z : Int32
+  end
+
+  struct Head
+    number : Number
+    handle : Handle
+    kind : Kind
+    bytes : UInt8[4]
+    inner : Inner
+    next : Head*
+    call : (Number, Inner*) -> Int32
+  end
+end
+
+lib LibTop
+  alias Number = Int8
+
+  struct Whole
+    include LibBase::Head
+    own : Number
+  end
+
+  struct Outer
+    before : Number
+    include Whole
+  end
+end
+
+whole = LibTop::Whole.new
+whole.number = 5000000000_i64
+whole.kind = LibBase::Kind::Two
+inner = whole.inner
+inner.z = 4
+whole.inner = inner
+puts whole.number, whole.kind, whole.inner.z
+puts typeof(whole.own), typeof(whole.handle), typeof(whole.bytes), typeof(whole.next), typeof(whole.call)
+puts sizeof(LibTop::Whole), sizeof(LibBase::Head), sizeof(LibTop::Outer)

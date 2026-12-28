@@ -5,6 +5,7 @@ import compiler/command/endings::{Endings}
 import compiler/command/imports::{SourceImports}
 import compiler/command/receipts::{TestReceipts, TestRecord}
 import compiler/foundation/output_files::{OutputFiles}
+import compiler/loader::{IyiPath}
 import compiler/macros/runner::{macro_cache_root}
 import compiler/mod/cache::{ModCache}
 import compiler/mod/installer::{Installer}
@@ -36,6 +37,8 @@ pub class TestOptions
   # The first seed and the number of runs of `--chaos`; no runs without it.
   property chaos_seed : UInt64 = 0_u64
   property chaos_runs : Int32 = 0
+  # The seed `--seed random` drew for the properties of every test (std/property).
+  property drawn_seed : String? = nil
   # `--cached` answers with a test's receipt while it holds and writes one for a test that passed; `--fresh` only writes.
   property cached : Bool = false
   property fresh : Bool = false
@@ -273,9 +276,13 @@ pub class TestRunner
       seed = verdict.seed
       STDOUT.puts "#{verdict.file}: #{verdict.status}#{seed ? " (chaos seed #{seed}, run #{verdict.run} of #{@options.chaos_runs})" : ""}"
       verdict.output.each_line { |line| STDOUT.puts "  #{line}" }
-      next if seed.nil?
       # With the flags the test was built with, or the seed reruns another program.
       flags = @options.build_flags.map { |flag| " " + flag }.join
+      # A property names its seed as it fails, and none does when the test hung or its process died.
+      if (drawn = @options.drawn_seed) && verdict.status != "pass" && verdict.status != "does not build" && !verdict.output.includes?("--seed #{drawn}")
+        STDOUT.puts "  --seed random drew #{drawn}: iyi test --seed #{drawn}#{flags} #{verdict.file}"
+      end
+      next if seed.nil?
       STDOUT.puts "  reproduce: iyi test --chaos=#{seed}#{flags} #{verdict.file}"
       if @workers != "1"
         STDOUT.puts "  (IYI_WORKERS=#{@workers}: the pool's threads are real, and the seed does not name one schedule)"
@@ -315,6 +322,7 @@ pub class TestRunner
     if @options.chaos_runs > 0
       text += ",\"chaos\":{\"first_seed\":#{@options.chaos_seed},\"runs\":#{@options.chaos_runs},\"workers\":#{JSON.to_json(@workers)}}"
     end
+    text += ",\"seed\":#{JSON.to_json(@options.drawn_seed || "")}" if @options.drawn_seed
     text += json_names("affected_not_found", @missing)
     text += json_names("affected_manifest", @manifests)
     text += json_names("affected_not_imported", @unimported)
@@ -380,6 +388,7 @@ pub class TestRunner
     File.delete(report)
 
     arguments = ["build", file, "-o", binary] + @options.build_flags
+    arguments << "-Diyi_count_allocs" if TestRunner.counts_allocations?(file)
     arguments << "-Diyi_chaos" if @options.chaos_runs > 0
     building = {"IYI_DISABLE_BUILD_RECORD" => "1"}
     building[TestRecord::VARIABLE] = record if record
@@ -428,6 +437,39 @@ pub class TestRunner
       evidence += sentence + "\n"
     end
     TestVerdict.new(file, "fail", evidence, cases)
+  end
+
+  # test.cr counts_allocations?: whether *file*, or a project module it imports, imports std/budget, whose counters
+  # are built only under -Diyi_count_allocs. A false yes only counts for nothing and a missed one panics in
+  # std/budget, so it reads import lines rather than parsing.
+  def self.counts_allocations?(file : String) : Bool
+    entry = File.expand_path(file)
+    source = File.read?(entry)
+    return false unless source.is_a?(String)
+    root = IyiPath.header_root_of(entry, source) || File.dirname(entry)
+    queue = [entry]
+    seen = [entry]
+    while queue.size > 0
+      text = File.read?(queue.pop)
+      next unless text.is_a?(String)
+      text.each_line do |raw|
+        line = raw.lstrip
+        line = line[4, line.size - 4].lstrip if line.starts_with?("pub ")
+        next unless line.starts_with?("import ")
+        written = line[7, line.size - 7].lstrip
+        ["::", " ", ";", "#"].each do |stop|
+          at = written.index(stop)
+          written = written[0, at] if at
+        end
+        return true if written == "std/budget"
+        target = File.join(root, written + ".iyi")
+        target = File.join(File.dirname(entry), written + ".iyi") unless File.exists?(target)
+        next if !File.exists?(target) || seen.includes?(target)
+        seen << target
+        queue << target
+      end
+    end
+    false
   end
 
   # test.cr:755-770: each record is a line of the verdict and two lengths, then the name and the detail; a record cut

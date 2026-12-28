@@ -296,6 +296,20 @@ expect("select", "choose_shared", [op("Cset"), op("Csel")])
 for fn in ("float_ordered", "float_unordered"):
     expect("select", fn, [op("FCmp"), op("Csel")], [op("Cset")])
 expect("select", "float_composite", [op("FCmp"), op("Cset"), op("Csel")])
+# A branch on floats is the compare and its conditions, two where neither less nor greater alone says it; one on several tests is a
+# branch each, to the way one of them settles.
+branches = lambda *ways: r"".join(rf"(?:^  (?!Bcond)\S.*\n)*^  Bcond/64 cond={cond} target={target}\n" for cond, target in ways)
+none = [op("Cset"), op("Cbz"), op("Cbnz")]
+expect("float_branch", "is_olt", [branches((5, 2))], none)
+expect("float_branch", "is_one", [branches((4, 1), (13, 2))], none)
+expect("float_branch", "is_ueq", [branches((0, 1), (7, 2))], none)
+expect("float_branch", "or_olt_oge", [branches((4, 1), (11, 2))], none)
+expect("float_branch", "and_olt_oge", [branches((5, 2), (11, 2))], none)
+expect("float_branch", "and_one_ueq", [branches((0, 2), (6, 2), (4, 2), (12, 2))], none)
+expect("float_branch", "mixed", [branches((10, 2), (5, 2))], none)
+expect("float_branch", "shared", [op("Cset")])
+expect("float_branch", "numbers", [r"^  FMovImm/64f .*#imm=64$", r"^  FMovImm/64f .*#imm=191$", r"^  FMovImm/64f .*#imm=127$", r"^  FMovImm/64f .*#imm=-1$",
+                                   r"^  MovImm/64 .*#imm=4629700416936869888$", r"^  MovImm/64 .*#imm=4593390144941195264$", r"^  MovImm/64 .*#imm=4628774364263491830$"])
 for fn in ("load_pair", "interleaved", "reverse_pair", "narrow_pair", "float_pair"):
     expect("pairs", fn, [op("Ldp")], [op("Ldr")])
 expect("pairs", "store_pair", [op("Stp")], [op("Str")])
@@ -451,7 +465,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       exit 1
     fi
   done
-  for key in branches memory immediates overflow deferred indexed division mulacc rotate select pairs leaf zload incr n1_imm_checked n1_nsw_imm n1_ldpsw n1_movn n1_pow2 n1_sign_branch n1_sign_branch_i1; do
+  for key in branches memory immediates overflow deferred indexed division mulacc rotate select pairs leaf zload incr n1_imm_checked n1_nsw_imm n1_ldpsw n1_movn n1_pow2 n1_sign_branch n1_sign_branch_i1 float_branch; do
     source="$FIX/$key.iyi"
     [ "$key" != division ] || source="$WORK/division.iyi"
     if ! ./bin/iyi build -o "$(native_path "$WORK/$key.hosted$EXE")" "$(native_path "$source")" >"$WORK/$key.hosted.log" 2>&1; then
@@ -609,6 +623,12 @@ prove_shape_mutation "entry: darwin's initializers point the frame pointer at th
   ' || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init"))' ' || false)'
 prove_shape_mutation "division: a negative divisor leaves the quotient's sign unflipped" \
   'sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64' 'sign = binop(MOp::Eor, sign, const_gpr(0_i64)) if raw < 0_i64'
+prove_shape_mutation "tests: an integer's opposite is itself" ': cond_invert(int_cond(test.aux_int)), target) # tests-inverse' ': int_cond(test.aux_int), target) # tests-inverse'
+prove_shape_mutation "tests: a float's opposite is itself" 'holds ? cond : cond_invert(cond), target) # tests-float-inverse' 'cond, target) # tests-float-inverse'
+prove_shape_mutation "tests: less or greater is equal or unordered" '(test.aux_int == 6_i64) == holds' '(test.aux_int == 6_i64) != holds'
+prove_shape_mutation "tests: one of an and goes where all go" 'any, any ? t_dest : f_dest) } # tests-way' 'any, t_dest) } # tests-way'
+prove_shape_mutation "number: an fmov says 32" 'exponent <= 7_i64 # float-immediate-exponent' 'exponent <= 8_i64 # float-immediate-exponent'
+prove_shape_mutation "number: an fmov says what has more than four bits of fraction" '- 1_i64) == 0_i64 # float-immediate-fraction' '- 1_i64) != 1_i64 # float-immediate-fraction'
 
 echo "== 4. mutation proofs"
 if [ "$HOST_ID" = darwin-arm64 ]; then

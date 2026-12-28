@@ -42,7 +42,7 @@ IYI_VERSION := $(shell cat src/IYI_VERSION)
 IYI_PACKAGE := iyi-$(IYI_VERSION)-$(shell uname -s | tr A-Z a-z)-$(shell uname -m)
 
 LIBRARY_SOURCES  := $(shell find src/iyi src/std -type f)
-COMPILER_SOURCES := $(shell find src/compiler -name '*.iyi' -o -name '*.ir') src/IYI_VERSION
+COMPILER_SOURCES := $(shell find src/compiler -name '*.iyi' -o -name '*.ir') $(wildcard src/compiler/command/guide/*.md) src/IYI_VERSION
 
 export THREADS := $(threads)
 
@@ -201,7 +201,7 @@ sequential_codegen ?= $(if $(filter 0,$(supports_mt)),true,)## Enforce sequentia
 O            := .build
 # iyi: the two version files are compiled in with `read_file`, so a build that
 # does not depend on them says the old number after the number changes.
-SOURCES      := $(shell find src -name '*.cr') src/VERSION src/IYI_VERSION
+SOURCES      := $(shell find src -name '*.cr') src/VERSION src/IYI_VERSION $(wildcard src/compiler/command/guide/*.md)
 SPEC_SOURCES := $(shell find spec -name '*.cr')
 MAN1PAGES    := $(patsubst doc/man/%.adoc,man/%.1,$(wildcard doc/man/*.adoc))
 override FLAGS += -D strict_multi_assign -D preview_overload_order $(if $(release),--release )$(if $(stats),--stats )$(if $(progress),--progress )$(if $(threads),--threads $(threads) )$(if $(debug),-d )$(if $(static),--static )$(if $(LDFLAGS),--link-flags="$(LDFLAGS)" )$(if $(target),--cross-compile --target $(target) )

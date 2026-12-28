@@ -688,7 +688,8 @@ class ElfExe
   def apply(image : Bytes, reloc : Reloc, f : Int64, site : Int64, sec_name : String, alloc : Bool) : Nil
     kind = reloc.kind
     name = @sym_name[f.to_i32]
-    offset_form = kind == RelocKind::X86TpOff32 || kind == RelocKind::A64TprelMovwG1 || kind == RelocKind::A64TprelMovwG0Nc
+    offset_form = kind == RelocKind::X86TpOff32 || kind == RelocKind::A64TprelMovwG1 || kind == RelocKind::A64TprelMovwG0Nc ||
+                  kind == RelocKind::A64TprelHi12 || kind == RelocKind::A64TprelLo12Nc
     if @rk[(f).to_i32] == ExeConst::R_TLS && !offset_form
       fail("#{sec_name} takes the address of thread-local symbol #{name}, which only the offset relocations may do")
       return
@@ -730,6 +731,10 @@ class ElfExe
         t = @gaddr[ExeConst::G_GOT.to_i32] + @got_slot[(f).to_i32] * 8_i64 + a
       end
       imm = (exe_page(t, 4096_i64) - exe_page(p, 4096_i64)) // 4096_i64
+      unless fits_signed?(imm, 21_i64)
+        fail("#{sec_name} reaches #{name} out of the 4 GiB an adrp spans")
+        return
+      end
       word = exe_get(image, site, 4)
       immlo = imm & 3_i64
       immhi = imm.unsafe_shr(2_i64) & 0x7ffff_i64
@@ -760,6 +765,15 @@ class ElfExe
       end
       word = exe_get(image, site, 4)
       exe_put(image, site, (word & 0xffe0001f_i64) | imm.unsafe_shl(5_i64), 4)
+    elsif kind == RelocKind::A64TprelHi12 || kind == RelocKind::A64TprelLo12Nc
+      v = tp_offset(s) + a
+      if v >= 0x1000000_i64
+        fail("#{sec_name} reaches thread-local #{name} at offset #{v} from the thread pointer, past the 16 MiB its two adds hold")
+        return
+      end
+      v = v.unsafe_shr(12_i64) if kind == RelocKind::A64TprelHi12
+      word = exe_get(image, site, 4)
+      exe_put(image, site, (word & 0xffc003ff_i64) | (v & ExeConst::LOW12).unsafe_shl(10_i64), 4)
     elsif kind == RelocKind::PcRel64
       exe_put(image, site, s + a - p, 8)
     else

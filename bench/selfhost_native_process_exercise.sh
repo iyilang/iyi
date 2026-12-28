@@ -80,7 +80,7 @@ if [ "$HOST_ID" != darwin-arm64 ]; then
 fi
 check_port_ir() {
   local input="$1" name="$2"
-  if ! run_monitored "$WORK/typed$EXE" "$input" -o "$WORK/$name.ir" --pipeline typed --prelude --emit ir >"$WORK/$name.ir.log" 2>&1 || [ ! -s "$WORK/$name.ir" ]; then
+  if ! run_monitored "$WORK/typed$EXE" "$input" -o "$WORK/$name.ir" --pipeline typed --prelude --emit ir -O0 >"$WORK/$name.ir.log" 2>&1 || [ ! -s "$WORK/$name.ir" ]; then
     echo "FAIL: typed IR for $name"; cat "$WORK/$name.ir.log"; return 1
   fi
 }
@@ -157,7 +157,7 @@ elif ! grep -F 'must be First, not Second' "$WORK/shadow-hosted.build" >/dev/nul
 fi
 if [ "$shadow_builds" = 1 ]; then
   check_port_ir "$shadow" shadow || exit 1
-elif run_monitored "$WORK/typed$EXE" "$shadow" -o "$WORK/shadow.ir" --pipeline typed --prelude --emit ir >"$WORK/shadow-ir.log" 2>&1 ||
+elif run_monitored "$WORK/typed$EXE" "$shadow" -o "$WORK/shadow.ir" --pipeline typed --prelude --emit ir -O0 >"$WORK/shadow-ir.log" 2>&1 ||
      [ -e "$WORK/shadow.ir" ] ||
      ! grep -F "instance variable '@marked' of Holder(Second) must be First, not" "$WORK/shadow-ir.log" >/dev/null; then
   echo 'FAIL: the port did not refuse the module shadow case as hosted does'; cat "$WORK/shadow-ir.log"; exit 1
@@ -181,7 +181,7 @@ if run_monitored "$IYI" build -o "$WORK/invalid-hosted$EXE" "$invalid" > "$WORK/
    ! grep -F "instance variable '@value' of Box(Int32) must be Int32" "$WORK/invalid-hosted.build" >/dev/null; then
   echo 'FAIL: hosted invalid generic initializer was not rejected'; cat "$WORK/invalid-hosted.build"; exit 1
 fi
-if run_monitored "$WORK/typed$EXE" "$invalid" -o "$WORK/invalid.ir" --pipeline typed --prelude --emit ir >"$WORK/invalid-ir.log" 2>&1 ||
+if run_monitored "$WORK/typed$EXE" "$invalid" -o "$WORK/invalid.ir" --pipeline typed --prelude --emit ir -O0 >"$WORK/invalid-ir.log" 2>&1 ||
    [ -e "$WORK/invalid.ir" ] ||
    ! grep -F "instance variable '@value' of Box(Int32) must be Int32" "$WORK/invalid-ir.log" >/dev/null; then
   echo 'FAIL: typed invalid generic initializer was not rejected'; cat "$WORK/invalid-ir.log"; exit 1
@@ -302,7 +302,7 @@ check_initializer_mutation() {
     echo 'INVALID: initializer mutant compiler did not build'; cat "$WORK/ivar-mutant.build"; return 2
   fi
   if ! run_monitored "$WORK/ivar-mutant-typed$EXE" "$REPO/bench/fixtures/ivar_initializer_early.iyi" \
-       -o "$WORK/ivar-mutant.ir" --pipeline typed --prelude --emit ir >"$WORK/ivar-mutant-ir.log" 2>&1 ||
+       -o "$WORK/ivar-mutant.ir" --pipeline typed --prelude --emit ir -O0 >"$WORK/ivar-mutant-ir.log" 2>&1 ||
      [ ! -s "$WORK/ivar-mutant.ir" ]; then
     echo 'INVALID: initializer mutant did not emit verified IR'; cat "$WORK/ivar-mutant-ir.log"; return 2
   fi

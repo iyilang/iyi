@@ -123,7 +123,7 @@ class Idiom
     from_body = phi.targets[0] == pre ? phi.args[1] : phi.args[0]
     return unless int_value(from_pre) == 0_i64
     bound = cmp.args[1]
-    loop_insts = ValueSet.new
+    loop_insts = ValueSet.new(@fn)
     header.insts.each { |i| loop_insts.add(i) }
     body.insts.each { |i| loop_insts.add(i) }
     check.insts.each { |i| loop_insts.add(i) } if check
@@ -502,7 +502,7 @@ def choose_by_bits(fn : Function) : Bool
     end
   end
   fn.relink
-  KeptTables.forget
+  KeptTables.forget(fn)
   true
 end
 

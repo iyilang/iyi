@@ -79,8 +79,8 @@ end
 class Pack
   def initialize(@mod : Module, @fn : Function, @x86 : Bool)
     @builder = Builder.new(@mod)
-    @homes = ValueInts.new
-    @uses = ValueInts.new
+    @homes = ValueInts.new(@fn)
+    @uses = ValueInts.new(@fn)
     @changed = false
     # Of the loop looked at.
     @header = @fn.blocks[0]
@@ -584,6 +584,6 @@ pub def run_pack(mod : Module, fn : Function) : Bool
   pack.run
   return false unless pack.changed?
   fn.relink
-  KeptTables.forget
+  KeptTables.forget(fn)
   true
 end

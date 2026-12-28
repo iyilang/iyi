@@ -675,19 +675,23 @@ end
 # The decimal *text* as a constant of the float type *ir*, rounded once: a single is the one nearest the decimal, as the hosted
 # LLVMConstRealOfString reads it, not the one nearest the double nearest it (`1.00000005960464477539062500001_f32`).
 pub def float_constant(low : Lowerer, ir : IrType, text : String) : Inst
+  low.builder.const_float(ir, ir.float32? ? double_for_single(text) : text.to_f)
+end
+
+# A double whose nearest single is the one nearest the decimal *text*.
+def double_for_single(text : String) : Float64
   value = text.to_f
-  if ir.float32? && value != 0.0
-    bits = double_bits(value)
-    above = double_of_bits(bits + 1_i64)
-    below = double_of_bits(bits - 1_i64)
-    # A double halfway between two singles: the decimal it was read from is above it, below it or that very number.
-    if single_bits(above) != single_bits(below)
-      side = decimal_side(text, bits)
-      value = above if side > 0
-      value = below if side < 0
-    end
+  return value if value == 0.0
+  bits = double_bits(value)
+  above = double_of_bits(bits + 1_i64)
+  below = double_of_bits(bits - 1_i64)
+  # A double halfway between two singles: the decimal it was read from is above it, below it or that very number.
+  if single_bits(above) != single_bits(below)
+    side = decimal_side(text, bits)
+    value = above if side > 0
+    value = below if side < 0
   end
-  low.builder.const_float(ir, value)
+  value
 end
 
 # How far from zero the decimal *text* is beside the double of the pattern *bits*: 1 for farther, -1 for nearer, 0 for as far.
@@ -730,6 +734,10 @@ end
 pub def lib_number_value(low : Lowerer, node : NumberLiteral, t : Type) : Value
   ir = low.typer.llvm_type(t)
   if primitive_kind(t) == "float"
+    if node.kind == NumberKind::F32 && !ir.float32?
+      # `wide(0.1_f32)` passes the double of that single, not the one nearest 0.1.
+      return low.builder.const_float(ir, double_for_single(node.value).to_f32.to_f).as(Value)
+    end
     return float_constant(low, ir, node.value).as(Value)
   end
   if ir.bits == 128 && (target_kind = NumericAutocast.integer_kind(t.full_name))

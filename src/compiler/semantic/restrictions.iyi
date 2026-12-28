@@ -3,7 +3,7 @@ module compiler/semantic/restrictions
 import compiler/syntax/ast::{ASTNode, Arg, Def, DoubleSplat, Generic, Metaclass, NamedArgument, NumberLiteral, Path, ProcNotation, Self, Splat, Underscore, Union, Visibility}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/semantic/error_sites::{raise_at, ErrorSites}
-import compiler/semantic/top_level::{AliasType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, TypeParameterType, UnionMetaclassType, UnionType}
+import compiler/semantic/top_level::{AliasType, ClassType, Const, GenericClassType, GenericModuleType, GenericTraitType, MetaclassType, ModuleType, NamedType, NilType, NoReturnType, NonGenericModuleType, SemanticProgram, TraitType, Type, TypeDefType, TypeParameterType, UnionMetaclassType, UnionType}
 import compiler/types/intersect::{TypeIntersect}
 import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
@@ -96,6 +96,11 @@ pub class ArgRestriction
     # A virtual receiver over a generic instance (`Gen(Int32)+`, a call dispatched over its subclasses) binds the
     # instance's type parameters; `self` stays the virtual receiver.
     keep_self = !inherited.nil?
+    # The class object of such a hierarchy binds them too, and `self` is what it makes.
+    if binding.is_a?(VirtualMetaclassType) && binding.instance_type.base_type.is_a?(GenericInstanceType)
+      binding = binding.instance_type
+      self_type = binding if self_type.nil?
+    end
     if binding.is_a?(VirtualType) && binding.as(VirtualType).base_type.is_a?(GenericInstanceType)
       binding = binding.as(VirtualType).base_type
       keep_self = true
@@ -139,7 +144,8 @@ pub class ArgRestriction
             arg = ArgRestriction.lookup_bound(ts, scope, arg_node, owner, self_type)
             arg = TypeLookup.new(ts.instances).type_argument(arg_node, arg) if arg.is_a?(Type)
             return arg if arg.is_a?(LookupError)
-            args << arg.as(Type)
+            # Held as its virtual type, as the same text outside a generic def is.
+            args << TypeQueries.virtual_type(arg.as(Type))
           end
           generic = base_type.as?(GenericClassType)
           if generic && generic.reference_storage && !generic.reference_storage_argument?(args[0])
@@ -221,10 +227,30 @@ pub class ArgRestriction
   def self.extended_instance(owner : Type, generic : Type) : GenericInstanceType?
     meta = owner.devirtualize
     return nil unless meta.is_a?(MetaclassType)
-    found = ArgRestriction.ancestor_instance(meta, generic, Set(UInt64).new)
-    holder = meta.as(MetaclassType).instance_type.devirtualize
-    return found if found.nil? || !holder.is_a?(GenericInstanceType)
-    TypeQueries.replace_type_parameters(found, holder.as(GenericInstanceType).type_vars).as?(GenericInstanceType)
+    holder : Type? = meta.instance_type.devirtualize
+    while holder
+      written = holder.is_a?(GenericInstanceType) ? holder.generic_type : holder
+      return nil unless written.is_a?(ModuleType)
+      written.metaclass.parents.each do |parent|
+        next if parent.is_a?(ClassType)
+        found = ArgRestriction.ancestor_instance(ArgRestriction.at_holder(parent, holder), generic, Set(UInt64).new)
+        return found if found
+      end
+      holder = ArgRestriction.superclass_of(holder)
+    end
+    nil
+  end
+
+  # *extended*, a module the class *holder* extends, at the arguments *holder* has: `T` of `class Base(T); extend Maker(T); end`
+  # is Array(Int32) for `Down(Int32)` of `class Down(T) < Base(Array(T))`, whose superclass is Base(Array(Int32)).
+  def self.at_holder(extended : Type, holder : Type?) : Type
+    holder.is_a?(GenericInstanceType) ? TypeQueries.replace_type_parameters(extended, holder.type_vars) : extended
+  end
+
+  # The class above *type*, at the arguments *type* gives it. Nil for what has none.
+  def self.superclass_of(type : Type?) : Type?
+    return type.superclass if type.is_a?(GenericClassInstanceType)
+    type.is_a?(ClassType) ? type.superclass : nil
   end
 
   # The instance of *generic* among *type* and its ancestors, a generic instance's parents read at its arguments.

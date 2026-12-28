@@ -1,0 +1,13 @@
+module app/base
+
+pub def told(value : Int32) : String
+  "base #{value}"
+end
+
+pub def told(value : Bool, count : Int32) : String
+  "base #{value} #{count}"
+end
+
+pub def told(value : Int32, & : Int32 -> Int32) : String
+  "block #{yield value}"
+end

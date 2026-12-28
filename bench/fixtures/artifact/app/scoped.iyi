@@ -1,0 +1,6 @@
+module app/scoped
+
+import app/scopes::{Open, run}
+
+puts Open.new.go
+puts run

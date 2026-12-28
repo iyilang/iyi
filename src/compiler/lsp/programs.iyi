@@ -106,6 +106,8 @@ pub class BufferPrograms
   def rest : Nil
     drop(true)
     Compiler.forget_typed_program
+    # The frame of return_memory is laid over what `drop` left there, which names the programs.
+    clear_dead_stack
     return_memory
   end
 

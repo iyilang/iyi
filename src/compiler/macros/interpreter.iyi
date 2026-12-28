@@ -66,6 +66,9 @@ pub class MacroFreeBinding
   # The facts that let `<`, `<=` and `nilable?` ask the bound type itself (macro_bindings.iyi binding). Nil
   # when the caller keyed none.
   property facts : MacroTypeFacts? = nil
+  # The bound type as it is written, worked out when a macro names the parameter inside another type (`T?`); nil for one that
+  # nothing names.
+  property written : Proc(ASTNode?)? = nil
 
   def initialize(@name : String, @printed : String, @kind : String, @members : Array(String), @splat : Bool)
   end
@@ -83,6 +86,26 @@ class BlockVars < SourceTransformer
       return value
     end
     node
+  end
+end
+
+# Puts the types a def's type parameters are bound to in their place in a written type.
+class BoundNames < SourceTransformer
+  def initialize(@bindings : Hash(String, MacroFreeBinding))
+  end
+
+  def transform(node : Path) : ASTNode
+    return node if node.global || node.names.size != 1
+    bound = @bindings[node.names[0]]?
+    written = bound ? bound.written : nil
+    (written ? written.call : nil) || node
+  end
+
+  def transform(node : Generic) : ASTNode
+    if named = node.named_args
+      named.each { |arg| arg.value = arg.value.transform(self) }
+    end
+    super
   end
 end
 
@@ -1560,6 +1583,8 @@ pub class MacroInterpreter
       MacroMethods.all_declared = false
       MacroMethods.in_derive = false
       if value
+        # `@type.superclass` of a class under a generic instance, before the program holds the instance.
+        return resolve_written_type(written) if value.is_a?(TypeNode) && (written = value.written)
         return value
       end
       if err = MacroMethods.take_error
@@ -1570,7 +1595,18 @@ pub class MacroInterpreter
         fail_at(cl, "`TypeNode##{cl.name}` cannot be called in the top-level scope: instance vars are not yet initialized", size: 0)
         return Nop.new
       end
-      fail_at(cl, "macro method '#{class_name}##{cl.name}' is not ported")
+      facts = receiver.is_a?(TypeNode) ? receiver.facts : nil
+      instead = case
+                when cl.name == "type_vars"
+                  ": in a method of that type each of its parameters is named, as in `{{ T }}`"
+                when cl.name == "instance_vars" && !facts.nil? && facts.is_module == true
+                  ": a module's are the variables of each type that includes it, so ask it of `@type` in a method of one"
+                when cl.name == "superclass" || cl.name == "ancestors" || cl.name == "instance_vars"
+                  ": ask it of `@type` in a method, whose macros are expanded when the program's types are known"
+                when cl.name == "includers"
+                  ": a `macro included` in the module is expanded in each type that includes it, as `@type`"
+                end
+      fail_at(cl, "macro method '#{class_name}##{cl.name}' is not ported#{instead}")
       return Nop.new
     end
 
@@ -2011,11 +2047,11 @@ pub class MacroInterpreter
     args = [] of String
     if na = g.named_args
       na.each do |a|
-        args << "#{a.name}: #{type_arg_text(a.value)}"
+        args << "#{a.name}: #{type_arg_text(a.value, base)}"
       end
     end
     g.type_vars.each do |tv|
-      args << type_arg_text(tv)
+      args << type_arg_text(tv, base)
     end
     if base == "Union"
       if union = written_union_node(g.type_vars)
@@ -2074,7 +2110,7 @@ pub class MacroInterpreter
   # as its generic, `Array(T)`: the member is named as it is written.
   def written_union_node(given : Array(ASTNode)) : TypeNode?
     written = [] of ASTNode
-    given.each { |type| add_union_member(type, written) }
+    given.each { |type| add_union_member(bound_names(type), written) }
     node = written_type_node(Union.new(written))
     return nil if node.nil?
     facts = node.facts
@@ -2135,12 +2171,18 @@ pub class MacroInterpreter
     found.is_a?(TypeNode) ? found.written || type : type
   end
 
+  # *type* with the types the def's type parameters are bound to in their place: the program knows the parameters alone.
+  private def bound_names(type : ASTNode) : ASTNode
+    @free_bindings.empty? ? type : type.clone.transform(BoundNames.new(@free_bindings))
+  end
+
   # The node of a type as the program holds it; nil where no program is asked, or it does not know the type yet.
-  def written_type_node(written : ASTNode) : TypeNode?
+  def written_type_node(written : ASTNode, argument : Bool = false) : TypeNode?
     lookup = @path_lookup
     return nil if lookup.nil?
     question = Path.new([] of String, false)
-    question.written_type = written
+    question.written_type = bound_names(written)
+    question.written_argument = argument
     found = lookup.call(question)
     found.is_a?(TypeNode) ? found : nil
   end
@@ -2152,11 +2194,13 @@ pub class MacroInterpreter
     path.names[0]
   end
 
-  def type_arg_text(node : ASTNode) : String
+  def type_arg_text(node : ASTNode, base : String) : String
     resolved = written_type?(node) ? resolve_written_type(node) : evaluate(node)
+    # As an argument a union of one hierarchy's classes is the class above them.
+    resolved = written_type_node(node, true) || resolved if node.is_a?(Union)
     text = resolved.to_s
-    # A union among a type's arguments stands without its parentheses: `Box(Int32 | Nil)`.
-    node.is_a?(Union) && text.starts_with?("(") ? text[1, text.bytesize - 2] : text
+    # A union among a type's arguments stands without its parentheses: `Box(Int32 | Nil)`, but `Proc((Int32 | Nil), String)`.
+    base != "Proc" && text.starts_with?("(") && text.ends_with?(")") ? text[1, text.bytesize - 2] : text
   end
 
   # Runs a `for` body once per element. `firsts`, `seconds` and `thirds` hold

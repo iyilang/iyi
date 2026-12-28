@@ -15,7 +15,7 @@ module compiler/native/jump_table
 # the address of block targets[k]: an Abs64 relocation against the function's own symbol, with the block's offset
 # from the function start as its addend. The table's symbol is a local symbol of that section. The driver declares
 # it before the function is encoded, so the encoder can name it, and places the entries after the function. An
-# x86_64 ELF object holds the same entries in `.data.rel.ro`, which the executable linker places in the part of
+# ELF object holds the same entries in `.data.rel.ro`, which the executable linker places in the part of
 # the image that is made read-only once the start code has relocated it.
 
 import compiler/native/mir::{MFunction}

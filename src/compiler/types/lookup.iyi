@@ -121,7 +121,7 @@ pub class TypeLookup
         return NumberLiteral.new(bytes.to_s).at(node).as(NumberLiteral)
       end
     end
-    LookupError.new(ErrorSites.looked_up(node, "#{node.to_s} as a type argument is not ported yet"))
+    LookupError.new(ErrorSites.looked_up(node, "#{node.to_s} is no number a type argument can be: write the number, or a type whose size is known, which a module's, an abstract struct's and a typeof's is not"))
   end
 
   # The number of a constant written as a type argument. Hosted evaluates a value that is no literal as an enum's member is
@@ -132,7 +132,7 @@ pub class TypeLookup
     folded = MathInterpreter.new(nil, ScopePaths.new(program, found.namespace || program)).interpret(value)
     return NumberLiteral.new(folded.decimal, folded.kind) if folded.is_a?(MathValue)
     return LookupError.new(ErrorSites.looked_up(value, "invalid constant value")) if folded.as(MathError).message == "invalid constant value"
-    LookupError.new(ErrorSites.looked_up(node, "the constant #{node.to_s} as a type argument is not ported yet"))
+    LookupError.new(ErrorSites.looked_up(node, "the constant #{node.to_s} is no number a type argument can be: write the number, or a constant made of literals and other such constants"))
   end
 
   # The bytes a value of *type* takes, and aligns to, where that needs no layout; nil for a type that has one.

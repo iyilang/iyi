@@ -39,6 +39,9 @@ export IYI_PATH
 # Short, for Windows: selfhost_tools_compare.py says how short.
 WORK="${TMPDIR:-/tmp}"
 WORK="$(native_path "$(mktemp -d "${WORK%/}/t.XXXXXX")")"
+# A runner's TEMP is a short name (RUNNER~1): each compiler writes some paths long, and hosted keeps no receipt of a link that
+# names a `~`.
+[ "$HOST_OS" != windows ] || WORK="$(cygpath -ml "$WORK")"
 trap 'chmod -R u+w "$WORK" 2>/dev/null; rm -rf "$WORK"' EXIT
 export IYI_CACHE_DIR="${IYI_CACHE_DIR:-$WORK/cache}"
 ENTRY="$REPO/src/compiler/stage1.iyi"
@@ -493,6 +496,11 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a table's key is not asked what its hash does" "$REPO/src/compiler/lower/run_effects.iyi" \
   'if effect = walk(table, true, seen)' 'if effect = nil' \
   -- asks_receipts "in a key's hash" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "what tries a property's value counts" "$REPO/src/compiler/lower/run_effects.iyi" \
+  'if target.name == "attempt" &&' 'if false &&' \
+  -- asks_receipts "a property" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the environment is no part of a receipt" "$COMMAND/receipts.iyi" \

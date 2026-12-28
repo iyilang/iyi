@@ -111,7 +111,7 @@ def copy_case(kind : Int32, enabled : Bool) : Nil
   extra = fn.new_vreg(RegClass::Gpr)
   fn.mark_pointer(src)
   producer = ins(kind == 5 ? MOp::InlineAsm : MOp::MovImm)
-  producer.asm = AsmBody.new("", 1, 0, Hash(String, Int32).new, true) if kind == 5
+  producer.asm = AsmBody.new("", 1, 0, Hash(String, Int32).new, true, [] of String, [] of Int32) if kind == 5
   producer.defs << vr(extra) if kind == 10
   producer.defs << vr(src)
   producer.uses << vr(dst) if kind == 9
@@ -146,7 +146,7 @@ def copy_case(kind : Int32, enabled : Bool) : Nil
   target.insts << copy
   if kind == 12
     assembly = ins(MOp::InlineAsm)
-    assembly.asm = AsmBody.new("", 0, 1, Hash(String, Int32).new, true)
+    assembly.asm = AsmBody.new("", 0, 1, Hash(String, Int32).new, true, [] of String, [] of Int32)
     assembly.uses << vr(src)
     target.insts << assembly
   end

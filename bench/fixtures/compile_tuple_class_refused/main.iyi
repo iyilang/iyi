@@ -1,0 +1,10 @@
+# A list of tuples made with a Shape holds no Square. The hosted compiler ends with "you've found a bug" here.
+class Shape
+end
+
+class Square < Shape
+end
+
+list = [{Shape.new, 1}]
+list << {Square.new, 2}
+puts list.size

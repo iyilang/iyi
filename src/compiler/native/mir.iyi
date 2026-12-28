@@ -137,38 +137,41 @@ pub enum MOp
   Blr    # call through uses[0]
   Br     # branch through uses[0]
   Ret
-  Brk        # trap with imm
-  AddrTable  # gpr <- address of jump table `table` (adrp, add); the symbol is the table's, set once the object has one
-  LdrIdx     # dst <- [base + index * 8]; uses[0] base, uses[1] index; 64-bit only
-  BrTable    # branch through uses[0] to one of the entries of jump table `table`; the successors are those entries
-  Mrs        # dst <- system register imm: 0 tpidr_el0 (Linux), 1 tpidrro_el0 (darwin)
-  LoadTlvp   # dst <- address of the TLV descriptor of sym (adrp, ldr through the TLVP relocs)
-  AndImm     # dst <- uses[0] & imm, imm a 64-bit logical immediate (the encoder raises on any other value)
-  AddTprelHi # dst <- uses[0] + the high 12 bits of sym's local-exec offset (add, lsl 12; ELF)
-  AddTprelLo # dst <- uses[0] + the low 12 bits of sym's local-exec offset (add; ELF)
-  InlineAsm  # the raw bytes of an inline asm template over its operands (see AsmBody)
-  CmnImm     # flags <- a + imm
-  OrrImm     # dst <- a | logical immediate
-  EorImm     # dst <- a ^ logical immediate
-  LslImm     # dst <- a << imm
-  LsrImm     # dst <- a >> imm, unsigned
-  AsrImm     # dst <- a >> imm, signed
-  Cbz        # branch to target when uses[0] is zero
-  Cbnz       # branch to target when uses[0] is nonzero
-  Tbz        # branch when bit imm of uses[0] is zero
-  Tbnz       # branch when bit imm of uses[0] is one
-  LdrReg     # dst <- [uses[0] + uses[1] * access size]
-  StrReg     # [uses[1] + uses[2] * access size] <- uses[0]
-  Madd       # dst <- uses[0] + uses[1] * uses[2]
-  Neg        # dst <- -uses[0]
-  Ldp        # two defs <- [uses[0] + imm], then the adjacent element
-  Stp        # [uses[2] + imm] <- uses[0], then uses[1]
-  AddsImm    # dst <- a + imm, sets flags; size 32 or 64
-  SubsImm    # dst <- a - imm, sets flags; size 32 or 64
-  Packed     # dst <- uses[0] op uses[1] on the lanes of 128 bits: imm is the instruction's word without its registers
-  PackedOne  # the same of one register, which a general one may be (dup)
-  RorImm     # aarch64: dst <- a rotated right by imm; size 32 or 64
-  Rev        # dst <- the bytes of uses[0] the other way round; size 32 (the high half clear) or 64
+  Brk          # trap with imm
+  AddrTable    # gpr <- address of jump table `table` (adrp, add); the symbol is the table's, set once the object has one
+  LdrIdx       # dst <- [base + index * 8]; uses[0] base, uses[1] index; 64-bit only
+  BrTable      # branch through uses[0] to one of the entries of jump table `table`; the successors are those entries
+  Mrs          # dst <- system register imm: 0 tpidr_el0 (Linux), 1 tpidrro_el0 (darwin)
+  LoadTlvp     # dst <- address of the TLV descriptor of sym (adrp, ldr through the TLVP relocs)
+  AndImm       # dst <- uses[0] & imm, imm a 64-bit logical immediate (the encoder raises on any other value)
+  AddTprelHi   # dst <- uses[0] + the high 12 bits of sym's local-exec offset (add, lsl 12; ELF)
+  AddTprelLo   # dst <- uses[0] + the low 12 bits of sym's local-exec offset (add; ELF)
+  InlineAsm    # the raw bytes of an inline asm template over its operands (see AsmBody)
+  CmnImm       # flags <- a + imm
+  OrrImm       # dst <- a | logical immediate
+  EorImm       # dst <- a ^ logical immediate
+  LslImm       # dst <- a << imm
+  LsrImm       # dst <- a >> imm, unsigned
+  AsrImm       # dst <- a >> imm, signed
+  Cbz          # branch to target when uses[0] is zero
+  Cbnz         # branch to target when uses[0] is nonzero
+  Tbz          # branch when bit imm of uses[0] is zero
+  Tbnz         # branch when bit imm of uses[0] is one
+  LdrReg       # dst <- [uses[0] + uses[1] * access size]
+  StrReg       # [uses[1] + uses[2] * access size] <- uses[0]
+  Madd         # dst <- uses[0] + uses[1] * uses[2]
+  Neg          # dst <- -uses[0]
+  Ldp          # two defs <- [uses[0] + imm], then the adjacent element
+  Stp          # [uses[2] + imm] <- uses[0], then uses[1]
+  AddsImm      # dst <- a + imm, sets flags; size 32 or 64
+  SubsImm      # dst <- a - imm, sets flags; size 32 or 64
+  Packed       # dst <- uses[0] op uses[1] on the lanes of 128 bits: imm is the instruction's word without its registers
+  PackedOne    # the same of one register, which a general one may be (dup)
+  RorImm       # aarch64: dst <- a rotated right by imm; size 32 or 64
+  Rev          # dst <- the bytes of uses[0] the other way round; size 32 (the high half clear) or 64
+  TprelOffset  # dst <- sym's local-exec offset from the thread pointer (movz lsl 16, movk; ELF)
+  LoadGotTprel # dst <- sym's initial-exec offset from the thread pointer, out of its GOT entry (adrp, ldr; ELF)
+  FMovImm      # fpr <- the number an fmov's 8 bits say, imm (see float_immediate), or zero for -1; size 32 or 64
 end
 
 pub struct Operand
@@ -194,6 +197,9 @@ pub class AsmBody
   getter macho : Bool
   getter texts : Array(String)
   getter bits : Array(Int32)
+  # Whether it does no more than write its outputs and the registers it names: it has no side effect and leaves memory alone. The
+  # allocator then takes it for an instruction like any other, and for a call where it does more.
+  property quiet : Bool = false
 
   def initialize(@template : String, @outputs : Int32, @inputs : Int32, @syms : Hash(String, Int32), @macho : Bool, @texts : Array(String), @bits : Array(Int32))
   end

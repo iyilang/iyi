@@ -81,7 +81,8 @@ import compiler/syntax/ast::{Annotation, AnnotationDef}
 import compiler/syntax/ast::{Asm}
 import compiler/syntax/ast::{ProcPointer}
 import compiler/lower/asm::{codegen_asm}
-import compiler/semantic/top_level::{LibFun}
+import compiler/semantic/top_level::{LibFun, TypeMeasure}
+import compiler/lower/layouts::{measured_type}
 import compiler/ir/inst::{Attribute}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/c_abi::{c_signature}
@@ -453,20 +454,11 @@ end
 # (types.cr:888-896: a struct itself, anything else devirtualized) with `Program#size_of` (codegen.cr:176-185: Void is
 # one byte, any other type its LLVM type's size in bytes, which this port's typer measures the same way). Each
 # instantiation is typed on its own, so `T` is bound by the instance. An unfolded `sizeof` reaches hosted codegen's
-# visit(SizeOf) (codegen.cr:1325-1328), which measures the same way (layout_subject).
+# visit(SizeOf) (codegen.cr:1325-1328), which measures the same way.
 def codegen_size_of(low : Lowerer, node : SizeOf) : Nil
   measured = low.analysed.type_of?(node.exp)
   raise "BUG: the analysed program has no type for the operand of sizeof (hosted main_visitor.cr: visit(SizeOf))" if measured.nil?
-  subject = layout_subject(measured.as(Type))
-  size = subject.is_a?(VoidType) ? 1_i64 : low.typer.size_of(low.typer.llvm_type(subject))
-  low.last = low.builder.const_int(low.module.types.int(32), size)
-end
-
-# The type a `sizeof` or `alignof` of *type* measures: hosted `sizeof_type`, and its layout (llvm_typer.cr llvm_type) of a
-# module or an abstract struct, which holds any type that includes or inherits it.
-def layout_subject(type : Type) : Type
-  return TypeIndirection.remove_indirection(TypeQueries.virtual_type(type)) if type.struct?
-  TypeIndirection.remove_indirection(type.devirtualize)
+  low.last = low.builder.const_int(low.module.types.int(32), measured_type(low.typer, measured, TypeMeasure::Size))
 end
 
 # `alignof(T)`: hosted typing folds it like `sizeof` (main_visitor.cr:3219-3223, visit_size_or_align_of) to
@@ -475,9 +467,7 @@ end
 def codegen_align_of(low : Lowerer, node : AlignOf) : Nil
   measured = low.analysed.type_of?(node.exp)
   raise "BUG: the analysed program has no type for the operand of alignof (hosted main_visitor.cr: visit(AlignOf))" if measured.nil?
-  subject = layout_subject(measured.as(Type))
-  align = subject.is_a?(VoidType) ? 1 : low.typer.align_of(low.typer.llvm_type(subject))
-  low.last = low.builder.const_int(low.module.types.int(32), align.to_i64)
+  low.last = low.builder.const_int(low.module.types.int(32), measured_type(low.typer, measured, TypeMeasure::Align))
 end
 
 # `offsetof(T, @x)` and `offsetof(Tuple, i)`: hosted typing folds it to an Int32 literal (main_visitor.cr:3316-3365) of the
@@ -525,8 +515,7 @@ def codegen_instance_size_or_align_of(low : Lowerer, exp : ASTNode, kind : Strin
   unless folded_instance_layout_of?(low, exp) || (exp.is_a?(TypeOf) && type.devirtualize.class? && !TypeQueries.metaclass?(type) && !type.struct?)
     pending_visit_node("#{kind} of #{type.full_name}, which hosted typing leaves unfolded (hosted codegen.cr: visit(#{kind}))")
   end
-  struct_type = low.typer.llvm_struct_type(type.devirtualize)
-  value = align ? low.typer.align_of(struct_type).to_i64 : low.typer.size_of(struct_type)
+  value = measured_type(low.typer, type, align ? TypeMeasure::InstanceAlign : TypeMeasure::InstanceSize)
   low.last = low.builder.const_int(low.module.types.int(32), value)
 end
 
@@ -1437,7 +1426,7 @@ pub def codegen_var(low : Lowerer, node : Var) : Nil
     return
   end
   low.last = downcast(low, v.pointer, read_type.as(Type), v.type, v.already_loaded)
-  check_slot(node, v.type, read_type.as(Type), false) unless v.already_loaded
+  check_slot(low, node, v.type, read_type.as(Type), false) unless v.already_loaded
 end
 
 # The hosted `codegen_assign` for a class variable target with a type (codegen.cr:1543-1556): the value is evaluated
@@ -1529,7 +1518,7 @@ pub def codegen_assign(low : Lowerer, node : Assign) : Nil
     store_aligned(low, stored, v_var.pointer)
     clear_value_holes(low, v_var.pointer, vt)
   end
-  check_slot(target, v_var.type, vt, true)
+  check_slot(low, target, v_var.type, vt, true)
   low.last = v
 end
 

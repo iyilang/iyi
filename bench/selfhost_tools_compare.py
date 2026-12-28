@@ -7,10 +7,12 @@ one fixture tree, and compares what a person or a script can see: the exit statu
 DIR is an install: DIR/bin/iyi and DIR/share/iyi/src. The floor names each case that is not the same, `removed` (the port says
 that 0.23.0 removed what the line asks for; bench/lib/selfhost_removed.py holds each sentence) or `differs`, `@windows` or
 `@darwin` behind it where one system alone has it so (`same@windows`: every other); every case that is not there is the same.
-A case below its line fails, and so does one above it: the line is taken out in the commit that raises it. --only runs the
-cases of those names and takes no floor: each must be the same.
+A case below its line fails, and so does one above it: the line is taken out in the commit that raises it. `@windows-admin` is
+Windows with an administrator's rights, as on CI's runner, where no file is kept from who runs this: its lines stand behind
+those of `@windows`. --only runs the cases of those names and takes no floor: each must be the same.
 """
 import argparse
+import ctypes
 import difflib
 import importlib
 import os
@@ -30,6 +32,7 @@ CASES, TREE = selfhost_tools_cases.CASES, selfhost_tools_cases.TREE
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 HOST = "windows" if WINDOWS else sys.platform
+HOSTS = (HOST, "windows-admin") if WINDOWS and ctypes.windll.shell32.IsUserAnAdmin() else (HOST,)
 # What `iyi foo` runs when there is an `iyi-foo` on PATH: a program, which Windows wants.
 EXTENSION = 'puts "ext #{Program.args.join(" ")}"\nputs (Program.env("IYI_EXEC_PATH") || "").split("inst").last[1, 9]\nexit(4)\n'
 RANK = {"removed": 0, "differs": 1, "same": 2}
@@ -144,7 +147,7 @@ def run_case(index, who, inst, case, options):
             # The same on a share, by a drive in the other case, as Git's shell writes it and by its short name.
             for spelled in (base[2:], base[2:].replace("\\", "/")):
                 text = text.replace(spelled, "<W>")
-            text = re.sub(r"\\w\\\d+[HP]-[\w~]+", r"\\w\\<W>", text)
+            text = re.sub(r"([\\/]+)w([\\/]+)\d+[HP]-[\w~]+", r"\1w\2<W>", text)
         text = re.sub(r"\binst[A-Z]\b", "inst", text)
         if sys.platform == "darwin":
             # A trace as the system prints it: the names, not where each compiler put the code.
@@ -152,6 +155,8 @@ def run_case(index, who, inst, case, options):
         # The other toolchain's library, a directory the port has no program for.
         text = re.sub(re.escape("<INST>/bin/../share/iyi/crystal").replace("/", r"[/\\]") + "(:|;|, )", "", text)
         text = re.sub(r"iyi-(run|test|check|doctor)-[\w.-]+", r"iyi-\1-X", text)
+        # A program `iyi run` keeps for the next run; macOS tells a trace's lines by the program's name.
+        text = re.sub(r"\bran-[0-9a-f]{16}-[^\s/\\]+", "iyi-run-X", text)
         text = re.sub(r"\d+(\.\d+)?(ms|s)\b", "Ns", text)
         text = re.sub(r"\d\d:\d\d:\d\d\.\d+", "TIME", text)
         text = re.sub(r'(\\?"seconds\\?"):[\d.]+', r"\1:N", text)
@@ -259,7 +264,7 @@ def main():
                 continue
             held, _, case = line.rstrip("\n").partition("\t")
             held, _, host = held.partition("@")
-            if host and host != HOST:
+            if host and host not in HOSTS:
                 continue
             if held not in ("removed", "differs") + (("same",) if host else ()) or case not in names:
                 sys.exit(f"  FAILED: {options.floor}:{number}: `removed` or `differs`, a tab and the name of a case: {line.rstrip()!r}")

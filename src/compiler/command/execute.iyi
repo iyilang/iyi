@@ -219,12 +219,20 @@ pub class CommandExecutor
       seed = options["chaos_seed"]?
       asked.chaos_seed = (seed ? seed.to_u64? : nil) || (Random.rand(9999999998_i64) + 1_i64).to_u64
     end
+    if seed = result.test_seed
+      if seed == "random"
+        # Drawn here and not by each property, so that a test that dies or hangs leaves the seed that made it.
+        seed = Random.new.next_u.to_u64.to_s
+        asked.drawn_seed = seed
+      end
+      ENV["IYI_TEST_SEED"] = seed
+    end
     TestRunner.new(asked).run
   end
 
   def self.host_refusal : String?
-    {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && flag?(:x86_64)) || (flag?(:win32) && flag?(:x86_64)) %}
-      return "the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one"
+    {% unless (flag?(:darwin) && flag?(:aarch64)) || (flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:win32) && flag?(:x86_64)) %}
+      return "the native backend builds and runs #{native_program_targets} programs, and this host is not one"
     {% end %}
     nil
   end
@@ -255,8 +263,8 @@ pub class CommandExecutor
     nil
   end
 
-  # What of *opts* the back end or the linker of *target* does not do, or nil. No -O flag and -O 0 run no optimizer pass;
-  # every other level selects the one tier there is, and --release alone also sets the `release` compile-time flag
+  # What of *opts* the back end or the linker of *target* does not do, or nil. No -O flag selects the default tier and -O 0
+  # none; every other level selects the release tier, and --release alone also sets the `release` compile-time flag
   # (Analysis.compiler). The code is the target's baseline, which every CPU --mcpu names runs.
   private def self.unwritten(opts : CompilerOptions, target : Target) : String?
     unless native_target?(target)
@@ -270,7 +278,7 @@ pub class CommandExecutor
     end
     # The object of a cross-compile is linked by the command it prints, which has the flags.
     return nil if opts.cross_compile
-    # An x86_64 Linux executable is static whether asked or not: it links nothing.
+    # A Linux executable is static whether asked or not: it links nothing.
     return "--static is unavailable on darwin: libSystem cannot be linked statically" if opts.static_link && target.darwin?
     nil
   end
@@ -569,7 +577,7 @@ pub class CommandExecutor
       end
       return report_warnings(opts)
     end
-    made = File.info?(output)
+    made = OutputFiles.written(output)
     return fail("the build ended without writing #{output}") unless made && made.file?
     if previous && previous.same_file?(made)
       return fail("the build did not replace #{output} with a new executable")
@@ -581,7 +589,7 @@ pub class CommandExecutor
   private def self.light?(config : CompilerConfig) : Bool
     return true if config.no_codegen
     kept = config.code_cache
-    !kept.nil? && config.opt_tier == OptTier::None && File.exists?(kept)
+    !kept.nil? && config.opt_tier != OptTier::Release && File.exists?(kept)
   end
 
   # lldb looks for what describes a program in a bundle beside it, `<program>.dSYM`: a link in it stands for the `.dwarf` the

@@ -45,7 +45,7 @@ def named_fn(conv : String, targets : Array(Int32)) : MFunction
     k = k + 1
   end
   body = MInst.new(amd64 ? XOp::InlineAsm.value.to_i32 : MOp::InlineAsm.value.to_i32)
-  body.asm = AsmBody.new("", 0, targets.size, Hash(String, Int32).new, false)
+  body.asm = AsmBody.new("", 0, targets.size, Hash(String, Int32).new, false, [] of String, [] of Int32)
   targets.each { |r| body.uses << Operand.new(OperandKind::Physical, r) }
   block.insts << body
   block.insts << MInst.new(amd64 ? XOp::Ret.value.to_i32 : MOp::Ret.value.to_i32)

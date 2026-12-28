@@ -166,7 +166,7 @@ first_fp = MInst.new(MOp::FCmp.value.to_i32)
 first_fp.uses << Operand.new(OperandKind::Virtual, f)
 block.insts << first_fp
 assembly = MInst.new(MOp::InlineAsm.value.to_i32)
-assembly.asm = AsmBody.new("nop", 0, 0, Hash(String, Int32).new, true)
+assembly.asm = AsmBody.new("nop", 0, 0, Hash(String, Int32).new, true, [] of String, [] of Int32)
 block.insts << assembly
 second = MInst.new(MOp::CmpImm.value.to_i32)
 second.uses << Operand.new(OperandKind::Virtual, g)

@@ -471,6 +471,10 @@ fixture_check thread run_after_copy changed
 unroll_fixture_check thread run_behind_copy thread
 fixture_check simplify words changed
 fixture_check simplify small_forms changed
+fixture_check simplify reciprocal changed
+fixture_check simplify reciprocal_keep keep
+fixture_check simplify float_neutral changed
+fixture_check simplify float_neutral_keep keep
 fixture_check sroa aggregate_phi changed
 fixture_check sroa union_words changed
 fixture_check sroa area_word changed
@@ -742,7 +746,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds pack sink reduce; do
+for pass in bounds pack sink reduce pool; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -810,7 +814,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -3107,6 +3111,46 @@ prove_mutation 'KB7: times a half is a sum of the value with itself' src/compile
   '    two = inst.type.float32? ? 1073741824_i64 : 4602678819172646912_i64 # float-two' \
   -- mutation_check KB7 simplify small_forms || fail 'KB7 was not caught'
 mutation_result KB7
+prove_mutation 'RC1: every divisor has an exact reciprocal' src/compiler/ir/opt/simplify.iyi \
+  '    return nil unless bits & ((1_i64 << fraction) &- 1_i64) == 0_i64 # float-power-of-two' \
+  '    return nil unless bits & 1_i64 == 0_i64 # float-power-of-two' \
+  -- mutation_check RC1 simplify reciprocal_keep || fail 'RC1 was not caught'
+mutation_result RC1
+prove_mutation 'RC2: the reciprocal of 2^1023 is taken for zero' src/compiler/ir/opt/simplify.iyi \
+  '    return nil unless exponent >= 1_i64 && exponent <= top - 2_i64 # float-normal-reciprocal' \
+  '    return nil unless exponent >= 1_i64 && exponent <= top - 1_i64 # float-normal-reciprocal' \
+  -- mutation_check RC2 simplify reciprocal_keep || fail 'RC2 was not caught'
+mutation_result RC2
+prove_mutation 'FN1: a float plus zero is itself' src/compiler/ir/opt/simplify.iyi \
+  '              when Op::FAdd then below # float-plus-zero' \
+  '              when Op::FAdd then 0_i64 # float-plus-zero' \
+  -- mutation_check FN1 simplify float_neutral_keep || fail 'FN1 was not caught'
+mutation_result FN1
+prove_mutation 'FN2: a float less a zero below zero is itself' src/compiler/ir/opt/simplify.iyi \
+  '              when Op::FSub then 0_i64 # float-less-zero' \
+  '              when Op::FSub then below # float-less-zero' \
+  -- mutation_check FN2 simplify float_neutral_keep || fail 'FN2 was not caught'
+mutation_result FN2
+prove_mutation 'PL1: a NaN is no operand like another' src/compiler/ir/opt/pool.iyi \
+  ' ? nil : value.as(Inst) # pool-nan' \
+  ' ? value.as(Inst) : value.as(Inst) # pool-nan' \
+  -- mutation_check PL1 pool x86 || fail 'PL1 was not caught'
+mutation_result PL1
+prove_mutation 'PL2: AArch64 reads what one instruction makes' src/compiler/ir/opt/pool.iyi \
+  '  steps > 1 # pool-steps' \
+  '  steps > 0 # pool-steps' \
+  -- mutation_check PL2 pool arm || fail 'PL2 was not caught'
+mutation_result PL2
+prove_mutation 'PL3: a target with floats in its instructions reads them from memory' src/compiler/ir/opt/pool.iyi \
+  '  return false unless machine == "x86_64" || machine == "aarch64" # pool-targets' \
+  '  # pool-targets' \
+  -- mutation_check PL3 pool wasm_keep || fail 'PL3 was not caught'
+mutation_result PL3
+prove_mutation 'PL4: the constant stays the first operand' src/compiler/ir/opt/pool.iyi \
+  ' && !float_constant(inst.args[1]) # pool-second' \
+  ' && false # pool-second' \
+  -- mutation_check PL4 pool x86 || fail 'PL4 was not caught'
+mutation_result PL4
 prove_mutation 'TG1: a side entered from elsewhere takes a known tag'\''s way' src/compiler/ir/opt/cfg_simplify.iyi \
   '    return false if sides.any? { |side| side == block || side.preds.size != 1 } # tag-one-way-in' \
   '    return false if sides.any? { |side| side == block } # tag-one-way-in' \

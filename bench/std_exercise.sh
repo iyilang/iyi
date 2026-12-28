@@ -443,13 +443,14 @@ for source in "$REPO"/src/std/*.iyi; do
     format) gate="$REPO/bench/format_exercise.sh" ;;
     socket) gate="$REPO/bench/socket_exercise.sh" ;;
   esac
-  [ -f "$gate" ] || ungated="$ungated $name"
+  # `iyi test test/` runs these, in CI too.
+  [ -f "$gate" ] || [ -f "$REPO/test/std/${name}_test.iyi" ] || ungated="$ungated $name"
 done
 if [ -n "$ungated" ]; then
-  echo "  FAIL: no bench/std_<name>_exercise.sh for:$ungated"
+  echo "  FAIL: no bench/std_<name>_exercise.sh and no test/std/<name>_test.iyi for:$ungated"
   status=1
 else
-  echo "  each module under src/std has a bench/std_<name>_exercise.sh"
+  echo "  each module under src/std has a bench/std_<name>_exercise.sh or a test/std/<name>_test.iyi"
 fi
 
 echo

@@ -108,8 +108,8 @@ change the signature a call names
 - call i64 (i64) @near(i64 %h)
 + call i64 (i64, ...) @near(i64 %h)
 change the convention a call names
-- call i64 (i64) @near(i64 %h)
-+ call iyicc i64 (i64) @near(i64 %h)
+- call iyicc i64 (i64) @helper(i64 %sum)
++ call i64 (i64) @helper(i64 %sum)
 change whether a call is a tail call
 - %n = call i64
 + %n = tail call i64
@@ -217,6 +217,9 @@ change a value's name
 + %blended = xor
 - [ %mixed, label
 + [ %blended, label
+change whether a branch is a loop's back edge
+- br label %done
++ br label %done, !llvm.loop !0
 same the lines of the calls
 - !loc(0, 10, 3)
 + !loc(0, 110, 3)
@@ -229,6 +232,9 @@ same the numbers of the files
 + !loc(1, 10, 3)
 - !loc(1, 4, 1)
 + !loc(0, 4, 1)
+same whether a function called by C's convention has a body
+- declare external dso_local i64 @near(i64)
++ define external dso_local i64 @near(i64 %x) {\nentry:\n  ret i64 %x\n}
 same the body of the function called
 - add i64 %x, 5
 + mul i64 %x, 5
@@ -238,3 +244,6 @@ same another function
 same a global's value
 - @counter = external global i64 7
 + @counter = external global i64 8
+same a constant global's value
+- @limit = internal constant i64 12
++ @limit = internal constant i64 13

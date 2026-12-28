@@ -45,6 +45,8 @@ RUNS = {
     "in a class variable": ("clock", CLOCK + "class Held\n  @@at : String = Time.monotonic.to_s\n  def self.at : String\n    @@at\n  end\nend\nputs Held.at\n"),
     "in a named case": ("clock", CLOCK + 'test "asks" { puts Time.monotonic }\n'),
     "in a caught panic": ("clock", CLOCK + 'assert_panics { puts Time.monotonic; raise "x" }\n'),
+    "in a property": ("clock", CLOCK + 'import std/property::{for_all, Gen}\nfor_all("told", Gen.bool, cases: 1) { |b| puts Time.monotonic }\n'),
+    "in a property's generator": ("clock", CLOCK + 'import std/property::{for_all, Gen}\nfor_all("told", Gen.bool.map { |b| Time.monotonic.to_s }, cases: 1) { |b| puts b }\n'),
     "in a default argument": ("clock", CLOCK + "def told(at : String = Time.monotonic.to_s) : Nil\n  puts at\nend\ntold\n"),
     "in a key's hash": ("clock", CLOCK + "struct Key\n  def initialize(@n : Int32)\n  end\n  def hash : Int32\n    puts Time.monotonic\n    1\n  end\nend\nputs({Key.new(1) => 1}.size)\n"),
     "in an equality": ("clock", CLOCK + "struct Same\n  def initialize(@n : Int32)\n  end\n  def ==(other : Same) : Bool\n    puts Time.monotonic\n    true\n  end\nend\nassert_eq(Same.new(1), Same.new(2))\n"),
@@ -54,6 +56,8 @@ RUNS = {
 KEPT = {
     "text and tables": 'puts "a,b".split(",").join("-"), {"a" => 1}["a"], { {1, "b"} => 2 }.size, 10_i128, 1.0 / 3\n',
     "named cases": 'test "adds" { assert_eq(1 + 1, 2) }\ntest "panics" { assert_panics { raise "x" } }\ntest "not now", skip: "later" { raise "x" }\n',
+    "a property": 'import std/property::{for_all, Gen}\nfor_all("holds", Gen.array(Gen.int32)) { |xs| assert_eq(xs.reversed.reversed, xs) }\n',
+    "a budget": 'import std/budget::{assert_max_allocs}\ntest("adds") { assert_max_allocs(0) { 1 + 2 } }\n',
     "the environment": 'puts Program.env("RECEIPT_WORD")\n',
     "standard input": "puts read_input.size\n",
     "an import": "import lib/greet::{greet}\n\nputs greet\n",

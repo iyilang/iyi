@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **A local that no path has set yet can be read in the body of a class or a
+  module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
+  (or a branch the types rule out), then `puts x.inspect` was refused with
+  "BUG: variable x is read before it is assigned"; the program's own code took it.
 - **A closure in a module's file or in a constant's value reads what is written
   after it, in the self-hosted compiler.** With `word = 1`, a closure that reads
   `word` and `[1, 2].each { word = "text" }` behind it, the closure printed the

@@ -1155,6 +1155,10 @@ class_functions_port() {
 body_statements_port() {
   prelude_port body_statements "$REPO/bench/fixtures/compile_body_statements" main.iyi
 }
+# A local no path has set, in the bodies of types and in a module's file.
+unset_locals_port() {
+  prelude_port unset_locals "$REPO/bench/fixtures/compile_unset_locals" main.iyi
+}
 body_order_port() {
   prelude_port body_order "$REPO/bench/fixtures/compile_body_order" main.iyi
 }
@@ -3600,6 +3604,15 @@ if prelude_shipped body_statements "$REPO/bench/fixtures/compile_body_statements
   echo "  compile_body_statements: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_statements.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_body_statements diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped unset_locals "$REPO/bench/fixtures/compile_unset_locals" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_unset_locals.txt")" = "$(printf 'nil\n1 nil\n2 nil\nnil\nnil\nnil\nnil\nnil\nnil\nnil\nset\nnil\nnil\nnil\n8\nkept\ngo')" ] \
+   && unset_locals_port; then
+  echo "  compile_unset_locals: identical stdout ($(tr -d '\r' < "$WORK/out_cr_unset_locals.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_unset_locals diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7610,6 +7623,11 @@ mutate_compiler_source "what is found in a constant's value is taken for typed" 
   '    @facts.analyse_program(value) unless @in_typeof || @facts.alone' \
   '    @facts.analyse_program(value) unless @in_typeof' \
   -- check_port_fn first_value_captured_port
+mutate_compiler_source "a local only an unreached path of a type's body sets has no place" \
+  "$REPO/src/compiler/lower/locals.iyi" \
+  '    return false if node.is_a?(Block) || node.is_a?(Def)' \
+  '    return false if node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(Block) || node.is_a?(Def)' \
+  -- check_port_fn unset_locals_port
 mutate_compiler_source "a captured local of a type's body is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \

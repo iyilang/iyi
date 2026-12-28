@@ -427,6 +427,17 @@ pub class RecursiveFrame
   end
 end
 
+# What a block gave a call's free variable in one typing of a constant's value (SpeculationLedger#const_typing). A place in a def
+# has more than one answer where the instance was typed in passes, each a new copy, or where two expansions of a macro share it.
+pub class FirstOutput
+  getter typing : Int32
+  getter types : Array(Type)
+
+  def initialize(@typing : Int32, type : Type)
+    @types = [type] of Type
+  end
+end
+
 # Where a constant was typed whose value read a type *frame*, the outermost of a recursion around it, had not settled: in that
 # pass of the frame it stands, and later it is typed again (MainVisitor#unsettled_const?).
 pub class UnsettledConst
@@ -1065,10 +1076,17 @@ pub class SpeculationLedger
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
   # The constants typed inside a recursion, by object id.
   getter unsettled_consts : Hash(UInt64, UnsettledConst) = Hash(UInt64, UnsettledConst).new
-  # How many constants' values are being typed, and what a block in one gave its call's free variable while a type it read was
-  # not settled (MainVisitor#first_output).
-  property typing_consts : Int32 = 0
-  getter first_outputs : NodeMap(Type) = NodeMap(Type).new
+  # Which typing of a constant's value is made (each has a number of its own, 0 outside one) and how many recursive frames
+  # stand around it.
+  property const_typing : Int32 = 0
+  property const_typings : Int32 = 0
+  property const_frames : Int32 = 0
+  # What a block in a constant's value gave its call's free variable where the value was typed inside a recursion: by the block
+  # itself in the value, by its place and the instance in a def the value calls (MainVisitor#first_output). *lost_output* is set
+  # where a place had more than one answer and the block's own cannot be told.
+  getter first_outputs : NodeMap(FirstOutput) = NodeMap(FirstOutput).new
+  getter def_outputs : Hash(String, FirstOutput) = Hash(String, FirstOutput).new
+  property lost_output : Bool = false
   getter recursive_cache_writes : Array(Int32) = [] of Int32
   # While visit(Expressions) settles (MainVisitor#settle_depth > 0): each key's instances typed with a block, one per
   # entry of the block's flow, the latest last (MainVisitor#held_variant), and the TypedInstance of each clone typed
@@ -6718,9 +6736,18 @@ pub class MainVisitor < TypeNodeHost
         @speculation.unsure = false
         outer_lean = @speculation.lean
         @speculation.lean = SpeculationLedger::SETTLED
-        @speculation.typing_consts = @speculation.typing_consts + 1
+        outer_typing = @speculation.const_typing
+        outer_frames = @speculation.const_frames
+        outer_lost = @speculation.lost_output
+        @speculation.const_typings = @speculation.const_typings + 1
+        @speculation.const_typing = @speculation.const_typings
+        @speculation.const_frames = @speculation.recursive_frames.size
+        @speculation.lost_output = false
         c.value.accept(inner)
-        @speculation.typing_consts = @speculation.typing_consts - 1
+        lost_output = @speculation.lost_output
+        @speculation.const_typing = outer_typing
+        @speculation.const_frames = outer_frames
+        @speculation.lost_output = outer_lost
         if frame = @speculation.recursive_frames[@speculation.lean]?
           @speculation.unsettled_consts[c.object_id] = UnsettledConst.new(frame)
         end
@@ -6739,6 +6766,9 @@ pub class MainVisitor < TypeNodeHost
         @program.current_imports = saved_imports
         @program.current_import_defs = saved_import_defs
         if c_type = child_type(c.value)
+          if lost_output
+            return refuse(node, ErrorSites.at_place((@program.const_targets[c.initializer_id]? || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
+          end
           if (early = c.early_type) && early.object_id != c_type.object_id
             return refuse(node, ErrorSites.at_place((@program.const_targets[c.initializer_id]? || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
           end
@@ -11880,7 +11910,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def refresh_captured_block(block : Block?) : Nil
-    return unless typed_in_passes? || @speculation.typing_consts > 0
+    return unless typed_in_passes? || @speculation.const_typing > 0
     if b = block
       if made = @speculation.captured[b]?
         return if b.fun_literal.nil?
@@ -11913,7 +11943,7 @@ pub class MainVisitor < TypeNodeHost
   # Records the locals the closure body *body* names, as they are in *scope*, the reads typed since *read_mark*, whether
   # anything was refused since *refusal_mark* and the writes journaled from *undo_mark*.
   def record_closure_typing(node : ASTNode, body : ASTNode, scope : LocalTable, read_mark : Int32, refusal_mark : Int32, undo_mark : Int32) : Nil
-    return unless typed_in_passes? || @speculation.typing_consts > 0
+    return unless typed_in_passes? || @speculation.const_typing > 0
     walk = BlockNames.new(self)
     body.accept(walk)
     entry = LocalTable.new
@@ -14288,19 +14318,56 @@ pub class MainVisitor < TypeNodeHost
 
   # A constant's value is being typed, and something it read is not settled: it is typed again (#unsettled_const?).
   private def unsettled_value? : Bool
-    @speculation.typing_consts > 0 && @speculation.lean != SpeculationLedger::SETTLED
+    @speculation.const_typing > 0 && @speculation.lean != SpeculationLedger::SETTLED
   end
 
   # What the block of a call in a constant's value binds the call's free variable to: hosted binds it once, where the value is
   # first typed. In a recursion that is what the def being typed is written to answer (`LIST = [1, 2].map { |i| first(i) }`,
   # `first : Int32 | Nil` with a proc that reads LIST), and it stays an `Array(Int32 | Nil)` where the def answers less.
   private def first_output(blk : Block, type : Type) : Type
-    return type unless @speculation.typing_consts > 0
-    if first = @speculation.first_outputs[blk]?
-      return return_fits?(type, first) ? first : type
+    typing = @speculation.const_typing
+    return type unless typing > 0
+    # A def the value calls is a new copy in each typing: its block is known by its place and by what the def is called with.
+    key : String? = nil
+    if writer = @current_def || @literal_enclosing
+      key = String.build do |text|
+        place_key(text, blk.location)
+        place_key(text, writer.location)
+        text << writer.name
+        if scope = @scope
+          text << " " << scope.exact_name
+        end
+        # What an earlier block bound: `outer { ... }` is an instance of its own for each `T`.
+        if free = @def_free_types[writer]?
+          free.each { |name, bound| text << " " << name << "=" << bound.exact_name }
+        end
+        writer.args.each { |arg| text << " " << ((given = type_of?(arg)) ? given.exact_name : "?") }
+      end
     end
-    @speculation.first_outputs[blk] = type if unsettled_value?
+    first = key ? @speculation.def_outputs[key]? : @speculation.first_outputs[blk]?
+    if first && first.typing != typing
+      wider = first.types.select { |one| one != type && return_fits?(type, one) }
+      return type if wider.empty?
+      @speculation.lost_output = true if first.types.size > 1
+      return wider[0]
+    end
+    if first
+      if key.nil?
+        first.types[0] = type
+      elsif !first.types.includes?(type)
+        first.types << type
+      end
+    elsif @speculation.const_frames > 0
+      made = FirstOutput.new(typing, type)
+      key ? (@speculation.def_outputs[key] = made) : (@speculation.first_outputs[blk] = made)
+    end
     type
+  end
+
+  # A place in the source, with the site of the macro call that wrote it.
+  private def place_key(text : String::Builder, place : Location?) : Nil
+    return if place.nil?
+    text << place << " " << place.expanded_line << ":" << place.expanded_column << " "
   end
 
   # Hosted Call#match_block_arg types a yielded block where it is written, before

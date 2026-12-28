@@ -89,7 +89,17 @@ puts BOTH.size, Twice.new(3).word, BOTH[2]
 # What a block gives a call's free variable is bound once, to what the def being typed is written to answer; everywhere else
 # the constant has what the def answers.
 def wide(n : Int32) : Int32 | Nil
-  -> { MAPPED.size + FILLED.size + SPELLED.size }
+  -> { MAPPED.size + FILLED.size + SPELLED.size + KEPT.size }
+  nil
+end
+
+def wide_within(n : Int32) : Int32 | Nil
+  -> { WITHIN.size }
+  nil
+end
+
+def wide_yield(n : Int32) : Int32 | Nil
+  -> { YIELDED.size }
   nil
 end
 
@@ -121,9 +131,33 @@ def listed(value : T) forall T
   spelled(value)
 end
 
+# A def the value calls keeps for each of its blocks what that one bound first.
+def within
+  first = [1, 2].map { |i| wide_within(i) }
+  later = [1, 2].map { |i| nil }
+  puts typeof(first), typeof(later)
+  first
+end
+
+def through(& : Int32 -> T) : Array(T) forall T
+  [1, 2].map { |i| yield i }
+end
+
+def yielded
+  through { |i| wide_yield(i) }
+end
+
 MAPPED  = [1, 2].map { |i| wide(i) }
 FILLED  = Array.new(2) { |i| wide(i) }
 CALLED  = ->(n : Int32) { wide_call(n) }
 TURNED  = Keep.new(1).turned { |i| wide_turn(i) }
 SPELLED = [spelled(wide(1)), spelled(nil), spelled(3)]
+WITHIN  = within
+YIELDED = yielded
+AGAIN   = through { |i| wide_yield(i) }
+KEPT    = begin
+  one = wide(1)
+  [1, 2].map { |i| one }
+end
+puts typeof(WITHIN), typeof(YIELDED), typeof(AGAIN), typeof(KEPT)
 puts typeof(MAPPED), typeof(FILLED), typeof(CALLED), typeof(TURNED), typeof(SPELLED), typeof(listed(nil)), typeof(listed(7))

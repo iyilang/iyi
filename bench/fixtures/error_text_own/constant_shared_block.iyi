@@ -1,0 +1,20 @@
+macro listed(value)
+  [1].map { |i| {{ value }} }
+end
+
+# Two expansions written by one: their blocks stand at one place of the macro's text and of the def.
+macro both(one, other)
+  {listed({{ one }}), listed({{ other }})}
+end
+
+def first(from : Int32) : Int32 | Nil
+  -> { FOUND.size }
+  nil
+end
+
+def pair
+  both(first(1), nil)
+end
+
+FOUND = pair
+puts typeof(FOUND)

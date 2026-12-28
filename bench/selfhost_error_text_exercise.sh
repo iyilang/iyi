@@ -186,6 +186,10 @@ fi
 
 echo
 echo "== 2. A rule or a text taken out of the port is caught"
+prove_mutation "a block that shares its place with another takes the first one's type" "$SEMANTIC/main_visitor.iyi" \
+  '      @speculation.lost_output = true if first.types.size > 1' \
+  '      nil' \
+  -- told_own shared_block constant_shared_block || status=1
 prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_text.iyi" \
   'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
   'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \

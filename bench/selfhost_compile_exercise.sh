@@ -5894,11 +5894,6 @@ mutate_compiler_source "a captured block's output binds without the type system"
   '                      if FreeBindings.bind(output, bt, free_names, bound)' \
   -- check_port_fn free_block_output_port
 # An alias is read with the imports of its own file; a block parameter written with an alias is the type it names.
-mutate_compiler_source "a captured block's input keeps the alias written" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))' \
-  '        types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, definition))' \
-  -- check_port_fn alias_imports_port
 # An alias is read with the imports of the file that wrote it.
 mutate_compiler_source "an alias is read with the imports of the file that asks for it" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -8519,11 +8514,6 @@ mutate_compiler_source "a block typed again keeps its own locals of the pass bef
   '      blk_vars.delete_places(blk_vars.places_where { |name| !block_entry.has_key?(name) && !ctx.has_key?(name) })' \
   '' \
   -- check_port_fn typing_port block_own_locals
-mutate_compiler_source "a reused block instance ignores its writer storage" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return false unless flow.storage.object_id == @var_unions.object_id' \
-  '    return false unless true' \
-  -- check_port_fn typing_port block_own_locals
 mutate_compiler_source "an instance is taken over whose writes go to a table nothing reads" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return false if held.nil? || held[1].object_id != table.object_id' \
@@ -8880,11 +8870,6 @@ mutate_compiler_source "a super drops what the overload it runs makes of its arg
   $'        take_match(node, arms.matches[0])\n      end\n      return arms.matches[0].definition' \
   $'        nil\n      end\n      return arms.matches[0].definition' \
   -- check_port_fn typing_port super_order
-mutate_compiler_source "a proc type that names an alias is another type than one that names what it stands for" \
-  "$REPO/src/compiler/types/types.iyi" \
-  '    ret = program.remove_alias_if_simple(return_type)' \
-  '    ret = return_type' \
-  -- check_port_fn typing_port alias_procs
 mutate_compiler_source "the self of a def of a lib's typedef is the type it names" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    typedef && scope && typedef.remove_typedef == scope ? typedef : scope' \

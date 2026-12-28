@@ -1179,7 +1179,7 @@ unset_locals_port() {
   prelude_port unset_locals "$REPO/bench/fixtures/compile_unset_locals" main.iyi
 }
 trait_class_variables_port() {
-  prelude_port trait_class_variables "$REPO/bench/fixtures" compile_trait_class_variables.iyi
+  prelude_port trait_class_variables "$REPO/bench/fixtures/compile_trait_class_variables" main.iyi
 }
 body_order_port() {
   prelude_port body_order "$REPO/bench/fixtures/compile_body_order" main.iyi
@@ -3644,7 +3644,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-printf 'nil\n6\nnil\n8\n6\n' > "$WORK/out_cr_trait_class_variables.txt"
+printf 'nil\n6\nnil\n8\n6\nnil\n"marked"\n7\n11 ["none", "left"]\n12 ["none", "left", "right"]\n11 ["none", "up"]\n11 ["none", "tally"]\n' > "$WORK/out_cr_trait_class_variables.txt"
 if trait_class_variables_port; then
   echo "  compile_trait_class_variables: $(tr '\n' ' ' < "$WORK/out_cr_trait_class_variables.txt")"
 else
@@ -3727,7 +3727,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped constant_in_its_value "$REPO/bench/fixtures/compile_constant_in_its_value" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_constant_in_its_value.txt")" = "$(printf '4 7 Array(Pointer(Pointer(Void)))\n4\n7\n7\n5\nArray(Int32 | Int64)\nKinder\n2\nArray(Kept)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_constant_in_its_value.txt")" = "$(printf '4 7 Array(Pointer(Pointer(Void)))\n4\n7\n7\n5\nArray(Int32 | Int64)\nKinder\n2\nArray(Kept)\n3\n3\n4\nProc(Int32, Nil)\nnil\nKeep(Nil)\nnil\nArray(Array(Int32 | String))\n[["text 1", "text 2"], ["text 2", "text 3"]]\nArray(String)\n["text 1", "text 2"]')" ] \
    && constant_in_its_value_port; then
   echo "  compile_constant_in_its_value: identical stdout ($(tr -d '\r' < "$WORK/out_cr_constant_in_its_value.txt" | tr '\n' ' '))"
 else
@@ -7540,7 +7540,7 @@ mutate_compiler_source "a statement of a trait's body is of no type" \
   -- check_port_fn body_traits_port
 mutate_compiler_source "a statement of an impl's body is of no type to the lowering" \
   "$REPO/src/compiler/lower/lower.iyi" \
-  '    entered = target.is_a?(Path) && type_body_enter(low, target.as(Path))' \
+  '    entered = impl_body_enter(low, node.as(ImplDef))' \
   '    entered = false' \
   -- check_port_fn body_traits_port
 mutate_compiler_source "a statement of an impl's body is of the program" \
@@ -7672,6 +7672,25 @@ mutate_compiler_source "a constant is told of what its number is, not of what it
   '      if written = const.declared_type' \
   '      if false && (written = const.declared_type)' \
   -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a constant typed inside a recursion is not typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      elsif !unsettled_const?(c) && (c_type = type_of?(c.value))' \
+  '      elsif c_type = type_of?(c.value)' \
+  -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a proc in a constant typed inside a recursion keeps its type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return unless typed_in_passes? || @speculation.const_typing > 0
+    walk =' \
+  '    return unless typed_in_passes?
+    walk =' \
+  -- check_port_fn constant_in_its_value_port
+mutate_compiler_source "a kept block in a constant typed inside a recursion keeps its type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return unless typed_in_passes? || @speculation.const_typing > 0
+    if b = block' \
+  '    return unless typed_in_passes?
+    if b = block' \
+  -- check_port_fn constant_in_its_value_port
 mutate_compiler_source "a constant is told of a class without its subclasses" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      type = TypeQueries.virtual_type(type)' \
@@ -7711,6 +7730,16 @@ mutate_compiler_source "the first value of a class variable in an impl shares it
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        collect_initializers(node.as(ImplDef).body, target, ivars, owners, cvars)' \
   '        nil' \
+  -- check_port_fn trait_class_variables_port
+mutate_compiler_source "the body of an impl stands in no type where the program does not import its class" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    entered = impl_body_enter(low, node.as(ImplDef))' \
+  '    entered = (t = node.as(ImplDef).target).is_a?(Path) && type_body_enter(low, t)' \
+  -- check_port_fn trait_class_variables_port
+mutate_compiler_source "an enum has no variable of the trait it takes" \
+  "$REPO/src/compiler/lower/class_var.iyi" \
+  '      if (start.is_a?(ClassType) || start.is_a?(EnumType)) &&' \
+  '      if start.is_a?(ClassType) &&' \
   -- check_port_fn trait_class_variables_port
 mutate_compiler_source "a captured local of a type's body is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

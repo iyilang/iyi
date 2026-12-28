@@ -35,7 +35,7 @@ module compiler/lower/class_var
 # address. Refused by name: the Windows general-dynamic model.
 
 import compiler/foundation/errors::{raise}
-import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, Expressions, NilLiteral, NumberLiteral, Path, SymbolLiteral, TypeDeclaration}
+import compiler/syntax/ast::{ASTNode, Assign, BoolLiteral, Call, CharLiteral, Expressions, ImplDef, NilLiteral, NumberLiteral, Path, SymbolLiteral, TypeDeclaration}
 import compiler/ir/values::{Value}
 import compiler/ir/inst::{Attribute, Inst, IntPredicate, Op, CallConv, Ordering}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel}
@@ -52,7 +52,7 @@ import compiler/lower/fun::{block_ended?}
 import compiler/lower/cast::{assign, nilable_reference_type?, to_lhs, type_id_of_value, type_id_value}
 import compiler/lower/symbols::{symbol_index}
 import compiler/lower/typer::{passed_by_value?, module_implementors, primitive_kind}
-import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, SemanticProgram, Type, UnionType, symbol_enum_target}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericClassType, MetaTypeVar, MetaclassType, ModuleType, NilType, SemanticProgram, Type, UnionType, symbol_enum_target}
 import compiler/lower/const::{symbol_enum_member_value}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, MixedUnionType, NilableProcType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/types/rendering::{TypeRenderer}
@@ -107,6 +107,22 @@ pub def type_body_enter(low : Lowerer, name : Path) : Bool
   if t.is_a?(ModuleType)
     low.globals.enter_class_body(t.as(ModuleType))
     return true
+  end
+  false
+end
+
+# The type an `impl` is for, in whose body it stands: the one the analysis gave it, which the file the impl stands in may
+# import and the program's own does not.
+pub def impl_body_enter(low : Lowerer, node : ImplDef) : Bool
+  low.analysed.program.impls.each do |record|
+    declared = record.declaration
+    next if declared.nil? || declared.object_id != node.object_id
+    target = record.target_type
+    target = target.as(GenericInstanceType).generic_type if target.is_a?(GenericInstanceType)
+    if target.is_a?(ModuleType)
+      low.globals.enter_class_body(target.as(ModuleType))
+      return true
+    end
   end
   false
 end
@@ -212,7 +228,7 @@ pub def cvar_owner(low : Lowerer, name : String) : ModuleType
     # that includes the module (itself an includer for each type that includes it) is not ported.
     start = class_var_start(scope)
     if mod = included_class_var_module(start, name, [] of UInt64)
-      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+      if (start.is_a?(ClassType) || start.is_a?(EnumType)) && !start.full_name.includes?("(")
         return start
       end
       refuse_port("lower: class variable #{name} is declared in #{mod.full_name}, which is included by #{start.full_name}, not a plain class: its owner is not ported yet (hosted class_var.cr: class_var_global_name)")

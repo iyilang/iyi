@@ -63,3 +63,66 @@ M    = [first, second, third, NONE, LONG]
 puts App::Methods.told
 puts M[1], E.new(3).n, E.new(nil).n, M.size, typeof(M)
 puts HELD[1].class, Asks.new(3).seen, typeof(HELD)
+
+# Both of its defs make the same object, and the second is typed while the object's `new` is.
+class Twice
+  getter word : Int32
+
+  def initialize(@word : Int32)
+    puts "first" if BOTH[1] == 0
+  end
+end
+
+def once : Int32
+  made = -> { Twice.new(1) }
+  3
+end
+
+def again : Int32
+  made = -> { Twice.new(2).word }
+  4
+end
+
+BOTH = [once, 1, again]
+puts BOTH.size, Twice.new(3).word, BOTH[2]
+
+# Such a value is typed again once the defs it calls are: a proc and a kept block in it too, and what a block answers is
+# written where it is another type then (error_text_own/constant_block_answer).
+def called(n : Int32) : Int32 | Nil
+  -> { typeof(CALLED) }
+  nil
+end
+
+def turned(n : Int32) : Int32 | Nil
+  -> { typeof(TURNED) }
+  nil
+end
+
+def texts(n : Int32) : Int32 | String
+  -> { FILLED.size + LISTED.size }
+  "text #{n}"
+end
+
+class Keep(T)
+  def initialize(@held : T)
+  end
+
+  def turned(&turn : T -> U) : Keep(U) forall U
+    Keep.new(turn.call(@held))
+  end
+
+  def held : T
+    @held
+  end
+end
+
+def through(& : Int32 -> T) : Array(T) forall T
+  [1, 2].map { |i| yield i }
+end
+
+CALLED = ->(n : Int32) { called(n) }
+TURNED = Keep.new(1).turned { |i| turned(i) }
+FILLED = through { |i| Array.new(2) { |j| texts(i + j).as(Int32 | String) } }
+LISTED = [texts(1), texts(2)]
+puts typeof(CALLED), CALLED.call(1).inspect, typeof(TURNED), TURNED.held.inspect
+puts typeof(FILLED), FILLED, typeof(LISTED), LISTED

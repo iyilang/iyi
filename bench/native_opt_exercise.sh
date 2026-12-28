@@ -635,8 +635,8 @@ for file in "$FIXTURES/prove/"*.ir; do
   fixture_stats prove "$file"
 done
 # R5 (range proof): each rule's changed and keep fixture, pinned by name. The loop above also runs them.
-for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith extended_pair; do fixture_check prove "$name" changed; done
-for name in extended_pair_keep srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep; do fixture_check prove "$name" keep; done
+for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith extended_pair full_array; do fixture_check prove "$name" changed; done
+for name in extended_pair_keep full_array_keep srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep; do fixture_check prove "$name" keep; done
 
 echo '== 2b-rt. range proof: runtime negatives, hosted and native at release'
 case "$HOST_ID" in
@@ -3413,6 +3413,26 @@ prove_mutation 'PR4: an upper end that wraps is one' src/compiler/ir/opt/prove.i
   '    return nil unless from.lo <= from.hi && add_fits?(from.lo, step, lo, hi) && true # prove-derived-fits' \
   -- mutation_check PR4 prove derived || fail 'PR4 was not caught'
 mutation_result PR4
+prove_mutation 'FA1: a sum is above its start though nobody asked whether it wrapped' src/compiler/ir/opt/prove.iyi \
+  '      return 0 unless kept_whole?(pair) # prove-beside-checked' \
+  '      kept_whole?(pair) # prove-beside-checked' \
+  -- mutation_check FA1 prove full_array_keep || fail 'FA1 was not caught'
+mutation_result FA1
+prove_mutation 'FA2: a sum that may wrap is above its start' src/compiler/ir/opt/prove.iyi \
+  '    elsif (inst.aux_int & 2_i64) == 0_i64 # prove-beside-nsw' \
+  '    elsif false # prove-beside-nsw' \
+  -- mutation_check FA2 prove full_array_keep || fail 'FA2 was not caught'
+mutation_result FA2
+prove_mutation 'FA3: one more than what is at most a number is above it' src/compiler/ir/opt/prove.iyi \
+  '    return 4 if step > 0_i64 && (order & 1) == 0 # prove-beside-above' \
+  '    return 4 if step > 0_i64 # prove-beside-above' \
+  -- mutation_check FA3 prove full_array_keep || fail 'FA3 was not caught'
+mutation_result FA3
+prove_mutation 'FA4: a full array is asked whether it has room for one more' src/compiler/ir/opt/prove.iyi \
+  '    return -1 if beyond == 0' \
+  '    return -1' \
+  -- mutation_check FA4 prove full_array || fail 'FA4 was not caught'
+mutation_result FA4
 prove_mutation 'PR5: a value too wide for a type comes back from it whole' src/compiler/ir/opt/prove.iyi \
   '    return range.lo >= min_int(bits) && range.hi <= max_int(bits) if wide.as(Inst).op == Op::SExt # prove-round-trip' \
   '    return range.lo >= min_int(bits) && range.hi >= 0_i64 if wide.as(Inst).op == Op::SExt # prove-round-trip' \

@@ -31,6 +31,8 @@ loop_flow() { "$PY" bench/native_code_flow.py "$WORK/loop" "$1" "$2" none 1 "$LO
 # What the integer rules look for: low halves, products by constants, small divisions, pairs of compares, stores on both ways and
 # memory filled by a pointer that moves on (bench/lib/native_int_flow.py).
 int_flow() { "$PY" bench/native_code_flow.py "$WORK/int" "$1" "$2" none 1 "$FUNCTIONS" --kind int --known "$KNOWN/int.txt" --passes "$3" --jobs 2; }
+# Loops with ways they seldom take: what the allocator sets aside there (bench/lib/native_rare_flow.py).
+rare_flow() { "$PY" bench/native_code_flow.py "$WORK/rare" "$1" "$2" none 1 "$LOOPS" --kind rare --known "$KNOWN/rare.txt" --passes "$3" --jobs 2; }
 # What doubles and floats go through, bit for bit (bench/lib/native_float_flow.py).
 float_flow() { "$PY" bench/native_code_flow.py "$WORK/float" "$1" "$2" none 1 "$LOOPS" --kind float --known "$KNOWN/float.txt" --passes "$3" --jobs 2; }
 # What is read again and what may have written it since: calls, atomic operations, other addresses, other turns of a loop
@@ -56,6 +58,7 @@ if runs_code; then
     rule_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the rules' code differs (passes: ${passes:-none})"
     loop_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the loops' code differs (passes: ${passes:-none})"
     int_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the integers' code differs (passes: ${passes:-none})"
+    rare_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the rare ways' code differs (passes: ${passes:-none})"
     float_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the floats' code differs (passes: ${passes:-none})"
     field_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the fields' code differs (passes: ${passes:-none})"
   done
@@ -143,6 +146,9 @@ if runs_code; then
     'builder.cond_br(builder.icmp(IntPredicate::ULT, following, last), turn, rest)' \
     'builder.cond_br(builder.icmp(IntPredicate::ULE, following, last), turn, rest)' \
     -- changes_a_function ir_opt int || fail "the integers' code does not see it: a wide fill goes a turn too far"
+  prove_mutation 'allocator: a value a rare way changes is set aside on it' src/compiler/native/regalloc_linear.iyi \
+    '    return nil if @blocks_of[v].any? { |b| within?(b, c) } # aside-unread' '    nil # aside-unread' \
+    -- changes_a_function native_cg rare || fail "the rare ways' code does not see a change on them"
   prove_mutation 'optimizer: a negative divisor turns no sign' src/compiler/ir/opt/simplify.iyi \
     '    inverse = (bits & (1_i64 << (inst.type.float32? ? 31 : 63))) | ((top - 1_i64 - exponent) << fraction)' \
     '    inverse = (top - 1_i64 - exponent) << fraction' \

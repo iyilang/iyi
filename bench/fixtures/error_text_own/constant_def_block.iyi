@@ -1,0 +1,11 @@
+def wide(n : Int32) : Int32 | String
+  -> { LIST.size }
+  "text #{n}"
+end
+
+def filled(n : Int32)
+  Array.new(n) { |i| wide(i) }
+end
+
+LIST = [filled(2)]
+puts LIST

@@ -10,6 +10,19 @@
   over scattered numbers finds its branch in a table, and small methods are
   copied into more of their callers. SHA3 takes half the time it did, and
   pulling values out of JSON three quarters.
+- **A class variable of a trait or an `impl` works in three more places, in the
+  self-hosted compiler:** in an enum that takes the trait, in an `impl` for a
+  class the program does not import itself, and from an artifact where the first
+  value calls a `def self` of the trait. A macro of an enum is read back from an
+  artifact too.
+- **A constant whose value makes, through two methods, an object that reads it is
+  taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and
+  `two` each make a proc with `Item.new` in it and `initialize` reads `BOTH`, was
+  refused with "BUG: the analysed program has no type for a proc literal".
+- **A constant whose block answers one type while the constant is being typed and
+  another after is refused, with the two types and what to write, in the
+  self-hosted compiler.** `LIST = [1, 2].map { |i| wide(i) }`, where `wide`, written
+  `Int32 | Nil`, only answers nil and makes a proc that reads `LIST`.
 - **A local that no path has set yet can be read in the body of a class or a
   module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
   (or a branch the types rule out), then `puts x.inspect` was refused with

@@ -1,0 +1,4 @@
+module app/kinds
+
+pub class Card
+end

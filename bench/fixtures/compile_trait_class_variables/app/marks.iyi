@@ -1,0 +1,24 @@
+# Implements its trait for the class of another module, which the main file does not import.
+module app/marks
+
+import app/kinds::*
+
+pub trait Marked
+  abstract def mark : Int32
+end
+
+impl Marked for Card
+  @@seen : Int32 = 5
+  @@last : String | Nil
+
+  def mark : Int32
+    puts @@last.inspect
+    @@last = "marked"
+    @@seen += 1
+  end
+end
+
+pub def twice : Int32
+  Card.new.mark
+  Card.new.mark
+end

@@ -219,12 +219,12 @@ else
 fi
 [ "$deep_walks_ok" -eq 1 ] || status=1
 
-echo "== Entry class-variable types are still checked in the declaration phase"
+echo "== An entry class variable of a type nothing declares is refused: by the oracle's pass, and by the port once every type is declared"
 missing_cvar="$REPO_NATIVE/bench/fixtures/cvar_import/missing_entry.iyi"
 oracle_rc=0
 port_rc=0
 "$ORACLE" "$missing_cvar" > "$WORK/cvar_missing_o" 2> "$WORK/cvar_missing_oe" || oracle_rc=$?
-"$PORT" "$missing_cvar" > "$WORK/cvar_missing_p" 2> "$WORK/cvar_missing_pe" || port_rc=$?
+"$PORT" --typed "$missing_cvar" > "$WORK/cvar_missing_p" 2> "$WORK/cvar_missing_pe" || port_rc=$?
 if [ "$oracle_rc" -ne 2 ] || [ "$port_rc" -eq 0 ] ||
    ! grep -q '^ERROR: undefined constant MissingClassVarType' "$WORK/cvar_missing_oe" ||
    ! grep -q 'undefined constant MissingClassVarType' "$WORK/cvar_missing_pe"; then

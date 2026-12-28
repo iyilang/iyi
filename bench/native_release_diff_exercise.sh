@@ -111,14 +111,17 @@ if [ "${RELEASE_DIFF_ALL:-0}" = 1 ]; then
 fi
 
 # A check for prove_mutation: build the mutant tool and run the programs it is meant to break. 1 = a difference is seen.
+# The library's mutants are the programs' alone: a tool made of a broken library refuses them, which shows nothing.
 mutant_differs() {
-  local tiers="$1" status
+  local tiers="$1" status tool="$WORK/mutant$EXE"
   shift
-  if ! build_tool "$WORK/mutant"; then
+  if [[ "$MUTANT_FILE" == src/iyi/* ]]; then
+    tool="$TOOL"
+  elif ! build_tool "$WORK/mutant"; then
     tail -n 20 "$WORK/build.log"
     return 2
   fi
-  diff_programs "$WORK/mutant$EXE" "$tiers" "$@" >"$WORK/mutant.log" 2>&1
+  diff_programs "$tool" "$tiers" "$@" >"$WORK/mutant.log" 2>&1
   status=$?
   tail -n 3 "$WORK/mutant.log"
   [ "$status" -le 1 ] || return 2
@@ -171,6 +174,7 @@ mutation() {
     return 0
   fi
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+  MUTANT_FILE="$file"
   prove_mutation "$label" "$REPO/$file" "$old" "$new" -- mutant_differs "$tiers" "$@" || fail "$label was not caught"
 }
 

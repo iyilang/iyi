@@ -6600,7 +6600,8 @@ pub class SemanticProgram < NonGenericModuleType
     locations = const.locations
     return true if locations.nil? || locations.empty?
     location = locations[0]
-    location.macro_expansion || !files.includes?(normalize_path(location.filename))
+    # A module read from its artifact is one of the build's own by that artifact's name, and its constants stand in its source.
+    location.macro_expansion || !(from_artifact?(location) || files.includes?(normalize_path(location.filename)))
   end
 
   # The predefined constant named (ARGC_UNSAFE, ARGV_UNSAFE), or nil for any other name.

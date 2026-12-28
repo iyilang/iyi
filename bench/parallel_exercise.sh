@@ -712,10 +712,13 @@ preempt_audit() {
   [ -n "$IR" ] && { "$PY" "$REPO/bench/preempt_audit.py" "$1.ll"; return; }
   objdump -d "$1" > "$1.dis" && "$PY" "$REPO/bench/preempt_audit.py" "$1.dis"
 }
-AUDITED=yes
-if [ -z "$IR" ] && ! command -v objdump >/dev/null 2>&1; then
-  AUDITED=no
-  echo "  not asked: no objdump here to read the self-hosted compiler's machine code"
+UNAUDITED=
+if [ -z "$IR" ]; then
+  command -v objdump >/dev/null 2>&1 || UNAUDITED="no objdump here to read the self-hosted compiler's machine code"
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) UNAUDITED="a Windows program has its functions' names in its PDB, not beside its machine code" ;; esac
+fi
+if [ -n "$UNAUDITED" ]; then
+  echo "  not asked: $UNAUDITED"
 elif ! preempt_audit preemptlib-release > audit.txt 2>&1; then
   echo "the audit failed:"; cat audit.txt; exit 1
 else
@@ -3795,8 +3798,8 @@ for proof in regex json bcrypt; do
 done
 
 step "failure proof: a scheduler the compiler takes for a library's checks, and the audit names where"
-if [ "$AUDITED" = no ]; then
-  echo "  not asked: no objdump here to read the self-hosted compiler's machine code"
+if [ -n "$UNAUDITED" ]; then
+  echo "  not asked: $UNAUDITED"
 else
   [ -n "$PY" ] || { echo "FAIL: rtout: setup: Python is unavailable for the audit"; exit 76; }
   # `concurrency.iyi` renamed `scheduler.iyi`: the compiler treats it as

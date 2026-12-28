@@ -224,7 +224,7 @@ if marks_alone "$PORT"; then echo "  and a type has the variables of the trait i
 # that lies on the one of a nearer class's def. A def whose `&` the body never names takes a block.
 kinds_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/kinds" -o "$WORK/first" app/kinds.iyi) || return 1
-  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\nwalked 3\nwalked 6 in the fair\n5\n' >"$WORK/kinds.told"
+  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\nworn twice\nwalked 3\nwalked 6 in the fair\n5\n' >"$WORK/kinds.told"
   "$WORK/first" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/kinds" -o "$WORK/second" app/kinds.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/kinds.told" - || return 1
@@ -547,6 +547,10 @@ prove "a module's mark is looked for under the name of its artifact" "$SOURCE/se
 prove "an until on a comparison is written without its parentheses" "$SOURCE/syntax/ast.iyi" \
   '      call.name != "[]" && call.name != "[]?"' \
   '      !["[]", "[]?", "<", "<=", ">", ">="].includes?(call.name)' \
+  -- kinds_again
+prove "a constant of a module read back is made whoever names it" "$SOURCE/semantic/top_level.iyi" \
+  '    location.macro_expansion || !(from_artifact?(location) || ' \
+  '    location.macro_expansion || !(' \
   -- kinds_again
 prove "a copy hides a nearer class's def of the same parameters alone" "$SOURCE/semantic/main_visitor.iyi" \
   '      return false if one && other && apart?(one, other)' \

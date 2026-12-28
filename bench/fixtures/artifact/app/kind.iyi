@@ -58,7 +58,7 @@ pub class Wire < Ring
   end
 end
 
-# The defs a `previous_def` calls, one in what macro code writes.
+# The defs a `previous_def` calls, one in what a macro writes and one in macro code of its own.
 pub class Card
   def kept(size : Int32) : String
     "a size"
@@ -74,6 +74,17 @@ pub class Card
 
   def kept(size : Int32) : String
     "<" + previous_def + ">"
+  end
+
+  def worn : String
+    "worn"
+  end
+
+  # The parser sees no call of the def above in this one.
+  def worn : String
+    {% if @type.name.size > 0 %}
+      previous_def + " twice"
+    {% end %}
   end
 
   macro layer(name)
@@ -116,6 +127,14 @@ pub def reached(goal : Int32) : Int32
   end
   steps
 end
+
+pub def rung(word : String) : String
+  puts word
+  word
+end
+
+# Named by a def of the program that nobody calls: it is not made.
+pub BELL = rung("the bell")
 
 pub def shown(shape : Shape) : String
   puts typeof(shape)

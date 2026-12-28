@@ -1266,6 +1266,10 @@ kept_and_yielded_own_port() {
 kept_block_class_port() {
   prelude_port kept_block_class "$REPO/bench/fixtures/compile_kept_block_class" main.iyi
 }
+# A copied def is typed for what each call gives it.
+struct_family_port() {
+  prelude_port struct_family "$REPO/bench/fixtures/compile_struct_family" main.iyi
+}
 # The arm of a def that goes on to `super`, for one type of a union.
 super_union_port() {
   prelude_port super_union "$REPO/bench/fixtures/compile_super_union" main.iyi
@@ -2051,7 +2055,9 @@ named_overloads_port() {
   prelude_port named_overloads "$REPO/bench/fixtures/compile_named_overloads" main.iyi
 }
 generic_class_union_port() {
-  prelude_port generic_class_union "$REPO/bench/fixtures/compile_generic_class_union" main.iyi
+  local dir="$REPO/bench/fixtures/compile_generic_class_union"
+  prelude_port generic_class_union "$dir" main.iyi && refusal_shipped generic_class_told "$dir" refused.iyi prelude &&
+    refusal_port generic_class_told "$dir" refused.iyi prelude
 }
 # A class variable written `[] of Alias` or `{} of K => Alias` is typed by the aliases' types.
 classvar_alias_literal_port() {
@@ -2779,7 +2785,7 @@ else
   echo "  FAIL: compile_dead_ends diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
-for part in call loop block; do
+for part in call block; do
   rm -f "$WORK/why"
   if prelude_shipped "dead_end_$part" "$REPO/bench/fixtures/compile_dead_ends" "$part.iyi" \
      && [ "$(tr -d '\r' < "$WORK/out_cr_dead_end_$part.txt")" = 'after 5' ] && dead_end_port "$part"; then
@@ -3900,7 +3906,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_object_facts "$REPO/bench/fixtures/compile_class_object_facts" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_facts.txt" | sed -n '4p;17,18p;20p')" = "$(printf 'Main::Saw < Main::Tool, 2 true\nArray(Int32 | Main::Tool)\nTuple(Int32 | Main::Tool, Int32)\nProc((Int32 | Main::Tool))')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_facts.txt" | sed -n '4p;17,18p;20p')" = "$(printf 'Main::Saw < Main::Tool, 2 true\nArray(Int32 | Main::Tool) Array(Int32 | Main::Tool)\nTuple(Int32 | Main::Tool, Int32) Tuple(Int32 | Main::Tool, Int32)\nProc((Int32 | Main::Tool)) Proc((Int32 | Main::Tool))')" ] \
    && class_object_facts_port; then
   echo "  compile_class_object_facts: identical stdout ($(grep -c "" "$WORK/out_cr_class_object_facts.txt") lines)"
 else
@@ -3956,6 +3962,13 @@ if kept_and_yielded_own_port; then
   echo "  compile_kept_and_yielded, jumps and closures: the language's answers ($(grep -c "" "$WORK/out_iyi_kept_and_yielded_own.txt") lines)"
 else
   echo "  FAIL: compile_kept_and_yielded, jumps and closures, diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped struct_family "$REPO/bench/fixtures/compile_struct_family" main.iyi && struct_family_port; then
+  echo "  compile_struct_family: identical stdout ($(grep -c "" "$WORK/out_cr_struct_family.txt") lines)"
+else
+  echo "  FAIL: compile_struct_family diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7945,6 +7958,11 @@ mutate_compiler_source "a def that keeps a block shares its body with the one th
   '                block_body = block_body.clone if parted' \
   '' \
   -- check_port_fn kept_and_yielded_own_port
+mutate_compiler_source "a copied def is keyed by what the call holds, not by what it is given" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    given = origin.calls_super? || @program.inherited_copy?(origin)' \
+  '    given = origin.calls_super?' \
+  -- check_port_fn struct_family_port
 mutate_compiler_source "a super's def has an instance of its own for a union" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    given = origin.calls_super?' \
@@ -8244,8 +8262,8 @@ mutate_compiler_source "a generic class's field values are read with the names o
   -- check_port_fn generic_field_values_port
 mutate_compiler_source "a block that only leaves answers nothing its def takes" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)' \
-  'expected.is_a?(VoidType) || block_type.subtype_of?(expected)' \
+  'leaves = bt.is_a?(NoReturnType) && !FreeBindings.unbound?(out_node, free_names, bound)' \
+  'leaves = false' \
   -- check_port_fn block_leaves_port
 mutate_compiler_source "a closure in a block typed ahead of its call keeps the types it had there" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

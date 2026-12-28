@@ -28,6 +28,9 @@
   from `hold { last }` could answer with the base class's method where `last`
   held a subclass's object, and `hold { x }`, `x` a class with subclasses or nil,
   was refused with "must return Proc((Square+ | Nil))".
+- **Values of an abstract struct may be compared more than once in a program, in
+  the self-hosted compiler.** With `abstract struct Shape` and two structs below
+  it, the second `shape == other` was refused: "a fault of its own ... downcast".
 - **A method that calls `super`, called with an argument of two types, runs a
   method above it once, in the self-hosted compiler.** Where that method asks a
   macro for `@type` and a class between writes neither, it ran twice: "fern Tuft
@@ -47,6 +50,10 @@
   language (`def initialize(@using : String)`), and a call of `std/digest` or
   `std/password` in a `Mutex`'s block were refused when their modules were read
   back.
+- **A constant that only a method nobody calls names is left out when its module
+  comes from an artifact, in the self-hosted compiler.** With `--use-iyimod`,
+  `LOG = open_log("app.log")` opened the file as the program started; from source
+  it did not.
 - **An operator keeps its operands in a method read from its module's artifact,
   in the self-hosted compiler.** With `--use-iyimod`, `box.on?.!.to_s` was read as
   `!(box.on?.to_s)` and printed "false" for "true"; `until n >= 3`, `tally += n <

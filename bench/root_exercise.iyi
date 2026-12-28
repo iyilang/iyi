@@ -557,12 +557,14 @@
     # `IyiRoots.clear_dead_stack`'s does not, and stops at the committed
     # limit, as that one does; its arithmetic wraps, so that no overflow
     # check's call gives this function a frame whose words the fill would
-    # not reach. Answers the words filled, none if this function's stack
-    # pointer is not the caller's less the return address.
+    # not reach: LLVM gives it none, the self-hosted compiler a small one,
+    # which the collection lays its own frames over. Answers the words
+    # filled, none if this function's stack pointer is not within 32 words
+    # of the caller's.
     @[NoInline]
     def smear_dead_stack(hidden : UInt64, caller_sp : UInt64) : UInt64
       high = IyiRoots.stack_pointer
-      return 0_u64 if high &+ 8_u64 != caller_sp
+      return 0_u64 if high >= caller_sp || caller_sp &- high > 256_u64
       word = hidden ^ MASK
       low = high &- 1024_u64
       low = IyiRoots.stack_limit if low < IyiRoots.stack_limit

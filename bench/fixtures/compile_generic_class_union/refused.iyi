@@ -1,0 +1,20 @@
+# The refusal names a generic class in a union with its parameters.
+class Base
+end
+
+class Box(T) < Base
+  def zap : String
+    "zap"
+  end
+end
+
+class Kid < Base
+end
+
+def show(o : Base) : Nil
+  if o.is_a?(Box) || o.is_a?(Kid)
+    puts o.zap
+  end
+end
+
+show(Box(Int32).new)

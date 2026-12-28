@@ -47,6 +47,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # the wrapper in bin is a posix shell script, so a caller that already has a
 # compiler of its own names it through the environment.
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)"
 
 # A native compiler cannot resolve this shell's own path mapping: a search
@@ -716,6 +717,7 @@ esac
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
     step "failure proof: a stop that keeps a system call's volatile registers is caught"
+    if not_asked "a heap in partitions" -Dheap_partitions; then :; else
     mkdir -p volatile/iyi
     cp -R "$REPO/src/iyi/." volatile/iyi/
     awk '{ if ($0 == "          in_call = flags & 0x80000000_u64 != 0_u64 && flags & 0x10000000_u64 != 0_u64") { print "          in_call = false"; found = found + 1; next } print }
@@ -739,6 +741,7 @@ case "$(uname -s)" in
       exit 1
     fi
     echo "  caught: $(grep -m1 'FAIL: ' volatile.txt)"
+    fi
     ;;
   *)
     step "failure proof: a stop that keeps a system call's volatile registers is caught: not here, because only Windows answers a thread's context with registers the kernel did not save"

@@ -186,7 +186,9 @@ echo "== the same program, opted out with -Dgc_none"
 # program says so. What the arm proves is that a prelude carrying the root
 # finder still builds and runs cleanly when the allocator it serves is
 # deselected.
+selfhosted=yes
 if ! not_asked "gc_none" -Dgc_none; then
+  selfhosted=no
   build_and_run "gc_none" roots-default -Dgc_none
   if ! grep -q "root discovery needs the collector" "$WORK/roots-default.out" 2>/dev/null; then
     echo "  MISSING: the line saying the flag is what turns this on"
@@ -475,13 +477,19 @@ prove_fails() {
 # them. Both architectures' blocks go, so the copy is wrong everywhere rather
 # than only here. A build whose defs save every register the exercise asks on
 # the scan's way finds them all without the spill: then the optimised build is
-# asked, which saves others.
+# asked, which saves others. The self-hosted compiler's defs on Windows save
+# every one of them in both, five and rsi and rdi (29 December 2026).
+if [ "$selfhosted$PSEP" = "yes;" ]; then
+  echo "  no register spill: a def on the scan's way saves each register asked, so this proof is unmeasured"
+  unmeasured=$((unmeasured + 1))
+else
 THEN_RELEASE=yes prove_fails "no register spill" nospill "register root:" '
   /asm\("stp x19|asm\("movq %rbx/ { skip = 1 }
   skip && /"volatile"\)/          { skip = 0; next }
   skip                            { next }
                                   { print }
 '
+fi
 
 # The global range narrowed at the point it is scanned rather than the point it
 # is discovered, so the exercise gets past its own bounds check and fails at

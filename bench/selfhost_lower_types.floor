@@ -1,6 +1,6 @@
 # lowering own-source floors: <repo-relative file> <identical types>.
 # A count may only rise; a row above what its file now declares, every type identical, is written down to the file and noted (file shrank). Raise with: LOWER_TYPES_RAISE=1 bash bench/selfhost_lower_types_exercise.sh
-src/compiler/artifact/collect.iyi 2
+src/compiler/artifact/collect.iyi 3
 src/compiler/artifact/declarations.iyi 4
 # file shrank: the file declares 29 types and every one is identical; this row was 30 while the file declared more
 src/compiler/artifact/iyimod.iyi 29
@@ -354,7 +354,7 @@ src/compiler/semantic/call_memo.iyi 3
 src/compiler/semantic/call_nodes.iyi 3
 src/compiler/semantic/cleanup.iyi 3
 src/compiler/semantic/closured_hints.iyi 6
-src/compiler/semantic/closures.iyi 13
+src/compiler/semantic/closures.iyi 14
 src/compiler/semantic/constant_cycles.iyi 3
 src/compiler/semantic/cover.iyi 3
 src/compiler/semantic/default_arguments.iyi 2
@@ -374,7 +374,7 @@ src/compiler/semantic/local_flow.iyi 6
 src/compiler/semantic/local_table.iyi 3
 src/compiler/semantic/macro_bindings.iyi 3
 # file shrank: the file declares 45 types and every one is identical; this row was 46 while the file declared more
-src/compiler/semantic/main_visitor.iyi 64
+src/compiler/semantic/main_visitor.iyi 67
 src/compiler/semantic/match.iyi 10
 src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4

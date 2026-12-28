@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **An object read from a module's artifact keeps its own `to_s`, in the
+  self-hosted compiler.** Where a function of the module printed `typeof(shape)`,
+  a program built with `--use-iyimod` alone printed the class's name for the
+  object too.
 - **`x.is_a?(Box)` of a generic class that has a generic subclass calls a method
   that reads `T`, in the self-hosted compiler.** With `class Lid(T) < Box(T)` and
   `"box #{T}"` in a method of `Box`, the call was refused with "undefined method

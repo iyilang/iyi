@@ -1,0 +1,7 @@
+module app/kinds
+
+import app/kind::{Shape, Square, shown}
+
+one = Shape.new(1)
+two = Square.new(2)
+puts shown(one), shown(two), one, two, two.to_s

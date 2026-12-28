@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **`x.is_a?(Box)` of a generic class that has a generic subclass calls a method
+  that reads `T`, in the self-hosted compiler.** With `class Lid(T) < Box(T)` and
+  `"box #{T}"` in a method of `Box`, the call was refused with "undefined method
+  'to_s' for T".
 - **A cast in a closure is judged with every type its variable has, in the
   self-hosted compiler.** `held = 3.5`, `run = -> { held.as(String) }` and then
   `held = "text"` was refused with "can't cast Float64 to String".

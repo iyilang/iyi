@@ -1,0 +1,45 @@
+# `x.is_a?(Plate)` with a class above and a generic one below `Plate`: a def of `Plate` reads its `T` as each value has it.
+module main
+
+class Dish
+end
+
+class Plate(T) < Dish
+  def name : String
+    "plate #{T}"
+  end
+
+  def same?(other) : Bool
+    T == other
+  end
+
+  def held : String
+    named(T)
+  end
+
+  private def named(kind) : String
+    kind.to_s
+  end
+end
+
+class Bowl(T) < Plate(T)
+end
+
+class Cup(T) < Plate(Array(T))
+  def name : String
+    "cup #{T}"
+  end
+end
+
+def show(dish : Dish) : Nil
+  if dish.is_a?(Plate)
+    puts dish.name, dish.held, dish.same?(Int32)
+  else
+    puts "a dish"
+  end
+end
+
+show(Plate(Int32).new)
+show(Bowl(String).new)
+show(Cup(Int32).new)
+show(Dish.new)

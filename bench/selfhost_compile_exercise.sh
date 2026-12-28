@@ -1185,6 +1185,10 @@ trait_class_variables_port() {
 cast_in_closure_port() {
   prelude_port cast_in_closure "$REPO/bench/fixtures/compile_cast_in_closure" main.iyi
 }
+# A def of a generic class with a generic subclass, called where `is_a?` names the class without its arguments.
+generic_superclass_port() {
+  prelude_port generic_superclass "$REPO/bench/fixtures/compile_generic_superclass" main.iyi
+}
 # Code that never runs, whose variables a test left no value.
 untyped_code_port() {
   prelude_port untyped_code "$REPO/bench/fixtures/compile_untyped_code" main.iyi &&
@@ -3668,6 +3672,15 @@ if prelude_shipped cast_in_closure "$REPO/bench/fixtures/compile_cast_in_closure
   echo "  compile_cast_in_closure: identical stdout ($(tr -d '\r' < "$WORK/out_cr_cast_in_closure.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_cast_in_closure diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_superclass "$REPO/bench/fixtures/compile_generic_superclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt")" = "$(printf 'plate Int32\nInt32\ntrue\nplate String\nString\nfalse\ncup Int32\nArray(Int32)\nfalse\na dish')" ] \
+   && generic_superclass_port; then
+  echo "  compile_generic_superclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_superclass diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7814,6 +7827,13 @@ mutate_compiler_source "a variable of what has no type is read" \
 ' \
   '' \
   -- check_port_fn untyped_code_port
+mutate_compiler_source "a generic superclass's own type variable has no class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif bound.is_a?(TypeParameterType)
+' \
+  '    elsif bound.is_a?(TypeParameterType) && strict
+' \
+  -- check_port_fn generic_superclass_port
 mutate_compiler_source "a cast in a closure is judged in the pass that met it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '(@speculation.depth == 0 || closured)' \

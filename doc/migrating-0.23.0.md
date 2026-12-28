@@ -339,6 +339,7 @@ puts LibM.cbrt(27.0)
 | `-> { self.name }` as a constant's value in a class | `-> { Names.name }` |
 | `LIST = [1, 2].map { \|i\| wide(i) }`, where `wide` is written `Int32 \| Nil`, only answers nil, and makes a proc that reads `LIST` | the type at the block's end, `wide(i).as(Int32 \| Nil)`; the message says which |
 | a constant whose value calls a def that reads the constant and has no written answer | the def's answer: `def first(n : Int32) : Int32` |
+| `dish.class.add(v)` on one of several classes, `v` of two types, where one of the classes writes `add` again with a macro that asks for `@type` | the call on each class by its name, or one type for `v` |
 
 ## What 0.23.0 leaves out
 

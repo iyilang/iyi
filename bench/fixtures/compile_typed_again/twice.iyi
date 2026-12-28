@@ -1,0 +1,42 @@
+# `local` is read as a Shape before anything says that a pointer writes it: the program is typed again, with every read of it of
+# the hierarchy.
+@[Unsafe("writes a local through its address")]
+class Shape
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+end
+
+def changed : Int32
+  local = Shape.new
+  first = local.sides
+  at = pointerof(local)
+  at.value = Square.new
+  first * 10 + local.sides
+end
+
+# Each instance has a local of its own: that of a Square is no Shape.
+def kept(x : T) : String forall T
+  mine = x
+  at = pointerof(mine)
+  "#{typeof(mine)} #{at.value.sides}"
+end
+
+# The local is of the hierarchy by a write behind the pointer, and the pointer's own write is refused before that is known.
+class Tile < Square
+end
+
+def widened(shape : Shape, other : Bool) : Int32
+  at = pointerof(shape)
+  shape = Shape.new if other
+  at.value = Shape.new
+  shape.sides
+end
+
+puts changed, kept(Shape.new), kept(Square.new), widened(Tile.new, false)

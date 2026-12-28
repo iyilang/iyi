@@ -2230,8 +2230,8 @@ class X64Isel
   end
 
   # Multiplication by a constant: nothing for 0 and 1, a shift for a power of two, an lea for 3, 5 and 9 and a shift behind it for
-  # those times a power of two, a shift and a sum or a difference for one more or one less than a power of two, else an immediate
-  # multiply. Each step is one cycle, the multiply three.
+  # those times a power of two, else an immediate multiply. Each step is one cycle, the multiply three. One more or one less than a
+  # power of two would take a copy, a shift and a sum: as long as the multiply, and three instructions in place of one.
   def lower_constant_multiply(i : Inst) : Bool
     t = i.type
     return false unless t.int? && t.bits <= 64 && !i128?(t)
@@ -2268,16 +2268,6 @@ class X64Isel
       half = parts[1] > 0 && parts[1] < 32 ? half_result(i) : 64          # multiply-half-shift
       d = tied_imm(XOp::ShlImm, d, parts[1].to_i64, half) if parts[1] > 0 # multiply-odd-part
       bind_result(i, [half == 32 || fits ? d : canon_result(i, d, t)])
-    elsif c > 1_i64 && c != 9223372036854775807_i64 && (((c - 1_i64) & (c - 2_i64)) == 0_i64 || (c & (c + 1_i64)) == 0_i64)
-      above = ((c - 1_i64) & (c - 2_i64)) == 0_i64
-      power = above ? c - 1_i64 : c + 1_i64
-      shift = 0
-      while (1_i64 << shift) < power
-        shift = shift + 1
-      end
-      half = half_result(i)
-      product = tied(above ? XOp::Add : XOp::Sub, tied_imm(XOp::ShlImm, a, shift.to_i64), a, half) # multiply-beside-power
-      bind_result(i, [half == 32 || fits ? product : canon_result(i, product, t)])
     elsif fits_simm32?(c)
       half = half_result(i)
       product = tied_imm(XOp::ImulImm, a, c, half)

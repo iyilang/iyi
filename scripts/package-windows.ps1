@@ -270,7 +270,7 @@ try {
 
             # What left with 0.23.0 is refused by name, and not looked for beside it.
             $refused = (& cmd /c "`"$iyi`" migrate nodir 2>&1") -join "`n"
-            if ($LASTEXITCODE -eq 0 -or $refused -notmatch 'iyi migrate was removed in 0\.23\.0') { Die "``iyi migrate nodir`` said: $refused" }
+            if ($LASTEXITCODE -eq 0 -or $refused -notmatch '`iyi migrate` was removed in 0\.23\.0') { Die "``iyi migrate nodir`` said: $refused" }
             Say "iyi migrate: $refused"
         } finally {
             Pop-Location

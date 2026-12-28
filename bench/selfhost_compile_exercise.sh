@@ -827,6 +827,25 @@ closed_over_port() {
   printf '%s\n' "closed_over was typed $runs times, once is enough" > "$WORK/why"
   return 1
 }
+# typed_again FIXTURE OUTPUT REASON: the program prints OUTPUT, with `|` for each line's end, and is typed from source once and, with a REASON, a second time
+# for that. The shipped compiler ends with "you've found a bug" on twice.iyi.
+typed_again() {
+  local runs why times=1
+  [ -z "$3" ] || times=2
+  printf '%s' "$2" | tr '|' '\n' > "$WORK/out_cr_typed_$1.txt"
+  prelude_port "typed_$1" "$REPO/bench/fixtures/compile_typed_again" "$1.iyi" || return 1
+  "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_typed_again/$1.iyi" -o "$WORK_NATIVE/typings$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/typings.log" 2>&1
+  runs=$(grep -c '^\[phase\] bodies: start' "$WORK/typings.log" || true)
+  why=$(tr -d '\r' < "$WORK/typings.log" | sed -n 's/^typed again: //p')
+  [ "$runs" -eq "$times" ] && [ "$why" = "$3" ] && return 0
+  printf '%s\n' "$1.iyi was typed $runs times, $times expected; typed again for: ${why:-nothing}" > "$WORK/why"
+  return 1
+}
+# A channel of a class with a class below it takes the address of a local that is of the hierarchy already; a local read as its
+# one class before its address is taken has the program typed again.
+typed_again_port() {
+  typed_again once "4|3|Square|4|" "" && typed_again twice "34|Shape 3|Square 4|3|" "\`local\`, a local whose address is taken"
+}
 # A test for one of two classes is not a test for the class both come from.
 is_a_union_port() {
   prelude_port is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
@@ -2511,6 +2530,12 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if typed_again_port; then
+  echo "  compile_typed_again: a channel of a hierarchy is typed once, a local written through its address twice"
+else
+  echo "  FAIL: compile_typed_again: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
 if prelude_shipped closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_closed_over.txt")" = "$(printf '42\n1 five\na\n7\n3!!\n"2" "1"\n30\nnil\n9\n10\n9')" ] \
    && closed_over_port; then
@@ -6800,6 +6825,27 @@ mutate_compiler_source "a captured block typed before the hints is taken as it w
   '    return false unless made.epoch == ClosuredHints.active.epoch' \
   '    nil' \
   -- check_port_fn closed_over_port
+# Another typing from source is asked for only where it can say more.
+mutate_compiler_source "every local of a hierarchy whose address is taken has the program typed again" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    typed.visitor.settle_addressed' \
+  '    nil' \
+  -- check_port_fn typed_again_port
+mutate_compiler_source "a local whose address is taken is one with those of the other instances" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  "      io << '|' << owner.exact_name if owner && !owner.is_a?(SemanticProgram)" \
+  '      return "#{written.location}:#{written.name}"' \
+  -- check_port_fn typed_again_port
+mutate_compiler_source "a refusal stands though the pointer's local is given another type before it" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      ClosuredHints.find_widened_pointers unless first == RETYPED' \
+  '      nil' \
+  -- check_port_fn typed_again_port
+mutate_compiler_source "a local read as its one class before its address is taken stays so" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @settled = @visitor.of_classes?(type, @classes)' \
+  '      @settled = true' \
+  -- check_port_fn typed_again_port
 # Only a def with no closure in its typed body is lowered without the closure analysis.
 mutate_compiler_source "a def that closes over a variable is lowered as one that does not" \
   "$REPO/src/compiler/semantic/closures.iyi" \
@@ -11584,9 +11630,9 @@ mutate_compiler_source "the expressions of a typeof among type arguments stay as
   '' \
   -- check_port_fn typing_port default_values
 mutate_compiler_source "a yield in a parameter's default takes no block" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '    definition.args.each { |arg| arg.accept(finder) }' \
-  '' \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    definition.args.each { |arg| arg.accept(finder) }\n    body.accept(finder)' \
+  '    body.accept(finder)' \
   -- check_port_fn typing_port default_values
 mutate_compiler_source "a block given between brackets is dropped" \
   "$REPO/src/compiler/syntax/parser.iyi" \

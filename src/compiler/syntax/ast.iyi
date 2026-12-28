@@ -3481,7 +3481,7 @@ pub class IsA < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    print_in_parenthesis(bare_operator?(@obj), @obj, sb)
+    write_asked(@obj, sb)
     if @nil_check
       sb << ".nil?"
     else
@@ -3527,7 +3527,7 @@ pub class RespondsTo < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    print_in_parenthesis(bare_operator?(@obj), @obj, sb)
+    write_asked(@obj, sb)
     sb << ".responds_to?("
     SymbolLiteral.new(@name).to_s(sb)
     sb << ")"
@@ -3770,10 +3770,17 @@ def receiver_parens?(node : ASTNode) : Bool
   node.is_a?(Not) || need_parens?(node)
 end
 
-# Whether *node* is an operator with no parentheses of its own, `a.+(b).nil?`: hosted writes the others before `.is_a?` as they are.
-def bare_operator?(node : ASTNode) : Bool
-  return !call_name_ident?(node.as(Call).name) && need_parens?(node) if node.is_a?(Call)
-  node.is_a?(Not) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(RangeLiteral)
+# Writes *node* before `.is_a?`, `.nil?` or `.responds_to?`: as it is, as hosted does, but for an operator with no parentheses of
+# its own, `a.+(b).nil?`.
+def write_asked(node : ASTNode, sb : StringBuilder) : Nil
+  bare = if node.is_a?(Call)
+           !call_name_ident?(node.as(Call).name) && need_parens?(node)
+         else
+           node.is_a?(Not) || node.is_a?(And) || node.is_a?(Or) || node.is_a?(RangeLiteral)
+         end
+  sb << "(" if bare
+  node.to_s(sb)
+  sb << ")" if bare
 end
 
 # Hosted ToSVisitor#need_parens: whether `obj` is written in parentheses where it is a receiver or an operand. Hosted writes a

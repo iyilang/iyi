@@ -61,7 +61,7 @@ for phrase in \
   "testing literal parsing... ok (literals verified)" \
   "testing variable and path parsing... ok (variables and paths verified)" \
   "testing operator precedence and associativity... ok (precedence and associativity verified)" \
-  "ok (2116 trees read as they were printed)" \
+  "ok (2129 trees read as they were printed)" \
   "testing call and block parsing... ok (calls and blocks verified)" \
   "testing control expressions (if, unless, while, until, case, modifiers)... ok (control expressions verified)" \
   "testing declaration parsing... ok (declarations verified)" \

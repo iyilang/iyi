@@ -968,6 +968,11 @@ module BenchSelfhostParserExercise
       trees << IsA.new(operand.clone, Path.new(["Int32"]))
       trees << RespondsTo.new(operand.clone, "to_s")
     end
+    # What the source wrote in parentheses keeps them.
+    ["(a = b).is_a?(Int32)", "(a = b).nil?", "(a = b).responds_to?(:to_s)", "(a + b).is_a?(Int32)", "(a = b).as(Int32)", "(a = b).to_s",
+     "!(a = b).is_a?(Int32)", "(a = b) < c", "a < (b = c)", "(a < b).to_s", "(!a.on).to_s", "(a = b) && c", "((a = b)..c)"].each do |written|
+      trees << Parser.new("a = b = c = 1\n#{written}", "written").parse.as(Expressions).expressions[1]
+    end
     trees.each do |tree|
       text = tree.to_s
       again = Parser.new("a = b = c = d = 1\n#{text}", "printed").parse.as(Expressions).expressions[1]

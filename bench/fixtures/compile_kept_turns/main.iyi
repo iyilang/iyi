@@ -1,0 +1,76 @@
+# A local first bound in a `while` keeps what one turn gave it for the next: a `while` is no scope. Where a later turn can read
+# it before it is bound again, that read has every type a turn leaves it with. Hosted types it without them.
+def number_then_fraction(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    late = 1 if k == 1
+    puts late.inspect
+    late = 2.5
+  end
+end
+
+def string_then_array(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    if k == 1
+      late = "s"
+    end
+    if value = late
+      puts value.size
+    end
+    late = [1, 2]
+  end
+end
+
+# `next` leaves it with a type of its own.
+def by_next(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    late = 'c' if k == 3
+    puts late.inspect
+    if k == 1
+      late = "next"
+      next
+    end
+    late = nil
+  end
+end
+
+# The outer loop's turns keep it past the inner loop's.
+def in_a_loop(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    i = 0
+    while i < 2
+      i += 1
+      late = i if i > k
+      puts late.inspect
+    end
+    late = "outer"
+  end
+end
+
+# Read in a block, beside a local whose types settle in passes of their own.
+def in_a_block(n : Int32) : Nil
+  other : Int32 | String = 1
+  k = 0
+  while k < n
+    k += 1
+    late = true if k == n
+    (1..2).each do |i|
+      puts late.inspect
+      other = "s"
+    end
+    late = [k] if k == 1
+  end
+end
+
+number_then_fraction(2)
+string_then_array(2)
+by_next(3)
+in_a_loop(2)
+in_a_block(3)

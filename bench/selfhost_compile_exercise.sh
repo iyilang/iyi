@@ -6966,8 +6966,8 @@ mutate_compiler_source "the size of an object as a type argument is a reference'
   -- check_port_fn measured_arguments_port
 mutate_compiler_source "a class under an alias of an instance does not take the instance" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
-  '      if instance = @program.written_ancestor?(named)' \
-  '      if false && (instance = @program.written_ancestor?(named))' \
+  '      if named.is_a?(AliasType) && (instance = @program.written_ancestor?(named))' \
+  '      if false && named.is_a?(AliasType) && (instance = @program.written_ancestor?(named))' \
   -- check_port_fn alias_parents_port
 mutate_compiler_source "every include of a generic module is the first one written's" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

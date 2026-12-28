@@ -10284,9 +10284,9 @@ pub class TopLevelVisitor < Visitor
     subclass_of : Type? = nil
     aliased : Type? = nil
     if sc_node = node.superclass
-      named = @program.lookup_superclass_node(sc_node, @current_type)
-      if instance = @program.written_ancestor?(named)
-        aliased = named.as(AliasType)
+      named = sc_node.is_a?(Generic) ? nil : @program.lookup_superclass_node(sc_node, @current_type)
+      if named.is_a?(AliasType) && (instance = @program.written_ancestor?(named))
+        aliased = named
         sc_node = instance.at(sc_node)
         node.superclass = sc_node
       end

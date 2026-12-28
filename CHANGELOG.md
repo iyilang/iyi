@@ -13,6 +13,10 @@
   taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and
   `two` each make a proc with `Item.new` in it and `initialize` reads `BOTH`, was
   refused with "BUG: the analysed program has no type for a proc literal".
+- **A constant whose block answers one type while the constant is being typed and
+  another after is refused, with the two types and what to write, in the
+  self-hosted compiler.** `LIST = [1, 2].map { |i| wide(i) }`, where `wide`, written
+  `Int32 | Nil`, only answers nil and makes a proc that reads `LIST`.
 - **A local that no path has set yet can be read in the body of a class or a
   module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
   (or a branch the types rule out), then `puts x.inspect` was refused with

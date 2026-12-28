@@ -85,3 +85,44 @@ end
 
 BOTH = [once, 1, again]
 puts BOTH.size, Twice.new(3).word, BOTH[2]
+
+# Such a value is typed again once the defs it calls are: a proc and a kept block in it too, and what a block answers is
+# written where it is another type then (error_text_own/constant_block_answer).
+def called(n : Int32) : Int32 | Nil
+  -> { typeof(CALLED) }
+  nil
+end
+
+def turned(n : Int32) : Int32 | Nil
+  -> { typeof(TURNED) }
+  nil
+end
+
+def texts(n : Int32) : Int32 | String
+  -> { FILLED.size + LISTED.size }
+  "text #{n}"
+end
+
+class Keep(T)
+  def initialize(@held : T)
+  end
+
+  def turned(&turn : T -> U) : Keep(U) forall U
+    Keep.new(turn.call(@held))
+  end
+
+  def held : T
+    @held
+  end
+end
+
+def through(& : Int32 -> T) : Array(T) forall T
+  [1, 2].map { |i| yield i }
+end
+
+CALLED = ->(n : Int32) { called(n) }
+TURNED = Keep.new(1).turned { |i| turned(i) }
+FILLED = through { |i| Array.new(2) { |j| texts(i + j).as(Int32 | String) } }
+LISTED = [texts(1), texts(2)]
+puts typeof(CALLED), CALLED.call(1).inspect, typeof(TURNED), TURNED.held.inspect
+puts typeof(FILLED), FILLED, typeof(LISTED), LISTED

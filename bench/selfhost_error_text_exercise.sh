@@ -186,6 +186,20 @@ fi
 
 echo
 echo "== 2. A rule or a text taken out of the port is caught"
+prove_mutation "a block of a constant answers another type and nobody asks" "$SEMANTIC/main_visitor.iyi" \
+  '    note_output(blk, block_type)' \
+  '    nil' \
+  -- told_own block_answer constant_block_answer || status=1
+prove_mutation "a block of a constructor in a constant answers another type and nobody asks" "$SEMANTIC/main_visitor.iyi" \
+  '              note_output(blk, block_type.as(Type))' \
+  '              nil' \
+  -- told_own block_filled constant_def_block || status=1
+prove_mutation "a block of a def a constant calls is looked for by itself" "$SEMANTIC/main_visitor.iyi" \
+  '    if writer = @current_def || @literal_enclosing
+      key =' \
+  '    if (writer = @current_def || @literal_enclosing) && false
+      key =' \
+  -- told_own block_of_def constant_def_block || status=1
 prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_text.iyi" \
   'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
   'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \

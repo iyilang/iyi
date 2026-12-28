@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In constant_block_answer.iyi:6:8
+
+ 6 | LIST = [1, 2].map { |i| wide(i) }
+            ^
+Error: can't infer type of constant LIST (maybe the constant refers to itself?)
+
+A block in its value answers (Int32 | Nil) while LIST is being typed and Nil after: write its type there, `.as(Int32 | Nil)`
+status 1

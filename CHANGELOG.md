@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **Code that cannot run for the types at hand is built whatever it holds, in the
+  self-hosted compiler.** Behind `until a.is_a?(Int32)` whose body returns, `a`
+  was refused for a text with "variable 'a' cannot be typed"; a block or a `defer`
+  under `while w.is_a?(String)`, with `w` a number, ended in a "BUG:" text.
 - **A constant whose value makes, through two methods, an object that reads it is
   taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and
   `two` each make a proc with `Item.new` in it and `initialize` reads `BOTH`, was

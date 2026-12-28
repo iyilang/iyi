@@ -1,0 +1,61 @@
+# Code that never runs for the types at hand, where a test leaves a variable no value: what holds it is built all the same.
+def loops(k : Int32) : Nil
+  w = 1
+  go = -> do
+    # The block reads `k`, which the proc has to hold, and ends in what has no type.
+    while w.is_a?(String)
+      [1].each do |i|
+        puts k + i
+        w
+      end
+    end
+    if k > 0 && (w.is_a?(String))
+      [1].each { |i| w + k }
+    end
+  end
+  go.call
+  while k > 0 && w.is_a?(String)
+    1.times do
+      defer puts k
+      puts w
+    end
+  end
+  puts "loops"
+end
+
+loops(1)
+
+# Nothing behind a loop runs that only a `return` leaves.
+def size_of(a)
+  until a.is_a?(Int32)
+    puts "text"
+    return a.size
+  end
+  a + 100
+end
+
+def named(a, deep : Bool)
+  kind = 1
+  if deep
+    kind = "s"
+    while a.is_a?(String)
+      return a.size
+    end
+    a + 1
+  end
+  puts typeof(kind), kind
+  a
+end
+
+puts size_of(1), size_of("abc"), typeof(size_of("abc"))
+puts named("abc", true), named("abc", false), named(1, true), named(1, false)
+
+def counted(a)
+  while a.is_a?(String)
+    break if a.size > 2
+    a = a + "x"
+  end
+  a
+end
+
+puts counted("s"), counted(1), typeof(counted("s"))

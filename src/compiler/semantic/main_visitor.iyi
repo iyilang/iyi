@@ -1724,7 +1724,8 @@ pub class MainVisitor < TypeNodeHost
   # nothing (-1 while it has not): what it meets from there on is surfaced when the body ends.
   @flow_dead_mark : Int32 = -1
   # Raised by visit(If) when nothing after it can run: the typing narrowed the variable of one branch away, and the
-  # other ends the flow. The list the `if` stands in types the rest of its statements as an unreachable branch.
+  # other ends the flow; and by visit(While), whose condition left its variable none. The list either stands in types the
+  # rest of its statements as an unreachable branch.
   property flow_dead : Bool = false
   # Whether the statement list typed last ended that way (ended_dead?).
   property list_ended_dead : Bool = false
@@ -9004,7 +9005,10 @@ pub class MainVisitor < TypeNodeHost
         @unreachable = body_unreachable
         return false
       end
+      @narrowed_out = false
       filter_vars(TypeFilters.invert(cond_type_filters))
+      # A condition that never fails for the types here (`until a.is_a?(Int32)` over a String) lets nothing behind the loop run.
+      @flow_dead = @narrowed_out
     end
     given = [] of Type
     if types = @while_break_types.delete(node.object_id)

@@ -21,7 +21,7 @@ import compiler/lower/pending::{refuse_port}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer, MarkDecision, MarkEvent, MarkRecord, MarkStep}
-import compiler/syntax/ast::{ASTNode, ArrayLiteral, Assign, Call, Cast, ClassDef, Def, Expressions, FunDef, Generic, HashLiteral, If, MacroLiteral, ModuleDef, NamedArgument, NamedTupleLiteral, NilableCast, Not, NumberLiteral, Path, Primitive, ProcLiteral, RangeLiteral, Splat, StringInterpolation, TupleLiteral, TypeOf, Var, Yield}
+import compiler/syntax/ast::{AlignOf, ASTNode, ArrayLiteral, Assign, Call, Cast, ClassDef, Def, ExceptionHandler, Expressions, FunDef, Generic, HashLiteral, If, MacroLiteral, ModuleDef, NamedArgument, NamedTupleLiteral, NilableCast, Not, NumberLiteral, Path, Primitive, ProcLiteral, RangeLiteral, SizeOf, Splat, StringInterpolation, TupleLiteral, TypeOf, Var, Yield}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/typer::{primitive_kind}
 import compiler/syntax/visitor::{Visitor}
@@ -817,7 +817,10 @@ pub def untyped_operands(node : ASTNode) : Array(ASTNode)
   when StringInterpolation then node.expressions
   when Generic             then node.type_vars
   when Expressions         then node.expressions
+  when ExceptionHandler    then [node.body]
   when Not                 then [node.exp] of ASTNode
+  when SizeOf              then [node.exp] of ASTNode
+  when AlignOf             then [node.exp] of ASTNode
   when Splat               then [node.exp] of ASTNode
   when RangeLiteral        then [node.from, node.to] of ASTNode
   else                          [] of ASTNode

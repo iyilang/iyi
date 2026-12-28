@@ -3126,7 +3126,8 @@ pub class IyiMod
       a_def.name,
       a_def.receiver ? a_def.receiver.to_s : "",
       parameters,
-      block_arg ? parameter_text(block_arg, "&") : "",
+      # A bare `&` the body never names is dropped from the def (Normalizer#transform(Def)), which takes a block all the same.
+      block_arg ? parameter_text(block_arg, "&") : a_def.macro_yields ? "&" : "",
       a_def.return_type ? a_def.return_type.to_s : "",
       a_def.free_vars || [] of String,
       a_def.abstract,

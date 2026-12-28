@@ -557,6 +557,11 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `ancestors`, `instance_vars` and `class?` in a `def self.` were the class
   object's own: `Reference.class` for `Reference`, and 0 variables.
 
+- **A generic class that keeps its block may be made with its argument written
+  and without, in the self-hosted compiler.** `Lazy.new { 1 }` beside
+  `Lazy(Int32).new { 2 }`, `def initialize(&@made : -> T)`, was refused: "a fault
+  of its own ... incompatible arity".
+
 - **A block a method keeps gives any class of its value's hierarchy, in the
   self-hosted compiler.** With `def hold(&b : -> U) : Proc(U) forall U`, a proc
   from `hold { last }` could answer with the base class's method where `last`
@@ -576,6 +581,10 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
   `super`, where a class below runs it too, in the self-hosted compiler.** An
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
+
+- **A method that takes a block and never yields to it itself keeps its block in
+  a module's artifact, in the self-hosted compiler.** Where such a method called
+  `super { ... }`, a build with `--use-iyimod` ran the one above it instead.
 
 - **`--emit-iyimod` asks a package's modules nothing, in the self-hosted
   compiler.** They get no artifact. A program that imports iyi-pg was refused:

@@ -7902,6 +7902,11 @@ mutate_compiler_source "a block that ends in what has no type captures nothing" 
   ' || TypedPart.in?(@visitor, node.body)' \
   '' \
   -- check_port_fn untyped_code_port
+mutate_compiler_source "a new that keeps its block is named after the instance" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '      func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner, name_owner)' \
+  '      func = target_def_fun(low, def_node, self_type, arg_types, ret, class_owner)' \
+  -- check_port_fn kept_block_class_port
 mutate_compiler_source "a kept block gives the one class its value was made of" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'result_type = resolved_output || TypeQueries.virtual_type(bt)' \

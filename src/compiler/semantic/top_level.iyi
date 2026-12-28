@@ -13298,8 +13298,10 @@ pub class TopLevelVisitor < Visitor
     end
     @program.top_level_def_bodies << TypeBody.new(@program, node, @program.current_imports) if @current_type.is_a?(SemanticProgram)
 
+    exported = node.visibility == Visibility::Public
     record_export(@current_type, node.name, node.visibility)
-    if iyi_unexported?(@current_type, node.visibility)
+    # A class method (`def self.x`) of a file's module is not governed by `pub`, as in hosted.
+    if node.receiver.nil? && iyi_unexported?(@current_type, node.visibility)
       node.visibility = Visibility::Private
     elsif node.visibility.nil?
       node.visibility = Visibility::Public
@@ -13321,7 +13323,7 @@ pub class TopLevelVisitor < Visitor
     end
 
     if @current_type.iyi_unit && node.visibility == Visibility::Public
-      if message = TopLevelVisitor.types_unwritten(node)
+      if exported && (message = TopLevelVisitor.types_unwritten(node))
         raise_at(node, message)
       end
     end

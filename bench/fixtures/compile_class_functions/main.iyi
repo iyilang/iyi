@@ -1,0 +1,25 @@
+# What a function of a module's file calls bare, and what `self` is there: a class method written beside it (`def self.x`) or a def
+# of a module the file extends goes before the file's plain defs and the program's.
+import app/counts
+import app/lent
+
+def shown(x : Int32) : String
+  "main #{x}"
+end
+
+puts App::Counts.told, App::Counts.itself
+puts App::Counts.own(9), App::Counts.responds_to?(:hooked)
+puts App::Lent.told
+puts App::Counts::Row.new.told
+
+# In the body of a type `self` is its class object.
+class Wide
+  def self.wide : Int32
+    7
+  end
+
+  WIDTH = self.wide
+  puts self
+end
+
+puts Wide::WIDTH

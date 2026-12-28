@@ -1082,6 +1082,10 @@ block_alias_output_port() {
 class_objects_port() {
   prelude_port class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi
 }
+# What a function of a module's file calls bare, and what `self` is there.
+class_functions_port() {
+  prelude_port class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi
+}
 # What the arguments of an include, an extend or a superclass name.
 include_names_port() {
   prelude_port include_names "$REPO/bench/fixtures/compile_include_names" main.iyi
@@ -3512,6 +3516,15 @@ if prelude_shipped class_objects "$REPO/bench/fixtures/compile_class_objects" ma
   echo "  compile_class_objects: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_objects.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_class_objects diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_functions.txt")" = "$(printf 'put 1\n2 3 4 8 8 4 105 own 6 2 40 40 6 [2, 3] 16 9 2 3 10\nApp::Counts 2 true\n10\ntrue\nhas Int32 1 lent 2 lent 3\nrow 2 40\nWide\n7')" ] \
+   && class_functions_port; then
+  echo "  compile_class_functions: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_functions.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_functions diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7230,6 +7243,31 @@ mutate_compiler_source "no object is made of one of several class objects" \
   '  inst = TypeQueries.instance_type(t)' \
   '  inst = t.is_a?(MetaclassType) ? t.as(MetaclassType).instance_type : t' \
   -- check_port_fn class_objects_port
+mutate_compiler_source "a function of a module's file does not find its class methods bare" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return true if meta.defs[name]?' \
+  '    return false if meta.defs[name]?' \
+  -- check_port_fn class_functions_port
+mutate_compiler_source "a function of a module's file does not find what the file extends bare" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      extended && parent.object_id != unit.object_id && TypeFiltering.has_def?(parent, name)' \
+  '      extended && parent.object_id == unit.object_id && TypeFiltering.has_def?(parent, name)' \
+  -- check_port_fn class_functions_port
+mutate_compiler_source "a class method of a module's file is the file's own unless it is pub" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if node.receiver.nil? && iyi_unexported?(@current_type, node.visibility)' \
+  '    if iyi_unexported?(@current_type, node.visibility)' \
+  -- check_port_fn class_functions_port
+mutate_compiler_source "self in a function of a module's file is the module" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    type.is_a?(NonGenericModuleType) && type.iyi_unit ? type.metaclass : type' \
+  '    type' \
+  -- check_port_fn class_functions_port
+mutate_compiler_source "there is no self in the body of a type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if sc = scope_self || in_body' \
+  '      if sc = scope_self' \
+  -- check_port_fn class_functions_port
 mutate_compiler_source "the class object of a generic below is not below that of its parent" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   'held.subtype_of?(other.instance_type)' \

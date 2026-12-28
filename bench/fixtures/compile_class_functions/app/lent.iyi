@@ -1,0 +1,21 @@
+module app/lent
+
+module Has(T)
+  def told_of(x : T) : String
+    "has #{T} #{x}"
+  end
+
+  def shown(x : Int32) : String
+    "lent #{x}"
+  end
+end
+
+extend Has(Int32)
+
+def shown(x : Int32) : String
+  "plain #{x}"
+end
+
+pub def told : String
+  "#{told_of(1)} #{shown(2)} #{self.shown(3)}"
+end

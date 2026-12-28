@@ -6577,7 +6577,41 @@ pub class MainVisitor < TypeNodeHost
         assigned = @program.const_targets[c.initializer_id]?
         return refuse(node, ErrorSites.at_place((assigned || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
       else
-        type_const_value(c)
+        # Hosted main_visitor.cr:205-214 types the initializer in its owner's
+        # lexical scope with fresh locals, not in the scope of the reader.
+        saved_imports = @program.current_imports
+        saved_import_defs = @program.current_import_defs
+        inner = sub_visitor(LocalTable.new).as(MainVisitor)
+        inner.reach_owner = c.object_id
+        inner.current_type = c.namespace || @program
+        inner.scope = nil
+        enter_file_scope(c.value)
+        inner.typing_constant = true
+        c.typing = true
+        inner.splice_const_value(c)
+        late_notes = LateInstances.notes
+        was_unsure = @speculation.unsure
+        @speculation.unsure = false
+        outer_lean = @speculation.lean
+        @speculation.lean = SpeculationLedger::SETTLED
+        c.value.accept(inner)
+        if frame = @speculation.recursive_frames[@speculation.lean]?
+          @speculation.unsettled_consts[c.object_id] = UnsettledConst.new(frame)
+        end
+        @speculation.lean = outer_lean if outer_lean < @speculation.lean
+        keep_locals(c.value, inner)
+        ClosuredHints.unsure_consts = true if @speculation.unsure
+        @speculation.unsure = was_unsure
+        inner.check_const_type(c)
+        c.typing = false
+        LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
+        # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
+        unless c.initializer_typed
+          c.initializer_typed = true
+          @program.typed_const_initializers << c
+        end
+        @program.current_imports = saved_imports
+        @program.current_import_defs = saved_import_defs
         if c_type = child_type(c.value)
           if (early = c.early_type) && early.object_id != c_type.object_id
             return refuse(node, ErrorSites.at_place((@program.const_targets[c.initializer_id]? || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
@@ -6608,46 +6642,6 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, t)
     end
     false
-  end
-
-  # Types the value of *c*, in the scope it is written in.
-  private def type_const_value(c : Const) : Nil
-    # Hosted main_visitor.cr:205-214 types the initializer in its owner's
-    # lexical scope with fresh locals, not in the scope of the reader.
-    saved_imports = @program.current_imports
-    saved_import_defs = @program.current_import_defs
-    inner = sub_visitor(LocalTable.new).as(MainVisitor)
-    inner.reach_owner = c.object_id
-    inner.current_type = c.namespace || @program
-    inner.scope = nil
-    enter_file_scope(c.value)
-    inner.typing_constant = true
-    c.typing = true
-    inner.splice_const_value(c)
-    late_notes = LateInstances.notes
-    was_unsure = @speculation.unsure
-    @speculation.unsure = false
-    outer_lean = @speculation.lean
-    @speculation.lean = SpeculationLedger::SETTLED
-    c.value.accept(inner)
-    if frame = @speculation.recursive_frames[@speculation.lean]?
-      @speculation.unsettled_consts[c.object_id] = UnsettledConst.new(frame)
-    end
-    @speculation.lean = outer_lean if outer_lean < @speculation.lean
-    keep_locals(c.value, inner)
-    ClosuredHints.unsure_consts = true if @speculation.unsure
-    @speculation.unsure = was_unsure
-    inner.check_const_type(c)
-    c.typing = false
-    LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
-    # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
-    unless c.initializer_typed
-      c.initializer_typed = true
-      @program.typed_const_initializers << c
-    end
-    @program.current_imports = saved_imports
-    @program.current_import_defs = saved_import_defs
-    nil
   end
 
   # Whether *c* has to be typed again: its value read a type a recursion around it had not settled, and that recursion is in

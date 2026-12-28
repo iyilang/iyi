@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_MATCH="$(cat "$(dirname "$0")/selfhost_semantic_declarations.match")" # THROWAWAY
 # Burn-down gate for declaration parity between the iyi semantic port and the
 # hosted front end's top-level pass (specification S1b).
 #

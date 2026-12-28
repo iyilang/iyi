@@ -14,7 +14,7 @@ import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
-import compiler/syntax/ast::{Annotation, ASTNode, Def, Macro, MacroLiteral, NilLiteral, Path, Primitive, Visibility}
+import compiler/syntax/ast::{Annotation, Arg, ASTNode, Def, Macro, MacroLiteral, NilLiteral, Path, Primitive, Visibility}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/rendering::{TypeRenderer}
@@ -487,8 +487,11 @@ pub class ModuleCollector
   end
 
   private def takes_self?(item : Def) : Bool
-    return true if item.args.any? { |arg| (type = arg.restriction) && ArgRestriction.mentions_self?(type) }
-    (rest = item.double_splat) && (type = rest.restriction) ? ArgRestriction.mentions_self?(type) : false
+    item.args.any? { |arg| says_self?(arg) } || ((rest = item.double_splat) ? says_self?(rest) : false)
+  end
+
+  private def says_self?(arg : Arg) : Bool
+    (type = arg.restriction) ? ArgRestriction.mentions_self?(type) : false
   end
 
   private def primitive_written?(item : Def) : Bool

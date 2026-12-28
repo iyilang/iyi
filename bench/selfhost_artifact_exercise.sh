@@ -528,8 +528,8 @@ prove "a copy that lies on a nearer class's def is written down" "$SOURCE/artifa
   '    if false' \
   -- kinds_again
 prove "a copy's self is the class it was given to" "$SOURCE/artifact/collect.iyi" \
-  '(type = arg.restriction) && ArgRestriction.mentions_self?(type)' \
-  '(type = arg.restriction) && false' \
+  '(type = arg.restriction) ? ArgRestriction.mentions_self?(type) : false' \
+  'false' \
   -- kinds_again
 prove "std's == is copied over a struct's own" "$SOURCE/semantic/main_visitor.iyi" \
   'if own || hides_nearer?(match.definition, subtype)' \

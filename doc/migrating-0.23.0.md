@@ -55,24 +55,23 @@ wrong number, without a message. Without `--release` all runs were right, and
   more in the table. 0.22.0 was compiled by LLVM and kept the machine code LLVM
   had made; this compiler is compiled by itself. A build with nothing changed is
   skipped by both, in about 0.01 s.
-- **Some number-heavy programs run slower.** Built with `--release`, 26 programs
-  that stress one thing each take on average 1.2 times as long as with 0.22.0,
-  whose code LLVM optimized. Four programs of plain loops and arrays are 1.15
-  times faster on average, and the 26 need half the memory at their peak. Measure
-  yours before you move a program that has to be fast:
+- **Some programs run slower.** Built with `--release`, 26 programs that stress
+  one thing each take on average 1.05 times as long as with 0.22.0, whose code
+  LLVM optimized. Measure yours before you move a program that has to be fast:
 
   | Seconds, `--release` | 0.22.0 | 0.23.0 |
   |---|---|---|
-  | spectral norm, a division in the inner loop | 0.82 | 5.19 |
-  | a text ray tracer | 1.09 | 2.01 |
-  | a Brainfuck interpreter | 1.19 | 1.84 |
-  | digits of pi, big integers | 0.61 | 0.94 |
-  | binary trees | 0.66 | 0.87 |
-  | JSON, writing | 1.41 | 1.69 |
-  | matrix product | 2.08 | 1.12 |
-  | Mandelbrot | 1.19 | 0.88 |
+  | a Brainfuck interpreter | 1.18 | 1.85 |
+  | binary trees | 0.67 | 0.89 |
+  | JSON, reading | 0.33 | 0.43 |
+  | pancake flips in small arrays | 2.10 | 2.44 |
+  | JSON, writing | 1.48 | 1.65 |
+  | digits of pi, big integers | 0.61 | 0.66 |
+  | spectral norm | 0.84 | 0.82 |
+  | matrix product | 0.45 | 0.43 |
+  | Mandelbrot | 1.19 | 0.89 |
 
-  <!-- 28 December, package aa83453ccd; to be made again on the day: FloatSpeed and CallSpeed work on these -->
+  <!-- 28 December 13:30, a quiet machine, least of three, landing 3 with t23-call-speed (table-26-quiet-1228.txt); measured again with rc1's package. With t23-set-aside the first row is 1.16 and the average 1.03 -->
 
   Built without flags, the same 26 take 0.87 of 0.22.0's time on average. The
   exceptions: binary trees take 11% longer, Fannkuch 5%, and a loop that builds a
@@ -336,6 +335,8 @@ puts LibM.cbrt(27.0)
 | a block that two `yield`s call with different `with` scopes | give the scope as the block's parameter: `yield a` |
 | `JSON.from_json(text, Rec)`, where the alias `Rec` names itself | `JSON.from_json("[" + text + "]", Array(Rec))[0]` |
 | `-> { self.name }` as a constant's value in a class | `-> { Names.name }` |
+| `LIST = [1, 2].map { \|i\| wide(i) }`, where `wide` is written `Int32 \| Nil`, only answers nil, and makes a proc that reads `LIST` | the type at the block's end, `wide(i).as(Int32 \| Nil)`; the message says which |
+| a constant whose value calls a def that reads the constant and has no written answer | the def's answer: `def first(n : Int32) : Int32` |
 
 ## What 0.23.0 leaves out
 
@@ -390,6 +391,33 @@ These build with both releases and print something else. Most were faults.
 other tasks run past the end of their groups, and the program can end with
 status 0, print a wrong value, crash or wait. 0.22.0 has the same fault. Let
 the task answer the status, and call `exit` behind the group.
+
+**A name first written inside a `defer`**, in an `if`, and again in a block behind
+it is nil after that block. 0.22.0 refuses most such programs, and prints a wild
+number for the others.
+
+<!-- old: refused: read before assignment | new: nil -->
+```iyi
+def once(&)
+  yield 1
+end
+
+def work(k : Int32) : Nil
+  begin
+    defer begin
+      if k == 5
+        r = 9
+      end
+    end
+    once { r = 7 }
+  end
+  puts r.inspect
+end
+
+work(1)
+```
+
+Give it a value before the `defer`: `r = nil`. Then it is 7.
 
 **A block whose type is written wider than what it is given** has the written
 type inside, so an overload for the narrower one is not chosen.
@@ -448,3 +476,12 @@ puts Store::Box.new.kind
 ```
 
 Write which one it is: `alias Keys = Array(::Key)`.
+
+**A module's file with both `def self.show(n)` and `def show(n)`**: a class inside
+the module that calls `show(1)` gets the module's plain `def show`. 0.22.0 went
+past the module to the main file's. Give the two their own names.
+
+**Building from an `.iyimod` whose source is not there** (`--use-iyimod`): where a
+module reopens a library class and includes two modules that define one method,
+the first of them answers, and with the source there the last. Include one module
+that includes both.

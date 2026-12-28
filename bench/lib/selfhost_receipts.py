@@ -8,6 +8,7 @@ that is told it: it must run each time, and the reason must name what it is. KEP
 Then one test's inputs are changed one at a time: it must run, and say which. A wrong pass is what each of them would be.
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -198,6 +199,20 @@ def main():
         checks.cached(test, flags=())
         again = subprocess.run([checks.iyi, "test", test], cwd=checks.project, env=checks.env, capture_output=True)
         checks.check(name, again.returncode == 0 and "from receipts" in again.stdout.decode(), again.stdout.decode())
+
+    # A JSON report answered from a receipt names the same cases the run did (Windows keeps none by default).
+    name = "a receipt answers with the named cases of its run"
+    if checks.wanted(name) and not WINDOWS:
+        shutil.rmtree(os.path.join(checks.dir, "cache", "test-receipts"), ignore_errors=True)
+        named = "named_test.iyi"
+        checks.write(named, KEPT["named cases"])
+        told = [subprocess.run([checks.iyi, "test", "--json", named], cwd=checks.project, env=checks.env, capture_output=True) for _ in range(2)]
+        try:
+            ran, answered = [json.loads(one.stdout)["tests"][0] for one in told]
+            holds = not ran["cached"] and answered["cached"] and len(ran["cases"]) == 3 and answered["cases"] == ran["cases"]
+        except (ValueError, KeyError, IndexError):
+            holds = False
+        checks.check(name, holds, [one.stdout.decode() + one.stderr.decode() for one in told])
 
     print(f"  {checks.ran - checks.bad} of {checks.ran} receipt checks hold")
     unknown = checks.only and checks.ran != len(checks.only)

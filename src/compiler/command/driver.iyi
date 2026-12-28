@@ -3,6 +3,7 @@ module compiler/command/driver
 import compiler/command/json_report::{JsonReport}
 import compiler/command/removed::{Removed}
 import compiler/foundation/output_files::{OutputFiles}
+import compiler/mod/cache::{ModCache}
 import compiler/mod/modfile::{ModErrors, ModFile}
 import compiler/platform/cpu_names::{CpuNames}
 import std/colorize::{Colorize}
@@ -1523,10 +1524,10 @@ pub class CommandDriver
       abort "cannot pass both --chaos and #{receipts}", Exit::USAGE_ERROR
       return
     end
-    # JSON retains the named-case results of a full run, which receipts do not
-    # store. Other modes that change the run also keep their plain behavior.
+    # Modes that change the run keep their plain behavior. So does a cache that cannot be written, which `--cached`
+    # refuses and a plain run never needed.
     {% unless flag?(:win32) %}
-      if !cached && !fresh && !no_cached && !as_json && !only && !@test_seed && !verbose && build_flags.empty? && !chaos && !shard
+      if !cached && !fresh && !no_cached && !only && !@test_seed && !verbose && build_flags.empty? && !chaos && !shard && ModCache.shut.nil?
         cached = true
       end
     {% end %}

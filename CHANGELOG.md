@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **`iyi test` answers a test from its last pass while nothing it was built
+  from has changed (self-hosted compiler).** A plain run now does what
+  `--cached` did, `--json` included, and a receipt keeps the named cases, so
+  the report names them as the run did. A test that reads the clock, files,
+  the network or starts processes always runs, `--no-cached` runs everything,
+  and Windows runs everything unless `--cached` is given (@jwaldrip).
 - **What a module's file includes for itself is there over its `.iyimod`
   (self-hosted compiler).** With `module Im; macro shown(x) ...; end` and
   `include Im` in a file, a def of that file called `shown` of another import

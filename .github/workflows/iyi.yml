@@ -1,6 +1,6 @@
 name: iyi
-# A partial dispatch (only_jobs) says so in the name of its run; every other run keeps the name GitHub gives it.
-run-name: "${{ inputs.only_jobs != '' && format('PARTIAL: {0} / shards {1} - {2}', inputs.only_jobs, inputs.shards != '' && inputs.shards || 'all', github.ref_name) || '' }}"
+# A partial dispatch (only_jobs, darwin_label) says so in the name of its run; every other run keeps the name GitHub gives it.
+run-name: "${{ (inputs.only_jobs != '' || inputs.darwin_label != '') && format('PARTIAL: {0} / shards {1}{2} - {3}', inputs.only_jobs != '' && inputs.only_jobs || 'every darwin job', inputs.shards != '' && inputs.shards || 'all', inputs.darwin_label != '' && format(' / on {0}', inputs.darwin_label) || '', github.ref_name) || '' }}"
 
 # The only workflow this fork runs.
 #
@@ -90,6 +90,14 @@ on:
         description: "The darwin jobs on GitHub's macos-15, not the project's Mac runners"
         type: boolean
         default: false
+      # A trial of a Mac that does not take part yet: its runners carry a label of their own and not the three the darwin
+      # jobs ask for, and a run dispatched with that label puts every darwin job on it. Alone it runs the darwin jobs and
+      # nothing else; only_jobs and shards narrow it. It says PARTIAL, as only_jobs does. Dispatched from another branch
+      # at the same commit it runs beside the round it is held to: runs of one branch cancel each other.
+      darwin_label:
+        description: "TRIAL: the darwin jobs, on the runner with this label and no other"
+        type: string
+        default: ""
       # A partial run, to look at one failure without the other fifty jobs: only these jobs (and the jobs they need), a
       # comma-separated list of job ids such as `selfhost-windows`. The run is named PARTIAL and its result job says so, so a
       # partial run never reads as a full green CI. Empty: the full set, as before.
@@ -97,9 +105,9 @@ on:
         description: "PARTIAL run: only these job ids (comma-separated) and what they need; empty runs the full set"
         type: string
         default: ""
-      # The matrix shards of the Linux and Windows self-host jobs, as a comma-separated list such as `2, 4`; empty: all fifteen.
+      # The matrix shards of the Linux, darwin and Windows self-host jobs, as a comma-separated list such as `2, 4`; empty: all fifteen.
       shards:
-        description: "PARTIAL run: only these shards of selfhost and selfhost-windows (comma-separated); empty runs all fifteen"
+        description: "PARTIAL run: only these shards of the self-host jobs (comma-separated); empty runs all fifteen"
         type: string
         default: ""
       # Seconds a self-host gate may take (bench/selfhost_gates.sh): a number for every gate, or `gate=seconds,gate=seconds`
@@ -167,8 +175,9 @@ jobs:
       # other repository. The debug jobs use macos-15 unless the repository
       # variable DARWIN_DEBUG_JOBS_ON_MACS is `true`, and always use macos-15
       # when the release jobs do. All three stale jobs share that choice.
-      darwin_runner: ${{ (github.repository == 'iyilang/iyi' && vars.DARWIN_GITHUB_HOSTED != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
-      darwin_debug_runner: ${{ (github.repository == 'iyilang/iyi' && vars.DARWIN_DEBUG_JOBS_ON_MACS == 'true' && vars.DARWIN_GITHUB_HOSTED != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
+      # A dispatch with darwin_label puts both on that label and nowhere else.
+      darwin_runner: ${{ inputs.darwin_label != '' && format('["{0}"]', inputs.darwin_label) || (github.repository == 'iyilang/iyi' && vars.DARWIN_GITHUB_HOSTED != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
+      darwin_debug_runner: ${{ inputs.darwin_label != '' && format('["{0}"]', inputs.darwin_label) || (github.repository == 'iyilang/iyi' && vars.DARWIN_DEBUG_JOBS_ON_MACS == 'true' && vars.DARWIN_GITHUB_HOSTED != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && !inputs.darwin_github_hosted) && '["self-hosted","macOS","ARM64"]' || '"macos-15"' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -179,6 +188,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           CI_ONLY_JOBS: ${{ inputs.only_jobs }}
+          CI_DARWIN_LABEL: ${{ inputs.darwin_label }}
         run: python3 scripts/ci_plan.py
 
   # The gates that read only the tree, in a job of their own so that a
@@ -3148,7 +3158,7 @@ jobs:
     # the repository variable DARWIN_CLOCK_LABEL names. Without the variable
     # any of the Macs takes them. No other darwin job needs it: what they
     # judge is a ratio of one run, or counted work (bench/lib/work.py).
-    runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && needs.plan.outputs.darwin_runner != '"macos-15"' && fromJSON(format('["self-hosted","macOS","ARM64","{0}"]', vars.DARWIN_CLOCK_LABEL)) || fromJSON(needs.plan.outputs.darwin_runner) }}
+    runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && inputs.darwin_label == '' && needs.plan.outputs.darwin_runner != '"macos-15"' && fromJSON(format('["self-hosted","macOS","ARM64","{0}"]', vars.DARWIN_CLOCK_LABEL)) || fromJSON(needs.plan.outputs.darwin_runner) }}
     # A runner builds for its own major version, which on macos-15 is 15.0:
     # the tarball's `iyi` would refuse every Mac on 14, where 0.19.1's,
     # built on macos-14, says `minos` 14.0. 14.4 is iyi's floor, the
@@ -3680,7 +3690,7 @@ jobs:
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'darwin-heap22') }}
     # The debug runner chosen by plan, and of the Macs the one whose times
     # are compared (the darwin job's comment says why).
-    runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && needs.plan.outputs.darwin_debug_runner != '"macos-15"' && fromJSON(format('["self-hosted","macOS","ARM64","{0}"]', vars.DARWIN_CLOCK_LABEL)) || fromJSON(needs.plan.outputs.darwin_debug_runner) }}
+    runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && inputs.darwin_label == '' && needs.plan.outputs.darwin_debug_runner != '"macos-15"' && fromJSON(format('["self-hosted","macOS","ARM64","{0}"]', vars.DARWIN_CLOCK_LABEL)) || fromJSON(needs.plan.outputs.darwin_debug_runner) }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.4"
     timeout-minutes: 105
@@ -6153,7 +6163,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        shard: ${{ fromJSON(inputs.shards != '' && format('[{0}]', inputs.shards) || '[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]') }}
     name: "The self-host gates, on darwin arm64, shard ${{ matrix.shard }} of 15"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -6577,7 +6587,7 @@ jobs:
       - name: Every selected job passed
         env:
           RESULTS: ${{ toJSON(needs) }}
-          PARTIAL: "${{ inputs.only_jobs != '' && format('PARTIAL: {0} / shards {1}', inputs.only_jobs, inputs.shards != '' && inputs.shards || 'all') || '' }}"
+          PARTIAL: "${{ (inputs.only_jobs != '' || inputs.darwin_label != '') && format('PARTIAL: {0} / shards {1}{2}', inputs.only_jobs != '' && inputs.only_jobs || 'every darwin job', inputs.shards != '' && inputs.shards || 'all', inputs.darwin_label != '' && format(' / on {0}', inputs.darwin_label) || '') || '' }}"
         run: |
           printf '%s' "$RESULTS" | python3 -c '
           import json, os, sys

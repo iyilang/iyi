@@ -139,7 +139,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -220,7 +220,8 @@ marks_alone() {
 if marks_alone "$PORT"; then echo "  and a type has the variables of the trait it takes"; else fail "a build from an artifact whose trait has class variables"; fi
 # kinds_alone TOOL: a def that asks for `@type` is copied for each class a call reaches, the class object of a hierarchy among
 # them. The artifact holds the copies, as `@type.methods` counts them from source. Macro code that adds to a local is read as its module's.
-# A copy that goes on to `super` has nothing to go on from there, and is refused. A def whose `&` the body never names takes a block.
+# A copy that goes on to `super` has nothing to go on from there, and is refused, as is a copy
+# that lies on the one of a nearer class's def. A def whose `&` the body never names takes a block.
 kinds_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/kinds" -o "$WORK/first" app/kinds.iyi) || return 1
   printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\nwalked 3\nwalked 6 in the fair\n' >"$WORK/kinds.told"
@@ -228,9 +229,19 @@ kinds_alone() {
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/kinds" -o "$WORK/second" app/kinds.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/handed" -o "$WORK/first" app/hands.iyi) >"$WORK/refused" 2>&1 || return 1
-  grep -q "\`told\` calls the def above it and asks a macro for \`@type\`, and a call through a class above it reaches it for \`Saucer\`" "$WORK/refused"
+  grep -q "\`told\` calls the def above it and asks a macro for \`@type\`, and a call through a class above it reaches it for \`Saucer\`" "$WORK/refused" || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/shelved" -o "$WORK/first" app/shelves.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "\`add\` is written again in a class above \`Map\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
+# guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source.
+guards_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/guards" -o "$WORK/first" app/guards.iyi) || return 1
+  [ "$("$WORK/first")" = 2 ] || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/guards" -o "$WORK/second" app/guards.iyi) || return 1
+  [ "$("$WORK/second")" = 2 ]
+}
+if guards_alone "$PORT"; then echo "  and a module's word for what is Share is read with it"; else fail "a build from an artifact whose class holds a Mutex"; fi
 # needs_alone TOOL: a module of a package gets no artifact, and is asked nothing one would need.
 needs_alone() {
   rm -rf "$WORK/needed"
@@ -349,6 +360,11 @@ keeps_alone() {
 kinds_again() {
   mutant || return 2
   kinds_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# guards_again: what a marked module vouches for.
+guards_again() {
+  mutant || return 2
+  guards_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # needs_again: a package's modules, which get no artifact.
 needs_again() {
@@ -495,6 +511,10 @@ prove "a def the class object was given is written down as the objects' own" "$S
   '    side.object_id != type.object_id && item.receiver.nil? && @program.inherited_copy?(item)' \
   '    false' \
   -- kinds_again
+prove "a copy that lies on a nearer class's def is written down" "$SOURCE/artifact/collect.iyi" \
+  '    if @program.farther_copy?(item)' \
+  '    if false' \
+  -- kinds_again
 prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/collect.iyi" \
   '    if finder.found || item.calls_super? || item.calls_previous_def?' \
   '    if finder.found' \
@@ -502,6 +522,10 @@ prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/c
 prove "a package's module is described as the program's own" "$SOURCE/artifact/write.iyi" \
   '    if ArtifactWriter.packaged?(name)' '    if false' \
   -- needs_again
+prove "a module's mark is looked for under the name of its artifact" "$SOURCE/semantic/share.iyi" \
+  '      file = type.program.artifact_sources[place.filename]? || place.filename' \
+  '      file = place.filename' \
+  -- guards_again
 prove "a bare block parameter is left out of a def's header" "$SOURCE/artifact/iyimod.iyi" \
   'a_def.macro_yields ? "&" : ""' \
   '""' \

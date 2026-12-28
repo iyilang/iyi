@@ -581,10 +581,17 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
   `super`, where a class below runs it too, in the self-hosted compiler.** An
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
+  Nor can it where a class above writes one of the method's overloads again and
+  a class below is given both: `--use-iyimod` ran the farther one.
 
 - **A method that takes a block and never yields to it itself keeps its block in
   a module's artifact, in the self-hosted compiler.** Where such a method called
   `super { ... }`, a build with `--use-iyimod` ran the one above it instead.
+
+- **A `Mutex` read from its module's artifact may be guarded by another, in the
+  self-hosted compiler.** With `--use-iyimod`, a program that imports `std/log`
+  was refused: "the block Mutex.new makes the Mutex's value in captures ... which
+  is not Share".
 
 - **`--emit-iyimod` asks a package's modules nothing, in the self-hosted
   compiler.** They get no artifact. A program that imports iyi-pg was refused:
@@ -2262,9 +2269,9 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   Thread stacks and the 4,785-line library ceiling are unchanged.
 
 - **A class method called on one of several classes with an argument of several
-  types is refused where a class between writes it again with a macro that asks
-  for `@type`.** Which of the two ran hung on the calls before, with 0.22.0 too.
-  Call it on each class by its name, or give the argument one type.
+  types is refused where a macro in it asks for `@type` and a class between
+  writes it again.** Which of the two ran hung on the calls before, with 0.22.0
+  too. Call it on each class by its name, or give the argument one type.
 
 - **Text is copied eight bytes at a time in a build without `--release`.**
   `text + "x"` copied `text` byte by byte, two calls for each. A loop that

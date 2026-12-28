@@ -132,6 +132,7 @@ set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)" || { echo "FAIL: gate: setup: could not resolve the repository"; exit 76; }
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)" || { echo "FAIL: gate: setup: could not create a temporary directory"; exit 76; }
 
 case "$(uname -s)" in
@@ -460,10 +461,15 @@ PREEMPT_WORKERS=8
 # `taskset`, read 32 and 33 ms. The 4 slow connections outnumber the
 # workers, so a fast request is still answered only by a preemption.
 [ "$CORES" -le 4 ] && [ "$PREEMPT_WORKERS" -gt 2 ] && PREEMPT_WORKERS=2
+# What the compiler wrote is read from its LLVM IR. The self-hosted compiler writes none: of its programs the audit of the
+# runtime is made from their machine code, and the rest is asked of the hosted compiler's.
+IR="--emit llvm-ir"
+not_asked "the checks in the LLVM IR" --emit llvm-ir && IR=""
+hosted_only() { echo "  not asked: the self-hosted compiler writes no LLVM IR to read"; }
 for build in plain release; do
   step "preemption at loop back-edges, $build build"
   flag=""
-  [ "$build" = release ] && flag="--release --emit llvm-ir"
+  [ "$build" = release ] && flag="--release $IR"
   # shellcheck disable=SC2086 # the flags are words
   if ! "$IYI" build $flag "$REPO/bench/parallel_preempt.iyi" -o "preempt-$build" > "build-preempt-$build.log" 2>&1; then
     echo "FAIL: preempt: setup: the $build exercise failed to build"; tail -20 "build-preempt-$build.log"; exit 76
@@ -567,10 +573,14 @@ tight_checks() { # IR file
   ' "$1"
 }
 step "how the tight loops' checks read the worker's word, release build"
-if ! tight_checks preempt-release.ll > reads.txt 2>&1; then
-  echo "the tight loops' checks are not the thread pointer's:"; cat reads.txt; exit 1
+if [ -z "$IR" ]; then
+  hosted_only
+else
+  if ! tight_checks preempt-release.ll > reads.txt 2>&1; then
+    echo "the tight loops' checks are not the thread pointer's:"; cat reads.txt; exit 1
+  fi
+  sed 's/^/  /' reads.txt
 fi
-sed 's/^/  /' reads.txt
 if [ "$(uname -s)" = Linux ]; then
   echo "  the check on Linux never calls the accessor: \`-Dpreempt_check_accessor\` builds the same code"
 fi
@@ -583,7 +593,7 @@ fi
 for build in plain release; do
   step "library calls and recursion with a queued task, $build build"
   flag=""
-  [ "$build" = release ] && flag="--release --emit llvm-ir"
+  [ "$build" = release ] && flag="--release $IR"
   # shellcheck disable=SC2086 # the flags are words
   if ! "$IYI" build $flag "$REPO/bench/parallel_preempt_lib.iyi" -o "preemptlib-$build" > "build-preemptlib-$build.log" 2>&1; then
     echo "FAIL: preemptlib: setup: the $build exercise failed to build"; tail -20 "build-preemptlib-$build.log"; exit 76
@@ -676,10 +686,14 @@ copy_checks() { # IR file
   ' "$1"
 }
 step "a short copy passes no check, release build"
-if ! copy_checks preemptlib-release.ll > copies.txt 2>&1; then
-  echo "a short copy checks:"; cat copies.txt; exit 1
+if [ -z "$IR" ]; then
+  hosted_only
+else
+  if ! copy_checks preemptlib-release.ll > copies.txt 2>&1; then
+    echo "a short copy checks:"; cat copies.txt; exit 1
+  fi
+  sed 's/^/  /' copies.txt
 fi
-sed 's/^/  /' copies.txt
 
 # The runtime's own functions, and every function they reach by a direct
 # call, hold no check (bench/preempt_audit.py), read from the release
@@ -693,10 +707,20 @@ for candidate in python3 python; do
 done
 step "the runtime reaches no preemption check, release build"
 [ -n "$PY" ] || { echo "FAIL: preempt audit: setup: Python is unavailable for the audit"; exit 76; }
-if ! "$PY" "$REPO/bench/preempt_audit.py" preemptlib-release.ll > audit.txt 2>&1; then
+# preempt_audit NAME: the audit of the program NAME, from its IR or from its machine code.
+preempt_audit() {
+  [ -n "$IR" ] && { "$PY" "$REPO/bench/preempt_audit.py" "$1.ll"; return; }
+  objdump -d "$1" > "$1.dis" && "$PY" "$REPO/bench/preempt_audit.py" "$1.dis"
+}
+AUDITED=yes
+if [ -z "$IR" ] && ! command -v objdump >/dev/null 2>&1; then
+  AUDITED=no
+  echo "  not asked: no objdump here to read the self-hosted compiler's machine code"
+elif ! preempt_audit preemptlib-release > audit.txt 2>&1; then
   echo "the audit failed:"; cat audit.txt; exit 1
+else
+  sed 's/^/  /' audit.txt
 fi
-sed 's/^/  /' audit.txt
 
 # ── 2. The floor ──────────────────────────────────────────────────────────
 # What the pool costs each platform, by name. Its workers are the
@@ -759,7 +783,8 @@ case "$(uname -s)" in
   *)
     [ -n "$NM" ] || { echo "FAIL: dependency floor: setup: nm is unavailable"; exit 76; }
     for bin in exercise-plain exercise-release; do
-      if ! symbols="$("$NM" -u "$bin")" || [ -z "$symbols" ]; then
+      # A program of the self-hosted compiler that needs no library asks for no name at all.
+      if ! symbols="$("$NM" -u "$bin")" || { [ -z "$symbols" ] && [ -n "$IR" ]; }; then
         echo "FAIL: dependency floor: setup: nm could not read undefined symbols from $bin"; exit 76
       fi
       added="$(printf '%s\n' "$symbols" | sed -e 's/^ *[wU] *//' -e 's/@.*$//' |
@@ -1041,7 +1066,7 @@ fi
 if cmp -s reaches.iyi reaches_bare.iyi; then
   echo "the awk for reaches_bare found nothing to change"; exit 1
 fi
-if ! "$IYI" check --error-on-warnings reaches.iyi > check-reaches.log 2>&1; then
+if ! IYI_OPTS= "$IYI" check --error-on-warnings reaches.iyi > check-reaches.log 2>&1; then
   echo "a constant marked @[SafeReach] failed the check under --error-on-warnings:"; cat check-reaches.log; exit 1
 fi
 echo "  checks under --error-on-warnings: DATABASE marked @[SafeReach]"
@@ -1056,7 +1081,7 @@ fi
 if ! grep -qF "$want" build-reaches-bare.log || ! grep -qF "$claim" build-reaches-bare.log; then
   echo "the build was refused, but not for the block reaching DATABASE through ask, with the claim:"; cat build-reaches-bare.log; exit 1
 fi
-if "$IYI" check reaches_bare.iyi > check-reaches-bare.log 2>&1; then
+if IYI_OPTS= "$IYI" check reaches_bare.iyi > check-reaches-bare.log 2>&1; then
   echo "check passed the program the build refuses:"; cat check-reaches-bare.log; exit 1
 fi
 if ! grep -qF "$want" check-reaches-bare.log; then
@@ -1070,7 +1095,7 @@ fi
 if cmp -s reaches_bare.iyi reaches_lone.iyi; then
   echo "the awk for reaches_lone found nothing to change"; exit 1
 fi
-if "$IYI" check reaches_lone.iyi > check-reaches-lone.log 2>&1; then
+if IYI_OPTS= "$IYI" check reaches_lone.iyi > check-reaches-lone.log 2>&1; then
   echo "check passed one block reaching DATABASE:"; cat check-reaches-lone.log; exit 1
 fi
 if grep -qF "$want" check-reaches-lone.log || grep -qF 'other parallel block' check-reaches-lone.log \
@@ -2816,10 +2841,10 @@ verdict_watchdog forced_turn_watchdog 'FAIL: forced turn: progress hang: the hel
 broken turn_refusal_watchdog "$TURN" concurrency.iyi parallel_preempt -Dslice_force -Dturn_refusal_watchdog
 verdict_watchdog turn_refusal_watchdog 'FAIL: forced turn: progress hang: the runtime lock did not clear at the eligible check in 20000 ms' slice --workers=1
 step "failure proof: a vectorizable sum without preemption keeps its worker"
-broken sumoff "$TURN" concurrency.iyi parallel_preempt --release --emit llvm-ir -Dsum_force -Dpreempt_off
+broken sumoff "$TURN" concurrency.iyi parallel_preempt --release $IR -Dsum_force -Dpreempt_off
 verdict_caught sumoff "slice: the sum turned with its worker's word raised and kept its worker" slice --workers=1
-broken sumoff_hook "$TURN" concurrency.iyi parallel_preempt --release --emit llvm-ir -Dsum_force
-if ! awk '
+broken sumoff_hook "$TURN" concurrency.iyi parallel_preempt --release $IR -Dsum_force
+if [ -n "$IR" ] && ! awk '
   /^define / {
     line = $0
     gsub(/\.3A\./, ":", line)
@@ -3043,6 +3068,8 @@ END { if (n_defs != 1 || n_look_method != 1 || n_tick_ns != 1 || n_ticks != 1 ||
 step "failure proof: a check that calls the thread-local accessor at every back-edge"
 if [ "$(uname -s)" = Linux ]; then
   echo "  accessor: skipped on Linux, where the flag builds the same check without an accessor call"
+elif [ -z "$IR" ]; then
+  hosted_only
 else
   if ! "$IYI" build --release --emit llvm-ir -Dpreempt_check_accessor "$REPO/bench/parallel_preempt.iyi" -o accessor-run > build-accessor.log 2>&1; then
     echo "FAIL: accessor: setup: the copy failed to build"; tail -20 build-accessor.log; exit 76
@@ -3700,6 +3727,9 @@ verdict_watchdog library_watchdog 'FAIL: sort: progress hang: the operation did 
 # around its loop of runs, as it was, and darwin's anchor in the entry
 # block (`-Dpreempt_anchor_entry`), which only darwin's makes by a call.
 step "failure proof: a copy whose every run goes through the loop of runs checks however short it is"
+if [ -z "$IR" ]; then
+  hosted_only
+else
 mkdir -p copyruns/iyi || { echo "FAIL: copyruns: setup: could not create the runtime copy"; exit 76; }
 cp "$REPO"/src/iyi/*.iyi copyruns/iyi/ || { echo "FAIL: copyruns: setup: could not copy the runtime"; exit 76; }
 lib_awk copyruns "$REPO/src/iyi/string.iyi" copyruns/iyi/string.iyi '/^  def copy_from\(source : Pointer\(T\), count : Int32\) : Nil$/ { inside = 1; methods++ }
@@ -3717,10 +3747,13 @@ if [ "$code" -ne 1 ] || [ "$(grep -cxF -- "$want" copyruns.txt)" -ne 1 ] || [ "$
   echo "FAIL: copyruns: setup: the checker did not exit 1 at its exact copy line (exit $code)"; cat copyruns.txt; exit 76
 fi
 echo "  exits 1 at \"${want#FAIL: }\""
+fi
 
 step "failure proof: darwin's anchor in the entry block calls the accessor at every copy"
 if [ "$(uname -s)" != Darwin ]; then
   echo "  anchorentry: skipped outside Darwin, where this anchor does not call an accessor"
+elif [ -z "$IR" ]; then
+  hosted_only
 else
   if ! "$IYI" build --release --emit llvm-ir -Dpreempt_anchor_entry "$REPO/bench/parallel_preempt_lib.iyi" -o anchorentry-run > build-anchorentry.log 2>&1; then
     echo "FAIL: anchorentry: setup: the copy failed to build"; tail -20 build-anchorentry.log; exit 76
@@ -3762,7 +3795,10 @@ for proof in regex json bcrypt; do
 done
 
 step "failure proof: a scheduler the compiler takes for a library's checks, and the audit names where"
-[ -n "$PY" ] || { echo "FAIL: rtout: setup: Python is unavailable for the audit"; exit 76; }
+if [ "$AUDITED" = no ]; then
+  echo "  not asked: no objdump here to read the self-hosted compiler's machine code"
+else
+  [ -n "$PY" ] || { echo "FAIL: rtout: setup: Python is unavailable for the audit"; exit 76; }
   # `concurrency.iyi` renamed `scheduler.iyi`: the compiler treats it as
   # a library, while the audit finds its scheduler functions by identity.
   mkdir -p rtout/iyi || { echo "FAIL: rtout: setup: could not create the runtime copy"; exit 76; }
@@ -3772,10 +3808,10 @@ step "failure proof: a scheduler the compiler takes for a library's checks, and 
 expect { if ($0 != "  require \"./concurrency\"") exit 3; expect = 0; n++; print "  require \"./scheduler\""; next }
 { print }
 END { if (platforms != 1 || n != 1 || expect) exit 3 }'
-  if ! IYI_PATH="$WORK/rtout${PSEP}$REPO/src" "$IYI" build --emit llvm-ir "$REPO/bench/parallel_preempt_lib.iyi" -o rtout-run > build-rtout.log 2>&1; then
+  if ! IYI_PATH="$WORK/rtout${PSEP}$REPO/src" "$IYI" build $IR "$REPO/bench/parallel_preempt_lib.iyi" -o rtout-run > build-rtout.log 2>&1; then
     echo "FAIL: rtout: setup: the renamed scheduler failed to build"; tail -20 build-rtout.log; exit 76
   fi
-  "$PY" "$REPO/bench/preempt_audit.py" rtout-run.ll > rtout.txt 2>&1
+  preempt_audit rtout-run > rtout.txt 2>&1
   code=$?
   audit_count="$(awk 'NR == 1 && /^preempt audit: [1-9][0-9]* function\(s\) the runtime reaches hold a preemption check:$/ { print $3 }' rtout.txt)"
   want="preempt audit: $audit_count function(s) the runtime reaches hold a preemption check:"
@@ -3783,6 +3819,7 @@ END { if (platforms != 1 || n != 1 || expect) exit 3 }'
     echo "FAIL: rtout: setup: the audit did not exit 1 at its exact checked-runtime line (exit $code)"; cat rtout.txt; exit 76
   fi
   echo "  exits 1 at \"$want\""
+fi
 
 # ── 8. Failure proof: one worker, whatever was asked for ──────────────────
 # The capacity witness catches the wrong pool size before trying to hold K

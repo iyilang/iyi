@@ -1,0 +1,21 @@
+module app/guard
+
+import std/mutex::{Mutex}
+
+# A queue behind a lock. Its Mutex is Share on the word of a module marked `@[Unsafe]`.
+pub class Line
+  @waiting : Mutex(Array(Int32))
+
+  def initialize
+    @waiting = Mutex.new { [4, 5] }
+  end
+
+  def size : Int32
+    @waiting.get { |waiting| waiting.size }.or_panic
+  end
+end
+
+pub def guarded(line : Line) : Int32
+  held = Mutex.new { line }
+  held.get { |kept| kept.size }.or_panic
+end

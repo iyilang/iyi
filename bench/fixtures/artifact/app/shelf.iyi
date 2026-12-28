@@ -1,0 +1,32 @@
+module app/shelf
+
+pub class Book
+  def add(page : Bool) : String
+    "yes or no " + {{ @type.name.stringify }}
+  end
+
+  def add(page : Int32) : String
+    "number"
+  end
+
+  def add(page : String) : String
+    "text"
+  end
+end
+
+pub class Atlas < Book
+  def add(page : String) : String
+    "atlas"
+  end
+end
+
+# A call with a Bool or a String gives it Atlas's def and Book's of the same parameter.
+pub class Map < Atlas
+  def add(page : Int32) : String
+    "map"
+  end
+end
+
+pub def fill(yes : Bool) : Nil
+  [Book.new, Atlas.new, Map.new].each { |book| puts book.add(yes ? true : "s") }
+end

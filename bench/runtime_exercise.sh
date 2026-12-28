@@ -16,6 +16,7 @@ set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)"
 # A native compiler cannot resolve this shell's own path mapping: a search
 # path built from `pwd` is `/c/...` and finds no prelude at all, and a
@@ -70,7 +71,8 @@ if ! "$IYI" build --cross-compile --target x86_64-windows-msvc "$REPO/bench/runt
 fi
 
 step "runtime exercise, cross-compilation to x86_64-windows-gnu"
-if ! "$IYI" build --cross-compile --target x86_64-windows-gnu "$REPO/bench/runtime_exercise.iyi" -o runtime-gnu.o > gnu.log 2>&1; then
+if ! not_asked "x86_64-windows-gnu" --cross-compile --target x86_64-windows-gnu &&
+   ! "$IYI" build --cross-compile --target x86_64-windows-gnu "$REPO/bench/runtime_exercise.iyi" -o runtime-gnu.o > gnu.log 2>&1; then
   echo "cross-compile to gnu failed:"
   cat gnu.log
   exit 1

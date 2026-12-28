@@ -3484,7 +3484,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped macro_bound_names "$REPO/bench/fixtures/compile_macro_bound_names" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt")" = "$(printf '(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)\nInt64\npair\nlow\nother\nInt64, String\nTuple(String | Nil, Int8)\nTuple(Lower | Nil, Int8)\nHash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)\n(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)\nNil, Low\nMost(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object\n4\n(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)\n(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)\ntrue\nfalse')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt")" = "$(printf '(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)\nInt64\npair\nlow\nother\nInt64, String\nTuple(String | Nil, Int8)\nTuple(Lower | Nil, Int8)\nHash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)\n(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)\nNil, Low\nMost(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object\n4\n(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)\n(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)\ntrue\nfalse\nInt32, Low, String')" ] \
    && macro_bound_names_port; then
   echo "  compile_macro_bound_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt" | tr '\n' ' '))"
 else
@@ -3511,7 +3511,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_objects.txt")" = "$(printf 'true\ntrue\nup\ntrue\nfalse\nfalse\nnone\ntrue\ntrue\nfalse\nonly\ntrue\ntrue\nfalse\nonly\nkept 4\nkept 5\nkept Int32 6 1\ntrue\nkept Int32 7 3\nkept 8\nlow 4 m\nlow 5 m\nlow Int32 6 2\ntrue\nlow Int32 7 3\nlow 8 m\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nlow Int32 9 2\nown [9, 9]\n0\n0\nfalse\n4\n4\ntrue\nraw 3\nraw 3\nlow 3 5\nlow 3 5')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_objects.txt")" = "$(printf 'true\ntrue\nup\ntrue\nfalse\nfalse\nnone\ntrue\ntrue\nfalse\nonly\ntrue\ntrue\nfalse\nonly\nkept 4\nkept 5\nkept Int32 6 1\ntrue\nkept Int32 7 3\nkept 8\nlow 4 m\nlow 5 m\nlow Int32 6 2\ntrue\nlow Int32 7 3\nlow 8 m\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nfar [4]\nfar [5]\nlow Int32 6 2\ntrue\nlow Int32 7 3\nfar [8]\nlow Int32 9 2\nown [9, 9]\n0\n0\nfalse\n4\n4\ntrue\nraw 3\nraw 3\nlow 3 5\nlow 3 5')" ] \
    && class_objects_port; then
   echo "  compile_class_objects: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_objects.txt" | tr '\n' ' '))"
 else
@@ -3528,7 +3528,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-printf 'loud base\n8\n[<2>]\nlow loud base\n10\nloud base\n8\nloud base\n6\nloud base\n4\ngenlow Int32 loud base\n16\nover Int32 any Array(Int32)\ntyped Array(Int32)\nover String Array(String)\nover Array(Int32) any Array(Array(Int32))\ntyped Array(Array(Int32))\nlow Int32 over Array(Int32) Array(Array(Int32))\nlast low Int32 over Array(Int32) Array(Array(Int32))\nover Array(Int32) any Array(Array(Int32))\nover String Int32\nlow loud base\ngenlow Int32 loud base\n' > "$WORK/out_cr_extended_super.txt"
+printf 'loud base\n8\n[<2>]\nlow loud base\n10\nloud base\n8\nloud base\n6\nloud base\n4\ngenlow Int32 loud base\n16\nover Int32 any Array(Int32)\ntyped Array(Int32)\nover String Array(String)\nover Array(Int32) any Array(Array(Int32))\ntyped Array(Array(Int32))\nlow Int32 over Array(Int32) Array(Array(Int32))\nlast low Int32 over Array(Int32) Array(Array(Int32))\nover Array(Int32) any Array(Array(Int32))\nover String Int32\nown Int32 typed Array(Int32)\nown String typed Array(String)\ntaken Array(Int8)\nlow loud base\ngenlow Int32 loud base\n' > "$WORK/out_cr_extended_super.txt"
 if extended_super_port; then
   echo "  compile_extended_super: what the program says ($(tr -d '\r' < "$WORK/out_iyi_extended_super.txt" | tr '\n' ' '))"
 else

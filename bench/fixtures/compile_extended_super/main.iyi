@@ -122,6 +122,25 @@ end
 
 puts Again.none
 
+# Of the defs above, the one that takes `Array(T)` at the class's own argument.
+module Taken(X)
+  include Typed(X)
+
+  def told(x : Symbol) : String
+    "taken #{X}"
+  end
+end
+
+class Told(T)
+  extend Taken(Array(T))
+
+  def self.told(x : T) : String
+    "own #{T} " + super([x])
+  end
+end
+
+puts Told(Int32).told(1), Told(String).told("s"), Told(Int8).told(:a)
+
 kind = Plain
 kind = Low if Program.args.empty?
 puts kind.who

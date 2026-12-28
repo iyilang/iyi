@@ -90,6 +90,24 @@ pub class Card
   layer "b"
 end
 
+# Fair#walked takes a block that it never yields to itself.
+class Path
+  def walked(steps : Int32, &) : String
+    "walked " + (yield steps)
+  end
+end
+
+class Fair < Path
+  def walked(steps : Int32, &) : String
+    far = super { |step| (step * 2).to_s }
+    far + " in the fair"
+  end
+end
+
+pub def walk(by : B) : Nil forall B
+  [Path.new, Fair.new].each { |path| puts path.walked(3) { |step| step.to_s } }
+end
+
 pub def shown(shape : Shape) : String
   puts typeof(shape)
   shape.to_s

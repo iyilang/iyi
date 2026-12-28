@@ -70,6 +70,13 @@ module bench/release_trigger
     end
   end
 
+  # A node that is garbage as soon as it is read, made in a def of its own:
+  # a compiler that sees it leave nothing behind does not allocate it.
+  @[NoInline]
+  def passing(value : Int64) : Node
+    Node.new(value, nil)
+  end
+
   # Garbage: *bytes* of it in nodes, a node a 32-byte chunk, each one's
   # value summed so the loop is not taken away.
   def churn(bytes : UInt64) : Int64
@@ -77,7 +84,7 @@ module bench/release_trigger
     count = bytes // 32_u64
     i = 0_u64
     while i < count
-      node = Node.new(i.to_i64, nil)
+      node = passing(i.to_i64)
       sum = sum &+ node.value
       i = i + 1_u64
     end

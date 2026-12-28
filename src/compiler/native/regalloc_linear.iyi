@@ -2062,7 +2062,37 @@ class LinearScan
       return if @optimistic && @homes[iv] < 0 # the caller allocates again with the scratch registers kept back
     end
     take_over(order, keys, fresh) unless @optimistic
+    give_back_lone(order)
     keep_in_loops(order, fresh)
+    nil
+  end
+
+  # A callee-saved register that goes in no pair costs a store at the entry and a load at the exit, as much as saving what it holds
+  # around the one call a run makes. What it held for the caller is a loop's counter as often as not, which then goes through the
+  # frame of every function the loop calls: the values are moved to caller-saved registers, and the caller's register is left alone.
+  def give_back_lone(order : Array(Int32)) : Nil
+    return unless @fn.isa == isa_aarch64 && @fn.eh.nil?
+    used = @callee_pool.select { |r| @callee_used[r] }
+    return unless used.size == 1 # lone-register
+    lone = used[0]
+    held = order.select { |v| @homes[v] == lone }
+    saves = 0_i64
+    held.each do |v|
+      saves = saves + 2_i64 * @cross_cost[v] if @crossing[v]
+      return if saves > 2_i64 * entry_frequency || (@crossing[v] && !savable?(v)) # lone-register-cost
+      return if pick(v, @caller_pool, false) < 0
+    end
+    held.each do |v|
+      # They shared one register, so none is in another's way.
+      k = @seg_head[v]
+      while k >= 0
+        free_span(lone, @seg_lo[k], @seg_hi[k])
+        k = @seg_next[k]
+      end
+      settle_in(v, pick(v, @caller_pool, false))
+      @saver[v] = @crossing[v] # lone-register-saves
+    end
+    @callee_used[lone] = false
     nil
   end
 

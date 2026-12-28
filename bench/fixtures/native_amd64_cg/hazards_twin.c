@@ -318,6 +318,7 @@ int main(void) {
   printf("%ld\n", flags(-4, 0));
   printf("%ld\n", widths(81985529216486895ll));
   printf("%ld\n", widths(-2));
+  printf("%ld\n", widths(1)); // the 32-bit sum is below zero
   printf("%ld\n", consts(5));
   printf("%ld\n", ripdata(4000));
   printf("%ld\n", ripdata(-8));

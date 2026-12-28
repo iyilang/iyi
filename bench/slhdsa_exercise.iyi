@@ -1,0 +1,245 @@
+# Exercises `std/slhdsa` against its known-answer vectors and self checks.
+#
+# Run via:
+#     ./bin/iyi run bench/slhdsa_exercise.iyi [-- DIR]
+#
+# With DIR holding `slhdsa_vectors.tsv` (12 rows: name, seed, pk, signature
+# length, SHA-256 of the deterministic signature; produced from the fixed
+# seed this bench repeats, cross-checked against OpenSSL 3.5.10) every FIPS
+# 205 parameter set is checked: keygen(seed) must reproduce the public key
+# and signing the fixed message must reproduce the signature digest and
+# verify. With no DIR a self test runs on fast sets: sizes, deterministic
+# signing, verification, tampered message and signature rejection, and the
+# error sentences.
+module bench/slhdsa_exercise
+
+import std/slhdsa::{SlhDsaShake128s, SlhDsaShake128f, SlhDsaShake192s, SlhDsaShake192f, SlhDsaShake256s, SlhDsaShake256f, SlhDsaSha2_128s, SlhDsaSha2_128f, SlhDsaSha2_192s, SlhDsaSha2_192f, SlhDsaSha2_256s, SlhDsaSha2_256f, SlhDsaError}
+import std/digest::{SHA256}
+import std/file::{File}
+
+def b(hex : String) : Array(UInt8)
+  n = hex.bytesize // 2
+  ob = Array(UInt8).new(n, 0_u8)
+  i = 0
+  while i < n
+    hi = hex.byte_at(i * 2)
+    lo = hex.byte_at(i * 2 + 1)
+    hi = hi >= 97 ? hi - 87 : hi - 48
+    lo = lo >= 97 ? lo - 87 : lo - 48
+    ob[i] = ((hi << 4) | lo).to_u8
+    i = i + 1
+  end
+  ob
+end
+
+def hx(bytes : Array(UInt8)) : String
+  digits = "0123456789abcdef"
+  ob = Array(UInt8).new(bytes.size * 2, 0_u8)
+  i = 0
+  while i < bytes.size
+    ob[i * 2] = digits.byte_at(bytes[i] >> 4)
+    ob[i * 2 + 1] = digits.byte_at(bytes[i] & 15)
+    i = i + 1
+  end
+  String.new(ob)
+end
+
+def seed_of(n : Int32) : Array(UInt8)
+  s = Array(UInt8).new(3 * n, 0_u8)
+  i = 0
+  while i < 3 * n
+    s[i] = ((i * 7 + 3) & 255).to_u8
+    i = i + 1
+  end
+  s
+end
+
+def n_of(name : String) : Int32
+  if name == "shake_128s"
+    16
+  elsif name == "shake_128f"
+    16
+  elsif name == "shake_192s"
+    24
+  elsif name == "shake_192f"
+    24
+  elsif name == "shake_256s"
+    32
+  elsif name == "shake_256f"
+    32
+  elsif name == "sha2_128s"
+    16
+  elsif name == "sha2_128f"
+    16
+  elsif name == "sha2_192s"
+    24
+  elsif name == "sha2_192f"
+    24
+  elsif name == "sha2_256s"
+    32
+  elsif name == "sha2_256f"
+    32
+  else
+    16
+  end
+end
+
+def kg(name : String, seed : Array(UInt8)) : {Array(UInt8), Array(UInt8)}
+  if name == "shake_128s"
+    SlhDsaShake128s.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "shake_128f"
+    SlhDsaShake128f.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "shake_192s"
+    SlhDsaShake192s.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "shake_192f"
+    SlhDsaShake192f.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "shake_256s"
+    SlhDsaShake256s.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "shake_256f"
+    SlhDsaShake256f.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "sha2_128s"
+    SlhDsaSha2_128s.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "sha2_128f"
+    SlhDsaSha2_128f.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "sha2_192s"
+    SlhDsaSha2_192s.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "sha2_192f"
+    SlhDsaSha2_192f.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  elsif name == "sha2_256s"
+    SlhDsaSha2_256s.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  else
+    SlhDsaSha2_256f.keygen(seed).as({Array(UInt8), Array(UInt8)})
+  end
+end
+
+def vf(name : String, pk : Array(UInt8), msg : String | Array(UInt8), sig : Array(UInt8)) : Bool
+  r = if name == "shake_128s"
+    SlhDsaShake128s.verify(pk, msg, sig)
+  elsif name == "shake_128f"
+    SlhDsaShake128f.verify(pk, msg, sig)
+  elsif name == "shake_192s"
+    SlhDsaShake192s.verify(pk, msg, sig)
+  elsif name == "shake_192f"
+    SlhDsaShake192f.verify(pk, msg, sig)
+  elsif name == "shake_256s"
+    SlhDsaShake256s.verify(pk, msg, sig)
+  elsif name == "shake_256f"
+    SlhDsaShake256f.verify(pk, msg, sig)
+  elsif name == "sha2_128s"
+    SlhDsaSha2_128s.verify(pk, msg, sig)
+  elsif name == "sha2_128f"
+    SlhDsaSha2_128f.verify(pk, msg, sig)
+  elsif name == "sha2_192s"
+    SlhDsaSha2_192s.verify(pk, msg, sig)
+  elsif name == "sha2_192f"
+    SlhDsaSha2_192f.verify(pk, msg, sig)
+  elsif name == "sha2_256s"
+    SlhDsaSha2_256s.verify(pk, msg, sig)
+  elsif name == "sha2_256f"
+    SlhDsaSha2_256f.verify(pk, msg, sig)
+  else
+    false
+  end
+  r
+end
+
+def sg(name : String, sk : Array(UInt8), msg : String | Array(UInt8)) : Array(UInt8) | SlhDsaError
+  r = if name == "shake_128s"
+    SlhDsaShake128s.sign(sk, msg)
+  elsif name == "shake_128f"
+    SlhDsaShake128f.sign(sk, msg)
+  elsif name == "shake_192s"
+    SlhDsaShake192s.sign(sk, msg)
+  elsif name == "shake_192f"
+    SlhDsaShake192f.sign(sk, msg)
+  elsif name == "shake_256s"
+    SlhDsaShake256s.sign(sk, msg)
+  elsif name == "shake_256f"
+    SlhDsaShake256f.sign(sk, msg)
+  elsif name == "sha2_128s"
+    SlhDsaSha2_128s.sign(sk, msg)
+  elsif name == "sha2_128f"
+    SlhDsaSha2_128f.sign(sk, msg)
+  elsif name == "sha2_192s"
+    SlhDsaSha2_192s.sign(sk, msg)
+  elsif name == "sha2_192f"
+    SlhDsaSha2_192f.sign(sk, msg)
+  elsif name == "sha2_256s"
+    SlhDsaSha2_256s.sign(sk, msg)
+  elsif name == "sha2_256f"
+    SlhDsaSha2_256f.sign(sk, msg)
+  else
+    SlhDsaError.new("unknown set")
+  end
+  r
+end
+
+def check(name : String, n : Int32, seed : Array(UInt8), pk : Array(UInt8), siglen : Int32, dig : String) : Bool
+  kv = kg(name, seed)
+  ok = kv[0] == pk && kv[1].size == 4 * n
+  s = sg(name, kv[1], "iyi slh-dsa known answer")
+  if s.is_a?(SlhDsaError)
+    ok = false
+  else
+    sb = s.as(Array(UInt8))
+    ok = false unless sb.size == siglen
+    ok = false unless hx(SHA256.hash_bytes(sb)) == dig
+    ok = false unless vf(name, pk, "iyi slh-dsa known answer", sb)
+    ok = false if vf(name, pk, "iyi slh-dsa tampered answer", sb)
+  end
+  puts "#{name} #{ok ? "ok" : "FAIL"}"
+  ok
+end
+
+def selftest : Nil
+  kv = kg("shake_128f", seed_of(16))
+  pk = kv[0]
+  sk = kv[1]
+  raise "sk size" unless sk.size == SlhDsaShake128f::SECRET_KEY_BYTES
+  s = sg("shake_128f", sk, "hello")
+  raise "sign" if s.is_a?(SlhDsaError)
+  sb = s.as(Array(UInt8))
+  raise "sig size" unless sb.size == SlhDsaShake128f::SIGNATURE_BYTES
+  raise "verify" unless vf("shake_128f", pk, "hello", sb)
+  raise "tamper" if vf("shake_128f", pk, "hellO", sb)
+  s2 = sg("shake_128f", sk, "hello")
+  raise "determinism" if s2.is_a?(SlhDsaError) || s2.as(Array(UInt8)) != sb
+  bad = Array(UInt8).new(sb.size, 0_u8)
+  i = 0
+  while i < sb.size
+    bad[i] = i == 0 ? (sb[i] ^ 1_u8) : sb[i]
+    i = i + 1
+  end
+  raise "bad sig" if vf("shake_128f", pk, "hello", bad)
+  ["sha2_128f", "shake_192f", "sha2_256f"].each do |name|
+    kv2 = kg(name, seed_of(n_of(name)))
+    s3 = sg(name, kv2[1], "hello")
+    raise "sign #{name}" if s3.is_a?(SlhDsaError)
+    raise "verify #{name}" unless vf(name, kv2[0], "hello", s3.as(Array(UInt8)))
+    raise "tamper #{name}" if vf(name, kv2[0], "hellO", s3.as(Array(UInt8)))
+  end
+  err = SlhDsaShake128s.keygen("short")
+  raise "seed error" unless err.is_a?(SlhDsaError) && err.as(SlhDsaError).message == "slhdsa: a seed is 3n bytes (48), not 5"
+  raise "short sig" if vf("shake_128f", pk, "hello", Array(UInt8).new(10, 0_u8))
+  puts "selftest ok"
+end
+
+if Program.args.size > 0
+  d = Program.args[0]
+  good = 0
+  bad = 0
+  File.read(d + "/slhdsa_vectors.tsv").split('\n').each do |row|
+    next if row.bytesize == 0
+    p = row.split('\t')
+    next if p.size < 5
+    if check(p[0], n_of(p[0]), b(p[1]), b(p[2]), p[3].to_i, p[4])
+      good = good + 1
+    else
+      bad = bad + 1
+    end
+  end
+  puts "known answers ok=#{good} bad=#{bad}"
+  raise "slhdsa known answers failed" unless bad == 0 && good == 12
+else
+  selftest
+end

@@ -503,12 +503,12 @@ prove_mutation "a parameter that is a variable no one types is told at the end o
   'untyped_variable(node, "instance variable", ivar_node.name, mod_type)' \
   -- told_only ivar_parameter ivar_parameter_place || status=1
 prove_mutation "a recursive alias is told as what it stands for" "$SEMANTIC/main_visitor.iyi" \
-  '(named_class ? class_type : @program.remove_alias_if_simple(exp_t))' \
+  '(named_class ? class_type : exp_t)' \
   '(named_class ? class_type : @program.remove_alias(exp_t))' \
   -- told_only expected_alias expected_alias || status=1
 prove_mutation "Class is told as the class of Object" "$SEMANTIC/main_visitor.iyi" \
-  '(named_class ? class_type : @program.remove_alias_if_simple(exp_t))' \
-  '@program.remove_alias_if_simple(exp_t)' \
+  '(named_class ? class_type : exp_t)' \
+  'exp_t' \
   -- told_only expected_class expected_class || status=1
 prove_mutation "a value a type's body assigns is read before its variable is known" "$SEMANTIC/main_visitor.iyi" \
   '      refuse_unguessed_ivar(node, owner)

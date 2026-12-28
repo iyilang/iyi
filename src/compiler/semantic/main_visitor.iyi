@@ -12421,7 +12421,7 @@ pub class MainVisitor < TypeNodeHost
         end
         spread.as(TupleInstanceType).tuple_types.each { |member| types << TypeQueries.virtual_type(member) }
       else
-        types << TypeQueries.virtual_type(@program.remove_alias_if_simple(lookup_def_return(input, rec_type, definition)))
+        types << TypeQueries.virtual_type(lookup_def_return(input, rec_type, definition))
       end
     end
     types

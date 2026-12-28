@@ -105,8 +105,8 @@ class BlockMerger
       @du = DefUse.spare(SparePlace::CfgSimplify, @fn)
       break
     end
-    @removed = BlockSet.new
-    @queued = BlockSet.new
+    @removed = BlockSet.new(@fn)
+    @queued = BlockSet.new(@fn)
     @work = [] of Block
     @changed = false
   end
@@ -192,8 +192,8 @@ end
 
 class EmptyBlockForwarder
   def initialize(@fn : Function)
-    @removed = BlockSet.new
-    @queued = BlockSet.new
+    @removed = BlockSet.new(@fn)
+    @queued = BlockSet.new(@fn)
     @work = [] of Block
     @changed = false
   end
@@ -435,7 +435,7 @@ class BoolPhiThreader
   def loop_header?(block : Block) : Bool
     headers = @headers
     if headers.nil?
-      fresh = BlockSet.new
+      fresh = BlockSet.new(@fn)
       cfg = Cfg.new(@fn)
       i = 0
       while i < cfg.size
@@ -605,7 +605,7 @@ class BoolPhiThreader
     end
     values = [] of Value
     blocks = [] of Block
-    gone = BlockSet.new
+    gone = BlockSet.new(@fn)
     j = 0
     while j < p.args.size
       if moved[j]
@@ -721,7 +721,7 @@ class TagThreader
     if du.nil? || owners.nil?
       du = DefUse.spare(SparePlace::CfgSimplify, @fn)
       @du = du
-      owners = ValueMap(Block).new
+      owners = ValueMap(Block).new(@fn)
       @owners = owners
       @fn.blocks.each { |other| other.insts.each { |inst| owners[inst] = other } }
     end

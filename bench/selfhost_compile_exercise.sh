@@ -1787,7 +1787,7 @@ argument_receiver_port() {
 # The defs of quiet.iyi whose arguments no later one changes: none has a copy.
 argument_copies_port() {
   local copies
-  (cd "$AO_DIR" && "$COMPILE" quiet.iyi -o "$WORK_NATIVE/argument_copies.ir" --target "$PORT_TARGET" --prelude --emit ir) > "$WORK/argument_copies.log" 2>&1 || {
+  (cd "$AO_DIR" && "$COMPILE" quiet.iyi -o "$WORK_NATIVE/argument_copies.ir" --target "$PORT_TARGET" --prelude --emit ir -O0) > "$WORK/argument_copies.log" 2>&1 || {
     printf '%s\n' "quiet.iyi is refused: $(port_message "$WORK/argument_copies.log")" > "$WORK/why"
     return 1
   }

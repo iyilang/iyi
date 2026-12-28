@@ -2,7 +2,7 @@
 # native_speed: how fast programs built by the native back end run, against the hosted LLVM compiler's builds of the
 # same programs, in the matched mode.
 #
-#   default   a build with no -O flag on both sides: LLVM -O0 against the native back end with no optimizer pass
+#   default   a build with no -O flag on both sides: LLVM -O0 against the native default optimizer tier
 #   release   --release on both sides: LLVM -O3 against the release tier
 #
 # Each bench/fixtures/native_speed/workloads/*.iyi program is built four ways and timed in interleaved rounds under

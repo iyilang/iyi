@@ -4,7 +4,7 @@ module compiler/native/driver
 # Compiles one IR module to an object (SPEC 2.2): select, allocate, lay acc the frame, encode each function
 # into .text, and lay the globals acc into their sections. Every failure is returned as its reason.
 
-import compiler/ir/types::{IrType, TypeTable}
+import compiler/ir/types::{IrType}
 import compiler/collector_growth::{pace_collector}
 import compiler/foundation/parallel::{ParallelFeed, ParallelPiece, ParallelWork, feed_parallel, parallel_threads, run_parallel}
 import compiler/ir/debug::{DebugBody}
@@ -13,6 +13,7 @@ import compiler/ir/values::{Value}
 import compiler/ir/function::{DebugSubprogram, Function, FunctionSink, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
+import compiler/ir/opt/pipeline::{PassId, pass_name, run_apart}
 import compiler/platform/target::{Target}
 import compiler/native/obj/object::{ObjectFile, ObjFormat, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, BuildVersion, Reloc, RelocKind, DebugFrame, DebugFunc, FrameDesc, LineRow}
 import compiler/native/obj/dwarf::{add_eh_frame, add_debug_tables}
@@ -419,7 +420,7 @@ pub class NativePiece < ParallelPiece
       digest = cache ? @stream.digests[worker] : nil
       digest = nil if digest && !digest.read(fn)
       next if cache && digest && kept?(cache, digest, fn, at)
-      errors = verify_function(@stream.module, fn, @stream.types[worker])
+      errors = verify_function(@stream.module, fn, @stream.views[worker].types)
       @errors[at] = errors
       compile(fn, at, digest) if errors.empty?
     end
@@ -468,7 +469,8 @@ pub class NativePiece < ParallelPiece
       @left << fn
       return nil
     end
-    made = function_mir(@stream.module, fn, symbols.table, @stream.darwin, @stream.desc, @stream.layouts[@worker])
+    body = @stream.optimized(fn, @worker)
+    made = function_mir(@stream.module, body, symbols.table, @stream.darwin, @stream.desc, @stream.views[@worker].layout)
     # A function with exception funclets names symbols in its tables too.
     return nil unless made.is_a?(MFunction) && made.eh.nil?
     made.jump_tables.each_with_index { |table, k| table.sym = STREAM_TABLES + k }
@@ -501,21 +503,21 @@ pub class NativeStream < FunctionSink
   getter module : Module
   getter desc : TargetDesc
   getter darwin : Bool
-  getter layouts : Array(DataLayout)
   getter symbols : Array(StreamSymbols)
-  getter types : Array(TypeTable)
+  # The module as each thread sees it: a layout, types and constants of its own.
+  getter views : Array(Module)
   getter cache : CodeCache?
   getter digests : Array(CodeDigest)
   getter rows : Array(EntryRows)
   getter pieces : Array(NativePiece)
 
-  def initialize(@feed : ParallelFeed, @module : Module, @desc : TargetDesc, @darwin : Bool, @threads : Int32, @cache : CodeCache? = nil)
-    @layouts = Array(DataLayout).new(@threads) { @module.layout.fresh }
+  def initialize(@feed : ParallelFeed, @module : Module, @desc : TargetDesc, @darwin : Bool, @threads : Int32, @cache : CodeCache?, @passes : Array(PassId))
     @symbols = Array(StreamSymbols).new(@threads) { StreamSymbols.new }
-    @types = Array(TypeTable).new(@threads) { @module.types.aside }
-    triple = @module.target.to_s
+    @views = Array(Module).new(@threads) { @module.aside }
+    kind = @module.target.to_s
+    @passes.each { |id| kind = kind + " " + pass_name(id) } # digest-passes
     cache = @cache
-    @digests = cache ? Array(CodeDigest).new(@threads) { cache.digest(triple) } : [] of CodeDigest
+    @digests = cache ? Array(CodeDigest).new(@threads) { cache.digest(kind) } : [] of CodeDigest
     @rows = Array(EntryRows).new(@digests.size) { EntryRows.new }
     @whole = false
     @pieces = [] of NativePiece
@@ -526,25 +528,36 @@ pub class NativeStream < FunctionSink
     @numbers = [] of Array(Int32)
   end
 
-  # The stream of a module on *threads* threads, or nil for a target that has no code generator.
-  def self.of(feed : ParallelFeed, mod : Module, threads : Int32, cache : CodeCache? = nil) : NativeStream?
+  # The stream of a module on *threads* threads, or nil for a target that has no code generator. *passes*: what is still to
+  # run on each function, all of them passes that read nothing else (ir/opt/pipeline.iyi `apart?`).
+  def self.of(feed : ParallelFeed, mod : Module, threads : Int32, cache : CodeCache?, passes : Array(PassId)) : NativeStream?
     return nil unless native_program?(mod)
     darwin = mod.target.darwin?
     desc = target_desc(mod, darwin)
-    desc.is_a?(TargetDesc) ? NativeStream.new(feed, mod, desc, darwin, threads, cache) : nil
+    desc.is_a?(TargetDesc) ? NativeStream.new(feed, mod, desc, darwin, threads, cache, passes) : nil
   end
 
-  # The stream of a module that is whole, all its functions compiled: what a cache is asked for where nothing was compiled
-  # beside the lowering. The numbers of the threads are run_parallel's; one alone does the pieces in turn.
-  def self.whole(mod : Module, cache : CodeCache) : NativeStream?
+  # The stream of a module that is whole, all its functions optimized and compiled where nothing was beside the lowering. The
+  # numbers of the threads are run_parallel's; one alone does the pieces in turn.
+  def self.whole(mod : Module, cache : CodeCache?, passes : Array(PassId)) : NativeStream?
     fns = mod.functions.reject { |fn| fn.declaration? }
     weight = fns.sum { |fn| fn.blocks.sum { |block| block.insts.size }.to_i64 }
     threads = parallel_threads(fns.size, weight, NATIVE_SHARE)
     feed = ParallelFeed.new
-    made = NativeStream.of(feed, mod, threads, cache)
+    made = NativeStream.of(feed, mod, threads, cache, passes)
     return nil if made.nil?
     made.paces = true
     made.compile_all(fns)
+    made
+  end
+
+  # The function as its code is made of it: itself, or a copy the passes ran on. The lowering reads the functions it handed
+  # over again and may still write in one (lower/preempt), so a pass changes none of them.
+  def optimized(fn : Function, worker : Int32) : Function
+    return fn if @passes.empty?
+    view = @views[worker]
+    made = fn.copied(view.numbers)
+    run_apart(view, made, @passes)
     made
   end
 
@@ -740,7 +753,7 @@ pub def compile_module(mod : Module, darwin : Bool, stream : NativeStream? = nil
   fns.each_with_index do |fn, at|
     pace_collector unless ahead || stream
     streamed = stream ? stream.made?(fn) : nil
-    mf = (ahead ? ahead.mfs[at] : nil) || (streamed ? streamed[0] : nil) || function_mir(mod, fn, syms, darwin, desc)
+    mf = (ahead ? ahead.mfs[at] : nil) || (streamed ? streamed[0] : nil) || function_mir(mod, stream ? stream.optimized(fn, 0) : fn, syms, darwin, desc)
     return mf if mf.is_a?(String)
     declare_jump_tables(obj, mf.as(MFunction))
     encoded = (ahead ? ahead.encoded[at] : nil) || (streamed ? streamed[1] : nil) || encode_mir(mf.as(MFunction))

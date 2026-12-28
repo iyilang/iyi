@@ -110,7 +110,7 @@ target_branches() {
   for triple in aarch64-apple-darwin x86_64-unknown-linux-gnu; do
     ir="$WORK/target_$triple.ir"
     rm -f "$ir"
-    "$tool" "$(native_path "$TARGET_FIX")" -o "$(native_path "$ir")" --emit ir --target "$triple" >"$ir.log" 2>&1
+    "$tool" "$(native_path "$TARGET_FIX")" -o "$(native_path "$ir")" --emit ir -O0 --target "$triple" >"$ir.log" 2>&1
     if [ ! -s "$ir" ]; then
       echo "no IR for $triple: $(awk '/fail:|Error|iyi-compile-native/ { print; exit }' "$ir.log")"
       return 2
@@ -146,7 +146,7 @@ for name in macro_def_shadows_macro macro_def_shadows_toplevel macro_typenode_an
     continue
   fi
   if [ "$HOST_ID" != darwin-arm64 ]; then
-    if ! "$WORK/bin/native$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name.ir" --pipeline typed --prelude --probe-phase --emit ir >"$WORK/$name.build" 2>&1 || [ ! -s "$WORK/$name.ir" ]; then
+    if ! "$WORK/bin/native$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/$name.ir" --pipeline typed --prelude --probe-phase --emit ir -O0 >"$WORK/$name.build" 2>&1 || [ ! -s "$WORK/$name.ir" ]; then
       echo "FAIL: native typed IR $name"
       cat "$WORK/$name.build"
       typed_fixtures_ok=0

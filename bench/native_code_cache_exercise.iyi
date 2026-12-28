@@ -24,6 +24,7 @@ import compiler/ir/parser::{parse, IrParseError}
 import compiler/ir/function::{Function}
 import compiler/ir/inst::{CallConv, DebugLoc, Inst, MemAux, Op}
 import compiler/ir/module::{Module}
+import compiler/ir/opt/pipeline::{OptTier, PassId, tier_passes}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value}
 import compiler/native/code_cache::{CodeCache, CodeDigest, CodeEntry, CodePack}
@@ -58,9 +59,17 @@ def object_bytes(result : ObjectFile | String, name : String) : String
   end
 end
 
-def alone(text : String, name : String) : String
-  mod = load(text, name)
-  object_bytes(compile_module(mod, mod.target.darwin?), name)
+# The passes that run on each function first: the default tier's with CACHE_PASSES=default, else none.
+PASSES = Program.env("CACHE_PASSES") == "default" ? tier_passes(OptTier::Default) : [] of PassId
+
+# The module compiled with no cache.
+def compiled(mod : Module, passes : Array(PassId) = PASSES) : ObjectFile | String
+  stream = passes.empty? ? nil : NativeStream.whole(mod, nil, passes)
+  compile_module(mod, mod.target.darwin?, stream)
+end
+
+def alone(text : String, name : String, passes : Array(PassId) = PASSES) : String
+  object_bytes(compiled(load(text, name), passes), name)
 end
 
 def keep(stream : NativeStream) : Nil
@@ -70,10 +79,10 @@ def keep(stream : NativeStream) : Nil
 end
 
 # The object of *text* compiled over the pack at *path*, which it replaces, and how many functions came from there.
-def over(text : String, name : String, path : String, keeps : Bool = true) : {String, Int32}
+def over(text : String, name : String, path : String, keeps : Bool = true, passes : Array(PassId) = PASSES) : {String, Int32}
   mod = load(text, name)
   cache = CodeCache.new(path, "a compiler")
-  stream = NativeStream.whole(mod, cache)
+  stream = NativeStream.whole(mod, cache, passes)
   fail("#{name}: no stream for #{mod.triple}") if stream.nil?
   found = stream.entries.count { |entry| entry.row.nil? }
   made = object_bytes(compile_module(mod, mod.target.darwin?, stream), name)
@@ -138,8 +147,7 @@ def digests(base : String, list : String, dir : String) : Nil
       bad += 1
     end
     # What the back end refuses has no object to compare.
-    mod = load(changed, change.name)
-    plain = compile_module(mod, mod.target.darwin?)
+    plain = compiled(load(changed, change.name))
     next if plain.is_a?(String)
     unless over(changed, change.name, pack, false)[0] == object_bytes(plain, change.name)
       STDERR.puts "native_code_cache: #{change.name}: the kept code is not the code of the changed function"
@@ -255,17 +263,17 @@ def streamed(base : String, dir : String) : Nil
   fail("the base has no `#{own}`") unless text.includes?(own)
   pack = File.join(dir, "code-streamed")
   away = long_f(text.sub(own, "@counter = external global i64"), base)
-  first = NativeStream.whole(away, CodeCache.new(pack, "a compiler"))
+  first = NativeStream.whole(away, CodeCache.new(pack, "a compiler"), PASSES)
   fail("no stream") if first.nil?
   compile_module(away, false, first)
   keep(first)
-  want = object_bytes(compile_module(long_f(text, base), false), base)
+  want = object_bytes(compiled(long_f(text, base)), base)
   mod = long_f(text, base)
   counter = mod.get_global("counter")
   value = counter.initializer
   counter.initializer = nil
   feed = ParallelFeed.new
-  stream = NativeStream.of(feed, mod, 2, CodeCache.new(pack, "a compiler"))
+  stream = NativeStream.of(feed, mod, 2, CodeCache.new(pack, "a compiler"), PASSES)
   fail("no stream") if stream.nil?
   feed_parallel(feed, 2) do
     stream.take(mod.get_function("f"))
@@ -278,6 +286,49 @@ def streamed(base : String, dir : String) : Nil
   stream.settle([] of Function)
   fail("the code of `f` is what it was for another image's global") unless object_bytes(compile_module(mod, false, stream), base) == want
   print "streamed ok\n"
+end
+
+# The code of one tier is not another's, and the passes leave the module's own functions as they were lowered.
+def tiers(base : String, dir : String) : Nil
+  text = File.read(base)
+  none = [] of PassId
+  default = tier_passes(OptTier::Default)
+  optimized = alone(text, base, default)
+  fail("the default tier leaves the module's code as it was") if optimized == alone(text, base, none)
+  pack = File.join(dir, "code-tiers")
+  over(text, base, pack, true, none)
+  fail("the default tier's object has the code of a build without a pass") unless over(text, base, pack, true, default)[0] == optimized
+  mod = load(text, base)
+  cache = CodeCache.new("none", "a compiler")
+  lowered = digest_of(cache, mod)
+  NativeStream.whole(mod, nil, default)
+  fail("the passes ran on the function that was handed over") unless digest_of(cache, mod) == lowered
+  print "tiers ok\n"
+end
+
+# The first build of a program over a directory that holds other programs' packs.
+def borrowed(base : String, dir : String) : Nil
+  text = File.read(base)
+  line = "  %r = add i64 %x, 5"
+  fail("the base has no `#{line}`") unless text.includes?(line)
+  other = text.sub(line, "  %r = mul i64 %x, 5").gsub("!loc(1, 40, 2)", "!loc(1, 41, 2)").sub("%sum = add", "%sum = sub")
+  whole = load(text, base).functions.count { |fn| !fn.declaration? }
+  over(text, base, File.join(dir, "code-lin-older"))
+  over(other, base, File.join(dir, "code-lin-newer"))
+  over(text, base, File.join(dir, "code-win-newest"))
+  File.touch(File.join(dir, "code-lin-older"), 1700000000_i64)
+  File.touch(File.join(dir, "code-lin-newer"), 1700000100_i64)
+  own = File.join(dir, "code-lin-own")
+  made, found = over(text, base, own)
+  fail("the first build over other programs' packs writes another object") unless made == alone(text, base)
+  # `helper` and `f` are other functions in the newer pack, `late` is the same one.
+  fail("the first build found #{found} of #{whole} functions in the newest pack of its kind, not 1") unless found == 1
+  made, found = over(text, base, File.join(dir, "code-win-second"))
+  fail("the first build found #{found} of #{whole} functions in the pack of the same module") unless found == whole
+  File.delete(File.join(dir, "code-win-newest"))
+  made, found = over(text, base, File.join(dir, "code-win-second"))
+  fail("the program's own pack has #{found} of its #{whole} functions") unless found == whole
+  print "borrowed ok\n"
 end
 
 def damage(path : String, dir : String, step : Int32) : Nil
@@ -303,6 +354,8 @@ def damage(path : String, dir : String, step : Int32) : Nil
       tried += 1
     end
     File.write(pack, whole[0, at])
+    # Read past its end, it may well find the bytes of the pack before it in memory.
+    fail("cut off at #{at} of #{bytes.size}: the pack is read") unless CodePack.read(pack, "a compiler").nil?
     fail("cut off at #{at} of #{bytes.size}: another object") unless over(text, path, pack, false)[0] == want
     tried += 1
     at += step
@@ -310,7 +363,7 @@ def damage(path : String, dir : String, step : Int32) : Nil
   # A pack of another compiler holds nothing, and a build that finds one damaged leaves a whole one.
   File.write(pack, whole)
   mod = load(text, path)
-  other = NativeStream.whole(mod, CodeCache.new(pack, "another compiler"))
+  other = NativeStream.whole(mod, CodeCache.new(pack, "another compiler"), PASSES)
   fail("the pack of another compiler was read") unless other && other.entries.all? { |entry| !entry.row.nil? }
   File.write(pack, whole[0, whole.bytesize - 1])
   over(text, path, pack)
@@ -340,6 +393,8 @@ when "digests"  then digests(args[1], args[2], args[3])
 when "shared"   then shared(args[1])
 when "object"   then object(args[1], args[2], args[3], args[4].to_i)
 when "streamed" then streamed(args[1], args[2])
+when "borrowed" then borrowed(args[1], args[2])
+when "tiers"    then tiers(args[1], args[2])
 when "damage"   then damage(args[1], args[2], args[3].to_i)
 when "seed"     then print digest_of(CodeCache.new("none", "a compiler"), load(File.read(args[1]), args[1])) + "\n"
 when "trim"     then trim(args[1])

@@ -94,7 +94,7 @@ MUTANTS = {
     "frame-factor": (" && (live_after[k + 1] & bit_of(r)) == 0_u64 && second.uses[0]", " && second.uses[0]"),
     "flags-read-in-memory": ("return true if (inst", "return false if (inst"),
     "address-of-narrow": ("[zext(src, src_type)]", "[src]"),
-    "kept-range": ("return if @@fn == fn && @@base == Numbering.value_base", "return if @@fn == fn"),
+    "kept-range": ("return if @fn == fn && @base == @numbers.value_base", "return if @fn == fn"),
     "tag-loop": (" || tag.targets.any? { |from| dominated?(from, block) }", ""),
     "fixed-params-attributes": ("next if value.is_a?(Global) && k < fn.param_attrs.size && !fn.param_attrs[k].empty?", "nil"),
     "lshr-bound": (".unsafe_shr(k.as(Int64).to_i32)", ".unsafe_shr(k.as(Int64).to_i32 + 1)"),

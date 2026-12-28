@@ -4,6 +4,15 @@
 
 ### Changed
 
+- **A build without a flag optimizes.** The self-hosted compiler now runs
+  the cheap passes there too: locals leave memory, constants fold, and what
+  nothing reads goes. Over 48 programs that is 26% fewer instructions on
+  x86-64, 18% fewer cycles on an M2, and executables 8% smaller. The passes
+  run on the threads that make the machine code, and a function whose code
+  the last build left is not optimized again, so a build after an edit
+  executes no more instructions than before. `-O 0` builds without a pass,
+  and so do `--debug` alone, which keeps every variable readable, and a
+  build for wasm32 (@jwaldrip).
 - **What a turn writes to a variable of the loop's condition is there behind
   the loop, in the self-hosted compiler.** `while i < 2 && (x = Shape.new);
   x = Square.new; i += 1; end; puts x.sides if x` called the method of
@@ -1030,11 +1039,13 @@
   build from nothing writes. A function is found by its lowered form, so an
   edit that changes a layout, an inlined method or a macro's text compiles
   whoever has it in its code, and one that only moves lines compiles
-  nothing. `iyi run` and `iyi test` use what `iyi build` left. The files
+  nothing. `iyi run` and `iyi test` use what `iyi build` left. The first
+  build of a program takes what the last one built the same way has in
+  common with it, most of the library's code. The files
   lie in the cache directory and take 256 MiB at the most; `--stats` says
   how many functions were reused, and `IYI_DISABLE_CODE_CACHE=1` builds
   without them. `bench/native_code_cache_exercise.sh` changes a function in
-  74 ways and catches 79 broken copies.
+  77 ways and catches 89 broken copies.
 - **`iyi check` in the self-hosted compiler reads a program once.** A
   program that passed with no warning passes again in milliseconds while
   its files, the command line, the environment and the compiler are as they

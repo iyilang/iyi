@@ -8,7 +8,9 @@
 #    digest, but for the ones that change no code; and the object over the pack of the module before the change is the one
 #    without it. The target, the switches of the back end and the compiler are in it too.
 # 3. A module of 60 functions for x86_64 Linux, aarch64 darwin and x86_64 Windows, at one thread and at eight: the second and
-#    third build over one cache take every function from it, and write the bytes of the build without one.
+#    third build over one cache take every function from it, and write the bytes of the build without one. The same with the
+#    default tier's passes run on each function (CACHE_PASSES=default), whose code is no other tier's.
+#    A program without a pack reads the newest one of another program built the same way, and leaves one of its own.
 # 4. A pack with a byte changed or its end cut off is as good as none. The least lately used packs go first.
 # 5. The proofs: each part of the digest and each check of the pack left out in turn.
 #
@@ -68,6 +70,13 @@ digests() {
   mkdir -p "$WORK/packs"
   driver "$1" digests "$(native_path "$FIX/base.ir")" "$(native_path "$FIX/changes.txt")" "$(native_path "$WORK/packs")"
 }
+with_passes() { CACHE_PASSES=default "$@"; }
+optimized() { with_passes digests "$1"; }
+tiers() {
+  rm -rf "$WORK/packs"
+  mkdir -p "$WORK/packs"
+  driver "$1" tiers "$(native_path "$FIX/base.ir")" "$(native_path "$WORK/packs")"
+}
 shared() { driver "$1" shared "$(native_path "$FIX/base.ir")"; }
 
 # The digest under another allocator is another one; without the variable it is the one it was.
@@ -100,6 +109,12 @@ streamed() {
   rm -rf "$WORK/packs"
   mkdir -p "$WORK/packs"
   IYI_COMPILER_THREADS=2 driver "$1" streamed "$(native_path "$FIX/base.ir")" "$(native_path "$WORK/packs")"
+}
+
+borrowed() {
+  rm -rf "$WORK/packs"
+  mkdir -p "$WORK/packs"
+  driver "$1" borrowed "$(native_path "$FIX/base.ir")" "$(native_path "$WORK/packs")"
 }
 
 damage() {
@@ -174,10 +189,16 @@ digests "$DRV" || fail "a change is not told"
 cat "$WORK/run.out"
 shared "$DRV" || fail "what stands in two places is not told"
 switches "$DRV" || fail "a switch of the back end is not told"
+optimized "$DRV" || fail "a change is not told when the default tier runs"
+tiers "$DRV" || fail "the tiers share code, or a pass changed what was handed over"
 
 echo "== 3. the same object over what was kept"
 objects "$DRV" || fail "the object depends on the cache"
+with_passes objects "$DRV" || fail "the object depends on the cache when the default tier runs"
 streamed "$DRV" || fail "the object depends on what the module had when the cache was asked"
+with_passes streamed "$DRV" || fail "the object depends on what the module had when the default tier runs"
+
+borrowed "$DRV" || fail "a first build does not take what other programs left, or takes what is not its own"
 
 echo "== 4. a damaged pack, and the room packs take"
 damage "$DRV" || fail "the object depends on a damaged pack"
@@ -226,6 +247,7 @@ left_out "an attribute's type" '        type(stated)
 ' '        word(0_u64)
 '
 left_out "whether a block may be vectorized" ' | flag(block.no_vectorize)' ''
+left_out "whether a branch is a loop's back edge" ' | flag(edge).unsafe_shl(6_u64)' ''
 left_out "the opcode" '    word(inst.op.value.to_u64 | parts' '    word(parts'
 left_out "an instruction's type" '    type(inst.type)
 ' ''
@@ -312,6 +334,10 @@ left_out "that a struct had no body yet" '    whole = !given.opaque?
 ' '    whole = true
 ' shared
 left_out "that a function called has got its body" '    @awaited.all? { |fn| fn.declaration? }' '    true' shared
+proof "the code of another tier is taken" "$DRIVER" '    @passes.each { |id| kind = kind + " " + pass_name(id) } # digest-passes
+' '' -- caught_by tiers
+proof "the passes run on the function the lowering made" "$DRIVER" '    made = fn.copied(view.numbers)' '    made = fn' -- caught_by tiers
+proof "a pass reads a global whose value may still change" src/compiler/ir/opt/simplify.iyi '@mod.globals_open || ' '' -- caught_by optimized
 proof "a kept source place is the build's before" "$CACHE" '    places.times { mf.locs << digest.locs[from.int] }' '    places.times { mf.locs << DebugLoc.new(0, from.int, 1) }' -- caught_by objects
 proof "a kept symbol is the first one the function names" "$DRIVER" 'symbols.add(digest.symbols[kept].name)' 'symbols.add(digest.symbols[0].name)' -- caught_by objects
 proof "a kept function has no jump tables" "$CACHE" '      mf.jump_tables << JumpTable.new(low, targets)
@@ -334,6 +360,9 @@ proof "a pack's table is read without its check" "$CACHE" '    return nil unless
 proof "a pack that is cut off is read" "$CACHE" '    return nil unless text.bytesize.to_u64 == HEADER.to_u64 + slots * SLOT.to_u64 + size # pack-whole
 ' '' -- caught_by damage_told
 proof "another compiler's pack is read" "$CACHE" ' && words[1] == writer.high && words[2] == writer.low' '' -- caught_by damage
+proof "a first build reads a pack of another kind" "$CACHE" ' || !name.starts_with?(kind)' '' -- caught_by borrowed
+proof "a first build reads the oldest pack" "$CACHE" 'info.modification_time > time)' 'info.modification_time < time)' -- caught_by borrowed
+proof "a first build that found every function leaves no pack" "$CACHE" '    if !@borrowed && entries.all?' '    if entries.all?' -- caught_by borrowed
 proof "the most lately used packs go first" "$CACHE" '    packs.sort_in_place_by { |pack| pack[0] }' '    packs.sort_in_place_by { |pack| -pack[0] }' -- caught_by trimmed
 proof "a pack just written may go" "$CACHE" ' unless name == newest' '' -- caught_by trimmed
 

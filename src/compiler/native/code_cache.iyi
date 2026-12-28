@@ -6,6 +6,9 @@
 # the last build's pack holds takes its code from there. The lowering still runs, so what changes with another function
 # (a layout, a type id, an inlined body, a macro's text) is in the IR, and so in the digest, or in no code at all.
 #
+# A program that has no pack yet reads the newest one of another program built the same way: most of a small program is the
+# prelude and the standard library, whose functions two programs have alike, and a digest does not say whose function it read.
+#
 # What is not in the digest is not kept either: a symbol is kept as the place among the function's own references, a source
 # place as the instruction's that has it, so a function whose lines moved keeps its code and gets the new lines.
 @[Unsafe("reads and writes the bytes of a pack through raw pointers: a pack's header states its size, and an entry is read once its check holds")]
@@ -22,6 +25,7 @@ import std/dir::{Dir}
 import std/env::{ENV}
 import std/file::{File}
 import std/process::{Process}
+import std/text
 import std/time::{Time}
 
 # Whether a symbol's address is taken as one another image may define: what the selectors ask of a function and a global,
@@ -273,7 +277,9 @@ pub class CodeDigest
     cases = inst.stored_cases
     wide = inst.stored_aux_words
     name = inst.name
-    parts = flag(!loc.nil?) | flag(!beside.nil?).unsafe_shl(1_u64) | flag(targets > 0).unsafe_shl(2_u64) | flag(!cases.nil?).unsafe_shl(3_u64) | flag(!wide.nil?).unsafe_shl(4_u64) | flag(!name.empty?).unsafe_shl(5_u64)
+    # A loop's back edge: the optimizer keeps its test. The loop's own number is the module's.
+    edge = inst.loop_mark != 0
+    parts = flag(!loc.nil?) | flag(!beside.nil?).unsafe_shl(1_u64) | flag(targets > 0).unsafe_shl(2_u64) | flag(!cases.nil?).unsafe_shl(3_u64) | flag(!wide.nil?).unsafe_shl(4_u64) | flag(!name.empty?).unsafe_shl(5_u64) | flag(edge).unsafe_shl(6_u64) # digest-back-edge
     word(inst.op.value.to_u64 | parts.unsafe_shl(8_u64) | inst.arg_count.to_u64.unsafe_shl(16_u64))
     type(inst.type)
     word(inst.aux_int.unsafe_to_u64)
@@ -773,9 +779,36 @@ pub class CodeCache
   LARGE = 134217728_i64
 
   getter pack : CodePack?
+  # Whether the pack is another program's.
+  @borrowed : Bool = false
 
+  # A pack's name says up to its last `-` how the program was built: the packs of one kind begin alike.
   def initialize(@path : String, @stamp : String)
     @pack = CodePack.read(@path, @stamp)
+    return unless @pack.nil?
+    if kin = newest_kin
+      @pack = CodePack.read(kin, @stamp)
+      @borrowed = !@pack.nil?
+    end
+  end
+
+  private def newest_kin : String?
+    dir = File.dirname(@path)
+    own = File.basename(@path)
+    last = own.rindex('-')
+    return nil if last.nil? || !Dir.exists?(dir)
+    kind = own[0, last + 1]
+    newest = nil.as(String?)
+    time = 0_i64
+    Dir.children(dir).each do |name|
+      next if name == own || !name.starts_with?(kind) || name.ends_with?(".tmp") # borrowed-kind
+      path = File.join(dir, name)
+      info = File.info?(path)
+      next unless info && info.file? && (newest.nil? || info.modification_time > time) # borrowed-newest
+      newest = path
+      time = info.modification_time
+    end
+    newest
   end
 
   # What the digests of a thread start from: the target, and every switch of the back end the environment names.
@@ -854,7 +887,7 @@ pub class CodeCache
   # Leaves *entries*, all this build's functions, for the next one. A build that found every function leaves the pack it read,
   # and says that it was used. What cannot be written is not: the next build compiles.
   def keep(entries : Array(CodeEntry)) : Nil
-    if entries.all? { |entry| entry.row.nil? }
+    if !@borrowed && entries.all? { |entry| entry.row.nil? }
       File.touch?(@path, Time.utc.to_unix) unless entries.empty?
       return nil
     end

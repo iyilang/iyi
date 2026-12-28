@@ -273,7 +273,7 @@ pub def run_mem2reg(mod : Module, fn : Function) : Bool
   du = DefUse.spare(SparePlace::Mem2Reg, fn)
   builder = Builder.new(mod)
   slots = [] of PromotedSlot
-  slot_ids = ValueInts.new
+  slot_ids = ValueInts.new(fn)
   k = 0
   while k < entry.insts.size
     alloca = entry.insts[k]
@@ -290,7 +290,7 @@ pub def run_mem2reg(mod : Module, fn : Function) : Bool
   dom = DomTree.new(cfg)
   editor = Editor.new(fn, du)
   block_phis = Hash(Int32, Array(Inst)).new
-  phi_slot = ValueInts.new
+  phi_slot = ValueInts.new(fn)
   k = 0
   while k < slots.size
     slot = slots[k]

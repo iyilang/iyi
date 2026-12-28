@@ -77,7 +77,7 @@ class Rejoin
   def made_ahead?(inst : Inst, from : Int32) : Bool
     homes = @homes
     if homes.nil?
-      homes = ValueInts.new
+      homes = ValueInts.new(@fn)
       @fn.blocks.each_with_index { |block, b| block.insts.each { |each_inst| homes[each_inst] = b } }
       @homes = homes
     end
@@ -143,6 +143,6 @@ pub def run_rejoin(fn : Function) : Bool
   return false if fn.declaration? || fn.blocks.size < 3
   return false unless Rejoin.new(fn).run
   fn.relink
-  KeptTables.forget
+  KeptTables.forget(fn)
   true
 end

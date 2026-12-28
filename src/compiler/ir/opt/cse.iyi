@@ -319,7 +319,7 @@ class FlagFlow
 
   def initialize(@fn : Function, @roots : FlagRoots, @du : DefUse?)
     Numbering.enter(@fn)
-    @derived = ValueSet.new
+    @derived = ValueSet.new(@fn)
     @escaped = false
   end
 
@@ -521,17 +521,17 @@ class Cse
     @du = KeptTables.uses(@fn)
     # Made at the first edit: most functions have nothing to take out.
     @editor = nil.as(Editor?)
-    @numbers = ValueInts.new
+    @numbers = ValueInts.new(@fn)
     @next_number = 1
     @keys = KeyTable.new
     @flow = FlagFlow.new(@fn, FlagRoots.new, @du)
     @escaped = !@contained # mutation R5-module: an address escaping any function opens every function
-    @addresses = ValueMap(CseAddress).new
-    @boundaries = ValueInts.new
+    @addresses = ValueMap(CseAddress).new(@fn)
+    @boundaries = ValueInts.new(@fn)
     @last_boundary = Array(Array(Int32)).new(3) { int_row(@cfg.size, -1) }
     @entry_version = Array(Array(Int32)).new(3) { int_row(@cfg.size, 0) }
     @exit_version = Array(Array(Int32)).new(3) { int_row(@cfg.size, 0) }
-    @classes = ValueInts.new
+    @classes = ValueInts.new(@fn)
     @available = [] of Value?
     @insertions = [] of Int32
     @changed = false

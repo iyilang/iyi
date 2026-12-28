@@ -1,0 +1,42 @@
+# The locals of a type's body are the program's: one name of two types in two bodies, read by a proc in either.
+trait Shown
+  abstract def shown : String
+end
+
+class User
+  rows = [1, 2]
+  show = -> { "#{rows.class} #{rows.size}" }
+  puts show.call
+end
+
+class Post
+  rows = "none"
+  puts rows
+  puts typeof(rows)
+end
+
+module Counted
+  each = 1
+  once = -> { each.to_s }
+  puts once.call
+end
+
+impl Shown for User
+  def shown : String
+    "user"
+  end
+
+  each = "impl"
+  twice = -> { each.to_s * 2 }
+  puts twice.call
+end
+
+last = 3
+
+class Kept
+  last = nil
+  tell = -> { last.inspect }
+  puts tell.call
+end
+
+puts last.inspect, User.new.shown

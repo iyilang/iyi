@@ -19388,7 +19388,7 @@ class ProcWrites < Visitor
 end
 
 # Whether a statement holds a read or an assignment target the closured hints name (MainVisitor#closured_settle_index),
-# in its blocks and proc literals too, not in a nested def or type.
+# in its blocks and proc literals too, and in the body of a type, whose locals are the list's own; not in a nested def.
 class ClosuredHintScan < Visitor
   getter found : Bool = false
 
@@ -19403,7 +19403,7 @@ class ClosuredHintScan < Visitor
 
   def visit_any(node : ASTNode) : Bool
     return false if @found
-    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
       node.as(ProcLiteral).def.body.accept(self)
       return false

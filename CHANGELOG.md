@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **A local a macro sets on one path only can be captured, and one name can be
+  a local of two types in the bodies of two classes, in the self-hosted
+  compiler.** `a = 4 if k == 1` and a proc that reads `a`, both in a macro, and
+  `rows = [1, 2]` captured in one class's body with `rows = "none"` in another's
+  were refused.
 - **`Int128` with an unsigned right operand in `+` and `-` answers right, in the
   self-hosted compiler.** The overflow check looked at 64 bits.
 - **`std/tuple` over a pointer needs no mark of its own, in the self-hosted

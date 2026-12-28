@@ -1120,6 +1120,14 @@ integer_refused_port() {
     refusal_port "integer_$one" "$REPO/bench/fixtures/compile_integer_operands_refused" "$one.iyi" prelude || return 1
   done
 }
+# One name in the bodies of two types, captured there.
+body_locals_port() {
+  prelude_port body_locals "$REPO/bench/fixtures/compile_body_locals" main.iyi
+}
+# A local a macro's text sets on one path, captured there.
+macro_unset_locals_port() {
+  prelude_port macro_unset_locals "$REPO/bench/fixtures/compile_macro_unset_locals" main.iyi
+}
 # What a function of a module's file calls bare, and what `self` is there.
 class_functions_port() {
   prelude_port class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi
@@ -3638,6 +3646,24 @@ if integer_refused_port; then
   echo "  compile_integer_operands_refused: ${INTEGER_REFUSED[*]} in the shipped compiler's words"
 else
   echo "  FAIL: compile_integer_operands_refused: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped body_locals "$REPO/bench/fixtures/compile_body_locals" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_locals.txt")" = "$(printf 'Array(Int32) 2\nnone\n(Array(Int32) | String)\n1\nimplimpl\nnil\nnil\nuser')" ] \
+   && body_locals_port; then
+  echo "  compile_body_locals: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_locals.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_body_locals diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped macro_unset_locals "$REPO/bench/fixtures/compile_macro_unset_locals" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_unset_locals.txt")" = "$(printf 'def 4\ndef nil\n"one"\nand "one"\nnil\nand nil\nprogram nil')" ] \
+   && macro_unset_locals_port; then
+  echo "  compile_macro_unset_locals: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_unset_locals.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_macro_unset_locals diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7286,8 +7312,8 @@ mutate_compiler_source "a module's own defs of a name hide an import's that take
   -- check_port_fn import_beside_own_port
 mutate_compiler_source "a read of a variable a path never assigned does not give it Nil" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '      if @reads_seen.any? { |seen| seen[1].nilable? }' \
-  '      if false && @reads_seen.any? { |seen| seen[1].nilable? }' \
+  '      held << program.nil_type if @read_nil' \
+  '      nil' \
   -- check_port_fn closure_unassigned_port
 mutate_compiler_source "a read that finds a closure's variable unassigned does not give it Nil" \
   "$REPO/src/compiler/semantic/closured_hints.iyi" \
@@ -7480,6 +7506,16 @@ mutate_compiler_source "an integer of any width fits" \
   'signed == integer_kind(held).signed? ? held_bits <= bits' \
   'signed == integer_kind(held).signed? ? held_bits > 0' \
   -- check_port_fn integer_refused_port
+mutate_compiler_source "a captured local of a type's body is typed once" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \
+  'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef) || node.is_a?(ClassDef)' \
+  -- check_port_fn body_locals_port
+mutate_compiler_source "a closure's local a macro's text leaves unset is never nil" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  'if (counted || ClosuredHints.key(node, node.name).nil?) && read_type' \
+  'if counted && read_type' \
+  -- check_port_fn macro_unset_locals_port
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return true if meta.defs[name]?' \
@@ -8245,8 +8281,8 @@ mutate_compiler_source "a proc's walk takes the branches of an unless as the if 
   -- check_port_fn branch_names_port
 mutate_compiler_source "a closured local a scope read finds unset has no room for nil" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '!binding.variable.type.nilable? && binding.reads_seen.any?' \
-  'false && binding.reads_seen.any?' \
+  '!binding.variable.type.nilable? && binding.read_nil' \
+  'false && binding.read_nil' \
   -- check_port_fn branch_names_port
 mutate_compiler_source "a local an out defines takes any value" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

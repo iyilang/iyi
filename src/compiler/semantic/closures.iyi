@@ -113,6 +113,8 @@ pub class ClosureBinding
   getter assign_keys : Array(String)
   # Each typed read: its position key, its type, and whether a cleanup's read it is.
   getter reads_seen : Array(Tuple(String, Type, Bool))
+  # Whether a read found the variable unassigned on a path, one a macro wrote included, which has no key.
+  property read_nil : Bool = false
   # The entries of the reads a test had left no type (MainVisitor#narrowed_out_read?).
   getter untyped_reads : Array(String) = [] of String
   # The reads and assignments the hints of this run typed with the union (ClosuredHints.active).
@@ -139,9 +141,7 @@ pub class ClosureBinding
   def held_types(program : SemanticProgram) : Array(Type)
     held = @assigned_types.dup
     unless held.any? { |type| type.nilable? }
-      if @reads_seen.any? { |seen| seen[1].nilable? }
-        held << program.nil_type
-      end
+      held << program.nil_type if @read_nil
     end
     # A local whose address is taken is read as the hierarchy of its class, which no assignment says (ClosuredHints#addressed).
     unless ClosuredHints.active.addressed.empty?
@@ -375,7 +375,7 @@ pub class ClosureFrame
           end
         end
         # A read of the scope can find it unassigned where only cleanups close over it: its slot needs the room (held_types).
-        if !binding.variable.type.nilable? && binding.reads_seen.any? { |seen| seen[1].nilable? }
+        if !binding.variable.type.nilable? && binding.read_nil
           binding.variable.type = TypeMerge.combined_union_of(program, [binding.variable.type, program.nil_type] of Type)
         end
       end
@@ -950,6 +950,7 @@ pub class ClosureWalk < Visitor
       end
       if binding = capture(node.name, false, own ? nil : read_type)
         counted = hosted_read(binding, node, own)
+        binding.read_nil = true if (counted || ClosuredHints.key(node, node.name).nil?) && read_type && read_type.nilable? && !bound_cleanup_read?(closure_context(@frame), node.name)
         if counted && read_type.nil? && @visitor.narrowed_out_read?(node)
           if key = read_key(node, binding, own)
             binding.untyped_reads << "R|#{key}"

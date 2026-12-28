@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **A closure in a module's file or in a constant's value reads what is written
+  after it, in the self-hosted compiler.** With `word = 1`, a closure that reads
+  `word` and `[1, 2].each { word = "text" }` behind it, the closure printed the
+  text's address as a number when the program's own code captured a local it
+  writes again.
 - **A refused `@[SafeReach]` on a collection a field keeps names the way out, in
   the self-hosted compiler:** "Give it a copy of its own, `COLOURS.dup`".
 - **A constant can be read by what its own value makes, and `super` given what a

@@ -38,16 +38,17 @@ puts "  put"
 
 puts "\n== to_s"
 # The text was grown by `+` a piece at a time, copying all of it per
-# element: 10,000 elements took 1.4 s where `to_a.to_s` took 1 ms.
-big = StaticArray(Int32, 10000).new { |i| i }
+# element: 10,000 elements took 1.4 s where `to_a.to_s` took 1 ms; a run of bytes is copied
+# eight at a time since, so there are 40,000.
+big = StaticArray(Int32, 40000).new { |i| i }
 started = __iyi_monotonic_ns
 big_text = big.to_s
 text_ns = __iyi_monotonic_ns - started
 started = __iyi_monotonic_ns
 array_text = big.to_a.to_s
 array_ns = __iyi_monotonic_ns - started
-assert_true big_text == "StaticArray" + array_text, "to_s of 10,000 elements matches the array's"
-assert_true text_ns <= array_ns * 20 + 200_000_000_i64, "to_s: 10,000 elements took #{text_ns // 1000000} ms where to_a.to_s took #{array_ns // 1000000} ms"
+assert_true big_text == "StaticArray" + array_text, "to_s of 40,000 elements matches the array's"
+assert_true text_ns <= array_ns * 20 + 200_000_000_i64, "to_s: 40,000 elements took #{text_ns // 1000000} ms where to_a.to_s took #{array_ns // 1000000} ms"
 # Into an IO: it asked each element for `inspect(io)`, which the
 # prelude's types do not have, so it failed to compile for all of them.
 into = Memory.new
@@ -56,7 +57,7 @@ words.to_s(into)
 into << " "
 StaticArray(Int32, 2).new { |i| i + 1 }.inspect(into)
 assert_str "StaticArray[\"a\", \"b\"] StaticArray[1, 2]", into.to_s, "to_s and inspect into an IO"
-puts "  10,000 elements as to_a.to_s writes them, within the bound"
+puts "  40,000 elements as to_a.to_s writes them, within the bound"
 # Into an IO, the same text: each element was asked for `inspect(io)`,
 # which no prelude type has, so neither of these compiled.
 import std/io::{Memory}

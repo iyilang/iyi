@@ -23,6 +23,7 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # the wrapper in bin is a posix shell script, so a caller that already has a
 # compiler of its own names it through the environment.
 IYI="${IYI:-$REPO/bin/iyi}"
+. "$REPO/bench/lib/removed.sh"
 WORK="$(mktemp -d)"
 
 # A native compiler cannot resolve this shell's own path mapping: a search
@@ -169,7 +170,7 @@ fi
 
 echo
 echo "== the same program, opted out with -Dgc_none"
-run_case "gc_none" trigger-none -Dgc_none
+not_asked "gc_none" -Dgc_none || run_case "gc_none" trigger-none -Dgc_none
 
 echo
 echo "== the exercise is fast enough to be a gate"

@@ -135,7 +135,8 @@ def join_stores(fn : Function) : Bool
       twin = yes.insts.find { |other| other.op != Op::Store && twins_of?(other, inst, twins) }
       next if twin.nil?
       twins[inst] = twin
-      shared << twin
+      # Two of the second way may be alike too, and have the one twin.
+      shared << twin unless shared.includes?(twin) # joined-twin-once
     end
     last = yes.insts[yes.insts.size - 2]
     other = no.insts[no.insts.size - 2]

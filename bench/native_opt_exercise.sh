@@ -1534,6 +1534,11 @@ prove_mutation 'SS6: a difference that is read again is left out' src/compiler/i
   '  return -1 unless reads >= 2 ' \
   -- mutation_check SS6 ifconv same_store || fail 'SS6 was not caught'
 mutation_result SS6
+prove_mutation 'SS7: what two of the second way are alike to is made twice' src/compiler/ir/opt/ifconv.iyi \
+  '      shared << twin unless shared.includes?(twin) # joined-twin-once' \
+  '      shared << twin # joined-twin-once' \
+  -- mutation_check SS7 ifconv same_store || fail 'SS7 was not caught'
+mutation_result SS7
 prove_mutation 'FM1: the loop behind a wide fill begins at the start again' src/compiler/ir/opt/fills.iyi \
   'builder.gep(mod.types.int8, base, [last] of Value), rest) # fill-goes-on' \
   'base, rest) # fill-goes-on' \

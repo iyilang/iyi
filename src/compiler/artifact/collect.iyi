@@ -91,7 +91,7 @@ pub class ModuleCollector
     index = 0
     meta.defs.each_value do |defs|
       defs.each do |item|
-        next if compiler_made?(item) || copied?(item) || item.body.is_a?(Primitive)
+        next if compiler_made?(item) || left_out?(meta, unit, item) || item.body.is_a?(Primitive)
         index = hold_class_function(item, index)
       end
     end
@@ -181,7 +181,7 @@ pub class ModuleCollector
         side.as(ModuleType).defs.each_value do |defs|
           defs.each do |item|
             next unless written_here?(item.location)
-            next if copied?(item)
+            next if left_out?(side, holder, item)
             next if from_impl?(item) || item.name == "new" && @program.generated_new?(item) || @program.typing_new?(item) || item.abstract
             next if item.macro_def && !named_here
             primitive = item.body.is_a?(Primitive)
@@ -402,7 +402,7 @@ pub class ModuleCollector
     return unless side.is_a?(ModuleType)
     side.as(ModuleType).defs.each_value do |defs|
       defs.each do |item|
-        next if from_impl?(item) || compiler_made?(item) || copied?(item)
+        next if from_impl?(item) || compiler_made?(item) || left_out?(side, type, item)
         signature = surface_of(item)
         methods << signature
         record_body(container, signature, item, travels || @travel.travels?(side.as(ModuleType), item))
@@ -420,7 +420,7 @@ pub class ModuleCollector
       side.as(ModuleType).defs.each_value do |defs|
         defs.each do |item|
           # What a trait requires is part of it.
-          next if compiler_made?(item) || copied?(item) || (item.abstract && !type.is_a?(TraitType))
+          next if compiler_made?(item) || left_out?(side, type, item) || (item.abstract && !type.is_a?(TraitType))
           signature = IyiMod.signature(item)
           signatures << signature
           record_body(container, signature, item, travels || (stencilled && own) || @travel.travels?(side.as(ModuleType), item))
@@ -439,12 +439,17 @@ pub class ModuleCollector
   end
 
   # Whether *item* is a copy the compiler gave a type of a def it inherits, whose macro asks for `@type` (SemanticProgram
-  # #record_inherited_copy). A build from the artifact copies it again where a call needs it. Written down it would be a def of
-  # the type's own: `super` in it would find the one it was copied from, and what the class object was given of every object's
-  # defs would stand, without its `self.`, as the objects'. The hosted compiler does write it, and links the machine code it
-  # made of it: what only declares says the same.
+  # #record_inherited_copy). It is written down with the type whose def it is of, where `super` in it goes on from. What only
+  # declares says what the hosted compiler's does, which writes the copy as any def and links the machine code it made of it.
   private def copied?(item : Def) : Bool
     !@held.nil? && @program.inherited_copy?(item)
+  end
+
+  # Whether *item*, on *side* of *type*, is a copy that is left out: the class object's of a def every object has (`puts
+  # typeof(shape)` calls Object#to_s), which written down without its `self.` would be the objects', and one made for a type
+  # another file declares, which the build that has that file makes for itself.
+  private def left_out?(side : Type, type : Type, item : Def) : Bool
+    copied?(item) && (side.object_id != type.object_id && item.receiver.nil? || (type.locations || [] of Location).none? { |place| written_here?(place) })
   end
 
   private def primitive_written?(item : Def) : Bool
@@ -473,6 +478,9 @@ pub class ModuleCollector
     return if !travels && (held.nil? || item.body.is_a?(Primitive))
     key = IyiMod.mono_body_key(container, signature)
     hold_previous(key, item) if held && asks_previous?(item)
+    if copied?(item) && (owner = @program.written_owner(item))
+      @held_claims[IyiMod.copy_key(key)] = owner.full_name
+    end
     text = TravellingText.of(item.body)
     if travels
       @bodies[key] = text.text

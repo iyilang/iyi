@@ -1601,6 +1601,11 @@ pub class IyiMod
   EXTENDED       = "extend"
   CLASS_FUNCTION = "def self."
 
+  # What names the type a def held by *key* is copied from, where it is a copy of one it inherits.
+  def self.copy_key(key : String) : String
+    "#{key} copied from"
+  end
+
   # What a def is held by that `previous_def` calls from the one held by *key*, in the order they were written.
   def self.previous_key(key : String, index : Int32) : String
     "#{key} previous_def #{index}"

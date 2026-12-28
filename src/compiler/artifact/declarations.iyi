@@ -5,7 +5,7 @@ module compiler/artifact/declarations
 
 import compiler/artifact/iyimod::{Artifact, ClassVarDecl, IyiMod, Signature, SourcePosition, TypeDecl}
 import compiler/foundation/location::{Location, LocMark}
-import compiler/syntax/ast::{Annotation, ASTNode, Call, ClassDef, Def, ExceptionHandler, Expressions, ImplDef, Include, ModuleDef, Nop, ProcLiteral, VisibilityModifier}
+import compiler/syntax/ast::{Annotation, ASTNode, Call, ClassDef, Def, ExceptionHandler, Expressions, ImplDef, Include, ModuleDef, Nop, ProcLiteral, StringLiteral, VisibilityModifier}
 import compiler/syntax/visitor::{Visitor}
 import std/text
 
@@ -144,6 +144,9 @@ pub class Declarations
       end
     end
     add_doc(signature.doc, indent)
+    if @whole && (source = @artifact.held_claims[IyiMod.copy_key(key)]?)
+      line("#{indent}@[#{HeaderMarker::COPY}(#{source.inspect})]")
+    end
     signature.annotations.each { |source| line("#{indent}#{source}") }
     line("#{indent}#{exported && signature.visibility.empty? ? "pub " : ""}#{IyiMod.render_signature(signature)}")
     return if signature.required
@@ -256,11 +259,17 @@ end
 # IyiMod::DeclarationMarker). One with a body, or whose body is an instruction, is compiled as any other. An impl is marked
 # as read from here.
 pub class HeaderMarker < Visitor
+  # The mark above a def that is a copy of one its type inherits, with the type it is written in (Declarations#add_def).
+  COPY = "InheritedCopy"
+
   # An annotation is a sibling of the declaration it is written above.
   @primitive : Bool = false
+  @copied_from : String? = nil
 
   def visit(node : Def) : Bool
     node.header_only = node.body.is_a?(Nop) && !@primitive && !node.abstract
+    node.copied_from = @copied_from
+    @copied_from = nil
     @primitive = false
     false
   end
@@ -273,6 +282,10 @@ pub class HeaderMarker < Visitor
 
   def visit(node : Annotation) : Bool
     @primitive = true if node.path.names.last == "Primitive"
+    if node.path.names.last == COPY && (source = node.args[0]?).is_a?(StringLiteral)
+      @copied_from = source.value
+      node.artifact_mark = true
+    end
     false
   end
 

@@ -832,6 +832,8 @@ pub abstract class ModuleType < NamedType
         next if top_site && (@program.generated_initialize?(method) || @program.typing_new?(method))
         # A primitive value type's metaclass has no `allocate` in hosted (only a class's has, types.cr:1595-1597).
         next if method.name == "allocate" && method.body.is_a?(Primitive) && macro_primitive_metaclass?
+        # A copy an artifact holds is no def the type's text has.
+        next if method.copied_from
         methods << method
       end
     end
@@ -1113,6 +1115,7 @@ pub abstract class ModuleType < NamedType
   def add_def(a_def : Def) : Nil
     @program.bump_shape
     @program.record_def_owner(a_def, self)
+    @program.asking_names.add(a_def.name) if a_def.macro_def
     list = @defs[a_def.name]?
     if list.nil?
       list = [] of Def
@@ -6119,6 +6122,9 @@ pub class SemanticProgram < NonGenericModuleType
   # later def, and the later def would read the earlier one's owner, `new` flag or primitive result type. So every
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
+  # The names of the defs whose macro code asks for `@type`: a call of any other name asks nothing of its receiver's class
+  # (MainVisitor#asks_type?).
+  getter asking_names : Set(String) = Set(String).new
   # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
   @inherited_copies : Set(UInt64) = Set(UInt64).new
 
@@ -6631,7 +6637,7 @@ pub class SemanticProgram < NonGenericModuleType
   # The type *definition* is written in, whose names it reads (hosted Def#macro_owner): its owner, but for a copy a subclass
   # was given (record_inherited_copy), whose owner is the subclass.
   def written_owner(definition : Def) : ModuleType?
-    @written_owners[definition.node_id]? || def_owner(definition)
+    @written_owners[definition.node_id]? || copied_owner(definition) || def_owner(definition)
   end
 
   def record_def_owner(definition : Def, owner : ModuleType) : Nil
@@ -6755,7 +6761,21 @@ pub class SemanticProgram < NonGenericModuleType
   end
 
   def inherited_copy?(definition : Def) : Bool
-    @inherited_copies.includes?(definition.node_id)
+    !definition.copied_from.nil? || @inherited_copies.includes?(definition.node_id)
+  end
+
+  # The type the def an artifact holds *definition* as a copy of is written in.
+  private def copied_owner(definition : Def) : ModuleType?
+    source = definition.copied_from
+    return nil if source.nil?
+    found : ModuleType = self
+    source.split("::").each do |name|
+      inner = found.types[name.split('(').first]?
+      return nil unless inner.is_a?(ModuleType)
+      found = inner
+    end
+    @written_owners[definition.node_id] = found
+    found
   end
 
   # A typed clone gets a new node id; copy the original's defining scope explicitly.
@@ -12565,6 +12585,7 @@ pub class TopLevelVisitor < Visitor
       @program.mark_unsafe_file(node)
       return false
     end
+    return false if node.artifact_mark
     @program.check_unsafe_contract(node) if node.path.names.size == 1 && node.path.names[0] == "Unsafe"
     check_message_annotation(node)
     if node.path.names.last == "MustUse" && annotation_type_of?(node) == @program.types["MustUse"]?

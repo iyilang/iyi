@@ -27,3 +27,6 @@ Main::GenLow:at,text Main::GenLow Main::GenLow~
 Main::Saucer
 Main::Plate
 a dish
+(Main::Box(Int32))
+(Main::Box(String))
+(Main::Box(Bool))

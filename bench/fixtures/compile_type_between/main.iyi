@@ -118,3 +118,20 @@ end
 
 held : Dish = Program.args.empty? ? Saucer.new : Dish.new
 puts named(held), named(Plate.new), named(Dish.new)
+
+# A def that `previous_def` reaches, copied for two instances of one generic.
+abstract class Kept
+  def tag : String
+    {{ @type.name.stringify }}
+  end
+
+  def tag : String
+    "(" + previous_def + ")"
+  end
+end
+
+class Box(T) < Kept
+end
+
+boxes = [Box(Int32).new, Box(String).new, Box(Bool).new] of Kept
+boxes.each { |one| puts one.tag }

@@ -8181,7 +8181,7 @@ mutate_compiler_source "a generic class's field values are read with the names o
   -- check_port_fn generic_field_values_port
 mutate_compiler_source "a def of a class between that asks for @type is typed once for the classes below it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    if speakers && speakers_ask?(reach, speakers, node.name, metaclass)' \
+  '    if asking && speakers && speakers_ask?(reach, speakers, node.name, metaclass)' \
   '    if false && speakers && speakers_ask?(reach, speakers, node.name, metaclass)' \
   -- check_port_fn type_between_port
 mutate_compiler_source "a block that only leaves answers nothing its def takes" \

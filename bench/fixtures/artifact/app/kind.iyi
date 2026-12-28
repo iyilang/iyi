@@ -47,6 +47,23 @@ pub class Slab < Square
   end
 end
 
+# Two overloads of which one asks, and a class below that writes the other alone.
+pub class Ring
+  def sized(size : Int32) : String
+    {{ @type.name.stringify }}
+  end
+
+  def sized(size : String) : String
+    "a ring"
+  end
+end
+
+pub class Wire < Ring
+  def sized(size : String) : String
+    super + " of wire"
+  end
+end
+
 # The defs a `previous_def` calls, one in what macro code writes.
 pub class Card
   def kept(size : Int32) : String

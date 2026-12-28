@@ -23,6 +23,12 @@
   3; defer err = "late"; next; end; err = nil }; puts err.inspect` printed nil,
   and a string written where a number stood was printed as a number. The hosted
   compiler still does.
+- **A loop's counter stays out of memory on AArch64.** A small method that
+  kept one value across its one call saved a register of its caller for it,
+  often the one with the counter of the loop around the call. The value is
+  saved around the call instead. A loop over a `StaticArray` built without a
+  flag takes 22% fewer cycles on an M2; over 45 programs it is 0.7% fewer
+  without a flag and none with `--release`.
 - **A build without a flag optimizes.** The self-hosted compiler now runs
   the cheap passes there too: locals leave memory, constants fold, and what
   nothing reads goes. Over 48 programs that is 26% fewer instructions on

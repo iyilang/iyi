@@ -1700,6 +1700,35 @@ else
   cat "$WORK/dead_call.pristine.log"
   fail "dead-call crossing MIR fixture"
 fi
+# A callee-saved register that would go in no pair: the value is saved around the one call of a run, and the register keeps what it
+# held for the caller. Where the saves would be more, or two registers go in a pair, they are taken as ever.
+check_lone_save() {
+  local drv=$1 out="$WORK/lone_save.txt" name
+  [ -x "$drv" ] || return 2
+  : >"$out"
+  for name in keeps_one crosses_two keeps_two in_a_loop; do
+    if ! "$drv" mir "$FIX_RA/lone_save.ir" "$name" >"$WORK/lone_save.mir" 2>&1; then
+      echo "could not emit the lone-register fixture"
+      return 2
+    fi
+    echo "$name $(grep -Ec '^  (StrFrame|LdrFrame)/64 x' "$WORK/lone_save.mir") $(grep -Ec '^  (SpStore|SpLoad|Stp|Ldp)/64 x(19|2[0-8])' "$WORK/lone_save.mir")" >>"$out"
+  done
+  if [ "$(cat "$out")" != "keeps_one 2 0
+crosses_two 0 2
+keeps_two 0 2
+in_a_loop 0 2" ]; then
+    echo "a lone callee-saved register (function, saves around calls, saves at the entry and exit):"
+    cat "$out"
+    return 1
+  fi
+  echo "lone register: a value across the one call of a run is saved around it, and the caller's register is left alone"
+}
+if check_lone_save "$DRV" >"$WORK/lone_save.pristine.log" 2>&1; then
+  cat "$WORK/lone_save.pristine.log"
+else
+  cat "$WORK/lone_save.pristine.log"
+  fail "lone callee-saved register MIR fixture"
+fi
 
 # R10 copy renaming: a copy whose source dies where the destination is not live merges; the copy whose source is
 # redefined while the destination is still read stays. The fixture prints the merge count and the moves it leaves.
@@ -2473,6 +2502,18 @@ prove_mutation "crossing: a value live into a block with a boundary counts as cr
   src/compiler/native/regalloc_linear.iyi check_dead_call_crossing \
   $'      copy_words(live, @live_out[b])\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)' \
   $'      live = Array(UInt64).new(@live_out[b].size) { |w| @live_out[b][w] | @live_in[b][w] }\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)'
+prove_mutation "lone register: a value across one call takes a callee-saved register of its own" \
+  src/compiler/native/regalloc_linear.iyi check_lone_save \
+  '    return unless used.size == 1 # lone-register' \
+  '    return # lone-register'
+prove_mutation "lone register: a value across two calls of a run is saved around both" \
+  src/compiler/native/regalloc_linear.iyi check_lone_save \
+  '      return if saves > 2_i64 * entry_frequency || (@crossing[v] && !savable?(v)) # lone-register-cost' \
+  '      return if @crossing[v] && !savable?(v) # lone-register-cost'
+prove_mutation "lone register: a value moved out of a callee-saved register is not saved around the call" \
+  src/compiler/native/regalloc_linear.iyi check_lone_save \
+  '      @saver[v] = @crossing[v] # lone-register-saves' \
+  '      @saver[v] = false # lone-register-saves'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
   '          conflict[s_k] = true if bit?(live, cand_dst[s_k])' \

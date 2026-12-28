@@ -11991,6 +11991,12 @@ pub class MainVisitor < TypeNodeHost
   # How many blocks are being typed ahead of their call.
   property blocks_ahead : Int32 = 0
 
+  # The type of a block its def keeps: what it answers is its proc's. Where another def the same call reaches yields to the
+  # block, the type is what that yield gives, whichever of the two is typed first.
+  private def type_kept_block(blk : Block, type : Type) : Nil
+    set_type(blk, type) if type_of?(blk).nil?
+  end
+
   # Whether the body of a proc literal or a captured block would be typed now as it was: with the same types of the locals
   # it names. Its reads count for this pass then.
   def closure_typing_holds?(made : CapturedTyping) : Bool
@@ -13326,11 +13332,11 @@ pub class MainVisitor < TypeNodeHost
                       # Hosted call.cr 1442-1446 leaves this Block unbound;
                       # fix_missing_types.cr 66-75 later makes it NoReturn.
                       # The result is the literal's Proc return type, not the Block type.
-                      set_type(blk, @program.no_return_type)
+                      type_kept_block(blk, @program.no_return_type)
                     else
                       # A generic with subclasses is any of them here as in the inputs (`-> Step(T)`).
                       resolved_output = TypeQueries.virtual_type(lookup_def_return(output, self_type, target_def))
-                      set_type(blk, resolved_output.as(Type))
+                      type_kept_block(blk, resolved_output.as(Type))
                     end
                     if free_names = target_def.free_vars
                       bound = @def_free_types[target_def]? || Hash(String, Type).new
@@ -13360,7 +13366,7 @@ pub class MainVisitor < TypeNodeHost
                     # absent output unbound; FixMissingTypes:66-75 gives the
                     # Block NoReturn. The Proc keeps its body's type under a
                     # wildcard; with no output written it returns nil (force_nil, call.cr:1420).
-                    set_type(blk, @program.no_return_type)
+                    type_kept_block(blk, @program.no_return_type)
                     resolved_output = @program.nil_type if notation.output.nil?
                   end
                   # A class is any of its hierarchy in what the block gives, as in a proc literal (visit(ProcLiteral)).

@@ -17,6 +17,11 @@
   and without, in the self-hosted compiler.** `Lazy.new { 1 }` beside
   `Lazy(Int32).new { 2 }`, `def initialize(&@made : -> T)`, was refused: "a fault
   of its own ... incompatible arity".
+- **A call that reaches a method that keeps its block and one that yields to it
+  gives both the block's value, in the self-hosted compiler.** With `def
+  visit(&seen : Int32 -> R)` in a class, `def visit(& : Int32 -> R)` in a class
+  below it and one call on either, the yield read what the other method's
+  parameter says: the program died, or printed nil or a number out of memory.
 - **A block a method keeps gives any class of its value's hierarchy, in the
   self-hosted compiler.** With `def hold(&b : -> U) : Proc(U) forall U`, a proc
   from `hold { last }` could answer with the base class's method where `last`

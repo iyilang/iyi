@@ -40,7 +40,9 @@ class Unroll
     @dom = DomTree.new(@cfg)
     @places = ValueInts.new(@fn)
     @fn.blocks.each_with_index { |block, b| block.insts.each { |inst| @places[inst] = b } }
-    @inside = [] of Bool
+    @inside = Array(Bool).new(@cfg.size, false)
+    # The blocks that say so, which the next loop asked about clears: a row anew for each would be as many times as long as there are loops.
+    @marked = [] of Int32
     @slots = Hash(Value, Inst).new
   end
 
@@ -89,18 +91,25 @@ class Unroll
 
   # Finds the loop's blocks. False for one with a loop in it, or with something that cannot stand twice.
   def blocks_of?(header : Int32, latch : Int32) : Bool
-    @inside = Array(Bool).new(@cfg.size, false)
-    @inside[header] = true
+    @marked.each { |b| @inside[b] = false }
+    @marked.clear
+    mark(header)
     return false unless copyable?(@cfg.block(header))
     work = [latch]
     until work.empty?
       b = work.pop
       next if @inside[b]
       return false if goes_round?(b) || !copyable?(@cfg.block(b)) # unroll-inner
-      @inside[b] = true
+      mark(b)
       @cfg.preds(b).each { |pred| work << pred if @cfg.reachable?(pred) }
     end
     true
+  end
+
+  def mark(b : Int32) : Nil
+    @inside[b] = true
+    @marked << b
+    nil
   end
 
   # Whether a way goes back to a block of the body: a loop of any kind, one with two ways back or with no head too.

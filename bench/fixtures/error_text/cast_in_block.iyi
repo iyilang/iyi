@@ -1,0 +1,8 @@
+def told(count : Int32) : Nil
+  count.times do |turn|
+    held = turn + 1
+    puts held.as(String)
+  end
+end
+
+told(2)

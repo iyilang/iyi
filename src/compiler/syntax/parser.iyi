@@ -120,6 +120,26 @@ pub class DepthCheck < Visitor
   end
 end
 
+# Whether a tree is deeper than *limit*, and nothing of where: DepthCheck is asked for the place of the few that are.
+class DepthTest < Visitor
+  getter? too_deep : Bool = false
+  @depth : Int32 = 0
+
+  def initialize(@limit : Int32)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    @too_deep = true if @depth == @limit
+    return false if @too_deep
+    @depth += 1
+    true
+  end
+
+  def end_visit_any(node : ASTNode) : Nil
+    @depth -= 1
+  end
+end
+
 # The body a text stands in, which says what its statements may be.
 pub enum ParseMode
   Normal
@@ -553,6 +573,9 @@ pub class Parser < Lexer
 
   # The tree's depth, refused past DEPTH_LIMIT: a chain of operators or calls nests with no descent of the parser.
   def check_depth(node : ASTNode) : ASTNode
+    test = DepthTest.new(DEPTH_LIMIT)
+    node.accept(test)
+    return node unless test.too_deep?
     check = DepthCheck.new(DEPTH_LIMIT)
     node.accept(check)
     if place = check.too_deep

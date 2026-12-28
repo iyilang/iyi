@@ -1,7 +1,7 @@
 # A def that does not type, called by thirty others: hosted types each def once and keeps what the first said, so the program is
 # typed once however many call it (bench/selfhost_compile_exercise.sh).
 def bad(a : Int64, b : Int32) : Int64
-  a + b
+  a.beside(b)
 end
 
 def caller0(x : Int64) : Int64

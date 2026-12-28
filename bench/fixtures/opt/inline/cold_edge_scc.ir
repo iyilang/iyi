@@ -26,6 +26,11 @@ entry:
   %v = call i64 (i64) @a(i64 %x)
   ret i64 %v
 }
+define external i64 @second(i64 %x) {
+entry:
+  %v = call i64 (i64) @b(i64 %x)
+  ret i64 %v
+}
 define external i64 @pad(i64 %x) {
 entry:
   %p0 = add i64 %x, 1

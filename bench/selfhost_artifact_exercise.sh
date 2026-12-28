@@ -116,7 +116,7 @@ cd ..
 printf 'scope\nscope, scope in, scope, scopes\n' | diff "$WORK/scoped" - || fail "what a type imports for itself, from source"
 "$PORT" build -o "$WORK/from_source" app/mixed.iyi || fail "the program whose types include modules did not build from source"
 "$WORK/from_source" >"$WORK/mixed"
-printf 'true\nfalse\nworded\nworded [4] true\nlate\nlate late far early kind Int32 early\ntooled 5 tool\ntooled s tool\ncounted 5 lent\nfile 3 hook file\n' | diff "$WORK/mixed" - || fail "the modules an exported type includes, from source"
+printf 'true\nfalse\nworded\nworded [4] true\nlate\nlate late far early kind Int32 early\ntooled 5 tool\ntooled s tool\ncounted 5 lent\nfile 3 hook file again\n' | diff "$WORK/mixed" - || fail "the modules an exported type includes, from source"
 "$PORT" build -o "$WORK/from_source" app/keeps.iyi || fail "the program whose module keeps traits to itself did not build from source"
 "$WORK/from_source" >"$WORK/keeps"
 printf 'saytag!\nx 7 9 saytag!\n3 7 9 saytag!\ninside\n' | diff "$WORK/keeps" - || fail "the traits a module keeps to itself, from source"
@@ -139,7 +139,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/string_late.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -208,6 +208,16 @@ kept_alone() {
   "$WORK/second" 2>&1 | diff "$WORK/keeps" -
 }
 if kept_alone "$PORT"; then echo "  and a module's own traits are read back"; else fail "a build from an artifact with a trait that is not \`pub\`"; fi
+# marks_alone TOOL: the class variables of a trait in a type that takes it, whose first values name what only the trait reaches.
+# The hosted compiler refuses a trait's variable with a first value.
+marks_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/marked" -o "$WORK/first" app/marks.iyi) || return 1
+  printf '8 ["a", "n7", "m"] nil\n9 ["a", "n7", "m", "m"] "last"\n8 ["a", "n7", "m"] nil\n9 ["a", "n7", "m", "m"] "last"\n8 ["a", "n7", "m"] nil\n[4, 5] nil\n[4, 5, 5] "told"\n7\n' >"$WORK/marks"
+  "$WORK/first" 2>&1 | diff "$WORK/marks" - || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/marked" -o "$WORK/second" app/marks.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/marks" -
+}
+if marks_alone "$PORT"; then echo "  and a type has the variables of the trait it takes"; else fail "a build from an artifact whose trait has class variables"; fi
 (cd "$WORK/whole" && "$PORT" build --emit-iyimod "$WORK/held" -o "$WORK/first" app/holds.iyi) || fail "a build that writes what is Share"
 # shares_alone TOOL: `@[Share]` in an artifact is what the producer found of the types it knew. The program that adds none to
 # them builds; one that adds an includer that counts, and one whose `impl` writes a field, are refused.
@@ -314,6 +324,11 @@ strings_again() {
 keeps_alone() {
   mutant || return 2
   kept_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# marks_again: the variables of a trait in a type that takes it.
+marks_again() {
+  mutant || return 2
+  marks_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # shares_again: what is Share in an artifact, of what the program adds.
 shares_again() {
@@ -422,6 +437,9 @@ prove "a class method a hook makes again is the one there is" "$SOURCE/artifact/
 prove "a class method of a module's file stays behind" "$SOURCE/artifact/collect.iyi" \
   '        next if compiler_made?(item) || item.body.is_a?(Primitive)' '        next' \
   -- mixes_alone
+prove "the def a class method's previous_def calls stays behind" "$SOURCE/artifact/collect.iyi" \
+  '    if item.calls_previous_def? && (earlier = item.previous)' '    if false && (earlier = item.previous)' \
+  -- mixes_alone
 prove "what a type includes is read back the last one first" "$SOURCE/artifact/declarations.iyi" \
   '    declaration.includes.reverse_each { |name| line("#{inner}include #{name}") }' '    declaration.includes.each { |name| line("#{inner}include #{name}") }' \
   -- mixes_alone
@@ -434,6 +452,15 @@ prove "what an artifact includes in a type of the library is a note" "$SOURCE/se
 prove "a trait a module keeps to itself is written with a word no trait takes" "$SOURCE/artifact/collect.iyi" \
   'methods: carried_methods(container, type), visibility: ""' 'methods: carried_methods(container, type), visibility: "private"' \
   -- keeps_alone
+prove "a type writes the first value of its trait's variable" "$SOURCE/artifact/collect.iyi" \
+  '      next if value && !type.class_vars.has_key?(name) && trait_class_var?(type, name)' '      nil' \
+  -- marks_again
+prove "the class variables of an enum stay behind" "$SOURCE/artifact/declarations.iyi" \
+  '      add_enum_vars(record.type_name)' '      nil' \
+  -- marks_again
+prove "the macros of an enum stay behind" "$SOURCE/artifact/collect.iyi" \
+  'class_vars_written_here(type), macros: macros_on(type, true),' 'class_vars_written_here(type),' \
+  -- marks_again
 prove "the claim on a class variable stays behind" "$SOURCE/artifact/declarations.iyi" \
   '    if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)' '    if claim = nil.as(String?)' \
   -- cleans_alone

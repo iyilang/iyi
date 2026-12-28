@@ -92,17 +92,25 @@ pub class ModuleCollector
     meta.defs.each_value do |defs|
       defs.each do |item|
         next if compiler_made?(item) || item.body.is_a?(Primitive)
-        signature = IyiMod.signature(item)
-        key = IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}")
-        @held_claims[key] = (signature.annotations + [IyiMod.render_signature(signature)]).join("\n")
-        text = TravellingText.of(item.body)
-        if held = @held
-          held[key] = text.text
-          @held_positions[key] = text.positions
-        end
-        index += 1
+        index = hold_class_function(item, index)
       end
     end
+  end
+
+  # One of them, behind the def its `previous_def` calls. The index of the next.
+  private def hold_class_function(item : Def, index : Int32) : Int32
+    if item.calls_previous_def? && (earlier = item.previous)
+      index = hold_class_function(earlier, index)
+    end
+    signature = IyiMod.signature(item)
+    key = IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}")
+    @held_claims[key] = (signature.annotations + [IyiMod.render_signature(signature)]).join("\n")
+    text = TravellingText.of(item.body)
+    if held = @held
+      held[key] = text.text
+      @held_positions[key] = text.positions
+    end
+    index + 1
   end
 
   # The impls written in the file, and the bodies of theirs no object code of the module holds: those of a generic target,
@@ -260,7 +268,7 @@ pub class ModuleCollector
     collect_methods(container, type, type, travels, methods)
     collect_methods(container, type, type.metaclass, travels, methods)
     TypeDecl.new(name: name, kind: type.type_desc, methods: by_name(methods), visibility: visibility, value: type.base_type.to_s,
-      members: members, annotations: type.flags ? ["@[Flags]"] : [] of String, doc: type.doc || "")
+      class_vars: class_vars_written_here(type), macros: macros_on(type, true), members: members, annotations: type.flags ? ["@[Flags]"] : [] of String, doc: type.doc || "")
   end
 
   # The types under *type* a consumer needs to have rather than to call. *path* is the names the type is nested in.
@@ -633,6 +641,9 @@ pub class ModuleCollector
       variable = type.class_vars[name]? || type.lookup_class_var?(name).as(MetaTypeVar)
       next if type.class_vars.has_key?(name) && !own_class_var?(type, variable)
       value = initializer_of(type, name, variable)
+      # The copy of a trait's variable is made of the trait again: its first value may name what only the trait's own body reaches
+      # (`@@seen : Int32 = first`, a `def self.first` of the trait).
+      next if value && !type.class_vars.has_key?(name) && trait_class_var?(type, name)
       resolved = variable.type?
       annotations = variable.thread_local ? ["@[ThreadLocal]"] : [] of String
       found << ClassVarDecl.new(name, resolved ? type_name(resolved, type) : "?", value ? value.to_s : "", annotations)
@@ -667,6 +678,12 @@ pub class ModuleCollector
   private def inherits_class_var?(type : ModuleType, name : String) : Bool
     type.parents.any? do |parent|
       parent.is_a?(ModuleType) && (parent.as(ModuleType).class_vars.has_key?(name) || inherits_class_var?(parent.as(ModuleType), name))
+    end
+  end
+
+  private def trait_class_var?(type : ModuleType, name : String) : Bool
+    type.parents.any? do |parent|
+      parent.is_a?(ModuleType) && (parent.is_a?(TraitType) && parent.as(ModuleType).class_vars.has_key?(name) || trait_class_var?(parent.as(ModuleType), name))
     end
   end
 

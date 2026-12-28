@@ -1,0 +1,44 @@
+# `super` and `previous_def` in a branch the argument's type never enters, given what has no type there.
+abstract class Ev
+end
+
+class Down < Ev
+  getter x : Int32
+
+  def initialize(@x : Int32)
+  end
+end
+
+class Wheel < Ev
+end
+
+class A
+  def handle(e : Ev, ui : Int32, *, by : Int32 = 0) : Bool
+    e.is_a?(Down)
+  end
+end
+
+class TL < A
+  def handle(e : Ev, ui : Int32, *, by : Int32 = 0) : Bool
+    case e
+    when Down
+      if e.x > 3
+        return super(Wheel.new, ui, by: e.x) || super(Down.new(e.x), ui)
+      end
+      super
+    else
+      super
+    end
+  end
+
+  def handle(e : Ev, ui : Int32, *, by : Int32 = 0) : Bool
+    if e.is_a?(Down)
+      return previous_def(Down.new(e.x), e.x) && previous_def(e, ui, by: e.x)
+    end
+    previous_def
+  end
+end
+
+all = [Wheel.new, Down.new(2), Down.new(9)] of Ev
+all.each { |e| puts TL.new.handle(e, 1) }
+puts TL.new.handle(Wheel.new, 1), TL.new.handle(Down.new(4), 1)

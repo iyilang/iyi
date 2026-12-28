@@ -7,7 +7,7 @@ import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibil
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{TypeHierarchyMarks, AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
-import compiler/semantic/top_level::{MacroTypeLinks, NonGenericModuleType, UnionMetaclassType}
+import compiler/semantic/top_level::{InstanceVarWalk, MacroTypeLinks, NonGenericModuleType, UnionMetaclassType}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -201,10 +201,7 @@ end
 pub abstract class GenericInstanceType < Type
   property generic_type : Type
   property type_vars : Hash(String, Type)
-  property type_args : Array(Type)
-  @cached_name_base : String? = nil
-  @cached_name_args : Array(String)? = nil
-  @cached_generic_name : String? = nil
+  getter type_args : Array(Type)
   @generic_nest : Int32 = 1
 
   def initialize(program : SemanticProgram, @generic_type : Type, @type_vars : Hash(String, Type), @type_args : Array(Type) = [] of Type)
@@ -312,28 +309,19 @@ pub abstract class GenericInstanceType < Type
     @type_vars[name]?
   end
 
+  # The arguments are in the name, which this type and every one it stands in remember.
+  def type_args=(args : Array(Type)) : Array(Type)
+    @type_args = args
+    spelled_anew
+    args
+  end
+
   def full_name : String
-    base = @generic_type.base_full_name
-    if cached_base = @cached_name_base
-      if cached_args = @cached_name_args
-        if result = @cached_generic_name
-          if cached_base == base && cached_args.size == @type_args.size
-            i = 0
-            while i < @type_args.size
-              break if cached_args[i] != @type_args[i].devirtualize.arg_full_name
-              i = i + 1
-            end
-            return result if i == @type_args.size
-          end
-        end
-      end
+    if remembered = remembered_full_name
+      return remembered
     end
-    args_strs = @type_args.map { |a| a.devirtualize.arg_full_name }
-    result = "#{base}(#{args_strs.join(", ")})"
-    @cached_name_base = base
-    @cached_name_args = args_strs
-    @cached_generic_name = result
-    result
+    names = @type_args.map { |arg| arg.devirtualize.arg_full_name }
+    remember_full_name("#{@generic_type.base_full_name}(#{names.join(", ")})")
   end
 
   def to_s : String
@@ -607,8 +595,31 @@ pub class GenericClassInstanceType < GenericInstanceType
     all
   end
 
+  # As all_instance_vars holds it (ModuleType#instance_var_of_table).
   def lookup_instance_var?(var_name : String) : MetaTypeVar?
-    all_instance_vars[var_name]?
+    instance_var_of_table(var_name, InstanceVarWalk.new)
+  end
+
+  def instance_var_of_table(name : String, walk : InstanceVarWalk) : MetaTypeVar?
+    place = walk.place_of(object_id)
+    return walk.found[place] if place >= 0
+    held : MetaTypeVar? = nil
+    if sc = @superclass
+      if sc.is_a?(ModuleType)
+        held = sc.as(ModuleType).instance_var_of_table(name, walk)
+      elsif sc.is_a?(GenericClassInstanceType)
+        held = sc.as(GenericClassInstanceType).instance_var_of_table(name, walk)
+      end
+    end
+    included_modules.each do |parent|
+      above = parent.is_a?(ModuleType) ? parent.as(ModuleType).instance_var_of_table(name, walk) : parent.lookup_instance_var?(name)
+      held = above if above
+    end
+    if own = instance_vars[name]?
+      held = own
+    end
+    walk.add(object_id, held)
+    held
   end
 
   def all_instance_vars? : Hash(String, MetaTypeVar)?

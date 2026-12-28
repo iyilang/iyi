@@ -6,3 +6,6 @@ again_in_a_loop(6, lost + 3): 0 of 30 lost
 behind_the_address(4, lost + 5): 0 of 30 lost
 behind_the_address(8, lost + 5): 0 of 30 lost
 behind_the_address(16, lost + 5): 0 of 30 lost
+ahead_of_the_load(4, lost + 5): 0 of 30 lost
+ahead_of_the_load(8, lost + 5): 0 of 30 lost
+ahead_of_the_load(16, lost + 5): 0 of 30 lost

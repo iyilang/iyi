@@ -1480,6 +1480,86 @@ prove_mutation 'NR2: the predicates of the two compares are not looked at' src/c
   'return nil unless low.aux_int >= 0_i64' \
   -- mutation_check NR2 simplify narrow_range_other || fail 'NR2 was not caught'
 mutation_result NR2
+prove_mutation 'OC1: either of two compares is asked for as both' src/compiler/ir/opt/simplify.iyi \
+  '    run = outside(run, bits) if either # one-compare-either' \
+  '    run = outside(run, bits) if false # one-compare-either' \
+  -- mutation_check OC1 simplify one_compare || fail 'OC1 was not caught'
+mutation_result OC1
+prove_mutation 'OC2: two pieces of the numbers are taken for the first of them' src/compiler/ir/opt/between.iyi \
+  '    return nil if b.more > last &- step # between-two-pieces' \
+  '    return nil if false # between-two-pieces' \
+  -- mutation_check OC2 simplify one_compare_keep || fail 'OC2 was not caught'
+mutation_result OC2
+prove_mutation 'OC3: the two compares are of any two values' src/compiler/ir/opt/simplify.iyi \
+  'same_value?(x, b.args[0]) && !indeterminate?(x) && !pointer_derived?(x) # one-compare-same' \
+  '!indeterminate?(x) && !pointer_derived?(x) # one-compare-same' \
+  -- mutation_check OC3 simplify one_compare_keep || fail 'OC3 was not caught'
+mutation_result OC3
+prove_mutation 'OC4: a subtraction comes on top of a compare that is read again' src/compiler/ir/opt/simplify.iyi \
+  '      return nil unless @du.use_count(a) == 1 && @du.use_count(b) == 1 # one-compare-for-two' \
+  '      return nil unless @du.use_count(b) >= 1 # one-compare-for-two' \
+  -- mutation_check OC4 simplify one_compare_keep || fail 'OC4 was not caught'
+mutation_result OC4
+prove_mutation 'SS1: a joined way hands on what the other one does' src/compiler/ir/opt/ifconv.iyi \
+  '      at = phi.targets[0] == yes ? 0 : 1 # joined-ways' \
+  '      at = phi.targets[0] == yes ? 1 : 0 # joined-ways' \
+  -- mutation_check SS1 ifconv same_store || fail 'SS1 was not caught'
+mutation_result SS1
+prove_mutation 'SS2: stores to two places are joined' src/compiler/ir/opt/ifconv.iyi \
+  '    next unless twin_of(other.args[1], twins) == last.args[1] && last.args[0].type == other.args[0].type # joined-place' \
+  '    next unless last.args[0].type == other.args[0].type # joined-place' \
+  -- mutation_check SS2 ifconv same_store_keep || fail 'SS2 was not caught'
+mutation_result SS2
+prove_mutation 'SS3: volatile stores are joined' src/compiler/ir/opt/ifconv.iyi \
+  '  return false if aux.volatile || aux.ordering != Ordering::NotAtomic || aux.align < 0 # joined-plain' \
+  '  return false if aux.align < 0 # joined-plain' \
+  -- mutation_check SS3 ifconv same_store_keep || fail 'SS3 was not caught'
+mutation_result SS3
+prove_mutation 'SS4: a sum made on both ways is still known not to wrap' src/compiler/ir/opt/ifconv.iyi \
+  '      plain = new_inst(inst.op, inst.type, inst.args.map { |arg| twin_of(arg, twins) }) # joined-no-flags' \
+  '      plain = new_inst(inst.op, inst.type, inst.args.map { |arg| twin_of(arg, twins) }, inst.aux_int) # joined-no-flags' \
+  -- mutation_check SS4 ifconv same_store || fail 'SS4 was not caught'
+mutation_result SS4
+prove_mutation 'SS5: a branch that is hardly taken is a choice' src/compiler/ir/opt/ifconv.iyi \
+  '    next if cond.is_a?(Inst) && cond.as(Inst).op == Op::Intrinsic # joined-unhinted' \
+  '    next if false # joined-unhinted' \
+  -- mutation_check SS5 ifconv same_store_keep || fail 'SS5 was not caught'
+mutation_result SS5
+prove_mutation 'SS6: a difference that is read again is left out' src/compiler/ir/opt/ifconv.iyi \
+  '  return -1 unless reads == 2 ' \
+  '  return -1 unless reads >= 2 ' \
+  -- mutation_check SS6 ifconv same_store || fail 'SS6 was not caught'
+mutation_result SS6
+prove_mutation 'FM1: the loop behind a wide fill begins at the start again' src/compiler/ir/opt/fills.iyi \
+  'builder.gep(mod.types.int8, base, [last] of Value), rest) # fill-goes-on' \
+  'base, rest) # fill-goes-on' \
+  -- mutation_check FM1 idiom fill_moving || fail 'FM1 was not caught'
+mutation_result FM1
+prove_mutation 'FM2: a fill that began before is filled from its start' src/compiler/ir/opt/fills.iyi \
+  '    next unless int_value(comes_from(filled, body, true)) == 0_i64 # fill-from-nothing' \
+  '    next if int_value(comes_from(filled, body, true)).nil? # fill-from-nothing' \
+  -- mutation_check FM2 idiom fill_moving_keep || fail 'FM2 was not caught'
+mutation_result FM2
+prove_mutation 'FM3: volatile stores are made sixteen bytes wide' src/compiler/ir/opt/fills.iyi \
+  '    next if aux.volatile || aux.ordering != Ordering::NotAtomic # fill-plain' \
+  '    next if false # fill-plain' \
+  -- mutation_check FM3 idiom fill_moving_keep || fail 'FM3 was not caught'
+mutation_result FM3
+prove_mutation 'FM4: a wide fill stops at the count rounded down, which leaves out none of a whole number of turns' src/compiler/ir/opt/fills.iyi \
+  'builder.sub(fill.count, builder.const_int(i64, 1_i64)), builder.const_int(i64, 0_i64 - FILL_STEP)) # fill-whole-turns' \
+  'fill.count, builder.const_int(i64, 0_i64 - FILL_STEP)) # fill-whole-turns' \
+  -- mutation_check FM4 idiom fill_moving || fail 'FM4 was not caught'
+mutation_result FM4
+prove_mutation 'FM5: the pointer goes on by anything' src/compiler/ir/opt/fills.iyi \
+  'int_value(moved.args[1]).as(Int64) * unit.bits.to_i64 == size * 8_i64' \
+  'int_value(moved.args[1]).as(Int64) * unit.bits.to_i64 > 0_i64' \
+  -- mutation_check FM5 idiom fill_moving_keep || fail 'FM5 was not caught'
+mutation_result FM5
+prove_mutation 'LB9: an index that is not below zero is counted from the end' src/compiler/ir/opt/bounds.iyi \
+  '      return value(inst.args[2]) if known # bounds-from-the-end' \
+  '      return value(inst.args[1]) if known # bounds-from-the-end' \
+  -- mutation_check LB9 bounds from_end || fail 'LB9 was not caught'
+mutation_result LB9
 prove_mutation 'RZ1: any divisor is a mask of the bits under it' src/compiler/ir/opt/simplify.iyi \
   'return nil unless magnitude > 1_i64 && magnitude & (magnitude &- 1_i64) == 0_i64 # power-of-two-remainder' \
   'return nil unless magnitude > 1_i64 # power-of-two-remainder' \

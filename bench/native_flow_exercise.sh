@@ -28,6 +28,9 @@ code_flow() { "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FU
 rule_flow() { "$PY" bench/native_code_flow.py "$WORK/rule" "$1" "$2" none 1 "$FUNCTIONS" --kind rule --known "$KNOWN/rule.txt" --passes "$3" --jobs 2; }
 # Walks over arrays: what the rules of loops ask, and what lies in the arrays after them (bench/lib/native_loop_flow.py).
 loop_flow() { "$PY" bench/native_code_flow.py "$WORK/loop" "$1" "$2" none 1 "$LOOPS" --kind loop --known "$KNOWN/loop.txt" --passes "$3" --jobs 2; }
+# What the integer rules look for: low halves, products by constants, small divisions, pairs of compares, stores on both ways and
+# memory filled by a pointer that moves on (bench/lib/native_int_flow.py).
+int_flow() { "$PY" bench/native_code_flow.py "$WORK/int" "$1" "$2" none 1 "$FUNCTIONS" --kind int --known "$KNOWN/int.txt" --passes "$3" --jobs 2; }
 # The second check is written for Python 3.12, which every Linux host of the gates has.
 runs_code() { [ "$HOST_OS" = linux ] && [ "$HOST_ARCH" = x86_64 ]; }
 
@@ -47,6 +50,7 @@ if runs_code; then
     code_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "machine code differs (passes: ${passes:-none})"
     rule_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the rules' code differs (passes: ${passes:-none})"
     loop_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the loops' code differs (passes: ${passes:-none})"
+    int_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the integers' code differs (passes: ${passes:-none})"
   done
 else
   host_limited 'the machine code is x86_64 Linux code'
@@ -108,6 +112,30 @@ if runs_code; then
     '      offset = offset + sum[1] # index-sum' \
     '      offset = offset - sum[1] # index-sum' \
     -- changes_a_function native_cg loop || fail "the loops' code does not see an index"
+  prove_mutation 'selector: a low half shifted past its end is shifted by what is left of the count' src/compiler/native/amd64/isel.iyi \
+    'parts[1] > 0 && parts[1] < 32 ? half_result(i) : 64 ' \
+    'parts[1] > 0 ? half_result(i) : 64 ' \
+    -- changes_a_function native_cg int || fail "the integers' code does not see it: a low half shifted past its end is shifted by what is left of the count"
+  prove_mutation 'selector: a mask of the low half is left out though the high one is not clear' src/compiler/native/amd64/isel.iyi \
+    '[@half_made.has_key?(i.args[0]) ? a : widen(XOp::Movzx, a, 32)]) # low-word-mask' \
+    '[a]) # low-word-mask' \
+    -- changes_a_function native_cg int || fail "the integers' code does not see it: a mask of the low half is left out though the high one is not clear"
+  prove_mutation 'selector: a product by one less than a power of two is that by one more' src/compiler/native/amd64/isel.iyi \
+    'product = tied(above ? XOp::Add : XOp::Sub, tied_imm(XOp::ShlImm, a, shift.to_i64), a, half) # multiply-beside-power' \
+    'product = tied(XOp::Add, tied_imm(XOp::ShlImm, a, shift.to_i64), a, half) # multiply-beside-power' \
+    -- changes_a_function native_cg int || fail "the integers' code does not see it: a product by one less than a power of two is that by one more"
+  prove_mutation 'selector: a division of 64 bits takes its sides for 32' src/compiler/native/amd64/isel.iyi \
+    '      return false if limit.nil? || limit.as(UInt64) > 4294967295_u64 ' \
+    '      return false if limit.nil? ' \
+    -- changes_a_function native_cg int || fail "the integers' code does not see it: a division of 64 bits takes its sides for 32"
+  prove_mutation 'optimizer: two compares are one of the first' src/compiler/ir/opt/between.iyi \
+    '    return Run.new(b.first, rest < b.more ? rest : b.more)' \
+    '    return Run.new(b.first, rest)' \
+    -- changes_a_function ir_opt int || fail "the integers' code does not see it: two compares are one of the first"
+  prove_mutation 'optimizer: a wide fill goes a turn too far' src/compiler/ir/opt/fills.iyi \
+    'builder.cond_br(builder.icmp(IntPredicate::ULT, following, last), turn, rest)' \
+    'builder.cond_br(builder.icmp(IntPredicate::ULE, following, last), turn, rest)' \
+    -- changes_a_function ir_opt int || fail "the integers' code does not see it: a wide fill goes a turn too far"
 else
   host_limited 'the proofs of the machine code check need Linux x86_64'
 fi

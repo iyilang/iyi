@@ -116,7 +116,7 @@ cd ..
 printf 'scope\nscope, scope in, scope, scopes\n' | diff "$WORK/scoped" - || fail "what a type imports for itself, from source"
 "$PORT" build -o "$WORK/from_source" app/mixed.iyi || fail "the program whose types include modules did not build from source"
 "$WORK/from_source" >"$WORK/mixed"
-printf 'true\nfalse\nworded\nworded [4] true\nlate\nlate late far early kind Int32 early\n' | diff "$WORK/mixed" - || fail "the modules an exported type includes, from source"
+printf 'true\nfalse\nworded\nworded [4] true\nlate\nlate late far early kind Int32 early\ntooled 5 tool\ntooled s tool\n' | diff "$WORK/mixed" - || fail "the modules an exported type includes, from source"
 "$PORT" build -o "$WORK/from_source" app/keeps.iyi || fail "the program whose module keeps traits to itself did not build from source"
 "$WORK/from_source" >"$WORK/keeps"
 printf 'saytag!\nx 7 9 saytag!\n3 7 9 saytag!\ninside\n' | diff "$WORK/keeps" - || fail "the traits a module keeps to itself, from source"
@@ -406,6 +406,9 @@ prove "an artifact's overloads are placed anew" "$SOURCE/semantic/top_level.iyi"
   -- orders_alone
 prove "what an exported type includes stays behind" "$SOURCE/artifact/iyimod.iyi" \
   '        declaration.includes = modules.split("\n") if modules' '        nil' \
+  -- mixes_alone
+prove "what a module itself includes stays behind" "$SOURCE/artifact/declarations.iyi" \
+  '    if @whole && (modules = artifact.held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)]?)' '    if modules = nil.as(String?)' \
   -- mixes_alone
 prove "what a type includes is read back the last one first" "$SOURCE/artifact/declarations.iyi" \
   '    declaration.includes.reverse_each { |name| line("#{inner}include #{name}") }' '    declaration.includes.each { |name| line("#{inner}include #{name}") }' \

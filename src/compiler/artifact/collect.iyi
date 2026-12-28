@@ -67,6 +67,10 @@ pub class ModuleCollector
       carried_functions = carried_functions.sorted { |a, b| a.name <=> b.name }
       types.concat(carried_types(unit, unit.exported_names))
       class_vars = class_vars_of(unit)
+      # What the module itself includes, whose macros and defs a body that travels names.
+      if @held && !(modules = included_modules(unit)).empty?
+        @held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)] = modules.join("\n")
+      end
     end
     Exports.new(functions, types, impls, carried_functions, class_vars)
   end

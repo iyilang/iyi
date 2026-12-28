@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **What a module's file includes for itself is there over its `.iyimod`
+  (self-hosted compiler).** With `module Im; macro shown(x) ...; end` and
+  `include Im` in a file, a def of that file called `shown` of another import
+  where the program was built with `--use-iyimod`, or was refused.
 - **A `defer` reads what a macro wrote from within a block, in the self-hosted
   compiler.** With `macro put(name, value); {{name}} = {{value}}; end`, an `x`
   that `list.each { |e| put x, "s" }` had made a string was read as the number

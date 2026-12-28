@@ -47,6 +47,10 @@ pub class Declarations
     exports.functions.each { |signature| add_function(signature, true) }
     exports.carried_functions.each { |signature| add_function(signature, false) }
     IyiMod.inheritance_order(exports.types).each { |declaration| add_type(declaration, "", declaration.name) }
+    if @whole && (modules = artifact.held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)]?)
+      line("")
+      modules.split("\n").reverse_each { |name| line("include #{name}") }
+    end
     # After the types: an impl needs its target declared.
     exports.impls.each do |record|
       container = IyiMod.mono_body_container(record.trait_name, record.type_name)

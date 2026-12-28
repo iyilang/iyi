@@ -1,6 +1,7 @@
 module app/mixes
 
 import app/afar
+import app/afar::{tooled}
 
 # Exported types that include modules of their file: a body of the module asks for them.
 module Worded
@@ -85,4 +86,25 @@ end
 
 pub def which_told : String
   "#{Later.new.which} #{Kept.new.which} #{FarLast.new.which} #{FarFirst.new.which} #{KindLast.new.which} #{KindFirst.new.which}"
+end
+
+# What the module itself includes: its macro goes before the def of the name another module has.
+module Tools
+  macro tooled(x)
+    "tooled #{ {{x}} }"
+  end
+
+  def tool : String
+    "tool"
+  end
+end
+
+include Tools
+
+pub def tools_told : String
+  "#{tooled(5)} #{tool}"
+end
+
+pub def tools_of(value : T) : String forall T
+  "#{tooled(value)} #{tool}"
 end

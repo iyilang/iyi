@@ -46,10 +46,11 @@ class Place
   # two things is named as each of them in the branch where it is that.
   property cls : Int32
   property disputed : Bool
-  # The struct type it is a field of, one step from the base; nil for another address.
-  getter owner : IrType?
+  # The struct type it is a field of, one step from the base; nil for another address, and where its addresses name two: what a look at
+  # it says of the object beside it.
+  property owner : IrType?
   property loads : Int32
-  # The least alignment an access of it asks for, 0 for the type's own.
+  # The least alignment an access of it asks for.
   property align : Int32
   property slot : Inst?
 
@@ -150,6 +151,7 @@ class Reload
 
   def place(address : Value, type : IrType, access : Inst) : Int32
     align = access.aux.is_a?(MemAux) ? access.aux.as(MemAux).align : 0
+    align = @mod.layout.abi_align(type) if align == 0
     found = split(address)
     base = found[0]
     # Another thread's news may come through a global; a constant address is one, and a thread's own changes with the thread.
@@ -163,7 +165,8 @@ class Reload
     list.each do |k|
       known = @places[k]
       next unless known.offset == found[1] && known.type == type
-      known.align = align if known.align == 0 || (align > 0 && align < known.align) # reload-align
+      known.align = align if align < known.align # reload-align
+      known.owner = nil if known.owner != owner(address, base) # reload-owner
       if known.disputed || known.cls != memory_class(address) # reload-class
         known.cls = 0
         known.disputed = true
@@ -171,14 +174,17 @@ class Reload
       return k
     end
     return -1 if @places.size >= PLACES_MOST
-    owner = nil.as(IrType?)
-    if address.is_a?(Inst) && address.as(Inst).op == Op::Gep && address.as(Inst).args[0] == base
-      source = address.as(Inst).aux.as(GepAux).source_type
-      owner = source if source.struct?
-    end
     list << @places.size
-    @places << Place.new(base, found[1], @mod.layout.store_size(type), type, address, memory_class(address), owner, align)
+    @places << Place.new(base, found[1], @mod.layout.store_size(type), type, address, memory_class(address), owner(address, base), align)
     @places.size - 1
+  end
+
+  # The struct type an address names a field of, when the struct is what the base itself points to: not the next one of a row of them.
+  def owner(address : Value, base : Value) : IrType?
+    return nil unless address.is_a?(Inst) && address.as(Inst).op == Op::Gep && address.as(Inst).args[0] == base
+    gep = address.as(Inst)
+    source = gep.aux.as(GepAux).source_type
+    source.struct? && gep.args.size > 2 && int_value(gep.args[1]) == 0_i64 ? source : nil # reload-row
   end
 
   # Whether two places never share a byte.

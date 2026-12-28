@@ -1653,6 +1653,16 @@ prove_mutation 'RE7: a place is what its first address says' src/compiler/ir/opt
   '      if false # reload-class' \
   -- mutation_check RE7 reload two_things || fail 'RE7 was not caught'
 mutation_result RE7
+prove_mutation 'RE8: a word two kinds of object have says there is the rest of the first' src/compiler/ir/opt/reload.iyi \
+  '      known.owner = nil if known.owner != owner(address, base) # reload-owner' \
+  '      nil # reload-owner' \
+  -- mutation_check RE8 reload beside || fail 'RE8 was not caught'
+mutation_result RE8
+prove_mutation 'RE9: the first of a row of structs says there is a second' src/compiler/ir/opt/reload.iyi \
+  'source.struct? && gep.args.size > 2 && int_value(gep.args[1]) == 0_i64 ? source : nil # reload-row' \
+  'source.struct? ? source : nil # reload-row' \
+  -- mutation_check RE9 reload beside || fail 'RE9 was not caught'
+mutation_result RE9
 prove_mutation 'LB10: a question asked before the copy is taken for its opposite' src/compiler/ir/opt/bounds.iyi \
   'pair[1] ? [pair[0], total.as(Value), never]' \
   '!pair[1] ? [pair[0], total.as(Value), never]' \

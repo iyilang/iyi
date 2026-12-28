@@ -4,7 +4,8 @@ behind stores through another address. What holds an object is one of them for t
 that a turn hands to the next. Between two reads of a field stand calls: of functions of the module that write one object and read
 another, which the inliner takes, and of functions in C that write the object they are given, or the one they were given long before, as
 another task would; and atomic operations. An object may be on the frame, and may be reached through a pointer read from memory; and what is an array or an element's address,
-as a flag says, is read as the one and written as the other. Beside them stand loops of a few turns that their own numbers count. Kind `field` of
+as a flag says, is read as the one and written as the other; and what is an object or a short one at the end of the memory there is,
+as a flag says, is read as the short one where it is that. Beside them stand loops of a few turns that their own numbers count. Kind `field` of
 native_code_flow.py."""
 import native_code_flow as code
 
@@ -12,6 +13,8 @@ CELL = "%Cell"
 FIELDS = [("i32", 0), ("i32", 4), ("i64", 8), ("i64", 16), ("double", 24), ("i8", 32), ("i16", 34), ("i32", 36)]
 HEADER = code.HEADER + f"{CELL} = type {{ {', '.join(kind for kind, _ in FIELDS)} }}\n"
 HEADER += """%"Array(Int32)" = type { i32, i32, ptr }
+%Short = type { i32, i32 }
+declare external ptr @edge()
 declare external void @hold(ptr)
 declare external void @other(i64)
 declare external void @touch(ptr, i64)
@@ -214,6 +217,42 @@ class FieldFunction(code.Function):
         for one in steps:
             one()
 
+    def short(self):
+        """Turns that look at an object or at a short one: behind the short one there is no memory to read."""
+        rng, tag, turns = self.rng, self.asked(), self.own_slot("i32")
+        head, little, large, back, end = (self.label() for _ in range(5))
+        it = self.make(f"select i1 {tag}, ptr {self.make('call ptr () @edge()')}, ptr {rng.choice(self.objects)}")
+        self.emit(f"store i32 0, ptr {turns}, align 4")
+        self.jump(head)
+        self.start(head)
+        first, out = rng.random() < .5, end if rng.random() < .6 else back
+        self.emit(f"br i1 {tag}, label %{little}, label %{large}" if first else f"br i1 {self.make(f'xor i1 {tag}, true')}, label %{large}, label %{little}")
+
+        def small():
+            self.start(little)
+            for _ in range(rng.randint(1, 2)):
+                at = self.make(f"getelementptr inbounds %Short, ptr {it}, i32 0, i32 {rng.randrange(2)}")
+                if rng.random() < .75:
+                    v = self.make(f"sext i32 {self.make(f'load i32, ptr {at}, align 4')} to i64")
+                    self.emit(f"store i64 {self.make(f'add i64 {self.make(f'load i64, ptr {self.sum}, align 8')}, {v}')}, ptr {self.sum}, align 8")
+                else:
+                    self.emit(f"store i32 {rng.randint(0, 9)}, ptr {at}, align 4")
+            self.jump(out)
+
+        def big():
+            self.start(large)
+            for _ in range(rng.randint(1, 4)):
+                (self.take if rng.random() < .8 else self.give)(it)
+            self.jump(back)
+
+        for part in (small, big) if rng.random() < .5 else (big, small):
+            part()
+        self.start(back)
+        now = self.make(f"add nsw i32 {self.make(f'load i32, ptr {turns}, align 4')}, 1")
+        self.emit(f"store i32 {now}, ptr {turns}, align 4")
+        self.emit(f"br i1 {self.make(f'icmp slt i32 {now}, {rng.randint(1, 5)}')}, label %{head}, label %{end}")
+        self.start(end)
+
     def disturb(self):
         """The block written by something that names no field."""
         rng, roll = self.rng, self.rng.random()
@@ -243,6 +282,8 @@ class FieldFunction(code.Function):
             self.atomic()
         elif roll < .81:
             self.guise()
+        elif roll < .825 and depth < 3:
+            self.short()
         elif roll < .9 or depth >= 3:
             self.test(depth)
         elif rng.random() < .4:
@@ -272,7 +313,7 @@ class FieldFunction(code.Function):
         if rng.random() < .12:
             self.emit(f"ret i64 {self.make(f'load i64, ptr {self.sum}, align 8')}")
         else:
-            self.jump(rng.choice(self.ends) if self.ends and rng.random() < .15 else end)
+            self.jump(rng.choice(self.ends) if self.ends and rng.random() < .15 else self.backs[-1] if self.backs and self.backs[-1] and rng.random() < .2 else end)
         if both:
             self.start(no)
             self.steps(depth + 1, 3)
@@ -311,8 +352,13 @@ class FieldFunction(code.Function):
         elif rng.random() < .2:
             self.near = [self.through(rng.choice(self.objects))]
         self.ends.append(end)
+        on = self.label()
+        self.backs.append(on)
         self.steps(depth + 1, 6)
+        self.backs.pop()
         self.ends.pop()
+        self.jump(on)
+        self.start(on)
         if handed:
             self.emit(f"store ptr {self.make(f'select i1 {self.asked()}, ptr {rng.choice(self.objects)}, ptr {rng.choice(self.near)}')}, ptr {at}, align 8")
         self.emit(f"store i32 {self.make(f'add nsw i32 {self.make(f'load i32, ptr {turns}, align 4')}, 1')}, ptr {turns}, align 4")
@@ -348,8 +394,12 @@ class FieldFunction(code.Function):
         old = self.make(f"load i32, ptr {place}, align 1")
         self.emit(f"store i32 {self.make(f'{rng.choice(['add', 'xor'])} i32 {old}, {self.integer(32, 0)}')}, ptr {place}, align 1")
         self.ends.append(end)
+        self.backs.append(None)  # a counter that the body steps over would never end
         if rng.random() < .7:
             self.steps(3, 2)
+        if depth < 2 and rng.random() < .25:
+            self.next(now if n == 32 else "3")
+        self.backs.pop()
         self.ends.pop()
         if rng.random() < .5 and n > 8:
             pair = self.make(f"intrinsic llvm.sadd.with.overflow.i{n}(i{n} {now}, i{n} {by})")
@@ -366,6 +416,23 @@ class FieldFunction(code.Function):
         self.start(end)
         if rng.random() < .5:  # the counter is read behind the loop
             self.emit(f"store i{n} {self.make(f'load i{n}, ptr {i}, align {n // 8}')}, ptr {self.slot(f'i{n}')}, align {n // 8}")
+
+    def next(self, most):
+        """A loop that goes back from two places, inside one whose turns are few."""
+        rng = self.rng
+        k, head, body, on, end = self.own_slot("i32"), self.label(), self.label(), self.label(), self.label()
+        self.emit(f"store i32 0, ptr {k}, align 4")
+        self.jump(head)
+        self.start(head)
+        now = self.make(f"load i32, ptr {k}, align 4")
+        self.emit(f"br i1 {self.make(f'icmp slt i32 {now}, {rng.randint(1, 5)}')}, label %{body}, label %{end}")
+        self.start(body)
+        self.emit(f"store i32 {self.make(f'add nsw i32 {now}, 1')}, ptr {k}, align 4")
+        self.emit(f"br i1 {self.make(f'icmp {rng.choice(ORDERS)} i32 {self.got(self.holder(), rng.choice([0, 1, 7]))}, {most}')}, label %{head}, label %{on}")
+        self.start(on)
+        self.take()
+        self.jump(head)
+        self.start(end)
 
     def fields(self):
         rng = self.rng
@@ -388,7 +455,7 @@ class FieldFunction(code.Function):
         self.emit(f"store i64 {self.make(f'add i64 {self.make(f'load i64, ptr {slot}, align 8')}, {self.make(f'load i64, ptr {self.sum}, align 8')}')}, ptr {slot}, align 8")
 
     def build(self):
-        self.objects, self.near, self.ends, self.places, self.framed = [], [], [], [], False
+        self.objects, self.near, self.ends, self.places, self.backs, self.framed = [], [], [], [], [], False
         super().build()
 
     def statement(self, depth):
@@ -417,13 +484,26 @@ def module(first, last):
     return HEADER + "\n" + "\n".join(parts)
 
 
-OUTSIDE = code.OUTSIDE + [(name, 0) for name in ("hold", "other", "touch")]
+OUTSIDE = code.OUTSIDE + [(name, 0) for name in ("edge", "hold", "other", "touch")]
 for_target = code.for_target
 
 
 def sources():
     made = code.sources()
-    made["helpers"] = made["helpers"].replace("void ABI poke(", """static uint8_t *held;
+    made["helpers"] = made["helpers"].replace("void ABI poke(", """#ifdef __wasm__
+static uint8_t *last_page(void) { return (uint8_t *)(__builtin_wasm_memory_size(0) * 65536 - 65536); }
+#define PAGE 65536
+#else
+#include <sys/mman.h>
+#define PAGE 65536
+static uint8_t *last_page(void) {
+  static uint8_t *at;
+  if (!at) { at = mmap(0, 2 * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0); mprotect(at + PAGE, PAGE, PROT_NONE); }
+  return at;
+}
+#endif
+uint8_t *ABI edge(void) { uint8_t *at = last_page() + PAGE - 8; memcpy(at, "\\7\\0\\0\\0\\5\\0\\0\\0", 8); LEVEL; SPOIL; return at; }
+static uint8_t *held;
 void ABI hold(uint8_t *object) { held = object; LEVEL; SPOIL; }
 void ABI touch(uint8_t *object, int64_t v) { uint32_t word; memcpy(&word, object + (v & 7) * 4, 4); word += (uint32_t)(v >> 3 & 3) + 1; memcpy(object + (v & 7) * 4, &word, 4); LEVEL; SPOIL; }
 void ABI other(int64_t v) { uint32_t word; memcpy(&word, held + (v >> 1 & 7) * 4, 4); word ^= (uint32_t)v | 1; memcpy(held + (v >> 1 & 7) * 4, &word, 4); LEVEL; SPOIL; }

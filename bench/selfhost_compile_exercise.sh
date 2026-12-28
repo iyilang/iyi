@@ -1386,10 +1386,20 @@ passing_blocks_port() {
     refusal_port "$name" "$dir" "$name.iyi" prelude || return 1
   done
 }
+# The compile tool, ended after 300 s: a broken copy that takes one name's place for another's goes where the names' addresses lead
+# it, and on some runs round and round (Windows, CI run 52355558895).
+ending_compile() {
+  "$PY" -c '
+import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[2:], stdin=subprocess.DEVNULL, timeout=int(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(f"iyi-compile-native: bodies: the compiler did not end within {sys.argv[1]} s")' 300 "$ENDING_TOOL" "$@"
+}
 # Whose a local is: what the text says, at both tiers. The shipped compiler refuses some of these forms, dies in others and prints
 # nil in more, so main.txt is written by hand.
 branch_names_port() {
-  local dir="$REPO/bench/fixtures/compile_branch_names"
+  local dir="$REPO/bench/fixtures/compile_branch_names" ENDING_TOOL="$COMPILE" COMPILE=ending_compile
   cp "$dir/main.txt" "$WORK/out_cr_branch_names.txt"
   prelude_port branch_names "$dir" main.iyi && prelude_port branch_names "$dir" main.iyi --release || return 1
   printf '%s\n' "read before assignment to local variable 'x'" > "$WORK/msg_cr_branch_unset.txt"

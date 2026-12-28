@@ -32,6 +32,13 @@
 - **A tuple of a value that was asked for a generic class alone is printed with
   the class's parameters, in the self-hosted compiler.** After `if item.is_a?(Box)`,
   `typeof({item, 1})` said `Tuple(Box, Int32)` for `Tuple(Box(T), Int32)`.
+- **A proc made in a block reads what the block's last turn left, in the
+  self-hosted compiler.** In `last = nil; list.map { |x| was = last; last = x; -> {
+  was } }` the proc kept the type `was` has in the first turn: it answered nil in
+  every turn, and the program could die where the types were text and number.
+- **A block may hand on what its last turn left in a variable, in the self-hosted
+  compiler.** `last = nil; list.map { |item| was = last; last = item; {was, item} }`
+  was refused: "expected block to return Tuple(Nil, Int32)".
 - **A block that only leaves is taken whatever its method wants of a block, in
   the self-hosted compiler.** `[1].reduce(0) { |sum, x| break sum }` was refused
   with "expected block to return Int32, not NoReturn".

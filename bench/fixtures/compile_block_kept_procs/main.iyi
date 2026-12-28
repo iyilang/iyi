@@ -1,0 +1,90 @@
+# A closure made in a block that is typed ahead of its call, for the def's free output (`& : T -> U`), reads a variable the block
+# leaves with another type: it is typed again with the types the variable has where the block is yielded to. One closure in a def:
+# a second makes the def settle in passes, which type each again.
+module main
+
+def keep(&block : -> String) : Proc(String)
+  block
+end
+
+def with_all(xs : Array(Int32), & : Int32 -> U) : Array(U) forall U
+  out = [] of U
+  xs.each { |x| out << yield x }
+  out
+end
+
+# What the last turn left: nil in the first, a number from there on.
+def kept(xs : Array(Int32)) : Nil
+  last = nil
+  procs = xs.map do |x|
+    was = last
+    last = x
+    -> { was.inspect }
+  end
+  puts procs.map(&.call).inspect
+end
+
+# A reference before, a number after, and the other way round.
+def text_first(xs : Array(Int32)) : Nil
+  last = "a"
+  puts xs.map { |x| was = last; last = x; -> { was.inspect } }.map(&.call).inspect
+end
+
+def number_first(xs : Array(Int32)) : Nil
+  last = 0
+  puts xs.map { |x| was = last; last = x == 2 ? "two" : x; -> { was.inspect } }.map(&.call).inspect
+end
+
+def on_the_spot(xs : Array(Int32)) : Nil
+  last = nil
+  puts xs.map { |x| was = last; last = x; read = -> { was.inspect }; read.call }.inspect
+end
+
+# A kept block, a closure in a closure, a block in the block, and a def of our own.
+def by_a_block(xs : Array(Int32)) : Nil
+  last = nil
+  puts with_all(xs) { |x| was = last; last = x; keep { was.inspect } }.map(&.call).inspect
+end
+
+def closure_in_closure(xs : Array(Int32)) : Nil
+  last = nil
+  puts with_all(xs) { |x| was = last; last = x; -> { inner = -> { was.inspect }; inner.call } }.map(&.call).inspect
+end
+
+def block_in_block(xs : Array(Int32)) : Nil
+  last = nil
+  puts xs.map { |x| [1, 2].map { |y| was = last; last = x * y; -> { was.inspect } } }.map { |row| row.map(&.call) }.inspect
+end
+
+# The variable itself, which the proc shares with the block.
+def shared(xs : Array(Int32)) : Nil
+  last = nil
+  puts xs.map { |x| last = x; -> { last.inspect } }.map(&.call).inspect
+end
+
+def summed(xs : Array(Int32)) : Nil
+  part = 0
+  puts xs.reduce(0) { |all, x| was = part; part = x.to_f; add = -> { was.inspect.size }; all + add.call }
+end
+
+def in_tasks(xs : Array(Int32)) : Nil
+  last = nil
+  group do |g|
+    tasks = xs.map { |x| was = last; last = x; g.spawn { was.inspect } }
+    puts tasks.map(&.value).inspect
+  end
+end
+
+xs = [1, 2, 3]
+kept(xs)
+text_first(xs)
+number_first(xs)
+on_the_spot(xs)
+by_a_block(xs)
+closure_in_closure(xs)
+block_in_block(xs)
+shared(xs)
+summed(xs)
+in_tasks(xs)
+top = nil
+puts xs.map { |x| was = top; top = x; -> { was.inspect } }.map(&.call).inspect

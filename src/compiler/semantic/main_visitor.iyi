@@ -11977,10 +11977,13 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Whether what is typed now can be typed again with wider locals: in a loop, a yielded block (its entry is what it
-  # leaves, visit(Yield)) or a statement list that settles.
+  # leaves, visit(Yield)), a block typed ahead of its call (type_block_before_body) or a statement list that settles.
   def typed_in_passes? : Bool
-    @settle_depth > 0 || @loop_hint_depth > 0
+    @settle_depth > 0 || @loop_hint_depth > 0 || @blocks_ahead > 0
   end
+
+  # How many blocks are being typed ahead of their call.
+  property blocks_ahead : Int32 = 0
 
   # Whether the body of a proc literal or a captured block would be typed now as it was: with the same types of the locals
   # it names. Its reads count for this pass then.
@@ -14635,16 +14638,13 @@ pub class MainVisitor < TypeNodeHost
     saved_untyped_locals = @untyped_locals
     saved_while_break_vars = @while_break_vars
     saved_while_next_vars = @while_next_vars
-    @vars = block_vars
     @current_type = writer_type
     enter_file_scope(blk)
     @break_types = @block_breaks[blk]?
-    @next_types = [] of Type?
     @jump_block = blk
     # Scratch typing must not join a next or break into the real call, nor a `next` into the block around this one.
     @jump_block_exits = nil
     saved_next_states = @block_next_states
-    @block_next_states = [] of LocalTable
     @jump_whiles = [] of While
     @type_filters = nil
     @needs_type_filters = 0
@@ -14655,14 +14655,6 @@ pub class MainVisitor < TypeNodeHost
     @rebind_frames = [] of RebindFrame
     @handler_inside_ensure = false
     @handler_inside_defer = false
-    @var_unions = LocalTable.new
-    @var_unions.scratch = true
-    @nil_candidates = Set(String).new
-    @nil_resets = Set(String).new
-    @var_declared = Hash(String, DeclaredLocal).new
-    @var_owners = Hash(String, LocalStorage).new
-    # A block a narrowed-out branch writes reads that branch's narrowed-out and untyped locals as no type, as hosted.
-    @untyped_locals = @dead_depth > 0 ? saved_untyped_locals.dup : Hash(String, String).new
     @while_break_vars = [] of Array(LocalTable)
     @while_next_vars = [] of Array(LocalTable)
     saved_init_found_self = @init_found_self
@@ -14671,7 +14663,46 @@ pub class MainVisitor < TypeNodeHost
     @init_used_ivars = nil
     @init_block_depth = @init_block_depth + 1
     closured_params(blk, blk.args)
-    accept_settled_body(blk.body)
+    # A closure in it is typed again where the block is yielded to, with the types its variables have there.
+    @blocks_ahead += 1
+    reads_mark = ClosuredHints.active.read_log.size
+    breaks_mark = (breaks = @break_types) ? breaks.size : 0
+    returns_mark = (returned = @return_types) ? returned.size : 0
+    refused = @refusals.size
+    # A variable around the block that the block leaves with another type has it where the block begins, as at a yield
+    # (type_yielded_block): `last = nil; list.map { |z| was = last; last = z; {was, z} }` answers `{Int32 | Nil, Int32}`.
+    entry = block_vars
+    growth = NestGrowth.new
+    passes = 0
+    while true
+      @vars = entry.dup
+      @next_types = [] of Type?
+      @block_next_states = [] of LocalTable
+      @var_unions = LocalTable.new
+      @var_unions.scratch = true
+      @nil_candidates = Set(String).new
+      @nil_resets = Set(String).new
+      @var_declared = Hash(String, DeclaredLocal).new
+      @var_owners = Hash(String, LocalStorage).new
+      # A block a narrowed-out branch writes reads that branch's narrowed-out and untyped locals as no type, as hosted.
+      @untyped_locals = @dead_depth > 0 ? saved_untyped_locals.dup : Hash(String, String).new
+      accept_settled_body(blk.body)
+      break if @refusals.size > refused || passes > saved_vars.size * 4 + 4
+      wider = widened_block_entry(blk, block_vars, entry, passes < SHRINKING_PASSES)
+      break if wider.nil?
+      wider.each do |name, now|
+        was = entry[name]?
+        growth.note(name, was, now) unless was.nil? || now.object_id == was.object_id
+      end
+      # Its yields say what grows without end.
+      break if growth.endless
+      entry = wider
+      passes += 1
+      ClosuredHints.active.truncate_log(reads_mark)
+      truncate_exits(0, breaks_mark)
+      truncate_returns(returns_mark)
+    end
+    @blocks_ahead -= 1
     @init_block_depth = @init_block_depth - 1
     @init_found_self = saved_init_found_self
     @init_used_ivars = saved_init_used_ivars
@@ -14707,6 +14738,26 @@ pub class MainVisitor < TypeNodeHost
       @scratch_block_types[key] = known
     end
     answered
+  end
+
+  # What *blk* begins with when the pass just typed left a variable around it with a type *entry* does not hold: *before*, the
+  # types it came with, or in a late pass (*anew* is false) *entry*, each joined with what the pass left. Nil when none did.
+  private def widened_block_entry(blk : Block, before : LocalTable, entry : LocalTable, anew : Bool) : LocalTable?
+    wider : LocalTable? = nil
+    entry.each do |name, held|
+      if @block_next_states.empty?
+        after = @vars[name]?
+        next if after.nil? || after.object_id == held.object_id
+      end
+      next if blk.declares?(name)
+      from = anew ? before[name]? || held : held
+      bound = block_entry_bound(name, from)
+      next if bound == held
+      table = wider || entry.dup
+      table[name] = bound
+      wider = table
+    end
+    wider
   end
 
   # What type_block_before_body reads: see scratch_block_types.
@@ -18988,6 +19039,7 @@ pub class MainVisitor < TypeNodeHost
     inner.settle_depth = @settle_depth
     # A closure in the closure is typed again with it (typed_in_passes?).
     inner.loop_hint_depth = @loop_hint_depth
+    inner.blocks_ahead = @blocks_ahead
     inner.call_frame = @call_frame
     inner.inert_depth = @inert_depth
     inner.refusal_stream = @refusal_stream

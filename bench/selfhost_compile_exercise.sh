@@ -1245,6 +1245,14 @@ class_object_facts_port() {
 block_leaves_port() {
   prelude_port block_leaves "$REPO/bench/fixtures/compile_block_leaves" main.iyi
 }
+# A block hands on what its last turn left in a variable around it.
+block_last_turn_port() {
+  prelude_port block_last_turn "$REPO/bench/fixtures/compile_block_last_turn" main.iyi
+}
+# A closure made in a block that is typed ahead of its call reads what the block's last turn left.
+block_kept_procs_port() {
+  prelude_port block_kept_procs "$REPO/bench/fixtures/compile_block_kept_procs" main.iyi
+}
 # The values of a generic class's fields, with no `initialize`, name what their own file imports.
 generic_field_values_port() {
   prelude_port generic_field_values "$REPO/bench/fixtures/compile_generic_field_values" main.iyi
@@ -3897,6 +3905,20 @@ if prelude_shipped macro_tuple_types "$REPO/bench/fixtures/compile_macro_tuple_t
   echo "  compile_macro_tuple_types: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_tuple_types.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_tuple_types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_last_turn "$REPO/bench/fixtures/compile_block_last_turn" main.iyi && block_last_turn_port; then
+  echo "  compile_block_last_turn: identical stdout ($(grep -c "" "$WORK/out_cr_block_last_turn.txt") lines)"
+else
+  echo "  FAIL: compile_block_last_turn diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_kept_procs "$REPO/bench/fixtures/compile_block_kept_procs" main.iyi && block_kept_procs_port; then
+  echo "  compile_block_kept_procs: identical stdout ($(grep -c "" "$WORK/out_cr_block_kept_procs.txt") lines)"
+else
+  echo "  FAIL: compile_block_kept_procs diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8158,6 +8180,22 @@ mutate_compiler_source "a block that only leaves answers nothing its def takes" 
   'expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)' \
   'expected.is_a?(VoidType) || block_type.subtype_of?(expected)' \
   -- check_port_fn block_leaves_port
+mutate_compiler_source "a closure in a block typed ahead of its call keeps the types it had there" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @settle_depth > 0 || @loop_hint_depth > 0 || @blocks_ahead > 0' \
+  '    @settle_depth > 0 || @loop_hint_depth > 0' \
+  -- check_port_fn block_kept_procs_port
+mutate_compiler_source "a block is typed for its answer with the variables its first turn finds" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      break if @refusals.size > refused || passes > saved_vars.size * 4 + 4' '      break' \
+  -- check_port_fn block_last_turn_port
+mutate_compiler_source "what a next leaves in a variable is not there in the block's next turn" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if @block_next_states.empty?
+        after = @vars[name]?' \
+  '      if true
+        after = @vars[name]?' \
+  -- check_port_fn block_last_turn_port
 mutate_compiler_source "a macro goes over no tuple's type" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '      unless type.sized' \

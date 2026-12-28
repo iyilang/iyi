@@ -871,6 +871,9 @@ pub class Compiler
       message = lowered.message
       # A refusal told at its place is hosted's own; any other names the function it was met in.
       unless lower_context.empty? || ErrorSites.of(message)
+        if own_fault?(message) && @config.tell_errors && (statement = lower_context[0].statement)
+          tell(typed, [ErrorSites.at(statement, own_fault(message))])
+        end
         if ctx = lower_context[0].context
           message = message + "\n  in #{ctx.fun.name}"
         end
@@ -1029,6 +1032,17 @@ pub class Compiler
     typed.spawns = SpawnNotes.settle(typed.visitor, typed.root, typed.top_facts, @config.explain_spawn, own, std, @config.quiet_paths.map { |path| File.expand_path(path) }, @loader.mod_table)
   end
 
+  # Whether *message* is what a check of the compiler's own says of the compiler, in words that mean nothing to its user.
+  private def own_fault?(message : String) : Bool
+    message.starts_with?("BUG: ") || message.starts_with?("lower: ") || message.starts_with?("the IR verifier refused ")
+  end
+
+  # What its user is told of it.
+  private def own_fault(message : String) : String
+    said = message.sub("BUG: ", "").sub("lower: ", "")
+    "the compiler cannot build this as it is written, by a fault of its own and not of the program. Written another way, with its parts as statements of their own or the types of its variables spelled out, it may build. Please report it with this program at https://github.com/iyilang/iyi/issues: #{said}"
+  end
+
   # Writes the refusal as hosted does, while the typed program that names its types is alive: *messages*, one per
   # definition that does not type.
   def tell(typed : TypedProgram?, messages : Array(String)) : Nil
@@ -1036,6 +1050,12 @@ pub class Compiler
     frames = [] of ErrorFrame
     report = typed ? ErrorReport.new(typed.visitor, typed.prog, typed.root, @config.error_trace) : nil
     messages.each do |message|
+      if own_fault?(message)
+        site = ErrorSites.of(message)
+        node = site ? site.about : nil
+        message = own_fault(message)
+        ErrorSites.at(node, message) if node
+      end
       if ErrorTelling.noted?(message)
         frame = ErrorFrame.new(ErrorTelling.sentence, ErrorTelling.place, ErrorTelling.size)
         frame.plain = ErrorTelling.plain?
@@ -1063,7 +1083,7 @@ pub class Compiler
 
   def tell_plain(message : String) : Nil
     return nil unless @config.tell_errors
-    frame = ErrorFrame.new(message, nil)
+    frame = ErrorFrame.new(own_fault?(message) ? own_fault(message) : message, nil)
     frame.plain = true
     write_frames([frame])
   end

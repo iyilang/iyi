@@ -1,0 +1,15 @@
+@[Unsafe("what the compiler's own code is made of, asked of the wrong type")]
+
+struct Int32
+  @[Primitive(:pointer_get)]
+  def fetched : Int32
+  end
+end
+
+def fetch(place : Int32) : Int32
+  held = place
+  held.fetched
+end
+
+puts 1
+puts fetch(2)

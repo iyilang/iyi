@@ -1,0 +1,85 @@
+# A class method that asks a macro about its class, called on the class object of a hierarchy: `typeof` of a value of it, the
+# class of a value, a parameter. And how a macro names an array, a tuple or a proc of a union with a class that has an heir.
+module main
+
+class Tool
+  @weight : Int32 = 3
+  @@made : Int32 = 0
+
+  def self.told : String
+    {{ @type.name.stringify + " < " + @type.superclass.stringify + ", " + @type.instance_vars.size.stringify + " " + @type.class?.stringify }}
+  end
+
+  def self.above : String
+    {{ @type.ancestors.map { |held| held.name.stringify }.join(" ") }}
+  end
+
+  def self.made : Tool
+    new
+  end
+
+  def asked : String
+    self.class.told
+  end
+end
+
+class Saw < Tool
+  @teeth : Int32 = 40
+end
+
+class Rack(T)
+  def initialize(@held : T)
+  end
+
+  def told : String
+    {{ @type.name.stringify + " " + T.stringify + " " + @type.instance_vars.first.type.stringify + " " + @type.type_vars.stringify }}
+  end
+end
+
+def named(value : T) : String forall T
+  {{ T.name.stringify }}
+end
+
+def ask(kind : Tool.class) : String
+  kind.told
+end
+
+def show(tool : Tool) : Nil
+  kind = typeof(tool)
+  puts kind.told, kind.above, kind
+  puts tool.class.told, ask(tool.class), ask(Tool), tool.asked, kind.made.asked
+end
+
+show(Program.args.empty? ? Saw.new : Tool.new)
+show(Program.args.empty? ? Tool.new : Saw.new)
+
+mixed = Program.args.empty? ? Saw.new : 1
+wide = Program.args.empty? ? Tool.new : Saw.new
+some = Program.args.empty? ? wide : 1
+puts named([some]), named({some, 1}), named([[some]]), named(-> { some }), named([wide]), named([mixed])
+puts Rack.new([some]).told, Rack.new(wide).told
+
+# A class method of two overloads, one written again below by a def that asks for `@type`, called for a union of arguments.
+class Book
+  def self.add(page : Int32) : String
+    "book"
+  end
+
+  def self.add(page) : String
+    "any"
+  end
+end
+
+class Atlas < Book
+  def self.add(page : Int32) : String
+    "atlas " + {{ @type.name.stringify }}
+  end
+end
+
+class Map < Atlas
+end
+
+page = Program.args.empty? ? 1 : "s"
+book : Book = Map.new
+book = Atlas.new if Program.args.size > 5
+puts book.class.add(page)

@@ -1,0 +1,7 @@
+def first(from : Int32)
+  -> { FOUND.size }
+  from
+end
+
+FOUND = {"k" => first(1)}
+puts FOUND

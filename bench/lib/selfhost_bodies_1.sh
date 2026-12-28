@@ -29,6 +29,7 @@ set -o pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$REPO/bench/lib/selfhost_bodies.sh" || exit 1
+. "$REPO/bench/lib/work_bound.sh" || exit 1
 
 
 echo
@@ -660,9 +661,10 @@ dead_untyped_no_retype_at_expected() {
   mutation_with_line "$MAIN_VISITOR" "$rule" "$off" dead_untyped_literals_at_expected "$@"
 }
 
-# nested_blocks_bounded_at_expected FIXTURE SECONDS: the port compiles FIXTURE (blocks nested deep that each widen a
-# captured variable) in under SECONDS: a block typed again with the entry it learned costs the depth, typed again at every
-# level it costs two to the power of the depth.
+# nested_blocks_bounded_at_expected FIXTURE: the port compiles FIXTURE (blocks nested deep that each widen a captured
+# variable) for at most four times the work of a program of one line, the prelude's compile being most of both: a block
+# typed again with the entry it learned costs the depth, typed again at every level it costs two to the power of the depth.
+# In seconds the bound told machines apart, not compilers: one copy took 16 s on an M2 Pro against a bound of 15.
 nested_blocks_bounded_at_expected() {
   local target=()
   case "$HOST_ID" in
@@ -674,15 +676,18 @@ nested_blocks_bounded_at_expected() {
     echo "  INVALID MUTANT: compiler signature failed" >&9
     return 2
   fi
-  local fixture="$REPO/bench/fixtures/$1.iyi" started=$SECONDS elapsed
-  rm -f "$WORK/nested_blocks_port$EXE"
-  if ! "$WORK/nested_blocks_compiler$EXE" "$(native_path "$fixture")" -o "$WORK_NATIVE/nested_blocks_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"} > "$WORK/nested_blocks.port.err" 2>&1; then
-    echo "decisive: the port refused $1: $(grep -m1 -E 'Error|BUG|panic|refused|undefined' "$WORK/nested_blocks.port.err")"
+  local compiler="$WORK/nested_blocks_compiler$EXE" cost rc=0
+  local options=(-o "$WORK_NATIVE/nested_blocks_port$EXE" --pipeline typed --prelude ${target[@]+"${target[@]}"})
+  echo 'puts 1' > "$WORK/nested_blocks_line.iyi"
+  cost="$(work_cost 2 "$compiler" "$WORK_NATIVE/nested_blocks_line.iyi" "${options[@]}")" || return 2
+  work_bounded 4 "$cost" "$WORK/nested_blocks" "$compiler" "$REPO_NATIVE/bench/fixtures/$1.iyi" "${options[@]}" || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    echo "decisive: the port did more than 4 times the work of a one-line program to compile $1"
     return 1
   fi
-  elapsed=$((SECONDS - started))
-  if [ "$elapsed" -ge "$2" ]; then
-    echo "decisive: the port took $elapsed s to compile $1, over the $2 s bound"
+  [ "$rc" -eq 0 ] || return 2
+  if [ "$(cat "$WORK/nested_blocks.status")" != 0 ]; then
+    echo "decisive: the port refused $1: $(cat "$WORK/nested_blocks.out" "$WORK/nested_blocks.err" | grep -m1 -E 'Error|BUG|panic|refused|undefined')"
     return 1
   fi
 }
@@ -1085,8 +1090,8 @@ body_prove prove_mutation "a block that leaves a captured variable with another 
   "          revisit = false" -- dead_untyped_literals_at_expected bodies_block_entry_branch || status=1
 # Nested blocks that each widen a captured variable are typed in time that grows with the depth (bodies_block_entry_nested):
 # a block remembers the entry it learned within the typing of the outermost block it is written in.
-if nested_blocks_bounded_at_expected bodies_block_entry_nested 10; then
-  echo "  bodies_block_entry_nested compiles in the bound"
+if nested_blocks_bounded_at_expected bodies_block_entry_nested; then
+  echo "  bodies_block_entry_nested compiles for $WORK_TIMES times a one-line program"
 else
   echo "  FAIL: bodies_block_entry_nested does not compile in the bound"
   status=1
@@ -1094,8 +1099,8 @@ fi
 # A block a loop yields to is typed again only when what it left a captured variable is wider than what it started with
 # (bodies_block_nested_maps): typed again whatever it left, each level of nested `map`s doubled the typing of the levels
 # inside it, 2^14 times for these fourteen.
-if nested_blocks_bounded_at_expected bodies_block_nested_maps 15; then
-  echo "  bodies_block_nested_maps compiles in the bound"
+if nested_blocks_bounded_at_expected bodies_block_nested_maps; then
+  echo "  bodies_block_nested_maps compiles for $WORK_TIMES times a one-line program"
 else
   echo "  FAIL: bodies_block_nested_maps does not compile in the bound"
   status=1
@@ -1103,27 +1108,27 @@ fi
 # A def that yields from a loop and binds no free output (bodies_block_nested_rep) has no scratch typing of its block: the
 # bound holds by the revisit condition alone, which the proof below removes. (The nested maps above stay linear by the
 # scratch typing, so they no longer guard this condition.)
-if nested_blocks_bounded_at_expected bodies_block_nested_rep 15; then
-  echo "  bodies_block_nested_rep compiles in the bound"
+if nested_blocks_bounded_at_expected bodies_block_nested_rep; then
+  echo "  bodies_block_nested_rep compiles for $WORK_TIMES times a one-line program"
 else
   echo "  FAIL: bodies_block_nested_rep does not compile in the bound"
   status=1
 fi
 body_prove prove_mutation "a block in a loop-yielding def is typed again whatever it left a captured variable" "$MAIN_VISITOR" \
   $'    revisit = false\n    if ctx = callee_context_vars' \
-  $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- nested_blocks_bounded_at_expected bodies_block_nested_rep 15 || status=1
+  $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- nested_blocks_bounded_at_expected bodies_block_nested_rep || status=1
 # A call whose def binds its free output from the block (`map`) types the block before the body and again at the yield, and
 # a block written inside it was reached by both (bodies_block_nested_maps_scratch): the typing before the body is kept for
 # the outermost call, so each level costs the depth, not twice the levels inside it.
-if nested_blocks_bounded_at_expected bodies_block_nested_maps_scratch 15; then
-  echo "  bodies_block_nested_maps_scratch compiles in the bound"
+if nested_blocks_bounded_at_expected bodies_block_nested_maps_scratch; then
+  echo "  bodies_block_nested_maps_scratch compiles for $WORK_TIMES times a one-line program"
 else
   echo "  FAIL: bodies_block_nested_maps_scratch does not compile in the bound"
   status=1
 fi
 body_prove prove_mutation "a block typed before its call's body is typed again at every call that reaches it" "$MAIN_VISITOR" \
   $'    if @call_depth > 1 && @dead_depth == 0 &&' \
-  $'    if false && @call_depth > 1 && @dead_depth == 0 &&' -- nested_blocks_bounded_at_expected bodies_block_nested_maps_scratch 15 || status=1
+  $'    if false && @call_depth > 1 && @dead_depth == 0 &&' -- nested_blocks_bounded_at_expected bodies_block_nested_maps_scratch || status=1
 if block_local_init_at_expected; then
   echo "  bodies_block_local_init: a variable first assigned in a block gets no nil before its assignment, as hosted's"
 else
@@ -1135,7 +1140,7 @@ body_prove prove_mutation "a block in a loop-yielding def is typed again, and it
   $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- block_local_init_at_expected || status=1
 body_prove prove_mutation "a block typed again starts from no entry it learned" "$MAIN_VISITOR" \
   "    close_loop_hint(blk.object_id, entry_now)" \
-  "    @loop_hint_depth -= 1" -- nested_blocks_bounded_at_expected bodies_block_entry_nested 10 || status=1
+  "    @loop_hint_depth -= 1" -- nested_blocks_bounded_at_expected bodies_block_entry_nested || status=1
 body_prove prove_mutation "a narrowed-out block with a free output and no type cannot infer its return type" "$MAIN_VISITOR" \
   $'      if @dead_depth > 0 || leaf_call_below?(blk.body)\n        refuse_untyped_block(anchor)' \
   $'      if false\n        refuse_untyped_block(anchor)' -- dead_refusal_at_expected || status=1

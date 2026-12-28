@@ -618,7 +618,7 @@ class Source
   @step : Int32 = 1
 
   def move : Bool
-    @base = 1_i64.moved(@step)
+    @base = {@base, @base}[2]
     true
   end
 
@@ -644,7 +644,7 @@ class Reader
   end
 
   def opened(at : Int64, by : Int32) : Int32
-    late = at.moved(by)
+    late = {at, by}[2]
     n = 0
     while n < 3
       n += @source.one

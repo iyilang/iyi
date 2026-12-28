@@ -454,6 +454,17 @@ pub class UnsettledConst
   end
 end
 
+# The written defs, by object id, that expand without end at a call with a block (MainVisitor#type_method_body), and the call
+# that showed it first. Hosted ends the compile there. Here a pass that is made again goes on, and would type every call beside
+# that one 16 bodies deep, each as often as it is settled: such a def is not typed inside itself again.
+pub class EndlessBlocks
+  getter defs : Set(UInt64) = Set(UInt64).new
+  property site : ASTNode? = nil
+
+  def initialize
+  end
+end
+
 # What a def's body started from, for typing it once more (MainVisitor#restart_body).
 pub class BodyStart
   getter vars : LocalTable
@@ -1587,8 +1598,10 @@ pub class PendingCleanupCheck
   getter message : String
   getter definition : Def?
   getter scope : Type?
+  # A cast, judged once the program is typed (MainVisitor#refuse_pending_casts).
+  getter late : Bool
 
-  def initialize(@node : ASTNode, @message : String, @definition : Def?, @scope : Type?)
+  def initialize(@node : ASTNode, @message : String, @definition : Def?, @scope : Type?, @late : Bool = false)
   end
 end
 
@@ -1767,7 +1780,8 @@ pub class MainVisitor < TypeNodeHost
   # nothing (-1 while it has not): what it meets from there on is surfaced when the body ends.
   @flow_dead_mark : Int32 = -1
   # Raised by visit(If) when nothing after it can run: the typing narrowed the variable of one branch away, and the
-  # other ends the flow. The list the `if` stands in types the rest of its statements as an unreachable branch.
+  # other ends the flow; and by visit(While), whose condition left its variable none. The list either stands in types the
+  # rest of its statements as an unreachable branch.
   property flow_dead : Bool = false
   # Whether the statement list typed last ended that way (ended_dead?).
   property list_ended_dead : Bool = false
@@ -1777,6 +1791,8 @@ pub class MainVisitor < TypeNodeHost
   # The impossible casts live code has met, by node (refuse_pending_casts).
   property pending_casts : Hash(UInt64, Cast)
   property pending_cast_typeof : Hash(UInt64, Bool)
+  # The def each of them in a closure stands in: a pass that was thrown away leaves its cast behind.
+  property pending_cast_defs : Hash(UInt64, Def)
   property inert_ledger : InertLedger
   # Set while a definition-site probe (definition_typing.iyi) is typed: a top-level statement the top-level pass
   # never saw, so a macro its call names is one hosted's main pass meets unexpanded (expand_macro).
@@ -1954,6 +1970,9 @@ pub class MainVisitor < TypeNodeHost
   # block that it yields to, less those whose yield is typing the block just now. More than 15 is hosted's "recursive
   # block expansion". Shared with a fun body's visitor.
   property block_nests : Hash(UInt64, Int32)
+  # What was found to expand without end, in code that runs and in code that may not (unsettled_code?).
+  property endless_blocks : EndlessBlocks
+  property endless_blocks_aside : EndlessBlocks
   # Hosted Program#splat_expansions: for each written def with a splat (by object id), the type of the last argument of
   # each of its calls being typed, innermost last. Shared with a fun body's visitor.
   property splat_expansions : Hash(UInt64, Array(Type))
@@ -2301,10 +2320,13 @@ pub class MainVisitor < TypeNodeHost
     @typing_stack = outer ? outer.typing_stack : [] of String
     @typing_keys = outer ? outer.typing_keys : Hash(String, Int32).new
     @block_nests = outer ? outer.block_nests : Hash(UInt64, Int32).new
+    @endless_blocks = outer ? outer.endless_blocks : EndlessBlocks.new
+    @endless_blocks_aside = outer ? outer.endless_blocks_aside : EndlessBlocks.new
     @splat_expansions = outer ? outer.splat_expansions : Hash(UInt64, Array(Type)).new
     @inert_ledger = outer ? outer.inert_ledger : InertLedger.new
     @pending_casts = outer ? outer.pending_casts : Hash(UInt64, Cast).new
     @pending_cast_typeof = outer ? outer.pending_cast_typeof : Hash(UInt64, Bool).new
+    @pending_cast_defs = outer ? outer.pending_cast_defs : Hash(UInt64, Def).new
     @refusals = outer ? outer.refusals : [] of Refusal
     @typed_instances = outer ? outer.typed_instances : [] of TypedInstance
     @super_lookups = outer ? outer.super_lookups : NodeMap(Type).new
@@ -2430,7 +2452,7 @@ pub class MainVisitor < TypeNodeHost
     if t = @node_types[node]?
       t
     else
-      raise("BUG: node has no type: #{node.to_s}\n  written at #{node.location}")
+      raise(ErrorSites.at(node, "BUG: node has no type: #{node.to_s}\n  written at #{node.location}"))
     end
   end
 
@@ -2453,7 +2475,7 @@ pub class MainVisitor < TypeNodeHost
         raise(reason)
       end
       return nil if leaf_call_below?(node)
-      raise("BUG: node has no type: #{node.to_s}\n  written at #{node.location}")
+      raise(ErrorSites.at(node, "BUG: node has no type: #{node.to_s}\n  written at #{node.location}"))
     end
     nil
   end
@@ -3602,12 +3624,12 @@ pub class MainVisitor < TypeNodeHost
 
   # A refusal the hosted cleanup makes (cleanup_transformer.cr): a dead branch it never walks is not checked; an
   # inert instantiation, with the procs written in it, is checked when live code reaches it (InertLedger).
-  def cleanup_refuse(node : ASTNode, message : String) : Nil
+  def cleanup_refuse(node : ASTNode, message : String, late : Bool = false) : Nil
     return if @inert_depth > 0
     if cd = typing_def
       if @inert_ledger.inert.includes?(cd.object_id)
         pending = @inert_ledger.pending[cd.object_id]? || [] of PendingCleanupCheck
-        pending << PendingCleanupCheck.new(node, message, cd, @scope)
+        pending << PendingCleanupCheck.new(node, message, cd, @scope, late)
         @inert_ledger.pending[cd.object_id] = pending
         return
       end
@@ -3673,6 +3695,13 @@ pub class MainVisitor < TypeNodeHost
     return unless ledger.inert.delete(definition.object_id)
     if checks = ledger.pending.delete(definition.object_id)
       checks.each do |check|
+        if check.late && (cast = check.node).is_a?(Cast)
+          @pending_casts[cast.object_id] = cast
+          if home = check.definition
+            @pending_cast_defs[cast.object_id] = home
+          end
+          next
+        end
         saved_def = @current_def
         saved_scope = @scope
         @current_def = check.definition
@@ -5406,7 +5435,13 @@ pub class MainVisitor < TypeNodeHost
             end
             inner.initializer_type_vars = names
           end
+          # A generic's value is typed where its instance is made, with the names of the file it is written in.
+          saved_imports = @program.current_imports
+          saved_import_defs = @program.current_import_defs
+          enter_file_scope(value)
           value.accept(inner)
+          @program.current_imports = saved_imports
+          @program.current_import_defs = saved_import_defs
           keep_locals(value, inner)
         end
         ivar = if type.is_a?(GenericClassInstanceType)
@@ -6603,6 +6638,10 @@ pub class MainVisitor < TypeNodeHost
     meta = bound.is_a?(VirtualMetaclassType) ? bound.as(VirtualMetaclassType).metaclass.as(Type) : type_node_metaclass(bound)
     if meta
       set_type(node, meta.devirtualize)
+    elsif bound.is_a?(TypeParameterType)
+      # The `T` of `Box(T)`, the superclass of a generic class: `x.is_a?(Box)` calls Box's defs for that one too, which no
+      # object is of (TypeIndirection.add_generic_class_including_types).
+      set_type(node, bound.as(TypeParameterType).metaclass)
     elsif strict
       return refuse(node, "expected a type with a metaclass, not #{bound.to_s}")
     else
@@ -6742,7 +6781,9 @@ pub class MainVisitor < TypeNodeHost
           return false
         end
         assigned = @program.const_targets[c.initializer_id]?
-        return refuse(node, ErrorSites.at_place((assigned || node).location, "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"))
+        message = "can't infer type of constant #{c.to_s} (maybe the constant refers to itself?)"
+        message += "\n\nA method its value calls reads it before its type is known: write what that method answers, `def name : Type`" unless @speculation.recursive_frames.empty?
+        return refuse(node, ErrorSites.at_place((assigned || node).location, message))
       else
         # Hosted main_visitor.cr:205-214 types the initializer in its owner's
         # lexical scope with fresh locals, not in the scope of the reader.
@@ -7541,6 +7582,8 @@ pub class MainVisitor < TypeNodeHost
     inner.call_frame = nil
     inner.typing_keys = Hash(String, Int32).new
     inner.block_nests = Hash(UInt64, Int32).new
+    inner.endless_blocks = EndlessBlocks.new
+    inner.endless_blocks_aside = EndlessBlocks.new
     inner.splat_expansions = Hash(UInt64, Array(Type)).new
     inner.inert_depth = 0
     inner.fun_inline_file = nil
@@ -9050,7 +9093,10 @@ pub class MainVisitor < TypeNodeHost
         @unreachable = body_unreachable
         return false
       end
+      @narrowed_out = false
       filter_vars(TypeFilters.invert(cond_type_filters))
+      # A condition that never fails for the types here (`until a.is_a?(Int32)` over a String) lets nothing behind the loop run.
+      @flow_dead = @narrowed_out
     end
     given = [] of Type
     if types = @while_break_types.delete(node.object_id)
@@ -9992,7 +10038,8 @@ pub class MainVisitor < TypeNodeHost
                   if free_names = cd.free_vars
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
-                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.written_owner(cd), @scope)
+                      leaves = bt.is_a?(NoReturnType) && !FreeBindings.unbound?(out_node, free_names, bound)
+                      unless leaves || FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.written_owner(cd), @scope)
                         return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")
                       end
                       @def_free_types[cd] = bound
@@ -10000,7 +10047,7 @@ pub class MainVisitor < TypeNodeHost
                   end
                   expected_ret = lookup_under(out_node, scope_self)
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
-                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)
+                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.is_a?(NoReturnType) || bt.subtype_of?(expected_ret)
                     return refuse_yielding_call(node, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
                   end
                 end
@@ -10071,7 +10118,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if restriction.is_a?(ProcNotation)
     if (bt = type_of?(blk)) && (written = notation.output)
       output = lookup_def_return(written, rec_type, target_def)
-      unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
+      unless output.nil_type? || output.is_a?(VoidType) || bt.is_a?(NoReturnType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{told_output(written, output)}, not #{bt.to_s}")
       end
     end
@@ -12533,6 +12580,14 @@ pub class MainVisitor < TypeNodeHost
     @splat_expansions.delete(written_id) if expansions.empty?
   end
 
+  # Whether what is typed now may be no part of the program that runs: a dead branch, an instantiation only such code has
+  # reached, or a def nothing calls.
+  private def unsettled_code? : Bool
+    return true if @dead_depth > 0 || @inert_depth > 0 || probe_live?
+    definition = typing_def
+    !definition.nil? && @inert_ledger.inert.includes?(definition.object_id)
+  end
+
   # A recursive call or an over-deep instantiation is refused at the call site, or
   # at the def's body when there is no site.
   def refuse_recursion(site : ASTNode?, target_def : Def, message : String) : Type?
@@ -13427,9 +13482,16 @@ pub class MainVisitor < TypeNodeHost
     nests_block = !block.nil? && !target_def.uses_block_arg?
     if nests_block
       nest = @block_nests[written_id]? || 0
-      if nest > 15
+      endless = unsettled_code? ? @endless_blocks_aside : @endless_blocks
+      if nest > 15 || (nest > 0 && endless.defs.includes?(written_id))
+        endless.defs.add(written_id)
         pop_splat_expansion(written_id) if splat_pushed
-        return refuse_recursion(call_node || site, target_def, "recursive block expansion: blocks that yield are always inlined, and this call leads to an infinite inlining")
+        message = "recursive block expansion: blocks that yield are always inlined, and this call leads to an infinite inlining"
+        here = call_node || site || target_def.body
+        @untyped_reasons[here] = message
+        first = endless.site || here
+        endless.site = first
+        return refuse_recursion(first, target_def, message)
       end
       @block_nests[written_id] = nest + 1
     end
@@ -14462,7 +14524,9 @@ pub class MainVisitor < TypeNodeHost
       return @speculation.blanks == blanks
     end
     note_output(blk, block_type)
-    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
+    # A block that only leaves (`{ |a| break a }`) answers nothing that a bound output could refuse.
+    leaves = block_type.is_a?(NoReturnType) && !FreeBindings.unbound?(output, free, output_bound)
+    unless leaves || FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.to_s}")
       return false
     end
@@ -14475,7 +14539,7 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     expected = lookup_def_return(output, rec_type, target_def)
-    unless expected.nil_type? || expected.is_a?(VoidType) || block_type.subtype_of?(expected)
+    unless expected.nil_type? || expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)
       refuse(anchor, "expected block to return #{told_output(output, expected)}, not #{block_type.to_s}")
       return false
     end
@@ -16932,7 +16996,10 @@ pub class MainVisitor < TypeNodeHost
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
-        copies << {change_owner.as(ModuleType), cloned}
+        # The full lookup of a class object goes on above a def that takes some of a union, and finds the one it is written over
+        # too: the nearest is the type's own.
+        holder = change_owner.as(ModuleType)
+        copies << {holder, cloned} unless copies.any? { |copy| copy[0].object_id == holder.object_id && copy[1].name == cloned.name && holder.same_def_signature?(copy[1], cloned) }
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end
@@ -18960,20 +19027,25 @@ pub class MainVisitor < TypeNodeHost
       return nil
     end
     # A block typed again with what an earlier pass wrote (a variable a loop widens) meets the cast with the type before
-    # the widening: live code settles on the last typing, so the cast is judged once the program is typed.
-    live = @dead_depth == 0 && @inert_depth == 0 && @speculation.depth == 0
+    # the widening: live code settles on the last typing, so the cast is judged once the program is typed. So is one of a
+    # variable in a closure in any pass, for a later assignment gives the variable its type there (Compiler#closured_retry?).
+    closured = !@literal_def.nil? && node.obj.is_a?(Var)
+    live = @dead_depth == 0 && @inert_depth == 0 && (@speculation.depth == 0 || closured)
     if live && (cd = typing_def)
       live = !@inert_ledger.inert.includes?(cd.object_id)
     end
     if live
       @pending_casts[node.object_id] = node
+      if closured && (home = typing_def)
+        @pending_cast_defs[node.object_id] = home
+      end
       if @typeof_nest > 0
         @pending_cast_typeof[node.object_id] = true
       else
         @pending_cast_typeof.delete(node.object_id)
       end
     else
-      cleanup_refuse(node, message.as(String))
+      cleanup_refuse(node, message.as(String), closured)
     end
     nil
   end
@@ -19006,8 +19078,20 @@ pub class MainVisitor < TypeNodeHost
     @pending_cast_typeof.each { |id, flag| in_typeof[id] = flag }
     @pending_casts.clear
     @pending_cast_typeof.clear
+    homes = @pending_cast_defs.dup
+    @pending_cast_defs.clear
+    kept : Set(UInt64)? = nil
     pending.each do |node|
       if message = impossible_cast_message(node, in_typeof.has_key?(node.object_id))
+        if home = homes[node.object_id]?
+          live = kept
+          if live.nil?
+            live = Set(UInt64).new
+            @typed_instances.each { |instance| live.add(instance.definition.object_id) }
+            kept = live
+          end
+          next unless live.includes?(home.object_id)
+        end
         refuse(node, message)
       end
     end
@@ -19052,7 +19136,7 @@ pub class MainVisitor < TypeNodeHost
       written = node.location
       return nil if written.nil? || !@program.unsafe_files.has_key?(written.as(Location).filename)
     end
-    "can't cast #{object.full_name} to #{target.full_name}"
+    "can't cast #{TypeRenderer.message_name(object)} to #{TypeRenderer.message_name(target)}"
   end
 
   def visit(node : NilableCast) : Bool

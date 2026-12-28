@@ -1,0 +1,5 @@
+module app/hands
+
+import app/hand::{tell}
+
+tell

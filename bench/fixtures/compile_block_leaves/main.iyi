@@ -1,0 +1,43 @@
+# Blocks that only leave: `break`, `return` or `next` where the def says what its block answers.
+module main
+
+def fold(x : Int32, & : Int32 -> Int32) : Int32
+  a = yield x
+  a + (yield x + 1)
+end
+
+def held(x : T, & : T -> Array(T)) : Array(T) forall T
+  yield x
+end
+
+def told(& : Int32 -> String?) : Int32
+  yield(1).to_s.size
+end
+
+class Keep
+  def each_one(& : Int32 -> Int32) : Nil
+    3.times { |i| yield i }
+  end
+end
+
+r = fold(1) { |a| break "s" }
+puts r
+q = [1].reduce(0) { |acc, x| break "t" }
+puts typeof(q), q
+s = held(1) { |a| break 2.5 }
+puts typeof(s), s
+t = told { |a| break nil }
+puts t.inspect
+u = Keep.new.each_one { |i| break i + 10 }
+puts typeof(u), u.inspect
+
+def early(x : Int32) : String
+  fold(x) { |a| return "left #{a}" }
+  "stayed"
+end
+
+puts early(4)
+v = [3, 4].map { |x| x > 3 ? (break "big") : x }
+puts typeof(v), v
+w = fold(1) { |a| next 7 }
+puts w

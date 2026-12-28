@@ -9,7 +9,9 @@
 #    accept_* are ones a rule must not catch: both compilers build them.
 #    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: they lack the frames of a
 #    `getter` with a missing type or have one more, of the call whose block parameter names a private type or whose block
-#    assigns a value of the wrong type (private_block_output, ivar_loop_mismatch). One that became equal fails the gate until it leaves the list.
+#    assigns a value of the wrong type (private_block_output, ivar_loop_mismatch), or the calls around a cast that is judged
+#    once the program is typed or lowered (cast_in_closure, cast_in_block). One that became equal fails the gate until it
+#    leaves the list.
 #    bench/fixtures/error_text_own holds the programs whose rule the port says in other words than hosted, each with its text.
 # 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
 #
@@ -35,7 +37,7 @@ status=0
 JOBS="${ERROR_TEXT_JOBS:-4}"
 FIXTURES="$REPO/bench/fixtures/error_text"
 OWN="$REPO/bench/fixtures/error_text_own"
-TRACE_OPEN=" field_type_near expansion_getter private_block_output ivar_loop_mismatch "
+TRACE_OPEN=" field_type_near expansion_getter private_block_output ivar_loop_mismatch cast_in_block cast_in_closure "
 SEMANTIC="$REPO/src/compiler/semantic"
 
 case "$HOST_ID" in
@@ -200,6 +202,22 @@ prove_mutation "a block of a def a constant calls is looked for by itself" "$SEM
   '    if (writer = @current_def || @literal_enclosing) && false
       key =' \
   -- told_own block_of_def constant_def_block || status=1
+prove_mutation "a cast of a local a block assigns is told as a fault of the compiler" "$REPO/src/compiler/lower/lower.iyi" \
+  '(message = low.analysed.impossible_cast_message(node, false))' \
+  '(message = nil)' \
+  -- told_the_same cast_in_block || status=1
+prove_mutation "a constant a method its value calls reads names no way out" "$SEMANTIC/main_visitor.iyi" \
+  '`def name : Type`" unless @speculation.recursive_frames.empty?' \
+  '`def name : Type`" if false' \
+  -- told_own constant_way constant_through_method || status=1
+prove_mutation "a stop of the compiler's own names no place" "$REPO/src/compiler/compiler.iyi" \
+  '        if own_fault?(message) && @config.tell_errors && (statement = lower_context[0].statement)' \
+  '        if false && (statement = lower_context[0].statement)' \
+  -- told_own fault_place own_fault || status=1
+prove_mutation "a stop of the compiler's own is told in its own words" "$REPO/src/compiler/compiler.iyi" \
+  '    message.starts_with?("BUG: ") || message.starts_with?("lower: ") || message.starts_with?("the IR verifier refused ")' \
+  '    false' \
+  -- told_own fault_words own_fault || status=1
 prove_mutation "a caret is one dash short" "$REPO/src/compiler/foundation/error_text.iyi" \
   'paint(size > 0 ? "^#{rest * (size - 1)}" : "^", "32;1")' \
   'paint(size > 1 ? "^#{rest * (size - 2)}" : "^", "32;1")' \

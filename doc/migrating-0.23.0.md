@@ -54,7 +54,9 @@ wrong number, without a message. Without `--release` all runs were right, and
 - **`iyi check` and a build after one edit take longer**, a quarter to a half
   more in the table. 0.22.0 was compiled by LLVM and kept the machine code LLVM
   had made; this compiler is compiled by itself. A build with nothing changed is
-  skipped by both, in about 0.01 s.
+  skipped by both, in about 0.01 s. Some programs are read twice and take 2 to 4
+  times as long: iyi-web apps that use sessions or keep values in the request's
+  context, and programs on kilim or kurt.
 - **Some programs run slower.** Built with `--release`, 26 programs that stress
   one thing each take on average 1.05 times as long as with 0.22.0, whose code
   LLVM optimized. Measure yours before you move a program that has to be fast:
@@ -446,6 +448,68 @@ give { |a| puts name([a]) }
 ```
 
 Write the type where it matters: `name([a.as(Cat)])`.
+
+**A method that asks a macro for `@type`, in a class with classes below.** Two
+forms go wrong, and 0.22.0 has both. A class that takes such a method from a
+module hands it on: an object of a class below, called through a class above, is
+told the class between, so a method that writes the fields leaves its own out.
+
+<!-- old: salt,salt size,salt size | new: salt,salt size,salt size -->
+```iyi
+module Fields
+  def fields : String
+    {{ @type.instance_vars.map { |field| field.name.stringify }.join(" ") }}
+  end
+end
+
+class Dish
+  @salt : Int32 = 1
+
+  def fields : String
+    "salt"
+  end
+end
+
+class Plate < Dish
+  include Fields
+  @size : Int32 = 2
+end
+
+class Saucer < Plate
+  @cup : Int32 = 3
+end
+
+[Dish.new, Plate.new, Saucer.new].each { |dish| puts dish.fields }
+```
+
+Write `include Fields` in `Saucer` too, and its line is `salt size cup`.
+
+And a method that also calls `super` runs twice for a class below that does not
+write it:
+
+<!-- old: a dish for Plate,a dish for Saucer for Saucer | new: a dish for Plate,a dish for Saucer for Saucer -->
+```iyi
+class Dish
+  def told : String
+    "a dish"
+  end
+end
+
+class Plate < Dish
+  def told : String
+    super + " for " + {{ @type.name.stringify }}
+  end
+end
+
+class Saucer < Plate
+end
+
+[Plate.new, Saucer.new].each { |plate| puts plate.told }
+```
+
+Ask for `@type` in a method of its own and call that: `super + " for " + kind`.
+`--emit-iyimod` refuses this second form in a module of yours, and names the
+class below.
 
 **An alias that names a class declared again further down.** With a `Key`
 outside a module and another `Key` in it below an alias that is used in

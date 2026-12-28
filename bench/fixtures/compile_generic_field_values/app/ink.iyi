@@ -1,0 +1,17 @@
+module app/ink
+
+pub class Pen
+  def ink : String
+    "blue"
+  end
+end
+
+pub SIZE = 3
+
+pub def shade : String
+  "dark"
+end
+
+pub def width(of : T) : String forall T
+  "wide #{T}"
+end

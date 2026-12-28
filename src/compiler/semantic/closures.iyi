@@ -1102,7 +1102,9 @@ pub class ClosureWalk < Visitor
       literal.accept(self)
       return false
     end
-    return false unless @visitor.type_of?(node) || @visitor.type_of?(node.body)
+    # One that ends in a variable a test left no value has no type, and is lowered up to there (`if k > 1 && (w.is_a?(String))`
+    # over an Int32).
+    return false unless @visitor.type_of?(node) || @visitor.type_of?(node.body) || TypedPart.in?(@visitor, node.body)
     frame = @facts.add_frame(FrameKind::Block, node, @frame)
     node.args.each do |arg|
       if type = @visitor.type_of?(arg)
@@ -1138,6 +1140,25 @@ pub class ClosureWalk < Visitor
     proc_def.body.accept(ClosureWalk.new(@facts, @visitor, frame))
     frame.finish(@visitor.program)
     false
+  end
+end
+
+# Whether the typing gave any part of a node a type; it gives none to code it never entered.
+class TypedPart < Visitor
+  getter found : Bool = false
+
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def self.in?(visitor : MainVisitor, node : ASTNode) : Bool
+    walk = TypedPart.new(visitor)
+    node.accept(walk)
+    walk.found
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    @found = true if @visitor.type_of?(node)
+    !@found
   end
 end
 

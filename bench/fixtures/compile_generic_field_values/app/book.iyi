@@ -1,0 +1,24 @@
+module app/book
+
+import app/ink::{Pen, SIZE, shade, width}
+
+# Its fields' values are typed where an instance is made: with this file's names, not with the names of the file that makes it.
+pub class Book(T)
+  @pen : Pen = Pen.new
+  @pages : Array(Int32) = [SIZE, SIZE + 1]
+  @shade : String = shade
+  @width : String = width(1)
+  @first : T? = nil
+
+  def told : String
+    "#{@pen.ink} #{@pages} #{@shade} #{@width} #{@first.inspect}"
+  end
+end
+
+pub class Diary(T) < Book(Array(T))
+  @cover : String = shade + SIZE.to_s
+
+  def told : String
+    super + " " + @cover
+  end
+end

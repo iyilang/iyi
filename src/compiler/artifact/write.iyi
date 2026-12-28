@@ -71,10 +71,10 @@ pub class ArtifactWriter
     made
   end
 
-  # Writes each at its module path under *dir*. A package's module is not written: its path is its requirement's.
+  # Writes each at its module path under *dir*.
   def self.write(artifacts : Array(Artifact), dir : String) : Nil
     artifacts.each do |artifact|
-      next if artifact.module_name.includes?(".")
+      next if ModuleCollector.packaged?(artifact.module_name)
       path = File.join(dir, "#{artifact.module_name}.iyimod")
       Dir.mkdir_p(File.dirname(path))
       IyiMod.write(artifact, path)
@@ -87,7 +87,7 @@ pub class ArtifactWriter
   def self.note_moves(artifacts : Array(Artifact), dir : String) : Nil
     artifacts.each do |artifact|
       path = File.join(dir, "#{artifact.module_name}.iyimod")
-      next if artifact.spawns.empty? || artifact.module_name.includes?(".") || !File.file?(path)
+      next if artifact.spawns.empty? || ModuleCollector.packaged?(artifact.module_name) || !File.file?(path)
       read = [] of Artifact
       ModErrors.caught { read << IyiMod.read(path) }
       before = read[0]?

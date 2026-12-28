@@ -1,6 +1,6 @@
 # Blocks nested eighteen deep that each widen the captured `x` to another type. Hosted binds each block's entry
 # to what the block leaves; the port types a block again with the entry it learned, so the time grows with the depth
-# and not as two to the power of it (the gate bounds the compile at ten seconds).
+# and not as two to the power of it (the gate bounds the compile's work).
 def y(&)
   yield
 end

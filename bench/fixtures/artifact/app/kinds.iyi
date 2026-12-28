@@ -1,0 +1,13 @@
+module app/kinds
+
+import app/kind::{Card, Cube, Ring, Shape, Square, Wire, shown, tell}
+
+puts Cube.new(5).written
+one = Shape.new(1)
+two = Square.new(2)
+puts shown(one), shown(two), one, two, two.to_s
+tell(Cube.new(6))
+puts Cube.new(6).fields
+size = Program.args.empty? ? 1 : "small"
+[Ring.new, Wire.new].each { |ring| puts ring.sized(size), ring.sized("small") }
+puts Card.new.kept(1), Card.new.kept("t"), Card.new.layers

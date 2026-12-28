@@ -66,10 +66,12 @@ def planned(*files, base=None):
     return lines[0], {line.strip() for line in lines[1:] if line.startswith("  ")}
 
 
-def dispatched(only=""):
-    """The reason and the selected jobs of a manual dispatch, whose `only_jobs` input is CI_ONLY_JOBS."""
+def dispatched(only="", label=""):
+    """The reason and the selected jobs of a manual dispatch, whose `only_jobs` input is CI_ONLY_JOBS and whose
+    `darwin_label` is CI_DARWIN_LABEL."""
     env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_EVENT_PATH", "GITHUB_TOKEN", "GITHUB_REPOSITORY")}
     env["CI_ONLY_JOBS"] = only
+    env["CI_DARWIN_LABEL"] = label
     ran = subprocess.run([sys.executable, str(PLANNER), "--event", "workflow_dispatch"], cwd=ROOT, capture_output=True,
                          text=True, encoding="utf-8", env=env)
     lines = ran.stdout.splitlines()
@@ -89,6 +91,19 @@ check("a dispatch of only_jobs runs those jobs and what they need, and says it i
       f"{reason}: {sorted(jobs)}")
 reason, jobs = dispatched("no-such-job")
 check("an only_jobs name the workflow does not plan is refused", reason.startswith("exit 1") and not jobs, reason)
+reason, jobs = dispatched(label="a-mac")
+check("a dispatch with a darwin_label runs every darwin job and nothing else, and says it is partial",
+      reason.startswith("PARTIAL dispatch") and "darwin on a-mac" in reason
+      and jobs == {"darwin", "darwin-build", "darwin-heap22", "darwin-package", "darwin-std", "darwin-std-siblings",
+                   "selfhost-darwin", "stale-darwin", "stale-darwin-fresh", "stale-darwin-gates"},
+      f"{reason}: {sorted(jobs)}")
+reason, jobs = dispatched("darwin-heap22", "a-mac")
+check("and only the jobs it names when it names some", jobs == {"darwin-heap22"}, f"{reason}: {sorted(jobs)}")
+reason, jobs = dispatched(label='x"]')
+check("a darwin_label that is no label is refused", reason.startswith("exit 1") and not jobs, reason)
+for hosted in ("macos-15", "macOS-latest"):
+    reason, jobs = dispatched("darwin-heap22", hosted)
+    check(f"a darwin_label that names GitHub's machines is refused ({hosted})", reason.startswith("exit 1") and not jobs, reason)
 
 reason, jobs = planned("bench/std_tls_exercise.sh")
 check("a module exercise selects the jobs that run every sibling",
@@ -380,9 +395,11 @@ check("iyi-tests is required by the result and runs the ledger and the tests und
       and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"])
       and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
 selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
-check("selfbuilt is read by the result, does not fail the run, fetches the seed, and runs its tests",
+check("selfbuilt is read by the result, does not fail the run, uses the darwin runner, fetches the seed, and runs its tests",
       "selfbuilt" in actual_jobs["result"]["needs"]
       and actual_jobs["selfbuilt"]["needs"] == ["plan"]
+      and "runs-on: ${{ matrix.runner || fromJSON(needs.plan.outputs.darwin_runner) }}" in selfbuilt_steps
+      and "- {host: darwin-arm64}" in selfbuilt_steps
       and "\n    continue-on-error: true\n" in selfbuilt_steps
       and "permissions: {contents: read, actions: read}" in selfbuilt_steps
       and 'bench/seed_fetch.py --host "$SELFHOST_HOST"' in selfbuilt_steps
@@ -657,12 +674,23 @@ check("the debug runner adds only its opt-in to the release runner's protections
       bool(release_runner and debug_runner and condition in release_runner.group(1)
            and debug_runner.group(1) == expected_debug))
 for job in ("stale-darwin", "stale-darwin-gates", "stale-darwin-fresh",
-            "darwin-std-siblings", "darwin-std", "darwin-heap22"):
+            "darwin-std-siblings", "darwin-std"):
     check(f"{job} uses the debug runner",
           "runs-on: ${{ fromJSON(needs.plan.outputs.darwin_debug_runner) }}" in actual_jobs[job]["text"])
-for job in ("darwin-build", "darwin", "selfhost-darwin"):
+for job in ("darwin-build", "selfhost-darwin"):
     check(f"{job} uses the release runner",
           "runs-on: ${{ fromJSON(needs.plan.outputs.darwin_runner) }}" in actual_jobs[job]["text"])
+for output, chosen in (("darwin_runner", release_runner), ("darwin_debug_runner", debug_runner)):
+    check(f"a dispatch's darwin_label comes before every other choice of {output}",
+          bool(chosen and chosen.group(1).startswith(
+              "${{ inputs.darwin_label != '' && format('[\"{0}\"]', inputs.darwin_label) || (github.repository")))
+# The two jobs whose printed times are compared from run to run keep to the Mac DARWIN_CLOCK_LABEL names. The label is only
+# ever added to a self-hosted choice: a fork's job must stay on GitHub's runner.
+for job, output in (("darwin", "darwin_runner"), ("darwin-heap22", "darwin_debug_runner")):
+    check(f"{job} uses its runner, on the Mac of the clock label where one is named",
+          "runs-on: ${{ vars.DARWIN_CLOCK_LABEL != '' && inputs.darwin_label == '' && needs.plan.outputs.%s != '\"macos-15\"' && "
+          "fromJSON(format('[\"self-hosted\",\"macOS\",\"ARM64\",\"{0}\"]', vars.DARWIN_CLOCK_LABEL)) || "
+          "fromJSON(needs.plan.outputs.%s) }}" % (output, output) in actual_jobs[job]["text"])
 result_lines = actual_jobs["result"]["text"].splitlines()
 command_lines = []
 for line in result_lines[result_lines.index("        run: |") + 1:]:

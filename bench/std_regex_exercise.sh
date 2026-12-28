@@ -503,61 +503,76 @@ mutate "a union that drops a pattern's flags" '    pattern.to_s' '    pattern.so
 # a search: `match_at` would find `3-z` from offset 1.
 mutate "match_at that searches ahead" '      if !matched && !whole && !anchored' '      if !matched && !whole' "match_at does not search ahead"
 
-# Linear time, held to a clock: the pathological pattern built from this
-# module runs in a few milliseconds and must finish within 20 seconds. The
-# proof that the bound can fail is the machine without its one-thread-a-
-# state rule - a state is joined once per step - which is a backtracker's
-# cost, 2^n, and does not finish.
+# Linear time, told by the work the machine does (bench/lib/work.py): instructions on macOS, CPU time on Linux, each length
+# against a shorter one a moment before. Twenty letters may cost no more than eight times ten, and sixty-four thousand no
+# more than forty-eight times four thousand, three times what a linear machine takes.
+# The proof that this can fail is the machine without its one-thread-a-state rule - a state is joined once per step - whose
+# threads double with each letter: 2^20 of them against 2^10. Its lists are made long enough to hold them, because in the
+# lists as they are the ninth thread stopped the copy at once with an index out of range, and the twenty seconds this step
+# used to wait were never needed.
 echo
-echo "== linear time, against a clock"
+echo "== linear time, by the work done"
 cat > "$WORK/linear.iyi" <<'IYI'
 import std/regex::{Regex}
 
-text = "a" * 30000
+text = "a" * Program.args[0].to_i
 puts Regex.compile("(a|a)*b").match(text).nil?
 puts Regex.compile("(?:a|a)*b").find(text).nil?
 IYI
-bounded() { # bounded <label> <search path>: 0 when the probe answers within 20 s
-  local label="$1" path="$2"
-  if ! IYI_PATH="$path" "$IYI" build -o "$WORK/linear" "$WORK/linear.iyi" > "$WORK/linear.build" 2>&1; then
-    echo "  $label: the probe did not build"
+linear() { # linear <search path>: 0 when the probe's work grows with the text, 1 when faster, 2 when it cannot be told
+  local short long times cost
+  if ! IYI_PATH="$1" "$IYI" build -o "$WORK/linear" "$WORK/linear.iyi" > "$WORK/linear.build" 2>&1; then
+    echo "  the probe did not build:"
     sed -n '1,8p' "$WORK/linear.build"
     return 2
   fi
-  local start end
-  start=$(date +%s%N)
-  timeout 20 "$WORK/linear" > "$WORK/linear.out" 2>&1
-  local code=$?
-  end=$(date +%s%N)
-  LINEAR_MS=$(( (end - start) / 1000000 ))
-  [ "$code" -eq 0 ] && [ "$(tr '\n' ' ' < "$WORK/linear.out")" = "true true " ]
+  LINEAR_SAID=""
+  while read -r short long times; do
+    cost="$(work_cost 3 "$WORK/linear" "$short")" || return 2
+    work_bounded "$times" "$cost" "$WORK/linear.run" "$WORK/linear" "$long" || {
+      [ $? -eq 1 ] || return 2
+      LINEAR_SAID="$long letters cost $WORK_TIMES times $short, past $times"
+      return 1
+    }
+    if [ "$(cat "$WORK/linear.run.status")" != 0 ] || [ "$(tr -d '\r' < "$WORK/linear.run.out" | tr '\n' ' ')" != "true true " ]; then
+      echo "  $long letters: $(head -c 200 "$WORK/linear.run.out" "$WORK/linear.run.err")"
+      return 2
+    fi
+    LINEAR_SAID="$LINEAR_SAID${LINEAR_SAID:+, }$long letters cost $WORK_TIMES times $short"
+  done <<'SIZES'
+10 20 8
+4000 64000 48
+SIZES
 }
-if bounded "(a|a)*b" "$REPO/src${PSEP}$REPO/samples/iyi"; then
-  echo "  (a|a)*b over 30,000 a's, with its group and without: ${LINEAR_MS} ms"
+. "$REPO/bench/lib/work_bound.sh"
+if linear "$REPO/src${PSEP}$REPO/samples/iyi"; then
+  echo "  (a|a)*b over a's, with its group and without: $LINEAR_SAID"
 else
-  echo "  FAIL: (a|a)*b over 30,000 a's did not answer within 20 s ($(head -c 200 "$WORK/linear.out"))"
+  echo "  FAIL: (a|a)*b over a's is not linear: ${LINEAR_SAID:-it could not be told}"
   status=1
 fi
-if [ -n "$PY" ]; then
-  rm -rf "$WORK/patched" && mkdir -p "$WORK/patched/std"
-  "$PY" - "$REPO/src/std/regex.iyi" "$WORK/patched/std/regex.iyi" <<'PY'
+rm -rf "$WORK/patched" && mkdir -p "$WORK/patched/std"
+"$PY" - "$REPO/src/std/regex.iyi" "$WORK/patched/std/regex.iyi" <<'PY'
 import sys
 from pathlib import Path
 src = Path(sys.argv[1]).read_text()
-old = "      next if t < 0 || @seen[t] == @gen\n"
-if old not in src:
-    raise SystemExit("patch site missing: " + old)
-Path(sys.argv[2]).write_text(src.replace(old, "      next if t < 0\n", 1))
+for old, new in (("      next if t < 0 || @seen[t] == @gen\n", "      next if t < 0\n"),
+                 ("    count = @nfa.count.to_u64 + 1_u64\n", "    count = (@nfa.count.to_u64 + 1_u64) << 20\n")):
+    if src.count(old) != 1:
+        raise SystemExit("patch site missing: " + old)
+    src = src.replace(old, new)
+Path(sys.argv[2]).write_text(src)
 PY
-  if [ $? -ne 0 ]; then
-    echo "  a state joined more than once a step: the patch did not apply"
-    status=1
-  elif bounded "a state joined more than once a step" "$WORK/patched${PSEP}$REPO/src${PSEP}$REPO/samples/iyi"; then
-    echo "  a state joined more than once a step: the probe still answered in ${LINEAR_MS} ms"
-    status=1
-  else
-    echo "  a state joined more than once a step: caught, no answer within 20 s"
-  fi
+if [ $? -ne 0 ]; then
+  echo "  a state joined more than once a step: the patch did not apply"
+  status=1
+else
+  linear "$WORK/patched${PSEP}$REPO/src${PSEP}$REPO/samples/iyi"
+  case $? in
+    1) echo "  a state joined more than once a step: caught, $LINEAR_SAID" ;;
+    0) echo "  FAIL: a state joined more than once a step was not caught: $LINEAR_SAID"; status=1 ;;
+    *) echo "  FAIL: a state joined more than once a step: the copy's work could not be told"; status=1 ;;
+  esac
 fi
 
 # A compiled pattern is Share, and twelve workers match one constant at

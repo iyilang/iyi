@@ -17,10 +17,11 @@ type (`n * big`), and `iyi fix` writes the conversion.
 write, what answers differently, what is left out, and the known faults.
 
 **What is slower than 0.22.0.** `iyi check` and a build after one edit take a
-quarter to a half longer. Some programs built with `--release` run slower, since
-LLVM optimized them before: a Brainfuck interpreter, binary trees and reading
-JSON take 1.3 to 1.6 times as long, 26 programs on average 1.05 times. The guide
-has the seconds.
+quarter to a half longer; apps with iyi-web's sessions, and programs on kilim or
+kurt, are read twice and take 2 to 4 times as long. Some programs built with
+`--release` run slower, since LLVM optimized them before: a Brainfuck
+interpreter, binary trees and reading JSON take 1.3 to 1.6 times as long, 26
+programs on average 1.05 times. The guide has the seconds.
 
 **If you stay on 0.22.0 on Linux x86-64**, build a program whose tasks run on
 more than one core without `--release`: a collection can free an object such a
@@ -103,12 +104,12 @@ repaired (see Fixed).
 
 - **`exit` in a task whose `defer` waits** lets other tasks run past the end of
   their groups; 0.22.0 has this too.
-- **A method that asks a macro for `@type`, inherited by a class below**: with
-  `Dish`, `Plate < Dish` and `Saucer < Plate`, a `Saucer` called among the others
-  (`[Dish.new, Plate.new, Saucer.new].each { |dish| puts dish.fields }`) can be
-  told `Plate`, so that a method writing the fields leaves out its own; and one
-  that calls `super` as well runs twice for it. 0.22.0 does both. Write the method
-  in `Saucer` too.
+- **A method that asks a macro for `@type`**, in two forms 0.22.0 gets wrong too.
+  Taken from a module by a class, it can tell an object of a class below the
+  class between: a method that writes the fields leaves that object's own out.
+  Include the module in the class below as well. And one that also calls `super`
+  runs twice for a class below that does not write it: ask for `@type` in a
+  method of its own. The guide has both.
 - **A constant whose value calls a method that reads the constant** is refused in
   some forms 0.22.0 takes; the message names the type to write.
 - **A name first written inside a `defer`** and again in a block behind it can be
@@ -567,6 +568,10 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
   `super`, where a class below runs it too, in the self-hosted compiler.** An
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
+
+- **`--emit-iyimod` asks a package's modules for no written types, in the
+  self-hosted compiler.** They get no artifact. A program that imports iyi-pg
+  was refused: "`received` is exported and takes a block it does not describe".
 
 - **`--emit-iyimod` takes a method whose macro code adds to a local, in the
   self-hosted compiler.** `text += ...` inside a `{% for %}` stopped the build

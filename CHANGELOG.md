@@ -24,6 +24,9 @@
   `class Saucer < Plate`, a call through a variable of a class above ran
   `Plate#told` twice for a `Saucer`, as 0.22.0 does. And a method that only calls
   `super` on such a one was told the class of the variable, not of the object.
+- **A generic class without an `initialize` is made in another file, whatever its
+  fields' values name, in the self-hosted compiler.** `@pen : Pen = Pen.new` with
+  an imported `Pen` was refused with "undefined constant Pen".
 - **A method with a block that expands without end is told at once, in the
   self-hosted compiler and its language server.** Where it calls itself in two
   places or more, each was followed 16 deep, for minutes and gigabytes.

@@ -5454,7 +5454,13 @@ pub class MainVisitor < TypeNodeHost
             end
             inner.initializer_type_vars = names
           end
+          # A generic's value is typed where its instance is made, with the names of the file it is written in.
+          saved_imports = @program.current_imports
+          saved_import_defs = @program.current_import_defs
+          enter_file_scope(value)
           value.accept(inner)
+          @program.current_imports = saved_imports
+          @program.current_import_defs = saved_import_defs
           keep_locals(value, inner)
         end
         ivar = if type.is_a?(GenericClassInstanceType)

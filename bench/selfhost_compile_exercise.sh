@@ -1243,6 +1243,10 @@ super_once_port() {
   cp "$REPO/bench/fixtures/compile_super_once/told.txt" "$WORK/out_cr_super_once.txt" &&
     prelude_port super_once "$REPO/bench/fixtures/compile_super_once" main.iyi
 }
+# The values of a generic class's fields, with no `initialize`, name what their own file imports.
+generic_field_values_port() {
+  prelude_port generic_field_values "$REPO/bench/fixtures/compile_generic_field_values" main.iyi
+}
 # A def that expands without end in three calls beside each other: told as the shipped compiler tells it, and at once. A
 # compiler that follows each of them takes gigabytes and never ends, so the clock ends it.
 endless_blocks_port() {
@@ -3871,6 +3875,14 @@ if prelude_shipped class_object_facts "$REPO/bench/fixtures/compile_class_object
   echo "  compile_class_object_facts: identical stdout ($(grep -c "" "$WORK/out_cr_class_object_facts.txt") lines)"
 else
   echo "  FAIL: compile_class_object_facts diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_field_values "$REPO/bench/fixtures/compile_generic_field_values" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_field_values.txt" | head -n 1)" = "blue [3, 4] dark wide Int32 nil" ] && generic_field_values_port; then
+  echo "  compile_generic_field_values: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_field_values.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_field_values diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8124,6 +8136,14 @@ mutate_compiler_source "a def that hands on to one that asks for @type is typed 
   '      return true if inherits_macro_def?(type, written.name)' \
   '      nil' \
   -- check_port_fn super_once_port
+mutate_compiler_source "a generic class's field values are read with the names of the file that makes the instance" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          enter_file_scope(value)
+          value.accept(inner)
+          @program.current_imports = saved_imports' \
+  '          value.accept(inner)
+          @program.current_imports = saved_imports' \
+  -- check_port_fn generic_field_values_port
 mutate_compiler_source "a def that expands without end is typed inside itself again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if nest > 15 || (nest > 0 && endless.defs.includes?(written_id))' \

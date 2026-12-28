@@ -393,7 +393,6 @@ for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; 
 fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
 fixture_check inline settled_argument changed
-fixture_check inline only_caller changed
 fixture_check inline settled_argument_keep keep
 fixture_check inline cold_site changed
 for name in straight_site_midsize_keep loop_site_large_keep; do fixture_check inline "$name" keep; done
@@ -436,6 +435,8 @@ unroll_fixture_check inline loop_site_deep inline
 unroll_fixture_check inline loop_site_large inline
 # A function that only makes one call takes the callee in place of it.
 unroll_fixture_check inline wrapper inline
+# One that is the only caller of what leads back to it takes it, where it calls it on every run.
+unroll_fixture_check inline only_caller inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
 # A function named only by an expression or an array inside another constant is still named.
@@ -2600,15 +2601,20 @@ prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/
   -- mutation_check R1S release budget_cold_init inline || fail 'R1S was not caught'
 mutation_result R1S
 prove_mutation 'R1A: no inlining between members of one group' src/compiler/ir/opt/inline.iyi \
-  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
-  '    return false unless budget.callee_cost(callee) <= 120 # only-caller-round' \
-  -- mutation_check R1A inline recursive_outside || fail 'R1A was not caught'
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  -- mutation_check R1A inline only_caller || fail 'R1A was not caught'
 mutation_result R1A
 prove_mutation 'R1O: the only caller of a function that leads back to it calls it' src/compiler/ir/opt/inline.iyi \
-  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
   '    return false # only-caller-round' \
   -- mutation_check R1O inline only_caller || fail 'R1O was not caught'
 mutation_result R1O
+prove_mutation 'R1P: a call made on some runs alone takes its callee' src/compiler/ir/opt/inline.iyi \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  -- mutation_check R1P inline only_caller || fail 'R1P was not caught'
+mutation_result R1P
 prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/opt/callgraph.iyi \
   '              @edges[k] << to unless is_cold' \
   '              @edges[k] << to # mutation R1C: raise-path calls form groups' \

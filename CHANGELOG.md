@@ -16,6 +16,9 @@
 - **A macro and a failed cast name `Array(Shape | Int32)` without a `+`, in the
   self-hosted compiler.** With a subclass of `Shape`, `{{ T.name }}`, the type of
   a field and "Cast from ... failed" said `Array(Shape+ | Int32)`.
+- **A method with a block that expands without end is told at once, in the
+  self-hosted compiler and its language server.** Where it calls itself in two
+  places or more, each was followed 16 deep, for minutes and gigabytes.
 - **`x.is_a?(Box)` of a generic class that has a generic subclass calls a method
   that reads `T`, in the self-hosted compiler.** With `class Lid(T) < Box(T)` and
   `"box #{T}"` in a method of `Box`, the call was refused with "undefined method

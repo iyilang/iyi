@@ -454,6 +454,17 @@ pub class UnsettledConst
   end
 end
 
+# The written defs, by object id, that expand without end at a call with a block (MainVisitor#type_method_body), and the call
+# that showed it first. Hosted ends the compile there. Here a pass that is made again goes on, and would type every call beside
+# that one 16 bodies deep, each as often as it is settled: such a def is not typed inside itself again.
+pub class EndlessBlocks
+  getter defs : Set(UInt64) = Set(UInt64).new
+  property site : ASTNode? = nil
+
+  def initialize
+  end
+end
+
 # What a def's body started from, for typing it once more (MainVisitor#restart_body).
 pub class BodyStart
   getter vars : LocalTable
@@ -1959,6 +1970,9 @@ pub class MainVisitor < TypeNodeHost
   # block that it yields to, less those whose yield is typing the block just now. More than 15 is hosted's "recursive
   # block expansion". Shared with a fun body's visitor.
   property block_nests : Hash(UInt64, Int32)
+  # What was found to expand without end, in code that runs and in code that may not (unsettled_code?).
+  property endless_blocks : EndlessBlocks
+  property endless_blocks_aside : EndlessBlocks
   # Hosted Program#splat_expansions: for each written def with a splat (by object id), the type of the last argument of
   # each of its calls being typed, innermost last. Shared with a fun body's visitor.
   property splat_expansions : Hash(UInt64, Array(Type))
@@ -2306,6 +2320,8 @@ pub class MainVisitor < TypeNodeHost
     @typing_stack = outer ? outer.typing_stack : [] of String
     @typing_keys = outer ? outer.typing_keys : Hash(String, Int32).new
     @block_nests = outer ? outer.block_nests : Hash(UInt64, Int32).new
+    @endless_blocks = outer ? outer.endless_blocks : EndlessBlocks.new
+    @endless_blocks_aside = outer ? outer.endless_blocks_aside : EndlessBlocks.new
     @splat_expansions = outer ? outer.splat_expansions : Hash(UInt64, Array(Type)).new
     @inert_ledger = outer ? outer.inert_ledger : InertLedger.new
     @pending_casts = outer ? outer.pending_casts : Hash(UInt64, Cast).new
@@ -7560,6 +7576,8 @@ pub class MainVisitor < TypeNodeHost
     inner.call_frame = nil
     inner.typing_keys = Hash(String, Int32).new
     inner.block_nests = Hash(UInt64, Int32).new
+    inner.endless_blocks = EndlessBlocks.new
+    inner.endless_blocks_aside = EndlessBlocks.new
     inner.splat_expansions = Hash(UInt64, Array(Type)).new
     inner.inert_depth = 0
     inner.fun_inline_file = nil
@@ -12555,6 +12573,14 @@ pub class MainVisitor < TypeNodeHost
     @splat_expansions.delete(written_id) if expansions.empty?
   end
 
+  # Whether what is typed now may be no part of the program that runs: a dead branch, an instantiation only such code has
+  # reached, or a def nothing calls.
+  private def unsettled_code? : Bool
+    return true if @dead_depth > 0 || @inert_depth > 0 || probe_live?
+    definition = typing_def
+    !definition.nil? && @inert_ledger.inert.includes?(definition.object_id)
+  end
+
   # A recursive call or an over-deep instantiation is refused at the call site, or
   # at the def's body when there is no site.
   def refuse_recursion(site : ASTNode?, target_def : Def, message : String) : Type?
@@ -13449,9 +13475,16 @@ pub class MainVisitor < TypeNodeHost
     nests_block = !block.nil? && !target_def.uses_block_arg?
     if nests_block
       nest = @block_nests[written_id]? || 0
-      if nest > 15
+      endless = unsettled_code? ? @endless_blocks_aside : @endless_blocks
+      if nest > 15 || (nest > 0 && endless.defs.includes?(written_id))
+        endless.defs.add(written_id)
         pop_splat_expansion(written_id) if splat_pushed
-        return refuse_recursion(call_node || site, target_def, "recursive block expansion: blocks that yield are always inlined, and this call leads to an infinite inlining")
+        message = "recursive block expansion: blocks that yield are always inlined, and this call leads to an infinite inlining"
+        here = call_node || site || target_def.body
+        @untyped_reasons[here] = message
+        first = endless.site || here
+        endless.site = first
+        return refuse_recursion(first, target_def, message)
       end
       @block_nests[written_id] = nest + 1
     end

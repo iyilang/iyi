@@ -1,3 +1,3 @@
 n = 3_i8
 count = 5_u64
-puts count * n
+puts count // n

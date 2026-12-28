@@ -18,7 +18,7 @@ def sums(a : Int32, b : Int64, u : UInt32) : Nil
   puts a + b
   puts a * a + b
   puts Box.new(a).n + b
-  puts u + a
+  puts u | a
   puts [a][0] * b
   puts -a - b
   puts (a + 1) * b

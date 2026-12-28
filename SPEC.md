@@ -404,11 +404,16 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   read from an `.iyimod` follows it as its source does.
 - Of two typed operands of different types in `+ - * / // % ** &+ &- &* & | ^`
   and their compound assignments, the right one's type has to fit the left's:
-  every value of it is one of the left's. The answer is of the left's type, as
-  in 0.22.0: `Int64 + Int32`, `Int32 | UInt8`, `Int64 * UInt32`. The other pairs
-  are a compile error naming both types and both conversions, since the answer
-  would be of a type that does not hold an operand: `Int32 + Int64`, `UInt32 +
-  Int32`, `Int32 + UInt32`, `UInt64 + Int8`. "`Int32 * Int64`: integer operands
+  every value of it is one of the left's. For `+`, `-` and `*` it is enough that
+  the right one is no wider than the left, whatever their signs: a sum, a
+  difference and a product have one value, and it is the answer or, where the
+  left's type does not hold it, the panic of an overflow. The answer is of the
+  left's type, as in 0.22.0: `Int64 + Int32`, `Int32 | UInt8`, `UInt64 * Int32`,
+  `UInt32 - Int32`. The other pairs are a compile error naming both types and
+  both conversions: a wider right side, `Int32 + Int64` or `Int32 + UInt64`, and
+  two signs in `/ // % ** &+ &- &* & | ^`, which would read an operand's bits as
+  another number or answer one the left's type has no sign for, `UInt32 |
+  Int32`, `UInt64 // Int8`. "`Int32 * Int64`: integer operands
   of different types; convert one: `a.to_i64 * b`, or `a * b.to_i32`". `iyi
   fix` writes the one that loses nothing, the left operand in the right's wider
   type; where there is none, and in `a += b`, whose variable keeps its type,

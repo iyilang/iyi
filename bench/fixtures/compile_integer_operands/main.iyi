@@ -56,3 +56,13 @@ show(left + byte)
 right = [1].size == 1 ? small : byte
 show(big + right)
 show((-> { big + small }).call)
+# Of two signs, a sum, a difference and a product where the right side is no wider.
+ticks = 11_644_473_600_u64
+second = 10_000_000
+show(ticks * second)
+show(word - second)
+show(small + byte.to_u32)
+word += small
+show(word)
+many = [1].size == 1 ? ticks : 2_u32
+show(many + second)

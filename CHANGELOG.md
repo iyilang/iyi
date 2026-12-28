@@ -40,6 +40,9 @@
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
   Nor can it where a class above writes one of the method's overloads again and
   a class below is given both: `--use-iyimod` ran the farther one.
+- **`until n >= 3` may stand in a method read from its module's artifact, in the
+  self-hosted compiler.** With `--use-iyimod` it was refused: "undefined method
+  '>=' for Bool".
 - **A method that takes a block and never yields to it itself keeps its block in
   a module's artifact, in the self-hosted compiler.** Where such a method called
   `super { ... }`, a build with `--use-iyimod` ran the one above it instead.

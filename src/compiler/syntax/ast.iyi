@@ -3156,7 +3156,9 @@ pub class Not < UnaryExpression
   def to_s_text(sb : StringBuilder) : Nil
     sb << "." if @exp.is_a?(ImplicitObj)
     sb << "!"
-    print_in_parenthesis(need_parens?(@exp), @exp, sb)
+    # `until n >= 3` is a `while` of this around the comparison, with no parentheses of its own.
+    compares = (call = @exp).is_a?(Call) && call.args.size > 0 && !call.name.starts_with?("[")
+    print_in_parenthesis(compares || need_parens?(@exp), @exp, sb)
   end
 end
 

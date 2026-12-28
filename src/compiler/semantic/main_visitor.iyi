@@ -10057,7 +10057,8 @@ pub class MainVisitor < TypeNodeHost
                   if free_names = cd.free_vars
                     if FreeBindings.mentions?(out_node, free_names)
                       bound = @def_free_types[cd]? || Hash(String, Type).new
-                      unless FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.written_owner(cd), @scope)
+                      leaves = bt.is_a?(NoReturnType) && !FreeBindings.unbound?(out_node, free_names, bound)
+                      unless leaves || FreeBindings.bind(out_node, bt, free_names, bound, type_node_system(@program), @program.written_owner(cd), @scope)
                         return refuse_yielding_call(node, "expected block to return #{block_output_name(out_node, bound)}, not #{bt.to_s}")
                       end
                       @def_free_types[cd] = bound
@@ -10065,7 +10066,7 @@ pub class MainVisitor < TypeNodeHost
                   end
                   expected_ret = lookup_under(out_node, scope_self)
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
-                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)
+                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.is_a?(NoReturnType) || bt.subtype_of?(expected_ret)
                     return refuse_yielding_call(node, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
                   end
                 end
@@ -10136,7 +10137,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if restriction.is_a?(ProcNotation)
     if (bt = type_of?(blk)) && (written = notation.output)
       output = lookup_def_return(written, rec_type, target_def)
-      unless output.nil_type? || output.is_a?(VoidType) || bt.subtype_of?(output)
+      unless output.nil_type? || output.is_a?(VoidType) || bt.is_a?(NoReturnType) || bt.subtype_of?(output)
         refuse(blk, "expected block to return #{told_output(written, output)}, not #{bt.to_s}")
       end
     end
@@ -14542,7 +14543,9 @@ pub class MainVisitor < TypeNodeHost
       return @speculation.blanks == blanks
     end
     note_output(blk, block_type)
-    unless FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
+    # A block that only leaves (`{ |a| break a }`) answers nothing that a bound output could refuse.
+    leaves = block_type.is_a?(NoReturnType) && !FreeBindings.unbound?(output, free, output_bound)
+    unless leaves || FreeBindings.bind(output, block_type, free, output_bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
       refuse(anchor, "expected block to return #{block_output_name(output, output_bound)}, not #{block_type.to_s}")
       return false
     end
@@ -14555,7 +14558,7 @@ pub class MainVisitor < TypeNodeHost
       return false
     end
     expected = lookup_def_return(output, rec_type, target_def)
-    unless expected.nil_type? || expected.is_a?(VoidType) || block_type.subtype_of?(expected)
+    unless expected.nil_type? || expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)
       refuse(anchor, "expected block to return #{told_output(output, expected)}, not #{block_type.to_s}")
       return false
     end

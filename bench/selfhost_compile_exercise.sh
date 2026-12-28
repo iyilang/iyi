@@ -1248,6 +1248,10 @@ type_between_port() {
   cp "$REPO/bench/fixtures/compile_type_between/told.txt" "$WORK/out_cr_type_between.txt" &&
     prelude_port type_between "$REPO/bench/fixtures/compile_type_between" main.iyi
 }
+# Blocks that only leave, where the def says what its block answers.
+block_leaves_port() {
+  prelude_port block_leaves "$REPO/bench/fixtures/compile_block_leaves" main.iyi
+}
 # The values of a generic class's fields, with no `initialize`, name what their own file imports.
 generic_field_values_port() {
   prelude_port generic_field_values "$REPO/bench/fixtures/compile_generic_field_values" main.iyi
@@ -3900,6 +3904,13 @@ if prelude_shipped macro_tuple_types "$REPO/bench/fixtures/compile_macro_tuple_t
   echo "  compile_macro_tuple_types: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_tuple_types.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_macro_tuple_types diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped block_leaves "$REPO/bench/fixtures/compile_block_leaves" main.iyi && block_leaves_port; then
+  echo "  compile_block_leaves: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_leaves.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_block_leaves diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8173,6 +8184,11 @@ mutate_compiler_source "a def of a class between that asks for @type is typed on
   '    if speakers && speakers_ask?(reach, speakers, node.name, metaclass)' \
   '    if false && speakers && speakers_ask?(reach, speakers, node.name, metaclass)' \
   -- check_port_fn type_between_port
+mutate_compiler_source "a block that only leaves answers nothing its def takes" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)' \
+  'expected.is_a?(VoidType) || block_type.subtype_of?(expected)' \
+  -- check_port_fn block_leaves_port
 mutate_compiler_source "a macro goes over no tuple's type" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '      unless type.sized' \

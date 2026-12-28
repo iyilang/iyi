@@ -29,6 +29,9 @@
   `{{ @type.instance_vars }}` in a method of `Plate`, or of a module it includes,
   and `class Saucer < Plate`, a `Saucer` held as a `Dish` was told `Plate`, and a
   method that writes the fields left out those of `Saucer`. 0.22.0 does the same.
+- **A block that only leaves is taken whatever its method wants of a block, in
+  the self-hosted compiler.** `[1].reduce(0) { |sum, x| break sum }` was refused
+  with "expected block to return Int32, not NoReturn".
 - **A generic class without an `initialize` is made in another file, whatever its
   fields' values name, in the self-hosted compiler.** `@pen : Pen = Pen.new` with
   an imported `Pen` was refused with "undefined constant Pen".

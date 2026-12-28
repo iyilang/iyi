@@ -117,7 +117,8 @@ class FloatFunction(code.Function):
         if roll < .94:
             return self.make(f"intrinsic llvm.copysign.f{WIDE[kind][2]}({kind} {self.fp(kind, depth - 1)}, {kind} {self.fp(kind, depth - 1)})")
         if roll < .955:
-            return self.make(f"fneg {kind} {self.fp(kind, depth - 1)}")
+            # llc makes -(-1.0 / x) into 1.0 / x: right for every number, and the other sign for a NaN.
+            return self.make(f"fneg {kind} {self.pin(kind, self.fp(kind, depth - 1))}")
         return self.make(f"select i1 {self.truth()}, {kind} {self.fp(kind, depth - 1)}, {kind} {self.fp(kind, depth - 1)}")
 
     def double(self, depth=1):  # what the integers of the plain functions are made of

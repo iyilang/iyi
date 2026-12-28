@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **`1` fits a `Float64?` parameter of a def with a `forall`, in the self-hosted
+  compiler.** `def f(min : Float64? = nil) forall T` refused `f(1)` with "no
+  overload matches"; without the `forall` it was taken.
 - **A class method called in a class's body is that class's, in the self-hosted
   compiler.** With `def self.table(name)` in Model, `table "users"` in `class
   User < Model` and `table "posts"` in `class Post < Model`, both ran as the

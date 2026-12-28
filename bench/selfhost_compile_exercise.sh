@@ -1082,6 +1082,10 @@ block_alias_output_port() {
 class_objects_port() {
   prelude_port class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi
 }
+# A number for a parameter whose union does not write the def's free name.
+free_beside_number_port() {
+  prelude_port free_beside_number "$REPO/bench/fixtures/compile_free_beside_number" main.iyi
+}
 # What a function of a module's file calls bare, and what `self` is there.
 class_functions_port() {
   prelude_port class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi
@@ -3553,6 +3557,15 @@ if prelude_shipped body_traits "$REPO/bench/fixtures/compile_body_traits" main.i
   echo "  compile_body_traits: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_traits.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_body_traits diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_beside_number "$REPO/bench/fixtures/compile_free_beside_number" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_beside_number.txt")" = "$(printf '1.0\n1.5\nnil\n1 1.0 2.0\ns 3.0 1.0\nc nil 1.0\nfloat 1.0\nother "s"\nother true\nfloat 2.5\nArray(Int32)\nFloat64\n1 Int32\n1.5 Float64\n"s" String\n4 Int32\nFloat32 3 Int64\nFloat32 6 Int64\nFloat32 "x" String')" ] \
+   && free_beside_number_port; then
+  echo "  compile_free_beside_number: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_beside_number.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_free_beside_number diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7355,6 +7368,11 @@ mutate_compiler_source "a proc in the body of a trait is of no type" \
   '  elsif (frame.is_a?(GenericModuleType) || frame.is_a?(TraitType)) && low' \
   '  elsif frame.is_a?(GenericModuleType) && low' \
   -- check_port_fn body_traits_port
+mutate_compiler_source "a number does not fit a union beside a free name it does not write" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return true if free.empty? || system.nil? || !FreeBindings.mentions?(node, free)' \
+  '    return true if free.empty? || system.nil?' \
+  -- check_port_fn free_beside_number_port
 mutate_compiler_source "a function of a module's file does not find its class methods bare" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return true if meta.defs[name]?' \

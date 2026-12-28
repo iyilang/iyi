@@ -40,3 +40,21 @@ class Kept
 end
 
 puts last.inspect, User.new.shown
+
+# In a generic class's body a proc is of the class object, whose method the argument's type chooses.
+class Box(T)
+  def self.tell(x : Int32) : String
+    "number #{x}"
+  end
+
+  def self.tell(x : String) : String
+    "text #{x}"
+  end
+
+  def self.pick(k : Int32) : Int32 | String
+    k == 1 ? 1 : "q"
+  end
+
+  mix = ->(k : Int32) { tell(pick(k)) }
+  puts mix.call(1), mix.call(2)
+end

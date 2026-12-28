@@ -732,6 +732,8 @@ def check_dispatch_cover(low : Lowerer, node : Compiler::Syntax::Ast::Call, disp
   if obj = node.obj
     receiver_type = low.analysed.type_of?(obj.as(ASTNode))
   elsif targets = dispatch
+    # In a class method, or in a type's body, the scope is a class object: a trait's own is no value of its implementers.
+    return if low.current_context.vars["self"]?.nil? && targets.all? { |target| target.receiver.is_a?(MetaclassType) }
     # A receiverless call that reaches a program def or a unit function has no dynamic self.
     return if targets.any? { |target| !(target.receiver.is_a?(VirtualType) || target.receiver.is_a?(ClassType) || target.receiver.is_a?(GenericClassInstanceType)) }
     receiver_type = low.current_context.type
@@ -873,7 +875,8 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
     # `Box.new(3, v)`: the instance the arguments make of the bare generic (call_receiver?).
     runtime_type = low.analysed.call_receiver?(node) || TypeIndirection.remove_indirection(obj_type.as(Type))
   elsif context_type = low.current_context.type
-    runtime_type = TypeIndirection.remove_indirection(context_type)
+    # A frame with no self is a class method's or a body's: a trait there is its own class object, not its implementers.
+    runtime_type = low.current_context.vars["self"]? ? TypeIndirection.remove_indirection(context_type) : context_type
   end
   if node.previous_def?
     pending_visit_node("previous_def dispatched over #{runtime_type.full_name}")
@@ -978,7 +981,7 @@ def codegen_dispatch(low : Lowerer, node : Compiler::Syntax::Ast::Call, ret : Ty
       # that type id. The non-generic class method's frame keeps its instance context, so the
       # receiver's type id is the metaclass's here; the instance's matched no arm and the call
       # fell through to `unreachable`.
-      if (context_type.is_a?(NonGenericClassType) || context_type.is_a?(NonGenericModuleType) || context_type.is_a?(EnumType)) && !context_type.is_a?(NilType) && !context_type.is_a?(SemanticProgram)
+      if (context_type.is_a?(NonGenericClassType) || context_type.is_a?(NonGenericModuleType) || context_type.is_a?(EnumType) || context_type.is_a?(TraitType) || context_type.is_a?(GenericClassType) || context_type.is_a?(GenericModuleType)) && !context_type.is_a?(NilType) && !context_type.is_a?(SemanticProgram)
         runtime_type = context_type.as(ModuleType).metaclass
       end
     end

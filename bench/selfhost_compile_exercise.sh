@@ -3594,7 +3594,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped body_traits "$REPO/bench/fixtures/compile_body_traits" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_body_traits.txt")" = "$(printf 'program\nTag 1\nTag 2\nTag 3\nTag 4\nTag 5\nif\nTag 1\ngen 1\nIn 1\nin\nB 2\nimpl\nA 1\nA\nimpl'\''s if\nB 1\na\nb\naround\nin around\nbehind')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_traits.txt")" = "$(printf 'program\nTag 1\nTag 2\nTag 3\nTag 4\nTag 5\nTag 1\nTag text q\nif\nTag 1\ngen 1\nIn 1\nin\nB 2\nimpl\nA 1\nA\nimpl'\''s if\nB 1\na\nb\naround\nin around\nbehind')" ] \
    && body_traits_port; then
   echo "  compile_body_traits: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_traits.txt" | tr '\n' ' '))"
 else
@@ -3650,7 +3650,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped body_locals "$REPO/bench/fixtures/compile_body_locals" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_body_locals.txt")" = "$(printf 'Array(Int32) 2\nnone\n(Array(Int32) | String)\n1\nimplimpl\nnil\nnil\nuser')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_locals.txt")" = "$(printf 'Array(Int32) 2\nnone\n(Array(Int32) | String)\n1\nimplimpl\nnil\nnil\nuser\nnumber 1\ntext q')" ] \
    && body_locals_port; then
   echo "  compile_body_locals: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_locals.txt" | tr '\n' ' '))"
 else
@@ -7460,6 +7460,26 @@ mutate_compiler_source "a constant of a trait calls no class method of the trait
   "$REPO/src/compiler/lower/call.iyi" \
   ' || ct.is_a?(TraitType) || ct.is_a?(NoReturnType)' \
   ' || ct.is_a?(NoReturnType)' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a proc of a trait's body chooses among its class methods by the trait's own type" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  'context_type.is_a?(EnumType) || context_type.is_a?(TraitType) ||' \
+  'context_type.is_a?(EnumType) ||' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a proc of a generic class's body chooses among its class methods by no type" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  ' || context_type.is_a?(GenericClassType) || context_type.is_a?(GenericModuleType)) && !context_type' \
+  ') && !context_type' \
+  -- check_port_fn body_locals_port
+mutate_compiler_source "a trait's class object is one of its implementers" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    runtime_type = low.current_context.vars["self"]? ? TypeIndirection.remove_indirection(context_type) : context_type' \
+  '    runtime_type = TypeIndirection.remove_indirection(context_type)' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a class method a trait calls is asked of its implementers" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '    return if low.current_context.vars["self"]?.nil? && targets.all?' \
+  '    return if false && targets.all?' \
   -- check_port_fn body_traits_port
 mutate_compiler_source "a proc in the body of a trait is of no type" \
   "$REPO/src/compiler/lower/proc.iyi" \

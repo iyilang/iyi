@@ -21,6 +21,17 @@ trait Tag
   puts KEPT
   work = -> { tell(5) }
   puts work.call
+
+  def self.tell(x : String) : String
+    "Tag text #{x}"
+  end
+
+  def self.pick(k : Int32) : Int32 | String
+    k == 1 ? 1 : "q"
+  end
+
+  mix = ->(k : Int32) { tell(pick(k)) }
+  puts mix.call(1), mix.call(2)
   if l.size > 0
     puts "if"
   end

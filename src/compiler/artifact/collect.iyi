@@ -51,13 +51,6 @@ pub class ModuleCollector
   # *unit* its type.
   def initialize(@program : SemanticProgram, @travel : Travel, @share : ShareFacts, @written : WrittenIndex, @module_name : String, @file : String, @key : String, @unit : ModuleType?, holds : Bool)
     @held = {} of String => String if holds
-    @packaged = ModuleCollector.packaged?(@module_name)
-  end
-
-  # Whether the module is a package's: its path is its requirement's. Its artifact is described, for the edges that name it, and
-  # never written, so what a reader of one needs is not asked of it.
-  def self.packaged?(module_name : String) : Bool
-    module_name.includes?(".")
   end
 
   def exports : Exports
@@ -490,7 +483,7 @@ pub class ModuleCollector
 
   # The signature of a def another module reads, which R-2 asks for full types and a block for its own.
   private def surface_of(item : Def) : Signature
-    unless @packaged || item.visibility == Visibility::Private
+    unless item.visibility == Visibility::Private
       if message = TopLevelVisitor.block_undescribed(item) || TopLevelVisitor.types_unwritten(item)
         raise_at item, message
       end
@@ -505,7 +498,7 @@ pub class ModuleCollector
     held = @held
     return if !travels && (held.nil? || item.body.is_a?(Primitive))
     key = IyiMod.mono_body_key(container, signature)
-    check_copy(container, item) if held && !@packaged && @program.inherited_copy?(item)
+    check_copy(container, item) if held && @program.inherited_copy?(item)
     hold_previous(key, item) if held && asks_previous?(item)
     text = TravellingText.of(item.body)
     if travels

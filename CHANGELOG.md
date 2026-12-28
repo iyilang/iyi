@@ -20,9 +20,9 @@
 - **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
   `super`, where a class below runs it too, in the self-hosted compiler.** An
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
-- **`--emit-iyimod` asks a package's modules for no written types, in the
-  self-hosted compiler.** They get no artifact. A program that imports iyi-pg
-  was refused: "`received` is exported and takes a block it does not describe".
+- **`--emit-iyimod` asks a package's modules nothing, in the self-hosted
+  compiler.** They get no artifact. A program that imports iyi-pg was refused:
+  "`received` is exported and takes a block it does not describe".
 - **`--emit-iyimod` takes a method whose macro code adds to a local, in the
   self-hosted compiler.** `text += ...` inside a `{% for %}` stopped the build
   with "'+=' before definition of 'text'".

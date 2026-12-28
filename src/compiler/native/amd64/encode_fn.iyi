@@ -316,7 +316,7 @@ pub class FnEncoder
     elsif op == XOp::ShrdImm
       put(shrd_imm(64, reg(inst.uses[1]), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::ShlImm
-      put(shift_imm(4, 64, reg(inst.defs[0]), inst.imm))
+      put(shift_imm(4, width(inst), reg(inst.defs[0]), inst.imm)) # shift-width
     elsif op == XOp::ShrImm
       put(shift_imm(5, 64, reg(inst.defs[0]), inst.imm))
     elsif op == XOp::SarImm

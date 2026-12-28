@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **A `next` or a `break` out of the scope of a `defer` takes along what its
+  cleanup writes, in the self-hosted compiler.** `[1, 2, 3].each { |i| if i ==
+  3; defer err = "late"; next; end; err = nil }; puts err.inspect` printed nil,
+  and a string written where a number stood was printed as a number. The hosted
+  compiler still does.
 - **A build without a flag optimizes.** The self-hosted compiler now runs
   the cheap passes there too: locals leave memory, constants fold, and what
   nothing reads goes. Over 48 programs that is 26% fewer instructions on

@@ -7487,6 +7487,8 @@ pub class MainVisitor < TypeNodeHost
     before_body = @vars.dup
     handler_vars = @vars.dup
     @handler_vars << handler_vars
+    left_early = jump_states
+    marks = left_early.map { |states| states.size }
     node.body.accept(self)
     after_body = @vars.dup
     body_unreachable = @unreachable
@@ -7560,6 +7562,13 @@ pub class MainVisitor < TypeNodeHost
           merge_nil_if_read(name)
         end
       end
+      left_early.each_with_index do |states, place|
+        i = marks[place]
+        while i < states.size
+          leave_through_cleanup(states[i], writes, after_cleanup, swap)
+          i += 1
+        end
+      end
       @unreachable = body_unreachable || cleanup_unreachable
     end
     if type = child_type(node.body)
@@ -7572,6 +7581,30 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, type)
     end
     false
+  end
+
+  # Where the `next` and `break` of the code being typed put what the locals hold: the loop's and the block's around it.
+  private def jump_states : Array(Array(LocalTable))
+    lists = [@block_next_states]
+    if exits = @jump_block_exits
+      lists << exits
+    end
+    lists << @while_next_vars.last unless @while_next_vars.empty?
+    lists << @while_break_vars.last unless @while_break_vars.empty?
+    lists
+  end
+
+  # A `next` or a `break` that leaves the scope of a `defer` runs the cleanup on its way: *state* holds what that wrote.
+  private def leave_through_cleanup(state : LocalTable, writes : Set(String), after_cleanup : LocalTable, swap : CleanupSwap) : Nil
+    writes.each do |name|
+      if type = after_cleanup[name]?
+        state[name] = type
+      end
+    end
+    swap.block_writes.each do |name, type|
+      state[name] = @program.type_merge(state[name]? || @program.nil_type, type)
+    end
+    nil
   end
 
   # Merges @vars after an `if`'s two branches (hosted MainVisitor#merge_if_vars). A variable both branches kept as

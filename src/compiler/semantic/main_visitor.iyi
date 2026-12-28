@@ -1767,6 +1767,9 @@ pub class MainVisitor < TypeNodeHost
   # The type tests a class made later can turn (note_late_narrowing), and the generic classes that include each module asked
   # for and below each class tested (generic_includers, generics_below).
   property late_narrowings : Array(LateNarrowing)
+  # The instances retype_late took as they were, by the def's object id, and how many copies of inherited defs there were then.
+  @late_stays : Set(UInt64)? = nil
+  @late_copies : Int32 = 0
   @generic_includers : Hash(UInt64, Array(GenericClassType)) = Hash(UInt64, Array(GenericClassType)).new
   @generics_below : Hash(UInt64, Array(GenericClassType)) = Hash(UInt64, Array(GenericClassType)).new
   property in_type_args : Int32 = 0
@@ -8496,6 +8499,38 @@ pub class MainVisitor < TypeNodeHost
     moved
   end
 
+  # The end of the second typing of what retype_late forgot. A call to a def that asks for its class gives the classes below
+  # their copies of it (SemanticProgram#record_inherited_copy). They stay, and which of them a call finds, as the class's own
+  # def, hangs on the calls typed before it. So where a def typed again made copies, calls one, or has a macro that listed
+  # one, a typing of the whole program, which meets the calls in their order, is the one that says what it runs.
+  def refuse_met_copies(root : ASTNode) : Nil
+    return nil if (stays = @late_stays).nil? || @program.inherited_copy_count == 0
+    met = @program.copies_listed || @program.inherited_copy_count > @late_copies
+    met = calls_copies?(stays) unless met
+    refuse(root, "not ported: a def typed again calls a def that an earlier call copied for a class") if met
+    nil
+  end
+
+  # Whether a def that is none of *stays*, or the program's own code, calls a copy; a value that is typed once is not asked.
+  private def calls_copies?(stays : Set(UInt64)) : Bool
+    once = Set(UInt64).new
+    @speculation.once_calls.each { |call| once.add(call.object_id) }
+    @program.reach_calls.each do |owner, calls|
+      next if stays.includes?(owner)
+      calls.each do |call|
+        next if owner == 0_u64 && once.includes?(call.object_id)
+        return true if (target = @call_target_defs[call]?) && copied?(target)
+        arms = @call_dispatch_targets[call]?
+        return true if arms && arms.any? { |arm| copied?(arm.definition) }
+      end
+    end
+    false
+  end
+
+  private def copied?(instance : Def) : Bool
+    @program.inherited_copy?(instance.origin || instance)
+  end
+
   # The calls typed so far stand in declarations, which are typed once.
   def note_declared_calls : Nil
     (@program.reach_calls[0_u64]? || return).each { |call| @speculation.once_calls << call }
@@ -8573,6 +8608,9 @@ pub class MainVisitor < TypeNodeHost
     @unreachable = false
     @flow_dead = false
     @closured_settle_from.clear
+    @late_stays = stays
+    @late_copies = @program.inherited_copy_count
+    @program.copies_listed = false
     LateInstances.begin_again
     ClosuredHints.note_in_place
     root.accept(self)

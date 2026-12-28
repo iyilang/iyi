@@ -1,0 +1,50 @@
+# `names`, typed again for Kept(Int32), lists the defs of C, which `ask` gave its copy of `mark` after `names` was typed first.
+abstract class Held
+end
+
+class Kept(T) < Held
+  def initialize(@value : T)
+  end
+
+  def raw
+    @value
+  end
+end
+
+class Store
+  property item : Held? = nil
+
+  def put(value : T) : Nil forall T
+    @item = Kept(T).new(value)
+    nil
+  end
+
+  def raw
+    item = @item
+    item.is_a?(Held) ? item.raw : nil
+  end
+end
+
+STORE = Store.new
+
+class B
+  def mark(by) : String
+    {{ @type.name.stringify }} + by.to_s
+  end
+end
+
+class C < B
+  def names
+    puts {{ @type.methods.map(&.name.stringify) }}.inspect
+    STORE.raw
+  end
+end
+
+def ask(marked)
+  puts marked.mark(1)
+end
+
+puts C.new.names.inspect
+ask(C.new.as(B))
+STORE.put(4)
+puts C.new.names.inspect

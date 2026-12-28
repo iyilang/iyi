@@ -844,7 +844,7 @@ typed_again() {
 # A channel of a class with a class below it takes the address of a local that is of the hierarchy already; a local read as its
 # one class before its address is taken has the program typed again.
 typed_again_port() {
-  typed_again once "4|3|Square|4|" "" && typed_again twice "34|Shape 3|Square 4|" "\`local\`, a local whose address is taken"
+  typed_again once "4|3|Square|4|" "" && typed_again twice "34|Shape 3|Square 4|3|" "\`local\`, a local whose address is taken"
 }
 # A test for one of two classes is not a test for the class both come from.
 is_a_union_port() {
@@ -6807,6 +6807,11 @@ mutate_compiler_source "a local whose address is taken is one with those of the 
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "      io << '|' << owner.exact_name if owner && !owner.is_a?(SemanticProgram)" \
   '      return "#{written.location}:#{written.name}"' \
+  -- check_port_fn typed_again_port
+mutate_compiler_source "a refusal stands though the pointer's local is given another type before it" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      ClosuredHints.find_widened_pointers unless first == RETYPED' \
+  '      nil' \
   -- check_port_fn typed_again_port
 mutate_compiler_source "a local read as its one class before its address is taken stays so" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -1688,7 +1688,7 @@ text = Path(sys.argv[1]).read_text()
 if not text.startswith("function sum_to\n") or "\nfunction read_ahead\n" not in text:
     print("invalid MIR for the dead-call fixture")
     sys.exit(2)
-bad = re.findall(r"^  (?:SpStore|SpLoad|StrFrame|LdrFrame)/", text, re.M)
+bad = re.findall(r"^  (?:SpStore|SpLoad|Stp|Ldp|StrFrame|LdrFrame)/", text, re.M)
 if bad:
     print(f"a value crosses a call it is not read behind: {len(bad)} callee-saved or frame operation(s)")
     sys.exit(1)

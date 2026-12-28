@@ -765,18 +765,15 @@ class InnerWrites < Visitor
 end
 
 # Tells each list of a def whether it is plain: DeclaredWrites finds no declaration with a value in it, and no macro that could
-# write one where the list is typed. And whether a macro stands in it at all.
+# write one where the list is typed.
 class PlainLists < Visitor
   @kept : Int32 = 0
-  @macros : Int32 = 0
 
   def visit_any(node : ASTNode) : Bool
     if node.is_a?(Expressions)
       before = @kept
-      macros = @macros
       node.expressions.each { |statement| statement.accept(self) }
       node.plain = @kept == before
-      node.no_macro = @macros == macros
       return false
     end
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
@@ -788,7 +785,6 @@ class PlainLists < Visitor
       @kept += 1 if node.var.is_a?(Var) && node.value
     elsif node.is_a?(MacroIf) || node.is_a?(MacroFor) || node.is_a?(MacroExpression) || (node.is_a?(Call) && node.expanded)
       @kept += 1
-      @macros += 1
     end
     true
   end
@@ -2200,8 +2196,6 @@ pub class MainVisitor < TypeNodeHost
   getter closured_settle_from : NodeMap(Int32) = NodeMap(Int32).new
   # Whether the body of a def (as written) holds a closure at all (ClosureScan), asked once for its instances.
   @closing_defs : NodeMap(Bool) = NodeMap(Bool).new
-  # What closured_candidate_index said of a written def's body.
-  @candidate_from : NodeMap(Int32) = NodeMap(Int32).new
   # The one-statement bodies held in a list to type them in passes (accept_settled_body).
   property settle_wrappers : NodeMap(Expressions) = NodeMap(Expressions).new
   property def_nil_resets : NodeMap(Set(String))
@@ -7473,17 +7467,6 @@ pub class MainVisitor < TypeNodeHost
       end
       return -1 unless closes
     end
-    # The statements are the written def's, unless a macro stands in it (PlainLists), and so are the parameters but where the
-    # call's defaults were expanded.
-    source : Def? = nil
-    if d && from == 0 && node.no_macro && (written = d.origin) && written.args.size == d.args.size
-      same = true
-      d.args.each_with_index { |arg, k| same = false unless written.args[k].name == arg.name }
-      source = written if same
-    end
-    if source && (known = @candidate_from[source]?)
-      return known
-    end
     scan = ClosuredCandidates.new
     if d
       d.args.each { |arg| scan.assign(arg.name) }
@@ -7494,9 +7477,7 @@ pub class MainVisitor < TypeNodeHost
       node.expressions[j].accept(scan)
       j = j + 1
     end
-    found = scan.first_statement
-    @candidate_from[source] = found if source
-    found
+    scan.first_statement
   end
 
   # The closure analysis of the body just typed finds reads hosted types with the union of a variable's assignments that

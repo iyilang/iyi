@@ -2204,8 +2204,6 @@ pub class Expressions < ASTNode
   getter code_of : String? = nil
   # Nothing in the list declares a local with a value, and no macro is written in it (semantic PlainLists): a clone has it too.
   property plain : Bool = false
-  # No macro stands in it, told with *plain*; false where it was not.
-  property no_macro : Bool = false
 
   def initialize(@expressions : Array(ASTNode) = [] of ASTNode, @keyword : Keyword = Keyword::None)
   end
@@ -2266,7 +2264,6 @@ pub class Expressions < ASTNode
       copy.code_of = file
     end
     copy.plain = @plain
-    copy.no_macro = @no_macro
     copy
   end
 

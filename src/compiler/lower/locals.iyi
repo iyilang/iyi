@@ -13,7 +13,6 @@ import compiler/semantic/closures::{ClosureFacts}
 import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{NoReturnType, Type, UnionType, VoidType}
-import compiler/types/types::{TypeQueries, VirtualMetaclassType}
 
 # Collect locals in the order analysis first creates them, following the same
 # expansions that lowering uses while keeping nested scopes separate. *types* has what is written to each, merged, where
@@ -101,8 +100,6 @@ private def slot_holds?(slot : Type, type : Type) : Bool
   return true if slot.object_id == type.object_id || type.is_a?(NoReturnType)
   # An alias that names itself is no union until it is opened.
   return true if slot.alias? || type.alias?
-  # The class object of a hierarchy has room for each class of it, a generic one's instances too.
-  return slot_holds?(slot.instance_type, TypeQueries.instance_type(type)) if slot.is_a?(VirtualMetaclassType) && TypeQueries.metaclass?(type)
   type.implements?(slot) || type.subtype_of?(slot) || type.flow_name == slot.flow_name
 end
 

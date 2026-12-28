@@ -320,7 +320,7 @@ pub class FnEncoder
     elsif op == XOp::ShrdImm
       put(shrd_imm(64, reg(inst.uses[1]), reg(inst.defs[0]), inst.imm))
     elsif op == XOp::ShlImm
-      put(shift_imm(4, 64, reg(inst.defs[0]), inst.imm))
+      put(shift_imm(4, width(inst), reg(inst.defs[0]), inst.imm)) # shift-width
     elsif op == XOp::ShrImm
       put(shift_imm(5, 64, reg(inst.defs[0]), inst.imm))
     elsif op == XOp::SarImm
@@ -338,7 +338,7 @@ pub class FnEncoder
     elsif op == XOp::Idiv
       put(unary(7, 64, reg(inst.uses[0])))
     elsif op == XOp::Div
-      put(unary(6, 64, reg(inst.uses[0])))
+      put(unary(6, width(inst), reg(inst.uses[0]))) # divide-width
     elsif op == XOp::FrameMul
       put(with_mem(unary(4, 64, 0), slot_mem(inst.uses[0])))
     elsif op == XOp::Mul1

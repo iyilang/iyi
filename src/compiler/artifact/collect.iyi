@@ -67,8 +67,42 @@ pub class ModuleCollector
       carried_functions = carried_functions.sorted { |a, b| a.name <=> b.name }
       types.concat(carried_types(unit, unit.exported_names))
       class_vars = class_vars_of(unit)
+      # What the module itself includes, whose macros and defs a body that travels names.
+      if @held && !(modules = included_modules(unit)).empty?
+        @held_claims[IyiMod.claim_key("", IyiMod::INCLUDED)] = modules.join("\n")
+      end
+      hold_class_functions(unit) if @held
     end
     Exports.new(functions, types, impls, carried_functions, class_vars)
+  end
+
+  # What the class object of the module itself has besides its functions: the modules it extends, and the class methods
+  # (`def self.x`) of the file, each whole. A body that travels calls them bare. The declarations do not name them, for the hosted
+  # compiler's have no place for them.
+  private def hold_class_functions(unit : ModuleType) : Nil
+    meta = unit.metaclass
+    extended = [] of String
+    meta.parents.each do |parent|
+      next if parent.object_id == unit.object_id || parent.trait? || parent.is_a?(GenericTraitInstanceType)
+      next unless parent.is_a?(NonGenericModuleType) || parent.is_a?(GenericModuleInstanceType)
+      extended << edge_name(unit, parent.to_s)
+    end
+    @held_claims[IyiMod.claim_key("", IyiMod::EXTENDED)] = extended.join("\n") unless extended.empty?
+    index = 0
+    meta.defs.each_value do |defs|
+      defs.each do |item|
+        next if compiler_made?(item) || item.body.is_a?(Primitive)
+        signature = IyiMod.signature(item)
+        key = IyiMod.claim_key("", "#{IyiMod::CLASS_FUNCTION}#{index}")
+        @held_claims[key] = (signature.annotations + [IyiMod.render_signature(signature)]).join("\n")
+        text = TravellingText.of(item.body)
+        if held = @held
+          held[key] = text.text
+          @held_positions[key] = text.positions
+        end
+        index += 1
+      end
+    end
   end
 
   # The impls written in the file, and the bodies of theirs no object code of the module holds: those of a generic target,

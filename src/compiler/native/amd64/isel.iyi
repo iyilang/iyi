@@ -39,7 +39,7 @@ import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionM
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
 import compiler/native/held_addresses::{HeldAddresses}
-import compiler/ir/opt/fold::{not_negative?, high_word_zero?}
+import compiler/ir/opt/fold::{value_bound, not_negative?, high_word_zero?}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
@@ -200,6 +200,9 @@ class X64Isel
     @branch_tests = FunctionMap(Array(Inst)).new(own)
     @rotates = Hash(Value, Inst).new
     @zero_loads = Hash(Value, Bool).new
+    # Results that only what clears their high half reads, and those of them an instruction on 32 bits made, which cleared it.
+    @half_wanted = Hash(Value, Bool).new
+    @half_made = Hash(Value, Bool).new
     @tls_addresses = Hash(Value, {Int32, Int64}).new
     @bit_tests = Hash(Value, {Value, Value}).new
     @segment_variables = FunctionInts.new(own)
@@ -379,9 +382,10 @@ class X64Isel
   end
 
   # a op b for the operations that take a signed 32-bit immediate, with the constant in a register when it is wider.
-  def alu_const(op : XOp, imm_op : XOp, a : Int32, value : Int64) : Int32
-    return tied_imm(imm_op, a, value) if fits_simm32?(value)
-    tied(op, a, const_gpr(value))
+  def alu_const(op : XOp, imm_op : XOp, a : Int32, value : Int64, bits : Int32 = 64) : Int32
+    value = value.unsafe_shl(32).unsafe_shr(32) if bits == 32 # half-immediate
+    return tied_imm(imm_op, a, value, bits) if fits_simm32?(value)
+    tied(op, a, const_gpr(value), bits)
   end
 
   # A shift by a variable count: the count travels in rcx, and the shift reads cl.
@@ -399,7 +403,7 @@ class X64Isel
 
   # Signed or unsigned division of two 64-bit registers: [quotient, remainder]. The dividend is rdx:rax, with rdx
   # the sign of rax (cqo) or zero; the quotient comes back in rax and the remainder in rdx.
-  def divide(a : Int32, b : Int32, signed : Bool) : Array(Int32)
+  def divide(a : Int32, b : Int32, signed : Bool, bits : Int32 = 64) : Array(Int32)
     move(phys(rax), vop(a), false)
     if signed
       m = xop(XOp::Cqo)
@@ -413,6 +417,7 @@ class X64Isel
       emit(z)
     end
     d = xop(signed ? XOp::Idiv : XOp::Div)
+    d.size = bits
     d.uses << vop(b)
     d.uses << phys(rax)
     d.uses << phys(rdx)
@@ -2213,8 +2218,20 @@ class X64Isel
     true
   end
 
-  # Multiplication by a constant: nothing for 0 and 1, a shift for a power of two, an lea for 3, 5 and 9, else an
-  # immediate multiply.
+  # A positive number without its factors of two, and how many there are.
+  def odd_part(c : Int64) : {Int64, Int32}?
+    return nil if c <= 0_i64
+    shift = 0
+    while c & 1_i64 == 0_i64
+      c = c.unsafe_shr(1)
+      shift = shift + 1
+    end
+    {c, shift}
+  end
+
+  # Multiplication by a constant: nothing for 0 and 1, a shift for a power of two, an lea for 3, 5 and 9 and a shift behind it for
+  # those times a power of two, a shift and a sum or a difference for one more or one less than a power of two, else an immediate
+  # multiply. Each step is one cycle, the multiply three.
   def lower_constant_multiply(i : Inst) : Bool
     t = i.type
     return false unless t.int? && t.bits <= 64 && !i128?(t)
@@ -2240,22 +2257,68 @@ class X64Isel
       end
       product = tied_imm(XOp::ShlImm, a, shift.to_i64)
       bind_result(i, [fits ? product : canon_result(i, product, t)])
-    elsif c == 3_i64 || c == 5_i64 || c == 9_i64
+    elsif (parts = odd_part(c)) && (parts[0] == 3_i64 || parts[0] == 5_i64 || parts[0] == 9_i64)
       d = gpr
       m = xop(XOp::LeaIdx)
-      m.size = c == 3_i64 ? 16 : (c == 5_i64 ? 32 : 64)
+      m.size = parts[0] == 3_i64 ? 16 : (parts[0] == 5_i64 ? 32 : 64)
       m.defs << vop(d)
       m.uses << vop(a)
       m.uses << vop(a)
       emit(m)
-      bind_result(i, [fits ? d : canon_result(i, d, t)])
+      half = parts[1] > 0 && parts[1] < 32 ? half_result(i) : 64          # multiply-half-shift
+      d = tied_imm(XOp::ShlImm, d, parts[1].to_i64, half) if parts[1] > 0 # multiply-odd-part
+      bind_result(i, [half == 32 || fits ? d : canon_result(i, d, t)])
+    elsif c > 1_i64 && c != 9223372036854775807_i64 && (((c - 1_i64) & (c - 2_i64)) == 0_i64 || (c & (c + 1_i64)) == 0_i64)
+      above = ((c - 1_i64) & (c - 2_i64)) == 0_i64
+      power = above ? c - 1_i64 : c + 1_i64
+      shift = 0
+      while (1_i64 << shift) < power
+        shift = shift + 1
+      end
+      half = half_result(i)
+      product = tied(above ? XOp::Add : XOp::Sub, tied_imm(XOp::ShlImm, a, shift.to_i64), a, half) # multiply-beside-power
+      bind_result(i, [half == 32 || fits ? product : canon_result(i, product, t)])
     elsif fits_simm32?(c)
-      product = tied_imm(XOp::ImulImm, a, c)
-      bind_result(i, [fits ? product : canon_result(i, product, t)])
+      half = half_result(i)
+      product = tied_imm(XOp::ImulImm, a, c, half)
+      bind_result(i, [half == 32 || fits ? product : canon_result(i, product, t)])
     else
       return false
     end
     true
+  end
+
+  # Whether both sides of a division fit 32 bits without a sign: every unsigned one of 32 bits or fewer, and one whose sides are known to.
+  # The instruction on 64 bits takes up to four times as long on processors made before 2019, whatever the numbers are.
+  def half_division?(i : Inst, signed : Bool) : Bool
+    return true if !signed && i.type.bits <= 32
+    i.args.each do |side|
+      limit = value_bound(side)
+      return false if limit.nil? || limit.as(UInt64) > 4294967295_u64                 # half-division-sides
+      return false if signed && limit.as(UInt64).unsafe_shr(i.type.bits - 1) != 0_u64 # half-division-sign
+    end
+    true
+  end
+
+  def low_word?(mask : Int64) : Bool
+    mask == 4294967295_i64
+  end
+
+  # Whether `i` is a sum, difference, product or bitwise operation whose low half is all that is read, and read without its high one.
+  # The instruction on 32 bits makes that, and saves the mask behind it.
+  def plan_half(value : Value, block : Int32) : Nil
+    return unless value.is_a?(Inst) && value.type.int? && (value.type.bits == 32 || value.type.bits == 64) && single_local_use?(value, block) && !not_negative?(value)
+    case value.as(Inst).op
+    when Op::Add, Op::Sub, Op::Mul, Op::And, Op::Or, Op::Xor, Op::Shl
+      @half_wanted[value] = true unless @rotates.has_key?(value)
+    end
+  end
+
+  # The width to make `i` at: 32 bits when its high half is to be cleared, which is noted as done.
+  def half_result(i : Inst) : Int32
+    return 64 unless @half_wanted.has_key?(i)
+    @half_made[i] = true
+    32
   end
 
   def lower_int_binop(i : Inst) : Nil
@@ -2271,6 +2334,10 @@ class X64Isel
     end
     a = first_leaf(i.args[0])
     constant = int_const(i.args[1])
+    if op == Op::Shl && !constant.nil? && constant.as(Int64) > 0_i64 && constant.as(Int64) < 32_i64 && half_result(i) == 32
+      bind_result(i, [tied_imm(XOp::ShlImm, a, constant.as(Int64), 32)])
+      return
+    end
     if op == Op::Shl || op == Op::LShr || op == Op::AShr
       a = zext(a, t) if op == Op::LShr && !not_negative?(i.args[0])
       kind = op == Op::Shl ? XOp::Shl : (op == Op::LShr ? XOp::Shr : XOp::Sar)
@@ -2291,12 +2358,16 @@ class X64Isel
       return if lower_constant_division(i)
       b = first_leaf(i.args[1])
       signed = op == Op::SDiv || op == Op::SRem
-      unless signed
+      half = half_division?(i, signed)
+      unless signed || t.bits == 32
         a = zext(a, t)
         b = zext(b, t)
       end
-      parts = divide(a, b, signed)
-      bind_result(i, [canon(op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1], t)])
+      # Neither side below zero: the signed quotient and remainder are the unsigned ones.
+      parts = divide(a, b, signed && !half, half ? 32 : 64)
+      result = op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1]
+      # The instruction on 32 bits clears the high half: an i64 result is whole, and any other is made canonical as ever.
+      bind_result(i, [half && t.bits == 64 ? result : canon(result, t)])
       return
     end
     if op == Op::Mul
@@ -2305,21 +2376,25 @@ class X64Isel
     # A narrow add, subtract or multiply that carries nsw cannot overflow: its 64-bit result, computed from canonical
     # operands, already is the sign-extended narrow value.
     no_wrap = (op == Op::Add || op == Op::Sub || op == Op::Mul) && (i.aux_int & 2_i64) != 0_i64 && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon
+    half = half_result(i)
     if !constant.nil? && op != Op::Mul
       value = constant.as(Int64)
       # A bitwise operation on canonical (sign-extended) values is canonical: the extension commutes with it.
       if op == Op::Add
-        sum = alu_const(XOp::Add, XOp::AddImm, a, value)
-        bind_result(i, [no_wrap || not_negative?(i) ? sum : canon_result(i, sum, t)])
+        sum = alu_const(XOp::Add, XOp::AddImm, a, value, half)
+        bind_result(i, [half == 32 || no_wrap || not_negative?(i) ? sum : canon_result(i, sum, t)])
       elsif op == Op::Sub
-        difference = alu_const(XOp::Sub, XOp::SubImm, a, value)
-        bind_result(i, [no_wrap ? difference : canon_result(i, difference, t)])
+        difference = alu_const(XOp::Sub, XOp::SubImm, a, value, half)
+        bind_result(i, [half == 32 || no_wrap ? difference : canon_result(i, difference, t)])
+      elsif op == Op::And && t.bits == 64 && low_word?(value)
+        # A copy of the low half clears the high one, and an instruction on 32 bits has.
+        bind_result(i, [@half_made.has_key?(i.args[0]) ? a : widen(XOp::Movzx, a, 32)]) # low-word-mask
       elsif op == Op::And
-        bind_result(i, [alu_const(XOp::And, XOp::AndImm, a, value)])
+        bind_result(i, [alu_const(XOp::And, XOp::AndImm, a, value, half)])
       elsif op == Op::Or
-        bind_result(i, [alu_const(XOp::Or, XOp::OrImm, a, value)])
+        bind_result(i, [alu_const(XOp::Or, XOp::OrImm, a, value, half)])
       else
-        bind_result(i, [alu_const(XOp::Xor, XOp::XorImm, a, value)])
+        bind_result(i, [alu_const(XOp::Xor, XOp::XorImm, a, value, half)])
       end
       return
     end
@@ -2345,8 +2420,8 @@ class X64Isel
       bind_result(i, [tied(kind, a, b, 32)])
       return
     end
-    if op == Op::And || op == Op::Or || op == Op::Xor
-      bind_result(i, [tied(kind, a, b)]) # canonical operands give a canonical result
+    if half == 32 || op == Op::And || op == Op::Or || op == Op::Xor
+      bind_result(i, [tied(kind, a, b, half)]) # canonical operands give a canonical result
       return
     end
     wide = tied(kind, a, b)
@@ -3127,6 +3202,8 @@ class X64Isel
       bind_result(i, [src]) # the load zero-extended it
     elsif op == Op::ZExt && flag_value?(i.args[0])
       bind_result(i, [src]) # a compare's or an overflow's flag is 0 or 1 in the whole register
+    elsif op == Op::ZExt && @half_made.has_key?(i.args[0])
+      bind_result(i, [src]) # zext-made
     elsif op == Op::ZExt && src_type.bits > 1 && not_negative?(i.args[0])
       bind_result(i, [src]) # zext-in-range: the canonical form of a value with its sign clear is its zero extension
     elsif op == Op::ZExt
@@ -3438,6 +3515,9 @@ class X64Isel
           plan_narrow_store(i, block)
         elsif i.op == Op::ZExt
           plan_zero_load(i, block)
+          plan_half(i.args[0], block) if i.type.int? && i.type.bits == 64 && i.args[0].type.bits == 32
+        elsif i.op == Op::And && i.type.int? && i.type.bits == 64 && (mask = int_const(i.args[1])) && low_word?(mask)
+          plan_half(i.args[0], block)
         elsif i.op == Op::ICmp
           plan_bit_test(i, block)
         elsif i.op == Op::Select
@@ -3463,6 +3543,8 @@ class X64Isel
     when Op::LShr, Op::ZExt
       # It is extended with zeros first, unless it is known to be canonical that way.
       user.args[0] == arg && (user.op == Op::ZExt || user.args[1] != arg) && !not_negative?(arg) && !(arg.is_a?(Inst) && arg.as(Inst).op == Op::Load) # low-half-zeros
+    when Op::UDiv, Op::URem
+      !not_negative?(arg) && !(arg.is_a?(Inst) && arg.as(Inst).op == Op::Load) # low-half-divided
     when Op::Store
       user.args[0] == arg && user.args[1] != arg && user.aux.as(MemAux).ordering == Ordering::NotAtomic
     when Op::ICmp

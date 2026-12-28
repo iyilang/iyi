@@ -1,0 +1,142 @@
+# A statement in the body of a type calls the type's class methods bare, in a block, a proc and a dispatch too: another type and the
+# program have defs of the same name and arguments.
+import app/aa
+
+class Q
+  @@pk : Int32 = 1
+
+  def self.pick : Int32 | String
+    @@pk == 1 ? 1 : "s"
+  end
+end
+
+class A
+  def self.x(a : Int32) : String
+    "A #{a} #{self}"
+  end
+
+  def self.x(a : String) : String
+    "A s #{a}"
+  end
+
+  def self.each(n : Int32, & : Int32 -> _) : Nil
+    yield n
+    yield n + 1
+  end
+
+  def self.kept(&b : Int32 -> String) : String
+    b.call(4)
+  end
+
+  puts x(1), x("s"), x(Q.pick), self.x(2)
+  each(3) { |i| puts x(i) }
+  puts kept { |i| x(i) }
+  [7].each { |i| puts x(i) }
+  f = ->(i : Int32) { x(i) }
+  puts f.call(5)
+  puts to_s
+  y = x(6) if Program.args.empty?
+  puts y
+
+  class In
+    def self.x(a : Int32) : String
+      "In #{a}"
+    end
+
+    puts x(1)
+  end
+end
+
+class B < A
+  puts x(1), x(Q.pick)
+end
+
+class G(T)
+  def self.x(a : Int32) : String
+    "G #{a}"
+  end
+
+  puts x(1)
+end
+
+module Lent
+  def x(a : Int32) : String
+    "Lent #{a} #{self}"
+  end
+end
+
+module M
+  extend Lent
+  puts x(1)
+end
+
+struct S
+  def self.x(a : Int32) : String
+    "S #{a}"
+  end
+
+  puts x(1)
+end
+
+enum E
+  One
+
+  def self.x(a : Int32) : String
+    "E #{a}"
+  end
+end
+
+class A
+  puts x(9)
+end
+
+# Two classes below one, each with what it says of itself: the form of a library's `table "users"`.
+class Model
+  @@tables : Array(String) = [] of String
+
+  def initialize(@name : String = "none")
+  end
+
+  def self.tables : Array(String)
+    @@tables
+  end
+
+  def self.table(name : String) : Nil
+    @@tables << "#{self} #{name}"
+  end
+
+  def told : String
+    "#{self.class} #{@name}"
+  end
+
+  macro column(name)
+    table({{name.id.stringify}})
+  end
+end
+
+class User < Model
+  table "users"
+  column name
+  puts new("new").told, allocate.is_a?(User)
+end
+
+class Post < Model
+  table "posts"
+  puts new("new").told, allocate.is_a?(User)
+end
+
+puts Model.tables, User.tables, Post.tables
+
+def to_s : String
+  "main's"
+end
+
+def x(a : Int32) : String
+  "main #{a}"
+end
+
+def x(a : String) : String
+  "main s"
+end
+
+puts x(1), x(Q.pick), to_s

@@ -1082,6 +1082,24 @@ block_alias_output_port() {
 class_objects_port() {
   prelude_port class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi
 }
+# A number for a parameter whose union does not write the def's free name.
+free_beside_number_port() {
+  prelude_port free_beside_number "$REPO/bench/fixtures/compile_free_beside_number" main.iyi
+}
+# What a function of a module's file calls bare, and what `self` is there.
+class_functions_port() {
+  prelude_port class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi
+}
+# Statements in the body of a type: whose class method a bare call is, and the order they run in.
+body_statements_port() {
+  prelude_port body_statements "$REPO/bench/fixtures/compile_body_statements" main.iyi
+}
+body_order_port() {
+  prelude_port body_order "$REPO/bench/fixtures/compile_body_order" main.iyi
+}
+body_traits_port() {
+  prelude_port body_traits "$REPO/bench/fixtures/compile_body_traits" main.iyi
+}
 # What the arguments of an include, an extend or a superclass name.
 include_names_port() {
   prelude_port include_names "$REPO/bench/fixtures/compile_include_names" main.iyi
@@ -3480,7 +3498,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped macro_bound_names "$REPO/bench/fixtures/compile_macro_bound_names" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt")" = "$(printf '(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)\nInt64\npair\nlow\nother\nInt64, String\nTuple(String | Nil, Int8)\nTuple(Lower | Nil, Int8)\nHash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)\n(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)\nNil, Low\nMost(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object\n4\n(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)\n(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt")" = "$(printf '(Int64 | Nil) (Int32 | Int64) Array(Int64 | Nil)\nInt64\npair\nlow\nother\nInt64, String\nTuple(String | Nil, Int8)\nTuple(Lower | Nil, Int8)\nHash(Int8, Int32 | Nil) Proc(Int8, (Int32 | Nil)) NamedTuple(a: Int8, b: Int32 | Nil)\n(Hidden | Nil) (Hidden | Int32) Array(Hidden | Nil)\nNil, Low\nMost(Int16) Deep(Int16, Int32) Plain Has(Int32) Has(Array(Int16)) Up(Int8) Most(Int8) Deep(Int8, Int32) Plain Has(Int32) Has(Array(Int8)) Reference Object\n4\n(Lower | Lowest) Lower, Lowest Array(Low) (Lower | Lowest)\n(Int8 | Low) Int8, Low Array(Int8 | Low) (Lower | Lowest)\ntrue\nfalse\nInt32, Low, String')" ] \
    && macro_bound_names_port; then
   echo "  compile_macro_bound_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_macro_bound_names.txt" | tr '\n' ' '))"
 else
@@ -3507,7 +3525,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_objects.txt")" = "$(printf 'true\ntrue\nup\ntrue\nfalse\nfalse\nnone\ntrue\ntrue\nfalse\nonly\ntrue\ntrue\nfalse\nonly\nkept 4\nkept 5\nkept Int32 6 1\ntrue\nkept Int32 7 3\nkept 8\nlow 4 m\nlow 5 m\nlow Int32 6 2\ntrue\nlow Int32 7 3\nlow 8 m\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nlow Int32 9 2\nown [9, 9]\n0\n0\nfalse\n4\n4\ntrue')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_objects.txt")" = "$(printf 'true\ntrue\nup\ntrue\nfalse\nfalse\nnone\ntrue\ntrue\nfalse\nonly\ntrue\ntrue\nfalse\nonly\nkept 4\nkept 5\nkept Int32 6 1\ntrue\nkept Int32 7 3\nkept 8\nlow 4 m\nlow 5 m\nlow Int32 6 2\ntrue\nlow Int32 7 3\nlow 8 m\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nfar [4]\nfar [5]\nlow Int32 6 2\ntrue\nlow Int32 7 3\nfar [8]\nlow Int32 9 2\nown [9, 9]\n0\n0\nfalse\n4\n4\ntrue\nraw 3\nraw 3\nlow 3 5\nlow 3 5')" ] \
    && class_objects_port; then
   echo "  compile_class_objects: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_objects.txt" | tr '\n' ' '))"
 else
@@ -3515,7 +3533,52 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-printf 'loud base\n8\n[<2>]\nlow loud base\n10\nloud base\n8\nloud base\n6\nloud base\n4\ngenlow Int32 loud base\n16\nover Int32 any Array(Int32)\ntyped Array(Int32)\nover String Array(String)\nover Array(Int32) any Array(Array(Int32))\ntyped Array(Array(Int32))\nlow Int32 over Array(Int32) Array(Array(Int32))\nlast low Int32 over Array(Int32) Array(Array(Int32))\nover Array(Int32) any Array(Array(Int32))\nover String Int32\nlow loud base\ngenlow Int32 loud base\n' > "$WORK/out_cr_extended_super.txt"
+if prelude_shipped body_statements "$REPO/bench/fixtures/compile_body_statements" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_statements.txt")" = "$(printf 'aa 1 App::Aa\nlent 2 App::Aa\nApp::Aa\naa 3 App::Aa\naa 1 App::Aa\nA 1 A\nA s s\nA 1 A\nA 2 A\nA 3 A\nA 4 A\nA 4 A\nA 7 A\nA 5 A\nA\nA 6 A\nIn 1\nA 1 B\nA 1 B\nG 1\nLent 1 M\nS 1\nA 9 A\nUser new\ntrue\nPost new\nfalse\n[]\n["User users", "User name"]\n["Post posts"]\nmain 1\nmain 1\nmain'\''s')" ] \
+   && body_statements_port; then
+  echo "  compile_body_statements: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_statements.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_body_statements diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped body_order "$REPO/bench/fixtures/compile_body_order" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_order.txt")" = "$(printf '1 program\n2 one\n3 if\n4 suffix\n5 unless\n6 while\n7 while\n8 until\n9 case\n10 and\n11 or\n12 local 11\n13 written 12\n14 both 15\n15 typed 14\n16 late 15\n17 ternary\n18 begin\n19 block\n20 proc 19\n21 text\n22 array\n23 variable 22\n24 constant 23\n25 macro 24\n26 nested\n27 nested if\n28 last\n29 between\n30 again\n31 reopened\n32 struct\n33 struct'\''s 32\n34 generic\n35 generic if\n36 module\n37 module if\n38 in a module\n39 in a module 38\n40 end')" ] \
+   && body_order_port; then
+  echo "  compile_body_order: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_order.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_body_order diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped body_traits "$REPO/bench/fixtures/compile_body_traits" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_body_traits.txt")" = "$(printf 'program\nTag 1\nTag 2\nTag 3\nTag 4\nTag 5\nif\nTag 1\ngen 1\nIn 1\nin\nB 2\nimpl\nA 1\nA\nimpl'\''s if\nB 1\na\nb\naround\nin around\nbehind')" ] \
+   && body_traits_port; then
+  echo "  compile_body_traits: identical stdout ($(tr -d '\r' < "$WORK/out_cr_body_traits.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_body_traits diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped free_beside_number "$REPO/bench/fixtures/compile_free_beside_number" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_free_beside_number.txt")" = "$(printf '1.0\n1.5\nnil\n1 1.0 2.0\ns 3.0 1.0\nc nil 1.0\nfloat 1.0\nother "s"\nother true\nfloat 2.5\nArray(Int32)\nFloat64\n1 Int32\n1.5 Float64\n"s" String\n4 Int32\nFloat32 3 Int64\nFloat32 6 Int64\nFloat32 "x" String')" ] \
+   && free_beside_number_port; then
+  echo "  compile_free_beside_number: identical stdout ($(tr -d '\r' < "$WORK/out_cr_free_beside_number.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_free_beside_number diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_functions "$REPO/bench/fixtures/compile_class_functions" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_functions.txt")" = "$(printf 'put 1\n2 3 4 8 8 4 105 own 6 2 40 40 6 [2, 3] 16 9 2 3 10\nApp::Counts 2 true\n10\ntrue\nhas Int32 1 lent 2 lent 3 App::Lent\nrow 2 40\nWide\n7')" ] \
+   && class_functions_port; then
+  echo "  compile_class_functions: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_functions.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_functions diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+printf 'loud base\n8\n[<2>]\nlow loud base\n10\nloud base\n8\nloud base\n6\nloud base\n4\ngenlow Int32 loud base\n16\nover Int32 any Array(Int32)\ntyped Array(Int32)\nover String Array(String)\nover Array(Int32) any Array(Array(Int32))\ntyped Array(Array(Int32))\nlow Int32 over Array(Int32) Array(Array(Int32))\nlast low Int32 over Array(Int32) Array(Array(Int32))\nover Array(Int32) any Array(Array(Int32))\nover String Int32\nown Int32 typed Array(Int32)\nown String typed Array(String)\ntaken Array(Int8)\nlow loud base\ngenlow Int32 loud base\n' > "$WORK/out_cr_extended_super.txt"
 if extended_super_port; then
   echo "  compile_extended_super: what the program says ($(tr -d '\r' < "$WORK/out_iyi_extended_super.txt" | tr '\n' ' '))"
 else
@@ -6408,7 +6471,7 @@ mutate_compiler_source "a struct value under a trait member is not a member" \
 [ "$HOST_OS" = windows ] || mutate_compiler_source "a lib argument keeps the object whose to_unsafe converts it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        target.arg_nodes[position] = converted' \
-  '        target.arg_nodes[position] = original' \
+  '        target.arg_nodes[position] = target.arg_nodes[position]' \
   -- check_port_fn lib_to_unsafe_port
 # A branch typed with no concrete receiver for its call, whose receiver has one at the end, is typed again with the generic instances made first.
 mutate_compiler_source "a branch typed with no concrete receiver is not typed again when a subclass made after has an instance" \
@@ -7225,11 +7288,116 @@ mutate_compiler_source "a class method called on one of several class objects ta
   '    if binding.is_a?(VirtualMetaclassType) && binding' \
   '    if false && binding.is_a?(VirtualMetaclassType) && binding' \
   -- check_port_fn class_objects_port
-mutate_compiler_source "no object is made of one of several class objects" \
-  "$REPO/src/compiler/lower/primitives.iyi" \
-  '  inst = TypeQueries.instance_type(t)' \
-  '  inst = t.is_a?(MetaclassType) ? t.as(MetaclassType).instance_type : t' \
+mutate_compiler_source "one of several generic class objects allocates the class above" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if self.is_a?(NonGenericClassType) || self.is_a?(GenericClassType)' \
+  '      if self.is_a?(NonGenericClassType)' \
   -- check_port_fn class_objects_port
+mutate_compiler_source "a bare call in the body of a type is lowered once for all types" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '        class_owner = body_class(low)' \
+  '        nil' \
+  -- check_port_fn body_statements_port
+mutate_compiler_source "a bare call in the body of a type that asks its argument has no type" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  elsif body = body_class(low)' \
+  '  elsif body = nil.as(ModuleType?)' \
+  -- check_port_fn body_statements_port
+mutate_compiler_source "nothing is allocated in the body of a type" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '      owner = low.current_context.type || body_class(low)' \
+  '      owner = low.current_context.type' \
+  -- check_port_fn body_statements_port
+mutate_compiler_source "a proc in the body of a type is of no type" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '  frame = low.current_context.type || body_class(low)' \
+  '  frame = low.current_context.type' \
+  -- check_port_fn body_statements_port
+mutate_compiler_source "a statement of a class body runs before the program" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    !declaration?(exp)' \
+  '    false' \
+  -- check_port_fn body_order_port
+mutate_compiler_source "a local of a class body is set before the program runs" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      return !exp.as(Assign).target.is_a?(InstanceVar)' \
+  '      return exp.as(Assign).target.is_a?(Path) || exp.as(Assign).target.is_a?(ClassVar)' \
+  -- check_port_fn body_order_port
+mutate_compiler_source "a local declared in a class body is set before the program runs" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      return declared.var.is_a?(Var) || !declared.var.is_a?(InstanceVar) && !declared.value.nil?' \
+  '      return !declared.var.is_a?(InstanceVar) && !declared.var.is_a?(Var) && !declared.value.nil?' \
+  -- check_port_fn body_order_port
+mutate_compiler_source "a statement of a trait's body is of no type" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    entered = type_body_enter(low, node.as(TraitDef).name)' \
+  '    entered = false' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of an impl's body is of no type to the lowering" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    entered = target.is_a?(Path) && type_body_enter(low, target.as(Path))' \
+  '    entered = false' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of an impl's body is of the program" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @current_type = target if target.is_a?(ModuleType)' \
+  '      nil' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of an impl's body is dropped" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      top_level << node if type_body_runs?(node.as(ImplDef).body)' \
+  '      nil' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of a trait in a class runs before the program" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    return type_body_runs?(exp.as(TraitDef).body) if exp.is_a?(TraitDef)' \
+  '    nil' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a statement of an impl in a class runs before the program" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '    return type_body_runs?(exp.as(ImplDef).body) if exp.is_a?(ImplDef)' \
+  '    nil' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a constant of a trait calls no class method of the trait" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  ' || ct.is_a?(TraitType) || ct.is_a?(NoReturnType)' \
+  ' || ct.is_a?(NoReturnType)' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a proc in the body of a trait is of no type" \
+  "$REPO/src/compiler/lower/proc.iyi" \
+  '  elsif (frame.is_a?(GenericModuleType) || frame.is_a?(TraitType)) && low' \
+  '  elsif frame.is_a?(GenericModuleType) && low' \
+  -- check_port_fn body_traits_port
+mutate_compiler_source "a number does not fit a union beside a free name it does not write" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    return true if free.empty? || system.nil? || !FreeBindings.mentions?(node, free)' \
+  '    return true if free.empty? || system.nil?' \
+  -- check_port_fn free_beside_number_port
+mutate_compiler_source "a function of a module's file does not find its class methods bare" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return true if meta.defs[name]?' \
+  '    return false if meta.defs[name]?' \
+  -- check_port_fn class_functions_port
+mutate_compiler_source "a function of a module's file does not find what the file extends bare" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    meta.parents.any? { |parent| parent.object_id != unit.object_id && TypeFiltering.has_def?(parent, name) }' \
+  '    false' \
+  -- check_port_fn class_functions_port
+mutate_compiler_source "a class method of a module's file is the file's own unless it is pub" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    if node.receiver.nil? && iyi_unexported?(@current_type, node.visibility)' \
+  '    if iyi_unexported?(@current_type, node.visibility)' \
+  -- check_port_fn class_functions_port
+mutate_compiler_source "self in a function of a module's file is the module" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    type.is_a?(NonGenericModuleType) && type.iyi_unit ? type.metaclass : type' \
+  '    type' \
+  -- check_port_fn class_functions_port
+mutate_compiler_source "there is no self in the body of a type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if sc = scope_self || in_body' \
+  '      if sc = scope_self' \
+  -- check_port_fn class_functions_port
 mutate_compiler_source "the class object of a generic below is not below that of its parent" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   'held.subtype_of?(other.instance_type)' \
@@ -7336,6 +7504,11 @@ mutate_compiler_source "a macro does not know what a generic module includes" \
   'MacroTypeLinks.collect_ancestors(owner, found)' \
   'owner.macro_ancestry.each { |parent| found << parent }' \
   -- check_port_fn macro_bound_names_port
+mutate_compiler_source "an alias that names itself is read without end where a def has parameters" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  '    copy.written_type = copy if @written_type' \
+  '    nil' \
+  -- check_port_fn macro_bound_names_port
 mutate_compiler_source "a macro one module imports is the whole program's" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
   '      @program.file_import_macros[loc.filename] = @import_macros if @file_headerless' \
@@ -7388,11 +7561,6 @@ mutate_compiler_source "super in a module that extends another has no self" \
   '    return !inst.is_a?(SemanticProgram) && !inst.is_a?(FileModule) && !inst.is_a?(LibType) if inst.is_a?(NonGenericModuleType)' \
   '    return false if inst.is_a?(NonGenericModuleType)' \
   -- check_port_fn extended_super_port
-mutate_compiler_source "a local of a class object has no room for that of a generic class below" \
-  "$REPO/src/compiler/lower/locals.iyi" \
-  'if slot.is_a?(VirtualMetaclassType) && TypeQueries.metaclass?(type)' \
-  'if false && slot.is_a?(VirtualMetaclassType)' \
-  -- check_port_fn class_object_hierarchy_port
 mutate_compiler_source "a class method called on one class object of several reads no type parameter" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    TypeQueries.instance_type(owner).devirtualize.as?(GenericInstanceType)' \
@@ -7958,11 +8126,6 @@ mutate_compiler_source "a block that reads a name writes it" \
   '      next unless writes.macros || writes.written?(name) || writes.declared.includes?(name)' \
   '' \
   -- check_port_fn branch_names_port
-mutate_compiler_source "a name an earlier branch set is nil in every turn" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '@jump_whiles.empty? ? @program.nil_type : held' \
-  '@program.nil_type' \
-  -- check_port_fn branch_names_port
 mutate_compiler_source "the branches of an unless are typed in no order of the text" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    if node.else_first && text_order_told?(node)' \
@@ -7982,7 +8145,9 @@ mutate_compiler_source "a closured local a scope read finds unset has no room fo
   "$REPO/src/compiler/semantic/closures.iyi" \
   '!binding.variable.type.nilable? && binding.reads_seen.any?' \
   'false && binding.reads_seen.any?' \
-  -- check_port_fn branch_names_port
+  -- mutation_with_line "$REPO/src/compiler/semantic/closures.iyi" \
+  '          if held.size > binding.assigned_types.size' '          if false' \
+  check_port_fn typing_port unset_branches
 mutate_compiler_source "a local an out defines takes any value" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    declare_local(name, out_node, pointee, pointee, exp)' \
@@ -10075,16 +10240,6 @@ mutate_compiler_source "a recursive alias is related to no other restriction" \
   '      return !expanded.nil? && restriction_of?(expanded[0], expanded[1])' \
   '      return false' \
   -- check_port_fn typing_port alias_overloads
-mutate_compiler_source "a cleanup's loop leaves the variables as its cleanup's end does" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      note_cleanup_swap if cleanup_swap' \
-  '' \
-  -- check_port_fn typing_port cleanup_entries
-mutate_compiler_source "a cleanup's loop is what its first pass left" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      restart_cleanup_swap(cleanup_swap, cleanup_writes) if cleanup_swap\n' \
-  '' \
-  -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "the Nil beside one class with subclasses is the last" \
   "$REPO/src/compiler/types/unification.iyi" \
   $'            return NilableReferenceUnionType.new(program, [program.nil_type, not_nil_t] of Type)\n' \

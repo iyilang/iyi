@@ -4,6 +4,39 @@
 
 ### Changed
 
+- **`1` fits a `Float64?` parameter of a def with a `forall`, in the self-hosted
+  compiler.** `def f(min : Float64? = nil) forall T` refused `f(1)` with "no
+  overload matches"; without the `forall` it was taken.
+- **A class method called in a class's body is that class's, in the self-hosted
+  compiler.** With `def self.table(name)` in Model, `table "users"` in `class
+  User < Model` and `table "posts"` in `class Post < Model`, both ran as the
+  first class that called it, or as a `def table` of the program. `new` and
+  `allocate` there were refused.
+- **Every statement in a class's body runs where it stands, in the self-hosted
+  compiler.** An `if`, `while`, `case`, `a && b` or an assignment to a local ran
+  before the statements above it and before the program's code above the class.
+  A statement in the body of an `impl` was left out.
+- **A module's function calls the class methods written beside it, in the
+  self-hosted compiler.** In a file with `def self.puts(x : Int32)`, or that
+  extends a module with a `puts`, `puts 1` in a `pub def` of the file printed
+  through the program's `puts`, and through a plain `def` of the name where the
+  file had both. Without another def of the name it was refused, as were
+  `self.puts 1` there and `App::Aa.puts 1` for a `def self.puts` without `pub`.
+  `self` in the body of a type (`WIDTH = self.wide`) is its class again.
+- **`allocate` on one of several generic classes makes an object of the class
+  it is, in the self-hosted compiler.** With `kind = few ? Low(Int32) :
+  Up(Int32)` and `def self.raw : self; allocate; end`, `kind.raw` was an `Up`
+  where `kind` was `Low`.
+- **Text is copied eight bytes at a time in a build without `--release`.**
+  `text + "x"` copied `text` byte by byte, two calls for each. A loop that
+  makes a text of 40,000 bytes that way takes 76% fewer cycles on an M2,
+  and one that puts strings of 1 to 12 bytes together 2% fewer. A copy that
+  begins inside the eight bytes it reads first still repeats them, as
+  before.
+- **What a module's file includes for itself is there over its `.iyimod`
+  (self-hosted compiler).** With `module Im; macro shown(x) ...; end` and
+  `include Im` in a file, a def of that file called `shown` of another import
+  where the program was built with `--use-iyimod`, or was refused.
 - **A `defer` reads what a macro wrote from within a block, in the self-hosted
   compiler.** With `macro put(name, value); {{name}} = {{value}}; end`, an `x`
   that `list.each { |e| put x, "s" }` had made a string was read as the number
@@ -19,6 +52,22 @@
   3; defer err = "late"; next; end; err = nil }; puts err.inspect` printed nil,
   and a string written where a number stood was printed as a number. The hosted
   compiler still does.
+- **A loop's counter stays out of memory on AArch64.** A small method that
+  kept one value across its one call saved a register of its caller for it,
+  often the one with the counter of the loop around the call. The value is
+  saved around the call instead. A loop over a `StaticArray` built without a
+  flag takes 22% fewer cycles on an M2; over 45 programs it is 0.7% fewer
+  without a flag and none with `--release`.
+- **Integer code with `--release` needs fewer steps.** `a <= x <= b` and
+  the test of a checked conversion are one compare. The low half of a
+  product or a sum is made at 32 bits, a product by 10, 24 or 31 takes no
+  multiply, and a division whose sides fit 32 bits divides at 32 (these on
+  x86-64). Memory is cleared 32 bytes a turn, the borrow of a long
+  subtraction is a choice and no branch, `i < 0 ? i + size : i` goes where
+  a loop's index is known, and a `new` that its own `initialize` calls
+  takes it in. On x86-64 Brainfuck2 of iyi-metric executes 18% fewer
+  instructions and Pidigits 27% fewer; on an M2 Pidigits takes 13 to 29%
+  fewer cycles and Fannkuchredux 7% fewer.
 - **A build without a flag optimizes.** The self-hosted compiler now runs
   the cheap passes there too: locals leave memory, constants fold, and what
   nothing reads goes. Over 48 programs that is 26% fewer instructions on
@@ -381,7 +430,9 @@
   as one program: the first references in iyi-web (161 files) come after
   8 s on a desktop and 18 s on a machine at three times its load, where they
   took 7 and a half minutes and a hover waited as long. The next ones take
-  milliseconds until a file changes, and 5 s then.
+  milliseconds until a file changes, and 5 s then. Five minutes after the
+  last question the server gives back the memory of its programs, some 90 of
+  145 MB with one small file open.
 - **References and renames of the self-hosted compiler find the calls they
   left out:** those in a `case`, beside `||` and `&&`, in an interpolation, in
   a list, and in what a macro is called with. A rename takes along the defs
@@ -34991,7 +35042,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,306-line library and nothing else. Every other
+  written against iyi's own 38,328-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

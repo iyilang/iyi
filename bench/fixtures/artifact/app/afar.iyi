@@ -11,3 +11,11 @@ module Kind(T)
     "kind #{T}"
   end
 end
+
+pub def counted(x : Int32) : String
+  "imported #{x}"
+end
+
+pub def tooled(x : Int32) : String
+  "imported #{x}"
+end

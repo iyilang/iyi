@@ -1623,9 +1623,9 @@ pub abstract class ModuleType < NamedType
     else
       meta = MetaclassType.new(@program, @namespace, "#{@name}:Class", self)
       @metaclass = meta
-      # The hosted rule: a non-generic class's metaclass has `allocate`, a primitive
-      # (types.cr NonGenericClassType#initialize_metaclass).
-      if self.is_a?(NonGenericClassType)
+      # The hosted rule: a class's metaclass has `allocate`, a primitive (types.cr initialize_metaclass), its own: one of several
+      # class objects allocates the class it is.
+      if self.is_a?(NonGenericClassType) || self.is_a?(GenericClassType)
         meta.add_def(Def.new("allocate", [] of Arg, Primitive.new("allocate")))
       end
       meta
@@ -4468,13 +4468,9 @@ pub class UnionMetaclassType < MetaclassType
     @program.types["Union"].as(ModuleType).metaclass.defs
   end
 
-  # Hosted's have the parents of the generic's metaclass, and the `allocate` of it.
+  # Hosted's have the parents of the generic's metaclass.
   def macro_ancestry : Array(Type)
     @parents[0].macro_ancestry
-  end
-
-  def macro_methods(top_site : Bool) : Array(Def)
-    MacroTypeLinks.allocated(super)
   end
 end
 
@@ -4897,11 +4893,6 @@ pub class MacroTypeLinks
     found
   end
 
-  # The defs of the metaclass of a generic class's instance: the port makes `allocate` for no generic.
-  def self.allocated(defs : Array(Def)) : Array(Def)
-    [Def.new("allocate", [] of Arg, Primitive.new("allocate"))] + defs
-  end
-
   def self.add(type : Type, facts : MacroTypeFacts, scope : ModuleType? = nil) : MacroTypeFacts
     if bare = type.name_without_arguments
       facts.bare_name = bare
@@ -5286,8 +5277,6 @@ pub class MacroTypeLinks
   end
 
   def self.metaclass_node(type : Type, scope : ModuleType?) : ASTNode?
-    # A generic's metaclass holds hosted's `allocate`, which the port does not make for one.
-    return nil if type.is_a?(GenericClassType)
     meta = metaclass_type(type)
     meta ? node(meta, scope) : nil
   end
@@ -13427,8 +13416,10 @@ pub class TopLevelVisitor < Visitor
     end
     @program.top_level_def_bodies << TypeBody.new(@program, node, @program.current_imports) if @current_type.is_a?(SemanticProgram)
 
+    exported = node.visibility == Visibility::Public
     record_export(@current_type, node.name, node.visibility)
-    if iyi_unexported?(@current_type, node.visibility)
+    # A class method (`def self.x`) of a file's module is not governed by `pub`, as in hosted.
+    if node.receiver.nil? && iyi_unexported?(@current_type, node.visibility)
       node.visibility = Visibility::Private
     elsif node.visibility.nil?
       node.visibility = Visibility::Public
@@ -13450,7 +13441,7 @@ pub class TopLevelVisitor < Visitor
     end
 
     if @current_type.iyi_unit && node.visibility == Visibility::Public
-      if message = TopLevelVisitor.types_unwritten(node)
+      if exported && (message = TopLevelVisitor.types_unwritten(node))
         raise_at(node, message)
       end
     end

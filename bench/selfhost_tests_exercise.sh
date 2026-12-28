@@ -139,6 +139,11 @@ while IFS= read -r file; do
       "$WORK/$compiler$EXE" > "$WORK/$compiler.cases" 2> "$WORK/$compiler.err"
     rc=$?
     if [ "$rc" -ne 0 ]; then cat "$WORK/$compiler.cases" "$WORK/$compiler.err"; fail "$compiler could not run $file"; fi
+    # A test that asks for a budget to be broken has the panic's four lines there, each of them.
+    if [ "${#counted[@]}" -gt 0 ]; then
+      grep -vE '^(iyi: panic: assert_max_allocs failed|  expected: at most [0-9]+ (allocations|bytes)|    actual: [0-9]+ .*|  at .*/budget_test\.iyi:[0-9]+)$' "$WORK/$compiler.err" > "$WORK/$compiler.other" || true
+      mv "$WORK/$compiler.other" "$WORK/$compiler.err"
+    fi
     [ ! -s "$WORK/$compiler.err" ] || { cat "$WORK/$compiler.err"; fail "$compiler wrote to stderr for $file"; }
   done
   cmp -s "$WORK/hosted.cases" "$WORK/port.cases" || { diff -u "$WORK/hosted.cases" "$WORK/port.cases"; fail "output differs for $file"; }

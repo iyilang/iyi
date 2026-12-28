@@ -1,0 +1,20 @@
+module app/aa
+
+module Lent
+  def lent(a : Int32) : String
+    "lent #{a} #{self}"
+  end
+end
+
+extend Lent
+
+def self.x(a : Int32) : String
+  "aa #{a} #{self}"
+end
+
+def x(a : Int32) : String
+  "plain"
+end
+
+puts x(1), lent(2), to_s, self.x(3)
+[1].each { |i| puts x(i) }

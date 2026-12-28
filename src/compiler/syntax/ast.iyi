@@ -1859,6 +1859,8 @@ pub class Path < ASTNode
     # The names of a path are not written once it is made, so its copies hold the same list.
     copy = Path.new(@names, @global)
     copy.iyi_synthetic = @iyi_synthetic
+    # An alias told by its name is told by it in a copy too: read as its value it has no end.
+    copy.written_type = copy if @written_type
     copy
   end
 

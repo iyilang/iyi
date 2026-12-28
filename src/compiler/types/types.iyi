@@ -823,10 +823,6 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
     @parents[0].macro_ancestry
   end
 
-  def macro_methods(top_site : Bool) : Array(Def)
-    MacroTypeLinks.allocated(super)
-  end
-
   def macro_superclass : Type?
     above = generic_instance_type.superclass
     above ? MacroTypeLinks.metaclass_type(above) : super

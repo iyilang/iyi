@@ -436,19 +436,22 @@ class String
     k0, k1 = HASH_KEY
     v0, v1 = k0 ^ 0x736f6d6570736575_u64, k1 ^ 0x646f72616e646f6d_u64
     v2, v3 = k0 ^ 0x6c7967656e657261_u64, k1 ^ 0x7465646279746573_u64
-    index = 0
-    while index <= bytesize
-      if index + 8 <= bytesize
-        word = (to_unsafe + index).as(Pointer(UInt64)).value
-      else
-        word = bytesize.to_u64.unsafe_shl(56_u64)
-        (bytesize - index).times { |at| word = word | (to_unsafe + index)[at].to_u64.unsafe_shl((at * 8).to_u64) }
-      end
+    bytes = to_unsafe
+    left = bytesize
+    while left >= 8
+      word = bytes.as(Pointer(UInt64)).value
       v0, v1, v2, v3 = sip_round(v0, v1, v2, v3 ^ word, word)
-      index = index + 8
+      bytes = bytes + 8
+      left = left - 8
     end
+    # The bytes left over are the high ones of the eight that end the text; a text shorter than eight has its size before it.
+    word = bytesize.to_u64.unsafe_shl(56_u64)
+    word = word | (bytes + (left - 8)).as(Pointer(UInt64)).value.unsafe_shr((64 - left * 8).to_u64) if left > 0
+    v0, v1, v2, v3 = sip_round(v0, v1, v2, v3 ^ word, word)
     v2 = v2 ^ 0xff_u64
-    3.times { v0, v1, v2, v3 = sip_round(v0, v1, v2, v3, 0_u64) }
+    v0, v1, v2, v3 = sip_round(v0, v1, v2, v3, 0_u64)
+    v0, v1, v2, v3 = sip_round(v0, v1, v2, v3, 0_u64)
+    v0, v1, v2, v3 = sip_round(v0, v1, v2, v3, 0_u64)
     (v0 ^ v1 ^ v2 ^ v3).hash
   end
 

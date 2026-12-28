@@ -753,7 +753,7 @@ elif keyed_build fixed_key fixed-key-run; then
 else
   status=1
 fi
-if ! keyed_copy two_rounds "$REFERENCE_KEY"'; s/^    3.times { v0, v1, v2, v3 = sip_round(v0, v1, v2, v3, 0_u64) }$/    2.times { v0, v1, v2, v3 = sip_round(v0, v1, v2, v3, 0_u64) }/' \
+if ! keyed_copy two_rounds "$REFERENCE_KEY"'; /^    v2 = v2 ^ 0xff_u64$/{n;d;}' \
    || cmp -s "$WORK/reference/iyi/string.iyi" "$WORK/two_rounds/iyi/string.iyi"; then
   echo "  two finalisation rounds: the patch changed nothing, so this proves nothing"
   status=1

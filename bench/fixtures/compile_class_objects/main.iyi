@@ -77,6 +77,18 @@ end
 class KeptLast < KeptOwn(Int32)
 end
 
+# Its `initialize` stands two classes below the one whose `new` asks for it.
+class KeptFar(T) < KeptLow(T)
+  def initialize(value : T)
+    super(value)
+    @far = [value]
+  end
+
+  def told : String
+    "far #{@far}"
+  end
+end
+
 class Holder
   property kind : Kept(Int32).class
 
@@ -89,6 +101,7 @@ def kept(k : Int32) : Nil
   kind = k == 0 ? Kept(Int32) : KeptLow(Int32)
   kind = KeptOwn(Int32) if k == 2
   kind = KeptLast if k == 3
+  kind = KeptFar(Int32) if k == 4
   puts kind.new(4).told, kind.made(5).told, kind.named(6), kind.responds_to?(:made)
   holder = Holder.new(kind)
   puts holder.kind.named(7, 3)
@@ -100,6 +113,7 @@ kept(0)
 kept(1)
 kept(2)
 kept(3)
+kept(4)
 holder = Holder.new(KeptLow(Int32))
 puts holder.kind.named(9)
 holder.kind = KeptLast
@@ -129,3 +143,32 @@ end
 
 sides(0)
 sides(1)
+
+# `allocate` makes an object of the class that is held, in a class method and called on the local.
+class Raw(T)
+  @size : Int32 = 3
+
+  def self.raw : self
+    allocate
+  end
+
+  def told : String
+    "raw #{@size}"
+  end
+end
+
+class RawLow(T) < Raw(T)
+  @more : Int32 = 5
+
+  def told : String
+    "low #{@size} #{@more}"
+  end
+end
+
+def raw(k : Int32) : Nil
+  kind = k == 0 ? Raw(Int32) : RawLow(Int32)
+  puts kind.raw.told, kind.allocate.told
+end
+
+raw(0)
+raw(1)

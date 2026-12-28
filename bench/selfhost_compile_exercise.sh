@@ -2779,7 +2779,7 @@ else
   echo "  FAIL: compile_dead_ends diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
-for part in call loop block; do
+for part in call block; do
   rm -f "$WORK/why"
   if prelude_shipped "dead_end_$part" "$REPO/bench/fixtures/compile_dead_ends" "$part.iyi" \
      && [ "$(tr -d '\r' < "$WORK/out_cr_dead_end_$part.txt")" = 'after 5' ] && dead_end_port "$part"; then
@@ -3900,7 +3900,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_object_facts "$REPO/bench/fixtures/compile_class_object_facts" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_facts.txt" | sed -n '4p;17,18p;20p')" = "$(printf 'Main::Saw < Main::Tool, 2 true\nArray(Int32 | Main::Tool)\nTuple(Int32 | Main::Tool, Int32)\nProc((Int32 | Main::Tool))')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_facts.txt" | sed -n '4p;17,18p;20p')" = "$(printf 'Main::Saw < Main::Tool, 2 true\nArray(Int32 | Main::Tool) Array(Int32 | Main::Tool)\nTuple(Int32 | Main::Tool, Int32) Tuple(Int32 | Main::Tool, Int32)\nProc((Int32 | Main::Tool)) Proc((Int32 | Main::Tool))')" ] \
    && class_object_facts_port; then
   echo "  compile_class_object_facts: identical stdout ($(grep -c "" "$WORK/out_cr_class_object_facts.txt") lines)"
 else

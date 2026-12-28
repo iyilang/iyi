@@ -1,0 +1,68 @@
+# A def that goes on to `super`, called with a union: the arm for one of its types is the instance the def has for that type alone.
+# Moss is given a copy of Fern's def, and an instance made for the union would run it once more.
+class Leaf
+  def grown(by : Int32) : String
+    "leaf"
+  end
+
+  def grown(by : String) : String
+    "leaf"
+  end
+end
+
+class Palm < Leaf
+end
+
+class Fern < Leaf
+  def grown(by : Int32) : String
+    super + " fern " + {{ @type.name.stringify }}
+  end
+end
+
+class Moss < Fern
+end
+
+class Tuft < Moss
+  def grown(by : Int32) : String
+    super + " tuft " + {{ @type.name.stringify }}
+  end
+end
+
+by = Program.args.empty? ? 1 : "one"
+[Palm.new, Tuft.new].each { |leaf| puts leaf.grown(by) }
+
+# The same of class objects.
+class Rock
+  def self.told(of : Int32) : String
+    "rock"
+  end
+
+  def self.told(of : String) : String
+    "rock"
+  end
+
+  def self.told(of) : String
+    "rock " + {{ @type.name.stringify }}
+  end
+end
+
+class Slate < Rock
+  def self.told(of : String) : String
+    super + " slate"
+  end
+
+  def self.told(of) : String
+    super + " slate " + {{ @type.name.stringify }}
+  end
+end
+
+class Shale < Slate
+end
+
+class Marl < Shale
+  def self.told(of : Int32) : String
+    super + " marl " + {{ @type.name.stringify }}
+  end
+end
+
+[Rock.new, Marl.new].each { |rock| puts rock.class.told(by) }

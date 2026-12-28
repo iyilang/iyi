@@ -13,6 +13,10 @@
   types is refused where a class between writes it again with a macro that asks
   for `@type`.** Which of the two ran hung on the calls before, with 0.22.0 too.
   Call it on each class by its name, or give the argument one type.
+- **A method that calls `super`, called with an argument of two types, runs a
+  method above it once, in the self-hosted compiler.** Where that method asks a
+  macro for `@type` and a class between writes neither, it ran twice: "fern Tuft
+  fern Tuft" for "fern Tuft". With an argument of one type it was right.
 - **An object read from a module's artifact keeps its own `to_s`, in the
   self-hosted compiler.** Where a function of the module printed `typeof(shape)`,
   a program built with `--use-iyimod` alone printed the class's name for the

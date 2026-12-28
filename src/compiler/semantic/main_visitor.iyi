@@ -11857,10 +11857,13 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # What keyed_arg_name says of an argument, in a def_instance_key.
-  private def key_arg(key : String::Builder, type : Type, call_node : Call, index : Int32) : Nil
+  # What keyed_arg_name says of an argument, in a def_instance_key. With *given* it is the type the def is given, as in hosted's key,
+  # whatever the call's argument may be beside it.
+  private def key_arg(key : String::Builder, type : Type, call_node : Call, index : Int32, given : Bool) : Nil
+    matched = @matched_call_args[call_node]?
+    return KeyText.number(key, matched[index].name_number(@program).to_u64) if given && matched && index < matched.size
     KeyText.number(key, type.name_number(@program).to_u64)
-    if (matched = @matched_call_args[call_node]?) && index < matched.size
+    if matched && index < matched.size
       cast = matched[index]
       if cast.object_id != type.object_id && (number = cast.name_number(@program)) != type.name_number(@program) && (may_grow?(type) || (NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))
         key << '~'
@@ -11894,12 +11897,15 @@ pub class MainVisitor < TypeNodeHost
     key << '|'
     KeyText.number(key, key_owner.name_number(@program).to_u64)
     key << '('
+    # The `super` of a def taken for one type of a union is the one the def has for that type alone: it may have been looked up
+    # before a class between was given a copy (copy_macro_def_arms), and a second instance would find the copy.
+    given = origin.calls_super?
     i = 0
     while i < call_node.args.size
       at = child_type(call_node.args[i])
       return nil if at.nil?
       key << ',' if i > 0
-      key_arg(key, at.as(Type), call_node, i)
+      key_arg(key, at.as(Type), call_node, i, given)
       i = i + 1
     end
     key << ')'
@@ -11912,7 +11918,7 @@ pub class MainVisitor < TypeNodeHost
         key << "," if j > 0
         sized_text(key, named[j].name)
         key << "="
-        key_arg(key, named_type.as(Type), call_node, call_node.args.size + j)
+        key_arg(key, named_type.as(Type), call_node, call_node.args.size + j, given)
         j = j + 1
       end
       key << ")"

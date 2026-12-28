@@ -1073,6 +1073,10 @@ bound_arguments_port() {
 block_alias_output_port() {
   prelude_port block_alias_output "$REPO/bench/fixtures/compile_block_alias_output" main.iyi
 }
+# What a local that holds one of several class objects answers, makes and may be given to.
+class_objects_port() {
+  prelude_port class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi
+}
 # `super` in a def of a module a class extends. Hosted prints a type parameter for an argument, so the port is held to what the
 # program says.
 extended_super_port() {
@@ -3342,6 +3346,15 @@ if prelude_shipped block_alias_output "$REPO/bench/fixtures/compile_block_alias_
   echo "  compile_block_alias_output: identical stdout ($(tr -d '\r' < "$WORK/out_cr_block_alias_output.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_block_alias_output diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped class_objects "$REPO/bench/fixtures/compile_class_objects" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_objects.txt")" = "$(printf 'true\ntrue\nup\ntrue\nfalse\nfalse\nnone\ntrue\ntrue\nfalse\nonly\ntrue\ntrue\nfalse\nonly\nkept 4\nkept 5\nkept Int32 6 1\ntrue\nkept Int32 7 3\nkept 8\nlow 4 m\nlow 5 m\nlow Int32 6 2\ntrue\nlow Int32 7 3\nlow 8 m\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nown [4, 4]\nown [5, 5]\nkept Int32 6 1\ntrue\nkept Int32 7 3\nown [8, 8]\nlow Int32 9 2\nown [9, 9]')" ] \
+   && class_objects_port; then
+  echo "  compile_class_objects: identical stdout ($(tr -d '\r' < "$WORK/out_cr_class_objects.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_class_objects diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7041,6 +7054,36 @@ mutate_compiler_source "an instance of a generic module has not what the module 
   $'    parents.clear\n    parents << instance_type.generic_type.as(ModuleType).metaclass\n  end\n\n  def generic_instance_type : GenericModuleInstanceType' \
   $'  end\n\n  def generic_instance_type : GenericModuleInstanceType' \
   -- check_port_fn module_twice_port
+mutate_compiler_source "one of several class objects has no class method" \
+  "$REPO/src/compiler/types/filtering.iyi" \
+  '    has_def?(type.devirtualize, name, Set(UInt64).new)' \
+  '    has_def?(type, name, Set(UInt64).new)' \
+  -- check_port_fn class_objects_port
+mutate_compiler_source "a class method of a class below is not asked for" \
+  "$REPO/src/compiler/lower/call.iyi" \
+  '  t.is_a?(VirtualMetaclassType) && !TypeFiltering.class_objects_answering(t, name).empty? ? nil : false' \
+  '  false' \
+  -- check_port_fn class_objects_port
+mutate_compiler_source "a class method called on one of several class objects takes no type parameter" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    if binding.is_a?(VirtualMetaclassType) && binding' \
+  '    if false && binding.is_a?(VirtualMetaclassType) && binding' \
+  -- check_port_fn class_objects_port
+mutate_compiler_source "no object is made of one of several class objects" \
+  "$REPO/src/compiler/lower/primitives.iyi" \
+  '  inst = TypeQueries.instance_type(t)' \
+  '  inst = t.is_a?(MetaclassType) ? t.as(MetaclassType).instance_type : t' \
+  -- check_port_fn class_objects_port
+mutate_compiler_source "the class object of a generic below is not below that of its parent" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  'held.subtype_of?(other.instance_type)' \
+  'held.object_id == 0_u64' \
+  -- check_port_fn class_objects_port
+mutate_compiler_source "the new of a generic class has no access to an initialize below" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    descends?(from, to) || descends?(to, from) || same_namespace?(from, to)' \
+  '    from.implements?(to) || to.implements?(from) || same_namespace?(from, to)' \
+  -- check_port_fn class_objects_port
 mutate_compiler_source "what a generic class below extends does not answer for its class object" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'if actual.is_a?(MetaclassType) && (generic = actual.instance_type.generic_base).is_a?(ModuleType)' \

@@ -735,6 +735,10 @@
 - **`responds_to?` tells which class methods one of several class objects has
   (self-hosted compiler).** With `kind = few ? Low : Up`, `kind.responds_to?(:put)`
   was false for a `def self.put` in `Up`, and the `if` took the other branch.
+- **One of several class objects of a generic hierarchy makes its objects
+  (self-hosted compiler).** `kind = few ? Low(Int32) : Up(Int32)`, then
+  `kind.new(4)` or a class method that takes a `T`, was refused, and so was
+  `Low(Int32)` given to a variable written `Up(Int32).class`.
 - **`super` in a def of a module a class extends goes on to the next one
   (self-hosted compiler).** With `extend Base` and `extend Loud`, `super` in
   `Loud`'s `who` was refused as "not ported", and in a module that extends

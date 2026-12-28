@@ -1,0 +1,106 @@
+# What is asked of a local that holds one of several class objects: which class methods it has, an object of it, and where it may
+# be kept.
+class Up
+  def self.put : String
+    "up"
+  end
+end
+
+class Low < Up
+  def self.only : String
+    "only"
+  end
+end
+
+class Lowest < Low
+end
+
+# A class method the base has is had by all, and one written below by the classes there alone.
+def asked(kind : Up.class) : Nil
+  puts kind.responds_to?(:put), kind.responds_to?(:only), kind.responds_to?(:nothing)
+  if kind.responds_to?(:only)
+    puts kind.only
+  else
+    puts "none"
+  end
+end
+
+first = Program.args.empty? ? Low : Up
+puts first.responds_to?(:put), first.responds_to?(:only)
+puts first.responds_to?(:put) ? first.put : "none"
+asked(Up)
+asked(Low)
+asked(Lowest)
+
+class Kept(T)
+  getter value : T
+
+  def initialize(@value : T)
+  end
+
+  def self.made(x : T) : self
+    new(x)
+  end
+
+  def self.named(x : T, times : Int32 = 1) : String
+    "kept #{T} #{x} #{times}"
+  end
+
+  def told : String
+    "kept #{@value}"
+  end
+end
+
+class KeptLow(T) < Kept(T)
+  @more : String = "m"
+
+  def self.named(x : T, times : Int32 = 2) : String
+    "low #{T} #{x} #{times}"
+  end
+
+  def told : String
+    "low #{@value} #{@more}"
+  end
+end
+
+class KeptOwn(T) < Kept(T)
+  def initialize(value : T)
+    super(value)
+    @twice = [value, value]
+  end
+
+  def told : String
+    "own #{@twice}"
+  end
+end
+
+class KeptLast < KeptOwn(Int32)
+end
+
+class Holder
+  property kind : Kept(Int32).class
+
+  def initialize(@kind : Kept(Int32).class)
+  end
+end
+
+# An object is made of the class that is held, by its own `initialize`.
+def kept(k : Int32) : Nil
+  kind = k == 0 ? Kept(Int32) : KeptLow(Int32)
+  kind = KeptOwn(Int32) if k == 2
+  kind = KeptLast if k == 3
+  puts kind.new(4).told, kind.made(5).told, kind.named(6), kind.responds_to?(:made)
+  holder = Holder.new(kind)
+  puts holder.kind.named(7, 3)
+  maybe : Kept(Int32).class | Nil = kind
+  puts maybe ? maybe.new(8).told : "none"
+end
+
+kept(0)
+kept(1)
+kept(2)
+kept(3)
+holder = Holder.new(KeptLow(Int32))
+puts holder.kind.named(9)
+holder.kind = KeptLast
+puts holder.kind.new(9).told

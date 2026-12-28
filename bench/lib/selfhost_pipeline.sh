@@ -8601,7 +8601,7 @@ if [ "$generic_parent_baseline" -eq 1 ]; then
     'TypeQueries.instance_type(owner).devirtualize.as?(GenericInstanceType)' 'TypeQueries.instance_type(owner).as?(GenericInstanceType)' \
     -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
   prove_mutation "a virtual receiver's body keeps the caller's scope" "$SEMANTIC_MAIN_SRC" \
-    $'    if owner.is_a?(VirtualType)\n      owner = owner.as(VirtualType).base_type\n    end\n' '' \
+    'owner : Type = TypeQueries.instance_type(rec_type).devirtualize' 'owner : Type = TypeQueries.instance_type(rec_type)' \
     -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
   # SizeA(T)'s defs on a SizeC (< SizeB(Int16) < SizeA(Int64)) read `T` as SizeB's Int16, the nearest ancestor
   # answering `T`: sizes 2, `is_a?` and `when` take the other branch.

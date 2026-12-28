@@ -545,6 +545,12 @@ pub abstract class Type
     # Hosted types.cr:421-433 unwraps virtual restriction types before checking parents.
     target = other.devirtualize
     return subtype_of?(target, walk) unless target == other
+    # The class object of a generic's instance has its generic's for a parent, which knows no arguments: Low(Int32).class is below
+    # Up(Int32).class as Low(Int32) is below Up(Int32).
+    if self.is_a?(MetaclassType) && other.is_a?(MetaclassType)
+      held = self.as(MetaclassType).instance_type
+      return true if held.generic_base && other.instance_type.generic_base && held.subtype_of?(other.instance_type)
+    end
     if self.is_a?(UnionType)
       sut = self.as(UnionType)
       i = 0

@@ -2173,7 +2173,7 @@ end
 pub def allocated_value(low : Lowerer, inst : Type) : Value?
   ptr = primitive_allocate(low, inst)
   return nil if block_ended?(low)
-  allocated_type = inst.is_a?(MetaclassType) ? inst.as(MetaclassType).instance_type : inst
+  allocated_type = TypeQueries.instance_type(inst)
   if passed_by_value?(allocated_type) && !low.typer.passed_indirectly?(allocated_type)
     return load_aligned(low, low.typer.llvm_type(allocated_type), ptr, "")
   end
@@ -2202,10 +2202,7 @@ end
 pub def primitive_allocate(low : Lowerer, t : Type) : Value
   # The hosted allocate_aggregate takes the instance type. A metaclass (the class-method context of `new`) is
   # unwrapped to its instance type here, so the class's pointerful check reads a class, not a metaclass.
-  inst = t
-  if t.is_a?(MetaclassType)
-    inst = t.as(MetaclassType).instance_type
-  end
+  inst = TypeQueries.instance_type(t)
   if inst.is_a?(VirtualType)
     # Hosted codegen_primitive_allocate: the base type is allocated and upcast to the virtual type.
     base = inst.as(VirtualType).base_type

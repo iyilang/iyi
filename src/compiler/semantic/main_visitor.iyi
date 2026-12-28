@@ -2533,9 +2533,7 @@ pub class MainVisitor < TypeNodeHost
   # Hosted type_lookup.cr:189-208 reads an associated answer from the
   # receiver's instantiated trait ancestor.
   def trait_instance(owner : Type, trait_type : Type, seen : Set(String)) : GenericTraitInstanceType?
-    current = owner
-    current = current.as(VirtualType).base_type if current.is_a?(VirtualType)
-    current = current.as(MetaclassType).instance_type if current.is_a?(MetaclassType)
+    current = TypeQueries.instance_type(owner).devirtualize
     return nil if seen.includes?(current.full_name)
     seen.add(current.full_name)
     if current.is_a?(GenericTraitInstanceType) && current.as(GenericTraitInstanceType).generic_type == trait_type
@@ -2614,9 +2612,7 @@ pub class MainVisitor < TypeNodeHost
   # A method written in an included generic module binds that module's
   # parameters, even when the receiver is a different generic class.
   def included_module_instance(owner : Type, wanted : Type, seen : Set(UInt64)) : GenericModuleInstanceType?
-    current = owner
-    current = current.as(VirtualType).base_type if current.is_a?(VirtualType)
-    current = current.as(MetaclassType).instance_type if current.is_a?(MetaclassType)
+    current = TypeQueries.instance_type(owner).devirtualize
     return nil if seen.includes?(current.object_id)
     seen.add(current.object_id)
     if current.is_a?(GenericModuleInstanceType)
@@ -2653,10 +2649,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def lookup_in_defining_instance(node : ASTNode, instance : GenericInstanceType, free : Hash(String, Type)?, receiver : Type?) : Type | LookupError
-    self_type = receiver
-    if self_type.is_a?(MetaclassType)
-      self_type = self_type.as(MetaclassType).instance_type
-    end
+    self_type = receiver ? TypeQueries.instance_type(receiver) : nil
     if bound = free
       return ArgRestriction.lookup_free(type_node_system(@program), @current_type, node, instance, bound, self_type)
     end
@@ -9621,11 +9614,7 @@ pub class MainVisitor < TypeNodeHost
     if restriction.is_a?(Union)
       return union_restriction_type(restriction.as(Union), rec_type)
     end
-    owner = rec_type
-    if owner.is_a?(MetaclassType)
-      owner = owner.as(MetaclassType).instance_type
-    end
-    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, restriction, owner)
+    found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, restriction, TypeQueries.instance_type(rec_type))
     return found.as(Type) unless found.is_a?(LookupError)
     nil
   end
@@ -12183,13 +12172,7 @@ pub class MainVisitor < TypeNodeHost
   # Enter the chosen lexical scope. Dynamic self remains the receiver in @scope.
   # A generic instance contributes its generic type; a metaclass names its instance type.
   def enter_owner_scope(rec_type : Type) : Nil
-    owner : Type = rec_type
-    if owner.is_a?(MetaclassType)
-      owner = owner.as(MetaclassType).instance_type
-    end
-    if owner.is_a?(VirtualType)
-      owner = owner.as(VirtualType).base_type
-    end
+    owner : Type = TypeQueries.instance_type(rec_type).devirtualize
     if owner.is_a?(GenericInstanceType)
       owner = owner.as(GenericInstanceType).generic_type
     end
@@ -17436,7 +17419,19 @@ pub class MainVisitor < TypeNodeHost
     to = owner.devirtualize
     to = to.as(GenericInstanceType).generic_type if to.is_a?(GenericInstanceType)
     from = from.as(GenericInstanceType).generic_type if from.is_a?(GenericInstanceType)
-    from.implements?(to) || to.implements?(from) || same_namespace?(from, to)
+    descends?(from, to) || descends?(to, from) || same_namespace?(from, to)
+  end
+
+  # Whether *type* is *other* or below it, a generic above a generic (`class Far(T) < Up(T)`) told by its name.
+  private def descends?(type : Type, other : Type) : Bool
+    return true if type.implements?(other)
+    return false unless type.is_a?(GenericClassType) || other.is_a?(GenericClassType)
+    above : Type? = type
+    while above
+      return true if (above.generic_base || above).object_id == other.object_id
+      above = ArgRestriction.superclass_of(above)
+    end
+    false
   end
 
   # Hosted Type#same_namespace? (types.cr:489-492).

@@ -499,11 +499,11 @@ body_prove prove_mutation "a protected def is refused without protected access" 
   '    unless protected_access?(caller.scope, visibility_instance_type(owner))' \
   '    if false' -- visibility_at_expected bodies_visibility_protected_unrelated.iyi || status=1
 body_prove prove_mutation "a superclass has protected access to its subclass's def" "$MAIN_VISITOR" \
-  '    from.implements?(to) || to.implements?(from) || same_namespace?(from, to)' \
+  '    descends?(from, to) || descends?(to, from) || same_namespace?(from, to)' \
   '    from.implements?(to) || same_namespace?(from, to)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
 body_prove prove_mutation "a type in the owner's namespace has protected access" "$MAIN_VISITOR" \
-  '    from.implements?(to) || to.implements?(from) || same_namespace?(from, to)' \
-  '    from.implements?(to) || to.implements?(from)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
+  '    descends?(from, to) || descends?(to, from) || same_namespace?(from, to)' \
+  '    descends?(from, to) || descends?(to, from)' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1
 body_prove prove_mutation "a generic instance asks for protected access as its generic" "$MAIN_VISITOR" \
   '    from = from.as(GenericInstanceType).generic_type if from.is_a?(GenericInstanceType)' \
   '    from = from.as(GenericInstanceType).generic_type if from.is_a?(GenericInstanceType) && false' -- visibility_at_expected "$VISIBILITY_ALLOWED" || status=1

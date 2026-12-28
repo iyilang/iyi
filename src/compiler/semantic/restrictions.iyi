@@ -96,6 +96,11 @@ pub class ArgRestriction
     # A virtual receiver over a generic instance (`Gen(Int32)+`, a call dispatched over its subclasses) binds the
     # instance's type parameters; `self` stays the virtual receiver.
     keep_self = !inherited.nil?
+    # The class object of such a hierarchy binds them too, and `self` is what it makes.
+    if binding.is_a?(VirtualMetaclassType) && binding.instance_type.base_type.is_a?(GenericInstanceType)
+      binding = binding.instance_type
+      self_type = binding if self_type.nil?
+    end
     if binding.is_a?(VirtualType) && binding.as(VirtualType).base_type.is_a?(GenericInstanceType)
       binding = binding.as(VirtualType).base_type
       keep_self = true

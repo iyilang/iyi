@@ -769,6 +769,42 @@ puts "\n== the server, from a raw socket"
 listener = IyiSocket.listen("127.0.0.1", 0)
 assert_str "127.0.0.1", listener.local_address, "raw socket listener binds to loopback"
 sport = listener.local_port
+# How long the server below takes to echo a body of so many bytes, and to
+# measure one of so many chunks of 64 KB: the least of three.
+def upload_ns(port : Int32, size : Int32) : Int64
+  upload = "u" * size
+  best = 9223372036854775807_i64
+  3.times do
+    started = __iyi_monotonic_ns
+    answer = HTTP.post("http://127.0.0.1:#{port}/echo", upload).or_panic
+    took = __iyi_monotonic_ns - started
+    assert_true answer.status == 200 && answer.body == upload, "an upload of #{size} bytes echoed whole (#{answer.body.bytesize} bytes)"
+    best = took if took < best
+  end
+  best
+end
+
+def chunked_ns(port : Int32, chunks : Int32) : Int64
+  framed = String::Builder.new(chunks * 66000)
+  framed << "POST /size HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
+  piece = "c" * 65536
+  chunks.times { framed << "10000\r\n" << piece << "\r\n" }
+  framed << "0\r\n\r\n"
+  message = framed.to_s
+  best = 9223372036854775807_i64
+  3.times do
+    started = __iyi_monotonic_ns
+    up = IyiSocket.connect("127.0.0.1", port).or_panic
+    up.write(message).or_panic
+    answer = HTTP.parse_response(read_response(up))
+    took = __iyi_monotonic_ns - started
+    up.close
+    assert_true answer.status == 200 && answer.body == (chunks * 65536).to_s, "a chunked upload of #{chunks} chunks arrived whole (#{answer.body} bytes)"
+    best = took if took < best
+  end
+  best
+end
+
 seen_paths = [] of String
 group do |g|
   g.spawn do
@@ -970,29 +1006,17 @@ group do |g|
     # A body of many reads. The server added each read to what came before
     # and parsed it all again - a copy of the body so far per read - and a
     # 20 MB upload took 1.9 s where Go's server takes 30 ms. It reads until
-    # the Content-Length is here and parses once.
-    upload = "u" * 24000000
-    upload_started = __iyi_monotonic_ns
-    r10 = HTTP.post("http://127.0.0.1:#{sport}/echo", upload).or_panic
-    upload_ms = (__iyi_monotonic_ns - upload_started) // 1000000_i64
-    assert_true r10.status == 200 && r10.body == upload, "a 24 MB upload echoed whole (#{r10.body.bytesize} bytes)"
-    assert_true upload_ms < 4000, "a 24 MB upload is read, not re-read: it took #{upload_ms} ms"
+    # the Content-Length is here and parses once: eight times the bytes cost
+    # about eight times as long, where a copy per read costs sixty-four.
+    small_ns = upload_ns(sport, 1000000)
+    large_ns = upload_ns(sport, 8000000)
+    assert_true large_ns < small_ns * 20, "an 8 MB upload is read, not re-read: it took #{large_ns // 1000} us, and 1 MB #{small_ns // 1000}"
     # The same for a chunked body, which is decoded as it arrives: it was
     # added to what came before and parsed again after every read, and
     # 16 MB in 64 KB chunks took 8.8 s where this takes a tenth of one.
-    framed = String::Builder.new(16900000)
-    framed << "POST /size HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n"
-    piece = "c" * 65536
-    256.times { framed << "10000\r\n" << piece << "\r\n" }
-    framed << "0\r\n\r\n"
-    chunked_started = __iyi_monotonic_ns
-    up = IyiSocket.connect("127.0.0.1", sport).or_panic
-    up.write(framed.to_s).or_panic
-    r12 = HTTP.parse_response(read_response(up))
-    chunked_ms = (__iyi_monotonic_ns - chunked_started) // 1000000_i64
-    up.close
-    assert_true r12.status == 200 && r12.body == "16777216", "a 16 MB chunked upload arrived whole (#{r12.body} bytes)"
-    assert_true chunked_ms < 4000, "a 16 MB chunked upload is decoded as it arrives: it took #{chunked_ms} ms"
+    small_ns = chunked_ns(sport, 32)
+    large_ns = chunked_ns(sport, 256)
+    assert_true large_ns < small_ns * 20, "a 16 MB chunked upload is decoded as it arrives: it took #{large_ns // 1000} us, and 2 MB #{small_ns // 1000}"
     r9 = HTTP.get("http://127.0.0.1:#{sport}/stop").or_panic
     assert_str "bye", r9.body, "the block closed the listener"
     0
@@ -1001,10 +1025,10 @@ end
 # The thousand written together and the head in pieces reached the block;
 # the 400s did not, nor the body that was declared and never came: only
 # what has arrived whole is answered. The block that panicked ran.
-assert_true seen_paths.size == 1217, "the block ran 1217 times, not #{seen_paths.size}"
+assert_true seen_paths.size == 1227, "the block ran 1227 times, not #{seen_paths.size}"
 assert_str "POST /echo", seen_paths[0], "the first request's line"
 assert_str "HEAD /echo", seen_paths[2], "the HEAD's"
-puts "  keep-alive, chunked, HEAD, 204, 404, 400s, Connection: close, HTTP/1.0, a block that panicked, 201 lean requests, a thousand written at once, a 256 KB head in pieces, a 64 MiB body with a 65537-byte prefix, 100-continue both ways, a 24 MB upload, a 16 MB chunked one, and the client against it"
+puts "  keep-alive, chunked, HEAD, 204, 404, 400s, Connection: close, HTTP/1.0, a block that panicked, 201 lean requests, a thousand written at once, a 256 KB head in pieces, a 64 MiB body with a 65537-byte prefix, 100-continue both ways, an 8 MB upload, a 16 MB chunked one, and the client against it"
 
 puts "\n== the block's own close"
 # An answer whose `Connection` says `close` closes the connection after

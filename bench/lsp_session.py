@@ -3251,7 +3251,9 @@ def main():
     #     every module its own cheap compile.
     with open(os.path.join(work, "broken.iyi"), "w") as f:
         f.write("module broken\n\ndef boom : String\n  1\nend\n\nputs boom\n")
+    started = time.monotonic()
     reply = c.send("workspace/diagnostic", {})
+    compiled = time.monotonic() - started
     items = reply["result"]["items"]
     dirty = [i for i in items if i["items"]]
     step(31, "workspace diagnostics judge the whole project",
@@ -3263,8 +3265,9 @@ def main():
     # 31b. and asked again with the ids it handed out — which VS Code
     #      does two seconds after every answer, for as long as the
     #      window is open — nothing is compiled: every item is
-    #      `unchanged`, and the answer takes no time. This is the
-    #      difference between an idle editor and a laptop fan.
+    #      `unchanged`, and the answer takes no time: a tenth of the
+    #      pull that compiled them, at most. This is the difference
+    #      between an idle editor and a laptop fan.
     previous = [{"uri": i["uri"], "value": i["resultId"]} for i in items]
     started = time.monotonic()
     reply = c.send("workspace/diagnostic", {"previousResultIds": previous})
@@ -3273,9 +3276,9 @@ def main():
     step("31b", "the same workspace, pulled again, is unchanged and free",
          len(again) == len(items) and
          all(i["kind"] == "unchanged" and i["resultId"] for i in again) and
-         elapsed < 0.5,
+         elapsed * 10 < compiled,
          f"{sum(i['kind'] == 'unchanged' for i in again)} of {len(again)} "
-         f"unchanged in {elapsed * 1000:.0f} ms")
+         f"unchanged in {elapsed * 1000:.0f} ms, compiled in {compiled * 1000:.0f}")
 
     # 31b'. and still so after the worker is replaced. The proxy retires
     #       it when the wire is quiet for two seconds, and the ids the
@@ -3311,10 +3314,10 @@ def main():
     kinds = [i["kind"] for i in reply["result"]["items"]]
     step("31b'", "a replaced worker reads the same ids as unchanged",
          replaced and len(kinds) == len(items) and
-         all(k == "unchanged" for k in kinds) and elapsed < 0.5,
+         all(k == "unchanged" for k in kinds) and elapsed * 2 < compiled,
          f"worker {before or 'unmeasured'} -> {after or 'unmeasured'}, "
          f"{kinds.count('unchanged')} of "
-         f"{len(kinds)} unchanged in {elapsed * 1000:.0f} ms")
+         f"{len(kinds)} unchanged in {elapsed * 1000:.0f} ms, compiled in {compiled * 1000:.0f}")
 
     # 31c. one file on disk moves, and the next pull is full for that
     #      file and unchanged for every other: `broken.iyi` imports

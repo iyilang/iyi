@@ -58,6 +58,7 @@ export IYI_PATH="$REPO_NATIVE/src"
 . "$REPO/bench/floor_base.sh" || exit 1
 IYI="${IYI_COMPILER:-$REPO/bin/iyi}"
 . "$REPO/bench/lib/mutation.sh"
+. "$REPO/bench/lib/work_bound.sh"
 # The six parts' deal of the proofs (bench/lib/mutation.sh MUTATION_DEAL): the checksums modulo 50, which part holds each.
 # By checksum modulo 5 alone, as five parts, the parts took in run 50611946162 3,489 to 6,799 s on Linux (part 4 the
 # longest) and 3,195 to 5,631 s on Windows (part 1 did not finish in its shard), so some checksums of each part, and
@@ -7060,19 +7061,29 @@ prove_mutation "a refusal no other typing takes back is followed by one" "$REPO/
   '            ClosuredHints.certain = !collect.unsure' '            nil' -- \
   compiled_once_mutation_check pipeline_closure_once_refused "undefined method 'nope' for Int32" || status=1
 # The defs of a recursion are settled by passes of the outermost of them over all of them, and one that failed is not typed
-# again. The ring and the chain are typed in a second; with either rule off the work doubles with every def, and it does not end.
-RING_SECONDS=45
+# again. The ring and the chain are typed for less than twice the work of a program of 4,000 assignments, the prelude being most
+# of all three; with either rule off the work doubles with every def, and it does not end.
+RING_TIMES=8
+work_lines "$WORK/lines.iyi"
+# work_as_lines TOOL TIMES FIXTURE [OPTION...]: TOOL's IR of FIXTURE for at most TIMES the work it does on 4,000 assignments,
+# as work_bounded answers; its output is in $WORK/as_lines.out and .err.
+work_as_lines() {
+  local tool="$1" times="$2" fixture="$3" cost
+  shift 3
+  set -- -o "$WORK_NATIVE/as_lines.ll" --pipeline typed --emit ir "$@"
+  cost="$(work_cost 2 "$tool" "$WORK_NATIVE/lines.iyi" "$@")" || return 2
+  work_bounded "$times" "$cost" "$WORK/as_lines" "$tool" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" "$@"
+}
 # ring_time_check TOOL FIXTURE: 1 when TOOL is not done with it within the bound.
 ring_time_check() {
   local rc=0
-  timeout -k 5 "$RING_SECONDS" "$1" "$REPO_NATIVE/bench/fixtures/$2.iyi" -o "$WORK_NATIVE/ring.ll" --pipeline typed --prelude --emit ir \
-    > "$WORK/ring.log" 2>&1 || rc=$?
-  if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-    echo "decisive: $2.iyi: not typed within ${RING_SECONDS}s"
+  work_as_lines "$1" "$RING_TIMES" "$2" --prelude || rc=$?
+  if [ "$rc" -eq 1 ]; then
+    echo "decisive: $2.iyi did more than $RING_TIMES times the work of 4,000 assignments"
     return 1
   fi
-  if [ "$rc" -gt 1 ]; then
-    cat "$WORK/ring.log"
+  if [ "$rc" -ne 0 ] || [ "$(cat "$WORK/as_lines.status")" -gt 1 ]; then
+    cat "$WORK/as_lines.out" "$WORK/as_lines.err"
     return 2
   fi
   return 0
@@ -9757,24 +9768,24 @@ prove_mutation "a file that is one macro site is not wrapped for the declaration
 # instance of it is cached: without the key def_instance_key gives such a call while a pass settles, every pass types
 # every call again, and a chain of them doubles per level. pipeline_declared_chain has six chain shapes of 24 levels,
 # sem_expr_declared_chain six of 20 (the semantic gate times them in its driver, which does not normalize); the tool
-# types each in well under a second, and over the bound when each level is typed twice per pass.
-DECLARED_CHAIN_SECONDS=60
+# types each for less than the work of 4,000 assignments, and over the bound when each level is typed twice per pass.
+DECLARED_CHAIN_TIMES=10
 # declared_chain_time_check TOOL: 1 when TOOL does not type a declared chain within the bound, 2 when it refuses one.
 declared_chain_time_check() {
   local fixture rc
   for fixture in pipeline_declared_chain sem_expr_declared_chain; do
     rc=0
-    timeout -k 5 "$DECLARED_CHAIN_SECONDS" "$1" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" \
-      -o "$WORK_NATIVE/declared_chain.ll" --pipeline typed --emit ir -O0 > "$WORK/declared_chain.log" 2>&1 || rc=$?
-    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-      echo "decisive: $fixture.iyi: not typed within ${DECLARED_CHAIN_SECONDS}s"
+    work_as_lines "$1" "$DECLARED_CHAIN_TIMES" "$fixture" -O0 || rc=$?
+    if [ "$rc" -eq 1 ]; then
+      echo "decisive: $fixture.iyi did more than $DECLARED_CHAIN_TIMES times the work of 4,000 assignments"
       return 1
     fi
-    if [ "$rc" -ne 0 ]; then
-      echo "  $fixture.iyi: refused (exit $rc)"
-      cat "$WORK/declared_chain.log"
+    if [ "$rc" -ne 0 ] || [ "$(cat "$WORK/as_lines.status")" != 0 ]; then
+      echo "  $fixture.iyi: refused (exit $(cat "$WORK/as_lines.status"))"
+      cat "$WORK/as_lines.out" "$WORK/as_lines.err"
       return 2
     fi
+    echo "    $fixture: $WORK_TIMES times the work of 4,000 assignments"
   done
   return 0
 }
@@ -9782,7 +9793,7 @@ declared_chain_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/declared_chain_tool" || return 2
   declared_chain_time_check "$WORK/declared_chain_tool$EXE"
 }
-echo "  the declared chains are typed within ${DECLARED_CHAIN_SECONDS}s:"
+echo "  the declared chains are typed for at most $DECLARED_CHAIN_TIMES times the work of 4,000 assignments:"
 if declared_chain_time_check "$WORK/tool$EXE"; then
   echo "    unmutated: pass"
   prove_mutation "a yielding def's call is not keyed while a pass settles" "$REPO/src/compiler/semantic/main_visitor.iyi" \

@@ -787,13 +787,23 @@ raise "rational: to_f64 normal ties to even" unless BigRational.new(2.to_big ** 
 raise "rational: to_f64 near and past the largest Float64" unless BigRational.new(2.to_big ** 1024, 3.to_big).to_f64 == 5.992310449541053e+307 && BigRational.new(2.to_big ** 1024, 1.to_big).to_f64 > 1.7976931348623157e308
 # A decimal's zeros are one string each: grown by a zero at a time, the
 # string was copied per zero and 1e50000 took 2.9 s to print.
-zeros_started = __iyi_monotonic_ns
-wide = BigDecimal.new(BigInt.new(1), -50000).to_s
-narrow = BigDecimal.new(BigInt.new(1), 50000).to_s
-zeros_ms = (__iyi_monotonic_ns - zeros_started) // 1000000
-raise "decimal: 1e50000 printed #{wide.bytesize} characters" unless wide.bytesize == 50001 && wide.ends_with?("00")
-raise "decimal: 1e-50000 printed #{narrow.bytesize} characters" unless narrow.bytesize == 50002 && narrow.starts_with?("0.00")
-raise "decimal: 1e50000 and 1e-50000 took #{zeros_ms} ms to print" unless zeros_ms < 1000
+# Held to the time a builder takes for as many characters one by one, the
+# least of five.
+zeros_ns = 9223372036854775807_i64
+builder_ns = 9223372036854775807_i64
+5.times do
+  t0 = __iyi_monotonic_ns
+  wide = BigDecimal.new(BigInt.new(1), -50000).to_s
+  narrow = BigDecimal.new(BigInt.new(1), 50000).to_s
+  t1 = __iyi_monotonic_ns
+  built = String.build { |io| 100000.times { io << '0' } }
+  t2 = __iyi_monotonic_ns
+  raise "decimal: 1e50000 printed #{wide.bytesize} characters" unless wide.bytesize == 50001 && wide.ends_with?("00")
+  raise "decimal: 1e-50000 printed #{narrow.bytesize} characters" unless narrow.bytesize == 50002 && narrow.starts_with?("0.00") && built.bytesize == 100000
+  zeros_ns = t1 - t0 if t1 - t0 < zeros_ns
+  builder_ns = t2 - t1 if t2 - t1 < builder_ns
+end
+raise "decimal: 1e50000 and 1e-50000 took #{zeros_ns // 1000} us to print, a builder #{builder_ns // 1000}" unless zeros_ns < builder_ns * 50
 # Comparing and hashing look at where the leading digit sits before they
 # align or multiply out a scale: aligning built 10^1000000, and
 # `1e-1000000 < 1`, `1e1000000 == 1` and `1e1000000.hash` took 2.4 s each.
@@ -980,14 +990,26 @@ puts "    long division: every sign either side of both switches, and a long div
 # Trailing zeros are counted once and divided out once: one divmod by ten
 # per zero made the hash of `1.` and 40,000 zeros, and `3.div(3, 40000)`,
 # take 725 ms each. Counting prints the digits, so this runs after printing
-# is checked.
-strip_started = __iyi_monotonic_ns
-strip_hash = BigDecimal.new("1." + "0" * 40000).hash
-strip_quotient = BigDecimal.new("3").div(BigDecimal.new("3"), 40000)
-strip_ms = (__iyi_monotonic_ns - strip_started) // 1000000
-raise "decimal: zeros stripped #{strip_quotient.scale}" unless strip_hash == BigDecimal.new("1").hash && strip_quotient.to_s == "1" && strip_quotient.scale == 0
-raise "decimal: 40,000 trailing zeros took #{strip_ms} ms to strip" unless strip_ms < 500
-puts "    decimal zeros: 40,000 trailing zeros stripped under 500 ms"
+# is checked. Held to what the two do once each: such a number read,
+# printed and divided by its power of ten.
+strip_ns = 9223372036854775807_i64
+once_ns = 9223372036854775807_i64
+3.times do
+  t0 = __iyi_monotonic_ns
+  strip_hash = BigDecimal.new("1." + "0" * 40000).hash
+  strip_quotient = BigDecimal.new("3").div(BigDecimal.new("3"), 40000)
+  t1 = __iyi_monotonic_ns
+  strip_digits = BigInt.new("1" + "0" * 40000)
+  strip_text = strip_digits.to_s
+  strip_one = strip_digits // (BigInt.new(10) ** 40000)
+  t2 = __iyi_monotonic_ns
+  raise "decimal: zeros stripped #{strip_quotient.scale}" unless strip_hash == BigDecimal.new("1").hash && strip_quotient.to_s == "1" && strip_quotient.scale == 0
+  raise "decimal: a power of ten over itself" unless strip_one.to_s == "1" && strip_text.bytesize == 40001
+  strip_ns = t1 - t0 if t1 - t0 < strip_ns
+  once_ns = t2 - t1 if t2 - t1 < once_ns
+end
+raise "decimal: 40,000 trailing zeros took #{strip_ns // 1000} us to strip, their number read, printed and divided once #{once_ns // 1000}" unless strip_ns < once_ns * 8
+puts "    decimal zeros: 40,000 trailing zeros stripped in under eight times one division of their number"
 
 # Binary floats: named answers, the refusals, and random cases printed for
 # the gate to round exactly in python: arithmetic, square roots, parsing,

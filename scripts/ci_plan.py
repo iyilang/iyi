@@ -410,6 +410,11 @@ def only_selection(jobs, only):
     return selected, f"PARTIAL dispatch: only {', '.join(only)} and the jobs they need"
 
 
+def darwin_jobs(jobs):
+    """The jobs that run where the plan puts darwin's: what a dispatch with darwin_label runs when it names no jobs."""
+    return sorted(name for name, job in jobs.items() if "needs.plan.outputs.darwin_" in job["text"])
+
+
 def touches_ci(files):
     return any(f.startswith(".github/") or f == "scripts/ci_plan.py" for f in files)
 
@@ -557,13 +562,21 @@ def main():
         ci_jobs = changed_ci_jobs(jobs, base_text)
 
     only = [name.strip() for name in os.environ.get("CI_ONLY_JOBS", "").split(",") if name.strip()]
-    if only and args.event != "workflow_dispatch":
-        sys.exit("ci_plan: CI_ONLY_JOBS is for a manual dispatch")
+    label = os.environ.get("CI_DARWIN_LABEL", "")
+    if (only or label) and args.event != "workflow_dispatch":
+        sys.exit("ci_plan: CI_ONLY_JOBS and CI_DARWIN_LABEL are for a manual dispatch")
+    if label:
+        # The workflow writes it into the JSON a job's `runs-on` is read from.
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", label):
+            sys.exit(f"ci_plan: darwin_label is no runner's label: {label!r}")
+        only = only or darwin_jobs(jobs)
     if only:
         unknown = [name for name in only if name not in jobs or name in NOT_PLANNED]
         if unknown:
             sys.exit(f"ci_plan: only_jobs names jobs the workflow does not plan: {', '.join(unknown)}")
         selected, reason = only_selection(jobs, only)
+        if label:
+            reason += f", darwin on {label}"
     else:
         selected, reason = plan(jobs, args.event, args.ref, files, bench_texts(), ci_jobs)
     if ci_jobs is not None:

@@ -102,7 +102,7 @@ end
 [Case(Int32).new, Shelf.new, Saw.new].each do |tool|
   case tool
   when Case
-    puts typeof(tool), typeof({tool, 1}), typeof({a: tool}), typeof(-> { tool }), typeof({ {tool, 2}, 3 }), typeof({true ? tool : nil})
+    puts typeof(tool), typeof({tool, 1}), typeof({a: tool}), typeof(-> { tool }), typeof({ {tool, 2}, 3 }), typeof({true ? tool : nil}), typeof({tool, Kept, Tool.class})
     puts({tool, 1}.class, named({tool, 1}), named(true ? {tool, 1} : 'a'))
   when Kept
     puts typeof({tool, 1})

@@ -3297,7 +3297,8 @@ pub class MetaclassType < ClassType
   end
 
   def printed_name(bare : Bool = false) : String
-    "#{@instance_type.printed_name}.class"
+    return "Class" if @name == "Class"
+    "#{@instance_type.printed_name}#{module_metaclass? ? ":Module" : ".class"}"
   end
 
   def naming_type : ModuleType

@@ -175,13 +175,24 @@ assert_str("b c", reads("a: b\n  \tc\n", "a tab after a continuation line's inde
 # read at every line end, and 20,000 lines took 4.9 s where the same bytes
 # on one line took 5 ms.
 quoted_lines = "xxxxxxxxxx\n" * 20000
-quoted_started = __iyi_monotonic_ns
-double_lines = reads("\"" + quoted_lines + "\"", "a double-quoted scalar of 20,000 lines")
-single_lines = reads("'" + quoted_lines + "'", "a single-quoted scalar of 20,000 lines")
-quoted_ms = (__iyi_monotonic_ns - quoted_started) // 1000000
-assert_true(double_lines.as_s == "xxxxxxxxxx " * 20000 && single_lines == double_lines, "quoted scalars of 20,000 lines fold to one line each")
-assert_true(quoted_ms < 1000, "quoted scalars of 20,000 lines read in under a second, not #{quoted_ms} ms")
-puts "  a double- and a single-quoted scalar of 20,000 lines read in under a second"
+quoted_line = "xxxxxxxxxxx" * 20000
+lines_ns = 9223372036854775807_i64
+line_ns = 9223372036854775807_i64
+3.times do
+  t0 = __iyi_monotonic_ns
+  double_lines = reads("\"" + quoted_lines + "\"", "a double-quoted scalar of 20,000 lines")
+  single_lines = reads("'" + quoted_lines + "'", "a single-quoted scalar of 20,000 lines")
+  t1 = __iyi_monotonic_ns
+  double_line = reads("\"" + quoted_line + "\"", "a double-quoted scalar of one line")
+  single_line = reads("'" + quoted_line + "'", "a single-quoted scalar of one line")
+  t2 = __iyi_monotonic_ns
+  assert_true(double_lines.as_s == "xxxxxxxxxx " * 20000 && single_lines == double_lines, "quoted scalars of 20,000 lines fold to one line each")
+  assert_true(double_line.as_s == quoted_line && single_line == double_line, "quoted scalars of one line stay as they are")
+  lines_ns = t1 - t0 if t1 - t0 < lines_ns
+  line_ns = t2 - t1 if t2 - t1 < line_ns
+end
+assert_true(lines_ns < line_ns * 50, "quoted scalars of 20,000 lines read in fifty times one line's time at most, not #{lines_ns // 1000} us against #{line_ns // 1000}")
+puts "  a double- and a single-quoted scalar of 20,000 lines read in at most fifty times the time of one line"
 puts "  integers, floats, null, 1.2 strings, quotes, folded, literal and verbatim tags"
 puts "  '?' plain starts, block scalar blank lines and chomping, quoted folding, flow folding, tags over nothing"
 

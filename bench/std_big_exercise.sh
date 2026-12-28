@@ -846,6 +846,12 @@ prove_fails "bigint hash ignores sign" no_hash_sign "hash: negative differs" \
 prove_fails "decimal hash skips normalisation" no_dec_norm "hash: decimal scale agreement" \
   's/stripped = strip_zeros(2147483647)/stripped = {@value, 0}/'
 
+# A decimal's zeros a zero at a time: written one by one into the string, and divided out one by one.
+prove_fails "decimal zeros printed one at a time" zeros_grown "decimal: 1e50000 and 1e-50000 took" \
+  's/^      zeros = "0" \* -@scale$/      zeros = ""; (-@scale).times { zeros = zeros + "0" }/'
+prove_fails "trailing zeros divided out one at a time" zeros_divided "decimal: 40,000 trailing zeros took" \
+  's/^    {@value \/\/ (BigInt.new(10_i64) \*\* count), count}$/    left = @value; count.times { left = left \/\/ BigInt.new(10_i64) }; {left, count}/'
+
 # 12. Division truncates instead of rounding
 prove_fails "decimal division truncates" no_dec_round "decimal: div rounds half away" \
   's/if ((r\.abs \* 2) <=> den\.abs) >= 0/if ((r.abs * 2) <=> den.abs) > 2/'

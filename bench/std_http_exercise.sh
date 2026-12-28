@@ -3819,8 +3819,8 @@ mutations=0
 #
 # A copy is stopped at 60 s, where it was 120: two copies never end - a
 # client that waits on a silent server for as long as it takes, a server
-# that joins a 24 MB body anew at every read - and each held its place
-# for the whole 120 s. Of the copies that end, the slowest failed after
+# that joined a 24 MB body anew at every read, which is 8 MB now and
+# ends - and each held its place for the whole 120 s. Of the copies that end, the slowest failed after
 # 64 s (a server that never says 100 Continue), the next after 28, and
 # half of them within 5; a copy stopped is a copy that did not pass, as at
 # 120. What 60 s must leave room for is an unbroken run, which takes 21 s
@@ -3907,6 +3907,11 @@ mutations_report() { # every answer, in the order the mutations were made
 mutate "a status parsed as zero" '{code, reason}' '{0, reason}'
 mutate "header names compared by case" 'ca = ca + 32_u8 if ca >= 65_u8 && ca <= 90_u8' 'ca = ca + 0_u8 if ca >= 65_u8 && ca <= 90_u8'
 mutate "a chunked body left as it came" 'body = decode_chunked(body)' 'body = body + ""'
+mutate "a body copied whole at every read" '      pieces << got
+    end
+    return "" if pieces.empty?' '      pieces = [pieces.empty? ? got : pieces[0] + got]
+    end
+    return "" if pieces.empty?' http.iyi "an 8 MB upload is read, not re-read"
 mutate "a server that forgets keep-alive" 'socket.write(format_response(response, head, closing)).is_a?(Int32) && !closing' 'socket.write(format_response(response, head, closing)).is_a?(Int32) && false'
 mutate "a block's Connection: close dropped" 'closing = true if HTTP.has_token?(said, "close")' ''
 mutate "Connection read as one value" 'HTTP.has_token?(conn, "close")' 'HTTP.same_name?(HTTP.trim(conn), "close")'

@@ -107,6 +107,7 @@ src/compiler/ir/opt/licm.iyi 2
 src/compiler/ir/opt/mem2reg.iyi 3
 src/compiler/ir/opt/pack.iyi 4
 src/compiler/ir/opt/pipeline.iyi 5
+src/compiler/ir/opt/pool.iyi 1
 src/compiler/ir/opt/prove.iyi 6
 src/compiler/ir/opt/reduce.iyi 3
 src/compiler/ir/opt/rejoin.iyi 2
@@ -254,6 +255,7 @@ src/compiler/native/asm/constraints.iyi 7
 src/compiler/native/asm/inventory.iyi 9
 src/compiler/native/code_cache.iyi 11
 src/compiler/native/const_expr.iyi 3
+src/compiler/native/debug_places.iyi 3
 src/compiler/native/driver.iyi 5
 src/compiler/native/emit.iyi 4
 src/compiler/native/frame.iyi 1
@@ -275,7 +277,7 @@ src/compiler/native/link/pe_exe.iyi 4
 src/compiler/native/link/pe_imports.iyi 4
 src/compiler/native/link/pkg_config.iyi 1
 src/compiler/native/lower.iyi 5
-src/compiler/native/mir.iyi 18
+src/compiler/native/mir.iyi 19
 src/compiler/native/mir_clean.iyi 1
 src/compiler/native/mir_const.iyi 1
 src/compiler/native/obj/codeview.iyi 1

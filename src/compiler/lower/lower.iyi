@@ -46,6 +46,7 @@ import compiler/lower/instance_var::{OwnerTables}
 import compiler/types/types::{MixedUnionType, ReferenceUnionType, NilableType, NilableReferenceUnionType, NilableProcType, PointerInstanceType, ProcInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
 import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerVar, LowerContext, LowerVars}
 import compiler/lower/locals::{check_slot, preallocate_locals}
+import compiler/semantic/error_sites::{raise_at}
 import compiler/lower/helpers::{abi_name, float_constant, int1, llvm_nil, load_aligned, store_aligned, at_terminator?, raise_overflow_name, windows_personality_fun, describe_internal_function, set_debug_place, set_debug_location}
 import compiler/foundation/location::{Location}
 import compiler/lower/cond::{cond_bool, nil_condition?}
@@ -741,13 +742,16 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
     exprs = node.as(Expressions).expressions
     wants = low.needs_value
     last_address = low.address_node == node.object_id
+    around = low.statement
     i = 0
     while i < exprs.size
       low.needs_value = wants && i == exprs.size - 1
+      low.statement = exprs[i]
       codegen_part(low, last_address && low.needs_value, exprs[i])
       break if at_terminator?(low)
       i += 1
     end
+    low.statement = around
     low.needs_value = wants
     return
   end
@@ -781,6 +785,8 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
     read = node.as(ReadInstanceVar)
     owner_opt = low.analysed.type_of?(read.obj)
     node_type = low.analysed.type_of?(read)
+    # As for responds_to?: the receiver is a panic.
+    return codegen_node(low, read.obj) if owner_opt.nil? && reads_untyped_local?(low, read.obj)
     raise "BUG: an instance variable receiver has no analysed type" if owner_opt.nil?
     raise "BUG: an instance variable read has no analysed type" if node_type.nil?
     owner = TypeIndirection.remove_indirection(owner_opt.as(Type))
@@ -922,6 +928,8 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
   end
   if node.is_a?(RespondsTo)
     responds = node.as(RespondsTo)
+    # The receiver is a panic (lower_untyped_expression).
+    return codegen_node(low, responds.obj) if low.analysed.type_of?(responds.obj).nil? && reads_untyped_local?(low, responds.obj)
     if responds_to_value(low, responds).nil?
       codegen_responds_to_at_run_time(low, responds)
       return
@@ -1675,7 +1683,7 @@ pub def codegen_branch(low : Lowerer, node : ASTNode, cond_node : ASTNode, then_
     codegen_folded_branch(low, node, taken ? then_node : else_node, join_address)
     return
   end
-  if cond_node.is_a?(RespondsTo)
+  if cond_node.is_a?(RespondsTo) && low.analysed.type_of?(cond_node.as(RespondsTo).obj)
     folded = responds_to_value(low, cond_node.as(RespondsTo))
     unless folded.nil?
       codegen_responds_to_receiver(low, cond_node.as(RespondsTo))
@@ -2382,6 +2390,11 @@ pub def codegen_cast(low : Lowerer, node : Cast) : Nil
     return
   end
   if !TypeIndirection.one_form?(obj_type, resulting_type)
+    # What the typing did not judge, a local a loop or a block assigns (MainVisitor#loop_assigned_object?): nothing of one type
+    # that is not the target's is ever one.
+    if !obj_type.is_a?(UnionType) && !obj_type.is_a?(VirtualType) && (message = low.analysed.impossible_cast_message(node, false))
+      raise_at(node, message)
+    end
     down_value = last_value
     if mixed_union_type?(obj_type)
       down_value = pointer_of_value(low, node.obj, last_value, obj_type)

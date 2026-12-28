@@ -4,11 +4,33 @@
 
 ### Changed
 
+- **`x.is_a?(Box)` of a generic class that has a generic subclass calls a method
+  that reads `T`, in the self-hosted compiler.** With `class Lid(T) < Box(T)` and
+  `"box #{T}"` in a method of `Box`, the call was refused with "undefined method
+  'to_s' for T".
+- **A cast in a closure is judged with every type its variable has, in the
+  self-hosted compiler.** `held = 3.5`, `run = -> { held.as(String) }` and then
+  `held = "text"` was refused with "can't cast Float64 to String".
 - **A class variable of a trait or an `impl` works in three more places, in the
   self-hosted compiler:** in an enum that takes the trait, in an `impl` for a
   class the program does not import itself, and from an artifact where the first
   value calls a `def self` of the trait. A macro of an enum is read back from an
   artifact too.
+- **"can't infer type of constant" names the way out where a method the value
+  calls reads the constant, in the self-hosted compiler:** write what that method
+  answers.
+- **Where the self-hosted compiler stops on a fault of its own, it says so, and
+  at which statement.** It printed "BUG: the analysed program has no type for a
+  block (hosted codegen.cr: visit(Yield))" and no place; now the statement, that
+  the fault is not the program's, what may help, and where to report it.
+- **A cast that can never hold, of a local a block or a loop assigns, is told as
+  one, in the self-hosted compiler.** `held = turn + 1` and `held.as(String)` in
+  a block: "can't cast Int32 to String", as anywhere else, for "lower: visit(...)
+  is not ported yet".
+- **Code that cannot run for the types at hand is built whatever it holds, in the
+  self-hosted compiler.** Behind `until a.is_a?(Int32)` whose body returns, `a`
+  was refused for a text with "variable 'a' cannot be typed"; a block or a `defer`
+  under `while w.is_a?(String)`, with `w` a number, ended in a "BUG:" text.
 - **A constant whose value makes, through two methods, an object that reads it is
   taken, in the self-hosted compiler.** `BOTH = [one, 1, two]`, where `one` and
   `two` each make a proc with `Item.new` in it and `initialize` reads `BOTH`, was

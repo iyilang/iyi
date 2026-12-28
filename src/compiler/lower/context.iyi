@@ -475,6 +475,8 @@ pub class Lowerer
   # The object_id of a struct receiver whose callee takes its address as self (struct_address, call.iyi; 0 for none):
   # a call there whose getter or `self` body is inlined answers with the address hosted's inlined body leaves.
   property address_node : UInt64
+  # The statement being lowered: where a stop of the lowering's own is told (Compiler#typed_module).
+  property statement : ASTNode? = nil
   # The number the last renamed global took (LLVM's `ValueSymbolTable::LastUnique`, per module): a global whose name is
   # taken gets a dot and the next number (unique_global_name, helpers.iyi).
   property last_unique : Int64

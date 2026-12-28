@@ -1181,6 +1181,19 @@ unset_locals_port() {
 trait_class_variables_port() {
   prelude_port trait_class_variables "$REPO/bench/fixtures/compile_trait_class_variables" main.iyi
 }
+# A cast in a closure, of a variable a later assignment gives another type.
+cast_in_closure_port() {
+  prelude_port cast_in_closure "$REPO/bench/fixtures/compile_cast_in_closure" main.iyi
+}
+# A def of a generic class with a generic subclass, called where `is_a?` names the class without its arguments.
+generic_superclass_port() {
+  prelude_port generic_superclass "$REPO/bench/fixtures/compile_generic_superclass" main.iyi
+}
+# Code that never runs, whose variables a test left no value.
+untyped_code_port() {
+  prelude_port untyped_code "$REPO/bench/fixtures/compile_untyped_code" main.iyi &&
+    prelude_port untyped_asked "$REPO/bench/fixtures/compile_untyped_code" asked.iyi
+}
 body_order_port() {
   prelude_port body_order "$REPO/bench/fixtures/compile_body_order" main.iyi
 }
@@ -3649,6 +3662,34 @@ if trait_class_variables_port; then
   echo "  compile_trait_class_variables: $(tr '\n' ' ' < "$WORK/out_cr_trait_class_variables.txt")"
 else
   echo "  FAIL: compile_trait_class_variables diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+echo asked > "$WORK/out_cr_untyped_asked.txt"
+if prelude_shipped cast_in_closure "$REPO/bench/fixtures/compile_cast_in_closure" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_cast_in_closure.txt")" = "$(printf '"t"\n1\nproc\nblock\n3\n4\nprogram')" ] \
+   && cast_in_closure_port; then
+  echo "  compile_cast_in_closure: identical stdout ($(tr -d '\r' < "$WORK/out_cr_cast_in_closure.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_cast_in_closure diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped generic_superclass "$REPO/bench/fixtures/compile_generic_superclass" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt")" = "$(printf 'plate Int32\nInt32\ntrue\nplate String\nString\nfalse\ncup Int32\nArray(Int32)\nfalse\na dish')" ] \
+   && generic_superclass_port; then
+  echo "  compile_generic_superclass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_generic_superclass.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_generic_superclass diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped untyped_code "$REPO/bench/fixtures/compile_untyped_code" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_untyped_code.txt")" = "$(printf 'loops\ntext\n101\n3\nInt32\n(Int32 | String)\n1\n(Int32 | String)\ns\n(Int32 | String)\n1\n3\nabc\n1\n1\nsxx\n1\nString')" ] \
+   && untyped_code_port; then
+  echo "  compile_untyped_code: identical stdout ($(tr -d '\r' < "$WORK/out_cr_untyped_code.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_untyped_code diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7741,6 +7782,73 @@ mutate_compiler_source "an enum has no variable of the trait it takes" \
   '      if (start.is_a?(ClassType) || start.is_a?(EnumType)) &&' \
   '      if start.is_a?(ClassType) &&' \
   -- check_port_fn trait_class_variables_port
+mutate_compiler_source "a block that ends in what has no type captures nothing" \
+  "$REPO/src/compiler/semantic/closures.iyi" \
+  ' || TypedPart.in?(@visitor, node.body)' \
+  '' \
+  -- check_port_fn untyped_code_port
+mutate_compiler_source "what follows a loop that only a return leaves is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      @flow_dead = @narrowed_out' \
+  '      nil' \
+  -- check_port_fn untyped_code_port
+mutate_compiler_source "a block that ends in a defer has no type to end in" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '  when ExceptionHandler    then [node.body]
+' \
+  '' \
+  -- check_port_fn untyped_code_port
+mutate_compiler_source "responds_to? of what has no type is asked" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    return codegen_node(low, responds.obj) if low.analysed.type_of?(responds.obj).nil? && reads_untyped_local?(low, responds.obj)
+' \
+  '' \
+  -- check_port_fn untyped_code_port
+mutate_compiler_source "a condition is decided by responds_to? of what has no type" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '  if cond_node.is_a?(RespondsTo) && low.analysed.type_of?(cond_node.as(RespondsTo).obj)' \
+  '  if cond_node.is_a?(RespondsTo)' \
+  -- check_port_fn untyped_code_port
+mutate_compiler_source "sizeof of what has no type has one" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '  when SizeOf              then [node.exp] of ASTNode
+' \
+  '' \
+  -- check_port_fn untyped_code_port
+mutate_compiler_source "a variable read of what has no type has one" \
+  "$REPO/src/compiler/lower/helpers.iyi" \
+  '  when ReadInstanceVar     then [node.obj] of ASTNode
+' \
+  '' \
+  -- check_port_fn untyped_code_port
+mutate_compiler_source "a variable of what has no type is read" \
+  "$REPO/src/compiler/lower/lower.iyi" \
+  '    return codegen_node(low, read.obj) if owner_opt.nil? && reads_untyped_local?(low, read.obj)
+' \
+  '' \
+  -- check_port_fn untyped_code_port
+mutate_compiler_source "a generic superclass's own type variable has no class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    elsif bound.is_a?(TypeParameterType)
+' \
+  '    elsif bound.is_a?(TypeParameterType) && strict
+' \
+  -- check_port_fn generic_superclass_port
+mutate_compiler_source "a cast in a closure is judged in the pass that met it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(@speculation.depth == 0 || closured)' \
+  '@speculation.depth == 0' \
+  -- check_port_fn cast_in_closure_port
+mutate_compiler_source "a cast in a closure outlives the pass that was thrown away" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '          next unless live.includes?(home.object_id)' \
+  '          nil' \
+  -- check_port_fn cast_in_closure_port
+mutate_compiler_source "a cast in a closure of a def no code had reached keeps the type it was met with" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if check.late && (cast = check.node).is_a?(Cast)' \
+  '        if false && (cast = check.node).is_a?(Cast)' \
+  -- check_port_fn cast_in_closure_port
 mutate_compiler_source "a captured local of a type's body is typed once" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(EnumDef)' \

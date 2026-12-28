@@ -1,0 +1,8 @@
+Showing last frame. Use --error-trace for full trace.
+
+In own_fault.iyi:11:8
+
+ 11 | held.fetched
+           ^------
+Error: the compiler cannot build this as it is written, by a fault of its own and not of the program. Written another way, with its parts as statements of their own or the types of its variables spelled out, it may build. Please report it with this program at https://github.com/iyilang/iyi/issues: a pointer primitive on Int32, which is not a Pointer (hosted codegen_primitive_pointer_*)
+status 1

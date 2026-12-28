@@ -1,0 +1,61 @@
+# A closure reads the variable of the def, which a later assignment makes a union: a cast in it is judged by that one.
+def hold(&run : -> Nil) : Proc(Nil)
+  run
+end
+
+def in_a_proc(k : Int32) : Nil
+  held = 3.5
+  run = -> { held.as(Int32 | String).to_s }
+  held = "proc"
+  puts run.call
+end
+
+def in_a_block(k : Int32) : Nil
+  held = 3.5
+  run = hold { puts held.as(Int32 | String) }
+  held = "block"
+  run.call
+end
+
+def of_a_parameter(given : T) forall T
+  held = given
+  run = -> { held.as(String).size }
+  held = "abc" if given.is_a?(Int32)
+  run.call
+end
+
+class Kid
+  def initialize(@n : Int32)
+  end
+
+  def run : Int32
+    held = 3.5
+    run = -> { held.as(String).size + @n }
+    held = "abc"
+    run.call
+  end
+end
+
+# Two defs that call each other: a pass over them that is thrown away knows one of the two types only.
+def number_first(n : Int32)
+  got = n > 0 ? text_first(n - 1) : 1
+  run = -> { got.as(String) }
+  run.call if n > 60
+  got
+end
+
+def text_first(n : Int32)
+  got = n > 0 ? number_first(n - 1) : "t"
+  run = -> { got.as(Int32) }
+  run.call if n > 60
+  got
+end
+
+puts number_first(3).inspect, text_first(3).inspect
+in_a_proc(1)
+in_a_block(1)
+puts of_a_parameter(1), Kid.new(1).run
+held = 3.5
+run = -> { held.as(Int32 | String).to_s }
+held = "program"
+puts run.call

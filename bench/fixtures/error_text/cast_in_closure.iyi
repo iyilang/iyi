@@ -1,0 +1,8 @@
+def run(k : Int32) : Nil
+  held = 3.5
+  kept = -> { held.as(Int32) }
+  held = "text"
+  kept.call
+end
+
+run(1)

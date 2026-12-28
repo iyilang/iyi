@@ -8843,11 +8843,11 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     prove_mutation "an initialized instance variable loses its virtual type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
       $'          # including its virtual type; visiting its initializer must retain it.\n          ivar = mod_type.instance_vars[ivar_node.name]?' \
       $'          # including its virtual type; visiting its initializer must retain it.\n          ivar = nil' -- virtual_ivar_mutation_check \
-      src/compiler/lower/pending.iyi '^lower: visit\(assign Circle to Shape \(hosted assign_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+      src/compiler/lower/pending.iyi '^a Circle is given to a tuple made with a Shape, which holds no class below it: ' || status=1
     prove_mutation "an uninitialized instance variable loses its virtual type" "$REPO/src/compiler/semantic/main_visitor.iyi" \
       $'          # Preserve the declaration pass\047s virtualized field type and metadata.\n          ivar = mod_type.instance_vars[ivar_node.name]?' \
       $'          # Preserve the declaration pass\047s virtualized field type and metadata.\n          ivar = nil' -- virtual_ivar_mutation_check \
-      src/compiler/lower/pending.iyi '^lower: visit\(assign Circle to Shape \(hosted assign_distinct, not ported\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+      src/compiler/lower/pending.iyi '^a Circle is given to a tuple made with a Shape, which holds no class below it: ' || status=1
   else
     echo "  INVALID: virtual ivar mutations have no passing baseline" >&2; status=1
   fi

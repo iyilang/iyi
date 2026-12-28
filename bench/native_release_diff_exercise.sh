@@ -231,7 +231,7 @@ mutation 'isel: a narrow asm input keeps its sign in the bits above it' "$ISEL" 
   'in_x16 = taken.includes?(16) # asm-x16-operand' 'in_x16 = false # asm-x16-operand' default,release asm_live
 [ "$HOST_ARCH" != arm64 ] || mutation 'an unsigned constant of an asm is written without the sign its bits have' src/compiler/native/aarch64/isel.iyi \
   '(v.as(Inst).aux_int << above) >> above # asm-signed-constant' 'v.as(Inst).aux_int' default asm_live
-X86_PRESSURE=1 mutation 'regalloc: a spilled float goes into a register an asm names through a scratch register that holds another' "$RA" \
+X86_PRESSURE=1 NOT_WINDOWS="these programs reach it only with the System V register set" mutation 'regalloc: a spilled float goes into a register an asm names through a scratch register that holds another' "$RA" \
   '    if copy && inst.fp && fprs.all? { |r| (blocked & (1_u64 << r)) != 0_u64 }' '    if false' release asm_live
 X86_PRESSURE=1 mutation 'regalloc: a copy between two spilled values of different slots is dropped' "$RA" \
   'fn.vreg_slot[d.reg] == fn.vreg_slot[s.reg] # copy-same-slot' 'true # copy-same-slot' release spill_rotate coalesce_spill memory_ops

@@ -139,7 +139,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/coins.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -238,6 +238,16 @@ kinds_alone() {
   grep -q "\`same\` takes a \`self\`, a macro in it or in one of its overloads asks for \`@type\`" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
+# coins_alone TOOL: std's `==` asks `@type` too, and compares a struct with one its own `==` does not take. That leaves the struct's
+# own where it is, for the calls after and in the artifact. 0.22.0 gives the struct std's instead: which one runs hangs on the calls before.
+coins_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/coined" -o "$WORK/first" app/coins.iyi) || return 1
+  printf 'true\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\n' >"$WORK/coins"
+  "$WORK/first" 2>&1 | diff "$WORK/coins" - || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/coined" -o "$WORK/second" app/coins.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/coins" -
+}
+if coins_alone "$PORT"; then echo "  and a struct keeps its own \`==\` beside std's"; else fail "a struct whose own \`==\` stands beside std's"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
 # what std marked in its modules counts. A lib whose functions a macro writes, and a field named by a word of the language, are read back.
 guards_alone() {
@@ -366,6 +376,11 @@ keeps_alone() {
 kinds_again() {
   mutant || return 2
   kinds_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# coins_again: a struct's own `==` beside std's.
+coins_again() {
+  mutant || return 2
+  coins_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # guards_again: what a marked module vouches for.
 guards_again() {
@@ -562,6 +577,14 @@ prove "a copy hides a nearer class's def of the same parameters alone" "$SOURCE/
   '      return false if one && other && apart?(one, other)' \
   '      return false if one && other && one != other' \
   -- kinds_again
+prove "a copy of std's def takes the place of a struct's own" "$SOURCE/semantic/main_visitor.iyi" \
+  'if @program.prelude_def?(match.definition) && (farther ||' \
+  'if @program.prelude_def?(match.definition) && (farther || false &&' \
+  -- coins_again
+prove "a copy of std's def takes the place of one a struct inherits" "$SOURCE/semantic/main_visitor.iyi" \
+  'if @program.prelude_def?(match.definition) && (farther ||' \
+  'if @program.prelude_def?(match.definition) && (false ||' \
+  -- coins_again
 prove "a bare block parameter is left out of a def's header" "$SOURCE/artifact/iyimod.iyi" \
   'a_def.macro_yields ? "&" : ""' \
   '""' \

@@ -6163,6 +6163,8 @@ pub class SemanticProgram < NonGenericModuleType
   # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
   @inherited_copies : Set(UInt64) = Set(UInt64).new
   @farther_copies : Set(UInt64) = Set(UInt64).new
+  # The copies of the prelude's defs a type was not given, which would hide what it runs: by the type, then by the def.
+  @copies_aside : Hash(UInt64, Hash(UInt64, Def)) = Hash(UInt64, Hash(UInt64, Def)).new
 
   # The types those copies are written in, by node id of the copy and of each clone typed of it (written_owner).
   @written_owners : Hash(UInt64, ModuleType) = Hash(UInt64, ModuleType).new
@@ -6806,6 +6808,16 @@ pub class SemanticProgram < NonGenericModuleType
 
   def farther_copy?(definition : Def) : Bool
     @farther_copies.includes?(definition.node_id)
+  end
+
+  # *copy* is what a call runs of *original* on *owner*, which is not given it (MainVisitor#copy_macro_def_arms).
+  def record_copy_aside(original : Def, owner : ModuleType, copy : Def) : Nil
+    (@copies_aside[owner.object_id] ||= Hash(UInt64, Def).new)[original.node_id] = copy
+    nil
+  end
+
+  def copy_aside(original : Def, owner : ModuleType) : Def?
+    (copies = @copies_aside[owner.object_id]?) ? copies[original.node_id]? : nil
   end
 
   def inherited_copy?(definition : Def) : Bool
@@ -7475,6 +7487,11 @@ pub class SemanticProgram < NonGenericModuleType
         found
       end
     end
+  end
+
+  # Whether *definition* is written in the prelude, which is no module's.
+  def prelude_def?(definition : Def) : Bool
+    (place = definition.location) ? in_prelude?(place.filename) : false
   end
 
   private def in_prelude?(filename : String) : Bool

@@ -387,6 +387,12 @@ prove_fails "debt never assisted" noassist "debt:" \
 # 437 to 627 held to 4. Before the ceiling went in it peaked at 231 to
 # 248 in 5 runs on that Windows machine on a 52 MiB budget; the bound is
 # four of the twelve workers' 48 MiB floor.
+#
+# The copy runs twice the step's rounds. A program of 0.23.0 allocates less
+# (43 collections where 54 ran before), so fewer epochs are drawn from: held
+# to 4 of 24 vCPU the copy peaked at 184 to 316 MiB in 27 runs, one of them
+# within the bound, and CI's run 52260161470 met such a one. Over twice the
+# rounds it peaked at 262 to 366 in 12, and the runtime as it is at 115 to 128.
 if [ "$PARTITIONS" -eq 1 ]; then
   # Under partitions the twelve workers are pool units (`unit: :new`)
   # allocating in partitions of their own: a partition's slice never
@@ -436,7 +442,7 @@ else
     peaks=""
     held=""
     for run in 1 2 3; do
-      "$WORK/noceiling/program" >"$WORK/noceiling/out" 2>&1
+      "$WORK/noceiling/program" 12 400000 >"$WORK/noceiling/out" 2>&1
       if [ $? -ne 0 ] && grep -q "^FAIL: working set: .* past four budgets" "$WORK/noceiling/out"; then
         peaks="$peaks $(sed -n 's/^FAIL: working set: [0-9]* workers peaked at \([0-9]*\) MiB.*/\1/p' "$WORK/noceiling/out")"
       else

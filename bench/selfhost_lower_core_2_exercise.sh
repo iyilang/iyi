@@ -1685,9 +1685,9 @@ case "$HOST_ID" in
           'lines << "  %v = or i64 %h, %sticky"' 'lines << "  %v = or i64 %h, 0"' -- lowtail_check || status=1
       fi
       prove_mutation "an includer shares its module's class variable" "$REPO/src/compiler/lower/class_var.iyi" \
-        '      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+        '      if (start.is_a?(ClassType) || start.is_a?(EnumType)) && !start.full_name.includes?("(")
         return start' \
-        '      if start.is_a?(ClassType) && !start.full_name.includes?("(")
+        '      if (start.is_a?(ClassType) || start.is_a?(EnumType)) && !start.full_name.includes?("(")
         return mod' -- lowtail_check || status=1
       prove_mutation "a module's own class variable read from its class methods is refused" "$REPO/src/compiler/lower/class_var.iyi" \
         '  own_module_read = !o.class_vars[name]?.nil? && ' '  own_module_read = false && ' -- lowtail_check || status=1

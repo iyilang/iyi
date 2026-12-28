@@ -1,3 +1,5 @@
+import app/marks
+
 # A class variable in the body of a trait or of an `impl` has a first value, whose locals are its own. The compiler before this
 # one refuses such a variable or leaves it nil, so what is right is written in the gate.
 trait Counted
@@ -32,3 +34,40 @@ impl Counted for Page
 end
 
 puts Page.new(1).first
+
+puts App::Marks.twice
+
+# An enum that takes a trait has a variable of its own, as a class has.
+trait Tallied
+  @@tally : Int32 = 10
+  @@names : Array(String) = ["none"]
+
+  def tally(name : String) : String
+    @@names << name
+    @@tally += 1
+    "#{@@tally} #{@@names}"
+  end
+end
+
+enum Side
+  Left
+  Right
+end
+
+enum Way
+  Up
+end
+
+class Tally
+end
+
+impl Tallied for Side
+end
+
+impl Tallied for Way
+end
+
+impl Tallied for Tally
+end
+
+puts Side::Left.tally("left"), Side::Right.tally("right"), Way::Up.tally("up"), Tally.new.tally("tally")

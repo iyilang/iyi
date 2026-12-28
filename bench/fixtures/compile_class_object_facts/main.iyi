@@ -58,3 +58,28 @@ wide = Program.args.empty? ? Tool.new : Saw.new
 some = Program.args.empty? ? wide : 1
 puts named([some]), named({some, 1}), named([[some]]), named(-> { some }), named([wide]), named([mixed])
 puts Rack.new([some]).told, Rack.new(wide).told
+
+# A class method of two overloads, one written again below by a def that asks for `@type`, called for a union of arguments.
+class Book
+  def self.add(page : Int32) : String
+    "book"
+  end
+
+  def self.add(page) : String
+    "any"
+  end
+end
+
+class Atlas < Book
+  def self.add(page : Int32) : String
+    "atlas " + {{ @type.name.stringify }}
+  end
+end
+
+class Map < Atlas
+end
+
+page = Program.args.empty? ? 1 : "s"
+book : Book = Map.new
+book = Atlas.new if Program.args.size > 5
+puts book.class.add(page)

@@ -16996,7 +16996,10 @@ pub class MainVisitor < TypeNodeHost
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
-        copies << {change_owner.as(ModuleType), cloned}
+        # The full lookup of a class object goes on above a def that takes some of a union, and finds the one it is written over
+        # too: the nearest is the type's own.
+        holder = change_owner.as(ModuleType)
+        copies << {holder, cloned} unless copies.any? { |copy| copy[0].object_id == holder.object_id && copy[1].name == cloned.name && holder.same_def_signature?(copy[1], cloned) }
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end

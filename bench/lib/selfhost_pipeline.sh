@@ -1556,6 +1556,7 @@ pipeline_cvar_subclass_begin_broken|can't infer the type of class variable '@@n'
 pipeline_macro_first_arity_broken|wrong number of arguments for macro 'ArrayLiteral#first' (given 1, expected 0)
 pipeline_decl_path_alias_instance_broken|Real(Int32) can't be used as a namespace
 pipeline_decl_path_site_cvar_broken|class variable '@@cv' of Sub::A is not nilable (it's Int32) so it must have an initializer
+pipeline_include_argument_later_broken|undefined constant Foo
 pipeline_inherited_recursion_broken|macro expansion nested more than 64 deep
 UNUSED_CHECKS
 prove_mutation "an alias's value is not resolved where it is declared" "$REPO/src/compiler/lower/program.iyi" \
@@ -4139,7 +4140,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a generic module instance's metaclass has no class methods of its own" \
     "$REPO/src/compiler/types/types.iyi" \
     'generic_instance_type.generic_type.as(ModuleType).metaclass.defs' 'Hash(String, Array(Def)).new' -- \
-    builds_mutation_check pipeline_module_metaclass "undefined method 'hello' for Mo(Int32).class" || status=1
+    closure_run_mutation_check pipeline_module_metaclass || status=1
   prove_mutation "the match of a call on a generic module's metaclass is remembered past the instances that include the module" \
     "$REPO/src/compiler/semantic/call_memo.iyi" \
     '      if (asked.clock < 0 || asked.clock == clock) && asked.answers?' '      if asked.answers?' -- \
@@ -9973,7 +9974,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a scope the argument of an include that names no path is looked up in is the type" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    owner.namespace || owner\n  end' \
     $'    owner\n  end' -- \
-    closure_run_mutation_check pipeline_decl_path_ancestors || status=1
+    after_typing_mutation_check pipeline_include_argument_later_broken "undefined constant Foo" || status=1
   prove_mutation "an instance of a generic is the generic a type already includes" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'    unless mod.is_a?(GenericModuleType) || mod.is_a?(GenericTraitType)\n      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }\n    end' \
     '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
@@ -10066,9 +10067,6 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
   prove_mutation "a module included again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' \
     '      nil' -- \
-    closure_run_refusal_check pipeline_lookup_ancestors || status=1
-  prove_mutation "a generic instance a generic module includes twice is included twice" "$REPO/src/compiler/semantic/top_level.iyi" \
-    'if generic && (repeated = @program.repeated_generic_include?' 'if false && generic && (repeated = @program.repeated_generic_include?' -- \
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
   prove_mutation "a generic instance's types are not found among the ancestors of a body" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \

@@ -468,6 +468,7 @@ puts left_early(false, true, [1, 2])
 puts left_early(false, false, [1, 2])
 puts left_early(true, false, [3])
 puts left_early(true, false, [] of Int32)
+
 # Ten locals of ten types: each is asked for by its name, and more than one stands at a guessed place.
 def ten(k : Int32) : Nil
   one = 1

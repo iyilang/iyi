@@ -19,6 +19,9 @@
 - **A macro and a failed cast name `Array(Shape | Int32)` without a `+`, in the
   self-hosted compiler.** With a subclass of `Shape`, `{{ T.name }}`, the type of
   a field and "Cast from ... failed" said `Array(Shape+ | Int32)`.
+- **`super` runs a method once, in the self-hosted compiler.** With `super +
+  {{ @type.name }}` in `Plate#told` and `class Saucer < Plate`, a call through a
+  variable of a class above ran `Plate#told` twice for a `Saucer`, as 0.22.0 does.
 - **A method with a block that expands without end is told at once, in the
   self-hosted compiler and its language server.** Where it calls itself in two
   places or more, each was followed 16 deep, for minutes and gigabytes.

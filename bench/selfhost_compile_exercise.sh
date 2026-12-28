@@ -1238,6 +1238,11 @@ class_object_hierarchy_port() {
 class_object_facts_port() {
   prelude_port class_object_facts "$REPO/bench/fixtures/compile_class_object_facts" main.iyi
 }
+# `super` in a def copied for a class below: 0.22.0 runs the def twice, so the answer is written down.
+super_once_port() {
+  cp "$REPO/bench/fixtures/compile_super_once/told.txt" "$WORK/out_cr_super_once.txt" &&
+    prelude_port super_once "$REPO/bench/fixtures/compile_super_once" main.iyi
+}
 # A def that expands without end in three calls beside each other: told as the shipped compiler tells it, and at once. A
 # compiler that follows each of them takes gigabytes and never ends, so the clock ends it.
 endless_blocks_port() {
@@ -3866,6 +3871,13 @@ if prelude_shipped class_object_facts "$REPO/bench/fixtures/compile_class_object
   echo "  compile_class_object_facts: identical stdout ($(grep -c "" "$WORK/out_cr_class_object_facts.txt") lines)"
 else
   echo "  FAIL: compile_class_object_facts diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if super_once_port; then
+  echo "  compile_super_once: a def runs once for one super"
+else
+  echo "  FAIL: compile_super_once: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -8102,6 +8114,11 @@ mutate_compiler_source "a macro names a class that has heirs with a plus inside 
   '    name.includes?("+") ? printed_name : name' \
   '    name' \
   -- check_port_fn class_object_facts_port
+mutate_compiler_source "super in a def copied for a class below goes on from that class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    owner : Type? = @program.written_owner(current)' \
+  '    owner : Type? = @program.def_owner(current)' \
+  -- check_port_fn super_once_port
 mutate_compiler_source "a def that expands without end is typed inside itself again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if nest > 15 || (nest > 0 && endless.defs.includes?(written_id))' \

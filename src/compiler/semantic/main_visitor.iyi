@@ -17951,7 +17951,9 @@ pub class MainVisitor < TypeNodeHost
     current = @current_def unless @literal_def
     current = current.origin || current unless current.nil? || @literal_def
     return refuse_call(node, "can't use 'super' outside method") if current.nil?
-    owner : Type? = @program.def_owner(current)
+    # A copy made for a class below (SemanticProgram#record_inherited_copy) goes on from where the def it is of is written.
+    # Hosted goes on from the class below, finds that def, and runs it a second time.
+    owner : Type? = @program.written_owner(current)
     if @literal_def
       owner = @super_owners[current]? || scope
       owner = owner.as(VirtualType).base_type if owner.is_a?(VirtualType)

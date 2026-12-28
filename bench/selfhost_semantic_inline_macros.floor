@@ -30,9 +30,9 @@ samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 0
 samples/iyi/workers.iyi 8
 src/compiler/artifact/collect.iyi 56
-src/compiler/artifact/declarations.iyi 26
+src/compiler/artifact/declarations.iyi 29
 # file shrank: the file holds 609 declarations and every one agrees; this row was 611 while the file held more
-src/compiler/artifact/iyimod.iyi 609
+src/compiler/artifact/iyimod.iyi 610
 src/compiler/artifact/shelf.iyi 22
 src/compiler/artifact/travel.iyi 24
 src/compiler/artifact/travelling_text.iyi 24
@@ -50,7 +50,7 @@ src/compiler/codegen/codegen.iyi 309
 src/compiler/collector_growth.iyi 41
 src/compiler/command/affected_check.iyi 18
 src/compiler/command/analysis.iyi 14
-src/compiler/command/build_inputs.iyi 78
+src/compiler/command/build_inputs.iyi 79
 src/compiler/command/clean.iyi 3
 src/compiler/command/context.iyi 28
 src/compiler/command/coverage_report.iyi 17
@@ -103,7 +103,7 @@ src/compiler/foundation/error_text.iyi 67
 src/compiler/foundation/errors.iyi 27
 src/compiler/foundation/location.iyi 85
 src/compiler/foundation/named_key.iyi 5
-src/compiler/foundation/output_files.iyi 14
+src/compiler/foundation/output_files.iyi 15
 src/compiler/foundation/panics.iyi 4
 src/compiler/foundation/parallel.iyi 25
 src/compiler/foundation/port_warnings.iyi 7
@@ -392,7 +392,7 @@ src/compiler/semantic/local_table.iyi 36
 # file shrank: the file holds 10 declarations and every one agrees; this row was 11 while the file held more
 src/compiler/semantic/macro_bindings.iyi 34
 # 1452 -> 1437: what a block typed twice kept is taken back (c44c84f59b): the file went from 1460 to 1445 declarations, and 8 differ as before
-src/compiler/semantic/main_visitor.iyi 1509
+src/compiler/semantic/main_visitor.iyi 1512
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 121
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -418,7 +418,7 @@ src/compiler/semantic/spawn_placement.iyi 270
 # file shrank: the file holds 24 declarations and every one agrees; this row was 25 while the file held more
 src/compiler/semantic/std_hints.iyi 24
 src/compiler/semantic/thread_locals.iyi 10
-src/compiler/semantic/top_level.iyi 1539
+src/compiler/semantic/top_level.iyi 1545
 # file shrank: the file holds 19 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/type_node_host.iyi 20
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
@@ -427,7 +427,7 @@ src/compiler/semantic/typed.iyi 197
 src/compiler/semantic/unsafe_check.iyi 96
 # file shrank: the file holds 2 declarations and every one agrees; this row was 4 while the file held more
 src/compiler/stage1.iyi 2
-src/compiler/syntax/ast.iyi 1742
+src/compiler/syntax/ast.iyi 1744
 # file shrank: the file holds 207 declarations and every one agrees; this row was 210 while the file held more
 src/compiler/syntax/lexer.iyi 213
 # file shrank: the file holds 450 declarations and every one agrees; this row was 470 while the file held more

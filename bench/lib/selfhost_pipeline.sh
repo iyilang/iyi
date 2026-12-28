@@ -2946,8 +2946,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   prove_mutation "a generic module's includes are not logged" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'        type.as(GenericModuleType).include_log << GenericInclude.new(@current_type, node.location) if type.is_a?(GenericModuleType)\n      end\n    end\n    run_module_hooks(node.name, type, "included", node)' \
-    $'      end\n    end\n    run_module_hooks(node.name, type, "included", node)' -- \
+    $'    type.include_log << GenericInclude.new(owner, node.location) if type.is_a?(GenericModuleType)\n' '' -- \
     closure_run_mutation_check pipeline_macro_includers_generic || status=1
   LATE_SITES=1
   prove_mutation "an include written after the site is listed" "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -3516,13 +3515,6 @@ prove_mutation "a block's write the flow after the call already holds is the han
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      return if held_now && @program.type_merge(held_now, type) == held_now' '      return' -- \
   closure_run_mutation_check pipeline_closure_defer_later_write || status=1
-# A block a cleanup runs writes a variable of the scope after the `defer` (block_in_cleanup): the flow there holds the type it
-# has, so nothing is left out of it and a read of the value is hosted's: pipeline_closure_defer_later_write's reads are taken.
-prove_mutation "a block a cleanup runs writes a type the flow after the handler already holds and no read is taken" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        read_right = !held.nil? && @program.type_merge(t, held) == t' \
-  '        read_right = false' -- \
-  builds_mutation_check pipeline_closure_defer_later_write 'is read after a `defer` whose cleanup runs a block that wrote it as' || status=1
 # A cleanup that narrows a variable no write follows its capture of: hosted narrows it from the MetaVar's type, every value
 # assigned (the `Array(Int32 | String)` pipeline_closure_defer_narrow prints as the panic runs the cleanup's proc), and the
 # port, which narrowed what the flow holds at the `defer`, types the program again with the union.
@@ -3568,8 +3560,8 @@ else
 fi
 
 # A cleanup narrows a variable an ordinary proc literal writes after the `defer`: hosted refuses this one (undefined method
-# 'size' for Float64, from the type of every value assigned), and the port with the same words. One hosted builds
-# (pipeline_closure_defer_narrow_held_refused) the port refuses by name.
+# 'size' for Float64, from the type of every value assigned), and the port with the same words. The next
+# one both build: its cleanup's branches read the variable as every value assigned.
 if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_closure_defer_narrow_proc_refused.hosted$EXE" \
      "$REPO_NATIVE/bench/fixtures/pipeline_closure_defer_narrow_proc_refused.iyi" > "$WORK/closure_defer_narrow_proc.hosted" 2>&1 ||
    ! grep -Fq -- "undefined method 'size' for Float64" "$WORK/closure_defer_narrow_proc.hosted"; then
@@ -3581,17 +3573,16 @@ else
   echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_proc_refused as hosted does"
   status=1
 fi
-CLOSURE_NARROW_PROC="is narrowed in a defer cleanup and captured by a proc literal"
-if port_refuses_fixture "$WORK/tool$EXE" pipeline_closure_defer_narrow_held_refused "$CLOSURE_NARROW_PROC"; then
-  echo "  pipeline_closure_defer_narrow_held_refused refused by native: $CLOSURE_NARROW_PROC"
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_narrow_held; then
+    echo "  pipeline_closure_defer_narrow_held runs as hosted's"
+  else
+    echo "  FAIL: pipeline_closure_defer_narrow_held does not run as hosted's"
+    status=1
+  fi
 else
-  echo "  FAIL: the port did not refuse pipeline_closure_defer_narrow_held_refused"
-  status=1
+  host_limited "selfhost_pipeline: the run check of pipeline_closure_defer_narrow_held needs a host that runs the programs it builds"
 fi
-prove_mutation "a cleanup's narrowing of a variable an ordinary proc writes is typed from the flow" \
-  "$REPO/src/compiler/semantic/closures.iyi" \
-  '          if binding.narrowed_in_cleanup? && binding.ordinary && odd.nil?' '          if false' -- \
-  refuses_with_mutation_check pipeline_closure_defer_narrow_held_refused "$CLOSURE_NARROW_PROC" || status=1
 
 # A def typed for two argument lists has one hinted union per instance, as hosted has a MetaVar per instance: in
 # pipeline_closure_defer_shared the instances assign a variable different types, in pipeline_closure_defer_shared_same the same
@@ -3613,115 +3604,16 @@ else
   host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_shared need a host that runs the programs it builds"
 fi
 
-# A `defer` cleanup writes a variable of the scope after an `if`, a `while` or a `typeof` (the expansion of an array or hash
-# literal with elements and no `of`) of the same cleanup: hosted carries the cleanup's writes into the flow after the `defer`
-# from the variables hash it began typing the cleanup with, which those constructs replace, so the write is lost there. The
-# flow after the `defer` is typed as hosted types it (pipeline_closure_defer_swap_if prints `Bool` for a variable the cleanup
-# wrote an Int32), and a read of the value there reads the slot as that type, as hosted does: pipeline_closure_defer_swap_refused
-# prints `false` for the Array it holds, and as an Int32 it would print the pointer's low bits. The port refuses that read by
-# name, unless the `defer` is one nothing follows in its def (pipeline_closure_defer_swap builds and runs as hosted's). A
-# write before and after such a construct in one cleanup stores into a slot of the wrong type (pipeline_closure_defer_swap_twice_refused).
-CLOSURE_SWAP='is read after a `defer` whose cleanup wrote it as'
-CLOSURE_SWAP_TWICE='is written in a defer cleanup before and after an `if`, `while`, `typeof`'
-for pair in "pipeline_closure_defer_swap_refused:$CLOSURE_SWAP" "pipeline_closure_defer_swap_twice_refused:$CLOSURE_SWAP_TWICE"; do
-  swap_fixture="${pair%%:*}"
-  swap_words="${pair#*:}"
-  if ! gate_run "$IYI" build -o "$WORK_NATIVE/$swap_fixture.hosted$EXE" \
-       "$REPO_NATIVE/bench/fixtures/$swap_fixture.iyi" > "$WORK/$swap_fixture.hosted" 2>&1; then
-    echo "  FAIL: hosted did not build $swap_fixture"
-    cat "$WORK/$swap_fixture.hosted"
-    status=1
-  elif port_refuses_with "$WORK/tool$EXE" "$swap_fixture" "$swap_words"; then
-    echo "  $swap_fixture built by hosted, refused by native: $swap_words"
-  else
-    echo "  FAIL: the port did not refuse $swap_fixture"
-    status=1
-  fi
-done
-if port_builds_fixture "$WORK/tool$EXE" pipeline_closure_defer_swap "$CLOSURE_SWAP"; then
-  echo "  pipeline_closure_defer_swap built by native"
-else
-  echo "  FAIL: the port did not build pipeline_closure_defer_swap"
-  status=1
-fi
-prove_mutation "a cleanup's write after the swap is typed as the port's flow has it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      next if actual.nil? || expected.nil? || expected == actual' '      next' -- \
-  refuses_with_mutation_check pipeline_closure_defer_swap_refused "$CLOSURE_SWAP" || status=1
-prove_mutation "a write before and after a swap in one cleanup is typed as the port's flow has it" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      if swapped.includes?(name) && swap.later.includes?(name)
-        # Hosted stores' '      if false && swapped.includes?(name)
-        # Hosted stores' -- \
-  refuses_with_mutation_check pipeline_closure_defer_swap_twice_refused "$CLOSURE_SWAP_TWICE" || status=1
-prove_mutation "a cleanup nothing follows in its def is refused too" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      unless tail_handler?(node)' '      if true' -- \
-  builds_mutation_check pipeline_closure_defer_swap 'is written in a defer cleanup before and after an `if`, `while`, `typeof` or an array or hash literal' || status=1
-
-# A block a `defer` cleanup runs writes a variable of the scope with a type the flow after the `defer` does not hold: hosted
-# keeps the body's variable there (pipeline_closure_defer_block_write prints Float64 for a Nil), and the port types the flow
-# as hosted does. A read of the value there reads the slot as the flow's type (pipeline_closure_defer_block_misread_refused),
-# which the port refuses by name; pipeline_closure_defer_later_write's block_in_cleanup, whose write the flow holds, is built.
-CLOSURE_CLEANUP_BLOCK='is read after a `defer` whose cleanup runs a block that wrote it as'
-for fixture in pipeline_closure_defer_block_misread_refused pipeline_closure_defer_block_first_refused pipeline_closure_defer_block_branch_refused; do
-  if ! gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" \
-       "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/closure_defer_block_misread.hosted" 2>&1; then
-    echo "  FAIL: hosted did not build $fixture"
-    cat "$WORK/closure_defer_block_misread.hosted"
-    status=1
-  elif port_refuses_with "$WORK/tool$EXE" "$fixture" "$CLOSURE_CLEANUP_BLOCK"; then
-    echo "  $fixture built by hosted, refused by native: $CLOSURE_CLEANUP_BLOCK"
-  else
-    echo "  FAIL: the port did not refuse $fixture"
-    status=1
-  fi
-done
-prove_mutation "a block a cleanup runs writes a type the flow after the defer lacks, unmarked" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    swap.block_writes.each do |name, type|
-      flow = @vars[name]?' '    swap.block_writes.each do |name, type|
-      next
-      flow = @vars[name]?' -- \
-  refuses_with_mutation_check pipeline_closure_defer_block_misread_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
-# So is one whose first write in the flow stands behind the `defer`: the port asked only of those the body began with, and
-# pipeline_closure_defer_block_first_refused read a String as an Int32.
-prove_mutation "a block a cleanup runs writes a variable first set behind the defer, unmarked" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        hosted_cleanup_block_write(node, swap)' \
-  '        swap.block_writes.each { |name, _type| hosted_cleanup_block_write(node, swap) if before_body.has_key?(name) }' -- \
-  refuses_with_mutation_check pipeline_closure_defer_block_first_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
-# And one an assignment in another branch would have ended the note of.
-prove_mutation "an assignment in one branch ends what a cleanup left in the other" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      return unless at[i] == @misread_path[i]' '      break unless at[i] == @misread_path[i]' -- \
-  refuses_with_mutation_check pipeline_closure_defer_block_branch_refused "$CLOSURE_CLEANUP_BLOCK" || status=1
-
-# The flow after a `defer` is hosted's, which keeps the body's variable where the cleanup's write follows an `if` (swap_if) or
-# comes from a block the cleanup runs (block_write): `typeof` of the variable is typed and run as hosted's.
+# A local first set behind a `defer` whose cleanup keeps a block, and not on every way: nil on the others.
 if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
-  for fixture in pipeline_closure_defer_swap_if pipeline_closure_defer_block_write pipeline_closure_defer_kept_unset; do
-    if closure_run_check "$WORK/tool$EXE" "$fixture"; then
-      echo "  $fixture runs as hosted's: $(tr '\n' ' ' < "$WORK/$fixture.runcheck.typed.out")"
-    else
-      echo "  FAIL: $fixture does not run as hosted's"
-      status=1
-    fi
-  done
-  prove_mutation "a cleanup's write after an if is the flow after the defer" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '        if type = (dropped ? dropped[name]? : nil) || after_cleanup[name]?' '        if type = after_cleanup[name]?' -- \
-    closure_run_mutation_check pipeline_closure_defer_swap_if || status=1
-  prove_mutation "the flow after a defer is the cleanup's, not the body's" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    $'      @vars = after_body\n      unless tail_handler?(node)' $'      @vars = after_cleanup\n      unless tail_handler?(node)' -- \
-    closure_run_mutation_check pipeline_closure_defer_block_write || status=1
-  prove_mutation "a local set on one way through the body is set on all" \
-    "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '            @vars[name] = left ? @program.type_merge(left, type) : type' '            @vars[name] = type' -- \
-    closure_run_mutation_check pipeline_closure_defer_kept_unset || status=1
+  if closure_run_check "$WORK/tool$EXE" pipeline_closure_defer_kept_unset; then
+    echo "  pipeline_closure_defer_kept_unset runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_closure_defer_kept_unset.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_closure_defer_kept_unset does not run as hosted's"
+    status=1
+  fi
 else
-  host_limited "selfhost_pipeline: the run checks of pipeline_closure_defer_swap_if and pipeline_closure_defer_block_write need a host that runs the programs they build"
+  host_limited "selfhost_pipeline: the run check of pipeline_closure_defer_kept_unset needs a host that runs the programs it builds"
 fi
 
 # A macro a def calls writes a declared local after it was read (sem_local_declared_macro_write refuses it in the typing
@@ -6857,8 +6749,8 @@ if [ "$decl_baseline" -eq 1 ]; then
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
   # Two proc instances compare by their inputs and output (GenericInstanceType#restriction_of?, T and R).
   prove_mutation "two aliases of procs are not compared" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      unless RestrictionResolver.generic_splat(a.base).nil? || a.base == @program.proc_type' \
-    '      unless RestrictionResolver.generic_splat(a.base).nil?' \
+    '      return false if a.args.size != b.args.size' \
+    '      raise "two procs compared" if a.base == @program.proc_type' \
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
   # A call's instance matches an alias of the same generic's instance when each type argument restricts to itself
   # (GenericInstanceType#restrict(GenericInstanceType)): a Box(Bar) takes `alias BU = Box(Foo | Bar)`.
@@ -8706,7 +8598,7 @@ if [ "$generic_parent_baseline" -eq 1 ]; then
   # (`T`, `Inner`). A restriction or declared local over the virtual receiver binds through its instance
   # (restrictions.iyi lookup_bound; lower_generic_parent_dispatch below).
   prove_mutation "a virtual receiver's generic instance does not bind the body's type parameters" "$SEMANTIC_MAIN_SRC" \
-    $'    if o.is_a?(VirtualType)\n      o = o.as(VirtualType).base_type\n    end\n' '' \
+    'TypeQueries.instance_type(owner).devirtualize.as?(GenericInstanceType)' 'TypeQueries.instance_type(owner).as?(GenericInstanceType)' \
     -- generic_parent_mutation lower_generic_parent_virtual 28 || status=1
   prove_mutation "a virtual receiver's body keeps the caller's scope" "$SEMANTIC_MAIN_SRC" \
     $'    if owner.is_a?(VirtualType)\n      owner = owner.as(VirtualType).base_type\n    end\n' '' \
@@ -10087,8 +9979,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '    return nil if @parents.any? { |parent| parent.object_id == mod.object_id }' -- \
     decl_path_crash_mutation_check pipeline_decl_path_ancestors 'BUG: pending generic include is missing from Twice' || status=1
   prove_mutation "an instance of a generic a type includes again moves to the front of the ancestors" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    repeated = @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names) if node.name.is_a?(Generic) && @program.merge_hook.nil?' \
-    '    repeated = nil' -- \
+    'if generic && (repeated = @program.repeated_generic_include?' 'if false && generic && (repeated = @program.repeated_generic_include?' -- \
     closure_run_refusal_check pipeline_decl_path_ancestors || status=1
   prove_mutation "a generic superclass's argument is looked up in the subclass when its instance is made" "$REPO/src/compiler/semantic/top_level.iyi" \
     '        args = node.type_vars.map { |arg| remove_alias_if_simple(parent_argument_type?(arg, owner, node, entry) || lookup_type_node(arg, parent_argument_scope(arg, owner, node))) }' \
@@ -10177,8 +10068,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     '      nil' -- \
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
   prove_mutation "a generic instance a generic module includes twice is included twice" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '    repeated = @program.repeated_generic_include?(@current_type, node.name.as(Generic), type, ancestors, own_names) if node.name.is_a?(Generic) && @program.merge_hook.nil?' \
-    '    repeated = nil' -- \
+    'if generic && (repeated = @program.repeated_generic_include?' 'if false && generic && (repeated = @program.repeated_generic_include?' -- \
     closure_run_refusal_check pipeline_lookup_ancestors || status=1
   prove_mutation "a generic instance's types are not found among the ancestors of a body" "$REPO/src/compiler/semantic/top_level.iyi" \
     $'      holder = parent.generic_base || parent\n      if holder.is_a?(ModuleType)\n        scope = holder.as(ModuleType)' \

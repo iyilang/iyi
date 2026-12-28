@@ -441,6 +441,10 @@ pub class GenericClassInstanceType < GenericInstanceType
     fresh
   end
 
+  def includes_instance?(mod : Type) : Bool
+    parents.any? { |parent| parent.object_id == mod.object_id }
+  end
+
   def initialize(program : SemanticProgram, generic_type : Type, type_vars : Hash(String, Type), type_args : Array(Type), @superclass : Type? = nil)
     super(program, generic_type, type_vars, type_args)
     @subclasses = [] of Type
@@ -827,6 +831,9 @@ end
 pub class GenericModuleInstanceMetaclassType < MetaclassType
   def initialize(program : SemanticProgram, instance_type : GenericModuleInstanceType)
     super(program, instance_type.namespace, "#{instance_type.name}:Class", instance_type)
+    # As a generic class's instance: what the generic extends is reached through the generic's metaclass.
+    parents.clear
+    parents << instance_type.generic_type.as(ModuleType).metaclass
   end
 
   def generic_instance_type : GenericModuleInstanceType

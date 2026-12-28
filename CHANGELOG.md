@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **What a turn writes to a variable of the loop's condition is there behind
+  the loop, in the self-hosted compiler.** `while i < 2 && (x = Shape.new);
+  x = Square.new; i += 1; end; puts x.sides if x` called the method of
+  `Shape`, and a `Float64` written where the condition writes an `Int32`
+  was read as another number or crashed. The part behind the `&&` does not
+  run as the loop ends, so `x` holds what the last turn left.
 - **A call on a union is asked what each member's method crosses.** `lock`
   on a `Mutex | Open` runs its block behind the lock when the value is the
   `Mutex`, and `spawn(unit: :new)` on a union with a task group runs it on
@@ -718,6 +724,18 @@
   compiler).** With `include Has(Int32)` and `include Has(String)`, a def of
   `Has(T)` that took an `Int32` read `T` as `String`: `y.is_a?(T)`,
   `sizeof(T)` and `typeof([] of T)` were of the wrong type.
+- **What a class extends is read at the arguments of that class (self-hosted
+  compiler).** With `class Base(T)`, `extend Maker(T)` in it and
+  `class Down(T) < Base(Array(T))`, `Down(Int32).take([1])` read `Maker`'s `T`
+  as `Int32`. An `extend` written a second time counted as another one, and
+  what a generic module extends was not found.
+- **A local may hold the class object of a generic class, then of one below
+  it (self-hosted compiler).** `kind = Box(Int32)`, then `kind = Wide(Int32)`,
+  was refused, and so was a class method that reads `T` called on it.
+- **`super` in a def of a module a class extends goes on to the next one
+  (self-hosted compiler).** With `extend Base` and `extend Loud`, `super` in
+  `Loud`'s `who` was refused as "not ported", and in a module that extends
+  another too.
 - **What an exported type includes is kept in its module's artifact
   (self-hosted compiler).** Built from the artifact, `value.is_a?(Worded)`
   in a body of the module was false for a class that includes `Worded`, and a
@@ -742,6 +760,78 @@
   (self-hosted compiler).** With `defer once { ... }` before
   `kept { x = 1 }`, a later `once { x = "s" }` set the method's `x`, and
   `puts x.inspect` printed `"s"` for a local nothing had set.
+- **A `lib` may bind more of LLVM's intrinsics (self-hosted compiler).** The
+  larger and smaller of two integers, saturating sums, the operations that
+  tell whether they overflowed (`: {Int32, Bool}`), `abs`, `bitreverse`,
+  `powi`, `fmuladd`, `minimum`, `maximum` and the bit intrinsics of 128 bits
+  were refused. `sin`, `exp`, `pow` and their like are calls into libm, as
+  before: such a lib says `@[Link("m")]`.
+- **Any object with a `to_unsafe` may be given to C (self-hosted
+  compiler).** An array, an object of a generic class, one of several
+  classes, and one whose `to_unsafe` declares no type were refused as
+  arguments of a `fun`, and every object was as the value of a C struct's
+  field: `stream.next_in = text` stores the text's address. As before, a
+  struct's field does not keep the object alive: hold it for as long as C
+  reads it.
+- **`UInt8[sizeof(Point)]` builds with the self-hosted compiler.** A type
+  argument may be the `sizeof`, `alignof` or `instance_sizeof` of any type
+  whose size is known, where only a number's or a pointer's was taken.
+- **`include Ints`, with `alias Ints = Source(Int32)`, builds with the
+  self-hosted compiler.** `include`, `extend` and a superclass may be an
+  alias of a generic instance, and overloads whose parameters are aliases may
+  differ in a computed size, in a splat's arguments, in `Array(Int32).class`
+  and in a generic module one class includes twice.
+- **`macro finished` may be written in an enum and in a trait** (self-hosted
+  compiler).
+- **A C struct may include a struct of another `lib`** (self-hosted
+  compiler). Its fields keep the types that lib names.
+- **A method may `yield` to one block with several scopes when no call of
+  the block is a scope's** (self-hosted compiler). Where one is, the refusal
+  says to yield the scope as a parameter.
+- **`TypeNode#superclass`, `type_vars` and `instance_vars` answer for more
+  types, and `includers` in the order written (self-hosted compiler).** A
+  superclass that is a generic instance and the variables of a module that
+  has none were refused, and the types that include `Source(Int32)` were
+  listed the last one first, or left out where they are instances of a
+  generic class: those are refused by name.
+- **The code behind a `defer` reads what the cleanup wrote (self-hosted
+  compiler).** After `defer x = ["s"]` with `x = [7]` before it, the next
+  turn of a block printed an address as a number, and a read right behind it
+  was refused. `typeof(x)` there is the type `x` has.
+- **A name an `&&` is the first to set keeps its nil (self-hosted
+  compiler).** Behind `i < 2 && ((x = y).is_a?(Int32) || i == 0)`, with `y`
+  nil, `x` was read as an Int32: `x.inspect` printed 0, or the program
+  stopped. The hosted compiler still does. Such a name is tested before it is
+  used as what is not nil, as any other: `i < 2 && (x = y)` tests it.
+- **A closure's variable may be left unassigned on a path (self-hosted
+  compiler).** With `x = 1 if k > 0`, a block or proc that reads `x`, and
+  `x ||= 2` in a loop behind it, the build was refused as "not ported".
+  So was a variable that a `defer` tests and a proc also closes over, and
+  `x = 5; return` behind a proc of such an `x`.
+- **A module with a trait that is not `pub` can be built from its artifact
+  (self-hosted compiler).** The artifact said `private trait`, which no
+  compiler reads: "can't apply visibility modifier".
+- **A task may call a def of `Proc` that calls the proc (self-hosted
+  compiler).** `def told` with `call` in it, in a reopened `struct Proc`, was
+  refused in a `spawn` as "spawn classification is not ported".
+- **A proc literal may be written to answer a module (self-hosted
+  compiler).** `->(k : Int32) : Told { k == 0 ? One.new : Two.new }` was
+  refused as "expected Proc to return Told, not (One | Two)".
+- **`new` runs the `initialize` that takes the names it is given
+  (self-hosted compiler).** With `initialize(*b)` and
+  `initialize(a : Int32, **o)`, `Open.new(a: 1)` ran the first.
+- **A module's own def and an import's of one name are both called
+  (self-hosted compiler).** With `import app/base::{f}` and a `def f` of the
+  module's own, a call only the import's `f` takes was refused.
+- **A task may hold a loop that its argument never enters (self-hosted
+  compiler).** `while x.is_a?(Int32) && i < 3` in a `spawn` of a def called
+  with a `String` was refused as "spawn classification is not ported".
+- **A pointer to a local of a class is a pointer to its hierarchy
+  (self-hosted compiler).** In a loop or a list, `pointerof(one)` with
+  `one = Shape.new` and `pointerof(two)`, where `two` may be a `Square`,
+  were one type and `x.value.sides` called the method of `Shape` for both.
+  A `Square` may now be written through such a pointer, and is what the
+  local's name gives after it: that was refused.
 
 ### Removed
 

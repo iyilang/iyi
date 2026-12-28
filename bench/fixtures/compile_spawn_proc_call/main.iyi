@@ -1,0 +1,20 @@
+# A task that calls a def of `Proc`, which calls the proc it is a method of.
+struct Proc
+  def told : String
+    "told #{call}"
+  end
+end
+
+def ask(count : Int32) : Nil
+  group do |tasks|
+    tasks.spawn do
+      made = -> { count + 1 }
+      puts made.told
+      made = -> { count + 2 } if count > 1
+      puts made.told
+    end
+  end
+end
+
+ask(1)
+ask(2)

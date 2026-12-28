@@ -622,7 +622,7 @@ TYPECHECK_ALLOWED_OUTPUT="$(printf '%s\n' 5 12 7 8 9 10022 10060 1016 5 11 108 2
 TYPECHECK_NAMED="$WORK/typecheck_named.tsv"
 cat > "$TYPECHECK_NAMED" <<'ROWS'
 bodies_with_yield_module.iyi	!	not ported: a receiverless call in a with ... yield block whose scope is the module type TcWyMod (hosted call.cr:285 looks in the module's including types, and hosted itself fails at call.cr:622 for two of them)
-bodies_with_yield_two_scopes.iyi	2	not ported: yields with different with ... yield scopes to one block (hosted types the block once, with the first yield's scope, and casts each later yield's scope to it)
+bodies_with_yield_two_scopes.iyi	2	this yield's scope is not the first yield's, whose TcWyTa answers a call of the block with no receiver: yield the scope as a block parameter instead, `yield scope`, and call its methods on that
 ROWS
 # Fixtures hosted runs to the output given (`\n` between lines) and the port builds to the same output: previous_def
 # and super in blocks, captured blocks and proc literals (call.cr:1143-1155 enclosing_def), super with a block
@@ -967,8 +967,8 @@ body_prove prove_mutation "super in a class method walks the metaclass parents" 
   '    elsif owner.is_a?(MetaclassType) && super_meta_instance?(owner.as(MetaclassType).instance_type)' \
   '    elsif false' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
 body_prove prove_mutation "a class method's super needs no instance self" "$REPO/src/compiler/lower/call.iyi" \
-  '    class_method_super = !ct.nil? && target_owner.is_a?(MetaclassType) &&' \
-  '    class_method_super = false && target_owner.is_a?(MetaclassType) &&' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
+  '    class_method_super = !ct.nil? &&' \
+  '    class_method_super = false && !ct.nil? &&' -- typecheck_at_expected bodies_super_class_method.iyi || status=1
 body_prove prove_mutation "a def previous_def reached is its own function" "$MAIN_VISITOR" \
   '      instance.next = next_def' \
   '      nil' -- typecheck_previous_def_names || status=1
@@ -1018,7 +1018,7 @@ body_prove prove_mutation "a def of the name in the with scope does not end the 
   '          elsif ws_found == true' \
   '          elsif false' -- typecheck_at_expected bodies_with_yield_macro_scope.iyi || status=1
 body_prove prove_mutation "yields with different scopes to one block are refused by name" "$MAIN_VISITOR" \
-  '        if recorded.nil? != scope_type.nil? || (recorded && scope_type && recorded.as(Type).exact_name != scope_type.as(Type).exact_name)' \
+  '        if @scope_read_blocks.has_key?(blk) && (scope_type.nil? || recorded.as(Type).exact_name != scope_type.exact_name)' \
   '        if false' -- typecheck_at_expected bodies_with_yield_two_scopes.iyi || status=1
 body_prove prove_mutation "a virtual self's own scope is looked up before the autocast is tried" "$MAIN_VISITOR" \
   '      return !own_virtual_scope_covers?(node, rec_type.as(VirtualType), infer)' \

@@ -1,0 +1,29 @@
+module app/user
+
+import app/base::{told}
+
+def told(value : String) : String
+  "own #{value}"
+end
+
+class Teller
+  def told(value : Float64) : String
+    "class #{value}"
+  end
+
+  def all : String
+    told(1.5) + ", " + told(6) + ", " + told("s") + ", " + told(true, 1)
+  end
+
+  def self.one : String
+    told(5)
+  end
+end
+
+pub def run : Nil
+  puts told("s"), told(3), told(4) { |x| x + 1 }
+  puts Teller.new.all, Teller.one
+  [1].each { |x| puts told(x) }
+  later = -> { told(9) }
+  puts later.call
+end

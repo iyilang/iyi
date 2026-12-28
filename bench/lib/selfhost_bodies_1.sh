@@ -1110,7 +1110,7 @@ else
   status=1
 fi
 body_prove prove_mutation "a block in a loop-yielding def is typed again whatever it left a captured variable" "$MAIN_VISITOR" \
-  $'    revisit = @misread_vars.size > misread_mark\n    if ctx = callee_context_vars' \
+  $'    revisit = false\n    if ctx = callee_context_vars' \
   $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- nested_blocks_bounded_at_expected bodies_block_nested_rep 15 || status=1
 # A call whose def binds its free output from the block (`map`) types the block before the body and again at the yield, and
 # a block written inside it was reached by both (bodies_block_nested_maps_scratch): the typing before the body is kept for
@@ -1131,7 +1131,7 @@ else
   status=1
 fi
 body_prove prove_mutation "a block in a loop-yielding def is typed again, and its variables start from the first typing's" "$MAIN_VISITOR" \
-  $'    revisit = @misread_vars.size > misread_mark\n    if ctx = callee_context_vars' \
+  $'    revisit = false\n    if ctx = callee_context_vars' \
   $'    revisit = @block_may_repeat\n    if ctx = callee_context_vars' -- block_local_init_at_expected || status=1
 body_prove prove_mutation "a block typed again starts from no entry it learned" "$MAIN_VISITOR" \
   "    close_loop_hint(blk.object_id, entry_now)" \

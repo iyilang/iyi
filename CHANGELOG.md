@@ -47,6 +47,10 @@
   language (`def initialize(@using : String)`), and a call of `std/digest` or
   `std/password` in a `Mutex`'s block were refused when their modules were read
   back.
+- **A constant that only a method nobody calls names is left out when its module
+  comes from an artifact, in the self-hosted compiler.** With `--use-iyimod`,
+  `LOG = open_log("app.log")` opened the file as the program started; from source
+  it did not.
 - **An operator keeps its operands in a method read from its module's artifact,
   in the self-hosted compiler.** With `--use-iyimod`, `box.on?.!.to_s` was read as
   `!(box.on?.to_s)` and printed "false" for "true"; `until n >= 3`, `tally += n <

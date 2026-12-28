@@ -1,6 +1,10 @@
 module app/kinds
 
-import app/kind::{Card, Cube, Ring, Shape, Square, Wire, reached, shown, tell, walk}
+import app/kind::{BELL, Card, Cube, Ring, Shape, Square, Wire, reached, shown, tell, walk}
+
+def unasked : String
+  BELL
+end
 
 puts Cube.new(5).written
 one = Shape.new(1)

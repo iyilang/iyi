@@ -548,6 +548,10 @@ prove "an until on a comparison is written without its parentheses" "$SOURCE/syn
   '      call.name != "[]" && call.name != "[]?"' \
   '      !["[]", "[]?", "<", "<=", ">", ">="].includes?(call.name)' \
   -- kinds_again
+prove "a constant of a module read back is made whoever names it" "$SOURCE/semantic/top_level.iyi" \
+  '    location.macro_expansion || !(from_artifact?(location) || ' \
+  '    location.macro_expansion || !(' \
+  -- kinds_again
 prove "a copy hides a nearer class's def of the same parameters alone" "$SOURCE/semantic/main_visitor.iyi" \
   '      return false if one && other && apart?(one, other)' \
   '      return false if one && other && one != other' \

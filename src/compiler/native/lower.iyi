@@ -282,7 +282,8 @@ pub class GepPlan
 end
 
 # The first index scales the source type; each later one walks into the type it indexes. A struct field is
-# named by a constant, so a dynamic struct index is refused. `args` is the instruction's operand list with the
+# named by a constant, so a dynamic struct index is refused. Addresses wrap, and so does the sum: a check ahead may keep an index near
+# the end of its type from ever being used. `args` is the instruction's operand list with the
 # base pointer first.
 pub def plan_gep(layout : DataLayout, source : IrType, args : Array(Value)) : GepPlan | String
   const_off = 0_i64
@@ -295,7 +296,7 @@ pub def plan_gep(layout : DataLayout, source : IrType, args : Array(Value)) : Ge
     if k == 1
       stride = layout.alloc_size(cur)
       if is_const
-        const_off = const_off + index.as(Inst).aux_int * stride
+        const_off = const_off &+ index.as(Inst).aux_int &* stride
       else
         terms << {k, stride}
       end
@@ -304,13 +305,13 @@ pub def plan_gep(layout : DataLayout, source : IrType, args : Array(Value)) : Ge
         return "a struct field in a getelementptr needs a constant index"
       end
       n = index.as(Inst).aux_int.to_i32
-      const_off = const_off + layout.offset_of(cur, n)
+      const_off = const_off &+ layout.offset_of(cur, n)
       cur = cur.struct_element_types[n]
     elsif cur.array?
       element = cur.element_type
       stride = layout.alloc_size(element)
       if is_const
-        const_off = const_off + index.as(Inst).aux_int * stride
+        const_off = const_off &+ index.as(Inst).aux_int &* stride
       else
         terms << {k, stride}
       end

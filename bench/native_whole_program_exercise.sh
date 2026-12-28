@@ -1022,7 +1022,7 @@ else
     'return CallConv::Iyi if name.starts_with?("*") || name.starts_with?("~")' \
     'return CallConv::C if name.starts_with?("*") || name.starts_with?("~")' -- still_runs bridge samples/iyi/hello.iyi || status=1
   prove_whole_mutation "a constant field address loses its offset" src/compiler/native/const_expr.iyi \
-    'off = off + layout.offset_of(cur, n.to_i32)' 'off = off + 0_i64' -- still_runs native samples/iyi/hello.iyi || status=1
+    'off = off &+ layout.offset_of(cur, n.to_i32)' 'off = off + 0_i64' -- still_runs native samples/iyi/hello.iyi || status=1
   prove_whole_mutation "a thread-local operand takes the plain symbol address" src/compiler/native/aarch64/isel.iyi \
     'return [thread_local_address(g)] if g.tls != TlsModel::None' \
     'return [symbol_address(g.name, false, false)] if g.tls != TlsModel::None' -- check_tls_operand || status=1

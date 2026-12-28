@@ -123,14 +123,14 @@ pub def gep_delta(layout : DataLayout, gep : Inst) : Int64?
     return nil if index.nil?
     n = index.as(Int64)
     if k == 1
-      delta = delta + n * layout.alloc_size(current)
+      delta = delta &+ n &* layout.alloc_size(current)
     elsif current.struct?
       fields = current.struct_element_types
       return nil if n < 0_i64 || n >= fields.size.to_i64
-      delta = delta + layout.offset_of(current, n.to_i32)
+      delta = delta &+ layout.offset_of(current, n.to_i32)
       current = fields[n.to_i32]
     elsif current.array?
-      delta = delta + n * layout.alloc_size(current.element_type)
+      delta = delta &+ n &* layout.alloc_size(current.element_type)
       current = current.element_type
     else
       return nil

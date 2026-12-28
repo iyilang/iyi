@@ -1,0 +1,49 @@
+# `odd` is typed whole while `even` still is, and has not met the call of a `Held` with no object behind it yet: when Kept(Int32)
+# is made, `odd` is typed again with `even`, or it would call the `even` that knows of none.
+abstract class Held
+  abstract def fetch(type : V.class) : V? forall V
+  abstract def kind : String
+end
+
+class Kept(T) < Held
+  def initialize(@value : T)
+  end
+
+  def fetch(type : V.class) : V? forall V
+    value = @value
+    value.is_a?(V) ? value : nil
+  end
+
+  def kind : String
+    T.to_s
+  end
+end
+
+class Box
+  property held : Held? = nil
+
+  def put(value : T) : Nil forall T
+    @held = Kept(T).new(value)
+  end
+end
+
+def even(box : Box, n : Int32) : String
+  return "end" if n == 0
+  text = odd(box, n - 1)
+  if held = box.held
+    text = text + (held.fetch(Int32) || -1).to_s
+  end
+  text
+end
+
+def odd(box : Box, n : Int32) : String
+  return "odd" if n == 0
+  even(box, n - 1) + "o"
+end
+
+box = Box.new
+puts odd(box, 3)
+puts even(box, 2)
+box.put(5)
+puts odd(box, 3)
+puts even(box, 4)

@@ -785,6 +785,8 @@ def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil
     read = node.as(ReadInstanceVar)
     owner_opt = low.analysed.type_of?(read.obj)
     node_type = low.analysed.type_of?(read)
+    # As for responds_to?: the receiver is a panic.
+    return codegen_node(low, read.obj) if owner_opt.nil? && reads_untyped_local?(low, read.obj)
     raise "BUG: an instance variable receiver has no analysed type" if owner_opt.nil?
     raise "BUG: an instance variable read has no analysed type" if node_type.nil?
     owner = TypeIndirection.remove_indirection(owner_opt.as(Type))

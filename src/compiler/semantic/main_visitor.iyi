@@ -20602,7 +20602,12 @@ class ClosuredName
   property ended : Bool = false
   property ended_assigned : Bool = false
 
-  # Whether it is one, where its own code ends.
+  # Whether it is one, where the closure whose own it is ends.
+  def own_candidate? : Bool
+    @assigns >= 2 && @captured
+  end
+
+  # Whether it is one for the body, which may have the variable though a closure that ended had it for its own.
   def candidate? : Bool
     @home >= 0 && @assigns + (@ended_assigned ? 2 : 0) >= 2 && (@captured || @ended)
   end
@@ -20646,12 +20651,12 @@ class ClosuredCandidates < Visitor
   end
 
   def first_statement : Int32
-    @names.each_value { |known| meet(known) }
+    @names.each_value { |known| meet(known.first) if known.candidate? }
     @found
   end
 
-  private def meet(known : ClosuredName) : Nil
-    @found = known.first if known.candidate? && (@found < 0 || known.first < @found)
+  private def meet(statement : Int32) : Nil
+    @found = statement if @found < 0 || statement < @found
     nil
   end
 
@@ -20695,7 +20700,7 @@ class ClosuredCandidates < Visitor
     body.accept(self)
     @names.each_value do |known|
       next if known.home != @depth
-      meet(known)
+      meet(known.first) if known.own_candidate?
       known.leave
     end
     @depth = @depth - 1

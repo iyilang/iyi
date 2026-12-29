@@ -7157,7 +7157,7 @@ mutate_compiler_source "every local of a hierarchy whose address is taken has th
   -- check_port_fn typed_again_port
 mutate_compiler_source "a variable of a kept block that a closure in it writes has the program typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      meet(known)
+  '      meet(known.first) if known.own_candidate?
       known.leave' \
   '      known.leave' \
   -- check_port_fn typed_again_port
@@ -8850,7 +8850,7 @@ mutate_compiler_source "a block that is gone when its call returns reads what is
   -- check_port_fn passing_blocks_port
 mutate_compiler_source "a program's own def is held not to keep its block" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '!place.nil? && ShareReach.std_place?(place.filename) && GivenBlock' \
+  '!place.nil? && in_library?(place.filename) && GivenBlock' \
   '!place.nil? && GivenBlock' \
   -- check_port_fn passing_blocks_port
 mutate_compiler_source "a block the standard library keeps is held to be gone" \

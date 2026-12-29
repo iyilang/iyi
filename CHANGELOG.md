@@ -501,6 +501,11 @@
 
 ### Fixed
 
+- **A `WeakRef` no longer answers freed memory in a `--release` program with
+  threads.** The target's address was in the reference before the collector
+  listed it, and a collection in between freed a target nothing else held
+  without clearing the reference: `value` then answered another object, or
+  the program died of a memory fault. 0.22.0 did too.
 - **Running a program from a task no longer hangs, or runs the program's
   tasks twice, on Linux.** `Process.run` and `Process.spawn` in a task of
   the pool: the child, before its `execve`, could be taken for the worker it
@@ -35274,7 +35279,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,328-line library and nothing else. Every other
+  written against iyi's own 38,335-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

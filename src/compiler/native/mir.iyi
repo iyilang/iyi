@@ -597,6 +597,8 @@ pub class MFunction
   # Hoisted literals can be rebuilt at each use instead of occupying a spill slot.
   property vreg_remat : Array(Int64)
   property vreg_rematerializable : Array(Bool)
+  # The frame slots of the values the allocator set aside on rare ways, nil where it set none aside.
+  property aside_slots : Array(Int32)? = nil
   # A negative count retains every target scratch register until allocation chooses a count.
   property spill_count : Int32
   # The frame slot each of the function's variables lives in, -1 for none, by DebugBody#variables; nil unless a debugger is

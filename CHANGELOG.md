@@ -16,12 +16,17 @@ type (`n * big`), and `iyi fix` writes the conversion.
 [Moving from 0.22.0](doc/migrating-0.23.0.md) has every case with the line to
 write, what answers differently, what is left out, and the known faults.
 
-**What is slower than 0.22.0.** `iyi check` and a build after one edit take a
-quarter to a half longer; apps with iyi-web's sessions, and programs on kilim or
-kurt, are read more than once: `iyi check` of them takes 2 to 10 times as long. Some programs built with
-`--release` run slower, since LLVM optimized them before: a Brainfuck
-interpreter, binary trees and reading JSON take 1.3 to 1.6 times as long, 26
-programs on average 1.05 times. The guide has the seconds.
+**What is slower than 0.22.0.** `iyi check` of a program the compiler reads once
+takes 1.2 to 1.4 times as long (a hello, iyi-web's `hello` and `json_api`
+examples, a 618-line program), and a build after one edit up to 1.3 times.
+Some programs are read more than once: iyi-web apps that use sessions or keep
+values in the request's context, programs on kilim, some on kurt. `iyi check`
+of those measured takes 1.5 to 5.5 times as long: iyi-web's `sessions_and_csrf`
+1.5 s → 3.3 s and `cookies_and_context` 1.5 → 3.2 s, kilim's `notes_app`
+1.6 → 2.4 s, `smoke_files` 1.6 → 4.1 s and `smoke_access` 1.8 → 9.7 s. Some
+programs built with `--release` run slower, since LLVM optimized them before: a
+Brainfuck interpreter, binary trees and reading JSON take 1.3 to 1.6 times as
+long, 26 programs on average 1.05 times. The guide has the seconds.
 
 **If you stay on 0.22.0 on Linux x86-64**, build a program whose tasks run on
 more than one core without `--release`: a collection can free an object such a
@@ -77,7 +82,7 @@ repaired (see Fixed).
 ### Changed
 
 - **A build without a flag optimizes** (@jwaldrip), and its programs run faster
-  than 0.22.0's did; `hello` is a fifth smaller, with `--release` less than half.
+  than 0.22.0's did; `hello` is a quarter smaller, with `--release` less than half.
 - **Faster library**: `to_s` of integers, comparing, copying and trimming
   strings, `StaticArray`, `Hash#dup` (@jwaldrip), and a collector that asks for
   fewer helper threads.
@@ -2339,6 +2344,10 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   pooled stack or second thread; setting the same size remains permitted.
   Fibers record their spans for pooling, guard checks and stack-window lookup.
   Thread stacks and the 4,785-line library ceiling are unchanged.
+
+- **A release's `NOTICE.md` names what the package ships.** It is headed iyi;
+  the list of libraries the compiler written in Crystal links, and what only the
+  benches and specs hold, are in the repository's `NOTICE.repository.md`.
 
 - **A class method called on one of several classes with an argument of several
   types is refused where a macro in it asks for `@type` and a class between

@@ -80,4 +80,4 @@ files. Run them with `make iyi_test` or `./bin/iyi test test/`.
 
 **Crystal's licence and copyright stay.** iyi's source is derived from
 Crystal's: Apache 2.0, Copyright 2012-2026 Manas Technology Solutions.
-See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+See [LICENSE](LICENSE), [NOTICE.md](NOTICE.md) and [NOTICE.repository.md](NOTICE.repository.md).

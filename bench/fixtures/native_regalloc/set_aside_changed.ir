@@ -1,0 +1,116 @@
+; iyi-ir 1
+source_filename = "set_aside"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; A loop reads 8 numbers on every turn, and a way it seldom takes, with a loop of its own over 9 others, reads none of them.
+; One of them is changed on part of that way, and is not set aside with the others.
+declare external void @seen(i64)
+define external i64 @walk(ptr %a, ptr %b, i64 %n) {
+entry:
+  %pv0 = getelementptr inbounds i64, ptr %b, i64 0
+  %v0 = load i64, ptr %pv0, align 8
+  %pv1 = getelementptr inbounds i64, ptr %b, i64 1
+  %v1 = load i64, ptr %pv1, align 8
+  %pv2 = getelementptr inbounds i64, ptr %b, i64 2
+  %v2 = load i64, ptr %pv2, align 8
+  %pv3 = getelementptr inbounds i64, ptr %b, i64 3
+  %v3 = load i64, ptr %pv3, align 8
+  %pv4 = getelementptr inbounds i64, ptr %b, i64 4
+  %v4 = load i64, ptr %pv4, align 8
+  %pv5 = getelementptr inbounds i64, ptr %b, i64 5
+  %v5 = load i64, ptr %pv5, align 8
+  %pv6 = getelementptr inbounds i64, ptr %b, i64 6
+  %v6 = load i64, ptr %pv6, align 8
+  %pv7 = getelementptr inbounds i64, ptr %b, i64 7
+  %v7 = load i64, ptr %pv7, align 8
+  br label %loop
+loop:
+  %i = phi i64 [ 0, label %entry ], [ %j, label %next ]
+  %s = phi i64 [ 0, label %entry ], [ %u, label %next ]
+  %g = phi i64 [ %v0, label %entry ], [ %g3, label %next ]
+  %pa = getelementptr inbounds i64, ptr %a, i64 %i
+  %x = load i64, ptr %pa, align 8
+  %h0 = add i64 %s, %g
+  %h1 = xor i64 %h0, %v1
+  %h2 = add i64 %h1, %v2
+  %h3 = xor i64 %h2, %v3
+  %h4 = add i64 %h3, %v4
+  %h5 = xor i64 %h4, %v5
+  %h6 = add i64 %h5, %v6
+  %h7 = xor i64 %h6, %v7
+  %t = add i64 %h7, %x
+  %z = icmp eq i64 %x, 0
+  %r = intrinsic llvm.expect.i1(i1 %z, i1 false)
+  br i1 %r, label %rare, label %next
+rare:
+  %pw0 = getelementptr inbounds i64, ptr %a, i64 100
+  %w0 = load volatile i64, ptr %pw0, align 8
+  %pw1 = getelementptr inbounds i64, ptr %a, i64 101
+  %w1 = load volatile i64, ptr %pw1, align 8
+  %pw2 = getelementptr inbounds i64, ptr %a, i64 102
+  %w2 = load volatile i64, ptr %pw2, align 8
+  %pw3 = getelementptr inbounds i64, ptr %a, i64 103
+  %w3 = load volatile i64, ptr %pw3, align 8
+  %pw4 = getelementptr inbounds i64, ptr %a, i64 104
+  %w4 = load volatile i64, ptr %pw4, align 8
+  %pw5 = getelementptr inbounds i64, ptr %a, i64 105
+  %w5 = load volatile i64, ptr %pw5, align 8
+  %pw6 = getelementptr inbounds i64, ptr %a, i64 106
+  %w6 = load volatile i64, ptr %pw6, align 8
+  %pw7 = getelementptr inbounds i64, ptr %a, i64 107
+  %w7 = load volatile i64, ptr %pw7, align 8
+  %pw8 = getelementptr inbounds i64, ptr %a, i64 108
+  %w8 = load volatile i64, ptr %pw8, align 8
+  br label %in
+in:
+  %q0 = phi i64 [ %w0, label %rare ], [ %y0, label %in ]
+  %q1 = phi i64 [ %w1, label %rare ], [ %y1, label %in ]
+  %q2 = phi i64 [ %w2, label %rare ], [ %y2, label %in ]
+  %q3 = phi i64 [ %w3, label %rare ], [ %y3, label %in ]
+  %q4 = phi i64 [ %w4, label %rare ], [ %y4, label %in ]
+  %q5 = phi i64 [ %w5, label %rare ], [ %y5, label %in ]
+  %q6 = phi i64 [ %w6, label %rare ], [ %y6, label %in ]
+  %q7 = phi i64 [ %w7, label %rare ], [ %y7, label %in ]
+  %q8 = phi i64 [ %w8, label %rare ], [ %y8, label %in ]
+  %c = phi i64 [ 0, label %rare ], [ %d, label %in ]
+  %y0 = add i64 %q0, %q1
+  %y1 = add i64 %q1, %q2
+  %y2 = add i64 %q2, %q3
+  %y3 = add i64 %q3, %q4
+  %y4 = add i64 %q4, %q5
+  %y5 = add i64 %q5, %q6
+  %y6 = add i64 %q6, %q7
+  %y7 = add i64 %q7, %q8
+  %y8 = add i64 %q8, %q0
+  %d = add i64 %c, 1
+  %m = icmp slt i64 %d, 64
+  br i1 %m, label %in, label %out
+out:
+  %o0 = xor i64 %c, %y0
+  %o1 = xor i64 %o0, %y1
+  %o2 = xor i64 %o1, %y2
+  %o3 = xor i64 %o2, %y3
+  %o4 = xor i64 %o3, %y4
+  %o5 = xor i64 %o4, %y5
+  %o6 = xor i64 %o5, %y6
+  %o7 = xor i64 %o6, %y7
+  %o8 = xor i64 %o7, %y8
+  call void (i64) @seen(i64 %o8)
+  %leave = icmp eq i64 %o8, 7
+  br i1 %leave, label %join, label %more
+more:
+  %g1 = load volatile i64, ptr %b, align 8
+  br label %join
+join:
+  %g2 = phi i64 [ %g, label %out ], [ %g1, label %more ]
+  br label %next
+next:
+  %u = phi i64 [ %t, label %loop ], [ %o8, label %join ]
+  %g3 = phi i64 [ %g, label %loop ], [ %g2, label %join ]
+  %j = add i64 %i, 1
+  %k = icmp slt i64 %j, %n
+  br i1 %k, label %loop, label %done
+done:
+  ret i64 %u
+}

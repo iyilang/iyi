@@ -67,3 +67,6 @@ pressure_gpr work 2
 pressure_gpr main 0
 straight_line chain 0
 straight_line main 0
+set_aside walk 11
+set_aside_changed walk 13
+set_aside_leave walk 13

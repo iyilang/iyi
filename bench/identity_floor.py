@@ -66,7 +66,7 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
     # Provenance, licence, copyright.
     (r"^README\.crystal\.md$", "upstream's README, kept"),
     (r"^LICENSE", "Crystal's licence"),
-    (r"^NOTICE\.md$", "Crystal's copyright"),
+    (r"^NOTICE(\.repository)?\.md$", "Crystal's copyright"),
     # The compatibility binary, shipped so `.cr` sources still build.
     (r"^bin/crystal", "the compatibility binary"),
     # Upstream's manual pages, artwork, and editor integration keyed on

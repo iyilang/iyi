@@ -153,7 +153,7 @@ src/compiler/ir/opt/mem2reg.iyi 30
 src/compiler/ir/opt/pack.iyi 72
 src/compiler/ir/opt/pipeline.iyi 64
 src/compiler/ir/opt/pool.iyi 6
-src/compiler/ir/opt/prove.iyi 123
+src/compiler/ir/opt/prove.iyi 126
 src/compiler/ir/opt/reduce.iyi 37
 src/compiler/ir/opt/rejoin.iyi 20
 src/compiler/ir/opt/simplify.iyi 62
@@ -341,7 +341,7 @@ src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/link/pkg_config.iyi 4
 src/compiler/native/link/wasi_link.iyi 13
 src/compiler/native/lower.iyi 51
-src/compiler/native/mir.iyi 341
+src/compiler/native/mir.iyi 342
 src/compiler/native/mir_clean.iyi 6
 src/compiler/native/mir_const.iyi 7
 src/compiler/native/obj/codeview.iyi 3
@@ -358,7 +358,7 @@ src/compiler/native/obj/pdb.iyi 41
 src/compiler/native/obj/pdb_info.iyi 36
 src/compiler/native/regalloc.iyi 6
 # file shrank: the file holds 78 declarations and every one agrees; this row was 80 while the file held more
-src/compiler/native/regalloc_linear.iyi 184
+src/compiler/native/regalloc_linear.iyi 209
 src/compiler/native/rows.iyi 11
 src/compiler/native/rt/builtins_text.iyi 5
 src/compiler/native/rt/helpers_wasm32_text.iyi 5

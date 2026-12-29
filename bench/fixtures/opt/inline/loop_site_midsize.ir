@@ -371,7 +371,7 @@ done:
   ret i32 %sum
 }
 
-; Outside any loop the same callee stays a call: enough of them call it that a copy in each would not be cheap.
+; Outside any loop the same callee stays a call.
 define external i32 @elsewhere(i32 %n) {
 entry:
   %c0 = call i32 (i32) @midsize(i32 %n)

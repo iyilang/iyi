@@ -390,7 +390,7 @@ for name in memset_sizeof memset_sizeof_padding memset_sizeof_pointer memcpy_siz
 fixture_check sroa padding_stores changed
 for name in padding_into_field padding_into_next padding_past_end padding_loaded padding_escaped padding_dynamic padding_volatile padding_other_unit; do fixture_check sroa "$name" keep; done
 for name in memset_sizeof_double memset_sizeof_short memset_sizeof_based memset_sizeof_volatile memset_sizeof_fill memset_sizeof_escaping memset_sizeof_union memcpy_sizeof_outside memcpy_sizeof_type memcpy_sizeof_volatile; do fixture_check sroa "$name" keep; done
-for name in leaf_two returns bottom_up top_level runtime_marking few_sites only_caller_large mid_callee; do fixture_check inline "$name" changed; done
+for name in leaf_two returns bottom_up top_level runtime_marking only_caller_large mid_callee; do fixture_check inline "$name" changed; done
 for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; done
 fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
@@ -2767,19 +2767,14 @@ prove_mutation 'R1P: a call made on some runs alone takes its callee' src/compil
   '    return false unless only_site && budget.callee_cost(callee) <= 400 # only-caller-round' \
   -- mutation_check R1P inline only_caller || fail 'R1P was not caught'
 mutation_result R1P
-prove_mutation 'FS1: a callee of few callers is copied however many call it' src/compiler/ir/opt/inline.iyi \
-  '  few_sites = callee.linkage == Linkage::Internal && cost <= 120 && (graph.call_sites(callee) - 1) * cost <= 250 # few-sites' \
-  '  few_sites = callee.linkage == Linkage::Internal && cost <= 120 # few-sites' \
-  -- mutation_check FS1 inline few_sites || fail 'FS1 was not caught'
-mutation_result FS1
 prove_mutation 'R1L: an only caller takes in no more than a callee of a loop may hold' src/compiler/ir/opt/inline.iyi \
   '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 400 # only-caller-round' \
   '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
   -- mutation_check R1L inline only_caller_large || fail 'R1L was not caught'
 mutation_result R1L
 prove_mutation 'MC1: a callee a quarter over the old size stays a call' src/compiler/ir/opt/inline.iyi \
-  '  unless match_helper || cost <= 52 || few_sites || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
-  '  unless match_helper || cost <= 40 || few_sites || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
+  '  unless match_helper || cost <= 52 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
+  '  unless match_helper || cost <= 40 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
   -- mutation_check MC1 inline mid_callee || fail 'MC1 was not caught'
 mutation_result MC1
 prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/opt/callgraph.iyi \

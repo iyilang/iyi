@@ -9,8 +9,8 @@
   read again, a loop of a few known turns is written out turn by turn, a `case`
   over scattered numbers finds its branch in a table, and small methods are
   copied into more of their callers. SHA3 takes half the time it did, and
-  pulling values out of JSON three quarters. A callee of a few callers, and a
-  constructor's `initialize` that builds more of the same, are copied too, a
+  pulling values out of JSON three quarters. A constructor's `initialize`
+  that builds more of the same is copied too, a
   field's address is no longer held over a call beside its object, and a value
   made on a way seldom taken stays off the busy one.
 - **A class variable of a trait or an `impl` works in three more places, in the

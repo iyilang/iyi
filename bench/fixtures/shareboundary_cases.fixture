@@ -1986,6 +1986,18 @@ listener = IyiSocket.listen("127.0.0.1", 0)
 Server.serve(listener, workers: 1) { |request| Response.new(200, "ok") }
 Server.serve(listener) { |request| Response.new(200, Hits.hit.to_s) }
 
+#=== serial_def_body_thread: refuses captures `bx : Box`
+@[Share(serial: workers)]
+def each_shared(workers : Int32, &block : -> Nil) : Nil
+  bx = Box.new(1)
+  IyiThread.start do
+    bx.n = 2
+    nil
+  end.join
+  block.call
+end
+each_shared(1) { nil }
+
 #=== serial_kept_literal: builds
 class Hits
   @@n = 0

@@ -272,9 +272,10 @@ pub class ShareReach
 
   # Whether *definition* runs only for calls that keep it on one thread: `Server.serve`'s pool in a program whose every
   # `serve` passes `workers: 1`. The def answers for reaching no boundary then (SPEC.md III.4.4), so none written in it
-  # is one this program crosses.
+  # is one this program crosses. The library's defs alone: a program's own `@[Share(serial:)]` def may start a thread
+  # on the way its one-thread calls take.
   def idle?(definition : Def) : Bool
-    idle.includes?(definition.node_id)
+    library_place?(definition.location) && idle.includes?(definition.node_id)
   end
 
   # What runs without going through a serial call, and then what only the serial calls' defs lead to.

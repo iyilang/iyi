@@ -641,6 +641,9 @@ prove_mutation 'a spawn(unit: :new) block asks nothing' "$REPO/src/compiler/sema
 prove_mutation "a pool only serial calls lead to is checked" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    !definition.nil? && @share.idle?(definition)' '    !definition.nil? && definition.name == "never"' -- \
   check_boundary_mutation m-idle serial_pool_value serial_pool_override || exit 1
+prove_mutation "a program's own serial def reaches no boundary" "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    library_place?(definition.location) && idle.includes?(definition.node_id)' '    idle.includes?(definition.node_id)' -- \
+  check_boundary_mutation m-idle-own serial_def_body_thread || exit 1
 prove_mutation "a serial call's block is run by the pool" "$REPO/src/compiler/semantic/share_reach.iyi" \
   '    return true if @kept.includes?(literal.node_id)' '    return true if @kept.includes?(0_u64)' -- \
   check_boundary_mutation m-kept serial_pool_beside serial_kept_literal || exit 1

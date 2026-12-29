@@ -2305,4 +2305,33 @@ mutual_listener.close
 check offered.size == 16384, "mutual ML-DSA-44: the ClientHello offering the ticket is in more than one record, the first of 2^14 bytes, not one of #{offered.size}"
 puts "  five connections, the last four resumed, each ClientHello past one record"
 
+puts "== trust anchor IDs the server does not support"
+
+# draft-ietf-tls-trust-anchor-ids-08 section 8: a ClientHello's IDs may hold
+# components of any size, and the ones not supported are discarded. An ID
+# past TrustAnchorID<1..32> is passed over too. A server with no MTC
+# identity reads the extension as well.
+def anchored_hello(ids : Array(Array(UInt8)), share : Array(UInt8)) : Array(UInt8)
+  list = [] of UInt8
+  ids.each { |id| list.concat([id.size.to_u8] + id) }
+  message(1, hello_body(Random::Secure.random_bytes(32), [] of UInt8,
+    server_name_ext("inner.test") + shared_extensions([0x1d], [{0x1d, share}]) + ext(51764, u16b(list.size) + list)))
+end
+
+anchored = ech_server([] of TlsEchKey, false)
+# 32473.1; 32473 and 2^64, in 13 bytes; 33 components of 1.
+known = b("81fd5901")
+huge = b("81fd5982808080808080808000")
+long = Array(UInt8).new(33, 1_u8)
+[{"a component of 2^64", [huge, known]}, {"an ID of 33 bytes", [long, known]}, {"none it supports", [huge, long]}].each do |accepted|
+  answers, said = crafted(anchored, [anchored_hello(accepted[1], x_share)])
+  check answered(answers[0]) == "ServerHello", "a ClientHello's trust anchor IDs, #{accepted[0]}, are accepted: #{answered(answers[0])}, #{said}"
+end
+[{"empty", [] of UInt8}, {"noncanonical", b("8001")}, {"unterminated", b("81")}, {"unterminated after 2^64", b("8280808080808080800081")}].each do |refused|
+  answers, said = crafted(anchored, [anchored_hello([refused[1]], x_share)])
+  check answered(answers[0]) == "alert 50" && said.includes?("a malformed trust anchor ID"),
+    "a ClientHello's trust anchor ID that is #{refused[0]} is refused: #{answered(answers[0])}, #{said}"
+end
+puts "  IDs with a component past UInt64 or past 32 bytes passed over, malformed ones refused"
+
 puts "\nALL CHECKS PASSED"

@@ -626,7 +626,10 @@ pub struct MtcCosigner
   end
 end
 
-# A quorum of distinct known cosigner IDs, in addition to the CA signature.
+# A quorum of distinct known cosigner IDs, checked beside the CA signature
+# `MtcPolicy#verify` always requires. The CA's own ID may be a member, and
+# its signature then counts toward the threshold: `MtcQuorum.new(1, [ca_id])`
+# is met by the CA signature alone.
 pub struct MtcQuorum
   # The minimum number of distinct cosignatures from `members` required.
   getter threshold : Int32

@@ -146,6 +146,8 @@ with_mirror = MtcCertificate.parse(fixture("standalone-mirror.der")).or_panic
 mirror_policy = MtcPolicy.new(ca, [mirror], [MtcQuorum.new(1, [mirror_id])], empty_subtrees, empty_revoked, minimum, maximum)
 check mirror_policy.verify(with_mirror).nil?, "reference CA and mirror cosignatures"
 check mirror_policy.verify(certificate).is_a?(MtcError), "missing mirror cosignature"
+ca_member = MtcPolicy.new(ca, [mirror], [MtcQuorum.new(1, [ca.id])], empty_subtrees, empty_revoked, minimum, maximum)
+check ca_member.verify(certificate).nil?, "the CA's own signature meets a quorum of one that names the CA"
 members = [mirror_id]
 requirements = [MtcQuorum.new(1, members)]
 bound = MtcPolicy.from_authority(authority, [mirror], requirements, empty_subtrees, empty_revoked).or_panic

@@ -653,7 +653,15 @@ class Conn:
 
         ee_ext = b""
         if MTC_MODE:
+            # Valid IDs an implementation may not support: a component of
+            # 2^64 (13 bytes), and one past TrustAnchorID<1..32>.
+            known = bytes.fromhex("0481fd5901")
+            huge = bytes.fromhex("0d81fd5982808080808080808000")
+            long = b"\x21" + b"\x01" * 33
+            unsupported = lambda *ids: struct.pack(">H", len(b"".join(ids))) + b"".join(ids)
             available = {
+                "ee-unsupported": unsupported(huge, long, known),
+                "ee-all-unsupported": unsupported(huge, long),
                 "ee-empty": bytes.fromhex("0000"),
                 "ee-zero-id": bytes.fromhex("000100"),
                 "ee-truncated": bytes.fromhex("00020481"),

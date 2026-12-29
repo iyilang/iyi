@@ -96,6 +96,8 @@ peer() {
   SERVER_PID=""
 }
 peer valid ok
+peer ee-unsupported ok
+peer ee-all-unsupported ok
 peer ee-empty 'trust_anchors list'
 peer ee-zero-id 'malformed trust anchor ID'
 peer ee-truncated 'malformed trust anchor ID'

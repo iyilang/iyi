@@ -503,7 +503,6 @@
   listed it, and a collection in between freed a target nothing else held
   without clearing the reference: `value` then answered another object, or
   the program died of a memory fault. 0.22.0 did too.
-- **Running a program from a task no longer hangs, or runs the program's
 - **An arm64 Linux program whose variables lie more than 4 GiB apart is
   refused (self-hosted compiler).** It was linked with an address cut short,
   and crashed.

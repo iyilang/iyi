@@ -73,12 +73,12 @@ pub def reduce_const(layout : DataLayout, v : Value, image_ok : Bool = false) : 
       return "a constant getelementptr index must be a constant integer" unless ix.is_a?(Inst) && ix.as(Inst).op == Op::ConstInt
       n = ix.as(Inst).aux_int
       if k == 1
-        off = off + n * layout.alloc_size(cur)
+        off = off &+ n &* layout.alloc_size(cur)
       elsif cur.struct?
-        off = off + layout.offset_of(cur, n.to_i32)
+        off = off &+ layout.offset_of(cur, n.to_i32)
         cur = cur.struct_element_types[n.to_i32]
       elsif cur.array?
-        off = off + n * layout.alloc_size(cur.element_type)
+        off = off &+ n &* layout.alloc_size(cur.element_type)
         cur = cur.element_type
       else
         return "a constant getelementptr walks into #{cur}"

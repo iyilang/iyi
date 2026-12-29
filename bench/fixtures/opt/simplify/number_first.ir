@@ -1,0 +1,29 @@
+; iyi-ir 1
+source_filename = "number_first"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; A number on the left of a compare goes to its right, where the choice of one of two numbers is seen for the question it was made from.
+define external i32 @there(ptr %p) {
+entry:
+  %none = icmp eq ptr %p, null
+  %kind = select i1 %none, i32 0, i32 7
+  %is = icmp eq i32 0, %kind
+  br i1 %is, label %yes, label %no
+yes:
+  ret i32 1
+no:
+  ret i32 2
+}
+define external i1 @below(i32 %x) {
+entry:
+  %c = icmp slt i32 5, %x
+  ret i1 %c
+}
+; A sum said not to wrap is a number like any other.
+define external i32 @flagged() {
+entry:
+  %v = add nsw i32 1, 2
+  %w = mul nsw i32 %v, 5
+  ret i32 %w
+}

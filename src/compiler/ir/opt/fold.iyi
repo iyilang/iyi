@@ -44,7 +44,8 @@ def double_value(v : Value) : Float64?
 end
 
 pub def fold_binary(b : Builder, op : Op, type : IrType, lhs : Value, rhs : Value, flags : Int64) : Value?
-  return nil unless flags == 0_i64 && lhs.type == type
+  # A sum said not to wrap that does is no number at all: the wrapped one is as good as any.
+  return nil unless (flags == 0_i64 || type.int?) && lhs.type == type # fold-flags
   if type.double?
     return nil unless rhs.type == type
     if op == Op::FNeg
@@ -166,6 +167,20 @@ def signed_compare(predicate : Int64, lhs_value : Int64, rhs_value : Int64) : Bo
   return lhs_value <= rhs_value if predicate == IntPredicate::SLE.value.to_i64
   return lhs_value > rhs_value if predicate == IntPredicate::SGT.value.to_i64
   lhs_value >= rhs_value
+end
+
+# The order of two values asked from the other side.
+pub def swap_pred(pred : Int64) : Int64
+  return pred if pred == IntPredicate::EQ.value.to_i64 || pred == IntPredicate::NE.value.to_i64
+  return IntPredicate::UGT.value.to_i64 if pred == IntPredicate::ULT.value.to_i64
+  return IntPredicate::UGE.value.to_i64 if pred == IntPredicate::ULE.value.to_i64
+  return IntPredicate::ULT.value.to_i64 if pred == IntPredicate::UGT.value.to_i64
+  return IntPredicate::ULE.value.to_i64 if pred == IntPredicate::UGE.value.to_i64
+  return IntPredicate::SGT.value.to_i64 if pred == IntPredicate::SLT.value.to_i64
+  return IntPredicate::SGE.value.to_i64 if pred == IntPredicate::SLE.value.to_i64
+  return IntPredicate::SLT.value.to_i64 if pred == IntPredicate::SGT.value.to_i64
+  return IntPredicate::SLE.value.to_i64 if pred == IntPredicate::SGE.value.to_i64
+  -1_i64
 end
 
 pub def fold_icmp(b : Builder, predicate : Int64, lhs : Value, rhs : Value) : Value?

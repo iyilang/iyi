@@ -1730,6 +1730,35 @@ else
   cat "$WORK/lone_save.pristine.log"
   fail "lone callee-saved register MIR fixture"
 fi
+# A loop reads eight values on every turn, and a way it seldom takes holds nine more in a loop of its own. The eight are stored ahead
+# of that way and read again behind it, and have registers elsewhere. One the way changes, or a way that is left from its middle, is
+# not set aside so.
+check_set_aside() {
+  local drv=$1 out="$WORK/set_aside.txt" name
+  [ -x "$drv" ] || return 2
+  : >"$out"
+  for name in set_aside set_aside_changed set_aside_leave; do
+    if ! "$drv" mir "$FIX_RA/$name.ir" walk >"$WORK/set_aside.mir" 2>&1; then
+      echo "could not emit the set-aside fixture"
+      return 2
+    fi
+    echo "$name $(sed -n '/^block 1 loop/,/^block 2 /p' "$WORK/set_aside.mir" | grep -c 'slot')" >>"$out"
+  done
+  if [ "$(cat "$out")" != "set_aside 1
+set_aside_changed 1
+set_aside_leave 9" ]; then
+    echo "values set aside on a rare way (function, reads of the frame on every turn):"
+    cat "$out"
+    return 1
+  fi
+  echo "set aside: what a loop reads on every turn has a register there, and lies in the frame on the way it seldom takes"
+}
+if check_set_aside "$DRV" >"$WORK/set_aside.pristine.log" 2>&1; then
+  cat "$WORK/set_aside.pristine.log"
+else
+  cat "$WORK/set_aside.pristine.log"
+  fail "set-aside MIR fixture"
+fi
 
 # R10 copy renaming: a copy whose source dies where the destination is not live merges; the copy whose source is
 # redefined while the destination is still read stays. The fixture prints the merge count and the moves it leaves.
@@ -1757,6 +1786,26 @@ if len(moves) != 1:
     sys.exit(1)
 print("copy renaming: a copy whose source dies merges; the copy whose source is redefined stays")
 PY
+}
+
+# A copy on a way seldom taken, between a value that lives across a call and one that lives across none, is left as it is.
+check_copy_rare() {
+  local ignored=$1 exe="$WORK/copy-rare-$RANDOM$EXE" out="$WORK/copy-rare.out"
+  if ! ./bin/iyi build -o "$(native_path "$exe")" "$(native_path "$FIX_RA/copy_rare.iyi")" >"$WORK/copy-rare.log" 2>&1; then
+    cat "$WORK/copy-rare.log"
+    return 2
+  fi
+  if ! "$exe" >"$out" 2>&1; then
+    echo "rare copy fixture could not run"
+    return 2
+  fi
+  if [ "$(tr -d '\r' <"$out")" != "rare 0
+every run 1" ]; then
+    echo "copies merged (on a way seldom taken, on a way every run takes):"
+    cat "$out"
+    return 1
+  fi
+  echo "rare copy: left on its way, merged where every run makes it"
 }
 
 # R10 spilled copies and dead spill stores: a copy between a spilled value and a fixed register is one load or store, a
@@ -1868,6 +1917,13 @@ if check_copy_rename "$DRV" >"$WORK/copy_rename.pristine.log" 2>&1; then
 else
   cat "$WORK/copy_rename.pristine.log"
   fail "copy renaming fixture"
+fi
+
+if check_copy_rare "$DRV" >"$WORK/copy_rare.pristine.log" 2>&1; then
+  cat "$WORK/copy_rare.pristine.log"
+else
+  cat "$WORK/copy_rare.pristine.log"
+  fail "rare copy MIR fixture"
 fi
 if check_spill_copies "$DRV" >"$WORK/spill_copies.pristine.log" 2>&1; then
   cat "$WORK/spill_copies.pristine.log"
@@ -2515,6 +2571,22 @@ prove_mutation "lone register: a value moved out of a callee-saved register is n
   src/compiler/native/regalloc_linear.iyi check_lone_save \
   '      @saver[v] = @crossing[v] # lone-register-saves' \
   '      @saver[v] = false # lone-register-saves'
+prove_mutation "set aside: nothing is" \
+  src/compiler/native/regalloc_linear.iyi check_set_aside \
+  '  return again if aside.cost < scan.spill_cost && again.spill_cost < scan.spill_cost - aside.cost # aside-gain' \
+  '  # aside-gain'
+prove_mutation "set aside: a value is not read again where the rare way ends" \
+  src/compiler/native/regalloc_linear.iyi check_set_aside \
+  '          behind[b] << access(true, v, slot)' \
+  '          nil'
+prove_mutation "rare copy: a value across a call is merged with one that is across none on a way seldom taken" \
+  src/compiler/native/regalloc_linear.iyi check_copy_rare \
+  '    apart = cold[cand_at[k]] > 0 && bit?(across, d) != bit?(across, s) # coalesce-rare-copy' \
+  '    apart = false # coalesce-rare-copy'
+prove_mutation "rare copy: a copy of a block every run makes is left too" \
+  src/compiler/native/regalloc_linear.iyi check_copy_rare \
+  '    apart = cold[cand_at[k]] > 0 && bit?(across, d) != bit?(across, s) # coalesce-rare-copy' \
+  '    apart = bit?(across, d) != bit?(across, s) # coalesce-rare-copy'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
   '          conflict[s_k] = true if bit?(live, cand_dst[s_k])' \
@@ -2537,8 +2609,8 @@ prove_mutation "coalescing: ignore early-clobber input and output overlap" \
   '      if false && distinct_inputs_and_defs?(fn.isa, inst) # coalesce-distinct-inputs'
 prove_mutation "coalescing: merge an x86 tied result with its other live input" \
   src/compiler/native/regalloc_linear.iyi check_cross_target \
-  '    unless conflict[k] || taken[d] || taken[s]' \
-  '    unless (conflict[k] && fn.name != "tied") || taken[d] || taken[s]'
+  '    unless conflict[k] || apart || taken[d] || taken[s]' \
+  '    unless (conflict[k] && fn.name != "tied") || apart || taken[d] || taken[s]'
 prove_mutation "spilled copy: load directly into a reserved physical register" \
   src/compiler/native/regalloc_linear.iyi check_cross_target \
   'd.reg < 31 && !member?(regs.reserved, d.reg)' \

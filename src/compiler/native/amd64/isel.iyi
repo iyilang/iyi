@@ -3781,7 +3781,7 @@ class X64Isel
     by = int_const(sum.as(Inst).args[1])
     return if by.nil? || by > 134217728_i64 || by < -134217728_i64
     ahead = (sum.as(Inst).op == Op::Sub ? 0_i64 - by : by) * stride
-    return if ahead + offset > 1073741824_i64 || ahead + offset < -1073741824_i64
+    return if offset > 1073741824_i64 || offset < -1073741824_i64 || ahead + offset > 1073741824_i64 || ahead + offset < -1073741824_i64
     @index_sums[gep] = {sum.as(Inst).args[0], ahead}
     @deferred[sum] = DeferredKind::IndexSum
     @deferred[index] = DeferredKind::IndexSum

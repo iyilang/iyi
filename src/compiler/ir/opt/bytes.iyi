@@ -200,7 +200,7 @@ class Bytes
       spot = spot_of(row[k])
       return nil if spot.nil?
       here = spot.as(Spot)
-      return nil unless here.base == first.as(Spot).base && here.index == first.as(Spot).index && here.offset == first.as(Spot).offset + step * k.to_i64 # bytes-in-a-row
+      return nil unless here.base == first.as(Spot).base && here.index == first.as(Spot).index && here.offset == first.as(Spot).offset &+ step &* k.to_i64 # bytes-in-a-row
       k = k + 1
     end
     left = count
@@ -261,12 +261,12 @@ class Bytes
       while root.is_a?(Inst) && root.as(Inst).op == Op::Add && (!narrow || (root.as(Inst).aux_int & 2_i64) != 0_i64) # bytes-index-wraps
         by = int_value(root.as(Inst).args[1])
         break if by.nil?
-        offset = offset + by.as(Int64)
+        offset = offset &+ by.as(Int64)
         root = root.as(Inst).args[0]
       end
     end
     under = place(pointer.as(Inst).args[0], deep + 1)
-    return Spot.new(under.base, root || under.index, under.offset + offset) if root.nil? || under.index.nil?
+    return Spot.new(under.base, root || under.index, under.offset &+ offset) if root.nil? || under.index.nil?
     Spot.new(pointer.as(Inst).args[0], root, offset)
   end
 end

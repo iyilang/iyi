@@ -12,7 +12,7 @@ import compiler/ir/opt/analysis::{DefUse, local_value?, KeptTables}
 import compiler/ir/opt/effects::{opaque?}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/between::{passing, outside, apart?, common, told_by}
-import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_overflow, value_bound, unsigned_value}
+import compiler/ir/opt/fold::{int_value, canonical, fold_binary, fold_icmp, icmp_holds?, fold_range_icmp, fold_cast, fold_overflow, value_bound, unsigned_value, swap_pred}
 
 # Constants are not interned: equal incoming constants can be separate objects.
 def same_value?(a : Value, b : Value) : Bool
@@ -249,6 +249,15 @@ class Simplifier
   # Whether a value can be left out of the bits that are read: it is defined, and no address is made from it.
   def droppable?(value : Value) : Bool
     !indeterminate?(value) && !pointer_derived?(value)
+  end
+
+  # A compare with the number on its left asks the same with it on its right, which is where the other rules and the back end look for
+  # it. The compare made in its place is simplified in turn.
+  def number_first(inst : Inst) : Value?
+    return nil if int_value(inst.args[0]).nil? || !int_value(inst.args[1]).nil?
+    compared = new_inst(Op::ICmp, inst.type, [inst.args[1], inst.args[0]] of Value, swap_pred(inst.aux_int))
+    insert_before(inst, compared)
+    compared
   end
 
   # A compare with a number of one of two numbers that a truth value picks: that truth value, its opposite, or known.
@@ -801,6 +810,7 @@ class Simplifier
       value = fold_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1])
       value = fold_range_icmp(@builder, inst.aux_int, inst.args[0], inst.args[1]) unless value
       value = fold_bounded_icmp(inst) unless value
+      value = number_first(inst) unless value
       value = compare_of_choice(inst) unless value
       value = remainder_is_zero(inst) unless value
       if !value && inst.args[0].type.int? && !wide_constant_pair?(inst.args[0], inst.args[1]) && same_value?(inst.args[0], inst.args[1]) && !indeterminate?(inst.args[0]) && !pointer_derived?(inst.args[0])

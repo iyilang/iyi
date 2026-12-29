@@ -42,14 +42,26 @@ entry:
   %a34 = xor i32 %a33, 71
   %a35 = mul i32 %a34, 73
   %a36 = xor i32 %a35, 75
-  store i32 %a36, ptr %p, align 4
+  %a37 = xor i32 %a36, 77
+  %a38 = mul i32 %a37, 79
+  %a39 = add i32 %a38, 81
+  %a40 = xor i32 %a39, 83
+  %a41 = mul i32 %a40, 85
+  %a42 = add i32 %a41, 87
+  %a43 = xor i32 %a42, 89
+  %a44 = mul i32 %a43, 91
+  %a45 = add i32 %a44, 93
+  %a46 = xor i32 %a45, 95
+  %a47 = mul i32 %a46, 97
+  %a48 = add i32 %a47, 99
+  store i32 %a48, ptr %p, align 4
   br i1 %plain, label %out, label %more
 more:
-  %s = add i32 %a36, %step
+  %s = add i32 %a48, %step
   store i32 %s, ptr %p, align 4
   br label %out
 out:
-  %r = phi i32 [ %a36, label %entry ], [ %s, label %more ]
+  %r = phi i32 [ %a48, label %entry ], [ %s, label %more ]
   ret i32 %r
 }
 
@@ -57,7 +69,9 @@ define external i32 @unknown(i32 %x, i1 %c, i32 %n, ptr %p) {
 entry:
   %a = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 %n, ptr %p)
   %b = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 %n, ptr %p)
-  %r = add i32 %a, %b
+  %c3 = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 %n, ptr %p)
+  %two = add i32 %a, %b
+  %r = add i32 %two, %c3
   ret i32 %r
 }
 
@@ -65,7 +79,9 @@ define external i32 @summed(i32 %x, i1 %c, ptr %p) {
 entry:
   %a = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 4, ptr %p)
   %b = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 4, ptr %p)
-  %r = add i32 %a, %b
+  %c3 = call i32 (i32, i1, i32, ptr) @choosing(i32 %x, i1 %c, i32 4, ptr %p)
+  %two = add i32 %a, %b
+  %r = add i32 %two, %c3
   ret i32 %r
 }
 

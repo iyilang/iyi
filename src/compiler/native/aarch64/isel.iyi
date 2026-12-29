@@ -1538,7 +1538,7 @@ class Isel
     if pointer.is_a?(Inst) && @deferred[pointer]? == DeferredKind::Address && pointer.as(Inst).op == Op::Gep
       gep = pointer.as(Inst)
       plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan)
-      offset = offset + plan.const_off
+      offset = offset &+ plan.const_off
       base = gep.args[0]
     end
     if slot = @slots[base]?

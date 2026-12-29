@@ -1,0 +1,91 @@
+; iyi-ir 1
+source_filename = "walk"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%Reader = type { ptr, i32, i32, i32 }
+define external i32 @walk(ptr %r) {
+entry:
+  %0 = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  %1 = load i32, ptr %0, align 4
+  %2 = getelementptr inbounds %Reader, ptr %r, i32 0, i32 2
+  %3 = load i32, ptr %2, align 4
+  %4 = getelementptr inbounds %Reader, ptr %r, i32 0, i32 0
+  %5 = load ptr, ptr %4, align 8
+  br label %head
+head:
+  %n = phi i32 [ 0, label %entry ], [ %n1, label %turn ]
+  %6 = phi i32 [ %1, label %entry ], [ %pos3, label %turn ]
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  %end = getelementptr inbounds %Reader, ptr %r, i32 0, i32 2
+  %more = icmp slt i32 %6, %3
+  br i1 %more, label %body, label %out
+body:
+  %start = getelementptr inbounds %Reader, ptr %r, i32 0, i32 0
+  %wide = sext i32 %6 to i64
+  %p = getelementptr inbounds i8, ptr %5, i64 %wide
+  %c = load i8, ptr %p, align 1
+  %letter = icmp ugt i8 %c, 96
+  br i1 %letter, label %turn, label %out
+turn:
+  %pos3 = add nsw i32 %6, 1
+  store i32 %pos3, ptr %at, align 4
+  %n1 = add nsw i32 %n, 1
+  br label %head
+out:
+  ret i32 %n
+}
+
+define external i32 @joined(ptr %r, i1 %c) {
+entry:
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  %line = getelementptr inbounds %Reader, ptr %r, i32 0, i32 3
+  br i1 %c, label %one, label %other
+one:
+  store i32 7, ptr %at, align 4
+  br label %both
+other:
+  %v = load i32, ptr %at, align 4
+  store i32 %v, ptr %line, align 4
+  br label %both
+both:
+  %0 = phi i32 [ %v, label %other ], [ 7, label %one ]
+  ret i32 %0
+}
+
+define external i32 @lacking(ptr %r, i1 %c) {
+entry:
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  br i1 %c, label %one, label %other
+one:
+  store i32 7, ptr %at, align 4
+  br label %both
+other:
+  %0 = load i32, ptr %at, align 4
+  br label %both
+both:
+  %1 = phi i32 [ %0, label %other ], [ 7, label %one ]
+  ret i32 %1
+}
+
+define external i64 @loose(ptr %r, i32 %n) {
+entry:
+  %first = getelementptr inbounds i8, ptr %r, i64 4
+  store i64 1, ptr %first, align 1
+  %0 = getelementptr inbounds i8, ptr %r, i64 12
+  %1 = load i64, ptr %0, align 1
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %turn ]
+  %2 = phi i64 [ %1, label %entry ], [ %w, label %turn ]
+  %at = getelementptr inbounds i8, ptr %r, i64 12
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %turn, label %end
+turn:
+  %w = add i64 %2, 1
+  store i64 %w, ptr %at, align 1
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret i64 %2
+}
+

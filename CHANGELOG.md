@@ -144,6 +144,15 @@
 - **A cast in a closure is judged with every type its variable has, in the
   self-hosted compiler.** `held = 3.5`, `run = -> { held.as(String) }` and then
   `held = "text"` was refused with "can't cast Float64 to String".
+- **`--release` programs run faster where they walk fields and short loops, in the
+  self-hosted compiler.** A field nothing has written since it was read is not
+  read again, a loop of a few known turns is written out turn by turn, a `case`
+  over scattered numbers finds its branch in a table, and small methods are
+  copied into more of their callers. SHA3 takes half the time it did, and
+  pulling values out of JSON three quarters. A constructor's `initialize`
+  that builds more of the same is copied too, a
+  field's address is no longer held over a call beside its object, and a value
+  made on a way seldom taken stays off the busy one.
 - **A class variable of a trait or an `impl` works in three more places, in the
   self-hosted compiler:** in an enum that takes the trait, in an `impl` for a
   class the program does not import itself, and from an artifact where the first

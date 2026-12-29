@@ -1,0 +1,53 @@
+; iyi-ir 1
+source_filename = "long_raise"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @raise(i64) [noreturn]
+; Few instructions run, and many would be copied.
+define external i64 @long_raise(i64 %x) {
+entry:
+  %bad = icmp slt i64 %x, 0
+  br i1 %bad, label %say, label %fine
+say:
+  %m0 = mul i64 %x, 3
+  %m1 = mul i64 %m0, 5
+  %m2 = mul i64 %m1, 7
+  %m3 = mul i64 %m2, 9
+  %m4 = mul i64 %m3, 11
+  %m5 = mul i64 %m4, 13
+  %m6 = mul i64 %m5, 15
+  %m7 = mul i64 %m6, 17
+  %m8 = mul i64 %m7, 19
+  %m9 = mul i64 %m8, 21
+  %m10 = mul i64 %m9, 23
+  %m11 = mul i64 %m10, 25
+  %m12 = mul i64 %m11, 27
+  %m13 = mul i64 %m12, 29
+  %m14 = mul i64 %m13, 31
+  %m15 = mul i64 %m14, 33
+  %m16 = mul i64 %m15, 35
+  %m17 = mul i64 %m16, 37
+  %m18 = mul i64 %m17, 39
+  %m19 = mul i64 %m18, 41
+  %m20 = mul i64 %m19, 43
+  %m21 = mul i64 %m20, 45
+  %m22 = mul i64 %m21, 47
+  %m23 = mul i64 %m22, 49
+  %m24 = mul i64 %m23, 51
+  %m25 = mul i64 %m24, 53
+  %m26 = mul i64 %m25, 55
+  %m27 = mul i64 %m26, 57
+  %m28 = mul i64 %m27, 59
+  %m29 = mul i64 %m28, 61
+  call void (i64) @raise(i64 %m29)
+  unreachable
+fine:
+  ret i64 %x
+}
+define external i64 @caller(i64 %x) {
+entry:
+  %a = call i64 (i64) @long_raise(i64 %x)
+  %b = call i64 (i64) @long_raise(i64 %a)
+  %c = call i64 (i64) @long_raise(i64 %b)
+  ret i64 %c
+}

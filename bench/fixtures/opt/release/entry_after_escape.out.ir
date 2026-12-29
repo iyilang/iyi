@@ -47,8 +47,7 @@ entry:
   store i64 %a, ptr %0, align 8
   %second = getelementptr inbounds i8, ptr %0, i64 8
   store i64 %b, ptr %second, align 8
-  %x = load i64, ptr %0, align 8
-  %r = add i64 %x, %b
+  %r = add i64 %a, %b
   ret i64 %r
 }
 

@@ -276,7 +276,7 @@ sample has one. `bench/native_codegen_exercise.sh` step 4e holds it with
 ## Switches
 
 `jump_table.iyi` decides the form, for this selector and for aarch64's: a
-switch with at least four cases, of which at least 40 percent of the values
+switch with at least four cases, of which at least 10 percent of the values
 from the lowest to the highest are cases, indexes a table. Every other switch
 is a compare chain. The table form:
 

@@ -1,0 +1,42 @@
+; iyi-ir 1
+source_filename = "full_array"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+declare external void @no_room()
+
+; The size is the capacity: one more, which did not wrap, is above it.
+define internal i1 @checked(i32 %size, i32 %capacity) {
+entry:
+  %full = icmp eq i32 %size, %capacity
+  br i1 %full, label %grow, label %room
+grow:
+  %pair = intrinsic llvm.sadd.with.overflow.i32(i32 %size, i32 1)
+  %more = extractvalue { i32, i1 } %pair, 0
+  %over = extractvalue { i32, i1 } %pair, 1
+  %seldom = intrinsic llvm.expect.i1(i1 %over, i1 false)
+  br i1 %seldom, label %bad, label %fine
+fine:
+  %enough = icmp sle i32 %more, %capacity
+  ret i1 %enough
+bad:
+  call void () @no_room()
+  unreachable
+room:
+  ret i1 false
+}
+
+; At least as much, and three more: above. Two fewer than what is at most the other: below it.
+define internal i1 @plain(i64 %a, i64 %b) {
+entry:
+  %c = icmp slt i64 %a, %b
+  br i1 %c, label %under, label %least
+least:
+  %more = add nsw i64 %a, 3
+  %above = icmp sgt i64 %more, %b
+  ret i1 %above
+under:
+  %less = sub nsw i64 %a, 2
+  %same = icmp eq i64 %b, %less
+  ret i1 %same
+}

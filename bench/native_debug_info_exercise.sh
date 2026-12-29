@@ -171,6 +171,8 @@ case "$HOST_ID" in
       'ends = inst.call || inst.defs' 'ends = inst.defs' -- mutant_tells || status=1
     prove_mutation 'an argument is read where a result is half made' "$NATIVE/debug_places.iyi" \
       ' ? from + 1 : to # debug-run-written' ' ? (inst.call ? from + 1 : to) : to # debug-run-written' -- mutant_tells || status=1
+    prove_mutation 'an argument set aside is lost' "$NATIVE/debug_places.iyi" \
+      '      aside.each { |slot| @spills[slot] = true } # debug-slot-aside' '      nil' -- mutant_tells || status=1
     prove_mutation 'an argument in the frame is lost where it is read' "$NATIVE/debug_places.iyi" \
       ' || leaves_slots?(@fn.isa, inst) # debug-slot-read' ' # debug-slot-read' -- mutant_tells || status=1
     prove_mutation 'a slot is a word off its place' "$NATIVE/driver.iyi" \

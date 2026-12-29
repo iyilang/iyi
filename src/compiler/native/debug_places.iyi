@@ -62,6 +62,9 @@ class PlaceWalk
     # A slot of the program's own may be written through its address.
     @spills = Array(Bool).new(@fn.frame.slots.size, false)
     @fn.vreg_slot.each { |slot| @spills[slot] = true if slot >= 0 }
+    if aside = @fn.aside_slots
+      aside.each { |slot| @spills[slot] = true } # debug-slot-aside
+    end
   end
 
   # What is held where at the start of each block, nil for one no code comes to.

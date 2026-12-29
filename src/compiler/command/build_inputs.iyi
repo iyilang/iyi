@@ -202,6 +202,9 @@ pub class BuildInputs
   @written : Set(String) = Set(String).new
   # The variables of SESSION the program was made with (asked_variable).
   @asked : Set(String) = Set(String).new
+  # The working directory, which no compile leaves, and the real paths of the directories the build's files are in.
+  @here : String = Dir.current
+  @above : Hash(String, String) = Hash(String, String).new
   @cacheable : Bool
   @arguments : String
   @record : String
@@ -554,7 +557,8 @@ pub class BuildInputs
     String.new(bytes)
   end
 
-  def self.file_stamp(path : String) : String?
+  # *above*: the real paths of the directories asked about so far, for who asks about many files at one time.
+  def self.file_stamp(path : String, above : Hash(String, String)? = nil) : String?
     info = File.info?(path)
     unless info
       return nil if File.symlink?(path)
@@ -563,7 +567,7 @@ pub class BuildInputs
     if info.file?
       content = File.read?(path)
       return nil unless content.is_a?(String)
-      return "file:#{place(path)}:#{info.permissions.to_i}:#{XXH64.hexdigest(content.as(String))}"
+      return "file:#{place(path, above)}:#{info.permissions.to_i}:#{XXH64.hexdigest(content.as(String))}"
     end
     return "dir:#{File.real_path(path)}" if info.directory?
     nil
@@ -571,7 +575,17 @@ pub class BuildInputs
 
   # Where the file at *path* is, whatever leads there. On Windows another build may move an output aside between two looks at it,
   # and `File.real_path` panics where nothing is: the file's directory is asked, which stays.
-  private def self.place(path : String) : String
+  private def self.place(path : String, above : Hash(String, String)?) : String
+    # A file that is no link itself is in its directory, wherever that leads; the way there is the same for every file in it.
+    {% unless flag?(:win32) %}
+      if above && path.starts_with?("/") && !File.symlink?(path)
+        slash = path.rindex('/') || 0
+        dir = slash == 0 ? "/" : path[0, slash]
+        real = above[dir]?
+        above[dir] = real = File.real_path(dir) if real.nil?
+        return "#{real == "/" ? "" : real}/#{path[slash + 1, path.bytesize - slash - 1]}"
+      end
+    {% end %}
     {% if flag?(:win32) %}
       unless File.symlink?(path)
         above = File.real_path(File.dirname(path))
@@ -614,12 +628,12 @@ pub class BuildInputs
   end
 
   def observe(name : String, source : Bool = false) : Nil
-    path = BuildInputs.path(name)
+    path = name.starts_with?("/") ? name : File.join(@here, name)
     @read_whole.add(path) unless source
     # The loader looks a dozen times for one file, and what it reads of it is compared where it is read (observe_bytes): that
     # it is still what it was is asked when the record is written (observed).
     return if source && @files.has_key?(path)
-    stamp = BuildInputs.file_stamp(path)
+    stamp = BuildInputs.file_stamp(path, @above)
     if stamp
       if prior = @files[path]?
         @cacheable = false unless prior == stamp
@@ -694,6 +708,7 @@ pub class BuildInputs
     return "the command line is `#{BuildInputs.command_line(now[2])}`, and was `#{BuildInputs.command_line(lines[2])}`" unless lines[2] == now[2]
     return "the environment is not the one it was built in" unless lines[3] == now[3]
     output_seen = false
+    above = Hash(String, String).new
     lines[HEAD, lines.size - HEAD - 1].each_with_index do |line, at|
       # A source's code, which the line before it read when it had to.
       next if line.starts_with?("c ")
@@ -712,7 +727,7 @@ pub class BuildInputs
         output_seen = true
       end
       @checked += 1
-      actual = kind == "d" ? BuildInputs.directory_stamp(path) : BuildInputs.file_stamp(path)
+      actual = kind == "d" ? BuildInputs.directory_stamp(path) : BuildInputs.file_stamp(path, above)
       next if actual == expected
       if kind == "f" && same_code?(path, expected, actual, lines[HEAD + at + 1])
         @recommented += 1
@@ -754,9 +769,11 @@ pub class BuildInputs
     # By stamp, which has the file's real path: one read under two names, as where a link leads to the directory, was parsed once.
     parsed = Hash(String, String).new
     @codes.each { |path, code| parsed[@files[path]? || ""] = code } if codes
+    # Asked again, the directories too: what a stamp says is that nothing led elsewhere meanwhile.
+    above = Hash(String, String).new
     @files.each do |path, stamp|
       next if !written && @written.includes?(path)
-      return nil unless BuildInputs.file_stamp(path) == stamp
+      return nil unless BuildInputs.file_stamp(path, above) == stamp
       text << "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n"
       if (code = parsed[stamp]?) && !@read_whole.includes?(path)
         text << "c " << code << '\n'

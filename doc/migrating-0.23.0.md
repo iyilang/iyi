@@ -351,6 +351,7 @@ puts LibM.cbrt(27.0)
 | a constant whose value calls a def that reads the constant and has no written answer | the def's answer: `def first(n : Int32) : Int32` |
 | `dish.class.add(v)` on one of several classes, `v` of two types, where one of the classes writes `add` again with a macro that asks for `@type` | the call on each class by its name, or one type for `v` |
 | a `@[SafeReach]` claim in a module read from its artifact (`--use-iyimod`), which a build from source takes | build without artifacts there, or use a `Mutex` or an `Atomic` |
+| on Windows, a method with an array in a local and a `defer` that reads it, over a module's artifact once its caller has changed | build without `--use-iyimod`; `--emit-iyimod` can stay |
 
 ## What 0.23.0 leaves out
 

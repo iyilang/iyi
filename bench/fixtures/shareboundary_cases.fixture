@@ -1854,3 +1854,39 @@ else
   either.lock { |list| list << 3 }
 end
 puts taken.size
+
+#=== new_below_defs: refuses the block spawn(unit: :new) runs in a unit of its own, on another thread captures `b : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)
+def far(b : Box) : Nil
+  group do |g|
+    g.spawn(unit: :new) { b.n }
+    nil
+  end
+  nil
+end
+
+def nearer(b : Box) : Nil
+  far(b)
+end
+
+def near(b : Box) : Nil
+  nearer(b)
+end
+
+near(Box.new(1))
+
+#=== new_below_constant: refuses the block spawn(unit: :new) runs in a unit of its own, on another thread captures `b : Box`, which is not Share: Box's field @n is given a setter `n=` (SPEC.md III.4.4)
+def made(b : Box) : Int32
+  group do |g|
+    g.spawn(unit: :new) { b.n }
+    nil
+  end
+  b.n
+end
+
+FIRST = made(Box.new(1))
+
+def read_first : Int32
+  FIRST
+end
+
+puts read_first

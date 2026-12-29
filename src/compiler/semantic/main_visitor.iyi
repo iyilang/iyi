@@ -123,6 +123,11 @@ pub class Refusal
   end
 end
 
+# What the checks after the typing found of the program's types: share.iyi's ShareFacts, which needs the body typer this module
+# comes before.
+pub abstract class ShareTable
+end
+
 # One instantiation whose body typing started with every parameter typed: the
 # instantiated clone of the def (`definition`, the value `call_target_defs` holds),
 # the receiver (`self_type`, nil at top level) and one argument type per parameter,
@@ -2026,6 +2031,8 @@ pub class MainVisitor < TypeNodeHost
   # Every instantiation whose body typing started with all its parameters typed,
   # in order (see TypedInstance). Shared with a fun body's visitor.
   property typed_instances : Array(TypedInstance)
+  # What the checks after the typing know of the types' `Share` (ShareFacts.of).
+  property share_table : ShareTable? = nil
 
   # The ancestor each `super` call looked its target up in, and the owner hosted gives each def instance a `super`
   # reached (that ancestor, call.cr:1697). Shared with a fun body's visitor.

@@ -151,7 +151,7 @@ pub class UnsafeCheck < Visitor
     @borrowed = false
     @site = nil
     @ancestry = AbstractDefChecker.new(@program)
-    @share = ShareFacts.new(@visitor)
+    @share = ShareFacts.of(@visitor)
     @visitor.typed_instances.each do |instance|
       if owner = instance.self_type
         @instance_owner[instance.definition.object_id] = owner

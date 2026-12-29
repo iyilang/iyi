@@ -65,6 +65,16 @@ def spawn_name?(name : String) : Bool
   name == "spawn" || name.starts_with?("spawn:")
 end
 
+def worker_metaclass?(type : Type?) : Bool
+  return false unless type
+  if type.is_a?(MetaclassType)
+    return type.as(MetaclassType).instance_type.to_s == "IyiWorkers"
+  elsif type.is_a?(VirtualMetaclassType)
+    return type.as(VirtualMetaclassType).instance_type.base_type.to_s == "IyiWorkers"
+  end
+  false
+end
+
 def spawn_target?(visitor : MainVisitor, definition : Def, receiver : Type?) : Bool
   return false unless spawn_name?(definition.name)
   return true if group_type?(receiver)
@@ -356,6 +366,8 @@ pub class SpawnAnalysis
   property root_facts : ClosureFacts? = nil
   # The first spawn the walk reaches that is not kept as written, whatever proves the pool after it (sidecar only).
   getter first_site : String?
+  # The defs, by object id, from which a call that says something to a walk of the reached code is reached (find_reaching).
+  @reaching : Set(UInt64)? = nil
 
   def initialize
     @verdicts = NodeMap(SpawnVerdict).new
@@ -414,7 +426,10 @@ pub class SpawnAnalysis
       definition = instance.definition
       next if seen.includes?(definition.node_id)
       seen.add(definition.node_id)
-      definition.body.accept(SpawnSiteCollector.new(visitor, analysis, share, root, definition, instance.self_type, threads, false))
+      # Few defs have a call the walk is for, and the typing noted the calls of each.
+      next unless calls = visitor.program.reach_calls[definition.object_id]?
+      sites = SpawnSiteCollector.new(visitor, analysis, share, root, definition, instance.self_type, threads, false)
+      definition.body.accept(sites) if calls.any? { |call| sites.site?(call) } # bodies-with-a-site
     end
     # Constants used from imported units need not occur in the entry tree.
     constants = visitor.target_consts.values
@@ -431,12 +446,90 @@ pub class SpawnAnalysis
       analysis.proven("-Diyi_chaos: every loop checks for preemption (hosted codegen.cr 2999)")
     end
 
+    analysis.find_reaching(visitor)
     reach = PoolReachWalk.new(visitor, analysis)
     root.accept(reach)
     constants.each do |constant|
       reach.visit_constant(constant.value)
     end
     analysis
+  end
+
+  # Finds the defs that reach, by the calls the typing noted, a spawn, a boundary with a verdict or a start of the workers: a
+  # walk of the reached code has nothing to say of any other, nor of what one calls.
+  protected def find_reaching(visitor : MainVisitor) : Nil
+    program = visitor.program
+    found = Set(UInt64).new
+    queue = [] of UInt64
+    program.reach_calls.each do |owner, calls|
+      queue << owner if !found.includes?(owner) && calls.any? { |call| tells?(visitor, call) } && found.add(owner)
+    end
+    @reaching = found
+    return nil if queue.empty?
+    # Each use of a def or a constant, chained to the use of it noted before.
+    last = Hash(UInt64, Int32).new
+    before = [] of Int32
+    users = [] of UInt64
+    program.reach_consts.each do |owner, constants|
+      constants.each { |constant| SpawnAnalysis.used_by(last, before, users, constant.object_id, owner) }
+    end
+    program.reach_calls.each do |owner, calls|
+      calls.each do |call|
+        if target = visitor.target_def?(call)
+          SpawnAnalysis.used_by(last, before, users, target.object_id, owner)
+        end
+        if arms = visitor.dispatch_targets?(call)
+          arms.each { |arm| SpawnAnalysis.used_by(last, before, users, arm.definition.object_id, owner) }
+        end
+      end
+    end
+    while item = queue.pop?
+      at = last[item]? || -1
+      while at >= 0
+        queue << users[at] if found.add(users[at])
+        at = before[at]
+      end
+    end
+    nil
+  end
+
+  # Whether a walk of the reached code has something to say in the body of *definition* or below it.
+  def reaches?(definition : Def) : Bool
+    known = @reaching
+    known.nil? || known.includes?(definition.object_id)
+  end
+
+  # Whether a walk that meets *call* has something to say of it itself.
+  private def tells?(visitor : MainVisitor, call : Call) : Bool
+    return true if spawn_name?(call.name) || @verdicts.has_key?(call) || @boundaries.has_key?(call)
+    started = call.name == "start"
+    if target = visitor.target_def?(call)
+      return true if spawn_name?(target.name)
+      if target.name == "start"
+        return true if worker_metaclass?(visitor.program.def_owner(target))
+        started = true
+      end
+    end
+    if arms = visitor.dispatch_targets?(call)
+      arms.each do |arm|
+        return true if spawn_name?(arm.definition.name)
+        if arm.definition.name == "start"
+          return true if worker_metaclass?(arm.receiver) || worker_metaclass?(visitor.program.def_owner(arm.definition))
+          started = true
+        end
+      end
+    end
+    return false unless started
+    receiver = visitor.call_receiver?(call)
+    receiver ||= (obj = call.obj) ? visitor.type_of?(obj) : nil
+    worker_metaclass?(receiver)
+  end
+
+  protected def self.used_by(last : Hash(UInt64, Int32), before : Array(Int32), users : Array(UInt64), used : UInt64, user : UInt64) : Nil
+    before << (last[used]? || -1)
+    last[used] = users.size
+    users << user
+    nil
   end
 
   def sort_sites : Nil
@@ -493,6 +586,25 @@ class SpawnSiteCollector < Visitor
     body.accept(self)
     @share.body = outer
     false
+  end
+
+  # Whether visit(Call) may have something to say of *call*.
+  def site?(call : Call) : Bool
+    return true if spawn_name?(call.name)
+    definition = @visitor.target_def?(call)
+    return true if definition && spawn_name?(definition.name)
+    targets = @visitor.dispatch_targets?(call)
+    if targets && targets.size > 1
+      return true if targets.any? { |target| spawn_name?(target.definition.name) || crosses?(target.definition, target.receiver) }
+    elsif definition ||= (targets && !targets.empty? ? targets.first.definition : nil)
+      return true if spawn_name?(definition.name) || crosses?(definition, boundary_owner(call, definition))
+    end
+    !sent_to_c(call).nil? && call.args.any? { |arg| arg.is_a?(Expressions) || arg.is_a?(ProcPointer) || arg.is_a?(ProcLiteral) || (arg.is_a?(Call) && !arg.block.nil?) }
+  end
+
+  # Whether a call of *definition* on *owner* hands something to another thread, or runs its block behind a lock.
+  private def crosses?(definition : Def, owner : Type?) : Bool
+    definition.share_annotated || !definition.share_crossing.nil? || !definition.share_elements.nil? || thread_start?(definition, owner) || !owning_type(owner).nil?
   end
 
   def visit(node : Call) : Bool
@@ -990,15 +1102,19 @@ class SpawnSiteCollector < Visitor
   # Hosted check_args_are_not_closure (cleanup_transformer.cr 2306-2360): C takes a function's address alone, so a proc
   # that needs a context is no argument of a lib fun and no value of a C struct's field.
   private def check_closures_to_c(call : Call) : Nil
-    message = "can't send closure to C function"
-    unless @visitor.lib_call_target?(call)
-      return nil unless call.name.ends_with?("=") && (receiver = call.obj)
-      holder = @visitor.type_of?(receiver)
-      return nil unless holder.is_a?(NonGenericClassType) && holder.as(NonGenericClassType).extern
-      message = "can't set closure as C #{holder.type_desc} member"
+    if message = sent_to_c(call)
+      call.args.each { |arg| check_closure(arg, message) }
     end
-    call.args.each { |arg| check_closure(arg, message) }
     nil
+  end
+
+  # What is said of a closure among the arguments of *call*, nil when C gets none of them.
+  private def sent_to_c(call : Call) : String?
+    return "can't send closure to C function" if @visitor.lib_call_target?(call)
+    return nil unless call.name.ends_with?("=") && (receiver = call.obj)
+    holder = @visitor.type_of?(receiver)
+    return nil unless holder.is_a?(NonGenericClassType) && holder.as(NonGenericClassType).extern
+    "can't set closure as C #{holder.type_desc} member"
   end
 
   private def check_closure(arg : ASTNode, message : String) : Nil
@@ -1065,7 +1181,7 @@ class SpawnSiteCollector < Visitor
     @share.reached = nil
     thread = thread_start?(definition, owner)
     owning = owning_type(owner)
-    return unless thread || definition.share_annotated || !definition.share_crossing.nil? || !definition.share_elements.nil? || !owning.nil?
+    return unless crosses?(definition, owner)
     proof = boundary_proof(call, definition, owner, thread, owning, result)
     label = share_called(owner, definition)
     site = spawn_site(call)
@@ -1191,7 +1307,7 @@ pub class SpawnProofs
   property reached : Array(ReachedState)? = nil
 
   def initialize(@visitor : MainVisitor, @root : ASTNode, cells : CellProof)
-    @share = ShareFacts.new(@visitor)
+    @share = ShareFacts.of(@visitor)
     @reach = ShareReach.new(@visitor, @root)
     @reach.cell_proof = cells
   end
@@ -2278,16 +2394,6 @@ class PoolReachWalk < Visitor
     false
   end
 
-  def worker_metaclass?(type : Type?) : Bool
-    return false unless type
-    if type.is_a?(MetaclassType)
-      return type.as(MetaclassType).instance_type.to_s == "IyiWorkers"
-    elsif type.is_a?(VirtualMetaclassType)
-      return type.as(VirtualMetaclassType).instance_type.base_type.to_s == "IyiWorkers"
-    end
-    false
-  end
-
   def follow(definition : Def, receiver : Type?, call : Call, cause : Call?) : Nil
     if definition.name == "start" && (worker_metaclass?(receiver) || worker_metaclass?(@visitor.program.def_owner(definition)))
       if origin = cause
@@ -2300,6 +2406,7 @@ class PoolReachWalk < Visitor
         @analysis.proven("in IyiWorkers.start")
       end
     end
+    return unless @analysis.reaches?(definition) # nothing-told-below
     return if @seen_defs.includes?(definition.node_id)
     @seen_defs.add(definition.node_id)
     previous = @cause

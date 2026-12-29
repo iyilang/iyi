@@ -3,7 +3,7 @@ module compiler/semantic/share_reach
 import compiler/foundation/seen_ids::{SeenIds}
 import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassDef, ClassVar, Def, DoubleSplat, Expressions, If, LibDef, Macro, ModuleDef, MultiAssign, OpAssign, Path, PointerOf, Primitive, ProcLiteral, Splat, TypeOf, Var}
 import compiler/syntax/visitor::{Visitor}
-import compiler/semantic/top_level::{Const, LibType, MetaTypeVar, MetaclassType, ModuleType, NonGenericModuleType, ReachClaim, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType}
+import compiler/semantic/top_level::{Const, LibType, MetaTypeVar, MetaclassType, ModuleType, NonGenericClassType, NonGenericModuleType, ReachClaim, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType}
 import compiler/artifact/iyimod::{ReachRecord}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/share::{ShareFacts}
@@ -1421,7 +1421,7 @@ class ReachScanner < Visitor
           @reach.note_arg(ReachArg.new(target, param, type: member, deferred: deferred))
           @passes << member unless deferred
         end
-      elsif member.to_s == "IyiDeferNode" && !@reach.prelude_at?(@home)
+      elsif member.is_a?(NonGenericClassType) && member.full_name == "IyiDeferNode" && !@reach.prelude_at?(@home)
         @defer_pass = true
       end
     end

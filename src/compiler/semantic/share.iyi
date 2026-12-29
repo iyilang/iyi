@@ -1,7 +1,7 @@
 module compiler/semantic/share
 
 import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, Def, Expressions, InstanceVar, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, OpAssign, PointerOf, ProcLiteral, Return, TypeDeclaration, TypeOf, UninitializedVar, Var, While}
-import compiler/semantic/main_visitor::{MainVisitor}
+import compiler/semantic/main_visitor::{MainVisitor, ShareTable, TypedInstance}
 import compiler/syntax/visitor::{Visitor}
 import compiler/macros/engine::{MacroEngine}
 import compiler/macros/interpreter::{MacroFailure}
@@ -24,15 +24,28 @@ pub class ShareProof
   end
 end
 
-pub class ShareFacts
+# What is Share in one typed program. The checks that follow the typing ask of the same types, so they ask one table (of).
+pub class ShareFacts < ShareTable
   @mutations : Hash(UInt64, Hash(String, String))
   @unexpanded : Hash(UInt64, String)
   # The types proven Share, by address and held, so that none of them gives its address to another.
   @proven : Hash(UInt64, Type)
   # The typed instances of each `initialize`, by the type that declares it; read once.
   @initializers : Hash(UInt64, Array(Def))? = nil
+  # The instances the typer kept on their type, by the def each was typed from; read once.
+  @kept_instances : Hash(UInt64, Array(TypedInstance))? = nil
   # The file of the code asking, when a field whose type another module declares is to be said with that module.
   property from : String? = nil
+
+  # The table of the program *visitor* typed.
+  def self.of(visitor : MainVisitor) : ShareFacts
+    if known = visitor.share_table
+      return known.as(ShareFacts)
+    end
+    made = ShareFacts.new(visitor)
+    visitor.share_table = made
+    made
+  end
 
   def initialize(@visitor : MainVisitor)
     @mutations = Hash(UInt64, Hash(String, String)).new
@@ -138,9 +151,7 @@ pub class ShareFacts
             # instances the typer kept on the type, where it has expanded (hosted share.cr). A block-taking
             # instance is kept by its call site rather than by the type, and is not read here.
             if scanner.unexpanded
-              @visitor.typed_instances.each do |instance|
-                next unless instance.kept_by_type
-                next unless (origin = instance.definition.origin) && origin.object_id == definition.object_id
+              (kept_instances[definition.object_id]? || [] of TypedInstance).each do |instance|
                 next unless (self_type = instance.self_type) && self_type.devirtualize.object_id == type.object_id
                 instance.definition.body.accept(scanner)
               end
@@ -187,6 +198,22 @@ pub class ShareFacts
         list.each { |definition| yield definition }
       end
     end
+  end
+
+  private def kept_instances : Hash(UInt64, Array(TypedInstance))
+    known = @kept_instances
+    return known if known
+    found = Hash(UInt64, Array(TypedInstance)).new
+    @visitor.typed_instances.each do |instance|
+      next unless instance.kept_by_type && (origin = instance.definition.origin)
+      if list = found[origin.object_id]?
+        list << instance
+      else
+        found[origin.object_id] = [instance]
+      end
+    end
+    @kept_instances = found
+    found
   end
 
   private def initializers : Hash(UInt64, Array(Def))

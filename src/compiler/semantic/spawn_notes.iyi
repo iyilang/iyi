@@ -301,7 +301,7 @@ pub class SpawnNotes < Visitor
   end
 
   private def reach(target : Def) : Nil
-    return if @visited.includes?(target.object_id)
+    return if @visited.includes?(target.object_id) || !@analysis.reaches?(target)
     @visited.add(target.object_id)
     outer = @current
     @current = target

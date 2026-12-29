@@ -1,0 +1,95 @@
+# Calls through a class above whose def asks `@type`, with locals that are typed twice: what a call runs is told, and nothing is refused.
+class Animal
+  def say(n : Int32) : String
+    "animal " + {{ @type.name.stringify }}
+  end
+
+  def say(n : String | Nil) : String
+    "animal, nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : String | Nil) : String
+    "dog, nothing"
+  end
+end
+
+class Puppy < Dog
+end
+
+def pick(kind : Int32) : Animal
+  kind > 1 ? Puppy.new : kind > 0 ? Dog.new : Animal.new
+end
+
+# The write stands behind the call: it was typed with an Int32, and again with the union.
+def behind(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | String | Nil = 1
+  y = x
+  puts animal.say(y)
+  x = "s" if kind > 5
+  puts animal.say(1), animal.say(y)
+end
+
+# The same number in every typing.
+def again(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | Nil = nil
+  x ||= 5
+  puts animal.say(x)
+  x = nil if kind > 0
+  puts animal.say(x)
+end
+
+# A closure holds `x` as it was made: 0.22.0 widens it at the assignment behind.
+def held(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | Nil = nil
+  x = 5
+  say = -> do
+    puts animal.say(x)
+    nil
+  end
+  say.call
+  x = nil if kind > 0
+  puts animal.say(x)
+end
+
+# The write stands in the block that calls.
+def turning(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | String | Nil = 1
+  y = x
+  [1, 2].each do |turn|
+    puts animal.say(y)
+    x = "s" if turn > 5
+  end
+end
+
+# What the refusal offers: one type in each call, and a value given in one place.
+def by_type(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | Nil = nil
+  x = 4 if kind < 5
+  case x
+  when Int32 then puts animal.say(x)
+  else            puts animal.say(x)
+  end
+end
+
+def in_one_place(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | Nil = kind < 5 ? 4 : nil
+  puts animal.say(x)
+end
+
+3.times do |kind|
+  behind(kind)
+  again(kind)
+  held(kind)
+  turning(kind)
+  in_one_place(kind)
+end
+by_type(0)
+by_type(2)

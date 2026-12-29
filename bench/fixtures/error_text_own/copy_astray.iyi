@@ -1,0 +1,28 @@
+# A Puppy is a Dog, and Dog writes `say` for a number. The declaration gives `x` nil, the line below it a number, and `say` is typed twice.
+class Animal
+  def say(n : Int32) : String
+    "animal " + {{ @type.name.stringify }}
+  end
+
+  def say(n : Nil) : String
+    "animal, nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : Int32) : String
+    "dog"
+  end
+end
+
+class Puppy < Dog
+end
+
+def speak(kind : Int32) : Nil
+  animal = kind > 0 ? Puppy.new : Animal.new
+  x : Int32 | Nil = nil
+  x = 4 if kind < 5
+  puts animal.say(x)
+end
+
+speak(Program.args.size)

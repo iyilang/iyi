@@ -1158,6 +1158,17 @@ pub abstract class ModuleType < NamedType
     end
   end
 
+  # Has *defs* for those of *name*, in this order, for a lookup that leaves some out and after it (MainVisitor#stray_answer?).
+  def place_defs(name : String, defs : Array(Def)) : Nil
+    @program.bump_shape
+    if defs.empty?
+      @defs.delete(name)
+    else
+      @defs[name] = defs
+    end
+    nil
+  end
+
   private def less_strict_before?(l : Array(Def), count : Int32, a_def : Def) : Bool
     yields = DeclarationOrder.yields?(a_def)
     i = 0
@@ -5503,6 +5514,9 @@ pub class SemanticProgram < NonGenericModuleType
   # can tell which of its including types hosted's lookup saw (MainVisitor#generic_notice_missed).
   getter type_clock : Int32 = 0
 
+  # How many copies of defs that ask `@type` a call has given a class while a statement list settles (MainVisitor#note_strays).
+  property copies_laid : Int32 = 0
+
   # How many times the body of a def was typed, again or for the first time (`--probe-phase`, bench/lib/typed_defs.py).
   property typed_defs : Int64 = 0_i64
   # How many writes the typed calls keep to make again (MainVisitor#keep_settle_redo); counted as typed_defs is.
@@ -6160,8 +6174,8 @@ pub class SemanticProgram < NonGenericModuleType
   # later def, and the later def would read the earlier one's owner, `new` flag or primitive result type. So every
   # def a table records is kept in `@recorded_defs`, and no recorded id can name another object.
   @def_owners : Hash(UInt64, ModuleType)
-  # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
-  @inherited_copies : Set(UInt64) = Set(UInt64).new
+  # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id, each with the one it copies.
+  @inherited_copies : Hash(UInt64, UInt64) = Hash(UInt64, UInt64).new
   @farther_copies : Set(UInt64) = Set(UInt64).new
   @copies_told_above : Set(UInt64) = Set(UInt64).new
 
@@ -6791,7 +6805,7 @@ pub class SemanticProgram < NonGenericModuleType
   # *definition* is a copy of the def its type inherits, made for a call whose def reads `@type` in a macro
   # (MainVisitor#copy_macro_def_arms).
   def record_inherited_copy(definition : Def, original : Def) : Nil
-    @inherited_copies.add(definition.node_id)
+    @inherited_copies[definition.node_id] = copied_from(original)
     if owner = written_owner(original)
       @written_owners[definition.node_id] = owner
     end
@@ -6819,8 +6833,13 @@ pub class SemanticProgram < NonGenericModuleType
     @farther_copies.includes?(definition.node_id)
   end
 
+  # The node id of the def the program wrote that *definition* is, or is a copy of.
+  def copied_from(definition : Def) : UInt64
+    @inherited_copies[definition.node_id]? || definition.node_id
+  end
+
   def inherited_copy?(definition : Def) : Bool
-    @inherited_copies.includes?(definition.node_id)
+    @inherited_copies.has_key?(definition.node_id)
   end
 
   # A typed clone gets a new node id; copy the original's defining scope explicitly.

@@ -1,0 +1,34 @@
+# The call stands in a method, which is typed with a number alone, and then with a number or nil.
+class Animal
+  def say(n : Int32) : String
+    "animal " + {{ @type.name.stringify }}
+  end
+
+  def say(n : Nil) : String
+    "animal, nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : Int32) : String
+    "dog"
+  end
+end
+
+class Puppy < Dog
+end
+
+def told(animal : Animal, n : Int32 | Nil) : String
+  animal.say(n)
+end
+
+def speak(kind : Int32) : Nil
+  animal = kind > 0 ? Puppy.new : Animal.new
+  either = kind > 5 ? nil : 1
+  x : Int32 | Nil = nil
+  x = 4 if kind < 5
+  puts told(animal, x)
+  puts told(animal, either)
+end
+
+speak(Program.args.size)

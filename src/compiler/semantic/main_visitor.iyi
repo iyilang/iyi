@@ -53,6 +53,7 @@ import compiler/types/rendering::{TypeRenderer}
 import compiler/syntax/ast::{Visibility}
 import compiler/types/filters::{FilterTable, TypeFilter, TypeFilterSpec}
 import compiler/types/intersect::{TypeIntersect}
+import compiler/types/merge::{TypeMerge}
 import compiler/types/filtering::{TypeFiltering}
 import compiler/types/indirection::{TypeIndirection}
 import compiler/types/restrictions::{TypeRestrictions}
@@ -392,6 +393,9 @@ pub class SpeculativeEntry
   getter instance : TypedInstance
   property window_end : Int32
   property dirty : Bool
+  # SemanticProgram#copies_laid when its typing ended, and whether it goes because it may have found a copy that is a stray now.
+  property copies : Int32 = 0
+  property strayed : Bool = false
 
   def initialize(@key : String, @instance : TypedInstance, @window_end : Int32, @dirty : Bool = false)
   end
@@ -926,12 +930,14 @@ pub class CapturedTyping
   property generation : Int32
   # The hints' epoch it was typed in (ClosuredHints#epoch).
   getter epoch : Int32 = ClosuredHints.active.epoch
+  # How many strays there were (SpeculationLedger#strays): a call in it may have found one more.
+  getter strays : Int32
   # Whether something in its body was refused: a pass thrown away takes its refusals along, so the next has to make them again.
   getter refused : Bool
   # As DefInstance#redo: a pass that takes the closure as it was typed makes its writes again.
   getter redo : Array(SettleRedo)
 
-  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32, @refused : Bool, @redo : Array(SettleRedo))
+  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32, @refused : Bool, @redo : Array(SettleRedo), @strays : Int32)
   end
 end
 
@@ -1177,9 +1183,53 @@ pub class SpeculationLedger
   # The failed instances a thrown-away pass left for the next one to tell (DefInstance#untold).
   getter untold : Array(String) = [] of String
 
+  # The copies of defs that ask `@type` the lists that settle gave the classes below, in order (LaidCopy), and by node id those a pass
+  # thrown away laid that hosted has not (MainVisitor#note_strays), with how many there were ever.
+  getter laid : Array(LaidCopy) = [] of LaidCopy
+  getter strays : Hash(UInt64, LaidCopy) = Hash(UInt64, LaidCopy).new
+  property strays_made : Int32 = 0
+  # The closures the lists that settle met, and the assignments behind one.
+  getter closures : Array(PassClosure) = [] of PassClosure
+  getter writes : Array(PassWrite) = [] of PassWrite
+
   # The type a declared def settled at when an enclosing recursive frame's pass typed it; that frame's
   # next pass instantiates it again and its recursive calls read this (see recursive_answer).
   getter recursive_seeds : LocalTable = LocalTable.new
+end
+
+# A copy of a def that asks a macro for `@type`, given to a class below by a call through one above (MainVisitor#copy_macro_def_arms)
+# while visit(Expressions) settles. Which def a call finds hangs on the copies there are. Hosted types a statement once and has those
+# of the calls it typed; one that a pass thrown away laid once a write had widened what its calls read is none of them.
+pub class LaidCopy
+  getter definition : Def
+  # The def of the class it took the place of.
+  getter replaced : Def?
+  # How many copies were laid before it (SemanticProgram#copies_laid).
+  getter place : Int32
+
+  def initialize(@definition : Def, @replaced : Def?, @place : Int32)
+  end
+end
+
+# A closure a pass of visit(Expressions) met in the def *home*.
+struct PassClosure
+  getter body : ASTNode
+  getter home : UInt64
+
+  def initialize(@body : ASTNode, @home : UInt64)
+  end
+end
+
+# An assignment to the local *name* that a pass of visit(Expressions) met in the def *home* once there were *closures* closures
+# (SpeculationLedger#closures), and SemanticProgram#copies_laid then.
+struct PassWrite
+  getter name : String
+  getter home : UInt64
+  getter closures : Int32
+  getter copies : Int32
+
+  def initialize(@name : String, @home : UInt64, @closures : Int32, @copies : Int32)
+  end
 end
 
 # The def a block is written in, and the return values of its body (hosted: a `return` in a
@@ -1321,6 +1371,8 @@ pub class DeclaredLocal
   # The refusal count when a write first took `assigned` past `flow` in the pass typing the declaration, -1 before:
   # hosted typed every statement before that write with what the local held there, and reported what failed.
   property widened_at : Int32
+  # SemanticProgram#copies_laid then.
+  property widened_copies : Int32 = 0
 
   def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
     @flow = nil
@@ -1358,6 +1410,10 @@ pub class DeclaredSettle
   # The list is a whole body that may close over a variable it assigns again (ClosuredCandidates).
   property in_place : Bool = false
   getter growth : NestGrowth = NestGrowth.new
+  # The sizes of SpeculationLedger#laid, #closures and #writes when the list started settling.
+  property laid_mark : Int32 = 0
+  property closure_mark : Int32 = 0
+  property write_mark : Int32 = 0
 
   def initialize(@vars : LocalTable, @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
     @passes = 1
@@ -2170,6 +2226,9 @@ pub class MainVisitor < TypeNodeHost
   def note_write(name : String) : Nil
     @vars.wrote(name)
     note_rebind(name)
+    if @settle_depth > 0 && !@speculation.closures.empty?
+      @speculation.writes << PassWrite.new(name, pass_home, @speculation.closures.size, @program.copies_laid)
+    end
   end
 
   # Hosted rebinds every variable at a `while` and at a call with a block (main_visitor.cr 1641-1656, 2570-2576).
@@ -6159,6 +6218,7 @@ pub class MainVisitor < TypeNodeHost
     end
     if (flow = declared.flow) && declared.widened_at < 0 && merged != flow
       declared.widened_at = @refusals.size
+      declared.widened_copies = @program.copies_laid
     end
     declared.assigned = merged
     declared.site = target if declared.site.nil?
@@ -7348,6 +7408,9 @@ pub class MainVisitor < TypeNodeHost
             started.cleanup_entries = @cleanup_entries
             started.held_blocks = hold_blocks
             started.yields = (nodes = @current_yield_nodes) ? nodes.size : 0
+            started.laid_mark = @speculation.laid.size
+            started.closure_mark = @speculation.closures.size
+            started.write_mark = @speculation.writes.size
             settle = started
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
@@ -7420,6 +7483,9 @@ pub class MainVisitor < TypeNodeHost
           # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
           # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
+          note_strays(pass, !widened.nil?, closured_widened) if @speculation.laid.size > pass.laid_mark
+          @speculation.closures.truncate(0, pass.closure_mark)
+          @speculation.writes.truncate(0, pass.write_mark)
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
           restore_blocks(pass.held_blocks)
@@ -7452,6 +7518,9 @@ pub class MainVisitor < TypeNodeHost
         @settle_depth = @settle_depth - 1
         if @settle_depth == 0
           @settle_undo.truncate(0, 0)
+          @speculation.laid.clear
+          @speculation.closures.clear
+          @speculation.writes.clear
           @speculation.variants.clear
           @speculation.block_records.clear
           # The calls keyed only while settling (def_instance_key) are typed again from here, as hosted types each.
@@ -8728,7 +8797,7 @@ pub class MainVisitor < TypeNodeHost
     through = entry_mark
     while i < entries.size
       entry = entries[i]
-      if leave_untold(entry.key)
+      if !entry.strayed && leave_untold(entry.key)
         # What it typed stays with it.
         i = entry.window_end > i ? entry.window_end : i + 1
         next
@@ -8759,6 +8828,89 @@ pub class MainVisitor < TypeNodeHost
     end
     entries.truncate(0, entry_mark)
     truncate_refusals(refusal_mark)
+    nil
+  end
+
+  # Which of the copies *pass*, which is thrown away, laid are none of hosted's: those behind the last of the writes that first widened a
+  # variable, for hosted typed the calls behind it with that. (In a loop or a block one was typed in several passes of hosted's too, and
+  # is taken for its own.) A call that finds one is judged by what it would find without
+  # (stray_answer?), and what was typed since is typed again.
+  private def note_strays(pass : DeclaredSettle, widened : Bool, closured_widened : Bool) : Nil
+    from = -1
+    if widened
+      (pass.log_mark...@declared_log.size).each do |i|
+        declared = @declared_log[i]
+        from = declared.widened_copies if declared.widened_at >= 0 && declared.widened_copies > from
+      end
+    end
+    if widened || closured_widened
+      behind = copies_before_closures(pass)
+      from = behind if behind > from
+      behind = closured_widened ? ClosuredHints.active.copies_before_widening(pass.closured_mark) : -1
+      from = behind if behind > from
+    end
+    return nil if from < 0
+    first : LaidCopy? = nil
+    (pass.laid_mark...@speculation.laid.size).each do |i|
+      copy = @speculation.laid[i]
+      next if copy.place < from
+      first = copy if first.nil?
+      @speculation.strays[copy.definition.node_id] = copy
+    end
+    @speculation.laid.truncate(0, pass.laid_mark)
+    return nil if first.nil?
+    @speculation.strays_made += 1
+    entries = @speculation.entries
+    i = pass.entry_mark
+    while i < entries.size
+      entry = entries[i]
+      if entry.copies > first.place
+        entry.dirty = true
+        entry.strayed = true
+        i += 1
+      else
+        # What it typed stays with it.
+        i = entry.window_end > i ? entry.window_end : i + 1
+      end
+    end
+    nil
+  end
+
+  # SemanticProgram#copies_laid at the first assignment to a variable a closure of *pass* holds: hosted binds the reads of such a one to
+  # every value from there on (check_mutably_closured), and typed those before with the types the flow gave. That of the variable where
+  # it is last, -1 when there is none.
+  private def copies_before_closures(pass : DeclaredSettle) : Int32
+    home = pass_home
+    held = Hash(Int32, Array(String)).new
+    first = Hash(String, Int32).new
+    (pass.write_mark...@speculation.writes.size).each do |i|
+      write = @speculation.writes[i]
+      next if write.home != home || first.has_key?(write.name)
+      (pass.closure_mark...write.closures).each do |k|
+        closure = @speculation.closures[k]
+        next unless closure.home == home
+        names = held[k]?
+        if names.nil?
+          walk = BlockNames.new(self)
+          closure.body.accept(walk)
+          names = walk.names
+          held[k] = names
+        end
+        first[write.name] = write.copies if names.includes?(write.name)
+      end
+    end
+    last = -1
+    first.each_value { |copies| last = copies if copies > last }
+    last
+  end
+
+  # The def whose locals are typed now, for the closures and assignments of a pass.
+  private def pass_home : UInt64
+    (typing = typing_def) ? typing.object_id : 0_u64
+  end
+
+  private def note_pass_closure(body : ASTNode) : Nil
+    @speculation.closures << PassClosure.new(body, pass_home) if @settle_depth > 0
     nil
   end
 
@@ -12124,7 +12276,7 @@ pub class MainVisitor < TypeNodeHost
   # Whether the body of a proc literal or a captured block would be typed now as it was: with the same types of the locals
   # it names. Its reads count for this pass then.
   def closure_typing_holds?(made : CapturedTyping) : Bool
-    return false if made.refused
+    return false if made.refused || made.strays != @speculation.strays_made
     return false unless made.epoch == ClosuredHints.active.epoch
     return false if made.names.any? { |name| made.entry[name]? != @vars[name]? }
     return false unless ClosuredHints.active.reads_current?(made.reads)
@@ -12147,7 +12299,7 @@ pub class MainVisitor < TypeNodeHost
     previous = @speculation.captured[node]?
     generation = previous ? previous.generation : 0
     reads = ClosuredHints.active.reads_since(read_mark)
-    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, unsettled_value? || @refusals.size > refusal_mark, kept_writes(undo_mark))
+    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, unsettled_value? || @refusals.size > refusal_mark, kept_writes(undo_mark), @speculation.strays_made)
     nil
   end
 
@@ -12831,6 +12983,7 @@ pub class MainVisitor < TypeNodeHost
         if index < entries.size
           entry = entries[index]
           entry.window_end = entries.size
+          entry.copies = @program.copies_laid
           if tainted
             entry.dirty = true
             @speculation.dirty_keys[k] = true
@@ -13290,6 +13443,7 @@ pub class MainVisitor < TypeNodeHost
                 @literal_enclosing = @literal_enclosing || @current_def
                 @literal_def = literal_def
                 ClosuredHints.note_closure(@current_def)
+                note_pass_closure(block_body)
                 saved_proc = @jump_proc
                 saved_proc_block = @jump_block
                 saved_proc_var_unions = @var_unions
@@ -17024,7 +17178,9 @@ pub class MainVisitor < TypeNodeHost
     end
     covered = Hash(String, Bool).new
     groups = [] of Array(Match)
-    copies = [] of {ModuleType, Def}
+    copies = [] of {ModuleType, Def, Bool}
+    # What each subtype was found to have, while there are strays (stray_answer?).
+    answers = Hash(UInt64, Array(Match)).new
     copies_macro_defs = base_matches.matches.any? { |match| match.definition.macro_def }
     # A subtype that does not declare the name answers nothing (declared_arm_levels), and with the base's answer whole nothing
     # else is asked of it. A call on types not analysed is refused, and a `new` is made of the initializers.
@@ -17054,6 +17210,14 @@ pub class MainVisitor < TypeNodeHost
         lookup_subtype = type_node_metaclass(subtype) || subtype
       end
       found = silent ? @no_arms : lookup_call_arms(lookup_subtype, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, !first_pass)
+      # A probe's own call runs nothing.
+      unless @speculation.strays.empty? || (@in_definition_probe && @current_def.nil?)
+        if stray_answer?(node, subtype, lookup_subtype, owner, infer_class_vars, !first_pass, found, copies_macro_defs, base, base_matches, answers)
+          refuse_call(node, stray_message(node, subtype, found)) unless first_pass
+          return nil
+        end
+        answers[subtype.object_id] = found.matches
+      end
       # Hosted method_lookup.cr:516-524: a subtype's incompatible initializer
       # must not inherit a matching constructor from the virtual base.
       if metaclass && node.name == "new" && found.empty? && !own_initializers(subtype).empty?
@@ -17079,7 +17243,13 @@ pub class MainVisitor < TypeNodeHost
       covered[subtype.exact_name] = found.cover_all? unless found.empty?
       groups << found.matches unless found.empty?
     end
-    copies.each { |copy| copy[0].add_def(copy[1]) }
+    copies.each do |copy|
+      replaced = lay_copy(copy[0], copy[1])
+      if @settle_depth > 0 && copy[2]
+        @speculation.laid << LaidCopy.new(copy[1], replaced, @program.copies_laid)
+        @program.copies_laid += 1
+      end
+    end
     result = [] of Match
     i = groups.size
     while i > 0
@@ -17151,7 +17321,7 @@ pub class MainVisitor < TypeNodeHost
   # copy goes onto its generic type, where the instance's lookup finds it. During
   # that lookup `self` in a restriction of a base macro def names *base*, not the
   # subtype (hosted method_lookup.cr:534-541, 566).
-  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
+  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def, Bool}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
     base_matches.matches.each do |match|
       @self_restrictions[match.definition.node_id] = base if match.definition.macro_def
     end
@@ -17173,11 +17343,109 @@ pub class MainVisitor < TypeNodeHost
         own = @program.prelude_def?(match.definition) && hides_own?(match.definition, change_owner.as(ModuleType))
         @program.record_farther_copy(cloned) if own || hides_nearer?(match.definition, subtype)
         @program.record_copy_told_above(cloned) if told_above?(match.definition)
-        copies << {change_owner.as(ModuleType), cloned}
+        copies << {change_owner.as(ModuleType), cloned, @settle_depth > 0 && @loop_hint_depth == 0 && @blocks_ahead == 0 && told_nearer?(match.definition, subtype)}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end
     Matches.new(copied, full.cover_all?)
+  end
+
+  # Gives *owner* the copy *definition*. The def that made way for it, if one did.
+  private def lay_copy(owner : ModuleType, definition : Def) : Def?
+    before = (there = owner.defs[definition.name]?) ? there.size : 0
+    owner.add_def(definition)
+    return nil if before == 0
+    (there = owner.defs[definition.name]?) && there.size == before ? definition.previous : nil
+  end
+
+  # Whether *subtype*, or a class it inherits from, has a def of the name of *original*, which another class above it wrote, that takes as
+  # many arguments: a copy of *original* may pass it over.
+  private def told_nearer?(original : Def, subtype : Type) : Bool
+    writer = @program.written_owner(original)
+    least, most = min_max_args_sizes(original)
+    declared_arm_levels(subtype, original.name, ArmWalk::Parents).any? do |level|
+      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
+      next false if declaring == writer || !declaring.is_a?(ModuleType) || abstract_root_type?(@program, declaring)
+      written = MethodLookup.own_defs(declaring.as(ModuleType), original.name)
+      next false if written.nil?
+      written.any? do |other|
+        next false if @program.inherited_copy?(other)
+        other_least, other_most = min_max_args_sizes(other)
+        other_least <= most && least <= other_most
+      end
+    end
+  end
+
+  # Whether *found*, what *subtype* itself has for *node* (looked up on *holder*, its class object where the call is on one), is there by
+  # a copy hosted has not (SpeculationLedger#strays), and another def runs for some argument than without it. Where the call is given
+  # the same copies without, they are its own from then on. *answers* is what the classes between had.
+  private def stray_answer?(node : Call, subtype : Type, holder : Type, owner : Type, infer_class_vars : Bool, autocast : Bool, found : Matches, copies_macro_defs : Bool, base : Type, base_matches : Matches, answers : Hash(UInt64, Array(Match))) : Bool
+    strays = @speculation.strays
+    return false unless found.matches.any? { |match| strays.has_key?(match.definition.node_id) }
+    declaring = holder.is_a?(GenericInstanceType) ? holder.as(GenericInstanceType).generic_type : holder
+    return false unless declaring.is_a?(ModuleType)
+    held = declaring.defs[node.name]?
+    return false if held.nil?
+    others = [] of Def
+    held.each do |definition|
+      way : Def? = definition
+      while way && (stray = strays[way.node_id]?)
+        way = stray.replaced
+      end
+      others << way if way
+    end
+    declaring.place_defs(node.name, others)
+    without = lookup_call_arms(holder, owner, node.name, node.args, node, ArmWalk::Modules, infer_class_vars, false, autocast)
+    given = without.empty? && copies_macro_defs
+    if given
+      base_matches.matches.each { |match| @self_restrictions[match.definition.node_id] = base if match.definition.macro_def }
+      without = lookup_call_arms(holder, owner, node.name, node.args, node, ArmWalk::Parents, infer_class_vars, true, autocast)
+      base_matches.matches.each { |match| @self_restrictions.delete(match.definition.node_id) }
+    end
+    declaring.place_defs(node.name, held)
+    if given && same_defs?(without.matches, found.matches)
+      found.matches.each { |match| strays.delete(match.definition.node_id) }
+      return false
+    end
+    behind = [] of Tuple(Array(Match), Type)
+    above = TypeMerge.superclass_of(subtype)
+    while (between = above) && between.object_id != base.object_id
+      if has = answers[between.object_id]?
+        behind << {has, between}
+      end
+      above = TypeMerge.superclass_of(between)
+    end
+    behind << {base_matches.matches, base}
+    told_by_argument([{without.matches, subtype}] + behind) != told_by_argument([{found.matches, subtype}] + behind)
+  end
+
+  private def same_defs?(some : Array(Match), others : Array(Match)) : Bool
+    return false unless some.size == others.size
+    some.each_with_index do |match, index|
+      return false unless @program.copied_from(match.definition) == @program.copied_from(others[index].definition)
+    end
+    true
+  end
+
+  # Which def the first of *groups*, each with the class it is asked for, has for each of the arguments' types; one that asks `@type`
+  # with that class.
+  private def told_by_argument(groups : Array(Tuple(Array(Match), Type))) : Hash(String, String)
+    told = Hash(String, String).new
+    groups.each do |matches, type|
+      matches.each do |match|
+        given = match.arg_types.map(&.exact_name).join("|")
+        next if told.has_key?(given)
+        told[given] = match.definition.macro_def ? "#{@program.copied_from(match.definition)} #{type.exact_name}" : @program.copied_from(match.definition).to_s
+      end
+    end
+    told
+  end
+
+  private def stray_message(node : Call, subtype : Type, found : Matches) : String
+    asking = found.matches.find { |match| @speculation.strays.has_key?(match.definition.node_id) }
+    writer = asking && (written = @program.written_owner(asking.definition)) ? TypeQueries.instance_type(written).to_s : "it"
+    given = node.args.map { |arg| (type = child_type(arg)) ? type.to_s : "?" }.join(", ")
+    "`#{node.name}` is called on one of several classes with an argument that was given another type behind its declaration, and a macro in #{writer}'s asks for `@type`: which `#{node.name}` #{subtype} runs then hangs on the calls before. It takes `#{given}` here. Give the argument one type, with a `case` on it and a call in each `when`, or give the variable its value in one place"
   end
 
   # Whether a copy of *far* on *subtype* would be found before a def that a class nearer to it wrote for some of the same arguments.
@@ -18726,6 +18994,7 @@ pub class MainVisitor < TypeNodeHost
   # check, and force_nil.
   def visit(node : ProcLiteral) : Bool
     hold_unset(node.def.body, nil) unless @vars.unset.nil?
+    note_pass_closure(node.def.body)
     if type_of?(node)
       made = @speculation.captured[node]?
       return false if made.nil?

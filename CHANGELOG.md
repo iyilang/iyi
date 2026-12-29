@@ -13,6 +13,13 @@
   types is refused where a macro in it asks for `@type` and a class between
   writes it again.** Which of the two ran hung on the calls before, with 0.22.0
   too. Call it on each class by its name, or give the argument one type.
+- **A method called on one of several classes with a local that is given another
+  type behind its declaration is refused where it hangs on the calls before which
+  class's method runs, in the self-hosted compiler.** A macro in the method asks
+  for `@type`, and a class between writes the method too: after
+  `x : Int32 | Nil = nil; x = 4 if small`, `animal.say(x)` ran `Animal`'s for a
+  `Puppy` whose `Dog` has its own. Call it in a `case` on `x`, or give `x` its
+  value in one place: `x : Int32 | Nil = small ? 4 : nil`.
 - **A generic class that keeps its block may be made with its argument written
   and without, in the self-hosted compiler.** `Lazy.new { 1 }` beside
   `Lazy(Int32).new { 2 }`, `def initialize(&@made : -> T)`, was refused: "a fault

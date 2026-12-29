@@ -215,6 +215,14 @@ prove_mutation "a class writes an overload again without asking for its name, an
   'near = written if subtype.same_def_signature?(written, far)' \
   'near = written if written.macro_def && subtype.same_def_signature?(written, far)' \
   -- told_own overload_plain class_overload_plain || status=1
+prove_mutation "a class keeps the copy a typing that is thrown away gave it, and nobody says it" "$SEMANTIC/main_visitor.iyi" \
+  'note_strays(pass, !widened.nil?, closured_widened) if' \
+  'note_strays(pass, false, false) if' \
+  -- told_own copy_astray copy_astray || status=1
+prove_mutation "a method typed with such a copy is taken as it is" "$SEMANTIC/main_visitor.iyi" \
+  '      if entry.copies > first.place' \
+  '      if entry.copies < 0' \
+  -- told_own copy_astray_below copy_astray_below || status=1
 prove_mutation "a method refused in a pass that is thrown away is taken by the next as if it were right" "$SEMANTIC/main_visitor.iyi" \
   '!told && (said = instance.failed) && !standing?(said)' \
   '!told && (said = instance.failed) && instance.untold && !standing?(said)' \

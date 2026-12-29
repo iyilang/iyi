@@ -878,6 +878,10 @@ defer_in_spawn_port() {
 recursive_dispatch_port() {
   prelude_port recursive_dispatch "$REPO/bench/fixtures/compile_recursive_dispatch" main.iyi
 }
+# The calls of a program that types some locals twice, through a class above whose def asks `@type`: none is refused.
+copies_kept_port() {
+  prelude_port copies_kept "$REPO/bench/fixtures/compile_copies_kept" main.iyi
+}
 # What an enum's method, a constant of a class body and an `initialize` over a trait's variable write bare.
 class_bodies_port() {
   prelude_port class_bodies "$REPO/bench/fixtures/compile_class_bodies" main.iyi
@@ -3158,6 +3162,13 @@ if prelude_shipped defer_in_spawn "$REPO/bench/fixtures/compile_defer_in_spawn" 
   echo "  compile_defer_in_spawn: identical stdout ($(tr -d '\r' < "$WORK/out_cr_defer_in_spawn.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_defer_in_spawn diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped copies_kept "$REPO/bench/fixtures/compile_copies_kept" main.iyi && copies_kept_port; then
+  echo "  compile_copies_kept: identical stdout ($(tr -d '\r' < "$WORK/out_cr_copies_kept.txt" | wc -l) lines)"
+else
+  echo "  FAIL: compile_copies_kept diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7118,6 +7129,21 @@ mutate_compiler_source "a def being typed leaves the call that reaches it untype
   '    @speculation.recursive_frames.any? { |frame| frame.cyclic && frame.estimate.nil? && frame.definition.object_id == definition.object_id }' \
   '    false' \
   -- check_port_fn recursive_dispatch_port
+mutate_compiler_source "a copy laid before a local is widened is taken for one of the pass that is thrown away" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      next if copy.place < from' \
+  '      # any copy' \
+  -- check_port_fn copies_kept_port
+mutate_compiler_source "a call that finds the copy again with the type it was made with is refused" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    if given && same_defs?(without.matches, found.matches)' \
+  '    if false && same_defs?(without.matches, found.matches)' \
+  -- check_port_fn copies_kept_port
+mutate_compiler_source "an assignment behind a closure widens nothing" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      behind = copies_before_closures(pass)' \
+  '      behind = -1' \
+  -- check_port_fn copies_kept_port
 mutate_compiler_source "an enum's methods are not normalized" \
   "$REPO/src/compiler/syntax/transformer.iyi" \
   '    transform_many(node.members)

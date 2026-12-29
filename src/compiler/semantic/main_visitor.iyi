@@ -15790,9 +15790,11 @@ pub class MainVisitor < TypeNodeHost
 
   # What `iyi fix` writes for two operands neither of which it may choose silently: the conversion that loses nothing, the
   # left operand to the right's wider type; else, and in `a += b`, where the left is a variable that keeps its type, the
-  # right operand to the left's, which panics on a value that does not fit. None for a body several types are made from, where
-  # another instance would need another one, for what a macro wrote and for an operand of several lines.
+  # right operand to the left's, which panics on a value that does not fit. None for `&+`, `&-` and `&*`, which wrap in the
+  # type of their left side, so a conversion of either side changes what they answer, for a body several types are made from,
+  # where another instance would need another one, for what a macro wrote and for an operand of several lines.
   def integer_edit(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : ErrorEdit?
+    return nil if node.name == "&+" || node.name == "&-" || node.name == "&*"
     return nil if @scope.is_a?(GenericInstanceType)
     if (enclosing = @current_def) && (enclosing.free_vars || enclosing.args.any? { |written| written.restriction.nil? })
       return nil

@@ -634,6 +634,35 @@ For the same reason `typeof` of a field, read through the parent of a generic
 class, can name a type that no object has when the class was made with such a
 local.
 
+**`getter` and `property` drop a block** without a word, and the value is `nil`.
+0.22.0 does the same.
+
+<!-- old: nil | new: nil -->
+```iyi
+class Box
+  getter x : Int32? do
+    5
+  end
+end
+
+puts Box.new.x.inspect
+```
+
+Write it as a method:
+
+<!-- old: 5 | new: 5 -->
+```iyi
+class Box
+  @x : Int32?
+
+  def x : Int32
+    @x ||= 5
+  end
+end
+
+puts Box.new.x.inspect
+```
+
 **An alias that names a class declared again further down.** With a `Key`
 outside a module and another `Key` in it below an alias that is used in
 between, the alias is of the nearer class; 0.22.0 kept the one its first use

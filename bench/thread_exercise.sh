@@ -48,6 +48,8 @@
 #      only after it leaves. A copy that parks it inside is named on its one run.
 #   5. Remove the thread-root walks for one run: the ready-list rendezvous,
 #      explicit collection and sweep flags name the freed live nodes.
+#  5bb. Linux: start a thread by the runtime's `clone` with a marker in each
+#      register its parent keeps; a copy that leaves them to the child is named.
 #  5b. Remove thread retirement from a copy: the finished-fiber registry count
 #      names the leftover fibers.
 #  5c. Stress switching tasks; separately hold a switch and collect, using the
@@ -3227,6 +3229,28 @@ if [ "$code" -ne 1 ] || ! tr -d '\r' < stale.txt | grep -qxF 'FAIL: registry: 8 
   pair_mismatch "$code" stale.txt mutant 0 'thread exercise: every property held'
 fi
 printf '  exits 1 at "%s"\n' 'FAIL: registry: 8 fibers of 8 finished threads are still registered, naming stacks that are gone'
+
+# ── 5bb. A thread begins with none of its parent's registers ──────────────
+# Linux: `clone` gives the child what its parent had in every register. A copy
+# whose child keeps them: its first frames would save them, and the collector
+# would hold what they name as long as the thread lives.
+if [ "$(uname -s)" = Linux ]; then
+  step "failure proof: a thread that begins with its parent's registers is named"
+  mkdir -p inherited/iyi
+  cp "$REPO"/src/iyi/*.iyi inherited/iyi/
+  awk '/^ +(xorl %ebp, %ebp|mov x(2[4-9]), xzr)$/ { found++; next } { print } END { if (found != 7) exit 3 }' \
+    "$REPO/src/iyi/thread.iyi" > inherited/iyi/thread.iyi || { echo "SETUP: ${current_step:-registers}: the registers' anchors changed"; exit 76; }
+  if ! IYI_PATH="$WORK/inherited${PSEP}$REPO/src" "$IYI" build "$REPO/bench/thread_exercise.iyi" -o inherited-run > build-inherited.log 2>&1; then
+    echo "SETUP: ${current_step:-build}: inherited did not build"; cat build-inherited.log; exit 76
+  fi
+  timeout 120 ./inherited-run 8 > inherited.txt 2>&1
+  code=$?; check_bound "$code" forced mutant inherited.txt
+  if [ "$code" -eq 76 ]; then cat inherited.txt; exit 76; fi
+  if [ "$code" -ne 1 ] || ! tr -d '\r' < inherited.txt | grep -qxF 'FAIL: registers: a thread began with what its parent had in one'; then
+    pair_mismatch "$code" inherited.txt mutant 0 'thread exercise: every property held'
+  fi
+  printf '  exits 1 at "%s"\n' 'FAIL: registers: a thread began with what its parent had in one'
+fi
 
 # ── 5c. A task being switched to is a root ────────────────────────────────
 # A switch marked the fiber it enters running before its stack was the

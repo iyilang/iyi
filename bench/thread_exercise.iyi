@@ -363,6 +363,64 @@
     {% end %}
   end
 
+  # What a thread's first function finds in the registers it has to keep, by
+  # the runtime's own `clone` with a marker in each of its parent's: the child
+  # writes them down, and its frames, which save them, live as long as it does.
+  {% if flag?(:linux) %}
+    @[NoInline]
+    def started_registers(page : UInt64) : Nil
+      top = page + 8192_u64
+      word = page + 512_u64
+      Pointer(UInt64).new(word).value = 1_u64
+      # A proc's first word is its function.
+      starter = ->__iyi_thread_clone(UInt64, UInt64, UInt64, UInt64, UInt64)
+      clone = Pointer(UInt64).new(pointerof(starter).address).value
+      {% if flag?(:x86_64) %}
+        asm("movq %rsp, %r12
+             subq $$256, %rsp
+             andq $$-16, %rsp
+             pushq %rbp
+             pushq %rbp
+             movq $$0x5151515151515151, %rbp
+             leaq 2f(%rip), %rsi
+             callq *%rax
+             popq %rbp
+             popq %rbp
+             movq %r12, %rsp
+             jmp 3f
+             2: movq %rbp, (%rdi)
+             ret
+             3:" :: "{rdi}"(top), "{rdx}"(page), "{rcx}"(word), "{r8}"(0_u64), "{rax}"(clone)
+             : "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "memory", "cc" : "volatile")
+      {% else %}
+        asm("stp x29, x30, [sp, #-16]!
+             mov x24, #0x5151
+             mov x25, x24
+             mov x26, x24
+             mov x27, x24
+             mov x28, x24
+             mov x29, x24
+             adr x1, 2f
+             blr x9
+             ldp x29, x30, [sp], #16
+             b 3f
+             2: stp x24, x25, [x0]
+             stp x26, x27, [x0, #16]
+             stp x28, x29, [x0, #32]
+             ret
+             3:" :: "{x0}"(top), "{x2}"(page), "{x3}"(word), "{x4}"(0_u64), "{x9}"(clone)
+             : "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17",
+             "x24", "x25", "x26", "x27", "x28", "x30", "memory", "cc" : "volatile")
+      {% end %}
+      # The kernel clears the word when the thread is gone.
+      deadline = __iyi_monotonic_ns + 20_000_000_000_i64
+      while Pointer(Atomic(UInt64)).new(word).value.get & 0xFFFFFFFF_u64 != 0_u64
+        join_setup("SETUP: registers: the thread did not end\n") if __iyi_monotonic_ns >= deadline
+        IyiThread.spin_pause
+      end
+    end
+  {% end %}
+
   # One thread's block holds a 64 KiB payload only it names, started and
   # joined. The ledger records the payload's object id in a mapping the
   # collector does not scan, so recording it roots nothing. NoInline keeps
@@ -449,6 +507,17 @@
   count = args.size > 0 ? args[0].to_i : 8
   join_setup("SETUP: threads: at least one thread is required\n") if count < 1
   Tally.setup
+
+  # ── 1a. A thread begins with none of its parent's registers ────────────
+  {% if flag?(:linux) %}
+    registers = __iyi_mmap(8192_u64).address
+    started_registers(registers)
+    6.times do |k|
+      fail("registers: a thread began with what its parent had in one") if Pointer(UInt64).new(registers)[k] != 0_u64
+    end
+    __iyi_munmap(registers, 8192_u64)
+    puts "registers: a thread began with none of its parent's"
+  {% end %}
 
   # ── 1c. A joined thread's line is unmapped, checked before any collection ──
   # No collection has run, so no mark helper, sweep or pool monitor exists.

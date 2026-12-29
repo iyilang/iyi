@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **A thread holds nothing its parent had in a register, on Linux.** `clone`
+  gives a new thread its parent's registers, and the thread's first frames kept
+  them as long as it lived: 61 MiB of a text a task had made stayed in a worker
+  that never saw it.
 - **A class method that asks a macro about its class answers for the class,
   whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,

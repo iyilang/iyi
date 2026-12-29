@@ -1,0 +1,27 @@
+module app/notes
+
+import app/noted::{Account, Item, Level, Tag}
+import std/json::{JSON}
+
+def tags : String
+  told = ""
+  {% for variable in Item.instance_vars %}
+    {% if tag = variable.annotation(Tag) %}
+      told += {{ "#{variable.name}=#{tag[0].id} " }}
+    {% end %}
+  {% end %}
+  {% if tag = Level.annotation(Tag) %}
+    told += {{ tag[0] }}
+  {% end %}
+  told
+end
+
+def listed : String
+  told = ""
+  {% for method in Item.methods %}
+    told += {{ "#{method.name} " }}
+  {% end %}
+  told
+end
+
+puts JSON.to_json(Account.new("ada")), tags, listed

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Fixed
+
+- **A module read back from the artifact this compiler wrote is its module.** A
+  macro of another module saw no annotation on its instance variables or its
+  enums, so a type with `derive serializable` wrote a field marked
+  `JSON::Field(ignore: true)` and dropped a `key:`, and it listed methods,
+  constants and subclasses by name instead of as written. A build now compiles
+  the source of a module of the program where it is there, and an artifact alone
+  carries the annotations.
+
 ### Changed
 
 - **`std/mail` refuses a line break or a NUL in an address.** `Mail::Address.new`

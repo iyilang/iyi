@@ -628,6 +628,8 @@ pub class Loader
   property shelf : ArtifactShelf? = nil
   # The artifact each module was read from in place of its source, by loaded name.
   getter artifacts : Hash(String, Artifact) = Hash(String, Artifact).new
+  # The artifacts that are still their modules, whose source is here and compiled, by the source file.
+  getter fresh_artifacts : Hash(String, Artifact) = Hash(String, Artifact).new
   # The imports being loaded, outermost first, by the path each resolved to: a refusal that is no one node's is told under
   # each of them (hosted `while importing "x"`, SemanticVisitor#import_file).
   property import_trail : Array(String)
@@ -1504,7 +1506,18 @@ pub class Loader
       kept = shelf.prefers_source && source_of(path) ? nil : shelf.find(path, ->(name : String) { source_of(name) },
         ->(name : String, file : String) { root_package_name_for(name, file) || "" }, refusals)
       refuse_load(refusals[0], @loading_written) unless refusals.empty?
-      return ImportTarget.new(path, kept, kept, kept) if kept
+      if kept
+        source = source_of(path)
+        # The standard library's are the compiler's own, and their declarations are read.
+        return ImportTarget.new(path, kept, kept, kept) if source.nil? || path.starts_with?("std/")
+        # An artifact's declarations are not all its module's text says (an annotation on a variable, the order of methods),
+        # so the text is compiled where it is here. The artifact is still asked whether this build may read it.
+        unless @fresh_artifacts.has_key?(source)
+          artifact = shelf.read(kept, refusals)
+          refuse_load(refusals[0], @loading_written) if artifact.nil?
+          @fresh_artifacts[source] = artifact
+        end
+      end
     end
     # Inside a package only IYI_PATH is asked: what reaches there from a package is iyi's standard library.
     inside_package = !@package_stack.empty?

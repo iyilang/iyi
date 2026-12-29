@@ -11,6 +11,7 @@ import compiler/artifact/written::{WrittenIndex}
 import compiler/foundation/location::{Location}
 import compiler/semantic/definition_typing::{WITNESS_PREFIX}
 import compiler/semantic/error_sites::{raise_at}
+import compiler/semantic/macro_bindings::{MacroBindings}
 import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
@@ -281,7 +282,15 @@ pub class ModuleCollector
     collect_methods(container, type, type, travels, methods)
     collect_methods(container, type, type.metaclass, travels, methods)
     TypeDecl.new(name: name, kind: type.type_desc, methods: by_name(methods), visibility: visibility, value: type.base_type.to_s,
-      class_vars: class_vars_written_here(type), macros: macros_on(type, true), members: members, annotations: type.flags ? ["@[Flags]"] : [] of String, doc: type.doc || "")
+      class_vars: class_vars_written_here(type), macros: macros_on(type, true), members: members, annotations: enum_annotations(type), doc: type.doc || "")
+  end
+
+  # `@[Flags]`, and in a build's artifact what a macro reads besides, for which the hosted compiler's declarations have no
+  # place.
+  private def enum_annotations(type : EnumType) : Array(String)
+    written = @held ? read_annotations(type) : [] of String
+    written.unshift("@[Flags]") if type.flags
+    written
   end
 
   # The types under *type* a consumer needs to have rather than to call. *path* is the names the type is nested in.
@@ -700,11 +709,18 @@ pub class ModuleCollector
       variable = variables[name]
       resolved = variable.type?
       fields << {name, resolved ? type_name(resolved, type) : "?", (defaults ? defaults[name]? : nil) || ""}
+      hold_annotations(type.as(ModuleType), variable, name) if @held
     end
     if guessed = @program.module_guesses[type.object_id]?
       guessed.each { |name, resolved| fields << {name, type_name(resolved, type), ""} unless variables.has_key?(name) }
     end
     fields
+  end
+
+  # What a macro reads of an instance variable's annotations, which the declarations do not name.
+  private def hold_annotations(type : ModuleType, variable : MetaTypeVar, name : String) : Nil
+    written = MacroBindings.written_annotations(type, variable, name)
+    @held_claims[IyiMod.claim_key(path_in_module(type), name)] = written.map { |one| one.to_s }.join("\n") unless written.empty?
   end
 
   # Hosted declares the variables of the modules a type includes in it before its own.

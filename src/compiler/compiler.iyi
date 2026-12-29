@@ -804,7 +804,8 @@ pub class Compiler
         settle_spawns(typed, root_filename)
         @typed_through = false
         if @config.describes_modules
-          @artifacts = ArtifactWriter.new(typed, ArtifactBuild.new(@config.compiler_version, triple, flags, @loader.module_packages, @loader.artifacts, @config.no_codegen)).prepare
+          current = @loader.artifacts.merge(@loader.fresh_artifacts)
+          @artifacts = ArtifactWriter.new(typed, ArtifactBuild.new(@config.compiler_version, triple, flags, @loader.module_packages, current, @config.no_codegen)).prepare
         end
       end
       task.value

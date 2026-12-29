@@ -48,7 +48,10 @@ pub class Declarations
     end
     exports.functions.each { |signature| add_function(signature, true) }
     exports.carried_functions.each { |signature| add_function(signature, false) }
-    IyiMod.inheritance_order(exports.types).each { |declaration| add_type(declaration, "", declaration.name) }
+    types = IyiMod.inheritance_order(exports.types)
+    # A build's declarations carry every annotation written, and one stands only behind its annotation type.
+    types = types.select { |declaration| declaration.kind == "annotation" } + types.reject { |declaration| declaration.kind == "annotation" } if @whole
+    types.each { |declaration| add_type(declaration, "", declaration.name) }
     if @whole
       # The hooks of what the module takes in run again here. Its class methods stand before them, for a def made again keeps its
       # place among the overloads, and behind them, for the last one written is the one there is.
@@ -204,6 +207,9 @@ pub class Declarations
     declaration.macros.each { |source| source.each_line { |text| line("#{inner}#{text}") } }
     declaration.assoc_types.each { |name| line("#{inner}type #{name}") }
     declaration.fields.each do |field|
+      if @whole && (written = @artifact.held_claims[IyiMod.claim_key(path, field[0])]?)
+        written.split("\n").each { |text| line("#{inner}#{text}") }
+      end
       name = in_lib ? IyiMod.drop_prefix(field[0], "@") : field[0]
       line("#{inner}#{name} : #{field[1]}#{field[2].empty? ? "" : " = #{field[2]}"}")
     end

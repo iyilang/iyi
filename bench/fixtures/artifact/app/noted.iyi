@@ -1,0 +1,40 @@
+module app/noted
+
+import std/json::{JSON, serializable}
+
+# What a macro of another module reads of these: annotations on variables, on a variable's `getter` and on an enum, which
+# the declarations of the hosted compiler leave out, and the order the methods are written in. `Tag` sorts behind the types
+# that wear it.
+pub annotation Tag
+end
+
+@[Tag("enum")]
+pub enum Level
+  Low
+end
+
+pub class Item
+  @[Tag("first")]
+  getter a : Int32 = 1
+
+  def zz : Int32
+    1
+  end
+
+  def aa : Int32
+    2
+  end
+end
+
+pub class Account
+  @[JSON::Field(key: "userName")]
+  getter name : String
+
+  @[JSON::Field(ignore: true)]
+  getter password : String = "hunter2"
+
+  derive serializable
+
+  def initialize(@name : String)
+  end
+end

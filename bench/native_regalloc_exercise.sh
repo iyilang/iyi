@@ -1740,6 +1740,35 @@ else
   cat "$WORK/lone_save.pristine.log"
   fail "lone callee-saved register MIR fixture"
 fi
+# A loop reads eight values on every turn, and a way it seldom takes holds nine more in a loop of its own. The eight are stored ahead
+# of that way and read again behind it, and have registers elsewhere. One the way changes, or a way that is left from its middle, is
+# not set aside so.
+check_set_aside() {
+  local drv=$1 out="$WORK/set_aside.txt" name
+  [ -x "$drv" ] || return 2
+  : >"$out"
+  for name in set_aside set_aside_changed set_aside_leave; do
+    if ! "$drv" mir "$FIX_RA/$name.ir" walk >"$WORK/set_aside.mir" 2>&1; then
+      echo "could not emit the set-aside fixture"
+      return 2
+    fi
+    echo "$name $(sed -n '/^block 1 loop/,/^block 2 /p' "$WORK/set_aside.mir" | grep -c 'slot')" >>"$out"
+  done
+  if [ "$(cat "$out")" != "set_aside 1
+set_aside_changed 1
+set_aside_leave 9" ]; then
+    echo "values set aside on a rare way (function, reads of the frame on every turn):"
+    cat "$out"
+    return 1
+  fi
+  echo "set aside: what a loop reads on every turn has a register there, and lies in the frame on the way it seldom takes"
+}
+if check_set_aside "$DRV" >"$WORK/set_aside.pristine.log" 2>&1; then
+  cat "$WORK/set_aside.pristine.log"
+else
+  cat "$WORK/set_aside.pristine.log"
+  fail "set-aside MIR fixture"
+fi
 
 # R10 copy renaming: a copy whose source dies where the destination is not live merges; the copy whose source is
 # redefined while the destination is still read stays. The fixture prints the merge count and the moves it leaves.
@@ -2520,6 +2549,14 @@ prove_mutation "lone register: a value moved out of a callee-saved register is n
   src/compiler/native/regalloc_linear.iyi check_lone_save \
   '      @saver[v] = @crossing[v] # lone-register-saves' \
   '      @saver[v] = false # lone-register-saves'
+prove_mutation "set aside: nothing is" \
+  src/compiler/native/regalloc_linear.iyi check_set_aside \
+  '  return again if aside.cost < scan.spill_cost && again.spill_cost < scan.spill_cost - aside.cost # aside-gain' \
+  '  # aside-gain'
+prove_mutation "set aside: a value is not read again where the rare way ends" \
+  src/compiler/native/regalloc_linear.iyi check_set_aside \
+  '          behind[b] << access(true, v, slot)' \
+  '          nil'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
   '          conflict[s_k] = true if bit?(live, cand_dst[s_k])' \

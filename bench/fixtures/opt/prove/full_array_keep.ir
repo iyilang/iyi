@@ -1,0 +1,65 @@
+; iyi-ir 1
+source_filename = "full_array_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+declare external void @no_room()
+
+; The sum may wrap: it is the least number then.
+define internal i1 @may_wrap(i32 %size, i32 %capacity) {
+entry:
+  %full = icmp eq i32 %size, %capacity
+  br i1 %full, label %grow, label %room
+grow:
+  %more = add i32 %size, 1
+  %enough = icmp sle i32 %more, %capacity
+  ret i1 %enough
+room:
+  ret i1 false
+}
+
+; Whether it wrapped is asked behind the compare.
+define internal i1 @asked_later(i32 %size, i32 %capacity) {
+entry:
+  %full = icmp eq i32 %size, %capacity
+  br i1 %full, label %grow, label %room
+grow:
+  %pair = intrinsic llvm.sadd.with.overflow.i32(i32 %size, i32 1)
+  %more = extractvalue { i32, i1 } %pair, 0
+  %enough = icmp sle i32 %more, %capacity
+  %over = extractvalue { i32, i1 } %pair, 1
+  br i1 %over, label %bad, label %fine
+fine:
+  ret i1 %enough
+bad:
+  ret i1 %enough
+room:
+  ret i1 false
+}
+
+; Fewer than what is above the other, more than what is below it, and an order without signs say nothing.
+define internal i1 @other_way(i64 %a, i64 %b) {
+entry:
+  %c = icmp sgt i64 %a, %b
+  br i1 %c, label %over, label %under
+over:
+  %less = sub nsw i64 %a, 1
+  %at = icmp eq i64 %less, %b
+  ret i1 %at
+under:
+  %more = add nsw i64 %a, 1
+  %still = icmp sle i64 %more, %b
+  ret i1 %still
+}
+
+define internal i1 @no_signs(i64 %a, i64 %b) {
+entry:
+  %c = icmp uge i64 %a, %b
+  br i1 %c, label %least, label %out
+least:
+  %more = add nsw i64 %a, 1
+  %above = icmp sgt i64 %more, %b
+  ret i1 %above
+out:
+  ret i1 false
+}

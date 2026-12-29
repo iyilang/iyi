@@ -128,6 +128,23 @@ pub def reached(goal : Int32) : Int32
   steps
 end
 
+# Reference tells `hash` above Kin, and no value is a Reference.
+pub abstract class Kin
+  def hash : UInt64
+    {{ @type.name.size }}.to_u64
+  end
+end
+
+pub class Aunt < Kin
+end
+
+pub class Nephew < Kin
+end
+
+pub def hashed : UInt64
+  [Aunt.new, Nephew.new].sum(&.hash)
+end
+
 pub def rung(word : String) : String
   puts word
   word

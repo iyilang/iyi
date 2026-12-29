@@ -28,7 +28,7 @@ import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType, VirtualReach}
 import compiler/semantic/top_level::{normalize_path, private_path_macro_error?}
-import compiler/semantic/top_level::{DeclarationOrder}
+import compiler/semantic/top_level::{DeclarationOrder, abstract_root_type?}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
@@ -17093,7 +17093,8 @@ pub class MainVisitor < TypeNodeHost
     return false if writer.nil? || @program.unit_around(writer).nil?
     declared_arm_levels(writer, written.name, ArmWalk::Parents).any? do |level|
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
-      next false if declaring.object_id == writer.object_id || !declaring.is_a?(ModuleType)
+      # No value has a root class for its type, so no call goes through one.
+      next false if declaring.object_id == writer.object_id || !declaring.is_a?(ModuleType) || abstract_root_type?(@program, declaring)
       told = MethodLookup.own_defs(declaring.as(ModuleType), written.name)
       !told.nil? && told.any? { |above| !above.macro_def && takes_same?(above, written) }
     end

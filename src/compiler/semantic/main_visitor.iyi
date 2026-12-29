@@ -6007,7 +6007,7 @@ pub class MainVisitor < TypeNodeHost
   # The union a hinted read of a mutably closured variable takes, its flow type joined to it; nil when not hinted.
   def closured_read(node : Var, flow : Type?, cleanup : Bool) : Type?
     hints = ClosuredHints.active
-    return nil if hints.empty?
+    return nil if hints.empty? || !hints.named?(node.name)
     if key = ClosuredHints.key(node, node.name)
       # A read inside a `defer` cleanup's proc is hinted by its own key, the scope's inline copy of the cleanup by the
       # plain one (ClosuredHints.cleanup_key).
@@ -6020,7 +6020,7 @@ pub class MainVisitor < TypeNodeHost
   # A hinted assignment's value joins the variable's union; the union its entry takes when hosted binds that entry.
   def closured_assign(target : Var, value : Type) : Type?
     hints = ClosuredHints.active
-    return nil if hints.empty? || value.is_a?(NoReturnType)
+    return nil if hints.empty? || value.is_a?(NoReturnType) || !hints.named?(target.name)
     if key = ClosuredHints.key(target, target.name)
       return hints.assign_type(key, value, @program, typing_def, param_type?(target.name))
     end
@@ -20509,7 +20509,7 @@ class ClosuredHintScan < Visitor
       return false
     end
     @lists << node if node.is_a?(Expressions)
-    if node.is_a?(Var)
+    if node.is_a?(Var) && @hints.named?(node.as(Var).name)
       name = node.as(Var).name
       if key = ClosuredHints.key(node, name)
         @found = true if @hints.reads.has_key?(key) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, false)) || @hints.reads.has_key?(ClosuredHints.cleanup_key(key, true)) || @hints.assigns.has_key?(key) || @hints.pointers.has_key?(key)

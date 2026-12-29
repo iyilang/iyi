@@ -757,6 +757,54 @@ def slow_answer_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
   puts "F40 slow answer: whole requests answered after 1500 ms with a 600 ms request timeout, a partial one reset: PASS"
 end
 
+# Two answers nobody reads fill both of max_requests. The write timeout resets
+# them, so another connection's request is served.
+def unread_answer_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F41 unread answer"
+  settings = Http3Settings.new
+  settings.max_requests = 2
+  settings.write_timeout_ms = 700
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic_settings)
+  raise server.message if server.is_a?(SocketError)
+  tls = client_tls.dup
+  tls.alpn = ["h3"]
+  big = "x" * 1048576
+  waited = 0_i64
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 2) { |request| Response.new(200, request.path == "/big" ? big : "ok") }
+      0
+    end
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", tls, quic_settings) do |transport|
+      session = raw_setup(transport)
+      first = raw_get(transport, session, "/big")
+      second = raw_get(transport, session, "/big")
+      deadline = now_ms + 3000_i64
+      while server.stats.in_flight != 2_i64 && now_ms < deadline
+        sleep(2)
+      end
+      check(server.stats.in_flight == 2_i64, "F41: the unread answers did not fill max_requests")
+      started = now_ms
+      connected = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic_settings) do |client|
+        answer = client.get("/small")
+        while !(answer.is_a?(Response) && answer.status == 200) && now_ms - started < 4000_i64
+          sleep(50)
+          answer = client.get("/small")
+        end
+        waited = now_ms - started
+        check(answer.is_a?(Response) && answer.body == "ok", "F41: another connection was still refused after #{waited} ms: #{answer}")
+        nil
+      end
+      check(connected.is_a?(QuicCloseInfo), "F41: the second client did not connect: #{connected}")
+      check(first.stream.reset_code == Http3Error::REQUEST_CANCELLED && second.stream.reset_code == Http3Error::REQUEST_CANCELLED, "F41: the unread answers were not reset with H3_REQUEST_CANCELLED")
+      check(server.stats.in_flight == 0_i64, "F41: the unread answers still hold their slots")
+      nil
+    end
+    0
+  end
+  puts "F41 unread answer: both unread answers reset and another connection served within the write timeout: PASS"
+end
+
 def run(directory : String, which : String) : Nil
   client_tls = TlsConfig.new
   client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -774,11 +822,12 @@ def run(directory : String, which : String) : Nil
   response_validation_case(server_tls, client_tls, directory + "/leaf.pem") if which.empty? || which == "response-validation"
   raw_length_case(server_tls, client_tls, directory + "/leaf.pem") if which.empty? || which == "raw-length"
   slow_answer_case(server_tls, client_tls) if which.empty? || which == "slow-answer"
+  unread_answer_case(server_tls, client_tls) if which.empty? || which == "unread-answer"
 end
 
 # A directory without the test PKI is a bare run: the stale gate RG2a hands every program one empty directory and expects what no argument prints.
 if Program.args.empty? || !File.exists?(Program.args[0] + "/ca.pem")
-  puts "SKIP: no test PKI directory was given, so these sections did not run: F3 admission, F15 within limit, F15 past limit, F27 oversized String, F35 buffered cap, F28 early stop, F16 unread FIN retirement, F11 source close, F23 response fields, F24 response status, F25 content lengths, F25 streamed lengths, F36 raw 205, F40 slow answer"
+  puts "SKIP: no test PKI directory was given, so these sections did not run: F3 admission, F15 within limit, F15 past limit, F27 oversized String, F35 buffered cap, F28 early stop, F16 unread FIN retirement, F11 source close, F23 response fields, F24 response status, F25 content lengths, F25 streamed lengths, F36 raw 205, F40 slow answer, F41 unread answer"
 else
   which = Program.args.size > 1 ? Program.args[1] : ""
   run(Program.args[0], which)

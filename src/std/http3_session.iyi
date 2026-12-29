@@ -108,6 +108,12 @@ pub class Http3Settings
   # all arrived is not reset, whether or not the handler has read them. Not
   # read by `Http3Session`.
   property request_timeout_ms : Int32
+  # Longest a server waits, in milliseconds, for an answer's write to take any
+  # more bytes because the client does not read them (default `60000`, as
+  # `Server.serve`'s `timeout_ms` bounds a write). The stream is then reset
+  # with `H3_REQUEST_CANCELLED` and its request slot freed. Zero or negative
+  # values disable it. Not read by `Http3Session`.
+  property write_timeout_ms : Int32
   # Maximum concurrent requests across sessions sharing the same `Http3Stats`;
   # `Http3Server` shares this count across its connections (default `1024`).
   property max_requests : Int32
@@ -131,6 +137,7 @@ pub class Http3Settings
     @stream_bodies = false
     @header_timeout_ms = 60000
     @request_timeout_ms = 300000
+    @write_timeout_ms = 60000
     @max_requests = 1024
     @drain_ms = 5000
     @response_timeout_ms = 0

@@ -618,6 +618,13 @@ end
 pub class QuicStream
   # QUIC stream identifier on the owning connection.
   getter id : UInt64
+  # Longest `write` waits, in milliseconds, without the send buffer taking more
+  # bytes before it fails, as a socket's write timeout does; `nil`, the
+  # default, waits as long as the connection lasts. The buffer empties only as
+  # the peer receives and acknowledges, so a peer that stops reading reaches it.
+  property write_timeout_ms : Int32? = nil
+  # Whether a `write` has failed because `write_timeout_ms` passed.
+  getter? write_timed_out : Bool = false
 
   # Creates a stream handle for stream *id* on *connection*.
   #
@@ -722,6 +729,8 @@ pub class QuicStream
     generation = @interrupt
     bell = @connection.core.stream_bell(@id)
     offset = 0
+    limit = @write_timeout_ms
+    progressed = limit ? QuicNetwork.now : 0_i64
     while offset < bytes.size
       error = @connection.stream_failure
       return error if error
@@ -737,8 +746,18 @@ pub class QuicStream
       if count > 0
         @connection.note_stream_write(@id)
         offset = offset + count
+        progressed = QuicNetwork.now if limit
       else
-        waited = bell.wait
+        left = nil.as(Int32?)
+        if limit
+          remaining = limit.to_i64 - (QuicNetwork.now - progressed) // 1000000_i64
+          if remaining <= 0_i64
+            @write_timed_out = true
+            return QuicError.new("stream write timed out")
+          end
+          left = remaining.to_i32
+        end
+        waited = bell.wait(left)
         return waited if waited.is_a?(Cancelled)
       end
     end

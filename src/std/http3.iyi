@@ -50,8 +50,9 @@
 #   oversized initial request head; the client returns `Http3Error` for an
 #   oversized response head. On the server, `header_timeout_ms` (60000) bounds
 #   head arrival and `request_timeout_ms` (300000, disabled if `<= 0`) bounds
-#   total request arrival, not the time the answer takes. Once the client
-#   writes the request head,
+#   total request arrival, not the time the answer takes. `write_timeout_ms`
+#   (60000, disabled if `<= 0`) bounds how long an answer waits on a client
+#   that does not read it. Once the client writes the request head,
 #   `response_timeout_ms` (0, disabled if `<= 0`) bounds the wait for a final
 #   response head.
 # * Bodies: with `stream_bodies` `false`, request bodies buffer up to `max_body`
@@ -444,6 +445,7 @@ class H3Connection
   # One request: its head, its body read whole, then the handler in a task of
   # its own. A handler that panics resets only this stream.
   private def serve_request(stream : QuicStream, handler : Proc(Request, Response)) : Nil
+    stream.write_timeout_ms = @settings.write_timeout_ms if @settings.write_timeout_ms > 0
     message = @session.peer_bidi(stream.id)
     if message.is_a?(Http3Error)
       if message.connection
@@ -1017,15 +1019,22 @@ class H3Exchange
       count = 16384 if count > 16384
       header = @stream.write(Http3Frames.header(Http3Frames::DATA, count.to_u64))
       return header if header.is_a?(Cancelled)
-      return SocketError.layered("write an HTTP/3 answer", header.message) if header.is_a?(QuicError)
+      return write_failed(header) if header.is_a?(QuicError)
       payload = Bytes.new(count) { |i| text.byte_at(offset + i) }
       sent = @stream.write(payload)
       return sent if sent.is_a?(Cancelled)
-      return SocketError.layered("write an HTTP/3 answer", sent.message) if sent.is_a?(QuicError)
+      return write_failed(sent) if sent.is_a?(QuicError)
       @body_sent = @body_sent + count.to_i64
       offset = offset + count
     end
     text.bytesize
+  end
+
+  # A write the client did not read in time resets the stream at once, so a
+  # writer that goes on cannot wait out the timeout again.
+  private def write_failed(error : QuicError) : SocketError
+    reset(Http3Error::REQUEST_CANCELLED) if @stream.write_timed_out?
+    SocketError.layered("write an HTTP/3 answer", error.message)
   end
 
   def finish : QuicError?

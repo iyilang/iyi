@@ -276,15 +276,10 @@ pub class MacroRunner
     end
     candidates.each do |candidate|
       absolute = File.expand_path(candidate, @current_dir)
+      BuildInputs.observe(absolute, true)
       return absolute if File.file?(absolute)
     end
     nil
-  end
-
-  # Which source files a directory holds (see MacroRunCache): what the building child records for each directory of a
-  # file it loaded.
-  def self.directory_digest(dir : String) : String
-    MacroRunCache.directory_digest(dir)
   end
 
   # ---- what a failed run says (hosted interpret_run) ----
@@ -453,17 +448,25 @@ pub class MacroRunner
     declared = ran.is_a?(MacroRunResult) && ran.success? ? ran.inputs : nil
     built = @built[file]?
     sources = built ? File.read?("#{built.chomp(MacroRunCache.suffix)}.requires") : nil
-    return BuildInputs.cannot unless declared && sources.is_a?(String)
-    declared.each { |path| BuildInputs.observe(path) }
-    BuildInputs.ran_program
-    sources.lines.each do |line|
-      parts = line.split(' ')
-      case parts[0]
-      when "file"   then BuildInputs.observe(MacroRunCache.tail(parts, 3))
-      when "absent" then BuildInputs.observe(MacroRunCache.tail(parts, 1))
-      when "dir"    then BuildInputs.listed(MacroRunCache.tail(parts, 2))
+    # What it was built from is held whether or not it says what it read: a program that runs it was built around it.
+    if sources.is_a?(String)
+      sources.lines.each do |line|
+        BuildInputs.ran_unheld if line == BuildInputs::UNHELD
+        seen = BuildInputs.seen_line(line)
+        next if seen.nil?
+        kind, name, _ = seen
+        if kind == "f"
+          BuildInputs.observe(name)
+        elsif kind == "d"
+          BuildInputs.listed(name)
+        else
+          BuildInputs.asked_variable(name)
+        end
       end
     end
+    return BuildInputs.ran_unheld unless declared && sources.is_a?(String)
+    declared.each { |path| BuildInputs.observe(path) }
+    BuildInputs.ran_program
     nil
   end
 
@@ -606,20 +609,6 @@ module MacroRunCache
     fnv(text).to_s(16).rjust(16, '0')
   end
 
-  # Which source files a directory holds, whatever their order: a file added or taken away changes it (a glob
-  # `require` would load it), and the executables and logs a build leaves beside its sources do not.
-  def self.directory_digest(dir : String) : String
-    total = 0_u64
-    if File.directory?(dir)
-      Dir.each_child(dir) do |name|
-        if name.ends_with?(".iyi") || name.ends_with?(".cr")
-          total = total ^ fnv(name)
-        end
-      end
-    end
-    total.to_s(16).rjust(16, '0')
-  end
-
   def self.identity_of(path : String) : String
     if info = File.info?(path)
       return "#{info.size} #{info.modification_time} #{path}"
@@ -731,8 +720,9 @@ module MacroRunCache
     nil
   end
 
-  # Whether the record of a kept executable still holds: it was made from this basis, and every file it names reads
-  # as it did when it was built.
+  # Whether the record of a kept executable still holds: it was made from this basis, and everything its build read or
+  # looked for is as it was (BuildInputs#seen: a file by its bytes, one that was not there, a directory's entries, a
+  # variable).
   def self.record_holds?(record : String, basis : String) : Bool
     text = File.read?(record)
     return false unless text.is_a?(String)
@@ -742,40 +732,8 @@ module MacroRunCache
     lines = body[marker.bytesize, body.bytesize - marker.bytesize].lines
     return false if lines.empty?
     lines.each do |line|
-      next if line.empty?
-      return false unless MacroRunCache.line_holds?(line)
+      return false unless BuildInputs.holds?(line)
     end
     true
-  end
-
-  # `file SIZE MTIME PATH` or `dir DIGEST PATH`; the path is the rest of the line, spaces and all.
-  def self.line_holds?(line : String) : Bool
-    parts = line.split(' ')
-    # A file a search of the path looked for before it found the one the build loaded: it must still be absent.
-    if parts[0] == "absent"
-      return parts.size >= 2 && !File.exists?(MacroRunCache.tail(parts, 1))
-    end
-    return false if parts.size < 3
-    if parts[0] == "file"
-      return false if parts.size < 4
-      info = File.info?(MacroRunCache.tail(parts, 3))
-      return false unless info
-      return info.size.to_s == parts[1] && info.modification_time.to_s == parts[2]
-    end
-    if parts[0] == "dir"
-      return MacroRunCache.directory_digest(MacroRunCache.tail(parts, 2)) == parts[1]
-    end
-    false
-  end
-
-  # *parts* from *from* on, put back together with the spaces they were split at.
-  def self.tail(parts : Array(String), from : Int32) : String
-    text = parts[from]
-    i = from + 1
-    while i < parts.size
-      text = text + " " + parts[i]
-      i = i + 1
-    end
-    text
   end
 end

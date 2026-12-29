@@ -145,7 +145,7 @@ pub class CommandExecutor
     if cache_root.nil? || opts.stdin_filename || opts.emit_iyimod || Program.env("IYI_DISABLE_BUILD_RECORD") == "1"
       return compile(opts, "check", config_path)
     end
-    inputs = BuildInputs.new(opts.filenames[0], cache_root, true)
+    inputs = BuildInputs.new(opts.filenames[0], cache_root, opts.filenames, true)
     StageClock.watch(opts.stats, opts.progress)
     StageClock.start("Up-to-date check")
     stale = opts.force ? "--force" : inputs.stale_reason
@@ -315,7 +315,7 @@ pub class CommandExecutor
     if refusal = ModCache.shut
       return fail(refusal)
     end
-    inputs = BuildInputs.new(output, cache_root)
+    inputs = BuildInputs.new(output, cache_root, opts.filenames)
     # "a+", not "a": Windows locks no handle that can neither read nor write the file's data.
     lock = File.open?(inputs.lock_path, "a+")
     if lock.is_a?(Std::File::IOError)
@@ -371,7 +371,7 @@ pub class CommandExecutor
 
   # The build of a test whose pass may be kept: beside the program, what it read and what a run of it can be told.
   private def self.build_test(opts : CompilerOptions, output : String, config_path : String?, path : String) : Int32
-    inputs = BuildInputs.new(output, File.dirname(path))
+    inputs = BuildInputs.new(output, File.dirname(path), opts.filenames)
     BuildInputs.current = inputs
     RunEffects.ask
     result = compile(opts, output, config_path)
@@ -478,7 +478,7 @@ pub class CommandExecutor
     asked.pop if asked.last? == "--"
     place = SHA256.hexdigest(([Dir.current] + asked).map { |part| BuildInputs.field(part) }.join)[0, 16]
     kept = File.join(root, "#{RAN}#{place}-#{name}")
-    inputs = BuildInputs.new(kept, root, false, asked)
+    inputs = BuildInputs.new(kept, root, opts.filenames, false, asked)
     lock = File.open?(inputs.lock_path, "a+")
     return nil if lock.is_a?(Std::File::IOError)
     handle = lock.as(Std::File::FileIO)

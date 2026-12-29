@@ -7649,8 +7649,9 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
       -- macro_run_mutation macro_run_dep/app/dep_two_env || status=1
     # A cached program is answered only while the files a search of the path looked at first are still absent, and only for
     # the directories the path names (not its spelling).
-    prove_mutation "a cached run program is kept after an earlier file appears on the search path" "$REPO/src/compiler/macros/runner.iyi" \
-      '      return parts.size >= 2 && !File.exists?(MacroRunCache.tail(parts, 1))' '      return true' \
+    prove_mutation "a cached run program is kept after an earlier file appears on the search path" "$REPO/src/compiler/command/build_inputs.iyi" \
+      '    (kind == "d" ? directory_stamp(name) : file_stamp(name)) == stamp' \
+      '    stamp == "absent" || (kind == "d" ? directory_stamp(name) : file_stamp(name)) == stamp' \
       -- macro_run_cache_mutation || status=1
     if [ "$HOST_OS" = windows ]; then
       host_limited "selfhost_pipeline: the cache key's spelling proof needs the relative search path entries hosted's build cannot take on Windows"

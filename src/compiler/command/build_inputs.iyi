@@ -188,6 +188,9 @@ pub class BuildInputs
   DISPLAY_ONLY = ["-s", "--stats", "-p", "--progress", "-t", "--time", "--verbose", "--no-color", "--error-trace", "--force"]
   # The options that take no value. One that is missing here costs a build that was not needed, no more.
   VALUELESS = ["--release", "-d", "--debug", "--no-debug", "--static", "--single-module", "--error-on-warnings"]
+  # The line of `seen` that never holds: a macro ran a program that said nothing of what it read, and what that printed is
+  # in the program built.
+  UNHELD = "unheld"
 
   @@current : BuildInputs? = nil
   @compiler : String?
@@ -204,13 +207,20 @@ pub class BuildInputs
   @asked : Set(String) = Set(String).new
   @cacheable : Bool
   @arguments : String
+  # The files the command line stands for, which the words of it do not say: `.` is `src/main.iyi` from when that is there.
+  @sources : String
   @record : String
+  # Whether each variable a macro reads is held by its name, not the session's alone: where no digest of the environment
+  # stands beside the lines (`seen`).
+  property every_variable : Bool = false
+  @unheld : Bool = false
   # How many files and directories the last check compared, and how many of them have other comments and no other change.
   getter checked : Int32 = 0
   getter recommented : Int32 = 0
 
-  # *verdict*: what is recorded is that the program *output* names passed, not a file. *arguments*: the command line.
-  def initialize(output : String, cache_root : String, @verdict : Bool = false, arguments : Array(String) = Program.args)
+  # *sources*: the files compiled. *verdict*: what is recorded is that the program *output* names passed, not a file.
+  # *arguments*: the command line.
+  def initialize(output : String, cache_root : String, sources : Array(String), @verdict : Bool = false, arguments : Array(String) = Program.args)
     @files = Hash(String, String).new
     @directories = Hash(String, String).new
     @output = BuildInputs.path(output)
@@ -218,6 +228,7 @@ pub class BuildInputs
     @compiler = BuildInputs.compiler
     @cacheable = !@compiler.nil?
     @arguments = BuildInputs.settled(arguments).map { |arg| BuildInputs.hex(arg) }.join(" ")
+    @sources = sources.map { |name| BuildInputs.hex(name) }.join(" ")
     @record = File.join(cache_root, "#{@verdict ? CHECKED : RECORD}#{SHA256.hexdigest(File.expand_path(output))}")
   end
 
@@ -404,7 +415,7 @@ pub class BuildInputs
   # A macro read the variable *name*.
   def self.asked_variable(name : String) : Nil
     if inputs = @@current
-      inputs.ask_variable(name) if SESSION.includes?(name)
+      inputs.ask_variable(name) if inputs.every_variable || SESSION.includes?(name)
     end
   end
 
@@ -423,6 +434,18 @@ pub class BuildInputs
   end
 
   def disable : Nil
+    @cacheable = false
+  end
+
+  # A macro ran a program that said nothing of what it read (`UNHELD`).
+  def self.ran_unheld : Nil
+    if inputs = @@current
+      inputs.unheld
+    end
+  end
+
+  def unheld : Nil
+    @unheld = true
     @cacheable = false
   end
 
@@ -488,11 +511,12 @@ pub class BuildInputs
     value ? "=#{value}" : "unset"
   end
 
-  # The lines a record begins with: the compiler, the working directory, the command line and the environment.
-  HEAD = 4
+  # The lines a record begins with: the compiler, the working directory, the command line, the environment and the files
+  # the command line stands for.
+  HEAD = 5
 
   private def head : Array(String)
-    [SHA256.hexdigest(@compiler || ""), "w #{BuildInputs.hex(Dir.current)}", "a #{@arguments}", "e #{BuildInputs.environment(SESSION)}"]
+    [SHA256.hexdigest(@compiler || ""), "w #{BuildInputs.hex(Dir.current)}", "a #{@arguments}", "e #{BuildInputs.environment(SESSION)}", "s #{@sources}"]
   end
 
   # The arguments a program is made of: without the ones that say how the build is told, or that it is made at all. After an
@@ -625,7 +649,39 @@ pub class BuildInputs
       end
     else
       @cacheable = false
+      # No stamp stands for it: a line of `seen` with none never holds.
+      @files[path] = ""
     end
+  end
+
+  # What was read and looked for and the variables asked for, a line each as in a record, for what is kept outside one: the
+  # program a macro runs (macros/runner.iyi). `holds?` asks whether a line still stands.
+  def seen : String
+    text = String::Builder.new
+    @files.each { |path, stamp| text << "f #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n" unless @written.includes?(path) }
+    @directories.each { |path, stamp| text << "d #{BuildInputs.hex(path)} #{BuildInputs.hex(stamp)}\n" }
+    @asked.each { |name| text << "v #{BuildInputs.hex(name)} #{BuildInputs.hex(BuildInputs.variable_stamp(name))}\n" }
+    text << UNHELD << '\n' if @unheld
+    text.to_s
+  end
+
+  # The kind, the name and the stamp of a line of `seen`, or nil when it is none.
+  def self.seen_line(line : String) : {String, String, String}?
+    parts = line.split(' ')
+    return nil unless parts.size == 3 && (parts[0] == "f" || parts[0] == "d" || parts[0] == "v")
+    name = unhex(parts[1])
+    stamp = unhex(parts[2])
+    return nil if name.nil? || stamp.nil?
+    {parts[0], name, stamp}
+  end
+
+  # Whether a line of `seen` still stands.
+  def self.holds?(line : String) : Bool
+    seen = seen_line(line)
+    return false if seen.nil?
+    kind, name, stamp = seen
+    return variable_stamp(name) == stamp if kind == "v"
+    (kind == "d" ? directory_stamp(name) : file_stamp(name)) == stamp
   end
 
   def self.observed_bytes(name : String, content : String) : Nil
@@ -690,6 +746,7 @@ pub class BuildInputs
     return "the working directory is not the one it was built in" unless lines[1] == now[1]
     return "the command line is `#{BuildInputs.command_line(now[2])}`, and was `#{BuildInputs.command_line(lines[2])}`" unless lines[2] == now[2]
     return "the environment is not the one it was built in" unless lines[3] == now[3]
+    return "the source is `#{BuildInputs.command_line(now[4])}`, and was `#{BuildInputs.command_line(lines[4])}`" unless lines[4] == now[4]
     output_seen = false
     lines[HEAD, lines.size - HEAD - 1].each_with_index do |line, at|
       # A source's code, which the line before it read when it had to.

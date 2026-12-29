@@ -11,6 +11,15 @@
 - **A release's `NOTICE.md` names what the package ships.** It is headed iyi;
   the list of libraries the compiler written in Crystal links, and what only the
   benches and specs hold, are in the repository's `NOTICE.repository.md`.
+- **A change that no file the build had read shows is built, in the self-hosted
+  compiler.** `iyi run .` and `iyi build .` after `src/main.iyi` appeared beside
+  a `main.iyi` served the program of `main.iyi`, up to date. The program a macro
+  `run`s was kept by the size and whole second of its files, and not by what its
+  own macros read (`read_file`, `env`) or looked for and did not find: it is
+  kept by their bytes and all of that, and not at all where it was built around
+  a program that did not say what it read. And a directory `replace` names,
+  given a `std/` module that hides the standard one from that package, was not
+  noticed.
 - **A class method that asks a macro about its class answers for the class,
   whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,

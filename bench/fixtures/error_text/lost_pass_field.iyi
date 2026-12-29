@@ -1,0 +1,34 @@
+# The values a generic class gives its variables are typed once for each of its instances, here where the first pass over
+# `go` makes a Cell(Int32), and the last a Dish, which is one.
+def half(& : -> Float64) : Float64
+  given = yield
+  given / 2
+end
+
+class Cell(T)
+  @half : Float64 = half { 3 }
+
+  def half : Float64
+    @half
+  end
+end
+
+class Dish < Cell(Int32)
+end
+
+def outer(x : T) : Nil forall T
+  {% if T.union? %}
+    puts Dish.new.half
+  {% else %}
+    puts Cell(Int32).new.half
+  {% end %}
+end
+
+def go : Nil
+  x : Int32 | String = 1
+  y = x
+  x = "s"
+  outer(y)
+end
+
+go

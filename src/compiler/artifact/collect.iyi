@@ -480,14 +480,14 @@ pub class ModuleCollector
       name = IyiMod.drop_prefix(owner, "::")
       raise_at item, "`#{item.name}` takes a `self`, a macro in it asks for `@type`, and a call through a class above gives `#{name}` one of its own: there `self` is that class, and an artifact would read it as `#{name}`. Write that class's name for `self`, or build without `--emit-iyimod`"
     end
-    if @program.copy_told_above?(item) && (written = @program.written_owner(item))
-      name = IyiMod.drop_prefix(owner, "::")
-      raise_at item, "`#{item.name}` asks a macro for `@type` and is told in a class above `#{written.name}` too: a call through that class runs it as `#{written.name}`'s, and an artifact would run it as `#{name}`'s. Write `#{item.name}` in `#{name}` too, or build without `--emit-iyimod`"
-    end
     finder = HandOnFinder.new
     item.body.accept(finder)
     if finder.found || item.calls_super? || item.calls_previous_def?
       raise_at item, "`#{item.name}` calls the def above it and asks a macro for `@type`, and a call through a class above it reaches it for `#{IyiMod.drop_prefix(owner, "::")}`: an artifact cannot hold that. Write `#{item.name}` in that class too, or build without `--emit-iyimod`"
+    end
+    if @program.copy_told_above?(item) && (written = @program.written_owner(item))
+      name = IyiMod.drop_prefix(owner, "::")
+      raise_at item, "`#{item.name}` asks a macro for `@type` and is told in a class above `#{written.name}` too: a call through that class runs it as `#{written.name}`'s, and an artifact would run it as `#{name}`'s. Write `#{item.name}` in `#{name}` too, or build without `--emit-iyimod`"
     end
   end
 

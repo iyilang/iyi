@@ -82,8 +82,8 @@ end
 
 ## Traits
 
-A trait names what a type can do; `impl` says a type does it. There is no
-`include` and no reopening a class.
+A trait names what a type can do; `impl` says a type does it. A trait is never
+`include`d, and a class of another module cannot be reopened.
 
 ```iyi
 pub trait Greet

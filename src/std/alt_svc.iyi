@@ -332,15 +332,29 @@ class AltSvcParser
     nil
   end
 
+  # Empty list elements and the whitespace around them, which a recipient
+  # ignores (RFC 9110 section 5.6.1). Returns whether a comma was read.
+  private def separators : ::Bool
+    comma = false
+    while @at < @text.bytesize && @text.byte_at(@at) == 44_u8
+      comma = true
+      @at = @at + 1
+      space
+    end
+    comma
+  end
+
   def parse : AltSvcHeader | AltSvcError
     space
+    # `clear` is the whole field or nothing: it is not a list element.
+    led = separators
     return AltSvcError.new("empty Alt-Svc") if @at >= @text.bytesize
     entries = [] of AltSvcEntry
     loop do
       encoded = token
       return AltSvcError.new("expected protocol identifier") if encoded.empty?
       space
-      if encoded == "clear" && @at == @text.bytesize && entries.empty?
+      if encoded == "clear" && @at == @text.bytesize && entries.empty? && !led
         return AltSvcHeader.new(true, entries)
       end
       return AltSvcError.new("expected protocol equals authority") if @at >= @text.bytesize || @text.byte_at(@at) != 61_u8
@@ -375,10 +389,8 @@ class AltSvcParser
       end
       entries << AltSvcEntry.new(protocol, address[0], address[1], age, persist)
       return AltSvcHeader.new(false, entries) if @at == @text.bytesize
-      return AltSvcError.new("expected comma") unless @text.byte_at(@at) == 44_u8
-      @at = @at + 1
-      space
-      return AltSvcError.new("expected alternative after comma") if @at == @text.bytesize
+      return AltSvcError.new("expected comma") unless separators
+      return AltSvcHeader.new(false, entries) if @at == @text.bytesize
     end
   end
 end
@@ -391,8 +403,9 @@ pub struct AltSvc
   # with the parsed `AltSvcEntry` list in order. Missing `ma` defaults to
   # `86400` seconds and overflowing values clamp to `Int64::MAX`; `persist`
   # is `true` only when `persist=1` or `persist="1"`; unknown parameters are
-  # checked for syntax and ignored. Returns `AltSvcError` on empty or
-  # malformed input, including `"clear"` combined with other alternatives.
+  # checked for syntax and ignored. Empty list elements are ignored. Returns
+  # `AltSvcError` on empty or malformed input, including `"clear"` combined
+  # with other alternatives.
   #
   # ```iyi
   # import std/alt_svc::{AltSvc, AltSvcError, AltSvcHeader}

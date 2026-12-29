@@ -15,9 +15,9 @@ seen from four sides: a module is compiled against its dependencies'
 | **Agentic experience** | `iyi mod context` hands an edit the exact surface of every import at **52–59%** of the sources' size, and a model writing against it spent **31–43% fewer prompt tokens** (`bench/context_pack.py`, AI_FIRST.md §5) |
 | **Portability** | one compiler writes programs for Linux on x86-64 and arm64, with glibc or musl, for macOS on arm64, for Windows on x86-64, and for WebAssembly, under WASI or in a browser |
 | **Performance** | native code the compiler writes itself for x86-64 and arm64, with no LLVM and no C compiler installed, and a front end that answers `hello` in **0.034 s**. What run time costs or gains against 0.22.0 is measured in [the 0.23.0 guide](doc/migrating-0.23.0.md#what-gets-better) |
-| **Efficiency** | that `hello`, built with `--release` on Linux x86-64, is a **236 KB** static binary that loads no library |
+| **Efficiency** | that `hello` is a **36 KB** binary that starts in **1.6 ms**; the same program with Crystal's library is 1,553 KB and 3.2 ms |
 
-<sup>Build times: AMD Ryzen AI 9 465 under WSL2. Every number names the
+<sup>Build times: AMD Ryzen AI 9 465 under WSL2; size and start-up: macOS arm64. Every number names the
 command that prints it ([BENCHMARKS.md](BENCHMARKS.md)), and `python3 bench/doc_numbers.py` fails when one drifts.</sup>
 
 ## Install

@@ -620,6 +620,7 @@ src/std/html5_entities.iyi 11
 src/std/http.iyi 534
 src/std/http3.iyi 112
 src/std/http_proxy.iyi 7
+src/std/icmp.iyi@linux 22
 src/std/idna.iyi 56
 src/std/indexable.iyi 58
 src/std/ini.iyi 14

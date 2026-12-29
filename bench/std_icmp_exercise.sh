@@ -5,9 +5,11 @@
 #
 # Runs bench/std_icmp_exercise.iyi plain and --release against this
 # machine's loopback; as root on Linux, runs it again in network namespaces
-# whose loopback ignores pings, for the timeout and the cancelled wait, over
-# the raw and the datagram socket; type-checks the other platforms' arms;
-# and proves on broken copies of the module that the checks can fail.
+# whose loopback ignores pings, for the timeout and the cancelled wait, and
+# then with the pings answered from here - late, all together, and some
+# wrongly - each over the raw and the datagram socket; type-checks the
+# other platforms' arms; and proves on broken copies of the module that
+# the checks can fail.
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -71,28 +73,107 @@ done
 [ -n "$V6" ] || echo "  SKIPPED: IPv6, which this machine's loopback does not have"
 
 echo
-echo "== a host that does not answer"
-cat > "$WORK/silent.py" <<'PY'
-import fcntl, os, socket, struct, sys
-# lo up (SIOCSIFFLAGS, IFF_UP), its pings ignored.
+echo "== a host that does not answer, and one that answers late and wrongly"
+cat > "$WORK/lonely.py" <<'PY'
+# lonely.py <ping_group_range> <silent|crowd|mangled> <host> <command...>:
+# runs the command in this network namespace, with the mode and the host,
+# its loopback's 127.0.0.1 or ::1, as its last arguments.
+import fcntl, select, socket, struct, subprocess, sys, threading, time
+
+host = sys.argv[3]
+six = ":" in host
+# lo up (SIOCSIFFLAGS, IFF_UP), its pings ignored by the kernel.
 fcntl.ioctl(socket.socket(), 0x8914, struct.pack("16sH14x", b"lo", 1))
-with open("/proc/sys/net/ipv4/icmp_echo_ignore_all", "w") as f: f.write("1")
 with open("/proc/sys/net/ipv4/ping_group_range", "w") as f: f.write(sys.argv[1])
-os.execv(sys.argv[2], sys.argv[2:])
+ignore = "/proc/sys/net/ipv6/icmp/echo_ignore_all" if six else "/proc/sys/net/ipv4/icmp_echo_ignore_all"
+with open(ignore, "w") as f: f.write("1")
+if six:
+    socket.socket(socket.AF_INET6, socket.SOCK_DGRAM).bind((host, 0))
+
+def reply(raw, request, data):
+    body = bytearray(request[:8]) + data
+    body[0] = 129 if six else 0
+    body[2:4] = b"\0\0"
+    if not six:
+        # An ICMPv6 checksum is the kernel's to fill in.
+        padded = bytes(body) + b"\0" * (len(body) % 2)
+        total = sum(struct.unpack("!%dH" % (len(padded) // 2), padded))
+        while total >> 16:
+            total = (total & 0xFFFF) + (total >> 16)
+        body[2:4] = struct.pack("!H", ~total & 0xFFFF)
+    raw.sendto(bytes(body), (host, 0))
+
+# Every echo request is held until none has come for 150 ms, and then all
+# are answered at once: a crowd's replies arrive together, as they do from
+# a network, where the kernel's own come back one by one, each before the
+# next request is sent. A request's size says how it is answered: 100 with
+# a byte of the data changed, 101 with the data cut short, 102 with a
+# changed reply and then, 300 ms on, the true one.
+def answer(raw):
+    held = []
+    while True:
+        if select.select([raw], [], [], 0.15 if held else None)[0]:
+            packet = raw.recv(70000)
+            # An IPv4 message comes behind its header.
+            start = 0 if six else (packet[0] & 15) * 4
+            if packet[start] == (128 if six else 8):
+                held.append(packet[start:])
+            continue
+        for request in held:
+            data = bytearray(request[8:])
+            if len(data) == 100 or len(data) == 102:
+                data[50] ^= 1
+            if len(data) == 101:
+                data = data[:91]
+            reply(raw, request, bytes(data))
+        if any(len(request) == 110 for request in held):
+            time.sleep(0.3)
+            for request in held:
+                if len(request) == 110:
+                    reply(raw, request, request[8:])
+        held = []
+
+if sys.argv[2] != "silent":
+    if six:
+        raw = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+    else:
+        raw = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
+    # SO_RCVBUFFORCE: the crowd's requests wait here.
+    raw.setsockopt(socket.SOL_SOCKET, 33, 1 << 24)
+    threading.Thread(target=answer, args=(raw,), daemon=True).start()
+sys.exit(subprocess.call(sys.argv[4:] + [sys.argv[2], host]))
 PY
-# silent <binary> <ping_group_range>
-silent() { unshare -n "$PY" "$WORK/silent.py" "$2" "$1" silent; }
-SILENT=""
+# lonely <ping_group_range> <mode> <host> <command...>
+lonely() { unshare -n "$PY" "$WORK/lonely.py" "$@"; }
+LONELY=""
 if [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] && [ -n "$PY" ] && [ -x "$WORK/plain" ] &&
-   unshare -n "$PY" "$WORK/silent.py" "1 0" /bin/true >/dev/null 2>&1; then
-  SILENT=1
-  for range in "1 0" "0 0"; do
-    if silent "$WORK/plain" "$range" >"$WORK/silent.out" 2>&1 && grep -q "SILENT CHECKS PASSED" "$WORK/silent.out"; then
-      echo "  times out and is cancelled (ping_group_range $range)"
+   lonely "1 0" silent 127.0.0.1 /bin/true >/dev/null 2>&1; then
+  LONELY=1
+  hosts="127.0.0.1"
+  if [ -n "$V6" ]; then
+    if lonely "1 0" silent ::1 /bin/true >/dev/null 2>&1; then
+      hosts="127.0.0.1 ::1"
     else
-      sed 's/^/  /' "$WORK/silent.out"
-      status=1
+      echo "  SKIPPED: ::1, which a namespace here does not have or cannot silence"
     fi
+  fi
+  for host in $hosts; do
+    for range in "1 0" "0 0"; do
+      for mode in silent crowd mangled; do
+        case "$mode" in
+          silent) said="SILENT CHECKS PASSED" does="times out and is cancelled" ;;
+          crowd) said="CROWD CHECKS PASSED" does="400 at once, then 10 of the longest, get each its own reply" ;;
+          *) said="MANGLED CHECKS PASSED" does="a changed and a cut reply are not taken for the reply" ;;
+        esac
+        if lonely "$range" "$mode" "$host" "$WORK/plain" >"$WORK/lonely.out" 2>&1 && grep -q "$said" "$WORK/lonely.out"; then
+          echo "  $host, ping_group_range $range: $does"
+        else
+          echo "  $host, ping_group_range $range, $mode:"
+          sed 's/^/    /' "$WORK/lonely.out"
+          status=1
+        fi
+      done
+    done
   done
 else
   echo "  SKIPPED: it takes root on Linux and a network namespace"
@@ -112,8 +193,9 @@ done
 
 echo
 echo "== proving the checks can fail when the module is broken"
-# breaks <label> <old> <new> [silent]: the exercise fails on the module with
-# *old* replaced; `silent` runs the namespace's checks.
+# breaks <label> <old> <new> [mode]: the exercise fails on the module with
+# *old* replaced; a mode runs the namespace's checks of that name, over the
+# raw socket.
 breaks() {
   mkdir -p "$WORK/patched/std"
   if ! OLD="$2" NEW="$3" "$PY" - "$REPO/src/std/icmp.iyi" "$WORK/patched/std/icmp.iyi" <<'PY'
@@ -134,8 +216,8 @@ PY
     status=1
     return
   fi
-  if [ "${4:-}" = silent ]; then
-    silent "$WORK/broken" "1 0" >"$WORK/broken.out" 2>&1
+  if [ -n "${4:-}" ]; then
+    lonely "1 0" "$4" 127.0.0.1 "$WORK/broken" >"$WORK/broken.out" 2>&1
   else
     "$WORK/broken" >"$WORK/broken.out" 2>&1
   fi
@@ -156,8 +238,10 @@ else
   breaks "a checksum that does not fold" 'sum = (sum & 0xFFFF_u32) + (sum >> 16)' 'sum = sum & 0xFFFF_u32'
   breaks "a request taken for its reply" '(request[0] == 8_u8 ? 0_u8 : 129_u8)' 'request[0]'
   breaks "an identifier not compared" 'index = own_id ? 4 : 6' 'index = 6'
-  if [ -n "$SILENT" ]; then
+  if [ -n "$LONELY" ]; then
     breaks "a timeout longer than asked" 'timeout_ms.to_i64 * 1000000_i64' 'timeout_ms.to_i64 * 20000000_i64' silent
+    breaks "a raw socket that keeps every message" 'only(fd, token, v6) if own_id' 'own_id' crowd
+    breaks "data compared only where it is random" 'while index < request.size' 'while index < request.size && index < 16' mangled
   fi
 fi
 

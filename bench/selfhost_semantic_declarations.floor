@@ -612,6 +612,7 @@ src/std/html5_entities.iyi 9
 src/std/http.iyi 644
 src/std/http3.iyi 0
 src/std/http_proxy.iyi 5
+src/std/icmp.iyi 15
 src/std/idna.iyi 56
 src/std/indexable.iyi 64
 src/std/ini.iyi 12

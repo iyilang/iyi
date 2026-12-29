@@ -1,7 +1,8 @@
 module compiler/semantic/share_reach
 
 import compiler/foundation/seen_ids::{SeenIds}
-import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassDef, ClassVar, Def, DoubleSplat, Expressions, If, LibDef, Macro, ModuleDef, MultiAssign, OpAssign, Path, PointerOf, Primitive, ProcLiteral, Splat, TypeOf, Var}
+import compiler/syntax/ast::{ASTNode, AnnotationDef, Assign, Block, Call, ClassDef, ClassVar, Def, DoubleSplat, Expressions, If, LibDef, Macro, ModuleDef, MultiAssign, NumberLiteral, OpAssign, Path, PointerOf, Primitive, ProcLiteral, Splat, TypeOf, Var}
+import compiler/syntax/token::{NumberKind}
 import compiler/syntax/visitor::{Visitor}
 import compiler/semantic/top_level::{Const, LibType, MetaTypeVar, MetaclassType, ModuleType, NonGenericModuleType, ReachClaim, SemanticProgram, TopLevelVisitor, TraitType, Type, UnionType}
 import compiler/artifact/iyimod::{ReachRecord}
@@ -56,6 +57,37 @@ pub class ReachFound
   end
 end
 
+# The argument a call gives the parameter named *param* (by its external name): named, or by position; nil when the
+# default stands (hosted share_argument).
+pub def share_argument(call : Call, definition : Def, param : String) : ASTNode?
+  if named = call.named_args
+    named.each do |arg|
+      return arg.value if arg.name == param
+    end
+  end
+  index = 0
+  definition.args.each do |arg|
+    return call.args[index]? if arg.external_name == param
+    index += 1
+  end
+  nil
+end
+
+# Hosted serial_call?: a call to a def with `@[Share(serial: workers)]` that passes that parameter the literal `1`
+# keeps the def on the caller's thread, so neither its block nor its crossing arguments are asked anything.
+pub def serial_call?(call : Call, definition : Def) : Bool
+  param = definition.share_serial
+  return false unless param
+  value = share_argument(call, definition, param)
+  # Hosted's cleanup has already made `(1)` the literal `1`: an Expressions of one is its element.
+  while value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
+    value = value.as(Expressions).expressions.first
+  end
+  return false unless value && value.is_a?(NumberLiteral)
+  literal = value.as(NumberLiteral)
+  literal.kind != NumberKind::F32 && literal.kind != NumberKind::F64 && literal.value == "1"
+end
+
 # A proc call in a body: of a parameter *param* of *home* from inside a literal made there, or of any
 # other proc of *type* (hosted ShareReach::ProcCall).
 class ReachProcCall
@@ -93,8 +125,10 @@ class ReachFacts
   getter uncertain : String?
   # The body calls a method on an open set: a module's including types (hosted Call#iyi_open_dispatch?).
   getter open_dispatch : Bool
+  # The defs in `calls` that every call here gives their `Share` serial parameter the literal 1.
+  getter serial : Array(Def)
 
-  def initialize(@named : Array(ReachNamed), @calls : Array(Def), @procs : Array(ReachProcCall), @passes : Array(Type), @defer_pass : Bool, @dropped : Bool, @uncertain : String?, @open_dispatch : Bool)
+  def initialize(@named : Array(ReachNamed), @calls : Array(Def), @procs : Array(ReachProcCall), @passes : Array(Type), @defer_pass : Bool, @dropped : Bool, @uncertain : String?, @open_dispatch : Bool, @serial : Array(Def))
   end
 end
 
@@ -170,8 +204,9 @@ pub class ShareReach
   @std_dirs : Hash(String, Bool)
   @std_files : Hash(String, Bool)
   @indexed : Bool = false
-  # Every def the program calls, from the index.
+  # Every def the program calls, from the index, and the facts of the top level and the used constants.
   @called : Array(Def) = [] of Def
+  @roots : Array(ReachFacts) = [] of ReachFacts
   # What was found written after its initializer, by the variable's key; the names written in a def whose owner has no such
   # variable; the first assignment of each outside the library; and which of those cells a parallel task may race on.
   @written : Hash(UInt64, String)? = nil
@@ -181,6 +216,13 @@ pub class ShareReach
   property cell_proof : CellProof? = nil
   # The type each typed def was typed for (hosted Def#owner of a typed def).
   @owners : Hash(UInt64, Type) = Hash(UInt64, Type).new
+  # The literals handed to a call that passes its `Share` serial parameter the literal 1: the def runs them on the
+  # caller's thread, so no other thread runs one by holding a proc of its type.
+  @kept : Set(UInt64) = Set(UInt64).new
+  # The defs only such calls lead to, once asked for (`idle?`).
+  @idle : Set(UInt64)? = nil
+  # The walk is a boundary's: it runs no literal that stays on its maker's thread.
+  @crossing : Bool = false
 
   def initialize(@visitor : MainVisitor, @root : ASTNode)
     @facts = Hash(UInt64, ReachFacts).new
@@ -213,11 +255,71 @@ pub class ShareReach
 
   # Everything the block whose body is *block_def*'s reaches through the defs it calls, each once, by
   # the shortest path; what the block names in its own text is left out. *uncertain* receives the
-  # first fact the walk could not read as hosted does.
-  def reach(block_def : Def, uncertain : Array(String)) : Array(ReachFound)
+  # first fact the walk could not read as hosted does. *crossing*: the block runs on another thread.
+  def reach(block_def : Def, uncertain : Array(String), crossing : Bool = false) : Array(ReachFound)
+    idle if crossing
+    @crossing = crossing
     found = [] of ReachFound
     each_reached(block_def, uncertain) { |named, from, record| found << ReachFound.new(named, from, @parent, record) }
+    @crossing = false
     found
+  end
+
+  # A call of a `Share` def with a serial parameter was given the literal 1, and *literal* with it.
+  def keeps(literal : Def) : Nil
+    @kept.add(literal.node_id)
+  end
+
+  # Whether *definition* runs only for calls that keep it on one thread: `Server.serve`'s pool in a program whose every
+  # `serve` passes `workers: 1`. The def answers for reaching no boundary then (SPEC.md III.4.4), so none written in it
+  # is one this program crosses.
+  def idle?(definition : Def) : Bool
+    idle.includes?(definition.node_id)
+  end
+
+  # What runs without going through a serial call, and then what only the serial calls' defs lead to.
+  private def idle : Set(UInt64)
+    if known = @idle
+      return known
+    end
+    index
+    live = Set(UInt64).new
+    queue = [] of Def
+    entries = [] of Def
+    @roots.each { |facts| live_from(facts, live, queue, entries) }
+    i = 0
+    while i < queue.size
+      live_from(facts_of(queue[i]), live, queue, entries)
+      i += 1
+    end
+    found = Set(UInt64).new
+    i = 0
+    while i < entries.size
+      a_def = entries[i]
+      i += 1
+      next if live.includes?(a_def.node_id) || found.includes?(a_def.node_id)
+      found.add(a_def.node_id)
+      facts_of(a_def).calls.each { |target| entries << target }
+    end
+    @idle = found
+  end
+
+  private def live_from(facts : ReachFacts, live : Set(UInt64), queue : Array(Def), entries : Array(Def)) : Nil
+    facts.serial.each { |target| entries << target }
+    facts.calls.each do |target|
+      next if facts.serial.any? { |kept| kept.node_id == target.node_id }
+      next if live.includes?(target.node_id)
+      live.add(target.node_id)
+      queue << target
+    end
+  end
+
+  # A literal no other thread runs: a serial call keeps it, or the def that makes it runs under no boundary.
+  private def stays?(literal : Def) : Bool
+    return true if @kept.includes?(literal.node_id)
+    return false unless made = @literal_home[literal.node_id]?
+    home = made.home
+    !home.nil? && idle?(home)
   end
 
   # The same one at a time, with the def that names it: `path_to` answers how the walk came there until the next walk.
@@ -430,6 +532,7 @@ pub class ShareReach
 
   def meet(target : Def, from : Def?, queue : Array(Def)) : Nil
     return if @parent.has_key?(target.node_id)
+    return if @crossing && stays?(target)
     @parent[target.node_id] = from
     queue << target
   end
@@ -523,10 +626,9 @@ pub class ShareReach
     @indexed = true
     queue = [] of Def
     seen = Set(UInt64).new
-    first = scan(@root, nil, 0, [] of String)
-    first.calls.each { |target| queue << target if seen.add(target.node_id) }
-    @visitor.target_consts.values.each do |constant|
-      facts = scan(constant.value, nil, 0, [] of String)
+    @roots << scan(@root, nil, 0, [] of String)
+    @visitor.target_consts.values.each { |constant| @roots << scan(constant.value, nil, 0, [] of String) }
+    @roots.each do |facts|
       facts.calls.each { |target| queue << target if seen.add(target.node_id) }
     end
     i = 0
@@ -700,7 +802,7 @@ pub class ShareReach
   def scan(body : ASTNode, home : Def?, depth : Int32, bound : Array(String)) : ReachFacts
     scanner = ReachScanner.new(self, home, depth, bound)
     body.accept(scanner)
-    ReachFacts.new(scanner.named, scanner.calls, scanner.procs, scanner.passes, scanner.defer_pass, dropped?(home), scanner.uncertain, scanner.open_dispatch)
+    ReachFacts.new(scanner.named, scanner.calls, scanner.procs, scanner.passes, scanner.defer_pass, dropped?(home), scanner.uncertain, scanner.open_dispatch, scanner.serial)
   end
 
   # What each function written in *file* reaches of module state that is not safe for every thread, for the module's
@@ -1191,6 +1293,9 @@ class ReachScanner < Visitor
   @keys : SeenIds
   @defs : SeenIds
   @bound : Array(String)
+  # The `Share` defs with a serial parameter given the literal 1, and those some call here gives anything else.
+  @ones : Array(Def) = [] of Def
+  @others : SeenIds = SeenIds.new
   # The type whose instance variables' values are being read, whose class variables they name.
   @initialized : Type? = nil
 
@@ -1206,6 +1311,29 @@ class ReachScanner < Visitor
 
   def visitor : MainVisitor
     @reach.visitor
+  end
+
+  def serial : Array(Def)
+    @ones.reject { |target| @others.includes?(target.node_id) }
+  end
+
+  private def note_serial(node : Call, target : Def) : Nil
+    unless serial_call?(node, target)
+      @others.add(target.node_id)
+      return
+    end
+    @ones << target
+    if block = node.block
+      literal = block.fun_literal
+      @reach.keeps(literal.as(ProcLiteral).def) if literal.is_a?(ProcLiteral)
+    end
+    node.args.each { |arg| @reach.keeps(arg.as(ProcLiteral).def) if arg.is_a?(ProcLiteral) }
+    if named = node.named_args
+      named.each do |arg|
+        value = arg.value
+        @reach.keeps(value.as(ProcLiteral).def) if value.is_a?(ProcLiteral)
+      end
+    end
   end
 
   def unsure(why : String) : Nil
@@ -1256,6 +1384,7 @@ class ReachScanner < Visitor
       end
       made(node) if body.is_a?(Primitive) && body.as(Primitive).name == "allocate"
       @calls << target if @defs.add(target.node_id)
+      note_serial(node, target) if target.share_serial
       hands(node, target)
     end
     if lib_target = visitor.lib_call_target?(node)

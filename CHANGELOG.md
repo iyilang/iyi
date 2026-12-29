@@ -3,6 +3,14 @@
 ## Unreleased
 
 ### Changed
+- **`workers: 1` is one thread for what the server reaches too, in the
+  self-hosted compiler.** `Server.serve(listener, workers: 1) { ... }` whose
+  block wrote a class variable was refused: the block was not asked at the call,
+  but the pool `serve` types beside the one-thread server was. So was a router
+  object that writes one, and a socket subclass that counts its reads. A block
+  given with `workers: 1` is no longer taken for one a pool may run, and where
+  every `serve` passes `workers: 1` the pool is not asked at all. On more
+  workers, or with a count held in a variable, the refusal stands.
 
 - **A release's `NOTICE.md` names what the package ships.** It is headed iyi;
   the list of libraries the compiler written in Crystal links, and what only the

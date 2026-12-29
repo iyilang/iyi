@@ -638,6 +638,18 @@ prove_mutation 'IyiThread.start is no boundary' "$REPO/src/compiler/semantic/spa
 prove_mutation 'a spawn(unit: :new) block asks nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        proof = spawn_boundary_proof(call, "new")' '        proof = ShareProof.new(nil, nil)' -- \
   check_boundary_mutation m-new new_box_local new_generic_wrap new_const_array new_assigned_after new_self_ivar new_forwarded_proc new_class_var_written || exit 1
+prove_mutation "a pool only serial calls lead to is checked" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    !definition.nil? && @share.idle?(definition)' '    !definition.nil? && definition.name == "never"' -- \
+  check_boundary_mutation m-idle serial_pool_value serial_pool_override || exit 1
+prove_mutation "a serial call's block is run by the pool" "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    return true if @kept.includes?(literal.node_id)' '    return true if @kept.includes?(0_u64)' -- \
+  check_boundary_mutation m-kept serial_pool_beside serial_kept_literal || exit 1
+prove_mutation "a literal of a serial call's def is run by the pool" "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    !home.nil? && idle?(home)' '    !home.nil? && home.name == "never"' -- \
+  check_boundary_mutation m-home serial_value_beside || exit 1
+prove_mutation 'every count is the serial one' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '    unless serial_call?(node, target)' '    unless target.name != "never"' -- \
+  check_boundary_mutation m-count serial_override_two || exit 1
 prove_mutation 'a spawn(in: u) block asks nothing' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '        proof = spawn_boundary_proof(call, "in")' '        proof = ShareProof.new(nil, nil)' -- \
   check_boundary_mutation m-in in_box_local in_answer_array in_forwarded_proc || exit 1
@@ -658,12 +670,12 @@ prove_mutation 'the values a @[Share] def hands its block are not asked' "$REPO/
   '    proof = elements_proof(call, definition, owner)
     return proof if proof.reason || proof.uncertain' '    proof = ShareProof.new(nil, nil)' -- \
   check_boundary_mutation m-elements sdef_elements_box sdef_elements_twin parallel_box_element parallel_forwarded_box || exit 1
-prove_mutation 'any number keeps a call on the caller'"'"'s thread' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    literal.kind != NumberKind::F32 && literal.kind != NumberKind::F64 && literal.value == "1"' \
-  '    literal.kind != NumberKind::F32 && literal.kind != NumberKind::F64' -- \
+prove_mutation 'any number keeps a call on the caller'"'"'s thread' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '  literal.kind != NumberKind::F32 && literal.kind != NumberKind::F64 && literal.value == "1"' \
+  '  literal.kind != NumberKind::F32 && literal.kind != NumberKind::F64' -- \
   check_boundary_mutation m-serial-any sdef_serial_two || exit 1
-prove_mutation 'a def whose serial parameter is not given the literal 1 is not asked' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    return false unless value && value.is_a?(NumberLiteral)' '    return true unless value && value.is_a?(NumberLiteral)' -- \
+prove_mutation 'a def whose serial parameter is not given the literal 1 is not asked' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '  return false unless value && value.is_a?(NumberLiteral)' '  return true unless value && value.is_a?(NumberLiteral)' -- \
   check_boundary_mutation m-serial-var sdef_serial_variable sdef_serial_default || exit 1
 prove_mutation 'a proc given as a block is always the def'"'"'s own block' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      if forwarded.is_a?(Var) && walk_trusted?(forwarded.as(Var).name)' '      if forwarded.is_a?(Var)' -- \
@@ -837,8 +849,8 @@ prove_mutation 'a receiverless call in a subclass of an owning type is the paren
       return @self_type unless file_module
     end' '    nil' -- \
   check_boundary_mutation m-self-owner subclass_owning_receiverless owning_receiverless_forwarded || exit 1
-prove_mutation 'a parenthesised 1 is not the serial literal' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    while value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1' '    while false && value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1' -- \
+prove_mutation 'a parenthesised 1 is not the serial literal' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  '  while value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1' '  while false && value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1' -- \
   check_boundary_mutation m-serial-paren sdef_serial_parenthesised || exit 1
 prove_mutation 'a spawn that reads a local under an untyped parent in a folded branch runs in parallel' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '      untyped("untyped call argument")

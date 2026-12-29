@@ -3,14 +3,13 @@ module compiler/semantic/spawn_placement
 import compiler/artifact/iyimod::{ReachRecord}
 import compiler/syntax/ast::{ASTNode, AlignOf, And, AnnotationDef, Arg, Assign, Block, BoolLiteral, Break, Call, Cast, CharLiteral, ClassDef, ClassVar, Def, ExceptionHandler, Expressions, FunDef, Generic, If, InstanceAlignOf, InstanceSizeOf, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, Metaclass, ModuleDef, MultiAssign, NamedTupleLiteral, Next, NilLiteral, NilableCast, NodeMap, Nop, Not, NumberLiteral, OffsetOf, OpAssign, Or, Path, PointerOf, Primitive, ProcLiteral, ProcNotation, ProcPointer, ReadInstanceVar, RespondsTo, Return, Self, SizeOf, Splat, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, TypeOf, UnaryExpression, Union, Unreachable, Var, While, Yield}
 import compiler/syntax/visitor::{Visitor}
-import compiler/syntax/token::{NumberKind}
 import compiler/semantic/top_level::{MetaTypeVar, MetaclassType, ModuleType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type}
 import compiler/semantic/main_visitor::{MainVisitor, node_class_name}
 import compiler/semantic/closures::{ClosureBinding, ClosureFacts, ClosureFrame}
 import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/share::{ShareFacts, ShareProof}
 import compiler/semantic/share_boundary::{ShareBoundary, parallel_boundary, shared_block_boundary, spawn_boundary, thread_boundary, unit_boundary}
-import compiler/semantic/share_reach::{CellProof, ReachFound, ReachNamed, ShareReach}
+import compiler/semantic/share_reach::{CellProof, ReachFound, ReachNamed, ShareReach, serial_call?, share_argument}
 import compiler/types/rendering::{TypeRenderer}
 import compiler/types/types::{GenericClassInstanceType, ProcInstanceType, VirtualMetaclassType}
 import compiler/types/indirection::{TypeIndirection}
@@ -770,6 +769,7 @@ class SpawnSiteCollector < Visitor
   # Hosted check_share_boundary for the two spawns that cross one: *kind* "new" (`unit: :new`, a unit of its own on
   # another thread) and "in" (`in: u`, the unit of `u`, whose answer must be Share too).
   def spawn_boundary_proof(call : Call, kind : String) : ShareProof
+    return ShareProof.new(nil, nil) if idle_here?
     if kind == "in"
       answer = unit_answer_proof(call)
       return answer if answer.reason || answer.uncertain
@@ -884,37 +884,6 @@ class SpawnSiteCollector < Visitor
     # A def a file's module holds is a function of that module, as hosted's metaclass owner makes it: `Mod.name`.
     function = metaclass || (owner.is_a?(ModuleType) && owner.as(ModuleType).iyi_unit)
     function ? "#{short}.#{name}" : "#{short}##{name}"
-  end
-
-  # The argument a call gives the parameter named *param* (by its external name): named, or by position; nil when the
-  # default stands (hosted share_argument).
-  def share_argument(call : Call, definition : Def, param : String) : ASTNode?
-    if named = call.named_args
-      named.each do |arg|
-        return arg.value if arg.name == param
-      end
-    end
-    index = 0
-    definition.args.each do |arg|
-      return call.args[index]? if arg.external_name == param
-      index += 1
-    end
-    nil
-  end
-
-  # Hosted serial_call?: a call to a def with `@[Share(serial: workers)]` that passes that parameter the literal `1`
-  # keeps the def on the caller's thread, so neither its block nor its crossing arguments are asked anything.
-  def serial_call?(call : Call, definition : Def) : Bool
-    param = definition.share_serial
-    return false unless param
-    value = share_argument(call, definition, param)
-    # Hosted's cleanup has already made `(1)` the literal `1`: an Expressions of one is its element.
-    while value && value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
-      value = value.as(Expressions).expressions.first
-    end
-    return false unless value && value.is_a?(NumberLiteral)
-    literal = value.as(NumberLiteral)
-    literal.kind != NumberKind::F32 && literal.kind != NumberKind::F64 && literal.value == "1"
   end
 
   # Hosted check_share_crossing: the arguments a `@[Share(crossing: ...)]` def hands to other threads must be Share.
@@ -1036,6 +1005,12 @@ class SpawnSiteCollector < Visitor
 
   # Hosted check_share_boundary (cleanup_transformer.cr:873) for a call that is no spawn: what its block, and the
   # arguments it hands to other threads, may name. A call that crosses no boundary is no site.
+  # A boundary written in a def that only serial calls lead to is one this program never crosses (ShareReach#idle?).
+  private def idle_here? : Bool
+    definition = @in_def
+    !definition.nil? && @share.idle?(definition)
+  end
+
   # On a union each member's def may be the one that runs. Hosted asks where there is one alone, and lets a union hand out what a
   # lock guards.
   def check_boundary(call : Call) : Nil
@@ -1066,6 +1041,7 @@ class SpawnSiteCollector < Visitor
     thread = thread_start?(definition, owner)
     owning = owning_type(owner)
     return unless thread || definition.share_annotated || !definition.share_crossing.nil? || !definition.share_elements.nil? || !owning.nil?
+    return if idle_here?
     proof = boundary_proof(call, definition, owner, thread, owning, result)
     label = share_called(owner, definition)
     site = spawn_site(call)
@@ -1194,6 +1170,10 @@ pub class SpawnProofs
     @share = ShareFacts.new(@visitor)
     @reach = ShareReach.new(@visitor, @root)
     @reach.cell_proof = cells
+  end
+
+  def idle?(definition : Def) : Bool
+    @reach.idle?(definition)
   end
 
   # *boundary* is the boundary the block crosses (hosted ShareBoundary); a plain spawn's is `spawn_boundary`, whose reach
@@ -1329,7 +1309,7 @@ pub class SpawnProofs
     if (block = call.block) && (at = block.location || call.location)
       place = "#{File.basename(at.filename)}:#{at.expanded_line}"
     end
-    @reach.reach(proc_def, [] of String).each do |item|
+    @reach.reach(proc_def, [] of String, crossing: true).each do |item|
       named = item.named
       if record = item.record
         # An artifact that records nothing keeps a plain spawn in its unit, and refuses no parallel block.

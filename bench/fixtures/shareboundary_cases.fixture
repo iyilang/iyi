@@ -1854,3 +1854,211 @@ else
   either.lock { |list| list << 3 }
 end
 puts taken.size
+
+#=== serial_pool_block: builds
+import std/http::{Response, Server}
+import std/socket::{IyiSocket}
+
+class Hits
+  @@n = 0
+
+  def self.hit : Int32
+    @@n += 1
+  end
+end
+
+listener = IyiSocket.listen("127.0.0.1", 0)
+Server.serve(listener, workers: 1) { |request| Response.new(200, Hits.hit.to_s) }
+
+#=== serial_pool_value: builds
+import std/http::{Request, Response, Server}
+import std/socket::{IyiSocket}
+
+class Router
+  @@n = 0
+
+  def call(request : Request) : Response
+    @@n += 1
+    Response.new(200, @@n.to_s)
+  end
+end
+
+listener = IyiSocket.listen("127.0.0.1", 0)
+Server.serve(listener, Router.new, workers: 1)
+
+#=== serial_pool_override: builds
+import std/http::{Response, Server}
+import std/slice::{Bytes}
+import std/socket::{IyiSocket, SocketError}
+
+class Counting < IyiSocket
+  @@reads = 0
+
+  def read(buffer : Bytes) : Int32 | Cancelled | SocketError
+    @@reads += 1
+    super
+  end
+end
+
+listener = IyiSocket.listen("127.0.0.1", 0)
+Counting.new(listener.fd, listener.family).read(Bytes.new(1))
+Server.serve(listener, workers: 1) { |request| Response.new(200, "") }
+
+#=== serial_pool_beside: builds
+import std/http::{Response, Server}
+import std/socket::{IyiSocket}
+
+class Hits
+  @@n = 0
+
+  def self.hit : Int32
+    @@n += 1
+  end
+end
+
+listener = IyiSocket.listen("127.0.0.1", 0)
+Server.serve(listener) { |request| Response.new(200, "ok") }
+Server.serve(listener, workers: 1) { |request| Response.new(200, Hits.hit.to_s) }
+
+#=== serial_value_beside: builds
+import std/http::{Request, Response, Server}
+import std/socket::{IyiSocket}
+
+class Router
+  @@n = 0
+
+  def call(request : Request) : Response
+    @@n += 1
+    Response.new(200, @@n.to_s)
+  end
+end
+
+listener = IyiSocket.listen("127.0.0.1", 0)
+Server.serve(listener) { |request| Response.new(200, "ok") }
+Server.serve(listener, Router.new, workers: 1)
+
+#=== serial_pool_two: port refuses reaches the class variable `@@n` through `Hits.hit`
+import std/http::{Response, Server}
+import std/socket::{IyiSocket}
+
+class Hits
+  @@n = 0
+
+  def self.hit : Int32
+    @@n += 1
+  end
+end
+
+listener = IyiSocket.listen("127.0.0.1", 0)
+Server.serve(listener, workers: 2) { |request| Response.new(200, Hits.hit.to_s) }
+
+#=== serial_override_two: port refuses reaches the class variable `@@reads` through
+import std/http::{Response, Server}
+import std/slice::{Bytes}
+import std/socket::{IyiSocket, SocketError}
+
+class Counting < IyiSocket
+  @@reads = 0
+
+  def read(buffer : Bytes) : Int32 | Cancelled | SocketError
+    @@reads += 1
+    super
+  end
+end
+
+listener = IyiSocket.listen("127.0.0.1", 0)
+Counting.new(listener.fd, listener.family).read(Bytes.new(1))
+Server.serve(listener, workers: 2) { |request| Response.new(200, "") }
+
+#=== serial_pool_default: port refuses reaches the class variable `@@n` through
+import std/http::{Response, Server}
+import std/socket::{IyiSocket}
+
+class Hits
+  @@n = 0
+
+  def self.hit : Int32
+    @@n += 1
+  end
+end
+
+listener = IyiSocket.listen("127.0.0.1", 0)
+Server.serve(listener, workers: 1) { |request| Response.new(200, "ok") }
+Server.serve(listener) { |request| Response.new(200, Hits.hit.to_s) }
+
+#=== serial_kept_literal: builds
+class Hits
+  @@n = 0
+
+  def self.hit : Nil
+    @@n += 1
+  end
+end
+
+class Mine
+  @[Share(serial: workers)]
+  def self.run(workers : Int32, &block : -> Nil) : Nil
+    block.call
+  end
+end
+
+Mine.run(workers: 1) { Hits.hit }
+group do |g|
+  g.spawn(unit: :new) do
+    quiet = -> { puts "quiet" }
+    quiet.call
+    0
+  end
+  0
+end
+
+#=== serial_kept_other: port refuses reaches the class variable `@@n` through
+class Hits
+  @@n = 0
+
+  def self.hit : Nil
+    @@n += 1
+  end
+end
+
+class Mine
+  @[Share(serial: workers)]
+  def self.run(workers : Int32, &block : -> Nil) : Nil
+    block.call
+  end
+end
+
+Mine.run(workers: 1) { Hits.hit }
+other = -> { Hits.hit }
+other.call
+group do |g|
+  g.spawn(unit: :new) do
+    quiet = -> { puts "quiet" }
+    quiet.call
+    0
+  end
+  0
+end
+
+#=== serial_spawn_inside: port refuses reaches the class variable `@@n` through `Hits.hit`
+class Hits
+  @@n = 0
+
+  def self.hit : Nil
+    @@n += 1
+  end
+end
+
+class Mine
+  @[Share(serial: workers)]
+  def self.run(workers : Int32, &block : -> Nil) : Nil
+    block.call
+  end
+end
+
+Mine.run(workers: 1) do
+  group do |g|
+    g.spawn(unit: :new) { Hits.hit; 0 }
+    0
+  end
+end

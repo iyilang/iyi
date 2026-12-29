@@ -388,6 +388,12 @@ identified = sorted(name for name, job in actual_jobs.items()
                     if re.search(r"\bid-token: write\b", planner.code(job["text"])))
 check("only format, iyi-tests and release hold id-token: write",
       identified == ["format", "iyi-tests", "release"], f"{identified}")
+# stoop traces what it runs on Linux, which gdb and a wait for a stopped process do not survive.
+for job, step in (("selfhost", "The self-host gates"),
+                  ("samples-surfaces", "An hour of editing costs what is open, not how long")):
+    text = planner.code(actual_jobs[job]["text"])
+    body = re.search(rf"^      - name: {re.escape(step)}\n(?:        .*\n|\s*\n)*", text, re.M)
+    check(f"{job}: \"{step}\" runs outside stoop", body and re.search(r"^        shell: bash$", body[0], re.M))
 selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
 check("selfbuilt is read by the result, does not fail the run, uses the darwin runner, fetches the seed, and runs its tests",
       "selfbuilt" in actual_jobs["result"]["needs"]

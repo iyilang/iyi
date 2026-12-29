@@ -2608,9 +2608,9 @@ jobs:
       # worker outright, because "a crash is one bad answer" is the
       # other half of what the split bought.
       - name: An hour of editing costs what is open, not how long
-        env:
-          # The memory measurement must run on the current runner.
-          STOOP_FULL: "1"
+        # A memory measurement, so it runs each time, and not under stoop: it waits for a worker it stopped to read
+        # state T, and a process stoop traces reads t.
+        shell: bash
         run: python3 bench/lsp_memory.py
 
       # A library arriving with a feature is a decision, and this is where it
@@ -6381,7 +6381,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: jwaldrip/stoop@5ac15ebbe653e1a218329b987d0f74309664fcb4 # v0.24.0
+        with:
+          scope: selfhost-build-linux
       - name: Put crystal-upstream files in place
+        # Setup: the build reads these files, so it runs each time.
         run: sh scripts/crystal-upstream.sh
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -6390,6 +6394,7 @@ jobs:
       - run: chmod +x .build/crystal
 
       - name: Provision llvm-config
+        # Setup: links on this machine and sets a variable for the steps below.
         run: |
           cfg="$(src/llvm/ext/find-llvm-config.sh 2>/dev/null || true)"
           if [ -n "$cfg" ] && [ -x "$cfg" ]; then
@@ -6404,8 +6409,11 @@ jobs:
           fi
 
       - name: Build `iyi` and its daemon in release mode
+        # The stamp and the upload below need both binaries.
+        shell: stoop sh --restore .build/iyi --restore .build/iyi-daemon {0}
         run: make -o .build/crystal iyi iyi-daemon release=1
       - name: Stamp what was built
+        # It writes the directory the upload takes, so it runs each time.
         run: sh scripts/selfhost_hosted.sh stamp
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -6548,9 +6556,9 @@ jobs:
           # and each gate's largest process at the end, which is what bench/selfhost_gates.memory's rows are.
           SELFHOST_MEMORY_LOG: "30"
           SELFHOST_GATE_PEAKS: "1"
-          # Subsequent uploads need this run's artifacts and logs outside the checkout.
-          STOOP_FULL: "1"
-        shell: stoop sh {0}
+        # Not under stoop: it traces the command, and gdb, which the debug-info gates run, cannot trace a process
+        # that is already traced. The uploads below need this run's files, so it could not skip either.
+        shell: bash
         run: |
           bindir="$("$LLVM_CONFIG" --bindir)"
           LLVM_MC="$bindir/llvm-mc" LLVM_OBJDUMP="$bindir/llvm-objdump" bash bench/selfhost_gates.sh --shard ${{ matrix.shard }}/15

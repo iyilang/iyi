@@ -255,16 +255,23 @@ observed_alone() {
   "$WORK/second" 2>&1 | diff <(printf 'false\nseen\n') -
 }
 if observed_alone "$PORT"; then echo "  and std/observe"; else fail "a build from std/observe's artifact"; fi
-# Broken copies of the library, one without each kind of word: the tool refuses them by itself.
+# Broken copies of the library, one without each kind of word: the tool refuses them by itself, and takes the copy that is whole.
 mkdir "$WORK/untyped"
 for library in iyi std; do cp -R "$REPO/src/$library" "$WORK/untyped/$library"; done
-untyped() { # untyped LABEL WRITTEN WITHOUT
+IYI_PATH="$WORK/untyped" observed_alone "$PORT" || fail "a build from the artifact of a copy of std/observe"
+untyped() { # untyped LABEL WRITTEN WITHOUT SAID
   sed "s/$2/$3/" "$REPO/src/std/observe.iyi" >"$WORK/untyped/std/observe.iyi"
-  cmp -s "$REPO/src/std/observe.iyi" "$WORK/untyped/std/observe.iyi" && { fail "$1: the line is not in std/observe any more"; return; }
-  if IYI_PATH="$WORK/untyped" observed_alone "$PORT" >"$WORK/refused" 2>&1; then fail "$1, and nobody says it"; else echo "  caught: $1"; fi
+  if IYI_PATH="$WORK/untyped" observed_alone "$PORT" >"$WORK/refused" 2>&1; then
+    fail "$1, and nobody says it"
+  elif grep -qF "$4" "$WORK/refused"; then
+    echo "  caught: $1"
+  else
+    fail "$1: refused for another reason"
+    cat "$WORK/refused"
+  fi
 }
-untyped "std/observe has a function that does not say what it takes" '(fiber : IyiFiber)' '(fiber)'
-untyped "std/observe's thread-local variable is written without its type" '@@thread_depth : ::Int32 = ' '@@thread_depth = '
+untyped "std/observe has a function that does not say what it takes" '(fiber : IyiFiber)' '(fiber)' 'is exported and does not say what `fiber` is'
+untyped "std/observe's thread-local variable is written without its type" '@@thread_depth : ::Int32 = ' '@@thread_depth = ' 'the analysis did not flag it thread-local'
 rm -rf "$WORK/untyped"
 # levels_alone TOOL: a symbol that stands for the member of an enum, which the module's own text never names.
 levels_alone() {

@@ -3127,6 +3127,9 @@ pub class HTTPClient
   # The configurations HTTPS records made, the one an origin's last
   # connection by them was made under at the end.
   @bound : Array(HttpsBound)
+  # What bounds a request's connect and each read and write, in
+  # milliseconds; `0` sets no bound.
+  getter timeout_ms : Int32
   # `http://` spoken as HTTP/2 from the first byte, without asking: for a
   # server known to take it.
   getter prior_knowledge : Bool

@@ -319,6 +319,8 @@ pub class QuicConnection
   protected getter core : QuicCore
   # Count of outgoing UDP datagrams that failed to send or sent short.
   getter send_errors : UInt64
+  # Whether an `open_stream` has failed because its *timeout_ms* passed.
+  getter? open_timed_out : Bool = false
   # Local UDP port bound for this connection.
   getter local_port : Int32
   # Whether the server has already spawned the handler task for this
@@ -407,11 +409,13 @@ pub class QuicConnection
   # unidirectional (*bidi* = `false`) stream.
   #
   # Parks until stream credit is available, `interrupt_opens` is called, the
-  # connection closes, or the task is cancelled. Returns the new `QuicStream`,
-  # a `QuicError` on close or interruption, or `Cancelled`.
-  def open_stream(bidi : Bool = true) : QuicStream | QuicError | Cancelled
+  # connection closes, *timeout_ms* milliseconds pass (`nil`, the default, sets
+  # no limit), or the task is cancelled. Returns the new `QuicStream`, a
+  # `QuicError` on close, interruption or timeout, or `Cancelled`.
+  def open_stream(bidi : Bool = true, timeout_ms : Int32? = nil) : QuicStream | QuicError | Cancelled
     bell = @core.open_bell
     generation = @open_generation
+    started = timeout_ms ? QuicNetwork.now : 0_i64
     loop do
       error = stream_failure
       return error if error
@@ -423,7 +427,17 @@ pub class QuicConnection
         bell.ring
         return QuicStream.new(self, opened)
       end
-      waited = bell.wait
+      left = nil.as(Int32?)
+      if limit = timeout_ms
+        remaining = limit.to_i64 - (QuicNetwork.now - started) // 1000000_i64
+        if remaining <= 0_i64
+          @open_timed_out = true
+          bell.ring
+          return QuicError.new("stream opening timed out")
+        end
+        left = remaining.to_i32
+      end
+      waited = bell.wait(left)
       if waited.is_a?(Cancelled)
         bell.ring
         return waited

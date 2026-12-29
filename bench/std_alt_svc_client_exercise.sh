@@ -81,7 +81,7 @@ mkdir -p "$WORK/pki"
   cd "$WORK/pki"
   printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = AltSvc-Root\n[ ca ]\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign\n' >ca.cnf
   printf '[ req ]\ndistinguished_name = dn\nprompt = no\n[ dn ]\nCN = localhost\n' >leaf.cnf
-  printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >leaf.ext
+  printf 'subjectAltName=DNS:localhost,DNS:pinned.test,IP:127.0.0.1\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' >leaf.ext
   run_deadline 30 'CA generation' "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30 || exit 1
   run_deadline 30 'leaf key generation' "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout leaf.key -out leaf.csr || exit 1
   run_deadline 30 'leaf signing' "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 20 -extfile leaf.ext || exit 1
@@ -142,6 +142,8 @@ build_and_run() {
     '== post-send failures and VERSION_FALLBACK' \
     '== unprocessed request' \
     '== POST failures after response and idle close' \
+    '== HTTPClient resolver and timeout over h3' \
+    'a silent handshake gave up at timeout_ms and used TCP: PASS' \
     'H3_REQUEST_REJECTED after final head: stream error returned, TCP 0, fallbacks 0: PASS' \
     'H3_VERSION_FALLBACK after final head: stream error returned, TCP 0, fallbacks 0: PASS' \
     'idle POST: idle timeout, code nil, transport code 0, TCP 0, fallbacks 0: PASS'; do
@@ -218,6 +220,47 @@ if ! grep -qF 'POST replayed after VERSION_FALLBACK final head' "$WORK/retry-bro
   exit 1
 fi
 echo 'POST replayed after VERSION_FALLBACK final head: rejected as expected'
+
+# The HTTPClient's resolver and timeout_ms each stop reaching HTTP/3.
+client_option_control() {
+  local name="$1" old="$2" new="$3" expect="$4"
+  echo "== negative control: $name"
+  if ! python3 - "$REPO/src/std/alt_svc_client.iyi" "$WORK/broken/std/alt_svc_client.iyi" "$old" "$new" <<'PY'
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).read_text()
+old, new = sys.argv[3], sys.argv[4]
+if source.count(old) != 1:
+    raise SystemExit('client option mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+  then
+    echo "$name: could not create the broken copy"
+    exit 1
+  fi
+  if ! IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" run_deadline 180 "$name build" "$IYI" build -o "$WORK/option-broken" "$REPO/bench/std_alt_svc_client_exercise.iyi" >"$WORK/option-broken.build.log" 2>&1; then
+    echo "$name: broken copy did not compile"
+    tail -50 "$WORK/option-broken.build.log"
+    exit 1
+  fi
+  if run_deadline 180 "$name exercise" "$WORK/option-broken" "$WORK/pki" </dev/null >"$WORK/option-broken.out" 2>&1; then
+    echo "$name: exercise accepted it"
+    exit 1
+  fi
+  if ! grep -qF "$expect" "$WORK/option-broken.out"; then
+    echo "$name: broken copy failed at the wrong assertion"
+    cat "$WORK/option-broken.out"
+    exit 1
+  fi
+  echo "$name: rejected at $expect"
+}
+
+client_option_control 'the resolver not passed to HTTP/3' 'resolver: @http.resolver)' 'resolver: nil)' 'the pinned resolver was not used over h3'
+client_option_control 'the timeout not passed to HTTP/3' 'settings.pause_timeout_ms = limit
+' 'settings.pause_timeout_ms = 0
+' "a late response head: the client's timeout_ms did not end it"
+client_option_control 'the handshake not bounded by the timeout' '      quic.handshake_timeout_ms = limit if limit < quic.handshake_timeout_ms
+' '' 'a silent handshake took'
 
 if [ "$HAS_AIOQUIC" = 1 ]; then
   cat >"$WORK/check-peer.py" <<'PY'

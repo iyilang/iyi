@@ -50,6 +50,7 @@ import std/uri::{URI}
 class AltSvcAnswer
   property result : Response | Http3Error | HTTPError | Cancelled | Nil = nil
   property entered : Bool = false
+  property timed_out : Bool = false
 end
 
 # HTTP client that upgrades eligible HTTPS requests to HTTP/3 using an
@@ -101,6 +102,12 @@ pub class AltSvcClient
   # *body* is a streaming `IyiIO`, or `cache` has no fresh unbroken entry for the
   # origin.
   #
+  # Over HTTP/3, the host is resolved by `@http.resolver`, and `@http.timeout_ms`,
+  # when set, bounds the handshake with each address, the request stream's
+  # opening, the server taking the request and each wait for more of the
+  # response. A request that waits past it after connecting returns a
+  # `SocketError` whose `timed_out?` is true and is not sent again over TCP.
+  #
   # Over HTTP/3, sends `:authority` for the origin and replaces any existing
   # `alt-used` header (case-insensitively) with `AltSvc.used`. A `421` response
   # removes the alternative from `cache` and falls back to TCP; any other
@@ -149,15 +156,26 @@ pub class AltSvcClient
     if quic.handshake_timeout_ms <= 0 || quic.handshake_timeout_ms > 3000
       quic.handshake_timeout_ms = 3000
     end
+    settings = @settings
+    limit = @http.timeout_ms
+    if limit > 0
+      quic.handshake_timeout_ms = limit if limit < quic.handshake_timeout_ms
+      if settings.pause_timeout_ms <= 0 || settings.pause_timeout_ms > limit
+        settings = settings.dup
+        settings.pause_timeout_ms = limit
+      end
+    end
     answer = AltSvcAnswer.new
     @h3_attempts = @h3_attempts + 1
-    connected = Http3Client.connect(host, choice.port, @http.tls || HTTP.tls_config, @settings, quic, authority: authority) do |client|
+    connected = Http3Client.connect(host, choice.port, @http.tls || HTTP.tls_config, settings, quic, authority: authority, resolver: @http.resolver) do |client|
       answer.entered = true
       @last_protocol = "h3"
       @h3_requests = @h3_requests + 1
       answer.result = client.request(method, target, sent, body)
+      answer.timed_out = client.timed_out?
       nil
     end
+    return SocketError.timed_out("read an HTTP/3 answer") if answer.timed_out
     result = answer.result
     if result.is_a?(Response)
       if result.status == 421

@@ -125,6 +125,13 @@ pub class Http3Settings
   # (default `0`). Positive values arm the deadline; zero or negative values
   # disable it. Not read by `Http3Session`.
   property response_timeout_ms : Int32
+  # Client only: the longest it waits on the server, in milliseconds, for a
+  # request stream to open, for it to take more of the request, or for more
+  # of the response once the request is sent, as `HTTPClient`'s `timeout_ms`
+  # bounds each step of a request. The request is then reset with
+  # `H3_REQUEST_CANCELLED` and `Http3Client#timed_out?` is true. Zero (the
+  # default) or a negative value disables it. Not read by `Http3Session`.
+  property pause_timeout_ms : Int32
 
   # Creates HTTP/3 settings with their default values.
   def initialize
@@ -141,6 +148,27 @@ pub class Http3Settings
     @max_requests = 1024
     @drain_ms = 5000
     @response_timeout_ms = 0
+    @pause_timeout_ms = 0
+  end
+
+  # Returns a copy of these settings with all fields preserved.
+  def dup : Http3Settings
+    copy = Http3Settings.new
+    copy.max_field_section_size = @max_field_section_size
+    copy.qpack_max_table_capacity = @qpack_max_table_capacity
+    copy.qpack_blocked_streams = @qpack_blocked_streams
+    copy.encoder_table_capacity = @encoder_table_capacity
+    copy.grease = @grease
+    copy.max_body = @max_body
+    copy.stream_bodies = @stream_bodies
+    copy.header_timeout_ms = @header_timeout_ms
+    copy.request_timeout_ms = @request_timeout_ms
+    copy.write_timeout_ms = @write_timeout_ms
+    copy.max_requests = @max_requests
+    copy.drain_ms = @drain_ms
+    copy.response_timeout_ms = @response_timeout_ms
+    copy.pause_timeout_ms = @pause_timeout_ms
+    copy
   end
 end
 

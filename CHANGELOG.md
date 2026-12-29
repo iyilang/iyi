@@ -1626,8 +1626,10 @@
   server: `max_requests` requests in flight across its connections,
   `header_timeout_ms` and `request_timeout_ms` for each request, and
   `max_body` for each body, where a declared length past the limit is
-  answered 413 before the handler runs. A client's `response_timeout_ms`
-  bounds the wait for the final response head. An `Http3Error` says whether
+  answered 413 before the handler runs, and `write_timeout_ms` bounds an
+  answer the client does not read. A client's `response_timeout_ms` bounds
+  the wait for the final response head and `pause_timeout_ms` each wait on
+  the server. An `Http3Error` says whether
   the request was `unprocessed` and can be sent again, whether the peer
   asked for `fallback` to another HTTP version, and carries a
   `transport_code` when QUIC closed the connection. Server push, CONNECT,
@@ -1659,7 +1661,8 @@
   origin's name, sends `Alt-Used`, drops an alternative on 421, and falls
   back to TCP when the alternative fails. After a request has been sent it
   retries an idempotent method, and any other method only when the server
-  reports the request unprocessed or asks for another HTTP version.
+  reports the request unprocessed or asks for another HTTP version. The
+  `HTTPClient`'s resolver and `timeout_ms` apply over HTTP/3 too.
   Alternatives on other hosts, the HTTP/2 ALTSVC frame and HTTPS records
   are not used.
 

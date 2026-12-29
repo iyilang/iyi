@@ -54,7 +54,8 @@
 #   (60000, disabled if `<= 0`) bounds how long an answer waits on a client
 #   that does not read it. Once the client writes the request head,
 #   `response_timeout_ms` (0, disabled if `<= 0`) bounds the wait for a final
-#   response head.
+#   response head, and `pause_timeout_ms` (0, disabled if `<= 0`) bounds each
+#   wait on the server, as `HTTPClient`'s `timeout_ms` does.
 # * Bodies: with `stream_bodies` `false`, request bodies buffer up to `max_body`
 #   (64 MiB, clamped to `Int32::MAX`) before 413, so a connection can hold up to
 #   `max_streams_bidi * max_body` bytes; with `stream_bodies` `true`, reads take
@@ -91,7 +92,7 @@ import std/hpack::{HeaderField}
 import std/quic::{QuicError}
 import std/quic_endpoint::{QuicConnection, QuicStream, QuicServer, QuicClient}
 import std/quic_core::{QuicBell}
-import std/socket::{IyiSocket, SocketError}
+import std/socket::{IyiSocket, Resolver, SocketError}
 import std/dns::{DnsError}
 import std/tls::{TlsConfig, TlsServerConfig, TlsFrozenServerConfig}
 import std/slice::{Bytes}
@@ -123,6 +124,7 @@ class H3Connection
   getter session : Http3Session
   getter transport : QuicConnection
   getter settings : Http3Settings
+  getter? timed_out : Bool = false
   @probe_tasks : Int32
 
   def initialize(@transport : QuicConnection, @server : Bool, @settings : Http3Settings, @stats : Http3Stats)
@@ -138,6 +140,11 @@ class H3Connection
 
   def server? : Bool
     @server
+  end
+
+  # A request waited past `pause_timeout_ms`.
+  def note_timeout : Nil
+    @timed_out = true
   end
 
   def control_flushed? : Bool
@@ -746,7 +753,29 @@ class H3Exchange
     @send_closed = false
     @reset_sent = false
     @body_sent = 0_i64
+    @pause_ms = 0
+    @pause_deadline = nil.as(Int64?)
+    @request_sent = false
+    @reading = false
     @stream.notify(@bell)
+  end
+
+  # The client's `pause_timeout_ms`: once the request is sent, each wait for
+  # more of the response must end within it.
+  def pause_after(ms : Int32) : Nil
+    @pause_ms = ms
+  end
+
+  # The request is sent, or its upload given up.
+  def request_sent : Nil
+    @request_sent = true
+    arm_pause
+  end
+
+  private def arm_pause : Nil
+    return unless @pause_ms > 0 && @request_sent && @reading && @failure.nil?
+    @pause_deadline = Time.monotonic.total_milliseconds.to_i64 + @pause_ms.to_i64
+    @connection.deadline_changed
   end
 
   def wake : Nil
@@ -770,8 +799,10 @@ class H3Exchange
     nearest = @header_deadline
     request = @request_deadline
     response = @response_deadline
+    pause = @pause_deadline
     nearest = request if request && (nearest.nil? || request < nearest)
     nearest = response if response && (nearest.nil? || response < nearest)
+    nearest = pause if pause && (nearest.nil? || pause < nearest)
     nearest
   end
 
@@ -789,6 +820,9 @@ class H3Exchange
       else
         expire(Http3Error::REQUEST_CANCELLED, Http3Error.new(Http3Error::REQUEST_CANCELLED, "the request did not arrive within request_timeout_ms", false))
       end
+    elsif @pause_deadline == nearest
+      @connection.note_timeout
+      expire(Http3Error::REQUEST_CANCELLED, Http3Error.new(Http3Error::REQUEST_CANCELLED, "no more of the response within pause_timeout_ms", false))
     else
       expire(Http3Error::REQUEST_CANCELLED, Http3Error.new(Http3Error::REQUEST_CANCELLED, "no final response within response_timeout_ms", false))
     end
@@ -822,6 +856,7 @@ class H3Exchange
     @header_deadline = nil
     @request_deadline = nil
     @response_deadline = nil
+    @pause_deadline = nil
     @connection.deadline_changed
     wake
     @connection.changed
@@ -850,6 +885,12 @@ class H3Exchange
   # match a reset with the same code: REQUEST_REJECTED is unprocessed, and
   # VERSION_FALLBACK is fallback, whichever of the two the caller's tasks see first.
   def fail_stopped_send : Nil
+    # A server that answered and then takes no more of the upload has not
+    # failed the request.
+    if @stream.write_timed_out? && !@message.final_seen?
+      @connection.note_timeout
+      fail_send(Http3Error.new(Http3Error::REQUEST_CANCELLED, "the server took no more of the request within pause_timeout_ms", false))
+    end
     if code = @stream.stop_code
       unless code == Http3Error::NO_ERROR
         early = !@message.final_seen?
@@ -864,6 +905,15 @@ class H3Exchange
   # exchange. Returns the error or cancellation that ended the step, or nil when
   # the step made progress.
   private def pump : Http3Error | Cancelled | Nil
+    @reading = true
+    arm_pause
+    step = read_step
+    @reading = false
+    @pause_deadline = nil
+    step
+  end
+
+  private def read_step : Http3Error | Cancelled | Nil
     if @message.blocked?
       waited = @bell.wait
       return waited if waited.is_a?(Cancelled)
@@ -1033,8 +1083,9 @@ class H3Exchange
   # A write the client did not read in time resets the stream at once, so a
   # writer that goes on cannot wait out the timeout again.
   private def write_failed(error : QuicError) : SocketError
-    reset(Http3Error::REQUEST_CANCELLED) if @stream.write_timed_out?
-    SocketError.layered("write an HTTP/3 answer", error.message)
+    server = @connection.server?
+    reset(Http3Error::REQUEST_CANCELLED) if server && @stream.write_timed_out?
+    SocketError.layered(server ? "write an HTTP/3 answer" : "write an HTTP/3 request", error.message)
   end
 
   def finish : QuicError?
@@ -1178,10 +1229,17 @@ pub class Http3Client
   def initialize(@connection : H3Connection, @authority : String, @stats : Http3Stats)
   end
 
+  # Whether a request on this connection waited past
+  # `Http3Settings#pause_timeout_ms`.
+  def timed_out? : Bool
+    @connection.timed_out?
+  end
+
   # Connects to *host* on *port* over HTTP/3 and passes an `Http3Client` to the
   # block.
   #
-  # Resolved addresses are tried in `IyiSocket.attempt_order`, one at a time.
+  # *host* is resolved by *resolver*, or by `Resolver.system` when it is
+  # `nil`; the addresses are tried in `IyiSocket.attempt_order`, one at a time.
   # *host* should be an unbracketed host name or IP literal. When *authority* is
   # given, it becomes `:authority` on every request on the connection verbatim,
   # while the dial address, SNI and certificate verification remain on *host*;
@@ -1195,7 +1253,7 @@ pub class Http3Client
   # initialization also panics if `max_field_section_size` exceeds `16` MiB or
   # either `qpack_max_table_capacity` or `encoder_table_capacity` exceeds
   # `2^30`.
-  def self.connect(host : String, port : Int32 = 443, tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new, authority : String? = nil, &block : Http3Client -> Nil) : QuicCloseInfo | QuicError | DnsError | Cancelled
+  def self.connect(host : String, port : Int32 = 443, tls : TlsConfig = HTTP.tls_config, settings : Http3Settings = Http3Settings.new, quic : QuicSettings = QuicSettings.new, authority : String? = nil, resolver : Resolver? = nil, &block : Http3Client -> Nil) : QuicCloseInfo | QuicError | DnsError | Cancelled
     raise "HTTP/3 requires at least three unidirectional streams" if quic.max_streams_uni < 3_u64
     if authority
       dial_host = host
@@ -1238,7 +1296,7 @@ pub class Http3Client
         raise "HTTP/3 authority #{authority.inspect} must name the dialled host #{host}"
       end
     end
-    addresses = IyiSocket.resolve(host)
+    addresses = (resolver || Resolver.system).resolve(host)
     return addresses if addresses.is_a?(DnsError) || addresses.is_a?(Cancelled)
     copied = tls.dup
     copied.alpn = ["h3"]
@@ -1307,9 +1365,14 @@ pub class Http3Client
     unless @connection.session.fits_peer?(fields)
       return Http3Error.new(nil, "the request head exceeds the server's max_field_section_size", false)
     end
-    opened = @connection.transport.open_stream
+    limit = @connection.settings.pause_timeout_ms
+    opened = @connection.transport.open_stream(true, limit > 0 ? limit : nil)
     return opened if opened.is_a?(Cancelled)
     if opened.is_a?(QuicError)
+      if @connection.transport.open_timed_out?
+        @connection.note_timeout
+        return Http3Error.new(Http3Error::REQUEST_CANCELLED, "no request stream within pause_timeout_ms", false)
+      end
       # A stream that never opened was never sent. A GOAWAY received before the close
       # made the request unprocessed, so it ends as REQUEST_REJECTED, not as the close.
       unless @connection.session.goaway_received.nil?
@@ -1320,6 +1383,10 @@ pub class Http3Client
     message = @connection.session.own_request(opened.id, method == "HEAD")
     return message if message.is_a?(Http3Error)
     exchange = H3Exchange.new(@connection, opened, message, nil)
+    if limit > 0
+      opened.write_timeout_ms = limit
+      exchange.pause_after(limit)
+    end
     @connection.register(exchange)
     defer @connection.forget(opened.id)
     answer = nil.as(R | Http3Error | HTTPError | Cancelled | Nil)
@@ -1341,6 +1408,8 @@ pub class Http3Client
       end
       0
     end
+    # An upload given up on after the response head left the send side open.
+    exchange.settle(Http3Error::REQUEST_CANCELLED) if opened.write_timed_out?
     failure = exchange.failure
     return failure if failure
     answer.as(R | Http3Error | HTTPError | Cancelled)
@@ -1427,6 +1496,7 @@ pub class Http3Client
   # one piece; an IyiIO is read and sent as it comes. Send failures interrupt the
   # response reader, except an upload stopped with NO_ERROR for an early response.
   private def send_body(exchange : H3Exchange, fields : Array(HeaderField), body : String | IyiIO) : Nil
+    defer exchange.request_sent
     written = exchange.write_head(fields)
     if written.is_a?(Http3Error)
       exchange.fail_send(written)

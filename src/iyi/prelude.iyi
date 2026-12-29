@@ -7508,12 +7508,14 @@ require "./file"
       end
 
       # The helpers a mark beside a single program thread asks for before the
-      # live set adds its own: every one up to eight cores, two from sixteen
-      # on, and between them fewer the more there are.
+      # live set adds its own: two under eight cores and from sixteen on,
+      # every one at eight, and fewer the more there are between. Under
+      # eight, every one was three helpers on four cores, and the 99th
+      # percentile of a server's answers there went from 0.6 ms to 1.65.
       def self.first_helpers : UInt64
         cores = IyiThread.core_count
-        return 7_u64 if cores <= 8_u64
-        cores >= 16_u64 ? 2_u64 : 2_u64 + ((16_u64 - cores) * 5_u64).unsafe_div(8_u64)
+        return 2_u64 if cores < 8_u64 || cores >= 16_u64
+        2_u64 + ((16_u64 - cores) * 5_u64).unsafe_div(8_u64)
       end
 
       # Helpers up to `count`, each handed the generation as it stands now,

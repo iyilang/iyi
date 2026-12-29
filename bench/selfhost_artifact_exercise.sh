@@ -241,7 +241,9 @@ kinds_alone() {
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/coins.iyi) >"$WORK/refused" 2>&1 || return 1
   grep -q "a value compared through a class above \`Penny\` gives it std's \`==\`" "$WORK/refused" || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/mints.iyi) >"$WORK/refused" 2>&1 || return 1
-  grep -q "gives it std's \`==\`" "$WORK/refused"
+  grep -q "gives it std's \`==\`" "$WORK/refused" || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/tolds.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "\`fields\` asks a macro for \`@type\` and is told in a class above \`Mid\` too" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
 # levels_alone TOOL: a symbol that stands for the member of an enum, which the module's own text never names.
@@ -547,6 +549,10 @@ prove "a copy's self is the class it was given to" "$SOURCE/artifact/collect.iyi
 prove "std's == is copied over a struct's own" "$SOURCE/semantic/main_visitor.iyi" \
   'if own || hides_nearer?(match.definition, subtype)' \
   'if hides_nearer?(match.definition, subtype)' \
+  -- kinds_again
+prove "a def told above the class it is written in is held as a copy" "$SOURCE/semantic/main_visitor.iyi" \
+  '!above.macro_def && takes_same?(above, written)' \
+  'false' \
   -- kinds_again
 prove "a second copy hides nothing" "$SOURCE/semantic/main_visitor.iyi" \
   '!@program.inherited_copy?(near) || @program.farther_copy?(near)' \

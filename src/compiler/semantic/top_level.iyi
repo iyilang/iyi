@@ -6163,6 +6163,7 @@ pub class SemanticProgram < NonGenericModuleType
   # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
   @inherited_copies : Set(UInt64) = Set(UInt64).new
   @farther_copies : Set(UInt64) = Set(UInt64).new
+  @copies_told_above : Set(UInt64) = Set(UInt64).new
 
   # The types those copies are written in, by node id of the copy and of each clone typed of it (written_owner).
   @written_owners : Hash(UInt64, ModuleType) = Hash(UInt64, ModuleType).new
@@ -6802,6 +6803,16 @@ pub class SemanticProgram < NonGenericModuleType
   def record_farther_copy(definition : Def) : Nil
     @farther_copies.add(definition.node_id)
     nil
+  end
+
+  # *definition* is a copy of a def that a class above its own tells too (MainVisitor#told_above?).
+  def record_copy_told_above(definition : Def) : Nil
+    @copies_told_above.add(definition.node_id)
+    nil
+  end
+
+  def copy_told_above?(definition : Def) : Bool
+    @copies_told_above.includes?(definition.node_id)
   end
 
   def farther_copy?(definition : Def) : Bool

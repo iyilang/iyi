@@ -467,7 +467,8 @@ pub class ModuleCollector
   # Refuses *item*, a copy the compiler gave *owner* of a def it inherits, where it goes on to `super` or `previous_def`: a copy
   # read back is a def of the type's own, and would go on from there, to the def it is of. Nor can it hold a copy that is found before
   # what the class or a nearer one wrote for some of the same arguments: from source the call had found that one. Nor one whose `self`
-  # is the class the call was on; std's prelude has such a one in `Struct#==`, which says the same of every class.
+  # is the class the call was on; std's prelude has such a one in `Struct#==`, which says the same of every class. Nor one a farther
+  # class tells too: a call through that one is given no copy.
   private def check_copy(owner : String, item : Def) : Nil
     if @program.farther_copy?(item)
       if item.name == "==" && @program.prelude_def?(item)
@@ -478,6 +479,10 @@ pub class ModuleCollector
     if item.macro_def && (written = @program.written_owner(item)) && @program.unit_around(written) && takes_self?(item)
       name = IyiMod.drop_prefix(owner, "::")
       raise_at item, "`#{item.name}` takes a `self`, a macro in it asks for `@type`, and a call through a class above gives `#{name}` one of its own: there `self` is that class, and an artifact would read it as `#{name}`. Write that class's name for `self`, or build without `--emit-iyimod`"
+    end
+    if @program.copy_told_above?(item) && (written = @program.written_owner(item))
+      name = IyiMod.drop_prefix(owner, "::")
+      raise_at item, "`#{item.name}` asks a macro for `@type` and is told in a class above `#{written.name}` too: a call through that class runs it as `#{written.name}`'s, and an artifact would run it as `#{name}`'s. Write `#{item.name}` in `#{name}` too, or build without `--emit-iyimod`"
     end
     finder = HandOnFinder.new
     item.body.accept(finder)

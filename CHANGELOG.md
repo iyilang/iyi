@@ -47,7 +47,9 @@
   farther one: `--use-iyimod` ran that one. Nor where the method takes a `self`:
   that is the class above, and `--use-iyimod` read it as the class below. Nor
   std's `==`, which a comparison through the class above gives a struct with
-  its own `==`: write `def ==(other : Coin)`, the class above, in both.
+  its own `==`: write `def ==(other : Coin)`, the class above, in both. Nor
+  where the class above only names the method (`abstract def fields`): a call
+  through it runs what the class between has, for that class.
 - **More programs build with `--use-iyimod`, in the self-hosted compiler.** A
   lib whose functions a `{% if %}` writes, a field named by a word of the
   language (`def initialize(@using : String)`), and a call of `std/digest` or

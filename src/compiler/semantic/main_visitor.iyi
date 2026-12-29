@@ -17063,6 +17063,7 @@ pub class MainVisitor < TypeNodeHost
         @program.record_inherited_copy(cloned, match.definition)
         own = @program.prelude_def?(match.definition) && hides_own?(match.definition, change_owner.as(ModuleType))
         @program.record_farther_copy(cloned) if own || hides_nearer?(match.definition, subtype)
+        @program.record_copy_told_above(cloned) if told_above?(match.definition)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
@@ -17083,6 +17084,19 @@ pub class MainVisitor < TypeNodeHost
       return true if written && written.any? { |near| !near.abstract && counts?(near) && takes_same?(near, far) }
     end
     false
+  end
+
+  # Whether a class above the one *written* stands in tells the name too, without a macro that asks `@type`: a call through that
+  # class copies nothing, and runs *written* for every class below.
+  private def told_above?(written : Def) : Bool
+    writer = @program.written_owner(written)
+    return false if writer.nil? || @program.unit_around(writer).nil?
+    declared_arm_levels(writer, written.name, ArmWalk::Parents).any? do |level|
+      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
+      next false if declaring.object_id == writer.object_id || !declaring.is_a?(ModuleType)
+      told = MethodLookup.own_defs(declaring.as(ModuleType), written.name)
+      !told.nil? && told.any? { |above| !above.macro_def && takes_same?(above, written) }
+    end
   end
 
   # A copy that stands where a def the program wrote stood counts for that one, or the next copy would hide nothing.

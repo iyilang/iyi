@@ -80,7 +80,7 @@ src/compiler/command/json_report.iyi 8
 src/compiler/command/mcp.iyi 20
 src/compiler/command/mod_commands.iyi 40
 src/compiler/command/path_filter.iyi 15
-src/compiler/command/receipts.iyi 23
+src/compiler/command/receipts.iyi 31
 src/compiler/command/release.iyi 24
 src/compiler/command/removed.iyi 11
 src/compiler/command/sandbox.iyi 7
@@ -88,7 +88,8 @@ src/compiler/command/source_tools.iyi 33
 src/compiler/command/surface.iyi 31
 src/compiler/command/surface_build.iyi 12
 src/compiler/command/table.iyi 14
-src/compiler/command/test_runner.iyi 77
+# file shrank: the file holds 70 declarations and every one agrees; this row was 77 while the file held more
+src/compiler/command/test_runner.iyi 70
 src/compiler/command/tool_commands.iyi 7
 src/compiler/command/unreachable.iyi 39
 src/compiler/command/using_rewrite.iyi 37

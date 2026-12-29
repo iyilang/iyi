@@ -17170,12 +17170,9 @@ pub class MainVisitor < TypeNodeHost
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
-        told = if @program.prelude_def?(match.definition)
-                 hides_own?(match.definition, change_owner.as(ModuleType)) || hides_nearer?(match.definition, subtype)
-               else
-                 told_by_another?(match.definition, subtype)
-               end
-        @program.record_unheld_copy(cloned) if told
+        own = @program.prelude_def?(match.definition) && hides_own?(match.definition, change_owner.as(ModuleType))
+        @program.record_farther_copy(cloned) if own || hides_nearer?(match.definition, subtype)
+        @program.record_copy_told_above(cloned) if told_above?(match.definition)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
@@ -17198,24 +17195,23 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
-  # Whether another class or module that *subtype* is made of writes the name of *asking* too, its def that asks `@type`. Then no one
-  # answer holds for every call: from source one through a class above, or one that takes another of the defs as well, is given no copy
-  # and runs *asking* for the class it is written in, and a copy may be found before a def of a nearer class.
-  private def told_by_another?(asking : Def, subtype : Type) : Bool
-    writer = @program.written_owner(asking)
-    return false if writer.nil?
-    declared_arm_levels(subtype, asking.name, ArmWalk::Parents).any? do |level|
+  # Whether a class above the one *written* stands in tells the name too, without a macro that asks `@type`: a call through that
+  # class copies nothing, and runs *written* for every class below.
+  private def told_above?(written : Def) : Bool
+    writer = @program.written_owner(written)
+    return false if writer.nil? || @program.unit_around(writer).nil?
+    declared_arm_levels(writer, written.name, ArmWalk::Parents).any? do |level|
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
       # No value has a root class for its type, so no call goes through one.
       next false if declaring.object_id == writer.object_id || !declaring.is_a?(ModuleType) || abstract_root_type?(@program, declaring)
-      told = MethodLookup.own_defs(declaring.as(ModuleType), asking.name)
-      !told.nil? && told.any? { |one| counts?(one) }
+      told = MethodLookup.own_defs(declaring.as(ModuleType), written.name)
+      !told.nil? && told.any? { |above| !above.macro_def && takes_same?(above, written) }
     end
   end
 
   # A copy that stands where a def the program wrote stood counts for that one, or the next copy would hide nothing.
   private def counts?(near : Def) : Bool
-    !@program.inherited_copy?(near) || @program.unheld_copy?(near)
+    !@program.inherited_copy?(near) || @program.farther_copy?(near)
   end
 
   # Whether a copy of *far* on *type* stands in the place of one of its own defs, or before it (ModuleType#place_by_strictness).

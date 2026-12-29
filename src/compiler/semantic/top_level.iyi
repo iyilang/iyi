@@ -6162,7 +6162,8 @@ pub class SemanticProgram < NonGenericModuleType
   @def_owners : Hash(UInt64, ModuleType)
   # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
   @inherited_copies : Set(UInt64) = Set(UInt64).new
-  @unheld_copies : Set(UInt64) = Set(UInt64).new
+  @farther_copies : Set(UInt64) = Set(UInt64).new
+  @copies_told_above : Set(UInt64) = Set(UInt64).new
 
   # The types those copies are written in, by node id of the copy and of each clone typed of it (written_owner).
   @written_owners : Hash(UInt64, ModuleType) = Hash(UInt64, ModuleType).new
@@ -6797,14 +6798,25 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
-  # *definition* is a copy that an artifact cannot hold, since it is not what every call runs (MainVisitor#told_by_another?).
-  def record_unheld_copy(definition : Def) : Nil
-    @unheld_copies.add(definition.node_id)
+  # *definition* is a copy that is found before a nearer class's def of some of the same arguments
+  # (MainVisitor#hides_nearer?).
+  def record_farther_copy(definition : Def) : Nil
+    @farther_copies.add(definition.node_id)
     nil
   end
 
-  def unheld_copy?(definition : Def) : Bool
-    @unheld_copies.includes?(definition.node_id)
+  # *definition* is a copy of a def that a class above its own tells too (MainVisitor#told_above?).
+  def record_copy_told_above(definition : Def) : Nil
+    @copies_told_above.add(definition.node_id)
+    nil
+  end
+
+  def copy_told_above?(definition : Def) : Bool
+    @copies_told_above.includes?(definition.node_id)
+  end
+
+  def farther_copy?(definition : Def) : Bool
+    @farther_copies.includes?(definition.node_id)
   end
 
   def inherited_copy?(definition : Def) : Bool

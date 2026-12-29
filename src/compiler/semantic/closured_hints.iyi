@@ -20,6 +20,8 @@ pub class ClosuredMeta
   getter version : Int32
   # The def whose typing the union belongs to, held so that no later def takes its address (ClosuredHints#meta).
   getter instance : Def?
+  # SemanticProgram#traces at each widening, the first one's first.
+  getter widened_traces : Array(Int32) = [] of Int32
   # What is said of it once its union was found to nest deeper each time it is read (NestGrowth): no list around the one
   # that found it settles it.
   property endless : String? = nil
@@ -38,12 +40,32 @@ pub class ClosuredMeta
       return if before == type || before.flow_name == type.flow_name
       given = program.type_merge(before, type) if @version >= REPLACES
     end
+    ClosuredHints.active.changes << ClosuredChange.new(self, place, @values[place]?, program.traces) if program.tracing
     @values[place] = given
+    merge(program)
+  end
+
+  # Takes back what *place* was given last.
+  def give_back(place : String, before : Type?, program : SemanticProgram) : Nil
+    if held = before
+      @values[place] = held
+    else
+      @values.delete(place)
+    end
+    if @values.empty?
+      @merged = nil
+    else
+      merge(program)
+    end
+  end
+
+  private def merge(program : SemanticProgram) : Nil
     merged = TypeMerge.combined_union_of(program, TypeMerge.compact_types(program, @values.values))
     held = @merged
     if held.nil? || held.flow_name != merged.flow_name
       @merged = merged
       @version = @version + 1
+      @widened_traces << program.traces
     end
   end
 
@@ -55,6 +77,17 @@ pub class ClosuredMeta
       return if program.type_merge(held, type).flow_name == held.flow_name
     end
     put(place, type, program)
+  end
+end
+
+# What a place gave a variable before a pass of MainVisitor#visit(Expressions) changed it, and SemanticProgram#traces then.
+pub class ClosuredChange
+  getter meta : ClosuredMeta
+  getter place : String
+  getter before : Type?
+  getter traces : Int32
+
+  def initialize(@meta : ClosuredMeta, @place : String, @before : Type?, @traces : Int32)
   end
 end
 
@@ -126,6 +159,9 @@ pub class ClosuredHints
 
   # Read position -> the variable's group (its owner's position and name).
   getter reads : Hash(String, String)
+  # The names of the variables the last closure analysis told of (adopt_in_place).
+  @@adopted = Set(String).new
+
   # The position of a read hosted leaves unbound that found the variable unassigned on a path -> its group: the read keeps the
   # flow's type, and the variable holds Nil as well (hosted nil_if_read binds the MetaVar to Nil).
   getter open_reads : Hash(String, String) = Hash(String, String).new
@@ -150,6 +186,8 @@ pub class ClosuredHints
   # MetaVars of its own), by the group and the instance's def (meta).
   getter metas : Hash(String, ClosuredMeta)
   getter read_log : Array(Tuple(ClosuredMeta, Int32))
+  # What the unions were given while a list settles, in order.
+  getter changes : Array(ClosuredChange) = [] of ClosuredChange
   # Declarations (by their variable's position) a write the port met only while typing, a macro's, widened past the
   # reads their declaration reached: the next typing settles the statements from them (MainVisitor#declared_settle_index).
   getter declared : Hash(String, Bool)
@@ -185,6 +223,10 @@ pub class ClosuredHints
   # The hints the closure analysis found this run.
   def self.found : ClosuredHints
     @@found
+  end
+
+  def self.adopted : Set(String)
+    @@adopted
   end
 
   def self.retries? : Bool
@@ -246,6 +288,7 @@ pub class ClosuredHints
     analysis.as(ClosureAnalysis).walk(def_node, self_type, root)
     grew = found_new?
     if grew
+      @@adopted = @@found.names
       @@active.adopt_from(@@found)
       @@active.next_epoch
       @@in_place_used = true
@@ -390,6 +433,14 @@ pub class ClosuredHints
     other.pointers.each_key { |key| @pointers[key] = true }
     other.addressed.each { |key, names| names.each { |name| add_addressed(key, name) } }
     other.fields.each { |key, members| members.each { |name, written| add_field(key, name, written) } }
+  end
+
+  # The variables these hints are of.
+  def names : Set(String)
+    names = Set(String).new
+    [@reads, @open_reads, @assigns, @narrows].each { |table| table.each_value { |group| names.add(group.split("|")[-1]) } }
+    @late_assigns.each_value { |groups| groups.each { |group| names.add(group.split("|")[-1]) } }
+    names
   end
 
   def add_late(key : String, group : String) : Nil
@@ -602,6 +653,27 @@ pub class ClosuredHints
       i += 1
     end
     false
+  end
+
+  # SemanticProgram#traces at the first widening past a read logged from `mark` on, `most` when there is none.
+  def traces_before_widening(mark : Int32, most : Int32) : Int32
+    first = most
+    i = mark
+    while i < @read_log.size
+      meta, version = @read_log[i]
+      first = meta.widened_traces[version] if version < meta.version && meta.widened_traces[version] < first
+      i += 1
+    end
+    first
+  end
+
+  # Takes back what the unions were given from `mark` on since `traces` traces were left.
+  def hold_back(mark : Int32, traces : Int32, program : SemanticProgram) : Nil
+    while @changes.size > mark && @changes.last.traces > traces
+      change = @changes.pop
+      change.meta.give_back(change.place, change.before, program)
+    end
+    nil
   end
 
   # Tells *growth* what a pass left of the variables it read before they widened. The answer is NestGrowth#endless, or

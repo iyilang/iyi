@@ -1158,6 +1158,34 @@ pub abstract class ModuleType < NamedType
     end
   end
 
+  # Whether *a_def*, a copy (SemanticProgram#record_inherited_copy), is among the defs, or one that took its place is.
+  def gave_copy?(a_def : Def) : Bool
+    list = @defs[a_def.name]?
+    return false if list.nil?
+    list.any? do |held|
+      at : Def? = held
+      while (one = at) && one.object_id != a_def.object_id
+        at = one.previous
+      end
+      !at.nil?
+    end
+  end
+
+  # Takes *a_def*, a copy, off again; *replaced* stood at *place* before.
+  def take_back_copy(a_def : Def, replaced : Def?, place : Int32) : Nil
+    list = @defs[a_def.name]?
+    at = list ? list.index { |held| held.object_id == a_def.object_id } : nil
+    return nil if list.nil? || at.nil?
+    @program.bump_shape
+    list.delete_at(at)
+    if old = replaced
+      old.next = nil
+      list.insert(place < list.size ? place : list.size, old)
+    end
+    @defs.delete(a_def.name) if list.empty?
+    nil
+  end
+
   private def less_strict_before?(l : Array(Def), count : Int32, a_def : Def) : Bool
     yields = DeclarationOrder.yields?(a_def)
     i = 0
@@ -5382,6 +5410,15 @@ pub class PathAnswer
   end
 end
 
+# An instance of a generic below a class that a pass of MainVisitor#visit(Expressions) made, and SemanticProgram#traces before it.
+pub class PassHeir
+  getter type : Type
+  getter trace : Int32
+
+  def initialize(@type : Type, @trace : Int32)
+  end
+end
+
 # The subclasses of one class, and which of them declare a name themselves or in a module of their own: a call on the class's
 # virtual type looks the name up in those, and there are few (100 classes of nodes, three with a `clone` of their own). It
 # goes with the ArmLevels it is in when the program's shape changes, which is: a def, a type or an include added, whether
@@ -5502,6 +5539,12 @@ pub class SemanticProgram < NonGenericModuleType
   # Ticks as generic class instances are made (TypeInstances#instantiate_generic), so a call typed on a generic class
   # can tell which of its including types hosted's lookup saw (MainVisitor#generic_notice_missed).
   getter type_clock : Int32 = 0
+
+  # How many times a typing has given a class a copy of a def that asks `@type`, or an instance of a generic below it, while a
+  # statement list settles (*tracing*), and those instances in order: what a call finds hangs on both (MainVisitor#take_back_traces).
+  property traces : Int32 = 0
+  property tracing : Bool = false
+  getter pass_heirs : Array(PassHeir) = [] of PassHeir
 
   # How many times the body of a def was typed, again or for the first time (`--probe-phase`, bench/lib/typed_defs.py).
   property typed_defs : Int64 = 0_i64
@@ -6813,6 +6856,11 @@ pub class SemanticProgram < NonGenericModuleType
 
   def copy_told_above?(definition : Def) : Bool
     @copies_told_above.includes?(definition.node_id)
+  end
+
+  def forget_farther_copy(definition : Def) : Nil
+    @farther_copies.delete(definition.node_id)
+    nil
   end
 
   def farther_copy?(definition : Def) : Bool

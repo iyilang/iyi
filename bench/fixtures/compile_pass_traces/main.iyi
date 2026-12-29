@@ -1,0 +1,136 @@
+# What a typing that is made again leaves. A def that asks `@type`, reached through a class above, is copied for each class below, and
+# which def a call finds hangs on the copies there are: those of the calls typed before it. Each statement below stands once.
+class Animal
+  def say(n : Int32) : String
+    "animal " + {{ @type.name.stringify }}
+  end
+
+  def say(n : String | Nil) : String
+    "animal, nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : String | Nil) : String
+    "dog, nothing"
+  end
+end
+
+class Puppy < Dog
+end
+
+def pick(kind : Int32) : Animal
+  kind > 1 ? Puppy.new : kind > 0 ? Dog.new : Animal.new
+end
+
+def told(animal : Animal, n : T) : String forall T
+  "#{T} #{animal.say(n)}"
+end
+
+module Kennel
+  FIRST = pick(Program.args.size + 1).say(1)
+end
+
+# The write that widens `y` stands before the call: no call takes an Int32 alone.
+def declared(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | String | Nil = 1
+  y = x
+  x = "s" if kind > 5
+  puts animal.say(y), told(animal, y), [kind].map { |_| animal.say(y) }.first
+end
+
+# And behind it: the call was typed with an Int32, and is again with the union.
+def declared_behind(kind : Int32) : Nil
+  animal = pick(kind)
+  either = kind > 5 ? "s" : 1
+  x : Int32 | String | Nil = 1
+  y = x
+  puts [animal.say(either), animal.say(y), animal.say(either)].join(" ")
+  x = "s" if kind > 5
+end
+
+# The first write widens `z`, the second `y`: the call between knew the one and not the other.
+def between(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | String | Nil = 1
+  y = x
+  u : Int32 | String | Nil = 1
+  z = u
+  u = "t" if kind > 6
+  puts animal.say(z), animal.say(y)
+  x = "s" if kind > 5
+  puts animal.say(z)
+end
+
+# A call typed again for its own argument finds what was copied since.
+def again(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | String | Nil = kind > 5 ? "s" : 1
+  y = x
+  puts animal.say(y), animal.say(1)
+  x = nil if kind > 6
+end
+
+# A closure's variable is every value from the assignment behind the closure on.
+def closed_over(kind : Int32) : Nil
+  animal = pick(kind)
+  v = 1
+  change = -> do
+    v = "s" if kind > 5
+    nil
+  end
+  puts animal.say(v)
+  change.call
+end
+
+def held(kind : Int32) : Nil
+  animal = pick(kind)
+  v = nil
+  v = 5
+  say = -> do
+    puts animal.say(v)
+    nil
+  end
+  say.call
+  v = nil if kind > 5
+  puts animal.say(v)
+end
+
+# A constant's value is typed where it is read first.
+def with_constant(kind : Int32) : Nil
+  animal = pick(kind)
+  either = kind > 5 ? "s" : 1
+  x : Int32 | String | Nil = 1
+  y = x
+  x = "s" if kind > 5
+  puts animal.say(y), Kennel::FIRST, animal.say(either)
+end
+
+# Each yield types the block.
+def two(&) : Nil
+  yield 1
+  yield 2
+end
+
+def yielded(kind : Int32) : Nil
+  animal = pick(kind)
+  v = kind > 0 ? "s" : 1
+  two do |z|
+    puts animal.say(v)
+    v = z
+    puts animal.say(v)
+    nil
+  end
+end
+
+3.times do |kind|
+  declared(kind)
+  declared_behind(kind)
+  between(kind)
+  again(kind)
+  closed_over(kind)
+  held(kind)
+  with_constant(kind)
+  yielded(kind)
+end

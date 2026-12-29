@@ -1,0 +1,80 @@
+# An instance of a generic class below Base that no statement asks for, once each is typed with what its locals hold, is no class a
+# call through Base answers for.
+abstract class Base
+  abstract def value
+end
+
+class Kid(T) < Base
+  def initialize(@value : T)
+  end
+
+  def value
+    [@value]
+  end
+end
+
+class Sub(T) < Kid(T)
+end
+
+class Plain < Base
+  def value
+    1.5
+  end
+end
+
+class Other < Base
+  def value
+    'c'
+  end
+end
+
+def keep(x) : Int32
+  Kid.new(x).value.size
+end
+
+def keep_below(x) : Int32
+  Sub.new(x).value.size
+end
+
+# Typed ahead of everything below: the answer grows with the instances.
+def answer(base : Base) : String
+  typeof(base.value).to_s
+end
+
+def declared(k : Int32) : Nil
+  x : Int32? = nil
+  y = x
+  x = 1 if k > 5
+  puts keep(y)
+end
+
+def below(k : Int32) : Nil
+  x : String? = nil
+  y = x
+  x = "s" if k > 5
+  puts keep_below(y)
+end
+
+def closed_over(k : Int32) : Nil
+  v = nil
+  change = -> do
+    v = 1_i64 if k > 5
+    nil
+  end
+  puts keep(v)
+  change.call
+end
+
+# This one is asked for: the write stands behind the call.
+def asked(k : Int32) : Nil
+  x : Char | Bool = 'c'
+  y = x
+  puts keep(y)
+  x = true if k > 5
+end
+
+declared(0)
+below(0)
+closed_over(0)
+asked(0)
+puts answer(Plain.new.as(Base)), answer(Other.new.as(Base))

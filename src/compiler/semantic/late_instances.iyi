@@ -45,6 +45,7 @@ pub class LateInstances
   @@deferred : String? = nil
   @@harvested = false
   @@late = false
+  @@struck = false
 
   # A compilation starts with nothing.
   def self.reset : Nil
@@ -66,6 +67,7 @@ pub class LateInstances
     @@deferred = nil
     @@harvested = false
     @@late = false
+    @@struck = false
     nil
   end
 
@@ -164,6 +166,16 @@ pub class LateInstances
   # it would have been.
   def self.unsettled? : Bool
     !@@deferred.nil? || defer?
+  end
+
+  # A pass thrown away in this run had made instances the program does not have (MainVisitor#take_back_traces).
+  def self.strike : Nil
+    @@struck = true
+    nil
+  end
+
+  def self.struck? : Bool
+    @@struck
   end
 
   # Whether the run reached the end of the program, so what it found is all there is.

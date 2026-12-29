@@ -1274,6 +1274,13 @@ kept_block_class_port() {
 struct_family_port() {
   prelude_port struct_family "$REPO/bench/fixtures/compile_struct_family" main.iyi
 }
+# What a typing that is made again gave the classes: copies of a def that asks `@type`, and instances of a generic class below one.
+pass_traces_port() {
+  prelude_port pass_traces "$REPO/bench/fixtures/compile_pass_traces" main.iyi
+}
+pass_heirs_port() {
+  prelude_port pass_heirs "$REPO/bench/fixtures/compile_pass_traces" heirs.iyi
+}
 # The arm of a def that goes on to `super`, for one type of a union.
 super_union_port() {
   prelude_port super_union "$REPO/bench/fixtures/compile_super_union" main.iyi
@@ -3980,6 +3987,20 @@ if prelude_shipped struct_family "$REPO/bench/fixtures/compile_struct_family" ma
   echo "  compile_struct_family: identical stdout ($(grep -c "" "$WORK/out_cr_struct_family.txt") lines)"
 else
   echo "  FAIL: compile_struct_family diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped pass_traces "$REPO/bench/fixtures/compile_pass_traces" main.iyi && pass_traces_port; then
+  echo "  compile_pass_traces: identical stdout ($(grep -c "" "$WORK/out_cr_pass_traces.txt") lines)"
+else
+  echo "  FAIL: compile_pass_traces diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped pass_heirs "$REPO/bench/fixtures/compile_pass_traces" heirs.iyi && pass_heirs_port; then
+  echo "  compile_pass_traces, heirs: identical stdout ($(grep -c "" "$WORK/out_cr_pass_heirs.txt") lines)"
+else
+  echo "  FAIL: compile_pass_traces, heirs, diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7993,6 +8014,51 @@ mutate_compiler_source "a copied def is keyed by what the call holds, not by wha
   '    given = origin.calls_super? || @program.inherited_copy?(origin)' \
   '    given = origin.calls_super?' \
   -- check_port_fn struct_family_port
+mutate_compiler_source "a pass thrown away leaves the copies it laid" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'take_back_traces(node, pass, !widened.nil?, closured_widened, adopted) if' \
+  'nil if' \
+  -- check_port_fn pass_traces_port
+mutate_compiler_source "an instance typed with a copy that is taken back stays" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if entry.traces > kept_to || (' \
+  '      if (' \
+  -- check_port_fn pass_traces_port
+mutate_compiler_source "a copy the shipped compiler has goes with a pass" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        gone << relay if copy.kept || copy.trace < kept_to' \
+  '        nil' \
+  -- check_port_fn pass_traces_port
+mutate_compiler_source "the pass after one widens what a later write did too" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        declared.assigned = declared.widened_traces <= kept_to ? declared.early : declared.flow' \
+  '        nil' \
+  -- check_port_fn pass_traces_port
+mutate_compiler_source "a call that is given other types finds no copy laid since" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      next unless again || (entry.before' \
+  '      next unless (entry.before' \
+  -- check_port_fn pass_traces_port
+mutate_compiler_source "a closure holds every value of its variable before one is assigned behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      kept_to = adopted ? traces_before_closures(pass, kept_to) :' \
+  '      kept_to = adopted ? pass.laid_mark - pass.laid_mark :' \
+  -- check_port_fn pass_traces_port
+mutate_compiler_source "each yield of a block finds what the one before it laid" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '&& laid[mark[0], laid.size - mark[0]].any? { |copy| copy.tells }' \
+  '&& false' \
+  -- check_port_fn pass_traces_port
+mutate_compiler_source "an instance only a pass thrown away asked for answers a call" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    while heirs.size > pass.heir_mark && heirs.last.trace >= kept_to' \
+  '    while false && heirs.last.trace >= kept_to' \
+  -- check_port_fn pass_heirs_port
+mutate_compiler_source "a program typed again makes what a pass thrown away asked for" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '&& LateInstances.struck? &&' \
+  '&& false &&' \
+  -- check_port_fn pass_heirs_port
 mutate_compiler_source "a super's def has an instance of its own for a union" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    given = origin.calls_super?' \

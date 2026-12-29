@@ -392,6 +392,9 @@ pub class SpeculativeEntry
   getter instance : TypedInstance
   property window_end : Int32
   property dirty : Bool
+  # SemanticProgram#traces when its typing ended, and whether it goes because one of the traces it may have found was taken back.
+  property traces : Int32 = 0
+  property taken : Bool = false
 
   def initialize(@key : String, @instance : TypedInstance, @window_end : Int32, @dirty : Bool = false)
   end
@@ -621,6 +624,35 @@ pub class BlockNames < Visitor
         macro_expansion.accept(self)
         return false
       end
+    end
+    true
+  end
+end
+
+# The calls and the names a statement list holds, by object id: a copy laid in a def one of them reaches was laid by it (LaidCopy#sites).
+# Notes what each call was typed with (SpeculationLedger#asked).
+pub class ListSites < Visitor
+  getter sites : Set(UInt64) = Set(UInt64).new
+
+  def initialize(@visitor : MainVisitor)
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    if node.is_a?(Call)
+      @sites.add(node.object_id)
+      @visitor.speculation.asked[node.object_id] = @visitor.asked_with(node)
+    elsif node.is_a?(Path)
+      @sites.add(node.object_id)
+    end
+    if expanded = @visitor.expansions[node]?
+      expanded.accept(self)
+    end
+    if node.is_a?(ProcLiteral)
+      node.as(ProcLiteral).def.body.accept(self)
+      return false
+    elsif node.is_a?(Call) && (written = node.as(Call).expanded)
+      written.accept(self)
     end
     true
   end
@@ -926,12 +958,14 @@ pub class CapturedTyping
   property generation : Int32
   # The hints' epoch it was typed in (ClosuredHints#epoch).
   getter epoch : Int32 = ClosuredHints.active.epoch
+  # SpeculationLedger#taken_back then: a call in it may have found a copy that is gone.
+  getter taken_back : Int32
   # Whether something in its body was refused: a pass thrown away takes its refusals along, so the next has to make them again.
   getter refused : Bool
   # As DefInstance#redo: a pass that takes the closure as it was typed makes its writes again.
   getter redo : Array(SettleRedo)
 
-  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32, @refused : Bool, @redo : Array(SettleRedo))
+  def initialize(@names : Array(String), @entry : LocalTable, @reads : Array(Tuple(ClosuredMeta, Int32)), @generation : Int32, @refused : Bool, @redo : Array(SettleRedo), @taken_back : Int32)
   end
 end
 
@@ -1177,9 +1211,107 @@ pub class SpeculationLedger
   # The failed instances a thrown-away pass left for the next one to tell (DefInstance#untold).
   getter untold : Array(String) = [] of String
 
+  # While visit(Expressions) settles: the copies of defs that ask `@type` its calls gave the classes below (LaidCopy), in order;
+  # those a pass thrown away laid, which the next lays again; what the calls of the list were typed with in that pass
+  # (MainVisitor#asked_with); and every copy made, by the def it copies and its class.
+  getter laid : Array(LaidCopy) = [] of LaidCopy
+  getter relays : Array(CopyRelay) = [] of CopyRelay
+  getter asked : Hash(UInt64, UInt64) = Hash(UInt64, UInt64).new
+  getter copies : Hash(Tuple(UInt64, UInt64), Def) = Hash(Tuple(UInt64, UInt64), Def).new
+  # The size of *laid* when a yielded block's body was typed last, with how often *laid* had been emptied (MainVisitor#type_block_body).
+  getter body_marks : NodeMap(Tuple(Int32, Int32)) = NodeMap(Tuple(Int32, Int32)).new
+  property laid_emptied : Int32 = 0
+  # How many passes had copies taken back.
+  property taken_back : Int32 = 0
+  # The closures, the assignments behind one and the constants' values the passes typed.
+  getter closures : Array(PassClosure) = [] of PassClosure
+  getter writes : Array(PassWrite) = [] of PassWrite
+  getter values : Array(PassValue) = [] of PassValue
+
   # The type a declared def settled at when an enclosing recursive frame's pass typed it; that frame's
   # next pass instantiates it again and its recursive calls read this (see recursive_answer).
   getter recursive_seeds : LocalTable = LocalTable.new
+end
+
+# A copy of a def that asks a macro for `@type`, given to a class below by a call through one above (MainVisitor#copy_macro_def_arms)
+# while visit(Expressions) settles. What a call finds hangs on the copies there are, and hosted, which types a statement once, has
+# those of the calls it typed: a pass thrown away takes its copies with it (MainVisitor#take_back_traces).
+pub class LaidCopy
+  getter owner : ModuleType
+  getter definition : Def
+  # What the copy goes on to, and the def of the class it took the place of, with its place.
+  getter previous : Def?
+  getter replaced : Def?
+  getter place : Int32
+  # SemanticProgram#traces before it.
+  getter trace : Int32
+  # The call that laid it, the call of the def that one is in, and so on outwards, by object id; and those of them, outermost first,
+  # whose block hosted types before the def it is given to, for the type it is written to answer.
+  getter sites : Array(UInt64)
+  getter ahead : Array(UInt64)
+  # Whether another def of the name may be told from it by a call (MainVisitor#tells_copy?).
+  getter tells : Bool
+  # An earlier pass laid it, and hosted too.
+  getter kept : Bool
+  # The call it was laid again for, before that was typed (MainVisitor#lay_ahead).
+  property before : UInt64? = nil
+
+  # The relay of it in a pass over what holds the *own* calls and names, nil where none of them led to it.
+  def relay?(own : Set(UInt64), stays : Bool) : CopyRelay?
+    if (call = @before) && own.includes?(call)
+      return CopyRelay.new(call, self, stays, true)
+    end
+    if call = @ahead.find { |id| own.includes?(id) }
+      return CopyRelay.new(call, self, stays, true)
+    end
+    (site = @sites.find { |id| own.includes?(id) }) ? CopyRelay.new(site, self, stays, false) : nil
+  end
+
+  def initialize(@owner : ModuleType, @definition : Def, @previous : Def?, @replaced : Def?, @place : Int32, @trace : Int32, @sites : Array(UInt64), @ahead : Array(UInt64), @tells : Bool, @kept : Bool)
+  end
+end
+
+# A copy a pass thrown away laid, for the next: *site* is the call or name it is laid again for, before that is typed or, with what the
+# call lays itself, after it. One that *stays* is there whatever becomes of that pass (LaidCopy#kept).
+struct CopyRelay
+  getter site : UInt64
+  getter copy : LaidCopy
+  getter stays : Bool
+  getter before : Bool
+
+  def initialize(@site : UInt64, @copy : LaidCopy, @stays : Bool, @before : Bool)
+  end
+end
+
+# A closure a pass of visit(Expressions) met in the def *home*.
+struct PassClosure
+  getter body : ASTNode
+  getter home : UInt64
+
+  def initialize(@body : ASTNode, @home : UInt64)
+  end
+end
+
+# An assignment to the local *name* that a pass of visit(Expressions) met in the def *home* once there were *closures* closures
+# (SpeculationLedger#closures), and SemanticProgram#traces then.
+struct PassWrite
+  getter name : String
+  getter home : UInt64
+  getter closures : Int32
+  getter traces : Int32
+
+  def initialize(@name : String, @home : UInt64, @closures : Int32, @traces : Int32)
+  end
+end
+
+# The value of a constant a pass of visit(Expressions) typed, its type, and SemanticProgram#traces after it.
+struct PassValue
+  getter value : ASTNode
+  getter type : Type
+  getter traces : Int32
+
+  def initialize(@value : ASTNode, @type : Type, @traces : Int32)
+  end
 end
 
 # The def a block is written in, and the return values of its body (hosted: a `return` in a
@@ -1321,6 +1453,9 @@ pub class DeclaredLocal
   # The refusal count when a write first took `assigned` past `flow` in the pass typing the declaration, -1 before:
   # hosted typed every statement before that write with what the local held there, and reported what failed.
   property widened_at : Int32
+  # SemanticProgram#traces then, and `assigned` before the next trace.
+  property widened_traces : Int32 = 0
+  property early : Type? = nil
 
   def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
     @flow = nil
@@ -1358,6 +1493,15 @@ pub class DeclaredSettle
   # The list is a whole body that may close over a variable it assigns again (ClosuredCandidates).
   property in_place : Bool = false
   getter growth : NestGrowth = NestGrowth.new
+  # The sizes of SpeculationLedger#laid, #relays, #closures, #writes and #values, of ClosuredHints#changes and of
+  # SemanticProgram#pass_heirs when the list started settling.
+  property laid_mark : Int32 = 0
+  property heir_mark : Int32 = 0
+  property relay_mark : Int32 = 0
+  property closure_mark : Int32 = 0
+  property write_mark : Int32 = 0
+  property value_mark : Int32 = 0
+  property change_mark : Int32 = 0
 
   def initialize(@vars : LocalTable, @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
     @passes = 1
@@ -2170,6 +2314,9 @@ pub class MainVisitor < TypeNodeHost
   def note_write(name : String) : Nil
     @vars.wrote(name)
     note_rebind(name)
+    if @settle_depth > 0 && !@speculation.closures.empty?
+      @speculation.writes << PassWrite.new(name, pass_home, @speculation.closures.size, @program.traces)
+    end
   end
 
   # Hosted rebinds every variable at a `while` and at a call with a block (main_visitor.cr 1641-1656, 2570-2576).
@@ -6159,7 +6306,9 @@ pub class MainVisitor < TypeNodeHost
     end
     if (flow = declared.flow) && declared.widened_at < 0 && merged != flow
       declared.widened_at = @refusals.size
+      declared.widened_traces = @program.traces
     end
+    declared.early = merged if declared.widened_at >= 0 && declared.widened_traces == @program.traces
     declared.assigned = merged
     declared.site = target if declared.site.nil?
     written
@@ -6808,6 +6957,7 @@ pub class MainVisitor < TypeNodeHost
       c.used = true
       note_reach_const(c)
       @target_consts[node] = c
+      lay_again(node) unless @speculation.relays.empty?
       if enum_type = c.enum_value_type
         set_type(c.value, enum_type)
         set_type(node, enum_type)
@@ -6856,7 +7006,14 @@ pub class MainVisitor < TypeNodeHost
         @speculation.met_outputs = [] of BlockOutput
         refused_before = @speculation.met
         @speculation.met = nil
+        laid_before = @speculation.laid.size
         c.value.accept(inner)
+        if @settle_depth > 0
+          (laid_before...@speculation.laid.size).each { |i| @speculation.laid[i].sites.insert(0, node.object_id) }
+          if value_type = type_of?(c.value)
+            @speculation.values << PassValue.new(c.value, value_type, @program.traces)
+          end
+        end
         changed = @speculation.met_outputs.find { |output| !output.same? }
         @speculation.const_typing = outer_typing
         @speculation.const_frames = outer_frames
@@ -7348,6 +7505,14 @@ pub class MainVisitor < TypeNodeHost
             started.cleanup_entries = @cleanup_entries
             started.held_blocks = hold_blocks
             started.yields = (nodes = @current_yield_nodes) ? nodes.size : 0
+            started.laid_mark = @speculation.laid.size
+            started.relay_mark = @speculation.relays.size
+            started.closure_mark = @speculation.closures.size
+            started.write_mark = @speculation.writes.size
+            started.value_mark = @speculation.values.size
+            started.change_mark = ClosuredHints.active.changes.size
+            started.heir_mark = @program.pass_heirs.size
+            @program.tracing = true
             settle = started
             @speculation.depth = @speculation.depth + 1
             @settle_depth = @settle_depth + 1
@@ -7401,9 +7566,11 @@ pub class MainVisitor < TypeNodeHost
         # A mutably closured variable's union widened after a read of it was typed (ClosuredHints): the pass is typed
         # again with nothing it refused kept, since every read it typed may have been narrower than hosted's.
         closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)
+        adopted = false
         if pass.in_place && !widened && !closured_widened && @refusals.size == pass.refusal_mark && closured_in_place?(node)
           pass.closured = true
           closured_widened = true
+          adopted = true
         end
         # Hosted types a statement once, with what its locals hold when it is reached, and reports what fails there;
         # a later write widens the binding, and what hosted types after that write sees the wider type. A refusal
@@ -7420,6 +7587,9 @@ pub class MainVisitor < TypeNodeHost
           # The pass is thrown away with what it added to storage, returns, breaks and nexts. The instances it typed
           # are kept, so a callee is typed once: the next pass's call reuses one typed with a block when the block's
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
+          take_back_traces(node, pass, !widened.nil?, closured_widened, adopted) if @speculation.laid.size > pass.laid_mark || @program.pass_heirs.size > pass.heir_mark
+          @speculation.closures.truncate(0, pass.closure_mark)
+          @speculation.writes.truncate(0, pass.write_mark)
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
           restore_blocks(pass.held_blocks)
@@ -7450,8 +7620,22 @@ pub class MainVisitor < TypeNodeHost
         @speculation.stale_hits = pass.stale_before if @speculation.stale_hits == pass.stale_mark
         @speculation.fresh = pass.fresh_before
         @settle_depth = @settle_depth - 1
+        @speculation.relays.truncate(0, pass.relay_mark)
+        restore_values(pass.value_mark)
         if @settle_depth == 0
           @settle_undo.truncate(0, 0)
+          unless typed_in_passes?
+            @speculation.laid.clear
+            @speculation.laid_emptied += 1
+            @speculation.copies.clear
+          end
+          @speculation.asked.clear
+          @speculation.closures.clear
+          @speculation.writes.clear
+          @speculation.values.clear
+          ClosuredHints.active.changes.clear
+          @program.pass_heirs.clear
+          @program.tracing = false
           @speculation.variants.clear
           @speculation.block_records.clear
           # The calls keyed only while settling (def_instance_key) are typed again from here, as hosted types each.
@@ -8728,7 +8912,7 @@ pub class MainVisitor < TypeNodeHost
     through = entry_mark
     while i < entries.size
       entry = entries[i]
-      if leave_untold(entry.key)
+      if !entry.taken && leave_untold(entry.key)
         # What it typed stays with it.
         i = entry.window_end > i ? entry.window_end : i + 1
         next
@@ -8760,6 +8944,273 @@ pub class MainVisitor < TypeNodeHost
     entries.truncate(0, entry_mark)
     truncate_refusals(refusal_mark)
     nil
+  end
+
+  # Takes back what the pass over *node*, which is thrown away, gave the types: copies of defs that ask `@type` (LaidCopy) and the
+  # generic instances below a class (SemanticProgram#pass_heirs). What a call finds hangs on both, and hosted, which types a statement
+  # once and widens what it bound, has those of the calls it typed before a write that widens what a call before it read. So these stay,
+  # and nothing typed with a later one is kept. A copy that stays is laid again by the next pass where its call stands, since a
+  # statement before it was typed without; and that pass widens what the write did and nothing written later, as the calls between were
+  # typed with that.
+  private def take_back_traces(node : Expressions, pass : DeclaredSettle, widened : Bool, closured_widened : Bool, adopted : Bool) : Nil
+    laid = @speculation.laid
+    heirs = @program.pass_heirs
+    kept_to = @program.traces
+    if widened
+      (pass.log_mark...@declared_log.size).each do |i|
+        declared = @declared_log[i]
+        kept_to = declared.widened_traces if declared.widened_at >= 0 && declared.widened_traces < kept_to
+      end
+    end
+    if closured_widened
+      kept_to = adopted ? traces_before_closures(pass, kept_to) : ClosuredHints.active.traces_before_widening(pass.closured_mark, kept_to)
+    end
+    return nil unless heirs.size > pass.heir_mark && heirs.last.trace >= kept_to || laid[pass.laid_mark, laid.size - pass.laid_mark].any? { |copy| copy.tells }
+    if kept_to < @program.traces && pass.passes < SETTLE_PASSES // 2
+      (pass.log_mark...@declared_log.size).each do |i|
+        declared = @declared_log[i]
+        next if declared.widened_at < 0
+        declared.assigned = declared.widened_traces <= kept_to ? declared.early : declared.flow
+      end
+      ClosuredHints.active.hold_back(pass.change_mark, kept_to, @program)
+    end
+    entries = @speculation.entries
+    i = pass.entry_mark
+    while i < entries.size
+      entry = entries[i]
+      # A call takes an instance typed with a block for its block too, whose own calls are not typed then.
+      if entry.traces > kept_to || ((made = @def_instances[entry.key]?) && made.block_flow)
+        entry.dirty = true
+        entry.taken = true
+        i += 1
+      else
+        # What it typed stays with it.
+        i = entry.window_end > i ? entry.window_end : i + 1
+      end
+    end
+    # The next read of a constant whose value may have found one of them types it anew (restore_values).
+    (pass.value_mark...@speculation.values.size).each do |k|
+      typed = @speculation.values[k]
+      @node_types.delete(typed.value) if typed.traces > kept_to
+    end
+    while heirs.size > pass.heir_mark && heirs.last.trace >= kept_to
+      type_node_system(@program).instances.take_back(heirs.pop)
+      LateInstances.strike
+    end
+    held = ListSites.new(self)
+    node.accept(held)
+    @speculation.relays.truncate(0, pass.relay_mark)
+    stays = [] of LaidCopy
+    gone = [] of CopyRelay
+    while laid.size > pass.laid_mark
+      copy = laid.pop
+      if relay = copy.relay?(held.sites, true)
+        copy.owner.take_back_copy(copy.definition, copy.replaced, copy.place)
+        gone << relay if copy.kept || copy.trace < kept_to
+      else
+        stays << copy
+      end
+    end
+    stays.reverse_each { |copy| laid << copy }
+    gone.reverse_each { |relay| @speculation.relays << relay }
+    @speculation.taken_back += 1
+    nil
+  end
+
+  # SemanticProgram#traces at the first assignment *pass* met to a variable a closure of it holds, of those whose reads the closure
+  # analysis has just told of: hosted binds the reads of such a one to every value from there on (check_mutably_closured), and typed
+  # those before with the types the flow gave.
+  private def traces_before_closures(pass : DeclaredSettle, most : Int32) : Int32
+    home = pass_home
+    held = Hash(Int32, Array(String)).new
+    (pass.write_mark...@speculation.writes.size).each do |i|
+      write = @speculation.writes[i]
+      break if write.traces >= most
+      next unless write.home == home && ClosuredHints.adopted.includes?(write.name)
+      (pass.closure_mark...write.closures).each do |k|
+        closure = @speculation.closures[k]
+        next unless closure.home == home
+        names = held[k]?
+        if names.nil?
+          walk = BlockNames.new(self)
+          closure.body.accept(walk)
+          names = walk.names
+          held[k] = names
+        end
+        return write.traces if names.includes?(write.name)
+      end
+    end
+    most
+  end
+
+  # The def whose locals are typed now, for the closures and assignments of a pass.
+  private def pass_home : UInt64
+    (typing = typing_def) ? typing.object_id : 0_u64
+  end
+
+  private def note_pass_closure(body : ASTNode) : Nil
+    return nil if @settle_depth == 0
+    @speculation.closures << PassClosure.new(body, pass_home)
+    nil
+  end
+
+  # Gives a constant's value no pass read again the type it had.
+  private def restore_values(mark : Int32) : Nil
+    (mark...@speculation.values.size).each do |i|
+      typed = @speculation.values[i]
+      @node_types[typed.value] = typed.type if type_of?(typed.value).nil?
+    end
+    nil
+  end
+
+  # Lays the copies the call or name *node* laid in a pass thrown away (take_back_traces, type_block_body) once it is typed: the
+  # instances it takes do not. What it lays itself is there then.
+  private def lay_again(node : ASTNode) : Nil
+    @speculation.relays.each do |entry|
+      relay(entry, node) if entry.site == node.object_id
+    end
+    nil
+  end
+
+  # Lays all that are left for a call that is given other types than it was then: hosted looks that one up again, with the copies
+  # there are by the write that widened them.
+  private def lay_ahead(call : Call) : Nil
+    again = (asked = @speculation.asked[call.object_id]?) ? asked != asked_with(call) : false
+    @speculation.relays.each do |entry|
+      next unless again || (entry.before && entry.site == call.object_id)
+      relay(entry, call, call.object_id)
+    end
+    nil
+  end
+
+  private def relay(entry : CopyRelay, node : ASTNode, before : UInt64? = nil) : Nil
+    copy = entry.copy
+    return nil if copy.owner.gave_copy?(copy.definition)
+    copy.definition.previous = copy.previous
+    lay_copy(copy.owner, copy.definition, node, copy.tells, copy)
+    if laid = @speculation.laid.last?
+      laid.before = before
+    end
+    nil
+  end
+
+  # Types the body of a block, which hosted types once: each yield, and each value the block leaves a variable around it, types it again
+  # here. The copies its calls laid the last time (LaidCopy) are laid again where those stand, as in a list that settles.
+  private def type_block_body(body : ASTNode) : Nil
+    laid = @speculation.laid
+    relay_mark = @speculation.relays.size
+    if (mark = @speculation.body_marks[body]?) && mark[1] == @speculation.laid_emptied && mark[0] < laid.size && laid[mark[0], laid.size - mark[0]].any? { |copy| copy.tells }
+      held = ListSites.new(self)
+      body.accept(held)
+      others = [] of LaidCopy
+      own = [] of CopyRelay
+      while laid.size > mark[0]
+        copy = laid.pop
+        if relay = copy.relay?(held.sites, false)
+          copy.owner.take_back_copy(copy.definition, copy.replaced, copy.place)
+          own << relay
+        else
+          others << copy
+        end
+      end
+      others.reverse_each { |copy| laid << copy }
+      own.reverse_each { |entry| @speculation.relays << entry }
+    end
+    @speculation.body_marks[body] = {laid.size, @speculation.laid_emptied} if typed_in_passes?
+    accept_settled_body(body)
+    # What a call that is not typed this time laid is there all the same.
+    while @speculation.relays.size > relay_mark
+      relay(@speculation.relays[relay_mark], body)
+      @speculation.relays.delete_at(relay_mark)
+    end
+    nil
+  end
+
+  # What tells the types of the receiver and the arguments of *call* from others.
+  def asked_with(call : Call) : UInt64
+    mix = 1469598103934665603_u64
+    if receiver = call.obj
+      mix = mix_type(mix, receiver)
+    end
+    call.args.each { |arg| mix = mix_type(mix, arg) }
+    if named = call.named_args
+      named.each { |arg| mix = mix_type(mix, arg.value) }
+    end
+    mix
+  end
+
+  private def mix_type(mix : UInt64, node : ASTNode) : UInt64
+    (mix ^ ((type = type_of?(node)) ? type.object_id : 0_u64)) &* 1099511628211_u64
+  end
+
+  # Gives *owner* the copy *definition*, for *node*. Where it may be typed again it is noted, to be taken back with the pass; *again* is
+  # what was noted of it before.
+  private def lay_copy(owner : ModuleType, definition : Def, node : ASTNode, tells : Bool, again : LaidCopy? = nil) : Nil
+    unless typed_in_passes?
+      owner.add_def(definition)
+      return nil
+    end
+    previous = definition.previous
+    before = (there = owner.defs[definition.name]?) ? there.dup : nil
+    owner.add_def(definition)
+    replaced : Def? = nil
+    place = -1
+    if before && owner.defs[definition.name].size == before.size && (old = definition.previous)
+      replaced = old
+      place = before.index { |held| held.object_id == old.object_id } || 0
+    end
+    sites = [node.object_id]
+    ahead = [] of UInt64
+    frame = @call_frame
+    while made = frame
+      sites << made.site.object_id
+      ahead.insert(0, made.site.object_id) if answers_ahead?(made.definition)
+      frame = made.outer
+    end
+    trace = @program.traces
+    kept = false
+    # The call may lay itself what it laid the last time.
+    known = @speculation.relays.find { |entry| entry.copy.definition.object_id == definition.object_id }
+    if held = again || (known ? known.copy : nil)
+      trace = held.trace
+      sites = held.sites
+      ahead = held.ahead
+      kept = held.kept || (!known.nil? && known.stays)
+    else
+      @program.traces += 1
+    end
+    @speculation.laid << LaidCopy.new(owner, definition, previous, replaced, place, trace, sites, ahead, tells, kept)
+    nil
+  end
+
+  # Whether the block of a call of *definition* is written to answer a type that is no free variable's: hosted types such a block
+  # before the def, for the check alone, and the port with it.
+  private def answers_ahead?(definition : Def) : Bool
+    return false unless block_arg = definition.block_arg
+    return false unless notation = block_arg.restriction.as?(ProcNotation)
+    return false unless output = notation.output
+    !((free = definition.free_vars) && FreeBindings.mentions?(output, free))
+  end
+
+  # Whether some call tells the copy of *original* on *subtype* from none: where another def of the name that takes as many arguments is
+  # written in a class it is made of or in one below it. Without one, a call finds *original* or its copy and runs the same.
+  private def tells_copy?(original : Def, subtype : Type) : Bool
+    return true if subtype.is_a?(MetaclassType)
+    levels = declared_arm_levels(subtype, original.name, ArmWalk::Parents) + virtual_reach(subtype).subclasses
+    least, most = min_max_args_sizes(original)
+    writer = @program.written_owner(original)
+    levels.any? do |level|
+      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
+      next false unless declaring.is_a?(ModuleType)
+      written = MethodLookup.own_defs(declaring.as(ModuleType), original.name)
+      next false if written.nil?
+      written.any? do |other|
+        # Another copy of it is not another def.
+        next false if other.object_id == original.object_id || (@program.inherited_copy?(other) && @program.written_owner(other) == writer && other.location == original.location)
+        other_least, other_most = min_max_args_sizes(other)
+        other_least <= most && least <= other_most
+      end
+    end
   end
 
   # Keeps the failed instance of *key* through a pass thrown away: its typing depends on nothing the next pass changes, so
@@ -9917,7 +10368,7 @@ pub class MainVisitor < TypeNodeHost
     returns_mark = (returned = @return_types) ? returned.size : 0
     closured_params(blk, blk.args)
     reads_mark = ClosuredHints.active.read_log.size
-    accept_settled_body(blk.body)
+    type_block_body(blk.body)
     # A yield in a loop can observe writes made by earlier invocations of
     # the block. Revisit the block with those captured values merged into
     # its entry flow, like hosted's loop-carried variable bindings.
@@ -9997,7 +10448,7 @@ pub class MainVisitor < TypeNodeHost
       truncate_returns(returns_mark)
       restore_blocks(held_blocks)
       truncate_yields(yields_mark)
-      accept_settled_body(blk.body)
+      type_block_body(blk.body)
       revisit = false
       ctx.each do |name, before|
         next if blk.declares?(name)
@@ -12124,7 +12575,7 @@ pub class MainVisitor < TypeNodeHost
   # Whether the body of a proc literal or a captured block would be typed now as it was: with the same types of the locals
   # it names. Its reads count for this pass then.
   def closure_typing_holds?(made : CapturedTyping) : Bool
-    return false if made.refused
+    return false if made.refused || made.taken_back != @speculation.taken_back
     return false unless made.epoch == ClosuredHints.active.epoch
     return false if made.names.any? { |name| made.entry[name]? != @vars[name]? }
     return false unless ClosuredHints.active.reads_current?(made.reads)
@@ -12147,7 +12598,7 @@ pub class MainVisitor < TypeNodeHost
     previous = @speculation.captured[node]?
     generation = previous ? previous.generation : 0
     reads = ClosuredHints.active.reads_since(read_mark)
-    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, unsettled_value? || @refusals.size > refusal_mark, kept_writes(undo_mark))
+    @speculation.captured[node] = CapturedTyping.new(walk.names, entry, reads, generation, unsettled_value? || @refusals.size > refusal_mark, kept_writes(undo_mark), @speculation.taken_back)
     nil
   end
 
@@ -12831,6 +13282,7 @@ pub class MainVisitor < TypeNodeHost
         if index < entries.size
           entry = entries[index]
           entry.window_end = entries.size
+          entry.traces = @program.traces
           if tainted
             entry.dirty = true
             @speculation.dirty_keys[k] = true
@@ -13290,6 +13742,7 @@ pub class MainVisitor < TypeNodeHost
                 @literal_enclosing = @literal_enclosing || @current_def
                 @literal_def = literal_def
                 ClosuredHints.note_closure(@current_def)
+                note_pass_closure(block_body)
                 saved_proc = @jump_proc
                 saved_proc_block = @jump_block
                 saved_proc_var_unions = @var_unions
@@ -14829,7 +15282,7 @@ pub class MainVisitor < TypeNodeHost
       @var_owners = Hash(String, LocalStorage).new
       # A block a narrowed-out branch writes reads that branch's narrowed-out and untyped locals as no type, as hosted.
       @untyped_locals = @dead_depth > 0 ? saved_untyped_locals.dup : Hash(String, String).new
-      accept_settled_body(blk.body)
+      type_block_body(blk.body)
       break if @refusals.size > refused || passes > saved_vars.size * 4 + 4
       wider = widened_block_entry(blk, block_vars, entry, passes < SHRINKING_PASSES)
       break if wider.nil?
@@ -16292,6 +16745,7 @@ pub class MainVisitor < TypeNodeHost
     @late_argument = 0
     @late_taken = -1
     result = visit_call(node)
+    lay_again(node) unless @speculation.relays.empty?
     LateInstances.forget(@late_mark) if @late_taken == @late_mark && LateInstances.flow > @late_mark && answers_by_name?(node)
     @late_call = late_call
     @late_mark = late_mark
@@ -16515,6 +16969,7 @@ pub class MainVisitor < TypeNodeHost
     end
     @needs_type_filters = saved_call_ntf
     @call_receivers.delete(node)
+    lay_ahead(node) unless @speculation.relays.empty?
     if node.obj.nil? && rec_type.is_a?(NonGenericModuleType) && rec_type.iyi_unit && class_function?(rec_type, node.name)
       rec_type = rec_type.metaclass
     end
@@ -17024,7 +17479,7 @@ pub class MainVisitor < TypeNodeHost
     end
     covered = Hash(String, Bool).new
     groups = [] of Array(Match)
-    copies = [] of {ModuleType, Def}
+    copies = [] of {ModuleType, Def, Bool}
     copies_macro_defs = base_matches.matches.any? { |match| match.definition.macro_def }
     # A subtype that does not declare the name answers nothing (declared_arm_levels), and with the base's answer whole nothing
     # else is asked of it. A call on types not analysed is refused, and a `new` is made of the initializers.
@@ -17079,7 +17534,7 @@ pub class MainVisitor < TypeNodeHost
       covered[subtype.exact_name] = found.cover_all? unless found.empty?
       groups << found.matches unless found.empty?
     end
-    copies.each { |copy| copy[0].add_def(copy[1]) }
+    copies.each { |copy| lay_copy(copy[0], copy[1], node, copy[2]) }
     result = [] of Match
     i = groups.size
     while i > 0
@@ -17151,7 +17606,7 @@ pub class MainVisitor < TypeNodeHost
   # copy goes onto its generic type, where the instance's lookup finds it. During
   # that lookup `self` in a restriction of a base macro def names *base*, not the
   # subtype (hosted method_lookup.cr:534-541, 566).
-  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
+  def copy_macro_def_arms(node : Call, subtype : Type, owner : Type, infer_class_vars : Bool, copies : Array({ModuleType, Def, Bool}), base : Type, base_matches : Matches, first_pass : Bool) : Matches
     base_matches.matches.each do |match|
       @self_restrictions[match.definition.node_id] = base if match.definition.macro_def
     end
@@ -17165,15 +17620,17 @@ pub class MainVisitor < TypeNodeHost
       if message = copied_twice(full.matches, index, subtype)
         return Matches.new([] of Match, false, message)
       end
-      cloned = match.definition.clone
+      copied_as = {match.definition.node_id, change_owner.object_id}
+      cloned = @speculation.copies[copied_as]? || match.definition.clone
+      @speculation.copies[copied_as] = cloned if typed_in_passes?
       cloned.previous = match.definition.previous
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
         own = @program.prelude_def?(match.definition) && hides_own?(match.definition, change_owner.as(ModuleType))
-        @program.record_farther_copy(cloned) if own || hides_nearer?(match.definition, subtype)
+        own || hides_nearer?(match.definition, subtype) ? @program.record_farther_copy(cloned) : @program.forget_farther_copy(cloned)
         @program.record_copy_told_above(cloned) if told_above?(match.definition)
-        copies << {change_owner.as(ModuleType), cloned}
+        copies << {change_owner.as(ModuleType), cloned, typed_in_passes? && tells_copy?(match.definition, subtype)}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
     end
@@ -18726,6 +19183,7 @@ pub class MainVisitor < TypeNodeHost
   # check, and force_nil.
   def visit(node : ProcLiteral) : Bool
     hold_unset(node.def.body, nil) unless @vars.unset.nil?
+    note_pass_closure(node.def.body)
     if type_of?(node)
       made = @speculation.captured[node]?
       return false if made.nil?

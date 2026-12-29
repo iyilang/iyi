@@ -50,6 +50,17 @@
   its own `==`: write `def ==(other : Coin)`, the class above, in both. Nor
   where the class above only names the method (`abstract def fields`): a call
   through it runs what the class between has, for that class.
+- **An object runs its own class's method where a local the call is given is
+  assigned again, in the self-hosted compiler.** With `say(n : Int32)` in
+  `Animal`, in which a macro asks for `@type`, and one in `Dog`, a Puppy ran
+  Animal's: `x : Int32? = nil; x = 4 if k < 5; animal.say(x)`. In other programs
+  of this kind the macro was told another class than with 0.22.0. A closure that
+  assigns the variable, and a method that yields twice, had the same fault.
+- **A generic class below a class counts only where the program makes it, in the
+  self-hosted compiler.** After `x : Int32? = nil; y = x; x = 1`, `Kid.new(y)`
+  made a `Kid(Nil)` beside the `Kid(Int32 | Nil)`, so `typeof(base.value)` of the
+  class above had a type more, and an overload written for the right one was not
+  taken.
 - **More programs build with `--use-iyimod`, in the self-hosted compiler.** A
   lib whose functions a `{% if %}` writes, a field named by a word of the
   language (`def initialize(@using : String)`), and a call of `std/digest` or

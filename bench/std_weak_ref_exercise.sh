@@ -9,7 +9,9 @@
 # and threads reading while marks run beside them seeing nothing but nil or
 # the object itself; that the contract holds without a collector (-Dgc_none
 # never collects and never clears, wasm32's compiles); that `WeakRef` of a value type is refused when
-# it is compiled; and that each part of the collector's side is needed: a
+# it is compiled; that references made while the collector's table grows
+# answer nil or their own target (--release); and that each part of the
+# collector's side is needed: a
 # broken prelude is caught at the check that names what it broke.
 set -u
 
@@ -116,6 +118,76 @@ echo "== the same program with optimisation on (--release)"
 build_and_run "release" weak-release --release
 
 echo
+echo "== references made while the collector's table grows (--release)"
+# Eight units make references to targets nothing else holds and keep the
+# references, so the table grows again and again. Every value read is nil or
+# the reference's own target: a target collected before its cell is on the
+# table is never cleared, and the reference answers whatever takes the chunk.
+cat >"$WORK/grow.iyi" <<'IYI'
+module main
+
+import std/weak_ref::{WeakRef}
+
+class Thing
+  getter id : Int32
+
+  def initialize(@id : Int32)
+  end
+end
+
+@[NoInline]
+def make(id : Int32) : WeakRef(Thing)
+  WeakRef.new(Thing.new(id))
+end
+
+def grower(seat : Int32) : Int32
+  refs = [] of WeakRef(Thing)
+  i = 0
+  while i < 20000
+    refs << make(seat * 1000000 + i)
+    i = i + 1
+  end
+  wrong = 0
+  i = 0
+  while i < 20000
+    if value = refs[i].value
+      wrong = wrong + 1 unless value.id == seat * 1000000 + i
+    end
+    i = i + 1
+  end
+  wrong
+end
+
+wrong = 0
+group do |g|
+  tasks = [] of IyiTask(Int32)
+  8.times do |seat|
+    tasks << g.spawn(unit: :new) { grower(seat) }
+  end
+  tasks.each { |task| wrong = wrong + task.value.as(Int32) }
+end
+puts "wrong #{wrong}"
+IYI
+# grow_runs <binary> <count>: up to <count> runs, ending at the first that
+# did not answer "wrong 0".
+grow_runs() {
+  local n=0
+  while [ "$n" -lt "$2" ]; do
+    n=$((n + 1))
+    "$1" >"$WORK/grow.out" 2>&1
+    [ "$(tr -d '\r' <"$WORK/grow.out")" = "wrong 0" ] || return 1
+  done
+}
+if ! "$IYI" build --release -o "$WORK/grow" "$WORK/grow.iyi" >"$WORK/grow.build.log" 2>&1; then
+  tail -8 "$WORK/grow.build.log"
+  fail "the growing table: build failed"
+elif ! grow_runs "$WORK/grow" 40; then
+  fail "the growing table: a run answered \"$(head -c 200 "$WORK/grow.out")\", not \"wrong 0\""
+else
+  echo "  40 runs, 160000 references each: every value nil or the reference's own target"
+fi
+
+echo
 echo "== without a collector"
 # -Dgc_none never collects, so nothing is cleared and nothing breaks.
 cat >"$WORK/collectors.iyi" <<'IYI'
@@ -201,14 +273,19 @@ echo "== proving the checks fail when the collector's side is broken"
 patch() {
   mkdir -p "$WORK/$1"
   cp -R "$REPO/src/iyi" "$WORK/$1/iyi"
-  SRC="$REPO/src/iyi/prelude.iyi" DST="$WORK/$1/iyi/prelude.iyi" OLD="$2" NEW="$3" "$PY" - <<'PY'
+  replace "$@"
+}
+# replace <dir> <old> <new>: one more site of a copy `patch` made.
+replace() {
+  SRC="$WORK/$1/iyi/prelude.iyi" OLD="$2" NEW="$3" "$PY" - <<'PY'
 import os
 from pathlib import Path
-src = Path(os.environ["SRC"]).read_text(encoding="utf-8")
+path = Path(os.environ["SRC"])
+src = path.read_text(encoding="utf-8")
 old = os.environ["OLD"]
 if src.count(old) != 1:
     raise SystemExit("patch site missing or not unique")
-Path(os.environ["DST"]).write_text(src.replace(old, os.environ["NEW"], 1), encoding="utf-8")
+path.write_text(src.replace(old, os.environ["NEW"], 1), encoding="utf-8")
 PY
 }
 
@@ -254,11 +331,9 @@ else
   breaks "a cell the collector scans" scanned \
     '        cell = __iyi_malloc_atomic64(8_u64).as(Pointer(UInt64))
       {% end %}
-      cell.value = address
       register(cell.address)' \
     '        cell = __iyi_malloc64(8_u64).as(Pointer(UInt64))
       {% end %}
-      cell.value = address
       register(cell.address)' \
     'a target nothing holds is cleared by the next collection'
   breaks "a dead reference kept in the table" kept_dead \
@@ -273,6 +348,34 @@ else
     '        base = IyiRoots.base_of(address)
         return false if base == 0_u64' \
     'a literal is never cleared'
+  # The target written before the cell is on the table, as it was until
+  # 0.23.0: --release inlines `register`, nothing holds the address across
+  # the table's growth, and the reference answers a freed chunk. A run
+  # catches it about one time in four on 4 cores of Linux x86-64, and never
+  # on 2, so up to 100 runs are tried where there are 4; no other target was
+  # measured, and none is asked.
+  if [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ] && [ "$(nproc)" -ge 4 ]; then
+    if ! patch target_first '      register(cell.address)
+' '      cell.value = address
+      register(cell.address)
+' || ! replace target_first '      cell.value = address
+      cell
+    end
+
+    # Under the runtime lock' '      cell
+    end
+
+    # Under the runtime lock'; then
+      fail "the target written before its cell is listed: the patch did not apply"
+    elif ! IYI_PATH="$WORK/target_first${PSEP}$IYI_PATH" "$IYI" build --release -o "$WORK/target_first.bin" "$WORK/grow.iyi" >"$WORK/target_first.build.log" 2>&1; then
+      tail -5 "$WORK/target_first.build.log" | sed 's/^/    /'
+      fail "the target written before its cell is listed: the broken copy did not build"
+    elif grow_runs "$WORK/target_first.bin" 100; then
+      fail "the target written before its cell is listed: 100 runs PASSED on a broken collector"
+    else
+      echo "  the target written before its cell is listed: caught, \"$(head -c 80 "$WORK/grow.out")\""
+    fi
+  fi
 fi
 
 echo

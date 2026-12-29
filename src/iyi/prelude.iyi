@@ -11860,11 +11860,18 @@ end
       {% else %}
         cell = __iyi_malloc_atomic64(8_u64).as(Pointer(UInt64))
       {% end %}
-      cell.value = address
       register(cell.address)
       {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
         IyiHeap.weak_registered(cell.address, address)
       {% end %}
+      # The target goes in after the cell is on the table, the cell
+      # zeroed until then. Written first, a collection before it was
+      # listed - `register` allocates when the table grows, and another
+      # thread may collect - freed a target nothing else held and cleared
+      # no cell, and `value` answered the freed chunk: --release inlines
+      # `register` and held the address nowhere else. Used here, `address`
+      # is a root until the cell is listed.
+      cell.value = address
       cell
     end
 

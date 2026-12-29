@@ -11,7 +11,7 @@ module compiler/native/alloc_check
 # Which registers of the caller's the frame saves is not asked: lay_out reads that off the code (frame.iyi).
 
 import compiler/foundation/errors::{raise}
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, Role}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, OperandList, RegClass, Role}
 import compiler/native/target::{is_role?, regs_of, distinct_inputs_and_defs?, block_branch?, table_branch?, leaves_block?, op_name, register_name, integer_literal?}
 
 # What the places hold: for each register (0 to 63) and spill slot (from 64) the values in it. A value past the function's own
@@ -83,12 +83,19 @@ pub class AllocationCheck
       uses = [] of Array(Operand)
       block.insts.each_with_index do |inst, k|
         @at[inst.object_id] = k
-        defs << inst.defs.dup
-        uses << inst.uses.dup
+        defs << operands(inst.defs)
+        uses << operands(inst.uses)
       end
       @defs << defs
       @uses << uses
     end
+  end
+
+  # What the list holds now: allocation writes registers into the list itself.
+  private def operands(list : OperandList) : Array(Operand)
+    copy = [] of Operand
+    list.each { |operand| copy << operand }
+    copy
   end
 
   # After it. One line to stderr for each operand that does not hold its value.

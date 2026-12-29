@@ -1,0 +1,3 @@
+n = 3
+big = 5_i64
+puts n | big

@@ -1,0 +1,450 @@
+# Moving from 0.22.0 to 0.23.0
+
+From 0.23.0 on, `iyi` is the compiler written in iyi. The one you have used so
+far was built on Crystal and LLVM, and is not in the release any more. The new
+one reads the same source, the same library and the same `iyi.mod`; what it does
+not do is listed under [What 0.23.0 leaves out](#what-0230-leaves-out).
+
+Most programs need no change. Our own 17 repositories need none, and their
+released versions compile as they are (iyi-jwt and iyi-redis 0.1.0 do not, with
+0.22.0 neither). Of 27 other public projects that build
+with 0.22.0, 20 need none either. The rest need 1 to 10 lines, or a newer version
+of a library, nearly always for [mixed integers](#two-integer-types-in-one-operation).
+
+## The short way
+
+1. Install over the old version; the installers are the same two lines. Your
+   projects and `~/.cache/iyi` can stay.
+2. Run `iyi check`, change what it names, then `iyi test`. When it names a line
+   in a library, `iyi get` that library's newest version.
+3. Stuck on something? `IYI_VERSION=0.22.0` in front of `sh` installs the old
+   release again; with `IYI_PREFIX="$HOME/iyi-0.22"` too it stands beside the new
+   one. What you change for 0.23.0 builds with 0.22.0 as well. Then please
+   [open an issue](https://github.com/iyilang/iyi/issues) with the program.
+
+**If you stay on 0.22.0 on Linux x86-64:** build a program whose tasks run on
+more than one core (`spawn(unit: :new)`) without `--release`. A collection could
+free an object such a task still used: 3 of 40 programs written to try it gave a
+wrong number, without a message. Without `--release` all runs were right, and
+0.23.0 has it repaired.
+
+## What gets better
+
+- **No toolchain needed.** `iyi` links a program itself: no LLVM, no C compiler,
+  and on Windows no Visual Studio. Only a program that binds a C library still
+  needs `cc`, or Microsoft's linker on Windows.
+- **`--release` builds take a fraction of the time**, and programs are smaller:
+
+  | Seconds you wait, Linux (Intel Core i5-14400F) | 0.22.0 | 0.23.0 |
+  |---|---|---|
+  | `hello`, `--release` | 2.0 | 0.44 |
+  | 618 lines, `--release` | 4.4 | 1.1 |
+  | a small web app, `--release` | 13.2 | 7.3 |
+  | the same, processor time | 141 | 17 |
+  | 618 lines, first build | 0.45 | 0.45 |
+  | a small web app, first build | 2.3 | 2.2 |
+  | 618 lines, build after one edit | 0.31 | 0.41 |
+  | a small web app, build after one edit | 1.6 | 2.3 |
+  | 618 lines, `iyi check` | 0.20 | 0.29 |
+  | a small web app, `iyi check` | 1.2 | 1.5 |
+  | size of `hello`, plain / `--release` | 435 / 521 KB | 346 / 235 KB |
+
+  <!-- 28 December, a quiet machine, best of seven, the compiler built by itself, 67572f1832: measured again with rc1's package -->
+
+- **`iyi check` and a build after one edit take longer**, a quarter to a half
+  more in the table. 0.22.0 was compiled by LLVM and kept the machine code LLVM
+  had made; this compiler is compiled by itself. A build with nothing changed is
+  skipped by both, in about 0.01 s.
+- **Some number-heavy programs run slower.** Built with `--release`, 26 programs
+  that stress one thing each take on average 1.2 times as long as with 0.22.0,
+  whose code LLVM optimized. Four programs of plain loops and arrays are 1.15
+  times faster on average, and the 26 need half the memory at their peak. Measure
+  yours before you move a program that has to be fast:
+
+  | Seconds, `--release` | 0.22.0 | 0.23.0 |
+  |---|---|---|
+  | spectral norm, a division in the inner loop | 0.82 | 5.19 |
+  | a text ray tracer | 1.09 | 2.01 |
+  | a Brainfuck interpreter | 1.19 | 1.84 |
+  | digits of pi, big integers | 0.61 | 0.94 |
+  | binary trees | 0.66 | 0.87 |
+  | JSON, writing | 1.41 | 1.69 |
+  | matrix product | 2.08 | 1.12 |
+  | Mandelbrot | 1.19 | 0.88 |
+
+  <!-- 28 December, package aa83453ccd; to be made again on the day: FloatSpeed and CallSpeed work on these -->
+
+  Built without flags, the same 26 take 0.87 of 0.22.0's time on average. The
+  exceptions: binary trees take 11% longer, Fannkuch 5%, and a loop that builds a
+  long string by appending 1.6 s instead of 1.1 s.
+
+- **`iyi build --target`** writes programs for Linux, macOS and Windows from any
+  of the three.
+- **A program built on a Mac starts on macOS 14.4 and later.** With 0.22.0 it asked
+  for the macOS of the Mac that built it, unless `MACOSX_DEPLOYMENT_TARGET` was
+  set.
+- **`iyi test --cached`** skips tests whose inputs are unchanged;
+  `--explain` says why one ran. A test that reads a file, the clock or the
+  network runs every time.
+- **`iyi lsp`** answers while it searches a workspace, and finds references in
+  a `case`, an interpolation and a macro's arguments.
+
+## What 0.22.0 builds and 0.23.0 refuses
+
+Each refusal names the line, and most say what to write.
+
+### A closure that reads a variable the loop assigns again
+
+What you are most likely to meet: of 2,900 ordinary programs written to try this
+release, 4 were refused here. A task or a proc reads the variable when it runs,
+and by then the `while` has moved on. This program should print 0, 2 and 4;
+built with 0.22.0 it prints `0 0 0` or `2 0 0`, another answer each time. With
+`while line = lines.pop?` such a program can also die.
+
+<!-- old: not: 0,2,4 | new: refused: job is (Cancelled | ChannelClosed | Int32) here: the closure reads it when it runs -->
+```iyi
+jobs = Channel(Int32).new(4)
+group do |g|
+  g.spawn { 3.times { |i| jobs.send(i) }; jobs.close }
+  while (job = jobs.receive).is_a?(Int32)
+    g.spawn { puts job * 2 }
+  end
+end
+```
+
+Make the task in a def that takes the job, or loop with `loop do`, whose block
+has its own variables each turn. **Do not copy the job inside the `while`**: a
+`while` has one copy for all its turns, and every task would read the last job.
+
+<!-- old: sorted: 0,2,4 | new: sorted: 0,2,4 -->
+```iyi
+private def twice(g, job : Int32) : Nil
+  g.spawn { puts job * 2 }
+end
+
+jobs = Channel(Int32).new(4)
+group do |g|
+  g.spawn { 3.times { |i| jobs.send(i) }; jobs.close }
+  while (job = jobs.receive).is_a?(Int32)
+    twice(g, job)
+  end
+end
+```
+
+### A field that starts as a constant marked `@[SafeReach]`
+
+The mark promises that nothing writes the constant once tasks run. A field that
+starts as the constant itself is a second name for the same array, and a write
+through the field would change it for everybody. 0.22.0 refused this inside
+`initialize` and let it pass as a field's default.
+
+<!-- old: 789516 | new: refused: @[SafeReach] on `COLOURS` is refused -->
+```iyi
+@[SafeReach("filled before the first task, then only read")]
+COLOURS = [0x0C0C0C, 0xCCCCCC]
+
+class Screen
+  @colours : Array(Int32) = COLOURS
+
+  def back : Int32
+    @colours[0]
+  end
+end
+
+puts Screen.new.back
+```
+
+Give the field an array of its own: `@colours : Array(Int32) = COLOURS.dup`.
+
+<!-- old: 789516 | new: 789516 -->
+```iyi
+@[SafeReach("filled before the first task, then only read")]
+COLOURS = [0x0C0C0C, 0xCCCCCC]
+
+class Screen
+  @colours : Array(Int32) = COLOURS.dup
+
+  def back : Int32
+    @colours[0]
+  end
+end
+
+puts Screen.new.back
+```
+
+### Two integer types in one operation
+
+The result takes the type on the left, as with 0.22.0, and almost every such line
+is as it was: `big + 2`, `sum += n`, `2_u64 * list.size`. Two kinds are refused
+now:
+
+- **The right side is the wider type.** `n * big` overflows where `big * n` does
+  not.
+- **`|`, `&`, `^`, `&+`, `&-` and `&*` between a signed and an unsigned
+  number.** There -1 became 4294967295 without a word.
+
+<!-- old: 12 | new: refused: integer operands of different types -->
+```iyi
+def bytes(width : Int32, rows : Int64) : Int64
+  (width * rows).to_i64
+end
+
+puts bytes(4, 3_i64)
+```
+
+Convert one of them. The message names the conversion, and `iyi fix FILE` writes
+it; look at the line afterwards. A number written without a suffix takes the
+other side's type by itself.
+
+<!-- old: 12 | new: 12 -->
+```iyi
+def bytes(width : Int32, rows : Int64) : Int64
+  width.to_i64 * rows
+end
+
+puts bytes(4, 3_i64)
+```
+
+### Comparing two number types without their module
+
+0.22.0 answered `false`.
+
+<!-- old: false | new: refused: `==` of UInt32 and Int64 is in `std/int` -->
+```iyi
+port = 443_u32
+puts port == 443_i64
+```
+
+`import std/int`, or `std/float` for `Float32`, and the answer is `true`.
+
+### State that two threads could change at once
+
+`g.spawn(unit: :new)` and `IyiThread.start` refuse a class variable that is
+written after its start value, also when it is reached through `self.hit`. Use an
+`Atomic`, or a `Mutex` from `std/mutex`.
+
+The check also looks behind a field typed as a trait or a module now: what the
+block takes along is refused when one of the types that implement the trait holds
+something that is not safe to share, as an `Array` that is written. 0.22.0 let
+it pass. The message follows the fields down to the one it is about.
+
+<!-- old: 1 | new: refused: reaches the class variable `@@hits` -->
+```iyi
+class Counter
+  @@hits : Int32 = 0
+
+  def self.hit : Nil
+    @@hits += 1
+  end
+
+  def self.hits : Int32
+    @@hits
+  end
+end
+
+group { |g| g.spawn(unit: :new) { Counter.hit } }
+puts Counter.hits
+```
+
+<!-- old: 1 | new: 1 -->
+```iyi
+class Counter
+  @@hits : Atomic(Int32) = Atomic.new(0)
+
+  def self.hit : Nil
+    @@hits.add(1)
+  end
+
+  def self.hits : Int32
+    @@hits.get
+  end
+end
+
+group { |g| g.spawn(unit: :new) { Counter.hit } }
+puts Counter.hits
+```
+
+A lock that guards a list others can still reach by name is refused too. Give it
+a copy: `Mutex.new { Rows.all.dup }`.
+
+<!-- old: 1 | new: refused: so the lock does not guard it -->
+```iyi
+import std/mutex::{Mutex}
+
+class Rows
+  @@all : Array(Int32) = [1]
+
+  def self.all : Array(Int32)
+    @@all
+  end
+end
+
+safe = Mutex.new { Rows.all }
+safe.lock { |rows| puts rows.size }
+```
+
+### A `@[ThreadLocal]` variable that holds an object
+
+The collector does not look into a thread's own memory, so the object could be
+freed while in use. Numbers, `Bool`, `Char`, enums and structs of them stay.
+
+<!-- old: ada | new: refused: may hold a reference -->
+```iyi
+class Names
+  @[ThreadLocal]
+  @@last : String = ""
+
+  def self.last=(name : String) : Nil
+    @@last = name
+  end
+
+  def self.last : String
+    @@last
+  end
+end
+
+Names.last = "ada"
+puts Names.last
+```
+
+### Commands in `ldflags:`
+
+`iyi` starts no command and reads no shell variable while it links. Write
+`@[Link(pkg_config: "sqlite3")]` for a library's flags and a path in full
+instead of `$HOME`.
+
+<!-- old: 3.0000000000000004 | new: refused: which is refused -->
+```iyi
+@[Unsafe("calls the C library's cbrt")]
+module cube
+
+@[Link(ldflags: "`echo -lm`")]
+lib LibM
+  fun cbrt(x : Float64) : Float64
+end
+
+puts LibM.cbrt(27.0)
+```
+
+### Rarely met
+
+| What | What to write |
+|---|---|
+| `asm` with AVX-512, SVE, x87 or kernel instructions, or in Intel's dialect | the instruction by its bytes: `.byte` on x86-64, `.inst` on arm64 |
+| `mutex.@value`, or setting a field such as `@size` in a subclass of `Array` | the type's methods, or `@[Unsafe("why")]` above the module |
+| a `defer` that writes one variable in a loop and again after it, with another type | let a def answer the value: `defer v = after(k)` |
+| a block that two `yield`s call with different `with` scopes | give the scope as the block's parameter: `yield a` |
+| `JSON.from_json(text, Rec)`, where the alias `Rec` names itself | `JSON.from_json("[" + text + "]", Array(Rec))[0]` |
+| `-> { self.name }` as a constant's value in a class | `-> { Names.name }` |
+
+## What 0.23.0 leaves out
+
+| 0.22.0 had | Instead |
+|---|---|
+| Crystal sources, `--crystal` | Crystal's own compiler, or 0.22.0 beside the new one |
+| `iyi bind`, `iyi migrate` | 0.22.0 |
+| `iyi daemon` | nothing to do: `iyi build` never needed it, and an update removes `iyi-daemon` |
+| `--emit llvm-ir`, `llvm-bc` and `asm`, `--ll` | `--emit obj`, and `objdump -d` shows its code |
+| `-Dgc_boehm`, `-Dgc_none`, `-Dheap_partitions` | leave the flag out: every program has iyi's collector |
+| `--mcmodel` other than `small` | leave it out |
+| targets `x86_64-windows-gnu`, `x86_64-darwin`, `aarch64-linux-android` | `x86_64-windows-msvc`, which needs no Visual Studio now; 0.22.0 for the other two |
+
+0.22.0 does all of these and stays downloadable.
+
+## Same program, another answer
+
+These build with both releases and print something else. Most were faults.
+
+| Program | 0.22.0 | 0.23.0 |
+|---|---|---|
+| `[1] == [1_i64]` | `false` | `true` |
+| `x = (1..3).each { \|i\| break i if i > 20; i * 100 }`, no `break` taken | `300` | `nil` |
+| `h[-1] = "a"; h[-1_i64]?` in a `Hash(Int32 \| Int64, String)` | `nil` | `"a"` |
+| `[9, 9.0].uniq.size` | `2` | `1` |
+| `{:a => 1}` printed | `{a => 1}` | `{:a => 1}` |
+| `(-1.0 / 0.0).infinite?` with `std/float` | `-1` | `true` |
+| `b = "out"; keep { \|(a, b)\| ... }`, then `b` | `in` | `out` |
+| `def f(x : Int32 \| Array(Int32))` written twice | `the first` | `the second` |
+| a field's start value `@id = next_id` in a generic subclass, first object | `2` | `1` |
+| `shape.show(v, v.move(7))`, `v` a struct, two classes of shape | `8 and 8` | `1 and 8` |
+| `if x.nil? && (x = 7)`, then `x + 1` | dies | `8` |
+| `a, b = "s", 2.5`, three turns of a `while` with `a, b = b, a; next if b.is_a?(String)`, then `b` | `4.8e-310` | `"s"` |
+| `late = "s" if turn == 3; puts late.inspect; late = 5` in a `while`, second turn | dies | `5` |
+| `found = nil if turn == 1; puts found.inspect; found = 2.5 if turn == 1` in a `while`, second turn | `nil` | `2.5` |
+| a `@[ThreadLocal]` number worked out at the start, on another thread | `0` | `5` |
+| `2 &* big`, `big` an `Int64` of 5,000,000,000, with `std/int` | `1410065408` | `10000000000` |
+| `100 &+ a`, `a` an `Int8` of 100, with `std/int` | `200` | `-56` |
+
+- **Tasks that share a counter.** A plain `g.spawn` whose block changes a class
+  variable now runs on its spawner's thread: the count is right, and the work is
+  not parallel. `iyi check --explain-spawn` lists where each task runs.
+- **A number without a suffix on the left** takes the type on the right. `&+`,
+  `&-` and `&*` wrap in that type without a message; `+`, `-` and `*` panic where
+  the result does not fit it. Write `100_i32` to keep an `Int32`.
+- **Printed symbols** show their colon: `{:a => 1}`, not `{a => 1}`. A test that
+  compares printed output may need the new text.
+
+## Known faults
+
+**`exit` in a task whose `defer` waits** (for time, a lock or a channel) lets
+other tasks run past the end of their groups, and the program can end with
+status 0, print a wrong value, crash or wait. 0.22.0 has the same fault. Let
+the task answer the status, and call `exit` behind the group.
+
+**A block whose type is written wider than what it is given** has the written
+type inside, so an overload for the narrower one is not chosen.
+
+<!-- old: cats | new: animals -->
+```iyi
+class Animal
+end
+
+class Cat < Animal
+end
+
+def give(& : Animal -> T) : T | Nil forall T
+  yield Cat.new
+end
+
+def name(x : Array(Cat)) : String
+  "cats"
+end
+
+def name(x : Array(Animal)) : String
+  "animals"
+end
+
+give { |a| puts name([a]) }
+```
+
+Write the type where it matters: `name([a.as(Cat)])`.
+
+**An alias that names a class declared again further down.** With a `Key`
+outside a module and another `Key` in it below an alias that is used in
+between, the alias is of the nearer class; 0.22.0 kept the one its first use
+found.
+
+<!-- old: Array(Key) | new: Array(Store::Key) -->
+```iyi
+class Key
+end
+
+module Store
+  alias Keys = Array(Key)
+
+  class Box
+    @keys : Keys = Keys.new
+
+    def kind : String
+      @keys.class.to_s
+    end
+  end
+
+  class Key
+  end
+end
+
+puts Store::Box.new.kind
+```
+
+Write which one it is: `alias Keys = Array(::Key)`.

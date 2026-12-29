@@ -137,3 +137,29 @@ two
 "late"
 1
 "late"
+early 7
+second last 2
+first last 3
+first last nil
+1
+two!
+3.5
+c
+[5]
+six
+7
+true
+{9, "nine"}
+["ten"]
+1
+two
+4.0
+c
+[5, 1]
+six
+7
+true
+{9, "nine"}
+
+7 nil 'c' nil 51 nil 52
+nil nil 'c' nil 51 nil 52

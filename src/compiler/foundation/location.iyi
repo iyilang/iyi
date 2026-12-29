@@ -137,11 +137,12 @@ pub class LocationTable
       last = @@extras[@@last_extra]
       return @@last_extra if last.macro_expansion == macro_expansion && last.site_line == site_line && last.origin_line == origin_line && last.site_column == site_column && last.text == text
     end
-    key = (site_line.to_i64 << 32) | (origin_line.to_i64 & 0xFFFFFFFF_i64)
+    # A site expanded often has one entry for each of its texts, so the text is in the key: the entries under a key are few.
+    key = (((text.to_i64 &* 1000003_i64) ^ site_line.to_i64) << 32) | (origin_line.to_i64 & 0xFFFFFFFF_i64)
     if candidates = @@extra_index[key]?
       candidates.each do |index|
         entry = @@extras[index]
-        if entry.macro_expansion == macro_expansion && entry.site_column == site_column && entry.text == text
+        if entry.macro_expansion == macro_expansion && entry.site_line == site_line && entry.site_column == site_column && entry.text == text
           @@last_extra = index
           return index
         end

@@ -113,6 +113,8 @@ pub class ClosureBinding
   getter assign_keys : Array(String)
   # Each typed read: its position key, its type, and whether a cleanup's read it is.
   getter reads_seen : Array(Tuple(String, Type, Bool))
+  # Whether a read found the variable unassigned on a path, one a macro wrote included, which has no key.
+  property read_nil : Bool = false
   # The entries of the reads a test had left no type (MainVisitor#narrowed_out_read?).
   getter untyped_reads : Array(String) = [] of String
   # The reads and assignments the hints of this run typed with the union (ClosuredHints.active).
@@ -139,9 +141,7 @@ pub class ClosureBinding
   def held_types(program : SemanticProgram) : Array(Type)
     held = @assigned_types.dup
     unless held.any? { |type| type.nilable? }
-      if @reads_seen.any? { |seen| seen[1].nilable? }
-        held << program.nil_type
-      end
+      held << program.nil_type if @read_nil
     end
     # A local whose address is taken is read as the hierarchy of its class, which no assignment says (ClosuredHints#addressed).
     unless ClosuredHints.active.addressed.empty?
@@ -375,7 +375,7 @@ pub class ClosureFrame
           end
         end
         # A read of the scope can find it unassigned where only cleanups close over it: its slot needs the room (held_types).
-        if !binding.variable.type.nilable? && binding.reads_seen.any? { |seen| seen[1].nilable? }
+        if !binding.variable.type.nilable? && binding.read_nil
           binding.variable.type = TypeMerge.combined_union_of(program, [binding.variable.type, program.nil_type] of Type)
         end
       end
@@ -553,7 +553,7 @@ pub class ClosureWalk < Visitor
   # macro call whose children do not contain its captured variables.
   def visit_any(node : ASTNode) : Bool
     if node.is_a?(Expressions) && node.code_of && node.object_id != @frame.node.object_id
-      @facts.analyse_program(node)
+      @facts.analyse_program(node) unless @facts.alone
       return false
     end
     if expanded = @visitor.expansions[node]?
@@ -621,7 +621,7 @@ pub class ClosureWalk < Visitor
   private def walk_initializer?(target : ASTNode, value : ASTNode) : Bool
     return false unless @frame.kind == FrameKind::Program
     return false unless target.is_a?(Path) || target.is_a?(ClassVar) || target.is_a?(InstanceVar)
-    @facts.analyse_program(value) unless @in_typeof
+    @facts.analyse_program(value) unless @in_typeof || @facts.alone
     true
   end
 
@@ -950,6 +950,7 @@ pub class ClosureWalk < Visitor
       end
       if binding = capture(node.name, false, own ? nil : read_type)
         counted = hosted_read(binding, node, own)
+        binding.read_nil = true if (counted || ClosuredHints.key(node, node.name).nil?) && read_type && read_type.nilable? && !bound_cleanup_read?(closure_context(@frame), node.name)
         if counted && read_type.nil? && @visitor.narrowed_out_read?(node)
           if key = read_key(node, binding, own)
             binding.untyped_reads << "R|#{key}"
@@ -1311,7 +1312,11 @@ pub class ClosureFacts
   @ordered : Array(ClosureFrame)
   @expansion_depth : Int32
 
-  def initialize(@visitor : MainVisitor)
+  # Whether only the body it is given is walked: another file's code and the value of a constant are no part of what is typed
+  # again on the spot (ClosuredHints.adopt_in_place), so what is found there has to wait for the next typing of the program.
+  getter alone : Bool
+
+  def initialize(@visitor : MainVisitor, @alone : Bool = false)
     @frames = NodeMap(ClosureFrame).new
     @ordered = [] of ClosureFrame
     @expansion_depth = 0
@@ -1514,7 +1519,7 @@ pub class ClosureProbe < ClosureAnalysis
   end
 
   def walk(def_node : Def?, self_type : Type?, root : ASTNode) : Nil
-    facts = ClosureFacts.new(@visitor)
+    facts = ClosureFacts.new(@visitor, true)
     if d = def_node
       facts.analyse_def(d, self_type)
     else

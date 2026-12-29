@@ -62,7 +62,7 @@ file_floor() {
   case "$1" in
     "array.iyi")          echo "link" ;;
     "atomic.iyi")         echo "link" ;;
-    "chaos.iyi")          echo "declarations" ;;
+    "chaos.iyi")          echo "parse" ;;
     "chaos_points.iyi")   echo "link" ;;
     "concurrency.iyi")    echo "parse" ;;
     "enum.iyi")           echo "link" ;;
@@ -73,8 +73,8 @@ file_floor() {
     "heap_verify.iyi")    echo "declarations" ;;
     "io.iyi")             echo "declarations" ;;
     "macros.iyi")         echo "link" ;;
-    "number.iyi")         echo "declarations" ;;
-    "object.iyi")         echo "declarations" ;;
+    "number.iyi")         echo "link" ;;
+    "object.iyi")         echo "link" ;;
     "prelude.iyi")        echo "link" ;;
     "primitives.iyi")     echo "link" ;;
     "range.iyi")          echo "declarations" ;;
@@ -91,14 +91,12 @@ file_reason() {
   case "$1" in
     "concurrency.iyi")    echo "needs Atomic, which atomic.iyi provides and prelude.iyi requires before this file; the shipped compiler refuses it alone too. Its phase in place is measured by selfhost_prelude_whole_exercise.sh" ;;
     "thread.iyi")         echo "needs Atomic, which atomic.iyi provides; the shipped compiler refuses it alone too (section 2b)" ;;
-    "chaos.iyi")          echo "names Program and IyiFiber, which other prelude files define; the shipped compiler refuses it alone too" ;;
+    "chaos.iyi")          echo "declares @@candidates of IyiFiber, which concurrency.iyi defines; the shipped compiler refuses it alone too" ;;
     "file.iyi")           echo "needs IyiIO, which io.iyi provides; the shipped compiler refuses it alone too" ;;
     "float.iyi"|"heap_verify.iyi"|"io.iyi") echo "String#to_unsafe is defined in string.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
     "string.iyi")         echo "Pointer(UInt8)#[] is defined in primitives.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
     "testing.iyi")        echo "String#+ is defined in string.iyi, which this alone probe does not load; the shipped compiler refuses it alone too" ;;
     "heap_partition.iyi") echo "the class variable @@collecting has no type the alone probe can infer; the shipped compiler refuses it alone too" ;;
-    "number.iyi")         echo "UInt64#unsafe_to_i32 is a primitive the builtin stand-ins do not define; the shipped compiler types it (--no-codegen)" ;;
-    "object.iyi")         echo "Symbol#to_i is a primitive the builtin stand-ins do not define; the shipped compiler types it (--no-codegen)" ;;
     "range.iyi")          echo "main code in Range(B, E)'s body does not find B (getter is the prelude's macro, which this alone probe does not load); the shipped compiler refuses the same line with the same message (section 2b)" ;;
     *)                    echo "" ;;
   esac
@@ -341,9 +339,9 @@ run_proof "syntax corruption in file regresses below declarations floor" "file.i
 
 run_proof "syntax corruption in string regresses below declarations floor" "string.iyi" 'class String' 'class %%%' "declarations"
 
-run_proof "syntax corruption in number regresses below declarations floor" "number.iyi" 'struct Int32' 'struct %%%' "declarations"
+run_proof "syntax corruption in number regresses below link floor" "number.iyi" 'struct Int32' 'struct %%%' "link"
 
-run_proof "syntax corruption in object regresses below declarations floor" "object.iyi" 'class Object' 'class %%%' "declarations"
+run_proof "syntax corruption in object regresses below link floor" "object.iyi" 'class Object' 'class %%%' "link"
 
 run_proof "syntax corruption in io regresses below declarations floor" "io.iyi" 'class IyiIO' 'class %%%' "declarations"
 

@@ -229,7 +229,7 @@ prove_mutation "macro overload ignores required argument count" "$REPO/src/compi
 
 mut_run=$((mut_run + 1))
 prove_mutation "ancestor list loses its parents" "$REPO/src/compiler/semantic/macro_bindings.iyi" \
-  '    MacroTypeLinks.collect_ancestors(owner, found)' '    owner.macro_ancestry.each { |parent| found << parent }' \
+  '    MacroTypeLinks.collect_ancestors(owner, found)' '    nil' \
   -- check_typed_macro_fixture macro_typenode_ancestors && mut_caught=$((mut_caught + 1)) || status=1
 
 mut_run=$((mut_run + 1))

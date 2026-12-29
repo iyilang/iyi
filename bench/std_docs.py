@@ -287,7 +287,8 @@ def block_module(root: str, index: int, block: Block, source: pathlib.Path) -> s
     # Relative to the repository, not absolute: a file under IYI_PATH is the
     # module that path names, and an example's `enum` declared "in" the std
     # file was refused as that module's type, not imported here (R-1).
-    path = (source.relative_to(REPO) if source.is_relative_to(REPO) else pathlib.Path(source.name)).as_posix()
+    # Not `is_relative_to`: the archive's job runs this with Ubuntu 20.04's Python 3.8.
+    path = (source.relative_to(REPO) if REPO in source.parents else pathlib.Path(source.name)).as_posix()
     annotations: list[str] = []
     # The compiler asks the file a location names whether it is marked
     # `@[Unsafe]`, so a block that marks itself is left at its own lines.

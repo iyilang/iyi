@@ -40,15 +40,16 @@ pub class AsmReloc
   end
 end
 
-# A jump to a label of the template: the displacement field's offset and size, the label, and the way a numeric label is
-# looked for (1 forward, -1 back, 0 for a name).
+# A jump to a label of the template, or an address of one: the displacement field's offset and size, the label, the way a
+# numeric label is looked for (1 forward, -1 back, 0 for a name), and what an address adds to the label's.
 class LocalJump
   getter field : Int64
   getter size : Int32
   getter label : String
   getter way : Int32
+  getter more : Int64
 
-  def initialize(@field : Int64, @size : Int32, @label : String, @way : Int32)
+  def initialize(@field : Int64, @size : Int32, @label : String, @way : Int32, @more : Int64 = 0_i64)
   end
 end
 
@@ -62,8 +63,9 @@ pub class AsmEncoding
   getter wide : Array(Bool)    # the jumps, in order, whose label an 8-bit displacement does not reach
   property lock : Bool         # the statement stands behind `lock`, which is not written yet
   property failure : String?
+  getter start : Int64 # where the template starts in its function, which starts on a boundary of 16 bytes
 
-  def initialize(@named : Array(String), @wide : Array(Bool))
+  def initialize(@named : Array(String), @wide : Array(Bool), @start : Int64 = 0_i64)
     @bytes = [] of UInt8
     @relocs = [] of AsmReloc
     @label_names = [] of String
@@ -367,7 +369,7 @@ def memory_operand(text : String, segment : Int32, star : Bool) : AttOperand
       end
       k = k + 1
     end
-    unless symbol_name?(symbol)
+    unless symbol_name?(symbol) || local_reference?(symbol)
       symbol = ""
       disp = before
     end
@@ -450,8 +452,24 @@ def put_modrm(enc : AsmEncoding, reg : AttOperand, rm : AttOperand, after : Int3
   f.mem = rm.symbol.bytesize > 0 ? mem_rip(0_i64) : rm.mem
   emit_modrm(XWriter.new(enc.bytes, [] of Reloc), f)
   if rm.symbol.bytesize > 0 && rm.memory?
-    enc.relocs << AsmReloc.new(enc.bytes.size.to_i64 - 4_i64, rm.symbol, false, rm.mem.disp - 4_i64 - after.to_i64)
+    at = enc.bytes.size.to_i64 - 4_i64
+    way = label_way(enc, rm.symbol)
+    if way == 2
+      enc.relocs << AsmReloc.new(at, rm.symbol, false, rm.mem.disp - 4_i64 - after.to_i64)
+    else
+      enc.jumps << LocalJump.new(at, 4, label_of(rm.symbol, way), way, rm.mem.disp - after.to_i64)
+    end
   end
+end
+
+# How a reference finds its label in the template: 1 the next of a number, -1 the last one, 0 a name. 2 for a symbol.
+def label_way(enc : AsmEncoding, name : String) : Int32
+  return name.byte_at(name.bytesize - 1).to_i32 == 102 ? 1 : -1 if local_reference?(name)
+  enc.named.includes?(name) ? 0 : 2
+end
+
+def label_of(name : String, way : Int32) : String
+  way == 1 || way == -1 ? name[0, name.bytesize - 1] : name
 end
 
 def put_segment(enc : AsmEncoding, rm : AttOperand) : Nil
@@ -629,14 +647,8 @@ end
 
 # A jump or call to `name`: to a label of the template when it is one, else to a symbol.
 def put_jump(enc : AsmEncoding, name : String, condition : Int32, call : Bool) : Nil
-  way = 2
-  label = name
-  if local_reference?(name)
-    way = name.byte_at(name.bytesize - 1).to_i32 == 102 ? 1 : -1
-    label = name[0, name.bytesize - 1]
-  elsif enc.named.includes?(name)
-    way = 0
-  end
+  way = label_way(enc, name)
+  label = label_of(name, way)
   wide = true
   if way != 2 && !call
     wide = enc.jumps.size < enc.wide.size && enc.wide[enc.jumps.size]
@@ -1210,6 +1222,20 @@ def data_statement(enc : AsmEncoding, mnemonic : String, texts : Array(String)) 
   true
 end
 
+# `.p2align 4` and `.balign 16`: bytes up to the next such boundary, none past the 16 of a function's start. False when the
+# statement is neither.
+def align_statement(enc : AsmEncoding, mnemonic : String, texts : Array(String)) : Bool
+  return false unless texts.size == 1 && (mnemonic == ".p2align" || mnemonic == ".balign")
+  value = asm_integer(texts[0])
+  return false if value.nil? || value < 0 || value > 16
+  size = mnemonic == ".balign" ? value : value > 4 ? 0_i64 : 1_i64 << value.to_i
+  return false unless size == 1 || size == 2 || size == 4 || size == 8 || size == 16
+  while (enc.start + enc.bytes.size.to_i64) % size != 0
+    put_byte(enc, 0x90)
+  end
+  true
+end
+
 # The length of the label `text` starts with, without its colon: digits, or a name. 0 when it starts with none.
 def label_length(text : String) : Int32
   k = 0
@@ -1262,7 +1288,7 @@ def assemble_statement(enc : AsmEncoding, given : String) : Nil
     return
   end
   texts = rest.bytesize == 0 ? [] of String : pieces(rest, 44_u8, 44_u8)
-  return if data_statement(enc, mnemonic, texts)
+  return if data_statement(enc, mnemonic, texts) || align_statement(enc, mnemonic, texts)
   if texts.size == 0
     bytes = att_plain(mnemonic)
     if bytes.nil?
@@ -1319,7 +1345,7 @@ def resolve_local_jumps(enc : AsmEncoding, wide : Array(Bool)) : Bool
       enc.failure = "inline asm jumps to the local label #{j.label}#{j.way > 0 ? "f" : "b"}, which the template does not define there"
       return true
     end
-    delta = target - (j.field + j.size.to_i64)
+    delta = target + j.more - (j.field + j.size.to_i64)
     wide << (j.size == 4)
     if j.size == 1 && !fits_simm8?(delta)
       wide[k] = true
@@ -1337,7 +1363,8 @@ end
 
 # Assembles a template whose operand references name `registers` (each as the assembler text writes it, `%rax`,
 # outputs first). `failure` is set when a reference, a statement or an operand is not one this assembler knows.
-pub def assemble_att(template : String, registers : Array(String)) : AsmEncoding
+# *start* is where it is put in its function, which `.p2align` asks.
+pub def assemble_att(template : String, registers : Array(String), start : Int64 = 0_i64) : AsmEncoding
   expanded = expand_template(template, registers) { |text, letter| att_modified(text, letter) }
   if expanded.is_a?(ConstraintError)
     enc = AsmEncoding.new([] of String, [] of Bool)
@@ -1354,7 +1381,7 @@ pub def assemble_att(template : String, registers : Array(String)) : AsmEncoding
   # again: a jump that has four keeps them, so this ends.
   wide = [] of Bool
   while true
-    enc = AsmEncoding.new(named, wide)
+    enc = AsmEncoding.new(named, wide, start)
     statements.each do |statement|
       return enc unless enc.failure.nil?
       assemble_statement(enc, statement) if statement.bytesize > 0

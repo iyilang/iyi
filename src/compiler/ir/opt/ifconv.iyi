@@ -2,7 +2,7 @@ module compiler/ir/opt/ifconv
 
 import std/indexable
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, IntPredicate}
+import compiler/ir/inst::{Op, Inst, Block, IntrinsicAux, IntPredicate, GepAux, MemAux, Ordering}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/function::{Function}
 import compiler/ir/types::{IrType}
@@ -16,7 +16,8 @@ import compiler/ir/opt/fold::{canonical, int_value, unsigned_value}
 # intrinsic and its original exit remain together, including its expect hint.
 pub def run_ifconv(mod : Module, fn : Function) : Bool
   fn.relink
-  changed = convert_choices(fn)
+  changed = join_stores(fn)
+  changed = convert_choices(fn) || changed
   changed = convert_wraps(fn) || changed
   changed = join_range_tests(fn) || changed
   # Rebuild uses after every edit: moved definitions can feed the next diamond.
@@ -103,6 +104,154 @@ def bit_test?(value : Value) : Bool
   end
   right.is_a?(Inst) && right.as(Inst).op == Op::ConstInt && right.as(Inst).aux_int == 0_i64 &&
     left.is_a?(Inst) && left.as(Inst).op == Op::And
+end
+
+# The most instructions done whatever the branch says, and the most values it hands on, where two ways end in one store.
+JOINED_MOST = 4
+JOINED_PHIS = 2
+
+# Two ways that both end by storing a number at one place, as the limbs of a difference are stored with a borrow and without, are one:
+# the number is chosen, and the store made once. Neither way saves a store by the branch, and a borrow is guessed wrong every other
+# time. What else they do is sums and the like, a few, that nothing stops.
+def join_stores(fn : Function) : Bool
+  gone = Hash(Block, Bool).new
+  chosen = Hash(Value, Value).new
+  fn.blocks.each do |head|
+    branch = plain_branch(head)
+    next if branch.nil?
+    cond = branch.args[0]
+    next if cond.is_a?(Inst) && cond.as(Inst).op == Op::Intrinsic # joined-unhinted
+    yes = branch.targets[0]
+    no = branch.targets[1]
+    next unless stores_last?(yes, head) && stores_last?(no, head)
+    join = yes.terminator.targets[0]
+    next unless join != head && join == no.terminator.targets[0] && join.preds.size == 2 && join.loop_id == 0
+    phis = join.insts.count { |inst| inst.op == Op::Phi }
+    next unless phis <= JOINED_PHIS && join.insts.all? { |inst| inst.op != Op::Phi || (inst.type.int? && inst.type.bits <= 64) } # joined-phis
+    # What the second way makes that the first makes too, the address before all.
+    twins = Hash(Value, Value).new
+    shared = [] of Inst
+    no.insts[0, no.insts.size - 2].each do |inst|
+      twin = yes.insts.find { |other| other.op != Op::Store && twins_of?(other, inst, twins) }
+      next if twin.nil?
+      twins[inst] = twin
+      # Two of the second way may be alike too, and have the one twin.
+      shared << twin unless shared.includes?(twin) # joined-twin-once
+    end
+    last = yes.insts[yes.insts.size - 2]
+    other = no.insts[no.insts.size - 2]
+    next unless twin_of(other.args[1], twins) == last.args[1] && last.args[0].type == other.args[0].type # joined-place
+    alone = yes.insts[0, yes.insts.size - 2].reject { |inst| shared.includes?(inst) } + no.insts[0, no.insts.size - 2].reject { |inst| twins.has_key?(inst) }
+    next if alone.size > JOINED_MOST || alone.any? { |inst| inst.op == Op::Gep }
+    a = last.args[0]
+    b = twin_of(other.args[0], twins)
+    head.insts.pop
+    # `x - s` and `x + 2^32 - s` differ in what s is taken from.
+    side = differing_side(a, b, twins, alone, yes, no, join)
+    dropped = side >= 0 ? [a.as(Inst), b.as(Inst)] of Inst : [] of Inst
+    shared.each { |inst| head.insts << inst }
+    alone.each do |inst|
+      next if dropped.includes?(inst)
+      # What it was known not to do was known on its way alone.
+      plain = new_inst(inst.op, inst.type, inst.args.map { |arg| twin_of(arg, twins) }) # joined-no-flags
+      plain.loc = inst.loc
+      twins[inst] = plain
+      head.insts << plain
+    end
+    if side >= 0
+      from = [twin_of(a.as(Inst).args[0], twins), twin_of(a.as(Inst).args[1], twins)] of Value
+      from[side] = either_of(head, cond, from[side], twin_of(b.as(Inst).args[side], twins))
+      value = new_inst(a.as(Inst).op, a.type, from)
+      value.loc = a.as(Inst).loc
+      head.insts << value
+      a = value.as(Value)
+    else
+      a = either_of(head, cond, twin_of(a, twins), twin_of(b, twins))
+    end
+    align = last.aux.as(MemAux).align < other.aux.as(MemAux).align ? last.aux.as(MemAux).align : other.aux.as(MemAux).align # joined-align
+    store = new_inst(Op::Store, last.type, [a, last.args[1]] of Value, 0_i64, MemAux.plain(align))
+    store.loc = last.loc
+    head.insts << store
+    while join.insts[0].op == Op::Phi
+      phi = join.insts[0]
+      at = phi.targets[0] == yes ? 0 : 1 # joined-ways
+      chosen[phi] = either_of(head, cond, twin_of(phi.args[at], twins), twin_of(phi.args[1 - at], twins))
+      join.insts.shift
+    end
+    head.insts << new_inst(Op::Br, branch.type, [] of Value, 0_i64, nil, [join] of Block)
+    gone[yes] = true
+    gone[no] = true
+  end
+  return false if gone.empty?
+  kept = fn.blocks.reject { |block| gone.has_key?(block) }
+  refill(fn.blocks, kept)
+  unless chosen.empty?
+    fn.blocks.each do |block|
+      block.insts.each do |inst|
+        inst.args.each_index do |k|
+          while to = chosen[inst.args[k]]?
+            inst.args[k] = to
+          end
+        end
+      end
+    end
+  end
+  fn.relink
+  true
+end
+
+# Whether a way of a branch ends in a plain store of a number and does nothing before it that can stop or be seen.
+def stores_last?(arm : Block, head : Block) : Bool
+  return false unless arm != head && arm.preds.size == 1 && arm.loop_id == 0 && arm.insts.size >= 2 && arm.insts.size <= JOINED_MOST + 4 && arm.terminated?
+  return false unless arm.terminator.op == Op::Br && arm.terminator.loop_mark == 0
+  store = arm.insts[arm.insts.size - 2]
+  return false unless store.op == Op::Store && store.aux.is_a?(MemAux) && store.args[0].type.int? && store.args[0].type.bits <= 64
+  aux = store.aux.as(MemAux)
+  return false if aux.volatile || aux.ordering != Ordering::NotAtomic || aux.align < 0 # joined-plain
+  arm.insts[0, arm.insts.size - 2].all? do |inst|
+    case inst.op
+    when Op::Add, Op::Sub, Op::And, Op::Or, Op::Xor, Op::Trunc, Op::ZExt, Op::SExt
+      inst.type.int? && inst.type.bits <= 64 && inst.args[0].type.int? && inst.args[0].type.bits <= 64
+    else
+      inst.op == Op::Gep
+    end
+  end
+end
+
+def twin_of(value : Value, twins : Hash(Value, Value)) : Value
+  twins[value]? || value
+end
+
+# Whether two instructions of the two ways make the same value.
+def twins_of?(one : Inst, other : Inst, twins : Hash(Value, Value)) : Bool
+  return false unless one.op == other.op && one.type == other.type && one.aux_int == other.aux_int && one.args.size == other.args.size
+  if one.op == Op::Gep
+    return false unless one.aux.is_a?(GepAux) && other.aux.is_a?(GepAux) && one.aux.as(GepAux).source_type == other.aux.as(GepAux).source_type && one.aux.as(GepAux).inbounds == other.aux.as(GepAux).inbounds
+  end
+  one.args.each_with_index { |arg, k| return false unless arg.type == other.args[k].type && same_value?(arg, twin_of(other.args[k], twins)) } # joined-twins
+  true
+end
+
+# The one operand in which two sums or differences that only the stores read are unlike, or -1.
+def differing_side(a : Value, b : Value, twins : Hash(Value, Value), alone : Array(Inst), yes : Block, no : Block, join : Block) : Int32
+  return -1 unless a != b && a.is_a?(Inst) && b.is_a?(Inst) && alone.includes?(a.as(Inst)) && alone.includes?(b.as(Inst))
+  one = a.as(Inst)
+  other = b.as(Inst)
+  return -1 unless one.op == other.op && (one.op == Op::Sub || one.op == Op::Add || one.op == Op::Xor)
+  reads = 0
+  [yes, no, join].each { |block| block.insts.each { |inst| inst.args.each { |arg| reads = reads + 1 if arg == a || arg == b } } }
+  return -1 unless reads == 2                                         # joined-read-once
+  return 0 if same_value?(one.args[1], twin_of(other.args[1], twins)) # joined-side
+  return 1 if same_value?(one.args[0], twin_of(other.args[0], twins))
+  -1
+end
+
+def either_of(head : Block, cond : Value, yes : Value, no : Value) : Value
+  return yes if same_value?(yes, no)
+  return choose(head, cond, yes.as(Inst), no.as(Inst)) if constant?(yes) && constant?(no) && yes.type.bits > 1
+  value = new_inst(Op::Select, yes.type, [cond, yes, no] of Value)
+  head.insts << value
+  value
 end
 
 # A branch over empty blocks that only picks one of two integer constants is a select: neither way does anything, and the

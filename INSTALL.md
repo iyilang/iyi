@@ -13,7 +13,8 @@ curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | sh
 ```
 
 [`install.sh`](install.sh) (POSIX sh over `curl` and `tar`) picks the
-tarball for your machine, linux-x86_64 or darwin-arm64, and refuses anything
+tarball for your machine, linux-x86_64, linux-arm64 (from 0.23.0 on) or
+darwin-arm64, and refuses anything
 else. It checks the tarball against the release's `SHA256SUMS` and unpacks
 nothing on a mismatch, and nothing when `SHA256SUMS` cannot be fetched: every
 release from 0.12.0 on publishes one. It fetches over HTTPS only.
@@ -40,13 +41,13 @@ the identity GitHub gives that workflow run, that the file came out of
 gh attestation verify iyi-<version>-linux-x86_64.tar.gz --repo iyilang/iyi
 ```
 
-The same line takes the darwin tarball, the Windows zip or `SHA256SUMS`, and
+The same line takes the other tarballs, the Windows zip or `SHA256SUMS`, and
 fails for a file no run of that workflow produced. A release cut before the
 job recorded attestations has none, and `gh` says so. The installers check
 the checksum and not the attestation, which needs `gh`.
 
 The tarball is relocatable and carries every library a program can ask for:
-iyi's own 1,621 KB prelude and the 6,147 KB of `src/std` that `import std/...`
+iyi's own 1,622 KB prelude and the 6,147 KB of `src/std` that `import std/...`
 resolves to. `bin/iyi` finds both beside itself, so there is nothing to
 configure. `bin/iyi` is written in iyi and built by iyi. It writes a program's
 machine code and links it itself, so building one asks for no C compiler and no
@@ -132,9 +133,9 @@ Where it began: 0.22.0 and every release before it was a Crystal program, built
 by Crystal and LLVM. That compiler built the first iyi written in iyi, once, and
 every one since is built by the one before.
 
-On a system no release is made for, build a compiler for it where one runs,
-`iyi build --target TRIPLE -o iyi src/compiler/stage1.iyi`, copy that over and
-give it to `make` as the seed.
+On a system `seed.lock` names no archive for, build a compiler for it where one
+runs, `make iyi_for target=TRIPLE`, copy `.build/for/TRIPLE/iyi` over and give it
+to `make` as the seed. The first archive for Linux on arm64 was made so.
 
 The compiler written in Crystal is still in the repository: the gates in
 `bench/` compare the two. `make hosted=1` builds it, with Git, LLVM and Crystal

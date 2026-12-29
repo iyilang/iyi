@@ -126,6 +126,7 @@ selfhost_bodies_4_exercise                   1865  # linux 868 (n=7); windows 15
 selfhost_call_cover_exercise                 115   # linux 50 (n=7); windows 96 (n=7); darwin 32 (n=2)
 selfhost_captured_yield_exercise             28    # linux 20 (n=7); windows 23 (n=7); darwin 18 (n=2)
 selfhost_chaos_exercise                      396   # one run a host, 26 and 27 December: linux 180; windows 330; darwin 210
+selfhost_check_work_exercise                 288   # linux 142 (n=1, 2026-12-28, tev at load 25); windows 240 (n=0, estimate); darwin 90 (n=0, estimate): the driver built four times
 selfhost_closures_exercise                   720   # raised for the 11 proofs train 23 adds to 18, by its seconds: linux 276, windows 403, darwin 191
 selfhost_command_exercise                    154   # linux 80 (n=7); windows 128 (n=7); darwin 44 (n=3)
 selfhost_compile_exercise                    13200 # raised for the 41 proofs train 23 adds to 764 in the three parts, by its seconds: linux 6696, windows 10475, darwin 3156

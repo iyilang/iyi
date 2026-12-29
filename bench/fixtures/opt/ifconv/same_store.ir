@@ -1,0 +1,78 @@
+; iyi-ir 1
+source_filename = "same_store"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; Both ways store a number at one place: the borrow of a difference of limbs is a choice, not a jump.
+define internal i64 @limb(ptr %to, i64 %x, i64 %y, i64 %i) {
+entry:
+  %fits = icmp uge i64 %x, %y
+  br i1 %fits, label %plain, label %borrows
+plain:
+  %d = sub i64 %x, %y
+  %p = getelementptr inbounds i64, ptr %to, i64 %i
+  store i64 %d, ptr %p, align 8
+  br label %join
+borrows:
+  %more = add i64 %x, 4294967296
+  %e = sub i64 %more, %y
+  %q = getelementptr inbounds i64, ptr %to, i64 %i
+  store i64 %e, ptr %q, align 4
+  br label %join
+join:
+  %borrow = phi i64 [ 0, label %plain ], [ 1, label %borrows ]
+  ret i64 %borrow
+}
+
+; The numbers have nothing in common, and a sum that could not wrap on its own way may on the other.
+define internal i32 @apart(ptr %to, i32 %x, i32 %y, i1 %c) {
+entry:
+  br i1 %c, label %one, label %two
+one:
+  %a = add nsw i32 %x, 7
+  store i32 %a, ptr %to, align 4
+  br label %join
+two:
+  %b = xor i32 %y, 3
+  store i32 %b, ptr %to, align 4
+  br label %join
+join:
+  %v = phi i32 [ %b, label %two ], [ %a, label %one ]
+  ret i32 %v
+}
+
+; Both take the same number away, but one of the differences is read behind the store too.
+define internal i64 @read_again(ptr %to, i64 %x, i64 %y, i64 %z, i1 %c) {
+entry:
+  br i1 %c, label %one, label %two
+one:
+  %a = sub i64 %x, %y
+  store i64 %a, ptr %to, align 8
+  br label %join
+two:
+  %b = sub i64 %z, %y
+  store i64 %b, ptr %to, align 8
+  br label %join
+join:
+  %v = phi i64 [ %a, label %one ], [ 5, label %two ]
+  ret i64 %v
+}
+
+; The second way makes the same sum twice: both are the one the first makes.
+define internal void @alike_twice(ptr %to, i64 %x, i64 %y, i1 %c) {
+entry:
+  br i1 %c, label %one, label %two
+one:
+  %s = add i64 %x, 7
+  %a = xor i64 %s, %y
+  store i64 %a, ptr %to, align 8
+  br label %join
+two:
+  %t = add i64 %x, 7
+  %u = add i64 %x, 7
+  %b = sub i64 %t, %u
+  store i64 %b, ptr %to, align 8
+  br label %join
+join:
+  ret void
+}

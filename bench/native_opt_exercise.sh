@@ -339,6 +339,8 @@ fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
 for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
 for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
+# The NaN of 0.0 / 0.0 is one constant whatever machine compiles, and a NaN that was there keeps its bits.
+fixture_check simplify fold_nan changed
 fixture_check simplify review_fold_unsigned_equal changed
 fixture_check simplify review_fold_xor_overlap changed
 # An overflow intrinsic of two constants is its result and its flag, at every width and for both signs; one with a
@@ -350,7 +352,10 @@ fixture_check simplify overflow_neutral_keep keep
 # An address of the base plus a first index of zero is the base: the integer arithmetic around a pointer reads back through one.
 # A checked narrowing's range check, `x < -2^(n-1) | x > 2^(n-1) - 1`, is one compare of x with its truncation and extension.
 fixture_check simplify narrow_range changed
-fixture_check simplify narrow_range_keep keep
+fixture_check simplify narrow_range_other changed
+# Two compares of one value with constants, joined, are one where what they let through lies in one run of numbers.
+fixture_check simplify one_compare changed
+fixture_check simplify one_compare_keep keep
 # An unsigned compare of a value whose own instruction bounds it (a logical shift right, an and with a constant, a zero
 # extension) against a constant that settles it is that constant.
 fixture_check simplify fold_bounded changed
@@ -363,6 +368,9 @@ fixture_check simplify remainder_zero_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
 for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
+# Memory filled by a pointer that moves on, as the allocator clears it, is filled 32 bytes a turn first.
+fixture_check idiom fill_moving changed
+fixture_check idiom fill_moving_keep keep
 # Loops that copy or fill one element at a time are a memcpy or a memset behind a test of the size and, for a copy, of the ranges being apart.
 for name in copy_bytes copy_bytes_words copy_known copy_words copy_exit_phi copy_unsigned copy_checked copy_halves_float fill_zero_words fill_byte_value fill_uniform_half fill_ones word_run; do fixture_check idiom "$name" changed; done
 for name in copy_volatile_keep copy_atomic_keep copy_pointer_keep copy_step_keep copy_start_keep copy_checked_keep copy_call_keep copy_index_used_keep copy_second_store_keep copy_in_memmove_keep fill_nonuniform_keep fill_variable_keep word_run_keep; do fixture_check idiom "$name" keep; done
@@ -429,6 +437,8 @@ unroll_fixture_check inline loop_site_deep inline
 unroll_fixture_check inline loop_site_large inline
 # A function that only makes one call takes the callee in place of it.
 unroll_fixture_check inline wrapper inline
+# One that is the only caller of what leads back to it takes it, where it calls it on every run.
+unroll_fixture_check inline only_caller inline
 fixture_check deadfn roots changed
 fixture_check deadfn global_keep keep
 # A function named only by an expression or an array inside another constant is still named.
@@ -681,6 +691,9 @@ fixture_check ifconv choice changed
 fixture_check ifconv choice_keep keep
 fixture_check ifconv range changed
 fixture_check ifconv range_keep keep
+# Two ways that end in the same store are one, with the number chosen.
+fixture_check ifconv same_store changed
+fixture_check ifconv same_store_keep keep
 fixture_check ifconv unreachable keep
 fixture_check ifconv entry keep
 fixture_check ifconv profitability keep
@@ -1467,13 +1480,98 @@ mutation_result GZ1
 prove_mutation 'NR1: the range check one past the upper edge is taken for the narrowing check' src/compiler/ir/opt/simplify.iyi \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) - 1_i64 # narrow-range' \
   'c2.as(Int64) == (1_i64 << (narrow - 1)) # narrow-range' \
-  -- mutation_check NR1 simplify narrow_range_keep || fail 'NR1 was not caught'
+  -- mutation_check NR1 simplify narrow_range_other || fail 'NR1 was not caught'
 mutation_result NR1
 prove_mutation 'NR2: the predicates of the two compares are not looked at' src/compiler/ir/opt/simplify.iyi \
   'return nil unless low.aux_int == IntPredicate::SLT.value.to_i64 && high.aux_int == IntPredicate::SGT.value.to_i64' \
   'return nil unless low.aux_int >= 0_i64' \
-  -- mutation_check NR2 simplify narrow_range_keep || fail 'NR2 was not caught'
+  -- mutation_check NR2 simplify narrow_range_other || fail 'NR2 was not caught'
 mutation_result NR2
+prove_mutation 'OC1: either of two compares is asked for as both' src/compiler/ir/opt/simplify.iyi \
+  '    run = outside(run, bits) if either # one-compare-either' \
+  '    run = outside(run, bits) if false # one-compare-either' \
+  -- mutation_check OC1 simplify one_compare || fail 'OC1 was not caught'
+mutation_result OC1
+prove_mutation 'OC2: two pieces of the numbers are taken for the first of them' src/compiler/ir/opt/between.iyi \
+  '    return nil if b.more > last &- step # between-two-pieces' \
+  '    return nil if false # between-two-pieces' \
+  -- mutation_check OC2 simplify one_compare_keep || fail 'OC2 was not caught'
+mutation_result OC2
+prove_mutation 'OC3: the two compares are of any two values' src/compiler/ir/opt/simplify.iyi \
+  'same_value?(x, b.args[0]) && !indeterminate?(x) && !pointer_derived?(x) # one-compare-same' \
+  '!indeterminate?(x) && !pointer_derived?(x) # one-compare-same' \
+  -- mutation_check OC3 simplify one_compare_keep || fail 'OC3 was not caught'
+mutation_result OC3
+prove_mutation 'OC4: a subtraction comes on top of a compare that is read again' src/compiler/ir/opt/simplify.iyi \
+  '      return nil unless @du.use_count(a) == 1 && @du.use_count(b) == 1 # one-compare-for-two' \
+  '      return nil unless @du.use_count(b) >= 1 # one-compare-for-two' \
+  -- mutation_check OC4 simplify one_compare_keep || fail 'OC4 was not caught'
+mutation_result OC4
+prove_mutation 'SS1: a joined way hands on what the other one does' src/compiler/ir/opt/ifconv.iyi \
+  '      at = phi.targets[0] == yes ? 0 : 1 # joined-ways' \
+  '      at = phi.targets[0] == yes ? 1 : 0 # joined-ways' \
+  -- mutation_check SS1 ifconv same_store || fail 'SS1 was not caught'
+mutation_result SS1
+prove_mutation 'SS2: stores to two places are joined' src/compiler/ir/opt/ifconv.iyi \
+  '    next unless twin_of(other.args[1], twins) == last.args[1] && last.args[0].type == other.args[0].type # joined-place' \
+  '    next unless last.args[0].type == other.args[0].type # joined-place' \
+  -- mutation_check SS2 ifconv same_store_keep || fail 'SS2 was not caught'
+mutation_result SS2
+prove_mutation 'SS3: volatile stores are joined' src/compiler/ir/opt/ifconv.iyi \
+  '  return false if aux.volatile || aux.ordering != Ordering::NotAtomic || aux.align < 0 # joined-plain' \
+  '  return false if aux.align < 0 # joined-plain' \
+  -- mutation_check SS3 ifconv same_store_keep || fail 'SS3 was not caught'
+mutation_result SS3
+prove_mutation 'SS4: a sum made on both ways is still known not to wrap' src/compiler/ir/opt/ifconv.iyi \
+  '      plain = new_inst(inst.op, inst.type, inst.args.map { |arg| twin_of(arg, twins) }) # joined-no-flags' \
+  '      plain = new_inst(inst.op, inst.type, inst.args.map { |arg| twin_of(arg, twins) }, inst.aux_int) # joined-no-flags' \
+  -- mutation_check SS4 ifconv same_store || fail 'SS4 was not caught'
+mutation_result SS4
+prove_mutation 'SS5: a branch that is hardly taken is a choice' src/compiler/ir/opt/ifconv.iyi \
+  '    next if cond.is_a?(Inst) && cond.as(Inst).op == Op::Intrinsic # joined-unhinted' \
+  '    next if false # joined-unhinted' \
+  -- mutation_check SS5 ifconv same_store_keep || fail 'SS5 was not caught'
+mutation_result SS5
+prove_mutation 'SS6: a difference that is read again is left out' src/compiler/ir/opt/ifconv.iyi \
+  '  return -1 unless reads == 2 ' \
+  '  return -1 unless reads >= 2 ' \
+  -- mutation_check SS6 ifconv same_store || fail 'SS6 was not caught'
+mutation_result SS6
+prove_mutation 'SS7: what two of the second way are alike to is made twice' src/compiler/ir/opt/ifconv.iyi \
+  '      shared << twin unless shared.includes?(twin) # joined-twin-once' \
+  '      shared << twin # joined-twin-once' \
+  -- mutation_check SS7 ifconv same_store || fail 'SS7 was not caught'
+mutation_result SS7
+prove_mutation 'FM1: the loop behind a wide fill begins at the start again' src/compiler/ir/opt/fills.iyi \
+  'builder.gep(mod.types.int8, base, [last] of Value), rest) # fill-goes-on' \
+  'base, rest) # fill-goes-on' \
+  -- mutation_check FM1 idiom fill_moving || fail 'FM1 was not caught'
+mutation_result FM1
+prove_mutation 'FM2: a fill that began before is filled from its start' src/compiler/ir/opt/fills.iyi \
+  '    next unless int_value(comes_from(filled, body, true)) == 0_i64 # fill-from-nothing' \
+  '    next if int_value(comes_from(filled, body, true)).nil? # fill-from-nothing' \
+  -- mutation_check FM2 idiom fill_moving_keep || fail 'FM2 was not caught'
+mutation_result FM2
+prove_mutation 'FM3: volatile stores are made sixteen bytes wide' src/compiler/ir/opt/fills.iyi \
+  '    next if aux.volatile || aux.ordering != Ordering::NotAtomic # fill-plain' \
+  '    next if false # fill-plain' \
+  -- mutation_check FM3 idiom fill_moving_keep || fail 'FM3 was not caught'
+mutation_result FM3
+prove_mutation 'FM4: a wide fill stops at the count rounded down, which leaves out none of a whole number of turns' src/compiler/ir/opt/fills.iyi \
+  'builder.sub(fill.count, builder.const_int(i64, 1_i64)), builder.const_int(i64, 0_i64 - FILL_STEP)) # fill-whole-turns' \
+  'fill.count, builder.const_int(i64, 0_i64 - FILL_STEP)) # fill-whole-turns' \
+  -- mutation_check FM4 idiom fill_moving || fail 'FM4 was not caught'
+mutation_result FM4
+prove_mutation 'FM5: the pointer goes on by anything' src/compiler/ir/opt/fills.iyi \
+  'int_value(moved.args[1]).as(Int64) * unit.bits.to_i64 == size * 8_i64' \
+  'int_value(moved.args[1]).as(Int64) * unit.bits.to_i64 > 0_i64' \
+  -- mutation_check FM5 idiom fill_moving_keep || fail 'FM5 was not caught'
+mutation_result FM5
+prove_mutation 'LB9: an index that is not below zero is counted from the end' src/compiler/ir/opt/bounds.iyi \
+  '      return value(inst.args[2]) if known # bounds-from-the-end' \
+  '      return value(inst.args[1]) if known # bounds-from-the-end' \
+  -- mutation_check LB9 bounds from_end || fail 'LB9 was not caught'
+mutation_result LB9
 prove_mutation 'RZ1: any divisor is a mask of the bits under it' src/compiler/ir/opt/simplify.iyi \
   'return nil unless magnitude > 1_i64 && magnitude & (magnitude &- 1_i64) == 0_i64 # power-of-two-remainder' \
   'return nil unless magnitude > 1_i64 # power-of-two-remainder' \
@@ -1794,6 +1892,11 @@ prove_mutation 'DM1: a mask that clears a bit the truncation keeps is dropped' s
   '(kept.as(Int64) & low) != 0_i64 # mask-keeps-all' \
   -- mutation_check DM1 simplify drop_mask_keep || fail 'DM1 was not caught'
 mutation_result DM1
+prove_mutation 'FN1: a NaN a fold makes has its sign set, as x86-64 makes it' src/compiler/ir/opt/fold.iyi \
+  '9221120237041090560_i64, nil, [] of Block, [] of Int64) # fold-nan' \
+  '-2251799813685248_i64, nil, [] of Block, [] of Int64) # fold-nan' \
+  -- mutation_check FN1 simplify fold_nan || fail 'FN1 was not caught'
+mutation_result FN1
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \
@@ -2214,8 +2317,8 @@ prove_mutation 'IL5: a function that makes two calls takes both callees' src/com
   -- mutation_check IL5 inline wrapper || fail 'IL5 was not caught'
 mutation_result IL5
 prove_mutation 'IL6: a function that makes one call keeps it when the callee leads back' src/compiler/ir/opt/inline.iyi \
-  '(graph.same_component?(fn, callee) && !only_calls?(fn))' \
-  'graph.same_component?(fn, callee)' \
+  '  if graph.same_component?(fn, callee) && !only_calls?(fn)' \
+  '  if graph.same_component?(fn, callee)' \
   -- mutation_check IL6 inline wrapper || fail 'IL6 was not caught'
 mutation_result IL6
 prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
@@ -2505,10 +2608,20 @@ prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/
   -- mutation_check R1S release budget_cold_init inline || fail 'R1S was not caught'
 mutation_result R1S
 prove_mutation 'R1A: no inlining between members of one group' src/compiler/ir/opt/inline.iyi \
-  '  return false if callee == fn || (graph.same_component?(fn, callee) && !only_calls?(fn))' \
-  '  return false if callee == fn # mutation R1A: members of one group inline each other' \
-  -- mutation_check R1A inline recursive_outside || fail 'R1A was not caught'
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  -- mutation_check R1A inline only_caller || fail 'R1A was not caught'
 mutation_result R1A
+prove_mutation 'R1O: the only caller of a function that leads back to it calls it' src/compiler/ir/opt/inline.iyi \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false # only-caller-round' \
+  -- mutation_check R1O inline only_caller || fail 'R1O was not caught'
+mutation_result R1O
+prove_mutation 'R1P: a call made on some runs alone takes its callee' src/compiler/ir/opt/inline.iyi \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  -- mutation_check R1P inline only_caller || fail 'R1P was not caught'
+mutation_result R1P
 prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/opt/callgraph.iyi \
   '              @edges[k] << to unless is_cold' \
   '              @edges[k] << to # mutation R1C: raise-path calls form groups' \

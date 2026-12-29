@@ -40,13 +40,16 @@ entry:
   ret i32 0
 }
 
-; Read for the last time ahead of a call every run makes, in the block of the call.
+; Read for the last time ahead of a call every run makes, in the block of the call. Two of them: one alone would be saved around
+; the call and not in a callee-saved register, and what nothing reads behind the call is not saved there at all.
 define external i64 @read_ahead(i64 %x) {
 entry:
   %y = mul i64 %x, 5
+  %w = mul i64 %x, 7
   br label %next
 next:
-  %z = add i64 %y, 3
+  %both = xor i64 %y, %w
+  %z = add i64 %both, 3
   %r = call i64 (i64) @other(i64 %z)
   ret i64 %r
 }

@@ -380,9 +380,11 @@ check("iyi-tests is required by the result and runs the ledger and the tests und
       and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"])
       and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
 selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
-check("selfbuilt is read by the result, does not fail the run, fetches the seed, and runs its tests",
+check("selfbuilt is read by the result, does not fail the run, uses the darwin runner, fetches the seed, and runs its tests",
       "selfbuilt" in actual_jobs["result"]["needs"]
       and actual_jobs["selfbuilt"]["needs"] == ["plan"]
+      and "runs-on: ${{ matrix.runner || fromJSON(needs.plan.outputs.darwin_runner) }}" in selfbuilt_steps
+      and "- {host: darwin-arm64}" in selfbuilt_steps
       and "\n    continue-on-error: true\n" in selfbuilt_steps
       and "permissions: {contents: read, actions: read}" in selfbuilt_steps
       and 'bench/seed_fetch.py --host "$SELFHOST_HOST"' in selfbuilt_steps

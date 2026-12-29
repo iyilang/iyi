@@ -219,12 +219,12 @@ else
 fi
 [ "$deep_walks_ok" -eq 1 ] || status=1
 
-echo "== Entry class-variable types are still checked in the declaration phase"
+echo "== An entry class variable of a type nothing declares is refused: by the oracle's pass, and by the port once every type is declared"
 missing_cvar="$REPO_NATIVE/bench/fixtures/cvar_import/missing_entry.iyi"
 oracle_rc=0
 port_rc=0
 "$ORACLE" "$missing_cvar" > "$WORK/cvar_missing_o" 2> "$WORK/cvar_missing_oe" || oracle_rc=$?
-"$PORT" "$missing_cvar" > "$WORK/cvar_missing_p" 2> "$WORK/cvar_missing_pe" || port_rc=$?
+"$PORT" --typed "$missing_cvar" > "$WORK/cvar_missing_p" 2> "$WORK/cvar_missing_pe" || port_rc=$?
 if [ "$oracle_rc" -ne 2 ] || [ "$port_rc" -eq 0 ] ||
    ! grep -q '^ERROR: undefined constant MissingClassVarType' "$WORK/cvar_missing_oe" ||
    ! grep -q 'undefined constant MissingClassVarType' "$WORK/cvar_missing_pe"; then
@@ -985,7 +985,7 @@ if [ "$fixture_bad" -ne 0 ] || [ "$link_oracle_ok" -ne 1 ] || ! grep -qx 'class 
 else
 
 prove_mutation "imported class variables resolve eagerly" "$MUT_SEM" \
-  "if @imported_unit || @defer_class_vars" \
+  "if @imported_unit || @defer_class_vars || (@program.merge_hook.nil? && @program.names_later_type?(node.declared_type, @current_type))" \
   "if @defer_class_vars" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1276,8 +1276,8 @@ prove_mutation "a registered definition loses its defining owner" "$MUT_SEM" \
   -- check_def_owner_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance displays a virtual argument without devirtualizing it" "$MUT_TYPES" \
-  '    args_strs = @type_args.map { |a| a.devirtualize.arg_full_name }' \
-  '    args_strs = @type_args.map { |a| a.arg_full_name }' \
+  '    names = @type_args.map { |arg| arg.devirtualize.arg_full_name }' \
+  '    names = @type_args.map { |arg| arg.arg_full_name }' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance's instance variable keeps its type parameter" "$MUT_TYPES" \

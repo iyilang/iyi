@@ -1,0 +1,76 @@
+; iyi-ir 1
+source_filename = "same_store_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; Two places, a volatile store, a value a call makes, a branch the program says is hardly taken: the ways stay apart.
+declare external i64 @asked()
+
+define internal void @two_places(ptr %to, ptr %too, i64 %x, i1 %c) {
+entry:
+  br i1 %c, label %one, label %two
+one:
+  store i64 %x, ptr %to, align 8
+  br label %join
+two:
+  store i64 0, ptr %too, align 8
+  br label %join
+join:
+  ret void
+}
+
+define internal void @seen(ptr %to, i64 %x, i1 %c) {
+entry:
+  br i1 %c, label %one, label %two
+one:
+  store volatile i64 %x, ptr %to, align 8
+  br label %join
+two:
+  store volatile i64 0, ptr %to, align 8
+  br label %join
+join:
+  ret void
+}
+
+define internal void @called(ptr %to, i64 %x, i1 %c) {
+entry:
+  br i1 %c, label %one, label %two
+one:
+  %a = call i64 () @asked()
+  store i64 %a, ptr %to, align 8
+  br label %join
+two:
+  store i64 %x, ptr %to, align 8
+  br label %join
+join:
+  ret void
+}
+
+define internal void @hinted(ptr %to, i64 %x, i1 %c) {
+entry:
+  %h = intrinsic llvm.expect.i1(i1 %c, i1 false)
+  br i1 %h, label %one, label %two
+one:
+  store i64 %x, ptr %to, align 8
+  br label %join
+two:
+  store i64 0, ptr %to, align 8
+  br label %join
+join:
+  ret void
+}
+
+define internal void @one_index_on(ptr %to, i64 %x, i64 %i, i1 %c) {
+entry:
+  br i1 %c, label %one, label %two
+one:
+  %p = getelementptr inbounds i64, ptr %to, i64 %i
+  store i64 %x, ptr %p, align 8
+  br label %join
+two:
+  %q = getelementptr inbounds i32, ptr %to, i64 %i
+  store i64 0, ptr %q, align 4
+  br label %join
+join:
+  ret void
+}

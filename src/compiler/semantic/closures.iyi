@@ -1370,6 +1370,7 @@ pub class ClosureFacts
   # The call each captured block is given to, and what the defs asked so far do with theirs.
   @given : NodeMap(Call) = NodeMap(Call).new
   @passing : NodeMap(Bool) = NodeMap(Bool).new
+  @library_files : Hash(String, Bool) = Hash(String, Bool).new
 
   def note_given(call : Call) : Nil
     if (block = call.block) && (literal = block.fun_literal).is_a?(ProcLiteral) && literal.def.captured_block?
@@ -1395,7 +1396,14 @@ pub class ClosureFacts
     known = @passing[target]?
     return known unless known.nil?
     place = target.location
-    @passing[target] = !place.nil? && ShareReach.std_place?(place.filename) && GivenBlock.passes?(@visitor, target)
+    @passing[target] = !place.nil? && in_library?(place.filename) && GivenBlock.passes?(@visitor, target)
+  end
+
+  # Whether *file* is one of the standard library's, by the directories above it, which are looked through once.
+  private def in_library?(file : String) : Bool
+    known = @library_files[file]?
+    return known unless known.nil?
+    @library_files[file] = ShareReach.std_place?(file)
   end
 
   def enter_region(depth : Int32) : Nil

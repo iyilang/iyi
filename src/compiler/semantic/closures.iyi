@@ -352,7 +352,7 @@ pub class ClosureFrame
             # closure's slot as that member of its union.
             decided = record_hints(binding)
             if !decided || binding.bound_odd_read?(whole)
-              @refusal ||= "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again; hosted types every read of it as #{binding.variable.type.full_name}, the port typed one as #{odd.full_name} (hosted check_mutably_closured)"
+              @refusal ||= "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again, and is a #{odd.full_name} in one place that reads it. #{by_another(name, binding.variable.type)}"
             elsif off = binding.narrowing_cleanup_off(whole)
               # A cleanup hosted leaves unbound narrows the variable from every value it is assigned all the same.
               record_narrows(binding)
@@ -380,9 +380,14 @@ pub class ClosureFrame
         end
       end
       if @refusal.nil? && !binding.hinted.empty? && !hints_hold?(binding)
-        @refusal = "not ported: variable '#{name}' was typed as the union of its assignments at a read or assignment hosted does not bind to its closured MetaVar (hosted check_mutably_closured)"
+        @refusal = "not ported: variable '#{name}' is captured by a proc literal or captured block and assigned again, and one place that reads it is before all of it is known. #{by_another(name, binding.variable.type)}"
       end
     end
+  end
+
+  # The way round: a variable declared with the whole type has it at every read.
+  private def by_another(name : String, whole : Type) : String
+    "Declare another in front of the proc, `kept : #{whole.full_name.gsub("+", "")} = #{name}`, and read and assign that one"
   end
 
   def narrowing_refusal(name : String, whole : Type, off : Type) : String

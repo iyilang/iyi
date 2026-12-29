@@ -7872,6 +7872,8 @@ pub class Parser < Lexer
   end
 
   def consume_delimiter(pieces : Array(Piece), delimiter_state : DelimiterState) : DelimiterState
+    gathered_before = gathers_text
+    self.gathers_text = true
     next_string_token(delimiter_state)
     delimiter_state = @token.delimiter_state
 
@@ -7882,6 +7884,8 @@ pub class Parser < Lexer
       when TokenKind::INTERPOLATION_START
         next_token_skip_space_or_newline
         interp_exp = consume_interpolation
+        # The pieces of an interpolation stay as their tokens: each is a node of it.
+        self.gathers_text = false
         if interp_exp.is_a?(StringLiteral) && delimiter_state.kind != DelimiterKind::HEREDOC
           pieces << Piece.new(interp_exp.value, @token.line_number)
         else
@@ -7897,6 +7901,7 @@ pub class Parser < Lexer
       next_string_token(delimiter_state)
       delimiter_state = @token.delimiter_state
     end
+    self.gathers_text = gathered_before
     next_token
     delimiter_state
   end

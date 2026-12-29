@@ -692,6 +692,12 @@ pub class QuicStream
     end
   end
 
+  # Returns `true` once everything the peer sends on this stream, up to its
+  # FIN, has arrived, whether or not it has been read.
+  def received_all? : Bool
+    @connection.core.stream_received_all?(@id)
+  end
+
   # Buffers *bytes* into the stream's send buffer until all are accepted or
   # the call fails, parking when the buffer is full.
   #

@@ -104,7 +104,9 @@ pub class Http3Settings
   property header_timeout_ms : Int32
   # Adapter timeout, in milliseconds, for receiving a complete request
   # (default `300000`). Positive values arm the deadline; zero or negative
-  # values disable it. Not read by `Http3Session`.
+  # values disable it. It does not bound the answer: a request whose bytes have
+  # all arrived is not reset, whether or not the handler has read them. Not
+  # read by `Http3Session`.
   property request_timeout_ms : Int32
   # Maximum concurrent requests across sessions sharing the same `Http3Stats`;
   # `Http3Server` shares this count across its connections (default `1024`).

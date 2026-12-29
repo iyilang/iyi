@@ -1,6 +1,6 @@
 module bench/std_http3_server_exercise
 
-import std/http3::{Http3Server, Http3Client, Http3Error, Http3Settings, Http3Stats, QuicSettings}
+import std/http3::{Http3Server, Http3Client, Http3Error, Http3Settings, Http3Stats, QuicSettings, QuicCloseInfo}
 import std/http3_frame::{Http3Frames}
 import std/http3_session::{Http3Session, Http3Message, Http3Head, Http3Body, Http3End}
 import std/http::{Request, Response}
@@ -702,6 +702,61 @@ def raw_length_case(server_tls : TlsServerConfig, client_tls : TlsConfig, path :
   puts "F36 raw 205: status 205 with zero DATA bytes and empty client body: PASS"
 end
 
+def slow_answer(request : Request) : Response
+  if request.path == "/stream"
+    return Response.stream(200) do |body|
+      body.write("first;")
+      sleep(1500)
+      body.write("last")
+    end
+  end
+  sleep(1500)
+  Response.new(200, "late")
+end
+
+# With stream_bodies, request_timeout_ms bounds the request's arrival and not
+# the answer: a request that has arrived whole is not reset however long its
+# handler takes and though it never reads the body. One that has not is.
+def slow_answer_case(server_tls : TlsServerConfig, client_tls : TlsConfig) : Nil
+  puts "== F40 slow answer"
+  settings = Http3Settings.new
+  settings.stream_bodies = true
+  settings.request_timeout_ms = 600
+  server = Http3Server.bind("127.0.0.1", 0, server_tls, settings, quic_settings)
+  raise server.message if server.is_a?(SocketError)
+  tls = client_tls.dup
+  tls.alpn = ["h3"]
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve(connections: 2) { |request| slow_answer(request) }
+      0
+    end
+    connected = Http3Client.connect("127.0.0.1", server.local_port, client_tls, Http3Settings.new, quic_settings) do |client|
+      streamed = client.get("/stream")
+      check(streamed.is_a?(Response) && streamed.status == 200 && streamed.body == "first;last", "F40: a streamed answer was cut off by the request timeout: #{streamed.is_a?(Response) ? streamed.body : streamed.to_s}")
+      late = client.get("/late")
+      check(late.is_a?(Response) && late.body == "late", "F40: a slow answer to a GET was reset by the request timeout: #{late}")
+      posted = client.post("/late", "p" * 4096)
+      check(posted.is_a?(Response) && posted.body == "late", "F40: a slow answer to a sent but unread body was reset: #{posted}")
+      nil
+    end
+    check(connected.is_a?(QuicCloseInfo), "F40: the client did not connect: #{connected}")
+    QuicClient.connect("127.0.0.1", server.local_port, "localhost", tls, quic_settings) do |transport|
+      session = raw_setup(transport)
+      started = now_ms
+      request = raw_post(transport, session, "/late", 100_i64, false)
+      response = RawResponse.new
+      read_response(request, response, false)
+      elapsed = now_ms - started
+      check(request.stream.reset_code == Http3Error::REQUEST_CANCELLED && !response.ended && elapsed < 1400_i64,
+        "F40: a request that never arrived whole was not reset at request_timeout_ms: #{elapsed} ms")
+      nil
+    end
+    0
+  end
+  puts "F40 slow answer: whole requests answered after 1500 ms with a 600 ms request timeout, a partial one reset: PASS"
+end
+
 def run(directory : String, which : String) : Nil
   client_tls = TlsConfig.new
   client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -718,11 +773,12 @@ def run(directory : String, which : String) : Nil
   source_close_case(server_tls, client_tls, directory + "/leaf.pem") if which.empty? || which == "source-close"
   response_validation_case(server_tls, client_tls, directory + "/leaf.pem") if which.empty? || which == "response-validation"
   raw_length_case(server_tls, client_tls, directory + "/leaf.pem") if which.empty? || which == "raw-length"
+  slow_answer_case(server_tls, client_tls) if which.empty? || which == "slow-answer"
 end
 
 # A directory without the test PKI is a bare run: the stale gate RG2a hands every program one empty directory and expects what no argument prints.
 if Program.args.empty? || !File.exists?(Program.args[0] + "/ca.pem")
-  puts "SKIP: no test PKI directory was given, so these sections did not run: F3 admission, F15 within limit, F15 past limit, F27 oversized String, F35 buffered cap, F28 early stop, F16 unread FIN retirement, F11 source close, F23 response fields, F24 response status, F25 content lengths, F25 streamed lengths, F36 raw 205"
+  puts "SKIP: no test PKI directory was given, so these sections did not run: F3 admission, F15 within limit, F15 past limit, F27 oversized String, F35 buffered cap, F28 early stop, F16 unread FIN retirement, F11 source close, F23 response fields, F24 response status, F25 content lengths, F25 streamed lengths, F36 raw 205, F40 slow answer"
 else
   which = Program.args.size > 1 ? Program.args[1] : ""
   run(Program.args[0], which)

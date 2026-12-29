@@ -928,6 +928,14 @@ pub class QuicCore
     record ? record.stop_code : nil
   end
 
+  # Returns whether the peer's whole stream, up to its FIN, has arrived on
+  # stream *id*, whether or not it has been read.
+  def stream_received_all?(id : UInt64) : Bool
+    table = @stream_table
+    record = table ? table.stream(id) : nil
+    record ? record.recv.complete? : false
+  end
+
   # Returns whether stream *id* exists in the stream table and has been
   # retired.
   def stream_retired?(id : UInt64) : Bool

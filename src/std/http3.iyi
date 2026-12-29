@@ -50,7 +50,8 @@
 #   oversized initial request head; the client returns `Http3Error` for an
 #   oversized response head. On the server, `header_timeout_ms` (60000) bounds
 #   head arrival and `request_timeout_ms` (300000, disabled if `<= 0`) bounds
-#   total request arrival. Once the client writes the request head,
+#   total request arrival, not the time the answer takes. Once the client
+#   writes the request head,
 #   `response_timeout_ms` (0, disabled if `<= 0`) bounds the wait for a final
 #   response head.
 # * Bodies: with `stream_bodies` `false`, request bodies buffer up to `max_body`
@@ -778,7 +779,14 @@ class H3Exchange
     if @header_deadline == nearest
       expire(Http3Error::REQUEST_REJECTED, Http3Error.new(Http3Error::REQUEST_REJECTED, "the request head did not arrive within header_timeout_ms", false))
     elsif @request_deadline == nearest
-      expire(Http3Error::REQUEST_CANCELLED, Http3Error.new(Http3Error::REQUEST_CANCELLED, "the request did not arrive within request_timeout_ms", false))
+      # A streamed body the handler has not read leaves the message unread, so
+      # ask the stream whether the request is here.
+      if @stream.received_all?
+        @request_deadline = nil
+        @connection.deadline_changed
+      else
+        expire(Http3Error::REQUEST_CANCELLED, Http3Error.new(Http3Error::REQUEST_CANCELLED, "the request did not arrive within request_timeout_ms", false))
+      end
     else
       expire(Http3Error::REQUEST_CANCELLED, Http3Error.new(Http3Error::REQUEST_CANCELLED, "no final response within response_timeout_ms", false))
     end

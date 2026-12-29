@@ -602,6 +602,20 @@ pub class RecvBuffer
     end
   {% end %}
 
+  # Returns `true` once every byte up to a final size carried by a FIN has
+  # arrived, read or not. A reset stream is not complete.
+  def complete? : Bool
+    final_size = @final_size
+    return false if @reset || !final_size
+    position = @consumed
+    index = 0
+    while index < @chunks.size && @chunks[index].offset == position
+      position = @chunks[index].last
+      index = index + 1
+    end
+    position >= final_size
+  end
+
   # Returns `true` once `final_size` is known and `consumed == final_size`.
   def finished? : Bool
     final_size = @final_size

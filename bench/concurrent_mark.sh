@@ -2133,14 +2133,14 @@ overdue_copy() {
   mkdir -p "overdue-$1/iyi"
   cp "$REPO"/src/iyi/*.iyi "overdue-$1/iyi/"
   awk -v copy="$1" '/^      MARK_OVERDUE_NS = 10000000000_u64$/ { sub(/10000000000/, "500000000"); looks++ }
-    copy == "slow" && /^            black = black \+ 1_u64$/ {
+    copy == "slow" && /^              black = black \+ 1_u64$/ {
       print
-      print "            if black & 63_u64 == 0_u64"
-      print "              slow_until = now_ns &+ 640000_u64"
-      print "              while now_ns < slow_until"
-      print "                spin_pause"
+      print "              if black & 63_u64 == 0_u64"
+      print "                slow_until = now_ns &+ 640000_u64"
+      print "                while now_ns < slow_until"
+      print "                  spin_pause"
+      print "                end"
       print "              end"
-      print "            end"
       changed++; next
     }
     copy == "stuck" && /^          open_mark_permits\(helpers\)$/ { print; armed = 1; next }

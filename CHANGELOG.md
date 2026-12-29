@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **A warm run taken off an arena is found without walking the rest of it.**
+  The pages of a class's idle run were each tested before all but sixteen of
+  them were left where they were: binary trees' runs were 850 pages. On one
+  core it allocates 1% sooner done.
 - **A program of one thread collects sooner done on a machine of up to 15
   cores.** Its mark asks for every helper up to 8 cores and for fewer the more
   there are up to 15, where it asked for two and one more for every 8 MiB

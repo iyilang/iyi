@@ -4217,22 +4217,28 @@ require "./file"
           slot = slot + 1_u64
         end
         return {0_u64, 0_u64} if slot * 64_u64 >= pages || page >= pages
-        stop = page + 1_u64
-        while stop < pages && page_idle?(arena, arena + stop * PAGE) && page_cold?(arena, arena + stop * PAGE) != warm
-          stop = stop + 1_u64
-        end
         chunk = read64(arena + OFF_CHUNK)
         first = arena_first(arena)
+        # Where `most` cuts the run: the page of the first chunk at or past
+        # it. The walk ends one page past that, which is all the cut reads;
+        # walked to the run's end first, a thread's sixteen pages cost a
+        # test of each of the 850 pages of binary trees' runs.
+        most_cut = 0xFFFFFFFFFFFFFFFF_u64
+        if most != 0_u64
+          target = arena + (page + most) * PAGE
+          cut = (first + (target - first + chunk - 1_u64).unsafe_div(chunk) * chunk - arena).unsafe_shr(PAGE_SHIFT)
+          most_cut = cut
+        end
+        stop = page + 1_u64
+        while stop < pages && stop <= most_cut && page_idle?(arena, arena + stop * PAGE) && page_cold?(arena, arena + stop * PAGE) != warm
+          stop = stop + 1_u64
+        end
         if capped && stop == pages && page_idle?(arena, arena + stop * PAGE) && page_cold?(arena, arena + stop * PAGE) != warm
           cut = (first + (arena + (stop + 1_u64) * PAGE - first - 1_u64).unsafe_div(chunk) * chunk - arena).unsafe_shr(PAGE_SHIFT)
           return {0_u64, 0_u64} if cut <= page
           stop = cut
         end
-        if most != 0_u64 && stop - page > most
-          target = arena + (page + most) * PAGE
-          cut = (first + (target - first + chunk - 1_u64).unsafe_div(chunk) * chunk - arena).unsafe_shr(PAGE_SHIFT)
-          stop = cut if cut < stop
-        end
+        stop = most_cut if most != 0_u64 && stop - page > most && most_cut < stop
         low = arena + page * PAGE
         high = arena + stop * PAGE
         set_idle(arena, low, high, false)

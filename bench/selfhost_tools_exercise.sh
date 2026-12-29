@@ -380,6 +380,11 @@ prove_mutation "fix reads a byte order mark as the first column" "$INTEGERS" \
   -- asks_edits || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts an operand of a wrapping operator" "$INTEGERS" \
+  '    return nil if node.name == "&+" || node.name == "&-" || node.name == "&*"' '    nil' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix converts in a body several types are made from" "$INTEGERS" \
   'if (enclosing = @current_def) && (enclosing.free_vars ||' 'if (enclosing = @current_def) && (false ||' \
   -- asks_integers || status=1

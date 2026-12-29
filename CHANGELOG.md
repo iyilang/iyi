@@ -505,6 +505,9 @@
   operand short, and the program it wrote could build and answer differently
   (`puts "ı", ab + t` became `puts "ı",  t.to_i64 + t`); the import it adds
   replaced the first character of a marked file with the mark.
+- **`iyi fix` leaves mixed integers of `&+`, `&-` and `&*` to a hand.** Its
+  conversion moved the place they wrap: `h &* k` of an `Int32` and an `Int64`
+  became `h.to_i64 &* k`, which printed 62000000000 where 0.22.0 wrapped.
 
 - **Running a program from a task no longer hangs, or runs the program's
   tasks twice, on Linux.** `Process.run` and `Process.spawn` in a task of

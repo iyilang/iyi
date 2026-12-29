@@ -195,8 +195,10 @@ puts bytes(4, 3_i64)
 ```
 
 Convert one of them. The message names the conversion, and `iyi fix FILE` writes
-it; look at the line afterwards. A number written without a suffix takes the
-other side's type by itself.
+it, except for `&+`, `&-` and `&*`, where a conversion would move the place they
+wrap. Look at the line afterwards: a wider type can choose another overload, so
+`show(n + big)` may call `show(Int64)` where 0.22.0 called `show(Int32)`. A
+number written without a suffix takes the other side's type by itself.
 
 <!-- old: 12 | new: 12 -->
 ```iyi

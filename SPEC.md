@@ -418,6 +418,8 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   fix` writes the one that loses nothing, the left operand in the right's wider
   type; where there is none, and in `a += b`, whose variable keeps its type,
   the right operand in the left's, which panics on a value that does not fit.
+  It writes none for `&+ &- &*`, which wrap in their left side's type, so a
+  conversion would change what they answer.
   The compiler that was built on Crystal refuses every pair of two types, and
   so do the sources it builds: the compiler's own and the library's.
   A suffixed literal is converted by its suffix: `9_i32 *

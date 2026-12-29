@@ -117,63 +117,63 @@ end
 
 def vf(name : String, pk : Array(UInt8), msg : String | Array(UInt8), sig : Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
   r = if name == "shake_128s"
-    SlhDsaShake128s.verify(pk, msg, sig, ctx)
-  elsif name == "shake_128f"
-    SlhDsaShake128f.verify(pk, msg, sig, ctx)
-  elsif name == "shake_192s"
-    SlhDsaShake192s.verify(pk, msg, sig, ctx)
-  elsif name == "shake_192f"
-    SlhDsaShake192f.verify(pk, msg, sig, ctx)
-  elsif name == "shake_256s"
-    SlhDsaShake256s.verify(pk, msg, sig, ctx)
-  elsif name == "shake_256f"
-    SlhDsaShake256f.verify(pk, msg, sig, ctx)
-  elsif name == "sha2_128s"
-    SlhDsaSha2_128s.verify(pk, msg, sig, ctx)
-  elsif name == "sha2_128f"
-    SlhDsaSha2_128f.verify(pk, msg, sig, ctx)
-  elsif name == "sha2_192s"
-    SlhDsaSha2_192s.verify(pk, msg, sig, ctx)
-  elsif name == "sha2_192f"
-    SlhDsaSha2_192f.verify(pk, msg, sig, ctx)
-  elsif name == "sha2_256s"
-    SlhDsaSha2_256s.verify(pk, msg, sig, ctx)
-  elsif name == "sha2_256f"
-    SlhDsaSha2_256f.verify(pk, msg, sig, ctx)
-  else
-    false
-  end
+        SlhDsaShake128s.verify(pk, msg, sig, ctx)
+      elsif name == "shake_128f"
+        SlhDsaShake128f.verify(pk, msg, sig, ctx)
+      elsif name == "shake_192s"
+        SlhDsaShake192s.verify(pk, msg, sig, ctx)
+      elsif name == "shake_192f"
+        SlhDsaShake192f.verify(pk, msg, sig, ctx)
+      elsif name == "shake_256s"
+        SlhDsaShake256s.verify(pk, msg, sig, ctx)
+      elsif name == "shake_256f"
+        SlhDsaShake256f.verify(pk, msg, sig, ctx)
+      elsif name == "sha2_128s"
+        SlhDsaSha2_128s.verify(pk, msg, sig, ctx)
+      elsif name == "sha2_128f"
+        SlhDsaSha2_128f.verify(pk, msg, sig, ctx)
+      elsif name == "sha2_192s"
+        SlhDsaSha2_192s.verify(pk, msg, sig, ctx)
+      elsif name == "sha2_192f"
+        SlhDsaSha2_192f.verify(pk, msg, sig, ctx)
+      elsif name == "sha2_256s"
+        SlhDsaSha2_256s.verify(pk, msg, sig, ctx)
+      elsif name == "sha2_256f"
+        SlhDsaSha2_256f.verify(pk, msg, sig, ctx)
+      else
+        false
+      end
   r
 end
 
 def sg(name : String, sk : Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
   r = if name == "shake_128s"
-    SlhDsaShake128s.sign(sk, msg, ctx, rnd)
-  elsif name == "shake_128f"
-    SlhDsaShake128f.sign(sk, msg, ctx, rnd)
-  elsif name == "shake_192s"
-    SlhDsaShake192s.sign(sk, msg, ctx, rnd)
-  elsif name == "shake_192f"
-    SlhDsaShake192f.sign(sk, msg, ctx, rnd)
-  elsif name == "shake_256s"
-    SlhDsaShake256s.sign(sk, msg, ctx, rnd)
-  elsif name == "shake_256f"
-    SlhDsaShake256f.sign(sk, msg, ctx, rnd)
-  elsif name == "sha2_128s"
-    SlhDsaSha2_128s.sign(sk, msg, ctx, rnd)
-  elsif name == "sha2_128f"
-    SlhDsaSha2_128f.sign(sk, msg, ctx, rnd)
-  elsif name == "sha2_192s"
-    SlhDsaSha2_192s.sign(sk, msg, ctx, rnd)
-  elsif name == "sha2_192f"
-    SlhDsaSha2_192f.sign(sk, msg, ctx, rnd)
-  elsif name == "sha2_256s"
-    SlhDsaSha2_256s.sign(sk, msg, ctx, rnd)
-  elsif name == "sha2_256f"
-    SlhDsaSha2_256f.sign(sk, msg, ctx, rnd)
-  else
-    SlhDsaError.new("unknown set")
-  end
+        SlhDsaShake128s.sign(sk, msg, ctx, rnd)
+      elsif name == "shake_128f"
+        SlhDsaShake128f.sign(sk, msg, ctx, rnd)
+      elsif name == "shake_192s"
+        SlhDsaShake192s.sign(sk, msg, ctx, rnd)
+      elsif name == "shake_192f"
+        SlhDsaShake192f.sign(sk, msg, ctx, rnd)
+      elsif name == "shake_256s"
+        SlhDsaShake256s.sign(sk, msg, ctx, rnd)
+      elsif name == "shake_256f"
+        SlhDsaShake256f.sign(sk, msg, ctx, rnd)
+      elsif name == "sha2_128s"
+        SlhDsaSha2_128s.sign(sk, msg, ctx, rnd)
+      elsif name == "sha2_128f"
+        SlhDsaSha2_128f.sign(sk, msg, ctx, rnd)
+      elsif name == "sha2_192s"
+        SlhDsaSha2_192s.sign(sk, msg, ctx, rnd)
+      elsif name == "sha2_192f"
+        SlhDsaSha2_192f.sign(sk, msg, ctx, rnd)
+      elsif name == "sha2_256s"
+        SlhDsaSha2_256s.sign(sk, msg, ctx, rnd)
+      elsif name == "sha2_256f"
+        SlhDsaSha2_256f.sign(sk, msg, ctx, rnd)
+      else
+        SlhDsaError.new("unknown set")
+      end
   r
 end
 

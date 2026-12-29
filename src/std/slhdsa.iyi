@@ -10,15 +10,15 @@
 # ```iyi
 # import std/slhdsa::{SlhDsaShake128f, SlhDsaError}
 #
-# seed = Array(UInt8).new(48, 7_u8)          # SK.seed, SK.prf, PK.seed (n each)
+# seed = Array(UInt8).new(48, 7_u8) # SK.seed, SK.prf, PK.seed (n each)
 # pair = SlhDsaShake128f.keygen(seed).as({Array(UInt8), Array(UInt8)})
 # pk, sk = pair[0], pair[1]
-# pk.size                                    # => 32
-# sk.size                                    # => 64
+# pk.size # => 32
+# sk.size # => 64
 #
 # sig = SlhDsaShake128f.sign(sk, "hello").as(Array(UInt8))
-# sig.size                                   # => 17088
-# SlhDsaShake128f.verify(pk, "hello", sig)   # => true
+# sig.size                                 # => 17088
+# SlhDsaShake128f.verify(pk, "hello", sig) # => true
 # ```
 #
 # Signatures are pure SLH-DSA (FIPS 205 section 10.2): the message the
@@ -117,13 +117,13 @@ end
 
 # The SLH-DSA core: one parameter record drives every level.
 struct Slh
-  WOTS_HASH  = 0
-  WOTS_PK    = 1
-  TREE       = 2
-  FORS_TREE  = 3
-  FORS_ROOTS = 4
-  WOTS_PRF   = 5
-  FORS_PRF   = 6
+  WOTS_HASH  =  0
+  WOTS_PK    =  1
+  TREE       =  2
+  FORS_TREE  =  3
+  FORS_ROOTS =  4
+  WOTS_PRF   =  5
+  FORS_PRF   =  6
   W          = 16
 
   def self.p128s : SlhParams
@@ -830,12 +830,12 @@ end
 
 # SLH-DSA-SHAKE-128s (FIPS 205): small signature (7,856 bytes), slower signing.
 pub struct SlhDsaShake128s
-  PUBLIC_KEY_BYTES = 32
-  SECRET_KEY_BYTES = 64
+  PUBLIC_KEY_BYTES =   32
+  SECRET_KEY_BYTES =   64
   SIGNATURE_BYTES  = 7856
-  SEED_BYTES       = 48
-  MAX_CTX_BYTES    = 255
-  N                = 16
+  SEED_BYTES       =   48
+  MAX_CTX_BYTES    =  255
+  N                =   16
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -868,12 +868,12 @@ end
 
 # SLH-DSA-SHAKE-128f (FIPS 205): fast signing, 17,088-byte signature.
 pub struct SlhDsaShake128f
-  PUBLIC_KEY_BYTES = 32
-  SECRET_KEY_BYTES = 64
+  PUBLIC_KEY_BYTES =    32
+  SECRET_KEY_BYTES =    64
   SIGNATURE_BYTES  = 17088
-  SEED_BYTES       = 48
-  MAX_CTX_BYTES    = 255
-  N                = 16
+  SEED_BYTES       =    48
+  MAX_CTX_BYTES    =   255
+  N                =    16
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -906,12 +906,12 @@ end
 
 # SLH-DSA-SHAKE-192s (FIPS 205).
 pub struct SlhDsaShake192s
-  PUBLIC_KEY_BYTES = 48
-  SECRET_KEY_BYTES = 96
+  PUBLIC_KEY_BYTES =    48
+  SECRET_KEY_BYTES =    96
   SIGNATURE_BYTES  = 16224
-  SEED_BYTES       = 72
-  MAX_CTX_BYTES    = 255
-  N                = 24
+  SEED_BYTES       =    72
+  MAX_CTX_BYTES    =   255
+  N                =    24
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -944,12 +944,12 @@ end
 
 # SLH-DSA-SHAKE-192f (FIPS 205).
 pub struct SlhDsaShake192f
-  PUBLIC_KEY_BYTES = 48
-  SECRET_KEY_BYTES = 96
+  PUBLIC_KEY_BYTES =    48
+  SECRET_KEY_BYTES =    96
   SIGNATURE_BYTES  = 35664
-  SEED_BYTES       = 72
-  MAX_CTX_BYTES    = 255
-  N                = 24
+  SEED_BYTES       =    72
+  MAX_CTX_BYTES    =   255
+  N                =    24
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -982,12 +982,12 @@ end
 
 # SLH-DSA-SHAKE-256s (FIPS 205).
 pub struct SlhDsaShake256s
-  PUBLIC_KEY_BYTES = 64
-  SECRET_KEY_BYTES = 128
+  PUBLIC_KEY_BYTES =    64
+  SECRET_KEY_BYTES =   128
   SIGNATURE_BYTES  = 29792
-  SEED_BYTES       = 96
-  MAX_CTX_BYTES    = 255
-  N                = 32
+  SEED_BYTES       =    96
+  MAX_CTX_BYTES    =   255
+  N                =    32
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -1020,12 +1020,12 @@ end
 
 # SLH-DSA-SHAKE-256f (FIPS 205).
 pub struct SlhDsaShake256f
-  PUBLIC_KEY_BYTES = 64
-  SECRET_KEY_BYTES = 128
+  PUBLIC_KEY_BYTES =    64
+  SECRET_KEY_BYTES =   128
   SIGNATURE_BYTES  = 49856
-  SEED_BYTES       = 96
-  MAX_CTX_BYTES    = 255
-  N                = 32
+  SEED_BYTES       =    96
+  MAX_CTX_BYTES    =   255
+  N                =    32
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -1058,12 +1058,12 @@ end
 
 # SLH-DSA-SHA2-128s (FIPS 205, SHA-256 family).
 pub struct SlhDsaSha2_128s
-  PUBLIC_KEY_BYTES = 32
-  SECRET_KEY_BYTES = 64
+  PUBLIC_KEY_BYTES =   32
+  SECRET_KEY_BYTES =   64
   SIGNATURE_BYTES  = 7856
-  SEED_BYTES       = 48
-  MAX_CTX_BYTES    = 255
-  N                = 16
+  SEED_BYTES       =   48
+  MAX_CTX_BYTES    =  255
+  N                =   16
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -1096,12 +1096,12 @@ end
 
 # SLH-DSA-SHA2-128f (FIPS 205, SHA-256 family).
 pub struct SlhDsaSha2_128f
-  PUBLIC_KEY_BYTES = 32
-  SECRET_KEY_BYTES = 64
+  PUBLIC_KEY_BYTES =    32
+  SECRET_KEY_BYTES =    64
   SIGNATURE_BYTES  = 17088
-  SEED_BYTES       = 48
-  MAX_CTX_BYTES    = 255
-  N                = 16
+  SEED_BYTES       =    48
+  MAX_CTX_BYTES    =   255
+  N                =    16
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -1134,12 +1134,12 @@ end
 
 # SLH-DSA-SHA2-192s (FIPS 205, SHA-512 family).
 pub struct SlhDsaSha2_192s
-  PUBLIC_KEY_BYTES = 48
-  SECRET_KEY_BYTES = 96
+  PUBLIC_KEY_BYTES =    48
+  SECRET_KEY_BYTES =    96
   SIGNATURE_BYTES  = 16224
-  SEED_BYTES       = 72
-  MAX_CTX_BYTES    = 255
-  N                = 24
+  SEED_BYTES       =    72
+  MAX_CTX_BYTES    =   255
+  N                =    24
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -1172,12 +1172,12 @@ end
 
 # SLH-DSA-SHA2-192f (FIPS 205, SHA-512 family).
 pub struct SlhDsaSha2_192f
-  PUBLIC_KEY_BYTES = 48
-  SECRET_KEY_BYTES = 96
+  PUBLIC_KEY_BYTES =    48
+  SECRET_KEY_BYTES =    96
   SIGNATURE_BYTES  = 35664
-  SEED_BYTES       = 72
-  MAX_CTX_BYTES    = 255
-  N                = 24
+  SEED_BYTES       =    72
+  MAX_CTX_BYTES    =   255
+  N                =    24
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -1210,12 +1210,12 @@ end
 
 # SLH-DSA-SHA2-256s (FIPS 205, SHA-512 family).
 pub struct SlhDsaSha2_256s
-  PUBLIC_KEY_BYTES = 64
-  SECRET_KEY_BYTES = 128
+  PUBLIC_KEY_BYTES =    64
+  SECRET_KEY_BYTES =   128
   SIGNATURE_BYTES  = 29792
-  SEED_BYTES       = 96
-  MAX_CTX_BYTES    = 255
-  N                = 32
+  SEED_BYTES       =    96
+  MAX_CTX_BYTES    =   255
+  N                =    32
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams
@@ -1248,12 +1248,12 @@ end
 
 # SLH-DSA-SHA2-256f (FIPS 205, SHA-512 family).
 pub struct SlhDsaSha2_256f
-  PUBLIC_KEY_BYTES = 64
-  SECRET_KEY_BYTES = 128
+  PUBLIC_KEY_BYTES =    64
+  SECRET_KEY_BYTES =   128
   SIGNATURE_BYTES  = 49856
-  SEED_BYTES       = 96
-  MAX_CTX_BYTES    = 255
-  N                = 32
+  SEED_BYTES       =    96
+  MAX_CTX_BYTES    =   255
+  N                =    32
 
   # The parameter set, as the shared core takes it.
   def self.params : SlhParams

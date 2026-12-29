@@ -969,8 +969,6 @@ check_probe() {
   [ "$n" -ge 16 ]
 }
 check_tls_init() { check_fixture "$1" tls_init; }
-# The thread's C start code keeps the place of the result in a callee-saved register while the worker, which uses one, runs.
-check_saved_register() { check_fixture "$1" tls_threads; }
 check_constmul() { check_fixture "$1" constexpr_mul; }
 check_tlvp_kind() {
   rm -f "$WORK/m.kind.o" || return 124
@@ -1127,11 +1125,11 @@ prove_mutation "isel: the subtraction's operands swap" \
   'bind_result(i, [canon(binop(kind, a, b), t)])' \
   'bind_result(i, [canon(binop(kind, b, a), t)])' \
   check_arith
-prove_mutation "frame: callee-saved registers are not saved in the prologue" \
+prove_mutation "frame: a callee-saved register without a neighbour is not saved in the prologue" \
   src/compiler/native/frame.iyi \
-  '    if wrap[i] == 0' \
-  '    if false' \
-  check_saved_register
+  '      acc << save_inst(fn, i)' \
+  '      nil' \
+  check_callee_saved
 prove_mutation "frame: a pair of callee-saved registers is not saved in the prologue" \
   src/compiler/native/frame.iyi \
   '        if pair

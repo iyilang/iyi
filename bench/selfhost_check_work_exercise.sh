@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What the typing of a body costs, counted: the allocations `iyi check` makes for one more part of a program that grows. A clock
-# on a busy machine tells no work done twice from a slow minute; the count is the same on every run.
+# on a busy machine tells no work done twice from a slow minute; the least count of three typings is the same within a few.
 #
 # 1. The driver (bench/selfhost_check_work_exercise.iyi) builds, with the counters of std/budget.
 # 2. A walk's record (SeenIds) holds what it was given. One more read of an instance variable of a generic class, and one more

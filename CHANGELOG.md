@@ -462,6 +462,15 @@
   twice. The defs such an object changes are typed again on the spot, and
   `iyi check` of `iyi-web`'s sessions example takes less than half the
   processor time.
+- **The self-hosted compiler types a test file once where a block in a test
+  writes a variable of the test.** `seen = nil` in an `it` or a `test`, written
+  by a block that is kept, had the whole program read, declared and typed a
+  second time, and so had such a variable of any file with a `module` line.
+- **`iyi check` asks fewer things twice, in the self-hosted compiler.** The
+  checks after the typing go only into the methods that can start a task, a
+  file imported in many places is looked at once, and a long `case` is no
+  longer compared branch with branch. `iyi check` of `iyi-web`'s sample runs 7%
+  fewer instructions.
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).

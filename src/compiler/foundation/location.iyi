@@ -1,6 +1,8 @@
 @[Unsafe("the tables of places are read by parses that run side by side, while nothing is added to them")]
 module compiler/foundation/location
 
+import compiler/foundation/text_scan::{TextScan}
+
 # What a place says about its file, shared by every place in it: the name, the file of the macro that wrote it and
 # whether a pragma named it. A syntax tree holds a place in each of its nodes (two, with the end), 16 bytes each; the
 # file is an index into this table, and what only a macro's expansion carries (LocationExtra) another, 0 for none.
@@ -332,7 +334,7 @@ end
 # *pos* the lexer saves its place (PUSH), takes *location*'s file, line and column as a source file's, not the
 # expansion's (SET), or goes back to the saved place (POP). Hosted's macro interpreter writes them around each `{{ }}`
 # whose node has a place in a source file, so a literal passed into a macro keeps its own line.
-pub class LocMark
+pub struct LocMark
   PUSH = 0
   SET  = 1
   POP  = 2
@@ -383,11 +385,10 @@ pub class LocMark
     return nil if positions.empty?
     starts = [0]
     at = 0
-    bytes = source.to_unsafe
     size = source.bytesize
-    while at < size
-      starts << at + 1 if bytes[at] == 10_u8
+    while (at = TextScan.line_end(source, at)) < size
       at = at + 1
+      starts << at
     end
     origins = Array(Int32).new(starts.size + 1, 0)
     first = LocMark.lines_started_by(starts, positions[0], 0)

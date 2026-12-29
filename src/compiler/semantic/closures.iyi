@@ -898,8 +898,10 @@ pub class ClosureWalk < Visitor
     false
   end
 
-  # The names an `unless` tells apart by the order of its branches (MainVisitor#text_order_told?).
+  # The names an `unless` tells apart by the order of its branches (MainVisitor#text_order_told?). The compiler's own call of a
+  # def, which types it where it is written, closes over nothing and is not lowered.
   def visit(node : If) : Bool
+    return false if node.iyi_definition_probe
     return true unless @visitor.else_first.has_key?(node)
     node.cond.accept(self)
     node.else.accept(self)

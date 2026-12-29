@@ -7660,7 +7660,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     fi
     # A location pragma in the text a program writes is read where the lexer reads a comment's start, not inside a comment.
     prove_mutation "a location pragma inside a comment of a macro's code is read" "$REPO/src/compiler/syntax/lexer.iyi" \
-      $'    size = @source.bytesize\n    ptr = @source.to_unsafe\n    pos = @pos\n    while pos < size\n      b = ptr[pos].to_i\n      break if b >= 0x80 || b == 10 || b == 0\n      pos = pos + 1\n    end\n    @pos = pos\n    while current_char != \'\\n\' && current_char != \'\\0\'\n      next_char_no_column_increment' $'    while current_char != \'\\n\' && current_char != \'\\0\' && !location_pragma_ahead?\n      next_char_no_column_increment' \
+      $'    @pos = TextScan.plain_line_end(@source, @pos)\n    while current_char != \'\\n\' && current_char != \'\\0\'\n      next_char_no_column_increment' $'    while current_char != \'\\n\' && current_char != \'\\0\' && !location_pragma_ahead?\n      next_char_no_column_increment' \
       -- prelude_mutation pipeline_macro_pragma_text || status=1
   fi
   # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.

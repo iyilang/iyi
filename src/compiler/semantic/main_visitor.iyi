@@ -3696,6 +3696,8 @@ pub class MainVisitor < TypeNodeHost
     while value.is_a?(Expressions) && value.as(Expressions).expressions.size == 1
       value = value.as(Expressions).expressions.first
     end
+    # Nearly every target is a variable, and nearly no value is one.
+    return value.is_a?(Var) && target.name == value.name if target.is_a?(Var)
     target == value
   end
 

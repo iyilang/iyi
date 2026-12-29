@@ -616,6 +616,9 @@ pub class BuildInputs
   def observe(name : String, source : Bool = false) : Nil
     path = BuildInputs.path(name)
     @read_whole.add(path) unless source
+    # The loader looks a dozen times for one file, and what it reads of it is compared where it is read (observe_bytes): that
+    # it is still what it was is asked when the record is written (observed).
+    return if source && @files.has_key?(path)
     stamp = BuildInputs.file_stamp(path)
     if stamp
       if prior = @files[path]?

@@ -160,6 +160,11 @@ pub class TypeFilter
   # not keep. A falsy filter also keeps the Bool and pointer members it removes.
   private def self.apply_not(program : SemanticProgram, inner : TypeFilterSpec, other : Type?) : Type?
     kept_by_inner = apply(program, inner, other)
+    # One type that the filter keeps whole, as most are.
+    if other && kept_by_inner && !other.is_a?(UnionType) && other.object_id == kept_by_inner.object_id
+      return nil if inner.kind != "truthy"
+      return other
+    end
     removed = [] of Type
     if found = kept_by_inner
       if found.is_a?(UnionType)

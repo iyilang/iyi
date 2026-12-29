@@ -11,6 +11,7 @@ pub import compiler/syntax/token
 import compiler/foundation/location::{Location, LocMark, LocationTable}
 import compiler/foundation/errors::{raise, ErrorTelling, SyntaxException}
 import compiler/foundation/string_pool::{StringPool}
+import compiler/foundation/text_scan::{TextScan}
 import std/unicode::{Unicode}
 import compiler/syntax/token::{Token, TokenKind, Keyword, NumberKind, DelimiterKind, DelimiterState, MacroState, MacroKeywordState}
 
@@ -402,7 +403,7 @@ pub class Lexer
       elsif b == 35_u8
         # `#<` may be a location pragma, which moves the place.
         return false if pos + 1 < size && ptr[pos + 1] == 60_u8
-        while pos < size && ptr[pos] != 10_u8
+        while (pos = TextScan.plain_line_end(@source, pos)) < size && ptr[pos] != 10_u8
           return false if ptr[pos] == 0_u8
           pos = pos + 1
         end
@@ -675,7 +676,7 @@ pub class Lexer
   # place to put back).
   private def location_pragma_text? : Bool
     if @pragma_text == 0
-      @pragma_text = pragma_in?(0, @source.bytesize) ? 1 : 2
+      @pragma_text = TextScan.includes?(@source, "#<loc:", 1) ? 1 : 2
     end
     @pragma_text == 1
   end
@@ -1850,18 +1851,10 @@ pub class Lexer
     end
   end
 
-  # Runs over the ASCII bytes of a comment a byte at a time, which is nearly all of one;
+  # Runs over the ASCII bytes of a comment, which is nearly all of one;
   # a byte that is not ASCII, a newline or the end goes on through current_char.
   private def skip_comment
-    size = @source.bytesize
-    ptr = @source.to_unsafe
-    pos = @pos
-    while pos < size
-      b = ptr[pos].to_i
-      break if b >= 0x80 || b == 10 || b == 0
-      pos = pos + 1
-    end
-    @pos = pos
+    @pos = TextScan.plain_line_end(@source, @pos)
     while current_char != '\n' && current_char != '\0'
       next_char_no_column_increment
     end

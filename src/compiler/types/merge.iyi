@@ -64,7 +64,7 @@ pub class TypeMerge
     types.each do |t|
       add_type(program, distinct, t)
     end
-    if distinct.size > 1
+    if distinct.size > 1 && distinct.any? { |t| TypeQueries.no_return?(t) }
       kept = [] of Type
       distinct.each do |t|
         kept << t unless TypeQueries.no_return?(t)

@@ -81,9 +81,15 @@ pub class LocalTable
   # block or a proc they are not there yet (written). A write takes a name off (wrote). Nobody writes to the list: tables share it.
   property kept : Array(String)? = nil
 
+  # The lists of every table that has no local yet, which most never get: shared, so a write makes the table lists of its own.
+  NO_NAMES = [] of String
+  NO_TYPES = [] of Type
+
   def initialize
-    @names = [] of String
-    @types = [] of Type
+    @names = NO_NAMES
+    @types = NO_TYPES
+    @names_shared = true
+    @types_shared = true
   end
 
   protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @marks : UInt64, @places : Hash(String, Int32)?, @near : LocalNames?, @unset : Array(String)?, @kept : Array(String)?)

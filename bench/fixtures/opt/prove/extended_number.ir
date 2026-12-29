@@ -1,0 +1,29 @@
+; iyi-ir 1
+source_filename = "extended_number"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; What holds of a sign extended value and a number holds of the value: a size that is not above 0 as 64 bits is not above 0,
+; and one that is not above 3 is at most 3.
+define internal i1 @empty(i32 %size) {
+entry:
+  %s = sext i32 %size to i64
+  %c = icmp ugt i64 %s, 0
+  br i1 %c, label %has, label %none
+has:
+  ret i1 false
+none:
+  %d = icmp sle i32 %size, 0
+  ret i1 %d
+}
+
+define internal i1 @short(i32 %size) {
+entry:
+  %s = sext i32 %size to i64
+  %c = icmp ugt i64 %s, 3
+  br i1 %c, label %long, label %short
+long:
+  ret i1 false
+short:
+  %d = icmp sle i32 %size, 3
+  ret i1 %d
+}

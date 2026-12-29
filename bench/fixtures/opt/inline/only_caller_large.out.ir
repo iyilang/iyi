@@ -1,0 +1,968 @@
+; iyi-ir 1
+source_filename = "only_caller_large"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare external ptr @take(i64)
+
+define external i64 @filler(i64 %x) {
+entry:
+  %f0 = mul i64 %x, 3
+  %f1 = mul i64 %f0, 4
+  %f2 = mul i64 %f1, 5
+  %f3 = mul i64 %f2, 6
+  %f4 = mul i64 %f3, 7
+  %f5 = mul i64 %f4, 8
+  %f6 = mul i64 %f5, 9
+  %f7 = mul i64 %f6, 10
+  %f8 = mul i64 %f7, 11
+  %f9 = mul i64 %f8, 12
+  %f10 = mul i64 %f9, 13
+  %f11 = mul i64 %f10, 14
+  %f12 = mul i64 %f11, 15
+  %f13 = mul i64 %f12, 16
+  %f14 = mul i64 %f13, 17
+  %f15 = mul i64 %f14, 18
+  %f16 = mul i64 %f15, 19
+  %f17 = mul i64 %f16, 20
+  %f18 = mul i64 %f17, 21
+  %f19 = mul i64 %f18, 22
+  %f20 = mul i64 %f19, 23
+  %f21 = mul i64 %f20, 24
+  %f22 = mul i64 %f21, 25
+  %f23 = mul i64 %f22, 26
+  %f24 = mul i64 %f23, 27
+  %f25 = mul i64 %f24, 28
+  %f26 = mul i64 %f25, 29
+  %f27 = mul i64 %f26, 30
+  %f28 = mul i64 %f27, 31
+  %f29 = mul i64 %f28, 32
+  %f30 = mul i64 %f29, 33
+  %f31 = mul i64 %f30, 34
+  %f32 = mul i64 %f31, 35
+  %f33 = mul i64 %f32, 36
+  %f34 = mul i64 %f33, 37
+  %f35 = mul i64 %f34, 38
+  %f36 = mul i64 %f35, 39
+  %f37 = mul i64 %f36, 40
+  %f38 = mul i64 %f37, 41
+  %f39 = mul i64 %f38, 42
+  %f40 = mul i64 %f39, 43
+  %f41 = mul i64 %f40, 44
+  %f42 = mul i64 %f41, 45
+  %f43 = mul i64 %f42, 46
+  %f44 = mul i64 %f43, 47
+  %f45 = mul i64 %f44, 48
+  %f46 = mul i64 %f45, 49
+  %f47 = mul i64 %f46, 50
+  %f48 = mul i64 %f47, 51
+  %f49 = mul i64 %f48, 52
+  %f50 = mul i64 %f49, 53
+  %f51 = mul i64 %f50, 54
+  %f52 = mul i64 %f51, 55
+  %f53 = mul i64 %f52, 56
+  %f54 = mul i64 %f53, 57
+  %f55 = mul i64 %f54, 58
+  %f56 = mul i64 %f55, 59
+  %f57 = mul i64 %f56, 60
+  %f58 = mul i64 %f57, 61
+  %f59 = mul i64 %f58, 62
+  %f60 = mul i64 %f59, 63
+  %f61 = mul i64 %f60, 64
+  %f62 = mul i64 %f61, 65
+  %f63 = mul i64 %f62, 66
+  %f64 = mul i64 %f63, 67
+  %f65 = mul i64 %f64, 68
+  %f66 = mul i64 %f65, 69
+  %f67 = mul i64 %f66, 70
+  %f68 = mul i64 %f67, 71
+  %f69 = mul i64 %f68, 72
+  %f70 = mul i64 %f69, 73
+  %f71 = mul i64 %f70, 74
+  %f72 = mul i64 %f71, 75
+  %f73 = mul i64 %f72, 76
+  %f74 = mul i64 %f73, 77
+  %f75 = mul i64 %f74, 78
+  %f76 = mul i64 %f75, 79
+  %f77 = mul i64 %f76, 80
+  %f78 = mul i64 %f77, 81
+  %f79 = mul i64 %f78, 82
+  %f80 = mul i64 %f79, 83
+  %f81 = mul i64 %f80, 84
+  %f82 = mul i64 %f81, 85
+  %f83 = mul i64 %f82, 86
+  %f84 = mul i64 %f83, 87
+  %f85 = mul i64 %f84, 88
+  %f86 = mul i64 %f85, 89
+  %f87 = mul i64 %f86, 90
+  %f88 = mul i64 %f87, 91
+  %f89 = mul i64 %f88, 92
+  %f90 = mul i64 %f89, 93
+  %f91 = mul i64 %f90, 94
+  %f92 = mul i64 %f91, 95
+  %f93 = mul i64 %f92, 96
+  %f94 = mul i64 %f93, 97
+  %f95 = mul i64 %f94, 98
+  %f96 = mul i64 %f95, 99
+  %f97 = mul i64 %f96, 100
+  %f98 = mul i64 %f97, 101
+  %f99 = mul i64 %f98, 102
+  %f100 = mul i64 %f99, 103
+  %f101 = mul i64 %f100, 104
+  %f102 = mul i64 %f101, 105
+  %f103 = mul i64 %f102, 106
+  %f104 = mul i64 %f103, 107
+  %f105 = mul i64 %f104, 108
+  %f106 = mul i64 %f105, 109
+  %f107 = mul i64 %f106, 110
+  %f108 = mul i64 %f107, 111
+  %f109 = mul i64 %f108, 112
+  %f110 = mul i64 %f109, 113
+  %f111 = mul i64 %f110, 114
+  %f112 = mul i64 %f111, 115
+  %f113 = mul i64 %f112, 116
+  %f114 = mul i64 %f113, 117
+  %f115 = mul i64 %f114, 118
+  %f116 = mul i64 %f115, 119
+  %f117 = mul i64 %f116, 120
+  %f118 = mul i64 %f117, 121
+  %f119 = mul i64 %f118, 122
+  %f120 = mul i64 %f119, 123
+  %f121 = mul i64 %f120, 124
+  %f122 = mul i64 %f121, 125
+  %f123 = mul i64 %f122, 126
+  %f124 = mul i64 %f123, 127
+  %f125 = mul i64 %f124, 128
+  %f126 = mul i64 %f125, 129
+  %f127 = mul i64 %f126, 130
+  %f128 = mul i64 %f127, 131
+  %f129 = mul i64 %f128, 132
+  %f130 = mul i64 %f129, 133
+  %f131 = mul i64 %f130, 134
+  %f132 = mul i64 %f131, 135
+  %f133 = mul i64 %f132, 136
+  %f134 = mul i64 %f133, 137
+  %f135 = mul i64 %f134, 138
+  %f136 = mul i64 %f135, 139
+  %f137 = mul i64 %f136, 140
+  %f138 = mul i64 %f137, 141
+  %f139 = mul i64 %f138, 142
+  %f140 = mul i64 %f139, 143
+  %f141 = mul i64 %f140, 144
+  %f142 = mul i64 %f141, 145
+  %f143 = mul i64 %f142, 146
+  %f144 = mul i64 %f143, 147
+  %f145 = mul i64 %f144, 148
+  %f146 = mul i64 %f145, 149
+  %f147 = mul i64 %f146, 150
+  %f148 = mul i64 %f147, 151
+  %f149 = mul i64 %f148, 152
+  %f150 = mul i64 %f149, 153
+  %f151 = mul i64 %f150, 154
+  %f152 = mul i64 %f151, 155
+  %f153 = mul i64 %f152, 156
+  %f154 = mul i64 %f153, 157
+  %f155 = mul i64 %f154, 158
+  %f156 = mul i64 %f155, 159
+  %f157 = mul i64 %f156, 160
+  %f158 = mul i64 %f157, 161
+  %f159 = mul i64 %f158, 162
+  %f160 = mul i64 %f159, 163
+  %f161 = mul i64 %f160, 164
+  %f162 = mul i64 %f161, 165
+  %f163 = mul i64 %f162, 166
+  %f164 = mul i64 %f163, 167
+  %f165 = mul i64 %f164, 168
+  %f166 = mul i64 %f165, 169
+  %f167 = mul i64 %f166, 170
+  %f168 = mul i64 %f167, 171
+  %f169 = mul i64 %f168, 172
+  %f170 = mul i64 %f169, 173
+  %f171 = mul i64 %f170, 174
+  %f172 = mul i64 %f171, 175
+  %f173 = mul i64 %f172, 176
+  %f174 = mul i64 %f173, 177
+  %f175 = mul i64 %f174, 178
+  %f176 = mul i64 %f175, 179
+  %f177 = mul i64 %f176, 180
+  %f178 = mul i64 %f177, 181
+  %f179 = mul i64 %f178, 182
+  %f180 = mul i64 %f179, 183
+  %f181 = mul i64 %f180, 184
+  %f182 = mul i64 %f181, 185
+  %f183 = mul i64 %f182, 186
+  %f184 = mul i64 %f183, 187
+  %f185 = mul i64 %f184, 188
+  %f186 = mul i64 %f185, 189
+  %f187 = mul i64 %f186, 190
+  %f188 = mul i64 %f187, 191
+  %f189 = mul i64 %f188, 192
+  %f190 = mul i64 %f189, 193
+  %f191 = mul i64 %f190, 194
+  %f192 = mul i64 %f191, 195
+  %f193 = mul i64 %f192, 196
+  %f194 = mul i64 %f193, 197
+  %f195 = mul i64 %f194, 198
+  %f196 = mul i64 %f195, 199
+  %f197 = mul i64 %f196, 200
+  %f198 = mul i64 %f197, 201
+  %f199 = mul i64 %f198, 202
+  %f200 = mul i64 %f199, 203
+  %f201 = mul i64 %f200, 204
+  %f202 = mul i64 %f201, 205
+  %f203 = mul i64 %f202, 206
+  %f204 = mul i64 %f203, 207
+  %f205 = mul i64 %f204, 208
+  %f206 = mul i64 %f205, 209
+  %f207 = mul i64 %f206, 210
+  %f208 = mul i64 %f207, 211
+  %f209 = mul i64 %f208, 212
+  %f210 = mul i64 %f209, 213
+  %f211 = mul i64 %f210, 214
+  %f212 = mul i64 %f211, 215
+  %f213 = mul i64 %f212, 216
+  %f214 = mul i64 %f213, 217
+  %f215 = mul i64 %f214, 218
+  %f216 = mul i64 %f215, 219
+  %f217 = mul i64 %f216, 220
+  %f218 = mul i64 %f217, 221
+  %f219 = mul i64 %f218, 222
+  %f220 = mul i64 %f219, 223
+  %f221 = mul i64 %f220, 224
+  %f222 = mul i64 %f221, 225
+  %f223 = mul i64 %f222, 226
+  %f224 = mul i64 %f223, 227
+  %f225 = mul i64 %f224, 228
+  %f226 = mul i64 %f225, 229
+  %f227 = mul i64 %f226, 230
+  %f228 = mul i64 %f227, 231
+  %f229 = mul i64 %f228, 232
+  %f230 = mul i64 %f229, 233
+  %f231 = mul i64 %f230, 234
+  %f232 = mul i64 %f231, 235
+  %f233 = mul i64 %f232, 236
+  %f234 = mul i64 %f233, 237
+  %f235 = mul i64 %f234, 238
+  %f236 = mul i64 %f235, 239
+  %f237 = mul i64 %f236, 240
+  %f238 = mul i64 %f237, 241
+  %f239 = mul i64 %f238, 242
+  %f240 = mul i64 %f239, 243
+  %f241 = mul i64 %f240, 244
+  %f242 = mul i64 %f241, 245
+  %f243 = mul i64 %f242, 246
+  %f244 = mul i64 %f243, 247
+  %f245 = mul i64 %f244, 248
+  %f246 = mul i64 %f245, 249
+  %f247 = mul i64 %f246, 250
+  %f248 = mul i64 %f247, 251
+  %f249 = mul i64 %f248, 252
+  %f250 = mul i64 %f249, 253
+  %f251 = mul i64 %f250, 254
+  %f252 = mul i64 %f251, 255
+  %f253 = mul i64 %f252, 256
+  %f254 = mul i64 %f253, 257
+  %f255 = mul i64 %f254, 258
+  %f256 = mul i64 %f255, 259
+  %f257 = mul i64 %f256, 260
+  %f258 = mul i64 %f257, 261
+  %f259 = mul i64 %f258, 262
+  %f260 = mul i64 %f259, 263
+  %f261 = mul i64 %f260, 264
+  %f262 = mul i64 %f261, 265
+  %f263 = mul i64 %f262, 266
+  %f264 = mul i64 %f263, 267
+  %f265 = mul i64 %f264, 268
+  %f266 = mul i64 %f265, 269
+  %f267 = mul i64 %f266, 270
+  %f268 = mul i64 %f267, 271
+  %f269 = mul i64 %f268, 272
+  %f270 = mul i64 %f269, 273
+  %f271 = mul i64 %f270, 274
+  %f272 = mul i64 %f271, 275
+  %f273 = mul i64 %f272, 276
+  %f274 = mul i64 %f273, 277
+  %f275 = mul i64 %f274, 278
+  %f276 = mul i64 %f275, 279
+  %f277 = mul i64 %f276, 280
+  %f278 = mul i64 %f277, 281
+  %f279 = mul i64 %f278, 282
+  %f280 = mul i64 %f279, 283
+  %f281 = mul i64 %f280, 284
+  %f282 = mul i64 %f281, 285
+  %f283 = mul i64 %f282, 286
+  %f284 = mul i64 %f283, 287
+  %f285 = mul i64 %f284, 288
+  %f286 = mul i64 %f285, 289
+  %f287 = mul i64 %f286, 290
+  %f288 = mul i64 %f287, 291
+  %f289 = mul i64 %f288, 292
+  %f290 = mul i64 %f289, 293
+  %f291 = mul i64 %f290, 294
+  %f292 = mul i64 %f291, 295
+  %f293 = mul i64 %f292, 296
+  %f294 = mul i64 %f293, 297
+  %f295 = mul i64 %f294, 298
+  %f296 = mul i64 %f295, 299
+  %f297 = mul i64 %f296, 300
+  %f298 = mul i64 %f297, 301
+  %f299 = mul i64 %f298, 302
+  %f300 = mul i64 %f299, 303
+  %f301 = mul i64 %f300, 304
+  %f302 = mul i64 %f301, 305
+  %f303 = mul i64 %f302, 306
+  %f304 = mul i64 %f303, 307
+  %f305 = mul i64 %f304, 308
+  %f306 = mul i64 %f305, 309
+  %f307 = mul i64 %f306, 310
+  %f308 = mul i64 %f307, 311
+  %f309 = mul i64 %f308, 312
+  %f310 = mul i64 %f309, 313
+  %f311 = mul i64 %f310, 314
+  %f312 = mul i64 %f311, 315
+  %f313 = mul i64 %f312, 316
+  %f314 = mul i64 %f313, 317
+  %f315 = mul i64 %f314, 318
+  %f316 = mul i64 %f315, 319
+  %f317 = mul i64 %f316, 320
+  %f318 = mul i64 %f317, 321
+  %f319 = mul i64 %f318, 322
+  %f320 = mul i64 %f319, 323
+  %f321 = mul i64 %f320, 324
+  %f322 = mul i64 %f321, 325
+  %f323 = mul i64 %f322, 326
+  %f324 = mul i64 %f323, 327
+  %f325 = mul i64 %f324, 328
+  %f326 = mul i64 %f325, 329
+  %f327 = mul i64 %f326, 330
+  %f328 = mul i64 %f327, 331
+  %f329 = mul i64 %f328, 332
+  %f330 = mul i64 %f329, 333
+  %f331 = mul i64 %f330, 334
+  %f332 = mul i64 %f331, 335
+  %f333 = mul i64 %f332, 336
+  %f334 = mul i64 %f333, 337
+  %f335 = mul i64 %f334, 338
+  %f336 = mul i64 %f335, 339
+  %f337 = mul i64 %f336, 340
+  %f338 = mul i64 %f337, 341
+  %f339 = mul i64 %f338, 342
+  %f340 = mul i64 %f339, 343
+  %f341 = mul i64 %f340, 344
+  %f342 = mul i64 %f341, 345
+  %f343 = mul i64 %f342, 346
+  %f344 = mul i64 %f343, 347
+  %f345 = mul i64 %f344, 348
+  %f346 = mul i64 %f345, 349
+  %f347 = mul i64 %f346, 350
+  %f348 = mul i64 %f347, 351
+  %f349 = mul i64 %f348, 352
+  %f350 = mul i64 %f349, 353
+  %f351 = mul i64 %f350, 354
+  %f352 = mul i64 %f351, 355
+  %f353 = mul i64 %f352, 356
+  %f354 = mul i64 %f353, 357
+  %f355 = mul i64 %f354, 358
+  %f356 = mul i64 %f355, 359
+  %f357 = mul i64 %f356, 360
+  %f358 = mul i64 %f357, 361
+  %f359 = mul i64 %f358, 362
+  %f360 = mul i64 %f359, 363
+  %f361 = mul i64 %f360, 364
+  %f362 = mul i64 %f361, 365
+  %f363 = mul i64 %f362, 366
+  %f364 = mul i64 %f363, 367
+  %f365 = mul i64 %f364, 368
+  %f366 = mul i64 %f365, 369
+  %f367 = mul i64 %f366, 370
+  %f368 = mul i64 %f367, 371
+  %f369 = mul i64 %f368, 372
+  %f370 = mul i64 %f369, 373
+  %f371 = mul i64 %f370, 374
+  %f372 = mul i64 %f371, 375
+  %f373 = mul i64 %f372, 376
+  %f374 = mul i64 %f373, 377
+  %f375 = mul i64 %f374, 378
+  %f376 = mul i64 %f375, 379
+  %f377 = mul i64 %f376, 380
+  %f378 = mul i64 %f377, 381
+  %f379 = mul i64 %f378, 382
+  %f380 = mul i64 %f379, 383
+  %f381 = mul i64 %f380, 384
+  %f382 = mul i64 %f381, 385
+  %f383 = mul i64 %f382, 386
+  %f384 = mul i64 %f383, 387
+  %f385 = mul i64 %f384, 388
+  %f386 = mul i64 %f385, 389
+  %f387 = mul i64 %f386, 390
+  %f388 = mul i64 %f387, 391
+  %f389 = mul i64 %f388, 392
+  %f390 = mul i64 %f389, 393
+  %f391 = mul i64 %f390, 394
+  %f392 = mul i64 %f391, 395
+  %f393 = mul i64 %f392, 396
+  %f394 = mul i64 %f393, 397
+  %f395 = mul i64 %f394, 398
+  %f396 = mul i64 %f395, 399
+  %f397 = mul i64 %f396, 400
+  %f398 = mul i64 %f397, 401
+  %f399 = mul i64 %f398, 402
+  %f400 = mul i64 %f399, 403
+  %f401 = mul i64 %f400, 404
+  %f402 = mul i64 %f401, 405
+  %f403 = mul i64 %f402, 406
+  %f404 = mul i64 %f403, 407
+  %f405 = mul i64 %f404, 408
+  %f406 = mul i64 %f405, 409
+  %f407 = mul i64 %f406, 410
+  %f408 = mul i64 %f407, 411
+  %f409 = mul i64 %f408, 412
+  %f410 = mul i64 %f409, 413
+  %f411 = mul i64 %f410, 414
+  %f412 = mul i64 %f411, 415
+  %f413 = mul i64 %f412, 416
+  %f414 = mul i64 %f413, 417
+  %f415 = mul i64 %f414, 418
+  %f416 = mul i64 %f415, 419
+  %f417 = mul i64 %f416, 420
+  %f418 = mul i64 %f417, 421
+  %f419 = mul i64 %f418, 422
+  %f420 = mul i64 %f419, 423
+  %f421 = mul i64 %f420, 424
+  %f422 = mul i64 %f421, 425
+  %f423 = mul i64 %f422, 426
+  %f424 = mul i64 %f423, 427
+  %f425 = mul i64 %f424, 428
+  %f426 = mul i64 %f425, 429
+  %f427 = mul i64 %f426, 430
+  %f428 = mul i64 %f427, 431
+  %f429 = mul i64 %f428, 432
+  %f430 = mul i64 %f429, 433
+  %f431 = mul i64 %f430, 434
+  %f432 = mul i64 %f431, 435
+  %f433 = mul i64 %f432, 436
+  %f434 = mul i64 %f433, 437
+  %f435 = mul i64 %f434, 438
+  %f436 = mul i64 %f435, 439
+  %f437 = mul i64 %f436, 440
+  %f438 = mul i64 %f437, 441
+  %f439 = mul i64 %f438, 442
+  %f440 = mul i64 %f439, 443
+  %f441 = mul i64 %f440, 444
+  %f442 = mul i64 %f441, 445
+  %f443 = mul i64 %f442, 446
+  %f444 = mul i64 %f443, 447
+  %f445 = mul i64 %f444, 448
+  %f446 = mul i64 %f445, 449
+  %f447 = mul i64 %f446, 450
+  %f448 = mul i64 %f447, 451
+  %f449 = mul i64 %f448, 452
+  %f450 = mul i64 %f449, 453
+  %f451 = mul i64 %f450, 454
+  %f452 = mul i64 %f451, 455
+  %f453 = mul i64 %f452, 456
+  %f454 = mul i64 %f453, 457
+  %f455 = mul i64 %f454, 458
+  %f456 = mul i64 %f455, 459
+  %f457 = mul i64 %f456, 460
+  %f458 = mul i64 %f457, 461
+  %f459 = mul i64 %f458, 462
+  %f460 = mul i64 %f459, 463
+  %f461 = mul i64 %f460, 464
+  %f462 = mul i64 %f461, 465
+  %f463 = mul i64 %f462, 466
+  %f464 = mul i64 %f463, 467
+  %f465 = mul i64 %f464, 468
+  %f466 = mul i64 %f465, 469
+  %f467 = mul i64 %f466, 470
+  %f468 = mul i64 %f467, 471
+  %f469 = mul i64 %f468, 472
+  %f470 = mul i64 %f469, 473
+  %f471 = mul i64 %f470, 474
+  %f472 = mul i64 %f471, 475
+  %f473 = mul i64 %f472, 476
+  %f474 = mul i64 %f473, 477
+  %f475 = mul i64 %f474, 478
+  %f476 = mul i64 %f475, 479
+  %f477 = mul i64 %f476, 480
+  %f478 = mul i64 %f477, 481
+  %f479 = mul i64 %f478, 482
+  %f480 = mul i64 %f479, 483
+  %f481 = mul i64 %f480, 484
+  %f482 = mul i64 %f481, 485
+  %f483 = mul i64 %f482, 486
+  %f484 = mul i64 %f483, 487
+  %f485 = mul i64 %f484, 488
+  %f486 = mul i64 %f485, 489
+  %f487 = mul i64 %f486, 490
+  %f488 = mul i64 %f487, 491
+  %f489 = mul i64 %f488, 492
+  %f490 = mul i64 %f489, 493
+  %f491 = mul i64 %f490, 494
+  %f492 = mul i64 %f491, 495
+  %f493 = mul i64 %f492, 496
+  %f494 = mul i64 %f493, 497
+  %f495 = mul i64 %f494, 498
+  %f496 = mul i64 %f495, 499
+  %f497 = mul i64 %f496, 500
+  %f498 = mul i64 %f497, 501
+  %f499 = mul i64 %f498, 502
+  ret i64 %f499
+}
+
+define internal ptr @new(i64 %depth) [noinline] {
+entry:
+  %at = call ptr (i64) @take(i64 1000)
+  br label %entry1
+entry1:
+  %0 = getelementptr inbounds i64, ptr %at, i64 0
+  %1 = mul i64 %depth, 3
+  store i64 %1, ptr %0, align 8
+  %2 = getelementptr inbounds i64, ptr %at, i64 1
+  %3 = mul i64 %depth, 4
+  store i64 %3, ptr %2, align 8
+  %4 = getelementptr inbounds i64, ptr %at, i64 2
+  %5 = mul i64 %depth, 5
+  store i64 %5, ptr %4, align 8
+  %6 = getelementptr inbounds i64, ptr %at, i64 3
+  %7 = mul i64 %depth, 6
+  store i64 %7, ptr %6, align 8
+  %8 = getelementptr inbounds i64, ptr %at, i64 4
+  %9 = mul i64 %depth, 7
+  store i64 %9, ptr %8, align 8
+  %10 = getelementptr inbounds i64, ptr %at, i64 5
+  %11 = mul i64 %depth, 8
+  store i64 %11, ptr %10, align 8
+  %12 = getelementptr inbounds i64, ptr %at, i64 6
+  %13 = mul i64 %depth, 9
+  store i64 %13, ptr %12, align 8
+  %14 = getelementptr inbounds i64, ptr %at, i64 7
+  %15 = mul i64 %depth, 10
+  store i64 %15, ptr %14, align 8
+  %16 = getelementptr inbounds i64, ptr %at, i64 8
+  %17 = mul i64 %depth, 11
+  store i64 %17, ptr %16, align 8
+  %18 = getelementptr inbounds i64, ptr %at, i64 9
+  %19 = mul i64 %depth, 12
+  store i64 %19, ptr %18, align 8
+  %20 = getelementptr inbounds i64, ptr %at, i64 10
+  %21 = mul i64 %depth, 13
+  store i64 %21, ptr %20, align 8
+  %22 = getelementptr inbounds i64, ptr %at, i64 11
+  %23 = mul i64 %depth, 14
+  store i64 %23, ptr %22, align 8
+  %24 = getelementptr inbounds i64, ptr %at, i64 12
+  %25 = mul i64 %depth, 15
+  store i64 %25, ptr %24, align 8
+  %26 = getelementptr inbounds i64, ptr %at, i64 13
+  %27 = mul i64 %depth, 16
+  store i64 %27, ptr %26, align 8
+  %28 = getelementptr inbounds i64, ptr %at, i64 14
+  %29 = mul i64 %depth, 17
+  store i64 %29, ptr %28, align 8
+  %30 = getelementptr inbounds i64, ptr %at, i64 15
+  %31 = mul i64 %depth, 18
+  store i64 %31, ptr %30, align 8
+  %32 = getelementptr inbounds i64, ptr %at, i64 16
+  %33 = mul i64 %depth, 19
+  store i64 %33, ptr %32, align 8
+  %34 = getelementptr inbounds i64, ptr %at, i64 17
+  %35 = mul i64 %depth, 20
+  store i64 %35, ptr %34, align 8
+  %36 = getelementptr inbounds i64, ptr %at, i64 18
+  %37 = mul i64 %depth, 21
+  store i64 %37, ptr %36, align 8
+  %38 = getelementptr inbounds i64, ptr %at, i64 19
+  %39 = mul i64 %depth, 22
+  store i64 %39, ptr %38, align 8
+  %40 = getelementptr inbounds i64, ptr %at, i64 20
+  %41 = mul i64 %depth, 23
+  store i64 %41, ptr %40, align 8
+  %42 = getelementptr inbounds i64, ptr %at, i64 21
+  %43 = mul i64 %depth, 24
+  store i64 %43, ptr %42, align 8
+  %44 = getelementptr inbounds i64, ptr %at, i64 22
+  %45 = mul i64 %depth, 25
+  store i64 %45, ptr %44, align 8
+  %46 = getelementptr inbounds i64, ptr %at, i64 23
+  %47 = mul i64 %depth, 26
+  store i64 %47, ptr %46, align 8
+  %48 = getelementptr inbounds i64, ptr %at, i64 24
+  %49 = mul i64 %depth, 27
+  store i64 %49, ptr %48, align 8
+  %50 = getelementptr inbounds i64, ptr %at, i64 25
+  %51 = mul i64 %depth, 28
+  store i64 %51, ptr %50, align 8
+  %52 = getelementptr inbounds i64, ptr %at, i64 26
+  %53 = mul i64 %depth, 29
+  store i64 %53, ptr %52, align 8
+  %54 = getelementptr inbounds i64, ptr %at, i64 27
+  %55 = mul i64 %depth, 30
+  store i64 %55, ptr %54, align 8
+  %56 = getelementptr inbounds i64, ptr %at, i64 28
+  %57 = mul i64 %depth, 31
+  store i64 %57, ptr %56, align 8
+  %58 = getelementptr inbounds i64, ptr %at, i64 29
+  %59 = mul i64 %depth, 32
+  store i64 %59, ptr %58, align 8
+  %60 = getelementptr inbounds i64, ptr %at, i64 30
+  %61 = mul i64 %depth, 33
+  store i64 %61, ptr %60, align 8
+  %62 = getelementptr inbounds i64, ptr %at, i64 31
+  %63 = mul i64 %depth, 34
+  store i64 %63, ptr %62, align 8
+  %64 = getelementptr inbounds i64, ptr %at, i64 32
+  %65 = mul i64 %depth, 35
+  store i64 %65, ptr %64, align 8
+  %66 = getelementptr inbounds i64, ptr %at, i64 33
+  %67 = mul i64 %depth, 36
+  store i64 %67, ptr %66, align 8
+  %68 = getelementptr inbounds i64, ptr %at, i64 34
+  %69 = mul i64 %depth, 37
+  store i64 %69, ptr %68, align 8
+  %70 = getelementptr inbounds i64, ptr %at, i64 35
+  %71 = mul i64 %depth, 38
+  store i64 %71, ptr %70, align 8
+  %72 = getelementptr inbounds i64, ptr %at, i64 36
+  %73 = mul i64 %depth, 39
+  store i64 %73, ptr %72, align 8
+  %74 = getelementptr inbounds i64, ptr %at, i64 37
+  %75 = mul i64 %depth, 40
+  store i64 %75, ptr %74, align 8
+  %76 = getelementptr inbounds i64, ptr %at, i64 38
+  %77 = mul i64 %depth, 41
+  store i64 %77, ptr %76, align 8
+  %78 = getelementptr inbounds i64, ptr %at, i64 39
+  %79 = mul i64 %depth, 42
+  store i64 %79, ptr %78, align 8
+  %80 = getelementptr inbounds i64, ptr %at, i64 40
+  %81 = mul i64 %depth, 43
+  store i64 %81, ptr %80, align 8
+  %82 = getelementptr inbounds i64, ptr %at, i64 41
+  %83 = mul i64 %depth, 44
+  store i64 %83, ptr %82, align 8
+  %84 = getelementptr inbounds i64, ptr %at, i64 42
+  %85 = mul i64 %depth, 45
+  store i64 %85, ptr %84, align 8
+  %86 = getelementptr inbounds i64, ptr %at, i64 43
+  %87 = mul i64 %depth, 46
+  store i64 %87, ptr %86, align 8
+  %88 = getelementptr inbounds i64, ptr %at, i64 44
+  %89 = mul i64 %depth, 47
+  store i64 %89, ptr %88, align 8
+  %90 = getelementptr inbounds i64, ptr %at, i64 45
+  %91 = mul i64 %depth, 48
+  store i64 %91, ptr %90, align 8
+  %92 = getelementptr inbounds i64, ptr %at, i64 46
+  %93 = mul i64 %depth, 49
+  store i64 %93, ptr %92, align 8
+  %94 = getelementptr inbounds i64, ptr %at, i64 47
+  %95 = mul i64 %depth, 50
+  store i64 %95, ptr %94, align 8
+  %96 = getelementptr inbounds i64, ptr %at, i64 48
+  %97 = mul i64 %depth, 51
+  store i64 %97, ptr %96, align 8
+  %98 = getelementptr inbounds i64, ptr %at, i64 49
+  %99 = mul i64 %depth, 52
+  store i64 %99, ptr %98, align 8
+  %100 = getelementptr inbounds i64, ptr %at, i64 50
+  %101 = mul i64 %depth, 53
+  store i64 %101, ptr %100, align 8
+  %102 = getelementptr inbounds i64, ptr %at, i64 51
+  %103 = mul i64 %depth, 54
+  store i64 %103, ptr %102, align 8
+  %104 = getelementptr inbounds i64, ptr %at, i64 52
+  %105 = mul i64 %depth, 55
+  store i64 %105, ptr %104, align 8
+  %106 = getelementptr inbounds i64, ptr %at, i64 53
+  %107 = mul i64 %depth, 56
+  store i64 %107, ptr %106, align 8
+  %108 = getelementptr inbounds i64, ptr %at, i64 54
+  %109 = mul i64 %depth, 57
+  store i64 %109, ptr %108, align 8
+  %110 = getelementptr inbounds i64, ptr %at, i64 55
+  %111 = mul i64 %depth, 58
+  store i64 %111, ptr %110, align 8
+  %112 = getelementptr inbounds i64, ptr %at, i64 56
+  %113 = mul i64 %depth, 59
+  store i64 %113, ptr %112, align 8
+  %114 = getelementptr inbounds i64, ptr %at, i64 57
+  %115 = mul i64 %depth, 60
+  store i64 %115, ptr %114, align 8
+  %116 = getelementptr inbounds i64, ptr %at, i64 58
+  %117 = mul i64 %depth, 61
+  store i64 %117, ptr %116, align 8
+  %118 = getelementptr inbounds i64, ptr %at, i64 59
+  %119 = mul i64 %depth, 62
+  store i64 %119, ptr %118, align 8
+  %120 = getelementptr inbounds i64, ptr %at, i64 60
+  %121 = mul i64 %depth, 63
+  store i64 %121, ptr %120, align 8
+  %122 = getelementptr inbounds i64, ptr %at, i64 61
+  %123 = mul i64 %depth, 64
+  store i64 %123, ptr %122, align 8
+  %124 = getelementptr inbounds i64, ptr %at, i64 62
+  %125 = mul i64 %depth, 65
+  store i64 %125, ptr %124, align 8
+  %126 = getelementptr inbounds i64, ptr %at, i64 63
+  %127 = mul i64 %depth, 66
+  store i64 %127, ptr %126, align 8
+  %128 = getelementptr inbounds i64, ptr %at, i64 64
+  %129 = mul i64 %depth, 67
+  store i64 %129, ptr %128, align 8
+  %130 = getelementptr inbounds i64, ptr %at, i64 65
+  %131 = mul i64 %depth, 68
+  store i64 %131, ptr %130, align 8
+  %132 = getelementptr inbounds i64, ptr %at, i64 66
+  %133 = mul i64 %depth, 69
+  store i64 %133, ptr %132, align 8
+  %134 = getelementptr inbounds i64, ptr %at, i64 67
+  %135 = mul i64 %depth, 70
+  store i64 %135, ptr %134, align 8
+  %136 = getelementptr inbounds i64, ptr %at, i64 68
+  %137 = mul i64 %depth, 71
+  store i64 %137, ptr %136, align 8
+  %138 = getelementptr inbounds i64, ptr %at, i64 69
+  %139 = mul i64 %depth, 72
+  store i64 %139, ptr %138, align 8
+  %140 = icmp sgt i64 %depth, 0
+  br i1 %140, label %grow, label %done
+grow:
+  %141 = sub nsw i64 %depth, 1
+  %142 = call ptr (i64) @new(i64 %141)
+  store ptr %142, ptr %at, align 8
+  br label %done
+done:
+  br label %inline.cont
+inline.cont:
+  ret ptr %at
+}
+
+define internal void @fill(ptr %at, i64 %depth) {
+entry:
+  %p0 = getelementptr inbounds i64, ptr %at, i64 0
+  %v0 = mul i64 %depth, 3
+  store i64 %v0, ptr %p0, align 8
+  %p1 = getelementptr inbounds i64, ptr %at, i64 1
+  %v1 = mul i64 %depth, 4
+  store i64 %v1, ptr %p1, align 8
+  %p2 = getelementptr inbounds i64, ptr %at, i64 2
+  %v2 = mul i64 %depth, 5
+  store i64 %v2, ptr %p2, align 8
+  %p3 = getelementptr inbounds i64, ptr %at, i64 3
+  %v3 = mul i64 %depth, 6
+  store i64 %v3, ptr %p3, align 8
+  %p4 = getelementptr inbounds i64, ptr %at, i64 4
+  %v4 = mul i64 %depth, 7
+  store i64 %v4, ptr %p4, align 8
+  %p5 = getelementptr inbounds i64, ptr %at, i64 5
+  %v5 = mul i64 %depth, 8
+  store i64 %v5, ptr %p5, align 8
+  %p6 = getelementptr inbounds i64, ptr %at, i64 6
+  %v6 = mul i64 %depth, 9
+  store i64 %v6, ptr %p6, align 8
+  %p7 = getelementptr inbounds i64, ptr %at, i64 7
+  %v7 = mul i64 %depth, 10
+  store i64 %v7, ptr %p7, align 8
+  %p8 = getelementptr inbounds i64, ptr %at, i64 8
+  %v8 = mul i64 %depth, 11
+  store i64 %v8, ptr %p8, align 8
+  %p9 = getelementptr inbounds i64, ptr %at, i64 9
+  %v9 = mul i64 %depth, 12
+  store i64 %v9, ptr %p9, align 8
+  %p10 = getelementptr inbounds i64, ptr %at, i64 10
+  %v10 = mul i64 %depth, 13
+  store i64 %v10, ptr %p10, align 8
+  %p11 = getelementptr inbounds i64, ptr %at, i64 11
+  %v11 = mul i64 %depth, 14
+  store i64 %v11, ptr %p11, align 8
+  %p12 = getelementptr inbounds i64, ptr %at, i64 12
+  %v12 = mul i64 %depth, 15
+  store i64 %v12, ptr %p12, align 8
+  %p13 = getelementptr inbounds i64, ptr %at, i64 13
+  %v13 = mul i64 %depth, 16
+  store i64 %v13, ptr %p13, align 8
+  %p14 = getelementptr inbounds i64, ptr %at, i64 14
+  %v14 = mul i64 %depth, 17
+  store i64 %v14, ptr %p14, align 8
+  %p15 = getelementptr inbounds i64, ptr %at, i64 15
+  %v15 = mul i64 %depth, 18
+  store i64 %v15, ptr %p15, align 8
+  %p16 = getelementptr inbounds i64, ptr %at, i64 16
+  %v16 = mul i64 %depth, 19
+  store i64 %v16, ptr %p16, align 8
+  %p17 = getelementptr inbounds i64, ptr %at, i64 17
+  %v17 = mul i64 %depth, 20
+  store i64 %v17, ptr %p17, align 8
+  %p18 = getelementptr inbounds i64, ptr %at, i64 18
+  %v18 = mul i64 %depth, 21
+  store i64 %v18, ptr %p18, align 8
+  %p19 = getelementptr inbounds i64, ptr %at, i64 19
+  %v19 = mul i64 %depth, 22
+  store i64 %v19, ptr %p19, align 8
+  %p20 = getelementptr inbounds i64, ptr %at, i64 20
+  %v20 = mul i64 %depth, 23
+  store i64 %v20, ptr %p20, align 8
+  %p21 = getelementptr inbounds i64, ptr %at, i64 21
+  %v21 = mul i64 %depth, 24
+  store i64 %v21, ptr %p21, align 8
+  %p22 = getelementptr inbounds i64, ptr %at, i64 22
+  %v22 = mul i64 %depth, 25
+  store i64 %v22, ptr %p22, align 8
+  %p23 = getelementptr inbounds i64, ptr %at, i64 23
+  %v23 = mul i64 %depth, 26
+  store i64 %v23, ptr %p23, align 8
+  %p24 = getelementptr inbounds i64, ptr %at, i64 24
+  %v24 = mul i64 %depth, 27
+  store i64 %v24, ptr %p24, align 8
+  %p25 = getelementptr inbounds i64, ptr %at, i64 25
+  %v25 = mul i64 %depth, 28
+  store i64 %v25, ptr %p25, align 8
+  %p26 = getelementptr inbounds i64, ptr %at, i64 26
+  %v26 = mul i64 %depth, 29
+  store i64 %v26, ptr %p26, align 8
+  %p27 = getelementptr inbounds i64, ptr %at, i64 27
+  %v27 = mul i64 %depth, 30
+  store i64 %v27, ptr %p27, align 8
+  %p28 = getelementptr inbounds i64, ptr %at, i64 28
+  %v28 = mul i64 %depth, 31
+  store i64 %v28, ptr %p28, align 8
+  %p29 = getelementptr inbounds i64, ptr %at, i64 29
+  %v29 = mul i64 %depth, 32
+  store i64 %v29, ptr %p29, align 8
+  %p30 = getelementptr inbounds i64, ptr %at, i64 30
+  %v30 = mul i64 %depth, 33
+  store i64 %v30, ptr %p30, align 8
+  %p31 = getelementptr inbounds i64, ptr %at, i64 31
+  %v31 = mul i64 %depth, 34
+  store i64 %v31, ptr %p31, align 8
+  %p32 = getelementptr inbounds i64, ptr %at, i64 32
+  %v32 = mul i64 %depth, 35
+  store i64 %v32, ptr %p32, align 8
+  %p33 = getelementptr inbounds i64, ptr %at, i64 33
+  %v33 = mul i64 %depth, 36
+  store i64 %v33, ptr %p33, align 8
+  %p34 = getelementptr inbounds i64, ptr %at, i64 34
+  %v34 = mul i64 %depth, 37
+  store i64 %v34, ptr %p34, align 8
+  %p35 = getelementptr inbounds i64, ptr %at, i64 35
+  %v35 = mul i64 %depth, 38
+  store i64 %v35, ptr %p35, align 8
+  %p36 = getelementptr inbounds i64, ptr %at, i64 36
+  %v36 = mul i64 %depth, 39
+  store i64 %v36, ptr %p36, align 8
+  %p37 = getelementptr inbounds i64, ptr %at, i64 37
+  %v37 = mul i64 %depth, 40
+  store i64 %v37, ptr %p37, align 8
+  %p38 = getelementptr inbounds i64, ptr %at, i64 38
+  %v38 = mul i64 %depth, 41
+  store i64 %v38, ptr %p38, align 8
+  %p39 = getelementptr inbounds i64, ptr %at, i64 39
+  %v39 = mul i64 %depth, 42
+  store i64 %v39, ptr %p39, align 8
+  %p40 = getelementptr inbounds i64, ptr %at, i64 40
+  %v40 = mul i64 %depth, 43
+  store i64 %v40, ptr %p40, align 8
+  %p41 = getelementptr inbounds i64, ptr %at, i64 41
+  %v41 = mul i64 %depth, 44
+  store i64 %v41, ptr %p41, align 8
+  %p42 = getelementptr inbounds i64, ptr %at, i64 42
+  %v42 = mul i64 %depth, 45
+  store i64 %v42, ptr %p42, align 8
+  %p43 = getelementptr inbounds i64, ptr %at, i64 43
+  %v43 = mul i64 %depth, 46
+  store i64 %v43, ptr %p43, align 8
+  %p44 = getelementptr inbounds i64, ptr %at, i64 44
+  %v44 = mul i64 %depth, 47
+  store i64 %v44, ptr %p44, align 8
+  %p45 = getelementptr inbounds i64, ptr %at, i64 45
+  %v45 = mul i64 %depth, 48
+  store i64 %v45, ptr %p45, align 8
+  %p46 = getelementptr inbounds i64, ptr %at, i64 46
+  %v46 = mul i64 %depth, 49
+  store i64 %v46, ptr %p46, align 8
+  %p47 = getelementptr inbounds i64, ptr %at, i64 47
+  %v47 = mul i64 %depth, 50
+  store i64 %v47, ptr %p47, align 8
+  %p48 = getelementptr inbounds i64, ptr %at, i64 48
+  %v48 = mul i64 %depth, 51
+  store i64 %v48, ptr %p48, align 8
+  %p49 = getelementptr inbounds i64, ptr %at, i64 49
+  %v49 = mul i64 %depth, 52
+  store i64 %v49, ptr %p49, align 8
+  %p50 = getelementptr inbounds i64, ptr %at, i64 50
+  %v50 = mul i64 %depth, 53
+  store i64 %v50, ptr %p50, align 8
+  %p51 = getelementptr inbounds i64, ptr %at, i64 51
+  %v51 = mul i64 %depth, 54
+  store i64 %v51, ptr %p51, align 8
+  %p52 = getelementptr inbounds i64, ptr %at, i64 52
+  %v52 = mul i64 %depth, 55
+  store i64 %v52, ptr %p52, align 8
+  %p53 = getelementptr inbounds i64, ptr %at, i64 53
+  %v53 = mul i64 %depth, 56
+  store i64 %v53, ptr %p53, align 8
+  %p54 = getelementptr inbounds i64, ptr %at, i64 54
+  %v54 = mul i64 %depth, 57
+  store i64 %v54, ptr %p54, align 8
+  %p55 = getelementptr inbounds i64, ptr %at, i64 55
+  %v55 = mul i64 %depth, 58
+  store i64 %v55, ptr %p55, align 8
+  %p56 = getelementptr inbounds i64, ptr %at, i64 56
+  %v56 = mul i64 %depth, 59
+  store i64 %v56, ptr %p56, align 8
+  %p57 = getelementptr inbounds i64, ptr %at, i64 57
+  %v57 = mul i64 %depth, 60
+  store i64 %v57, ptr %p57, align 8
+  %p58 = getelementptr inbounds i64, ptr %at, i64 58
+  %v58 = mul i64 %depth, 61
+  store i64 %v58, ptr %p58, align 8
+  %p59 = getelementptr inbounds i64, ptr %at, i64 59
+  %v59 = mul i64 %depth, 62
+  store i64 %v59, ptr %p59, align 8
+  %p60 = getelementptr inbounds i64, ptr %at, i64 60
+  %v60 = mul i64 %depth, 63
+  store i64 %v60, ptr %p60, align 8
+  %p61 = getelementptr inbounds i64, ptr %at, i64 61
+  %v61 = mul i64 %depth, 64
+  store i64 %v61, ptr %p61, align 8
+  %p62 = getelementptr inbounds i64, ptr %at, i64 62
+  %v62 = mul i64 %depth, 65
+  store i64 %v62, ptr %p62, align 8
+  %p63 = getelementptr inbounds i64, ptr %at, i64 63
+  %v63 = mul i64 %depth, 66
+  store i64 %v63, ptr %p63, align 8
+  %p64 = getelementptr inbounds i64, ptr %at, i64 64
+  %v64 = mul i64 %depth, 67
+  store i64 %v64, ptr %p64, align 8
+  %p65 = getelementptr inbounds i64, ptr %at, i64 65
+  %v65 = mul i64 %depth, 68
+  store i64 %v65, ptr %p65, align 8
+  %p66 = getelementptr inbounds i64, ptr %at, i64 66
+  %v66 = mul i64 %depth, 69
+  store i64 %v66, ptr %p66, align 8
+  %p67 = getelementptr inbounds i64, ptr %at, i64 67
+  %v67 = mul i64 %depth, 70
+  store i64 %v67, ptr %p67, align 8
+  %p68 = getelementptr inbounds i64, ptr %at, i64 68
+  %v68 = mul i64 %depth, 71
+  store i64 %v68, ptr %p68, align 8
+  %p69 = getelementptr inbounds i64, ptr %at, i64 69
+  %v69 = mul i64 %depth, 72
+  store i64 %v69, ptr %p69, align 8
+  %more = icmp sgt i64 %depth, 0
+  br i1 %more, label %grow, label %done
+grow:
+  %less = sub nsw i64 %depth, 1
+  %one = call ptr (i64) @new(i64 %less)
+  store ptr %one, ptr %at, align 8
+  br label %done
+done:
+  ret void
+}
+
+define external ptr @tree() {
+entry:
+  %t = call ptr (i64) @new(i64 5)
+  ret ptr %t
+}
+

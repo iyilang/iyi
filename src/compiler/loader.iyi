@@ -1427,6 +1427,8 @@ pub class Loader
     current = @package_stack.last?
     if current && !path.includes?(".")
       candidate = File.join(current[1], "#{path}.iyi")
+      # Looked for and not there is part of the answer: a checkout `replace` names can be given one that hides std's.
+      BuildInputs.observe(candidate, true)
       return PackageHit.new(candidate, current[0], path, current[1]) if File.file?(candidate)
       return nil if std_module?(path)
       refuse_import("package '#{current[0]}' has no module '#{path}': " \

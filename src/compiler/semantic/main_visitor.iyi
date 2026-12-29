@@ -15156,7 +15156,7 @@ pub class MainVisitor < TypeNodeHost
                 end
     # A def expanded for a call's named arguments is named after them too, `double:a`: told as it is written.
     if expanded = definition.name.index(':')
-      reference = reference[0, reference.size - definition.name.size + expanded]
+      reference = reference[0, reference.bytesize - definition.name.bytesize + expanded]
     end
     message = "method #{reference} must return #{mismatch_type_name(held)} but it is returning #{mismatch_type_name(members)}"
     unless extra.empty?
@@ -15801,9 +15801,10 @@ pub class MainVisitor < TypeNodeHost
     return nil if place.nil?
     source = EntrySource.read?(place.filename)
     return nil if source.nil?
-    lines = source.split('\n')
+    # A byte order mark is no column of line 1.
+    lines = source.lchop('\uFEFF').split('\n')
     return nil if place.line_number < 1 || place.line_number > lines.size
-    compound = lines[place.line_number - 1][place.column_number - 1 + node.name.size]? == '='
+    compound = ErrorText.chars(lines[place.line_number - 1], place.column_number + node.name.size, 1) == "="
     widened = !compound && integer_holds?(right, left)
     widened = false if node.name == "/"
     operand = widened ? obj : arg
@@ -15813,7 +15814,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if start.line_number < 1 || start.line_number > lines.size
     size = finish.column_number + 1 - start.column_number
     return nil if size < 1
-    text = lines[start.line_number - 1][start.column_number - 1, size]
+    text = ErrorText.chars(lines[start.line_number - 1], start.column_number, size)
     if node.name == "/"
       return ErrorEdit.new(start.line_number, start.column_number, size, (converted_bare?(operand, text) ? text : "(#{text})") + ".to_f")
     end
@@ -15831,15 +15832,17 @@ pub class MainVisitor < TypeNodeHost
   # `import *path*` written into a file: before its first import, else below its `module` header, else before its first line
   # of code.
   def self.import_edit(lines : Array(String), path : String) : ErrorEdit?
+    # The lines it adds end as the file's do.
+    ending = lines[0].ends_with?("\r") ? "\r\n" : "\n"
     if index = lines.index { |line| line.starts_with?("import ") }
-      return ErrorEdit.new(index + 1, 1, 1, "import #{path}\ni")
+      return ErrorEdit.new(index + 1, 1, 1, "import #{path}#{ending}i")
     end
     if index = lines.index { |line| line.starts_with?("module ") }
       header = lines[index].rstrip
-      return ErrorEdit.new(index + 1, header.size, 1, "#{header[header.size - 1]}\n\nimport #{path}")
+      return ErrorEdit.new(index + 1, header.size, 1, "#{ErrorText.chars(header, header.size, 1)}#{ending}#{ending}import #{path}")
     end
     index = lines.index { |line| !line.strip.empty? && !line.starts_with?('#') }
-    index ? ErrorEdit.new(index + 1, 1, 1, "import #{path}\n\n#{ErrorText.first_chars(lines[index], 1)}") : nil
+    index ? ErrorEdit.new(index + 1, 1, 1, "import #{path}#{ending}#{ending}#{ErrorText.first_chars(lines[index], 1)}") : nil
   end
 
   # Whether a call written behind *text*, the source of *operand*, is a call on all of it.
@@ -19098,7 +19101,7 @@ pub class MainVisitor < TypeNodeHost
   private def addressed_settled?(key : String, classes : Array(String)) : Bool
     place = key.rindex(':')
     return false if place.nil?
-    name = key[place + 1, key.size - place - 1]
+    name = key[place + 1, key.bytesize - place - 1]
     within = key[0, place]
     met = false
     @typed_instances.each do |instance|

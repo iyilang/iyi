@@ -414,6 +414,128 @@ if len(list(cache.glob('checked-*'))) != 256 or len(list(cache.glob('up-to-date-
     raise SystemExit('FAIL: the cache keeps %d checks, not 256' % len(list(cache.glob('checked-*'))))
 print('PASS: checks rotate')
 PY
+# What a command line or a name stands for changes with no file that was read changed, and what a program a macro runs
+# was built from is more than the size and the second of its files: each case builds, changes one such thing, and what
+# runs after has to be the changed program. Every case is run, then the script fails if any served the old one.
+SEP=':'
+[ -z "$EXE" ] || SEP=';'
+stale=0
+says() { # says WORDS LABEL ARG...: `iyi run ARG...` prints WORDS
+  local want=$1 label=$2 got
+  shift 2
+  got=$("$STAGE1" run "$@" 2>"$WORK/says.log" | tr -d '\r' | tr '\n' ' ') || true
+  if [ "$got" = "$want " ]; then
+    echo "PASS: $label"
+  else
+    echo "FAIL: $label: '$got', not '$want'"; cat "$WORK/says.log"; stale=1
+  fi
+}
+export IYI_CACHE_DIR="$NATIVE_CACHE/../stands-cache"
+# `.` is src/main.iyi from when that is there.
+mkdir -p "$WORK/dot" && cd "$WORK/dot"
+printf 'puts "root"\n' >main.iyi
+says root 'run . of main.iyi' .
+"$STAGE1" build . >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+mkdir src
+printf 'puts "src"\n' >src/main.iyi
+says src 'run . once src/main.iyi is there' .
+"$STAGE1" build . >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
+if [ "$("./main$EXE" | tr -d '\r')" = src ]; then
+  echo 'PASS: build . once src/main.iyi is there'
+else
+  echo 'FAIL: build . once src/main.iyi is there'; cat "$WORK/build.log"; stale=1
+fi
+# The program a macro runs is kept: a file its macros read, a variable they read, a module of it written again with its
+# size and time kept, and one that appears where its imports are looked for first.
+mkdir -p "$WORK/macro/p2/sub" && cd "$WORK/macro"
+word() { printf 'module sub/word\n\npub def word : String\n  "%s"\nend\n' "$2" >"$1"; touch -t 202001010000 "$1"; }
+printf '{{ run("./gen") }}\n' >main.iyi
+cat >gen.iyi <<'EOF'
+module gen
+
+import sub/word::{word}
+
+file = {{ read_file("#{__DIR__}/v.txt") }}
+variable = {{ env("GEN_WORD") || "e0" }}
+puts "puts \"#{word} #{file} #{variable}\""
+EOF
+printf f0 >v.txt
+word p2/sub/word.iyi w0
+export IYI_PATH="p2$SEP$IYI_PATH"
+says 'w0 f0 e0' 'a program a macro runs' main.iyi
+printf f1 >v.txt
+says 'w0 f1 e0' 'a file its macro reads changed' main.iyi
+export GEN_WORD=e1
+says 'w0 f1 e1' 'a variable its macro reads changed' main.iyi
+word p2/sub/word.iyi w1
+says 'w1 f1 e1' 'a module of it changed, its size and time kept' main.iyi
+mkdir sub
+word sub/word.iyi w2
+says 'w2 f1 e1' 'a module appears where its imports look first' main.iyi
+unset GEN_WORD
+export IYI_PATH="${IYI_PATH#p2"$SEP"}"
+# One that says what it read lets the program that runs it be kept: another of its name, found first, is noticed.
+mkdir -p "$WORK/named/p1" "$WORK/named/p2" && cd "$WORK/named"
+told() {
+  cat >"$1" <<EOF
+module gen
+
+import std/env::{ENV}
+import std/file::{File}
+
+if path = ENV["IYI_RUN_INPUTS"]?
+  File.write(path, "")
+end
+puts "puts \\"$2\\""
+EOF
+}
+printf '{{ run("gen") }}\n' >main.iyi
+told p2/gen.iyi second
+export IYI_PATH="p1$SEP""p2$SEP$IYI_PATH"
+says second 'a program a macro finds on the path' main.iyi
+# Twice: `--stats` makes a command line of its own to keep a program for.
+for turn in 1 2; do
+  "$STAGE1" run --stats main.iyi >"$WORK/says.log" 2>&1 || { cat "$WORK/says.log"; exit 1; }
+done
+if grep -q '^Link:' "$WORK/says.log"; then
+  echo 'FAIL: a program whose macro says what it read is not kept'; cat "$WORK/says.log"; stale=1
+fi
+told p1/gen.iyi first
+says first 'one of its name appears earlier on the path' main.iyi
+export IYI_PATH="${IYI_PATH#p1"$SEP"p2"$SEP"}"
+# A program a macro's program runs that says nothing of what it read: neither that one nor the program built is kept.
+mkdir -p "$WORK/nested" && cd "$WORK/nested"
+printf '{{ run("./gen") }}\n' >main.iyi
+cat >gen.iyi <<'EOF'
+module gen
+
+import std/env::{ENV}
+import std/file::{File}
+
+if path = ENV["IYI_RUN_INPUTS"]?
+  File.write(path, "")
+end
+word = {{ run("./inner").stringify }}
+puts "puts #{word.strip.inspect}"
+EOF
+printf 'module inner\n\nimport std/file::{File}\n\nputs File.read("data.txt")\n' >inner.iyi
+printf d0 >data.txt
+says d0 'a program a macro'"'"'s program runs' main.iyi
+printf d1 >data.txt
+says d1 'what that one read without saying so changed' main.iyi
+# A directory `replace` names is given a module that hides one of std's from that package.
+mkdir -p "$WORK/replaced/dep" && cd "$WORK/replaced"
+printf 'module example.com/app\n\nrequire example.com/lib v1.0.0\n\nreplace example.com/lib => ./dep\n' >iyi.mod
+printf 'module example.com/lib\n' >dep/iyi.mod
+printf 'module lib\n\nimport std/digest::{SHA256}\n\npub def value : String\n  SHA256.hexdigest("x")[0, 3]\nend\n' >dep/lib.iyi
+printf 'module main\n\nimport example.com/lib::{value}\n\nputs value\n' >main.iyi
+says 2d7 'a package of a replaced directory' main.iyi
+mkdir dep/std
+printf 'module std/digest\n\npub class SHA256\n  def self.hexdigest(text : String) : String\n    "own"\n  end\nend\n' >dep/std/digest.iyi
+says own 'the package is given a module of its own for std'"'"'s' main.iyi
+export IYI_CACHE_DIR="$NATIVE_CACHE"
+cd "$WORK/app"
+[ "$stale" -eq 0 ] || exit 1
 python3 - "$STAGE1" "$EXE" <<'PY'
 import statistics, subprocess, sys, time
 cmd = [sys.argv[1], 'build', '--prelude=empty', '-o', 'program' + sys.argv[2], 'main.iyi']

@@ -332,7 +332,7 @@ pub class Dir
       words[1] = 1_i64
       stream.as(Void*)
     {% else %}
-      Pointer(Void).new(0_u64)
+      Dir.no_filesystem("Dir.open")
     {% end %}
   end
 
@@ -496,6 +496,17 @@ pub class Dir
 
   # Class-level directory helpers
 
+  # Neither wasm32 target hands this library a filesystem: a call that cannot
+  # answer or act says so by its own name, as `File.write` does, and does not
+  # answer nil, false or success.
+  protected def self.no_filesystem(call : String) : NoReturn
+    {% if flag?(:wasi) %}
+      raise "#{call} is not available on wasm32-wasi: it needs a preopened directory fd"
+    {% else %}
+      raise "#{call} is not available on wasm32-unknown-unknown: the host provides no filesystem"
+    {% end %}
+  end
+
   # One implementation, in the prelude: `Path#expand` needs the same
   # answer and cannot import this module (`std/dir` imports `std/path`),
   # so the platform arms live beside `Program.args` and `Program.env`,
@@ -510,6 +521,7 @@ pub class Dir
   # puts Dir.current
   # ```
   def self.current : String
+    {% if flag?(:wasm32) %} no_filesystem("Dir.current") {% end %}
     Program.cwd || raise "Error getting current working directory"
   end
 
@@ -552,6 +564,8 @@ pub class Dir
         end
         raise "Cannot change directory to: #{target} (Windows error #{code})"
       end
+    {% else %}
+      no_filesystem("Dir.cd")
     {% end %}
     # And `PWD` with it, as a shell's `cd` keeps it: `Path#expand` reads
     # `PWD` first - the path the person walked - and after a `Dir.cd` it
@@ -656,6 +670,7 @@ pub class Dir
   # Calls the block with each name in the directory *dirname*, `.` and `..`
   # included. Panics when it cannot be opened.
   def self.each(dirname : String | Path, &block : String -> Nil) : Nil
+    {% if flag?(:wasm32) %} no_filesystem("Dir.each") {% end %}
     Dir.open(dirname) do |dir|
       dir.each do |filename|
         yield filename
@@ -667,6 +682,7 @@ pub class Dir
   # file system's order. Panics when it cannot be opened.
   @[Effect(:dir_list)]
   def self.entries(dirname : String | Path) : Array(String)
+    {% if flag?(:wasm32) %} no_filesystem("Dir.entries") {% end %}
     Dir.open(dirname) do |dir|
       return dir.entries
     end
@@ -676,6 +692,7 @@ pub class Dir
   # Calls the block with each name in the directory *dirname* except `.`
   # and `..`. Panics when it cannot be opened.
   def self.each_child(dirname : String | Path, &block : String -> Nil) : Nil
+    {% if flag?(:wasm32) %} no_filesystem("Dir.each_child") {% end %}
     Dir.open(dirname) do |dir|
       dir.each_child do |filename|
         yield filename
@@ -702,6 +719,7 @@ pub class Dir
   # ```
   @[Effect(:dir_list)]
   def self.children(dirname : String | Path) : Array(String)
+    {% if flag?(:wasm32) %} no_filesystem("Dir.children") {% end %}
     Dir.open(dirname) do |dir|
       return dir.children
     end
@@ -737,13 +755,14 @@ pub class Dir
       Std::File::LibKernel32.CloseHandle(handle)
       got != 0 && (info.dwFileAttributes & 0x10_u32) != 0_u32
     {% else %}
-      false
+      no_filesystem("Dir.exists?")
     {% end %}
   end
 
   # Whether the directory *path* has no entries besides `.` and `..`.
   # Panics when it cannot be opened.
   def self.empty?(path : String | Path) : Bool
+    {% if flag?(:wasm32) %} no_filesystem("Dir.empty?") {% end %}
     Dir.open(path) do |dir|
       dir.each_child do |_|
         return false
@@ -784,6 +803,8 @@ pub class Dir
       if LibKernel32.CreateDirectoryW(wide, Pointer(Void).new(0_u64)) == 0
         raise "Cannot create directory: #{p}: #{File.win_error}"
       end
+    {% else %}
+      no_filesystem("Dir.mkdir")
     {% end %}
   end
 
@@ -805,6 +826,7 @@ pub class Dir
   # ```
   @[Effect(:file_write, :mkdir)]
   def self.mkdir_p(path : String | Path, mode : Int32 = 0o777) : Nil
+    {% if flag?(:wasm32) %} no_filesystem("Dir.mkdir_p") {% end %}
     p_str = path.to_s
     return if exists?(p_str)
 
@@ -869,6 +891,8 @@ pub class Dir
       unless remove_directory(wide)
         raise "Cannot remove directory: #{p}: #{File.win_error}"
       end
+    {% else %}
+      no_filesystem("Dir.delete")
     {% end %}
   end
 
@@ -889,7 +913,7 @@ pub class Dir
       wide = __iyi_wide_path(c_str(p))
       wide.address != 0_u64 && remove_directory(wide)
     {% else %}
-      false
+      no_filesystem("Dir.delete?")
     {% end %}
   end
 
@@ -961,6 +985,7 @@ pub class Dir
   # Calls the block with each path that matches *patterns*, as `glob`
   # answers them.
   def self.glob(patterns : String | Array(String), &block : String -> Nil) : Nil
+    {% if flag?(:wasm32) %} no_filesystem("Dir.glob") {% end %}
     if patterns.is_a?(String)
       glob_single(patterns, &block)
     else

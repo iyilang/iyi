@@ -101,7 +101,12 @@ case "${1:-}" in
     done
     binaries="$listed"
     release_check
-    touch $binaries
+    # One time for all of them: touched one after another, crystal.res came out newer than crystal.exe, which make builds from it
+    # (run 52491496751, Windows shard 5).
+    # shellcheck disable=SC2086
+    set -- $binaries
+    touch "$1"
+    touch -r "$1" "$@"
     # shellcheck disable=SC2086
     make -q ${SELFHOST_HOSTED_MAKE:-$make_args} release=1 || {
       echo "selfhost_hosted: make would build again after the artifact was put in place:" >&2

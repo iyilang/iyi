@@ -277,8 +277,8 @@ prove_mutation "a long call is cut in the middle of a character" "$SEMANTIC/unsa
   '#{text[0, 45]}...' \
   -- told_the_same letters_cut || status=1
 prove_mutation "a one-character string is shown as a byte" "$SEMANTIC/error_report.iyi" \
-  '.value.chars[0].inspect}? A' \
-  '.value[0].inspect}? A' \
+  '.value.chars[0].inspect' \
+  '.value[0].inspect' \
   -- told_the_same letters_one_char || status=1
 prove_mutation "the nearest type is looked for in lower-case ASCII" "$SEMANTIC/error_report.iyi" \
   'Levenshtein.find(Unicode.downcase(name), near)' \

@@ -28,6 +28,11 @@ programs built with `--release` run slower, since LLVM optimized them before: a
 Brainfuck interpreter, binary trees and reading JSON take 1.3 to 1.6 times as
 long, 26 programs on average 1.05 times. The guide has the seconds.
 
+**Also repaired, faults 0.22.0 has:** on Linux, `Process.run` or
+`Process.spawn` in a task of the pool could hang the program or run its other
+tasks twice, and in a `--release` program with threads a `WeakRef` could answer
+freed memory (see Fixed).
+
 **If you stay on 0.22.0 on Linux x86-64**, build a program whose tasks run on
 more than one core without `--release`: a collection can free an object such a
 task still uses, and the program goes on with a wrong value. 0.23.0 has it
@@ -119,6 +124,17 @@ repaired (see Fixed).
   type, with a `case`.
 - **`exit` in a task whose `defer` waits** lets other tasks run past the end of
   their groups; 0.22.0 has this too.
+- **With `Server.serve(listener, workers: 1)`, a handler or a socket that writes
+  a class variable is refused**, though it runs on one thread and 0.22.0 took
+  it. Use an `Atomic` or a `Mutex`.
+- **A `@[SafeReach]` claim in a module read from its artifact** (`--use-iyimod`)
+  is refused in some forms that a build from source, and 0.22.0, take. Build
+  without artifacts there, or use a `Mutex` or an `Atomic`.
+- **`iyi fix` does not write a `@[SafeReach]` claim into a dependency's file**,
+  nor a package's new spelling of a module (`::IyiWeb::Codec` for `::Codec`),
+  and says the file is clean. Write them by hand.
+- **`iyi check` takes a recursive block whose return type nothing says**, which
+  0.22.0 refuses.
 - **A method that asks a macro for `@type`**, in two forms 0.22.0 gets wrong too.
   Taken from a module by a class, it can tell an object of a class below the
   class between: a method that writes the fields leaves that object's own out.
@@ -565,6 +581,16 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   refused, as on hosted. A block that only writes the keyword
   `self` (`self.helper`) no longer counts as capturing it, so a plain spawn
   it holds runs in parallel as on hosted. Fixture: `shareboundary_cases`.
+
+- **A change that no file the build had read shows is built, in the self-hosted
+  compiler.** `iyi run .` and `iyi build .` after `src/main.iyi` appeared beside
+  a `main.iyi` served the program of `main.iyi`, up to date. The program a macro
+  `run`s was kept by the size and whole second of its files, and not by what its
+  own macros read (`read_file`, `env`) or looked for and did not find: it is
+  kept by their bytes and all of that, and not at all where it was built around
+  a program that did not say what it read. And a directory `replace` names,
+  given a `std/` module that hides the standard one from that package, was not
+  noticed.
 
 - **A class method that asks a macro about its class answers for the class,
   whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
@@ -2345,6 +2371,12 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   Fibers record their spans for pooling, guard checks and stack-window lookup.
   Thread stacks and the 4,785-line library ceiling are unchanged.
 
+- **`std/mail` refuses a line break or a NUL in an address.** `Mail::Address.new`
+  panics on one and `parse` and `parse_list` answer a `MailError`.
+
+- **`run --sandbox` says what it isolates:** the run of the program, not its
+  compile. Do not hand it source you would not build.
+
 - **A release's `NOTICE.md` names what the package ships.** It is headed iyi;
   the list of libraries the compiler written in Crystal links, and what only the
   benches and specs hold, are in the repository's `NOTICE.repository.md`.
@@ -2353,6 +2385,12 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   types is refused where a macro in it asks for `@type` and a class between
   writes it again.** Which of the two ran hung on the calls before, with 0.22.0
   too. Call it on each class by its name, or give the argument one type.
+
+- **`std/file` and `std/dir` refuse by name what `wasm32-unknown-unknown` cannot
+  do.** `File.rename`, `File.chmod`, `File.symlink`, `File.truncate` and
+  `Dir.mkdir` returned as if they had worked, `Dir.cd` too, `File.file?` and
+  `Dir.exists?` answered false and `Dir.glob` an empty array. They panic now, as
+  `File.write` does.
 
 - **Text is copied eight bytes at a time in a build without `--release`.**
   `text + "x"` copied `text` byte by byte, two calls for each. A loop that
@@ -2662,6 +2700,26 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   - the targets x86_64-darwin, x86_64-windows-gnu and aarch64-linux-android;
   - the switches of the compiler's own tests, `--stale-key` and the like, and
     `iyi test --import-index` and `--export-index`.
+
+- **`iyi fix` converts integer operands where a letter past ASCII stands before
+  them, or the file has a byte order mark.** A column counted as a byte cut the
+  operand short, and the program it wrote could build and answer differently
+  (`puts "ı", ab + t` became `puts "ı",  t.to_i64 + t`); the import it adds
+  replaced the first character of a marked file with the mark.
+
+- **A `WeakRef` no longer answers freed memory in a `--release` program with
+  threads.** The target's address was in the reference before the collector
+  listed it, and a collection in between freed a target nothing else held
+  without clearing the reference: `value` then answered another object, or
+  the program died of a memory fault. 0.22.0 did too.
+
+- **Running a program from a task no longer hangs, or runs the program's
+  tasks twice, on Linux.** `Process.run` and `Process.spawn` in a task of
+  the pool: the child, before its `execve`, could be taken for the worker it
+  was copied from. It then waited on a lock nobody held, so the parent
+  waited for ever, or it ran other tasks of the program, or died of `epoll_ctl
+  add failed`. Eight tasks starting 200 children each hung 7 to 10 runs of
+  10. iyi 0.22.0 does it too.
 
 - **On arm64 Linux with 16 KiB or 64 KiB pages a program keeps its
   objects.** That is the Raspberry Pi 5's kernel, Asahi's, and the `64k`
@@ -32608,7 +32666,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,328-line library and nothing else. Every other
+  written against iyi's own 38,335-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

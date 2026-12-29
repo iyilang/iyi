@@ -10,6 +10,15 @@ Crystal, which 0.22.0 was and this release no longer has.
 
 ## Its faults found and repaired before this release
 
+- **`iyi fix` writes an edit only where the error offers one, in the
+  self-hosted compiler.** It read one out of any sentence that said "Did you
+  mean": a misspelled named argument renamed the call (`greet("a", timse: 3)`
+  became `times("a", timse: 3)`), and a `@[Deprecated("Did you mean 'size'?")]`
+  rewrote a program that built. An edit is named where 0.22.0 names one, and is
+  written only where the file holds the name it replaces: `c.coutn += 2` and
+  `c.coutn = 3` are no longer rewritten into something else, as they were with
+  0.22.0 too.
+
 - **An arm64 Linux program whose variables lie more than 4 GiB apart is
   refused (self-hosted compiler).** It was linked with an address cut short,
   and crashed.

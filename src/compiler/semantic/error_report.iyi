@@ -5,7 +5,9 @@ module compiler/semantic/error_report
 
 import std/unicode::{Unicode}
 import compiler/foundation/call_marks::{CallMarks}
-import compiler/foundation/error_text::{ErrorFrame, ErrorTrace, KeptNames}
+import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText, ErrorTrace, KeptNames}
+import compiler/foundation/entry_source::{EntrySource}
+import compiler/foundation/suggestions::{Suggestions}
 import compiler/foundation/location::{Location}
 import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/working_dir::{HostNames}
@@ -54,6 +56,7 @@ class ConstantHints
     first = path.names[0]
     if moved = package_module(first)
       lead = path.global ? "::" : ""
+      hint.offered = {"#{lead}#{first}", "#{lead}#{moved}"}
       return "`#{lead}#{first}` is `#{lead}#{moved}`: a package's modules live under the package's name, so two packages' modules of one name are two modules (SPEC.md III.7). Did you mean '#{lead}#{moved}'?"
     end
     if path.names.size == 1 && (out_of_reach = type_out_of_reach(first))
@@ -69,6 +72,7 @@ class ConstantHints
       return declared
     end
     if similar = similar_path(path, hint.scope)
+      hint.offered = {path.to_s, similar.to_s}
       return "Did you mean '#{similar}'?"
     end
     nil
@@ -314,7 +318,7 @@ pub class ErrorReport
     end
     if site = ErrorSites.of(message)
       frame = ErrorFrame.new(told(message, site.hint), site.location, site.size)
-      frame.edit = site.edit
+      frame.edit = site.edit || ErrorReport.offered(site)
       return called(frame, site.call_frame)
     end
     ErrorFrame.new(message, nil)
@@ -412,6 +416,7 @@ pub class ErrorReport
     end
     if site = ErrorSites.of(message)
       frame = ErrorFrame.new(ConstantHints.told(message, site.hint) || message, site.location, site.size)
+      frame.edit = site.edit || ErrorReport.offered(site)
       # Hosted types the declared variables once every macro call is expanded, and says which it reads them through.
       return ErrorReport.in_expansions(frame) if ErrorSites.reading.is_a?(TypeDeclaration)
       return ErrorReport.in_macro(frame, site, ErrorSites.reading)
@@ -420,6 +425,14 @@ pub class ErrorReport
       return ErrorFrame.new(message, ErrorSites.place(node), ErrorSites.name_size(node))
     end
     ErrorFrame.new(message, nil)
+  end
+
+  # The edit of the name *site*'s sentence offers another for.
+  def self.offered(site : ErrorSite) : ErrorEdit?
+    hint = site.hint
+    return nil if hint.nil?
+    names = hint.offered
+    names ? Suggestions.edit(site.location, names[0], names[1]) : nil
   end
 
   # The refusal that said *message*, where it was first met.
@@ -444,7 +457,7 @@ pub class ErrorReport
     @body = body_around(node, refusal.call_frame)
     if site = ErrorSites.exactly(refusal.reason)
       frame = ErrorFrame.new(told(refusal.reason, site.hint) + late_value(refusal, site.hint), site.location, site.size)
-      frame.edit = site.edit
+      frame.edit = site.edit || ErrorReport.offered(site)
       if (cause = site.hint) && cause.is_a?(NilReasonHint)
         reason = cause.as(NilReasonHint)
         nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), met.is_a?(Call) || ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }
@@ -573,6 +586,8 @@ pub class ErrorReport
     elsif hint.is_a?(VariableTypeHint)
       variable = hint.as(VariableTypeHint)
       near = variable.near ? similar_variable(variable) : nil
+      # A class variable's name has no size to replace (hosted ASTNode#name_size), so hosted offers no edit for one.
+      variable.offered = {variable.name, near} if near && variable.kind == "instance variable"
       return "#{message}#{near ? "\nDid you mean '#{near}'?" : ""}\n\n#{annotation_wanted(variable)}"
     end
     message
@@ -905,15 +920,33 @@ pub class ErrorReport
     StdHints.method(hint.name, bare_name(hint.owner), class_side?(hint.owner), hint.arguments.size)
   end
 
+  # *literal* for the whole of *node*, a literal written on one line.
+  private def offer_literal(hint : OverloadsHint, node : ASTNode, literal : String) : Nil
+    from = node.location
+    to = node.end_location
+    return nil if from.nil? || to.nil? || from.line_number != to.line_number
+    source = EntrySource.read?(from.filename)
+    return nil if source.nil?
+    line = source.split('\n')[from.line_number - 1]?
+    return nil if line.nil?
+    line = line.lchop('\uFEFF') if from.line_number == 1
+    hint.offered = {ErrorText.chars(line, from.column_number, to.column_number - from.column_number + 1), literal}
+    nil
+  end
+
   private def argument_hints(hint : OverloadsHint, actual : Type) : Array(String)
     found = [] of String
     argument = hint.argument
     expected = hint.expected
     sole = expected.size == 1 ? expected[0].full_name : ""
     if argument.is_a?(StringLiteral) && argument.as(StringLiteral).value.size == 1 && sole == "Char"
-      found << "Did you mean #{argument.as(StringLiteral).value.chars[0].inspect}? A one-character string is still a `String`; `#{hint.name}` takes a `Char`, written in single quotes"
+      literal = argument.as(StringLiteral).value.chars[0].inspect
+      offer_literal(hint, argument, literal)
+      found << "Did you mean #{literal}? A one-character string is still a `String`; `#{hint.name}` takes a `Char`, written in single quotes"
     elsif argument.is_a?(CharLiteral) && sole == "String"
-      found << "Did you mean #{argument.as(CharLiteral).value.to_s.inspect}? `#{hint.name}` takes a `String`, written in double quotes; single quotes make a `Char`"
+      literal = argument.as(CharLiteral).value.to_s.inspect
+      offer_literal(hint, argument, literal)
+      found << "Did you mean #{literal}? `#{hint.name}` takes a `String`, written in double quotes; single quotes make a `Char`"
     end
     if hint.call.obj && hint.call.named_args.nil? && prelude_type?(hint.owner)
       if reach = StdHints.method(hint.name, bare_name(hint.owner), class_side?(hint.owner), hint.arguments.size)
@@ -1258,6 +1291,13 @@ pub class ErrorReport
     "#{text}give them an answer with `.or(default)`, tell them apart with `case`, or propagate them from a def that returns them with `!`"
   end
 
+  # *near* for the call's name: a setter is written without its `=`.
+  private def offer_method(hint : UndefinedMethodHint, near : String) : Nil
+    name = hint.name
+    hint.offered = name.ends_with?("=") && near.ends_with?("=") ? {name.rchop("="), near.rchop("=")} : {name, near}
+    nil
+  end
+
   # Hosted raise_undefined_method, below its first line.
   private def undefined_method(hint : UndefinedMethodHint) : String
     call = hint.call
@@ -1312,10 +1352,12 @@ pub class ErrorReport
         text = "#{text}\n'#{near}' is what that library calls it, and `!` cannot end a name in iyi (SPEC.md III.1.7): no call written here can spell it. Reach it through a Crystal-side method whose name this language can write."
       else
         text = "#{text}\nDid you mean '#{near}'?"
+        offer_method(hint, near) unless receiver.nil? && CallMarks.after_division(call.location)
       end
     end
     library = similar.nil? ? (changing || participle(name, owner)) : nil
     if library
+      offer_method(hint, library)
       text = "#{text}\n'#{library}' is what this library calls it: `!` cannot end a name here, so the copy takes the participle and the one that changes the receiver says so (SPEC.md III.1.7a)"
     end
     if receiver.nil? && (hidden = out_of_reach(name))

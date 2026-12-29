@@ -292,7 +292,8 @@ pub class SpawnNotes < Visitor
     return nil if at.nil? || at.macro_expansion
     text = File.read?(at.filename)
     return nil unless text.is_a?(String)
-    line = text.split('\n')[at.line_number - 1]?
+    # A byte order mark is no column of line 1.
+    line = text.lchop('\uFEFF').split('\n')[at.line_number - 1]?
     return nil if line.nil?
     stripped = line.lstrip
     return nil if stripped.empty?

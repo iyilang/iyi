@@ -21,6 +21,9 @@ end
 # What is said below a sentence, worked out only when the compile ends with the error (compiler/semantic/error_report):
 # the names near the one written, the module that has it, the overloads.
 pub abstract class ErrorHint
+  # The name the sentence is about, as the source writes it, and what the edit puts there; set as the sentence is worked
+  # out, where the hosted compiler passes `suggestion:`.
+  property offered : Tuple(String, String)? = nil
 end
 
 # What stopped a macro: *evaluated* is the node of its text being evaluated. The sentence stands at the node of the program

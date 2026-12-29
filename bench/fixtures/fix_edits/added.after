@@ -1,0 +1,7 @@
+class Counter
+  property count : Int32 = 0
+end
+
+c = Counter.new
+c.coutn += 2
+puts "ğ😀", c.count

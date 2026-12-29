@@ -31,7 +31,9 @@ class Iyi::Command
           Compile <file> for wasm32-wasi and run it under wasmtime with
           nothing preopened: no filesystem, no network, no environment.
           The program computes and prints; everything else is refused by
-          the runtime, by name.
+          the runtime, by name. This holds for the run alone: compiling
+          <file> is not sandboxed and reaches what `iyi build` reaches,
+          so do not hand it source you would not build.
 
           Needs a wasi-sdk clang (IYI_WASI_CC, $WASI_SDK/bin/clang,
           /opt/wasi-sdk/bin/clang or ~/.local/opt/wasi-sdk/bin/clang)

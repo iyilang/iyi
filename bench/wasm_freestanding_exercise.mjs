@@ -65,6 +65,10 @@ export default async function run({ load, log }) {
     ["file_open", "File is not available on wasm32-unknown-unknown"],
     ["file_exists", "File.exists? is not available on wasm32-unknown-unknown"],
     ["file_delete", "File.delete is not available on wasm32-unknown-unknown"],
+    ["file_rename", "File.rename is not available on wasm32-unknown-unknown"],
+    ["file_kind", "File.file? is not available on wasm32-unknown-unknown"],
+    ["dir_mkdir", "Dir.mkdir is not available on wasm32-unknown-unknown"],
+    ["dir_glob", "Dir.glob is not available on wasm32-unknown-unknown"],
   ]) {
     const diagnostics = [];
     const app = await instantiate(await load(`${name}.wasm`), {
@@ -73,7 +77,7 @@ export default async function run({ load, log }) {
     assert(await app.start() !== 0, `${name} unexpectedly succeeded`);
     assert(decoder.decode(joined(diagnostics)).includes(sentence), `${name} refusal did not name the target`);
   }
-  log("filesystem: read, write, open, exists and delete refused by name");
+  log("filesystem: read, write, open, exists, delete, rename, file?, mkdir and glob refused by name");
 
   const output = [];
   const errors = [];

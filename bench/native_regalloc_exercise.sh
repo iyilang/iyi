@@ -201,8 +201,8 @@ else
   fi
 fi
 
-# A fixture without a main is not run: its checks read the machine code it becomes.
-has_main() { grep -q '^define .*@main(' "$1"; }
+# A fixture with neither a main nor a twin is not run: its checks read the machine code it becomes.
+only_read() { [ ! -f "${1%.ir}.iyi" ] && ! grep -q '^define .*@main(' "$1"; }
 
 echo "== 3b. compare macOS arm64 execution with hosted twins"
 executed=0
@@ -219,7 +219,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       [ -f "$ir" ] || continue
       base=$(basename "$ir" .ir)
       key=$(fixture_key "$ir")
-      if ! has_main "$ir"; then
+      if only_read "$ir"; then
         mainless=$((mainless + 1))
         echo "not run: $key has no main"
         continue
@@ -709,7 +709,7 @@ check_linear_outputs() {
   for dir in "$FIX_CG" "$FIX_RA"; do
     for ir in "$dir"/*.ir; do
       [ -f "$ir" ] || continue
-      has_main "$ir" || continue
+      only_read "$ir" && continue
       seen=$((seen + 1))
       check_fixture_output "$drv" "$ir"
       result=$?

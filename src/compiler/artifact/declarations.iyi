@@ -5,7 +5,7 @@ module compiler/artifact/declarations
 
 import compiler/artifact/iyimod::{Artifact, ClassVarDecl, IyiMod, Signature, SourcePosition, TypeDecl}
 import compiler/foundation/location::{Location, LocMark}
-import compiler/syntax/ast::{Annotation, ASTNode, Call, ClassDef, Def, ExceptionHandler, Expressions, ImplDef, Include, ModuleDef, Nop, ProcLiteral, VisibilityModifier}
+import compiler/syntax/ast::{Annotation, ASTNode, Call, ClassDef, Def, ExceptionHandler, Expressions, ImplDef, Include, ModuleDef, Nop, ProcLiteral, Var, VisibilityModifier}
 import compiler/syntax/visitor::{Visitor}
 import std/text
 
@@ -249,6 +249,29 @@ pub class Declarations
       offset += raw.bytesize
     end
     @marks << LocMark.pop(@io.bytesize) if index > 0
+  end
+end
+
+# The last number each temporary's prefix has in the bodies that travel (Loader#travelled_temps). Their text was written
+# with the temporaries the producing build made, a `defer`'s flag `__temp_6` among them, and a temporary of the reading
+# build with that name would be the same local: an array literal beside the `defer` took the flag for its array.
+pub class TravelledTemps < Visitor
+  def initialize(@last : Hash(String, Int32))
+  end
+
+  def visit(node : Var) : Bool
+    name = node.name
+    return true unless name.starts_with?("__temp_")
+    cut = name.rindex('_').as(Int32) + 1
+    if number = name[cut, name.size - cut].to_i?
+      prefix = name[0, cut]
+      @last[prefix] = number if number > (@last[prefix]? || 0)
+    end
+    true
+  end
+
+  def visit(node : ASTNode) : Bool
+    true
   end
 end
 

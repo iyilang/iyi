@@ -1,0 +1,5 @@
+module app/numbered
+
+import app/numberer
+
+App::Numberer.all

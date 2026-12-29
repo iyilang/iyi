@@ -1,0 +1,13 @@
+# A `defer`'s flag travels in the body's text under a temporary's name. The build that reads it numbers the array
+# literal's temporaries of the same def: one of them took the flag's name, and the program was refused.
+module app/numbers
+
+pub def first : Nil
+  books = [1]
+  defer puts books
+end
+
+pub def second : Nil
+  books = [2]
+  defer puts books
+end

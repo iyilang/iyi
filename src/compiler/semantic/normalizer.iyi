@@ -92,6 +92,11 @@ pub class NormalizerProgram
     @temp_vars.clear
   end
 
+  # Numbers *prefix*'s temporaries past *last*, which a body read from an artifact names.
+  def reserve_temp_vars(prefix : String, last : Int32) : Nil
+    @temp_vars[prefix] = last if last > (@temp_vars[prefix]? || 0)
+  end
+
   def new_temp_var_name(prefix : String = "__temp_") : String
     id = @temp_vars[prefix]? || 0
     id = id + 1

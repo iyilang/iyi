@@ -1,0 +1,8 @@
+module app/numberer
+
+import app/numbers
+
+pub def all : Nil
+  App::Numbers.second
+  App::Numbers.first
+end

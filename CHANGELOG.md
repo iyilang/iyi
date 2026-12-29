@@ -98,6 +98,10 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **A method with an array literal beside a `defer` builds over its module's
+  artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
+  the name the `defer`'s flag carried in the artifact, and refused the program
+  ("variable '__temp_6' is captured").
 - **An object is no longer freed while a task on another core still uses it.** A
   program built with `--release` on Linux x86-64 whose tasks run on more than one
   core could read a wrong value, without any message, or crash: a collection did
@@ -135,9 +139,6 @@ repaired (see Fixed).
   and says the file is clean. Write them by hand.
 - **`iyi check` takes a recursive block whose return type nothing says**, which
   0.22.0 refuses.
-- **Over a module's artifact, a method with an array literal beside a `defer`**
-  can be refused ("variable '__temp_6' is captured"), where 0.22.0 builds it.
-  Build without `--use-iyimod`.
 - **A method that asks a macro for `@type`**, in two forms 0.22.0 gets wrong too.
   Taken from a module by a class, it can tell an object of a class below the
   class between: a method that writes the fields leaves that object's own out.

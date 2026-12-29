@@ -9,7 +9,7 @@
 @[Unsafe("reads source files through the C library's file calls declared in its lib, which the compiler does not check")]
 module compiler/loader
 
-import compiler/artifact/declarations::{Declarations, DeferMarker, HeaderMarker}
+import compiler/artifact/declarations::{Declarations, DeferMarker, HeaderMarker, TravelledTemps}
 import compiler/artifact/iyimod::{Artifact}
 import compiler/artifact/shelf::{ArtifactShelf}
 import compiler/command/build_inputs::{BuildInputs}
@@ -628,6 +628,9 @@ pub class Loader
   property shelf : ArtifactShelf? = nil
   # The artifact each module was read from in place of its source, by loaded name.
   getter artifacts : Hash(String, Artifact) = Hash(String, Artifact).new
+  # The last `__temp_N` of each prefix the bodies read from artifacts name: the builds that wrote them numbered those, and
+  # this one numbers its own past them (Compiler.typed_declare).
+  getter travelled_temps : Hash(String, Int32) = Hash(String, Int32).new
   # The imports being loaded, outermost first, by the path each resolved to: a refusal that is no one node's is told under
   # each of them (hosted `while importing "x"`, SemanticVisitor#import_file).
   property import_trail : Array(String)
@@ -1544,6 +1547,7 @@ pub class Loader
     ast = parser.parse
     ast.accept(HeaderMarker.new)
     ast.accept(DeferMarker.new) unless artifact.crystal_library
+    ast.accept(TravelledTemps.new(@travelled_temps))
     {source, ast}
   end
 

@@ -223,9 +223,11 @@ echo 'POST replayed after VERSION_FALLBACK final head: rejected as expected'
 
 # The HTTPClient's resolver and timeout_ms each stop reaching HTTP/3.
 client_option_control() {
-  local name="$1" old="$2" new="$3" expect="$4"
+  local name="$1" old="$2" new="$3" expect="$4" module="${5:-alt_svc_client}"
+  rm -rf "$WORK/option"
+  mkdir -p "$WORK/option/std"
   echo "== negative control: $name"
-  if ! python3 - "$REPO/src/std/alt_svc_client.iyi" "$WORK/broken/std/alt_svc_client.iyi" "$old" "$new" <<'PY'
+  if ! python3 - "$REPO/src/std/$module.iyi" "$WORK/option/std/$module.iyi" "$old" "$new" <<'PY'
 import sys
 from pathlib import Path
 source = Path(sys.argv[1]).read_text()
@@ -238,7 +240,7 @@ PY
     echo "$name: could not create the broken copy"
     exit 1
   fi
-  if ! IYI_PATH="$WORK/broken${PSEP}$IYI_PATH" run_deadline 180 "$name build" "$IYI" build -o "$WORK/option-broken" "$REPO/bench/std_alt_svc_client_exercise.iyi" >"$WORK/option-broken.build.log" 2>&1; then
+  if ! IYI_PATH="$WORK/option${PSEP}$IYI_PATH" run_deadline 180 "$name build" "$IYI" build -o "$WORK/option-broken" "$REPO/bench/std_alt_svc_client_exercise.iyi" >"$WORK/option-broken.build.log" 2>&1; then
     echo "$name: broken copy did not compile"
     tail -50 "$WORK/option-broken.build.log"
     exit 1
@@ -261,6 +263,10 @@ client_option_control 'the timeout not passed to HTTP/3' 'settings.pause_timeout
 ' "a late response head: the client's timeout_ms did not end it"
 client_option_control 'the handshake not bounded by the timeout' '      quic.handshake_timeout_ms = limit if limit < quic.handshake_timeout_ms
 ' '' 'a silent handshake took'
+client_option_control 'the upload not bounded' '      opened.write_timeout_ms = limit
+' '' "an upload the server does not read: the client's timeout_ms did not end it" http3
+client_option_control 'the response body not bounded' '&& @request_sent && @reading && @failure.nil?' '&& @request_sent && @reading && @failure.nil? && !@message.final_seen?' "a body that stops: the client's timeout_ms did not end it" http3
+client_option_control 'the stream opening not bounded' 'open_stream(true, limit > 0 ? limit : nil)' 'open_stream(true, nil)' "a server that allows no request stream: the client's timeout_ms did not end it" http3
 
 if [ "$HAS_AIOQUIC" = 1 ]; then
   cat >"$WORK/check-peer.py" <<'PY'

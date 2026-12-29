@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **`std/mail` refuses a line break or a NUL in an address.** `Mail::Address.new`
+  panics on one and `parse` and `parse_list` answer a `MailError`.
+- **`run --sandbox` says what it isolates:** the run of the program, not its
+  compile. Do not hand it source you would not build.
 - **A release's `NOTICE.md` names what the package ships.** It is headed iyi;
   the list of libraries the compiler written in Crystal links, and what only the
   benches and specs hold, are in the repository's `NOTICE.repository.md`.

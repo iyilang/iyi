@@ -597,7 +597,9 @@ pub class CommandDriver
     Compile <file> for wasm32-wasi and run it under wasmtime with
     nothing preopened: no filesystem, no network, no environment.
     The program computes and prints; everything else is refused by
-    the runtime, by name.
+    the runtime, by name. This holds for the run alone: compiling
+    <file> is not sandboxed and reaches what `iyi build` reaches,
+    so do not hand it source you would not build.
 
     Needs wasmtime (IYI_WASMTIME or on PATH), and nothing else to
     build with. Only a program with C of its own needs a wasi-sdk

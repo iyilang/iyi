@@ -384,6 +384,10 @@ assert_true !Mail::Address.new("j@x.test", "Jörg").utf8?, "a UTF-8 name alone d
   assert_true got.is_a?(MailError), "#{bad.inspect} is refused, not #{addrs(got)}"
 end
 assert_str "error: mail: an angle address is not closed with > in \"<a@b\"", addrs(Mail::Address.parse_list("<a@b")), "the refusal names why"
+["user@[a\r\nX: y]", "\"a\\\r\\\nb\"@x.test", "a@[x\u0000y]"].each do |bad|
+  got = Mail::Address.parse_list(bad)
+  assert_true got.is_a?(MailError), "a line break or a NUL in an address is refused: #{bad.inspect} gave #{addrs(got)}"
+end
 assert_str "Jörg Müller <j@x.test>", Mail::Address.new("j@x.test", "Jörg Müller").to_s, "to_s shows the name"
 assert_str "\"Doe, John\" <j@x.test>", Mail::Address.new("j@x.test", "Doe, John").to_s, "to_s quotes a name with specials"
 puts "  appendix A's mailboxes, groups, comments and obsolete forms, quoting, UTF-8"

@@ -1931,6 +1931,18 @@ require "./file"
     def self.bytes : UInt64
       IyiAtomic.load(pointerof(@@bytes), :sequentially_consistent, false)
     end
+
+    # The totals as the program ends, in the file IYI_ALLOC_REPORT names
+    # (`iyi perf` reads it). The last write wins.
+    def self.finish : Nil
+      count = self.count
+      bytes = self.bytes
+      path = Program.env("IYI_ALLOC_REPORT")
+      return unless path.is_a?(String)
+      File.open(path, "w") do |io|
+        io.write(count.to_s + " " + bytes.to_s + "\n")
+      end
+    end
   end
 {% end %}
 {% if flag?(:gc_boehm) %}
@@ -12764,6 +12776,7 @@ end
   def __iyi_flush_std : Nil
     STDOUT.flush
     STDERR.flush
+    {% if flag?(:iyi_count_allocs) %} IyiAllocations.finish {% end %}
   end
 {% end %}
 

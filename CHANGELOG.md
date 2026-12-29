@@ -1639,7 +1639,11 @@
 - **A QUIC endpoint over UDP.** `std/quic_endpoint` adds `QuicServer` and
   `QuicClient`, which carry `std/quic_core` connections over UDP sockets and
   hand out `QuicConnection` and `QuicStream`. The client follows a Retry,
-  and the server answers an unknown version with Version Negotiation.
+  and the server answers an unknown version with Version Negotiation. A
+  server holds nothing for an Initial that does not authenticate, and past
+  `retry_threshold` unvalidated connections answers a new client with a
+  Retry. Out-of-order data and unacknowledged connection ID retirements are
+  bounded.
   `QuicConnection#drain` waits for written stream data to be acknowledged,
   and a stream's buffers are released once both directions have finished.
   0-RTT, migration, issuing new connection IDs, stateless resets, path-MTU

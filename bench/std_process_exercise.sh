@@ -235,6 +235,83 @@ else
 fi
 
 echo
+echo "== children started from the pool's tasks"
+# A child started while the monitor wants the worker back: the word it
+# raised goes into the clone's child with everything else, and a check at
+# a loop between the clone and the `execve` entered the scheduler there.
+# The child spun on a lock no thread of its own held, and the parent
+# waited for ever, or the program's tasks ran a second time. Eight tasks
+# of the pool, 500 children each: without the line that keeps the check
+# out, 10 runs of 10 did not end. Linux alone clones.
+cat >"$WORK/forked.iyi" <<'IYI'
+module forked
+
+import std/process::{Process, ProcessResult}
+
+def started(k : Int32) : Int32
+  answered = 0
+  500.times do
+    result = Process.run("true")
+    answered += 1 if result.is_a?(ProcessResult)
+  end
+  answered
+end
+
+total = 0
+finished = Channel(Int32).new(8)
+group do |g|
+  8.times do |k|
+    g.spawn(unit: :new) do
+      finished.send(started(k))
+      0
+    end
+  end
+  8.times do
+    count = finished.receive
+    total += count if count.is_a?(Int32)
+  end
+end
+puts "#{total} of 4000 children answered"
+IYI
+
+# capped <seconds> <program>: an end, and, where the machine can give one, a
+# cgroup of at most 200 tasks: the broken copy below forks without one. The
+# program's children are in `timeout`'s process group and die with it.
+capped() {
+  local seconds="$1" program="$2" unit="iyi-process-gate-$$-$RANDOM" code
+  if systemd-run --user --scope --quiet true >/dev/null 2>&1; then
+    systemd-run --user --scope --quiet --collect --unit="$unit" -p TasksMax=200 -p MemoryMax=2G \
+      -p MemorySwapMax=0 -p CPUQuota=600% timeout -s KILL "$seconds" "$program"
+    code=$?
+    systemctl --user kill -s KILL "$unit.scope" >/dev/null 2>&1
+    return "$code"
+  fi
+  timeout -s KILL "$seconds" "$program"
+}
+
+# forked <name> <search path>: the program above, built against that std.
+forked() {
+  if ! IYI_PATH="$2" "$IYI" build -o "$WORK/$1" "$WORK/forked.iyi" >"$WORK/$1.log" 2>&1; then
+    echo "  the program of the pool's children did not build ($1)"
+    tail -5 "$WORK/$1.log" | sed 's/^/    /'
+    status=1
+    return 1
+  fi
+}
+
+if [ "$PLATFORM" = linux ] && forked forked "$IYI_PATH"; then
+  capped 120 "$WORK/forked" >"$WORK/forked.out" 2>&1
+  code=$?
+  if [ "$code" -ne 0 ] || ! grep -q "4000 of 4000 children answered" "$WORK/forked.out"; then
+    echo "  children started from the pool's tasks: exit $code"
+    tail -5 "$WORK/forked.out" | sed 's/^/    /'
+    status=1
+  else
+    echo "  $(cat "$WORK/forked.out")"
+  fi
+fi
+
+echo
 echo
 echo "== proving the checks can fail when the module is broken"
 # patched <name> <old> <new> [<old> <new>...]: a copy of std with the pairs
@@ -464,6 +541,23 @@ else
   }
   case "$PLATFORM" in
     linux)
+      # The program of the pool's children, not the exercise, against a
+      # copy of std whose child checks at its loops.
+      if patched checked "      @[NoPreempt]
+      def self.become(" "      def self.become(" &&
+         forked checked "$WORK/checked-std${PSEP}$IYI_PATH"; then
+        capped 45 "$WORK/checked" >"$WORK/checked.out" 2>&1
+        code=$?
+        if [ "$code" -eq 0 ] && grep -q "4000 of 4000 children answered" "$WORK/checked.out"; then
+          echo "  4000 children all answered with a preemption check left in the child"
+          status=1
+        else
+          echo "  a preemption check in the child: exit $code, and not every child answered"
+        fi
+      else
+        echo "  the patch for checked did not apply"
+        status=1
+      fi
       sigpipe unmasked "SIGPIPE left alone" \
         "        __iyi_conc_syscall6(SYS_RT_SIGPROCMASK, 0_i64, masks.address.to_i64, (masks + 1).address.to_i64, 8_i64, 0_i64, 0_i64)
 " ""

@@ -2344,7 +2344,14 @@ class ProcessChild
       # The child, between the clone and the program. System calls on what
       # the parent already made, and nothing else; every way out is the
       # program or `exit_group`.
+      #
+      # No preemption check at its loops: the clone copies a word the
+      # monitor had raised, and the check then entered the scheduler in the
+      # child, whose other threads are not there. The child spun on a lock
+      # none of them would give back, and its parent waited for ever, or it
+      # ran the program's tasks a second time.
       @[Effect(:process)]
+      @[NoPreempt]
       def self.become(theirs : Pointer(Int32), directory : Pointer(UInt8), target : Pointer(UInt8),
                       argv : Pointer(Pointer(UInt8)), envp : Pointer(Pointer(UInt8)), empty_mask : Pointer(UInt64),
                       report : Int32, said : Pointer(Int32), actions : Pointer(UInt64)) : Nil

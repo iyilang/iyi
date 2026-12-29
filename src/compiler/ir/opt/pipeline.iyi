@@ -191,7 +191,7 @@ pub def run_apart(mod : Module, fn : Function, passes : Array(PassId)) : Nil
     next if fn.settled & (1_u64 << id.value) != 0_u64
     changed = case id
               when PassId::CfgSimplify then run_cfg_simplify(mod, fn)
-              when PassId::Mem2Reg     then run_mem2reg(mod, fn)
+              when PassId::Mem2Reg     then run_mem2reg(mod, fn, false)
               when PassId::Simplify    then run_simplify(mod, fn)
               when PassId::Dce         then run_dce(mod, fn)
               else
@@ -206,7 +206,7 @@ pub def run_function_pass(mod : Module, fn : Function, id : PassId) : Bool
   return false if fn.declaration?
   case id
   when PassId::CfgSimplify then run_cfg_simplify(mod, fn)
-  when PassId::Mem2Reg     then run_mem2reg(mod, fn)
+  when PassId::Mem2Reg     then run_mem2reg(mod, fn, false)
   when PassId::Simplify    then run_simplify(mod, fn)
   when PassId::Dce         then run_dce(mod, fn)
   when PassId::Sroa

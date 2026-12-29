@@ -866,7 +866,7 @@ typed_again() {
 # to both classes, then for the local.
 typed_again_port() {
   typed_again once "4|3|Square|4|" &&
-    typed_again inside "true|4|TEXT|true|often|" &&
+    typed_again inside "true|4|TEXT|" && typed_again inside_module "true|often|" &&
     typed_again twice "34|Shape 3|Square 4|" "\`local\`, a local whose address is taken" &&
     typed_again refused "3|" "\`shape\`, a local whose address is taken" "\`shape\`, a local whose address is taken"
 }

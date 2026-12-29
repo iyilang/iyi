@@ -1,6 +1,5 @@
-# A closure that writes a variable of the block it stands in, a block that is kept itself, and one that writes a variable of a
-# module's body, as the code of a file with a `module` line is: the reads after it are of all that is assigned, and the program
-# is typed once. The shipped compiler types it once too.
+# A closure that writes a variable of the block it stands in, a block that is kept itself: the reads after it are of all that
+# is assigned, and the program is typed once. The shipped compiler types it once too.
 class Bell
   @kept : (Int32 -> Nil)? = nil
 
@@ -35,13 +34,4 @@ example do
   last = "text"
   example { puts last.upcase }
   nil
-end
-
-module Tower
-  heard = nil
-  bell = Bell.new
-  bell.ring { |count| heard = count > 1 ? "often" : count; nil }
-  puts typeof(heard) == Union(Int32, String, Nil)
-  bell.rung(7)
-  puts heard
 end

@@ -18,3 +18,13 @@ texts "hello, world\nagain:x"
 puts {{ "42".to_i + 1 }}, {{ "0x".size }}, {{ "ff".to_i(16) }}, {{ "2.5".to_f }}, {{ 'a'.ord }}, {{ :sym.id.stringify }}
 puts {{ "a".id == "a" }}, {{ "a".id == 'a' }}, {{ ["a"].includes?("a".id) }}, {{ :a == "a" }}, {{ :a.id == :a }}
 puts {{ "x-y".gsub(/-/, "_").id.stringify }}, {{ "fooBar baz".split.map(&.capitalize).join("") }}
+
+# A byte that begins no character stays itself where hosted copies the text, and is U+FFFD where it decodes it.
+macro broken(s)
+  show({{ s.upcase }}, {{ s.downcase }}, {{ s.capitalize }}, {{ s.titleize }}, {{ s.split }}, {{ s.identify }})
+  show({{ s.tr("a", "z") }}, {{ s.tr("a", "é") }}, {{ s.tr("aB", "z") }}, {{ s[1..] }}, {{ s[0..0] }}, {{ s.underscore }})
+end
+
+broken "\xffaB: c\x80"
+broken "\xffé aB"
+puts {{ "5000000000".to_i }}, typeof({{ "-5000000000".to_i }}), typeof({{ "50".to_i }})

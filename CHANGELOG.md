@@ -13,6 +13,10 @@
   types is refused where a macro in it asks for `@type` and a class between
   writes it again.** Which of the two ran hung on the calls before, with 0.22.0
   too. Call it on each class by its name, or give the argument one type.
+- **A macro keeps the bytes of a string that are no UTF-8, in the self-hosted
+  compiler.** `{{ "\xffa".upcase }}` wrote U+FFFD for the first byte, and
+  `downcase`, `capitalize`, `titleize`, `split`, `identify`, `tr` of one letter
+  and `[1..3]` did too. `{{ "5000000000".to_i }}` was refused: it is an `Int64`.
 - **A generic class that keeps its block may be made with its argument written
   and without, in the self-hosted compiler.** `Lazy.new { 1 }` beside
   `Lazy(Int32).new { 2 }`, `def initialize(&@made : -> T)`, was refused: "a fault
@@ -72,7 +76,9 @@
   that `outer` calls was wrong about was lost: `iyi check` said nothing, and
   `iyi build` ended in "a fault of its own" or built the program. A block that
   gave a method the wrong type ran: `names.any? { |name| nil }`. So did a wrong
-  constant, and a wrong first value in a generic class.
+  constant, and a wrong first value in a generic class. A `case .. in` that
+  misses a member was lost too, called behind such a local: the program died,
+  without a word, when the member came.
 - **A constant that only a method nobody calls names is left out when its module
   comes from an artifact, in the self-hosted compiler.** With `--use-iyimod`,
   `LOG = open_log("app.log")` opened the file as the program started; from source

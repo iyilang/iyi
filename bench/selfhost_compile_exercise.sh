@@ -11675,6 +11675,16 @@ mutate_compiler_source "a macro's match leaves out the named groups" \
   '      if name = names[group]?' \
   '      if false && (name = names[group]?)' \
   -- check_port_fn macro_strings_port
+mutate_compiler_source "a macro's upcase decodes a byte that begins no character" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '      return StringLiteral.new(cased_bytes(text, true, true, false)) if text.size == text.bytesize' \
+  '      # decoded' \
+  -- check_port_fn macro_strings_port
+mutate_compiler_source "a piece of a macro's string is cut by characters that all have a byte of their own" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '      width = char.bytesize' \
+  '      width = 1' \
+  -- check_port_fn macro_strings_port
 mutate_compiler_source "a macro string's to_i is in base ten whatever it is given" \
   "$REPO/src/compiler/macros/strings.iyi" \
   '    value = text.strip.to_i64?(radix)' \

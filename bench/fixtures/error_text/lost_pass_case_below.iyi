@@ -1,0 +1,20 @@
+enum Level
+  Low
+  High
+end
+
+def word(level : Level) : String
+  case level
+  in .low? then "low"
+  end
+end
+
+# What `word` misses is told where a call reaches `line`.
+def line(level : Level) : String
+  "level: #{word(level)}"
+end
+
+x : Int32 | String = 1
+y = x
+x = "s"
+puts line(Level::Low), y

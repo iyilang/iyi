@@ -10,8 +10,8 @@
 #    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: they lack the frames of a
 #    `getter` with a missing type or have one more, of the call whose block parameter names a private type or whose block
 #    assigns a value of the wrong type (private_block_output, ivar_loop_mismatch), the calls around a cast that is judged
-#    once the program is typed or lowered (cast_in_closure, cast_in_block), or name the `allocate` around the value of a
-#    generic class's variable otherwise (lost_pass_field), or lack the call that is wrong below a method that calls itself
+#    once the program is typed or lowered (cast_in_closure, cast_in_block), or name the calls that lead to the value
+#    of a generic class's variable, which hosted leaves out (lost_pass_field), or lack the call that is wrong below a method that calls itself
 #    (lost_pass_once). One that became equal fails the gate until it
 #    leaves the list.
 #    bench/fixtures/error_text_own holds the programs whose rule the port says in other words than hosted, each with its text.

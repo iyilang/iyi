@@ -79,6 +79,8 @@
 # Initial keys. Once `settings.retry_threshold` connections have not had their
 # client's address validated, it answers a further Initial with a Retry packet
 # (RFC 9000 section 8.1.2) and accepts the client when the token comes back.
+# A Retry token that does not verify is answered by closing with INVALID_TOKEN,
+# since that client will not accept a second Retry.
 #
 # Not here: HTTP/3 framing, explicit key-update controls, arbitrary DNS
 # resolution (numeric IPv4, numeric IPv6, and `localhost` only), or
@@ -88,7 +90,7 @@ module std/quic_endpoint
 
 pub import std/quic_core
 import std/aead::{AeadError, AesGcm}
-import std/quic::{QuicError}
+import std/quic::{Frame, PacketKeys, QuicError}
 import std/quic_core::{QuicBell, QuicCloseInfo, QuicCore, QuicSettings, QuicState, QuicStats}
 import std/quic_packet::{PacketHeader, PacketType}
 import std/quic_recovery::{Space}
@@ -192,6 +194,12 @@ end
 class QuicRetryTokens
   LIFETIME_NS = 10000000000_i64
 
+  # A Retry token starts with these bytes, "iyiR", which tells it from a token
+  # of another kind (section 8.1.1). This server sends no NEW_TOKEN.
+  def self.retry?(token : Array(UInt8)) : Bool
+    token.size >= 4 && token[0] == 0x69_u8 && token[1] == 0x79_u8 && token[2] == 0x69_u8 && token[3] == 0x52_u8
+  end
+
   def initialize
     @aead = AesGcm.new(Random::Secure.random_bytes(16))
   end
@@ -201,8 +209,10 @@ class QuicRetryTokens
     expires = (now + LIFETIME_NS).to_u64
     8.times { |i| plain << ((expires >> (56 - 8 * i)) & 255_u64).to_u8 }
     original.each { |byte| plain << byte }
-    token = Random::Secure.random_bytes(12)
-    sealed = @aead.seal(token, plain, bound(host, port, retry_id))
+    nonce = Random::Secure.random_bytes(12)
+    sealed = @aead.seal(nonce, plain, bound(host, port, retry_id))
+    token = [0x69_u8, 0x79_u8, 0x69_u8, 0x52_u8]
+    nonce.each { |byte| token << byte }
     sealed.bytesize.times { |i| token << sealed.byte_at(i) }
     token
   end
@@ -210,9 +220,9 @@ class QuicRetryTokens
   # The original destination connection ID in *token*, or nil when this server
   # did not seal it for this address and connection ID, or it has expired.
   def original(token : Array(UInt8), host : String, port : Int32, retry_id : Array(UInt8), now : Int64) : Array(UInt8)?
-    return nil if token.size < 12
-    nonce = Array(UInt8).new(12) { |i| token[i] }
-    sealed = Array(UInt8).new(token.size - 12) { |i| token[12 + i] }
+    return nil if token.size < 16 || !QuicRetryTokens.retry?(token)
+    nonce = Array(UInt8).new(12) { |i| token[4 + i] }
+    sealed = Array(UInt8).new(token.size - 16) { |i| token[16 + i] }
     plain = @aead.open(nonce, sealed, bound(host, port, retry_id))
     return nil if plain.is_a?(AeadError) || plain.bytesize < 8
     expires = 0_u64
@@ -262,6 +272,20 @@ class QuicNetwork
     retry_id = Random::Secure.random_bytes(QuicCore::CID_LENGTH)
     token = tokens.issue(host, port, retry_id, header.dcid, QuicNetwork.now)
     packet = PacketHeader.retry_packet(header.scid, retry_id, token, header.dcid)
+    return if packet.is_a?(QuicError)
+    @socket.send_to?(Bytes.new(packet.to_unsafe, packet.size), host, port)
+  end
+
+  # Closes, with a server Initial and nothing kept, the connection a client
+  # tried to open with the Initial *header* (RFC 9000 section 8.1.2).
+  def refuse(header : PacketHeader, code : UInt64, host : String, port : Int32) : Nil
+    keys = PacketKeys.initial(header.dcid, false)
+    return if keys.is_a?(QuicError)
+    payload = Frame.new(0x1c_u64, [code, 0_u64], [] of UInt8).encode
+    return if payload.is_a?(QuicError)
+    head = PacketHeader.long_header(PacketType::Initial, header.scid, header.dcid, [] of UInt8, [0_u8], payload.size)
+    return if head.is_a?(QuicError)
+    packet = keys.seal(head, payload, head.size - 1, 0_u64)
     return if packet.is_a?(QuicError)
     @socket.send_to?(Bytes.new(packet.to_unsafe, packet.size), host, port)
   end
@@ -1012,7 +1036,15 @@ pub class QuicServer
             next if @stopping || (connections && accepted >= connections) || active.size >= @settings.max_connections
             next unless header.type == PacketType::Initial && bytes.size >= 1200 && header.dcid.size >= 8
             next unless QuicCore.authentic_initial?(bytes, header)
-            retried_from = header.token.empty? ? nil : @tokens.original(header.token, datagram.host, datagram.port, header.dcid, QuicNetwork.now)
+            retried_from = nil.as(Array(UInt8)?)
+            if QuicRetryTokens.retry?(header.token)
+              retried_from = @tokens.original(header.token, datagram.host, datagram.port, header.dcid, QuicNetwork.now)
+              if retried_from.nil?
+                @network.refuse(header, QuicError::INVALID_TOKEN, datagram.host, datagram.port)
+                next
+              end
+            end
+            # A token of any other kind validates nothing (section 8.1.3).
             if retried_from.nil? && retry_due?(active)
               @network.retry(header, datagram.host, datagram.port, @tokens)
               next

@@ -2,7 +2,7 @@
 module bench/std_quic_endpoint_exercise
 
 import std/gc::{GC}
-import std/quic::{PacketKeys, QuicError}
+import std/quic::{Frame, PacketKeys, QuicError}
 import std/quic_core::{QuicBell, QuicCore}
 import std/random::{Random}
 import std/quic_endpoint::{QuicClient, QuicCloseInfo, QuicConnection, QuicServer, QuicSettings, QuicStream}
@@ -1493,8 +1493,9 @@ def initial_flood(directory : String, authentic : Bool) : Nil
 end
 
 # A Retry token is bound to the address it was sent to: the same Initial from
-# another port is answered with another Retry, and from its own with the
-# server's Initial.
+# another port closes with INVALID_TOKEN, as does a Retry token that does not
+# verify, and from its own port it gets the server's Initial. A token of
+# another kind counts for nothing: under load it gets a Retry.
 def retry_token_binding(directory : String) : Nil
   client_tls = TlsConfig.new
   client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -1532,9 +1533,19 @@ def retry_token_binding(directory : String) : Nil
     core.receive(view(retry_packet), "127.0.0.1", server.local_port, Time.monotonic_nanoseconds.to_i64)
     second = flight(core)
     other.send_to?(view(second), "127.0.0.1", server.local_port)
-    check(packet_type(answer(other)) == PacketType::Retry, "retry binding: a token from another address was accepted")
+    header = PacketHeader.parse(view(second), 0, 8)
+    raise header.message if header.is_a?(QuicError)
+    check(close_code(answer(other), header.dcid) == QuicError::INVALID_TOKEN, "retry binding: a token from another address was accepted")
     owner.send_to?(view(second), "127.0.0.1", server.local_port)
-    check(packet_type(answer(owner)) == PacketType::Initial, "retry binding: the token was refused at its own address")
+    accepted = answer(owner)
+    check(packet_type(accepted) == PacketType::Initial && close_code(accepted, header.dcid).nil?, "retry binding: the token was refused at its own address")
+    dcid = Random::Secure.random_bytes(8)
+    forged = token_initial(dcid, [0x69_u8, 0x79_u8, 0x69_u8, 0x52_u8, 1_u8, 2_u8, 3_u8, 4_u8, 5_u8, 6_u8, 7_u8, 8_u8, 9_u8, 10_u8, 11_u8, 12_u8, 13_u8])
+    other.send_to?(view(forged), "127.0.0.1", server.local_port)
+    check(close_code(answer(other), dcid) == QuicError::INVALID_TOKEN, "retry binding: an invalid Retry token was not answered with INVALID_TOKEN")
+    foreign = token_initial(Random::Secure.random_bytes(8), Random::Secure.random_bytes(32))
+    other.send_to?(view(foreign), "127.0.0.1", server.local_port)
+    check(packet_type(answer(other)) == PacketType::Retry, "retry binding: a token of another kind was not treated as no token")
     core.close(0_u64, "done", true)
     server.stop
     0
@@ -1542,6 +1553,38 @@ def retry_token_binding(directory : String) : Nil
   owner.close
   other.close
   puts "Retry token bound to the client address: PASS"
+end
+
+# An Initial that opens with its keys, carries *token* and holds one PING.
+def token_initial(dcid : Array(UInt8), token : Array(UInt8)) : Array(UInt8)
+  scid = Random::Secure.random_bytes(8)
+  length = 1200 - 43 - token.size
+  header = PacketHeader.long_header(PacketType::Initial, dcid, scid, token, [0_u8], length).as(Array(UInt8))
+  payload = Array(UInt8).new(1200 - header.size - 16, 0_u8)
+  payload[0] = 1_u8
+  header = PacketHeader.long_header(PacketType::Initial, dcid, scid, token, [0_u8], payload.size).as(Array(UInt8))
+  keys = PacketKeys.initial(dcid, true).as(PacketKeys)
+  keys.seal(header, payload, header.size - 1, 0_u64).as(Array(UInt8))
+end
+
+# The error code of the CONNECTION_CLOSE in a server's Initial answering one
+# whose destination connection ID was *dcid*, or nil when it closes nothing.
+def close_code(datagram : Array(UInt8), dcid : Array(UInt8)) : UInt64?
+  header = PacketHeader.parse(view(datagram), 0, 8)
+  raise header.message if header.is_a?(QuicError)
+  return nil unless header.type == PacketType::Initial
+  keys = PacketKeys.initial(dcid, false).as(PacketKeys)
+  plain = keys.open(datagram[0, header.packet_end], header.pn_offset, nil)
+  raise plain.message if plain.is_a?(QuicError)
+  payload = Bytes.new(plain.payload.bytesize) { |i| plain.payload.byte_at(i) }
+  offset = 0
+  while offset < payload.size
+    decoded = Frame.decode(payload, offset)
+    raise decoded.message if decoded.is_a?(QuicError)
+    return decoded[0].values[0] if decoded[0].kind == 0x1c_u64
+    offset = decoded[1]
+  end
+  nil
 end
 
 # A datagram as the slice the socket and the parser take.

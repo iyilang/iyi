@@ -202,6 +202,11 @@ flood_mutation unbound-token retry-binding-only \
     data << (port & 255).to_u8' \
   '    data << 0_u8' \
   'retry binding: a token from another address was accepted'
+flood_mutation silent-invalid-token retry-binding-only \
+  '                @network.refuse(header, QuicError::INVALID_TOKEN, datagram.host, datagram.port)
+                next' \
+  '                retried_from = nil' \
+  'retry binding: a token from another address was accepted'
 
 # Corrupt one echoed byte in the endpoint's receive path. The loopback check
 # must fail at its byte comparison, not merely compile the mutated copy.

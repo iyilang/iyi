@@ -8,11 +8,11 @@
   The pages of a class's idle run were each tested before all but sixteen of
   them were left where they were: binary trees' runs were 850 pages. On one
   core it allocates 1% sooner done.
-- **A program of one thread collects sooner done on a machine of up to 15
-  cores.** Its mark asks for every helper up to 8 cores and for fewer the more
+- **A program of one thread collects sooner done on a machine of 8 to 15
+  cores.** Its mark asks for every helper on 8 cores and for fewer the more
   there are up to 15, where it asked for two and one more for every 8 MiB
   alive. A binary-trees run on 8 cores takes 12% less time for 9% more
-  processor time; from 16 cores up nothing changes.
+  processor time; under 8 cores and from 16 up nothing changes.
 - **A thread holds nothing its parent had in a register, on Linux.** `clone`
   gives a new thread its parent's registers, and the thread's first frames kept
   them as long as it lived: 61 MiB of a text a task had made stayed in a worker

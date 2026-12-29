@@ -179,11 +179,17 @@ printf 'File.write("/unavailable", "value")\n' > "$WORK/file_write.iyi"
 printf 'File.open("/unavailable")\n' > "$WORK/file_open.iyi"
 printf 'File.exists?("/unavailable")\n' > "$WORK/file_exists.iyi"
 printf 'File.delete("/unavailable")\n' > "$WORK/file_delete.iyi"
+# std/file and std/dir: a call that would answer false or [] or do nothing is
+# refused by name too.
+printf 'import std/file::{File}\nFile.rename("/a", "/b")\n' > "$WORK/file_rename.iyi"
+printf 'import std/file::{File}\nputs File.file?("/a")\n' > "$WORK/file_kind.iyi"
+printf 'import std/dir::{Dir}\nDir.mkdir("/a")\n' > "$WORK/dir_mkdir.iyi"
+printf 'import std/dir::{Dir}\nputs Dir.glob("/a/*")\n' > "$WORK/dir_glob.iyi"
 build_wasm contract "$REPO/bench/wasm_freestanding_exercise.iyi"
 build_wasm exit "$WORK/exit.iyi"
 build_wasm panic "$WORK/panic.iyi"
 build_wasm partial "$WORK/partial.iyi"
-for name in file_read file_write file_open file_exists file_delete; do
+for name in file_read file_write file_open file_exists file_delete file_rename file_kind dir_mkdir dir_glob; do
   build_wasm "$name" "$WORK/$name.iyi"
 done
 

@@ -611,6 +611,17 @@ class ::File
   {% end %}
   import std/path::{Path}
 
+  # Neither wasm32 target hands this library a filesystem: a call that cannot
+  # answer or act says so by its own name, as `File.write` does, and does not
+  # answer nil, false or success.
+  private def self.no_filesystem(call : String) : NoReturn
+    {% if flag?(:wasi) %}
+      raise "#{call} is not available on wasm32-wasi: it needs a preopened directory fd"
+    {% else %}
+      raise "#{call} is not available on wasm32-unknown-unknown: the host provides no filesystem"
+    {% end %}
+  end
+
   private def self.sys_path(path : String) : UInt8*
     n = path.bytesize
     ptr = path.to_unsafe
@@ -1025,6 +1036,7 @@ class ::File
   # Panics with "File not found" when there is nothing there or it cannot
   # be examined; use `info?` for nil instead.
   def self.info(path : String | Path, follow_symlinks : Bool = true) : Info
+    {% if flag?(:wasm32) %} no_filesystem("File.info") {% end %}
     res = info?(path, follow_symlinks)
     if res
       res
@@ -1240,19 +1252,21 @@ class ::File
 
       Info.new(size, perms, file_type, Flags.new(0), mtime, "0", "0", dev, ino)
     {% else %}
-      nil
+      no_filesystem("File.info?")
     {% end %}
   end
 
   # The size of *path* in bytes, following links. Panics when there is
   # nothing there.
   def self.size(path : String | Path) : Int64
+    {% if flag?(:wasm32) %} no_filesystem("File.size") {% end %}
     info(path).size
   end
 
   # Whether *path* is a regular file, following links; false when nothing
   # is there.
   def self.file?(path : String | Path) : Bool
+    {% if flag?(:wasm32) %} no_filesystem("File.file?") {% end %}
     inf = info?(path)
     inf ? inf.file? : false
   end
@@ -1260,6 +1274,7 @@ class ::File
   # Whether *path* is a directory, following links; false when nothing is
   # there.
   def self.directory?(path : String | Path) : Bool
+    {% if flag?(:wasm32) %} no_filesystem("File.directory?") {% end %}
     inf = info?(path)
     inf ? inf.directory? : false
   end
@@ -1267,6 +1282,7 @@ class ::File
   # Whether *path* itself is a symbolic link (on Windows also a junction),
   # whatever it points at.
   def self.symlink?(path : String | Path) : Bool
+    {% if flag?(:wasm32) %} no_filesystem("File.symlink?") {% end %}
     inf = info?(path, follow_symlinks: false)
     inf ? inf.symlink? : false
   end
@@ -1322,8 +1338,7 @@ class ::File
       inf = info?(path)
       inf ? inf.readable? : false
     {% else %}
-      inf = info?(path)
-      inf ? inf.readable? : false
+      no_filesystem("File.readable?")
     {% end %}
   end
 
@@ -1338,8 +1353,7 @@ class ::File
       inf = info?(path)
       inf ? inf.writable? : false
     {% else %}
-      inf = info?(path)
-      inf ? inf.writable? : false
+      no_filesystem("File.writable?")
     {% end %}
   end
 
@@ -1365,13 +1379,13 @@ class ::File
       pathext = Program.env("PATHEXT") || ".COM;.EXE;.BAT;.CMD"
       pathext.upcase.split(';').includes?(extension) && readable?(path)
     {% else %}
-      inf = info?(path)
-      inf ? inf.executable? : false
+      no_filesystem("File.executable?")
     {% end %}
   end
 
   # Whether *path* has a size of 0; false when nothing is there.
   def self.empty?(path : String | Path) : Bool
+    {% if flag?(:wasm32) %} no_filesystem("File.empty?") {% end %}
     inf = info?(path)
     inf ? inf.size == 0_i64 : false
   end
@@ -1380,6 +1394,7 @@ class ::File
   # file under two names, a link and its target. False when either is
   # missing.
   def self.same?(path1 : String | Path, path2 : String | Path) : Bool
+    {% if flag?(:wasm32) %} no_filesystem("File.same?") {% end %}
     i1 = info?(path1)
     i2 = info?(path2)
     return false unless i1 && i2
@@ -1390,6 +1405,7 @@ class ::File
   # Both files are read whole into memory; `FileUtils.compare_file` in
   # std/file_utils reads them a piece at a time.
   def self.same_content?(path1 : String | Path, path2 : String | Path) : Bool
+    {% if flag?(:wasm32) %} no_filesystem("File.same_content?") {% end %}
     p1 = path1.to_s
     p2 = path2.to_s
     return false unless file?(p1) && file?(p2)
@@ -1622,6 +1638,8 @@ class ::File
         end
         raise "Cannot rename #{o} to #{n}: #{refusal}" unless replaced
       end
+    {% else %}
+      no_filesystem("File.rename")
     {% end %}
   end
 
@@ -1687,6 +1705,8 @@ class ::File
       if Std::File::LibKernel32.CreateHardLinkW(new_wide, old_wide, Pointer(Void).new(0_u64)) == 0
         raise "Cannot link #{o} to #{n}: #{win_error}"
       end
+    {% else %}
+      no_filesystem("File.link")
     {% end %}
   end
 
@@ -1752,6 +1772,8 @@ class ::File
       if Std::File::LibKernel32.CreateSymbolicLinkW(new_wide, old_wide, link_flags) == 0_u8
         raise "Cannot symlink #{o} to #{n}: #{win_error}"
       end
+    {% else %}
+      no_filesystem("File.symlink")
     {% end %}
   end
 
@@ -1830,7 +1852,7 @@ class ::File
       raise "Cannot readlink: #{p}: the target Windows stored is not convertible to UTF-8" if size <= 0
       String.new(size - 1) { |t| __iyi_utf8_bytes_from_wide(target, t, size) }
     {% else %}
-      ""
+      no_filesystem("File.readlink")
     {% end %}
   end
 
@@ -1904,7 +1926,7 @@ class ::File
       raise "Cannot resolve realpath for #{p}: the path Windows resolved is not convertible to UTF-8" if size <= 0
       String.new(size - 1) { |t| __iyi_utf8_bytes_from_wide(resolved, t, size) }
     {% else %}
-      p
+      no_filesystem("File.real_path")
     {% end %}
   end
 
@@ -1967,6 +1989,8 @@ class ::File
           raise "Cannot chmod #{p}: #{win_error}"
         end
       end
+    {% else %}
+      no_filesystem("File.chmod")
     {% end %}
   end
 
@@ -1981,6 +2005,8 @@ class ::File
       if Std::File::LibC.chown(sys_path(p), uid, gid) != 0
         raise "Cannot chown #{p}"
       end
+    {% elsif flag?(:wasm32) %}
+      no_filesystem("File.chown")
     {% end %}
     # Nothing on Windows, deliberately: a file's owner there is a SID in a
     # security descriptor, not a numeric uid and gid, so there is no
@@ -2033,6 +2059,8 @@ class ::File
       if cut == 0
         raise "Cannot truncate #{p}: #{win_error}"
       end
+    {% else %}
+      no_filesystem("File.truncate")
     {% end %}
   end
 
@@ -2500,6 +2528,7 @@ class ::File
   # File.delete(path)
   # ```
   def self.tempfile(prefix : String = "tmp", suffix : String = "") : String
+    {% if flag?(:wasm32) %} no_filesystem("File.tempfile") {% end %}
     # The same observed environment reads and precedence as Dir.tempdir.
     tmpdir = ""
     named = Program.env("TMPDIR")
@@ -2619,9 +2648,7 @@ class ::File
       end
       fd = handle.address.to_i64
     {% else %}
-      # No exclusive create to ask for here: asked, then opened.
-      return Std::File::IOError.new("open", path, 17) if exists?(path) || symlink?(path)
-      return open?(path, "w", buffer_size, perm)
+      no_filesystem("File.open_new?")
     {% end %}
     return Std::File::IOError.last("open", path, fd) if fd < 0_i64
     Std::File::FileIO.new(fd, buffer_size, path)
@@ -2657,8 +2684,7 @@ class ::File
       return Std::File::IOError.new("rename", new_path, 123) if from.address == 0_u64 || to.address == 0_u64
       result = Std::File::LibKernel32.MoveFileExW(from, to, 0_u32) != 0 ? 0_i64 : -1_i64
     {% else %}
-      return Std::File::IOError.new("rename", new_path, 17) if exists?(new_path) || symlink?(new_path)
-      rename(old_path, new_path)
+      no_filesystem("File.rename_new?")
     {% end %}
     return Std::File::IOError.last("rename", new_path, result) if result < 0_i64
     nil
@@ -2684,6 +2710,8 @@ class ::File
       error = Std::File::LibC.__error.value
       ::LibC.close(fd)
       return Std::File::IOError.new("sync", path, error) if result < 0_i64
+    {% elsif flag?(:wasm32) %}
+      no_filesystem("File.fsync_directory?")
     {% end %}
     return Std::File::IOError.last("sync", path, result) if result < 0_i64
     nil

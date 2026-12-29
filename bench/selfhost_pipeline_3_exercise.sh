@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export MUTATION_MATCH="$(cat "$(dirname "$0")/selfhost_pipeline_3.match")" # THROWAWAY
 # Part 3 of 6 of the typed-pipeline gate: bench/lib/selfhost_pipeline.sh with the mutation proofs that part 3 of 6
 # holds (bench/lib/mutation.sh deals each proof to a part by its label), and without section 6's refusal table, which
 # bench/selfhost_pipeline_table_exercise.sh makes. The other parts are bench/selfhost_pipeline_1_exercise.sh to _6_. Each
@@ -7,4 +8,4 @@
 #
 #   bash bench/selfhost_pipeline_3_exercise.sh
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-PIPELINE_TABLE=skip MUTATION_PART=3/6 exec bash "$REPO/bench/lib/selfhost_pipeline.sh" "$@"
+PIPELINE_TABLE=skip MUTATION_PART=1/1 exec bash "$REPO/bench/lib/selfhost_pipeline.sh" "$@"

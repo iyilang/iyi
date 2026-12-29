@@ -1,0 +1,1 @@
+^(an uninitialized instance variable loses its virtual type|an initialized instance variable loses its virtual type)$

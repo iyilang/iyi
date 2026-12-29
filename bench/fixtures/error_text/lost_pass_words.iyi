@@ -1,0 +1,28 @@
+# `second` is refused in each pass over the three, with what they were found to return by then: it is told once, in the words of
+# the first.
+def first(go : Bool) : Int32 | String
+  if go
+    first(false)
+    second(false)
+  end
+  1
+end
+
+def second(go : Bool) : Int32 | String
+  if go
+    second(false)
+    third(false)
+    first(false)
+  end
+end
+
+def third(go : Bool) : Int32 | String
+  if go
+    third(false)
+    second(false)
+    first(false)
+  end
+  1
+end
+
+puts first(true)

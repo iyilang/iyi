@@ -12,7 +12,8 @@
 #    assigns a value of the wrong type (private_block_output, ivar_loop_mismatch), the calls around a cast that is judged
 #    once the program is typed or lowered (cast_in_closure, cast_in_block), or name the calls that lead to the value
 #    of a generic class's variable, which hosted leaves out (lost_pass_field), or lack the call that is wrong below a method that calls itself
-#    (lost_pass_once). One that became equal fails the gate until it
+#    (lost_pass_once, lost_pass_words), or the calls that reach a `case` that misses a member, in a def with its types written
+#    (lost_pass_case, lost_pass_case_below). One that became equal fails the gate until it
 #    leaves the list.
 #    bench/fixtures/error_text_own holds the programs whose rule the port says in other words than hosted, each with its text.
 # 2. Each kind of rule and of text, taken out of the port, is caught by section 1's check.
@@ -39,7 +40,7 @@ status=0
 JOBS="${ERROR_TEXT_JOBS:-4}"
 FIXTURES="$REPO/bench/fixtures/error_text"
 OWN="$REPO/bench/fixtures/error_text_own"
-TRACE_OPEN=" field_type_near expansion_getter private_block_output ivar_loop_mismatch cast_in_block cast_in_closure lost_pass_field lost_pass_once "
+TRACE_OPEN=" field_type_near expansion_getter private_block_output ivar_loop_mismatch cast_in_block cast_in_closure lost_pass_field lost_pass_once lost_pass_words lost_pass_case lost_pass_case_below "
 SEMANTIC="$REPO/src/compiler/semantic"
 
 case "$HOST_ID" in
@@ -226,6 +227,22 @@ prove_mutation "a generic class's values refused in a pass that is thrown away a
   ' && !lost_value?(type.object_id)' \
   '' \
   -- told_only lost_field lost_pass_field || status=1
+prove_mutation "what a case misses is told in a pass that is thrown away, and not again" "$SEMANTIC/main_visitor.iyi" \
+  '    return if met.nil? || standing?(met.said)' \
+  '    return if true || met.nil? || standing?(met.said)' \
+  -- told_only lost_case lost_pass_case || status=1
+prove_mutation "what the method below misses goes with the pass that reached the one above" "$SEMANTIC/main_visitor.iyi" \
+  '      ledger.callees[definition.object_id] = reached
+    end
+    ledger.inert' \
+  '      nil
+    end
+    ledger.inert' \
+  -- told_only lost_case_below lost_pass_case_below || status=1
+prove_mutation "a method refused in each pass of a recursion is told in the last words too" "$SEMANTIC/main_visitor.iyi" \
+  ' && !told_before?(k)' \
+  '' \
+  -- told_only told_before lost_pass_words || status=1
 prove_mutation "a refusal an earlier method was told of is told again" "$SEMANTIC/main_visitor.iyi" \
   '      return true if collect.told?(origin)
 ' \

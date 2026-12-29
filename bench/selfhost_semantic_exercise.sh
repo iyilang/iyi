@@ -2030,8 +2030,9 @@ prove_mutation "an unless is walked with its branches swapped" "$SEM_MAIN" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "live code that reaches an instantiation does not reach what it reached" "$SEM_MAIN" \
-  "      reached.each { |callee| make_live(callee) }" \
-  "      nil" \
+  "        make_live(callee)
+" \
+  "" \
   -- check_case_in_transitive_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

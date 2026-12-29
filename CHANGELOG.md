@@ -69,7 +69,9 @@
   that `outer` calls was wrong about was lost: `iyi check` said nothing, and
   `iyi build` ended in "a fault of its own" or built the program. A block that
   gave a method the wrong type ran: `names.any? { |name| nil }`. So did a wrong
-  constant, and a wrong first value in a generic class.
+  constant, and a wrong first value in a generic class. A `case .. in` that
+  misses a member was lost too, called behind such a local: the program died,
+  without a word, when the member came.
 - **A constant that only a method nobody calls names is left out when its module
   comes from an artifact, in the self-hosted compiler.** With `--use-iyimod`,
   `LOG = open_log("app.log")` opened the file as the program started; from source

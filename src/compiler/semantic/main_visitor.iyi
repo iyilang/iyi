@@ -1615,6 +1615,17 @@ pub class PendingCleanupCheck
   end
 end
 
+# What an instantiation live code reached was refused for: its own *checks*, what it had *reached*, and *said*, the first
+# refusal they made. A pass thrown away takes that one with it (MainVisitor#wait_again).
+pub class RefusedInstance
+  getter checks : Array(PendingCleanupCheck)?
+  getter reached : Array(Def)?
+  getter said : Refusal
+
+  def initialize(@checks : Array(PendingCleanupCheck)?, @reached : Array(Def)?, @said : Refusal)
+  end
+end
+
 # The hosted cleanup checks an exhaustive `case` (cleanup_transformer.cr:345-352)
 # and an assignment's effect (511-516)
 # only in code it reaches from live code: it does not walk the branch of an `if`
@@ -1628,11 +1639,14 @@ pub class InertLedger
   getter inert : Set(UInt64)
   getter pending : Hash(UInt64, Array(PendingCleanupCheck))
   getter callees : Hash(UInt64, Array(Def))
+  # The instantiations live code reached and that were refused for a check, or for one of what they reach.
+  getter refused : Hash(UInt64, RefusedInstance)
 
   def initialize
     @inert = Set(UInt64).new
     @pending = Hash(UInt64, Array(PendingCleanupCheck)).new
     @callees = Hash(UInt64, Array(Def)).new
+    @refused = Hash(UInt64, RefusedInstance).new
   end
 end
 
@@ -3669,7 +3683,8 @@ pub class MainVisitor < TypeNodeHost
   # becomes one that instantiation reaches; from a dead branch nothing changes.
   def reach_instance(definition : Def) : Nil
     ledger = @inert_ledger
-    return unless ledger.inert.includes?(definition.object_id)
+    wait_again(definition)
+    return unless ledger.inert.includes?(definition.object_id) || ledger.refused.has_key?(definition.object_id)
     return if @inert_depth > 0
     if caller = typing_def
       if ledger.inert.includes?(caller.object_id)
@@ -3699,12 +3714,32 @@ pub class MainVisitor < TypeNodeHost
     end
   end
 
+  # *definition* is inert again where a pass made it live and was thrown away with what it was refused for.
+  private def wait_again(definition : Def) : Nil
+    ledger = @inert_ledger
+    return if ledger.refused.empty?
+    met = ledger.refused[definition.object_id]?
+    return if met.nil? || standing?(met.said)
+    ledger.refused.delete(definition.object_id)
+    if checks = met.checks
+      ledger.pending[definition.object_id] = checks
+    end
+    if reached = met.reached
+      ledger.callees[definition.object_id] = reached
+    end
+    ledger.inert.add(definition.object_id)
+    nil
+  end
+
   # Live code reached *definition*: its waiting refusals are made, as the hosted cleanup
   # makes them when it transforms the body, and so are those of what it reaches.
   def make_live(definition : Def) : Nil
     ledger = @inert_ledger
+    wait_again(definition)
     return unless ledger.inert.delete(definition.object_id)
-    if checks = ledger.pending.delete(definition.object_id)
+    refused_before = @refusals.size
+    checks = ledger.pending.delete(definition.object_id)
+    if checks
       checks.each do |check|
         if check.late && (cast = check.node).is_a?(Cast)
           @pending_casts[cast.object_id] = cast
@@ -3722,9 +3757,18 @@ pub class MainVisitor < TypeNodeHost
         @scope = saved_scope
       end
     end
-    if reached = ledger.callees.delete(definition.object_id)
-      reached.each { |callee| make_live(callee) }
+    said = @refusals[refused_before]?
+    reached = ledger.callees.delete(definition.object_id)
+    if reached
+      reached.each do |callee|
+        make_live(callee)
+        if said.nil? && (below = ledger.refused[callee.object_id]?)
+          said = below.said
+        end
+      end
     end
+    ledger.refused[definition.object_id] = RefusedInstance.new(checks, reached, said) if said
+    nil
   end
 
   # Hosted `when_pattern` (exhaustiveness_checker.cr:211-255), over the conditions the
@@ -8770,6 +8814,12 @@ pub class MainVisitor < TypeNodeHost
     false
   end
 
+  # Whether an earlier probe was told what the instance under *key* failed with, in the words of the pass that met it first.
+  private def told_before?(key : String) : Bool
+    collect = @probe_collect
+    !collect.nil? && collect.live && collect.told_instance?(key)
+  end
+
   # Throws away what a pass over a recursion typed, but the instances that read no type of it: a recursion they hold has
   # settled, and typing it again in every pass of the one around it would double the work at every level.
   def discard_recursive_pass(cache_mark : Int32, instance_mark : Int32) : Nil
@@ -12172,7 +12222,7 @@ pub class MainVisitor < TypeNodeHost
           @speculation.stale_hits = @speculation.stale_hits + 1
         end
         lost = false
-        if !active && !told && (said = instance.failed) && !standing?(said)
+        if !active && !told && (said = instance.failed) && !standing?(said) && !told_before?(k)
           if instance.alone.nil? || instance.late_noted || (instance.clock >= 0 && instance.clock != @program.type_clock)
             # Typed anew: with a block it is this call's own, and a generic instance made since may have what it found missing.
             @def_instances.delete(k)

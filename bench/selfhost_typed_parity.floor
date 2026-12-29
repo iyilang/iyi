@@ -630,7 +630,7 @@ src/std/number.iyi 22
 src/std/number_format.iyi 55
 src/std/oauth.iyi 105
 src/std/oauth2.iyi 103
-src/std/observe.iyi 141
+src/std/observe.iyi 142
 src/std/ocsp.iyi 113
 src/std/option_parser.iyi 50
 src/std/otp.iyi 59

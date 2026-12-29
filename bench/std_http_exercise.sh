@@ -1822,7 +1822,10 @@ s_server read ClientHellos with: no ticket, a ticket, no ticket, a ticket; early
 # installed, as the tls gate does. Windows' s_server is not driven here,
 # and neither is LibreSSL's, should it be the one found: its s_server
 # reads the gate's flags and prints its -msg dump as OpenSSL's does by
-# no promise this gate has checked.
+# no promise this gate has checked. Nor OpenSSL 4's: it sends no ticket to
+# a ClientHello without psk_key_exchange_modes (RFC 8446 section 4.2.9),
+# which std/tls writes only beside a ticket it offers, so none is ever
+# sent and nothing resumes.
 OPENSSL=openssl
 for candidate in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl; do
   if [ -x "$candidate" ]; then
@@ -1834,7 +1837,7 @@ resume_openssl=yes
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT) resume_openssl=no ;;
 esac
-if [ -z "$PY" ] || ! command -v "$OPENSSL" >/dev/null 2>&1 || ! "$OPENSSL" version 2>/dev/null | grep -q '^OpenSSL '; then
+if [ -z "$PY" ] || ! command -v "$OPENSSL" >/dev/null 2>&1 || ! "$OPENSSL" version 2>/dev/null | grep -q '^OpenSSL 3\.'; then
   resume_openssl=no
 fi
 # resume_run <binary> <self|s_server|both>: the binary's lines with no
@@ -1918,7 +1921,7 @@ elif ! "$IYI" build -o "$WORK/resume" "$REPO/bench/std_http_resume.iyi" >"$WORK/
   status=1
 else
   said=$(resume_run "$WORK/resume" both)
-  unasked="no OpenSSL here (LibreSSL is not it) with python3, or Windows, whose s_server this gate does not drive"
+  unasked="no OpenSSL 3 here (LibreSSL and OpenSSL 4 are not it) with python3, or Windows, whose s_server this gate does not drive"
   if [ "$resume_openssl" = yes ] && printf '%s\n' "$said" | grep -q '^s_server never listened'; then
     # Said, and skipped: what OpenSSL refused is in its own words.
     unasked="$(printf '%s\n' "$said" | grep -m1 '^s_server never listened')"

@@ -492,6 +492,14 @@
 
 ### Fixed
 
+- **Running a program from a task no longer hangs, or runs the program's
+  tasks twice, on Linux.** `Process.run` and `Process.spawn` in a task of
+  the pool: the child, before its `execve`, could be taken for the worker it
+  was copied from. It then waited on a lock nobody held, so the parent
+  waited for ever, or it ran other tasks of the program, or died of `epoll_ctl
+  add failed`. Eight tasks starting 200 children each hung 7 to 10 runs of
+  10. iyi 0.22.0 does it too.
+
 - **An arm64 Linux program whose variables lie more than 4 GiB apart is
   refused (self-hosted compiler).** It was linked with an address cut short,
   and crashed.

@@ -156,6 +156,9 @@ pub class ClosuredHints
   # The positions of the `pointerof(x)` of a local that a later write gave another type: hosted types the pointer by the
   # variable's MetaVar, so this typing settles the statements from them with every value the variable is assigned.
   getter pointers : Hash(String, Bool) = Hash(String, Bool).new
+  # The variables' names the position keys of the tables above end with (adopt_from, the one that fills them): a variable
+  # of no such name is hinted nowhere, and no key is built to ask (named?).
+  getter names : Hash(String, Bool) = Hash(String, Bool).new
   # The locals of a class with classes below it whose address is taken (MainVisitor#addressed_key), each with the names of the
   # classes it was given: what is written through the pointer may be of any of those or below, so every read is of the hierarchy.
   getter addressed : Hash(String, Array(String)) = Hash(String, Array(String)).new
@@ -383,16 +386,48 @@ pub class ClosuredHints
     grew
   end
 
+  # Whether a read, an assignment or a `pointerof` of a variable called *name* may be hinted.
+  def named?(name : String) : Bool
+    @names.has_key?(name)
+  end
+
+  # The name a position key (ClosuredHints.key, cleanup_key) ends with.
+  private def note_name(key : String) : Nil
+    finish = key.bytesize
+    from = finish
+    while from > 0 && key.byte_at(from - 1) != 58_u8
+      from = from - 1
+      finish = from if key.byte_at(from) == 126_u8
+    end
+    @names[key[from, finish - from]] = true
+    nil
+  end
+
   def adopt_from(other : ClosuredHints) : Nil
-    other.reads.each { |key, group| @reads[key] = group }
-    other.open_reads.each { |key, group| @open_reads[key] = group }
-    other.assigns.each { |key, group| @assigns[key] = group }
-    other.late_assigns.each { |key, groups| groups.each { |group| add_late(key, group) } }
+    other.reads.each do |key, group|
+      @reads[key] = group
+      note_name(key)
+    end
+    other.open_reads.each do |key, group|
+      @open_reads[key] = group
+      note_name(key)
+    end
+    other.assigns.each do |key, group|
+      @assigns[key] = group
+      note_name(key)
+    end
+    other.late_assigns.each do |key, groups|
+      groups.each { |group| add_late(key, group) }
+      note_name(key)
+    end
     other.late_held.each { |key, held| @late_held[key] = held unless @late_held.has_key?(key) }
     other.narrows.each { |key, group| @narrows[key] = group }
     other.bound_assigns.each_key { |key| @bound_assigns[key] = true }
     other.declared.each_key { |key| @declared[key] = true }
-    other.pointers.each_key { |key| @pointers[key] = true }
+    other.pointers.each_key do |key|
+      @pointers[key] = true
+      note_name(key)
+    end
     other.addressed.each { |key, names| names.each { |name| add_addressed(key, name) } }
     other.fields.each { |key, members| members.each { |name, written| add_field(key, name, written) } }
   end
@@ -417,7 +452,7 @@ pub class ClosuredHints
   # What the variable of *node* held where the closure was made, when *node* is a read in a closure that was given what is
   # assigned after that.
   def self.late_held?(node : Var) : LateHeld?
-    return nil if @@active.late_held.empty?
+    return nil if @@active.late_held.empty? || !@@active.named?(node.name)
     key = ClosuredHints.key(node, node.name)
     group = key ? @@active.reads[key]? : nil
     group && late_group?(group) ? @@active.late_held[key.as(String)]? : nil

@@ -6637,7 +6637,9 @@ require "./file"
       # report on the mark is put together - the collector writes no
       # line from its own heap (`say_mark`).
       W_ASSISTS = 96_u64
+      W_RING = 1024_u64
       W_LINE = 2048_u64
+      RING = 8_u64
       @@worker_pages : UInt64 = 0_u64
 
       @[Effect(:collector)]; def self.worker : UInt64
@@ -7341,14 +7343,19 @@ require "./file"
         black = 0_u64
         active = pool_word(POOL_ACTIVE)
         active.value.add(1_u64) unless counted
+        alone = @@workers <= 1_u64
         while true
-          while (len = IyiHeap.read64(w + W_LEN)) > 0_u64
-            len = len - 1_u64
-            IyiHeap.write64(w + W_LEN, len)
-            # The stack read each time: a push inside `scan` may have
-            # grown and moved it (`grow_stack`).
-            scan(w, IyiHeap.read64(IyiHeap.read64(w + W_STACK) + len * 8_u64))
-            black = black + 1_u64
+          if alone
+            black = black + drain_ahead(w)
+          else
+            while (len = IyiHeap.read64(w + W_LEN)) > 0_u64
+              len = len - 1_u64
+              IyiHeap.write64(w + W_LEN, len)
+              # The stack read each time: a push inside `scan` may have
+              # grown and moved it (`grow_stack`).
+              scan(w, IyiHeap.read64(IyiHeap.read64(w + W_STACK) + len * 8_u64))
+              black = black + 1_u64
+            end
           end
           next if take_batch(w)
           count_out(w)
@@ -7367,6 +7374,56 @@ require "./file"
             watch_overdue(w) if spins & (OVERDUE_SPINS - 1_u64) == 0_u64
           end
         end
+      end
+
+      # This worker's own stack scanned empty, each object asked into the
+      # cache as it comes off and scanned RING objects later: popped and
+      # scanned at once, its first word was a load the whole mark waited
+      # on. The ring is work like the stack, and is empty on return.
+      # Answers the objects scanned. A mark alone takes this way; beside
+      # helpers it shortened no mark and took up to 5% more of their
+      # processor time.
+      def self.drain_ahead(w : UInt64) : UInt64
+        ring = w + W_RING
+        at = 0_u64
+        held = 0_u64
+        scanned = 0_u64
+        while true
+          len = IyiHeap.read64(w + W_LEN)
+          if len > 0_u64
+            len = len - 1_u64
+            IyiHeap.write64(w + W_LEN, len)
+            # The stack read each time: a push inside `scan` may have
+            # grown and moved it (`grow_stack`).
+            base = IyiHeap.read64(IyiHeap.read64(w + W_STACK) + len * 8_u64)
+            prefetch(base)
+            if held < RING
+              IyiHeap.write64(ring &+ ((at &+ held) & (RING &- 1_u64)) &* 8_u64, base)
+              held = held &+ 1_u64
+              next
+            end
+            oldest = IyiHeap.read64(ring &+ at &* 8_u64)
+            IyiHeap.write64(ring &+ at &* 8_u64, base)
+          elsif held > 0_u64
+            oldest = IyiHeap.read64(ring &+ at &* 8_u64)
+            held = held &- 1_u64
+          else
+            return scanned
+          end
+          at = (at &+ 1_u64) & (RING &- 1_u64)
+          scan(w, oldest)
+          scanned = scanned + 1_u64
+        end
+      end
+
+      # The cache asked for `address`'s line, without waiting for it.
+      @[AlwaysInline]
+      def self.prefetch(address : UInt64) : Nil
+        {% if flag?(:x86_64) %}
+          asm("prefetcht0 ($0)" :: "r"(address) :: "volatile")
+        {% elsif flag?(:aarch64) %}
+          asm("prfm pldl1keep, [$0]" :: "r"(address) :: "volatile")
+        {% end %}
       end
 
       # This worker's own stack and then the pool, up to `limit` objects:

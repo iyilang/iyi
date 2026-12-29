@@ -25,6 +25,18 @@ mkdir -p "$WORK/pki"
   "$OPENSSL" req -x509 -config ca.cnf -extensions ca -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ca.key -out ca.pem -days 30
   "$OPENSSL" req -new -config leaf.cnf -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout leaf.key -out leaf.csr
   "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out leaf.pem -days 20 -extfile leaf.ext
+  # The same leaf with names enough to make it 3.3 KB, so the server's first
+  # flight is several datagrams.
+  {
+    printf 'subjectAltName=DNS:localhost'
+    i=0
+    while [ "$i" -lt 88 ]; do
+      printf ',DNS:alternative-name-%03d.localhost' "$i"
+      i=$((i + 1))
+    done
+    printf '\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n'
+  } >big.ext
+  "$OPENSSL" x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out big.pem -days 20 -extfile big.ext
 ) >"$WORK/pki.log" 2>&1 || {
   echo 'test certificate generation failed'
   cat "$WORK/pki.log"
@@ -122,6 +134,14 @@ mutation stream-requeue \
   '  private def requeue_lost(packet : SentPacket) : Nil' \
   $'  private def requeue_lost(packet : SentPacket) : Nil\n    return' \
   'echo incomplete' 'streams-only'
+mutation pto-one-space \
+  '        probe(Space::Initial, 1) if probed != Space::Initial && crypto_outstanding?(@initial)' \
+  '        nil' \
+  'handshake stuck after losing server datagrams 1, 3, 7 and 10' 'loss-sweep-only'
+mutation initial-ack-held \
+  '(kind != PacketType::Initial || @server) && !closing' \
+  'kind != PacketType::Initial && !closing' \
+  'Initial ACK was held by a full congestion window' 'full-window-only'
 mutation terminal-wake \
   '    signal_waiters(true)' \
   '    signal_waiters(false)' \

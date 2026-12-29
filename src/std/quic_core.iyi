@@ -793,6 +793,12 @@ pub class QuicCore
       previous
     end
 
+    # Puts what the oldest outstanding packet of *space* carried back in line
+    # to be sent again, as a loss does.
+    def test_requeue_oldest(space : Space) : Nil
+      probe(space, 0)
+    end
+
     def test_forget_next_read_key : Nil
       @next_read_keys = nil
     end
@@ -1932,27 +1938,44 @@ pub class QuicCore
     if due && now >= due
       result = @recovery.on_timeout(now)
       result.lost.each { |packet| requeue_lost(packet) }
-      probe = result.probe_space
-      if probe
-        target = crypto(probe)
-        oldest = @recovery.oldest_probe_packet(probe)
-        if oldest
-          oldest.frames.each do |frame|
-            if frame.kind == 6_u64
-              target.send_buffer.on_lost(frame.a, frame.b, false)
-            elsif frame.kind >= 8_u64 && frame.kind <= 15_u64
-              table = @stream_table
-              record = table ? table.stream(frame.a) : nil
-              record.send.on_lost(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64) if record && !record.retired
-            end
-          end
-        end
-        target.probes = result.probes
+      probed = result.probe_space
+      if probed
+        probe(probed, result.probes)
+        # The peer may have keys for only one of the handshake spaces, so the
+        # other sends what it still holds unacknowledged too (RFC 9002 section
+        # 6.2.4). A probe is not held by the congestion window (section 7.5),
+        # which the unacknowledged packets of one space can fill while the
+        # other's lost ones wait to be sent again.
+        probe(Space::Initial, 1) if probed != Space::Initial && crypto_outstanding?(@initial)
+        probe(Space::Handshake, 1) if probed != Space::Handshake && crypto_outstanding?(@handshake)
         @stats.pto_count = @stats.pto_count + 1_u64
       end
     end
     @stats.smoothed_rtt_us = @recovery.smoothed_rtt // 1000_i64
     @stats.cwnd = @recovery.cwnd
+  end
+
+  # Asks for *count* probe packets in *space*, carrying again what the oldest
+  # one outstanding carried.
+  private def probe(space : Space, count : Int32) : Nil
+    target = crypto(space)
+    oldest = @recovery.oldest_probe_packet(space)
+    if oldest
+      oldest.frames.each do |frame|
+        if frame.kind == 6_u64
+          target.send_buffer.on_lost(frame.a, frame.b, false)
+        elsif frame.kind >= 8_u64 && frame.kind <= 15_u64
+          table = @stream_table
+          record = table ? table.stream(frame.a) : nil
+          record.send.on_lost(frame.b, frame.c >> 1, (frame.c & 1_u64) != 0_u64) if record && !record.retired
+        end
+      end
+    end
+    target.probes = count
+  end
+
+  private def crypto_outstanding?(buffer : CryptoSpace) : Bool
+    !buffer.discarded && !buffer.write_keys.nil? && !buffer.send_buffer.drained?
   end
 
   private def idle_deadline : Int64?
@@ -2277,7 +2300,10 @@ pub class QuicCore
     if blocked
       buffer.send_buffer.on_lost(chunk_offset, chunk_size, false) if chunk_size > 0_u64
       rollback_stream(descriptors)
-      unless ack_included && kind != PacketType::Initial && !closing && (buffer.space != Space::Application || @sealed_in_phase + 1_u64 < seal_limit(keys))
+      # A packet with only an ACK is not congestion controlled (RFC 9002
+      # section 7), except a client's Initial, which is padded and so is in
+      # flight.
+      unless ack_included && (kind != PacketType::Initial || @server) && !closing && (buffer.space != Space::Application || @sealed_in_phase + 1_u64 < seal_limit(keys))
         @recovery.amplification_blocked = true if amplification_blocked
         return nil
       end

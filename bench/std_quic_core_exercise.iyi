@@ -339,6 +339,222 @@ def run_handshake(directory : String, scenario : String) : Nil
   puts "#{scenario} passed"
 end
 
+# A datagram on the simulated wire, delivered at `due`.
+struct WireDatagram
+  getter due : Int64
+  getter to_server : Bool
+  getter data : Array(UInt8)
+
+  def initialize(@due : Int64, @to_server : Bool, @data : Array(UInt8))
+  end
+end
+
+def settle : Nil
+  8.times { sleep(0) }
+end
+
+# A handshake over a wire with 20 ms each way on a simulated clock, losing the
+# server datagrams whose numbers (from 1) are in *lost*. Answers the simulated
+# milliseconds until both sides are established, or nil after 25 s.
+def lossy_handshake(client_config : TlsConfig, server_config : TlsServerConfig, lost : Array(Int32)) : Int64?
+  settings = QuicSettings.new
+  start = Time.monotonic_nanoseconds.to_i64
+  now = start
+  client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
+  raise client.message if client.is_a?(QuicError)
+  server = nil.as(QuicCore?)
+  wire = [] of WireDatagram
+  sent = 0
+  answer = nil.as(Int64?)
+  group do |g|
+    g.spawn(unit: :same) do
+      client.run_tls
+      0
+    end
+    delay = 20000000_i64
+    loop do
+      break if now - start > 25000000000_i64
+      settle
+      client.service(now)
+      packets = [] of Array(UInt8)
+      client.transmit(now, packets)
+      packets.each { |packet| wire << WireDatagram.new(now + delay, true, packet) }
+      current = server
+      if current
+        current.service(now)
+        packets = [] of Array(UInt8)
+        current.transmit(now, packets)
+        packets.each do |packet|
+          sent = sent + 1
+          wire << WireDatagram.new(now + delay, false, packet) unless lost.includes?(sent)
+        end
+      end
+      current = server
+      if current && client.state == QuicState::Established && current.state == QuicState::Established
+        answer = (now - start) // 1000000_i64
+        break
+      end
+      next_at = 9223372036854775807_i64
+      wire.each { |datagram| next_at = datagram.due if datagram.due < next_at }
+      timer = client.deadline
+      next_at = timer if timer && timer < next_at
+      if current
+        timer = current.deadline
+        next_at = timer if timer && timer < next_at
+      end
+      now = next_at > now ? next_at : now + 1000000_i64
+      waiting = [] of WireDatagram
+      wire.each do |datagram|
+        if datagram.due > now
+          waiting << datagram
+        elsif !datagram.to_server
+          receive_counted(client, datagram.data, "127.0.0.1", 443, now)
+        else
+          current = server
+          unless current
+            header = PacketHeader.parse(bytes(datagram.data), 0, QuicCore::CID_LENGTH)
+            raise header.message if header.is_a?(QuicError)
+            created = QuicCore.server(settings, server_config, header, "127.0.0.1", 1234, QuicBell.new, now)
+            raise created.message if created.is_a?(QuicError)
+            server = created
+            current = created
+            spawn_server_tls(g, created)
+          end
+          receive_counted(current, datagram.data, "127.0.0.1", 1234, now)
+        end
+      end
+      wire = waiting
+      settle
+    end
+    client.close(0_u64, "done", true)
+    current = server
+    current.close(0_u64, "done", true) if current
+  end
+  answer
+end
+
+# A server's Initial packet too small to have been padded, as one that asks to
+# be acknowledged is.
+def initial_of_an_ack(datagram : Array(UInt8)) : Bool
+  header = PacketHeader.parse(bytes(datagram), 0, QuicCore::CID_LENGTH)
+  raise header.message if header.is_a?(QuicError)
+  header.type == PacketType::Initial && header.packet_end < 200
+end
+
+# Nothing the server sends arrives, so its probes, which the congestion window
+# does not hold, take it past that window. With its own Initial CRYPTO then
+# waiting to be sent again, which the window does hold, an Initial from the
+# client must still be acknowledged: a packet of only an ACK is not congestion
+# controlled (RFC 9002 section 7).
+def run_full_window_initial_ack(directory : String) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    client_config = TlsConfig.new
+    client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+    client_config.alpn = ["iyi-quic-test"]
+    server_config = TlsServerConfig.from_pem(File.read(directory + "/big.pem"), File.read(directory + "/leaf.key")).or_panic
+    server_config.alpn = ["iyi-quic-test"]
+    settings = QuicSettings.new
+    start = Time.monotonic_nanoseconds.to_i64
+    now = start
+    client = QuicCore.client(settings, client_config, "127.0.0.1", "localhost", 443, QuicBell.new, now)
+    raise client.message if client.is_a?(QuicError)
+    server = nil.as(QuicCore?)
+    acknowledged = false
+    group do |g|
+      g.spawn(unit: :same) do
+        client.run_tls
+        0
+      end
+      while !acknowledged && now - start < 25000000000_i64
+        settle
+        client.service(now)
+        packets = [] of Array(UInt8)
+        client.transmit(now, packets)
+        current = server
+        if current
+          current.service(now)
+          dropped = [] of Array(UInt8)
+          current.transmit(now, dropped)
+          settle
+        end
+        packets.each do |packet|
+          header = PacketHeader.parse(bytes(packet), 0, QuicCore::CID_LENGTH)
+          raise header.message if header.is_a?(QuicError)
+          current = server
+          unless current
+            created = QuicCore.server(settings, server_config, header, "127.0.0.1", 1234, QuicBell.new, now)
+            raise created.message if created.is_a?(QuicError)
+            server = created
+            current = created
+            spawn_server_tls(g, created)
+          end
+          # Past the window, and with amplification budget to spare, so no
+          # probe is left waiting that the answer could carry instead.
+          full = current.stats.cwnd > 0_i64 && current.test_bytes_in_flight >= current.stats.cwnd &&
+                 3_u64 * current.stats.unvalidated_received >= current.stats.unvalidated_sent + 1200_u64
+          waiting = full && header.type == PacketType::Initial && !acknowledged
+          current.test_requeue_oldest(Space::Initial) if waiting
+          receive_counted(current, packet, "127.0.0.1", 1234, now)
+          if waiting
+            answer = [] of Array(UInt8)
+            current.transmit(now, answer)
+            check(answer.any? { |datagram| initial_of_an_ack(datagram) }, "Initial ACK was held by a full congestion window")
+            acknowledged = true
+          end
+        end
+        next_at = client.deadline || now
+        current = server
+        if current
+          timer = current.deadline
+          next_at = timer if timer && timer < next_at
+        end
+        now = next_at > now ? next_at : now + 1000000_i64
+      end
+      client.close(0_u64, "done", true)
+      current = server
+      current.close(0_u64, "done", true) if current
+    end
+    check(acknowledged, "the server's window never filled")
+    puts "Initial ACK with a full congestion window: PASS"
+  {% else %}
+    raise "the full-window check needs -Diyi_quic_open_count"
+  {% end %}
+end
+
+# Every way to lose *count* of the server's first ten datagrams, with a 3.3 KB
+# certificate (the server's flight is several datagrams) and a small one.
+def run_loss_sweep(directory : String) : Nil
+  client_config = TlsConfig.new
+  client_config.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_config.alpn = ["iyi-quic-test"]
+  ["big", "leaf"].each do |leaf|
+    server_config = TlsServerConfig.from_pem(File.read(directory + "/" + leaf + ".pem"), File.read(directory + "/leaf.key")).or_panic
+    server_config.alpn = ["iyi-quic-test"]
+    first = lossy_handshake(client_config, server_config, [1, 3, 7, 10])
+    check(!first.nil?, "#{leaf} certificate: handshake stuck after losing server datagrams 1, 3, 7 and 10")
+    patterns = 0
+    stuck = [] of String
+    slowest = 0_i64
+    (1..7).each do |a|
+      ((a + 1)..8).each do |b|
+        ((b + 1)..9).each do |c|
+          ((c + 1)..10).each do |d|
+            patterns = patterns + 1
+            took = lossy_handshake(client_config, server_config, [a, b, c, d])
+            if took
+              slowest = took if took > slowest
+            else
+              stuck << "#{a},#{b},#{c},#{d}"
+            end
+          end
+        end
+      end
+    end
+    check(patterns == 210 && stuck.empty?, "#{leaf} certificate: #{stuck.size} of #{patterns} four-of-ten drop patterns never completed: #{stuck.join(" ")}")
+    puts "#{leaf} certificate: 210 four-of-ten drop patterns completed, the slowest in #{slowest} simulated ms"
+  end
+end
+
 def run_unidirectional(client : QuicCore, server : QuicCore, now : Int64) : Int64
   client_id = client.open_stream(false)
   server_id = server.open_stream(false)
@@ -1295,6 +1511,10 @@ end
 # A directory without the test PKI is a bare run: the stale gate RG2a hands every program one empty directory and expects what no argument prints.
 if Program.args.empty? || !File.exists?(Program.args[0] + "/ca.pem")
   puts "certificate-dependent sections skipped: no test PKI directory was given"
+elsif Program.args[1]? == "loss-sweep-only"
+  run_loss_sweep(Program.args[0])
+elsif Program.args[1]? == "full-window-only"
+  run_full_window_initial_ack(Program.args[0])
 elsif Program.args[1]? == "illegal-only"
   run_stream_smoke(Program.args[0], false, false, "illegal")
 elsif Program.args[1]? == "contention-only"
@@ -1329,5 +1549,11 @@ else
   run_stream_smoke(Program.args[0], false, false)
   run_stream_smoke(Program.args[0], true, false)
   run_stream_smoke(Program.args[0], true, true)
+  if Program.args[1]? != "streams-only"
+    run_loss_sweep(Program.args[0])
+    {% if flag?(:iyi_quic_open_count) %}
+      run_full_window_initial_ack(Program.args[0])
+    {% end %}
+  end
 end
 puts "ALL CHECKS PASSED"

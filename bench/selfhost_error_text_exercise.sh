@@ -232,8 +232,12 @@ prove_mutation "what a case misses is told in a pass that is thrown away, and no
   '    return if true || met.nil? || standing?(met.said)' \
   -- told_only lost_case lost_pass_case || status=1
 prove_mutation "what the method below misses goes with the pass that reached the one above" "$SEMANTIC/main_visitor.iyi" \
-  '          made.concat(below.checks)' \
-  '          nil' \
+  '      ledger.callees[definition.object_id] = reached
+    end
+    ledger.inert' \
+  '      nil
+    end
+    ledger.inert' \
   -- told_only lost_case_below lost_pass_case_below || status=1
 prove_mutation "a method refused in each pass of a recursion is told in the last words too" "$SEMANTIC/main_visitor.iyi" \
   ' && !told_before?(k)' \

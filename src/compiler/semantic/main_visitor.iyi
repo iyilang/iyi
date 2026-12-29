@@ -1615,13 +1615,14 @@ pub class PendingCleanupCheck
   end
 end
 
-# What an instantiation live code reached was refused for: *checks*, its own and those of what it reaches, and *said*, the
-# first refusal they made. A pass thrown away takes that one with it (MainVisitor#wait_again).
+# What an instantiation live code reached was refused for: its own *checks*, what it had *reached*, and *said*, the first
+# refusal they made. A pass thrown away takes that one with it (MainVisitor#wait_again).
 pub class RefusedInstance
-  getter checks : Array(PendingCleanupCheck)
+  getter checks : Array(PendingCleanupCheck)?
+  getter reached : Array(Def)?
   getter said : Refusal
 
-  def initialize(@checks : Array(PendingCleanupCheck), @said : Refusal)
+  def initialize(@checks : Array(PendingCleanupCheck)?, @reached : Array(Def)?, @said : Refusal)
   end
 end
 
@@ -3720,7 +3721,12 @@ pub class MainVisitor < TypeNodeHost
     met = ledger.refused[definition.object_id]?
     return if met.nil? || standing?(met.said)
     ledger.refused.delete(definition.object_id)
-    ledger.pending[definition.object_id] = met.checks
+    if checks = met.checks
+      ledger.pending[definition.object_id] = checks
+    end
+    if reached = met.reached
+      ledger.callees[definition.object_id] = reached
+    end
     ledger.inert.add(definition.object_id)
     nil
   end
@@ -3732,9 +3738,8 @@ pub class MainVisitor < TypeNodeHost
     wait_again(definition)
     return unless ledger.inert.delete(definition.object_id)
     refused_before = @refusals.size
-    made = [] of PendingCleanupCheck
-    if checks = ledger.pending.delete(definition.object_id)
-      made.concat(checks)
+    checks = ledger.pending.delete(definition.object_id)
+    if checks
       checks.each do |check|
         if check.late && (cast = check.node).is_a?(Cast)
           @pending_casts[cast.object_id] = cast
@@ -3752,15 +3757,18 @@ pub class MainVisitor < TypeNodeHost
         @scope = saved_scope
       end
     end
-    if reached = ledger.callees.delete(definition.object_id)
+    said = @refusals[refused_before]?
+    reached = ledger.callees.delete(definition.object_id)
+    if reached
       reached.each do |callee|
         make_live(callee)
-        if below = ledger.refused[callee.object_id]?
-          made.concat(below.checks)
+        if said.nil? && (below = ledger.refused[callee.object_id]?)
+          said = below.said
         end
       end
     end
-    ledger.refused[definition.object_id] = RefusedInstance.new(made, @refusals[refused_before]) if @refusals.size > refused_before
+    ledger.refused[definition.object_id] = RefusedInstance.new(checks, reached, said) if said
+    nil
   end
 
   # Hosted `when_pattern` (exhaustiveness_checker.cr:211-255), over the conditions the

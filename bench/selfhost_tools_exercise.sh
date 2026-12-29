@@ -378,6 +378,11 @@ prove_mutation "the edit of a refused call is lost" "$REPO/src/compiler/semantic
   -- asks "fix spawn_old.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a def that reaches a spawn by another def is passed over" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '        queue << users[at] if found.add(users[at])' '        nil' \
+  -- asks "check --explain-spawn spawn_deep.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "what unsafe code a spawn reaches is not noted" "$REPO/src/compiler/semantic/spawn_notes.iyi" \
   '    reaching.each { |note| @@notes << SpawnNote.new(note.location, SpawnNotes.reaches(note.unsafe), false, true, "") }' '    nil' \
   -- asks "check --explain-spawn spawn_raw.iyi" || status=1

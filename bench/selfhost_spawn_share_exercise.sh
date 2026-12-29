@@ -631,10 +631,7 @@ check_boundary_mutation() {
 prove_mutation "an owning type's block asks nothing" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   ' || thread_start?(definition, owner) || !owning_type(owner).nil?' ' || thread_start?(definition, owner)' -- \
   check_boundary_mutation m-owning lock_box_capture get_answer_box mutex_new_array lock_const_array unit_new_box lock_self_ivar || exit 1
-# What the walks of the reached code pass over, and the bodies whose calls are none the check is for.
-prove_mutation 'a def that reaches a spawn by another def is passed over' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '        queue << users[at] if found.add(users[at])' '        nil' -- \
-  check_boundary_mutation m-below new_below_defs new_box_local || exit 1
+# The bodies whose calls are none the check is for are not read.
 prove_mutation 'a def whose spawn is its own is passed over by the check' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    return true if spawn_name?(call.name)
     definition = @visitor.target_def?(call)' '    return false if spawn_name?(call.name)

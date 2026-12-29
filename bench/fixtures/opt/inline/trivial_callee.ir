@@ -1,0 +1,38 @@
+; iyi-ir 1
+source_filename = "trivial_callee"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i64 @field(ptr %p) {
+entry:
+  %g = getelementptr i64, ptr %p, i64 1
+  %v = load i64, ptr %g, align 8
+  ret i64 %v
+}
+define external i64 @many(ptr %p, ptr %q) {
+entry:
+  %c0 = call i64 (ptr) @field(ptr %p)
+  %s0 = add i64 0, %c0
+  %c1 = call i64 (ptr) @field(ptr %q)
+  %s1 = add i64 %s0, %c1
+  %c2 = call i64 (ptr) @field(ptr %p)
+  %s2 = add i64 %s1, %c2
+  %c3 = call i64 (ptr) @field(ptr %q)
+  %s3 = add i64 %s2, %c3
+  %c4 = call i64 (ptr) @field(ptr %p)
+  %s4 = add i64 %s3, %c4
+  %c5 = call i64 (ptr) @field(ptr %q)
+  %s5 = add i64 %s4, %c5
+  %c6 = call i64 (ptr) @field(ptr %p)
+  %s6 = add i64 %s5, %c6
+  %c7 = call i64 (ptr) @field(ptr %q)
+  %s7 = add i64 %s6, %c7
+  %c8 = call i64 (ptr) @field(ptr %p)
+  %s8 = add i64 %s7, %c8
+  %c9 = call i64 (ptr) @field(ptr %q)
+  %s9 = add i64 %s8, %c9
+  %c10 = call i64 (ptr) @field(ptr %p)
+  %s10 = add i64 %s9, %c10
+  %c11 = call i64 (ptr) @field(ptr %q)
+  %s11 = add i64 %s10, %c11
+  ret i64 %s11
+}

@@ -399,6 +399,13 @@ def only_calls?(fn : Function) : Bool
   fn.blocks[0].insts.count { |inst| inst.op == Op::Call } == 1
 end
 
+# Whether the function is one block of a few instructions and no call: a comparison, a field or an element read. Its copy
+# is no larger than the call it replaces.
+def trivial?(fn : Function) : Bool
+  return false unless fn.blocks.size == 1 && fn.blocks[0].insts.size <= 4 # trivial-size
+  !fn.blocks[0].insts.any? { |inst| inst.op == Op::Call }
+end
+
 # `home` is the index of the block the call was in when the caller's sites were collected.
 def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops, call : Inst, callee : Function, graph : CallGraph, budget : InlineBudget) : Bool
   return false unless call.aux.is_a?(CallAux)
@@ -428,6 +435,9 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   # Source-mandated inlining is exempt from the cost-model size limits.
   # inline_one still charges its growth, so later ordinary calls see it.
   return true if always
+  # Neither the caller's size nor the module's budget keeps one out: the lexer's `next_token`, over both, called
+  # `Char#===` twelve million times in a check.
+  return true if trivial?(callee) # trivial-callee
   cost = budget.callee_cost(callee) - budget.settled_by(callee, call)
   match_helper = callee.name.includes?("~match<")
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)

@@ -426,6 +426,8 @@ unroll_fixture_check() {
   fi
   echo "  ok: $pass/$name"
 }
+# A callee of a few instructions is copied everywhere: the module is out of budget after a few copies.
+fixture_check inline trivial_callee changed
 unroll_fixture_check inline recursive_outside inline
 unroll_fixture_check inline guards inline
 # The budget is the module's size after each function settles: two callers take the callee and the next two are
@@ -2468,6 +2470,11 @@ prove_mutation 'IL6: a function that makes one call keeps it when the callee lea
   '  if graph.same_component?(fn, callee)' \
   -- mutation_check IL6 inline wrapper || fail 'IL6 was not caught'
 mutation_result IL6
+prove_mutation 'IL7: a comparison or a field read is held to the budget' src/compiler/ir/opt/inline.iyi \
+  '  return true if trivial?(callee) # trivial-callee' \
+  '  return true if trivial?(callee) && budget.used + instruction_count(callee) <= budget.limit # trivial-callee' \
+  -- mutation_check IL7 inline trivial_callee || fail 'IL7 was not caught'
+mutation_result IL7
 prove_mutation 'CSE-class: an element of an array is read as any memory' src/compiler/ir/opt/cse.iyi \
   '    return 2 # mutation CSE-class: an element is read as any memory' \
   '    return 0 # mutation CSE-class: an element is read as any memory' \

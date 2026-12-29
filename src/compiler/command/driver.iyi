@@ -382,13 +382,20 @@ pub class CommandDriver
                                         [--release] [-D FLAG]...
                                         [--affected FILE]... [--cached | --fresh] [--explain] [--shard K/N]
                                         [--chaos[=SEED]] [--chaos-runs N] [paths]
-    Usage: #{CommandDriver.program_name} test --list [--reaching NAME] [--json] [--affected FILE]... [paths]
+           #{CommandDriver.program_name} test --list [--reaching NAME] [--json] [--affected FILE]... [paths]
 
     Runs every `*_test.iyi` under the given paths (default: `.`), but not
     under `lib`, a dot directory or another module's directory. A test is
     a plain iyi program: exit 0 is a pass, anything else is a failure that
     prints its own evidence. `--json` reports the run as data, each named
     case (`test "name" { }`) with its verdict.
+
+    `--list` prints the tests a run would run and runs none. With
+    `--reaching NAME`, only those whose program reaches NAME, written
+    `Type#method`, `Type.method` or `module/path::name` (a bare method name
+    when one definition has it). Each candidate is type-checked and nothing
+    is built. Code after a call that never returns still counts, so the list
+    can hold a test that would not run it, never miss one that would.
 
     `-p N` (`--parallel N`) builds and runs N tests at once, receipts included;
     half as many as the machine has cores unless given. The report is in file order.
@@ -413,9 +420,6 @@ pub class CommandDriver
     The closure is read by parsing, so selection costs milliseconds; a
     deleted file turns the discount off, because nothing can prove the
     tests that imported it unaffected.
-
-    `--list` prints the tests a run would run without running them. With
-    `--reaching NAME`, it lists tests whose programs reach that definition.
 
     `--cached` reuses passing test results when code and observed inputs match.
     `--fresh` forces execution and records new receipts.

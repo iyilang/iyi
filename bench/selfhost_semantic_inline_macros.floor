@@ -92,7 +92,8 @@ src/compiler/command/source_tools.iyi 27
 src/compiler/command/surface.iyi 29
 src/compiler/command/surface_build.iyi 11
 src/compiler/command/table.iyi 10
-src/compiler/command/test_runner.iyi 89
+src/compiler/command/test_list.iyi 7
+src/compiler/command/test_runner.iyi 95
 src/compiler/command/tool_commands.iyi 7
 src/compiler/command/unreachable.iyi 31
 src/compiler/command/using_rewrite.iyi 32

@@ -389,6 +389,10 @@
 
 ### Fixed
 
+- **A Windows program no longer commits 16 MB for the collector's arena
+  directory.** The directory is reserved, and a page of it is committed when
+  an arena or a large object first lands in it: 4 KB in a small program,
+  and its private bytes fall by 16 MB (#466).
 - **An arm64 Linux program whose variables lie more than 4 GiB apart is
   refused (self-hosted compiler).** It was linked with an address cut short,
   and crashed.
@@ -35154,7 +35158,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,328-line library and nothing else. Every other
+  written against iyi's own 38,385-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

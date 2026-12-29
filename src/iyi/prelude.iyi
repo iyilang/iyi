@@ -4425,9 +4425,15 @@ require "./file"
       # address space says whether the slot is an arena: `arena_of` is an
       # AND, a shift and a load, where it was a walk of the arena list per
       # pointer the marker met — the walk was most of a mark. The
-      # directory is a mapping of 2^24 bytes for a 48-bit space, reserved
-      # once and committed a page at a time as arenas land in it; the
-      # kernel charges nothing for the untouched rest.
+      # directory is a mapping of 2^24 bytes for a 48-bit space, and
+      # only the pages written cost anything. Linux and macOS charge no
+      # untouched page. Windows charges every committed one, so there the
+      # mapping is only reserved, a page is committed before its first
+      # byte is written (`dir_hold`), and one byte a page, in a committed
+      # page behind the directory, says which are. A reader asks that
+      # byte first (`dir_held?`): the words the mark meets are no pointers
+      # as often as not, and a reserved page faults on a read. Committed
+      # whole, it was 16 MB of charge in every program.
       #
       # A slot is one arena's whole or none of it, and an arena's byte is
       # `DIR_ARENA`. Any other byte counts the large mappings that touch
@@ -4444,7 +4450,15 @@ require "./file"
 
       @[Effect(:collector)]; def self.arena_dir : UInt64
         if @@arena_dir == 0
-          @@arena_dir = __iyi_mmap(DIR_SLOTS).address
+          {% if flag?(:win32) %}
+            # MEM_RESERVE, then the table of held pages committed.
+            raw = LibC.VirtualAlloc(nil, DIR_SLOTS + PAGE, 0x2000_i32, 4_i32).address
+            IyiRoots.out_of_memory("a reservation", DIR_SLOTS + PAGE) if raw == 0_u64
+            commit(raw + DIR_SLOTS, raw + DIR_SLOTS + PAGE)
+            @@arena_dir = raw
+          {% else %}
+            @@arena_dir = __iyi_mmap(DIR_SLOTS).address
+          {% end %}
           {% if flag?(:linux) %}
             # A byte touched in it is a page committed, not a huge page:
             # the directory was 2 MB resident of every program's set.
@@ -4454,13 +4468,38 @@ require "./file"
         @@arena_dir
       end
 
+      {% if flag?(:win32) %}
+        # Whether the page of the directory at `dir` that has `slot`'s byte,
+        # `slot` below `DIR_SLOTS`, is committed: a page that is not holds
+        # no slot's byte but zero.
+        @[Effect(:collector)]; def self.dir_held?(dir : UInt64, slot : UInt64) : Bool
+          Pointer(UInt8).new(dir &+ DIR_SLOTS &+ slot.unsafe_shr(PAGE_SHIFT)).value != 0_u8
+        end
+
+        # Under the lock, before a byte of `slot` is written: its page
+        # committed, then said to be.
+        @[Effect(:collector)]; def self.dir_hold(slot : UInt64) : Nil
+          dir = arena_dir
+          return if dir_held?(dir, slot)
+          page = dir &+ (slot & (0_u64 &- PAGE))
+          commit(page, page &+ PAGE)
+          Pointer(UInt8).new(dir &+ DIR_SLOTS &+ slot.unsafe_shr(PAGE_SHIFT)).value = 1_u8
+        end
+      {% end %}
+
       # The arena holding `address`, or 0. One load past the arithmetic; a
       # pointer into an arena's header or past its fill cursor is the
       # caller's to refuse.
       def self.arena_of(address : UInt64) : UInt64
         slot = address.unsafe_shr(24_u64)
         return 0_u64 if {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_outside?(slot){% else %}slot >= DIR_SLOTS{% end %}
-        return 0_u64 if Pointer(UInt8).new(arena_dir + slot).value != DIR_ARENA
+        {% if flag?(:win32) %}
+          dir = arena_dir
+          return 0_u64 unless dir_held?(dir, slot)
+          return 0_u64 if Pointer(UInt8).new(dir &+ slot).value != DIR_ARENA
+        {% else %}
+          return 0_u64 if Pointer(UInt8).new(arena_dir + slot).value != DIR_ARENA
+        {% end %}
         address & (0_u64 &- MAP)
       end
 
@@ -4646,6 +4685,9 @@ require "./file"
         class_unlock(index)
         # The byte last, after header, link and bounds: a reader finds it whole.
         {% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_widen(base.unsafe_shr(24_u64), base.unsafe_shr(24_u64)){% end %}
+        {% if flag?(:win32) %}
+          dir_hold(base.unsafe_shr(24_u64))
+        {% end %}
         Pointer(UInt8).new(arena_dir + base.unsafe_shr(24_u64)).value = DIR_ARENA
         unlock
         base
@@ -4885,6 +4927,9 @@ require "./file"
         slot = base.unsafe_shr(24_u64)
         last = (base + mapped - 1_u64).unsafe_shr(24_u64)
         while slot <= last && slot < DIR_SLOTS
+          {% if flag?(:win32) %}
+            dir_hold(slot)
+          {% end %}
           byte = Pointer(UInt8).new(arena_dir + slot)
           byte.value = on ? byte.value &+ 1_u8 : byte.value &- 1_u8
           slot = slot + 1_u64
@@ -5070,6 +5115,9 @@ require "./file"
         # A slot no large mapping touches answers without the walk
         # (`DIR_ARENA` says why).
         slot = address.unsafe_shr(24_u64)
+        {% if flag?(:win32) %}
+          return 0_u64 if slot < DIR_SLOTS && !dir_held?(arena_dir, slot)
+        {% end %}
         return 0_u64 if slot < DIR_SLOTS && ({% if flag?(:heap_partitions) && !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}dir_outside?(slot) || {% end %}Pointer(UInt8).new(arena_dir + slot).value == 0_u8)
         node = @@large
         while node != 0

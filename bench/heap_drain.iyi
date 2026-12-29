@@ -686,6 +686,21 @@ module bench/heap_drain
       # The DWORD size in a register of its own on x64: its low half read.
       fun K32QueryWorkingSetEx(process : Void*, info : UInt64*, size : UInt64) : Int32
     end
+
+    # Committed bytes of [address, address + length), by VirtualQuery.
+    def committed_bytes(address : UInt64, length : UInt64) : UInt64
+      info = Pointer(UInt64).malloc(6_u64)
+      total = 0_u64
+      at = address
+      while at < address + length
+        LibC.VirtualQuery(Pointer(Void).new(at), info.as(Void*), 48_u64)
+        stop = info[0] + info[3]
+        stop = address + length if stop > address + length
+        total = total + (stop - at) if info[4] & 0xFFFFFFFF_u64 == 0x1000_u64
+        at = stop
+      end
+      total
+    end
   {% end %}
 
   # Pages of [address, address + pages * page) resident now; -1 when the
@@ -791,6 +806,14 @@ module bench/heap_drain
     end
     # The residency is a measurement: a failed read says so and never fails the run.
     print "dir: residency #{resident < 0 ? "unavailable" : resident.to_s} of the arena directory's #{pages} pages after the mark (information)\n"
+    {% if flag?(:win32) %}
+      # Windows charges every committed page: the directory holds the pages
+      # its slots were written on and no other, and the mark above read the
+      # rest's words without faulting.
+      committed = committed_bytes(IyiHeap.arena_dir, IyiHeap::DIR_SLOTS)
+      fail("dir: the arena directory commits #{committed // 1024_u64} KB") if committed > 65536_u64
+      print "dir: the arena directory commits #{committed // 1024_u64} KB of its #{IyiHeap::DIR_SLOTS // 1048576_u64} MB\n"
+    {% end %}
     {% if flag?(:heap_partitions) %}
       # The boundary's predicate, asked directly (c8): a slot below the lowest
       # arena's slot is outside every arena, and the answer must say so.

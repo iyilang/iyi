@@ -1,6 +1,8 @@
 # One call reaches a def that keeps its block and one that yields to it: the yield gives what the block answers, whatever the def that
 # keeps it writes for its output.
 
+import std/mutex::{Mutex}
+
 # A free output: what the block answers is the proc's.
 class Tree
   def visit(&seen : Int32 -> R) : String forall R
@@ -82,3 +84,39 @@ end
 last = nil
 [Tree.new, Leaf.new].each { |tree| puts tree.visit { |at| was = last; last = at; was.inspect } }
 puts last
+
+# A stranger's server holds its engine bare with one thread and in std's Mutex with more. The first `lock` yields though it
+# names its block, the other keeps it.
+class Engine
+  property turns : Int32 = 0
+
+  def maintain : Nil
+    @turns += 1
+    nil
+  end
+end
+
+class LocalEngine
+  def initialize(@value : Engine)
+  end
+
+  def lock(&block : Engine -> _) : Nil | Cancelled
+    yield @value
+    nil
+  end
+end
+
+class Server
+  def initialize(@engine : LocalEngine | Mutex(Engine))
+  end
+
+  def run : Int32
+    @engine.lock { |engine| engine.maintain }
+    seen = 0
+    @engine.lock { |engine| seen = engine.turns }
+    seen
+  end
+end
+
+puts Server.new(LocalEngine.new(Engine.new)).run
+puts Server.new(Mutex.new { Engine.new }).run

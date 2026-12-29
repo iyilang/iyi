@@ -72,8 +72,9 @@ redirects are. Its `--deadline-ms` bounds everything but DNS resolution,
 which `std/socket` does not bound. Its error lines may name a proxy's host
 and port, never its credentials.
 
-**Linux** needs an x86-64 kernel and nothing else: `iyi` and `iyi-fetch` are
-static executables, which load no libc, glibc or musl.
+**Linux** needs a kernel for x86-64, or from 0.23.0 on for arm64, and nothing
+else: `iyi` and `iyi-fetch` are static executables, which load no libc, glibc or
+musl.
 
 **macOS** 14.4 is the floor for the compiler and for every program it builds:
 the collector's helper threads sleep on the public futex API that release
@@ -105,6 +106,22 @@ development with C++". iyi finds Microsoft's linker and the SDK's libraries
 through the registry, so no developer prompt and nothing on `PATH` is needed.
 
 The zip carries `bin\iyi.exe`, `bin\iyi-fetch.exe`, iyi's prelude and `src/std`.
+
+## Going back, and removing it
+
+An older release installs over a newer one: `IYI_VERSION=0.22.0` before `sh`,
+or `$env:IYI_VERSION = '0.22.0'` before the Windows line. Take the installer of
+the lines above, which knows every file a release has had.
+
+`install.sh` writes down what it unpacked, so removing it takes nothing else:
+
+```sh
+cd ~/.local && grep -v '/$' share/iyi/installed-files | while IFS= read -r f; do rm -f -- "$f"; done
+rm -rf ~/.local/share/iyi ~/.local/share/licenses/iyi ~/.cache/iyi
+```
+
+On Windows remove `%LOCALAPPDATA%\Programs\iyi` and its `bin` from your `PATH`;
+`iyi env` says before that where the cache is.
 
 ## From source
 

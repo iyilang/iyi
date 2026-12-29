@@ -38,42 +38,47 @@ wrong number, without a message. Without `--release` all runs were right, and
 
   | Seconds you wait, Linux (Intel Core i5-14400F) | 0.22.0 | 0.23.0 |
   |---|---|---|
-  | `hello`, `--release` | 2.0 | 0.44 |
-  | 618 lines, `--release` | 4.4 | 1.1 |
-  | a small web app, `--release` | 13.2 | 7.3 |
-  | the same, processor time | 141 | 17 |
-  | 618 lines, first build | 0.45 | 0.45 |
-  | a small web app, first build | 2.3 | 2.2 |
-  | 618 lines, build after one edit | 0.31 | 0.41 |
-  | a small web app, build after one edit | 1.6 | 2.3 |
-  | 618 lines, `iyi check` | 0.20 | 0.29 |
-  | a small web app, `iyi check` | 1.2 | 1.5 |
-  | size of `hello`, plain / `--release` | 435 / 521 KB | 346 / 235 KB |
+  | `hello`, `--release` | 2.6 | 0.54 |
+  | 618 lines, `--release` | 5.3 | 1.4 |
+  | a small web app, `--release` | 16.5 | 9.3 |
+  | the same, processor time | 152 | 21 |
+  | 618 lines, first build | 0.55 | 0.56 |
+  | a small web app, first build | 2.9 | 2.7 |
+  | 618 lines, build after one edit | 0.39 | 0.51 |
+  | a small web app, build after one edit | 2.1 | 2.5 |
+  | 618 lines, `iyi check` | 0.25 | 0.36 |
+  | a small web app, `iyi check` | 1.5 | 1.9 |
+  | iyi-web's `hello` example, `iyi check` | 1.5 | 1.9 |
+  | size of `hello`, plain / `--release` | 435 / 521 KB | 320 / 234 KB |
 
-  <!-- 28 December, a quiet machine, best of seven, the compiler built by itself, 67572f1832: measured again with rc1's package -->
+  <!-- 29 December, a quiet machine, best of seven (the iyi-web `hello` row: of five), rc1's package bd4c4adb5a -->
 
-- **`iyi check` and a build after one edit take longer**, a quarter to a half
+- **`iyi check` and a build after one edit take longer**, a fifth to a half
   more in the table. 0.22.0 was compiled by LLVM and kept the machine code LLVM
   had made; this compiler is compiled by itself. A build with nothing changed is
-  skipped by both, in about 0.01 s.
-- **Some number-heavy programs run slower.** Built with `--release`, 26 programs
-  that stress one thing each take on average 1.2 times as long as with 0.22.0,
-  whose code LLVM optimized. Four programs of plain loops and arrays are 1.15
-  times faster on average, and the 26 need half the memory at their peak. Measure
-  yours before you move a program that has to be fast:
+  skipped by both, in about 0.01 s. Some programs are read more than once:
+  iyi-web apps that use sessions or keep values in the request's context,
+  programs on kilim and some on kurt. `iyi check` of those measured takes 1.5 to
+  5.5 times as long: iyi-web's `sessions_and_csrf` 1.5 s → 3.3 s and
+  `cookies_and_context` 1.5 → 3.2 s, kilim's `notes_app` 1.6 → 2.4 s,
+  `smoke_files` 1.6 → 4.1 s and `smoke_access` 1.8 → 9.7 s.
+- **Some programs run slower.** Built with `--release`, 26 programs that stress
+  one thing each take on average 1.05 times as long as with 0.22.0, whose code
+  LLVM optimized. Measure yours before you move a program that has to be fast:
 
   | Seconds, `--release` | 0.22.0 | 0.23.0 |
   |---|---|---|
-  | spectral norm, a division in the inner loop | 0.82 | 5.19 |
-  | a text ray tracer | 1.09 | 2.01 |
-  | a Brainfuck interpreter | 1.19 | 1.84 |
-  | digits of pi, big integers | 0.61 | 0.94 |
-  | binary trees | 0.66 | 0.87 |
-  | JSON, writing | 1.41 | 1.69 |
-  | matrix product | 2.08 | 1.12 |
-  | Mandelbrot | 1.19 | 0.88 |
+  | a Brainfuck interpreter | 1.18 | 1.85 |
+  | binary trees | 0.67 | 0.89 |
+  | JSON, reading | 0.33 | 0.43 |
+  | pancake flips in small arrays | 2.10 | 2.44 |
+  | JSON, writing | 1.48 | 1.65 |
+  | digits of pi, big integers | 0.61 | 0.66 |
+  | spectral norm | 0.84 | 0.82 |
+  | matrix product | 0.45 | 0.43 |
+  | Mandelbrot | 1.19 | 0.89 |
 
-  <!-- 28 December, package aa83453ccd; to be made again on the day: FloatSpeed and CallSpeed work on these -->
+  <!-- 28 December 13:30, a quiet machine, least of three, landing 3 with t23-call-speed (table-26-quiet-1228.txt); measured again with rc1's package. With t23-set-aside the first row is 1.16 and the average 1.03 -->
 
   Built without flags, the same 26 take 0.87 of 0.22.0's time on average. The
   exceptions: binary trees take 11% longer, Fannkuch 5%, and a loop that builds a
@@ -266,6 +271,11 @@ group { |g| g.spawn(unit: :new) { Counter.hit } }
 puts Counter.hits
 ```
 
+The same check reads `std/http`'s server, also with
+`Server.serve(listener, workers: 1)`: there the handler runs on one thread, but
+a class variable that it, or a socket the listener accepts, writes is refused
+all the same. 0.22.0 took it. Use an `Atomic` or a `Mutex`.
+
 A lock that guards a list others can still reach by name is refused too. Give it
 a copy: `Mutex.new { Rows.all.dup }`.
 
@@ -337,6 +347,10 @@ puts LibM.cbrt(27.0)
 | a block that two `yield`s call with different `with` scopes | give the scope as the block's parameter: `yield a` |
 | `JSON.from_json(text, Rec)`, where the alias `Rec` names itself | `JSON.from_json("[" + text + "]", Array(Rec))[0]` |
 | `-> { self.name }` as a constant's value in a class | `-> { Names.name }` |
+| `LIST = [1, 2].map { \|i\| wide(i) }`, where `wide` is written `Int32 \| Nil`, only answers nil, and makes a proc that reads `LIST` | the type at the block's end, `wide(i).as(Int32 \| Nil)`; the message says which |
+| a constant whose value calls a def that reads the constant and has no written answer | the def's answer: `def first(n : Int32) : Int32` |
+| `dish.class.add(v)` on one of several classes, `v` of two types, where one of the classes writes `add` again with a macro that asks for `@type` | the call on each class by its name, or one type for `v` |
+| a `@[SafeReach]` claim in a module read from its artifact (`--use-iyimod`), which a build from source takes | build without artifacts there, or use a `Mutex` or an `Atomic` |
 
 ## What 0.23.0 leaves out
 
@@ -387,11 +401,48 @@ These build with both releases and print something else. Most were faults.
 
 ## Known faults
 
+**`iyi fix` leaves two things to a hand** and says the file is clean. A
+`@[SafeReach]` claim that belongs in a dependency's file is not written there,
+where 0.22.0 wrote it: add
+`@[SafeReach("set before the first parallel task starts, then only read")]`
+above the constant. And a package's old spelling of a module, `::Codec` for
+`::IyiWeb::Codec`, is left as it is: write the new one; the warning stays until
+then.
+
+**`iyi check` takes a recursive block whose return type nothing says**, which
+0.22.0 refuses.
+
 **`exit` in a task whose `defer` waits** (for time, a lock or a channel) lets
 other tasks run past the end of their groups, and the program can end with
 status 0, print a wrong value, crash or wait. 0.22.0 has the same fault. Let
 the task answer the status, and call `exit` behind the group.
 
+**A name first written inside a `defer`**, in an `if`, and again in a block behind
+it is nil after that block. 0.22.0 refuses most such programs, and prints a wild
+number for the others.
+
+<!-- old: refused: read before assignment | new: nil -->
+```iyi
+def once(&)
+  yield 1
+end
+
+def work(k : Int32) : Nil
+  begin
+    defer begin
+      if k == 5
+        r = 9
+      end
+    end
+    once { r = 7 }
+  end
+  puts r.inspect
+end
+
+work(1)
+```
+
+Give it a value before the `defer`: `r = nil`. Then it is 7.
 **A struct's own `==` that takes `self`, below an abstract struct,** is not
 asked any more once a value of the parent's type was compared with a struct of
 another class: `Struct#==` answers, field by field. 0.22.0 has the same fault.
@@ -452,6 +503,203 @@ give { |a| puts name([a]) }
 
 Write the type where it matters: `name([a.as(Cat)])`.
 
+**A method that asks a macro for `@type`, in a class with classes below.** Two
+forms go wrong, and 0.22.0 has both. A class that takes such a method from a
+module hands it on: an object of a class below, called through a class above, is
+told the class between, so a method that writes the fields leaves its own out.
+
+<!-- old: salt,salt size,salt size | new: salt,salt size,salt size -->
+```iyi
+module Fields
+  def fields : String
+    {{ @type.instance_vars.map { |field| field.name.stringify }.join(" ") }}
+  end
+end
+
+class Dish
+  @salt : Int32 = 1
+
+  def fields : String
+    "salt"
+  end
+end
+
+class Plate < Dish
+  include Fields
+  @size : Int32 = 2
+end
+
+class Saucer < Plate
+  @cup : Int32 = 3
+end
+
+[Dish.new, Plate.new, Saucer.new].each { |dish| puts dish.fields }
+```
+
+Write `include Fields` in `Saucer` too, and its line is `salt size cup`.
+
+The same can happen without a module, where `Plate` writes such a method and
+`Dish` one that asks for nothing: 0.22.0 and 0.23.0 may leave the field out in
+different calls. Write the method once, in `Dish`, and every class is told its
+own fields.
+
+And where `super` stands in such a method, or leads to one, the method can run
+twice or more for a class below that does not write it. How often can hang on
+which call comes first, so the two releases may differ:
+
+<!-- old: a dish for Plate,a dish for Saucer for Saucer | new: a dish for Plate,a dish for Saucer for Saucer -->
+```iyi
+class Dish
+  def told : String
+    "a dish"
+  end
+end
+
+class Plate < Dish
+  def told : String
+    super + " for " + {{ @type.name.stringify }}
+  end
+end
+
+class Saucer < Plate
+end
+
+[Plate.new, Saucer.new].each { |plate| puts plate.told }
+```
+
+Ask for `@type` in a method of its own, which calls no `super`, and call that:
+`super + " for " + kind`.
+`--emit-iyimod` refuses this second form in a module of yours, and names the
+class below.
+
+**A method with overloads that asks a macro for `@type`, written again in a class
+between,** can be passed over where a local in the argument is declared with one
+value and given another type below: the class at the top answers.
+
+<!-- old: a dog's number | new: a number for Puppy -->
+```iyi
+class Animal
+  def say(n : Int32) : String
+    "a number for " + {{ @type.name.stringify }}
+  end
+
+  def say(n : Nil) : String
+    "nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : Int32) : String
+    "a dog's number"
+  end
+end
+
+class Puppy < Dog
+end
+
+def pick(small : Bool) : Animal
+  small ? Puppy.new : Animal.new
+end
+
+def speak(small : Bool) : Nil
+  animal = pick(small)
+  x : Int32 | Nil = nil
+  x = 4 if small
+  puts animal.say(x)
+end
+
+speak(true)
+```
+
+Ask for the type first and call in each branch, and `Dog`'s answers in both
+releases:
+
+<!-- old: a dog's number | new: a dog's number -->
+```iyi
+class Animal
+  def say(n : Int32) : String
+    "a number for " + {{ @type.name.stringify }}
+  end
+
+  def say(n : Nil) : String
+    "nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : Int32) : String
+    "a dog's number"
+  end
+end
+
+class Puppy < Dog
+end
+
+def pick(small : Bool) : Animal
+  small ? Puppy.new : Animal.new
+end
+
+def speak(small : Bool) : Nil
+  animal = pick(small)
+  x : Int32 | Nil = nil
+  x = 4 if small
+  case x
+  when Int32 then puts animal.say(x)
+  else            puts animal.say(x)
+  end
+end
+
+speak(true)
+```
+
+For the same reason `typeof` of a field, read through the parent of a generic
+class, can name a type that no object has when the class was made with such a
+local.
+
+**`getter` and `property` drop a block** without a word, and the value is `nil`.
+0.22.0 does the same.
+
+<!-- old: nil | new: nil -->
+```iyi
+class Box
+  getter x : Int32? do
+    5
+  end
+end
+
+puts Box.new.x.inspect
+```
+
+Write it as a method:
+
+<!-- old: 5 | new: 5 -->
+```iyi
+class Box
+  @x : Int32?
+
+  def x : Int32
+    @x ||= 5
+  end
+end
+
+puts Box.new.x.inspect
+```
+
+**A method that lists the fields** (`{% for iv in @type.instance_vars %}`),
+written in a class between, can leave out the field of a class below when the
+object comes out of a generic box. 0.22.0 does not here. Write the method in the
+class at the top.
+
+**A class method that calls `super` in a generic class and leads to
+`{{ @type }}`**, called on one of several class objects (`b.class.add(1)`), runs
+until the stack is full. Call it on each class by its name, or make it a method
+of the object.
+
+**Read back from an artifact** (`--use-iyimod`), a method that asks
+`{{ @type }}` in a class above, called with an argument of two types where a
+class below writes the name for the other type, can answer for the class below.
+Give the call one type, with a `case`.
+
 **An alias that names a class declared again further down.** With a `Key`
 outside a module and another `Key` in it below an alias that is used in
 between, the alias is of the nearer class; 0.22.0 kept the one its first use
@@ -481,3 +729,12 @@ puts Store::Box.new.kind
 ```
 
 Write which one it is: `alias Keys = Array(::Key)`.
+
+**A module's file with both `def self.show(n)` and `def show(n)`**: a class inside
+the module that calls `show(1)` gets the module's plain `def show`. 0.22.0 went
+past the module to the main file's. Give the two their own names.
+
+**Building from an `.iyimod` whose source is not there** (`--use-iyimod`): where a
+module reopens a library class and includes two modules that define one method,
+the first of them answers, and with the source there the last. Include one module
+that includes both.

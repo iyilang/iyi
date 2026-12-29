@@ -1,6 +1,6 @@
 module app/kinds
 
-import app/kind::{BELL, Card, Cube, Leaf, Oak, Pair, Ring, Shape, Square, Twin, Wire, hashed, reached, shown, tell, titles, walk}
+import app/kind::{BELL, Card, Cube, Leaf, Oak, Pair, Ring, Shape, Square, Twin, Wire, hashed, reached, shown, tell, titles, walk, weighed}
 
 def unasked : String
   BELL
@@ -18,3 +18,4 @@ puts Card.new.kept(1), Card.new.kept("t"), Card.new.layers, Card.new.worn
 walk(nil)
 puts reached(17), hashed
 puts titles([Oak.new, Pair.new, Twin.new] of Leaf)
+puts weighed(1), weighed("a")

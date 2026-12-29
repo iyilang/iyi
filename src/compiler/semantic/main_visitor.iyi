@@ -17184,13 +17184,15 @@ pub class MainVisitor < TypeNodeHost
   private def hides_nearer?(far : Def, subtype : Type) : Bool
     writer = @program.written_owner(far)
     return false if writer.nil?
+    std = @program.prelude_def?(far)
     declared_arm_levels(subtype, far.name, ArmWalk::Parents).each do |level|
       next if level.object_id == subtype.object_id
       declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
       return false if declaring.object_id == writer.object_id
       next unless declaring.is_a?(ModuleType)
       written = MethodLookup.own_defs(declaring.as(ModuleType), far.name)
-      return true if written && written.any? { |near| !near.abstract && counts?(near) && takes_same?(near, far) }
+      # Of std's own two, `==(other : self)` of a struct and `==(other)`, a copy or not, the stricter is found first.
+      return true if written && written.any? { |near| !near.abstract && counts?(near) && !(std && @program.prelude_def?(near)) && takes_same?(near, far) }
     end
     false
   end

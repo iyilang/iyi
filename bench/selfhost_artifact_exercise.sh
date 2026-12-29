@@ -225,7 +225,7 @@ if marks_alone "$PORT"; then echo "  and a type has the variables of the trait i
 # that lies on the one of a nearer class's def. A def whose `&` the body never names takes a block.
 kinds_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/kinds" -o "$WORK/first" app/kinds.iyi) || return 1
-  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\nworn twice\nwalked 3\nwalked 6 in the fair\n5\n32\nApp::Kind::Oak, a pair, a pair\n' >"$WORK/kinds.told"
+  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\nworn twice\nwalked 3\nwalked 6 in the fair\n5\n32\nApp::Kind::Oak, a pair, a pair\ntrue false true true false true\ntrue false true true false true\n' >"$WORK/kinds.told"
   "$WORK/first" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/kinds" -o "$WORK/second" app/kinds.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/kinds.told" - || return 1
@@ -550,6 +550,10 @@ prove "a copy's self is the class it was given to" "$SOURCE/artifact/collect.iyi
 prove "std's == is copied over a struct's own" "$SOURCE/semantic/main_visitor.iyi" \
   'if own || hides_nearer?(match.definition, subtype)' \
   'if hides_nearer?(match.definition, subtype)' \
+  -- kinds_again
+prove "std's two == are in each other's way" "$SOURCE/semantic/main_visitor.iyi" \
+  '!(std && @program.prelude_def?(near)) && ' \
+  '' \
   -- kinds_again
 prove "a def told above the class it is written in is held as a copy" "$SOURCE/semantic/main_visitor.iyi" \
   '!above.macro_def && takes_same?(above, written)' \

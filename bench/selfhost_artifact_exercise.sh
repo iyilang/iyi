@@ -140,7 +140,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -247,6 +247,25 @@ kinds_alone() {
   grep -q "\`fields\` asks a macro for \`@type\` and is told in a class above \`Mid\` too" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
+# observed_alone TOOL: std/observe is read back, for its functions and its thread-local variables say their types.
+observed_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/observed" -o "$WORK/first" app/observed.iyi) || return 1
+  "$WORK/first" 2>&1 | diff <(printf 'false\nseen\n') - || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/observed" -o "$WORK/second" app/observed.iyi) || return 1
+  "$WORK/second" 2>&1 | diff <(printf 'false\nseen\n') -
+}
+if observed_alone "$PORT"; then echo "  and std/observe"; else fail "a build from std/observe's artifact"; fi
+# Broken copies of the library, one without each kind of word: the tool refuses them by itself.
+mkdir "$WORK/untyped"
+for library in iyi std; do cp -R "$REPO/src/$library" "$WORK/untyped/$library"; done
+untyped() { # untyped LABEL WRITTEN WITHOUT
+  sed "s/$2/$3/" "$REPO/src/std/observe.iyi" >"$WORK/untyped/std/observe.iyi"
+  cmp -s "$REPO/src/std/observe.iyi" "$WORK/untyped/std/observe.iyi" && { fail "$1: the line is not in std/observe any more"; return; }
+  if IYI_PATH="$WORK/untyped" observed_alone "$PORT" >"$WORK/refused" 2>&1; then fail "$1, and nobody says it"; else echo "  caught: $1"; fi
+}
+untyped "std/observe has a function that does not say what it takes" '(fiber : IyiFiber)' '(fiber)'
+untyped "std/observe's thread-local variable is written without its type" '@@thread_depth : ::Int32 = ' '@@thread_depth = '
+rm -rf "$WORK/untyped"
 # levels_alone TOOL: a symbol that stands for the member of an enum, which the module's own text never names.
 levels_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/levelled" -o "$WORK/first" app/levels.iyi) || return 1

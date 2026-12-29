@@ -546,8 +546,22 @@ else
       if patched checked "      @[NoPreempt]
       def self.become(" "      def self.become(" &&
          forked checked "$WORK/checked-std${PSEP}$IYI_PATH"; then
-        capped 45 "$WORK/checked" >"$WORK/checked.out" 2>&1
-        code=$?
+        # The monitor has to raise a worker's word between the parent's last
+        # loop and the child's `execve`, which a machine with processors to
+        # spare rarely does (GitHub's four answered all 4,000, runs
+        # 52571816537 and 52582964731): so every processor has other work,
+        # and a run in which all answered is made again, twice.
+        hogs=()
+        for _ in $(seq $((2 * $(nproc)))); do
+          timeout 200 sh -c 'while :; do :; done' & hogs+=($!)
+        done
+        for _ in 1 2 3; do
+          capped 45 "$WORK/checked" >"$WORK/checked.out" 2>&1
+          code=$?
+          [ "$code" -eq 0 ] && grep -q "4000 of 4000 children answered" "$WORK/checked.out" || break
+        done
+        kill "${hogs[@]}" 2>/dev/null
+        wait "${hogs[@]}" 2>/dev/null
         if [ "$code" -eq 0 ] && grep -q "4000 of 4000 children answered" "$WORK/checked.out"; then
           echo "  4000 children all answered with a preemption check left in the child"
           status=1

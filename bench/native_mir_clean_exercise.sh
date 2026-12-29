@@ -443,6 +443,10 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       [ -f "$ir" ] || continue
       key=$(fixture_key "$ir")
       iy="${ir%.ir}.iyi"
+      if [ ! -f "$iy" ] && ! grep -q '^define .*@main(' "$ir"; then
+        echo "not run: $key has no main"
+        continue
+      fi
       hosted="$WORK/$key.hosted$EXE"
       if [ ! -f "$iy" ]; then
         fail "$ir has no equivalent $iy"

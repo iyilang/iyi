@@ -374,7 +374,7 @@ src/compiler/semantic/local_flow.iyi 6
 src/compiler/semantic/local_table.iyi 3
 src/compiler/semantic/macro_bindings.iyi 3
 # file shrank: the file declares 45 types and every one is identical; this row was 46 while the file declared more
-src/compiler/semantic/main_visitor.iyi 67
+src/compiler/semantic/main_visitor.iyi 68
 src/compiler/semantic/match.iyi 10
 src/compiler/semantic/math_interpreter.iyi 8
 src/compiler/semantic/method_lookup.iyi 4

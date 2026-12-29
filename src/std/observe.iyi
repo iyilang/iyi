@@ -261,7 +261,7 @@ def remember_written(list : ::Array(String), value : String) : Nil
 end
 
 @[ThreadLocal]
-@@thread_depth = 0_i32
+@@thread_depth : ::Int32 = 0_i32
 
 @@record_lock : UInt64 = 0_u64
 @[ThreadLocal]
@@ -381,12 +381,12 @@ end
   # Moves the thread's depth of observed calls onto *fiber*, when the
   # scheduler starts running the main thread as a fiber. Does nothing when
   # the program is not built for observation with threads.
-  pub def thread_became_fiber(fiber) : Nil
+  pub def thread_became_fiber(fiber : IyiFiber) : Nil
   end
 
   # Moves *fiber*'s depth of observed calls back onto the thread, the
   # reverse of `thread_became_fiber`.
-  pub def fiber_became_thread(fiber) : Nil
+  pub def fiber_became_thread(fiber : IyiFiber) : Nil
   end
 {% end %}
 

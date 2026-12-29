@@ -38,8 +38,19 @@ def constants(count : Int32) : String
   end
 end
 
+# The least that three typings of *text* allocate: a count differs from one typing to the next by some dozens, seldom by some
+# hundreds, and only upwards.
 def allocated(path : String, text : String) : UInt64
   File.write(path, text)
+  least = typing(path)
+  2.times do
+    count = typing(path)
+    least = count if count < least
+  end
+  least
+end
+
+def typing(path : String) : UInt64
   flags = MacroTargetFlags.for_triple("x86_64-unknown-linux-gnu", [] of String)
   loader = Loader.new
   loader.load_prelude = true

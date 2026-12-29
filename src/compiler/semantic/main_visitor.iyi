@@ -7363,7 +7363,7 @@ pub class MainVisitor < TypeNodeHost
       settle_from = closured_from if closured_from >= 0 && (settle_from < 0 || closured_from < settle_from)
       # Which reads those are is known once the body is typed. A body that may have some is typed in passes from the first
       # statement with such a variable, so its own analysis can have it typed again here and not the program from source.
-      in_place_from = is_root || whole_def_body?(node) ? closured_candidate_index(node, i) : -1
+      in_place_from = is_root || node.code_of || whole_def_body?(node) ? closured_candidate_index(node, i) : -1
       settle_from = in_place_from if in_place_from >= 0 && (settle_from < 0 || in_place_from < settle_from)
       log_mark = @declared_log.size
       settle : DeclaredSettle? = nil
@@ -20581,56 +20581,74 @@ class ClosureScan < Visitor
   end
 end
 
+# A name ClosuredCandidates met.
+class ClosuredName
+  # The first statement it is in, and how many closures are around it there; -1 once the closure whose own it was ended.
+  property first : Int32 = 0
+  property home : Int32 = -1
+  # Its assignments, one in a closure inside that place counting for two, and whether such a closure names it.
+  property assigns : Int32 = 0
+  property captured : Bool = false
+  # Whether a closure that ended had it for its own, and assigned it: the body may have the variable all the same.
+  property ended : Bool = false
+  property ended_assigned : Bool = false
+
+  # Whether it is one, where its own code ends.
+  def candidate? : Bool
+    @home >= 0 && @assigns + (@ended_assigned ? 2 : 0) >= 2 && (@captured || @ended)
+  end
+
+  def leave : Nil
+    @ended = true
+    @ended_assigned = true if @assigns > 0
+    @home = -1
+    @assigns = 0
+    @captured = false
+    nil
+  end
+end
+
 # The variables of a body that a proc literal or a block a call may capture closes over, and that are assigned more than
 # once or inside it: the body's own, and those of a closure in it that one in that closes over. Told from the text alone, so
 # some are none: the closure analysis of the typed body decides (MainVisitor#closured_in_place?).
 class ClosuredCandidates < Visitor
   property statement : Int32 = 0
-  # Name -> the first statement it is in, and how many closures are around it there: the ones that ended have taken theirs out.
-  @first = Hash(String, Int32).new
-  @home = Hash(String, Int32).new
-  # Name -> its assignments; one in a closure inside that place counts for two.
-  @assigns = Hash(String, Int32).new
-  @captured = Set(String).new
-  # The names closures that ended had for their own, and those assigned there: the body may have the variable all the same.
-  @ended = Set(String).new
-  @ended_assigns = Set(String).new
+  @names = Hash(String, ClosuredName).new
   @captured_blocks = Set(UInt64).new
   @depth : Int32 = 0
   @found : Int32 = -1
 
   def assign(name : String) : Nil
-    mention(name)
-    @assigns[name] = (@assigns[name]? || 0) + (@depth > @home[name] ? 2 : 1)
+    known = mention(name)
+    known.assigns = known.assigns + (@depth > known.home ? 2 : 1)
     nil
   end
 
-  def mention(name : String) : Nil
-    home = @home[name]?
-    if home.nil?
-      @first[name] = @statement
-      @home[name] = @depth
-    elsif home < @depth
-      @captured.add(name)
+  def mention(name : String) : ClosuredName
+    known = @names[name]?
+    @names[name] = known = ClosuredName.new if known.nil?
+    if known.home < 0
+      known.first = @statement
+      known.home = @depth
+    elsif known.home < @depth
+      known.captured = true
     end
-    nil
+    known
   end
 
   def first_statement : Int32
-    @first.each do |name, at|
-      count = (@assigns[name]? || 0) + (@ended_assigns.includes?(name) ? 2 : 0)
-      meet(at) if count >= 2 && (@captured.includes?(name) || @ended.includes?(name))
-    end
+    @names.each_value { |known| meet(known) }
     @found
   end
 
-  private def meet(at : Int32) : Nil
-    @found = at if @found < 0 || at < @found
+  private def meet(known : ClosuredName) : Nil
+    @found = known.first if known.candidate? && (@found < 0 || known.first < @found)
     nil
   end
 
+  # The locals of a type's body are the list's own (ClosuredHintScan): a file with a `module` line has its code in one.
   def visit_any(node : ASTNode) : Bool
-    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
+    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
       enclosed(node.as(ProcLiteral).def.body, node.as(ProcLiteral).def.args.map { |arg| arg.name })
       return false
@@ -20639,7 +20657,7 @@ class ClosuredCandidates < Visitor
       enclosed(node.as(Block).body, node.as(Block).args.map { |arg| arg.name })
       return false
     elsif node.is_a?(Var)
-      mention(node.as(Var).name)
+      mention(node.name)
     elsif node.is_a?(Assign)
       add_target(node.as(Assign).target)
     elsif node.is_a?(OpAssign)
@@ -20666,16 +20684,10 @@ class ClosuredCandidates < Visitor
     @depth = @depth + 1
     parameters.each { |name| assign(name) }
     body.accept(self)
-    own = [] of String
-    @home.each { |name, home| own << name if home == @depth }
-    own.each do |name|
-      count = @assigns.delete(name) || 0
-      meet(@first[name]) if count >= 2 && @captured.includes?(name)
-      @captured.delete(name)
-      @first.delete(name)
-      @home.delete(name)
-      @ended.add(name)
-      @ended_assigns.add(name) if count > 0
+    @names.each_value do |known|
+      next if known.home != @depth
+      meet(known)
+      known.leave
     end
     @depth = @depth - 1
     nil

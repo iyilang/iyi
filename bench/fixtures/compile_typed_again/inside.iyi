@@ -1,0 +1,47 @@
+# A closure that writes a variable of the block it stands in, a block that is kept itself, and one that writes a variable of a
+# module's body, as the code of a file with a `module` line is: the reads after it are of all that is assigned, and the program
+# is typed once. The shipped compiler types it once too.
+class Bell
+  @kept : (Int32 -> Nil)? = nil
+
+  def ring(&block : Int32 -> Nil) : Nil
+    @kept = block
+    nil
+  end
+
+  def rung(count : Int32) : Nil
+    if kept = @kept
+      kept.call(count)
+    end
+  end
+end
+
+def example(&block : -> Nil) : Nil
+  block.call
+end
+
+example do
+  last = nil
+  bell = Bell.new
+  bell.ring { |count| last = count; nil }
+  puts typeof(last)
+  bell.rung(4)
+  puts last ? last.to_s : "none"
+  nil
+end
+
+# The same name in the next block is another variable, and a text here.
+example do
+  last = "text"
+  example { puts last.upcase }
+  nil
+end
+
+module Tower
+  heard = nil
+  bell = Bell.new
+  bell.ring { |count| heard = count > 1 ? "often" : count; nil }
+  puts typeof(heard)
+  bell.rung(7)
+  puts heard
+end

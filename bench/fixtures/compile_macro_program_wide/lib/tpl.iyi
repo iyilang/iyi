@@ -1,0 +1,40 @@
+module lib/tpl
+
+pub struct Blocks
+  def initialize
+    @h = {} of String => String
+  end
+
+  def capture(key : String, & : String -> Nil) : Nil
+    io = String.new
+    yield io
+    @h[key] = key
+  end
+
+  def [](key : String) : String
+    @h[key]? || ""
+  end
+end
+
+pub struct Tpl
+  pub def self.page(& : Blocks -> String) : String
+    yield Blocks.new
+  end
+end
+
+pub macro content_for(key)
+  __b__.capture({{ key }}) do |__io__|
+    {{ yield }}
+  end
+end
+
+pub macro yield_content(key)
+  __b__[{{ key }}]
+end
+
+pub macro render(x)
+  ::Lib::Tpl::Tpl.page do |__b__|
+    {{ run("./gen") }}
+    yield_content "t"
+  end
+end

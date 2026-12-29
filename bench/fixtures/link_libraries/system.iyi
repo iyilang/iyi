@@ -1,0 +1,24 @@
+# A function of the system's own libraries that the compiler's own linker does not know: no library of the program's.
+@[Unsafe("calls a system function the compiler does not check")]
+{% if flag?(:win32) %}
+  @[Link("advapi32")]
+  lib LibSystem
+    fun RegFlushKey(key : Void*) : Int32
+  end
+
+  puts LibSystem.RegFlushKey(Pointer(Void).new(0x80000001_u64)) # HKEY_CURRENT_USER
+{% elsif flag?(:darwin) %}
+  @[Link(framework: "Security")]
+  lib LibSystem
+    fun CMSDecoderCreate(decoder : Void**) : Int32
+  end
+
+  decoder = Pointer(Void).new(0_u64)
+  puts LibSystem.CMSDecoderCreate(pointerof(decoder))
+{% else %}
+  lib LibSystem
+    fun getppid : Int32
+  end
+
+  puts LibSystem.getppid > 0
+{% end %}

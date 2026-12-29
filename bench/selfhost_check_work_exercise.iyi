@@ -1,0 +1,93 @@
+# How much `iyi check` allocates for the bodies of a program that grows (bench/selfhost_check_work_exercise.sh): work that is
+# counted, where a clock on a busy machine says nothing. Built with -Diyi_count_allocs.
+#
+#   DIR   writes each shape at one, two and three times a size into DIR, types it, and prints the shape and what each part of the
+#         second and of the third size allocates
+module bench/selfhost_check_work_exercise
+
+import std/file::{File}
+import compiler/compiler::{Compiler}
+import compiler/foundation/seen_ids::{SeenIds}
+import compiler/loader::{Loader}
+import compiler/macros/engine::{MacroEngine}
+import compiler/macros/target_flags::{MacroTargetFlags}
+import compiler/lower/program::{type_bodies}
+
+IyiFiber.stack_bytes = 1073741824_u64
+
+# A generic class with 40 fields, *count* reads of them in one def.
+def fields(count : Int32) : String
+  String.build do |io|
+    io << "class Wide(T)\n"
+    40.times { |n| io << "  @f#{n} : T\n" }
+    io << "\n  def initialize(value : T)\n"
+    40.times { |n| io << "    @f#{n} = value\n" }
+    io << "  end\n\n  def last : T\n    one = @f0\n"
+    count.times { |n| io << "    one = @f#{n % 40}\n" }
+    io << "    one\n  end\nend\n\nputs Wide(Int32).new(3).last\n"
+  end
+end
+
+# *count* constants, whose values are typed each apart where they are read.
+def constants(count : Int32) : String
+  String.build do |io|
+    count.times { |n| io << "C#{n} = [#{n}]\n" }
+    io << "sum = 0\n"
+    count.times { |n| io << "sum = sum + C#{n}[0]\n" }
+    io << "puts sum\n"
+  end
+end
+
+# The least that three typings of *text* allocate: a count differs from one typing to the next by some dozens, seldom by some
+# hundreds, and only upwards.
+def allocated(path : String, text : String) : UInt64
+  File.write(path, text)
+  least = typing(path)
+  2.times do
+    count = typing(path)
+    least = count if count < least
+  end
+  least
+end
+
+def typing(path : String) : UInt64
+  flags = MacroTargetFlags.for_triple("x86_64-unknown-linux-gnu", [] of String)
+  loader = Loader.new
+  loader.load_prelude = true
+  loader.macro_engine = MacroEngine.new(flags)
+  typed = Compiler.typed_declare(loader.resolve(path), flags, loader, true)
+  before = IyiAllocations.count
+  type_bodies(typed)
+  IyiAllocations.count - before
+end
+
+# What each of the second *size* parts costs, and each of the first.
+def shape(dir : String, name : String, size : Int32, & : Int32 -> String) : Nil
+  one, two, four = [size, size * 2, size * 3].map { |count| allocated(File.join(dir, "#{name}#{count}.iyi"), yield count) }
+  puts "#{name} #{(two - one) // size.to_u64} #{(four - two) // size.to_u64}"
+end
+
+# A walk's record holds each id once, in the few it keeps itself and in the set behind them.
+def seen_once : Bool
+  seen = SeenIds.new
+  20.times do |last|
+    20.times { |n| return false unless seen.includes?(n.to_u64 * 7_u64) == (n < last) }
+    return false unless seen.add(last.to_u64 * 7_u64)
+    return false if seen.add(last.to_u64 * 7_u64) || seen.add(0_u64)
+  end
+  true
+end
+
+result = group do |g|
+  task = g.spawn do
+    raise "BUG: a walk's record forgets an id, or has one it was not given" unless seen_once
+    dir = Program.args[0]
+    shape(dir, "fields", 60) { |count| fields(count) }
+    shape(dir, "constants", 60) { |count| constants(count) }
+  end
+  task.value
+end
+if result.is_a?(Panicked)
+  STDERR.puts result.message
+  exit(1)
+end

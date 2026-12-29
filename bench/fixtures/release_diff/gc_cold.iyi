@@ -1,0 +1,100 @@
+@[Unsafe("an interior pointer across a collection")]
+# Objects kept only in registers across a call that a rare branch makes and that runs the collector: whatever the allocator
+# does with them (callee-saved register, caller-saved register saved around the call, frame slot), the collector must find them,
+# and what they hold must read back as written after the allocations that follow.
+import std/gc::{GC}
+
+class Node
+  property value : Int64
+  property next : Node?
+
+  def initialize(@value : Int64, @next : Node? = nil)
+  end
+end
+
+def build(n : Int32, seed : Int64) : Node?
+  head = nil.as(Node?)
+  i = 0
+  while i < n
+    head = Node.new(i.to_i64 &* seed, head)
+    i += 1
+  end
+  head
+end
+
+def sum(list : Node?) : Int64
+  total = 0_i64
+  node = list
+  while node
+    total = total &+ node.value
+    node = node.next
+  end
+  total
+end
+
+@[NoInline]
+def collect_and_churn(rounds : Int32) : Int64
+  t = 0_i64
+  r = 0
+  while r < rounds
+    g = build(300, 3_i64 &+ r.to_i64)
+    t = t &+ sum(g)
+    r += 1
+  end
+  GC.collect
+  t
+end
+
+def rare(a : Node?, b : Node?, s : String, arr : Array(Int64), rare : Bool, rounds : Int32) : Int64
+  extra = 0_i64
+  if rare
+    extra = collect_and_churn(rounds)
+  end
+  sum(a) &* 3_i64 &+ sum(b) &* 5_i64 &+ s.size.to_i64 &* 7_i64 &+ arr.sum &+ extra
+end
+
+def looped(n : Int32, every : Int32) : Int64
+  keep = build(40, 11_i64)
+  other = build(25, 13_i64)
+  text = "text #{n}"
+  total = 0_i64
+  i = 0
+  while i < n
+    total = total &+ sum(keep) &+ i.to_i64
+    if every > 0 && i % every == 0
+      total = total &+ collect_and_churn(3)
+    end
+    total = total &+ sum(other) &+ text.size.to_i64
+    i += 1
+  end
+  total
+end
+
+# A pointer that is only the base of a derived one (an interior pointer) across the call.
+def interior(rare : Bool) : Int64
+  arr = Array(Int64).new(64) { |k| k.to_i64 &* 17_i64 }
+  p = arr.to_unsafe + 10_i64
+  v0 = p.value
+  if rare
+    v0 = v0 &+ collect_and_churn(4)
+  end
+  p.value &+ v0 &+ (p + 5_i64).value
+end
+
+total = 0_i64
+k = 0
+while k < 30
+  a = build(30 + k, 2_i64)
+  b = build(20, 5_i64 &+ k.to_i64)
+  s = "string number #{k}"
+  arr = Array(Int64).new(10) { |x| x.to_i64 &+ k.to_i64 }
+  total = total &* 31_i64 &+ rare(a, b, s, arr, k % 4 == 0, 3 &+ k % 5)
+  k += 1
+end
+puts total
+puts looped(0, 3)
+puts looped(50, 0)
+puts looped(60, 7)
+puts looped(40, 1)
+puts interior(false)
+puts interior(true)

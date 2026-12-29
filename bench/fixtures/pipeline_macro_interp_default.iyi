@@ -1,5 +1,4 @@
-# Hosted keeps the interpolation of a variable's default value; the interpreter evaluates the elements of an array it
-# is handed and would fold it to ["a1b"].
+# Hosted keeps the interpolation of a variable's default value as written, `["a#{1}b"]`, not ["a1b"].
 class Holder
   @s : Array(String) = ["a#{1}b"]
 

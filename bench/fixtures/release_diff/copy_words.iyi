@@ -1,0 +1,202 @@
+@[Unsafe("runs are copied inside blocks this module allocates, and up to the ends of what is mapped")]
+module copy_words
+
+import std/int
+
+# `Pointer#copy_from` of bytes, which go eight at a time: every length to 300 from every place in sixteen to every other, runs that lie
+# up to 40 bytes over each other from either side, and runs that end where memory ends. A copy ahead of its source repeats it, as one
+# byte after the other does. Elements of other widths go one at a time.
+
+def mixed(i : Int32) : UInt8
+  ((i &* 167 &+ 13) ^ i.unsafe_shr(3)).unsafe_to_u8
+end
+
+# Beside each other: what lies around the target stays.
+def beside : Int32
+  wrong = 0
+  source = Pointer(UInt8).malloc(400)
+  target = Pointer(UInt8).malloc(400)
+  400.times { |i| source[i] = mixed(i) }
+  count = 0
+  while count <= 300
+    from = 0
+    while from < 16
+      to = 0
+      while to < 16
+        i = 0
+        while i < count + 16
+          target[to + i] = 0xee_u8
+          i += 1
+        end
+        (target + 8 + to).copy_from(source + from, count)
+        i = 0
+        while i < 8
+          wrong += 1 if target[to + i] != 0xee_u8 || target[8 + to + count + i] != 0xee_u8
+          i += 1
+        end
+        i = 0
+        while i < count
+          wrong += 1 if target[8 + to + i] != source[from + i]
+          i += 1
+        end
+        to += 1
+      end
+      from += 1
+    end
+    count += 1
+  end
+  wrong
+end
+
+# Over each other: the same as one byte after the other, from the first.
+def over : Int32
+  wrong = 0
+  block = Pointer(UInt8).malloc(500)
+  told = Pointer(UInt8).malloc(500)
+  by = -40
+  while by <= 40
+    count = 0
+    while count <= 300
+      from = 48 + ((count &+ by) & 7)
+      room = count + 104
+      i = 0
+      while i < room
+        block[i] = mixed(i)
+        told[i] = mixed(i)
+        i += 1
+      end
+      i = 0
+      while i < count
+        told[from + by + i] = told[from + i]
+        i += 1
+      end
+      (block + from + by).copy_from(block + from, count)
+      i = 0
+      while i < room
+        wrong += 1 if block[i] != told[i]
+        i += 1
+      end
+      count += 1
+    end
+    by += 1
+  end
+  wrong
+end
+
+# 64 KB with as much on either side that nothing may touch.
+ROOM = 65536
+
+def walled : Pointer(UInt8)
+  {% if flag?(:win32) %}
+    base = LibC.VirtualAlloc(Pointer(Void).new(0_u64), (ROOM * 3).to_u64, 0x2000_i32, 1_i32).address
+    LibC.VirtualAlloc(Pointer(Void).new(base + ROOM.to_u64), ROOM.to_u64, 0x1000_i32, 4_i32)
+    Pointer(UInt8).new(base + ROOM.to_u64)
+  {% elsif flag?(:wasm32) %}
+    Pointer(UInt8).malloc(ROOM.to_u64)
+  {% elsif flag?(:darwin) %}
+    base = LibC.mmap(Pointer(Void).new(0_u64), (ROOM * 3).to_u64, 0, 4098, -1, 0_i64).address
+    LibC.mprotect(Pointer(Void).new(base + ROOM.to_u64), ROOM.to_u64, 3)
+    Pointer(UInt8).new(base + ROOM.to_u64)
+  {% else %}
+    base = __iyi_conc_syscall6(IYI_SYS_MMAP, 0_i64, (ROOM * 3).to_i64, 0_i64, 34_i64, -1_i64, 0_i64)
+    __iyi_conc_syscall3(IYI_SYS_MPROTECT, base + ROOM.to_i64, ROOM.to_i64, 3_i64)
+    Pointer(UInt8).new(base.to_u64 + ROOM.to_u64)
+  {% end %}
+end
+
+def at_the_ends : Int32
+  wrong = 0
+  source = walled
+  target = walled
+  ROOM.times { |i| source[i] = mixed(i) }
+  count = 0
+  while count <= 300
+    # From the last bytes to the last, from the first to the first, and across.
+    way = 0
+    while way < 4
+      from = way & 1 == 0 ? ROOM - count : 0
+      to = way < 2 ? ROOM - count : 0
+      (target + to).copy_from(source + from, count)
+      i = 0
+      while i < count
+        wrong += 1 if target[to + i] != source[from + i]
+        i += 1
+      end
+      way += 1
+    end
+    count += 1
+  end
+  wrong
+end
+
+struct Three
+  getter a : UInt8
+  getter b : UInt8
+  getter c : UInt8
+
+  def initialize(@a : UInt8, @b : UInt8, @c : UInt8)
+  end
+end
+
+struct Twelve
+  getter a : Int32
+  getter b : Int32
+  getter c : Int32
+
+  def initialize(@a : Int32, @b : Int32, @c : Int32)
+  end
+end
+
+# Elements of any width: to a place of its own, one ahead of its source and one behind it.
+def elements(block : Pointer(T), &) : Int32 forall T
+  wrong = 0
+  count = 0
+  while count <= 40
+    [{0, 50}, {1, 0}, {0, 1}, {0, 3}].each do |(from, to)|
+      100.times { |i| block[i] = yield i }
+      (block + to).copy_from(block + from, count)
+      count.times do |i|
+        # A copy ahead of its source repeats what lies between them.
+        told = to > from ? from + i % (to - from) : from + i
+        wrong += 1 if block[to + i] != yield told
+      end
+    end
+    count += 1
+  end
+  wrong
+end
+
+class Note
+  getter text : String
+
+  def initialize(@text : String)
+  end
+end
+
+# References, while enough is thrown away for a collection or more.
+def references : Int32
+  wrong = 0
+  notes = [] of Note
+  3000.times { |i| notes << Note.new("note #{i}") }
+  20.times do |round|
+    others = Pointer(Note).malloc(3000)
+    others.copy_from(notes.to_unsafe, 3000)
+    notes = [] of Note
+    40000.times { |i| Note.new("lost #{i}") }
+    3000.times { |i| notes << others[i] }
+  end
+  3000.times { |i| wrong += 1 if notes[i].text != "note #{i}" }
+  wrong
+end
+
+puts "beside #{beside}"
+puts "over #{over}"
+puts "ends #{at_the_ends}"
+puts "i8 #{elements(Pointer(Int8).malloc(100)) { |i| (i &* 7).unsafe_to_i8 }}"
+puts "bool #{elements(Pointer(Bool).malloc(100)) { |i| i % 3 == 0 }}"
+puts "u16 #{elements(Pointer(UInt16).malloc(100)) { |i| (i &* 777).unsafe_to_u16 }}"
+puts "i32 #{elements(Pointer(Int32).malloc(100)) { |i| i &* 40503 }}"
+puts "f64 #{elements(Pointer(Float64).malloc(100)) { |i| i * 1.5 }}"
+puts "three #{elements(Pointer(Three).malloc(100)) { |i| Three.new(mixed(i), mixed(i + 1), mixed(i + 2)) }}"
+puts "twelve #{elements(Pointer(Twelve).malloc(100)) { |i| Twelve.new(i, i &* 3, i &* 5) }}"
+puts "references #{references}"

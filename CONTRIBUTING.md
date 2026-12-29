@@ -1,33 +1,43 @@
 # Contributing
 
-This is a fork of [Crystal](https://github.com/crystal-lang/crystal), and it is
-pre-release. If your issue is with Crystal the language, it belongs in Crystal's
-tracker, not here; what belongs here is anything about the rules in
+iyi began as a fork of [Crystal](https://github.com/crystal-lang/crystal), and it
+is pre-release. If your issue is with Crystal the language, it belongs in
+Crystal's tracker, not here; what belongs here is anything about the rules in
 [SPEC.md](SPEC.md), the `.iyimod` artifact, or the compiler's behaviour on a
 `.iyi` file.
 
 ## Building it
 
-You need LLVM 19, a Crystal compiler to bootstrap from, and libgc.
+You need Git, `make` and `curl`: iyi is built by an earlier iyi, which `make`
+fetches ([INSTALL.md](INSTALL.md#from-source)).
 
 ```console
-$ make                    # both binaries: .build/crystal and .build/iyi
+$ make                    # .build/iyi and .build/iyi-fetch
 $ ./bin/iyi run samples/iyi/hello.iyi
 ```
 
-`make` puts the files listed in `crystal-upstream.lock` into `src/` and
-`spec/` from the pinned upstream commit. `./bin/crystal` does the same when
-its upstream state is missing. Git ignores these files. To change one, run
+The gates in `bench/` compare that compiler with the one it was translated from,
+which is written in Crystal, and until 0.24.0 deletes it they need both. It
+wants LLVM 19 and Crystal to build it:
+
+```console
+$ export hosted=1         # what `make` builds, for this shell
+$ make                    # .build/crystal and .build/iyi, the compiler written in Crystal
+$ make iyi-native         # .build/iyi-native, iyi built by it
+```
+
+With `hosted=1`, `make` puts the files listed in `crystal-upstream.lock` into
+`src/` and `spec/` from the pinned upstream commit. `./bin/crystal` does the same
+when its upstream state is missing. Git ignores these files. To change one, run
 `sh scripts/crystal-upstream.sh adopt path/to/file`, then `git add path/to/file`.
 To discard an edit, run `sh scripts/crystal-upstream.sh restore path/to/file`.
 A full clone has the commit locally. For an offline build, set
 `IYI_CRYSTAL_UPSTREAM_SOURCE` to a repository with the pinned commit or
 `IYI_CRYSTAL_UPSTREAM_CACHE` to a populated cache.
 
-Two names, and they are not the same program. `./bin/iyi` is the fork: it takes
-`build`, `run` and `mod`, and it is what a person who downloads the tarball
-has. `./bin/crystal` is Crystal's own wrapper around the same compiler, it
-still compiles `.cr` files, and it is what the specs and the bench below use.
+`./bin/iyi` runs whichever compiler was built last. `./bin/crystal` is Crystal's
+own wrapper around the compiler written in Crystal: it compiles `.cr` files, and
+it is what the specs and some of the benches use.
 
 ## What has to pass
 
@@ -68,6 +78,6 @@ exists: it is the first half hour, written down.
 Tests of iyi behavior belong under `test/` as named cases in `*_test.iyi`
 files. Run them with `make iyi_test` or `./bin/iyi test test/`.
 
-**Crystal's licence and copyright stay.** Everything here is a change to
-Crystal's source: Apache 2.0, Copyright 2012-2026 Manas Technology Solutions.
+**Crystal's licence and copyright stay.** iyi's source is derived from
+Crystal's: Apache 2.0, Copyright 2012-2026 Manas Technology Solutions.
 See [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).

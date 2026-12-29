@@ -11,5 +11,16 @@ int main(void) {
   printf("%ld\n", first);
   printf("%ld\n", second);
   printf("%ld\n", (int64_t)1);
+  first = 99;
+  printf("%ld\n", first);
+  printf("%ld\n", first);
+  printf("%ld\n", first + 1);
+  first = 55;
+  printf("%ld\n", first);
+  first = 23; /* on this thread; the other thread's was 0 and is 1000 after */
+  printf("%ld\n", first * 100);
+  first = 24;
+  printf("%ld\n", first * 100 + 1000);
+  printf("%ld\n", second);
   return 0;
 }

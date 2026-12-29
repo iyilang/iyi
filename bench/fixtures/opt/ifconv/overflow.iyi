@@ -1,0 +1,20 @@
+@[NoInline]
+def increment(value : Int64, take : Bool) : Int64
+  value = value + 1_i64 if take
+  value
+end
+
+@[NoInline]
+def decrement(value : Int64, take : Bool) : Int64
+  value = value - 1_i64 unless take
+  value
+end
+
+if ARGC_UNSAFE == 1
+  puts increment(9223372036854775807_i64, false)
+  puts decrement(-9223372036854775808_i64, true)
+elsif ARGC_UNSAFE == 2
+  puts increment(9223372036854775807_i64, true)
+else
+  puts decrement(-9223372036854775808_i64, false)
+end

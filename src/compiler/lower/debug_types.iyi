@@ -1,0 +1,277 @@
+module compiler/lower/debug_types
+
+# The types a debugger is told of (hosted codegen/debug.cr `create_debug_type`), for the numbers lower/debug.iyi gave out. It
+# runs once the whole program is lowered, so a layout is only read here: a type whose layout nothing asked for has no
+# values, and is a name alone (DebugKind::Undefined).
+#
+# The names of the types and of their members, and the members' order, are hosted's, which the formatters in etc/gdb and
+# etc/lldb read by. More is told of three: a virtual type is its base's fields, a union's `type_id` is an enum of what it may
+# hold, and a String's text is an array with no end, which a debugger prints as text.
+
+import compiler/ir/debug::{DebugEncoding, DebugInfo, DebugKind, DebugMember, DebugType}
+import compiler/ir/inst::{Inst, Op}
+import compiler/ir/types::{IrType}
+import compiler/lower/const::{literal_of_type, literal_value}
+import compiler/lower/context::{Lowerer}
+import compiler/lower/debug::{debug_type, numbered_type, settled_type}
+import compiler/lower/typer::{expand_union_types, passed_by_value?, primitive_bytes, primitive_kind, reference_union?}
+import compiler/semantic/top_level::{ClassType, EnumType, MetaclassType, MetaTypeVar, ModuleType, NilType, Type, UnionType}
+import compiler/types/indirection::{TypeIndirection}
+import compiler/types/rendering::{TypeRenderer}
+import compiler/types/types::{GenericClassInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+
+# What stands behind the name of a type in the key of the struct its references point to, of the names of its kind, and of
+# what a String's text is an array of.
+FIELDS = "\nfields"
+KINDS  = "\nkinds"
+TEXT   = "\ntext"
+# The key of a pointer to memory of no type, which no type of the program is spelled as.
+VOID_POINTER = "Void*"
+
+# Describes every type a number was given out for, and those it is made of.
+pub def finish_debug_types(low : Lowerer) : Nil
+  info = low.module.debug
+  return if info.nil?
+  while waiting = low.debug_waiting.pop?
+    type, key, number = waiting
+    made = info.types[number]
+    if key.ends_with?(FIELDS)
+      describe_fields(low, type, made)
+    elsif key.ends_with?(KINDS)
+      describe_kinds(low, type.as(UnionType), made)
+    elsif key.ends_with?(TEXT)
+      made.kind = DebugKind::Array
+      made.target = numbered_type(low, type, "char")
+      made.count = -1_i64
+    elsif key == VOID_POINTER
+      made.kind = DebugKind::Pointer
+      made.size = low.typer.pointer_size
+    elsif key == "char"
+      base(made, "char", DebugEncoding::UNSIGNED, 1_i64)
+    else
+      describe_type(low, type, key, made)
+    end
+  end
+end
+
+private def base(made : DebugType, name : String, encoding : Int32, size : Int64) : Nil
+  made.kind = DebugKind::Base
+  made.name = name
+  made.encoding = encoding
+  made.size = size
+end
+
+private def describe_type(low : Lowerer, type : Type, key : String, made : DebugType) : Nil
+  made.name = key
+  if type.is_a?(NilType)
+    made.kind = DebugKind::Struct
+    return
+  end
+  kind = primitive_kind(type)
+  if kind != ""
+    if kind == "symbol"
+      describe_symbols(low, made)
+      return
+    end
+    encoding = case kind
+               when "bool"  then DebugEncoding::BOOLEAN
+               when "float" then DebugEncoding::FLOAT
+               when "char"  then DebugEncoding::UTF
+               else              key.starts_with?("U") ? DebugEncoding::UNSIGNED : DebugEncoding::SIGNED
+               end
+    base(made, key, encoding, primitive_bytes(type).to_i64)
+    return
+  end
+  if type.is_a?(EnumType)
+    describe_enum(low, type, made)
+    return
+  end
+  if type.is_a?(MetaclassType) || type.is_a?(VirtualMetaclassType)
+    base(made, key, DebugEncoding::UNSIGNED, 4_i64) # the id of the type
+    return
+  end
+  if type.is_a?(PointerInstanceType)
+    made.kind = DebugKind::Pointer
+    made.size = low.typer.pointer_size
+    made.target = debug_type(low, type.element_type)
+    return
+  end
+  if type.is_a?(ProcInstanceType)
+    describe_proc(low, type, made)
+    return
+  end
+  if type.is_a?(StaticArrayInstanceType)
+    element = debug_type(low, type.element_type)
+    laid = low.typer.known_type?(type)
+    return undefined(made) if laid.nil? || element < 0
+    made.kind = DebugKind::Array
+    made.target = element
+    made.count = type.size_int
+    made.size = low.typer.size_of(laid)
+    return
+  end
+  if type.is_a?(TupleInstanceType) || type.is_a?(NamedTupleInstanceType)
+    describe_tuple(low, type, made)
+    return
+  end
+  if type.is_a?(UnionType)
+    if reference_union?(type)
+      made.kind = DebugKind::Union
+      made.size = low.typer.pointer_size
+      add_union_members(low, type, made)
+    else
+      describe_union(low, type, key, made)
+    end
+    return
+  end
+  # A class's value is a reference: a pointer to its fields, or to those of the class every one it may be descends from.
+  if type.is_a?(VirtualType) && !passed_by_value?(type)
+    point_to_fields(low, type.base_type, made)
+  elsif (type.is_a?(ClassType) || type.is_a?(GenericClassInstanceType)) && !type.struct?
+    point_to_fields(low, type, made)
+  else
+    describe_fields(low, type, made)
+  end
+end
+
+private def undefined(made : DebugType) : Nil
+  made.kind = DebugKind::Undefined
+end
+
+private def point_to_fields(low : Lowerer, type : Type, made : DebugType) : Nil
+  made.kind = DebugKind::Pointer
+  made.size = low.typer.pointer_size
+  made.target = numbered_type(low, type, TypeRenderer.render(type, codegen: true) + FIELDS)
+end
+
+# The struct a class's object, a struct or a C struct or union is, by its instance variables (the typer's
+# `instance_var_struct`, field for field).
+private def describe_fields(low : Lowerer, type : Type, made : DebugType) : Nil
+  made.name = TypeRenderer.render(type, codegen: true)
+  if type.is_a?(GenericClassInstanceType) && type.reference_storage?
+    type = type.reference_type
+  end
+  laid = low.typer.known_struct?(type)
+  return undefined(made) if laid.nil?
+  fields = type.is_a?(GenericClassInstanceType) ? type.all_instance_vars : (type.is_a?(ModuleType) ? type.all_instance_vars : nil)
+  return undefined(made) if fields.nil?
+  whole = TypeQueries.extern_union?(type)
+  made.kind = whole ? DebugKind::Union : DebugKind::Struct
+  made.size = low.typer.size_of(laid)
+  extern = TypeQueries.extern?(type)
+  text = type.full_name == "String"
+  at = !type.struct? && !low.typer.iyi_layout ? 1 : 0
+  fields.each do |name, field|
+    if held = field.var_type
+      offset = whole ? 0_i64 : low.typer.offset_of(laid, at)
+      if text && name == "@c"
+        member = numbered_type(low, held, "String" + TEXT)
+      elsif extern && settled_type(held).is_a?(ProcInstanceType)
+        member = numbered_type(low, low.analysed.program.nil_type, VOID_POINTER)
+      else
+        member = debug_type(low, held)
+      end
+      made.members << DebugMember.new(name.lchop('@'), member, offset) if member >= 0
+    end
+    at += 1
+  end
+end
+
+private def describe_tuple(low : Lowerer, type : Type, made : DebugType) : Nil
+  laid = low.typer.known_type?(type)
+  return undefined(made) if laid.nil?
+  made.kind = DebugKind::Struct
+  made.size = low.typer.size_of(laid)
+  if type.is_a?(NamedTupleInstanceType)
+    type.entries.each_with_index { |entry, at| add_element(low, laid, made, entry.name, entry.type, at) }
+  else
+    type.as(TupleInstanceType).tuple_types.each_with_index { |element, at| add_element(low, laid, made, "[#{at}]", element, at) }
+  end
+end
+
+private def add_element(low : Lowerer, laid : IrType, made : DebugType, name : String, element : Type, at : Int32) : Nil
+  member = debug_type(low, element)
+  made.members << DebugMember.new(name, member, low.typer.offset_of(laid, at)) if member >= 0
+end
+
+# A union with a value in it: the id of what it holds, then the value.
+private def describe_union(low : Lowerer, type : UnionType, key : String, made : DebugType) : Nil
+  laid = low.typer.known_type?(type)
+  return undefined(made) if laid.nil?
+  made.kind = DebugKind::Struct
+  made.size = low.typer.size_of(laid)
+  value = low.module.debug.as(DebugInfo).add_type
+  area = low.module.debug.as(DebugInfo).types[value]
+  area.kind = DebugKind::Union
+  area.size = low.typer.size_of(laid.struct_element_types[1])
+  add_union_members(low, type, area)
+  made.members << DebugMember.new("type_id", numbered_type(low, type, key + KINDS), 0_i64)
+  made.members << DebugMember.new("union", value, low.typer.offset_of(laid, 1))
+end
+
+private def add_union_members(low : Lowerer, type : UnionType, area : DebugType) : Nil
+  expand_union_types(type).each do |member|
+    next if member.is_a?(NilType)
+    number = debug_type(low, member)
+    name = TypeRenderer.render(member, codegen: true)
+    next if number < 0 || area.members.any? { |known| known.name == name }
+    area.members << DebugMember.new(name, number, 0_i64)
+  end
+end
+
+# What a union's id may be. A member with subclasses is stored under the id of what the object is.
+private def describe_kinds(low : Lowerer, type : UnionType, made : DebugType) : Nil
+  made.kind = DebugKind::Enum
+  made.name = "type_id"
+  made.size = 4_i64
+  made.target = numbered_type(low, low.analysed.program.types["UInt32"], "UInt32")
+  expand_union_types(type).each do |member|
+    concrete = member.is_a?(VirtualType) ? TypeIndirection.concrete_types(member.base_type) : [member]
+    concrete.each do |held|
+      # One nothing numbered is never stored.
+      next unless ids = low.type_ids.min_max(settled_type(held))
+      name = held.is_a?(NilType) ? "Nil" : TypeRenderer.render(held, codegen: true)
+      made.members << DebugMember.new(name, -1, ids[1].to_i64) unless made.members.any? { |known| known.name == name }
+    end
+  end
+end
+
+private def describe_symbols(low : Lowerer, made : DebugType) : Nil
+  made.kind = DebugKind::Enum
+  made.size = 4_i64
+  made.target = numbered_type(low, low.analysed.program.types["UInt32"], "UInt32")
+  low.analysed.program.symbols.each_with_index { |name, at| made.members << DebugMember.new(name, -1, at.to_i64) }
+end
+
+private def describe_enum(low : Lowerer, type : EnumType, made : DebugType) : Nil
+  made.kind = DebugKind::Enum
+  made.target = debug_type(low, type.base_type)
+  made.size = primitive_bytes(settled_type(type.base_type)).to_i64
+  type.members.each do |name, member|
+    value = literal_value(low, member) || literal_of_type(low, member.value, type.base_type)
+    next unless value.is_a?(Inst) && value.op == Op::ConstInt
+    made.members << DebugMember.new(name, -1, value.aux_int)
+  end
+end
+
+private def describe_proc(low : Lowerer, type : ProcInstanceType, made : DebugType) : Nil
+  info = low.module.debug.as(DebugInfo)
+  word = low.typer.pointer_size
+  made.kind = DebugKind::Struct
+  made.size = word * 2
+  code = info.add_type
+  called = info.types[code]
+  called.kind = DebugKind::Function
+  called.target = type.return_type.is_a?(NilType) ? -1 : debug_type(low, type.return_type)
+  type.arg_types.each do |argument|
+    number = debug_type(low, argument)
+    called.members << DebugMember.new("", number, 0_i64) if number >= 0
+  end
+  pointer = info.add_type
+  held = info.types[pointer]
+  held.kind = DebugKind::Pointer
+  held.size = word
+  held.target = code
+  made.members << DebugMember.new("func", pointer, 0_i64)
+  made.members << DebugMember.new("closure_data", numbered_type(low, low.analysed.program.nil_type, VOID_POINTER), word)
+end

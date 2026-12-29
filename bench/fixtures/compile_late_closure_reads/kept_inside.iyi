@@ -1,0 +1,12 @@
+# A closure made in the lock's block may outlive it.
+import std/mutex::{Mutex}
+
+words = ["a", "bcd"]
+total = Mutex.new { 0 }
+while word = words.shift?
+  total.update do |n|
+    size = -> { word.size }
+    n + size.call
+  end
+end
+puts total.get { |n| n }

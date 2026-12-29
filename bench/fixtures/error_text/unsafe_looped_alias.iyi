@@ -1,0 +1,12 @@
+# `Ring` holds itself. Asked about first, it leaves no wrong answer for `Array(Ring)`, which is a place of its own.
+alias Ring = Array(Ring) | Pointer(Int32)
+
+def kept(x : Ring) : Int32
+  1
+end
+
+def count(all : Array(Ring)) : Int32
+  all.size
+end
+
+puts kept([] of Ring), count([] of Ring)

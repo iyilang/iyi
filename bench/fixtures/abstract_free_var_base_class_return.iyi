@@ -1,0 +1,18 @@
+# A requirement's free variable U that a real class U shares a name with, and an implementation that answers with the
+# class: hosted compares the stand-in by identity, so the class is not the requirement's U and hosted refuses it
+# ("this method must return U ... not U"). The port refuses with hosted's sentence.
+class U
+end
+
+trait Maker
+  abstract def make : U forall U
+end
+
+struct Ints
+end
+
+impl Maker for Ints
+  def make : U
+    U.new
+  end
+end

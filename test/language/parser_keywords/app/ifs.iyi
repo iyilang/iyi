@@ -1,0 +1,5 @@
+module app/ifs
+
+pub def value : Int32
+  5
+end

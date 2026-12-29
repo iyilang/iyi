@@ -1,0 +1,65 @@
+# A def that keeps its block calls itself with other blocks: one typed def, as its blocks are procs of one type.
+abstract class Node
+end
+
+class Chr < Node
+  getter value : Char
+
+  def initialize(@value : Char)
+  end
+end
+
+class Seq < Node
+  getter parts : Array(Node)
+
+  def initialize(@parts : Array(Node))
+  end
+end
+
+class Look < Node
+  getter inner : Node
+
+  def initialize(@inner : Node)
+  end
+end
+
+class B
+  def initialize(@text : Array(Char))
+  end
+
+  def step(n : Node, at : Int32, &rest : Int32 -> Bool) : Bool
+    case n
+    when Chr  then at < @text.size && @text[at] == n.value && rest.call(at + 1)
+    when Seq  then sequence(n.parts, 0, at, rest)
+    when Look then step(n.inner, at) { |_| true } && rest.call(at)
+    else           false
+    end
+  end
+
+  def sequence(parts : Array(Node), i : Int32, at : Int32, rest : Proc(Int32, Bool)) : Bool
+    return rest.call(at) if i == parts.size
+    step(parts[i], at) { |to| sequence(parts, i + 1, to, rest) }
+  end
+end
+
+b = B.new(['a', 'b'])
+stop = -1
+puts b.step(Seq.new([Chr.new('a'), Look.new(Chr.new('b')), Chr.new('b')] of Node), 0) { |at| stop = at; true }
+puts stop
+
+def down(n : Int32, &rest : Int32 -> Bool) : Bool
+  return rest.call(n) if n == 0
+  down(n - 1) { |_| true } && rest.call(n)
+end
+
+def left(n : Int32, &rest : Int32 -> Int32)
+  return rest.call(n) if n == 0
+  right(n) { |to| rest.call(to) }
+end
+
+def right(n : Int32, &work : Int32 -> Int32)
+  left(n - 1) { |to| work.call(to + 1) }
+end
+
+puts down(3) { |at| at == 3 }
+puts left(5) { |at| at * 10 }

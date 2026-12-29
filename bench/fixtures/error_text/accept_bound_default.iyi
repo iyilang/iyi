@@ -1,0 +1,7 @@
+module accept_bound_default
+
+import shop/labels::{note}
+
+# The bound is written in a file that imports its trait; this one names it nowhere.
+note { |x| x }
+note(3) { |x| x + 1 }

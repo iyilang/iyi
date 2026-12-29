@@ -19,7 +19,7 @@ compile_order_a
 compile_order_b
 compile_pointers
 compile_reopen_class
-compile_require_body_refused
+compile_require_body
 compile_require_cycle
 compile_require_dirname
 compile_require_glob
@@ -57,6 +57,7 @@ cg_structs
 cg_undefined_raise
 cg_unless
 cg_virtual_dispatch
+compile_macro_cvar_declared
 compile_macro_ivar_declared
 compile_restriction_undefined_soft
 compile_trait_generic_ok

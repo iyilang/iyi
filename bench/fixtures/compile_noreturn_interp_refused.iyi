@@ -1,0 +1,14 @@
+# A string interpolation is a String for hosted whatever its parts (main_visitor.cr visit(StringInterpolation)), so the call
+# that holds one with a part that never returns is typed, and the `+` is refused for its Bool argument
+# (bench/selfhost_compile_exercise.sh).
+def foo(x)
+  true
+end
+
+def top : Nil
+  x = 1
+  x += foo("a#{raise "x"}")
+  puts x
+end
+
+top

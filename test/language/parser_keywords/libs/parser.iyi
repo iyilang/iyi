@@ -1,0 +1,5 @@
+module libs/parser
+
+pub def value : Int32
+  2
+end

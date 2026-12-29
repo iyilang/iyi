@@ -1,0 +1,7 @@
+# Hosted types the initializers of a generic class in every instance it makes, one nothing allocates too: `sizeof(G(Int8))` makes
+# G(Int8), and `Pointer(UInt8).null` is no method.
+class GenUnusedNull(T)
+  @p = Pointer(UInt8).null
+end
+
+puts sizeof(GenUnusedNull(Int8))

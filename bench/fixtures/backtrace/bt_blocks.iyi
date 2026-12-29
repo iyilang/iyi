@@ -1,0 +1,14 @@
+module bt
+
+import std/debug
+
+def twice(&)
+  yield 1
+  yield 2
+end
+
+twice do |x|
+  [10, 20].each do |y|
+    raise "block #{x} #{y}" if x == 2 && y == 20
+  end
+end

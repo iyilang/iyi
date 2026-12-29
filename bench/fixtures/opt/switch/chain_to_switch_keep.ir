@@ -1,0 +1,74 @@
+; iyi-ir 1
+source_filename = "chain_to_switch_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @two_arms(i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 10
+  br i1 %is0, label %arm0, label %test1
+test1:
+  %is1 = icmp eq i32 %kind, 20
+  br i1 %is1, label %arm1, label %other
+arm0:
+  ret i32 1
+arm1:
+  ret i32 2
+other:
+  ret i32 3
+}
+define internal i32 @shared_target(i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 10
+  br i1 %is0, label %arm0, label %test1
+test1:
+  %is1 = icmp eq i32 %kind, 20
+  br i1 %is1, label %arm1, label %test2
+test2:
+  %is2 = icmp eq i32 %kind, 30
+  br i1 %is2, label %arm0, label %other
+arm0:
+  ret i32 1
+arm1:
+  ret i32 2
+other:
+  ret i32 3
+}
+define internal i32 @different_values(i32 %x, i32 %y) {
+entry:
+  %is0 = icmp eq i32 %x, 10
+  br i1 %is0, label %arm0, label %test1
+test1:
+  %is1 = icmp eq i32 %y, 20
+  br i1 %is1, label %arm1, label %test2
+test2:
+  %is2 = icmp eq i32 %x, 30
+  br i1 %is2, label %arm2, label %other
+arm0:
+  ret i32 1
+arm1:
+  ret i32 2
+arm2:
+  ret i32 3
+other:
+  ret i32 4
+}
+define internal i32 @test_read_elsewhere(i32 %kind) {
+entry:
+  %is0 = icmp eq i32 %kind, 10
+  br i1 %is0, label %arm0, label %test1
+test1:
+  %is1 = icmp eq i32 %kind, 20
+  br i1 %is1, label %arm1, label %test2
+test2:
+  %is2 = icmp eq i32 %kind, 30
+  br i1 %is2, label %arm2, label %other
+arm0:
+  ret i32 1
+arm1:
+  ret i32 2
+arm2:
+  ret i32 3
+other:
+  %again = zext i1 %is1 to i32
+  ret i32 %again
+}

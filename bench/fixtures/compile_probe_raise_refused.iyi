@@ -1,0 +1,39 @@
+# A path to a private type is refused by the lookup itself, which ends the typing of the def that wrote it: the defs after it
+# are typed all the same, and what a def in between or after says is told too (bench/selfhost_compile_exercise.sh).
+class Outer
+  private class Hidden
+  end
+
+  private class Buried
+  end
+end
+
+def shared(x)
+  y = x.is_a?(Outer::Hidden)
+  1
+end
+
+def a1 : Nil
+  x = 1.is_a?(Outer::Hidden)
+end
+
+def a2 : Int32
+  first_missing
+end
+
+def a3 : Int64
+  shared(1)
+end
+
+def a4 : Int64
+  shared(1)
+  1
+end
+
+def a5 : Nil
+  x = ->(a : Outer::Buried) { 1 }
+end
+
+def a6 : Int32
+  second_missing
+end

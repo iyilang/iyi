@@ -1,0 +1,30 @@
+module test/language/semantic_allows_an_impl_in_the_bcfj_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Data
+    struct Foo
+    end
+  end
+
+  module Show
+    trait Showable
+      abstract def show
+    end
+
+    impl Showable for App::Data::Foo
+      def show
+        1
+      end
+    end
+  end
+end
+
+test "allows an impl in the module that defines the trait" do
+  assert_eq "Test::Language::SemanticAllowsAnImplInTheBcfjTest::App::Data::Foo", static_type(begin
+    App::Data::Foo.new
+  end)
+end

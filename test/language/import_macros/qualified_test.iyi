@@ -1,0 +1,9 @@
+module test/language/import_macros/qualified_test
+
+import app/dep
+
+App::Dep.declare(made)
+
+test "runs an exported macro through the module's name" do
+  assert_eq 1, made
+end

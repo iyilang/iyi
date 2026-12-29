@@ -1,0 +1,19 @@
+short = 1 # first
+long_name = 2 # second
+
+class Sample
+  getter x : Int32 # x coordinate
+  getter height : Int32 # height
+end
+
+one = 1 # single
+
+items.each { }
+items.each { |item| }
+items.each { |item|
+  puts item
+  puts item
+}
+items.each { |item| # after arguments
+  puts item # after body
+}

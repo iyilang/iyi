@@ -5,7 +5,8 @@
 # commands, and reports usage and errors the same way the front end iyi is
 # still bootstrapped from does. Every vector in the trimmed corpus is run
 # through both implementations, dumped in the same format, and required
-# byte-identical.
+# byte-identical. The help of what 0.23.0 removed is taken out of the front
+# end's first (bench/lib/selfhost_gone.py).
 #
 # Machine-specific properties (absolute filesystem paths, program names,
 # and platform-dependent target/LLVM version banners) are normalized
@@ -40,8 +41,6 @@ trap 'rm -rf "$WORK"' EXIT
 REPO_NATIVE="$(native_path "$REPO")" || exit 1
 WORK_NATIVE="$(native_path "$WORK")" || exit 1
 export IYI_PATH="$REPO_NATIVE/src"
-# No vector may connect to a daemon inherited from the caller's environment.
-unset IYI_DAEMON_SOCKET CRYSTAL_DAEMON_SOCKET
 
 echo "== 1. Building and running the command driver exercise"
 if ! "$IYI" build -o "$WORK_NATIVE/exercise$EXE" "$REPO_NATIVE/bench/selfhost_command_exercise.iyi" > "$WORK/build.log" 2>&1; then
@@ -100,23 +99,18 @@ class Iyi::Command
     previous_def
   end
 
-  def eval
-    Iyi::Command.current_command = "eval"
-    previous_def
-  end
-
   def repl
     Iyi::Command.current_command = "repl"
     previous_def
   end
 
-  def spec
-    Iyi::Command.current_command = "spec"
+  def doc
+    Iyi::Command.current_command = "doc"
     previous_def
   end
 
-  def doc
-    Iyi::Command.current_command = "doc"
+  def guide
+    Iyi::Command.current_command = "guide"
     previous_def
   end
 
@@ -150,16 +144,6 @@ class Iyi::Command
     previous_def
   end
 
-  def bind
-    Iyi::Command.current_command = "bind"
-    previous_def
-  end
-
-  def migrate
-    Iyi::Command.current_command = "migrate"
-    previous_def
-  end
-
   def lsp
     Iyi::Command.current_command = "lsp"
     previous_def
@@ -172,17 +156,6 @@ class Iyi::Command
 
   def clear_cache
     Iyi::Command.current_command = "clear_cache"
-    previous_def
-  end
-
-  def daemon
-    Iyi::Command.current_command = "daemon"
-    subcommand = options.first?
-    if subcommand == "start"
-      Iyi::Command.current_command = "daemon start"
-    elsif subcommand == "build"
-      Iyi::Command.current_command = "daemon build"
-    end
     previous_def
   end
 
@@ -221,11 +194,6 @@ class Iyi::Command
 
   def expand
     Iyi::Command.current_command = "tool expand"
-    previous_def
-  end
-
-  def tool_bind
-    Iyi::Command.current_command = "tool bind"
     previous_def
   end
 
@@ -271,8 +239,6 @@ def classify(argv : Array(String)) : Nil
     Iyi::Command.current_command = "deps"
   elsif "tool".starts_with?(cmd_first)
     Iyi::Command.current_command = "tool"
-  elsif cmd_first == "daemon"
-    Iyi::Command.current_command = "daemon"
   elsif "mod".starts_with?(cmd_first)
     Iyi::Command.current_command = "mod"
   end
@@ -355,8 +321,8 @@ with open(sys.argv[1], encoding="utf-8") as source:
         if line.startswith("vectors <<"):
             expr = line[len("vectors <<"):].strip()
             vectors.append([] if expr == "[] of String" else literal(ast.parse(expr, mode="eval").body))
-if len(vectors) != 293:
-    raise ValueError(f"expected 293 vectors, found {len(vectors)}")
+if len(vectors) != 277:
+    raise ValueError(f"expected 277 vectors, found {len(vectors)}")
 with open(sys.argv[2], "w", encoding="utf-8") as output:
     json.dump(vectors, output)
 PY
@@ -442,18 +408,30 @@ fi
 # Compare combined output with symmetric help-column normalization, then compare
 # each captured stream without option-column normalization.
 normalize_command() {
-  REPO_POSIX="$REPO" REPO_NATIVE_ROOT="$REPO_NATIVE" \
-    "$PY" - "$(native_path "$1")" "$(native_path "$2")" <<'PY'
+  REPO_POSIX="$REPO" REPO_NATIVE_ROOT="$REPO_NATIVE" PYTHONPATH="$REPO_NATIVE/bench/lib" PYTHONDONTWRITEBYTECODE=1 \
+    "$PY" - "$(native_path "$1")" "$(native_path "$2")" "${3:-}" <<'PY'
 import os, re, sys
-src, dst = sys.argv[1:]
+from selfhost_gone import without
+src, dst, whose = sys.argv[1:]
 repo, native = os.environ["REPO_POSIX"], os.environ["REPO_NATIVE_ROOT"]
 with open(src, encoding="utf-8") as source:
     text = source.read()
+if whose == "hosted":
+    text = without(text)
 roots = {repo, native, repo.replace("/", "\\"), native.replace("/", "\\")}
 roots |= {root.replace("\\", "\\\\") for root in roots}
 for root in sorted(roots, key=len, reverse=True):
     text = text.replace(root, "<REPO>")
 text = re.sub(r'Usage: crystal\b|Usage: iyi\b', 'Usage: <prog>', text)
+# The port writes a wasm32 module itself, so its sandbox needs no clang.
+text = text.replace("""Needs wasmtime (IYI_WASMTIME or on PATH), and nothing else to
+build with. Only a program with C of its own needs a wasi-sdk
+clang too (IYI_WASI_CC, $WASI_SDK/bin/clang,
+/opt/wasi-sdk/bin/clang or ~/.local/opt/wasi-sdk/bin/clang).
+Missing tools are named, never worked around.""", """Needs a wasi-sdk clang (IYI_WASI_CC, $WASI_SDK/bin/clang,
+/opt/wasi-sdk/bin/clang or ~/.local/opt/wasi-sdk/bin/clang)
+and wasmtime (IYI_WASMTIME or on PATH). Missing tools are
+named, never worked around.""")
 text = re.sub(r'LLVM: \S+', 'LLVM: <llvm-version>', text)
 text = re.sub(r'Default target: \S+', 'Default target: <default-target>', text)
 parts = re.split(r'(?m)^(stdout:|end stdout|stderr:|end stderr)$', text)
@@ -474,9 +452,9 @@ PY
 }
 
 normalize_command "$WORK/iyi_raw.out" "$WORK/iyi.out" || exit 1
-normalize_command "$WORK/hosted_raw.out" "$WORK/hosted.out" || exit 1
-if [ "$(grep -c '^=== VECTOR' "$WORK/iyi.out")" -ne 293 ] || [ "$(grep -c '^=== VECTOR' "$WORK/hosted.out")" -ne 293 ]; then
-  echo "  FAILED: expected 293 command vectors from each implementation"
+normalize_command "$WORK/hosted_raw.out" "$WORK/hosted.out" hosted || exit 1
+if [ "$(grep -c '^=== VECTOR' "$WORK/iyi.out")" -ne 277 ] || [ "$(grep -c '^=== VECTOR' "$WORK/hosted.out")" -ne 277 ]; then
+  echo "  FAILED: expected 277 command vectors from each implementation"
   exit 1
 fi
 
@@ -485,7 +463,7 @@ if ! cmp -s "$WORK/iyi.out" "$WORK/hosted.out"; then
   diff -u "$WORK/hosted.out" "$WORK/iyi.out" | head -30
   status=1
 else
-  echo "  Parity summary: 293/293 vectors match identically against the front end"
+  echo "  Parity summary: 277/277 vectors match identically against the front end"
 fi
 
 echo
@@ -505,7 +483,7 @@ check_command_mutant() {
     touch "$WORK/invalid-mutant"
     return 0
   fi
-  if [ "$(grep -c '^=== VECTOR' "$WORK/iyi_mut_raw.out")" -ne 293 ] ||
+  if [ "$(grep -c '^=== VECTOR' "$WORK/iyi_mut_raw.out")" -ne 277 ] ||
      ! normalize_command "$WORK/iyi_mut_raw.out" "$WORK/iyi_mut.out"; then
     echo "  INVALID MUTANT: command exercise output was incomplete"
     touch "$WORK/invalid-mutant"
@@ -581,11 +559,11 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "invalid option exit code changes from failure to success" "$DRIVER" \
   '    return opts if @exit_code
-    if flag = first_unrecognised
-      abort "Invalid option: #{flag}", Exit::USAGE_ERROR' \
+    if flag = unrecognised.first?
+      abort Removed.option(flag) || "Invalid option: #{flag}", Exit::USAGE_ERROR' \
   '    return opts if @exit_code
-    if flag = first_unrecognised
-      abort "Invalid option: #{flag}", Exit::OK' \
+    if flag = unrecognised.first?
+      abort Removed.option(flag) || "Invalid option: #{flag}", Exit::OK' \
   -- check_command_mutant || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

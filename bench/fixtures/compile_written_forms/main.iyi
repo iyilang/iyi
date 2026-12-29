@@ -1,0 +1,80 @@
+# Forms the parser reads apart: what a call in brackets takes, where a heredoc ends, and what a macro sees of them.
+
+# Between brackets stand a call's arguments, a block among them, and an operand's sign may stand apart.
+class Shelf
+  def [](at : Int32 = 1) : String
+    "at #{at}"
+  end
+
+  def [](at : Int32 = 1, &made : Int32 -> Int32) : String
+    "made #{made.call(at)}"
+  end
+end
+
+twice = ->(x : Int32) { x * 2 }
+shelf = Shelf.new
+
+# (In a macro's text, which `iyi fmt` leaves as it is.)
+macro read(shelf, twice)
+  puts {{shelf}}[&{{twice}}], {{shelf}}[4, &{{twice}}], {{shelf}}[4], {{shelf}}[- 1]
+  puts [1, 2, 3][- 1]
+end
+
+read shelf, twice
+
+# A heredoc ends at its name's own line: a name of one letter, or of letters outside ASCII, is text anywhere else.
+puts <<-A
+  A cat, "A" and an A
+    A dog
+  A
+puts <<-é
+  é stands \té
+    é.
+  é
+puts <<-'fin é'
+  fin é, #{as written}
+  fin é
+
+# The same inside a macro's text, where a quote after the letter opens no string and `end` ends nothing.
+macro told
+  puts <<-A
+    A "quote, and an
+    end A
+    A
+  puts "told"
+end
+
+told
+
+# The parentheses of a `yield` are kept in what a macro writes.
+macro shown(&block)
+  {{ block.body.stringify }}
+end
+
+puts(shown { yield() }, shown { yield(1, 2) }, shown { yield 1 })
+
+# A macro's empty text is a list of nothing.
+macro body_of(node)
+  puts {{ node.body.class_name }}, {{ node.body.expressions.size }}
+end
+
+body_of(macro nothing
+end)
+
+# `{{*args}}` is `{{args.splat}}`, also where the def being written has a parameter of that name.
+def count(*args) : Int32
+  args.size
+end
+
+macro counting(*args, **named)
+  def counted(*args) : Int32
+    count({{*args}})
+  end
+
+  def options(**named) : NamedTuple(a: Int32, b: String)
+    { {{**named}} }
+  end
+end
+
+counting 1, 2, 3, a: 4, b: "five"
+puts counted(9), options(c: 1)

@@ -1,0 +1,46 @@
+# A def declared to answer an error type has that type as a virtual type whatever its body answers (hosted Def#map_type): a
+# class that implements Error and has subclasses is `Base+` in `expect_error(...) : T` with `T` the class itself, so returning
+# the narrowed value needs no conversion to a plain `Base`.
+class Base
+  getter message : String
+
+  def initialize(@message : String = "")
+  end
+end
+
+class Sub < Base
+end
+
+impl Error for Base
+  def message : String
+    @message
+  end
+end
+
+class Lost(T) < Base
+end
+
+class Thing
+  property fail = false
+
+  def close : Nil | Base
+    return Sub.new("Unable") if @fail
+    nil
+  end
+end
+
+def expect_error(value : V, klass : T.class, message : String? = nil) : T forall T, V
+  unless value.is_a?(T)
+    raise("expected #{T}, got #{value.inspect}")
+  end
+  error = value.as(T)
+  if expected = message
+    raise("wrong message") unless error.message == expected
+  end
+  error
+end
+
+thing = Thing.new
+thing.fail = true
+puts expect_error(thing.close, Base, "Unable").class
+puts expect_error(thing.close, Sub).message

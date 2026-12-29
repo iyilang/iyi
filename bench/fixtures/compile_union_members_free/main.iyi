@@ -1,0 +1,85 @@
+# A union argument some members of which an overload takes: the free variable is what the match bound, not what the members taken
+# would bind alone (`x : T | Array(T)` takes the array of `Array(Int32) | String` with T = Int32).
+class Pr(A)
+  getter a : A
+
+  def initialize(@a : A)
+  end
+
+  def +(o : T | Pr(T)) : String forall T
+    "one #{T} #{typeof(o)}"
+  end
+
+  def +(o) : String
+    "other #{typeof(o)}"
+  end
+end
+
+def element(x : T | Array(T)) : String forall T
+  "#{T} of #{typeof(x)}"
+end
+
+def element(x) : String
+  "no element #{typeof(x)}"
+end
+
+def filled(x : T | Array(T)) : Int32 forall T
+  list = [] of T
+  if x.is_a?(Array(T))
+    x.each { |one| list << one }
+  end
+  list.size
+end
+
+def filled(x) : Int32
+  -1
+end
+
+def second(k : Int32, x : T | Hash(String, T)) : String forall T
+  "#{k} #{T} #{typeof(x)}"
+end
+
+def second(k : Int32, x) : String
+  "#{k} #{typeof(x)}"
+end
+
+def blocked(x : T | Array(T), & : T -> Int32) : String forall T
+  if x.is_a?(Array(T))
+    return x.map { |one| yield one }.to_s
+  end
+  "not an array of #{T}"
+end
+
+def blocked(x, & : String -> Int32) : String
+  "other #{yield "s"}"
+end
+
+def pick(k : Int32) : Array(Int32) | String
+  k == 0 ? "text" : [k, k + 1]
+end
+
+class Base
+  def show(x : T | Array(T)) : String forall T
+    "base #{T} #{typeof(x)}"
+  end
+
+  def show(x) : String
+    "base rest #{typeof(x)}"
+  end
+end
+
+class Kid < Base
+  def show(x) : String
+    super(x)
+  end
+end
+
+2.times do |k|
+  v = pick(k)
+  puts element(v), filled(v), second(k, v), Pr.new(1) + v, Kid.new.show(v)
+end
+puts element([1].as(Array(Int32) | Int32)), element([1].as(Array(Int32) | Nil)), element({1 => 2}.as(Hash(Int32, Int32) | Array(Char)))
+puts second(1, {"a" => 1}.as(Hash(String, Int32) | Char))
+puts Pr.new(1) + Pr.new('c').as(Pr(Char) | Int64)
+puts element([1])
+puts blocked(pick(1)) { |o| o.to_s.size }

@@ -1,32 +1,21 @@
-# The standalone iyi-format program uses the ported formatter.
+# The standalone iyi-format program: the self-hosted `iyi tool format` without the compiler around it.
 # bench/selfhost_formatter_exercise.sh builds and checks it.
-# The hosted `iyi tool format` command continues to use the hosted formatter.
 
 module compiler/tools/format
 
-import compiler/tools/formatter::{Formatter}
+import compiler/command/driver::{CommandDriver}
+import compiler/command/format::{FormatCommand}
 
-module FormatTool
-  def self.run : Nil
-    args = Program.args
-    if args.empty? || args[0] == "-"
-      source = read_input
-      if source.empty?
-        return
-      end
-      print Formatter.format(source, "STDIN")
-    else
-      path = args[0]
-      unless File.exists?(path)
-        raise "no such file: " + path
-      end
-      source = File.read(path)
-      if source.empty?
-        return
-      end
-      print Formatter.format(source, path)
-    end
-  end
+def run_format : Int32
+  # A formatter's task recurses as deep as the source nests, as the compiler's phases do.
+  IyiFiber.stack_bytes = 1073741824_u64
+  CommandDriver.program_name = "iyi"
+  result = CommandDriver.new(["tool", "format"] + Program.args).run
+  STDOUT.print result.stdout_output
+  STDERR.print result.stderr_output
+  STDOUT.flush
+  STDERR.flush
+  result.exit_code || FormatCommand.run(result)
 end
 
-FormatTool.run
+exit(run_format)

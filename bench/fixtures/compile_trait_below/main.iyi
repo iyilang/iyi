@@ -1,0 +1,151 @@
+# A trait asked of a value whose class does not implement it: the classes below that do answer it.
+trait Drawn
+  abstract def draw : String
+end
+
+trait Sized
+  abstract def size : Int32
+
+  def big? : Bool
+    size > 10
+  end
+end
+
+trait Holds(T)
+  abstract def held : T
+end
+
+abstract class Widget
+  getter name : String
+
+  def initialize(@name : String)
+  end
+end
+
+class Button < Widget
+end
+
+impl Drawn for Button
+  def draw : String
+    "[#{name}]"
+  end
+end
+
+class Slider < Widget
+end
+
+impl Drawn for Slider
+  def draw : String
+    "<#{name}>"
+  end
+end
+
+impl Sized for Slider
+  def size : Int32
+    11
+  end
+end
+
+impl Holds(Int32) for Slider
+  def held : Int32
+    5
+  end
+end
+
+class Label < Widget
+end
+
+# Below a class that is a value itself.
+class Wide < Slider
+end
+
+class Node
+end
+
+class Leaf < Node
+end
+
+impl Sized for Leaf
+  def size : Int32
+    3
+  end
+end
+
+def kind(w : Widget) : String
+  case w
+  when Sized then "sized #{w.size} #{w.big?}"
+  when Drawn then "drawn #{w.draw}"
+  else            "plain #{w.name}"
+  end
+end
+
+widgets = [Button.new("ok"), Slider.new("vol"), Label.new("hi"), Wide.new("w")]
+widgets.each { |w| puts "#{kind(w)} #{w.is_a?(Drawn)} #{w.is_a?(Sized)} #{w.is_a?(Holds(Int32))}" }
+puts widgets.select { |w| w.is_a?(Drawn) }.size
+puts widgets.map { |w| w.is_a?(Drawn) ? w.draw : "-" }.join(" ")
+w = widgets[1]
+puts w.as(Drawn).draw
+if s = w.as?(Sized)
+  puts s.size
+end
+puts widgets[2].as?(Sized).nil?
+if w.is_a?(Drawn) && w.is_a?(Sized)
+  puts w.draw, w.size
+end
+nodes = [Node.new, Leaf.new]
+puts nodes.map { |n| n.is_a?(Sized) ? n.size : 0 }
+maybe = nodes[1].as(Node?)
+puts maybe.is_a?(Sized) ? maybe.size : -1
+
+# A value of a trait and one of a type that implements it are values of the trait together.
+struct Dot
+end
+
+impl Drawn for Dot
+  def draw : String
+    "."
+  end
+end
+
+held = Button.new("ok").as(Drawn)
+both = [held, Dot.new]
+puts typeof(both), typeof(both.size > 1 ? held : Dot.new)
+puts both.map { |d| d.draw }.join("")
+
+# A trait with an associated type, and one with a parameter, asked for by the bare name.
+trait Source
+  type Item
+
+  abstract def pull : Int32
+end
+
+class Feed
+end
+
+class Tap < Feed
+end
+
+impl Source for Tap
+  type Item = Int32
+
+  def pull : Int32
+    8
+  end
+end
+
+def drained(x : Source) : String
+  "pulled #{x.pull}"
+end
+
+def drained(x) : String
+  "dry"
+end
+
+feeds = [Feed.new, Tap.new]
+puts feeds.map { |f| f.is_a?(Source) }
+puts feeds.map { |f| f.is_a?(Source) ? f.pull : 0 }
+puts feeds.map { |f| drained(f) }
+tap = Tap.new
+puts tap.is_a?(Source), feeds[0].as?(Source).nil?, [tap, 4].map { |x| x.is_a?(Source) }
+never = Dot.new.as?(Source)
+puts typeof(never), never ? never.pull : "no source"

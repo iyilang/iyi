@@ -1,0 +1,7 @@
+# A proc literal in a constant's value has no previous definition, and hosted names that value's def `const`
+# (bench/selfhost_compile_exercise.sh).
+class A
+  F = -> { previous_def }
+end
+
+A::F.call

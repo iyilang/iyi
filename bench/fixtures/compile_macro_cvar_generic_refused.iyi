@@ -1,0 +1,12 @@
+# The same for a generic class's macro: the class variable's owner is the generic.
+class Holder(T)
+  macro fill
+    @@x = 1
+  end
+
+  def initialize
+    fill
+  end
+end
+
+Holder(Int32).new

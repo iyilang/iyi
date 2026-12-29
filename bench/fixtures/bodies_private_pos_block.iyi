@@ -1,6 +1,6 @@
 # A private type reached through its namespace's path is refused in every type position, as
 # hosted lookup_path skips a private item after the first (path_lookup.cr:118-126): here a block
-# parameter's type.
+# parameter's type, at a call of a def that never comes to its yield.
 class TcPos
   private class Inn
     def inner : Int32
@@ -14,6 +14,7 @@ class TcPos
 end
 
 def tc_with_inn(& : TcPos::Inn -> Int32) : Int32
+  return 1
   yield TcPos.make
 end
 

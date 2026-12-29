@@ -1,0 +1,346 @@
+# Calls of the standard library: set enumerable. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/set
+import std/traits::{Comparable, Hashable}
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def mkset(items : Array(T)) : Set(T) forall T
+  made = Set(T).new
+  items.each { |item| made.add(item) }
+  made
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Set#accumulate
+say(mkset([:b, :a, :c, :b]).accumulate(3) { |_, y| y.to_s.size })
+
+# Set#all?
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).all? do |x|
+  next false if x.value == 1
+  (x.value) > 2
+end)
+
+# Set#any?
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).any?(&->(x : Color) { (x.value) > 2 }))
+
+# Set#chunk_while
+say(mkset([:b, :a, :c, :b]).chunk_while { |x, _| (x.to_s.size) > 2 })
+
+# Set#compact_map
+say(mkset([:b, :a, :c, :b]).compact_map(&->(x : Symbol) { (x.to_s.size) > 2 ? "#{x.to_s}" : nil }))
+
+# Set#count
+say(mkset([:b, :a, :c, :b]).count do |x|
+  w = (x.to_s.size) > 2
+  w
+end)
+
+# Set#cycle
+noting do |notes|
+  mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).cycle(3) do |x|
+    break "early" if x.value == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# Set#each_cons
+noting do |notes|
+  mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).each_cons(2) { |x| notes << "#{x.inspect}" }
+end
+say(mkset([:b, :a, :c, :b]).each_cons(2))
+
+# Set#each_cons_pair
+noting do |notes|
+  mkset([:b, :a, :c, :b]).each_cons_pair { |x| notes << "#{x.to_s}" }
+end
+
+# Set#each_slice
+noting do |notes|
+  mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).each_slice(1) { |x| notes << "#{x.inspect}" }
+end
+say(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)]).each_slice(2))
+
+# Set#each_step
+noting do |notes|
+  mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).each_step(2) { |x| notes << "#{x.to_s}" }
+end
+
+# Set#each_with_index
+noting do |notes|
+  mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).each_with_index { |_, y| notes << "#{y.to_s}" }
+end
+
+# Set#each_with_object
+noting do |notes|
+  mkset([:b, :a, :c, :b]).each_with_object(obj: 3) { |x, y| notes << "#{x.to_s}-#{y.to_s}" }
+end
+
+# Set#empty?
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).empty?)
+
+# Set#find
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).find { |x| (x.value) > 2 })
+
+# Set#find_value
+say(mkset([:b, :a, :c, :b]).find_value { (7) > 2 ? "k" : nil })
+
+# Set#first
+say(mkset(["pear", "fig", "apple", "pear"]).first)
+
+# Set#first
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).first(2))
+
+# Set#first?
+say(mkset(["pear", "fig", "apple", "pear"]).first?)
+
+# Set#flat_map
+say(mkset([:b, :a, :c, :b]).flat_map do |x|
+  break "early" if x.to_s.size == 1
+  [x, x]
+end)
+
+# Set#group_by
+say(mkset([:b, :a, :c, :b]).group_by(&.to_s))
+
+# Set#in_groups_of
+say(mkset([:b, :a, :c, :b]).in_groups_of(2, :c))
+
+# Set#in_slices_of
+say(mkset(["pear", "fig", "apple", "pear"]).in_slices_of(2))
+
+# Set#includes?
+say(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)]).includes?(Item.new("c", 3)))
+
+# Set#index
+say(mkset([:b, :a, :c, :b]).index do |x|
+  break "early" if x.to_s.size == 1
+  (x.to_s.size) > 2
+end)
+
+# Set#index_by
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).index_by(&.value))
+
+# Set#join
+say(mkset([:b, :a, :c, :b]).join(", "))
+
+# Set#map
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).map { |x| (x.value) > 2 ? 1 : "s" })
+
+# Set#map_with_index
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).map_with_index { |x| "#{x.to_s}" })
+
+# Set#max?
+say(mkset([3, 1, 2, 3]).max?)
+
+# Set#max_by
+say(mkset([:b, :a, :c, :b]).max_by { |x| "#{x.to_s}" })
+
+# Set#max_by?
+say(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)]).max_by?(&.name))
+
+# Set#max_of
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).max_of do |x|
+  break "early" if x.value == 1
+  "#{x.to_s}"
+end)
+
+# Set#max_of?
+say(mkset([:b, :a, :c, :b]).max_of? do |x|
+  break if x.to_s.size == 1
+  "#{x.to_s}"
+end)
+
+# Set#min
+say(mkset([3, 1, 2, 3]).min)
+
+# Set#min_by
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).min_by(&.value))
+
+# Set#min_by?
+say(mkset([:b, :a, :c, :b]).min_by?(&.to_s))
+
+# Set#min_of
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).min_of do |x|
+  if (x.value) > 2
+    "#{x.to_s}"
+  else
+    "no"
+  end
+end)
+
+# Set#min_of?
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).min_of? do |x|
+  next "skip" if x.value == 1
+  "#{x.to_s}"
+end)
+
+# Set#minmax
+say(mkset(["pear", "fig", "apple", "pear"]).minmax)
+
+# Set#minmax?
+say(mkset(["pear", "fig", "apple", "pear"]).minmax?)
+
+# Set#minmax_by
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).minmax_by { "k" })
+
+# Set#minmax_by?
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).minmax_by? do |x|
+  break if x.value == 1
+  "#{x.to_s}"
+end)
+
+# Set#minmax_of
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).minmax_of do |x|
+  w = "#{x.to_s}"
+  w
+end)
+
+# Set#minmax_of?
+say(mkset([:b, :a, :c, :b]).minmax_of? do |x|
+  next "skip" if x.to_s.size == 1
+  "#{x.to_s}"
+end)
+
+# Set#none?
+say(mkset([:b, :a, :c, :b]).none? { (7) > 2 })
+
+# Set#one?
+say(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)]).one? do |x|
+  break if x.n == 1
+  (x.n) > 2
+end)
+
+# Set#partition
+say(mkset(["pear", "fig", "apple", "pear"]).partition(&.empty?))
+
+# Set#present?
+say(mkset([:b, :a, :c, :b]).present?)
+
+# Set#reduce
+say(mkset([:b, :a, :c, :b]).reduce(2) { |x, y| x })
+
+# Set#reduce?
+say(mkset([:b, :a, :c, :b]).reduce? { |_, y| y })
+
+# Set#reject
+say(mkset([:b, :a, :c, :b]).reject do |x|
+  break if x.to_s.size == 1
+  (x.to_s.size) > 2
+end)
+
+# Set#select
+say(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)]).select { (7) > 2 })
+
+# Set#size
+say(mkset([:b, :a, :c, :b]).size)
+
+# Set#skip
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).skip(2))
+
+# Set#skip_while
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).skip_while(&->(x : Color) { (x.value) > 2 }))
+
+# Set#sorted
+say(mkset([3, 1, 2, 3]).sorted)
+
+# Set#sum_by
+say(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)]).sum_by(&.n))
+
+# Set#take
+say(mkset([:b, :a, :c, :b]).take(2))
+
+# Set#take_while
+say(mkset([Color::Green, Color::Red, Color::Blue, Color::Green]).take_while do |x|
+  w = (x.value) > 2
+  w
+end)
+
+# Set#tally
+say(mkset(["pear", "fig", "apple", "pear"]).tally)
+
+# Set#tally_by
+say(mkset([:b, :a, :c, :b]).tally_by { |x| (x.to_s.size) > 2 ? "#{x.to_s}" : nil })
+
+# Set#to_a
+say(mkset([:b, :a, :c, :b]).to_a)
+
+# Set#to_h
+say(mkset([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3), Item.new("b", 2)]).to_h do |x|
+  break if x.n == 1
+  {"#{x.name}", x.n}
+end)
+
+# Set#zip

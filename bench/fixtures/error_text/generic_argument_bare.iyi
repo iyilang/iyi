@@ -1,0 +1,6 @@
+class Box(T)
+  def initialize(@v : T)
+  end
+end
+f : Array(Box) = [Box.new(1)]
+puts f.size

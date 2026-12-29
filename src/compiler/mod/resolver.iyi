@@ -1,0 +1,112 @@
+module compiler/mod/resolver
+
+import std/semantic_version::{SemanticVersion}
+import compiler/mod/modfile::{ModFile, Requirement, mod_fail}
+
+# Minimal version selection, SPEC.md III.7's whole algorithm: for each module in the graph, take the highest of the
+# minimum versions anything asked for (hosted src/compiler/iyi/mod/resolver.cr). The walk's worklist is the root's
+# requirements, every visited module's own manifest feeds it, and a path's answer only ever goes up.
+
+pub class Selection
+  getter path : String
+  getter version : SemanticVersion
+
+  def initialize(@path : String, @version : SemanticVersion)
+  end
+
+  def to_s : String
+    "#{@path} v#{@version}"
+  end
+end
+
+# One requirement read from a manifest of the graph. The root has no version of its own; a dependency's edge names the exact
+# version whose manifest wrote it, which can be a version MVS outbids.
+pub class Edge
+  getter from_path : String
+  getter from_version : SemanticVersion?
+  getter requirement : Requirement
+
+  def initialize(@from_path : String, @from_version : SemanticVersion?, @requirement : Requirement)
+  end
+
+  # The manifest that wrote it, and the one it asks for.
+  def from : String
+    version = @from_version
+    version ? "#{@from_path} v#{version}" : @from_path
+  end
+
+  def to : String
+    "#{@requirement.path} v#{@requirement.version}"
+  end
+
+  def to_s : String
+    "#{from} -> #{to}"
+  end
+
+  # The root's edges first, then by the manifest that wrote each, all by text, so a graph reads the same on every run.
+  def before?(other : Edge) : Bool
+    mine = [@from_version ? "1" : "0", @from_path, @from_version.to_s, @requirement.path, @requirement.version.to_s]
+    theirs = [other.from_version ? "1" : "0", other.from_path, other.from_version.to_s, other.requirement.path, other.requirement.version.to_s]
+    mine.each_with_index { |text, index| return text < theirs[index] if text != theirs[index] }
+    false
+  end
+end
+
+# What a graph selects, and every requirement the walk read.
+pub class Resolved
+  getter selections : Array(Selection)
+  getter edges : Array(Edge)
+
+  def initialize(@selections : Array(Selection), @edges : Array(Edge))
+  end
+end
+
+pub class Resolver
+  # *root* is the program's own manifest. The block answers a module's manifest at an exact version - from a checkout,
+  # a cache or a fetch - and its cost is why visited pairs are asked exactly once.
+  def self.resolve(root : ModFile, & : String, SemanticVersion -> ModFile) : Resolved
+    chosen_paths = [] of String
+    chosen_versions = [] of SemanticVersion
+    queue = [] of Edge
+    root.requirements.each { |requirement| queue << Edge.new(root.path, nil, requirement) }
+    visited = Hash(String, Bool).new
+    head = 0
+
+    while head < queue.size
+      requirement = queue[head].requirement
+      head += 1
+      if requirement.path == root.path
+        mod_fail("#{root.path} requires itself; a module's own version is whatever is checked out")
+      end
+
+      at = -1
+      i = 0
+      while i < chosen_paths.size
+        at = i if chosen_paths[i] == requirement.path
+        i += 1
+      end
+      if at < 0
+        chosen_paths << requirement.path
+        chosen_versions << requirement.version
+      elsif (requirement.version <=> chosen_versions[at]) > 0
+        chosen_versions[at] = requirement.version
+      end
+
+      # The manifest of the exact version asked for, even when a higher one is already chosen: its requirements are
+      # still minimums the graph stated, and MVS honours every stated minimum.
+      key = "#{requirement.path} v#{requirement.version}"
+      next if visited.has_key?(key)
+      visited[key] = true
+      manifest = yield requirement.path, requirement.version
+      unless manifest.path == requirement.path
+        mod_fail("#{requirement.path} v#{requirement.version} says it is '#{manifest.path}'; " \
+                 "identity is the path, and these disagree")
+      end
+      manifest.requirements.each { |asked| queue << Edge.new(manifest.path, requirement.version, asked) }
+    end
+
+    selections = [] of Selection
+    chosen_paths.each_with_index { |path, index| selections << Selection.new(path, chosen_versions[index]) }
+    Resolved.new(selections.sorted_by { |selection| selection.path }, queue)
+  end
+end

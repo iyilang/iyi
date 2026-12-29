@@ -1,0 +1,39 @@
+# What the programs of this directory use: `side` is typed before any Tile exists, by the definition of the def that calls it, and
+# that def is refused then where it uses the answer. Each types with Tile(Int32) made first, so what it is refused for may not
+# be taken for its own error (LateInstances, bench/selfhost_compile_exercise.sh).
+abstract class Shape
+  abstract def area : Int32
+end
+
+class Tile(T) < Shape
+  getter side : T
+
+  def initialize(@side : T)
+  end
+
+  def area : Int32
+    7
+  end
+end
+
+def side(s : Shape)
+  return s.side if s.is_a?(Tile)
+  1
+end
+
+def yielding(s : Shape, &) : Nil
+  yield side(s)
+end
+
+def given(value, &) : Nil
+  yield value
+end
+
+def doubled(value) : Int32
+  value * 2
+end
+
+# No shape, of a type that says it may be one: what uses it is typed with no Tile made and never runs.
+def no_shape : Shape?
+  ([] of Shape)[0]?
+end

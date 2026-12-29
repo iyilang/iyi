@@ -3,7 +3,7 @@ module compiler/types/unification
 import compiler/foundation/location::{Location}
 import compiler/syntax/ast::{ASTNode}
 import compiler/syntax/token
-import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type, UnionType, VoidType}
+import compiler/semantic/top_level::{AliasType, ClassType, GenericClassType, GenericModuleType, MetaclassType, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, Type, TypeDefType, UnionType, VoidType}
 import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericModuleInstanceType, MixedUnionType, NamedArgumentType, NamedTupleInstanceType, NilableProcType, NilableReferenceUnionType, NilableType, PointerInstanceType, ProcInstanceType, ReferenceUnionType, StaticArrayInstanceType, TupleInstanceType, VirtualMetaclassType, VirtualType}
 
 pub class TypeUnification
@@ -31,6 +31,14 @@ pub class TypeUnification
     if type.is_a?(VirtualType)
       return type.as(VirtualType).metaclass
     end
+    # Hosted VirtualMetaclassType#metaclass and the generic instances' metaclasses' (types.cr): the class of a class.
+    if type.is_a?(VirtualMetaclassType) || type.is_a?(GenericClassInstanceMetaclassType) || type.is_a?(GenericModuleInstanceMetaclassType)
+      return type.program.types["Class"]
+    end
+    if type.is_a?(NoReturnType)
+      return type.as(NoReturnType).metaclass
+    end
+    return type.as(TypeDefType).metaclass if type.is_a?(TypeDefType)
     nil
   end
 
@@ -73,7 +81,7 @@ pub class TypeUnification
       already = false
       j = 0
       while j < unique.size
-        if unique[j] == t || unique[j].full_name == t.full_name
+        if unique[j] == t || unique[j].exact_name == t.exact_name
           already = true
           break
         end
@@ -134,7 +142,7 @@ pub class TypeUnification
     end
     deduped = [] of Type
     unique.each do |t|
-      deduped << t unless deduped.any? { |kept| kept.full_name == t.full_name }
+      deduped << t unless deduped.any? { |kept| kept.exact_name == t.exact_name }
     end
     unique = deduped
     non_nil = [] of Type
@@ -165,7 +173,8 @@ pub class TypeUnification
           # Hosted make_union_type makes a NilableType of any non-virtual reference-like type; a generic class
           # (`o.as?(GB)`'s `GB | Nil`) is one, and its value's id is its including union's (`type_id(not_nil_type)`).
           if not_nil_t.is_a?(ClassType) && !not_nil_t.is_a?(GenericClassType) && !not_nil_t.as(ClassType).subclasses.empty?
-            return NilableReferenceUnionType.new(program, all_sorted)
+            # Hosted's is a NilableType, which holds the Nil first: `Union(Array(T), T)` binds T to it.
+            return NilableReferenceUnionType.new(program, [program.nil_type, not_nil_t] of Type)
           else
             return NilableType.new(program, not_nil_t)
           end

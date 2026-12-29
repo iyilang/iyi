@@ -1,0 +1,38 @@
+# A restriction that is a union of a generic and its own free variable: the first alternative that takes the argument binds the
+# variable, and the overload is chosen before the bare variable's.
+def one(x : T) : String forall T
+  "bare #{T}"
+end
+
+def one(x : Array(T) | T) : String forall T
+  "either #{T}"
+end
+
+def two(x : T | Array(T)) : String forall T
+  "either #{T}"
+end
+
+def two(x) : String
+  "any"
+end
+
+def three(x : Array(T) | T, y : T) : String forall T
+  "both #{T} #{typeof(x)} #{typeof(y)}"
+end
+
+def three(x, y) : String
+  "any #{typeof(x)} #{typeof(y)}"
+end
+
+def four(x : Array(T) | Tuple(T, U) | T) : String forall T, U
+  "either #{T}"
+end
+
+def four(x) : String
+  "any"
+end
+
+puts one([1.5]), one(1), one([[1]])
+puts two([1.5]), two("a"), two([1].as(Array(Int32) | Int32))
+puts three([1], 2), three(1, 2), three([1], "a"), three([1], [1])
+puts four([true]), four('c'), four([1, "a"])

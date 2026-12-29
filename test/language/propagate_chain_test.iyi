@@ -1,0 +1,24 @@
+module test/language/propagate_chain_test
+
+struct SyntaxFailure
+end
+
+impl Error for SyntaxFailure
+  def message : String
+    "broken"
+  end
+end
+
+def read(path : String) : String | SyntaxFailure
+  return SyntaxFailure.new if path == "bad"
+  "  ok  "
+end
+
+def go(path : String) : String | SyntaxFailure
+  read(path)!.strip
+end
+
+test "chains a method onto a propagated value" do
+  assert_eq true, go("bad").is_a?(SyntaxFailure)
+  assert_eq "ok", go("good")
+end

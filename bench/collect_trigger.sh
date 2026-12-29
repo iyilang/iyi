@@ -205,7 +205,7 @@ case "$(uname -s)" in
     code=$?
     if [ "$code" -ne 0 ] || ! grep -q "all trigger checks passed" "$WORK/trigger-256.out"; then
       echo "  under ulimit -n 256 the exercise exited $code:"
-      tail -5 "$WORK/trigger-256.out" | sed 's/^/  /'
+      sed 's/^/  /' "$WORK/trigger-256.out"
       status=1
     else
       grep "threads:" "$WORK/trigger-256.out"
@@ -240,14 +240,21 @@ prove_fails() {
     status=1
     return
   fi
-  if [ -n "$limit" ]; then
-    ( ulimit -n "$limit" && exec "$WORK/$dir/program" ) >"$WORK/$dir/out" 2>&1
-  else
-    "$WORK/$dir/program" >"$WORK/$dir/out" 2>&1
-  fi
-  local exit_code=$?
+  # A copy is caught by the first run that fails, in three at most: how many
+  # arenas "empty arenas never spared" maps again hangs on the helpers' pace,
+  # and on a loaded Mac one run stayed within the one arena the step allows.
+  local exit_code=0 run
+  for run in 1 2 3; do
+    if [ -n "$limit" ]; then
+      ( ulimit -n "$limit" && exec "$WORK/$dir/program" ) >"$WORK/$dir/out" 2>&1
+    else
+      "$WORK/$dir/program" >"$WORK/$dir/out" 2>&1
+    fi
+    exit_code=$?
+    [ "$exit_code" -eq 0 ] || break
+  done
   if [ "$exit_code" -eq 0 ]; then
-    echo "  $label: the exercise still passed, so it does not test this"
+    echo "  $label: the exercise still passed in three runs, so it does not test this"
     status=1
     return
   fi
@@ -380,6 +387,13 @@ prove_fails "debt never assisted" noassist "debt:" \
 # 437 to 627 held to 4. Before the ceiling went in it peaked at 231 to
 # 248 in 5 runs on that Windows machine on a 52 MiB budget; the bound is
 # four of the twelve workers' 48 MiB floor.
+#
+# The copy runs twice the step's rounds. A program of 0.23.0 allocates less
+# (43 collections where 54 ran before), so fewer epochs are drawn from: held
+# to 4 of 24 vCPU the copy peaked at 184 to 316 MiB in 27 runs, one of them
+# within the bound, and from 192 up in 420 on seven of CI's runners; CI's run
+# 52260161470 met one of 187. Over twice the rounds it peaked at 262 to 366 in
+# 12, and the runtime as it is at 115 to 128.
 if [ "$PARTITIONS" -eq 1 ]; then
   # Under partitions the twelve workers are pool units (`unit: :new`)
   # allocating in partitions of their own: a partition's slice never
@@ -429,7 +443,7 @@ else
     peaks=""
     held=""
     for run in 1 2 3; do
-      "$WORK/noceiling/program" >"$WORK/noceiling/out" 2>&1
+      "$WORK/noceiling/program" 12 400000 >"$WORK/noceiling/out" 2>&1
       if [ $? -ne 0 ] && grep -q "^FAIL: working set: .* past four budgets" "$WORK/noceiling/out"; then
         peaks="$peaks $(sed -n 's/^FAIL: working set: [0-9]* workers peaked at \([0-9]*\) MiB.*/\1/p' "$WORK/noceiling/out")"
       else

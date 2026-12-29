@@ -1,4 +1,4 @@
-# Hosted's `map` walks a snapshot and the port reads the array live, so a `<<` inside its block is refused by name.
+# Hosted's `map` makes an array of the size the literal had when it began, so what its block appends is not visited.
 macro grow
   {% items = [1, 2] %}
   {% mapped = items.map { |x| items << x + 10 if items.size < 6; x } %}

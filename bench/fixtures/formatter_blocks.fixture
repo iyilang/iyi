@@ -1,0 +1,59 @@
+# Block parameters, magic defaults, suffix handlers, select and begin blocks, mis-spaced.
+each_pair { |(a,b),*rest| puts a }
+each_pair { |( a , ( b,c ) ),_|puts a }
+rows.each do |*all|# every
+      # the first
+ puts all
+end
+def where(message : String,file = __FILE__,line : Int32=__LINE__)
+end
+x = foo rescue nil
+y = (foo ensure bar)
+begin foo rescue bar end
+begin
+  foo
+rescue ex : KeyError|IndexError
+  # nothing
+  bar
+rescue
+  baz
+else
+  1
+ensure
+  2
+end
+select
+when m=channel.receive
+ puts m
+when channel.send(1) then puts 2
+else
+      puts 3
+end
+list.map &.+(1)
+list.any? &.is_a?(Int32)
+list.map &.[0]
+list.map &.as(Int32)
+list.map &.not_nil!.size
+a = b ? c  : d
+z = {"a"=>1,"bcd"=>2}
+q = {"a"   => 1,
+ "bcd" => 2}
+callback = ->foo(Int32)
+callback = ->@value.bar
+puts [1,2,
+3]
+m = {"a"=>1,"bcd"=>2,
+"ccc"=>3}
+r = a * b
+s = a*b
+z.key<y.key ? y.left=z : (y.right = z)
+a && b.c = 1
+f.x=(*args)
+f.x=(a).b
+class Stored
+  def initialize(@a : Int32,@@b : Int32,**@rest)
+    puts @a
+  end
+end
+record Row,left \
+   : Int32

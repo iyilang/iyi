@@ -1,0 +1,17 @@
+module lib/dsl
+
+pub import lib/tpl
+
+pub macro render(x)
+  ::Lib::Tpl.render({{ x }})
+end
+
+pub macro content_for(key)
+  ::Lib::Tpl.content_for({{ key }}) do
+    {{ yield }}
+  end
+end
+
+pub macro yield_content(key)
+  ::Lib::Tpl.yield_content({{ key }})
+end

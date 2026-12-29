@@ -1,0 +1,82 @@
+# A call with no receiver in a def of an abstract class, on a virtual self that only one subclass answers (`perform_exec` of
+# `Stmt`, which only `Dummy` implements), is that subclass's def with that subclass as self: its instance variables and class
+# variables are the subclass's, not the virtual base's, in a block, an escaping proc and a deferred call alike.
+abstract class Stmt
+  def run : Int32 | String
+    defer release
+    around(1) { perform_exec(2).as(Int32 | String) }
+  end
+
+  private def around(x : Int32, &block : -> U) : U | String forall U
+    return block.call if x == 0
+    result = nil.as(U?)
+    ran = false
+    hook(-> do
+      result = block.call
+      ran = true
+      nil
+    end)
+    return "no" unless ran
+    result.as(U)
+  end
+
+  private def hook(p : -> Nil) : Nil
+    p.call
+  end
+
+  def release : Nil
+  end
+
+  protected abstract def perform_exec(a : Int32) : Int32 | String
+end
+
+class Dummy < Stmt
+  @@n : Atomic(Int32) = Atomic(Int32).new(0)
+  @stmt : Int32 = 5
+
+  protected def perform_exec(a : Int32) : Int32 | String
+    @@n.add(1)
+    @stmt
+  end
+
+  def self.count : Int32
+    @@n.get
+  end
+end
+
+all = [] of Stmt
+all << Dummy.new
+puts all[0].run
+puts all[0].run
+puts Dummy.count
+
+# The def one abstract class's several subclasses share is the one answer, and the class that holds it, virtual, is its self.
+abstract class Rows
+  def pull : Int32
+    next_value(1)
+  end
+
+  protected abstract def next_value(a : Int32) : Int32
+end
+
+abstract class Shared < Rows
+  @pos : Int32 = 0
+
+  protected def next_value(a : Int32) : Int32
+    @pos += a
+    @pos
+  end
+end
+
+class TextRows < Shared
+end
+
+class BinRows < Shared
+end
+
+rows = [] of Rows
+rows << TextRows.new
+rows << BinRows.new
+puts rows[0].pull
+puts rows[0].pull
+puts rows[1].pull

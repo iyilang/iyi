@@ -261,6 +261,7 @@ end
 {% elsif flag?(:x86_64) %}
   IYI_SYS_MMAP          =   9_i64
   IYI_SYS_MPROTECT      =  10_i64
+  IYI_SYS_MSYNC         =  26_i64
   IYI_SYS_CLOCK_GETTIME = 228_i64
   IYI_SYS_EPOLL_CTL     = 233_i64
   IYI_SYS_EPOLL_PWAIT   = 281_i64
@@ -273,6 +274,7 @@ end
 {% else %}
   IYI_SYS_MMAP          = 222_i64
   IYI_SYS_MPROTECT      = 226_i64
+  IYI_SYS_MSYNC         = 227_i64
   IYI_SYS_CLOCK_GETTIME = 113_i64
   IYI_SYS_EVENTFD2      =  19_i64
   IYI_SYS_EPOLL_CTL     =  21_i64
@@ -490,6 +492,48 @@ end
   end
 {% end %}
 
+class IyiPanic
+  # What `IyiPanic.hook` is told: the panic's message, and the file and
+  # line of the `raise` - the library's own when the library raised it,
+  # which the report on the error stream leaves out.
+  #
+  # A type of its own, and not three arguments: a panic may come from any
+  # thread, so the compiler takes the hook's call to reach every proc of
+  # the hook's type, and a program's own `Proc(String, String, Int32, Nil)`
+  # beside a parallel task was refused as one that runs on another thread.
+  struct Report
+    getter message : String
+    getter file : String
+    getter line : Int32
+
+    def initialize(@message : String, @file : String, @line : Int32)
+    end
+  end
+
+  # What a program set to be told of its panics, once, before any task
+  # starts:
+  #
+  #     IyiPanic.hook = ->(panic : IyiPanic::Report) { record(panic.message, panic.file, panic.line) }
+  #
+  # It runs on the task that panicked, after the report is printed and
+  # before the task's defers, once for each task that dies: a panic no one
+  # reads is raised again in the task's owner, and the hook hears that one
+  # too. It records and answers; the task dies all the same. A panic
+  # inside it is printed, does not call it again, and changes nothing
+  # else: the defers run and the task's message is the first one. A stack
+  # overflow unwinds nothing and does not call it.
+  @[UnsafeReach("set once, by the program before any task starts, then only read")]
+  @@hook : Proc(Report, Nil)? = nil
+
+  def self.hook=(h : Proc(Report, Nil)?) : Nil
+    @@hook = h
+  end
+
+  def self.hook : Proc(Report, Nil)?
+    @@hook
+  end
+end
+
 class IyiFiber
   property state : IyiFiberState
   property cancelled : Bool
@@ -499,6 +543,8 @@ class IyiFiber
   property defers : IyiDeferNode?
   property panicked : Bool
   property panic_message : String
+  # Inside `IyiPanic.hook`: a panic here is the hook's own.
+  property hooking : Bool
   # Set when a handle read delivered the panic as a `Panicked` value:
   # the join stops owing a re-raise for a bug somebody observed.
   property panic_delivered : Bool
@@ -767,6 +813,7 @@ class IyiFiber
     @defers = nil
     @panicked = false
     @panic_message = ""
+    @hooking = false
     @panic_delivered = false
     @group = nil
     @home = nil
@@ -1083,6 +1130,20 @@ class IyiFiber
   end
 
   {% if flag?(:wasm32) %}
+    # How far the end of the running fiber's stack lies above the end of the
+    # main one, where the program's data ends. The self-hosted compiler reads
+    # it by its name, in what it writes ahead of a frame that may be one too
+    # many (native/wasm/body.iyi, `check_room`).
+    @[UnsafeReach("written at a switch, on wasm's one thread")]
+    @@stack_end : Int32 = 0
+
+    # Said before the switch into this fiber: nothing between the two looks.
+    def enter_stack : Nil
+      base = @wasm_stack.address
+      base = pointerof(LibSymbols.__data_end).address if base == 0_u64
+      @@stack_end = (base &- pointerof(LibSymbols.__data_end).address).unsafe_to_i32
+    end
+
     def check_stack : Nil
       base = @wasm_stack.address
       return if base == 0_u64
@@ -1400,6 +1461,7 @@ class IyiSchedulerState
   # the pool of the thread its fiber died on, whichever mapped it.
   property dying : IyiFiber?
   property stack_pool : UInt64
+  property stack_count : Int32
   # The fiber this thread switched away from last, whose `on_cpu` the
   # context it switched to clears once it stands on its own stack.
   property left : IyiFiber?
@@ -1546,6 +1608,7 @@ class IyiSchedulerState
     @pollfd = 0_i64
     @events = Pointer(UInt8).new(0_u64)
     @stack_pool = 0_u64
+    @stack_count = 0
     @sleep_seq = 0_u64
     @parks = 0_u64
     @polled_at = 0_i64
@@ -2198,15 +2261,38 @@ class IyiScheduler
   def self.take_stack : UInt64
     st = state
     base = st.stack_pool
-    return 0_u64 if base == 0
-    st.stack_pool = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value
+    if base != 0
+      st.stack_pool = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value
+      st.stack_count = st.stack_count - 1
+      return base
+    end
+    return 0_u64 if Pointer(Atomic(UInt64)).new(pointerof(@@spare_stacks).address).value.get == 0_u64
+    IyiRuntimeLock.lock
+    base = @@spare_stacks
+    @@spare_stacks = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value if base != 0
+    IyiRuntimeLock.unlock
     base
   end
 
+  # Past STACKS_KEPT of its own a thread hands a stack to the process, where
+  # a thread with none looks before one is mapped: a task may start on one
+  # worker and die on another, so the pools alone drift apart.
+  STACKS_KEPT = 16
+  @@spare_stacks : UInt64 = 0_u64
+
   def self.give_stack(base : UInt64) : Nil
     st = state
-    Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64).value = st.stack_pool
-    st.stack_pool = base
+    link = Pointer(UInt64).new(base + IyiFiber.stack_bytes - 8_u64)
+    if st.stack_count < STACKS_KEPT
+      link.value = st.stack_pool
+      st.stack_pool = base
+      st.stack_count = st.stack_count + 1
+      return
+    end
+    IyiRuntimeLock.lock
+    link.value = @@spare_stacks
+    @@spare_stacks = base
+    IyiRuntimeLock.unlock
   end
 
   # Do not create a state just to decide whether the process size is fixed.
@@ -2336,6 +2422,7 @@ class IyiScheduler
       base = following
     end
     state.stack_pool = 0_u64
+    state.stack_count = 0
     {% if flag?(:iyi_observe) %}
       if main.is_a?(IyiFiber)
         Std::Observe.fiber_became_thread(main)
@@ -2622,18 +2709,27 @@ class IyiScheduler
       st.wake_fd = 1_i64
     {% else %}
       return if st.wake_fd != 0_i64
-      port = pollfd
+      fd = new_doorbell(pollfd)
+      raise "the scheduler's doorbell could not be made: #{fd}" if fd < 0
+      st.wake_fd = fd
+    {% end %}
+  end
+
+  {% if flag?(:linux) %}
+    # An eventfd in the epoll *port*, or the error the kernel gave, negative.
+    @[Effect(:scheduler)]; def self.new_doorbell(port : Int64) : Int64
       # EFD_NONBLOCK | EFD_CLOEXEC.
       fd = __iyi_conc_syscall3(IYI_SYS_EVENTFD2, 0_i64, 0x80800_i64, 0_i64)
-      raise "eventfd2 failed: #{fd}" if fd < 0
+      return fd if fd < 0
       event = Pointer(UInt8).malloc(16_u64)
       event.as(Pointer(UInt64)).value = 1_u64
       Pointer(UInt64).new(event.address + IYI_POLL_DATA_OFFSET).value = fd.to_u64
       added = __iyi_conc_syscall6(IYI_SYS_EPOLL_CTL, port, 1_i64, fd, event.address.to_i64, 0_i64, 0_i64)
-      raise "epoll_ctl could not add the scheduler's doorbell" if added < 0
-      st.wake_fd = fd
-    {% end %}
-  end
+      return fd if added >= 0
+      __iyi_close(fd)
+      added
+    end
+  {% end %}
 
   # What other threads handed this one, taken under the lock: the fibers
   # they woke onto the end of the run queue, in the order they came; the
@@ -3252,6 +3348,7 @@ class IyiScheduler
     {% if flag?(:wasm32) %}
       previous.check_stack
       fiber.check_stack
+      fiber.enter_stack
       st.current = fiber
       target = fiber.sp_slot.address.unsafe_to_i32
       top = fiber.stack_top.unsafe_to_i32
@@ -5444,17 +5541,23 @@ class IyiScheduler
     {% else %}
       fd = state.pollfd
       return fd if fd > 0
-      {% if flag?(:darwin) %}
-        fd = LibC.kqueue.to_i64
-        raise "kqueue failed" if fd < 0
-      {% else %}
-        fd = __iyi_conc_syscall3(IYI_SYS_EPOLL_CREATE1, 0_i64, 0_i64, 0_i64)
-        raise "epoll_create1 failed" if fd < 0
-      {% end %}
+      fd = new_poller
+      raise {{ flag?(:darwin) ? "kqueue failed" : "epoll_create1 failed" }} if fd < 0
       state.pollfd = fd
       fd
     {% end %}
   end
+
+  {% unless flag?(:win32) %}
+    # A poller of nobody's yet; negative when the process may open no more.
+    @[Effect(:scheduler)]; def self.new_poller : Int64
+      {% if flag?(:darwin) %}
+        LibC.kqueue.to_i64
+      {% else %}
+        __iyi_conc_syscall3(IYI_SYS_EPOLL_CREATE1, 0_i64, 0_i64, 0_i64)
+      {% end %}
+    end
+  {% end %}
 
   def self.events_buffer : UInt64
     st = state
@@ -5513,7 +5616,9 @@ class IyiScheduler
   # main fiber has no boundary above it, so after its drain the process
   # exits 1. Every registered cleanup on the path has run either way,
   # which is the promise `defer` makes.
-  def self.panic_current(message : String) : NoReturn
+  #
+  # *file* and *line* are the `raise`'s, for `IyiPanic.hook`.
+  def self.panic_current(message : String, file : String = "", line : Int32 = 0) : NoReturn
     {% if flag?(:iyi_observe) %}
       Std::Observe.abandon_frames
     {% end %}
@@ -5532,6 +5637,14 @@ class IyiScheduler
     fiber.state = IyiFiberState::Running
     IyiSchedLock.unlock
     again = fiber.panicked
+    # The hook's own panic, printed by now: the task goes on dying of the
+    # panic the hook was told of, and the hook is not asked twice.
+    told = fiber.hooking
+    if told
+      fiber.hooking = false
+      again = false
+      message = fiber.panic_message
+    end
     # Marked before the drain: a boundary the drain itself reaches — a
     # deferred `g.join`, above all — must see that its owner is already
     # dying and keep quiet rather than re-raise into the unwind.
@@ -5539,6 +5652,12 @@ class IyiScheduler
     # Read by whoever joins the task, from any unit (heap22 row 7).
     IyiCross.publish(message)
     fiber.panic_message = message
+    hook = IyiPanic.hook
+    if hook && !again && !told
+      fiber.hooking = true
+      hook.call(IyiPanic::Report.new(message, file, line))
+      fiber.hooking = false
+    end
     # A deadlock found while this fiber waited in a group's join: that join
     # is a cleanup already off the list, and it is finished here as a
     # panicking owner's, its tasks cancelled and their cleanups run.
@@ -5664,6 +5783,9 @@ class IyiWorkers
   # times that happened (`IyiStat::OWES`).
   @@launched : Int64 = 0_i64
   @@owed : Int64 = 0_i64
+  # What the worker `grow` starts waits in: its poller, its doorbell above
+  # it from bit 32; 0 once taken.
+  @@waits_in : Int64 = 0_i64
   @[UnsafeReach("the pool's inject queue, written under IyiSchedLock; every IyiFiber is born in the shared heap")]
   @@inject_head : IyiFiber?
   @[UnsafeReach("the pool's inject queue, written under IyiSchedLock; every IyiFiber is born in the shared heap")]
@@ -5894,9 +6016,16 @@ class IyiWorkers
   # is, a wait in the poller here, on this stack - the one stack on this
   # thread no other worker can resume. A switch back here is how a fiber
   # that parked with nothing after it gives the worker back.
+  # It takes the poller and the doorbell `grow` made; the first worker
+  # (`start`) finds none and makes its own.
   @[Effect(:scheduler)]; def self.work : Nil
     {% if !flag?(:gc_none) && !flag?(:gc_boehm) %}
       st = IyiScheduler.state
+      waits_in = word(pointerof(@@waits_in)).value.swap(0_i64)
+      if waits_in != 0
+        st.pollfd = waits_in & 0xffffffff_i64
+        st.wake_fd = waits_in >> 32
+      end
       root = IyiScheduler.current
       st.make_ring
       # Where the monitor raises this worker's preemption word: its own
@@ -6374,7 +6503,35 @@ class IyiWorkers
       IyiStat.add(IyiStat::OWES, 1_u64)
       return
     end
+    # What the worker waits in is made here, before its thread: a process
+    # out of descriptors - a server with every one of them a connection -
+    # goes on with the workers it has, and the next push that finds none
+    # idle asks again. Made by the worker as it first went idle, the
+    # refusal was a panic that ended the server.
+    #
+    # Left in a class variable, not captured: the token, which the new
+    # worker holds until its first look, lets one at a time come up.
+    {% unless flag?(:win32) %}
+      port = IyiScheduler.new_poller
+      bell = 0_i64
+      {% if flag?(:linux) %}
+        if port >= 0
+          bell = IyiScheduler.new_doorbell(port)
+          if bell < 0
+            __iyi_close(port)
+            port = -1_i64
+          end
+        end
+      {% end %}
+      if port < 0
+        word(pointerof(@@spinning)).value.sub(1_i64)
+        return
+      end
+      word(pointerof(@@waits_in)).value.set(port | bell << 32)
+    {% end %}
     word(pointerof(@@launched)).value.add(1_i64)
+    # No captures: their closure is allocated as `grow` is entered, before
+    # its checks, on the monitor's thread too, which no stop knows.
     IyiThread.start { IyiWorkers.work }
   end
 
@@ -7735,7 +7892,7 @@ class IyiGroup
         IyiWasmFibers.install(-> { IyiScheduler.current }, -> { IyiScheduler.first_fiber })
       end
       if IyiPanic.fiber_handler.is_a?(Nil)
-        IyiPanic.fiber_handler = ->(message : String) { IyiScheduler.panic_current(message) }
+        IyiPanic.fiber_handler = ->(message : String, file : String, line : Int32) { IyiScheduler.panic_current(message, file, line) }
       end
     {% end %}
     IyiScheduler.make_stacks_with { |fresh| fresh.prepare_stack } unless IyiScheduler.makes_stacks?
@@ -8109,6 +8266,108 @@ module IyiCross
     {% if flag?(:heap_partitions) %}
       IyiHeap.pin
     {% end %}
+  end
+end
+
+# Who makes a constant's first value when its first read comes before its
+# declaration (`__iyi_once`): one fiber at a time, and the tasks it waits
+# for with it. The rest of the class is the prelude's, with the turnless
+# `run` of a target that has no scheduler.
+class IyiOnce
+  @@holder : UInt64 = 0_u64
+  @@depth : Int32 = 0
+  # The first values the holder is making, the innermost first: each a
+  # frame on its stack of the flag's address, the name the compiler gave,
+  # and the next outer frame.
+  @@frames : UInt64 = 0_u64
+
+  def self.run(flag : Pointer(UInt8), initializer : Void*, name : String) : Nil
+    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+      current = IyiScheduler.current
+      me = current.as(Void*).address
+      if IyiAtomic.load(pointerof(@@holder), :acquire, false) != me
+        until IyiAtomic.cmpxchg(pointerof(@@holder), 0_u64, me, :acquire, :monotonic)[1]
+          # The holder joins this task before it goes on, so it never lets
+          # go: what the task reads is made here, under the holder's turn.
+          if awaited?(current)
+            making = IyiAtomic.cmpxchg(flag, 0_u8, MAKING, :acquire, :monotonic)
+            if making[1]
+              make(flag, initializer)
+            elsif needed?(flag)
+              needs_itself(name)
+            else
+              # Another of the holder's tasks is at it.
+              while IyiAtomic.load(flag, :acquire, false) == MAKING
+                IyiThread.spin_pause
+              end
+            end
+            return
+          end
+          IyiThread.spin_pause
+        end
+      end
+      @@depth = @@depth + 1
+    {% end %}
+    state = IyiAtomic.load(flag, :acquire, false)
+    if state == MAKING
+      reader = frame_name(@@frames)
+      {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+        # Nothing the holder was making comes to an end.
+        @@frames = 0_u64
+        @@depth = 0
+        IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false)
+      {% end %}
+      needs_itself(name, reader)
+    end
+    if state == 0_u8
+      IyiAtomic.store(flag, MAKING, :monotonic, false)
+      outer = @@frames
+      frame = {flag.address, name.as(Void*).address, outer}
+      @@frames = pointerof(frame).address
+      make(flag, initializer)
+      @@frames = outer
+    end
+    {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+      @@depth = @@depth - 1
+      IyiAtomic.store(pointerof(@@holder), 0_u64, :release, false) if @@depth == 0
+    {% end %}
+  end
+
+  private def self.make(flag : Pointer(UInt8), initializer : Void*) : Nil
+    # A proc is its function and its closure; this one closes over
+    # nothing.
+    cell = {initializer.address, 0_u64}
+    # In the shared heap: contract amendment 6b, at `IyiCross.shared`.
+    IyiCross.shared { pointerof(cell).as(Pointer(Proc(Nil))).value.call }
+    IyiAtomic.store(flag, MADE, :release, false)
+  end
+
+  {% if !flag?(:gc_none) && !flag?(:gc_boehm) && ((flag?(:linux) && (flag?(:x86_64) || flag?(:aarch64))) || (flag?(:darwin) && flag?(:aarch64)) || (flag?(:win32) && flag?(:x86_64))) %}
+    # Whether *fiber* is a task of a group the holder has open, or of one of
+    # their tasks' groups.
+    private def self.awaited?(fiber : IyiFiber) : Bool
+      while group = fiber.group
+        fiber = group.owner
+        return true if fiber.as(Void*).address == IyiAtomic.load(pointerof(@@holder), :acquire, false)
+      end
+      false
+    end
+
+    # Whether the holder is making *flag*'s value.
+    private def self.needed?(flag : Pointer(UInt8)) : Bool
+      at = @@frames
+      while at != 0_u64
+        frame = Pointer({UInt64, UInt64, UInt64}).new(at).value
+        return true if frame[0] == flag.address
+        at = frame[2]
+      end
+      false
+    end
+  {% end %}
+
+  private def self.frame_name(at : UInt64) : String
+    return "" if at == 0_u64
+    Pointer(Void).new(Pointer({UInt64, UInt64, UInt64}).new(at).value[1]).as(String)
   end
 end
 

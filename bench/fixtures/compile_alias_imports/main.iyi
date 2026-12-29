@@ -1,0 +1,53 @@
+import al::{Stamp, Stamps, Maybe, Worker, Since, Boxed, Gap, Box}
+import std/shared_proc::{SharedProc}
+import std/time::{Time, Span}
+
+def stamp(v : Stamp) : String
+  v.class.to_s
+end
+
+def stamps(v : Stamps) : Int32
+  v.size
+end
+
+def maybe(v : Maybe) : String
+  v.class.to_s
+end
+
+def worker(w : Worker) : Int32
+  w.call(4)
+end
+
+def gap(g : Gap) : String
+  g.class.to_s
+end
+
+def boxed(b : Boxed) : String
+  b.class.to_s
+end
+
+# A block parameter written with an imported alias takes the type the alias stands for: the block reads it as a Time.
+def since(&block : Stamp -> Int32) : Int32
+  block.call(Time.utc(2020, 1, 2))
+end
+
+class Holder
+  @at : Stamp
+
+  def initialize(@at : Stamp)
+  end
+
+  def kind : String
+    @at.class.to_s
+  end
+end
+
+puts stamp(Time.utc(2020, 1, 2))
+puts stamps([Time.utc(2020, 1, 2)])
+puts maybe(nil)
+puts maybe(Time.utc(2020, 1, 2))
+puts worker(SharedProc(Int32, Int32).of { |x| x + 1 })
+puts gap(Span.zero)
+puts boxed(Box.new(Time.utc(2020, 1, 2)))
+puts since { |t| t.year }
+puts Holder.new(Time.utc(2020, 1, 2)).kind

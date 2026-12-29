@@ -30,3 +30,6 @@ puts "#{stack_arg(1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64, 8_i64, 9_i64)
 puts "#{7_i64 + 1_i64}"
 puts "#{saved_leaf(1_i64)}"
 puts "#{plain_leaf(5_i64)}"
+puts "#{plain_leaf(5_i64)}"
+puts "#{plain_leaf(5_i64)}"
+puts "#{plain_leaf(5_i64)}"

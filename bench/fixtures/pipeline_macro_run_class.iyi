@@ -1,5 +1,6 @@
 # A `run` in a class or module body is one run for its site, whichever passes expand the body (hosted expands it once):
-# the counter program counts its runs, and each class says how many there were.
+# the counter program counts its runs, and each class says how many there were. A hook's site runs for each type the hook
+# is expanded in, and a site a program writes in a call of std's macro is the program's own.
 class Widget
   {{ run("./pipeline_macro_run/counter") }}
 end
@@ -9,5 +10,23 @@ module Gadgets
   {{ run("./pipeline_macro_run/counter") }}
 end
 
+module Counted
+  macro included
+    {{ run("./pipeline_macro_run/counter") }}
+  end
+end
+
+class First
+  include Counted
+end
+
+class Second
+  include Counted
+  getter size : Int32 = {{ run("./pipeline_macro_run/counter").stringify.size }}
+end
+
 puts Widget.new.count
 puts Gadgets.count
+puts First.new.count
+puts Second.new.count
+puts Second.new.size

@@ -1,0 +1,27 @@
+# What a proc literal is written to answer: a module, a class or a union that takes what its body gives.
+module Told
+  def told : String
+    "told"
+  end
+end
+
+class One
+  include Told
+end
+
+class Two
+  include Told
+
+  def told : String
+    "two"
+  end
+end
+
+alias Many = Int32 | Array(Many)
+
+pick = ->(k : Int32) : Told { k == 0 ? One.new : Two.new }
+puts pick.call(0).told, pick.call(1).told
+nest = ->(k : Int32) : Many { k == 0 ? 5 : [6, [7] of Many] of Many }
+puts nest.call(0), nest.call(1)
+wide = ->(k : Int32) : Int32 | String | Nil { k == 0 ? 5 : "s" }
+puts wide.call(0), wide.call(1)

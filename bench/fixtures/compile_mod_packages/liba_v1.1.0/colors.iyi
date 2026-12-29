@@ -1,0 +1,7 @@
+module colors
+
+import std/file
+
+pub def favourite : String
+  File.basename("/paint/green.txt", ".txt")
+end

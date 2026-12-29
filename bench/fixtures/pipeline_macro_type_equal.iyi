@@ -1,0 +1,115 @@
+# `==`, `!=`, `<` and `<=` between a type a macro was given and one it names itself: a generic with its arguments, a
+# nilable, a tuple, an alias that names itself. Before an instance of `Array(String)` is made the program knows it as
+# `Array(T)`, and that is neither equal to it nor what another array is compared with.
+alias Reply = Nil | Int32 | Array(Reply)
+alias Deep = Int32 | String | Array(Deep)
+
+class Box(T)
+end
+
+class IntBox < Box(Int32)
+end
+
+class Bag(T)
+  def pick : String
+    {% if T == Array(String) %}
+      "texts"
+    {% elsif T == Hash(String, Int32) %}
+      "table"
+    {% elsif T == Int32? %}
+      "maybe"
+    {% elsif T == Tuple(Int32, String) %}
+      "pair"
+    {% elsif T == Array(Reply) %}
+      "replies"
+    {% elsif T == Box(Int32) %}
+      "box"
+    {% elsif T == Int32 %}
+      "number"
+    {% elsif T != String && T != Array(Int32) %}
+      "other"
+    {% else %}
+      "last"
+    {% end %}
+  end
+
+  def named : Nil
+    puts {{ T.stringify }}, {{ T == Reply }}, {{ T == Deep }}, {{ T.union_types.any? { |x| x == Array(Reply) } }}, {{ [T, Array(String), Array(String)].uniq.size }}
+    puts {{ @type == Bag(Int32) }}, {{ @type <= Bag(Int32) }}, {{ [Array(String), Int32].includes?(T) }}, {{ T.type_vars.any? { |x| x == Array(String) } }}
+  end
+
+  def ask : Nil
+    puts {{ T <= Array(String) }}, {{ T < Array(String) }}, {{ Array(String) == T }}, {{ T >= Array(String) }}, {{ T <= Reference }}
+  end
+end
+
+puts Bag(Array(String)).new.pick, Bag(Hash(String, Int32)).new.pick, Bag(Int32?).new.pick, Bag({Int32, String}).new.pick
+puts Bag(Box(Int32)).new.pick, Bag(Box(String)).new.pick
+puts Bag(Array(Reply)).new.pick, Bag(Int32).new.pick, Bag(Set(Int32)).new.pick, Bag(String).new.pick, Bag(Array(Int32)).new.pick
+Bag(Array(String)).new.ask
+Bag(Array(Int32)).new.ask
+
+Bag(Reply).new.named
+Bag(Array(String)).new.named
+Bag(Int32).new.named
+Bag(Hash(String, Array(String))).new.named
+
+struct Row
+  @texts : Array(String) = [] of String
+  @maybe : Int32? = nil
+  @pair : {Int32, String} = {1, "x"}
+  @named : {a: Int32, b: String} = {a: 1, b: "x"}
+  @table : Hash(String, Array(Int32)) = {} of String => Array(Int32)
+  @either : String | Int32 = 1
+
+  def show : Nil
+    {% for var in @type.instance_vars %}
+      puts "{{ var.name }} {{ var.type == Array(String) }} {{ var.type == Int32? }} {{ var.type == Tuple(Int32, String) }} {{ var.type == NamedTuple(a: Int32, b: String) }} {{ var.type == Hash(String, Array(Int32)) }} {{ var.type == Union(Int32, String) }} {{ var.type <= Array(String) }} {{ var.type != Array(String) }}"
+    {% end %}
+  end
+end
+
+Row.new.show
+
+# A type parameter that is an alias which names itself is what the alias names, in the text a macro writes too; two such
+# aliases stay two types, each with its own instance of the generic.
+alias Other = Nil | Int32 | Array(Other)
+
+class Hold(T)
+  @held : T
+  @more : Array(T)
+
+  def initialize(@held : T, @more : Array(T))
+  end
+
+  def text : String
+    out = [] of String
+    {% for var in @type.instance_vars %}
+      out << {{ var.name.stringify + " " + var.type.stringify + " " + var.type.union?.stringify }}
+    {% end %}
+    out << {{ T.stringify + " " + T.nilable?.stringify + " " + (T == Reply).stringify + " " + @type.stringify }}
+    out.join(", ")
+  end
+end
+
+puts Hold(Reply).new(1, [1] of Reply).text, Hold(Other).new(2, [2] of Other).text
+puts Hold(Reply).new(1, [1] of Reply).class == Hold(Other).new(2, [2] of Other).class
+
+macro compare(a, b)
+  puts "{{ a }} {{ b }}: {{ a.resolve <= b.resolve }} {{ a.resolve < b.resolve }} {{ a.resolve >= b.resolve }} {{ a.resolve == b.resolve }}"
+end
+
+compare(Array(Int32), Array(String))
+compare(Array(Int32), Array(Int32))
+compare(Hash(String, Int32), Hash(Int32, String))
+compare(Array(Reply), Array(Deep))
+compare(Array(Reply), Array(Reply))
+compare(Array(Int32), Reference)
+compare(Array(Int32), String)
+compare(Reply, Deep)
+compare(Int32, Reply)
+compare(Set(Int32), Object)
+compare(Box(Int32), Box(String))
+compare(Box(Int32), Box(Int32))
+compare(Box(Int32), Reference)
+compare(IntBox, Array(Int32))

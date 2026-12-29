@@ -938,6 +938,74 @@ case "$(uname -s)" in
 esac
 grep -q "stack overflow" "$work/wild.out" && fail "a wild pointer was called a stack overflow"
 step "the stack running out is a panic on every stack, and a wild pointer is not"
+# A fault in a DLL may be one the DLL handles itself: `IsBadReadPtr` reads a
+# bad address under its own `__except` and answers 1. The vectored handler is
+# asked before any frame, and it ended the program there. A fault nobody
+# handles is still named, in a DLL as in the program's own code, on every
+# stack. The proof is a runtime with the old handler registered.
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT)
+    cat > "$work/handled.iyi" <<'EOF'
+@[Unsafe("the program hands Windows a bad address on purpose: IsBadReadPtr handles the fault, RtlMoveMemory does not")]
+module handled
+
+@[Link("kernel32")]
+lib LibProbe
+  fun IsBadReadPtr(address : Void*, size : UInt64) : Int32
+  fun RtlMoveMemory(to : Void*, from : Void*, size : UInt64) : Void
+end
+
+def bad? : Int32
+  LibProbe.IsBadReadPtr(Pointer(Void).new(16_u64), 4_u64)
+end
+
+def fault(in_dll : Bool) : Nil
+  here = 0_i64
+  if in_dll
+    LibProbe.RtlMoveMemory(pointerof(here).as(Void*), Pointer(Void).new(16_u64), 8_u64)
+  else
+    here = Pointer(Int64).new(16_u64).value
+  end
+  puts "still here: #{here}"
+end
+
+in_dll = Program.args[1]? == "dll"
+case Program.args[0]?
+when "main"   then fault(in_dll)
+when "thread" then IyiThread.start { fault(in_dll); nil }.join
+when "task"   then group { |g| g.spawn { fault(in_dll) } }
+else
+  puts "main #{bad?}"
+  IyiThread.start { puts "thread #{bad?}"; nil }.join
+end
+EOF
+    "$IYI" build -o "$work/handled" "$work/handled.iyi" > "$work/handled.log" 2>&1 ||
+      fail "the handled-fault probe did not build: $(cat "$work/handled.log")"
+    out=$("$work/handled" 2>&1) || fail "a fault that Windows handles ended the program: $out"
+    [ "$out" = $'main 1\nthread 1' ] || fail "IsBadReadPtr on a bad address said: $out"
+    for where in main thread task; do
+      for owner in dll program; do
+        set +e
+        out=$("$work/handled" "$where" "$owner" 2>&1)
+        code=$?
+        set -e
+        [ "$code" = 1 ] || fail "a fault in the $owner on the $where stack exited $code, wanted 1: $out"
+        printf '%s' "$out" | grep -q "died of a memory fault" ||
+          fail "a fault in the $owner on the $where stack was not named: $out"
+      done
+    done
+    mkdir -p "$work/first/iyi"
+    cp src/iyi/*.iyi "$work/first/iyi/"
+    awk '/^    first = ->__iyi_win_first_fault\(Void\*\)$/ { found = 1; sub(/_first_fault/, "_fault") } { print } END { if (!found) exit 3 }' \
+      src/iyi/prelude.iyi > "$work/first/iyi/prelude.iyi" ||
+      fail "the handler this proof takes out is not in prelude.iyi any more"
+    IYI_PATH="$(cygpath -m "$work/first");$(cygpath -m "$PWD/src")" \
+      "$IYI" build -o "$work/first.exe" "$work/handled.iyi" > "$work/handled.log" 2>&1 ||
+      fail "the probe did not build with the old handler: $(cat "$work/handled.log")"
+    "$work/first.exe" > /dev/null 2>&1 && fail "the handled-fault check passed with the old handler"
+    step "a fault that Windows handles does not end the program, and one nobody handles is named on every stack"
+    ;;
+esac
 
 # ── 10b. a program may ask for larger fiber stacks before its first task ──
 cat > "$work/stack_default.iyi" <<'EOF'
@@ -1208,6 +1276,116 @@ EOF
   echo "$out" | grep -q "custom resolver:.*frames" || fail "custom resolver hook was not called: $out"
   step "a panic resolver hook formats frames when installed"
 fi
+
+# ── 12a. a program asks to be told of its panics: `IyiPanic.hook` hears
+#       the message and the site after the report and before the defers,
+#       once for a task that dies; its own panic is printed, does not call
+#       it again, and leaves the defers and the task's message ───────────
+cat > "$work/told.iyi" <<'EOF'
+IyiPanic.hook = ->(panic : IyiPanic::Report) {
+  puts "told #{panic.message} at #{panic.file.ends_with?("told.iyi") ? "told.iyi" : "the library"}:#{panic.line > 0}"
+  raise "the hook broke" if panic.message == "break the hook"
+}
+
+def boom(message : String) : Int32
+  defer puts "defer ran after #{message}"
+  defer begin
+    raise "the defer broke" if message == "break the defer"
+  end
+  raise message if message != ""
+  1
+end
+
+def value_of(message : String) : Nil
+  group do |g|
+    task = g.spawn { boom(message) }
+    answer = task.value
+    puts "caught #{answer.message}" if answer.is_a?(Panicked)
+  end
+end
+
+value_of("one")
+value_of("break the hook")
+value_of("break the defer")
+value_of("two")
+group do |g|
+  task = g.spawn { [1][5] }
+  puts "caught the index" if task.value.is_a?(Panicked)
+end
+defer puts "main's defer ran"
+boom("last")
+EOF
+cat > "$work/told.want" <<'EOF'
+told one at told.iyi:true
+defer ran after one
+caught one
+told break the hook at told.iyi:true
+defer ran after break the hook
+caught break the hook
+told break the defer at told.iyi:true
+defer ran after break the defer
+caught the defer broke
+told two at told.iyi:true
+defer ran after two
+caught two
+told index 5 out of range for 1 elements at the library:true
+caught the index
+told last at told.iyi:true
+defer ran after last
+main's defer ran
+EOF
+told() { # binary -> 0 when the hook heard what it should, when it should
+  set +e
+  "$1" > "$work/told.out" 2> "$work/told.err"
+  code=$?
+  set -e
+  [ "$code" = 1 ] && tr -d '\r' < "$work/told.out" | cmp -s - "$work/told.want" &&
+    [ "$(grep -c '^iyi: panic: the hook broke' "$work/told.err")" = 1 ]
+}
+"$IYI" build -o "$work/told" "$work/told.iyi" > "$work/told.log" 2>&1 ||
+  fail "the program with a panic hook did not build: $(tail -5 "$work/told.log")"
+told "$work/told" || fail "the hook did not hear what it should (exit $code): $(cat "$work/told.out" "$work/told.err")"
+# The proof: a copy that takes the hook's own panic for the task's.
+mkdir -p "$work/untold/iyi"
+cp src/iyi/*.iyi "$work/untold/iyi/"
+awk '/^    told = fiber\.hooking$/ { print "    told = false"; n++; next } { print } END { exit n != 1 }' \
+  src/iyi/concurrency.iyi > "$work/untold/iyi/concurrency.iyi" || fail "the hook's guard is not where the copy takes it out"
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN*) path="$(cygpath -m "$work/untold");$(cygpath -m "$PWD/src")" ;;
+  *) path="$work/untold:$PWD/src" ;;
+esac
+IYI_PATH="$path" "$IYI" build -o "$work/told_copy" "$work/told.iyi" > "$work/told.log" 2>&1 ||
+  fail "the copy without the hook's guard did not build: $(tail -5 "$work/told.log")"
+! told "$work/told_copy" || fail "a hook's panic taken for the task's was not caught"
+step "a panic hook hears each dying task once, before its defers, and its own panic changes nothing"
+# A panic may come from any thread, so the hook's call reaches every proc
+# of its type: that type is the hook's own, and a program's proc of the
+# same three values writes module state beside a parallel task as it did.
+cat > "$work/unrelated.iyi" <<'EOF'
+module reach
+
+SEEN = [] of String
+
+def note(a : String, b : String, n : Int32) : Nil
+  SEEN << a
+end
+
+def work(n : Int32) : Int32
+  raise "bad" if n > 5
+  n
+end
+
+cb = ->(a : String, b : String, n : Int32) { note(a, b, n) }
+cb.call("a", "b", 1)
+group do |g|
+  t = g.spawn(unit: :new) { work(1) }
+  puts t.value.is_a?(Panicked)
+end
+puts SEEN.size
+EOF
+run "$work/unrelated.iyi"
+[ "$code" = 0 ] || fail "a proc no hook has was taken for one: $out"
+step "a proc of a message, a file and a line is not the hook's"
 
 # ── 12. cast failure and closure-to-C panics call runtime raise funs ───────
 cat > "$work/cast_generic.iyi" <<'EOF'

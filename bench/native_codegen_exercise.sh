@@ -212,7 +212,7 @@ record_executable() {
 
 # Emit the complete corpus before any runtime-only branch.
 echo "== 3. emit every Darwin-target fixture"
-for base in narrow_signext narrow_argext narrow_asm narrow_cmpxchg narrow_switch narrow_call narrow_i1 narrow_param; do
+for base in narrow_signext narrow_argext narrow_argreuse narrow_asm narrow_cmpxchg narrow_switch narrow_call narrow_i1 narrow_param; do
   [ -f "$FIX/$base.ir" ] && [ -f "$FIX/$base.iyi" ] || fail "$base: required fixture pair is missing"
 done
 fixture_total=0
@@ -806,8 +806,8 @@ else
 fi
 
 
-# Linux target encoding is in memory only. No ELF object is written or run.
-echo "== 5. aarch64-linux-gnu variant of each fixture encodes in memory"
+# The objects are read back, not run: bench/native_arm_linux_exercise.sh runs programs of that target.
+echo "== 5. aarch64-linux-gnu variant of each fixture is written as an arm64 ELF object"
 linux_count=0
 for ir in "$FIX"/*.ir; do
   [ -f "$ir" ] || continue
@@ -816,16 +816,15 @@ for ir in "$FIX"/*.ir; do
       -e 's/^target datalayout = .*/target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32"/' \
       "$ir" >"$WORK/$base.linux.ir"
   if "$DRV" obj "$(native_path "$WORK/$base.linux.ir")" "$(native_path "$WORK/$base.linux.o")" >"$WORK/$base.linux.log" 2>&1 \
-      && grep -q 'not written: the ELF writer is a later slice' "$WORK/$base.linux.log" \
-      && [ ! -e "$WORK/$base.linux.o" ]; then
+      && "$LLVM_OBJDUMP" -f "$(native_path "$WORK/$base.linux.o")" 2>>"$WORK/$base.linux.log" | grep -q 'elf64-littleaarch64'; then
     linux_count=$((linux_count + 1))
   else
     cat "$WORK/$base.linux.log"
-    fail "$base: the Linux variant did not encode in memory as expected"
+    fail "$base: the Linux variant is not written as an arm64 ELF object"
   fi
 done
-[ "$linux_count" -eq "$fixture_total" ] || fail "not every Linux variant encoded in memory"
-echo "encoded $linux_count of $fixture_total Linux variants in memory; no ELF file was written or executed"
+[ "$linux_count" -eq "$fixture_total" ] || fail "not every Linux variant was written"
+echo "wrote $linux_count of $fixture_total Linux variants; none was run"
 
 # A detector returns 0 for a match, 1 for a real mismatch, 124 for an
 # invalid setup or inspection, and 125 for a failed executable signature.
@@ -946,7 +945,7 @@ check_fixture() {
   cmp -s "$WORK/m.$base.out" "$WORK/$base.hosted.out" && [ "$status" = "$expected" ]
 }
 check_arith() { check_fixture "$1" arith; }
-check_recursion() { check_fixture "$1" control; }
+check_callee_saved() { check_fixture "$1" callee_saved; }
 check_iyiagg() { check_fixture "$1" iyiagg; }
 check_byval() { check_fixture "$1" byval; }
 check_rmw() { check_fixture "$1" rmw; }
@@ -1015,6 +1014,7 @@ check_narrow_i1() { check_fixture "$1" narrow_i1; }
 check_narrow_param() { check_fixture "$1" narrow_param; }
 check_narrow_asm() { check_fixture "$1" narrow_asm; }
 check_narrow_argext() { check_fixture "$1" narrow_argext; }
+check_narrow_argreuse() { check_fixture "$1" narrow_argreuse; }
 check_narrow_signext() { check_fixture "$1" narrow_signext; }
 # Use the shared mutation helper while refusing compiler or detector setup failures.
 check_shared_codegen_mutant() {
@@ -1075,18 +1075,23 @@ prove_shared_codegen_mutation "frame: round stack size to 8 instead of 16 bytes"
   check_frame_alignment
 prove_mutation "call: do not sign-extend an attributed i1 argument" \
   src/compiler/native/aarch64/isel.iyi \
-  '            vals[j] = signed_value(vals[j], loc.leaf_type)' \
-  '            vals[j] = signed_value(vals[j], loc.leaf_type) if false' \
+  '            v = signed_value(v, loc.leaf_type)' \
+  '            v = signed_value(v, loc.leaf_type) if false' \
   check_narrow_signext
 prove_mutation "call: do not zero-extend an attributed narrow argument" \
   src/compiler/native/aarch64/isel.iyi \
-  '            vals[j] = zext(vals[j], loc.leaf_type)' \
-  '            vals[j] = zext(vals[j], loc.leaf_type) if false' \
+  '            v = zext(v, loc.leaf_type)' \
+  '            v = zext(v, loc.leaf_type) if false' \
   check_narrow_argext
+prove_mutation "call: an argument widened for one call stays widened where that call is not on the way" \
+  src/compiler/native/aarch64/isel.iyi \
+  '            v = zext(v, loc.leaf_type)' \
+  $'            v = zext(v, loc.leaf_type)\n            vals[j] = v' \
+  check_narrow_argreuse
 prove_mutation "asm: leave a narrow result uncanonicalised" \
   src/compiler/native/aarch64/isel.iyi \
-  '      out_regs[k] = canon(out_regs[k], out_types[k])' \
-  '      out_regs[k] = out_regs[k]' \
+  '      out_regs[k] = canon(v, out_types[k])' \
+  '      out_regs[k] = v' \
   check_narrow_asm
 prove_mutation "cmpxchg: compare the zero-extended exclusive load" \
   src/compiler/native/aarch64/isel.iyi \
@@ -1120,11 +1125,19 @@ prove_mutation "isel: the subtraction's operands swap" \
   'bind_result(i, [canon(binop(kind, a, b), t)])' \
   'bind_result(i, [canon(binop(kind, b, a), t)])' \
   check_arith
-prove_mutation "frame: callee-saved registers are not saved in the prologue" \
+prove_mutation "frame: a callee-saved register without a neighbour is not saved in the prologue" \
   src/compiler/native/frame.iyi \
-  '    m = new_inst(fn.isa, Role::SaveReg)' \
-  '    m = MInst.new(Compiler::Native::Mir::MOp::Label.value.to_i32)' \
-  check_recursion
+  '      acc << save_inst(fn, i)' \
+  '      nil' \
+  check_callee_saved
+prove_mutation "frame: a pair of callee-saved registers is not saved in the prologue" \
+  src/compiler/native/frame.iyi \
+  '        if pair
+          acc << pair
+          i = i + 2' \
+  '        if pair
+          i = i + 2' \
+  check_callee_saved
 prove_mutation "frame: the stack probe is dropped" \
   src/compiler/native/frame.iyi \
   '    acc << new_inst(fn.isa, Role::Probe)' \
@@ -1168,8 +1181,8 @@ prove_mutation "i128 add: the carry into the high half is dropped" \
   check_wide
 prove_mutation "i128 argument: the high half is passed in the low half's register" \
   src/compiler/native/lower.iyi \
-  'LeafLoc.new(0, desc.integer_args[gpr_next + 1], -1_i64, 64, false, leaves[1][1])' \
-  'LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, 64, false, leaves[1][1])' \
+  '            locs << LeafLoc.new(0, desc.integer_args[gpr_next], -1_i64, l[1].int? ? l[1].bits : 64, false, l[1])' \
+  '            locs << LeafLoc.new(0, desc.integer_args[wide && l[0] > 0_i64 ? gpr_next - 1 : gpr_next], -1_i64, l[1].int? ? l[1].bits : 64, false, l[1])' \
   check_wide
 prove_mutation "atomicrmw monotonic: the load takes the acquire form" \
   src/compiler/native/aarch64/isel.iyi \
@@ -1221,9 +1234,9 @@ prove_mutation "threadpointer: the darwin read drops the low-bit mask" \
   '      m.imm = 0xf0_i64' \
   check_tp_mask
 prove_mutation "asm: each output's register is read from the input operands" \
-  src/compiler/native/aarch64/encode.iyi \
-  '      names << reg_name(inst.defs[k].reg)' \
-  '      names << reg_name(inst.uses[k].reg)' \
+  src/compiler/native/mir.iyi \
+  '        acc << (yield inst.defs[k].reg, @bits[k])' \
+  '        acc << (yield inst.uses[k].reg, @bits[k])' \
   check_bind
 prove_mutation "asm: a naked body is given a prologue and epilogue" \
   src/compiler/native/driver.iyi \
@@ -1232,7 +1245,7 @@ prove_mutation "asm: a naked body is given a prologue and epilogue" \
   check_naked
 prove_mutation "asm: a register clobber is ignored" \
   src/compiler/native/aarch64/isel.iyi \
-  '      defs << pop(reg)
+  '      clobbered << pop(reg)
       note_callee_saved(reg) unless @mf.naked' \
   '      note_callee_saved(reg) unless @mf.naked' \
   check_clobber
@@ -1267,7 +1280,7 @@ prove_mutation "sections: a function that asks for an alignment starts on the ta
   '    text.pad_to(desc.code_align) # function-alignment' \
   check_sect_align
 prove_mutation "objects: the ELF executable linker's symbols are declared in every target's object" src/compiler/native/driver.iyi \
-  '  if mod.target.architecture == "x86_64" && mod.target.linux?
+  '  if elf_program?(mod)
     exe_link_names.each do |name|' \
   '  if true
     exe_link_names.each do |name|' \
@@ -1275,8 +1288,8 @@ prove_mutation "objects: the ELF executable linker's symbols are declared in eve
 echo "a mutation that changes nothing is refused by the proof helper:"
 noop_output=$(prove_mutation "no-op: the same text on both sides" \
     src/compiler/native/frame.iyi \
-    '    m = new_inst(fn.isa, Role::SaveReg)' \
-    '    m = new_inst(fn.isa, Role::SaveReg)' \
+    '  m = new_inst(fn.isa, Role::SaveReg)' \
+    '  m = new_inst(fn.isa, Role::SaveReg)' \
     check_probe 2>&1)
 noop_status=$?
 if [ "$noop_status" -ne 0 ] && printf '%s\n' "$noop_output" | grep -q 'PATCH CHANGED NOTHING'; then
@@ -1285,15 +1298,15 @@ else
   fail "the proof helper accepted a mutation that changes nothing"
 fi
 if [ "$HOST_ID" = darwin-arm64 ]; then
-  expected_checked=40
+  expected_checked=42
   expected_limited=0
 else
   expected_checked=14
-  expected_limited=26
+  expected_limited=28
 fi
 printf 'mutations: %s total, %s checked, %s caught, %s host-limited\n' \
   "$mutation_total" "$mutation_checked" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 40 ] || fail "the mutation inventory is not 40"
+[ "$mutation_total" -eq 42 ] || fail "the mutation inventory is not 42"
 [ "$mutation_checked" -eq "$expected_checked" ] || fail "the expected mutations were not all checked"
 [ "$mutation_caught" -eq "$expected_checked" ] || fail "not every checked mutation was caught"
 [ "$mutation_limited" -eq "$expected_limited" ] || fail "the host-limited mutation inventory is incomplete"

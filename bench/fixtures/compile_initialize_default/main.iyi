@@ -1,0 +1,37 @@
+# An `initialize` calls a def whose parameter's default reads self, before every variable is set.
+class Screen
+  getter cols : Int32
+
+  def initialize(@cols : Int32)
+  end
+end
+
+class Term
+  def initialize(n : Int32)
+    @screen = Screen.new(n)
+    @tabs = default_tabs
+    @named = marks(step: 3)
+  end
+
+  def cols : Int32
+    @screen.cols
+  end
+
+  def default_tabs(cols : Int32 = self.cols) : Array(Bool)
+    Array(Bool).new(cols) { |i| i % 8 == 0 }
+  end
+
+  def marks(cols : Int32 = self.cols, *, step : Int32) : Int32
+    cols // step
+  end
+
+  def show : String
+    "#{@tabs.size} #{@tabs.count { |t| t }} #{@named}"
+  end
+
+  @tabs : Array(Bool)
+  @named : Int32
+  @screen : Screen
+end
+
+puts Term.new(20).show

@@ -1,0 +1,164 @@
+@[Unsafe("reads the thread pointer through asm")]
+# A fiber that parks on one thread and wakes on another, and one that is moved on a loop's back edge: the thread-locals it reads
+# and writes after the move are the new thread's, though the same function named the same variables before it. Which thread
+# runs what is forced: four workers, three held in tasks that mark their thread, the fourth given to a second task once the
+# fiber has left it, so the fiber can only go on where a holder was.
+import std/int
+
+class Tally
+  @count : Atomic(Int64)
+
+  def initialize
+    @count = Atomic(Int64).new(0_i64)
+  end
+
+  def add(value : Int64) : Nil
+    @count.add(value)
+  end
+
+  def count : Int64
+    @count.get
+  end
+
+  # Without giving the thread up, on a back edge either: the holders and the second task keep theirs.
+  @[NoPreempt]
+  def hold(target : Int64) : Nil
+    limit = __iyi_monotonic_ns + 15_000_000_000_i64
+    while count < target
+      IyiThread.spin_pause
+      raise "held for 15 s" if __iyi_monotonic_ns > limit
+    end
+  end
+
+  def wait(target : Int64) : Nil
+    limit = __iyi_monotonic_ns + 15_000_000_000_i64
+    while count < target
+      sleep(1)
+      raise "waited 15 s" if __iyi_monotonic_ns > limit
+    end
+  end
+end
+
+class T
+  @[ThreadLocal]
+  @@mark : Int64 = 0_i64
+  @[ThreadLocal]
+  @@narrow : Int16 = 0_i16
+
+  def self.mark : Int64
+    @@mark
+  end
+
+  def self.mark=(v : Int64) : Int64
+    @@mark = v
+  end
+
+  def self.narrow : Int16
+    @@narrow
+  end
+
+  def self.narrow=(v : Int16) : Int16
+    @@narrow = v
+  end
+end
+
+def os_thread : UInt64
+  tp = 0_u64
+  {% if flag?(:win32) %}
+    asm("movq %gs:0x30, $0" : "=r"(tp) ::: "volatile")
+  {% elsif flag?(:x86_64) %}
+    asm("movq %fs:0, $0" : "=r"(tp) ::: "volatile")
+  {% elsif flag?(:darwin) %}
+    asm("mrs $0, tpidrro_el0" : "=r"(tp) ::: "volatile")
+  {% else %}
+    asm("mrs $0, tpidr_el0" : "=r"(tp) ::: "volatile")
+  {% end %}
+  tp
+end
+
+# The variables written, the park, and the same variables read and written in one function, for a compiler to share.
+@[NoInline]
+def across_park(feed : Channel(Int32), started : Tally) : String
+  os = os_thread
+  T.mark = 5000_i64
+  T.narrow = -50_i16
+  started.add(1_i64)
+  got = feed.receive
+  seen = T.mark
+  low = T.narrow
+  T.mark = seen &+ 7_i64
+  T.narrow = (low.to_i64 &- 7_i64).unsafe_to_i16
+  moved = os_thread != os
+  again = T.mark &- seen
+  "park: value #{got}, moved #{moved}, own mark #{seen == 5000_i64}, a holder's #{seen >= 100_i64 && seen < 200_i64} and #{low == 1_i16}, written #{again} and #{T.narrow}"
+end
+
+# The same over a back edge: the loop reads the variable at every turn until the fiber has moved and made one more.
+@[NoInline]
+def across_loop(started : Tally, replaced : Tally) : String
+  os = os_thread
+  T.mark = 6000_i64
+  started.add(1_i64)
+  own = 0_i64
+  other = 0_i64
+  wrong = 0_i64
+  turns = 0_i64
+  limit = __iyi_monotonic_ns + 15_000_000_000_i64
+  while other < 3_i64
+    seen = T.mark
+    here = os_thread == os
+    if here
+      own = own &+ 1_i64
+      wrong = wrong &+ 1_i64 if seen != 6000_i64
+    else
+      other = other &+ 1_i64
+      wrong = wrong &+ 1_i64 if seen == 6000_i64
+    end
+    turns = turns &+ 1_i64
+    raise "not moved in 15 s" if __iyi_monotonic_ns > limit
+  end
+  replaced.add(1_i64)
+  "loop: ran on both #{own > 0_i64 && other == 3_i64}, wrong reads #{wrong}, sum #{turns == own &+ other}"
+end
+
+def forced(park : Bool) : Nil
+  held = Tally.new
+  release = Tally.new
+  started = Tally.new
+  sibling = Tally.new
+  release_sibling = Tally.new
+  finished = Tally.new
+  feed = Channel(Int32).new
+  group do |g|
+    3.times do |k|
+      g.spawn(unit: :new) do
+        T.mark = 100_i64 &+ k.to_i64
+        T.narrow = 1_i16
+        held.add(1_i64)
+        release.hold(1_i64)
+        0
+      end
+    end
+    held.wait(3_i64)
+    g.spawn(unit: :new) do
+      puts(park ? across_park(feed, started) : across_loop(started, finished))
+      finished.add(1_i64)
+      0
+    end
+    started.wait(1_i64)
+    g.spawn(unit: :new) do
+      sibling.add(1_i64)
+      release_sibling.hold(1_i64)
+      0
+    end
+    sibling.wait(1_i64)
+    feed.send(41) if park
+    release.add(1_i64)
+    finished.wait(park ? 1_i64 : 2_i64)
+    release_sibling.add(1_i64)
+  end
+end
+
+IyiWorkers.count = 4
+forced(true)
+forced(false)

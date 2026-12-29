@@ -1,0 +1,24 @@
+; iyi-ir 1
+source_filename = "float_places"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+@pair = global [2 x double] zeroinitializer
+; Zero is made in its register, a field of a global is read by its name, and what lies outside the global through its address.
+define external double @zero() {
+entry:
+  ret double 0.0
+}
+
+define external double @inside() {
+entry:
+  %p = getelementptr inbounds [2 x double], ptr @pair, i64 0, i64 1
+  %v = load double, ptr %p, align 8
+  ret double %v
+}
+
+define external double @beyond() {
+entry:
+  %p = getelementptr [2 x double], ptr @pair, i64 0, i64 2
+  %v = load double, ptr %p, align 8
+  ret double %v
+}

@@ -1,0 +1,8 @@
+module app/greeter
+
+import app/user
+import app/other::*
+
+pub def polite : Int32
+  App::User.identifier + answer
+end

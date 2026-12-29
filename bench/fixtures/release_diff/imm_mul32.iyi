@@ -1,0 +1,16 @@
+# A checked multiply of a variable and a constant at the edge of Int32: the values that do not overflow print, and the one that
+# does panics the same way as hosted's, after the same output. The constant is the instruction's immediate.
+import std/int
+@[NoInline]
+def id(x : Int32) : Int32
+  x
+end
+
+def ok(x : Int32) : Int32
+  (x * 3_i32) &+ (-5_i32 * x) &+ (x * 65536_i32)
+end
+
+[0_i32, 1_i32, -1_i32, 32767_i32, -32768_i32].each do |v|
+  puts ok(id(v))
+end
+puts(id(1000000000_i32) * 3_i32)

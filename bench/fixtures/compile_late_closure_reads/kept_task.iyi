@@ -1,0 +1,14 @@
+# The lock's block waits, and a task writes the variable meanwhile.
+import std/mutex::{Mutex}
+
+turns = Mutex.new { 0 }
+word : String? = "abc"
+group do |g|
+  g.spawn do
+    word = nil
+    turns.update { |n| n + 1 }
+  end
+  if word
+    puts turns.wait_for { |n| n > 0 ? word.size : nil }
+  end
+end

@@ -1,0 +1,238 @@
+# What a file declares, off its parse alone (hosted lsp/outline.cr and lsp/exports.cr): it answers while the file does not
+# type-check, and a file that does not parse declares nothing.
+
+module compiler/lsp/outline
+
+import compiler/foundation/errors::{SyntaxException}
+import compiler/foundation/location::{Location}
+import compiler/loader::{IyiPath}
+import compiler/lsp/text::{WireText}
+import compiler/lsp/wire::{Wire}
+import compiler/syntax/ast::{Alias, AnnotationDef, Arg, ASTNode, Assign, ClassDef, Def, EnumDef, Expressions, Extend, ImplDef, ImportDecl, Include, LibDef, Macro, ModuleDef, ModuleHeader, Nop, Path, Require, StringBuilder, TraitDef, UsingDecl, VisibilityModifier, Visibility}
+import compiler/syntax/parser::{Parser}
+import compiler/tools/formatter::{Formatter}
+
+pub class Syntax
+  # The tree of *text*, or nil when it does not parse.
+  def self.of(text : String, path : String) : ASTNode?
+    parsed = Formatter.parse?(Parser.new(text, path))
+    parsed.is_a?(ASTNode) ? parsed : nil
+  end
+
+  # A def's name, parameters and answer as they are written.
+  def self.signature(node : Def) : String
+    text = StringBuilder.new
+    text << node.name
+    parameters(node.args, text)
+    if answer = node.return_type
+      text << " : "
+      answer.to_s(text)
+    end
+    text.to_s
+  end
+
+  def self.signature(node : Macro) : String
+    text = StringBuilder.new
+    text << node.name
+    parameters(node.args, text)
+    text.to_s
+  end
+
+  private def self.parameters(args : Array(Arg), text : StringBuilder) : Nil
+    return if args.empty?
+    text << "("
+    args.each_with_index do |arg, index|
+      text << ", " if index > 0
+      arg.to_s(text)
+    end
+    text << ")"
+  end
+
+  # The line of the first statement of the program's top level that declares nothing.
+  def self.first_statement(node : ASTNode) : Int32?
+    if node.is_a?(Expressions)
+      node.expressions.each do |child|
+        if line = first_statement(child)
+          return line
+        end
+      end
+      return nil
+    end
+    return first_statement(node.body) if node.is_a?(ModuleDef)
+    if node.is_a?(ClassDef) || node.is_a?(TraitDef) || node.is_a?(EnumDef) || node.is_a?(LibDef) || node.is_a?(ImplDef) || node.is_a?(Def) || node.is_a?(Macro)
+      return nil
+    end
+    if node.is_a?(UsingDecl) || node.is_a?(ImportDecl) || node.is_a?(Require) || node.is_a?(VisibilityModifier) || node.is_a?(Nop) || node.is_a?(ModuleHeader)
+      return nil
+    end
+    return nil if node.is_a?(Extend) || node.is_a?(Include) || node.is_a?(Alias) || node.is_a?(AnnotationDef)
+    return nil if node.is_a?(Assign) && node.target.is_a?(Path)
+    place = node.location
+    place ? place.line_number : nil
+  end
+end
+
+pub class Symbol
+  # The protocol's SymbolKind.
+  MODULE   =  2
+  CLASS    =  5
+  METHOD   =  6
+  ENUM     = 10
+  TRAIT    = 11
+  FUNCTION = 12
+  CONSTANT = 14
+  STRUCT   = 23
+
+  # Levels of symbols in symbols the client is sent; what is deeper is beside the last level's.
+  DEPTH = 32
+
+  getter name : String
+  getter kind : Int32
+  getter line : Int32
+  getter last_line : Int32
+  getter name_line : Int32
+  getter name_column : Int32
+  # How many characters the name takes where it is written, which is not always the name listed.
+  getter name_size : Int32
+  getter children : Array(Symbol)
+
+  def initialize(@name : String, @kind : Int32, @line : Int32, @last_line : Int32, @name_line : Int32, @name_column : Int32, @name_size : Int32, @children : Array(Symbol))
+  end
+
+  # The units its name takes on its line, from where to where.
+  def selection(lines : Array(String)) : Tuple(Int32, Int32)
+    line = lines[@name_line - 1]? || ""
+    line = line.lchop('\uFEFF') if @name_line == 1
+    column = @name_column
+    size = @name_size
+    if at = WireText.index_from(line, @name, @name_column)
+      column = at
+      size = @name.size
+    end
+    {WireText.character_of(line, column), WireText.character_of(line, column + size)}
+  end
+
+  def write(lines : Array(String), into : Array(String), depth : Int32 = 1) : Nil
+    from, to = selection(lines)
+    text = "{\"name\":#{Wire.quoted(@name)},\"kind\":#{@kind},\"range\":#{Wire.range(@line - 1, 0, @last_line - 1, WireText.length(lines[@last_line - 1]? || ""))}," \
+           "\"selectionRange\":#{Wire.range(@name_line - 1, from, @name_line - 1, to)}"
+    if depth < DEPTH && !@children.empty?
+      under = [] of String
+      @children.each { |child| child.write(lines, under, depth + 1) }
+      text += ",\"children\":#{Wire.list(under)}"
+    end
+    into << text + "}"
+    @children.each { |child| child.write(lines, into, depth) } if depth == DEPTH
+  end
+end
+
+pub class Outline
+  def self.of(text : String, path : String) : Array(Symbol)
+    found = [] of Symbol
+    if tree = Syntax.of(text, path)
+      collect(tree, found)
+    end
+    found
+  end
+
+  private def self.collect(node : ASTNode, into : Array(Symbol)) : Nil
+    if node.is_a?(Expressions)
+      header : ModuleHeader? = nil
+      node.expressions.each do |child|
+        header = child if child.is_a?(ModuleHeader)
+        if header && child.is_a?(ModuleDef) && child.iyi_unit
+          # The file's own module, by the path its header writes.
+          add(into, header.path.join("/"), Symbol::MODULE, child, child.body, child.name_location)
+        else
+          collect(child, into)
+        end
+      end
+    elsif node.is_a?(VisibilityModifier)
+      collect(node.exp, into)
+    elsif node.is_a?(ClassDef)
+      add(into, node.name.to_s, node.struct ? Symbol::STRUCT : Symbol::CLASS, node, node.body, node.name_location)
+    elsif node.is_a?(ModuleDef)
+      add(into, node.name.to_s, Symbol::MODULE, node, node.body, node.name_location, written: node.name_location ? nil : node.name)
+    elsif node.is_a?(TraitDef)
+      add(into, node.name.to_s, Symbol::TRAIT, node, node.body, node.name_location)
+    elsif node.is_a?(EnumDef)
+      add(into, node.name.to_s, Symbol::ENUM, node, nil, node.name.location, written: node.name)
+    elsif node.is_a?(LibDef)
+      add(into, node.name.to_s, Symbol::MODULE, node, node.body, node.name_location)
+    elsif node.is_a?(ImplDef)
+      # Its name is the whole `impl T for U`.
+      add(into, "impl #{node.trait} for #{node.target}", Symbol::TRAIT, node, node.body, nil)
+    elsif node.is_a?(Def)
+      add(into, node.receiver ? "self.#{node.name}" : node.name, node.receiver ? Symbol::FUNCTION : Symbol::METHOD, node, nil, node.name_location, size: node.name.size)
+    elsif node.is_a?(Macro)
+      add(into, node.name, Symbol::FUNCTION, node, nil, node.name_location)
+    elsif node.is_a?(Assign)
+      target = node.target
+      add(into, target.to_s, Symbol::CONSTANT, node, nil, nil) if target.is_a?(Path)
+    end
+  end
+
+  # *named* is where the name is written, and *written* a node that is the name as the source spells it.
+  private def self.add(into : Array(Symbol), name : String, kind : Int32, node : ASTNode, body : ASTNode?, named : Location?, size : Int32? = nil, written : ASTNode? = nil) : Nil
+    place = node.location
+    return if place.nil?
+    at = named || place
+    width = size || name.size
+    if written && (from = written.location) && (to = written.end_location) && from.line_number == to.line_number
+      at = from
+      width = to.column_number - from.column_number + 1
+    end
+    last = node.end_location
+    children = [] of Symbol
+    collect(body, children) if body
+    into << Symbol.new(name, kind, place.line_number, last ? last.line_number : place.line_number, at.line_number, at.column_number, width, children)
+  end
+end
+
+# A name a module exports: what an `import` of it can select.
+pub class Export
+  # The protocol's CompletionItemKind.
+  FUNCTION =  3
+  CLASS    =  7
+  TRAIT    =  8
+  ENUM     = 13
+  STRUCT   = 22
+
+  getter name : String
+  getter detail : String
+  getter kind : Int32
+
+  def initialize(@name : String, @detail : String, @kind : Int32)
+  end
+
+  def self.of(text : String, path : String) : Array(Export)
+    found = [] of Export
+    return found if IyiPath.module_header_of(text).nil?
+    if tree = Syntax.of(text, path)
+      collect(tree, found)
+    end
+    found
+  end
+
+  private def self.collect(node : ASTNode, into : Array(Export)) : Nil
+    if node.is_a?(Expressions)
+      node.expressions.each { |child| collect(child, into) }
+    elsif node.is_a?(ModuleDef)
+      collect(node.body, into)
+    elsif node.is_a?(VisibilityModifier)
+      collect(node.exp, into)
+    elsif node.visibility != Visibility::Public
+      # The module's own.
+    elsif node.is_a?(Def)
+      into << Export.new(node.name, Syntax.signature(node), FUNCTION)
+    elsif node.is_a?(Macro)
+      into << Export.new(node.name, "macro #{Syntax.signature(node)}", FUNCTION)
+    elsif node.is_a?(ClassDef)
+      into << Export.new(node.name.to_s, "#{node.struct ? "struct" : "class"} #{node.name}", node.struct ? STRUCT : CLASS)
+    elsif node.is_a?(TraitDef)
+      into << Export.new(node.name.to_s, "trait #{node.name}", TRAIT)
+    elsif node.is_a?(EnumDef)
+      into << Export.new(node.name.to_s, "enum #{node.name}", ENUM)
+    end
+  end
+end

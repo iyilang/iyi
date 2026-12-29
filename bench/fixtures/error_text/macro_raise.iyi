@@ -1,0 +1,5 @@
+macro want(kind)
+  {% raise "no such kind: #{kind}" %}
+end
+
+want :blue

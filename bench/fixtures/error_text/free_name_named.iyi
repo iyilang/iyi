@@ -1,0 +1,6 @@
+def pair(a : T, b : T) forall T
+  a == b
+end
+
+wide = 3_i64
+puts pair(a: 1, b: wide)

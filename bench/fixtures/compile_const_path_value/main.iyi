@@ -1,0 +1,15 @@
+import keys::{SESSION_KEY, LIMITS, RATE, FLAG}
+
+# A constant that is a path to another constant of a type hosted does not interpret (a string, an array, a float, a bool) is
+# initialised at run time, as any other value.
+CSRF_KEY    = SESSION_KEY
+SAME_LIMITS = LIMITS
+SAME_RATE   = RATE
+SAME_FLAG   = FLAG
+TWICE       = CSRF_KEY
+
+puts CSRF_KEY
+puts TWICE
+puts SAME_LIMITS.inspect
+puts SAME_RATE
+puts SAME_FLAG

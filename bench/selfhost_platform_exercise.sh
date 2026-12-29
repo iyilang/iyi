@@ -146,6 +146,7 @@ triples = [
   "x86_64-pc-windows-gnu",
   "wasm32-wasi",
   "wasm32-unknown-wasi",
+  "wasm32-unknown-unknown",
   "arm-unknown-linux-gnueabihf",
   "x86_64-unknown-freebsd13.2",
   "x86_64-unknown-openbsd",
@@ -236,8 +237,8 @@ if ! "$WORK/exercise$EXE" dump "$WORK_NATIVE/msvc-config.json" > "$WORK/iyi.out"
   echo "  FAILED to run the iyi platform comparison" >&2
   exit 1
 fi
-if [ "$(grep -c '^TRIPLE: ' "$WORK/crystal.out")" -ne 24 ]; then
-  echo "  FAILED: Crystal oracle did not produce 24 target rows" >&2
+if [ "$(grep -c '^TRIPLE: ' "$WORK/crystal.out")" -ne 25 ]; then
+  echo "  FAILED: Crystal oracle did not produce 25 target rows" >&2
   exit 1
 fi
 
@@ -246,7 +247,7 @@ if diff -u "$WORK/crystal.out" "$WORK/iyi.out" > "$WORK/diff.log"; then
     /^TRIPLE: / { msvc = /windows-msvc$/ }
     msvc && (/^TRIPLE: / || /^  (linker|cmd): /) { print }
   ' "$WORK/crystal.out"
-  echo "  Parity summary: 24/24 target triples match 100% across normalized targets, flags, extensions, and link commands"
+  echo "  Parity summary: 25/25 target triples match 100% across normalized targets, flags, extensions, and link commands"
 else
   echo "  PARITY FAILURE: iyi platform support diverged from Crystal frontend"
   cat "$WORK/diff.log"

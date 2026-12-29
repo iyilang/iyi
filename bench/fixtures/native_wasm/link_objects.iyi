@@ -1,0 +1,452 @@
+# The two writers of compiler/native/wasm over object files another compiler wrote: clang's, or the hosted compiler's.
+# Each file is read into a WasmObject, the form our own code generator answers, and written again.
+#
+#   link_objects link <out.wasm> [--freestanding] [--export-stack-pointer] [--no-names] [--no-debug] [--stack N] <in.o>...
+#   link_objects object <out.o> <in.o>...                   one object file of them all
+#   link_objects program <out.wasm> [--freestanding] [-lLIB] [FLAG...] <start.o> <in.o>...
+#                                                          as the compiler links a program: by wasi-sdk when it needs C
+#   link_objects undefined [--freestanding] <in.o>...       the names a link of them asks somebody else for
+
+# With --lines the k-th call of the f-th function of each object, both from 1, is at column k of line 100 * f + k of
+# /made/up/NAME, what stands before the first call at line 100 * f, and what follows a call at the call's.
+
+module wasm_link_objects
+
+import compiler/native/link/ask::{LinkAsk}
+import compiler/native/link/wasi_link::{link_wasm_program}
+import compiler/native/wasm/leb::{read_leb}
+import compiler/native/wasm/link::{link_wasm, WasmLinker, WasmLinkOptions}
+import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSymbolKind, WasmReloc, WasmRelocKind, WasmSignature, WasmFunction, WasmSegment, WasmLine}
+import compiler/native/wasm/relocatable::{wasm_relocatable}
+import std/slice::{Bytes}
+import std/text
+
+# A place in a file's bytes.
+class Reader
+  property pos : Int32
+
+  def initialize(@bytes : Array(UInt8), @pos : Int32 = 0)
+  end
+
+  def byte : Int32
+    @pos = @pos + 1
+    @bytes[@pos - 1].to_i32
+  end
+
+  def number(signed : Bool = false) : Int64
+    d = read_leb(@bytes, @pos, signed)
+    raise "a malformed integer at #{@pos}" unless d.ok
+    @pos = d.next
+    d.value
+  end
+
+  def int : Int32
+    number.to_i32
+  end
+
+  def take(count : Int32) : Array(UInt8)
+    @pos = @pos + count
+    @bytes[@pos - count, count]
+  end
+
+  def name : String
+    String.new(take(int))
+  end
+end
+
+# A function as the file numbers it: imports first.
+class ReadFunction
+  getter type : Int32
+  getter host : String?
+  getter name : String
+
+  def initialize(@type : Int32, @host : String?, @name : String)
+  end
+end
+
+class ReadBody
+  getter start : Int32 # of the instructions, in the code section
+  getter locals : Array(UInt8)
+  getter code : Array(UInt8)
+  getter relocs : Array(WasmReloc) = [] of WasmReloc
+
+  def initialize(@start : Int32, @locals : Array(UInt8), @code : Array(UInt8))
+  end
+end
+
+class ReadData
+  getter start : Int32 # of the bytes, in the data section
+  getter bytes : Array(UInt8)
+  property name : String = ""
+  property align : Int32 = 1
+  getter relocs : Array(WasmReloc) = [] of WasmReloc
+
+  def initialize(@start : Int32, @bytes : Array(UInt8))
+  end
+end
+
+class ObjectReader
+  @functions : Array(ReadFunction) = [] of ReadFunction
+  @imported : Int32 = 0
+  @bodies : Array(ReadBody) = [] of ReadBody
+  @data : Array(ReadData) = [] of ReadData
+  @exports : Hash(Int32, String) = Hash(Int32, String).new
+  @symbols : Array(Int32) = [] of Int32   # a symbol of the file to one of the object
+  @globals : Array(String) = [] of String # the imported ones
+
+  def initialize(@bytes : Array(UInt8))
+    @object = WasmObject.new
+  end
+
+  # Makes up the lines --lines says.
+  def number_lines(name : String) : Nil
+    @object.files << {name, "/made/up"}
+    @object.functions.each_with_index do |f, k|
+      calls = 0
+      f.lines << WasmLine.new(0, 0, 100 * (k + 1), 0)
+      f.relocs.each do |r|
+        next unless r.kind == WasmRelocKind::FunctionIndexLeb || r.kind == WasmRelocKind::TypeIndexLeb
+        calls = calls + 1
+        f.lines << WasmLine.new(r.offset - 1, 0, 100 * (k + 1) + calls, calls)
+      end
+    end
+    nil
+  end
+
+  def read : WasmObject
+    raise "not a wasm object" unless @bytes.size > 8 && @bytes[1] == 97_u8
+    r = Reader.new(@bytes, 8)
+    while r.pos < @bytes.size
+      id = r.byte
+      size = r.int
+      stop = r.pos + size
+      section(id, r, stop)
+      r.pos = stop
+    end
+    @object
+  end
+
+  def section(id : Int32, r : Reader, stop : Int32) : Nil
+    start = r.pos
+    case id
+    when 0
+      name = r.name
+      if name == "linking"
+        linking(r, stop)
+      elsif name == "reloc.CODE"
+        relocations(r) { |at| place_in_code(at) }
+      elsif name == "reloc.DATA"
+        relocations(r) { |at| place_in_data(at) }
+      elsif name == "target_features"
+        r.int.times do
+          used = r.byte == 43
+          name = r.name
+          @object.features << name if used
+        end
+      end
+    when 1
+      r.int.times do
+        r.byte
+        params = r.take(r.int)
+        @object.types << WasmSignature.new(params, r.take(r.int))
+      end
+    when 2
+      r.int.times { import_entry(r) }
+      @imported = @functions.size
+    when 3
+      r.int.times { @functions << ReadFunction.new(r.int, nil, "") }
+    when 7
+      r.int.times do
+        name = r.name
+        kind = r.byte
+        at = r.int
+        @exports[at] = name if kind == 0
+      end
+    when 10
+      r.int.times do
+        size = r.int
+        last = r.pos + size
+        locals = [] of UInt8
+        r.int.times do
+          count = r.int
+          type = r.byte.to_u8
+          count.times { locals << type }
+        end
+        at = r.pos - start
+        @bodies << ReadBody.new(at, locals, r.take(last - r.pos))
+      end
+    when 11
+      r.int.times do
+        raise "a passive data segment" unless r.byte == 0 && r.byte == 65
+        r.number(true)
+        r.byte
+        size = r.int
+        at = r.pos - start
+        @data << ReadData.new(at, r.take(size))
+      end
+    end
+    nil
+  end
+
+  def import_entry(r : Reader) : Nil
+    host = r.name
+    name = r.name
+    case r.byte
+    when 0
+      @functions << ReadFunction.new(r.int, host, name)
+    when 1
+      r.byte
+      r.int if (r.byte & 1) == 1
+      r.int
+    when 2
+      r.int if (r.byte & 1) == 1
+      r.int
+    else
+      r.byte
+      r.byte
+      @globals << name
+    end
+    nil
+  end
+
+  def linking(r : Reader, stop : Int32) : Nil
+    raise "another version of the linking section" unless r.int == 2
+    table = -1
+    while r.pos < stop
+      kind = r.byte
+      size = r.int
+      last = r.pos + size
+      if kind == 5
+        at = 0
+        r.int.times do
+          @data[at].name = r.name
+          @data[at].align = 1 << r.int
+          r.int
+          at = at + 1
+        end
+      elsif kind == 8
+        table = r.pos
+      end
+      r.pos = last
+    end
+    return if table < 0
+    contents
+    r.pos = table
+    r.int.times { symbol(r) }
+    r.pos = stop
+    nil
+  end
+
+  # The functions and segments, before the symbols that name them.
+  def contents : Nil
+    @data.each do |d|
+      zero = d.name.starts_with?(".bss") && d.bytes.all? { |b| b == 0_u8 }
+      @object.segments << WasmSegment.new(d.name, d.align, d.bytes.size.to_i64, zero ? [] of UInt8 : d.bytes, d.relocs)
+    end
+    nil
+  end
+
+  def add(symbol : WasmSymbol) : Nil
+    known = @object.symbol?(symbol.name)
+    raise "two symbols are called #{symbol.name}" unless known.nil?
+    @symbols << @object.add_symbol(symbol)
+    nil
+  end
+
+  def symbol(r : Reader) : Nil
+    kind = r.byte
+    flags = r.int
+    local = (flags & 2) != 0
+    undefined = (flags & 16) != 0
+    case kind
+    when 0
+      at = r.int
+      f = @functions[at]
+      named = !undefined || (flags & 64) != 0
+      s = WasmSymbol.new(named ? r.name : f.name, WasmSymbolKind::Function)
+      s.local = local
+      s.type = f.type
+      if undefined
+        if named || f.host != "env"
+          s.import_module = f.host
+          s.import_name = f.name
+        end
+      else
+        s.function = @object.functions.size
+        s.export_name = @exports[at]? if (flags & 34) == 32 # wasm-ld exports no local one
+        b = @bodies[at - @imported]
+        @object.functions << WasmFunction.new(@object.symbols.size, b.locals, b.code, b.relocs)
+      end
+      add(s)
+    when 1
+      s = WasmSymbol.new(r.name, WasmSymbolKind::Data)
+      s.local = local
+      unless undefined
+        s.segment = r.int
+        s.offset = r.number
+        s.size = r.number
+      end
+      add(s)
+    when 2
+      at = r.int
+      if undefined && (flags & 64) == 0
+        add(WasmSymbol.new(@globals[at], WasmSymbolKind::Global))
+      else
+        add(WasmSymbol.new(r.name, WasmSymbolKind::Global))
+      end
+    when 3 # a section, which only debug information names
+      r.int
+      @symbols << -1
+    when 5
+      r.int
+      r.name if !undefined || (flags & 64) != 0
+      @symbols << -1
+    else
+      raise "a symbol of kind #{kind}"
+    end
+    nil
+  end
+
+  # The relocations of one section, each given to the function or segment it stands in, by its start, its bytes and its
+  # list, which the block answers.
+  #
+  # The hosted compiler's objects are position-independent: an address is an offset from the global __memory_base, or
+  # stands in a global of its own (the GOT). In a module of its own both are constants, and wasm-ld gives those globals
+  # their values; here the `global.get` becomes the `i32.const` it would read.
+  def relocations(r : Reader, & : Int32 -> {Int32, Array(UInt8), Array(WasmReloc)}) : Nil
+    r.int
+    r.int.times do
+      kind = r.byte
+      at = r.int
+      index = r.int
+      addend = kind == 3 || kind == 4 || kind == 5 || kind == 11 ? r.number(true) : 0_i64
+      next if kind == 20 # the number of the table, which is 0
+      place = yield at
+      at = at - place[0]
+      symbol = kind == 6 ? index : @symbols[index]
+      kind = 4 if kind == 11
+      kind = 1 if kind == 12
+      raise "a relocation of kind #{kind}" if kind > 7
+      if kind == 7
+        named = @object.symbols[symbol]
+        if named.name != "__stack_pointer"
+          place[1][at - 1] = 65_u8
+          if named.kind == WasmSymbolKind::Global
+            place[1][at] = 128_u8 # its index becomes 0
+            next
+          end
+          kind = named.kind == WasmSymbolKind::Data ? 4 : 1
+        end
+      end
+      place[2] << WasmReloc.new(at, WasmRelocKind.new(kind), symbol, addend)
+    end
+    nil
+  end
+
+  def place_in_code(at : Int32) : {Int32, Array(UInt8), Array(WasmReloc)}
+    k = @bodies.size - 1
+    while @bodies[k].start > at
+      k = k - 1
+    end
+    {@bodies[k].start, @bodies[k].code, @bodies[k].relocs}
+  end
+
+  def place_in_data(at : Int32) : {Int32, Array(UInt8), Array(WasmReloc)}
+    k = @data.size - 1
+    while @data[k].start > at
+      k = k - 1
+    end
+    {@data[k].start, @data[k].bytes, @data[k].relocs}
+  end
+end
+
+module LinkObjects
+  def self.bytes_of(path : String) : Array(UInt8)
+    text = File.read(path)
+    bytes = [] of UInt8
+    i = 0
+    while i < text.bytesize
+      bytes << text.byte_at(i)
+      i = i + 1
+    end
+    bytes
+  end
+
+  # `-l` and `-L` words stand for a lib's `@[Link]`, any other for --link-flags.
+  def self.program(output : String, options : WasmLinkOptions, args : Array(String)) : Nil
+    ask = LinkAsk.new
+    objects = [] of WasmObject
+    entry : WasmObject? = nil
+    args.each do |arg|
+      if arg == "--freestanding" || arg == "--lines"
+        next
+      elsif arg.starts_with?("-l")
+        ask.add([arg], false)
+      elsif arg.starts_with?("-")
+        ask.flags << arg
+      elsif arg.ends_with?("start.o")
+        entry = object_at(arg)
+      else
+        objects << object_at(arg)
+      end
+    end
+    finish(output, link_wasm_program(objects, entry, ask, options))
+    nil
+  end
+
+  def self.object_at(path : String) : WasmObject
+    reader = ObjectReader.new(bytes_of(path))
+    object = reader.read
+    reader.number_lines(File.basename(path)) if Program.args.includes?("--lines")
+    object
+  end
+
+  def self.finish(output : String, linked : Bytes | String) : Nil
+    if linked.is_a?(String)
+      STDERR.puts linked
+      exit(1)
+    end
+    File.write(output, String.new(linked.as(Bytes)))
+    nil
+  end
+
+  def self.run : Nil
+    args = Program.args
+    verb = args.shift
+    output = verb == "undefined" ? "" : args.shift
+    options = WasmLinkOptions.new(!args.includes?("--freestanding"))
+    objects = [] of WasmObject
+    if verb == "program"
+      program(output, options, args)
+      return nil
+    end
+    while arg = args.shift?
+      case arg
+      when "--freestanding", "--lines"
+      when "--export-stack-pointer"
+        options.export_stack_pointer = true
+      when "--no-debug"
+        options.debug = false
+      when "--no-names"
+        options.names = false
+      when "--stack"
+        options.stack_bytes = args.shift.to_i64
+      else
+        objects << object_at(arg)
+      end
+    end
+    if verb == "undefined"
+      linker = WasmLinker.new(objects, options)
+      linker.reach
+      linker.undefined.each { |name| puts name }
+      return nil
+    end
+    if verb == "object"
+      File.write(output, String.new(wasm_relocatable(objects)))
+      return nil
+    end
+    finish(output, link_wasm(objects, options))
+  end
+end
+
+LinkObjects.run

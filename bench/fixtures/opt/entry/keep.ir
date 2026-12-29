@@ -1,0 +1,72 @@
+; iyi-ir 1
+source_filename = "entry-keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+@count = internal global i64 0, align 8
+declare internal i64 @take(i64, i1, i64, i64)
+declare internal void @write_header(i64, i64)
+declare internal void @wide(i64)
+declare external ptr @take_pointer(i64, i64)
+; The way behind the call depends on the size and the flags.
+define external ptr @__iyi_new(i64 %size, i64 %type_id, i64 %flags) {
+entry:
+  %h = and i64 %flags, 1
+  %plain = icmp eq i64 %h, 0
+  %at = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 true, i64 %h, i64 %type_id)
+  br i1 %plain, label %done, label %header
+header:
+  call void (i64, i64) @write_header(i64 %at, i64 %type_id)
+  br label %done
+done:
+  %p = inttoptr i64 %at to ptr
+  ret ptr %p
+}
+; It counts before it allocates.
+define external ptr @__iyi_malloc64(i64 %size) {
+entry:
+  %n = load i64, ptr @count, align 8
+  %more = add i64 %n, 1
+  store i64 %more, ptr @count, align 8
+  %at = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 true, i64 64, i64 0)
+  %p = inttoptr i64 %at to ptr
+  ret ptr %p
+}
+; It calls twice.
+define external ptr @__iyi_malloc_atomic64(i64 %size) {
+entry:
+  call void (i64) @wide(i64 %size)
+  %at = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 true, i64 72, i64 0)
+  %p = inttoptr i64 %at to ptr
+  ret ptr %p
+}
+define external ptr @unknown_flags(i64 %flags) {
+entry:
+  %n = call ptr (i64, i64, i64) @__iyi_new(i64 16, i64 73, i64 %flags)
+  ret ptr %n
+}
+define external ptr @with_header() {
+entry:
+  %n = call ptr (i64, i64, i64) @__iyi_new(i64 16, i64 73, i64 1)
+  ret ptr %n
+}
+define external ptr @counted(i64 %size) {
+entry:
+  %n = call ptr (i64) @__iyi_malloc64(i64 %size)
+  ret ptr %n
+}
+define external ptr @twice(i64 %size) {
+entry:
+  %n = call ptr (i64) @__iyi_malloc_atomic64(i64 %size)
+  ret ptr %n
+}
+; Another function that only calls is no entry.
+define internal ptr @mine(i64 %size) {
+entry:
+  %n = call ptr (i64, i64) @take_pointer(i64 %size, i64 1)
+  ret ptr %n
+}
+define external ptr @calls_mine(i64 %size) {
+entry:
+  %n = call ptr (i64) @mine(i64 %size)
+  ret ptr %n
+}

@@ -1,0 +1,5 @@
+module a/b/c
+
+pub def answer : Int32
+  7
+end

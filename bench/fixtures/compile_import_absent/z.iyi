@@ -1,0 +1,5 @@
+module compile_import_absent/z
+
+pub def xf : Int32
+  88
+end

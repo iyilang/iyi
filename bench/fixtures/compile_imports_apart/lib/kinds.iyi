@@ -1,0 +1,6 @@
+module lib/kinds
+
+pub struct Key
+end
+
+pub alias Value = Nil | Int32 | Array(Value)

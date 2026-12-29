@@ -1,0 +1,14 @@
+# The element type of `[] of Union(Nil, Animal)`, with Animal an abstract class: hosted holds the element type of its virtual
+# type and lists [Animal, Nil], where the same union written as a type argument lists [Nil, Animal]
+# (pipeline_macro_union_nil_order_abstract).
+abstract class Animal
+end
+
+class Dog < Animal
+end
+
+def members(x : Array(T)) : String forall T
+  {{ T.union_types.stringify }}
+end
+
+puts members([] of Union(Nil, Animal))

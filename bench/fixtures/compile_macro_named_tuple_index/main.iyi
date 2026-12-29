@@ -1,0 +1,16 @@
+# `T[name]` of a named tuple type a macro reads is the type of that entry, a TypeNode like any other: `T.keys` and `T[key]` walk
+# the entries (hosted TypeNode#[] on a NamedTupleInstanceType); a key that names no entry is nil.
+class Reader
+  def read(klass : T.class) : String forall T
+    {% if T < ::NamedTuple %}
+      [{% for name in T.keys %} "{{ name }}:{{ T[name] }}", {% end %} "{{ T[:missing] }}", "{{ T[:b].nil? }}"].join(" ")
+    {% else %}
+      "plain"
+    {% end %}
+  end
+end
+
+r = Reader.new
+puts r.read(NamedTuple(a: Int32, b: String?))
+puts r.read(NamedTuple(x: Array(Int64)))
+puts r.read(Int32)

@@ -70,11 +70,34 @@ probe_one() {
   local target="$1" name="$2" log="$WORK/probe/$2.log" rc fail_line
   local args=()
   if [ "$HOST_ID" != darwin-arm64 ]; then args=(--emit ir); fi
-  (cd "$WORK" && "$tool" "$(native_path "$target")" -o "$WORK_NATIVE/exe/$name$EXE" --probe-phase --prelude ${args[@]+"${args[@]}"} >"$log.out" 2>"$log.err")
+  local pid again=0
+  # Emptied here: the check below may read them before the new probe has opened them, and a proof probes one name twice.
+  : >"$log.out"
+  : >"$log.err"
+  (cd "$WORK" && exec "$tool" "$(native_path "$target")" -o "$WORK_NATIVE/exe/$name$EXE" --probe-phase --prelude ${args[@]+"${args[@]}"} </dev/null >"$log.out" 2>"$log.err") &
+  pid=$!
+  # A refusal prints `reached: <phase>`; the port may then type the program again from its start, once for each def that
+  # does not type (up to 64 times, 9 GB: run 51339331279 ended this gate at 11,652 s for it). The verdict stands with the
+  # first refusal, so a probe that starts over is ended there, as the refusal (exit 1) it is.
+  while kill -0 "$pid" 2>/dev/null; do
+    if awk '/^reached: / { refused = 1 } refused && /^\[phase\] parse: start/ { again = 1; exit } END { exit !again }' "$log.out"; then
+      again=1
+      _gl_kill_tree "$pid"
+      break
+    fi
+    sleep 0.5
+  done
+  wait "$pid" 2>/dev/null
   rc=$?
+  [ "$again" -eq 0 ] || rc=1
   cat "$log.out" "$log.err" >"$log"
   PROBE_RC=$rc
-  REACHED=$(awk '/^\[phase\] [a-z]+: pass/ { r = $2; sub(":", "", r) } END { print (r == "" ? "none" : r) }' "$log")
+  # The furthest phase, not the last one printed: a refusal can type the program again from its start, and a probe that is
+  # ended during that has passed the later phases already.
+  REACHED=$(awk '
+    BEGIN { n = split("parse declarations bodies lower verify native link", p, " "); for (i = 1; i <= n; i++) rank[p[i]] = i }
+    /^\[phase\] [a-z]+: pass/ { r = $2; sub(":", "", r); if (rank[r] > rank[best]) best = r }
+    END { print (best == "" ? "none" : best) }' "$log")
   REFUSED_IN=""
   REFUSAL=""
   fail_line=$(awk '/^[a-z]+: fail: / { print; exit }' "$log")
@@ -95,7 +118,9 @@ probe_one() {
 }
 
 echo "== 1. build iyi-compile-native from its source with ./bin/iyi"
-if ! "$IYI" build -o "$WORK_NATIVE/bin/iyi-compile-native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/build.log" 2>&1; then
+# Optimised: the probes compile most of the compiler about 130 times, and unoptimised they took over 11,666 s on Windows (CI
+# run 51271773673) once more files reached the verifier.
+if ! "$IYI" build -O2 -o "$WORK_NATIVE/bin/iyi-compile-native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" >"$WORK/build.log" 2>&1; then
   echo "FAIL: ./bin/iyi could not build $TOOL_SRC"
   cat "$WORK/build.log"
   exit 1
@@ -139,6 +164,11 @@ for rel in src/compiler/tools/compile_native.iyi src/compiler/stage1.iyi; do
   fi
   printf '%s\t%s\n' "$rel" "$outcome" >>"$WORK/whole.tsv"
   echo "   $rel: $outcome"
+  if [ "$outcome" = "refused: " ]; then
+    echo "FAIL: $rel ended without a refusal line: it was killed or crashed"
+    tail -n 5 "$WORK/whole_$base.log"
+    status=1
+  fi
 done
 
 # report: the per-directory table, the whole programs and the ten most frequent first refusals, as markdown.
@@ -200,11 +230,9 @@ if [ -n "${NATIVE_SELFCOMPILE_RAISE:-}" ]; then
   if [ ! -s "$WORK/floor.new" ]; then
     awk -F'\t' '{ print $1 " " $2 }' "$results" | sort >"$WORK/floor.new"
   fi
-  {
-    echo "# native self-compile floor: <repo file> <reached phase>. A phase may only rise."
-    echo "# Raise with NATIVE_SELFCOMPILE_RAISE=1 bash bench/native_selfcompile_exercise.sh (keeps the higher phase)."
-    cat "$WORK/floor.new"
-  } >"$FLOOR"
+  # Its notes stay above the rows.
+  grep '^#' "$FLOOR" >"$WORK/floor.notes" 2>/dev/null || true
+  cat "$WORK/floor.notes" "$WORK/floor.new" >"$FLOOR"
   echo "   wrote $(awk 'END { print NR }' "$WORK/floor.new") floors to $FLOOR"
 else
   if [ ! -f "$FLOOR" ]; then

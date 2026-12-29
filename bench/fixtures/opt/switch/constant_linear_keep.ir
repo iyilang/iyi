@@ -1,0 +1,50 @@
+; iyi-ir 1
+source_filename = "constant_linear_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @not_linear(i32 %id) {
+entry:
+  switch i32 %id, label %impossible [ i32 1, label %c0, i32 2, label %c1, i32 3, label %c2 ]
+c0:
+  br label %join
+c1:
+  br label %join
+c2:
+  br label %join
+join:
+  %v = phi i32 [ 1, label %c0 ], [ 5, label %c1 ], [ 2, label %c2 ]
+  ret i32 %v
+impossible:
+  unreachable
+}
+define internal i32 @holes_and_open_default(i32 %id) {
+entry:
+  switch i32 %id, label %other [ i32 1, label %c0, i32 3, label %c1, i32 5, label %c2 ]
+c0:
+  br label %join
+c1:
+  br label %join
+c2:
+  br label %join
+other:
+  br label %join
+join:
+  %v = phi i32 [ 1, label %c0 ], [ 3, label %c1 ], [ 5, label %c2 ], [ 0, label %other ]
+  ret i32 %v
+}
+define internal i32 @arm_does_work(i32 %id, i32 %a) {
+entry:
+  switch i32 %id, label %impossible [ i32 1, label %c0, i32 2, label %c1, i32 3, label %c2 ]
+c0:
+  br label %join
+c1:
+  %w = add i32 %a, 1
+  br label %join
+c2:
+  br label %join
+join:
+  %v = phi i32 [ 1, label %c0 ], [ %w, label %c1 ], [ 3, label %c2 ]
+  ret i32 %v
+impossible:
+  unreachable
+}

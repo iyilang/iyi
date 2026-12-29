@@ -13,10 +13,12 @@
 #
 # * `<=>`, `<`, `<=`, `>`, `>=`: ordering by the symbols' text, byte by
 #   byte;
-# * `inspect`: the literal that writes the symbol, quoted when it has to be;
 # * `clone`, and `to_s`/`inspect` into an `IO`;
-# * `Symbol.needs_quotes?` and the helpers for named-argument keys, which
-#   say how a name has to be written.
+# * the helpers for named-argument keys, which say how a name has to be
+#   written.
+#
+# `Symbol#inspect` and `Symbol.needs_quotes?` are in the prelude, for every
+# program, and are not repeated here.
 #
 # Nothing here fails or panics.
 module std/symbol
@@ -50,24 +52,6 @@ struct ::Symbol
     (self <=> other) >= 0
   end
 
-  # The symbol as a literal: `:name`, or `:"text"` with the text escaped
-  # when it is not an identifier or operator (see `needs_quotes?`).
-  #
-  # ```iyi
-  # import std/symbol
-  #
-  # :ok.inspect    # => ":ok"
-  # :"a-b".inspect # => ":\"a-b\""
-  # ```
-  def inspect : String
-    val = to_s
-    if Symbol.needs_quotes?(val)
-      ":\"" + Symbol.escape_quoted_body(val) + "\""
-    else
-      ":" + val
-    end
-  end
-
   # Writes `inspect` to *io*.
   def inspect(io : IyiIO) : ::Nil
     io.print(inspect)
@@ -86,61 +70,10 @@ struct ::Symbol
   # Identifiers may end in `?` or `!` (SPEC.md III.1.7 exempts symbol
   # literals from the identifier bang ban).
 
-  # True when *string* cannot be written as an unquoted symbol literal.
-  #
-  # Unquoted are: an ASCII identifier (a letter or `_`, then letters,
-  # digits and `_`), optionally ending in one `?` or `!`; `_`; and the
-  # operators `+ - * / // % ** == != < <= > >= <=> === =~ !~ ! & | ^ ~
-  # << >> [] []? []=` and the `&+ &- &* &**` forms. Everything else is
-  # quoted, the empty string and any non-ASCII text included.
-  #
-  # ```iyi
-  # import std/symbol
-  #
-  # Symbol.needs_quotes?("save!") # => false
-  # Symbol.needs_quotes?("<=>")   # => false
-  # Symbol.needs_quotes?("2fast") # => true
-  # Symbol.needs_quotes?("")      # => true
-  # ```
-  def self.needs_quotes?(string : String) : ::Bool
-    case string
-    when "+", "-", "*", "&+", "&-", "&*", "/", "//", "==", "<", "<=", ">", ">=", "!", "!=", "=~", "!~"
-      false
-    when "&", "|", "^", "~", "**", "&**", ">>", "<<", "%", "[]", "<=>", "===", "[]?", "[]="
-      false
-    when "_"
-      false
-    else
-      return true if string.empty?
-
-      last = string.bytesize
-      last_byte = string.byte_at(last - 1)
-      # one trailing `!` or `?` is part of the identifier, not a reason to quote
-      if last_byte == 33_u8 || last_byte == 63_u8
-        last = last - 1
-        return true if last == 0
-      end
-
-      first_byte = string.byte_at(0)
-      # letter or '_'
-      is_start = (first_byte >= 97_u8 && first_byte <= 122_u8) || (first_byte >= 65_u8 && first_byte <= 90_u8) || first_byte == 95_u8
-      return true unless is_start
-
-      index = 1
-      while index < last
-        byte = string.byte_at(index)
-        is_alpha = (byte >= 97_u8 && byte <= 122_u8) || (byte >= 65_u8 && byte <= 90_u8) || (byte >= 48_u8 && byte <= 57_u8) || byte == 95_u8
-        return true unless is_alpha
-        index = index + 1
-      end
-      false
-    end
-  end
-
   # True when *string* cannot be written bare as a named-argument or
   # named-tuple key: it is empty, `_`, starts with a digit, or holds
-  # anything but ASCII letters, digits and `_`. Unlike `needs_quotes?`, a
-  # trailing `?` or `!` needs quotes.
+  # anything but ASCII letters, digits and `_`. Unlike `Symbol.needs_quotes?`,
+  # a trailing `?` or `!` needs quotes.
   #
   # ```iyi
   # import std/symbol
@@ -185,7 +118,7 @@ struct ::Symbol
 
   # Writes `quote_for_named_argument(string)` to *io*.
   def self.quote_for_named_argument(io : IyiIO, string : String) : ::Nil
-    io << quote_for_named_argument(string)
+    io.print(quote_for_named_argument(string))
   end
 
   # Only

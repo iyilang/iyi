@@ -1,8 +1,13 @@
-# A call the with ... yield's scope answers only with autocast, in a block written where self is virtual: hosted
-# asks the block's own scope first, without autocast (call.cr:155-165); the port refuses it by name.
+# A call the with ... yield's scope answers only with autocast, in a block written where self is virtual: hosted asks the
+# block's own scope first, without autocast (call.cr:155-165), and falls back to the scope when the virtual type's lookup
+# finds nothing: `f(1)` is the scope's (Int64), and `h(1)` is the own scope's, which an Int32 matches without autocast.
 class TcWyAc
   def f(x : Int64) : String
     "scope-i64"
+  end
+
+  def h(x : Int64) : String
+    "scope-h"
   end
 
   def go(&) : String
@@ -11,8 +16,16 @@ class TcWyAc
 end
 
 abstract class TcWyAcBase
+  def h(x : Int32) : String
+    "own-h"
+  end
+
   def run : String
     TcWyAc.new.go { f(1) }
+  end
+
+  def run_h : String
+    TcWyAc.new.go { h(1) }
   end
 end
 
@@ -21,3 +34,4 @@ end
 
 ks = [TcWyAcKid.new] of TcWyAcBase
 puts ks[0].run
+puts ks[0].run_h

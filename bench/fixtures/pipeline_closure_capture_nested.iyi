@@ -1,0 +1,35 @@
+class Holder
+  @cb : (String -> Nil)?
+
+  def initialize
+    @cb = nil
+  end
+
+  def on(&block : String -> Nil) : Nil
+    @cb = block
+  end
+
+  def fire(value : String) : Nil
+    if cb = @cb
+      cb.call(value)
+    end
+  end
+end
+
+def once(& : Int32 -> Nil) : Nil
+  yield 1
+end
+
+def test : Nil
+  holder = Holder.new
+  value = nil
+  once do |index|
+    holder.on do |flag|
+      value ||= flag
+    end
+  end
+  holder.fire("y")
+  puts value.inspect
+end
+
+test

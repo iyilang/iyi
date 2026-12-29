@@ -1,0 +1,46 @@
+# A proc whose result is a struct of more than 128 bytes comes back in memory its caller gives. Held as `-> Nil` its caller gives none:
+# hosted's program writes through what happens to stand there and ends with signal 11. Each way a proc comes to be held is here once.
+struct Wide
+  getter a : Int64
+
+  def initialize(@a : Int64, @b : Int64, @c : Int64, @d : Int64, @e : Int64, @f : Int64, @g : Int64, @h : Int64, @i : Int64, @j : Int64, @k : Int64, @l : Int64, @m : Int64, @n : Int64, @o : Int64, @p : Int64, @q : Int64)
+  end
+end
+
+def wide(n : Int64) : Wide
+  Wide.new(n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n, n)
+end
+
+class Bell
+  property rung : Proc(Int32, Nil)?
+
+  def ring(n : Int32) : Nil
+    if act = @rung
+      act.call(n)
+    end
+  end
+end
+
+def counted(seen : Array(Int32)) : Proc(Int32, Nil)
+  ->(n : Int32) { seen << n; wide(n.to_i64) }
+end
+
+seen = [] of Int32
+acts = [] of -> Nil
+acts << -> { seen << 1; wide(7_i64) }
+acts << -> { wide(seen.size.to_i64) }
+acts.each { |act| act.call }
+puts seen.size
+counted(seen).call(2)
+puts seen.size
+bell = Bell.new
+bell.rung = ->(n : Int32) { seen << n; wide(n.to_i64) }
+bell.ring(3)
+puts seen.size, seen[2]
+wides = [] of -> Wide
+wides << -> { wide(seen.size.to_i64) }
+puts wides[0].call.a
+
+mixed = [5, -> { seen << 4; wide(seen.size.to_i64) }] of Int32 | Proc(Nil)
+mixed.each { |one| one.call if one.is_a?(Proc(Nil)) }
+puts seen.size, seen[3]

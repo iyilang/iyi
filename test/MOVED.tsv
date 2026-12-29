@@ -4,3 +4,97 @@ spec/compiler/codegen/iyi_case_equality_spec.cr	it "compares pointers by the add
 spec/compiler/codegen/iyi_object_type_id_spec.cr	it "dispatches a case over a recursive union once the value arms narrow it to generic instances" do	A	test/language/type_id_dispatch_test.iyi	dispatches a case over a recursive union once the value arms narrow it to generic instances
 spec/compiler/codegen/iyi_object_type_id_spec.cr	it "dispatches a virtual call over an instantiated generic's subclass" do	A	test/language/type_id_dispatch_test.iyi	dispatches a virtual call over an instantiated generic's subclass
 spec/compiler/codegen/iyi_object_type_id_spec.cr	it "writes nothing ahead of a program's output when it names both streams" do	A	test/language/type_id_dispatch_test.iyi	writes nothing ahead of a program's output when it names both streams
+spec/compiler/compiler_spec.cr	it "indexes from the end, writes bases, and pads" do	A	test/language/index_format_test.iyi	indexes from the end, writes bases, and pads
+spec/compiler/compiler_spec.cr	it "names the path when the file is missing" do	A	test/language/file_missing_test.iyi	names the path when the file is missing
+spec/compiler/compiler_spec.cr	it "prints, inspects and interpolates the character" do	A	test/language/char_printing_test.iyi	prints, inspects and interpolates the character
+spec/compiler/compiler_spec.cr	it "refuses to read a directory rather than answering an empty file" do	A	test/language/file_directory_test.iyi	refuses to read a directory rather than answering an empty file
+spec/compiler/compiler_spec.cr	it "round-trips and deletes a file and answers exists?" do	A	test/language/file_roundtrip_test.iyi	round-trips and deletes a file and answers exists?
+spec/compiler/compiler_spec.cr	it "runs the body and the block, and panics with the block's message" do	A	test/language/proc_panic_test.iyi	runs the body and the block, and panics with the block's message
+spec/compiler/iyi_import_spec.cr	it "does not let a sibling module namespace hide a prelude type" do	B	test/language/import_sibling/sibling_test.iyi	does not let a sibling module namespace hide a prelude type
+spec/compiler/iyi_import_spec.cr	it "lets a generic be instantiated with a type its own file never named" do	B	test/language/import_generic/generic_test.iyi	lets a generic be instantiated with a type its own file never named
+spec/compiler/iyi_import_spec.cr	it "lets a local definition beat a name an import brought in" do	B	test/language/import_precedence/precedence_test.iyi	lets a local definition beat a name an import brought in
+spec/compiler/iyi_import_spec.cr	it "lets a module call its own type's protected method" do	B	test/language/import_protected/visibility_test.iyi	lets a module call its own type's protected method
+spec/compiler/iyi_import_spec.cr	it "reads a constant another module exported" do	B	test/language/import_constant/constant_test.iyi	reads a constant another module exported
+spec/compiler/iyi_import_spec.cr	it "reads a module path from the root, not from where it is written" do	B	test/language/import_root/root_test.iyi	reads a module path from the root, not from where it is written
+spec/compiler/iyi_import_spec.cr	it "runs an exported macro through the module's name" do	B	test/language/import_macros/qualified_test.iyi	runs an exported macro through the module's name
+spec/compiler/lexer/lexer_spec.cr	it "skips a leading byte order mark" do	B	test/language/parser_bom/bom_test.iyi	skips a leading byte order mark
+spec/compiler/parser/parser_spec.cr	it "accepts a when on a float literal out of Float64's range" do	B	test/language/float_whens_test.iyi	accepts a when on a float literal out of Float64's range
+spec/compiler/parser/parser_spec.cr	it "accepts empty parentheses after `.or_panic`" do	B	test/language/recovery_panic_parens_test.iyi	accepts empty parentheses after `.or_panic`
+spec/compiler/parser/parser_spec.cr	it "accepts whens on integers a double cannot tell apart" do	B	test/language/distinct_whens_test.iyi	accepts whens on integers a double cannot tell apart
+spec/compiler/parser/parser_spec.cr	it "chains a method onto a propagated value" do	B	test/language/propagate_chain_test.iyi	chains a method onto a propagated value
+spec/compiler/parser/parser_spec.cr	it "chains a method onto a recovered value" do	B	test/language/recovery_chain_test.iyi	chains a method onto a recovered value
+spec/compiler/parser/parser_spec.cr	it "keeps `type` a method call outside a trait or an impl" do	B	test/language/method_type_test.iyi	keeps `type` a method call outside a trait or an impl
+spec/compiler/parser/parser_spec.cr	it "leaves `!` with a space before it as the unary operator" do	B	test/language/unary_space_test.iyi	leaves `!` with a space before it as the unary operator
+spec/compiler/parser/parser_spec.cr	it "leaves `it` alone in a case with no subject" do	B	test/language/case_it_no_subject_test.iyi	leaves `it` alone in a case with no subject
+spec/compiler/parser/parser_spec.cr	it "leaves `it` alone where a case has a tuple subject" do	B	test/language/case_it_tuple_test.iyi	leaves `it` alone where a case has a tuple subject
+spec/compiler/parser/parser_spec.cr	it "leaves an unbounded forall alone" do	B	test/language/free_unbounded_test.iyi	leaves an unbounded forall alone
+spec/compiler/parser/parser_spec.cr	it "leaves the other uses of `!` and `?` alone" do	B	test/language/negation_predicate_test.iyi	leaves the other uses of `!` and `?` alone
+spec/compiler/parser/parser_spec.cr	it "parses a generic impl with several parameters" do	B	test/language/generic_multi_test.iyi	parses a generic impl with several parameters
+spec/compiler/parser/parser_spec.cr	it "parses a generic impl" do	B	test/language/generic_impl_test.iyi	parses a generic impl
+spec/compiler/parser/parser_spec.cr	it "parses a module path whose segments round-trip to a type name" do	B	test/language/parser_paths/paths_test.iyi	parses a module path whose segments round-trip to a type name
+spec/compiler/parser/parser_spec.cr	it "parses a namespaced supertrait" do	B	test/language/dyn_namespaced_super_test.iyi	parses a namespaced supertrait
+spec/compiler/parser/parser_spec.cr	it "parses a path whose segments begin with a keyword" do	B	test/language/parser_keywords/keywords_test.iyi	parses a path whose segments begin with a keyword
+spec/compiler/parser/parser_spec.cr	it "parses a supertrait" do	B	test/language/dyn_supertrait_test.iyi	parses a supertrait
+spec/compiler/parser/parser_spec.cr	it "parses an associated type declared by a trait" do	B	test/language/assoc_trait_test.iyi	parses an associated type declared by a trait
+spec/compiler/parser/parser_spec.cr	it "parses an impl of a trait with parameters" do	B	test/language/param_impl_test.iyi	parses an impl of a trait with parameters
+spec/compiler/parser/parser_spec.cr	it "parses an impl" do	B	test/language/parse_impl_test.iyi	parses an impl
+spec/compiler/parser/parser_spec.cr	it "parses nested type arguments on the trait" do	B	test/language/nested_trait_args_test.iyi	parses nested type arguments on the trait
+spec/compiler/parser/parser_spec.cr	it "parses the answer an impl gives" do	B	test/language/assoc_impl_test.iyi	parses the answer an impl gives
+spec/compiler/parser/parser_spec.cr	it "propagates twice in one expression" do	B	test/language/propagate_twice_test.iyi	propagates twice in one expression
+spec/compiler/parser/parser_spec.cr	it "puts an import's scope inside the type whose body it is written in" do	B	test/language/import_inside_type_test.iyi	puts an import's scope inside the type whose body it is written in
+spec/compiler/parser/parser_spec.cr	it "reads `!` after a call as propagation" do	B	test/language/propagate_call_test.iyi	reads `!` after a call as propagation
+spec/compiler/parser/parser_spec.cr	it "reads `!` after a call with arguments" do	B	test/language/propagate_args_test.iyi	reads `!` after a call with arguments
+spec/compiler/parser/parser_spec.cr	it "reads `.or_panic` as recovery with no default" do	B	test/language/recovery_panic_test.iyi	reads `.or_panic` as recovery with no default
+spec/compiler/parser/parser_spec.cr	it "reads `.or` as recovery" do	B	test/language/recovery_default_test.iyi	reads `.or` as recovery
+spec/compiler/parser/parser_spec.cr	it "reads `defer`" do	B	test/language/defer_call_test.iyi	reads `defer`
+spec/compiler/parser/parser_spec.cr	it "reads `it` in a `when` branch and in the else" do	B	test/language/case_it_when_test.iyi	reads `it` in a `when` branch and in the else
+spec/compiler/parser/parser_spec.cr	it "reads `it` in a case branch as a variable" do	B	test/language/case_it_in_test.iyi	reads `it` in a case branch as a variable
+spec/compiler/parser/parser_spec.cr	it "reads a constant compared with < as a comparison" do	B	test/language/constant_compare_test.iyi	reads a constant compared with < as a comparison
+spec/compiler/parser/parser_spec.cr	it "scopes a module header's contents into a namespace" do	B	test/language/parser_scope/scope_test.iyi	scopes a module header's contents into a namespace
+spec/compiler/parser/parser_spec.cr	it "still propagates after the `defer` body has been parsed" do	B	test/language/defer_propagation_test.iyi	still propagates after the `defer` body has been parsed
+spec/compiler/parser/parser_spec.cr	it_parses "import a/b/c::*", [ImportDecl.new(["a", "b", "c"], glob: true), UsingDecl.new(["a", "b", "c"], nil)]	B	test/language/parser_import/import_deep_test.iyi	parses a glob import of a nested module
+spec/compiler/parser/parser_spec.cr	it_parses "import app/greeter::*", [ImportDecl.new(["app", "greeter"], glob: true), UsingDecl.new(["app", "greeter"], nil)]	B	test/language/parser_import/import_glob_test.iyi	parses a glob import of app greeter
+spec/compiler/parser/parser_spec.cr	it_parses "import app/greeter::{polite, Greet}", [ImportDecl.new(["app", "greeter"], ["polite", "Greet"]), UsingDecl.new(["app", "greeter"], ["polite", "Greet"])]	B	test/language/parser_import/import_two_test.iyi	parses a selective import of polite and Greet
+spec/compiler/parser/parser_spec.cr	it_parses "import app/greeter::{polite}", [ImportDecl.new(["app", "greeter"], ["polite"]), UsingDecl.new(["app", "greeter"], ["polite"])]	B	test/language/parser_import/import_one_test.iyi	parses a selective import of polite
+spec/compiler/parser/parser_spec.cr	it_parses "import app/user", ImportDecl.new(["app", "user"])	B	test/language/parser_import/import_user_test.iyi	parses an import of app user
+spec/compiler/parser/parser_spec.cr	it_parses "trait Greet\nend", TraitDef.new(Path.new(["Greet"]))	B	test/language/helper_trait_test.iyi	parses a trait declaration
+spec/compiler/semantic/iyi_spec.cr	it "accepts `uninitialized` in a module marked @[Unsafe]" do	B	test/language/unsafe_uninitialized_test.iyi	accepts `uninitialized` in a module marked @[Unsafe]
+spec/compiler/semantic/iyi_spec.cr	it "accepts a call whose bound type implements the trait" do	B	test/language/semantic_accepts_a_call_whose_bound_bjhi_test.iyi	accepts a call whose bound type implements the trait
+spec/compiler/semantic/iyi_spec.cr	it "accepts a requirement satisfied by a default method" do	B	test/language/semantic_accepts_a_requirement_satisfied_by_bbgh_test.iyi	accepts a requirement satisfied by a default method
+spec/compiler/semantic/iyi_spec.cr	it "accepts the implementing type where a requirement says self" do	B	test/language/semantic_accepts_the_implementing_type_where_bbca_test.iyi	accepts the implementing type where a requirement says self
+spec/compiler/semantic/iyi_spec.cr	it "allows a default method bounded on the associated type" do	B	test/language/semantic_allows_a_default_method_bounded_cgaj_test.iyi	allows a default method bounded on the associated type
+spec/compiler/semantic/iyi_spec.cr	it "allows an impl for a module-less type from the trait's own module" do	B	test/language/semantic_allows_an_impl_for_a_bdjd_test.iyi	allows an impl for a module-less type from the trait's own module
+spec/compiler/semantic/iyi_spec.cr	it "allows an impl in the module that defines the trait" do	B	test/language/semantic_allows_an_impl_in_the_bcfj_test.iyi	allows an impl in the module that defines the trait
+spec/compiler/semantic/iyi_spec.cr	it "allows an impl in the module that defines the type" do	B	test/language/semantic_allows_an_impl_in_the_bcie_test.iyi	allows an impl in the module that defines the type
+spec/compiler/semantic/iyi_spec.cr	it "allows an impl of a module-less trait in the type's own module" do	B	test/language/semantic_allows_an_impl_of_a_bdhe_test.iyi	allows an impl of a module-less trait in the type's own module
+spec/compiler/semantic/iyi_spec.cr	it "allows an import naming exported names" do	B	test/language/exported_import/import_test.iyi	allows an import naming exported names
+spec/compiler/semantic/iyi_spec.cr	it "answers an associated type with the impl's own type parameter" do	B	test/language/semantic_answers_an_associated_type_with_ebee_test.iyi	answers an associated type with the impl's own type parameter
+spec/compiler/semantic/iyi_spec.cr	it "binds `it` in a `when` branch and in the else" do	B	test/language/semantic_case_static_test.iyi	binds `it` in a `when` branch and in the else
+spec/compiler/semantic/iyi_spec.cr	it "binds `it` to the value a case is matching, narrowed per branch" do	B	test/language/semantic_binds_it_to_the_value_dcij_test.iyi	binds `it` to the value a case is matching, narrowed per branch
+spec/compiler/semantic/iyi_spec.cr	it "binds a splat parameter written with its splat" do	B	test/language/semantic_binds_a_splat_parameter_written_bhhc_test.iyi	binds a splat parameter written with its splat
+spec/compiler/semantic/iyi_spec.cr	it "binds the impl's own parameter names positionally" do	B	test/language/semantic_binds_the_impl_s_own_bgjb_test.iyi	binds the impl's own parameter names positionally
+spec/compiler/semantic/iyi_spec.cr	it "binds through a block's return type" do	B	test/language/semantic_binds_through_a_block_s_cacd_test.iyi	binds through a block's return type
+spec/compiler/semantic/iyi_spec.cr	it "covers a subclass's copy of the class variable" do	B	test/language/inherited_class_variable_test.iyi	covers a subclass's copy of the class variable
+spec/compiler/semantic/iyi_spec.cr	it "exports an alias" do	B	test/language/exported_alias/alias_test.iyi	exports an alias
+spec/compiler/semantic/iyi_spec.cr	it "implements a trait at a type argument" do	B	test/language/semantic_implements_a_trait_at_a_eagi_test.iyi	implements a trait at a type argument
+spec/compiler/semantic/iyi_spec.cr	it "implements a trait for every instantiation of a generic type" do	B	test/language/semantic_implements_a_trait_for_every_bggg_test.iyi	implements a trait for every instantiation of a generic type
+spec/compiler/semantic/iyi_spec.cr	it "keeps a `return` in initialize once every field is assigned" do	B	test/language/initialize_return_test.iyi	keeps a `return` in initialize once every field is assigned
+spec/compiler/semantic/iyi_spec.cr	it "keeps a trait usable as a type restriction" do	B	test/language/semantic_keeps_a_trait_usable_as_bbjg_test.iyi	keeps a trait usable as a type restriction
+spec/compiler/semantic/iyi_spec.cr	it "keeps the trait's own name resolvable from the impl's module" do	B	test/language/semantic_keeps_the_trait_s_own_ebhi_test.iyi	keeps the trait's own name resolvable from the impl's module
+spec/compiler/semantic/iyi_spec.cr	it "leaves an unbounded method alone on the same trait" do	B	test/language/semantic_leaves_an_unbounded_method_alone_cgjg_test.iyi	leaves an unbounded method alone on the same trait
+spec/compiler/semantic/iyi_spec.cr	it "leaves an unexported def to infer, which is the point of the mark" do	B	test/language/unexported_inference_test.iyi	leaves an unexported def to infer, which is the point of the mark
+spec/compiler/semantic/iyi_spec.cr	it "leaves the methods of an exported type alone" do	B	test/language/exported_trait/trait_test.iyi	leaves the methods of an exported type alone
+spec/compiler/semantic/iyi_spec.cr	it "leaves the value of the scope alone" do	B	test/language/semantic_leaves_the_value_of_the_dccb_test.iyi	leaves the value of the scope alone
+spec/compiler/semantic/iyi_spec.cr	it "lets a default method call a method the required trait provides" do	B	test/language/semantic_lets_a_default_method_call_cbgd_test.iyi	lets a default method call a method the required trait provides
+spec/compiler/semantic/iyi_spec.cr	it "lets a module implement the compiler's Error trait" do	B	test/language/semantic_lets_a_module_implement_the_cief_test.iyi	lets a module implement the compiler's Error trait
+spec/compiler/semantic/iyi_spec.cr	it "lets a subclass implement a trait its superclass implements" do	B	test/language/semantic_lets_a_subclass_implement_a_begc_test.iyi	lets a subclass implement a trait its superclass implements
+spec/compiler/semantic/iyi_spec.cr	it "lets a thread capture an owning type of a value that is not Share" do	B	test/language/semantic_lets_a_thread_capture_an_efca_test.iyi	lets a thread capture an owning type of a value that is not Share
+spec/compiler/semantic/iyi_spec.cr	it "lets two types answer it differently" do	B	test/language/semantic_lets_two_types_answer_it_cecd_test.iyi	lets two types answer it differently
+spec/compiler/semantic/iyi_spec.cr	it "puts a module's own functions in scope for a generic type declared in it" do	B	test/language/module_generic_scope_test.iyi	puts a module's own functions in scope for a generic type declared in it
+spec/compiler/semantic/iyi_spec.cr	it "puts a module's own functions in scope for the types declared in it" do	B	test/language/module_scope_test.iyi	puts a module's own functions in scope for the types declared in it
+spec/compiler/semantic/iyi_spec.cr	it "reaches `message` across a union of several error types" do	B	test/language/semantic_reaches_message_across_a_union_deid_test.iyi	reaches `message` across a union of several error types
+spec/compiler/semantic/iyi_spec.cr	it "recovers by panicking, leaving only the non-error members" do	B	test/language/semantic_recovers_by_panicking_leaving_only_deeg_test.iyi	recovers by panicking, leaving only the non-error members
+spec/compiler/semantic/iyi_spec.cr	it "recovers from an error with a default" do	B	test/language/semantic_recovers_from_an_error_with_ddie_test.iyi	recovers from an error with a default
+spec/compiler/semantic/iyi_spec.cr	it "resolves the trait's own signatures through the impl's answer" do	B	test/language/semantic_resolves_the_trait_s_own_cdja_test.iyi	resolves the trait's own signatures through the impl's answer
+spec/compiler/semantic/iyi_spec.cr	it "still lets an impl register the trait" do	B	test/language/semantic_still_lets_an_impl_register_ijc_test.iyi	still lets an impl register the trait
+spec/compiler/semantic/iyi_spec.cr	it "takes the one overload the variable allows, not calling the literal ambiguous" do	B	test/language/semantic_takes_the_one_overload_the_gehe_test.iyi	takes the one overload the variable allows, not calling the literal ambiguous

@@ -1,0 +1,8 @@
+macro m(x)
+  {{ x.size(1) }}
+end
+
+def f : Nil
+  m "ab"
+end
+f

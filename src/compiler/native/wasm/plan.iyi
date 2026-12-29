@@ -1,0 +1,657 @@
+module compiler/native/wasm/plan
+
+# What a function's code is written from: which local each value lives in, which values are written where they are used
+# instead, and which must be in linear memory while a call runs.
+#
+# A value is a list of scalars (WasmAtom). One an instruction computes is a *unit*, which has a local. An instruction that
+# only takes values apart or puts them together (`extractvalue`, a cast between an address and an i32) computes nothing:
+# its scalars are those of its operands.
+#
+# The collector finds its roots in linear memory alone, and no instruction reads another function's locals. So a unit that
+# may be an address and is needed after a call that may collect is also written to the function's frame on the shadow
+# stack, where it is defined (`rooted?`). Hosted does the same to LLVM's IR (src/compiler/iyi/wasm_roots.cr). Which calls
+# may collect is the module's to say (calls.iyi).
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value, Param}
+import compiler/ir/inst::{Block, CallAux, GepAux, Inst, IntrinsicAux, MemAux, Op}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/function::{Function, Global}
+import compiler/ir/layout::{DataLayout}
+import compiler/native/lower::{flatten_leaves}
+import compiler/native/function_values::{FunctionValues}
+import compiler/native/wasm/code::{WasmType}
+import compiler/native/wasm/graph::{WasmGraph}
+
+# The scalars of a type, as (byte offset, scalar type). A vector is one where the target has the instructions, and its lanes
+# where not.
+pub class WasmLeaves
+  getter layout : DataLayout
+  getter simd : Bool
+  @known : Hash(UInt64, Array({Int64, IrType}))
+
+  def initialize(@layout : DataLayout, @simd : Bool)
+    @known = Hash(UInt64, Array({Int64, IrType})).new
+  end
+
+  def of(type : IrType) : Array({Int64, IrType})
+    if known = @known[type.object_id]?
+      return known
+    end
+    leaves = flatten_leaves(@layout, type)
+    if !@simd && leaves.any? { |leaf| leaf[1].vector? }
+      lanes = [] of {Int64, IrType}
+      leaves.each do |leaf|
+        if leaf[1].vector?
+          element = leaf[1].element_type
+          size = @layout.store_size(element)
+          leaf[1].count.times { |k| lanes << {leaf[0] + k * size, element} }
+        else
+          lanes << leaf
+        end
+      end
+      leaves = lanes
+    end
+    @known[type.object_id] = leaves
+    leaves
+  end
+end
+
+# The wasm value type of a scalar, 0 for one that has none.
+pub def wasm_type(type : IrType) : UInt8
+  if type.int?
+    case type.bits
+    when 64           then return WasmType::I64
+    when 1, 8, 16, 32 then return WasmType::I32
+    else
+      return 0_u8
+    end
+  end
+  return WasmType::F32 if type.float32?
+  return WasmType::F64 if type.double?
+  return WasmType::I32 if type.pointer?
+  type.vector? ? WasmType::V128 : 0_u8
+end
+
+# One scalar of a value: a unit of the function, or, when `unit` is -1, a constant. The constant is a number, an address, an
+# `alloca` (its address in the frame), or nil for zero. `word` is the 64-bit word of a wider integer.
+pub class WasmAtom
+  getter unit : Int32
+  getter constant : Value?
+  getter word : Int32
+  getter type : IrType
+
+  def initialize(@unit : Int32, @type : IrType, @constant : Value? = nil, @word : Int32 = 0)
+  end
+end
+
+pub class WasmPlan
+  getter graph : WasmGraph
+  getter values : FunctionValues
+  getter leaves : WasmLeaves
+  getter unit_types : Array(IrType)
+  # Each unit's local, once `settle` has run.
+  getter unit_locals : Array(Int32)
+  getter rooted : Array(Bool)
+  # The value types of the locals behind the parameters.
+  getter locals : Array(UInt8)
+  getter param_locals : Int32
+  getter error : String? = nil
+  @atoms : Array(Array(WasmAtom)?)
+  @live : Array(Bool)
+  @inlined : Array(Bool)
+  @at : Array(Int32)      # each instruction's place in the order
+  @done_at : Array(Int32) # where it is computed: its own place, or that of the instruction it is written in
+  @block_of : Array(Int32)
+  @starts : Array(Int32) # each block's place, before its first instruction
+  @ends : Array(Int32)   # behind its last
+  @calls : Array(Array(Int32))
+  @from : Array(Int32)
+  @to : Array(Int32)
+
+  @param_units : Int32
+  # How often each unit is read, and the instruction that is written where its unit is read.
+  getter reads : Array(Int32)
+  getter written_in : Array(Inst?)
+
+  # Of each call that begins a collection, by its place: the units needed behind it.
+  @scans : Hash(Int32, Array(Int32))
+
+  # *collects* says of an instruction whether a collection may run in it, *scans* whether one always does. The function has
+  # *hidden* parameters before its own.
+  def initialize(@fn : Function, @leaves : WasmLeaves, hidden : Int32, collects : Proc(Inst, Bool), scans : Proc(Inst, Bool))
+    @graph = WasmGraph.new(@fn)
+    @values = FunctionValues.new(@fn)
+    # FunctionValues numbers every instruction of the function; blocks are numbered by the graph.
+    count = @values.size
+    @unit_types = [] of IrType
+    @unit_locals = [] of Int32
+    @rooted = [] of Bool
+    @locals = [] of UInt8
+    @param_locals = 0
+    @param_units = 0
+    @reads = [] of Int32
+    @written_in = [] of Inst?
+    @atoms = Array(Array(WasmAtom)?).new(count, nil)
+    @live = Array(Bool).new(count, false)
+    @inlined = Array(Bool).new(count, false)
+    @at = Array(Int32).new(count, -1)
+    @done_at = Array(Int32).new(count, -1)
+    @block_of = Array(Int32).new(count, -1)
+    @starts = [] of Int32
+    @ends = [] of Int32
+    @calls = [] of Array(Int32)
+    @scans = Hash(Int32, Array(Int32)).new
+    @from = [] of Int32
+    @to = [] of Int32
+    @fn.params.each { |param| @atoms[param.number] = new_units(param.type) }
+    @param_units = @unit_types.size
+    @param_locals = @param_units + hidden
+    place = 0
+    @graph.order.each do |block|
+      @starts << place
+      place += 1
+      calls = [] of Int32
+      block.insts.each do |inst|
+        @at[inst.number] = place
+        @done_at[inst.number] = place
+        @block_of[inst.number] = block.number
+        if collects.call(inst)
+          calls << place
+          @scans[place] = [] of Int32 if scans.call(inst)
+        end
+        place += 1
+      end
+      @calls << calls
+      @ends << place
+    end
+    # Definitions come before uses in this order, except those a phi reads.
+    @graph.order.each { |block| block.insts.each { |inst| @atoms[inst.number] = make_atoms(inst) } }
+    return if @error
+    find_live
+    place_inline
+    find_ranges
+    settle
+  end
+
+  # The scalars of an operand.
+  def atoms(value : Value) : Array(WasmAtom)
+    place = @values.place(value)
+    if place >= 0
+      return @atoms[place] || [] of WasmAtom
+    end
+    constant_atoms(value)
+  end
+
+  # Whether anything reads what the instruction computes, or it does more than compute.
+  def live?(inst : Inst) : Bool
+    @live[inst.number]
+  end
+
+  # Whether the instruction is written in the one that reads it.
+  def inlined?(inst : Inst) : Bool
+    @inlined[inst.number]
+  end
+
+  # The units an instruction defines; empty for one that computes nothing of its own.
+  def own_units(inst : Inst) : Array(WasmAtom)
+    return [] of WasmAtom if passes_on?(inst)
+    @atoms[inst.number] || [] of WasmAtom
+  end
+
+  # The load whose bytes these scalars are, where it is written in the one that reads it.
+  def written_in_whole(atoms : Array(WasmAtom)) : Inst?
+    unit = atoms[0].unit
+    made = unit >= 0 ? @written_in[unit] : nil
+    made && made.op == Op::Load && own_units(made).size == atoms.size ? made : nil
+  end
+
+  def local_of(unit : Int32) : Int32
+    @unit_locals[unit]
+  end
+
+  private def refuse(message : String) : Nil
+    @error = message unless @error
+  end
+
+  private def new_units(type : IrType) : Array(WasmAtom)
+    @leaves.of(type).map do |leaf|
+      refuse("a value of type #{leaf[1]} has no wasm value type") if wasm_type(leaf[1]) == 0_u8
+      @unit_types << leaf[1]
+      WasmAtom.new(@unit_types.size - 1, leaf[1])
+    end
+  end
+
+  # ---- scalars ----------------------------------------------------------------------------------------------
+
+  # Whether the instruction's scalars are its operands', or addresses in the frame.
+  private def passes_on?(inst : Inst) : Bool
+    case inst.op
+    when Op::Alloca, Op::Freeze, Op::AddrSpaceCast
+      true
+    when Op::ExtractValue, Op::InsertValue
+      !(@leaves.simd && inst.args[0].type.vector?)
+    when Op::Splat
+      !@leaves.simd
+    when Op::BitCast, Op::PtrToInt, Op::IntToPtr, Op::ZExt, Op::Trunc
+      to = @leaves.of(inst.type)
+      from = @leaves.of(inst.args[0].type)
+      return false unless to.size == from.size || (inst.op == Op::ZExt && from.size == 1 && from[0][1].bits == 64) || inst.op == Op::Trunc
+      return wasm_type(to[0][1]) == WasmType::I64 && wasm_type(from[0][1]) == WasmType::I64 if inst.op == Op::Trunc
+      # A narrow integer is kept with zeroes above it, which an address has not.
+      return false if inst.op == Op::PtrToInt && inst.type.bits < 32 # narrow-from-an-address
+      from.each_with_index { |leaf, k| return false unless wasm_type(leaf[1]) == wasm_type(to[k][1]) }
+      true
+    when Op::Intrinsic
+      inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1
+    else
+      false
+    end
+  end
+
+  private def make_atoms(inst : Inst) : Array(WasmAtom)
+    return new_units(inst.type) unless passes_on?(inst)
+    return [WasmAtom.new(-1, inst.type, inst)] if inst.op == Op::Alloca
+    from = atoms(inst.args[0])
+    case inst.op
+    when Op::ExtractValue
+      first = first_leaf(inst.args[0].type, inst.aux_int.to_i32)
+      from[first, @leaves.of(inst.type).size]
+    when Op::InsertValue
+      first = first_leaf(inst.args[0].type, inst.aux_int.to_i32)
+      put = atoms(inst.args[1])
+      made = [] of WasmAtom
+      from.each_with_index { |atom, k| made << (k >= first && k < first + put.size ? put[k - first] : atom) }
+      made
+    when Op::Splat
+      Array(WasmAtom).new(@leaves.of(inst.type).size) { from[0] }
+    when Op::ZExt, Op::Trunc
+      types = @leaves.of(inst.type)
+      Array(WasmAtom).new(types.size) { |k| k < from.size ? from[k] : WasmAtom.new(-1, types[k][1]) }
+    else
+      from
+    end
+  end
+
+  # The first scalar of the member *index* of an aggregate or a vector.
+  def first_leaf(type : IrType, index : Int32) : Int32
+    if type.struct?
+      sum = 0
+      index.times { |k| sum += @leaves.of(type.struct_element_types[k]).size }
+      return sum
+    end
+    @leaves.of(type.element_type).size * index
+  end
+
+  def constant_atoms(value : Value) : Array(WasmAtom)
+    types = @leaves.of(value.type)
+    return [WasmAtom.new(-1, value.type, value)] unless value.is_a?(Inst)
+    case value.op
+    when Op::ConstAggregate
+      made = [] of WasmAtom
+      value.args.each { |part| made.concat(constant_atoms(part)) }
+      made
+    when Op::ConstBytes
+      value.args.map { |byte| WasmAtom.new(-1, byte.type, byte) }
+    when Op::ConstNull, Op::ConstUndef, Op::ConstPoison, Op::ConstZero
+      types.map { |leaf| WasmAtom.new(-1, leaf[1]) }
+    else
+      Array(WasmAtom).new(types.size) { |k| WasmAtom.new(-1, types[k][1], value, k) }
+    end
+  end
+
+  # ---- what is needed, and where -------------------------------------------------------------------------------
+
+  # Whether the instruction must be there though nothing reads its result.
+  def acts?(inst : Inst) : Bool
+    case inst.op
+    when Op::Store, Op::Call, Op::Invoke, Op::CmpXchg, Op::AtomicRmw, Op::Ret, Op::Br, Op::CondBr, Op::Switch, Op::Unreachable
+      true
+    when Op::Load
+      inst.aux.as(MemAux).volatile
+    when Op::Intrinsic
+      case inst.aux.as(IntrinsicAux).id
+      when IntrinsicId::Memcpy, IntrinsicId::Memmove, IntrinsicId::Memset, IntrinsicId::Trap, IntrinsicId::DebugTrap, IntrinsicId::WasmMemoryGrowI32, IntrinsicId::Stacksave, IntrinsicId::Stackrestore, IntrinsicId::VaStart, IntrinsicId::VaEnd
+        true
+      else
+        false
+      end
+    else
+      # Refused where it is written (body.iyi), so it must get there.
+      !passes_on?(inst) && inst.op != Op::Phi && inst.type.void? && inst.op != Op::Fence
+    end
+  end
+
+  # Whether the instruction changes memory, or may: nothing that reads memory is written on the other side of it.
+  private def writes?(inst : Inst) : Bool
+    acts?(inst)
+  end
+
+  # Whether the instruction must not be moved over one that writes: it reads memory, or may end the program.
+  private def reads?(inst : Inst) : Bool
+    inst.op == Op::Load || inst.op == Op::SDiv || inst.op == Op::UDiv || inst.op == Op::SRem || inst.op == Op::URem
+  end
+
+  # The operands that are values: a call's callee is not where it is a function's name.
+  private def each_operand(inst : Inst, & : Value -> Nil) : Nil
+    skip = (inst.op == Op::Call || inst.op == Op::Invoke) && inst.args[0].is_a?(Function)
+    inst.each_arg do |arg|
+      yield arg unless skip
+      skip = false
+    end
+  end
+
+  private def each_unit(value : Value, & : Int32 -> Nil) : Nil
+    place = @values.place(value)
+    return if place < 0
+    if found = @atoms[place]
+      found.each { |atom| yield atom.unit if atom.unit >= 0 }
+    end
+  end
+
+  # Marks each instruction something reads, from those that act.
+  private def find_live : Nil
+    homes = Array(Int32).new(@unit_types.size, -1) # the instruction that defines each unit
+    insts = Array(Inst?).new(@values.size, nil)
+    work = [] of Inst
+    @graph.order.each do |block|
+      block.insts.each do |inst|
+        insts[inst.number] = inst
+        own_units(inst).each { |atom| homes[atom.unit] = inst.number }
+        if acts?(inst)
+          @live[inst.number] = true
+          work << inst
+        end
+      end
+    end
+    while !work.empty?
+      inst = work.pop
+      each_operand(inst) do |arg|
+        each_unit(arg) do |unit|
+          home = homes[unit]
+          if home >= 0 && !@live[home]
+            @live[home] = true
+            if made = insts[home]
+              work << made
+            end
+          end
+        end
+      end
+    end
+    nil
+  end
+
+  # An instruction with one unit that one instruction behind it in the same block reads once is written there, unless
+  # something between the two acts on what it reads. What it reads is then read there too, so the last instruction is
+  # looked at first.
+  private def place_inline : Nil
+    reads = Array(Int32).new(@unit_types.size, 0)
+    @reads = reads
+    @written_in = Array(Inst?).new(@unit_types.size, nil)
+    reader = Array(Int32).new(@unit_types.size, -1) # -1 for a phi
+    @graph.order.each do |block|
+      block.insts.each do |inst|
+        next unless @live[inst.number] && !passes_on?(inst)
+        each_operand(inst) do |arg|
+          each_unit(arg) do |unit|
+            reads[unit] += 1
+            reader[unit] = inst.op == Op::Phi ? -1 : inst.number
+          end
+        end
+      end
+    end
+    @graph.order.each do |block|
+      # How many instructions up to each place of the block write.
+      written = [0]
+      block.insts.each { |inst| written << written[written.size - 1] + (writes?(inst) ? 1 : 0) }
+      first = @starts[block.number] + 1
+      k = block.insts.size - 1
+      while k >= 0
+        inst = block.insts[k]
+        k -= 1
+        next if !@live[inst.number] || acts?(inst) || inst.op == Op::Phi || passes_on?(inst)
+        own = @atoms[inst.number]
+        next if own.nil?
+        if own.size == 1
+          unit = own[0].unit
+          next unless reads[unit] == 1 && reader[unit] >= 0 && @block_of[reader[unit]] == block.number
+        elsif inst.op == Op::Load && own.size > 1
+          next unless copied_whole?(block, inst, own, reads, reader)
+          unit = own[0].unit
+        else
+          next
+        end
+        target = @done_at[reader[unit]]
+        # An address stands for the object it lies in. What it is made of may lie outside, so it is made before a collection,
+        # not behind it (ir/opt/effects.iyi leaves_base?).
+        place = @at[inst.number]
+        next if address?(@unit_types[unit]) && @calls[block.number].any? { |call| call > place && call < target } # address-made-before-a-call
+        if reads?(inst)
+          next if written[target - first] != written[@at[inst.number] - first + 1] # nothing-written-between
+          # A struct is stored scalar by scalar: one read in the middle of it could be one that was just written.
+          next if own.size == 1 && in_parts?(block.insts[target - first]) # nothing-read-while-it-is-written
+        end
+        @inlined[inst.number] = true
+        own.each { |atom| @written_in[atom.unit] = inst }
+        @done_at[inst.number] = target
+      end
+    end
+    nil
+  end
+
+  private def in_parts?(inst : Inst) : Bool
+    inst.op == Op::Store && atoms(inst.args[0]).size > 1
+  end
+
+  # Whether an aggregate that is loaded is only stored again: the store then copies the bytes (WasmFunctionCode#store).
+  private def copied_whole?(block : Block, load : Inst, own : Array(WasmAtom), reads : Array(Int32), reader : Array(Int32)) : Bool
+    place = reader[own[0].unit]
+    return false if place < 0 || @block_of[place] != block.number
+    own.each { |atom| return false unless reads[atom.unit] == 1 && reader[atom.unit] == place }
+    store = block.insts[@at[place] - @starts[block.number] - 1]
+    store.op == Op::Store && store.args[0] == load && !store.aux.as(MemAux).volatile
+  end
+
+  # ---- how long each unit is needed ----------------------------------------------------------------------------
+
+  # Whether a unit of this type can be an address, or hold one: a union made in place carries its members in integers.
+  private def address?(type : IrType) : Bool
+    type.pointer? || (type.int? && type.bits >= 32) # roots-of-every-word
+  end
+
+  # Times are twice the places, so that what an instruction defines can take the local of what it reads last.
+  private def find_ranges : Nil
+    count = @unit_types.size
+    @from = Array(Int32).new(count, -1)
+    @to = Array(Int32).new(count, -1)
+    @rooted = Array(Bool).new(count, false)
+    home = Array(Int32).new(count, 0) # the block that defines it
+    defined = Array(Int32).new(count, 0)
+    @fn.params.each do |param|
+      each_unit(param) { |unit| start(unit, 0, 0) }
+    end
+    @graph.order.each do |block|
+      block.insts.each do |inst|
+        next if !@live[inst.number] || @inlined[inst.number]
+        own = own_units(inst)
+        if inst.op == Op::Phi
+          own.each { |atom| home[atom.unit] = block.number; defined[atom.unit] = @starts[block.number]; start(atom.unit, @starts[block.number] * 2, @starts[block.number] * 2) }
+          next
+        end
+        # Several units are written one after another, while operands are still read; a call's all at once behind it.
+        early = own.size > 1 && inst.op != Op::Call && inst.op != Op::Invoke # several-units-keep-the-operands
+        time = @at[inst.number] * 2 + (early ? 0 : 1)
+        own.each { |atom| home[atom.unit] = block.number; defined[atom.unit] = @at[inst.number]; start(atom.unit, time, @at[inst.number] * 2 + 1) }
+      end
+    end
+    seen = Array(Int32).new(@graph.order.size, -1)
+    uses = Array(Array({Int32, Int32})).new(count) { [] of {Int32, Int32} } # of each unit: the block and the place
+    @graph.order.each do |block|
+      block.insts.each do |inst|
+        next if !@live[inst.number] || passes_on?(inst)
+        if inst.op == Op::Phi
+          inst.args.each_with_index do |arg, k|
+            pred = inst.targets[k].number
+            next if pred < 0
+            each_unit(arg) { |unit| uses[unit] << {pred, @ends[pred] - 1} }
+          end
+        else
+          each_operand(inst) { |arg| each_unit(arg) { |unit| uses[unit] << {block.number, @done_at[inst.number]} } }
+        end
+      end
+    end
+    preds = Array(Array(Int32)).new(@graph.order.size) { [] of Int32 }
+    @graph.order.each { |block| block.terminator.each_target { |target| preds[target.number] << block.number } }
+    unit = 0
+    work = [] of Int32
+    while unit < count
+      address = address?(@unit_types[unit])
+      uses[unit].each do |use|
+        block = use[0]
+        @to[unit] = use[1] * 2 if use[1] * 2 > @to[unit]
+        if block == home[unit] && use[1] >= defined[unit]
+          across(unit, block, defined[unit], use[1]) if address
+          next
+        end
+        # Needed from the start of this block: over what comes before the use, and in all of each block on the way back.
+        across(unit, block, @starts[block], use[1]) if address
+        reach(unit, block)
+        next if seen[block] == unit
+        seen[block] = unit
+        work << block
+        while !work.empty?
+          at = work.pop
+          preds[at].each do |pred|
+            @to[unit] = @ends[pred] * 2 if @ends[pred] * 2 > @to[unit]
+            if pred == home[unit]
+              across(unit, pred, defined[unit], @ends[pred]) if address
+              next
+            end
+            across(unit, pred, @starts[pred], @ends[pred]) if address
+            reach(unit, pred)
+            if seen[pred] != unit
+              seen[pred] = unit
+              work << pred
+            end
+          end
+        end
+      end
+      unit += 1
+    end
+    nil
+  end
+
+  private def start(unit : Int32, from : Int32, to : Int32) : Nil
+    @from[unit] = from
+    @to[unit] = to
+    nil
+  end
+
+  # A unit needed at the start of a block that comes before the one defining it, as a loop's may.
+  private def reach(unit : Int32, block : Int32) : Nil
+    @from[unit] = @starts[block] * 2 if @starts[block] * 2 < @from[unit]
+    nil
+  end
+
+  # Notes that the unit is needed from the place *after* to the place *before*: a call that may collect strictly between the
+  # two finds it in no one's hands but this function's.
+  private def across(unit : Int32, block : Int32, after : Int32, before : Int32) : Nil
+    return if @rooted[unit] && @scans.empty?
+    @calls[block].each do |call|
+      next unless call > after && call < before # call-between
+      @rooted[unit] = true
+      if needed = @scans[call]?
+        needed << unit
+      end
+    end
+    nil
+  end
+
+  # Whether a local, a parameter's or one behind them, holds 64 bits.
+  def wide_local?(local : Int32) : Bool
+    return @locals[local - @param_locals] == WasmType::I64 if local >= @param_locals
+    wasm_type(@unit_types[local - @param_locals + @param_units]) == WasmType::I64
+  end
+
+  # The locals needed behind a call that begins a collection, nil for any other call.
+  def needed_behind(inst : Inst) : Array(Int32)?
+    needed = @scans[@at[inst.number]]?
+    needed ? needed.map { |unit| @unit_locals[unit] } : nil
+  end
+
+  # ---- locals --------------------------------------------------------------------------------------------------
+
+  # Gives each unit that is computed a local, one of its type that no unit needed at the same time has. A phi and what it is
+  # set from take the same where they can.
+  private def settle : Nil
+    count = @unit_types.size
+    @unit_locals = Array(Int32).new(count, -1)
+    partner = Array(Int32).new(count, -1)
+    @graph.order.each do |block|
+      block.insts.each do |inst|
+        next unless inst.op == Op::Phi && @live[inst.number]
+        own = own_units(inst)
+        inst.args.each do |arg|
+          atoms(arg).each_with_index do |atom, k|
+            next if atom.unit < 0
+            partner[atom.unit] = own[k].unit
+            partner[own[k].unit] = atom.unit if partner[own[k].unit] < 0 || @from[atom.unit] < @from[own[k].unit]
+          end
+        end
+      end
+    end
+    kinds = [WasmType::I32, WasmType::I64, WasmType::F32, WasmType::F64, WasmType::V128]
+    free = Array(Array(Int32)).new(kinds.size) { [] of Int32 }
+    held = Array(Array(Int32)).new(kinds.size) { [] of Int32 } # units whose local is taken
+    made = Array(Int32).new(kinds.size, 0)
+    # Numbers of locals until all are known: a parameter's own, or behind the parameters by kind and number.
+    kind_of = [] of Int32
+    order = [] of Int32
+    count.times { |unit| order << unit if @from[unit] >= 0 }
+    order.sort_in_place_by { |unit| @from[unit] }
+    order.each do |unit|
+      kind = kinds.index(wasm_type(@unit_types[unit])) || 0
+      if unit < @param_units
+        @unit_locals[unit] = unit + @param_locals - @param_units
+        held[kind] << unit
+        next
+      end
+      still = [] of Int32
+      held[kind].each { |other| @to[other] < @from[unit] ? free[kind] << @unit_locals[other] : still << other } # range-over
+      held[kind] = still
+      chosen = -1
+      other = partner[unit]
+      if other >= 0 && @unit_locals[other] >= 0 && (at = free[kind].index(@unit_locals[other]))
+        chosen = free[kind][at]
+        free[kind][at] = free[kind][free[kind].size - 1]
+        free[kind].pop
+      elsif !free[kind].empty?
+        chosen = free[kind].pop
+      else
+        chosen = @param_locals + kind_of.size
+        kind_of << kind
+        made[kind] += 1
+      end
+      @unit_locals[unit] = chosen
+      held[kind] << unit
+    end
+    # The locals of one type lie side by side: the function then declares each type once.
+    first = Array(Int32).new(kinds.size, 0)
+    at = @param_locals
+    kinds.each_with_index do |type, kind|
+      first[kind] = at
+      made[kind].times { @locals << type }
+      at += made[kind]
+    end
+    final = [] of Int32
+    kind_of.each do |kind|
+      final << first[kind]
+      first[kind] += 1
+    end
+    count.times do |unit|
+      local = @unit_locals[unit]
+      @unit_locals[unit] = final[local - @param_locals] if local >= @param_locals
+    end
+    nil
+  end
+end

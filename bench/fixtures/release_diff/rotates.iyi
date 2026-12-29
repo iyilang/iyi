@@ -1,0 +1,77 @@
+# Rotates and the shift pairs that only look like them: the shifts of one value by amounts that add up to its width are a
+# rotate (one instruction); shifts by amounts that do not, or of two different values, are not. Each result is printed for
+# values at the edges.
+import std/int
+
+@[NoInline]
+def id64(x : UInt64) : UInt64
+  x
+end
+
+@[NoInline]
+def id32(x : UInt32) : UInt32
+  x
+end
+
+def rol13(x : UInt64) : UInt64
+  (x << 13_u64) | (x >> 51_u64)
+end
+
+def ror7(x : UInt64) : UInt64
+  (x >> 7_u64) | (x << 57_u64)
+end
+
+def rol1(x : UInt64) : UInt64
+  (x << 1_u64) | (x >> 63_u64)
+end
+
+def rol63(x : UInt64) : UInt64
+  (x << 63_u64) | (x >> 1_u64)
+end
+
+def rol5_32(x : UInt32) : UInt32
+  (x << 5_u32) | (x >> 27_u32)
+end
+
+def ror9_32(x : UInt32) : UInt32
+  (x >> 9_u32) | (x << 23_u32)
+end
+
+# amounts that do not add up to the width: not a rotate
+def not_rot_sum(x : UInt64) : UInt64
+  (x << 9_u64) | (x >> 54_u64)
+end
+
+def not_rot_sum32(x : UInt32) : UInt32
+  (x << 3_u32) | (x >> 28_u32)
+end
+
+# two different values: not a rotate
+def not_rot_values(x : UInt64, y : UInt64) : UInt64
+  (x << 11_u64) | (y >> 53_u64)
+end
+
+# a shift read twice: the rotate may not take it away from its other reader
+def shared_shift(x : UInt64) : UInt64
+  left = x << 17_u64
+  ((left | (x >> 47_u64)) ^ left)
+end
+
+values64 = [0_u64, 1_u64, 0x8000000000000000_u64, 0xFFFFFFFFFFFFFFFF_u64, 0x0123456789ABCDEF_u64, 0xFEDCBA9876543210_u64]
+values32 = [0_u32, 1_u32, 0x80000000_u32, 0xFFFFFFFF_u32, 0x01234567_u32, 0xFEDCBA98_u32]
+values64.each do |v|
+  x = id64(v)
+  puts rol13(x)
+  puts ror7(x)
+  puts rol1(x)
+  puts rol63(x)
+  puts not_rot_sum(x)
+  puts not_rot_values(x, id64(v ^ 0x5555555555555555_u64))
+  puts shared_shift(x)
+end
+values32.each do |v|
+  x = id32(v)
+  puts rol5_32(x)
+  puts ror9_32(x)
+  puts not_rot_sum32(x)
+end

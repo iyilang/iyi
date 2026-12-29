@@ -1,0 +1,21 @@
+# A union argument that a later one changes to another type: the overload chosen by the type it had reads the value it had,
+# the length of "abc" (3) a hundred times and 7. The shipped compiler's program reads a struct as a String there (H111).
+
+struct Wide
+  property a : Int64
+  property rest : {Int64, Int64, Int64} = {2_i64, 3_i64, 4_i64}
+
+  def initialize(@a : Int64)
+  end
+end
+
+def size_of(u : Wide, n : Int32) : Int32
+  10 &+ n
+end
+
+def size_of(u : String, n : Int32) : Int32
+  u.size &* 100 &+ n
+end
+
+u = (Program.args.size == 0 ? "abc" : Wide.new(1_i64)).as(Wide | String)
+puts size_of(u, (u = Wide.new(1_i64); 7))

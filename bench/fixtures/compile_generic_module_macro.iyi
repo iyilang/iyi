@@ -1,0 +1,182 @@
+# A macro written in a generic module (or a generic class) is found from a type that includes an instance of it, extends it
+# or inherits one (hosted delegates a generic instance's macros to its generic type). Each putchar writes one value as a
+# letter: 'A' is zero.
+@[Unsafe("fixture writes its results using putchar")]
+lib LibC
+  fun putchar(value : Int32) : Int32
+end
+
+def show(value : Int32) : Nil
+  LibC.putchar(65 &+ value)
+  nil
+end
+
+module Fill(T)
+  macro one
+    1
+  end
+
+  macro plus(x)
+    {{x}} &+ 1
+  end
+
+  macro make(name, value)
+    def {{name}} : Int32
+      {{value}}
+    end
+  end
+
+  macro included
+    def hooked : Int32
+      one &+ 2
+    end
+  end
+end
+
+# A class, a struct, a subclass of the includer, and an includer that is generic itself.
+class ByClass
+  include Fill(Int32)
+
+  def run : Int32
+    one
+  end
+
+  make made, 4
+end
+
+struct ByStruct
+  include Fill(Int32)
+
+  def run : Int32
+    plus(4)
+  end
+end
+
+class Parent
+  include Fill(Int32)
+end
+
+class Child < Parent
+  def run : Int32
+    one &+ plus(1)
+  end
+end
+
+class Generic(V)
+  include Fill(V)
+
+  def run : Int32
+    plus(one)
+  end
+end
+
+# Through a plain module that includes the generic one, and through a generic that includes another generic.
+module Plain
+  include Fill(Int32)
+end
+
+class ByPlain
+  include Plain
+
+  def run : Int32
+    plus(plus(one))
+  end
+end
+
+module Outer(U)
+  include Fill(U)
+end
+
+class ByOuter
+  include Outer(String)
+
+  def run : Int32
+    one &+ plus(one) &+ 1
+  end
+end
+
+# A def of the name beats the macro, and the includer's own macro beats the generic module's.
+class DefWins
+  include Fill(Int32)
+
+  def one : Int32
+    7
+  end
+
+  def run : Int32
+    one
+  end
+end
+
+class OwnMacro
+  include Fill(Int32)
+
+  macro one
+    8
+  end
+
+  def run : Int32
+    one
+  end
+end
+
+# Two instances of one generic module, and the macro of a module included after another one's.
+module Other
+  macro one
+    5
+  end
+end
+
+class TwoInstances
+  include Fill(Int32)
+  include Fill(String)
+
+  def run : Int32
+    one
+  end
+end
+
+class AfterOther
+  include Other
+  include Fill(Int32)
+
+  def run : Int32
+    one
+  end
+end
+
+# A generic class's macro, from a subclass of one of its instances and from its own def.
+class Base(T)
+  macro two
+    2
+  end
+
+  def own : Int32
+    two
+  end
+end
+
+class FromBase < Base(Int32)
+  def run : Int32
+    two &+ 1
+  end
+end
+
+show(ByClass.new.run)
+show(ByClass.new.made)
+show(ByClass.new.hooked)
+show(ByStruct.new.run)
+show(Child.new.run)
+show(Generic(Int32).new.run)
+show(ByPlain.new.run)
+show(ByOuter.new.run)
+show(DefWins.new.run)
+show(OwnMacro.new.run)
+show(TwoInstances.new.run)
+show(AfterOther.new.run)
+show(Base(Int32).new.own)
+show(FromBase.new.run)
+# A macro called on the type's path is looked up in the type's ancestors too.
+show(ByClass.plus(2))
+show(FromBase.two)
+LibC.putchar(10)

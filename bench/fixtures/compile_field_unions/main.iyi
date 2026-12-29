@@ -1,0 +1,73 @@
+# A macro reads the members of a field's type (`iv.type.union_types`), a type that is no union included.
+class Conf
+  property name : String = "x"
+  property port : Int32 = 1
+  property host : String? = nil
+  property list : Array(String) = [] of String
+  property pair : Int32 | String | Nil = nil
+
+  def self.show
+    {% for iv in @type.instance_vars %}
+      puts {{ iv.name.stringify }} + ": " + {{ iv.type.union_types.map { |t| t.stringify }.join(", ") }}
+      puts {{ iv.type.union_types.reject { |t| t == ::Nil }.first.stringify }}
+    {% end %}
+  end
+end
+
+Conf.show
+
+abstract class Shape
+end
+
+class Dot < Shape
+end
+
+class Holder
+  @shape : Shape? = nil
+  @dot : Dot? = nil
+  @f : Proc(Int32, Int32)? = nil
+  @t : {Int32, String}? = nil
+
+  def names
+    {% for iv in @type.instance_vars %}
+      puts {{ iv.type.union_types.map(&.stringify).join(" / ") }} + " " + {{ iv.type.union_types.first.nilable?.stringify }}
+    {% end %}
+  end
+end
+
+Holder.new.names
+
+struct Point
+  @x : Int32 = 1
+  @y : Int32? = nil
+end
+
+class Base
+  @z : Int32 = 1
+end
+
+class Placed < Base
+  @at : Point = Point.new
+  @lists : Hash(String, Bool) = {} of String => Bool
+
+  def self.fields
+    {{ @type.instance.instance_vars.map(&.name.stringify) }}
+  end
+
+  def self.others
+    {{ Point.instance_vars.map(&.name.stringify) + @type.superclass.instance_vars.map(&.name.stringify) }}
+  end
+
+  def self.inner
+    {{ @type.instance_vars.find { |v| v.name == "at" }.type.instance_vars.map(&.name.stringify) }}
+  end
+
+  def shapes
+    {% for iv in @type.instance_vars %}
+      puts {{ iv.name.stringify }} + " " + {{ iv.type.has_method?(:size).stringify }} + " " + {{ iv.type.type_vars.size.stringify }} + " " + {{ iv.type.name(generic_args: false).stringify }} + " " + {{ (iv.type.nilable? || iv.type.class?).stringify }}
+    {% end %}
+  end
+end
+
+puts Placed.fields, Placed.others, Placed.inner
+Placed.new.shapes

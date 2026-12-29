@@ -1,0 +1,26 @@
+# Hosted TypeNode#instance_vars (macros/methods.cr:2639-2658) of a primitive is empty: iyi-web reads a typed route's `path: Int32` through
+# `{% for ivar in T.instance_vars %}`.
+# and so is the answer for a type that is no class: a tuple, a union, a pointer, a proc.
+class Pt
+  def initialize(@x : Int32, @y : String)
+  end
+end
+
+def count(type : T.class) : Int32 forall T
+  total = 0
+  {% for ivar in T.instance_vars %}
+    total += 1
+  {% end %}
+  total
+end
+
+puts count(Int32)
+puts count(Bool)
+puts count(Float64)
+puts count(Pt)
+puts count(Nil)
+# A tuple, a union, a pointer and a proc hold none either.
+puts count(Tuple(Int32, String))
+puts count(Int32 | String)
+puts count(Pointer(UInt8))
+puts count(Proc(Int32, Int32))

@@ -1,0 +1,27 @@
+# Overloads with a parameter restricted by an alias of a union are ordered once every file is read. The other restrictions,
+# written with names the file imported (`Key.class`), are read with that file's imports then too: the overload of the type
+# goes before the one of any type, whichever file calls it.
+import lib/kinds::{Key, Value}
+import lib/reader::{Reader}
+
+def pick(value : Value, t : Key.class) : String
+  "key"
+end
+
+def pick(value : Value, t : (Key | Nil).class) : String
+  "nilable key"
+end
+
+def pick(value : Value, t : T.class) : String forall T
+  "any"
+end
+
+values = [] of Value
+values << 1
+puts pick(values[0], Key)
+puts pick(values[0], Key | Nil)
+puts pick(values[0], Int32)
+puts Reader.of_key(values[0])
+puts Reader.each(values[0], Array(Key))
+puts Reader.each(values[0], Array(Key | Nil))
+puts Reader.each(values[0], Array(Int32))

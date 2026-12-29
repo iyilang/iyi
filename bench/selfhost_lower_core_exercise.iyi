@@ -21,6 +21,7 @@ import compiler/syntax/parser::{Parser}
 import compiler/semantic/top_level::{SemanticProgram, TopLevelVisitor, normalize_path}
 import compiler/semantic/main_visitor::{MainVisitor, TypedInstance}
 import compiler/semantic/definition_typing::{append_definition_probes}
+import compiler/semantic/instance_vars::{declare_guessed_instance_vars}
 import compiler/semantic/recursive_struct_checker::{RecursiveStructChecker}
 import compiler/semantic/normalizer::{NormalizerProgram}
 import compiler/macros/target_flags::{MacroTargetFlags}
@@ -36,7 +37,7 @@ import compiler/ir/function::{Function, Global}
 import compiler/ir/inst::{Op}
 import compiler/ir/values::{Value}
 import compiler/lower/context::{Lowerer}
-import bench/lib/lower_gate::{attach_attrs, oracle_attr_map, printed_attr_map}
+import bench/lib/lower_gate::{attach_attrs, oracle_attr_map, printed_attr_map, without_proc_extension}
 import bench/lib/primitive_stand_in::{stand_in_primitive_types}
 import compiler/types/type_system::{TypeSystem}
 
@@ -84,8 +85,10 @@ def analyse(source : String, filename : String, triple : String? = nil, prelude 
   root.accept(tl)
   tl.finish
   prog.resolve_declared_types
-  mv = MainVisitor.new(prog)
   stand_in_primitive_types(root, prog)
+  # The guessed variables are declared before a body is typed, as every other driver does (bench/lib/lower_gate).
+  declare_guessed_instance_vars(prog)
+  mv = MainVisitor.new(prog)
   prog.user_files = files
   append_definition_probes(prog, root, files)
   root.accept(mv)
@@ -112,7 +115,8 @@ end
 # The IR text of a module, normalised the way the gate compares it.
 def normalised_lines(text : String, builds : Array(String)) : Array(String)
   out = [] of String
-  text.split("\n").each do |line|
+  text.split("\n").each do |raw|
+    line = without_proc_extension(raw)
     stripped = line.strip
     next if stripped.empty?
     next if stripped.starts_with?(";")
@@ -462,8 +466,20 @@ def leave_declaration(m : Module, fragment : String) : Nil
   m.define_function(kept, fn_type)
 end
 
+# Puts a `next` outside any loop first in the body of *name*: no source holds one, so the lowering refuses the def at
+# every probe, whatever it comes to port. (A constant it refuses is refused only where it is read first.)
+def refuse_always(analysis : Analysis, name : String) : Nil
+  analysis.visitor.typed_instances.each do |row|
+    next unless row.definition.name == name
+    row.definition.body.as(Expressions).expressions.unshift(Next.new)
+    return
+  end
+  raise "no typed instance of #{name}"
+end
+
 def run_probe_reuse(fixture : String) : Nil
   analysis = analyse(File.read(fixture), fixture)
+  refuse_always(analysis, "callee")
   m = ir_module("aarch64-apple-darwin27.0.0")
   typer = LowerTyper.new(m.types, m.layout, false)
   first = probe_message(analysis, typer, m, "first")
@@ -493,8 +509,9 @@ def run_probe_required(runtime : String, entry : String, oracle : String, names 
   entry_root.accept(tl)
   tl.finish
   prog.resolve_declared_types
-  mv = MainVisitor.new(prog)
   stand_in_primitive_types(entry_root, prog)
+  declare_guessed_instance_vars(prog)
+  mv = MainVisitor.new(prog)
   required_root.accept(mv)
   entry_root.accept(mv)
   RecursiveStructChecker.new(prog).run

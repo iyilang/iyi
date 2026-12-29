@@ -1,0 +1,26 @@
+module compiler/mod/resolution
+
+# What the loader found for one `import` as it is written in one context, for the passes after it: the declarations pass
+# reads each import of a file here instead of looking again (hosted resolves an import where it is visited, and a short
+# name, a requirement's prefix and a package's own files mean different files in different contexts).
+pub class ImportResolution
+  # The file the import names, under the name the loader loaded it by.
+  property file : String
+  # The module path the import's file is registered under: the requirement's prefix and the in-package path for a package's
+  # module, else the path as written (hosted `iyi_module_paths`).
+  property canonical : String
+  # The path as written with a short name at its front replaced by the module path it names.
+  property expanded : String
+  # The namespace the module's types live in, as path segments (hosted `iyi_using_segments`): a package's modules live under
+  # its name, and the requirement's prefix is never a type.
+  property segments : Array(String)
+
+  def initialize(@file : String, @canonical : String, @expanded : String, @segments : Array(String))
+  end
+
+  # The key an import written as *written* is recorded under: *context* is the prefix of the package the importing file
+  # belongs to, "" for the program's own files.
+  def self.key(context : String, written : String) : String
+    "#{context}|#{written}"
+  end
+end

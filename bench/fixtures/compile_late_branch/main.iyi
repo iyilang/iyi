@@ -1,0 +1,62 @@
+# A call on a virtual receiver is typed before the generic subclass that answers it has an instance (`value.fetch(T)` on SO+
+# in `stored_as<..., Session.class>`, whose only Stored(Session) is made after): the `if` above it has the type of its
+# other branch alone until the call is typed again. The program is compiled once more with the instances made first.
+abstract class SO
+  abstract def fetch(type : V.class) : V? forall V
+  abstract def type_name : String
+end
+
+class Stored(T) < SO
+  def initialize(@value : T)
+  end
+
+  def fetch(type : V.class) : V? forall V
+    value = @value
+    value.is_a?(V) ? value : nil
+  end
+
+  def type_name : String
+    @value.class.to_s
+  end
+end
+
+alias SV = Nil | String | Int32 | Int64 | Float64 | Bool
+
+class Session
+end
+
+struct Point
+  getter x : Int32
+
+  def initialize(@x : Int32)
+  end
+end
+
+class Ctx
+  @store : Hash(String, SV | SO)
+
+  def initialize
+    @store = {} of String => SV | SO
+  end
+
+  def get?(name : String, type : T.class) : T? forall T
+    stored_as(@store[name]?, T)
+  end
+
+  def put(name : String, value : T) forall T
+    @store[name] = Stored(T).new(value)
+  end
+
+  private def stored_as(value : SV | SO, type : T.class) : T? forall T
+    value.is_a?(SO) ? value.fetch(T) : (value.is_a?(T) ? value : nil)
+  end
+end
+
+c = Ctx.new
+puts c.get?("a", Session).inspect
+c.put("a", Session.new)
+c.put("p", Point.new(4))
+puts c.get?("a", Session).class
+puts c.get?("a", Point).inspect
+pt = c.get?("p", Point)
+puts(pt ? pt.x : -1)

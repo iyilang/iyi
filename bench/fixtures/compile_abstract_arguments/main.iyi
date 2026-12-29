@@ -1,0 +1,95 @@
+# Parameters written with types that hold no value of their own: numbers in unions, tuples, splats and procs.
+class Canvas
+  def initialize
+    @parts = [] of String
+  end
+
+  def attr(name : String, value : Number | String | Nil) : Nil
+    @parts << "#{name}=#{value}" unless value.nil?
+  end
+
+  def num(x : Number) : Nil
+    @parts << x.to_s
+  end
+
+  def two(a : Number | String, b : Int | Nil = nil) : String
+    "#{a} #{b.inspect}"
+  end
+
+  def to_s : String
+    @parts.join(" ")
+  end
+end
+
+c = Canvas.new
+c.attr("a", 1)
+c.attr("b", 2.5)
+c.attr("c", "x")
+c.attr("d", nil)
+c.num(3_i64)
+puts c, c.two(1.5), c.two("s", 3)
+
+def pair(v : {Number, Int32}) : String
+  "#{v[0]} #{v[1]}"
+end
+
+def every(*v : Number) : Int32
+  v.size
+end
+
+def table(v : Hash(String, Int32 | String)) : Int32
+  v.size
+end
+
+class Box(T)
+  getter value : T
+
+  def initialize(@value : T)
+  end
+end
+
+def boxed(v : Box | Nil) : String
+  v.nil? ? "none" : v.value.to_s
+end
+
+def flag(v : Int32 | Enum) : String
+  v.to_s
+end
+
+enum Side
+  Left
+  Right
+end
+
+puts pair({1.5, 2}), every(1, 2.5, 3_u8), table({"a" => 1, "b" => "x"} of String => Int32 | String)
+puts boxed(Box.new(4)), boxed(Box.new("s")), boxed(nil), flag(3), flag(Side::Right)
+
+class Board
+  def view(x : Number, y : Number, view : Tuple(Number, Number)? = nil, & : Board -> _) : self
+    puts x, y, view
+    yield self
+    self
+  end
+
+  def plain(view : {Number, Number} | Nil = nil) : String
+    view.nil? ? "none" : (view[0] + view[1]).to_s
+  end
+end
+
+c = Board.new
+c.view(1, 2.5) { |d| puts d.plain; puts d.plain({1, 2}), d.plain({1.5, 2.5}) }
+c.view(1, 2.5, {3, 4}) { |d| nil }
+c.view(1, 2.5, view: {3.5, 4}) { |d| 5 }
+
+# Hosted types neither until a call does: their written types are no type of a value.
+def never_called(x : Number?) : Int32
+  x.nothing_has_this
+end
+
+def never_called_pair(x : {Number, Int32}) : Int32
+  x.nothing_has_this
+end
+
+def never_called_named(x : {a: Number, b: Int32}) : Int32
+  x.nothing_has_this
+end

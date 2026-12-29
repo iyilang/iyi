@@ -1,0 +1,13 @@
+# A call on a virtual type is checked against the base first when the base is a class that can be built: hosted names `B#a`,
+# not `B+#a` (bench/selfhost_compile_exercise.sh).
+class B
+  def a(x : Int32) : Int32
+    1
+  end
+end
+
+class K < B
+end
+
+x = 1 > 0 ? B.new : K.new
+x.a("s")

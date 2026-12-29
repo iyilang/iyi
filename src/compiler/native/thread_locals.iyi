@@ -17,7 +17,7 @@ module compiler/native/thread_locals
 import compiler/ir/function::{Global, TlsModel, Linkage}
 import compiler/ir/module::{Module}
 import compiler/native/obj/object::{ObjectFile, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, RelocKind}
-import compiler/native/emit::{SectionWriter, to_bytes, write_initializer}
+import compiler/native/emit::{SectionWriter, to_bytes, global_bytes}
 
 # The `desc` of an ELF symbol whose type is stated (obj/elf.iyi writes the type it holds): STT_TLS.
 def elf_tls_symbol : Int64
@@ -54,11 +54,11 @@ pub def place_thread_locals(mod : Module, obj : ObjectFile, syms : Hash(String, 
       obj.symbols[index].desc = elf_tls_symbol unless darwin
       next
     end
-    w = SectionWriter.new
-    message = write_initializer(layout, w, syms, g.value_type, g.initializer, 0_i64)
-    return "#{g.name}: #{message}" if message
+    written = global_bytes(layout, syms, g)
+    return written if written.is_a?(String)
+    w = written.as(SectionWriter)
     align = g.alignment > 0 ? g.alignment.to_i64 : layout.abi_align(g.value_type).to_i64
-    size = layout.store_size(g.value_type)
+    size = layout.alloc_size(g.value_type) # tbss-global-size
     zero = w.relocs.empty?
     w.bytes.each do |b|
       zero = false unless b == 0_u8

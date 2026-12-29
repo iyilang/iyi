@@ -27,8 +27,11 @@ if "$WORK/oracle$EXE" "$negative" > "$WORK/invalid-hosted" 2>&1; then
   exit 1
 fi
 "$WORK/typed$EXE" "$negative" "$REPO_NATIVE/src" > "$WORK/invalid-port"
-grep -F 'untyped: pointerof of' "$WORK/invalid-port"
-if grep -F 'PointerOf Pointer(' "$WORK/invalid-port"; then
+# The port types the call and stops there: the dump has the call's line and no line for the pointerof. That it refuses in
+# hosted's words is selfhost_lower_core_1_exercise.sh's check (lower_pointerof_lib_fun_refused).
+grep -F "can't take address of LibAddressFixture.value because it's a Call." "$WORK/invalid-hosted"
+grep -Fx '6:11 Call Int32' "$WORK/invalid-port"
+if grep -F ' PointerOf ' "$WORK/invalid-port"; then
   echo 'Port accepted pointerof an ordinary function call' >&2
   exit 1
 fi

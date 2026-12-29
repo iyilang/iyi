@@ -1,0 +1,52 @@
+# A block parameter's type may be an alias of a proc type, and a splat among its inputs is as many parameters as the tuple
+# has members (hosted call.cr match_block_arg 1255-1326).
+alias Step = Int32 -> String
+alias Watch = Int32 ->
+
+def run(x : Int32, &block : Step) : String
+  block.call(x)
+end
+
+def once(x : Int32, & : Step) : String
+  yield x
+end
+
+def watch(&block : Watch) : Nil
+  block.call(3)
+end
+
+def spread(*items : *T, & : *T -> U) : U forall T, U
+  yield *items
+end
+
+def held(*items : *T, &block : *T -> U) : U forall T, U
+  block.call(*items)
+end
+
+puts run(1) { |x| "ran #{x}" }, once(2) { |x| "once #{x}" }
+watch { |x| puts x; x }
+puts spread(1, "a") { |x, y| "#{x} #{y}" }, held('c', 2.5) { |x, y| "#{y} #{x}" }
+
+# An instance variable's type is guessed through a class method of a written instance.
+class Crate(T)
+  def self.build
+    new
+  end
+
+  def self.count
+    3
+  end
+end
+
+class Store
+  def initialize
+    @crate = Crate(Int32).build
+    @count = Crate(String).count
+  end
+
+  def show : String
+    "#{typeof(@crate)} #{typeof(@count)}"
+  end
+end
+
+puts Store.new.show

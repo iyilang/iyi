@@ -1,0 +1,8 @@
+module generic
+
+# Another instance would need another conversion.
+def sum(x : T, y : Int64) : T forall T
+  x + y
+end
+
+puts sum(1, 2_i64)

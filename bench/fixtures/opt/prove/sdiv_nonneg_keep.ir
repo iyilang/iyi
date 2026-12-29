@@ -1,0 +1,36 @@
+; iyi-ir 1
+source_filename = "sdiv_nonneg_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @unknown_sign(i32 %a) {
+entry:
+  %q = sdiv i32 %a, 7
+  ret i32 %q
+}
+define internal i32 @unknown_divisor(i32 %a, i32 %b) {
+entry:
+  %nonneg = and i32 %a, 255
+  %q = sdiv i32 %nonneg, %b
+  ret i32 %q
+}
+define internal i32 @negative_divisor(i32 %a) {
+entry:
+  %nonneg = and i32 %a, 255
+  %q = sdiv i32 %nonneg, -3
+  ret i32 %q
+}
+define internal void @counts_down(i32 %n, ptr %out) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ %n, label %entry ], [ %next, label %body ]
+  %more = icmp sgt i32 %i, -100
+  br i1 %more, label %body, label %done
+body:
+  %r = srem i32 %i, 7
+  store i32 %r, ptr %out, align 4
+  %next = sub i32 %i, %n
+  br label %head
+done:
+  ret void
+}

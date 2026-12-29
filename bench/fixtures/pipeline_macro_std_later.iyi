@@ -1,5 +1,5 @@
-# Hosted loads a std module where its `import` is written, so a site before it does not see its defs (it prints false);
-# the port declares the whole program first, and counts only the prelude's files as loaded before a site.
+# Hosted loads a std module where its `import` is written, so a site before it does not see its defs (it prints false):
+# the port places each file where the require or import that loads it is written, and the prelude before every site.
 puts({{ Object.methods.map(&.name.stringify).includes?("__json_write") }})
 
 import std/json::{JSON}

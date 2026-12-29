@@ -122,7 +122,7 @@ assert_str "refused: base64: data after padding", answered(Base64.decode?("QQ==Q
 assert_str "refused: base64: discontinuous padding", answered(Base64.decode?("QU=JD")), "decode? answers data inside the padding"
 assert_str "refused: base64: excess padding", answered(Base64.decode?("QQ===")), "decode? answers more padding than the group needs"
 assert_str "refused: base64: padding with no group to close", answered(Base64.decode?("QUJD=")), "decode? answers padding after a full group"
-assert_str "refused: base64: 1 data characters, 1 more than a multiple of 4: a single character cannot encode a byte", answered(Base64.decode?("Q=")), "decode? answers a padded lone character"
+assert_str "refused: base64: 1 data character, 1 more than a multiple of 4: a single character cannot encode a byte", answered(Base64.decode?("Q=")), "decode? answers a padded lone character"
 assert_str "refused: base64: 5 data characters, 1 more than a multiple of 4: a single character cannot encode a byte", answered(Base64.decode?("QUJDR")), "decode? answers a final group of one character"
 puts "  a text that is base64 decoded, and each refusal answered with decode's sentence"
 

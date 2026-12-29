@@ -155,6 +155,7 @@ module Iyi
       transformer.inside_def! if inside_def
       transformer.top_level = node unless inside_def
       node = node.transform(transformer)
+      check_discarded_result(node) unless inside_def
       puts node if ENV["AFTER"]? == "1"
       node
     end
@@ -316,6 +317,18 @@ module Iyi
       node
     end
 
+    def transform(node : ModuleDef)
+      super
+      @program.check_discarded_result(node.body)
+      node
+    end
+
+    def transform(node : FileNode)
+      super
+      @program.check_discarded_result(node.node)
+      node
+    end
+
     def transform(node : Expressions)
       if exp = node.single_expression?
         return exp.transform(self)
@@ -325,6 +338,7 @@ module Iyi
 
       node.expressions.each_with_index do |exp, i|
         new_exp = exp.transform(self)
+        @program.check_discarded_result(new_exp) if i < node.expressions.size - 1
 
         # We collect the transformed expressions, recursively,
         # by flattening them. We stop collecting when there's
@@ -782,6 +796,7 @@ module Iyi
               @current_def = target_def
               @def_nest_count += 1
               target_def.body = target_def.body.transform(self)
+              @program.check_discarded_result(target_def.body) if target_def.type?.try(&.nil_type?)
               @def_nest_count -= 1
               @current_def = current_def
             end
@@ -2476,6 +2491,7 @@ module Iyi
 
     def transform(node : While)
       super
+      @program.check_discarded_result(node.body)
 
       # If the condition is a NoReturn, just replace the whole
       # while with it, since the body will never be executed

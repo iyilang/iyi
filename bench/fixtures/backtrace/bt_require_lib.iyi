@@ -1,0 +1,10 @@
+module BtLib
+  def self.run(n : Int32) : Int32
+    helper(n)
+  end
+
+  def self.helper(n : Int32) : Int32
+    raise "in the library" if n > 1
+    n
+  end
+end

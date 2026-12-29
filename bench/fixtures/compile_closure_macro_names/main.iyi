@@ -1,0 +1,89 @@
+# A closure at the top level has a local called like a variable of the macro language: `name`, which the library's `getter`
+# assigns in `{% %}`, and names of macros that stand here, called or not. The local is the closure's own. It was one variable
+# of the program's for all of them: a nilable one was not narrowed, and a call in between changed it.
+macro uncalled(*names)
+  {% for one in names %}
+    {% zed = one.id %}
+    def {{ zed }} : Int32
+      1
+    end
+  {% end %}
+end
+
+macro called(*names)
+  {% for one in names %}
+    {% if one %}
+      {% held = one.id %}
+      def {{ held }} : Int32
+        2
+      end
+    {% end %}
+  {% end %}
+end
+
+class Box
+  called first, second
+  property value : Int32? = nil
+  property step : Proc(Int32, Int32)? = nil
+end
+
+def kept(&b : Int32 -> Int32) : Proc(Int32, Int32)
+  b
+end
+
+def once(&) : Nil
+  yield
+end
+
+def even(n : Int32) : String?
+  n % 2 == 0 ? "even" : nil
+end
+
+inner = kept do |n|
+  name = n * 100
+  zed = n * 10
+  held = n * 1000
+  name + zed + held
+end
+outer = kept do |n|
+  name = n
+  zed = n + 1
+  held = n + 2
+  inner.call(7)
+  name * 100 + zed * 10 + held
+end
+puts outer.call(1)
+
+box = Box.new
+box.step = ->(n : Int32) do
+  name = n
+  if n > 1 && (step = box.step)
+    step.call(n - 1) * name
+  else
+    1
+  end
+end
+if step = box.step
+  puts step.call(5)
+end
+
+narrowed = ->(n : Int32) do
+  name = even(n)
+  name ? name.upcase : "odd"
+end
+puts narrowed.call(2), narrowed.call(3)
+
+once do
+  other = ->(n : Int32) do
+    zed = even(n)
+    zed ? zed.size : 0
+  end
+  puts other.call(4), other.call(5)
+end
+
+# One that is the program's is shared all the same.
+name = 1
+grow = -> { name += 1 }
+grow.call
+grow.call
+puts name, box.first + box.second

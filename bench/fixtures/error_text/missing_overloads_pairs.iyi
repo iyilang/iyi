@@ -1,0 +1,8 @@
+def join(left : Int32, right : Int32, *rest)
+end
+
+def join(left : String, other : String, *rest)
+end
+
+given = [1, "s"][0]
+join(given, given)

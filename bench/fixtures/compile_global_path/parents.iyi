@@ -1,0 +1,16 @@
+import app/base::{Base}
+
+# The program's own ancestors answer a global path before the imports do: `include Holder` at the top level makes
+# `Holder::Inner` the program's `::Inner`.
+module Holder
+  class Inner
+    def v : Int32
+      4
+    end
+  end
+end
+
+include Holder
+
+puts ::Inner.new.v
+puts ::Base

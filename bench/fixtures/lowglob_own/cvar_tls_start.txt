@@ -1,0 +1,11 @@
+  @__iyi_main: differs at line 5
+    oracle:   call iyicc void () @"~Early::value:init"()
+    port:     call void (ptr, ptr) @__iyi_once(ptr @"Early::value:init", ptr @"~Early::value:init")
+  @__iyi_once: identical (53 lines)
+  @main: identical (5 lines)
+  @~Early::value:init: identical (4 lines)
+  @*Early::value:Int32: differs at line 2
+    oracle: alloca:
+    port:   entry:
+  @*Early::value: MISSING from the port
+  @~Early::value:read: EXTRA in the port

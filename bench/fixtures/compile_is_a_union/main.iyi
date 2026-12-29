@@ -1,0 +1,72 @@
+# `x.is_a?(B | C)` asks for B or C, not for the class both come from.
+abstract class Shape
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+end
+
+class Square < Shape
+end
+
+class Circle < Shape
+end
+
+class Line < Shape
+end
+
+class Tilted < Square
+end
+
+def asked(x : Shape) : String
+  if x.is_a?(Square | Circle)
+    "closed #{typeof(x)}"
+  else
+    "open #{typeof(x)}"
+  end
+end
+
+def mixed(x : Shape | Int32 | Nil) : String
+  return "closed" if x.is_a?(Square | Circle)
+  return "number" if x.is_a?(Int32)
+  x ? "open #{x.n}" : "nothing"
+end
+
+def written(x : Shape) : Bool
+  x.is_a?(Union(Circle, Line))
+end
+
+def maybe(x : Shape?) : Bool
+  x.is_a?(Circle?)
+end
+
+def held(list : Array(Shape)) : Int32
+  list.count { |x| x.is_a?(Square | Line) }
+end
+
+shapes = [Square.new(1), Circle.new(2), Line.new(3), Tilted.new(4)]
+shapes.each { |x| puts asked(x), mixed(x), written(x), maybe(x) }
+puts mixed(7), mixed(nil), maybe(nil)
+puts held(shapes)
+puts shapes.map { |x| x.is_a?(Square | Circle) ? x.n : 0 }.sum
+puts Line.new(5).as(Shape).is_a?(Square | Circle)
+puts shapes.reject { |x| !x.is_a?(Tilted | Line) }.size
+
+# A type no variable is held as, asked of a value that is never of it: the answer is nil, not that type or nil.
+never = Square.new(6).as(Shape).as?(Int)
+puts typeof(never), never
+
+# A module two of the classes include.
+module Round
+end
+
+class Ball < Shape
+  include Round
+end
+
+class Ring < Shape
+  include Round
+end
+
+puts Line.new(7).as(Shape).as?(Round).nil?
+puts shapes.map { |x| x.as?(Square | Round) }.map { |x| x.nil? }.join(" ")

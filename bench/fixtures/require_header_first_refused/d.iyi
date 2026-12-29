@@ -1,4 +1,4 @@
-class D
+pub class D
   def self.v : Int32
     7
   end

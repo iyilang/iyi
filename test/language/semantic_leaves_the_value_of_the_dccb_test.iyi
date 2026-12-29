@@ -1,0 +1,30 @@
+module test/language/semantic_leaves_the_value_of_the_dccb_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+def __iyi_defer_push(cleanup : -> Nil) : Nil
+end
+
+def __iyi_defer_pop_run : Nil
+end
+
+module App
+  module Res
+    def self.close : Char
+      'x'
+    end
+
+    def self.go : Int32
+      defer close
+      1
+    end
+  end
+end
+
+test "leaves the value of the scope alone" do
+  assert_eq "Int32", static_type(begin
+    App::Res.go
+  end)
+end

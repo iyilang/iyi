@@ -1,0 +1,5 @@
+module util
+
+pub def who : String
+  "libc's util"
+end

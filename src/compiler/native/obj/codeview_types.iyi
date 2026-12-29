@@ -1,0 +1,349 @@
+module compiler/native/obj/codeview_types
+
+# The types of a `--debug` program (compiler/ir/debug) as CodeView's type records, which the program database keeps in its
+# type stream and an object for Microsoft's linker in its `.debug$T`.
+#
+# A record is named by its number, 4096 for the first, and names only records before it. So a struct or union is first a
+# forward reference, a name with no fields, which everything that has or points to one names; the description with the fields
+# comes after all it names, and a debugger finds it by the name. Two types of one name would be one to it, so the enum
+# and the union inside a union, which have no name of their own, are named after it.
+
+import compiler/ir/debug::{DebugEncoding, DebugInfo, DebugKind, DebugType}
+import compiler/native/emit::{SectionWriter}
+
+# The longest name a record holds, in characters: a record's length has 16 bits.
+LONGEST_NAME = 2000
+# The most bytes of a list of fields before it goes on in another record.
+LONGEST_LIST = 60000_i64
+
+pub def codeview_name(w : SectionWriter, text : String) : Nil
+  kept = text.size > LONGEST_NAME ? text[0, LONGEST_NAME] : text
+  kept.bytesize.times { |k| w.put_le(kept.byte_at(k).to_i64, 1) }
+  w.put_le(0_i64, 1)
+end
+
+# Sets the 16 bits at *at*.
+pub def codeview_length(w : SectionWriter, at : Int64, value : Int64) : Nil
+  w.bytes[at.to_i32] = (value & 255_i64).to_u8
+  w.bytes[at.to_i32 + 1] = ((value >> 8) & 255_i64).to_u8
+end
+
+# A number of whatever width it needs.
+def codeview_number(w : SectionWriter, value : Int64) : Nil
+  if value >= 0_i64 && value < 0x8000_i64
+    w.put_le(value, 2)
+  elsif value >= -0x80000000_i64 && value < 0x80000000_i64
+    w.put_le(0x8003_i64, 2) # LF_LONG
+    w.put_le(value, 4)
+  else
+    w.put_le(0x8009_i64, 2) # LF_QUADWORD
+    w.put_le(value, 8)
+  end
+end
+
+# Up to a multiple of four with the bytes that say how many are left (LF_PAD3, 2, 1).
+def codeview_pad(w : SectionWriter) : Nil
+  while (left = w.offset % 4_i64) != 0_i64
+    w.put_le(0xf0_i64 + 4_i64 - left, 1)
+  end
+end
+
+# What the two unnamed parts of a union are called behind the union's own name.
+HELD_KIND  = "::type_id"
+HELD_VALUE = "::union"
+
+# Records in the order of their numbers.
+pub class CodeViewRecords
+  getter written : SectionWriter = SectionWriter.new
+  # Where each record begins.
+  getter starts : Array(Int64) = [] of Int64
+  # The name a debugger finds a record by, "" for one it does not look for.
+  getter names : Array(String) = [] of String
+
+  def initialize
+  end
+
+  # Adds a record of *kind* and returns its number.
+  def add(kind : Int64, name : String, & : SectionWriter -> Nil) : Int64
+    start = @written.offset
+    @starts << start
+    @names << name
+    @written.put_le(0_i64, 2)
+    @written.put_le(kind, 2)
+    yield @written
+    codeview_pad(@written)
+    codeview_length(@written, start, @written.offset - start - 2_i64)
+    CodeViewTypes::FIRST + @starts.size.to_i64 - 1_i64
+  end
+end
+
+pub class CodeViewTypes
+  FIRST = 4096_i64
+  VOID  =    3_i64
+
+  # A struct or union whose fields are told, by its number: what a debugger is to know of by name.
+  getter named : Array({Int64, String}) = [] of {Int64, String}
+  getter records : CodeViewRecords = CodeViewRecords.new
+  # The inlined functions', in a database; an object has them among its types.
+  getter ids : CodeViewRecords?
+  @numbers : Array(Int64)
+  # The names that are not the type's own.
+  @renamed = Hash(Int32, String).new
+  @waiting = [] of Int32
+  @defs = Hash(String, {Int32, Int32}).new # where the first inlined function of a name and type begins
+  @known = Hash(String, Int64).new
+
+  def initialize(@debug : DebugInfo, linked : Bool)
+    @ids = linked ? CodeViewRecords.new : nil
+    @numbers = Array(Int64).new(@debug.types.size, 0_i64)
+    @debug.types.each do |made|
+      made.members.each do |member|
+        next if member.type < 0
+        held = @debug.types[member.type]
+        if held.kind == DebugKind::Union && held.name.empty?
+          @renamed[member.type] = made.name + HELD_VALUE
+        elsif held.kind == DebugKind::Enum && held.name == "type_id"
+          @renamed[member.type] = made.name + HELD_KIND
+        end
+      end
+    end
+    tell_apart
+    @debug.types.size.times { |k| number(k) }
+    while k = @waiting.pop?
+      describe(k)
+    end
+  end
+
+  # A name a debugger finds a description by is one type's alone, and whole.
+  private def tell_apart : Nil
+    taken = Hash(String, Bool).new
+    @debug.types.each_with_index do |made, k|
+      next unless made.kind == DebugKind::Struct || made.kind == DebugKind::Union || made.kind == DebugKind::Enum || made.kind == DebugKind::Undefined
+      name = name_of(k)
+      if name.size > LONGEST_NAME || taken.has_key?(name)
+        name = "#{name.size > LONGEST_NAME ? name[0, LONGEST_NAME - 20] : name} ##{k}"
+        @renamed[k] = name
+      end
+      taken[name] = true
+    end
+    nil
+  end
+
+  # The number of the type of values *k* describes.
+  def number(k : Int32) : Int64
+    return VOID if k < 0
+    known = @numbers[k]
+    return known if known != 0_i64
+    made = @debug.types[k]
+    found = case made.kind
+            when DebugKind::Base
+              simple(made)
+            when DebugKind::Pointer
+              pointer(number(made.target))
+            when DebugKind::Array
+              element = number(made.target)
+              record(0x1503_i64) do |w| # LF_ARRAY
+                w.put_le(element, 4)
+                w.put_le(0x23_i64, 4) # indexed by 64 bits
+                # As many as there are is one, as C wrote it before it had a way to: a debugger leaves out a member of no size.
+                codeview_number(w, made.count < 0_i64 ? 1_i64 : made.size)
+                w.put_le(0_i64, 1)
+              end
+            when DebugKind::Enum
+              describe_enum(k, made)
+            when DebugKind::Function
+              function(made.target, made.members.map { |member| member.type })
+            else
+              @waiting << k unless made.kind == DebugKind::Undefined
+              shape(made, name_of(k), 0_i64, 0_i64, true)
+            end
+    @numbers[k] = found
+    found
+  end
+
+  # Whether a debugger takes an argument of this type for the address of one: Microsoft's convention passes only a value of 1, 2,
+  # 4 or 8 bytes itself, and Microsoft's debugger reads the address where it is told that an argument is.
+  def passed_by_address?(k : Int32) : Bool
+    return false if k < 0
+    made = @debug.types[k]
+    case made.kind
+    when DebugKind::Struct, DebugKind::Union, DebugKind::Array
+      made.size > 8_i64 || made.size & (made.size - 1_i64) != 0_i64
+    else
+      false
+    end
+  end
+
+  # The number of a function that is inlined somewhere, of the def at *place*, a file and a line. A database has these in a
+  # stream of their own, and an object among its types. A second def of the same name and type is told apart by *spelled*, its
+  # place in words: it has lines of its own.
+  def inlined(name : String, type : Int64, place : {Int32, Int32}, spelled : String) : Int64
+    key = "i#{type} #{name}"
+    first = @defs[key]?
+    @defs[key] = place if first.nil?
+    if first.nil? || first == place
+      return once(key) { inlined(name, type, 0_i64) }
+    end
+    around = once("s#{spelled}") do
+      (@ids || @records).add(0x1605_i64, "") do |w| # LF_STRING_ID
+        w.put_le(0_i64, 4)
+        codeview_name(w, spelled)
+      end
+    end
+    once("#{key} #{spelled}") { inlined(name, type, around) }
+  end
+
+  private def inlined(name : String, type : Int64, around : Int64) : Int64
+    (@ids || @records).add(0x1601_i64, "") do |w| # LF_FUNC_ID
+      w.put_le(around, 4)
+      w.put_le(type, 4)
+      codeview_name(w, name)
+    end
+  end
+
+  # A function that gives the type *result*, -1 for nothing, and takes *takes*.
+  def function(result : Int32, takes : Array(Int32)) : Int64
+    given = number(result)
+    taken = takes.map { |k| number(k) }
+    list = once("a#{taken.join(" ")}") do
+      record(0x1201_i64) do |w| # LF_ARGLIST
+        w.put_le(taken.size.to_i64, 4)
+        taken.each { |type| w.put_le(type, 4) }
+      end
+    end
+    once("f#{given} #{list}") do
+      record(0x1008_i64) do |w| # LF_PROCEDURE
+        w.put_le(given, 4)
+        w.put_le(0_i64, 2)
+        w.put_le(taken.size.to_i64, 2)
+        w.put_le(list, 4)
+      end
+    end
+  end
+
+  private def once(key : String, & : -> Int64) : Int64
+    if known = @known[key]?
+      return known
+    end
+    made = yield
+    @known[key] = made
+    made
+  end
+
+  private def record(kind : Int64, name : String = "", & : SectionWriter -> Nil) : Int64
+    @records.add(kind, name) { |w| yield w }
+  end
+
+  private def name_of(k : Int32) : String
+    @renamed[k]? || @debug.types[k].name
+  end
+
+  # The types every debugger knows by a number of their own.
+  private def simple(made : DebugType) : Int64
+    case made.encoding
+    when DebugEncoding::BOOLEAN
+      0x30_i64
+    when DebugEncoding::FLOAT
+      made.size == 4_i64 ? 0x40_i64 : 0x41_i64
+    when DebugEncoding::UTF
+      0x7b_i64 # a character of 32 bits
+    when DebugEncoding::SIGNED
+      case made.size
+      when 1_i64 then 0x68_i64
+      when 2_i64 then 0x72_i64
+      when 4_i64 then 0x74_i64
+      when 8_i64 then 0x76_i64
+      else            0x78_i64
+      end
+    else
+      return 0x70_i64 if made.name == "char" # of a String's text
+      case made.size
+      when 1_i64 then 0x69_i64
+      when 2_i64 then 0x73_i64
+      when 4_i64 then 0x75_i64
+      when 8_i64 then 0x77_i64
+      else            0x79_i64
+      end
+    end
+  end
+
+  private def pointer(to : Int64) : Int64
+    return to | 0x600_i64 if to < 0x100_i64 # to a type known by its number, of 64 bits
+    once("p#{to}") do
+      record(0x1002_i64) do |w| # LF_POINTER
+        w.put_le(to, 4)
+        w.put_le(0x1000c_i64, 4) # of 64 bits
+      end
+    end
+  end
+
+  # The record of a struct or a union, without its fields where *forward*.
+  private def shape(made : DebugType, name : String, count : Int64, fields : Int64, forward : Bool) : Int64
+    whole = made.kind == DebugKind::Union
+    record(whole ? 0x1506_i64 : 0x1505_i64, forward ? "" : name) do |w| # LF_UNION, LF_STRUCTURE
+      w.put_le(count, 2)
+      w.put_le(forward ? 0x80_i64 : 0_i64, 2)
+      w.put_le(fields, 4)
+      w.put_le(0_i64, 8) unless whole # what it descends from, its table of methods
+      codeview_number(w, forward ? 0_i64 : made.size)
+      codeview_name(w, name)
+    end
+  end
+
+  private def describe(k : Int32) : Nil
+    made = @debug.types[k]
+    types = made.members.map { |member| number(member.type) }
+    fields = list(made.members.size) do |w, at|
+      w.put_le(0x150d_i64, 2) # LF_MEMBER
+      w.put_le(3_i64, 2)      # public
+      w.put_le(types[at], 4)
+      codeview_number(w, made.members[at].value)
+      codeview_name(w, made.members[at].name)
+    end
+    @named << {shape(made, name_of(k), made.members.size.to_i64 & 0xffff_i64, fields, false), name_of(k)}
+    nil
+  end
+
+  private def describe_enum(k : Int32, made : DebugType) : Int64
+    under = number(made.target)
+    fields = list(made.members.size) do |w, at|
+      w.put_le(0x1502_i64, 2) # LF_ENUMERATE
+      w.put_le(3_i64, 2)
+      codeview_number(w, made.members[at].value)
+      codeview_name(w, made.members[at].name)
+    end
+    found = record(0x1507_i64, name_of(k)) do |w| # LF_ENUM
+      w.put_le(made.members.size.to_i64 & 0xffff_i64, 2)
+      w.put_le(0_i64, 2)
+      w.put_le(under, 4)
+      w.put_le(fields, 4)
+      codeview_name(w, name_of(k))
+    end
+    @named << {found, name_of(k)}
+    found
+  end
+
+  # A list of *count* fields, each written by the block. One too long for a record goes on in another, which has to come before
+  # the record that names it: the parts are written last first.
+  private def list(count : Int32, & : SectionWriter, Int32 -> Nil) : Int64
+    parts = [SectionWriter.new]
+    count.times do |at|
+      parts << SectionWriter.new if parts[parts.size - 1].offset > LONGEST_LIST
+      part = parts[parts.size - 1]
+      yield part, at
+      codeview_pad(part)
+    end
+    following = 0_i64
+    while part = parts.pop?
+      following = record(0x1203_i64) do |w| # LF_FIELDLIST
+        w.append(part.bytes, part.relocs)
+        if following != 0_i64
+          w.put_le(0x1404_i64, 2) # LF_INDEX
+          w.put_le(0_i64, 2)
+          w.put_le(following, 4)
+        end
+      end
+    end
+    following
+  end
+end

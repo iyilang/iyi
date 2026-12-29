@@ -1,0 +1,21 @@
+module test/language/semantic_binds_a_splat_parameter_written_bhhc_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+trait Sized
+  abstract def count : Int32
+end
+
+impl Sized for Tuple(*X) forall X
+  def count : Int32
+    1
+  end
+end
+
+test "binds a splat parameter written with its splat" do
+  assert_eq "Int32", static_type(begin
+    {1, 2}.count
+  end)
+end

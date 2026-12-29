@@ -1,0 +1,31 @@
+# A def a type's body writes again with the same signature takes the earlier one's place in its table (hosted
+# Type#add_def), and a top-level site reads the table as it stood where the site is: the first `a` with its own body, and
+# no `c`. The port's table holds the later def alone, so the site reads the one it replaced (Def#previous) in its place.
+class K
+  def a : Int32
+    1
+  end
+
+  def b : Int32
+    10
+  end
+end
+
+puts({{ K.methods.map(&.name.stringify).stringify }})
+puts({{ K.methods.map { |d| d.body.stringify }.stringify }})
+puts({{ K.has_method?("a") }})
+puts({{ K.has_method?("c") }})
+
+class K
+  def a : Int32
+    2
+  end
+
+  def c : Int32
+    3
+  end
+end
+
+puts K.new.a
+puts({{ K.methods.map(&.name.stringify).stringify }})
+puts({{ K.has_method?("c") }})

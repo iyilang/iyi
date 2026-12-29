@@ -1,0 +1,789 @@
+module x86_fold
+import std/int
+
+import std/float
+import std/static_array
+
+# The program the amd64 selector's folds are held to: compares fused into their branch (every width, constants on
+# both sides, NaN), checked arithmetic whose overflow flag is the branch, constant division and multiplication, and
+# indexed addressing. Every result is printed; the hosted compiler's run is the reference.
+
+def cmp_s8(a : Int8, b : Int8) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if 5_i8 < a
+  r += 128 if a >= 6_i8
+  r += 256 if a == 0_i8
+  r += 512 if 1_i8 >= b
+  r += 1024 if a != 7_i8
+  r += 2048 if a < b && b < 127_i8
+  r += 4096 if a > b || b == (-128_i8)
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a >= 2_i8 ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def cmp_u8(a : UInt8, b : UInt8) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if 5_u8 < a
+  r += 128 if a >= 6_u8
+  r += 256 if a == 0_u8
+  r += 512 if 1_u8 >= b
+  r += 1024 if a != 7_u8
+  r += 2048 if a < b && b < 255_u8
+  r += 4096 if a > b || b == 0_u8
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a >= 2_u8 ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def cmp_s16(a : Int16, b : Int16) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if 5_i16 < a
+  r += 128 if a >= 6_i16
+  r += 256 if a == 0_i16
+  r += 512 if 1_i16 >= b
+  r += 1024 if a != 7_i16
+  r += 2048 if a < b && b < 32767_i16
+  r += 4096 if a > b || b == (-32768_i16)
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a >= 2_i16 ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def cmp_u16(a : UInt16, b : UInt16) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if 5_u16 < a
+  r += 128 if a >= 6_u16
+  r += 256 if a == 0_u16
+  r += 512 if 1_u16 >= b
+  r += 1024 if a != 7_u16
+  r += 2048 if a < b && b < 65535_u16
+  r += 4096 if a > b || b == 0_u16
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a >= 2_u16 ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def cmp_s32(a : Int32, b : Int32) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if 5_i32 < a
+  r += 128 if a >= 6_i32
+  r += 256 if a == 0_i32
+  r += 512 if 1_i32 >= b
+  r += 1024 if a != 7_i32
+  r += 2048 if a < b && b < 2147483647_i32
+  r += 4096 if a > b || b == (-2147483648_i32)
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a >= 2_i32 ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def cmp_u32(a : UInt32, b : UInt32) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if 5_u32 < a
+  r += 128 if a >= 6_u32
+  r += 256 if a == 0_u32
+  r += 512 if 1_u32 >= b
+  r += 1024 if a != 7_u32
+  r += 2048 if a < b && b < 4294967295_u32
+  r += 4096 if a > b || b == 0_u32
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a >= 2_u32 ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def cmp_s64(a : Int64, b : Int64) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if 5_i64 < a
+  r += 128 if a >= 6_i64
+  r += 256 if a == 0_i64
+  r += 512 if 1_i64 >= b
+  r += 1024 if a != 7_i64
+  r += 2048 if a < b && b < 9223372036854775807_i64
+  r += 4096 if a > b || b == (-9223372036854775808_i64)
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a >= 2_i64 ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def cmp_u64(a : UInt64, b : UInt64) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if 5_u64 < a
+  r += 128 if a >= 6_u64
+  r += 256 if a == 0_u64
+  r += 512 if 1_u64 >= b
+  r += 1024 if a != 7_u64
+  r += 2048 if a < b && b < 18446744073709551615_u64
+  r += 4096 if a > b || b == 0_u64
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a >= 2_u64 ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def fcmp_f64(a : Float64, b : Float64) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if !(a < b)
+  r += 128 if !(a >= b)
+  r += 256 if a < b || a > b
+  r += 512 if a == a
+  r += 1024 if a != a
+  r += 2048 if a < 1.5_f64
+  r += 4096 if 1.5_f64 <= b
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a == b ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def fcmp_f32(a : Float32, b : Float32) : Int64
+  r = 0_i64
+  r += 1 if a < b
+  r += 2 if a <= b
+  r += 4 if a == b
+  r += 8 if a != b
+  r += 16 if a > b
+  r += 32 if a >= b
+  r += 64 if !(a < b)
+  r += 128 if !(a >= b)
+  r += 256 if a < b || a > b
+  r += 512 if a == a
+  r += 1024 if a != a
+  r += 2048 if a < 1.5_f32
+  r += 4096 if 1.5_f32 <= b
+  c = a < b ? 100_i64 : 200_i64
+  r += c
+  d = a == b ? 7_i64 : 9_i64
+  r += d
+  r
+end
+
+def div_s8(a : Int8) : Int64
+  r = 0_i64
+  r = r &* 31_i64 &+ (a // 1_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 2_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 2_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 3_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 3_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 4_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 4_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 5_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 5_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 6_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 6_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 7_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 7_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 8_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 8_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 10_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 10_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 16_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 16_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 25_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 25_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 64_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 64_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 100_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 100_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-2_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-2_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-3_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-3_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-7_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-7_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-8_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-8_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-10_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-10_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-16_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-16_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 3_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 5_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 9_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 10_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* (-1_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* (-3_i8)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 7_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 8_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 15_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 24_i8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 100_i8).unsafe_to_i64
+  r
+end
+
+def div_u8(a : UInt8) : Int64
+  r = 0_i64
+  r = r &* 31_i64 &+ (a // 1_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 2_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 2_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 3_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 3_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 4_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 4_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 5_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 5_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 6_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 6_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 7_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 7_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 8_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 8_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 10_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 10_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 16_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 16_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 25_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 25_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 64_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 64_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 100_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 100_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 3_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 5_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 9_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 10_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 7_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 8_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 15_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 24_u8).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 100_u8).unsafe_to_i64
+  r
+end
+
+def div_s16(a : Int16) : Int64
+  r = 0_i64
+  r = r &* 31_i64 &+ (a // 1_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 2_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 2_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 3_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 3_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 4_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 4_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 5_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 5_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 6_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 6_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 7_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 7_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 8_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 8_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 10_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 10_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 16_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 16_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 25_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 25_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 64_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 64_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 100_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 100_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 1000_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1000_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 641_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 641_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-2_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-2_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-3_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-3_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-7_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-7_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-8_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-8_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-10_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-10_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-16_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-16_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 3_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 5_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 9_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 10_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* (-1_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* (-3_i16)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 7_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 8_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 15_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 24_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 100_i16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 641_i16).unsafe_to_i64
+  r
+end
+
+def div_u16(a : UInt16) : Int64
+  r = 0_i64
+  r = r &* 31_i64 &+ (a // 1_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 2_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 2_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 3_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 3_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 4_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 4_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 5_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 5_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 6_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 6_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 7_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 7_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 8_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 8_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 10_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 10_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 16_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 16_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 25_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 25_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 64_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 64_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 100_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 100_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 1000_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1000_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 641_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 641_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 3_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 5_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 9_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 10_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 7_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 8_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 15_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 24_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 100_u16).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 641_u16).unsafe_to_i64
+  r
+end
+
+def div_s32(a : Int32) : Int64
+  r = 0_i64
+  r = r &* 31_i64 &+ (a // 1_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 2_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 2_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 3_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 3_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 4_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 4_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 5_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 5_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 6_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 6_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 7_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 7_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 8_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 8_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 10_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 10_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 16_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 16_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 25_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 25_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 64_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 64_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 100_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 100_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 1000_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1000_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 641_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 641_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-2_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-2_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-3_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-3_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-7_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-7_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-8_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-8_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-10_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-10_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-16_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-16_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 3_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 5_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 9_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 10_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* (-1_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* (-3_i32)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 7_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 8_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 15_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 24_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 100_i32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 641_i32).unsafe_to_i64
+  r
+end
+
+def div_u32(a : UInt32) : Int64
+  r = 0_i64
+  r = r &* 31_i64 &+ (a // 1_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 2_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 2_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 3_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 3_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 4_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 4_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 5_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 5_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 6_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 6_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 7_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 7_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 8_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 8_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 10_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 10_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 16_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 16_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 25_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 25_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 64_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 64_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 100_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 100_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 1000_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1000_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 641_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 641_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 3_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 5_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 9_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 10_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 7_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 8_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 15_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 24_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 100_u32).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 641_u32).unsafe_to_i64
+  r
+end
+
+def div_s64(a : Int64) : Int64
+  r = 0_i64
+  r = r &* 31_i64 &+ (a // 1_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 2_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 2_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 3_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 3_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 4_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 4_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 5_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 5_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 6_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 6_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 7_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 7_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 8_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 8_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 10_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 10_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 16_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 16_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 25_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 25_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 64_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 64_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 100_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 100_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 1000_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1000_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 641_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 641_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-2_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-2_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-3_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-3_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-7_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-7_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-8_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-8_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-10_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-10_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // (-16_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % (-16_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 3_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 5_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 9_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 10_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* (-1_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* (-3_i64)).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 7_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 8_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 15_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 24_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 100_i64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 641_i64).unsafe_to_i64
+  r
+end
+
+def div_u64(a : UInt64) : Int64
+  r = 0_i64
+  r = r &* 31_i64 &+ (a // 1_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 2_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 2_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 3_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 3_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 4_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 4_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 5_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 5_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 6_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 6_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 7_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 7_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 8_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 8_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 10_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 10_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 16_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 16_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 25_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 25_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 64_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 64_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 100_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 100_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 1000_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 1000_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a // 641_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a % 641_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 3_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 5_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 9_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 10_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 7_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 8_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 15_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 24_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 100_u64).unsafe_to_i64
+  r = r &* 31_i64 &+ (a &* 641_u64).unsafe_to_i64
+  r
+end
+
+# Frame-slot base with a variable index, 1, 2, 4 and 8 byte elements, written and read back.
+def frame_slots(seed : Int32) : Int64
+  a = StaticArray(Int8, 16).new
+  b = StaticArray(Int16, 16).new
+  c = StaticArray(Int32, 16).new
+  d = StaticArray(Int64, 16).new
+  i = 0
+  while i < 16
+    a[i] = (i * 7 + seed).unsafe_to_i8
+    b[i] = (i * 300 + seed).unsafe_to_i16
+    c[i] = i * 70000 + seed
+    d[i] = i.to_i64 * 5000000000_i64 + seed.to_i64
+    i += 1
+  end
+  r = 0_i64
+  j = 15
+  while j >= 0
+    r = r &* 31_i64 &+ a[j].to_i64 &+ b[j].to_i64 &+ c[j].to_i64 &+ d[j]
+    j -= 1
+  end
+  r
+end
+
+# A checked operation whose result is masked before the overflow flag is read, in range at the extremes.
+def masked(a : Int32, b : Int32) : Int64
+  s = a + b
+  t = a - b
+  m = a * 3
+  ((s & 255) + (t & 255) + (m & 255)).to_i64
+end
+
+# A sum that wraps is negative in a signed compare only through its sign flag, not its overflow flag.
+def wrapped_sign(a : Int32, b : Int32) : Int64
+  w = a &+ b
+  r = 0_i64
+  r += 1 if w < 0
+  r += 2 if w >= 0
+  r += 4 if w > 0
+  r += 8 if w <= 0
+  r += 16 if (a & b) == 0
+  r += 32 if (a & b) != 0
+  r += 64 if (a | b) < 0
+  r += 128 if (a ^ b) >= 0
+  r
+end
+
+# The same on 64 bits, where the sum is not extended again before it is compared with zero.
+def wrapped_sign64(a : Int64, b : Int64) : Int64
+  w = a &+ b
+  r = 0_i64
+  r += 4 if w > 0
+  r += 1 if w < 0
+  r += 2 if w >= 0
+  r += 8 if w <= 0
+  d = a &- b
+  r += 32 if d > 0
+  r += 16 if d < 0
+  r += 1024 if d <= 0
+  r += 2048 if d >= 0
+  r += 64 if (a & b) == 0
+  r += 128 if (a & b) < 0
+  r += 256 if (a | b) >= 0
+  r += 512 if (a ^ b) != 0
+  r
+end
+
+def show(s : String, v : Int64) : Nil
+  puts "#{s} #{v}"
+end
+
+s8_values = [(-128_i8), (-127_i8), (-126_i8), (-1_i8), 0_i8, 1_i8, 2_i8, 5_i8, 6_i8, 7_i8, 63_i8, 125_i8, 126_i8, 127_i8] of Int8
+s8_values.each do |a|
+  show "div_s8 " + a.to_s, div_s8(a)
+  s8_values.each do |b|
+    show "cmp_s8 " + a.to_s + " " + b.to_s, cmp_s8(a, b)
+  end
+end
+u8_values = [0_u8, 1_u8, 2_u8, 3_u8, 5_u8, 6_u8, 7_u8, 127_u8, 253_u8, 254_u8, 255_u8] of UInt8
+u8_values.each do |a|
+  show "div_u8 " + a.to_s, div_u8(a)
+  u8_values.each do |b|
+    show "cmp_u8 " + a.to_s + " " + b.to_s, cmp_u8(a, b)
+  end
+end
+s16_values = [(-32768_i16), (-32767_i16), (-32766_i16), (-1_i16), 0_i16, 1_i16, 2_i16, 5_i16, 6_i16, 7_i16, 16383_i16, 32765_i16, 32766_i16, 32767_i16] of Int16
+s16_values.each do |a|
+  show "div_s16 " + a.to_s, div_s16(a)
+  s16_values.each do |b|
+    show "cmp_s16 " + a.to_s + " " + b.to_s, cmp_s16(a, b)
+  end
+end
+u16_values = [0_u16, 1_u16, 2_u16, 3_u16, 5_u16, 6_u16, 7_u16, 32767_u16, 65533_u16, 65534_u16, 65535_u16] of UInt16
+u16_values.each do |a|
+  show "div_u16 " + a.to_s, div_u16(a)
+  u16_values.each do |b|
+    show "cmp_u16 " + a.to_s + " " + b.to_s, cmp_u16(a, b)
+  end
+end
+s32_values = [(-2147483648_i32), (-2147483647_i32), (-2147483646_i32), (-1_i32), 0_i32, 1_i32, 2_i32, 5_i32, 6_i32, 7_i32, 1073741823_i32, 2147483645_i32, 2147483646_i32, 2147483647_i32] of Int32
+s32_values.each do |a|
+  show "div_s32 " + a.to_s, div_s32(a)
+  s32_values.each do |b|
+    show "cmp_s32 " + a.to_s + " " + b.to_s, cmp_s32(a, b)
+  end
+end
+u32_values = [0_u32, 1_u32, 2_u32, 3_u32, 5_u32, 6_u32, 7_u32, 2147483647_u32, 4294967293_u32, 4294967294_u32, 4294967295_u32] of UInt32
+u32_values.each do |a|
+  show "div_u32 " + a.to_s, div_u32(a)
+  u32_values.each do |b|
+    show "cmp_u32 " + a.to_s + " " + b.to_s, cmp_u32(a, b)
+  end
+end
+s64_values = [(-9223372036854775808_i64), (-9223372036854775807_i64), (-9223372036854775806_i64), (-1_i64), 0_i64, 1_i64, 2_i64, 5_i64, 6_i64, 7_i64, 4611686018427387903_i64, 9223372036854775805_i64, 9223372036854775806_i64, 9223372036854775807_i64] of Int64
+s64_values.each do |a|
+  show "div_s64 " + a.to_s, div_s64(a)
+  s64_values.each do |b|
+    show "cmp_s64 " + a.to_s + " " + b.to_s, cmp_s64(a, b)
+  end
+end
+u64_values = [0_u64, 1_u64, 2_u64, 3_u64, 5_u64, 6_u64, 7_u64, 9223372036854775807_u64, 18446744073709551613_u64, 18446744073709551614_u64, 18446744073709551615_u64] of UInt64
+u64_values.each do |a|
+  show "div_u64 " + a.to_s, div_u64(a)
+  u64_values.each do |b|
+    show "cmp_u64 " + a.to_s + " " + b.to_s, cmp_u64(a, b)
+  end
+end
+f64_values = [Float64::NAN, -1.0_f64, -0.0_f64, 0.0_f64, 1.5_f64, 2.0_f64, Float64::INFINITY, -Float64::INFINITY] of Float64
+f64_values.each do |a|
+  f64_values.each do |b|
+    show "fcmp_f64 " + a.to_s + " " + b.to_s, fcmp_f64(a, b)
+    show "fcmp_f32 " + a.to_s + " " + b.to_s, fcmp_f32(a.to_f32, b.to_f32)
+  end
+end
+[0, 1, 5, 255, -1, 1000, -1000, 2000000].each do |seed|
+  show "frame_slots " + seed.to_s, frame_slots(seed)
+end
+i32_edge = [0, 1, 2, 3, (-1), (-2), 5, 255, 256, 1073741823, 1073741824, 2147483647, (-2147483648), (-2147483647)] of Int32
+i32_edge.each do |a|
+  i32_edge.each do |b|
+    show "wrapped_sign " + a.to_s + " " + b.to_s, wrapped_sign(a, b)
+  end
+end
+[0, 1, 2, 5, 100, -1, -5, -100, 715827882, -715827882, 1000000, -1000000].each do |a|
+  [0, 1, 7, -1, -7, 1000, -1000].each do |b|
+    show "masked " + a.to_s + " " + b.to_s, masked(a, b)
+  end
+end
+i64_edge = [0_i64, 1_i64, 2_i64, (-1_i64), (-2_i64), 5_i64, 4611686018427387904_i64, 9223372036854775807_i64, (-9223372036854775808_i64), (-9223372036854775807_i64), 4294967296_i64, (-4294967296_i64), 2147483648_i64] of Int64
+i64_edge.each do |a|
+  i64_edge.each do |b|
+    show "wrapped_sign64 " + a.to_s + " " + b.to_s, wrapped_sign64(a, b)
+  end
+end

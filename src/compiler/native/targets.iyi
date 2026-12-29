@@ -10,6 +10,7 @@ module compiler/native/targets
 
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
+import compiler/ir/layout::{DataLayout}
 import compiler/native/mir::{MFunction}
 import compiler/native/emit::{EncodedFunction, EncodeError}
 import compiler/native/target::{TargetDesc, isa_aarch64, isa_amd64}
@@ -41,11 +42,11 @@ pub def target_desc(mod : Module, darwin : Bool) : TargetDesc | String
 end
 
 # Selects the MIR of one function for the description's target. Returns the reason when a construct is not lowered.
-pub def select_mir(desc : TargetDesc, mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool) : MFunction | String
+pub def select_mir(desc : TargetDesc, mod : Module, fn : Function, syms : Hash(String, Int32), darwin : Bool, layout : DataLayout) : MFunction | String
   if desc.isa == isa_amd64
-    return amd64_select_function(mod, fn, syms, desc)
+    return amd64_select_function(mod, fn, syms, desc, layout)
   end
-  selected = select_function(mod, fn, syms, darwin, desc)
+  selected = select_function(mod, fn, syms, darwin, desc, layout)
   if selected.is_a?(IselError)
     return selected.as(IselError).message
   end

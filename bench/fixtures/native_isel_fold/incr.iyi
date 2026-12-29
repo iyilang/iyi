@@ -1,0 +1,9 @@
+module incr
+
+# The hosted twin of incr.ir: a counter incremented in place, and one read after its sum is stored.
+counts = [41]
+counts[0] = counts[0] + 1
+counts[0] = counts[0] + 1
+puts counts[0].to_i64
+counts[0] = counts[0] + -100
+puts counts[0].to_i64

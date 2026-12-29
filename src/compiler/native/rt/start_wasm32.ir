@@ -112,20 +112,35 @@ done:
   ret i32 %n
 }
 
-; One integer conversion. Reads the 8-byte slot at *apos and advances *apos by 8. kind 0 is signed decimal, 1 is
-; unsigned decimal, 2 is unsigned hexadecimal. lng 0 reads the low 32 bits of the slot, otherwise all 64.
+; One integer conversion. The arguments lie as C puts them: lng 0 takes the four bytes at *apos, otherwise the eight at
+; the next multiple of eight, and *apos moves behind them. kind 0 is signed decimal, 1 is unsigned decimal, 2 is
+; unsigned hexadecimal.
 define internal void @__printf_int(ptr %va, ptr %apos, i32 %lng, i32 %kind) {
 entry:
   %ibuf = alloca [32 x i8], align 8
-  %o = load i32, ptr %apos, align 4
+  %o0 = load i32, ptr %apos, align 4
+  %is32 = icmp eq i32 %lng, 0
+  br i1 %is32, label %short, label %long
+short:
+  %s32 = getelementptr i8, ptr %va, i32 %o0
+  %w32 = load i32, ptr %s32, align 4
+  %sw32 = sext i32 %w32 to i64
+  %os = add i32 %o0, 4
+  br label %read
+long:
+  %oup = add i32 %o0, 7
+  %o = and i32 %oup, -8
   %slot = getelementptr i8, ptr %va, i32 %o
-  %raw = load i64, ptr %slot, align 8
-  %o2 = add i32 %o, 8
+  %w64 = load i64, ptr %slot, align 8
+  %ol = add i32 %o, 8
+  br label %read
+read:
+  %raw = phi i64 [ %sw32, label %short ], [ %w64, label %long ]
+  %o2 = phi i32 [ %os, label %short ], [ %ol, label %long ]
   store i32 %o2, ptr %apos, align 4
   %t32 = trunc i64 %raw to i32
   %sx = sext i32 %t32 to i64
   %zx = zext i32 %t32 to i64
-  %is32 = icmp eq i32 %lng, 0
   %vs = select i1 %is32, i64 %sx, i64 %raw
   %vu = select i1 %is32, i64 %zx, i64 %raw
   %issg = icmp eq i32 %kind, 0
@@ -367,7 +382,7 @@ str:
   %sa = load i32, ptr %apos, align 4
   %sslot = getelementptr i8, ptr %va, i32 %sa
   %sval = load ptr, ptr %sslot, align 4
-  %sa2 = add i32 %sa, 8
+  %sa2 = add i32 %sa, 4
   store i32 %sa2, ptr %apos, align 4
   %slen = call i32 (ptr) @__printf_strlen(ptr %sval)
   call void (ptr, i32) @__printf_write(ptr %sval, i32 %slen)
@@ -382,14 +397,16 @@ chr:
   %cbyte = trunc i32 %craw to i8
   store i8 %cbyte, ptr %lit, align 1
   call void (ptr, i32) @__printf_write(ptr %lit, i32 1)
-  %ca4 = add i32 %ca3, 8
+  %ca4 = add i32 %ca3, 4
   store i32 %ca4, ptr %apos, align 4
   br label %scan
 ng:
   %isg = icmp eq i8 %cv, 103
   br i1 %isg, label %dbl, label %other
 dbl:
-  %da = load i32, ptr %apos, align 4
+  %da0 = load i32, ptr %apos, align 4
+  %daup = add i32 %da0, 7
+  %da = and i32 %daup, -8
   %dslot = getelementptr i8, ptr %va, i32 %da
   %dval = load double, ptr %dslot, align 8
   %da2 = add i32 %da, 8

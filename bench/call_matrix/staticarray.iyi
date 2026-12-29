@@ -1,0 +1,300 @@
+# Calls of the standard library: staticarray. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/static_array
+import std/indexable
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# StaticArray#[]
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }[1])
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }[2])
+
+# StaticArray#[]=
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }[1] = Item.new("a", 1))
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }[2] = "pear")
+
+# StaticArray#[]?
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }[1]?)
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }[2]?)
+
+# StaticArray#all?
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.all?)
+say(StaticArray(Int32, 3).new { |i| [3, 1, 2][i] }.all?)
+
+# StaticArray#any?
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.any?)
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.any?)
+
+# StaticArray#clone
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.clone)
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.clone)
+
+# StaticArray#count
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.count)
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.count)
+
+# StaticArray#count
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.count(item: 1))
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.count("a"))
+
+# StaticArray#dup
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.dup)
+say(StaticArray(Int32, 3).new { |i| [3, 1, 2][i] }.dup)
+
+# StaticArray#each
+noting do |notes|
+  StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.each { |x| notes << "#{x.to_s}" }
+end
+noting do |notes|
+  StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.each do |x|
+    next if x.size == 1
+    notes << "#{x}"
+  end
+end
+noting do |notes|
+  StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.each { notes << "k" }
+end
+
+# StaticArray#each_with_index
+noting do |notes|
+  StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.each_with_index(offset: 1) { |x, y| notes << "#{x.to_s}-#{y.to_s}" }
+end
+noting do |notes|
+  StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.each_with_index(2) { |x, y| notes << "#{x.name}-#{y.to_s}" }
+end
+noting do |notes|
+  StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.each_with_index { |x, _| notes << "#{x.to_s}" }
+end
+
+# StaticArray#empty?
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.empty?)
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.empty?)
+
+# StaticArray#fill
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.fill(Item.new("c", 3)))
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.fill(value: 2.5))
+
+# StaticArray#fill
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.fill("apple", 1, 1))
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.fill(value: Item.new("b", 2), start: 2, count: 2))
+
+# StaticArray#first
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.first)
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.first)
+
+# StaticArray#first?
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.first?)
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.first?)
+
+# StaticArray#includes?
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.includes?(object: 1))
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.includes?("a"))
+
+# StaticArray#index
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.index(1, offset: 1))
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.index(1, 2))
+
+# StaticArray#inspect
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.inspect)
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.inspect)
+
+# StaticArray#last
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.last)
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.last)
+
+# StaticArray#last?
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.last?)
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.last?)
+
+# StaticArray#map
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.map(&.round))
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.map { |x| [x] })
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.map { |x| {"#{x}", x.size} })
+
+# StaticArray#map_with_index
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.map_with_index(2) { |x, y| "#{x}-#{y.to_s}" })
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.map_with_index(offset: 1) { |x, y| "#{x.name}-#{y.to_s}" })
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.map_with_index { |_, y| "#{y.to_s}" })
+
+# StaticArray#none?
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.none?)
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.none?)
+
+# StaticArray#one?
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.one?)
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.one?)
+
+# StaticArray#reverse_each
+noting do |notes|
+  StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.reverse_each(&->(x : Float64) { notes << "#{x.to_s}" })
+end
+noting do |notes|
+  StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.reverse_each do |x|
+    w = x.to_s
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.reverse_each do |x|
+    break if x.to_i == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# StaticArray#reverse_in_place
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.reverse_in_place)
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.reverse_in_place)
+
+# StaticArray#rindex
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.rindex(1, offset: 1))
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.rindex(1, 2))
+
+# StaticArray#rotate_in_place
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.rotate_in_place(n: 1))
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.rotate_in_place(2))
+
+# StaticArray#size
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.size)
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.size)
+
+# StaticArray#sort
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.sort { |x| x.size })
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.sort { |x, _| x.n })
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.sort do |x, y|
+  next 0 if x.n == 1
+  x.n + y.n
+end)
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.sort)
+say(StaticArray(Int32, 3).new { |i| [3, 1, 2][i] }.sort)
+
+# StaticArray#sort_by
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.sort_by { |x| x.to_i })
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.sort_by { |a, b| a.size + b })
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.sort_by { |x| x.n })
+
+# StaticArray#sort_by_in_place
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.sort_by_in_place { |a, b| a.size + b })
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.sort_by_in_place { |x| x[1] })
+say(StaticArray(Int32, 3).new { |i| [3, 1, 2][i] }.sort_by_in_place { |x| x })
+
+# StaticArray#sort_in_place
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.sort_in_place { |x| x.to_i })
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.sort_in_place do |x, y|
+  w = x.size + y.size
+  w
+end)
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.sort_in_place(&->(x : Item, y : Item) { x.n + y.n }))
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.sort_in_place)
+
+# StaticArray#to_a
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.to_a)
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.to_a)
+
+# StaticArray#to_s
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.to_s)
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.to_s)
+
+# StaticArray#to_slice
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.to_slice)
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.to_slice)
+
+# StaticArray#unstable_sort
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.unstable_sort { |x, _| x.n })
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.unstable_sort do |x, y|
+  w = x.to_i + y.to_i
+  w
+end)
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.unstable_sort do |x, y|
+  next 0 if x.to_i == 1
+  x.to_i + y.to_i
+end)
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.unstable_sort)
+say(StaticArray(Int32, 3).new { |i| [3, 1, 2][i] }.unstable_sort)
+
+# StaticArray#unstable_sort_by
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.unstable_sort_by { |x| x.size })
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.unstable_sort_by { |a, b| a.size + b })
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.unstable_sort_by { |x| x.n })
+
+# StaticArray#unstable_sort_by_in_place
+say(StaticArray(Float64, 3).new { |i| [2.5, 1.25, -3.75][i] }.unstable_sort_by_in_place { |x| x.to_i })
+say(StaticArray({String, Int32}, 3).new { |i| [{"pear", 3}, {"fig", 1}, {"apple", 2}][i] }.unstable_sort_by_in_place { |a, b| a.size + b })
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.unstable_sort_by_in_place { |x| x.size })
+
+# StaticArray#unstable_sort_in_place
+say(StaticArray(String, 3).new { |i| ["pear", "fig", "apple"][i] }.unstable_sort_in_place(&->(x : String, y : String) { x.size + y.size }))
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.unstable_sort_in_place { |x| x.n })
+say(StaticArray(Item, 3).new { |i| [Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)][i] }.unstable_sort_in_place { |_, y| y.n })

@@ -1,0 +1,16 @@
+class Bag(T)
+  getter items : Array(T)
+
+  def initialize(@items : Array(T))
+  end
+
+  def join(other : Bag(U)) : Int32 forall U
+    items.size - other.items.size
+  end
+end
+
+def pick(n : Int32) : Bag(Int32)?
+  n > 1 ? Bag.new([n]) : nil
+end
+
+puts Bag.new([1, 2]).join(pick(2))

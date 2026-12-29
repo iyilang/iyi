@@ -1,0 +1,6 @@
+# A full trace tells a call with what it is written with, then the call that fills the defaults in, at the def.
+def scaled(value, factor = 2)
+  value.missing
+end
+
+scaled(value: 1)

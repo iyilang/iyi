@@ -1,7 +1,6 @@
 # The entry's `module` header makes everything below its leading requires the module's body. A file first required
 # there is read inside that module: hosted declares its types, methods and constants as the module's (`Mm::D`) and runs
-# its code where the require is written (M, then Z). The port declares a required file's at the top level, so it
-# refuses the program by name where it would name the class differently (bench/selfhost_compile_exercise.sh).
+# its code where the require is written (M, 7, then Z; the 7 is read through the module's path), and so does the port (bench/selfhost_compile_exercise.sh).
 module require_header_first_refused
 
 lib LibC
@@ -10,4 +9,5 @@ end
 
 LibC.putchar(77)
 require "./require_header_first_refused/d"
+LibC.putchar(48 &+ RequireHeaderFirstRefused::D.v)
 LibC.putchar(90)

@@ -1,0 +1,143 @@
+# `iyi tool macro_code_coverage`: how often each line of a program's macros ran, in the shape Codecov reads (hosted
+# macro_code_coverage.cr). A line with a condition says how many of its arms ran, `1/2`.
+
+module compiler/command/coverage_report
+
+import compiler/command/path_filter::{PathFilter}
+import compiler/macros/coverage::{CoveredNode, MacroCoverage}
+import compiler/syntax/ast::{And, ASTNode, If, MacroIf, MacroLiteral, Or, Unless}
+import std/json::{JSON}
+
+# How often a line ran, and of how many arms; no arms for a line without a condition.
+class LineHits
+  property count : Int32
+  getter arms : Int32
+
+  def initialize(@count : Int32, @arms : Int32)
+  end
+end
+
+pub class MacroCoverageReport
+  @hits : Hash(String, Hash(Int32, LineHits)) = Hash(String, Hash(Int32, LineHits)).new
+  # The arms already counted for each line with a condition.
+  @arms : Set(String) = Set(String).new
+
+  def initialize(@filter : PathFilter)
+  end
+
+  def run : Nil
+    MacroCoverage.expansions.each do |nodes|
+      next unless nodes.any? { |met| @filter.own?(met.place.filename) }
+      from = 0
+      while from < nodes.size
+        to = from
+        while to < nodes.size && nodes[to].place.line_number == nodes[from].place.line_number
+          to += 1
+        end
+        line(nodes[from, to - from])
+        from = to
+      end
+    end
+    print text
+  end
+
+  private def text : String
+    JSON.build(2) do |json|
+      json.object do
+        json.field("coverage") do
+          json.object do
+            @hits.each do |file, lines|
+              json.field(file) do
+                json.object do
+                  lines.keys.sorted.each do |number|
+                    ran = lines[number]
+                    if ran.arms > 0
+                      json.field(number.to_s, "#{ran.count}/#{ran.arms}")
+                    else
+                      json.field(number.to_s, ran.count)
+                    end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  # What the nodes an expansion met in a row on one line say of it.
+  private def line(nodes : Array(CoveredNode)) : Nil
+    first = nodes[0]
+    missed = nodes.count { |met| met.missed }
+    if condition = nodes.find { |met| arms_of(met.node) > 1 }
+      told = missed < 2 ? nodes[nodes.size - 1] : last_run(nodes)
+      arms = arms_of(condition.node)
+      count = 0
+      if @arms.add("#{first.place.filename}:#{first.place.line_number}:#{told.missed}:#{told.node.class}:#{told.node}")
+        if condition.node.is_a?(If) || condition.node.is_a?(Unless)
+          count = 1
+        elsif missed < nodes.size
+          count = missed == 0 ? arms : 1
+        end
+      end
+      add(first, count, arms)
+    elsif missed == 0
+      add(first, 1)
+    elsif first.node.is_a?(MacroIf) && nodes[nodes.size - 1].node.is_a?(MacroLiteral) && nodes[nodes.size - 1].missed
+      # The text of an arm that did not run starts on the condition's line: the condition ran, and so did what follows the arm.
+      add(first, 1)
+      if ending = nodes[nodes.size - 1].node.end_location
+        add(CoveredNode.new(first.node, ending, false), 1)
+      end
+    else
+      add(first, 0)
+    end
+  end
+
+  private def last_run(nodes : Array(CoveredNode)) : CoveredNode
+    i = nodes.size - 1
+    while i >= 0
+      return nodes[i] unless nodes[i].missed
+      i -= 1
+    end
+    nodes[nodes.size - 1]
+  end
+
+  private def add(met : CoveredNode, count : Int32, arms : Int32 = 0) : Nil
+    file = PathFilter.shown(met.place.filename)
+    lines = @hits[file]? || (@hits[file] = Hash(Int32, LineHits).new)
+    if known = lines[met.place.line_number]?
+      known.count = known.arms > 0 ? (known.count + count).clamp(1, known.arms) : known.count + count
+    elsif count >= 1 && arms > 0
+      lines[met.place.line_number] = LineHits.new(count.clamp(1, arms), arms)
+    else
+      lines[met.place.line_number] = LineHits.new(count, 0)
+    end
+  end
+
+  # How many values a condition written on one line can have; 1 for what is none.
+  private def arms_of(node : ASTNode) : Int32
+    start = node.location
+    finish = node.end_location
+    return 1 if start.nil? || finish.nil? || finish.line_number > start.line_number
+    count(node)
+  end
+
+  private def count(node : ASTNode) : Int32
+    case node
+    when Or
+      count(node.left) + count(node.right)
+    when And
+      count(node.left) + count(node.right)
+    when MacroIf
+      count(node.then) + count(node.else)
+    when If
+      count(node.then) + count(node.else)
+    when Unless
+      count(node.then) + count(node.else)
+    else
+      1
+    end
+  end
+end

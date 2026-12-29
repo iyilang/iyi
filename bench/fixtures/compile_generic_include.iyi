@@ -47,6 +47,12 @@ module Typed(T)
   def value
     @value
   end
+
+  # The parameter is read as a value: it is the type the alias written as the parent's argument names (`Count`), so a parent
+  # argument left as the alias has no metaclass to read.
+  def kind
+    T
+  end
 end
 
 module Untyped(T)
@@ -115,6 +121,10 @@ class AliasBase(T)
 
   def value
     @value
+  end
+
+  def kind
+    T
   end
 end
 
@@ -284,6 +294,8 @@ out(collide.size_a)
 out(collide.size_b)
 out(WithAlias.new(6).value)
 out(AliasKid.new(7).value)
+WithAlias.new(6).kind
+AliasKid.new(7).kind
 out(DeepK(Int64).new.size_deep)
 out(DeepK(Bool).new.size_deep)
 out(DeepConstant(Bool).new.size_deep)

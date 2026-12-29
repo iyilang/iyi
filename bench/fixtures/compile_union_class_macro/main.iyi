@@ -1,0 +1,27 @@
+# `T.class.has_method?` of a union written `T?`: the metaclass of a union is made of the generic Union's, which holds none
+# of the class's methods, so the branch for a class that answers `from_row` is not taken for it.
+class Rows
+  def self.from_row(n : Int32) : Rows
+    new
+  end
+end
+
+class Reader
+  def read(klass : T.class) : String forall T
+    {% if T < ::Tuple %}
+      "tuple"
+    {% elsif T.class.has_method?(:from_row) %}
+      "from_row"
+    {% else %}
+      "plain"
+    {% end %}
+  end
+end
+
+r = Reader.new
+puts r.read(Int32)
+puts r.read(Int32?)
+puts r.read(Rows)
+puts r.read(Rows?)
+puts r.read(Tuple(Int32, String))
+puts r.read(String | Int32)

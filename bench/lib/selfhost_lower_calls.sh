@@ -230,11 +230,11 @@ calls_fixture_comparison() {
 intrinsic_refusal_checks() {
   local driver="$1" pair name expected
   for pair in \
-    "unknown|the lib fun vzeroall binds llvm.x86.avx.vzeroall, which is not an intrinsic the IR accepts" \
+    "unknown|the lib fun vzeroall binds llvm.x86.avx.vzeroall, which is not an intrinsic this compiler knows: bind a C function that does the same" \
     "varargs|the lib fun ceil binds the LLVM intrinsic llvm.ceil.f64 with variadic arguments" \
     "argument|the lib fun ceil declares the LLVM intrinsic llvm.ceil.f64 as double (float), and the intrinsic is double (double)" \
     "result|the lib fun ceil declares the LLVM intrinsic llvm.ceil.f64 as float (double), and the intrinsic is double (double)" \
-    "aggregate|the lib fun sadd binds the LLVM intrinsic llvm.sadd.with.overflow.i32 with the aggregate result"; do
+    "aggregate|the lib fun sadd declares the LLVM intrinsic llvm.sadd.with.overflow.i32 as"; do
     name="lowcallwait_intrinsic_${pair%%|*}"
     expected="${pair#*|}"
     if "$driver" emit "$REPO_NATIVE/bench/fixtures/$name.iyi" "$WORK_NATIVE/lowcall_clib_intrinsics.oracle.ll" > "$WORK/$name.out" 2> "$WORK/$name.err"; then
@@ -274,7 +274,7 @@ lower_calls_check() {
     result=$?
     if [ "$result" -ne 0 ]; then
       if [ -n "$expected_mutant_refusal" ] &&
-         { [ -z "$expected_fixture" ] || [ "$name" = "$expected_fixture" ]; } &&
+         { [ -z "$expected_fixture" ] || case " $expected_fixture " in *" $name "*) true ;; *) false ;; esac; } &&
          summary_check "$WORK/$name.port.out" >/dev/null &&
          expected_refusal "$result" "$WORK/mut.err" "$expected_site" "$expected_mutant_refusal"; then
         if [ "$expected_site" = refuse_port ]; then

@@ -27,7 +27,7 @@
 # thread-local, and Mach's thread_switch for a spinner giving its core
 # away), errno's `__error` and the panic path (backtrace to
 # capture frames, dladdr to name each, dprintf to write it) are its symbols.
-FLOOR_BASE_DARWIN="__error _tlv_bootstrap backtrace dladdr dprintf clock_gettime_nsec_np exit kevent kqueue mmap mprotect munmap os_sync_wait_on_address os_sync_wake_by_address_all pthread_create pthread_get_stackaddr_np pthread_kill pthread_self read sigaction sigaltstack sysctlbyname thread_switch write _dyld_get_image_header _dyld_get_image_vmaddr_slide"
+FLOOR_BASE_DARWIN="__error _tlv_bootstrap backtrace dladdr dprintf clock_gettime_nsec_np exit kevent kqueue mmap mprotect munmap os_sync_wait_on_address os_sync_wake_by_address_all pthread_create pthread_get_stackaddr_np pthread_kill pthread_self pthread_sigmask read sigaction sigaltstack sysctlbyname thread_switch write _dyld_get_image_header _dyld_get_image_vmaddr_slide"
 
 # Linux: the prelude issues raw syscalls and adds no symbol of its own; what
 # a program carries is what the C runtime's start files leave undefined.

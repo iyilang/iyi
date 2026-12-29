@@ -1,0 +1,8 @@
+module libb
+
+import la::{greeting}
+import la/colors::{favourite}
+
+pub def doubled : String
+  greeting + " / " + favourite
+end

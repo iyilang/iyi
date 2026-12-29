@@ -1,0 +1,1 @@
+﻿puts 1 if Program.env("PARSER_BOM_CHILD") == "1"

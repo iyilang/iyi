@@ -1,0 +1,7 @@
+# A literal called where it is written reads what the loop's variable holds there.
+rows = ["one", "three"]
+while row = rows.shift?
+  puts -> { row.size }.call
+  puts ->(n : Int32) { row.size + n }.call(1)
+  -> { [1].each { |i| puts row.upcase } }.call
+end

@@ -1,0 +1,216 @@
+# Calls of the standard library: array indexable. Written by a script from the signatures of src/iyi and src/std, judged by hosted
+# (the call matrix, T21Matrix); selfhost_std_programs builds it with both compilers.
+import std/enumerable
+import std/indexable
+import std/text
+import std/traits::{Comparable}
+import std/random
+
+struct Pt
+  getter x : Int32
+  getter y : Int32
+
+  def initialize(@x : Int32, @y : Int32)
+  end
+
+  def label : String
+    "pt#{@x}"
+  end
+end
+
+class Item
+  getter name : String
+  getter n : Int32
+
+  def initialize(@name : String, @n : Int32)
+  end
+
+  def label : String
+    @name
+  end
+
+  def to_s : String
+    "Item(#{@name})"
+  end
+
+  def inspect : String
+    "Item(#{@name}, #{@n})"
+  end
+end
+
+abstract class Shape
+  abstract def area : Int32
+
+  def label : String
+    "shape#{area}"
+  end
+end
+
+class Sq < Shape
+  def initialize(@side : Int32)
+  end
+
+  def area : Int32
+    @side * @side
+  end
+end
+
+class Ci < Shape
+  def initialize(@r : Int32)
+  end
+
+  def area : Int32
+    3 * @r * @r
+  end
+end
+
+enum Color
+  Red
+  Green
+  Blue
+end
+
+class Ver
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def label : String
+    "v#{@n}"
+  end
+end
+
+impl Comparable for Ver
+  def <=>(other : self) : Int32
+    @n <=> other.n
+  end
+end
+
+def say(answer) : Nil
+  puts "#{typeof(answer)} #{answer.inspect}"
+end
+
+def noting(& : Array(String) -> _) : Nil
+  notes = [] of String
+  answer = yield notes
+  puts "#{typeof(answer)} #{answer.inspect} #{notes}"
+end
+
+# Array#bsearch
+say([{"pear", 3}, {"fig", 1}, {"apple", 2}].bsearch { |a, b| (a.size + b) > 2 })
+say(([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape).bsearch do |x|
+  next false if x.area == 1
+  (x.area) > 2
+end)
+say(([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).bsearch do |x|
+  w = (((x || nil) ? 1 : 0)) > 2
+  w
+end)
+
+# Array#bsearch_index
+say(['c', 'a', 'b'].bsearch_index(&.letter?))
+say(([3, nil, 1] of Int32?).bsearch_index do |x|
+  break "early" if ((x || nil) ? 1 : 0) == 1
+  (((x || nil) ? 1 : 0)) > 2
+end)
+say([3_i64, 1_i64, 12_i64].bsearch_index(&->(x : Int64) { (x.to_i) > 2 }))
+
+# Array#dig
+say([Color::Green, Color::Red, Color::Blue].dig(1))
+
+# Array#dig?
+say([3, 1, 2].dig?(index: 3))
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].dig?(2))
+
+# Array#each_cons
+noting do |notes|
+  ([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape).each_cons(3) { notes << "k" }
+end
+noting do |notes|
+  [2.5, 1.25, -3.75].each_cons(3, &->(x : Array(Float64)) { notes << "#{x.inspect}" })
+end
+noting do |notes|
+  [Ver.new(2), Ver.new(1), Ver.new(3)].each_cons(1) { |x| notes << "#{x.inspect}" }
+end
+say([true, false].each_cons(n: 3))
+say(([3, 2.5, 2] of Int32 | Float64).each_cons(1))
+
+# Array#each_index
+noting do |notes|
+  [true, false].each_index do |x|
+    break if x == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  [[3, 1, 2], [3, 1], [2]].each_index do |x|
+    next if x == 1
+    notes << "#{x.to_s}"
+  end
+end
+noting do |notes|
+  [{name: "pear", n: 3}, {name: "fig", n: 1}, {name: "apple", n: 2}].each_index do |x|
+    break "early" if x == 1
+    notes << "#{x.to_s}"
+  end
+end
+
+# Array#each_slice
+noting do |notes|
+  [{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].each_slice(3) do |x|
+    w = x.inspect
+    notes << "#{x.inspect}"
+  end
+end
+noting do |notes|
+  ([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).each_slice(3) { |x| notes << "#{x.inspect}" }
+end
+noting do |notes|
+  ([Sq.new(2), Ci.new(1), Sq.new(3)] of Shape).each_slice(2) { |x| notes << "#{x.inspect}" }
+end
+say(([3, nil, 1] of Int32?).each_slice(2))
+say([{3, 3}, {1, 1}, {2, 2}].each_slice(n: 3))
+
+# Array#fetch
+say([true, false].fetch(1) { |x| true })
+say(["pear", "fig", "apple"].fetch(1) { |x| "#{x.to_s}" })
+say(([3, "pear", 2] of Int32 | String).fetch(2) { |x| 3 })
+
+# Array#fetch
+say([Pt.new(2, 5), Pt.new(1, 7), Pt.new(3, 1)].fetch(1, Pt.new(1, 7)))
+say(([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).fetch(2, Item.new("a", 1)))
+
+# Array#index
+say(['c', 'a', 'b'].index { |x| (x.ord) > 2 })
+say(["pear", "fig", "apple"].index do |x|
+  break if x.size == 1
+  (x.size) > 2
+end)
+say([3, 1, 2].index(&.even?))
+
+# Array#reverse_each
+noting do |notes|
+  [{"pear", 3, 2.5}, {"fig", 1, 1.25}, {"apple", 2, -3.75}].reverse_each { |(a, b, c)| notes << "#{a}-#{b.to_s}-#{c.to_s}" }
+end
+noting do |notes|
+  [{3, 3}, {1, 1}, {2, 2}].reverse_each { |a, b| notes << "#{a.to_s}-#{b.to_s}" }
+end
+noting do |notes|
+  [{3, 3}, {1, 1}, {2, 2}].reverse_each { |a, _| notes << "#{a.to_s}" }
+end
+
+# Array#rindex
+say([Item.new("b", 2), Item.new("a", 1), Item.new("c", 3)].rindex { (7) > 2 })
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].rindex { |(a, b)| (a + b[0].size) > 2 })
+say([{3, {"pear", true}}, {1, {"fig", false}}, {2, {"apple", true}}].rindex { |a, (p, q)| (a + p.size + (q ? 1 : 0)) > 2 })
+
+# Array#rindex
+say(['c', 'a', 'b'].rindex('a'))
+say([3_i64, 1_i64, 12_i64].rindex(12_i64))
+
+# Array#to_a
+say(([Item.new("b", 2), nil, Item.new("a", 1)] of Item?).to_a)
+say([3_i64, 1_i64, 12_i64].to_a)
+
+# Array#values_at

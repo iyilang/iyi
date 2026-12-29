@@ -1,0 +1,18 @@
+# The number methods of macro code answer what hosted's do: `/` is a float, a float operand is no integer, an integer keeps
+# its kind and all of its digits, and literals of two kinds are not equal. The port read every literal as an Int64: it
+# printed 3, 2.0, 0.0 and true for the first four lines, and a false for the unsigned comparison.
+puts({{ 7 / 2 }}, typeof({{ 7 / 2 }}))
+puts({{ 1.5 + 2 }}, {{ 3 * 1.5 }}, {{ 1.5 - 0.5 }})
+puts({{ 1.5 * 2.5 }}, {{ 7.0 / 2 }}, {{ -7.0 // 2 }})
+puts({{ 1 == 1_i64 }}, {{ 1.0 == 1.00 }}, {{ 1 != 1_i64 }})
+puts({{ 1.5 > 1.2 }}, {{ 18446744073709551615_u64 > 1_u64 }}, {{ 0.1_f32 <=> 0.1 }}, {{ 2 <=> 3_i8 }}, {{ 340282366920938463463374607431768211455_u128 <=> 0.1_f32 }})
+puts({{ -7 // 2 }}, {{ -7 % 3 }}, {{ 7 // 2.0 }}, {{ 1 << 40 }}, {{ -8 >> 1 }}, {{ 1 << -1 }})
+puts({{ 2 ** 10 }}, {{ 1.1 ** 100 }}, {{ 2 ** 0.5 }}, {{ (1.1_f32 ** 3).stringify }}, {{ 2.0 ** -2 }})
+puts({{ 6 & 3_i64 }}, {{ 6_i64 | 1 }}, {{ 5 ^ 1 }}, {{ ~5 }}, {{ ~5_u8 }})
+puts({{ 65.chr }}, {{ 1.5.kind }}, {{ 0.0.zero? }}, {{ (100_i64 + 1).stringify }}, {{ (5 / 2).stringify }}, {{ 1.5_f32.to_number }})
+puts({{ (9223372036854775807_u64 + 1).stringify }}, {{ -(-5) }}, {{ -(2.5) }}, {{ +(3) }})
+{% if 7 / 2 > 3 %}
+  puts "above three"
+{% else %}
+  puts "three"
+{% end %}

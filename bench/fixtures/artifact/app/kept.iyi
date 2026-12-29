@@ -1,0 +1,87 @@
+module app/kept
+
+# Traits the module keeps to itself: one with another above it, one of a type, one with a type of the impl's, and one that is
+# asked for in a body that travels.
+
+trait Named
+  abstract def name : String
+end
+
+trait Say : Named
+  abstract def word : String
+
+  def loud : String
+    word + name + "!"
+  end
+end
+
+trait Into(T)
+  abstract def into : T
+end
+
+trait Holds
+  type Item
+
+  abstract def held : Item
+end
+
+pub class Tag
+  pub def told : String
+    say(self)
+  end
+end
+
+struct Pair
+end
+
+impl Named for Tag
+  def name : String
+    "tag"
+  end
+end
+
+impl Say for Tag
+  def word : String
+    "say"
+  end
+end
+
+impl Into(Int32) for Tag
+  def into : Int32
+    7
+  end
+end
+
+impl Holds for Pair
+  type Item = Int32
+
+  def held : Int32
+    9
+  end
+end
+
+pub class Box
+  trait Shown
+    abstract def shown : String
+  end
+
+  struct Inside
+    impl Shown for Inside
+      def shown : String
+        "inside"
+      end
+    end
+  end
+
+  pub def run : String
+    Inside.new.shown
+  end
+end
+
+def say(value : Say) : String
+  value.loud
+end
+
+pub def any(value : T) : String forall T
+  "#{value} #{Tag.new.into} #{Pair.new.held} #{say(Tag.new)}"
+end

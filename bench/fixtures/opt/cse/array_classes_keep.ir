@@ -1,0 +1,46 @@
+; iyi-ir 1
+source_filename = "array_classes_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+%"Array(Int32)" = type { i32, i32, ptr }
+declare void @opaque()
+define internal i32 @other_store_between(ptr %a, ptr %p, i32 %v) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size1 = load i32, ptr %size_ptr, align 4
+  store i32 %v, ptr %p, align 4
+  %size2 = load i32, ptr %size_ptr, align 4
+  %sum = add i32 %size1, %size2
+  ret i32 %sum
+}
+define internal i32 @unclassed_slot_store(ptr %a, ptr %raw, i32 %v) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size1 = load i32, ptr %size_ptr, align 4
+  %slot = getelementptr inbounds i32, ptr %raw, i64 1
+  store i32 %v, ptr %slot, align 4
+  %size2 = load i32, ptr %size_ptr, align 4
+  %sum = add i32 %size1, %size2
+  ret i32 %sum
+}
+define internal i32 @call_between(ptr %a) {
+entry:
+  %buf_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
+  %buf1 = load ptr, ptr %buf_ptr, align 8
+  %slot1 = getelementptr inbounds i32, ptr %buf1, i64 0
+  %e1 = load i32, ptr %slot1, align 4
+  call void () @opaque()
+  %e2 = load i32, ptr %slot1, align 4
+  %sum = add i32 %e1, %e2
+  ret i32 %sum
+}
+define internal i32 @field_store_kills_field(ptr %a, i32 %v) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %cap_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 1
+  %cap1 = load i32, ptr %cap_ptr, align 4
+  store i32 %v, ptr %size_ptr, align 4
+  %cap2 = load i32, ptr %cap_ptr, align 4
+  %sum = add i32 %cap1, %cap2
+  ret i32 %sum
+}

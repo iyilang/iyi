@@ -1,0 +1,193 @@
+; iyi-ir 1
+module "x86_overflow_order"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Checked arithmetic whose result is masked or compared before the overflow flag is read: the flag is read from the arithmetic,
+; not from the instruction that wrote the flags last.
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+
+define internal i64 @add32_and(i32 %a, i32 %b) {
+entry:
+  %pair = intrinsic llvm.sadd.with.overflow.i32(i32 %a, i32 %b)
+  %value = extractvalue { i32, i1 } %pair, 0
+  %m = and i32 %value, 255
+  %flag = extractvalue { i32, i1 } %pair, 1
+  br i1 %flag, label %overflow, label %ok
+overflow:
+  ret i64 -111
+ok:
+  %w = zext i32 %m to i64
+  ret i64 %w
+}
+
+define internal i64 @sub32_xor(i32 %a, i32 %b) {
+entry:
+  %pair = intrinsic llvm.ssub.with.overflow.i32(i32 %a, i32 %b)
+  %value = extractvalue { i32, i1 } %pair, 0
+  %m = xor i32 %value, -1
+  %flag = extractvalue { i32, i1 } %pair, 1
+  br i1 %flag, label %overflow, label %ok
+overflow:
+  ret i64 -111
+ok:
+  %w = sext i32 %m to i64
+  ret i64 %w
+}
+
+define internal i64 @add32_cmp(i32 %a, i32 %b) {
+entry:
+  %pair = intrinsic llvm.sadd.with.overflow.i32(i32 %a, i32 %b)
+  %value = extractvalue { i32, i1 } %pair, 0
+  %neg = icmp slt i32 %value, 0
+  %n = zext i1 %neg to i64
+  %flag = extractvalue { i32, i1 } %pair, 1
+  br i1 %flag, label %overflow, label %ok
+overflow:
+  ret i64 -111
+ok:
+  %w = sext i32 %value to i64
+  %r = add i64 %w, %n
+  ret i64 %r
+}
+
+define internal i64 @add64_and(i64 %a, i64 %b) {
+entry:
+  %pair = intrinsic llvm.sadd.with.overflow.i64(i64 %a, i64 %b)
+  %value = extractvalue { i64, i1 } %pair, 0
+  %m = and i64 %value, 65535
+  %flag = extractvalue { i64, i1 } %pair, 1
+  br i1 %flag, label %overflow, label %ok
+overflow:
+  ret i64 -111
+ok:
+  ret i64 %m
+}
+
+define internal i64 @sub64_or(i64 %a, i64 %b) {
+entry:
+  %pair = intrinsic llvm.ssub.with.overflow.i64(i64 %a, i64 %b)
+  %value = extractvalue { i64, i1 } %pair, 0
+  %m = or i64 %value, 1
+  %flag = extractvalue { i64, i1 } %pair, 1
+  br i1 %flag, label %overflow, label %ok
+overflow:
+  ret i64 -111
+ok:
+  ret i64 %m
+}
+
+define internal i64 @mul32_and(i32 %a, i32 %b) {
+entry:
+  %pair = intrinsic llvm.smul.with.overflow.i32(i32 %a, i32 %b)
+  %value = extractvalue { i32, i1 } %pair, 0
+  %m = and i32 %value, 1023
+  %flag = extractvalue { i32, i1 } %pair, 1
+  br i1 %flag, label %overflow, label %ok
+overflow:
+  ret i64 -111
+ok:
+  %w = zext i32 %m to i64
+  ret i64 %w
+}
+
+define i32 @main() {
+entry:
+  %r0 = call i64 (i32, i32) @add32_and(i32 2, i32 3)
+  %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r0)
+  %r1 = call i64 (i32, i32) @add32_and(i32 2147483647, i32 1)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1)
+  %r2 = call i64 (i32, i32) @add32_and(i32 -2147483648, i32 -1)
+  %p2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r2)
+  %r3 = call i64 (i32, i32) @add32_and(i32 100, i32 -100)
+  %p3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
+  %r4 = call i64 (i32, i32) @add32_and(i32 -2147483647, i32 -1)
+  %p4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r4)
+  %r5 = call i64 (i32, i32) @add32_and(i32 -2147483648, i32 0)
+  %p5 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r5)
+  %r6 = call i64 (i32, i32) @add32_and(i32 1000000000, i32 1000000000)
+  %p6 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r6)
+  %r7 = call i64 (i32, i32) @add32_and(i32 1500000000, i32 1500000000)
+  %p7 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r7)
+  %r8 = call i64 (i32, i32) @add32_and(i32 -5, i32 -7)
+  %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r8)
+  %r9 = call i64 (i32, i32) @sub32_xor(i32 2, i32 3)
+  %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r9)
+  %r10 = call i64 (i32, i32) @sub32_xor(i32 2147483647, i32 1)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r10)
+  %r11 = call i64 (i32, i32) @sub32_xor(i32 -2147483648, i32 -1)
+  %p11 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r11)
+  %r12 = call i64 (i32, i32) @sub32_xor(i32 100, i32 -100)
+  %p12 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r12)
+  %r13 = call i64 (i32, i32) @sub32_xor(i32 -2147483647, i32 -1)
+  %p13 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r13)
+  %r14 = call i64 (i32, i32) @sub32_xor(i32 -2147483648, i32 0)
+  %p14 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r14)
+  %r15 = call i64 (i32, i32) @sub32_xor(i32 1000000000, i32 1000000000)
+  %p15 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r15)
+  %r16 = call i64 (i32, i32) @sub32_xor(i32 1500000000, i32 1500000000)
+  %p16 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r16)
+  %r17 = call i64 (i32, i32) @sub32_xor(i32 -5, i32 -7)
+  %p17 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r17)
+  %r18 = call i64 (i32, i32) @add32_cmp(i32 2, i32 3)
+  %p18 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r18)
+  %r19 = call i64 (i32, i32) @add32_cmp(i32 2147483647, i32 1)
+  %p19 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r19)
+  %r20 = call i64 (i32, i32) @add32_cmp(i32 -2147483648, i32 -1)
+  %p20 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r20)
+  %r21 = call i64 (i32, i32) @add32_cmp(i32 100, i32 -100)
+  %p21 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r21)
+  %r22 = call i64 (i32, i32) @add32_cmp(i32 -2147483647, i32 -1)
+  %p22 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r22)
+  %r23 = call i64 (i32, i32) @add32_cmp(i32 -2147483648, i32 0)
+  %p23 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r23)
+  %r24 = call i64 (i32, i32) @add32_cmp(i32 1000000000, i32 1000000000)
+  %p24 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r24)
+  %r25 = call i64 (i32, i32) @add32_cmp(i32 1500000000, i32 1500000000)
+  %p25 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r25)
+  %r26 = call i64 (i32, i32) @add32_cmp(i32 -5, i32 -7)
+  %p26 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r26)
+  %r27 = call i64 (i32, i32) @mul32_and(i32 2, i32 3)
+  %p27 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r27)
+  %r28 = call i64 (i32, i32) @mul32_and(i32 2147483647, i32 1)
+  %p28 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r28)
+  %r29 = call i64 (i32, i32) @mul32_and(i32 -2147483648, i32 -1)
+  %p29 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r29)
+  %r30 = call i64 (i32, i32) @mul32_and(i32 100, i32 -100)
+  %p30 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r30)
+  %r31 = call i64 (i32, i32) @mul32_and(i32 -2147483647, i32 -1)
+  %p31 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r31)
+  %r32 = call i64 (i32, i32) @mul32_and(i32 -2147483648, i32 0)
+  %p32 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r32)
+  %r33 = call i64 (i32, i32) @mul32_and(i32 1000000000, i32 1000000000)
+  %p33 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r33)
+  %r34 = call i64 (i32, i32) @mul32_and(i32 1500000000, i32 1500000000)
+  %p34 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r34)
+  %r35 = call i64 (i32, i32) @mul32_and(i32 -5, i32 -7)
+  %p35 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r35)
+  %r36 = call i64 (i64, i64) @add64_and(i64 2, i64 3)
+  %p36 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r36)
+  %r37 = call i64 (i64, i64) @add64_and(i64 9223372036854775807, i64 1)
+  %p37 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r37)
+  %r38 = call i64 (i64, i64) @add64_and(i64 -9223372036854775808, i64 -1)
+  %p38 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r38)
+  %r39 = call i64 (i64, i64) @add64_and(i64 100, i64 -100)
+  %p39 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r39)
+  %r40 = call i64 (i64, i64) @add64_and(i64 4611686018427387904, i64 4611686018427387904)
+  %p40 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r40)
+  %r41 = call i64 (i64, i64) @add64_and(i64 -9223372036854775808, i64 0)
+  %p41 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r41)
+  %r42 = call i64 (i64, i64) @sub64_or(i64 2, i64 3)
+  %p42 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r42)
+  %r43 = call i64 (i64, i64) @sub64_or(i64 9223372036854775807, i64 1)
+  %p43 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r43)
+  %r44 = call i64 (i64, i64) @sub64_or(i64 -9223372036854775808, i64 -1)
+  %p44 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r44)
+  %r45 = call i64 (i64, i64) @sub64_or(i64 100, i64 -100)
+  %p45 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r45)
+  %r46 = call i64 (i64, i64) @sub64_or(i64 4611686018427387904, i64 4611686018427387904)
+  %p46 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r46)
+  %r47 = call i64 (i64, i64) @sub64_or(i64 -9223372036854775808, i64 0)
+  %p47 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r47)
+  ret i32 0
+}

@@ -1,0 +1,12 @@
+def make : String
+  "s"
+end
+
+class Holder(T)
+  @@b : Int32 = 1
+
+  def keep(given : String, flag : Bool) : Nil
+    @@b = given.upcase
+  end
+end
+Holder(Int8).new.keep("a", true)

@@ -1,0 +1,50 @@
+module zoo/animal
+
+pub class Animal
+  getter name : String
+  getter weight : Int32 = 0
+
+  def initialize(@name : String)
+  end
+
+  def weight=(value : Int32) : Int32
+    @weight = value
+  end
+
+  def feed(food : String, times : Int32 = 1) : Int32
+    self.weight += times
+    food.size
+  end
+
+  def speak : String
+    "..."
+  end
+
+  def +(other : Animal) : Int32
+    @weight + other.weight
+  end
+
+  def move(by : Int32) : Int32
+    by
+  end
+end
+
+pub class Dog < Animal
+  def speak : String
+    super + "wuff"
+  end
+
+  def move(by : Int32) : Int32
+    super(by) * 2
+  end
+end
+
+pub class Car
+  def feed(food : String) : Int32
+    0
+  end
+
+  def honk : String
+    "honk"
+  end
+end

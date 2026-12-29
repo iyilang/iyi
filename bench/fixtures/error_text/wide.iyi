@@ -1,0 +1,5 @@
+def f(x : Int32) : Int32
+  y = "日本語 é ✓"; x.nope("ünïcode")
+end
+
+puts f(1)

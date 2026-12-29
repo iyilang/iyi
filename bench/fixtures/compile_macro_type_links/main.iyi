@@ -1,0 +1,41 @@
+# What a macro asks of a type's relations: the superclass that is an instance of a generic, before the program holds it and
+# after, the variables of a module that has none, and the types that include one instance of a generic module.
+module Plain
+end
+
+module Source(T)
+end
+
+class Base(T)
+  macro inherited
+    def self.above : String
+      {{ @type.superclass.stringify }}
+    end
+  end
+
+  def argument : String
+    {{ @type.superclass.type_vars.first.stringify }}
+  end
+end
+
+alias Words = Array(String)
+
+class Ints < Base(Int32)
+  include Source(Int32)
+end
+
+class Texts < Base(Words)
+  include Source(String)
+end
+
+class More
+  include Source(Int32)
+end
+
+def show : Nil
+  puts {{ Plain.instance_vars.size }}
+  puts {{ Source(Int32).includers.stringify }}, {{ Source(String).includers.stringify }}
+end
+
+puts Ints.above, Texts.above, Ints.new.argument, Texts.new.argument
+show

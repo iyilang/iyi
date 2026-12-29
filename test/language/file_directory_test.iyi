@@ -1,0 +1,20 @@
+module test/language/file_directory_test
+
+import std/file
+import std/dir::{Dir}
+import std/process::{Process, ProcessResult}
+
+if directory = Program.env("IYI_FILE_DIRECTORY_CHILD")
+  puts File.read(directory).size
+  exit(0)
+end
+
+test "refuses to read a directory rather than answering an empty file" do
+  path = File.tempfile("iyi_directory")
+  File.delete(path)
+  Dir.mkdir(path)
+  defer Dir.delete(path)
+  result = Process.run(Process.executable || "", env: {"IYI_FILE_DIRECTORY_CHILD" => path}).as(ProcessResult)
+  assert_eq false, result.success?
+  assert_eq true, result.stderr.includes?("cannot read #{path}: it is a directory")
+end

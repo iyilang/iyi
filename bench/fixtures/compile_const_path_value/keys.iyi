@@ -1,0 +1,6 @@
+module keys
+
+pub SESSION_KEY = "_csrf_token"
+pub LIMITS      = [1, 2, 3]
+pub RATE        = 1.5
+pub FLAG        = true

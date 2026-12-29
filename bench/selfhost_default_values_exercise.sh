@@ -26,7 +26,7 @@ dir_in_ir() {
 "$IYI" build -o "$WORK_NATIVE/native$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi"
 
 fixture="$REPO_NATIVE/bench/fixtures/bodies_magic_payload.iyi"
-"$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/magic.ir" --pipeline typed --emit ir
+"$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/magic.ir" --pipeline typed --emit ir -O0
 grep -F 'call iyicc i32 (i32) @"*magic_line<Int32>:Int32"(i32 17)' "$WORK/magic.ir"
 grep -F 'call iyicc i32 (i32) @"*magic_end<Int32>:Int32"(i32 20)' "$WORK/magic.ir"
 grep -F "$(file_in_ir "$fixture")" "$WORK/magic.ir"
@@ -51,7 +51,7 @@ fi
 # An inline macro's text knows the line it was written on (hosted VirtualFile#line_origins): `__LINE__` and the
 # call-site defaults inside `{% if %}` and `{% for %}` name the fixture's own lines, not the expansion's.
 fixture="$REPO_NATIVE/bench/fixtures/bodies_magic_inline.iyi"
-"$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/inline.ir" --pipeline typed --emit ir
+"$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/inline.ir" --pipeline typed --emit ir -O0
 for call in 'magic_line<Int32>:Int32"(i32 15)' 'magic_end<Int32>:Int32"(i32 17)' 'magic_line<Int32>:Int32"(i32 25)' 'magic_line<Int32>:Int32"(i32 28)' 'putchar(i32 26)' 'putchar(i32 32)'; do
   grep -F "$call" "$WORK/inline.ir" > /dev/null || { echo "inline macro magic: no call with $call in the IR"; exit 1; }
 done
@@ -77,7 +77,7 @@ big="$WORK/inline_big.iyi"
   echo 'puts m20000'
 } > "$big"
 big_start=$(date +%s)
-if ! timeout 12 "$WORK/native$EXE" "$(native_path "$big")" -o "$WORK_NATIVE/inline_big.ir" --pipeline typed --prelude --emit ir > "$WORK/inline_big.log" 2>&1; then
+if ! timeout 12 "$WORK/native$EXE" "$(native_path "$big")" -o "$WORK_NATIVE/inline_big.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/inline_big.log" 2>&1; then
   echo 'inline macro magic: a 20000-site {% for %} did not type within 12 s'
   tail -5 "$WORK/inline_big.log"
   exit 1
@@ -88,14 +88,14 @@ echo "  20000-site inline expansion typed in $(( $(date +%s) - big_start )) s"
 # only with its type there: hosted refuses `@value : Int32?` under Box(String) and accepts it under Box(Int32). Only the
 # typed pipeline has the instance, so this is its check.
 fixture="$REPO_NATIVE/bench/fixtures/sem_err_ivar_redeclared_generic_superclass.iyi"
-if "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/generic_super.ir" --pipeline typed --prelude --emit ir > "$WORK/generic_super.log" 2>&1 ||
+if "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/generic_super.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/generic_super.log" 2>&1 ||
    ! grep -F "instance variable '@value' of Box(String), with Texts < Box(String), is already declared as (String | Nil) (trying to re-declare it in Texts as (Int32 | Nil))" "$WORK/generic_super.log" > /dev/null; then
   echo 'a redeclaration under a generic superclass instance is not refused as hosted refuses it:'
   cat "$WORK/generic_super.log"
   exit 1
 fi
 fixture="$REPO_NATIVE/bench/fixtures/ivarinit_valid_ancestors.iyi"
-if ! "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/valid_ancestors.ir" --pipeline typed --prelude --emit ir > "$WORK/valid_ancestors.log" 2>&1; then
+if ! "$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/valid_ancestors.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/valid_ancestors.log" 2>&1; then
   echo 'ivarinit_valid_ancestors.iyi (hosted accepts it) is refused by the typed pipeline:'
   tail -5 "$WORK/valid_ancestors.log"
   exit 1
@@ -128,7 +128,7 @@ caller_native="$(native_path "$caller")"
 caller_dir_native="$(native_path "$caller_dir")"
 printf '\x13\x14\x28\x19\x0c\x0d\x07\x1b\x0b\x1c\x0c\x21\x1e\x1e' > "$WORK/cross.expected"
 "$IYI" build --prelude empty -o "$WORK_NATIVE/cross.hosted$EXE" "$caller_native"
-"$WORK/native$EXE" "$caller_native" -o "$WORK_NATIVE/cross.ir" --pipeline typed --emit ir
+"$WORK/native$EXE" "$caller_native" -o "$WORK_NATIVE/cross.ir" --pipeline typed --emit ir -O0
 grep -F "$(file_in_ir "$caller_native")" "$WORK/cross.ir"
 grep -F "$(dir_in_ir "$caller_dir_native")" "$WORK/cross.ir"
 # Hosted names a required file by its expanded path: `require "./magic_site/helper"` gives
@@ -183,7 +183,7 @@ fixture="$REPO_NATIVE/bench/fixtures/bodies_union_magic_arms.iyi"
 "$WORK/union.hosted$EXE" > "$WORK/union.hosted.out"
 printf '+,<<' > "$WORK/union.expected"
 cmp "$WORK/union.expected" "$WORK/union.hosted.out"
-"$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/union.ir" --pipeline typed --emit ir
+"$WORK/native$EXE" "$fixture" -o "$WORK_NATIVE/union.ir" --pipeline typed --emit ir -O0
 grep -F 'i32 43' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __LINE__ value 43 in the IR'; exit 1; }
 grep -F 'i32 44' "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __END_LINE__ value 44 in the IR'; exit 1; }
 grep -F "$(file_in_ir "$fixture")" "$WORK/union.ir" > /dev/null || { echo 'union magic arms: no __FILE__ value in the IR'; exit 1; }
@@ -230,7 +230,7 @@ names_case() {
       exit 1
     fi
   fi
-  if ! (cd "$names_dir" && IYI_PATH="$ipath" "$names_tool" "$entry" -o "$WORK_NATIVE/names.$label.ir" --pipeline typed --prelude --emit ir) > "$WORK/names.$label.log" 2>&1; then
+  if ! (cd "$names_dir" && IYI_PATH="$ipath" "$names_tool" "$entry" -o "$WORK_NATIVE/names.$label.ir" --pipeline typed --prelude --emit ir -O0) > "$WORK/names.$label.log" 2>&1; then
     echo "file names ($label): the port cannot build $entry:"
     tail -5 "$WORK/names.$label.log"
     return 2
@@ -266,7 +266,7 @@ names_case_or_refused() {
 names_refusal() {
   local label="$1" ipath="$2" entry="$3" want got
   want="$(cd "$names_dir" && IYI_PATH="$ipath" "$IYI" build -o "$WORK_NATIVE/refused.$label$EXE" "$entry" 2>&1 | grep -E -o '`read_file` at [^ ]*( \(reported at [^)]*\))?' | head -n 1 | tr -d '\r')"
-  got="$(cd "$names_dir" && IYI_PATH="$ipath" "$names_tool" "$entry" -o "$WORK_NATIVE/refused.$label.ir" --pipeline typed --prelude --emit ir 2>&1 | grep -E -o '`read_file` at [^ ]*( \(reported at [^)]*\))?' | head -n 1 | tr -d '\r')"
+  got="$(cd "$names_dir" && IYI_PATH="$ipath" "$names_tool" "$entry" -o "$WORK_NATIVE/refused.$label.ir" --pipeline typed --prelude --emit ir -O0 2>&1 | grep -E -o '`read_file` at [^ ]*( \(reported at [^)]*\))?' | head -n 1 | tr -d '\r')"
   if [ -z "$want" ] || [ "$want" != "$got" ]; then
     echo "file names ($label): the refusal of $entry names '$got', hosted names '$want'"
     return 1
@@ -292,8 +292,8 @@ names_refused() {
   return 0
 }
 
-# names_place LABEL ENTRY: the place a failed cast of ENTRY names, hosted's (its panic says `at file:line:column`, and the line
-# once more) is a string constant of the port's IR.
+# names_place LABEL ENTRY: the place a failed cast of ENTRY names, hosted's (its panic says `at file:line:column:line`: the
+# expanded place, then the node's own line) is a string constant of the port's IR.
 names_place() {
   local label="$1" entry="$2" place cache
   cache="$WORK/names.place.$(printf '%s' "$entry" | cksum | cut -d' ' -f1)"
@@ -303,14 +303,14 @@ names_place() {
       tail -5 "$WORK/names.$label.log"
       exit 1
     fi
-    (cd "$names_dir" && "$WORK/place.hosted$EXE") 2>&1 | tr -d '\r' | sed -n 's/.*failed, at \(.*\)$/\1/p' | sed 's/\(:[0-9]*:[0-9]*\):[0-9]*$/\1/' | head -n 1 > "$cache" || true
+    (cd "$names_dir" && "$WORK/place.hosted$EXE") 2>&1 | tr -d '\r' | sed -n 's/.*failed, at \(.*\)$/\1/p' | head -n 1 > "$cache" || true
   fi
   place="$(cat "$cache")"
   if [ -z "$place" ]; then
     echo "file names ($label): the hosted program $entry names no place for its failed cast"
     exit 1
   fi
-  if ! (cd "$names_dir" && IYI_PATH="$names_path" "$names_tool" "$entry" -o "$WORK_NATIVE/names.$label.ir" --pipeline typed --prelude --emit ir) > "$WORK/names.$label.log" 2>&1; then
+  if ! (cd "$names_dir" && IYI_PATH="$names_path" "$names_tool" "$entry" -o "$WORK_NATIVE/names.$label.ir" --pipeline typed --prelude --emit ir -O0) > "$WORK/names.$label.log" 2>&1; then
     echo "file names ($label): the port cannot build $entry:"
     tail -5 "$WORK/names.$label.log"
     return 2
@@ -340,7 +340,7 @@ names_lines() {
     cat "$WORK/names.$label.want"
     exit 1
   fi
-  if ! (cd "$names_dir" && IYI_PATH="$names_path" "$names_tool" "$entry" -o "$WORK_NATIVE/names.$label.ir" --pipeline typed --prelude --emit ir) > "$WORK/names.$label.log" 2>&1; then
+  if ! (cd "$names_dir" && IYI_PATH="$names_path" "$names_tool" "$entry" -o "$WORK_NATIVE/names.$label.ir" --pipeline typed --prelude --emit ir -O0) > "$WORK/names.$label.log" 2>&1; then
     echo "file names ($label): the port cannot build $entry:"
     tail -5 "$WORK/names.$label.log"
     return 2
@@ -457,6 +457,7 @@ names_refused pragma_bad 'magic_names/pragma_bad.iyi'
 names_place place_absolute "$names_dir/magic_names/casts.iyi"
 names_place place_relative 'magic_names/casts.iyi'
 names_place place_pragma 'magic_names/pragma_cast.iyi'
+names_place place_site 'magic_names/cast_site.iyi'
 echo 'file names: __FILE__, __DIR__, defaults, casts, required and imported files, pragmas are named as hosted names them'
 
 # The mutants change code every host runs.
@@ -477,6 +478,7 @@ names_mutant_check() {
   if [ "$HOST_OS" = windows ]; then
     cp "$WORK/names.case_entry.hosted" "$WORK/names.mutant_case_entry.hosted"
     names_case mutant_case_entry "$names_path" 'magic_names/MAIN.iyi' > "$WORK/names.mutant.out" || rc=$?
+    [ "$rc" = 2 ] && tail -n 12 "$WORK/names.mutant.out"
     [ "$rc" = 0 ] || { names_tool="$WORK/native$EXE"; return "$rc"; }
   fi
   names_case mutant_relative "$names_path" 'magic_names/main.iyi' >> "$WORK/names.mutant.out" &&
@@ -500,9 +502,11 @@ names_mutant_check() {
     names_lines mutant_pragma_lines 'magic_names/pragma_lines.iyi' >> "$WORK/names.mutant.out" &&
     names_refused mutant_pragma_bad 'magic_names/pragma_bad.iyi' >> "$WORK/names.mutant.out" &&
     names_place mutant_place_relative 'magic_names/casts.iyi' >> "$WORK/names.mutant.out" &&
-    names_place mutant_place_pragma 'magic_names/pragma_cast.iyi' >> "$WORK/names.mutant.out" || rc=$?
+    names_place mutant_place_pragma 'magic_names/pragma_cast.iyi' >> "$WORK/names.mutant.out" &&
+    names_place mutant_place_site 'magic_names/cast_site.iyi' >> "$WORK/names.mutant.out" || rc=$?
   names_tool="$WORK/native$EXE"
-  [ "$rc" = 2 ] && return 2
+  # A tool that built every program but one of these is no answer about names: say which, and what it printed.
+  [ "$rc" = 2 ] && tail -n 12 "$WORK/names.mutant.out"
   return "$rc"
 }
 names_status=0
@@ -554,6 +558,14 @@ prove_mutation "a default argument's __FILE__ reads the front end's name" "$REPO
   '    HostNames.of(location.filename)' \
   '    location.filename' \
   -- names_mutant_check || names_status=1
+prove_mutation "a failed cast's place ends with the node's own line" "$REPO/src/compiler/lower/primitives.iyi" \
+  '    place = "#{place}:#{loc.line_number}" if name.starts_with?("__iyi_")' \
+  '    place = "#{place}"' \
+  -- names_mutant_check || names_status=1
+prove_mutation "a failed cast in a macro's text names the text's own column, not the site's" "$REPO/src/compiler/foundation/location.iyi" \
+  '    macro_expansion && site_line > 0 ? site_column : @column_number' \
+  '    @column_number' \
+  -- names_mutant_check || names_status=1
 prove_mutation "a default argument's __FILE__ names a pragma's file as hosted names a file" "$REPO/src/compiler/syntax/ast.iyi" \
   '    return location.filename if location.pragma_file' \
   '    location.filename' \
@@ -594,12 +606,12 @@ prove_mutation "a location pragma of no form is a comment" "$REPO/src/compiler/s
   $'    else\n      raise_syntax_error("expected #<loc:push>, #<loc:pop> or #<loc:\\"...\\">")\n    end\n  end\n\n  # A pragma names a source file\'s place' \
   $'    else\n      nil\n    end\n  end\n\n  # A pragma names a source file\'s place' \
   -- names_mutant_check || names_status=1
-# The loader's own resolution (Loader#import_files) answers an import first, so the proof takes it away with the entry's directory.
+# The loader's own resolution (Loader#resolutions) answers an import first, so the proof takes it away with the entry's directory.
 prove_mutation "the entry's directory is not searched for an import before the header root" "$REPO/src/compiler/compiler.iyi" \
   '    prog.entry_dir = dir_of(entry.filename)
-    prog.import_files = loader.import_files' \
+    prog.import_resolutions = loader.resolutions' \
   '    prog.entry_dir = nil
-    prog.import_files = Hash(String, String).new' \
+    prog.import_resolutions = SemanticProgram.new.import_resolutions' \
   -- names_mutant_check || names_status=1
 prove_mutation "an inline site after a pragma is written in the file the pragma names" "$REPO/src/compiler/semantic/inline_macros.iyi" \
   '    parser.pragma_named = written.pragma_file' \
@@ -614,8 +626,8 @@ prove_mutation "a require after a pragma is read from the file read" "$REPO/src/
   'found = @iyi_path.find_all(mod_path, relative_dir, @header_root)' \
   -- names_mutant_check || names_status=1
 prove_mutation "a file's imports are keyed by the name a pragma wrote" "$REPO/src/compiler/foundation/location.iyi" \
-  '    @pragma_file && !@macro_origin.empty? ? @macro_origin : @filename' \
-  '    @filename' \
+  '    file.pragma_file && !file.macro_origin.empty? ? file.macro_origin : file.filename' \
+  '    file.filename' \
   -- names_mutant_check || names_status=1
 prove_mutation "a pragma that names no file leaves a failed cast with no file" "$REPO/src/compiler/lower/helpers.iyi" \
   '  return "#{line}:#{column}" if filename.empty? && !pragma_file' \
@@ -642,8 +654,8 @@ prove_mutation "a pragma's file is a file hosted names" "$REPO/src/compiler/synt
 if [ "$HOST_OS" = windows ]; then
   names_status=0
   prove_mutation "the entry is named with the case it was typed in" "$REPO/src/compiler/loader.iyi" \
-    '        named = HostNames.disk_case(named)' \
-    '        named = named.to_s' \
+    '      named = HostNames.disk_case(named)' \
+    '      named = named.to_s' \
     -- names_mutant_check || names_status=1
   prove_mutation "an imported file keeps the front end's separators" "$REPO/src/compiler/loader.iyi" \
     'HostNames.record(clean_fn, HostNames.native(import_name))' \

@@ -1,0 +1,125 @@
+; iyi-ir 1
+source_filename = "pack-lanes-keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The sum of numbers with a fraction depends on their order.
+define external double @sum_of_reals(ptr %x, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %s = phi double [ 0x0000000000000000, label %entry ], [ %t, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds double, ptr %x, i64 %w
+  %v = load double, ptr %p, align 8
+  %t = fadd double %s, %v
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret double %s
+}
+
+; Each element is made of the one just written.
+define external void @spread(ptr %x, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %k = add nsw i64 %w, 1
+  %p = getelementptr inbounds i32, ptr %x, i64 %w
+  %q = getelementptr inbounds i32, ptr %x, i64 %k
+  %v = load i32, ptr %p, align 4
+  store i32 %v, ptr %q, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; Two bytes would fill no vector.
+define external i64 @two_bytes(ptr %x, i64 %from, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %s = phi i64 [ %from, label %entry ], [ %t, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i8, ptr %x, i64 %w
+  %v = load i8, ptr %p, align 1
+  %wide = zext i8 %v to i64
+  %t = add i64 %s, %wide
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret i64 %s
+}
+
+; Every access has to be made, one by one.
+define external void @volatile(ptr %x, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %x, i64 %w
+  %v = load volatile i32, ptr %p, align 4
+  %r = add i32 %v, 1
+  store i32 %r, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; A bound below zero is a great one to this test.
+define external void @unsigned(ptr %x, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp ult i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %x, i64 %w
+  %v = load i32, ptr %p, align 4
+  %r = add i32 %v, 1
+  store i32 %r, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; Fewer turns than a register has lanes for.
+define external void @few(ptr %x) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, 7
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %x, i64 %w
+  %v = load i32, ptr %p, align 4
+  %r = add i32 %v, 1
+  store i32 %r, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}

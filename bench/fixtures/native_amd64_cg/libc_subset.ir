@@ -184,7 +184,9 @@ cdone:
   %nn = icmp eq ptr %n, null
   call void (i1) @flag(i1 %nn)
   ; memset returns its destination and fills the low byte of its value.
-  %ms = call ptr (ptr, i32, i64) @memset(ptr %buf, i32 376, i64 3)
+  ; The length is computed, so the routine itself runs; a constant length is expanded in line (below).
+  %three = add i64 1, 2
+  %ms = call ptr (ptr, i32, i64) @memset(ptr %buf, i32 376, i64 %three)
   %msame = icmp eq ptr %ms, %buf
   call void (i1) @flag(i1 %msame)
   %b2p = getelementptr i8, ptr %buf, i64 2
@@ -202,6 +204,15 @@ cdone:
   ; 200 against 's' (115), the first byte that differs: above only when bytes are compared unsigned.
   %m4 = call i32 (ptr, ptr, i64) @memcmp(ptr %b2p, ptr @word, i64 1)
   call void (i32) @sign(i32 %m4)
+  call void () @line()
+  ; A constant length is stores in line: the same bytes, and the destination is the result.
+  %mc = call ptr (ptr, i32, i64) @memset(ptr %buf, i32 346, i64 7)
+  %mcsame = icmp eq ptr %mc, %buf
+  call void (i1) @flag(i1 %mcsame)
+  %mcp = getelementptr i8, ptr %buf, i64 6
+  %mcv = load i8, ptr %mcp, align 1
+  %mcv64 = zext i8 %mcv to i64
+  call void (i64) @num(i64 %mcv64)
   call void () @line()
   ; abs and labs.
   %a = call i32 (i32) @abs(i32 -42)

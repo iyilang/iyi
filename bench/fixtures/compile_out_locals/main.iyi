@@ -1,0 +1,41 @@
+# `out` defines a local as an assignment does, of the type C writes.
+@[Unsafe("frexp writes the exponent through the pointer it is given")]
+lib LibParts
+  fun frexp(value : Float64, exponent : Int32*) : Float64
+end
+
+def once(&) : Nil
+  yield 1
+end
+
+def f : Nil
+  i = 0
+  while i < 2
+    i += 1
+    LibParts.frexp(8.0 * i, out x)
+    puts x
+  end
+  3.times { |k| LibParts.frexp(8.0 * k, out y); puts y; y = 7; puts y }
+  p = -> { LibParts.frexp(2.0, out z); puts z }
+  p.call
+end
+
+def g(k : Int32) : Nil
+  if k == 1
+    LibParts.frexp(8.0, out x)
+    puts x
+  end
+end
+
+def closed(k : Int32) : Nil
+  LibParts.frexp(8.0, out x)
+  p = -> { x = 9; nil }
+  p.call if k == 1
+  puts x
+end
+
+f
+g 1
+g 2
+closed 1
+closed 2

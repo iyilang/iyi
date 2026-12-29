@@ -1,0 +1,97 @@
+# A tuple or named tuple literal that holds an element that never returns is that element (hosted cleanup_transformer.cr
+# transform(TupleLiteral), transform(NamedTupleLiteral)): the elements after it are never made, and what holds the literal as
+# its receiver or argument goes with it. Each case is a def of its own (see pipeline_noreturn_loops). None of them is reached
+# but the last, which panics as hosted's program does.
+def foo(x)
+  true
+end
+
+def foo2(a, b)
+  a
+end
+
+def foo3(a, b = 0)
+  a
+end
+
+class K
+  def m(x)
+    1
+  end
+end
+
+def nr : NoReturn
+  raise "n"
+end
+
+def side : Int32
+  puts "side"
+  1
+end
+
+def case0(run : Bool) : Int32
+  return 0 unless run
+  t = {side, raise("x"), side}
+  0
+end
+
+def case1(run : Bool) : Int32
+  return 0 unless run
+  u = {foo(raise "x"), 2}
+  0
+end
+
+def case2(run : Bool) : Int32
+  return 0 unless run
+  n = {a: side, b: raise("x"), c: side}
+  0
+end
+
+def case3(run : Bool) : Int32
+  return 0 unless run
+  puts(foo({1, raise "x"}))
+  0
+end
+
+def case4(run : Bool) : Int32
+  return 0 unless run
+  puts(foo({a: 1, b: nr}))
+  0
+end
+
+def case5(run : Bool) : Int32
+  return 0 unless run
+  puts(foo2({2, nr}, side))
+  0
+end
+
+def case6(run : Bool) : Int32
+  return 0 unless run
+  puts(foo3(side, b: {3, raise "x"}))
+  0
+end
+
+def case7(run : Bool) : Int32
+  return 0 unless run
+  puts({1, raise "x"}.size)
+  0
+end
+
+def case8(run : Bool) : Int32
+  return 0 unless run
+  puts({a: 1, b: raise("x")}.to_s)
+  0
+end
+
+puts case0(false)
+puts case1(false)
+puts case2(false)
+puts case3(false)
+puts case4(false)
+puts case5(false)
+puts case6(false)
+puts case7(false)
+puts case8(false)
+puts "start"
+puts(foo2({side, raise("x")}, side))
+puts "end"

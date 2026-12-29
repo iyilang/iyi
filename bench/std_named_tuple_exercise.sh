@@ -121,6 +121,37 @@ PY
 fi
 
 echo
+echo "== proving clone fails when values are kept instead of cloned"
+if [ -z "$PY" ]; then
+  echo "  skipped: no working python3, so the broken copy could not be made"
+else
+  mkdir -p "$WORK/patched_clone/std"
+  "$PY" - <<PY
+from pathlib import Path
+src = Path("$REPO/src/std/named_tuple.iyi").read_text()
+old = """    elsif value.responds_to?(:dup)
+      value.dup
+"""
+if old not in src:
+    raise SystemExit("clone patch site missing")
+Path("$WORK/patched_clone/std/named_tuple.iyi").write_text(src.replace(old, "", 1))
+PY
+  if [ $? -ne 0 ]; then
+    echo "  the clone patch did not apply"
+    status=1
+  elif IYI_PATH="$WORK/patched_clone${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" "$IYI" run "$REPO/bench/std_named_tuple_exercise.iyi" >"$WORK/mut_clone.out" 2>&1; then
+    echo "  the exercise PASSED on a clone that shares values without clone"
+    status=1
+  elif ! grep -q "clone copies an array value" "$WORK/mut_clone.out"; then
+    echo "  the exercise failed, but not on the array copy check:"
+    cat "$WORK/mut_clone.out"
+    status=1
+  else
+    echo "  a clone that shares array values is caught"
+  fi
+fi
+
+echo
 echo "== proving hetero to_a fails when the module types only the first value"
 if [ -z "$PY" ]; then
   echo "  skipped: no working python3, so the broken copy could not be made"
@@ -207,7 +238,7 @@ refuses_runtime "missing dynamic string key" missing_dynamic_str \
   'nt = {a: 1, b: 2}; k = ["missing_key"][0]; puts nt[k]'
 
 refuses_runtime "missing dynamic symbol key" missing_dynamic_sym \
-  'Missing named tuple key: missing_key' \
+  'Missing named tuple key: :missing_key' \
   'nt = {a: 1, b: 2}; k = [:missing_key][0]; puts nt[k]'
 
 echo

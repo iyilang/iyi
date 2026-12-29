@@ -1,0 +1,10 @@
+# A free variable only the return type names is undefined when the def takes the call, whatever another overload takes.
+def consume(value : Int32) : V forall V
+  1
+end
+
+def consume(value : Int32 | Bool) : Int32
+  2
+end
+
+puts consume(42)

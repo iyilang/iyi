@@ -1,0 +1,7 @@
+# An initializer of the wrong type names the declared type and the declared type joined to the value's, nilable last
+# (bench/selfhost_compile_exercise.sh).
+class K
+  @a : Int32 | Nil = "x"
+end
+
+K.new

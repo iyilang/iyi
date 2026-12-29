@@ -1,0 +1,34 @@
+# A block's `return` leaves the def the block is written in. The statements after a declaration a later write widens are typed
+# in passes, and a call with a block typed for one pass is taken again in the next, its writes made again: the values its
+# blocks return went to the list of the pass thrown away, so `look` below answered Nil alone, and `h.last` was nil where
+# hosted prints 1.
+def look(a : Array(Int32), &)
+  a.each { |e| return e if yield e }
+  nil
+end
+
+class Holder
+  property last : Int32? = nil
+end
+
+def keep(h : Holder, names : Array(Int32)) : Nil
+  entry : Int32? = nil
+  names.each do |name|
+    entry = look([1, 2]) { |choice| choice == name }
+    h.last = look([1, 2]) { |choice| choice == name && !entry.nil? }
+  end
+end
+
+def found(names : Array(Int32)) : String
+  entry : Int32? = nil
+  names.each do |name|
+    entry = [1, 2].find { |choice| choice == name }
+    return "missing" unless entry
+  end
+  entry ? "found" : "no names"
+end
+
+h = Holder.new
+keep(h, [1])
+puts h.last
+puts found([1]), found([3]), found([] of Int32)

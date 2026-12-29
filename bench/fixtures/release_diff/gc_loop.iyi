@@ -1,0 +1,65 @@
+# Pointers that live only in registers across allocations in a hot loop, while the collector runs: what they reach must
+# survive and read back as written.
+class Node
+  property value : Int64
+  property next : Node?
+
+  def initialize(@value : Int64, @next : Node? = nil)
+  end
+end
+
+def build(n : Int32) : Node?
+  head = nil.as(Node?)
+  i = 0
+  while i < n
+    head = Node.new(i.to_i64, head)
+    i += 1
+  end
+  head
+end
+
+def sum(list : Node?) : Int64
+  total = 0_i64
+  node = list
+  while node
+    total = total &+ node.value
+    node = node.next
+  end
+  total
+end
+
+def churn(rounds : Int32) : Int64
+  keep_a = build(50)
+  keep_b = build(70)
+  keep_c = Array(Int64).new(40) { |k| k.to_i64 * 3_i64 }
+  keep_d = "kept string #{rounds}"
+  total = 0_i64
+  r = 0
+  while r < rounds
+    garbage = build(200 + r % 17)
+    total = total &+ sum(garbage)
+    scratch = Array(Int64).new(100) { |k| (k + r).to_i64 }
+    total = total &+ scratch[r % 100]
+    if r % 97 == 0
+      total = total &+ sum(keep_a) &+ sum(keep_b) &+ keep_c[r % 40] &+ keep_d.size.to_i64
+    end
+    r += 1
+  end
+  total &+ sum(keep_a) &* 3_i64 &+ sum(keep_b) &* 5_i64 &+ keep_c.sum &+ keep_d.size.to_i64
+end
+
+puts churn(10)
+puts churn(1000)
+puts churn(20000)
+
+def nested(depth : Int32) : Int64
+  return 0_i64 if depth == 0
+  list = build(30 + depth)
+  other = Array(Node?).new(5) { |k| build(k + depth) }
+  below = nested(depth - 1)
+  s = sum(list)
+  other.each { |o| s = s &+ sum(o) }
+  s &+ below
+end
+
+puts nested(60)

@@ -1,6 +1,6 @@
-# A def written to the right of the site on its line is after it for hosted (it prints 0), which the port, expanding
-# after the whole file is declared, refuses by name. The one-line form is not what the formatter writes, so the gate copies this file to a fixture
-# while it runs.
+# A def written to the right of the site on its line is after it for hosted (it prints 0), and the port, expanding after
+# the whole file is declared, leaves it out. The one-line form is not what the formatter writes, so the gate copies this file
+# to a fixture while it runs.
 class Kay; end
 
 puts({{ Kay.methods.size }}); class Kay; def z : Int32; 1; end; end

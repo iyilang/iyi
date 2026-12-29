@@ -1,0 +1,8 @@
+module where/moved
+
+import where/other::{plain_names}
+
+#<loc:"magic_names/virtual/m.iyi",5,1>
+pub def moved_names : Nil
+  plain_names
+end

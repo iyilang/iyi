@@ -225,3 +225,22 @@ class Ch2 < Pa2
 end
 
 Ch2.new.report
+
+# A variable's default value is the first one written, found from the most derived class of the chain that wrote any: a
+# subclass that writes none reads its ancestor's (Gc below Ch), and two assignments in one class beside an ancestor's value
+# read the first of them (Ch3).
+class Gc < Ch
+end
+
+Gc.new.facts
+
+class Ch3 < Pa
+  @y = 20
+  @y = 21
+
+  def report : Nil
+    puts({{ @type.instance_vars.find { |v| v.name.stringify == "y" }.default_value.stringify }})
+  end
+end
+
+Ch3.new.report

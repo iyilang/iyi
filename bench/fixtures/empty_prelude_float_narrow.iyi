@@ -1,0 +1,34 @@
+# Float64#to_f32 raises on overflow (hosted codegen_out_of_range for floats: out of Float32's range and not an
+# infinity). In range, an infinity and a NaN narrow; the first finite value past Float32's maximum
+# raises, and __crystal_raise_overflow ends the program there (bench/selfhost_compile_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.putchar(79)
+  LibC.putchar(10)
+  LibC.exit(99)
+end
+
+def times(a : Float64, b : Float64) : Float64
+  a * b
+end
+
+def check(value : Float64, mark : Int32) : Nil
+  narrowed = value.to_f32
+  LibC.putchar(mark)
+  LibC.putchar(narrowed.to_f64 == value ? 61 : 126)
+end
+
+check(1.5, 97)
+check(-3.0e38, 98)
+check(times(1.0e308, 10.0), 99)
+check(times(-1.0e308, 10.0), 100)
+nan = times(0.0, times(1.0e308, 10.0))
+LibC.putchar(nan.to_f32 == nan.to_f32 ? 110 : 78)
+LibC.putchar(10)
+check(1.0e300, 101)
+LibC.putchar(88)
+LibC.putchar(10)

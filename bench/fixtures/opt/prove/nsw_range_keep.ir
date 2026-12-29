@@ -1,0 +1,65 @@
+; iyi-ir 1
+source_filename = "nsw_range_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @unknown(i32 %x) {
+entry:
+  %next = add i32 %x, 1
+  ret i32 %next
+}
+
+define internal i32 @past_the_top(i32 %x) {
+entry:
+  %small = and i32 %x, 255
+  %sum = add i32 %small, 2147483647
+  %big = icmp sgt i32 %sum, 5
+  br i1 %big, label %a, label %b
+a:
+  ret i32 %sum
+b:
+  ret i32 0
+}
+
+define internal i32 @sub_unknown(i32 %x, i32 %y) {
+entry:
+  %d = sub i32 %x, %y
+  %neg = icmp slt i32 %d, 0
+  %r = select i1 %neg, i32 0, i32 %d
+  ret i32 %r
+}
+
+define internal i64 @wide(i64 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %next = add i64 %i, 1
+  br label %head
+done:
+  ret i64 %i
+}
+
+define internal i32 @flag_stays(i32 %x) {
+entry:
+  %pair = intrinsic llvm.sadd.with.overflow.i32(i32 %x, i32 1)
+  %value = extractvalue { i32, i1 } %pair, 0
+  %flag = extractvalue { i32, i1 } %pair, 1
+  br i1 %flag, label %overflow, label %ok
+overflow:
+  ret i32 -1
+ok:
+  ret i32 %value
+}
+
+define internal i32 @sub_past_the_top(i32 %a, i8 %b) {
+entry:
+  %x = and i32 %a, 2147483647
+  %y = sext i8 %b to i32
+  %d = sub i32 %x, %y
+  %neg = icmp slt i32 %d, 0
+  %r = select i1 %neg, i32 0, i32 %d
+  ret i32 %r
+}

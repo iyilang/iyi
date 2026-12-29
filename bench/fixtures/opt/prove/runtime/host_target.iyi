@@ -1,0 +1,1 @@
+puts "native runtime target matches the host"

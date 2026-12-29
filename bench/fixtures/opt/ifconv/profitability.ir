@@ -1,0 +1,43 @@
+; iyi-ir 1
+source_filename = "ifconv-profitability"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define external i64 @large_step(i1 %c, i64 %x) {
+entry:
+  br i1 %c, label %add, label %bypass
+add:
+  %pair = intrinsic llvm.uadd.with.overflow.i64(i64 %x, i64 8)
+  %sum = extractvalue { i64, i1 } %pair, 0
+  %flag = extractvalue { i64, i1 } %pair, 1
+  %hint = intrinsic llvm.expect.i1(i1 %flag, i1 false)
+  br i1 %hint, label %overflow, label %normal
+bypass:
+  br label %join
+normal:
+  br label %join
+join:
+  %out = phi i64 [ %x, label %bypass ], [ %sum, label %normal ]
+  ret i64 %out
+overflow:
+  ret i64 -1
+}
+define external i64 @ordered_test(i64 %x, i32 %key) {
+entry:
+  %c = icmp sge i32 %key, 0
+  br i1 %c, label %add, label %bypass
+add:
+  %pair = intrinsic llvm.sadd.with.overflow.i64(i64 %x, i64 1)
+  %sum = extractvalue { i64, i1 } %pair, 0
+  %flag = extractvalue { i64, i1 } %pair, 1
+  %hint = intrinsic llvm.expect.i1(i1 %flag, i1 false)
+  br i1 %hint, label %overflow, label %normal
+bypass:
+  br label %join
+normal:
+  br label %join
+join:
+  %out = phi i64 [ %x, label %bypass ], [ %sum, label %normal ]
+  ret i64 %out
+overflow:
+  ret i64 -1
+}

@@ -1,5 +1,4 @@
-# Hosted keeps the interpolation of a def argument's default value; the interpreter evaluates the elements of an array
-# it is handed and would fold it to ["q2r"].
+# Hosted keeps the interpolation of a def argument's default value as written, `["q#{2}r"]`, not ["q2r"].
 class Holder
   def d(x : Array(String) = ["q#{2}r"]) : Nil
   end

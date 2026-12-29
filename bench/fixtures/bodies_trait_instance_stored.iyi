@@ -1,7 +1,60 @@
-# A value typed as an instance of a generic trait (`Enumerable(Int32)`): hosted lays it out as the union of the types that
-# implement it with those arguments. The port does not find them, so an array of it is refused by name, not by a BUG.
+# A value typed as an instance of a generic trait (`Enumerable(Int32)`, `Tr(Int32)`): hosted lays it out as the union of the
+# types that implement it with those arguments, or as the one implementer, and dispatches a call on it over them. The port
+# does the same: an array of it, a field of it and a parameter of it hold and call the implementers.
 import std/int
 import std/enumerable::{Enumerable}
 
 a = [] of Enumerable(Int32)?
 puts a.size
+
+trait Tr(T)
+  abstract def n : Int32
+end
+
+struct S1
+  def n : Int32
+    1
+  end
+end
+
+class C1
+  def n : Int32
+    2
+  end
+end
+
+class Other
+  def n : Int32
+    3
+  end
+end
+
+impl Tr(Int32) for S1
+end
+
+impl Tr(Int32) for C1
+end
+
+impl Tr(String) for Other
+end
+
+class H
+  def initialize(@t : Tr(Int32))
+  end
+
+  def t : Tr(Int32)
+    @t
+  end
+end
+
+def call(x : Tr(Int32)) : Int32
+  x.n
+end
+
+arr = [] of Tr(Int32)
+arr << S1.new
+arr << C1.new
+arr.each { |x| puts x.n }
+puts H.new(C1.new).t.n
+puts H.new(S1.new).t.n
+puts call(arr[1])

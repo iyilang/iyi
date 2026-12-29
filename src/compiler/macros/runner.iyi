@@ -1,9 +1,10 @@
 module compiler/macros/runner
 
+import compiler/command/build_inputs::{BuildInputs}
+import compiler/foundation/output_files::{OutputFiles}
 import std/process::{Process, ProcessResult, ProcessError}
 import std/file::{File}
 import std/dir::{Dir}
-import std/time::{Time}
 import std/text
 
 # `run("./program", args...)` in a macro: the named program is built, started with the arguments, and what it prints is
@@ -102,6 +103,8 @@ pub class MacroRunBuild
   def self.host_target : String
     {% if flag?(:linux) && flag?(:x86_64) %}
       "x86_64-unknown-linux-gnu"
+    {% elsif flag?(:linux) && flag?(:aarch64) %}
+      "aarch64-unknown-linux-gnu"
     {% elsif flag?(:win32) && flag?(:x86_64) %}
       "x86_64-pc-windows-msvc"
     {% else %}
@@ -159,7 +162,6 @@ pub class MacroRunner
   @built : Hash(String, String)
   @kept : Hash(String, MacroRunKept)
   @pending : Hash(String, Array(MacroRunResult))
-  @sited : Hash(String, Array(MacroRunResult))
   @loading : Bool
   @count : Int32
 
@@ -167,7 +169,6 @@ pub class MacroRunner
     @built = Hash(String, String).new
     @kept = Hash(String, MacroRunKept).new
     @pending = Hash(String, Array(MacroRunResult)).new
-    @sited = Hash(String, Array(MacroRunResult)).new
     @loading = false
     @count = 0
   end
@@ -364,28 +365,9 @@ pub class MacroRunner
   # *file* started with *args*: the result kept for these arguments when everything it declared it read still reads the
   # same, else a fresh run (hosted `reused_or_run`). A program that declared nothing may depend on anything, so its
   # output is never reused; one that failed is run again, so its error is reported where each call is.
-  # `index` counts the runs of this program and arguments an evaluation of one site has made: a site evaluated again by a
-  # later pass answers each of its runs from the earlier pass's, in order, and one evaluation that runs it three times
-  # (a loop) still runs it three times. The loader's runs wait in `@pending` for the semantic pass and are not a site's.
-  def run(file : String, args : Array(String), site : String = "", index : Int32 = 0) : MacroRunResult | MacroRunProblem
+  # The loader's runs wait in `@pending` for the semantic pass.
+  def run(file : String, args : Array(String)) : MacroRunResult | MacroRunProblem
     key = MacroRunner.key_of(file, args)
-    if site.empty? || @loading
-      return run_unsited(file, args, key)
-    end
-    sited = site + "#" + key
-    list = @sited[sited]?
-    if list.nil?
-      list = [] of MacroRunResult
-      @sited[sited] = list
-    end
-    known = list.as(Array(MacroRunResult))
-    return known[index] if index < known.size
-    made = run_unsited(file, args, key)
-    known << made.as(MacroRunResult) if made.is_a?(MacroRunResult)
-    made
-  end
-
-  def run_unsited(file : String, args : Array(String), key : String) : MacroRunResult | MacroRunProblem
     if kept = @kept[key]?
       if MacroRunner.unchanged?(kept)
         return kept.result
@@ -464,6 +446,27 @@ pub class MacroRunner
     MacroRunResult.new(done.stdout, done.stderr, done.exit_code, done.signal, inputs)
   end
 
+  # Records what *ran*, a run of the program *file*, was made from: the files the program says it read (hosted
+  # BuildInputs#run_declared) and the ones it was built from. No record holds a run that says nothing.
+  def observe(file : String, ran : MacroRunResult | MacroRunProblem) : Nil
+    return if BuildInputs.current.nil?
+    declared = ran.is_a?(MacroRunResult) && ran.success? ? ran.inputs : nil
+    built = @built[file]?
+    sources = built ? File.read?("#{built.chomp(MacroRunCache.suffix)}.requires") : nil
+    return BuildInputs.cannot unless declared && sources.is_a?(String)
+    declared.each { |path| BuildInputs.observe(path) }
+    BuildInputs.ran_program
+    sources.lines.each do |line|
+      parts = line.split(' ')
+      case parts[0]
+      when "file"   then BuildInputs.observe(MacroRunCache.tail(parts, 3))
+      when "absent" then BuildInputs.observe(MacroRunCache.tail(parts, 1))
+      when "dir"    then BuildInputs.listed(MacroRunCache.tail(parts, 2))
+      end
+    end
+    nil
+  end
+
   # The files a run declared, as absolute paths; nil when it declared none. The record is removed once read.
   def self.read_inputs(declared : String) : Array(String)?
     return nil unless File.file?(declared)
@@ -502,6 +505,10 @@ end
 # executable and a record of what it was built from. A kept executable is used again only while the compiler that
 # built it, every file its build loaded, and the source files each was loaded beside read the same, and its search
 # path is the same.
+pub def macro_cache_root : String?
+  MacroRunCache.root
+end
+
 module MacroRunCache
   NAME_LIMIT = 100
 
@@ -663,14 +670,16 @@ module MacroRunCache
     if dir = directory
       final = exe.as(String)
       MacroRunCache.install(staging, final, requires, record.as(String), basis)
-      MacroRunCache.sweep(dir, "macro_run-port-")
+      # What compilers that no longer match built.
+      OutputFiles.sweep(dir, "macro_run-port-")
       return File.file?(final) ? final : staging
     end
     staging
   end
 
+  # One that runs in another compile on Windows stays.
   def self.remove(path : String) : Nil
-    File.delete(path) if File.exists?(path)
+    File.delete?(path)
     nil
   end
 
@@ -688,6 +697,7 @@ module MacroRunCache
     environment[MacroRunner::RUN_REQUIRES] = requires
     environment[MacroRunner::RUN_INPUTS] = nil
     environment[MacroRunner::DEPTH] = depth.to_s
+    environment["IYI_DISABLE_BUILD_RECORD"] = "1"
     finished = Process.run(build.command, build.arguments.call(file, staging), env: environment)
     if finished.is_a?(ProcessError)
       return MacroRunProblem.new("cannot start the compiler to build #{file}: #{finished.message}")
@@ -718,21 +728,6 @@ module MacroRunCache
     moved = File.rename_new?(staging, final)
     return nil unless moved.nil?
     File.write(record, basis + "--\n" + text.as(String))
-    nil
-  end
-
-  # The files built before this one by compilers that no longer match, an hour after they were last written.
-  def self.sweep(dir : String, prefix : String) : Nil
-    cutoff = Time.utc.to_unix - 3600_i64
-    Dir.each_child(dir) do |name|
-      if name.starts_with?(prefix)
-        path = "#{dir}/#{name}"
-        info = File.info?(path)
-        if info && info.modification_time < cutoff
-          MacroRunCache.remove(path)
-        end
-      end
-    end
     nil
   end
 

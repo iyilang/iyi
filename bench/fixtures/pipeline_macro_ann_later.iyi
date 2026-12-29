@@ -4,8 +4,8 @@ end
 class Later
 end
 
-# Hosted reads the annotations written so far (none); the port declares the whole file first, so an annotation written
-# after the site is refused by name.
+# A top-level site reads the annotations written so far (none here), and the annotation on the second `Later` below it is
+# not one of them (hosted expands the site where it stands, the port after the whole file is declared).
 puts({{ Later.annotation(Tag) ? "tagged" : "plain" }})
 
 @[Tag("late")]

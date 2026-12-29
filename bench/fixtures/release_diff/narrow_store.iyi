@@ -1,0 +1,87 @@
+@[Unsafe("raw pointers: stores of truncated values, with the neighbours read back")]
+# A store of a value cut down to 8, 16 or 32 bits writes the low bytes of the wider register: the bytes beside it must
+# stay as they were, and a cut value that is read again (a second use) is the cut value, not the wide one.
+import std/int
+
+class Cell
+  property a : UInt8
+  property b : UInt16
+  property c : UInt32
+  property d : Int8
+  property e : Int16
+  property f : Int32
+
+  def initialize
+    @a = 1_u8
+    @b = 2_u16
+    @c = 3_u32
+    @d = 4_i8
+    @e = 5_i16
+    @f = 6_i32
+  end
+end
+
+def sum(o : Cell) : Int64
+  o.a.to_i64 &+ o.b.to_i64 &* 3_i64 &+ o.c.to_i64 &* 5_i64 &+ o.d.to_i64 &* 7_i64 &+ o.e.to_i64 &* 11_i64 &+ o.f.to_i64 &* 13_i64
+end
+
+def fields(x : UInt64) : Int64
+  o = Cell.new
+  o.a = x.unsafe_to_u8
+  o.b = (x >> 3).unsafe_to_u16
+  o.c = (x >> 7).unsafe_to_u32
+  o.d = x.unsafe_to_i8
+  o.e = (x >> 5).unsafe_to_i16
+  o.f = (x >> 9).unsafe_to_i32
+  sum(o)
+end
+
+def bytes(n : Int32, seed : UInt64) : Int64
+  p = Pointer(UInt8).malloc(n.to_u64 &+ 8_u64)
+  w = Pointer(UInt16).malloc(n.to_u64 &+ 8_u64)
+  q = Pointer(UInt32).malloc(n.to_u64 &+ 8_u64)
+  i = 0
+  while i < n &+ 8
+    p[i] = 0xAA_u8
+    w[i] = 0xAAAA_u16
+    q[i] = 0xAAAAAAAA_u32
+    i += 1
+  end
+  v = seed
+  i = 0
+  while i < n
+    v = v &* 6364136223846793005_u64 &+ 1442695040888963407_u64
+    p[i] = v.unsafe_to_u8
+    w[i] = (v >> 8).unsafe_to_u16
+    q[i] = (v >> 16).unsafe_to_u32
+    i += 1
+  end
+  s = 0_i64
+  i = 0
+  while i < n &+ 8
+    s = s &* 131_i64 &+ p[i].to_i64 &+ w[i].to_i64 &* 7_i64 &+ q[i].to_i64 &* 13_i64
+    i += 1
+  end
+  s
+end
+
+# The cut value is read again after the store.
+def twice(x : UInt64) : Int64
+  p = Pointer(UInt8).malloc(4_u64)
+  cut = x.unsafe_to_u8
+  p[0] = cut
+  p[1] = cut &+ 1_u8
+  p[0].to_i64 &+ cut.to_i64 &* 1000_i64 &+ p[1].to_i64 &* 100000_i64
+end
+
+puts fields(0_u64)
+puts fields(255_u64)
+puts fields(18446744073709551615_u64)
+puts fields(0x123456789ABCDEF0_u64)
+puts fields(0x8000000080008080_u64)
+puts bytes(0, 1_u64)
+puts bytes(1, 2_u64)
+puts bytes(37, 3_u64)
+puts twice(0_u64)
+puts twice(300_u64)
+puts twice(18446744073709551615_u64)

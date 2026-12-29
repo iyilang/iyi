@@ -16,6 +16,7 @@ module compiler/lower/phi
 # code, which the core ports with its own blocks).
 # Block-call and yield phis over passed-by-value types merge pointers supplied by join_pointer.
 
+import compiler/foundation/errors::{raise}
 import compiler/ir/inst::{Block}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}

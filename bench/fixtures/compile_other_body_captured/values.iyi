@@ -1,0 +1,38 @@
+# As main.iyi, with the closure in the first value of a constant, of a class variable and of a field.
+HELD = begin
+  word = 1
+  keep = -> { [1].map { |q| "#{typeof(word)} #{word.inspect}" }.join }
+  [1, 2].each { |turn| word = "text" }
+  keep
+end
+
+class Store
+  @@told : -> String = begin
+    word = 1
+    keep = -> { [1].map { |q| "#{typeof(word)} #{word.inspect}" }.join }
+    [1, 2].each { |turn| word = "text" }
+    keep
+  end
+
+  @own : -> String = begin
+    word = 1
+    keep = -> { [1].map { |q| "#{typeof(word)} #{word.inspect}" }.join }
+    [1, 2].each { |turn| word = "text" }
+    keep
+  end
+
+  def self.told : String
+    @@told.call
+  end
+
+  def own : String
+    @own.call
+  end
+end
+
+word = 3
+tell = -> { word.inspect }
+if word > 8
+  word = 7
+end
+puts HELD.call, Store.told, Store.new.own, tell.call

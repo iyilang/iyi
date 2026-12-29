@@ -1,0 +1,7 @@
+module test/language/parser_scope/scope_test
+
+import app/greeter
+
+test "scopes a module header's contents into a namespace" do
+  assert_eq 7, App::Greeter.polite
+end

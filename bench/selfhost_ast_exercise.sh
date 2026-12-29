@@ -132,7 +132,19 @@ prove_mutation_all "mutation 2: altering Var#== structural equality" \
 # Mutation 3: Alter NodeMap#[]= side storage assignment
 prove_mutation "mutation 3: altering NodeMap#[]= key storage" \
   "$REPO/src/compiler/syntax/ast.iyi" \
-  "@store[node.node_id] = value" "@store[0_u64] = value" \
+  "    place(node, @nodes.size)" "    place(node, 0)" \
+  -- check_ast_exercise_fails || status=1
+prove_mutation "mutation 3b: a NodeMap answers for the node its slot holds, not the one asked for" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  "      return at if found && found.object_id == node.object_id" "      return at if found" \
+  -- check_ast_exercise_fails || status=1
+prove_mutation "mutation 3c: a deleted node keeps its entry" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  "    @nodes[at] = nil" "    nil" \
+  -- check_ast_exercise_fails || status=1
+prove_mutation "mutation 3d: a node is told in a map by the last one it was put in" \
+  "$REPO/src/compiler/syntax/ast.iyi" \
+  "    node.maps = node.maps | @bit" "    node.maps = @bit >> 1" \
   -- check_ast_exercise_fails || status=1
 
 # Mutation 4: Alter Transformer#transform(Assign) target transformation. Every

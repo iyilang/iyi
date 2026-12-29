@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""An editing session's memory is bounded by what is open, not by how
-long it has been open.
+"""Measure language-server memory and answers on bounded editor workloads.
 
 `iyi` carries no collector (SPEC.md III.9), which is the right bargain
 for a verb that compiles one program and exits and the wrong one for a
@@ -12,31 +11,23 @@ the person's answers inside it.
 
 So `iyi lsp` is a proxy that keeps the protocol and the buffers and a
 worker that compiles and is replaced (`src/compiler/iyi/lsp/proxy.cr`).
-This file is what says that is true, and it is the only kind of proof
-that counts here: the same client traffic, the resident megabytes of the
-whole process tree read from the kernel, and the answers still right
-either side of a replacement.
+This gate measures the process tree's resident memory and checks answers
+across worker replacements. It exercises finite workloads; the proxy's
+queue and an individual analysis have no fixed byte cap.
 
-Four things it holds to:
+The cases cover continuous and paced typing, answers across retirement,
+and a worker killed during a request.
 
-  1. typing with no pause is bounded — the worker reports what it has
-     cost and is retired at `RETIRE_FOOTPRINT`
-  2. typing the way a person types (pauses) is *cheap*, because the
-     replacement is warmed in the silence
-  3. the answers do not change across a retirement, which is what makes
-     the replacement invisible rather than merely quiet
-  4. a worker killed outright is one bad answer, not a dead session:
-     whoever was waiting is told, and the next question is answered
+Run with `--direct` to drive the single-process `iyi lsp --worker` and
+compare it with the proxy's retirement path.
 
-Run with `--direct` to drive `iyi lsp --worker` — the single-process
-shape — and watch 1 and 2 fail. That is the gate's teeth, kept in the
-gate rather than in a commit message.
-
-`--workspace-only` runs the same workspace gate without the other session
-checks. Set `IYI_LSP_TRACE=1` to log per-process samples and worker events
-for this pull; leave it unset for the uninstrumented comparison.
+`--admission-only` runs pipelined typing, 25 restored tabs and the
+admission protocol cases. `--workspace-only` runs the workspace gate.
+Set `IYI_LSP_TRACE=1` for per-process samples on that pull.
 """
 
+import collections
+from contextlib import ExitStack
 import json
 import os
 import subprocess
@@ -687,6 +678,647 @@ def workspace_gate(argv, measured, direct):
              detail + f", bound {bound} MB ({made})")
 
 
+def admission_counts(lines):
+    """Count attempted ordinary writes until their fence or worker exit."""
+    debt, maximum, backlog, pending_bytes, unmatched = {}, 0, 0, 0, 0
+    for line in lines:
+        if "lsp-admission" not in line:
+            continue
+        fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
+        event, kind = fields.get("event"), fields.get("kind")
+        if event == "queued":
+            backlog = max(backlog, int(fields["pending"]))
+            pending_bytes = max(pending_bytes, int(fields["pending_bytes"]))
+        elif event == "write-start" and kind == "turn":
+            pid = fields["worker"]
+            debt[pid] = debt.get(pid, 0) + 1
+            maximum = max(maximum, sum(debt.values()))
+        elif event == "fence" and kind == "turn":
+            pid = fields["worker"]
+            if debt.get(pid, 0) == 0:
+                unmatched += 1
+            else:
+                debt[pid] -= 1
+        elif event == "worker-exit":
+            debt.pop(fields["worker"], None)
+    return maximum, backlog, pending_bytes, unmatched
+
+
+def admission_trace(client):
+    maximum, backlog, pending_bytes, unmatched = admission_counts(client.stderr_tail)
+    step("worker admission keeps one unfenced turn",
+         backlog > 0 and maximum == 1 and unmatched == 0,
+         f"max unfenced {maximum}, pending {backlog} frames / {pending_bytes} bytes, "
+         f"unmatched fences {unmatched}")
+
+
+def admission_negative():
+    # A replay fence cannot release an ordinary turn. A second ordinary
+    # write before that turn's own fence must be visible to the gate.
+    trace = [
+        "lsp-admission event=write-start worker=1 kind=turn",
+        "lsp-admission event=write-start worker=1 kind=replay",
+        "lsp-admission event=fence worker=1 kind=replay",
+        "lsp-admission event=write-start worker=1 kind=turn",
+    ]
+    step("admission trace rejects two unfenced turns across replay",
+         admission_counts(trace)[0] == 2)
+
+
+def admission_controls(argv):
+    """Exercise queued cancels, foreground priority, and a partial pull."""
+    with tempfile.TemporaryDirectory(prefix="iyi-lsp-admission") as work:
+        root = Path(work)
+        path = root / "main.iyi"
+        source = "def anchor\n  1\nend\n" + "# padding\n" * 80
+        path.write_text(source, encoding="utf-8")
+        expected = {path.as_uri()}
+        for number in range(14):
+            module = root / f"item{number:02}.iyi"
+            module.write_text(f"module item{number:02}\n\n"
+                              f"pub def value{number:02} : Int32\n  {number}\nend\n",
+                              encoding="utf-8")
+            expected.add(module.as_uri())
+        uri = path.as_uri()
+        doc = {"textDocument": {"uri": uri}}
+        client = Client(argv, env={**os.environ, "IYI_LSP_MEMORY_TRACE": "1"})
+        client.stderr_tail = collections.deque(client.stderr_tail)
+
+        def collect(ids, verdict_version=None):
+            answers = {}
+            verdict = barrier = None
+            while True:
+                message = client.read_message()
+                rid = message.get("id")
+                response = "result" in message or "error" in message
+                if barrier is not None and rid == barrier and response:
+                    return answers
+                if rid in ids and response:
+                    if rid in answers:
+                        raise RuntimeError(f"duplicate reply for {rid}")
+                    answers[rid] = message
+                if verdict_version is not None and message.get("method") == "textDocument/publishDiagnostics":
+                    params = message["params"]
+                    if params.get("uri") == uri and params.get("version") == verdict_version:
+                        if verdict is not None or params.get("diagnostics") != []:
+                            raise RuntimeError(f"duplicate or incorrect verdict for version {verdict_version}")
+                        verdict = params
+                if len(answers) == len(ids):
+                    if verdict_version is None:
+                        return answers
+                    if verdict is not None and barrier is None:
+                        # Drain through the next ordinary reply to catch a
+                        # duplicate. Neither this nor the outline publishes.
+                        barrier = client.request_nowait("textDocument/documentSymbol", doc)
+                    elif verdict is None:
+                        LAST["sent"] = f"outline received; waiting for version {verdict_version} diagnostics"
+
+        try:
+            client.send("initialize", {"rootUri": root.as_uri(), "capabilities": {}})
+            client.send("initialized", {}, wait=False)
+            client.send("textDocument/didOpen",
+                        {"textDocument": {"uri": uri, "languageId": "iyi",
+                                          "version": 1, "text": source}}, wait=False)
+            client.diagnostics(uri)
+
+            count = 8
+            cancel_ids = range(client.next_id + 1, client.next_id + count + 1)
+            frames = [("textDocument/didChange",
+                       {"textDocument": {"uri": uri, "version": 2},
+                        "contentChanges": [{"text": source + "# version 2\n"}]}, False)]
+            frames.extend(("textDocument/documentSymbol", doc, True) for _ in cancel_ids)
+            frames.extend(("$/cancelRequest", {"id": rid}, False) for rid in cancel_ids)
+            ids = client.write_batch(frames)
+            answers = collect(ids)
+            cancelled = sum(answer.get("error", {}).get("code") == -32800
+                            for answer in answers.values())
+            valid = all("result" in answer or answer.get("error", {}).get("code") == -32800
+                        for answer in answers.values())
+            step("queued cancellations preserve every request",
+                 valid and cancelled > 0 and len(answers) == count,
+                 f"{cancelled} cancelled of {len(answers)} answered")
+
+            ids = client.write_batch([
+                ("textDocument/didChange",
+                 {"textDocument": {"uri": uri, "version": 3},
+                  "contentChanges": [{"text": source + "# version 3\n"}]}, False),
+                ("workspace/diagnostic", {"previousResultIds": []}, True),
+                ("textDocument/documentSymbol", doc, True),
+            ])
+            answers = collect(ids)
+            error = answers[ids[0]].get("error", {})
+            priority = (error.get("code") == -32802 and
+                        error.get("data", {}).get("retriggerRequest") is True)
+            names = [item["name"] for item in answers[ids[1]].get("result") or []]
+            step("already queued foreground work interrupts a workspace pull",
+                 priority and names == ["anchor"],
+                 f"pull {error.get('code')}, outline {names}")
+
+            pull_trace_start = len(client.stderr_tail)
+            reply = client.send("workspace/diagnostic", {"previousResultIds": []})
+            items = (reply.get("result") or {}).get("items", [])
+            uris = [item.get("uri") for item in items]
+            step("a partial workspace pull continues across worker hydration",
+                 len(uris) == len(expected) and set(uris) == expected
+                 and all(item.get("kind") == "full" for item in items),
+                 f"{len(uris)} distinct verdicts for {len(expected)} files")
+            reply = client.send("textDocument/documentSymbol", doc)
+            step("the continued pull leaves the session usable",
+                 [item["name"] for item in reply.get("result") or []] == ["anchor"])
+            import signal
+            image = os.path.normcase(process_binary(client.proc.pid))
+            victims = workers(client.proc.pid, {image})
+            change = {"textDocument": {"uri": uri},
+                      "contentChanges": [{"range": {
+                          "start": {"line": 0, "character": 10},
+                          "end": {"line": 0, "character": 10}}, "text": "s"}]}
+            if len(victims) != 1:
+                raise RuntimeError(f"expected one worker for this client, found {victims}")
+            worker = victims[0]
+            frames = [("textDocument/didChange", change, False),
+                      ("textDocument/documentSymbol", doc, True)]
+            with ExitStack() as held:
+                if sys.platform.startswith("linux"):
+                    # Like a child inheriting the handles: a write can
+                    # succeed, and EOF need not announce the worker's death.
+                    for fd, mode in ((0, os.O_RDONLY), (1, os.O_WRONLY)):
+                        held.callback(os.close, os.open(f"/proc/{worker}/fd/{fd}", mode | os.O_NONBLOCK))
+                if os.name == "posix":
+                    # Stop the worker, not the proxy. The change must have
+                    # reached the live worker's pipe while it could not read.
+                    os.kill(worker, signal.SIGSTOP)
+                    stopped = True
+                    try:
+                        deadline = time.monotonic() + 10
+                        while True:
+                            if sys.platform.startswith("linux"):
+                                state = Path(f"/proc/{worker}/stat").read_text().rsplit(")", 1)[1].split()[0]
+                            else:
+                                state = subprocess.check_output(
+                                    ["ps", "-o", "state=", "-p", str(worker)], text=True).strip()
+                            if state.startswith("T"):
+                                break
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError(f"worker {worker} never stopped")
+                            time.sleep(0.01)
+                        start = len(client.stderr_tail)
+                        ids = client.write_batch(frames)
+                        prefix = f"event=write-start worker={worker} kind="
+                        deadline = time.monotonic() + 10
+                        while True:
+                            trace = "\n".join(list(client.stderr_tail)[start:])
+                            _, change_write, after = trace.partition(prefix + "turn method=textDocument/didChange")
+                            if change_write and prefix + "fence method=iyi/proxy/fence" in after:
+                                break
+                            if time.monotonic() >= deadline:
+                                raise RuntimeError(f"worker {worker} was not written the change and fence")
+                            time.sleep(0.01)
+                        os.kill(worker, signal.SIGKILL)
+                        stopped = False
+                    finally:
+                        if stopped and worker in workers(client.proc.pid, {image}):
+                            os.kill(worker, signal.SIGCONT)
+                else:
+                    os.kill(worker, signal.SIGTERM)
+                    ids = client.write_batch(frames)
+                # Either the push or the outline may arrive first.
+                answers = collect(ids, verdict_version=4)
+            names = [item["name"] for item in answers[ids[0]].get("result") or []]
+            step("worker recovery publishes the unread edit and applies it once",
+                 names == ["anchors"], f"outline {names}, one clean verdict for version 4")
+            client.send("textDocument/didSave", doc, wait=False)
+            saved = client.diagnostics(uri)
+            step("a save after worker recovery keeps the buffer version",
+                 saved.get("version") == 4, f"version {saved.get('version')}")
+            client.send("shutdown", {})
+            client.send("exit", {}, wait=False)
+            step("admission control session exits after shutdown",
+                 client.proc.wait(timeout=30) == 0)
+            client.stderr_reader.join(5)
+            # Only a file walk can emit file_start. The first file after
+            # each partial must be the one it deferred, on another PID.
+            yielded = None
+            partials = resumed = 0
+            for line in list(client.stderr_tail)[pull_trace_start:]:
+                if "lsp-memory-event " not in line:
+                    continue
+                fields = dict(part.split("=", 1) for part in line.split() if "=" in part)
+                if fields.get("event") == "workspace_partial":
+                    partials += 1
+                    yielded = fields["pid"], fields["next_uri"]
+                elif yielded and fields.get("event") == "file_start":
+                    old_pid, next_uri = yielded
+                    resumed += fields["pid"] != old_pid and fields["uri"] == next_uri
+                    yielded = None
+            step("workspace continuation resumes the deferred file on a successor",
+                 partials > 0 and resumed == partials,
+                 f"{resumed} of {partials} partials continued on a new worker")
+            admission_trace(client)
+        finally:
+            if client.proc.poll() is None:
+                client.proc.kill()
+
+
+def editor_session(argv, direct, keys=12, gap=0.03):
+    """Pipeline the requests an editor sends on each keystroke.
+
+    Unlike typing_session, the client reads answers while it keeps typing.
+    A worker that waits for an idle wire before retiring cannot assume this
+    client will give it one. The buffer remains valid, so every hover has
+    the same answer and a fresh session can independently check its last
+    verdict and hover.
+    """
+    ceiling, rest_ceiling = 1200, PACED_CEILING_MB
+    methods = ("textDocument/semanticTokens/full", "textDocument/inlayHint",
+               "textDocument/codeLens", "textDocument/documentSymbol",
+               "textDocument/foldingRange", "textDocument/diagnostic",
+               "textDocument/hover")
+    with tempfile.TemporaryDirectory(prefix="iyi-lsp-editor") as work:
+        path = Path(work) / "app.iyi"
+        original = "value = 1\nputs value\n# "
+        path.write_text(original)
+        uri = path.as_uri()
+        root = Path(work).as_uri()
+        client = Client(argv, env={**os.environ, "IYI_LSP_MEMORY_TRACE": "1"})
+        client.stderr_tail = collections.deque(client.stderr_tail)
+        stopped = threading.Event()
+        state = threading.Condition()
+        writes = threading.Lock()
+        answers, answer_times, verdicts, reader_error, duplicates = {}, {}, [], [], []
+        peak, proxy_peak, samples, worker_samples, pids = [0], [0], [0], [0], set()
+        first_seen = {}
+        reader = sampler = None
+        try:
+            client.send("initialize", {"processId": None, "rootUri": root,
+                                       "capabilities": {}})
+            client.send("initialized", {}, wait=False)
+            client.send("textDocument/didOpen",
+                        {"textDocument": {"uri": uri, "languageId": "iyi",
+                                          "version": 1, "text": original}}, wait=False)
+            client.diagnostics(uri)
+            initial_hover = hover(client, uri, 1, 6)
+            proxy_start = rss_mb(client.proc.pid)
+            image = os.path.normcase(process_binary(client.proc.pid))
+            initial_children = set(children(client.proc.pid))
+
+            def read_answers():
+                try:
+                    while not stopped.is_set():
+                        message = client.read_message()
+                        method = message.get("method")
+                        if method and "id" in message:
+                            body = json.dumps({"jsonrpc": "2.0", "id": message["id"],
+                                               "result": None}).encode()
+                            with writes:
+                                client.raw(b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+                        with state:
+                            if method == "textDocument/publishDiagnostics":
+                                verdicts.append(message["params"])
+                            elif "id" in message and ("result" in message or "error" in message):
+                                if message["id"] in answers:
+                                    duplicates.append(message["id"])
+                                answers[message["id"]] = message
+                                answer_times[message["id"]] = time.monotonic()
+                            state.notify_all()
+                except (SystemExit, OSError, ValueError) as error:
+                    if not stopped.is_set():
+                        with state:
+                            reader_error.append(str(error))
+                            state.notify_all()
+
+            def sample():
+                while not stopped.is_set():
+                    kids = children(client.proc.pid)
+                    readings = {pid: rss_mb(pid) for pid in kids}
+                    parent = rss_mb(client.proc.pid)
+                    measured = parent + sum(readings.values())
+                    workers_seen = set()
+                    for pid in kids:
+                        try:
+                            if os.path.normcase(process_binary(pid)) == image:
+                                workers_seen.add(pid)
+                        except OSError:
+                            pass
+                    with state:
+                        pids.update(workers_seen)
+                        for pid in workers_seen:
+                            first_seen.setdefault(pid, time.monotonic())
+                        if any(readings[pid] > 0 for pid in workers_seen):
+                            worker_samples[0] += 1
+                        peak[0] = max(peak[0], measured)
+                        proxy_peak[0] = max(proxy_peak[0], parent)
+                        samples[0] += 1
+                    time.sleep(0.1)
+
+            def request(method, params):
+                with writes:
+                    return client.request_nowait(method, params)
+
+            def wait_for_ids(ids):
+                deadline = time.monotonic() + 180
+                with state:
+                    while not ids.issubset(answers) and not reader_error:
+                        left = deadline - time.monotonic()
+                        if left <= 0:
+                            raise RuntimeError(f"{len(ids - answers.keys())} editor answers missing")
+                        state.wait(min(left, 1))
+                    if reader_error:
+                        raise RuntimeError(reader_error[0])
+
+            reader = threading.Thread(target=read_answers, daemon=True)
+            sampler = threading.Thread(target=sample, daemon=True)
+            reader.start()
+            sampler.start()
+            workspace = request("workspace/diagnostic", {"previousResultIds": []})
+            workspace_ids = {workspace}
+            sent, hovers = set(), []
+            typing_start = time.monotonic()
+            text = original
+            for number in range(keys):
+                column = len(text.rsplit("\n", 1)[-1])
+                text += "x"
+                position = {"line": 2, "character": column}
+                change = ({"range": {"start": position, "end": position}, "text": "x"}
+                          if number % 2 == 0 else {"text": text})
+                with writes:
+                    client.send("textDocument/didChange",
+                                {"textDocument": {"uri": uri, "version": number + 2},
+                                 "contentChanges": [change]}, wait=False)
+                for method in methods:
+                    params = {"textDocument": {"uri": uri}}
+                    if method == "textDocument/inlayHint":
+                        params["range"] = {"start": {"line": 0, "character": 0},
+                                           "end": {"line": 200, "character": 0}}
+                    if method == "textDocument/hover":
+                        params["position"] = {"line": 1, "character": 6}
+                    rid = request(method, params)
+                    sent.add(rid)
+                    if method == "textDocument/hover":
+                        hovers.append(rid)
+                with state:
+                    finished = workspace in answers
+                if finished:
+                    workspace = request("workspace/diagnostic", {"previousResultIds": []})
+                    workspace_ids.add(workspace)
+                time.sleep(gap)
+            typing_end = time.monotonic()
+            typing_seconds = typing_end - typing_start
+            sent.update(workspace_ids)
+            wait_for_ids(sent)
+            # A pull interrupted by typing asks the client to retrigger it.
+            # The quiet pull must actually complete.
+            final_workspace = request("workspace/diagnostic", {"previousResultIds": []})
+            wait_for_ids({final_workspace})
+            with state:
+                saved_peak = peak[0]
+                seen = set(pids)
+                switched_while_typing = {
+                    pid for pid, at in first_seen.items()
+                    if pid not in initial_children and at <= typing_end
+                }
+                during = sum(answer_times[rid] <= typing_end for rid in sent)
+                response_seconds = max(answer_times[rid] for rid in sent) - typing_start
+                saved_proxy = proxy_peak[0]
+                latest = next((v for v in reversed(verdicts)
+                               if v.get("uri") == uri and v.get("version") == keys + 1), None)
+                failures = [(rid, answers[rid]["error"]) for rid in sent
+                            if "error" in answers[rid]
+                            and not (rid in workspace_ids
+                                     and answers[rid]["error"].get("code") == -32802
+                                     and answers[rid]["error"].get("data", {}).get("retriggerRequest"))]
+                if "error" in answers[final_workspace]:
+                    failures.append((final_workspace, answers[final_workspace]["error"]))
+                hover_results = [answers[rid].get("result") for rid in hovers]
+            step("pipelined editor traffic is bounded",
+                 samples[0] > 0 and saved_peak > 0 and (direct or worker_samples[0] > 0)
+                 and saved_peak <= ceiling,
+                 f"{keys} edits targeting {gap * 1000:.0f} ms gaps in {typing_seconds:.1f} s, "
+                 f"peak {saved_peak} MiB, bound {ceiling} MiB, {len(seen)} worker(s), "
+                 f"proxy {proxy_start} to {saved_proxy} MiB; "
+                 f"{len(sent) / typing_seconds:.1f} requests/s sent, "
+                 f"{during / typing_seconds:.1f} answers/s while typing, "
+                 f"{len(sent) / response_seconds:.1f} answers/s through drain")
+            if not direct:
+                print(f"memory ---- {len(switched_while_typing)} new worker(s) observed while typing; "
+                      "this small case checks ordering, not a production rollover", flush=True)
+            step("pipelined requests keep their answers", not failures and not duplicates,
+                 f"{len(sent) + 1} answers, {len(failures)} errors, "
+                 f"{len(duplicates)} duplicate answers: {failures[:2]}")
+
+            fresh = Client(argv)
+            try:
+                fresh.send("initialize", {"processId": None, "rootUri": root,
+                                          "capabilities": {}})
+                fresh.send("initialized", {}, wait=False)
+                fresh.send("textDocument/didOpen",
+                           {"textDocument": {"uri": uri, "languageId": "iyi",
+                                             "version": keys + 1, "text": text}}, wait=False)
+                fresh_verdict = fresh.diagnostics(uri)
+                fresh_hover = hover(fresh, uri, 1, 6)
+                fresh.send("shutdown", {})
+                fresh.send("exit", {}, wait=False)
+                fresh.proc.wait(timeout=30)
+            finally:
+                if fresh.proc.poll() is None:
+                    fresh.proc.kill()
+            values = [((result or {}).get("contents") or {}).get("value", "")
+                      for result in hover_results]
+            step("verdict and hovers match a fresh session after replacements",
+                 latest is not None and latest.get("diagnostics") == fresh_verdict.get("diagnostics")
+                 and bool(initial_hover) and initial_hover == fresh_hover
+                 and all(value == fresh_hover for value in values),
+                 f"final version {latest and latest.get('version')}, "
+                 f"{len(values)} hovers, {len(fresh_hover)} chars")
+
+            time.sleep(RETIRE_IDLE + 1.5)
+            rested = tree_mb(client.proc.pid)
+            step("pipelined traffic gives memory back after a pause",
+                 rested > 0 and rested <= rest_ceiling,
+                 f"at rest {rested} MB, bound {rest_ceiling} MB")
+            shutdown = request("shutdown", {})
+            wait_for_ids({shutdown})
+            with writes:
+                client.send("exit", {}, wait=False)
+            step("pipelined session exits after shutdown",
+                 client.proc.wait(timeout=30) == 0)
+            if not direct:
+                client.stderr_reader.join(5)
+                admission_trace(client)
+        finally:
+            stopped.set()
+            if client.proc.poll() is None:
+                client.proc.kill()
+            if reader:
+                reader.join(5)
+            if sampler:
+                sampler.join(5)
+
+
+def open_tabs_session(argv, direct):
+    """Restore 25 tabs in one burst and check every verdict and hover."""
+    ceiling = 1200
+    with tempfile.TemporaryDirectory(prefix="iyi-lsp-tabs") as work:
+        root = Path(work)
+        documents = []
+        for number in range(25):
+            lines = [f"module tab{number:02}"]
+            for n in range(23):
+                lines.extend([f"def value_{n} : Int32", f"  {n}", "end", ""])
+            lines.extend(["puts value_0", "# open tab", "# end"])
+            text = "\n".join(lines) + "\n"
+            path = root / f"tab{number:02}.iyi"
+            path.write_text(text, encoding="utf-8")
+            # On disk every tab calls value_0. Only its unsaved buffer
+            # declares this signature; losing or swapping a tab is visible.
+            symbol = f"unsaved_tab_{number:02}"
+            documents.append((path.as_uri(), text.replace("value_0", symbol), symbol))
+        client = Client(argv, env={**os.environ, "IYI_LSP_MEMORY_TRACE": "1"})
+        client.stderr_tail = collections.deque(client.stderr_tail)
+        stopped, state = threading.Event(), threading.Condition()
+        answers, verdicts, errors = {}, {}, []
+        peak, proxy_peak, worker_samples, pids = [0], [0], [0], set()
+        reader = sampler = None
+        try:
+            client.send("initialize", {"processId": None, "rootUri": root.as_uri(),
+                                       "capabilities": {}})
+            client.send("initialized", {}, wait=False)
+            proxy_start = rss_mb(client.proc.pid)
+            image = os.path.normcase(process_binary(client.proc.pid))
+
+            def read_answers():
+                try:
+                    while not stopped.is_set():
+                        message = client.read_message()
+                        with state:
+                            if message.get("method") == "textDocument/publishDiagnostics":
+                                uri = message["params"]["uri"]
+                                if uri in verdicts:
+                                    errors.append(f"duplicate verdict for {uri}")
+                                verdicts[uri] = message["params"]
+                            elif "id" in message and ("result" in message or "error" in message):
+                                if message["id"] in answers:
+                                    errors.append(f"duplicate answer for {message['id']}")
+                                answers[message["id"]] = message
+                            state.notify_all()
+                except (SystemExit, OSError, ValueError) as error:
+                    if not stopped.is_set():
+                        with state:
+                            errors.append(str(error))
+                            state.notify_all()
+
+            def sample():
+                while not stopped.is_set():
+                    parent = rss_mb(client.proc.pid)
+                    kids = children(client.proc.pid)
+                    readings = {pid: rss_mb(pid) for pid in kids}
+                    workers_seen = set()
+                    for pid in kids:
+                        try:
+                            if os.path.normcase(process_binary(pid)) == image:
+                                workers_seen.add(pid)
+                        except OSError:
+                            pass
+                    with state:
+                        pids.update(workers_seen)
+                        worker_samples[0] += int(any(readings[pid] > 0 for pid in workers_seen))
+                        proxy_peak[0] = max(proxy_peak[0], parent)
+                        peak[0] = max(peak[0], parent + sum(readings.values()))
+                    time.sleep(0.1)
+
+            reader = threading.Thread(target=read_answers, daemon=True)
+            sampler = threading.Thread(target=sample, daemon=True)
+            reader.start()
+            sampler.start()
+            opened_at = time.monotonic()
+            frames = [
+                ("textDocument/didOpen",
+                 {"textDocument": {"uri": uri, "languageId": "iyi",
+                                   "version": 1, "text": text}}, False)
+                for uri, text, _ in documents
+            ]
+            client.write_batch(frames)
+            ids = [
+                client.request_nowait("textDocument/hover",
+                                      {"textDocument": {"uri": uri},
+                                       "position": {"line": 93, "character": 8}})
+                for uri, _, _ in documents
+            ]
+            sent_at = time.monotonic()
+            deadline = sent_at + 180
+            with state:
+                while (len(verdicts) < len(documents) or not set(ids).issubset(answers)) and not errors:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise RuntimeError(f"only {len(verdicts)} verdicts and {len(answers)} answers")
+                    state.wait(min(remaining, 1))
+                if errors:
+                    raise RuntimeError(errors[0])
+                elapsed = time.monotonic() - opened_at
+                saved_peak, saved_proxy, seen = peak[0], proxy_peak[0], set(pids)
+            step("opening 25 tabs at once is bounded",
+                 saved_peak > 0 and (direct or worker_samples[0] > 0) and saved_peak <= ceiling,
+                 f"25 files, {sum(text.count(chr(10)) for _, text, _ in documents)} lines, "
+                 f"tree peak {saved_peak} MiB, bound {ceiling} MiB, "
+                 f"proxy {proxy_start} to {saved_proxy} MiB, {len(seen)} worker(s), "
+                 f"sent in {sent_at - opened_at:.2f}s, answered in {elapsed:.2f}s")
+            fresh = Client(argv)
+            try:
+                fresh.send("initialize", {"processId": None, "rootUri": root.as_uri(),
+                                          "capabilities": {}})
+                fresh.send("initialized", {}, wait=False)
+                uri, text, _ = documents[0]
+                fresh.send("textDocument/didOpen",
+                           {"textDocument": {"uri": uri, "languageId": "iyi",
+                                             "version": 1, "text": text}}, wait=False)
+                fresh_verdict = fresh.diagnostics(uri)
+                fresh_hover = hover(fresh, uri, 93, 8)
+                fresh.send("shutdown", {})
+                fresh.send("exit", {}, wait=False)
+                fresh.proc.wait(timeout=30)
+            finally:
+                if fresh.proc.poll() is None:
+                    fresh.proc.kill()
+            values = [
+                ((answers[rid].get("result") or {}).get("contents") or {}).get("value", "")
+                for rid in ids
+            ]
+            valid = not fresh_verdict.get("diagnostics") and all(
+                verdicts[uri].get("version") == 1 and
+                verdicts[uri].get("diagnostics") == fresh_verdict.get("diagnostics")
+                for uri, _, _ in documents)
+            matches = sum(symbol in value for (_, _, symbol), value in zip(documents, values))
+            step("each restored tab answers for its own unsaved buffer",
+                 valid and values[0] == fresh_hover and matches == len(documents)
+                 and all("error" not in answers[rid] for rid in ids),
+                 f"{len(verdicts)} verdicts, {matches} distinct unsaved signatures")
+            time.sleep(RETIRE_IDLE + 1.5)
+            rested = tree_mb(client.proc.pid)
+            step("opening tabs gives memory back after a pause",
+                 0 < rested <= PACED_CEILING_MB,
+                 f"at rest {rested} MiB, bound {PACED_CEILING_MB} MiB")
+            shutdown = client.request_nowait("shutdown", {})
+            with state:
+                deadline = time.monotonic() + 30
+                while shutdown not in answers and not errors:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise RuntimeError("shutdown did not answer")
+                    state.wait(min(remaining, 1))
+            client.send("exit", {}, wait=False)
+            step("restored tab session exits after shutdown", client.proc.wait(timeout=30) == 0)
+            if not direct:
+                client.stderr_reader.join(5)
+                admission_trace(client)
+        finally:
+            stopped.set()
+            if client.proc.poll() is None:
+                client.proc.kill()
+            if reader:
+                reader.join(5)
+            if sampler:
+                sampler.join(5)
+
+
 def main():
     # A step takes seconds; five minutes with none finished is a server
     # that stopped answering, named and killed rather than waited on.
@@ -697,8 +1329,36 @@ def main():
         print("memory ---- driving `iyi lsp --worker`: one process, no "
               "retirement. This is the shape the bounds below rule out.")
     measured = rss_mb(os.getpid()) > 0
+    if not direct:
+        admission_negative()
+    if "--controls-only" in sys.argv:
+        if direct:
+            raise SystemExit("the admission controls need the proxy")
+        admission_controls(argv)
+        if FAILURES:
+            sys.exit(1)
+        return
     if "--workspace-only" in sys.argv:
         workspace_gate(argv, measured, direct)
+        if FAILURES:
+            sys.exit(1)
+        return
+    if "--tabs-only" in sys.argv:
+        open_tabs_session(argv, direct)
+        if FAILURES:
+            sys.exit(1)
+        return
+
+
+    editor_session(argv, direct)
+    if "--editor-only" in sys.argv:
+        if FAILURES:
+            sys.exit(1)
+        return
+    open_tabs_session(argv, direct)
+    if not direct:
+        admission_controls(argv)
+    if "--admission-only" in sys.argv:
         if FAILURES:
             sys.exit(1)
         return
@@ -767,8 +1427,7 @@ def main():
         print(f"lsp memory: {len(FAILURES)} step(s) failed: "
               f"{', '.join(FAILURES)}")
         sys.exit(1)
-    print("lsp memory: a session's cost is what is open, not how long it "
-          "has been open")
+    print("lsp memory: measured editor workloads passed")
 
 
 if __name__ == "__main__":

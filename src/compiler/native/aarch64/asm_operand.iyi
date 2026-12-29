@@ -1,0 +1,382 @@
+module compiler/native/aarch64/asm_operand
+
+# The operands of an aarch64 inline asm statement (asm.iyi), read from their text.
+
+import compiler/native/asm/rows::{asm_integer}
+
+# What an operand is.
+pub enum A64Kind
+  Bad
+  Gpr       # w0..w30, x0..x30, sp, wsp, wzr, xzr
+  Scalar    # b, h, s, d or q and a number
+  Vector    # v0.16b, or a lane of it, v0.s[1]
+  List      # {v0.16b, v1.16b}, or a lane of each, {v0.s}[1]
+  Immediate # #5, with or without the #
+  Decimal   # #1.5
+  Memory    # [x0], [x0, #8]!, [x0, x1, lsl #3]
+  Shift     # lsl #3, uxtw, msl #8
+  Name      # a condition, a barrier, a system register, a label or a symbol
+end
+
+# One operand. `text` is it as written. The other fields hold what the kind has:
+#   Gpr        reg, bits (32 or 64), sp for the stack pointer (`reg` is 31 then, as for the zero register)
+#   Scalar     reg, bits (8 to 128)
+#   Vector     reg, bits (of an element), lanes (0 for a name without a count), lane (-1 for none)
+#   List       the same for its first register, and count
+#   Immediate  value
+#   Decimal    value, the digits, and scale, how many of them stand behind the point
+#   Memory     reg, the base; value, the offset; index, the operand behind the comma, and shift, the one behind that;
+#              pre for `!`
+#   Shift      name, value, and written, whether an amount is
+pub class A64Operand
+  property kind : A64Kind
+  property text : String
+  property name : String
+  property reg : Int32
+  property bits : Int32
+  property sp : Bool
+  property lanes : Int32
+  property lane : Int32
+  property count : Int32
+  property value : Int64
+  property scale : Int32
+  property written : Bool
+  property pre : Bool
+  property index : A64Operand?
+  property shift : A64Operand?
+
+  def initialize(@kind : A64Kind, @text : String)
+    @name = ""
+    @reg = 0
+    @bits = 0
+    @sp = false
+    @lanes = 0
+    @lane = -1
+    @count = 1
+    @value = 0_i64
+    @scale = 0
+    @written = false
+    @pre = false
+    @index = nil
+    @shift = nil
+  end
+
+  def gpr? : Bool
+    @kind == A64Kind::Gpr
+  end
+
+  # A general register that is not the stack pointer.
+  def plain? : Bool
+    @kind == A64Kind::Gpr && !@sp
+  end
+
+  # A general register that is not the zero register.
+  def base? : Bool
+    @kind == A64Kind::Gpr && (@sp || @reg != 31)
+  end
+
+  def x? : Bool
+    @bits == 64
+  end
+
+  def imm? : Bool
+    @kind == A64Kind::Immediate
+  end
+
+  def scalar? : Bool
+    @kind == A64Kind::Scalar
+  end
+
+  def memory? : Bool
+    @kind == A64Kind::Memory
+  end
+
+  # A whole vector register, not a lane.
+  def vector? : Bool
+    @kind == A64Kind::Vector && @lane < 0 && @lanes > 0
+  end
+
+  def lane? : Bool
+    @kind == A64Kind::Vector && @lane >= 0
+  end
+
+  # The size field of an element: 0 for bytes to 3 for 64 bits, 4 for the one of 128.
+  def size : Int64
+    s = 0_i64
+    s = 1_i64 if @bits == 16
+    s = 2_i64 if @bits == 32
+    s = 3_i64 if @bits == 64
+    s = 4_i64 if @bits == 128
+    s
+  end
+
+  # Whether the vector has 128 bits, as the Q bit says.
+  def full? : Bool
+    @lanes * @bits == 128
+  end
+
+  def number : Int64
+    @reg.to_i64
+  end
+end
+
+pub def decimal(text : String) : Int32
+  return -1 if text.bytesize == 0 || text.bytesize > 9
+  n = 0
+  k = 0
+  while k < text.bytesize
+    b = text.byte_at(k).to_i32
+    return -1 unless b >= 48 && b <= 57
+    n = n * 10 + (b - 48)
+    k = k + 1
+  end
+  n
+end
+
+# A general register or a scalar floating-point register, or nil.
+def register(text : String, whole : String) : A64Operand?
+  o = A64Operand.new(A64Kind::Gpr, whole)
+  o.bits = 64
+  o.reg = 31
+  if text == "sp" || text == "wsp"
+    o.sp = true
+    o.bits = 32 if text == "wsp"
+    return o
+  end
+  if text == "xzr" || text == "wzr"
+    o.bits = 32 if text == "wzr"
+    return o
+  end
+  if text == "fp" || text == "lr"
+    o.reg = text == "fp" ? 29 : 30
+    return o
+  end
+  return nil if text.bytesize < 2 || text.bytesize > 3
+  n = decimal(text[1, text.bytesize - 1])
+  return nil if n < 0 || n > 31
+  letter = text.byte_at(0).to_i32
+  o.reg = n
+  if letter == 120 || letter == 119
+    return nil if n == 31
+    o.bits = 32 if letter == 119
+    return o
+  end
+  o.kind = A64Kind::Scalar
+  bits = 0
+  bits = 8 if letter == 98
+  bits = 16 if letter == 104
+  bits = 32 if letter == 115
+  bits = 64 if letter == 100
+  bits = 128 if letter == 113
+  return nil if bits == 0
+  o.bits = bits
+  o
+end
+
+# `v0.16b`, `v0.b` or `v0`, or nil.
+def vector_name(text : String, whole : String) : A64Operand?
+  return nil unless text.starts_with?("v")
+  dot = text.index('.')
+  name = dot.nil? ? text : text[0, dot.as(Int32)]
+  n = decimal(name[1, name.bytesize - 1])
+  return nil if n < 0 || n > 31
+  o = A64Operand.new(A64Kind::Vector, whole)
+  o.reg = n
+  return o if dot.nil?
+  at = dot.as(Int32) + 1
+  return nil if at >= text.bytesize
+  letter = text.byte_at(text.bytesize - 1).to_i32
+  o.bits = 8 if letter == 98
+  o.bits = 16 if letter == 104
+  o.bits = 32 if letter == 115
+  o.bits = 64 if letter == 100
+  o.bits = 128 if letter == 113
+  return nil if o.bits == 0
+  if text.bytesize - at > 1
+    o.lanes = decimal(text[at, text.bytesize - at - 1])
+    whole_size = o.lanes * o.bits
+    return nil unless o.lanes > 0 && (whole_size == 64 || whole_size == 128 || (o.lanes == 4 && o.bits == 8) || (o.lanes == 2 && o.bits == 16))
+  end
+  o
+end
+
+# The number between brackets at the end of `text`, or -1.
+def lane_number(text : String) : Int32
+  open = text.index('[')
+  return -1 if open.nil? || !text.ends_with?("]")
+  first = open.as(Int32) + 1
+  body = text[first, text.bytesize - first - 1].strip
+  body = body[1, body.bytesize - 1] if body.starts_with?("#")
+  n = asm_integer(body)
+  n.nil? || n.as(Int64) < 0_i64 || n.as(Int64) > 15_i64 ? -1 : n.as(Int64).to_i32
+end
+
+def vector_operand(text : String, whole : String) : A64Operand?
+  open = text.index('[')
+  return vector_name(text, whole) if open.nil?
+  o = vector_name(text[0, open.as(Int32)].strip, whole)
+  n = lane_number(text)
+  return nil if o.nil? || n < 0
+  v = o.as(A64Operand)
+  return nil if v.bits == 0 || n * v.bits >= 128
+  v.lane = n
+  v
+end
+
+# `{v0.16b, v1.16b}`, `{v0.16b-v1.16b}` or either with a lane behind it.
+def list_operand(text : String, whole : String) : A64Operand?
+  close = text.index('}')
+  return nil if close.nil?
+  last = close.as(Int32)
+  inner = text[1, last - 1].strip
+  dash = inner.index('-')
+  parts = dash.nil? ? inner.split(',') : inner.split('-')
+  return nil if parts.size > 4 || (!dash.nil? && parts.size != 2)
+  first = nil.as(A64Operand?)
+  count = 0
+  parts.each do |part|
+    v = vector_name(part.strip, whole)
+    return nil if v.nil?
+    o = v.as(A64Operand)
+    if head = first
+      return nil if o.bits != head.bits || o.lanes != head.lanes
+      if dash.nil?
+        return nil if o.reg != (head.reg + count) & 31
+        count = count + 1
+      else
+        count = ((o.reg - head.reg) & 31) + 1
+      end
+    else
+      first = o
+      count = 1
+    end
+  end
+  return nil if first.nil? || count > 4
+  o = first.as(A64Operand)
+  o.kind = A64Kind::List
+  o.count = count
+  rest = text[last + 1, text.bytesize - last - 1].strip
+  if rest.bytesize > 0
+    o.lane = lane_number(rest)
+    return nil if o.lane < 0 || o.bits == 0 || o.lane * o.bits >= 128
+  end
+  o
+end
+
+def shift_operand(text : String, whole : String) : A64Operand?
+  names = ["lsl", "lsr", "asr", "ror", "msl", "uxtb", "uxth", "uxtw", "uxtx", "sxtb", "sxth", "sxtw", "sxtx"]
+  k = 0
+  while k < text.bytesize && text.byte_at(k).to_i32 != 32 && text.byte_at(k).to_i32 != 9 && text.byte_at(k).to_i32 != 35
+    k = k + 1
+  end
+  name = text[0, k]
+  return nil unless names.includes?(name)
+  o = A64Operand.new(A64Kind::Shift, whole)
+  o.name = name
+  rest = text[k, text.bytesize - k].strip
+  if rest.bytesize > 0
+    rest = rest[1, rest.bytesize - 1].strip if rest.starts_with?("#")
+    value = asm_integer(rest)
+    return nil if value.nil?
+    o.value = value.as(Int64)
+    o.written = true
+  elsif name.bytesize == 3
+    return nil
+  end
+  o
+end
+
+def number_operand(text : String, whole : String) : A64Operand?
+  body = text.starts_with?("#") ? text[1, text.bytesize - 1].strip : text
+  value = asm_integer(body)
+  if value
+    o = A64Operand.new(A64Kind::Immediate, whole)
+    o.value = value
+    return o
+  end
+  point = body.index('.')
+  return nil if point.nil?
+  at = point.as(Int32)
+  negative = body.starts_with?("-")
+  whole_part = body[negative ? 1 : 0, at - (negative ? 1 : 0)]
+  return nil if whole_part.bytesize > 1 && whole_part.starts_with?("0")
+  digits = "#{whole_part}#{body[at + 1, body.bytesize - at - 1]}"
+  n = decimal(digits)
+  return nil if n < 0
+  o = A64Operand.new(A64Kind::Decimal, whole)
+  o.value = negative ? 0_i64 - n.to_i64 : n.to_i64
+  o.scale = body.bytesize - at - 1
+  o
+end
+
+def memory_operand(text : String, whole : String) : A64Operand?
+  close = text.index(']')
+  return nil if close.nil?
+  last = close.as(Int32)
+  o = A64Operand.new(A64Kind::Memory, whole)
+  rest = text[last + 1, text.bytesize - last - 1].strip
+  return nil unless rest == "" || rest == "!"
+  o.pre = rest == "!"
+  parts = split_operands(text[1, last - 1])
+  return nil if parts.size == 0 || parts.size > 3
+  base = register(parts[0], parts[0])
+  return nil if base.nil? || !base.as(A64Operand).base? || !base.as(A64Operand).x?
+  o.reg = base.as(A64Operand).reg
+  if parts.size > 1
+    second = a64_operand(parts[1])
+    return nil unless second.imm? || (second.plain? && !o.pre)
+    o.index = second
+    o.value = second.value if second.imm?
+  end
+  if parts.size > 2
+    third = a64_operand(parts[2])
+    return nil if third.kind != A64Kind::Shift || !o.index.as(A64Operand).gpr?
+    o.shift = third
+  end
+  o
+end
+
+# The pieces of an operand list at the commas outside brackets and braces.
+pub def split_operands(rest : String) : Array(String)
+  acc = [] of String
+  return acc if rest.bytesize == 0
+  depth = 0
+  start = 0
+  i = 0
+  while i < rest.bytesize
+    b = rest.byte_at(i).to_i32
+    if b == 91 || b == 123
+      depth = depth + 1
+    elsif b == 93 || b == 125
+      depth = depth - 1
+    elsif b == 44 && depth == 0
+      acc << rest[start, i - start].strip
+      start = i + 1
+    end
+    i = i + 1
+  end
+  acc << rest[start, rest.bytesize - start].strip
+  acc
+end
+
+# Reads one operand. One that is nothing else is a Name.
+pub def a64_operand(whole : String) : A64Operand
+  bad = A64Operand.new(A64Kind::Bad, whole)
+  return bad if whole.bytesize == 0
+  text = whole.downcase
+  first = text.byte_at(0).to_i32
+  if first == 91
+    found = memory_operand(text, whole)
+    return found.nil? ? bad : found.as(A64Operand)
+  end
+  if first == 123
+    found = list_operand(text, whole)
+    return found.nil? ? bad : found.as(A64Operand)
+  end
+  found = register(text, whole) || vector_operand(text, whole) || shift_operand(text, whole) || number_operand(text, whole)
+  return found.as(A64Operand) unless found.nil?
+  return bad if first == 35
+  o = A64Operand.new(A64Kind::Name, whole)
+  o.name = text
+  o
+end

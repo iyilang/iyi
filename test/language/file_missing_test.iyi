@@ -1,0 +1,17 @@
+module test/language/file_missing_test
+
+import std/file
+import std/process::{Process, ProcessResult}
+
+if missing = Program.env("IYI_MISSING_FILE_CHILD")
+  File.read(missing)
+  exit(0)
+end
+
+test "names the path when the file is missing" do
+  path = File.tempfile("iyi_missing")
+  File.delete(path)
+  result = Process.run(Process.executable || "", env: {"IYI_MISSING_FILE_CHILD" => path}).as(ProcessResult)
+  assert_eq false, result.success?
+  assert_eq true, result.stderr.includes?(path)
+end

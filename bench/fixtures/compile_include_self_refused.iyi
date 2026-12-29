@@ -1,0 +1,4 @@
+# A module that includes itself is a cycle (bench/selfhost_compile_exercise.sh).
+module Loop
+  include Loop
+end

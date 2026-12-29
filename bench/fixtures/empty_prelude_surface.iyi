@@ -1,0 +1,39 @@
+# What hosted's empty prelude declares on every number type (src/primitives.cr), which the port's stand-in for it must
+# declare too: mixed-width integer operators, integer and float mixes, comparisons across types, conversions that cannot
+# fail, Char and Pointer (bench/selfhost_compile_exercise.sh).
+lib LibC
+  fun putchar(c : Int32) : Int32
+  fun exit(status : Int32) : NoReturn
+end
+
+fun __crystal_raise_overflow : NoReturn
+  LibC.exit(99)
+end
+
+def wide(a : Int16, b : UInt8) : Int16
+  (a &+ b) &* b &- (b &+ a)
+end
+
+def bits(a : UInt32, b : Int8) : UInt32
+  (a & b) | (a ^ b) | a.unsafe_shl(b) | a.unsafe_shr(b)
+end
+
+def floats(a : Float32, b : Int32) : Float32
+  (a * b) + (a / b.to_f32) - (a - b)
+end
+
+def widen(a : Int8, b : UInt16, c : Float32) : Float64
+  a.to_f64 + b.to_f64 + c.to_f64
+end
+
+def compare(a : Int16, b : UInt64, c : Float32) : Bool
+  (a < b) && (b >= c) && (c != b)
+end
+
+p = Pointer(Int32).malloc(2_u64)
+p.value = 3
+(p + 1).value = 4
+total = wide(3_i16, 2_u8).to_i32 + bits(12_u32, 3_i8).to_i32 + floats(2.5_f32, 2).to_i32 + widen(1_i8, 2_u16, 3.5_f32).to_i32 + p.value + (p + 1).value + 'a'.ord
+LibC.putchar(total & 127)
+LibC.putchar(compare(1_i16, 5_u64, 2.0_f32) ? 89 : 78)
+LibC.putchar(10)

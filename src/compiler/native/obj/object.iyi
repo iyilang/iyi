@@ -1,5 +1,6 @@
 module compiler/native/obj/object
 
+import compiler/ir/debug::{DebugBody, DebugInfo}
 import compiler/platform/target::{Target}
 import std/slice::{Bytes}
 
@@ -66,10 +67,10 @@ pub enum RelocKind
   A64PointerToGot # Mach-O POINTER_TO_GOT: 32-bit pc-relative to a GOT entry
   A64TlvpPage21   # Mach-O TLV descriptor
   A64TlvpLo12
-  A64TprelHi12 # ELF local-exec
-  A64TprelLo12Nc
-  CoffAddr32Nb # image-relative (.pdata)
-  CoffSecRel32 # TLS offset in .tls
+  A64TprelHi12   # ELF R_AARCH64_TLSLE_ADD_TPREL_HI12 (local-exec, add with LSL 12)
+  A64TprelLo12Nc # ELF R_AARCH64_TLSLE_ADD_TPREL_LO12_NC (local-exec, add)
+  CoffAddr32Nb   # image-relative (.pdata)
+  CoffSecRel32   # TLS offset in .tls
   CoffSection
   Sub64 # Mach-O SUBTRACTOR pairs and differences
   WasmFuncIndexLeb
@@ -80,12 +81,15 @@ pub enum RelocKind
   WasmMemAddrI32
   WasmTypeIndexLeb
   WasmGlobalIndexLeb
-  X86Abs32S        # ELF R_X86_64_32S
-  X86GotPcRelX     # ELF R_X86_64_GOTPCRELX (a GOT entry, relaxable)
-  X86RexGotPcRelX  # ELF R_X86_64_REX_GOTPCRELX (a GOT entry, relaxable with a REX prefix)
-  A64TprelMovwG1   # ELF R_AARCH64_TLSLE_MOVW_TPREL_G1 (local-exec, movz with LSL 16)
-  A64TprelMovwG0Nc # ELF R_AARCH64_TLSLE_MOVW_TPREL_G0_NC (local-exec, movk)
-  PcRel64          # 64-bit pc-relative: ELF R_AARCH64_PREL64 and R_X86_64_PC64 (eh_frame)
+  X86Abs32S         # ELF R_X86_64_32S
+  X86GotPcRelX      # ELF R_X86_64_GOTPCRELX (a GOT entry, relaxable)
+  X86RexGotPcRelX   # ELF R_X86_64_REX_GOTPCRELX (a GOT entry, relaxable with a REX prefix)
+  A64TprelMovwG1    # ELF R_AARCH64_TLSLE_MOVW_TPREL_G1 (local-exec, movz with LSL 16)
+  A64TprelMovwG0Nc  # ELF R_AARCH64_TLSLE_MOVW_TPREL_G0_NC (local-exec, movk)
+  X86GotTpOff       # ELF R_X86_64_GOTTPOFF (initial-exec: the GOT entry that holds the %fs offset)
+  A64GotTprelPage21 # ELF R_AARCH64_TLSIE_ADR_GOTTPREL_PAGE21 (initial-exec: the GOT entry that holds the tpidr_el0 offset, its page)
+  A64GotTprelLo12   # ELF R_AARCH64_TLSIE_LD64_GOTTPREL_LO12_NC (the same, its place in the page)
+  PcRel64           # 64-bit pc-relative: ELF R_AARCH64_PREL64 and R_X86_64_PC64 (eh_frame)
 end
 
 pub struct Reloc
@@ -136,8 +140,12 @@ pub struct LineRow
   getter file : Int32
   getter line : Int32
   getter column : Int32
+  # Whether a debugger may stop here for the line, and the inlined function the code is of, by its scope in DebugBody#scopes, 0
+  # for the function's own.
+  getter stop : Bool
+  getter scope : Int32
 
-  def initialize(@offset : Int32, @file : Int32, @line : Int32, @column : Int32)
+  def initialize(@offset : Int32, @file : Int32, @line : Int32, @column : Int32, @stop : Bool = true, @scope : Int32 = 0)
   end
 end
 
@@ -145,8 +153,47 @@ pub struct DebugFunc # format-neutral; the linker writes DWARF or PDB from it
   getter symbol : Int32
   getter display_name : String
   getter rows : Array(LineRow)
+  getter frame : DebugFrame? # with `--debug`, its variables and where they are
 
-  def initialize(@symbol : Int32, @display_name : String, @rows : Array(LineRow))
+  def initialize(@symbol : Int32, @display_name : String, @rows : Array(LineRow), @frame : DebugFrame? = nil)
+  end
+end
+
+# A run of a function's code that a variable is in one place for: *register*, or with -1 the slot *place* from the frame's base.
+pub struct DebugRun
+  getter from : Int32
+  getter to : Int32
+  getter register : Int32
+  getter place : Int64
+
+  def initialize(@from : Int32, @to : Int32, @register : Int32, @place : Int64)
+  end
+end
+
+# Where the variables of an encoded function are.
+pub class DebugFrame
+  getter body : DebugBody
+  getter file : Int32
+  getter line : Int32
+  # By DebugBody#variables, the distance from the frame's base to the slot, NOWHERE for one with none. The base is the
+  # frame's CFA on x86_64, on Windows rbp, and the frame pointer on aarch64.
+  getter places : Array(Int64)
+  # Of optimized code, by the same, the runs of code a variable with no place of its own has one in.
+  property runs : Array(Array(DebugRun)) = [] of Array(DebugRun)
+  # The code in which places are told of by the base: where it is a register that holds this function's, and where the slots
+  # hold the arguments. nil for all of the code.
+  property framed : Array({Int32, Int32})? = nil
+  # By DebugBody#scopes, the runs of code that belong to the scope: where each starts and ends in the function.
+  getter ranges : Array(Array({Int32, Int32}))
+  # Where the function's own statements begin, its arguments being stored: 0 when it has none.
+  getter begins : Int32
+  # Where the frame is laid out, behind the prologue, and its size.
+  getter starts : Int32
+  getter size : Int64
+
+  NOWHERE = 1_i64 << 62
+
+  def initialize(@body : DebugBody, @file : Int32, @line : Int32, @places : Array(Int64), @ranges : Array(Array({Int32, Int32})), @begins : Int32, @starts : Int32, @size : Int64)
   end
 end
 
@@ -155,6 +202,9 @@ pub enum FrameOp
   SetFramePointer
   SaveReg
   AllocStack
+  EpilogueStart  # the frame record is about to be popped: a return follows
+  PopFrameRecord # ldp x29, x30 / pop rbp
+  EpilogueEnd    # after the return: the code that follows runs in the frame again
 end
 
 pub struct FrameEvent
@@ -228,6 +278,8 @@ pub class ObjectFile
   property debug_funcs : Array(DebugFunc)
   property frame_descs : Array(FrameDesc)
   property files : Array(String)
+  property debug_files : Array(String)           # the file table DebugFunc rows index
+  property debug : DebugInfo?                    # with `--debug`, the types the DebugFrames name
   property build_version : BuildVersion?         # Mach-O LC_BUILD_VERSION
   property linker_options : Array(String)        # Mach-O LC_LINKER_OPTION
   property data_in_code : Array(DataInCodeEntry) # Mach-O LC_DATA_IN_CODE
@@ -238,6 +290,8 @@ pub class ObjectFile
     @debug_funcs = [] of DebugFunc
     @frame_descs = [] of FrameDesc
     @files = [] of String
+    @debug_files = [] of String
+    @debug = nil
     @build_version = nil
     @linker_options = [] of String
     @data_in_code = [] of DataInCodeEntry

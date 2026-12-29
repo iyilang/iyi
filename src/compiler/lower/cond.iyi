@@ -12,6 +12,7 @@ module compiler/lower/cond
 # The caller lowers the condition expression itself and passes the value in, so this file does
 # not import the visitor (`lower.iyi` imports this file, not the reverse).
 
+import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode}
 import compiler/ir/inst::{IntPredicate}
 import compiler/ir/values::{Value}

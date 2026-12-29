@@ -1,0 +1,13 @@
+# A value of an abstract struct is laid out over the structs below it.
+abstract struct Base
+end
+
+struct Leaf < Base
+end
+
+struct Branch < Base
+  def initialize(@next : Base?)
+  end
+end
+
+Branch.new(Leaf.new)

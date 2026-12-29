@@ -1,0 +1,40 @@
+; iyi-ir 1
+source_filename = "chain_to_switch"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @chain_to_switch(i32 %kind, i32 %a) {
+entry:
+  switch i32 %kind, label %other [ i32 10, label %arm0, i32 20, label %arm1, i32 30, label %arm2, i32 40, label %arm3 ]
+arm0:
+  %v0 = add i32 %a, 1
+  br label %join
+arm1:
+  %v1 = add i32 %a, 2
+  br label %join
+arm2:
+  br label %join
+arm3:
+  %v3 = mul i32 %a, 3
+  br label %join
+other:
+  br label %join
+join:
+  %r = phi i32 [ %v0, label %arm0 ], [ %v1, label %arm1 ], [ %a, label %arm2 ], [ %v3, label %arm3 ], [ 0, label %other ]
+  ret i32 %r
+}
+
+define internal i32 @later_tests_listed_first(i32 %kind) {
+entry:
+  switch i32 %kind, label %other [ i32 10, label %arm0, i32 20, label %arm1, i32 30, label %arm2, i32 40, label %arm3 ]
+other:
+  ret i32 0
+arm0:
+  ret i32 1
+arm1:
+  ret i32 2
+arm2:
+  ret i32 3
+arm3:
+  ret i32 4
+}
+

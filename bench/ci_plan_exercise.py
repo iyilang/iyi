@@ -66,7 +66,29 @@ def planned(*files, base=None):
     return lines[0], {line.strip() for line in lines[1:] if line.startswith("  ")}
 
 
+def dispatched(only=""):
+    """The reason and the selected jobs of a manual dispatch, whose `only_jobs` input is CI_ONLY_JOBS."""
+    env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_EVENT_PATH", "GITHUB_TOKEN", "GITHUB_REPOSITORY")}
+    env["CI_ONLY_JOBS"] = only
+    ran = subprocess.run([sys.executable, str(PLANNER), "--event", "workflow_dispatch"], cwd=ROOT, capture_output=True,
+                         text=True, encoding="utf-8", env=env)
+    lines = ran.stdout.splitlines()
+    if ran.returncode != 0 or not lines:
+        return f"exit {ran.returncode}: {ran.stderr.strip()}", set()
+    return lines[0], {line.strip() for line in lines[1:] if line.startswith("  ")}
+
+
 print("== this tree, as CI plans it")
+
+reason, jobs = dispatched()
+check("a dispatch with no only_jobs runs the full set, as before", reason.startswith("`workflow_dispatch` runs the full set"),
+      f"{reason}: {len(jobs)} jobs")
+reason, jobs = dispatched("selfhost-windows")
+check("a dispatch of only_jobs runs those jobs and what they need, and says it is partial",
+      reason.startswith("PARTIAL dispatch: only selfhost-windows") and jobs == {"selfhost-windows", "selfhost-ir-oracle", "build", "selfhost-build-windows"},
+      f"{reason}: {sorted(jobs)}")
+reason, jobs = dispatched("no-such-job")
+check("an only_jobs name the workflow does not plan is refused", reason.startswith("exit 1") and not jobs, reason)
 
 reason, jobs = planned("bench/std_tls_exercise.sh")
 check("a module exercise selects the jobs that run every sibling",
@@ -199,8 +221,8 @@ reason, jobs = planned("bench/" + "std_base32" + "_exercise.iyi")
 std_exercise_before = {
     "build", "darwin", "darwin-build", "darwin-std", "darwin-std-siblings",
     "docs", "iyi", "samples", "samples-surfaces", "selfhost", "selfhost-darwin",
-    "selfhost-ir-oracle", "selfhost-windows", "stale-callpath", "stale-darwin",
-    "stale-darwin-fresh", "stale-darwin-gates", "stale-equivalence", "stale-fresh",
+    "selfhost-ir-oracle", "selfhost-windows", "selfhost-build-linux", "selfhost-build-windows",
+    "stale-callpath", "stale-darwin", "stale-darwin-fresh", "stale-darwin-gates", "stale-equivalence", "stale-fresh",
     "stale-rg3", "stale-windows", "stale-windows-fresh", "stale-windows-gates",
     "std", "std-platforms", "std-siblings", "windows-gates", "windows-native",
     "windows-native-gates", "windows-std", "windows-std-platforms", "windows-std-siblings",
@@ -245,17 +267,23 @@ actual_jobs = planner.parse_jobs((ROOT / ".github" / "workflows" / "iyi.yml").re
 fast_jobs = set(planner.FAST)
 selfhost_jobs = set(planner.SELFHOST)
 selfhost_plan = selfhost_jobs | {"build", "darwin-build", "docs"}
+port_source_plan = selfhost_plan | {"selfbuilt"}
+# The job with wasi-sdk and wasmtime runs a native gate of its own, of the tarball's compiler.
+wasi_plan = {"wasi-run", "binary", "cross-objects"}
 for label, files, expected in [
     ("A1: an iyi compiler source", ["src/compiler/semantic/main_visitor.iyi"],
-     selfhost_plan | {"format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | {"binary", "format"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A2: the native IR runtime", ["src/compiler/native/rt/builtins.ir"],
-     selfhost_plan | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+     port_source_plan | {"binary"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
     ("A3: a self-host gate", ["bench/selfhost_parser_exercise.sh"], selfhost_plan),
     ("A4: the self-host weights", ["bench/selfhost_gates.weights"], selfhost_plan),
-    ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan),
-    ("A6: the host helper", ["bench/lib/host.sh"], selfhost_plan),
-    ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests"}),
-    ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests"}),
+    ("A5: a native fixture", ["bench/fixtures/native_cg/narrow_signext.ir"], selfhost_plan | wasi_plan),
+    # bench/debug_info.py takes its reader of DWARF from bench/lib, so what runs it reads that directory.
+    ("A6: the host helper", ["bench/lib/host.sh"], port_source_plan | wasi_plan | {"samples", "samples-surfaces", "windows-gates"}),
+    ("A16: the port's wasm32 linker", ["src/compiler/native/wasm/link.iyi"],
+     port_source_plan | wasi_plan | {"format", "wasm32-collector", "wasm-freestanding"} | ({"iyi-tests"} if planner.tests_import_compiler() else set())),
+    ("A7: an iyi test", ["test/language/x_test.iyi"], {"build", "docs", "format", "iyi-tests", "selfbuilt"}),
+    ("A14: the moved test ledger", ["test/MOVED.tsv"], {"build", "docs", "iyi-tests", "selfbuilt"}),
     ("A15: test documentation", ["test/README.md"], {"docs"}),
 ]:
     reason, selected = planned(*files)
@@ -298,15 +326,15 @@ for module, driver in [
 ]:
     driver_reason, driver_jobs = planned("bench/" + driver)
     reason, selected = planned(f"src/std/{module}.iyi")
-    expected = fast_jobs | driver_jobs
+    expected = fast_jobs | driver_jobs | {"selfbuilt"}
     check(f"std {module}: a module selects its exercise's jobs and the fast tier",
           selected == expected, f"{reason}: got {sorted(selected)}, expected {sorted(expected)}; {driver_reason}")
 reason, selected = planned("bench/std_docs.py")
 check("the documentation checker selects the job that runs its examples, not the language tests",
       "iyi" in selected and "iyi-tests" not in selected, f"{reason}: {sorted(selected)}")
 reason, selected = planned("src/std/list.iyi")
-check("std list: a module without its own driver selects only the fast tier",
-      not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs,
+check("std list: a module without its own driver selects only the fast tier and the self-built tests",
+      not (ROOT / "bench" / "std_list_exercise.sh").is_file() and selected == fast_jobs | {"selfbuilt"},
       f"{reason}: {sorted(selected)}")
 
 reason, selected = planned("src/iyi/string.iyi")
@@ -351,8 +379,68 @@ check("iyi-tests is required by the result and runs the ledger and the tests und
       and "permissions: {contents: read, id-token: write}" in tests_steps
       and stoop_steps(tests_steps, ["make -o .build/crystal iyi", "python3 bench/test_ledger.py", "./bin/iyi test test/"])
       and not re.search(r"test_ledger\.py|bin/iyi test", iyi_steps))
+selfbuilt_steps = planner.code(actual_jobs["selfbuilt"]["text"])
+check("selfbuilt is read by the result, does not fail the run, uses the darwin runner, fetches the seed, and runs its tests",
+      "selfbuilt" in actual_jobs["result"]["needs"]
+      and actual_jobs["selfbuilt"]["needs"] == ["plan"]
+      and "runs-on: ${{ matrix.runner || fromJSON(needs.plan.outputs.darwin_runner) }}" in selfbuilt_steps
+      and "- {host: darwin-arm64}" in selfbuilt_steps
+      and "\n    continue-on-error: true\n" in selfbuilt_steps
+      and "permissions: {contents: read, actions: read}" in selfbuilt_steps
+      and 'bench/seed_fetch.py --host "$SELFHOST_HOST"' in selfbuilt_steps
+      and 'run: bash bench/selfbuilt_tests.sh --seed "$RUNNER_TEMP/seed/iyi-compile-native" '
+          '--work "$RUNNER_TEMP/selfbuilt"' in selfbuilt_steps)
+# The seeds of the hosts may stand in several runs: IYI_SEED_RUN names them with commas, and the first that has the wanted one
+# is taken. Runs 1 and 2 are done, 1 without a seed; 3 still runs; there is no 9.
+def seed_of(named, broken=None):
+    source = (ROOT / "bench" / "seed_fetch.py").read_text(encoding="utf-8")
+    if broken:
+        assert source.count(broken[0]) == 1, broken
+        source = source.replace(*broken)
+    fetch = {"__name__": "seed_fetch_under_test"}
+    exec(compile(source, "seed_fetch.py", "exec"), fetch)
+
+    def answer(url, headers):
+        run = int(url.split("/runs/")[1].split("/")[0])
+        if "/artifacts?" in url:
+            kept = [{"name": "iyi-seed-probe", "expired": False, "id": 20 + run}] if run == 2 else []
+            return {"total_count": len(kept), "artifacts": kept}
+        if run > 3:
+            raise fetch["FetchError"]("API request failed: HTTP Error 404: Not Found")
+        return {"id": run, "path": fetch["WORKFLOW"], "repository": {"full_name": "o/r"}, "event": "workflow_dispatch", "head_branch": "b",
+                "head_sha": "c", "created_at": "d", "status": "in_progress" if run == 3 else "completed"}
+    fetch["api_json"] = answer
+    try:
+        found = fetch["choose_seed"]("http://api", "o/r", fetch["named_runs"](named), "iyi-seed-probe", {})
+        return found[0]["id"] if found else None
+    except fetch["FetchError"] as why:
+        return str(why)
+
+
+seeds = {"2": 2, "1,2": 2, "2,1": 2, "1": None, "1,1": None, "2,9": "API request failed: HTTP Error 404: Not Found",
+         "2,3": "run 3 is not completed", "1,": "run must be a positive numeric id, or several with commas between them"}
+check("the seed comes from the first run named that has it, and a wrong run in the list is an error",
+      {named: seed_of(named) for named in seeds} == seeds, str({named: seed_of(named) for named in seeds}))
+passed_over = ("            if artifact:\n                return run, artifact\n        return None\n\n    query",
+               "            return (run, artifact) if artifact else None\n        return None\n\n    query")
+check("a copy that stops at a run without the seed is caught", seed_of("1,2", passed_over) != 2)
+for path in ("src/compiler/probe.iyi", "src/iyi/prelude.iyi", "src/std/bool.iyi", "bench/std_bool_test.iyi",
+             "bench/selfbuilt_tests.sh", "bench/seed_fetch.py"):
+    reason, selected = planned(path)
+    check(f"{path} selects the self-built tests", "selfbuilt" in selected, f"{reason}: {sorted(selected)}")
+for path in ("README.md", "src/compiler/iyi/parser.cr", "bench/selfhost_gates.weights"):
+    reason, selected = planned(path)
+    check(f"{path} does not select the self-built tests", "selfbuilt" not in selected, f"{reason}: {sorted(selected)}")
 check("a release waits for the formatter and iyi's own tests, which ran in the iyi job before they moved",
       {"iyi", "format", "iyi-tests"} <= set(actual_jobs["release"]["needs"]), str(actual_jobs["release"]["needs"]))
+check("a release comes of a tag's push alone, not of a dispatch that names shards",
+      re.search(r"^    if: github\.event_name == 'push' && startsWith\(github\.ref, 'refs/tags/v'\)$", actual_jobs["release"]["text"], re.M))
+# The archives' `iyi` is the compiler the self-host gates are about, and a release that did not wait for them would
+# publish it with one of them red. The builds and the reference job come before a gate that needs them.
+judged = set(actual_jobs["result"]["needs"]) - {"plan", "vscode", "build", "darwin-build", "selfhost-build-linux",
+                                                "selfhost-build-windows", "selfhost-ir-oracle"}
+check("a release waits for every gate the result waits for", judged <= set(actual_jobs["release"]["needs"]),
+      str(sorted(judged - set(actual_jobs["release"]["needs"]))))
 for label, path in [("a hosted compiler source", "src/compiler/iyi/parser.cr"),
                     ("a spec, which the test ledger reads", "spec/compiler/semantic/iyi_spec.cr"),
                     ("a library module a test imports", "src/std/process.iyi")]:
@@ -447,7 +535,8 @@ def fast_port_violations(jobs, bench, sources, make_text=None):
     if make_text is not None:
         # The hosted compiler's prerequisites determine which source tree it reads.
         declarations = {
-            "SOURCES": [(":=", "$(shell find src -name '*.cr') src/VERSION src/IYI_VERSION")],
+            "SOURCES": [(":=", "$(shell find src -name '*.cr') src/VERSION src/IYI_VERSION "
+                               "$(wildcard src/compiler/command/guide/*.md)")],
             "SPEC_SOURCES": [(":=", "$(shell find spec -name '*.cr')")],
             "DEPS": [("=", "$(LLVM_EXT_OBJ)"), ("=", "")],
         }
@@ -534,7 +623,7 @@ check("V3: comments and scratch program strings do not trip either declaration",
       and not fast_port_violations(indirect_jobs, clean_bench, ()))
 check("V3: V2 rejects a Crystal source reading the port",
       bool(fast_port_violations(probe_jobs("true"), {}, [("src/probe.cr", 'File.read("src/compiler/probe.iyi")')])))
-changed_make = make_text.replace("src/IYI_VERSION", "src/IYI_VERSION test/probe.iyi", 1)
+changed_make = make_text.replace("src/VERSION src/IYI_VERSION", "src/VERSION src/IYI_VERSION test/probe.iyi", 1)
 check("V3: V2 rejects additional hosted compiler prerequisites",
       changed_make != make_text and bool(fast_port_violations(probe_jobs("true"), {}, (), changed_make)))
 added_assignment = make_text + "\nSOURCES += src/compiler/probe.iyi\n"
@@ -552,7 +641,7 @@ check("V3: V2 detects a hosted compiler recipe reading the port",
       changed_recipe != make_text and "src/compiler/probe.iyi" in "\n".join(recipe_violations))
 
 check("the Windows shards wait for the oracle, not the Linux shards",
-      actual_jobs["selfhost-windows"]["needs"] == ["plan", "selfhost-ir-oracle"],
+      actual_jobs["selfhost-windows"]["needs"] == ["plan", "selfhost-ir-oracle", "selfhost-build-windows"],
       str(actual_jobs["selfhost-windows"]["needs"]))
 for selected in ("selfhost", "selfhost-windows", "selfhost-linux-arm64"):
     closed = planner.close_over_needs(actual_jobs, {selected})
@@ -589,6 +678,8 @@ for what, selected, verdicts, passes in [
     ("a missing selected job blocks the result", ["probe"], {}, False),
     ("a skipped plan blocks the result", ["probe"], {"plan": "skipped", "probe": "success"}, False),
     ("an intentionally empty plan can pass", [], {"unused": "skipped"}, True),
+    ("the self-built tests are not required", ["probe", "selfbuilt"], {"probe": "success", "selfbuilt": "failure"}, True),
+    ("a required job beside them is", ["probe", "selfbuilt"], {"probe": "failure", "selfbuilt": "failure"}, False),
 ]:
     results = {name: {"result": verdict} for name, verdict in verdicts.items()}
     results.setdefault("plan", {"result": "success"})["outputs"] = {"jobs": json.dumps(selected)}
@@ -891,8 +982,11 @@ default = re.search(r"^DEFAULT_SHARDS=(\d+)$", driver.read_text(encoding="utf-8"
 shards = int(default.group(1)) if default else 0
 for job in ["selfhost", "selfhost-darwin", "selfhost-windows"]:
     block = job_block(workflow_text, job)
-    matrix = re.search(r"^        shard: \[([0-9, ]+)\]$", block, re.M)
-    listed = [int(n) for n in matrix.group(1).split(",")] if matrix else []
+    # The Windows job's matrix may be narrowed by a partial dispatch (`shards`); its default, the list a push and a pull request
+    # run, is the one written in the expression.
+    matrix = re.search(r"^        shard: (?:\[([0-9, ]+)\]|\$\{\{ fromJSON\(inputs\.shards != '' && format\('\[\{0\}\]', inputs\.shards\) "
+                       r"\|\| '\[([0-9, ]+)\]'\) \}\})$", block, re.M)
+    listed = [int(n) for n in (matrix.group(1) or matrix.group(2)).split(",")] if matrix else []
     run = re.search(r"bash bench/selfhost_gates\.sh --shard \$\{\{ matrix\.shard \}\}/(\d+)", block)
     check(f"{job} runs shard K of N for each shard of its matrix, with N the driver's default",
           shards >= 1 and listed == list(range(1, shards + 1)) and run is not None and int(run.group(1)) == shards,
@@ -975,40 +1069,41 @@ check("the lanes' memory limit is DEFAULT_LANE_MEMORY unless SELFHOST_LANE_MEMOR
       "bench/selfhost_gates.sh does not set LANE_MEMORY that way")
 
 
-def is_large(gate, peaks, unmeasured, limit):
-    """Whether *gate* and the largest measured peak exceed *limit* together."""
-    return peaks.get(gate, unmeasured) + unmeasured > limit
+def longest_lane(gates, weights, lanes, limit, peaks, unmeasured):
+    """The seconds of the longest lane *gates* take, *lanes* at a time: a gate that does not fit beside the
+    largest of them within *limit* is in lane 1, and every other one, heaviest first, goes to the lightest lane."""
+    top = max((peaks.get(gate, unmeasured) for gate in gates), default=0)
+    must = {gate for gate in gates if top + (lanes - 1) * peaks.get(gate, unmeasured) > limit}
+    load = [sum(weights[gate] for gate in must)] + [0] * (lanes - 1)
+    for gate in sorted(gates, key=lambda gate: (-weights[gate], gate)):
+        if gate not in must:
+            load[load.index(min(load))] += weights[gate]
+    return max(load)
 
 
-def deal_uneven(rows, shards, peaks, unmeasured, limit):
-    """What is uneven in a deal, as *rows* of (shard, weight, gate) say it. The large gates are dealt first,
-    each to the shard with the least weight of them so far, so no two shards differ in that weight by more
-    than the heaviest large gate. The rest then go by all the weight so far, so no two shards differ in
-    weight by more than the heaviest gate."""
-    uneven = []
-    for what, chosen in (("large gates", [row for row in rows if is_large(row[2], peaks, unmeasured, limit)]),
-                         ("gates", rows)):
-        load = [sum(weight for shard, weight, _ in chosen if shard == k) for k in range(1, shards + 1)]
-        heaviest = max((weight for _, weight, _ in chosen), default=0)
-        if max(load) - min(load) > heaviest:
-            uneven.append(f"the {what}: shard {load.index(max(load)) + 1} holds {max(load)} s and shard "
-                          f"{load.index(min(load)) + 1} holds {min(load)} s, more than the heaviest of them apart ({heaviest} s)")
-    return uneven
+def deal_uneven(rows, shards, lanes, peaks, unmeasured, limit):
+    """What is uneven in a deal, as *rows* of (shard, weight, gate) say it: each gate, heaviest first, goes to the
+    shard whose longest lane is the shortest with it, so the longest lanes of two shards are no further apart than
+    the heaviest gate."""
+    weights = {gate: weight for _, weight, gate in rows}
+    longest = [longest_lane([gate for shard, _, gate in rows if shard == k], weights, lanes, limit, peaks, unmeasured)
+               for k in range(1, shards + 1)]
+    heaviest = max(weights.values(), default=0)
+    if max(longest) - min(longest) <= heaviest:
+        return []
+    return [f"shard {longest.index(max(longest)) + 1}'s longest lane takes {max(longest)} s and shard "
+            f"{longest.index(min(longest)) + 1}'s {min(longest)} s, more than the heaviest gate apart ({heaviest} s)"]
 
 
-check("the large-gate check counts 4 beside 7 under a limit of 10",
-      is_large("b", {"a": 7, "b": 4, "c": 3}, 7, 10)
-      and not is_large("c", {"a": 7, "b": 4, "c": 3}, 7, 10)
-      and not is_large("a", {}, 0, 10)
-      and bool(deal_uneven([(1, 100, "a"), (2, 90, "c"), (2, 80, "b"), (3, 95, "x")],
-                           3, {"a": 7, "b": 4, "c": 7, "x": 1}, 7, 10))
-      and not deal_uneven([(1, 100, "a"), (2, 90, "c"), (3, 80, "b"), (3, 95, "x")],
-                          3, {"a": 7, "b": 4, "c": 7, "x": 1}, 7, 10),
-      "the checker missed a gate that cannot fit beside the largest gate")
+check("the deal's evenness check sees three gates of one lane in a shard, and passes them spread",
+      bool(deal_uneven([(1, 9, "a"), (1, 9, "b"), (1, 9, "c"), (2, 9, "d")], 2, 2, {"a": 7, "b": 7, "c": 7, "d": 1}, 7, 10))
+      and not deal_uneven([(1, 9, "a"), (1, 9, "b"), (2, 9, "c"), (2, 9, "d")], 2, 2, {"a": 7, "b": 7, "c": 7, "d": 1}, 7, 10)
+      and not deal_uneven([(1, 9, "a"), (1, 9, "b"), (1, 9, "c"), (2, 9, "d")], 2, 2, {"a": 5, "b": 5, "c": 5, "d": 1}, 5, 10),
+      "the check that holds the deal to the longest lane does not tell those apart")
 
-# Run the real shell dealer against a small gate set. The middle-sized gate
-# fits beside itself but not beside the largest one, and its shard changes
-# when it is dealt in the large phase. No fixture gate is executed.
+# Run the real shell dealer against a small gate set. b fits beside x and
+# beside neither a nor c, so b's shard is decided by the lane it must share,
+# not by the shard's weight. No fixture gate is executed.
 with tempfile.TemporaryDirectory() as temp:
     fixture_bench = Path(temp) / "bench"
     fixture_bench.mkdir()
@@ -1035,27 +1130,40 @@ with tempfile.TemporaryDirectory() as temp:
         return {m.group(2): int(m.group(1)) for m in found if m}
 
     fixture = fixture_listing()
-    check("the shell dealer spreads 5,555 MB beside a 7,204 MB largest gate before smaller gates",
-          fixture.returncode == 0 and fixture_shards(fixture) == {"a": 1, "c": 2, "b": 3, "x": 3}
-          and "# shard 3 of 3: 2 of 4 gates, 175 s by the weights, 80 s of it large gates" in fixture.stdout,
+    check("the shell dealer puts a gate beside one it fits, not beside a lighter one it would share a lane with",
+          fixture.returncode == 0 and fixture_shards(fixture) == {"a": 1, "x": 2, "b": 2, "c": 3}
+          and "# shard 2 of 3: 2 of 4 gates, 175 s by the weights, 95 s in the longest of 2 lanes" in fixture.stdout,
+          fixture.stdout + fixture.stderr)
+    # c and b need nearly all the memory now. By weight alone a and x take a shard each, and c and b share the third,
+    # 170 s in one lane. Dealt first, c and b take a shard each, and a and x run beside each other in 100 s.
+    fixture_memory.write_text("".join(f"selfhost_{name}_exercise {peak}\n" for name, peak in
+                                      [("a", 4000), ("x", 4000), ("c", 10000), ("b", 10000)]), encoding="utf-8")
+    fixture = fixture_listing()
+    check("the shell dealer spreads the gates that need nearly all the memory before the heavier ones",
+          fixture.returncode == 0 and fixture_shards(fixture) == {"c": 1, "b": 2, "a": 3, "x": 3}
+          and "# shard 3 of 3: 2 of 4 gates, 195 s by the weights, 100 s in the longest of 2 lanes" in fixture.stdout,
           fixture.stdout + fixture.stderr)
     fixture_memory.unlink()
     fixture = fixture_listing()
-    check("the shell dealer treats every gate as small without a memory file",
+    check("the shell dealer lets any two gates meet without a memory file",
           fixture.returncode == 0 and fixture_shards(fixture) == {"a": 1, "x": 2, "c": 3, "b": 3}
-          and "# shard 3 of 3: 2 of 4 gates, 170 s by the weights, 0 s of it large gates" in fixture.stdout,
+          and "# shard 3 of 3: 2 of 4 gates, 170 s by the weights, 90 s in the longest of 2 lanes" in fixture.stdout,
           fixture.stdout + fixture.stderr)
 
 
-check("the deal's evenness check sees every large gate in one shard, and passes them spread",
-      bool(deal_uneven([(1, 9, "a"), (1, 9, "b"), (2, 9, "c"), (2, 9, "d")], 2, {"a": 7, "b": 7, "c": 1, "d": 1}, 7, 10))
-      and not deal_uneven([(1, 9, "a"), (2, 9, "b"), (1, 9, "c"), (2, 9, "d")], 2, {"a": 7, "b": 7, "c": 1, "d": 1}, 7, 10)
-      and bool(deal_uneven([(1, 9, "a"), (1, 9, "c"), (1, 9, "d"), (2, 9, "b")], 2, {"a": 7, "b": 7, "c": 1, "d": 1}, 7, 10)),
-      "the check that holds the deal to its two rounds does not tell those apart")
-uneven = deal_uneven(rows, shards, memory, largest_row, lane_limit)
-large_gates = [gate for _, _, gate in rows if is_large(gate, memory, largest_row, lane_limit)]
-check(f"the deal spreads its {len(large_gates)} large gates over the shards first, and then the rest by weight",
-      bool(large_gates) and not uneven, "\n".join(uneven) or "no gate is large by bench/selfhost_gates.memory")
+deal_line = re.search(r"^DEAL_LANES=(\d+)$", driver.read_text(encoding="utf-8"), re.M)
+deal_lanes = int(deal_line.group(1)) if deal_line else 0
+linux_lanes = re.search(r"SELFHOST_LANES \|\| '(\d+)'", job_block(workflow_text, "selfhost"))
+check("the shards are dealt for the lanes the Linux job runs",
+      deal_lanes >= 1 and linux_lanes is not None and int(linux_lanes.group(1)) == deal_lanes,
+      f"DEAL_LANES={deal_lanes}, the workflow's {linux_lanes.group(1) if linux_lanes else 'none'}")
+uneven = deal_uneven(rows, shards, max(deal_lanes, 1), memory, largest_row, lane_limit)
+check("the deal's longest lanes are no further apart than the heaviest gate", not uneven, "\n".join(uneven))
+listed_longest = [int(n) for n in re.findall(r"^# shard \d+ of \d+: .* (\d+) s in the longest of \d+ lanes$", listing.stdout, re.M)]
+own_longest = [longest_lane([gate for shard, _, gate in rows if shard == k], {gate: weight for _, weight, gate in rows},
+                            max(deal_lanes, 1), lane_limit, memory, largest_row) for k in range(1, shards + 1)]
+check("the driver's longest lane of each shard is the one this file works out from the rows",
+      bool(own_longest) and listed_longest == own_longest, f"driver {listed_longest}, here {own_longest}")
 
 
 def lanes_uneven(rows, weights, lanes, limit, peaks, unmeasured):

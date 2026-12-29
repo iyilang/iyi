@@ -1,0 +1,86 @@
+# `offsetof(T, @x)` of a struct, a class and a tuple: hosted folds it to the layout's offset where it types the node
+# (main_visitor.cr visit(OffsetOf)), and the port did not type the node at all (its second operand read as an instance
+# variable at the top level). The class's offsets start at its first field under iyi's layout.
+struct Pair
+  getter a : Int8
+  getter b : Int64
+
+  def initialize(@a : Int8, @b : Int64)
+  end
+end
+
+struct Wide
+  getter a : Int8
+  getter b : Int16
+  getter c : Int32
+  getter d : Int8
+  getter e : Int64
+  getter f : Float32
+  getter g : Float64
+
+  def initialize(@a : Int8, @b : Int16, @c : Int32, @d : Int8, @e : Int64, @f : Float32, @g : Float64)
+  end
+end
+
+class Base
+  @id : Int32 = 1
+  @tag : Int8 = 2_i8
+end
+
+class Derived < Base
+  @weight : Float64 = 3.5
+  @flag : Bool = true
+end
+
+class Box(T)
+  @head : Int8 = 1_i8
+  @item : T
+
+  def initialize(@item : T)
+  end
+end
+
+struct Gen(T)
+  @t : T
+  @n : Int8 = 0_i8
+
+  def initialize(@t : T)
+  end
+end
+
+def offset_in_def : Int32
+  offsetof(Pair, @b)
+end
+
+def tuple_offset(index : Int32) : Int32
+  case index
+  when 0 then offsetof(Tuple(Int8, Int64, Int16), 0)
+  when 1 then offsetof(Tuple(Int8, Int64, Int16), 1)
+  else        offsetof(Tuple(Int8, Int64, Int16), 2)
+  end
+end
+
+puts offsetof(Pair, @a)
+puts offsetof(Pair, @b)
+puts offset_in_def
+puts offsetof(Wide, @a)
+puts offsetof(Wide, @b)
+puts offsetof(Wide, @c)
+puts offsetof(Wide, @d)
+puts offsetof(Wide, @e)
+puts offsetof(Wide, @f)
+puts offsetof(Wide, @g)
+puts offsetof(Base, @id)
+puts offsetof(Base, @tag)
+puts offsetof(Derived, @id)
+puts offsetof(Derived, @weight)
+puts offsetof(Derived, @flag)
+puts offsetof(Box(Int64), @head)
+puts offsetof(Box(Int64), @item)
+puts offsetof(Gen(Int64), @t)
+puts offsetof(Gen(Int64), @n)
+puts offsetof(Gen(Int8), @n)
+puts tuple_offset(0)
+puts tuple_offset(1)
+puts tuple_offset(2)
+puts offsetof(Tuple(Int8, Int32), 1)

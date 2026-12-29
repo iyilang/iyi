@@ -1,0 +1,7 @@
+# An integer literal that does not fit the type a free variable is bound to ends hosted's retry of the call with the
+# first lookup's sentence, which names the argument (bench/selfhost_compile_exercise.sh).
+def pair(first : T, second : T) : T forall T
+  first
+end
+
+pair(first: 42_i32, second: 7000000000_i64)

@@ -130,8 +130,8 @@ prove_mutation 'S1: x ^ x folded to one changes what a release twin prints' "$RE
   $'      return a if zero_b\n      return @builder.const_int(inst.type, 1_i64) if same && !pointer_derived?(a)\n    when Op::Shl, Op::LShr, Op::AShr' \
   -- check_wrong_code || fail 'release twin wrong-fold mutation was not caught'
 prove_mutation 'C1: a store that leaves earlier loads valid changes what a release twin prints' "$REPO/src/compiler/ir/opt/cse.iyi" \
-  '        version = @boundaries[inst] # mutation CSE-store: invalidate loads at each store' \
-  '        version = @entry_version[block] # mutation CSE-store: invalidate loads at each store' \
+  '        advance_versions(inst, versions) # mutation CSE-store: invalidate loads at each store' \
+  '        nil # mutation CSE-store: invalidate loads at each store' \
   -- check_wrong_code || fail 'release twin CSE-store mutation was not caught'
 prove_mutation 'P1: the false edge of a signed < read as > changes what a release twin prints' "$REPO/src/compiler/ir/opt/prove.iyi" \
   '  return IntPredicate::SGE.value.to_i64 if pred == IntPredicate::SLT.value.to_i64' \

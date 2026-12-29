@@ -1,0 +1,13 @@
+# Another method of the literal hands it on.
+struct Proc
+  def handed_on : self
+    self
+  end
+end
+
+rows = ["one", "three"]
+kept = [] of Proc(Nil)
+while row = rows.shift?
+  kept << -> { puts row.size }.handed_on
+end
+kept.each { |one| one.call }

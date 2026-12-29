@@ -1,0 +1,25 @@
+# A `lib` names its types with aliases and typedefs: a function takes an alias (`alias Count = UInt64`) and answers a typedef'd
+# pointer (`type Block = Void*`), whose methods are the pointer's. The argument of the alias's type is the integer it names, and
+# the answer is looked up as the type it names.
+@[Unsafe("declares libc's malloc, abs and free, which the compiler does not check")]
+lib LibMem
+  type Block = Void*
+  alias Count = UInt64
+  alias Number = Int32
+  alias Wide = Number
+
+  fun malloc(size : Count) : Block
+  fun free(block : Block) : Nil
+  fun abs(value : Wide) : Wide
+end
+
+block = LibMem.malloc(64_u64)
+puts block.address != 0_u64
+puts block.address == 0_u64
+bytes = block.as(UInt8*)
+bytes.value = 7_u8
+puts bytes.value
+puts (block.as(Int32*) + 1).address - block.as(Int32*).address
+puts LibMem.abs(-5) + 1
+puts LibMem.abs(-5).class
+LibMem.free(block)

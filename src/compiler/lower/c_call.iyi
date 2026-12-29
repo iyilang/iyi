@@ -1,0 +1,96 @@
+module compiler/lower/c_call
+
+# The values of a C call and of a C function's body, moved into and out of the registers and memory that c_abi.iyi says
+# they travel in (hosted codegen_direct_abi_call, codegen_indirect_abi_call, codegen_call_or_invoke and the external
+# half of codegen_fun).
+
+import compiler/ir/inst::{Inst}
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/lower/c_abi::{CPass, CSignature, c_aggregate?}
+import compiler/lower/c_proc::{proc_function_for_c}
+import compiler/lower/cast::{copy_value}
+import compiler/lower/context::{Lowerer}
+import compiler/lower/helpers::{load_aligned, store_aligned}
+import compiler/lower/typer::{passed_by_value?}
+import compiler/semantic/top_level::{Type}
+import compiler/types/types::{ProcInstanceType}
+
+# The argument *value* of *type* as C takes it: the scalar, the function of a proc, the address of an array, or room of its
+# own for an aggregate.
+pub def c_value(low : Lowerer, value : Value, type : Type) : Value
+  return proc_function_for_c(low, value) if type.is_a?(ProcInstanceType)
+  return c_argument_copy(low, value, type) if c_aggregate?(type)
+  return value unless passed_by_value?(type) && !value.type.pointer?
+  room = low.alloca(low.typer.llvm_type(type))
+  store_aligned(low, value, room)
+  room.as(Value)
+end
+
+# The aggregate *value* of *type* in room of its own that a coerced read of it stays inside: what an argument is when it is
+# evaluated, whatever a later argument writes.
+pub def c_argument_copy(low : Lowerer, value : Value, type : Type) : Value
+  room = c_room(low, type)
+  if value.type.pointer?
+    copy_value(low, room, value, type, true)
+  else
+    store_aligned(low, value, room)
+  end
+  room
+end
+
+private def c_room(low : Lowerer, type : Type) : Value
+  ir = low.typer.llvm_type(type)
+  size = low.typer.size_of(ir)
+  return low.alloca(ir) if size > 16 || size % 8 == 0
+  low.alloca(low.module.types.array_of(low.module.types.int64, (size + 7) // 8))
+end
+
+# What an argument passed as *pass* is at the call: *value* itself, or for an aggregate in the room at *value* its
+# registers or its address.
+pub def c_argument(low : Lowerer, pass : CPass, value : Value) : Value
+  storage = pass.storage
+  return value if storage.nil? || pass.memory
+  load_aligned(low, storage, value)
+end
+
+# The arguments of a call of *signature*, *values* being each argument's scalar or the room its aggregate is in, and the
+# room its result is given when it comes back in memory.
+pub def c_arguments(low : Lowerer, signature : CSignature, values : Array(Value)) : {Array(Value), Value?}
+  passed = [] of Value
+  room : Value? = nil
+  if signature.result.memory
+    room = low.alloca(signature.result.storage.as(IrType))
+    passed << room
+  end
+  signature.args.each_with_index { |pass, index| passed << c_argument(low, pass, values[index]) unless pass.ignored? }
+  {passed, room}
+end
+
+# The result of a call of *signature*: the scalar it gave, or the address of the aggregate, in *room* or in the registers
+# *inst* gave. An aggregate of no bytes is room nothing was written to.
+pub def c_call_result(low : Lowerer, signature : CSignature, type : Type, inst : Inst, room : Value?) : Value
+  return room if room
+  storage = signature.result.storage
+  if storage.nil?
+    return c_aggregate?(type) ? low.alloca(low.typer.llvm_type(type)).as(Value) : inst.as(Value)
+  end
+  received = low.alloca(storage)
+  store_aligned(low, inst, received)
+  received.as(Value)
+end
+
+# An argument of a C function's body, as the body's own code takes it: the scalar *param*, or the address of the aggregate.
+pub def c_parameter(low : Lowerer, pass : CPass, type : Type, param : Value?) : Value
+  return low.alloca(low.typer.llvm_type(type)).as(Value) if param.nil?
+  storage = pass.storage
+  return param if storage.nil? || pass.memory
+  received = low.alloca(storage)
+  store_aligned(low, param, received)
+  received.as(Value)
+end
+
+# The registers a C function's body returns the aggregate *value* of *type* in.
+pub def c_returned(low : Lowerer, pass : CPass, value : Value, type : Type) : Value
+  load_aligned(low, pass.storage.as(IrType), c_argument_copy(low, value, type))
+end

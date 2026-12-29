@@ -1,0 +1,78 @@
+; iyi-ir 1
+source_filename = "sroa-union_words"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%U = type { i32, [1 x i64] }
+%V = type { i32, [2 x i64] }
+define external i64 @chosen(i32 %x, i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  %0 = zext i32 %x to i64
+  %1 = and i64 0, -4294967296
+  %2 = or i64 %1, %0
+  %3 = zext i32 0 to i64
+  %4 = shl i64 %3, 32
+  %5 = and i64 %2, 4294967295
+  %6 = or i64 %5, %4
+  %7 = insertvalue %U zeroinitializer, i32 83, 0
+  %8 = insertvalue [1 x i64] zeroinitializer, i64 %6, 0
+  %9 = insertvalue %U %7, [1 x i64] %8, 1
+  %10 = extractvalue %U %9, 0
+  %11 = extractvalue %U %9, 1
+  %12 = extractvalue [1 x i64] %11, 0
+  br label %join
+no:
+  %13 = extractvalue [1 x i64] zeroinitializer, 0
+  %14 = insertvalue %U zeroinitializer, i32 0, 0
+  %15 = insertvalue [1 x i64] zeroinitializer, i64 %13, 0
+  %16 = insertvalue %U %14, [1 x i64] %15, 1
+  %17 = extractvalue %U %16, 0
+  %18 = extractvalue %U %16, 1
+  %19 = extractvalue [1 x i64] %18, 0
+  br label %join
+join:
+  %20 = phi i32 [ %10, label %yes ], [ %17, label %no ]
+  %21 = phi i64 [ %12, label %yes ], [ %19, label %no ]
+  %22 = insertvalue %U zeroinitializer, i32 %20, 0
+  %23 = insertvalue [1 x i64] zeroinitializer, i64 %21, 0
+  %24 = insertvalue %U %22, [1 x i64] %23, 1
+  %w = extractvalue %U %24, 1
+  %r = extractvalue [1 x i64] %w, 0
+  ret i64 %r
+}
+
+define external i16 @middle(i16 %x, i64 %y) {
+entry:
+  %0 = zext i16 %x to i64
+  %1 = shl i64 %0, 16
+  %2 = and i64 %y, -4294901761
+  %3 = or i64 %2, %1
+  %4 = lshr i64 %3, 32
+  %5 = trunc i64 %4 to i16
+  %6 = lshr i64 %3, 16
+  %7 = trunc i64 %6 to i16
+  %s = add i16 %5, %7
+  ret i16 %s
+}
+
+define external i32 @over_two(i32 %x) {
+entry:
+  %a = alloca %V, align 8
+  %p = getelementptr inbounds %V, ptr %a, i32 0, i32 1
+  store i32 %x, ptr %p, align 4
+  %m = getelementptr inbounds i8, ptr %a, i64 14
+  %r = load i32, ptr %m, align 1
+  ret i32 %r
+}
+
+define external i32 @between(i32 %x) {
+entry:
+  %a = alloca %U, align 8
+  %p = getelementptr inbounds %U, ptr %a, i32 0, i32 1
+  store i32 %x, ptr %p, align 4
+  %m = getelementptr inbounds i8, ptr %a, i64 4
+  %r = load i32, ptr %m, align 4
+  ret i32 %r
+}
+

@@ -1,0 +1,17 @@
+# A generic def typed for two argument lists, whose `defer` cleanup proc reads a variable the scope assigns again. Hosted
+# types the proc's read with the union of the assignments of each instance, `(Array(Int32) | Nil)` for `f(false, nil)`
+# and `(Array(Int32) | Int32)` for `f(true, 1)`: the port's unions are one per instance too, so neither reads the other's.
+def f(flag : Bool, g : T) forall T
+  v0 = g
+  defer v0 = 1
+  defer puts typeof(v0)
+  [1].each do |_i|
+    v0 = [1]
+    next
+  end
+  return if flag
+  puts "end"
+end
+
+f(false, nil)
+f(true, 1)

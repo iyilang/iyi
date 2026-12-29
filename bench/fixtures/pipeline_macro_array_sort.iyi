@@ -1,0 +1,18 @@
+# Hosted ArrayLiteral#sort and TupleLiteral#sort (macros/methods.cr:3610-3611) order the elements by their interpret_compare
+# (numbers by value, strings and identifiers by bytes); a negated number is its negation (NumberLiteral#-, methods.cr:751-766),
+# which the keys of a `sort_by` use.
+macro order
+  {% mixed = [3, 1, 2, -5, 100] %}
+  puts({{ mixed.sort.stringify }}, {{ ["b", "a", "c"].sort.stringify }}, {{ {3, 1, 2}.sort.stringify }})
+  puts({{ mixed.sort_by { |e| -e }.stringify }}, {{ [1.5, 0.5, 1].sort.stringify }}, {{ ([] of Int32).sort.stringify }})
+end
+
+order
+
+class B
+end
+
+class A
+end
+
+puts({{ [B.name, A.name].sort.stringify }})

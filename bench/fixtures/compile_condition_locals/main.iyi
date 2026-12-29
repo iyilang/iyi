@@ -1,0 +1,141 @@
+# A local the condition of a `while` is the first to set, in a part that need not run, holds behind the loop what the last turn
+# left where that part did not run.
+class Shape
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+end
+
+def shapes : Nil
+  i = 0
+  while i < 2 && (x = Shape.new)
+    x = Square.new
+    i += 1
+  end
+  puts x.sides if x
+end
+
+def numbers : Nil
+  i = 0
+  while i < 2 && (x = i) < 5
+    x = 2.5
+    i += 1
+  end
+  puts (x || 0) + 1, typeof(x)
+end
+
+def left_by_or(n : Int32) : Nil
+  i = 0
+  while i < n || (x = 1) == 2
+    x = "s"
+    i += 1
+  end
+  puts x.inspect
+end
+
+def by_next : Nil
+  i = 0
+  while i < 2 && (x = 5)
+    i += 1
+    x = "next"
+    next if i == 2
+    x = 'c'
+  end
+  puts x.inspect
+end
+
+def by_break(n : Int32) : Nil
+  i = 0
+  while i < 3 && (x = i)
+    i += 1
+    x = "s"
+    if i == n
+      x = 2.5
+      break
+    end
+  end
+  puts x.inspect
+end
+
+def read(rows : Array(String)) : String | Nil
+  rows.shift?
+end
+
+# It runs in every turn here, so what the body leaves is gone.
+def certain : Nil
+  rows = ["one", "two"]
+  while line = read(rows)
+    line = line.size
+  end
+  puts typeof(line), line.inspect
+  i = 0
+  while (y = i < 2 ? "a" : nil) && i < 5
+    y = 1
+    i += 1
+  end
+  puts typeof(y), y.inspect
+  while (z = i) && i < 4 ? (w = 1) : (w = nil)
+    w = "w"
+    z = 2.5
+    i += 1
+  end
+  puts typeof(w), typeof(z), w.inspect, z.inspect
+end
+
+def there_before : Nil
+  x = 5
+  i = 0
+  while i < 2 && (x = "a")
+    x = 2.5
+    i += 1
+  end
+  puts x.inspect
+end
+
+def nested : Nil
+  2.times do |k|
+    i = 0
+    while i < k && (x = i) || i < 1 && (y = "y")
+      y = x
+      x = 'n'
+      i += 1
+    end
+    puts x.inspect, y.inspect
+  end
+end
+
+def in_call(a : Bool) : Bool
+  a
+end
+
+def argument : Nil
+  i = 0
+  while in_call(i < 2 && !(x = i).nil?)
+    x = "arg"
+    i += 1
+  end
+  puts x.inspect
+  until i == 0 || (v = i) > 5
+    v = "until"
+    i -= 1
+  end
+  puts v.inspect
+end
+
+shapes
+numbers
+left_by_or 0
+left_by_or 2
+by_next
+by_break 1
+by_break 9
+certain
+there_before
+nested
+argument

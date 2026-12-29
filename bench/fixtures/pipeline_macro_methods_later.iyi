@@ -1,5 +1,5 @@
-# A type's defs written after a top-level `{{ }}` are not there for hosted (it prints [a]); the port expands the site
-# after the whole file is declared, so `methods` is refused by name when a def comes later.
+# A type's defs written after a top-level `{{ }}` are not there for hosted (it prints [a]): the port expands the site
+# after the whole file is declared, and leaves out the defs written after it.
 class Kay
   def a : Int32
     1

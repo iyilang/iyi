@@ -1,0 +1,8 @@
+module app
+
+import github.com/acme/lib
+import github.com/acme/lib/util::{helper, Thing}
+import github.com/acme-co/net-kit/http::*
+import std/json
+
+puts 1

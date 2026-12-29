@@ -1,0 +1,49 @@
+# A call on an abstract class nothing makes an object of has no type, so the code that needs its answer cannot be lowered. The
+# shipped compiler raises where it is reached and says what it could not run. Only unsafe code gets there: the value is not what
+# its type says.
+@[Unsafe("a value is read as a type it is not of")]
+
+abstract class Ghost
+  abstract def size : Int32
+end
+
+class Seen
+end
+
+def double(n : Int32) : Int32
+  puts "double"
+  n * 2
+end
+
+def add(a : Int32, b : Int32?, c : Int32 = 0) : Int32
+  a
+end
+
+def fill(x : Ghost, step : Int32) : Nil
+  case step
+  when 0 then puts x.size
+  when 1 then puts "filled #{x.size}"
+  when 2 then puts add(add(double(1), 2), x.size)
+  when 3 then puts add(double(1), add(2, x.size), 1)
+  when 4
+    y = x.size
+    puts "kept #{y.nil?}"
+  when 5 then puts "filled #{x.size.class}"
+  when 6 then puts add(2, double(1), x.size)
+  else        puts "no step"
+  end
+end
+
+group do |g|
+  7.times do |step|
+    task = g.spawn(unit: :same) do
+      fill(Seen.new.as(Void*).as(Ghost), step)
+      0
+    end
+    case answer = task.value
+    in Int32     then puts answer
+    in Panicked  then puts "panicked"
+    in Cancelled then puts "cancelled"
+    end
+  end
+end

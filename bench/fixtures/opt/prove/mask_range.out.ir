@@ -25,7 +25,7 @@ entry:
 define internal i1 @narrow_preserving(i8 %x) {
 entry:
   %wide = zext i8 %x to i32
-  %value = trunc i32 %wide to i16
+  %value = trunc nsw i32 %wide to i16
   ret i1 true
 }
 define internal i1 @sign_extend_bit(i1 %x) {

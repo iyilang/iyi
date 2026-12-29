@@ -1,0 +1,115 @@
+# Macro code of a generic type: a type parameter inside a written type is what it is bound to, a written union holds its classes,
+# and the ancestors of `@type` are all of them.
+class Low
+end
+
+class Lower < Low
+end
+
+class Pair(A, B)
+end
+
+private class Hidden
+end
+
+class Holder(T, U)
+  def self.name : String
+    {{ parse_type("T?").resolve.stringify }} + " " + {{ parse_type("T | Int32").resolve.stringify }} + " " + {{ parse_type("Array(T?)").resolve.stringify }}
+  end
+
+  def self.kind : String
+    {% if parse_type("T?").resolve == parse_type("Int64?").resolve %}
+      "Int64"
+    {% elsif parse_type("Pair(T, U?)").resolve <= parse_type("Pair(Lower, String?)").resolve %}
+      "pair"
+    {% elsif parse_type("T?").resolve.nilable? && parse_type("Array(U)").resolve == Array(Low) %}
+      "low"
+    {% else %}
+      "other"
+    {% end %}
+  end
+
+  def self.members : String
+    {{ parse_type("U | T").resolve.union_types.map(&.stringify).join(", ") }}
+  end
+
+  def self.free(x : V) : String forall V
+    {{ parse_type("{V?, T}").resolve.stringify }}
+  end
+
+  def self.written : String
+    {{ parse_type("Hash(T, U)").resolve.stringify }} + " " + {{ parse_type("T -> U").resolve.stringify }} + " " + {{ parse_type("{a: T, b: U?}").resolve.stringify }}
+  end
+end
+
+# Two classes of one hierarchy: a union holds both, a type's argument the class above them.
+class Lowest < Low
+end
+
+def two(a : T, b : U) : String forall T, U
+  {{ parse_type("T | U").resolve.stringify }} + " " + {{ parse_type("T | U").resolve.union_types.map(&.stringify).join(", ") }} + " " + {{ parse_type("Array(T | U)").resolve.stringify }} + " " + {{ parse_type("Lower | Lowest").resolve.stringify }}
+end
+
+puts Holder(Int64, String).name, Holder(Int64, String).kind, Holder(Lower, String).kind, Holder(Int32, Low).kind, Holder(Int8, Int8).kind
+puts Holder(Int64, String).members, Holder(Int8, Low).free("s"), Holder(Int8, Int16).free(Lower.new)
+puts Holder(Int8, Int32?).written, Holder(Hidden, Int8).name
+puts {{ parse_type("Low?").resolve.union_types.map(&.stringify).join(", ") }}
+
+module Has(T)
+  def has : Int32
+    sizeof(T)
+  end
+end
+
+module Plain
+end
+
+module Deep(K, V)
+  include Has(V)
+  include Plain
+end
+
+module Most(T)
+  include Has(Array(T))
+  include Deep(T, Int32)
+end
+
+class Up(T)
+  include Most(T)
+end
+
+class Down < Up(Int8)
+  include Most(Int16)
+
+  def above : String
+    {{ @type.ancestors.map(&.stringify).join(" ") }}
+  end
+
+  def shared : String
+    {{ @type.ancestors.select { |type| type.methods.any? { |method| method.name == "has" } }.size.stringify }}
+  end
+end
+
+puts Down.new.above, Down.new.shared
+puts two(Lower.new, Lowest.new), two(Low.new, 1_i8)
+
+# An alias that stands in its own value, where the def has parameters bound.
+alias Reply = Nil | Int32 | Array(Reply)
+
+class Replies(T)
+  def told : Bool
+    {{ T == Array(Reply) }}
+  end
+end
+
+puts Replies(Array(Reply)).new.told, Replies(Reply).new.told
+
+# An alias of a union that names another holds the classes too, not their hierarchies.
+alias Word = Low | Int32
+alias Words = Word | String
+
+def words : String
+  {{ Words.union_types.map(&.stringify).join(", ") }}
+end
+
+puts words

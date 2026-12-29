@@ -1,0 +1,16 @@
+# A checked subtract of a variable and a constant at the edge of Int32: the values that do not overflow print, and the one that
+# does panics the same way as hosted's, after the same output. The constant is the instruction's immediate.
+import std/int
+@[NoInline]
+def id(x : Int32) : Int32
+  x
+end
+
+def ok(x : Int32) : Int32
+  (x - 1_i32) &+ (x - -9_i32) &+ (5_i32 - x)
+end
+
+[-2147483640_i32, 0_i32, 100_i32, 2147483638_i32].each do |v|
+  puts ok(id(v))
+end
+puts(id(-2147483648_i32) - 1_i32)

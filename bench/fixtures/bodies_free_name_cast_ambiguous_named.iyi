@@ -1,0 +1,15 @@
+# The casts of a named argument are recorded as a positional one's are: `b` is cast to the Int32 the free variable is
+# bound to by `a`, and to the Int64 of the last overload, so the call is ambiguous.
+def nta_named(a : T, b : T) forall T
+  "free"
+end
+
+def nta_named(a : Int32, b : Int32)
+  "int32"
+end
+
+def nta_named(a : Int64, b : Int64)
+  "int64"
+end
+
+puts nta_named(a: 300, b: 12_i8)

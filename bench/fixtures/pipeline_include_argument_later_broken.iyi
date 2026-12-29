@@ -1,0 +1,16 @@
+# A name in an argument of an include that is no plain name is looked up where the include stands: a class declared below it is
+# not there yet.
+module Gen(T)
+  def told : String
+    "#{T}"
+  end
+end
+
+class Kept
+  include Gen(Array(Foo))
+
+  class Foo
+  end
+end
+
+puts Kept.new.told

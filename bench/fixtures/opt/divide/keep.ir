@@ -1,0 +1,36 @@
+; iyi-ir 1
+source_filename = "divide-keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; An operand of 64 bits, one that may be read with its sign or without, a divisor that is no number or a power of two.
+define external i64 @wide(i64 %x) {
+entry:
+  %q = sdiv i64 %x, 7
+  ret i64 %q
+}
+
+define external i32 @unsigned(i32 %x) {
+entry:
+  %q = udiv i32 %x, 7
+  ret i32 %q
+}
+
+define external i32 @unknown(i32 %x, i32 %d) {
+entry:
+  %q = sdiv i32 %x, %d
+  ret i32 %q
+}
+
+define external i32 @half(i32 %x) {
+entry:
+  %q = sdiv i32 %x, 16
+  ret i32 %q
+}
+
+; An operand of more than 32 bits.
+define external i64 @too_large(i64 %x) {
+entry:
+  %a = and i64 %x, 8589934591
+  %q = udiv i64 %a, 7
+  ret i64 %q
+}

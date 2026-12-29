@@ -47,6 +47,9 @@
 #      refuses. Its broken copy, the same module without the mark, still
 #      reading through a `Pointer`: refused, since the unsafe spelling is
 #      kept for modules that say they are outside what the compiler proves.
+#   6. The tables std's modules read are claimed: one program calls each of
+#      those modules from a parallel unit. Accepted. Its broken copies, each
+#      module in turn without its claims: refused, naming a table (#425).
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -543,5 +546,43 @@ derive marked unsafe_plain '
 { print }'
 refused unsafe_plain '@[UnsafeReach] on `DATABASE` is the claim the compiler takes on trust' \
   '`unsafe_plain` is not marked unsafe'
+
+# ── 6. std's own tables ───────────────────────────────────────────────────
+step "std's tables are reached from a parallel unit under their claims"
+cat > std_tables.iyi <<'IYI'
+module std_tables
+
+import std/eiy::{Eiy}
+import std/mail::{Mail}
+import std/netip::{IP}
+import std/number_format
+import std/png::{Png, PngFile}
+import std/xz::{Xz, XzError}
+import std/zip::{ZipReader}
+
+group do |g|
+  g.spawn(unit: :new) { Eiy.process_string("a\x01<%= 1 %>").size }
+  g.spawn(unit: :new) { Mail::Message.new.header("X-One", "1"); 1 }
+  g.spawn(unit: :new) { ip = IP.parse("2001:db8::1"); ip.is_a?(IP) && ip.global? ? 1 : 2 }
+  g.spawn(unit: :new) { 12345.humanize.size + 12345.humanize_bytes.size }
+  g.spawn(unit: :new) { Png.decode("x").is_a?(PngFile) ? 1 : 2 }
+  g.spawn(unit: :new) { Xz.decompress("x").is_a?(XzError) ? 1 : 2 }
+  g.spawn(unit: :new) { ip = IP.parse("10.0.0.1"); ip.is_a?(IP) && ip.reserved? ? 1 : 2 }
+  g.spawn(unit: :new) { r = ZipReader.open("x"); r.is_a?(ZipReader) ? r.entries.size : 1 }
+end
+puts "reached"
+IYI
+accepted std_tables
+SRC="$REPO/src" SEP=':'
+case "$(uname -s)" in
+  MINGW* | MSYS* | CYGWIN* | Windows_NT) SRC="$(cygpath -m "$SRC")" SEP=';' ;;
+esac
+for pair in eiy:HEX mail:OWN netip:NetipBits::NOT_GLOBAL_V4 number_format:IEC_UNITS png:SIGNATURE xz:X86_BIT_NUM zip:CP437; do
+  name="${pair%%:*}"
+  rm -rf unclaimed && mkdir -p unclaimed/std
+  grep -v '@\[SafeReach(' "$REPO/src/std/$name.iyi" > "unclaimed/std/$name.iyi"
+  cp std_tables.iyi "std_tables_$name.iyi"
+  (export IYI_PATH="$WORK/unclaimed$SEP$SRC"; refused "std_tables_$name" "reaches \`${pair#*:}") || exit 1
+done
 
 echo "every SafeReach claim was proven or refused as it should be"

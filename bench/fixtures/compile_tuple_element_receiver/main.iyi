@@ -1,0 +1,63 @@
+# A struct held in a tuple or a named tuple is changed where the tuple lives: through an instance variable, a getter, a class
+# variable, a local, a tuple in a tuple and a condition. An element of an array's tuple is a copy, as the array's answer is.
+import std/int
+
+struct Item
+  property count : Int32
+  property label : String
+
+  def initialize(@count : Int32)
+    @label = "new"
+  end
+
+  def bump(by : Int32) : Nil
+    @count += by
+    @label = "bumped #{by}"
+  end
+end
+
+class Shelf
+  property pair : {Int8, Item}
+  property named : NamedTuple(item: Item, size: UInt8)
+  property after : Int8
+  @@shared : {Item, Int8} = {Item.new(1), 1_i8}
+
+  def initialize
+    @pair = {1_i8, Item.new(1)}
+    @named = {item: Item.new(1), size: 1_u8}
+    @after = 7_i8
+  end
+
+  def self.shared : {Item, Int8}
+    @@shared
+  end
+
+  def change(own : Bool) : Nil
+    @pair[1].bump(1)
+    pair[1].bump(10)
+    puts "#{@pair[1].count} #{@pair[1].label}"
+    @pair[1].count = 1000
+    @pair[1].count += 1
+    @named[:item].bump(2)
+    self.named[:item].label = "set"
+    @@shared[0].bump(100)
+    (own ? @pair : {0_i8, Item.new(0)})[1].bump(5)
+  end
+end
+
+shelf = Shelf.new
+shelf.change(true)
+puts "#{shelf.pair[1].count} #{shelf.pair[1].label} #{shelf.after}"
+puts "#{shelf.named[:item].count} #{shelf.named[:item].label} #{shelf.named[:size]}"
+puts Shelf.shared[0].count
+shelf.pair[1].bump(20)
+puts shelf.pair[1].count
+kept = shelf.pair
+kept[1].bump(3)
+puts "#{kept[1].count} #{shelf.pair[1].count}"
+nest = {1, {2, Item.new(1)}}
+nest[1][1].bump(6)
+puts nest[1][1].count
+list = [{Item.new(1), 2}]
+list[0][0].bump(2)
+puts list[0][0].count

@@ -1,0 +1,7 @@
+# `%w()` is an Array(String) and `%i()` an Array(Symbol), with or without words.
+puts %w().size, typeof(%w()), typeof(%i()), %w(a b), %i(red blue).size
+
+# A word of one runs to the next space: an escape, a nested bracket and an interpolation do not end it.
+words = ["p", "q"]
+puts %w(a{b}c x[y] (z) d\ e), %i(a{b} c), %w[a[b c]d]
+puts %W(n#{words.size}m #{words[1]} \t #{"in #{words.size}"}), %W(#{*words} last)

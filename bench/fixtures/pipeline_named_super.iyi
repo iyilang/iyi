@@ -59,3 +59,36 @@ puts C.new.h(1, z: 3).inspect
 puts B.new(a: 5, b: 6).sum
 puts B.new(b: 6).sum
 puts C.new(a: 1).sum
+
+# The nearest parent's overload takes one member of an argument's union, and one farther up the rest.
+class Wide
+  def part(x : String, k : Int32) : String
+    "wide string"
+  end
+
+  def key(a : Int32, *, k : String | Int32) : String
+    "wide key"
+  end
+end
+
+class Narrow < Wide
+  def part(x : Int32, k : Int32) : String
+    "narrow int"
+  end
+
+  def key(a : Int32, *, k : Int32) : String
+    "narrow key"
+  end
+end
+
+class Caller < Narrow
+  def part(x : Int32 | String, k : Int32) : String
+    super(x, k: k)
+  end
+
+  def key(a : Int32, *, k : String | Int32) : String
+    super(a, k: k)
+  end
+end
+
+[1, "s"].each { |x| puts Caller.new.part(x, 2), Caller.new.key(1, k: x) }

@@ -1,6 +1,9 @@
-# What this file imports is seen after a `#<loc:...>` pragma too: the file read owns the imports, not the name the pragma wrote
-# (bench/selfhost_default_values_exercise.sh, "file names").
+# What a file imports is seen after a `#<loc:...>` pragma too: the file read owns the imports, not the name the pragma wrote
+# (bench/selfhost_default_values_exercise.sh, "file names"). This file and where/moved.iyi each import a `plain_names` of
+# their own, so one read from another file's imports prints the wrong file's name.
 import where/plain::{plain_names}
+import where/moved::{moved_names}
 
 #<loc:"magic_names/virtual/i.iyi",5,1>
 plain_names
+moved_names

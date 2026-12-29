@@ -40,7 +40,7 @@ build_compiler() {
 }
 emit_fixture_ir() {
   local fixture="$1" output="$2"
-  if ! "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$(native_path "$output")" --pipeline typed --prelude --emit ir > "$WORK/emit.log" 2>&1; then
+  if ! "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$(native_path "$output")" --pipeline typed --prelude --emit ir -O0 > "$WORK/emit.log" 2>&1; then
     echo "INVALID: $fixture did not emit typed IR"
     cat "$WORK/emit.log"
     return 2
@@ -106,7 +106,7 @@ check_specific_refusal() {
     cat "$WORK/build.log"
     return 2
   fi
-  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.refusal.ir" --pipeline typed --prelude --emit ir > "$WORK/$fixture.refusal.out" 2>"$WORK/$fixture.refusal.err" || result=$?
+  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.refusal.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/$fixture.refusal.out" 2>"$WORK/$fixture.refusal.err" || result=$?
   if [ "$result" -eq 0 ]; then return 0; fi
   if expected_refusal "$result" "$WORK/$fixture.refusal.err" "$site" "$message"; then
     echo "decisive: $fixture: $(refusal_note "$result" "$WORK/$fixture.refusal.err")"
@@ -124,7 +124,7 @@ check_later_refusal() {
     cat "$WORK/build.log"
     return 2
   fi
-  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.later.ir" --pipeline typed --prelude --emit ir > "$WORK/$fixture.later.out" 2>"$WORK/$fixture.later.err" || result=$?
+  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/$fixture.later.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/$fixture.later.out" 2>"$WORK/$fixture.later.err" || result=$?
   if [ "$result" -eq 0 ]; then return 0; fi
   if expected_refusal "$result" "$WORK/$fixture.later.err" src/compiler/lower/pending.iyi "$message"; then
     echo "decisive: $fixture: $(refusal_note "$result" "$WORK/$fixture.later.err")"
@@ -167,7 +167,7 @@ check_refusal() {
   local fixture="$1" message="$2" result phase=lower
   case "$fixture" in noreturn_dead_instance_refuse|union_dispatch_invalid_refuse|closure_yield_in_proc_refuse|closure_yield_in_defer_refuse|closure_break_captured_refuse) phase=bodies ;; esac
   rm -f "$WORK/refused"
-  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/refused" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/refused.log" 2>&1
+  "$WORK/stage1$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" -o "$WORK_NATIVE/refused" --pipeline typed --prelude --probe-phase --emit ir -O0 > "$WORK/refused.log" 2>&1
   result=$?
   if [ "$result" -eq 1 ] && [ ! -e "$WORK/refused" ] && grep -Fxq "$phase: fail: $message" "$WORK/refused.log"; then
     if [ "$fixture" = noreturn_dead_instance_refuse ] && ! tr '\\' '/' < "$WORK/refused.log" | grep -Eq 'bodies: refused at .*noreturn_dead_instance_refuse\.iyi:3:[0-9]+'; then
@@ -462,8 +462,10 @@ prove_mutation "a captured block's locals are not stored as their union" "$REPO/
                 @def_nil_resets[literal_def] = @nil_resets' \
   '                nil' -- check_later_refusal closure_local_unions '^lower: visit\(assign Bool to Int32 ' || status=1
 prove_mutation "a closure's slot for a local a read found unassigned keeps the assigned type" "$REPO/src/compiler/semantic/closures.iyi" \
-  '          if held.size > binding.assigned_types.size' \
-  '          if false' -- check_later_refusal closure_local_unions '^lower: visit\(downcast Int32 to \(Int32 \| Nil\) ' || status=1
+  '          if held.size > binding.assigned_types.size' '          if false' \
+  -- mutation_with_line "$REPO/src/compiler/semantic/closures.iyi" \
+  '        if !binding.variable.type.nilable? && binding.read_nil' '        if false' \
+  check_later_refusal closure_local_unions '^lower: visit\(downcast Int32 to \(Int32 \| Nil\) ' || status=1
 prove_mutation "a proc literal's nilable locals are not reset" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    @def_nil_resets[def_node] = inner.nil_resets
 ' '' -- check_self_ir_mutant closure_local_unions 33 || status=1
@@ -472,7 +474,7 @@ prove_mutation "a captured block's nilable locals are not reset" "$REPO/src/comp
 ' '' -- check_self_ir_mutant closure_local_unions 33 || status=1
 echo 'refused closure forms: refused without an output binary (nested literals and a primitive self run in selfhost_pipeline)'
 prove_mutation 'program closure facts omitted' "$REPO/src/compiler/lower/lower.iyi" \
-  'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_mutant lower_closure_top_level || status=1
+  'low.current_context.closure_facts = facts' 'low.current_context.closure_facts = nil' -- check_specific_refusal lower_closure_top_level src/compiler/lower/lower.iyi "^BUG: a file's code has no closure frame" || status=1
 prove_mutation 'yielded block loses closure context' "$REPO/src/compiler/lower/block.iyi" \
   'body.copy_closure_from(caller)' 'nil' -- check_specific_refusal lower_closure_nested_block src/compiler/lower/pending.iyi '^proc literal reads outer, a local of the enclosing code without closure facts$' || status=1
 # The prelude's runtime funs assign `result`; walked as the program's code, that local is the one the proc literal in
@@ -500,7 +502,8 @@ prove_mutation 'the place stays a source file'"'"'s after a {{ }}' "$REPO/src/co
   '      elsif false
         @stacked = false' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a look for a . past the line end keeps the place it read' "$REPO/src/compiler/syntax/parser.iyi" \
-  '    self.location_place = old_place' '    self.location_place = nil' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
+  $'    self.location_place = old_place\n    @token.copy_from(old_token)\n    is_period' \
+  $'    self.location_place = nil\n    @token.copy_from(old_token)\n    is_period' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'an inline site a macro wrote names its literal after its line in the expansion' "$REPO/src/compiler/semantic/inline_macros.iyi" \
   '    site_line = written.expanded_line' '    site_line = written.line_number' -- check_macro_mutant lower_macro_proc_locations 19 || status=1
 prove_mutation 'a proc in a yielded block or a pasted value is named after the expansion line' "$REPO/src/compiler/syntax/lexer.iyi" \
@@ -609,15 +612,15 @@ recursive_estimate_check() {
 if recursive_estimate_check; then
   : > "$WORK/recursive-estimate.baseline"
   prove_mutation 'typing-stack recursion answers NoReturn' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    'return frame.estimating ? frame.estimate : nil' 'return @program.no_return_type' -- recursive_estimate_check || status=1
+    'return frame.estimate if frame.estimating' 'return @program.no_return_type' -- recursive_estimate_check || status=1
 else
   echo 'FAIL: recursive-call semantic baseline was not Int32'
   status=1
 fi
-# A callee whose body is refused leaves no instance behind: a later call with the same argument types types it again.
-# Strict mode stops at the first refusal, and a callee first reached from a narrowed-out branch is typed live since
-# gap-e (hosted parity), so only total mode, which goes on past a refusal, shows the second typing: base refuses
-# `missing_method` once per call, a kept abandoned instance answers the second call from the cache.
+# A callee whose body is refused leaves that it failed: a later call with the same argument types has no type either, and
+# neither types it again nor tells what it refused. Strict mode stops at the first refusal, and a callee first reached from
+# a narrowed-out branch is typed live since gap-e (hosted parity), so only total mode, which goes on past a refusal, shows
+# the second call: with the provisional instance left in the cache it is a NoReturn.
 cat > "$WORK/abandoned.iyi" <<'IYI'
 def broken(n : Int32)
   n.missing_method
@@ -628,9 +631,13 @@ broken(2)
 IYI
 cat > "$WORK/abandoned-probe.iyi" <<'IYI'
 import bench/lib/lower_gate::{analyse}
+import compiler/syntax/ast::{Call, Expressions}
 fixture = Program.args[0]
 analysis = analyse(File.read(fixture), fixture, true, nil, true)
 analysis.visitor.refusals.each { |refusal| puts "REFUSED #{refusal.line}:#{refusal.column} #{refusal.reason}" }
+analysis.root.as(Expressions).expressions.each do |node|
+  puts "CALL #{node.to_s} #{analysis.visitor.type_of?(node).to_s}" if node.is_a?(Call) && node.name == "broken"
+end
 IYI
 abandoned_semantic_check() {
   if ! IYI_PATH="$PROBE_IYI_PATH" "$IYI" build -o "$WORK_NATIVE/abandoned-probe$EXE" "$WORK_NATIVE/abandoned-probe.iyi" > "$WORK/abandoned.build.log" 2>&1; then
@@ -640,26 +647,34 @@ abandoned_semantic_check() {
   fi
   local result=0 refused
   "$WORK/abandoned-probe$EXE" "$WORK_NATIVE/abandoned.iyi" > "$WORK/abandoned.out" 2>"$WORK/abandoned.err" || result=$?
-  if [ "$result" -ne 0 ] || [ -s "$WORK/abandoned.err" ] || grep -v "^REFUSED 2:3 undefined method 'missing_method' for Int32$" "$WORK/abandoned.out" | grep -q .; then
+  if [ "$result" -ne 0 ] || [ -s "$WORK/abandoned.err" ] || [ "$(grep -c '^CALL broken' "$WORK/abandoned.out")" -ne 2 ] ||
+     grep -v "^REFUSED 2:3 undefined method 'missing_method' for Int32$" "$WORK/abandoned.out" | grep -v '^CALL ' | grep -q .; then
     echo 'INVALID: abandoned-cache probe did not reach the expected semantic result'
     cat "$WORK/abandoned.out" "$WORK/abandoned.err"
     return 2
   fi
-  refused=$(grep -c . "$WORK/abandoned.out")
-  [ "$refused" -eq 2 ] && return 0
-  if [ -f "$WORK/abandoned.baseline" ] && [ "$refused" -eq 1 ]; then
-    echo 'decisive: the second broken(2) call read the abandoned instance and was not refused again'
+  refused=$(grep -c '^REFUSED ' "$WORK/abandoned.out")
+  if [ "$refused" -eq 1 ] && [ "$(grep -c '^CALL broken([12]) $' "$WORK/abandoned.out")" -eq 2 ]; then
+    return 0
+  fi
+  if [ -f "$WORK/abandoned.baseline" ]; then
+    echo "decisive: broken(2) is $(sed -n 's/^CALL broken(2) //p' "$WORK/abandoned.out"), and missing_method was refused $refused times"
     return 1
   fi
   echo "INVALID: abandoned-cache probe refused missing_method $refused times"
+  cat "$WORK/abandoned.out"
   return 2
 }
 if abandoned_semantic_check; then
   : > "$WORK/abandoned.baseline"
   prove_mutation 'abandoned instance keeps its provisional NoReturn' "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '@def_instances.delete(abandoned)' 'nil' -- abandoned_semantic_check || status=1
+    '      if result.nil? && target_def.return_type.nil?
+        @def_instances.delete(made_key)' '      if false
+        @def_instances.delete(made_key)' -- abandoned_semantic_check || status=1
+  prove_mutation 'a callee that failed is typed again by the next call of it' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    '        @def_instances[made_key] = DefInstance.new(target_def, nil) if met && block.nil? && own_typed' '        nil' -- abandoned_semantic_check || status=1
 else
-  echo 'FAIL: abandoned-cache semantic baseline did not refuse missing_method at both calls'
+  echo 'FAIL: abandoned-cache semantic baseline did not refuse missing_method once and leave both calls without a type'
   status=1
 fi
 prove_mutation 'call on a NoReturn receiver is looked up' "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -693,7 +708,7 @@ check_never_operand() {
     cat "$WORK/build.log"
     return 2
   fi
-  if ! "$WORK/stage1$EXE" "$WORK_NATIVE/never-operand.iyi" -o "$WORK_NATIVE/never-operand.ir" --pipeline typed --prelude --emit ir > "$WORK/never-emit.out" 2>"$WORK/never-emit.err"; then
+  if ! "$WORK/stage1$EXE" "$WORK_NATIVE/never-operand.iyi" -o "$WORK_NATIVE/never-operand.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/never-emit.out" 2>"$WORK/never-emit.err"; then
     echo 'INVALID: never-made-call fixture did not emit IR'
     cat "$WORK/never-emit.out" "$WORK/never-emit.err"
     return 2

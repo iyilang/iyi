@@ -4,5 +4,5 @@ import std/annotations::{Experimental}
 class Marked
 end
 
-# Hosted truncates a float index to 1 and answers a huge one with an error of its own; the port refuses both by name.
+# Hosted cuts a float index to an Int32 (0.5 reads the first argument) and refuses one Int32 cannot hold with an overflow.
 puts({{ Marked.annotation(Experimental)[0.5] }})

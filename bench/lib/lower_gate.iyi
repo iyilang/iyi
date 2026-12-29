@@ -132,11 +132,19 @@ pub def strip_import(line : String) : String
   line[0, start] + line[close.as(Int32) + 1, line.size - close.as(Int32) - 1]
 end
 
+# A call through a proc says how a narrow number is extended, for the proc may hold a C function (lower/c_abi.iyi
+# narrow_extension); hosted leaves it out (src/compiler/PIPELINE.md, known differences). Dropped on both sides from a call
+# of a value by the internal convention, and from no other line. bench/native_c_abi_exercise.sh holds the port to it.
+pub def without_proc_extension(line : String) : String
+  return line unless line.includes?(" iyicc ") && line.includes?(") %")
+  line.split("zeroext ").join("").split("signext ").join("")
+end
+
 # The IR text of a module, normalised the way the gates compare it.
 pub def normalised_lines(text : String, builds : Array(String)) : Array(String)
   out = [] of String
   text.split("\n").each do |raw|
-    line = strip_import(raw)
+    line = without_proc_extension(strip_import(raw))
     stripped = line.strip
     next if stripped.empty?
     next if stripped.starts_with?(";")

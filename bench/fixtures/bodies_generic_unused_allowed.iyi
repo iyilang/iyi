@@ -1,0 +1,25 @@
+# The initializers of a generic class hosted accepts, in instances nothing allocates: a number literal takes the declared type
+# where it fits, a type argument is read, and an instance a superclass or a type argument names is made without being used.
+class GenUnusedOk(T)
+  @a : T = 1
+  @b : Float64 = 2
+  @c = 3
+  @d : Array(T) = [] of T
+  @e = 5.0
+end
+
+class GenUnusedNew(T)
+  @f = T.new
+end
+
+class GenUnusedSub < GenUnusedOk(Int8)
+end
+
+alias GenUnusedAlias = GenUnusedOk(UInt16)
+
+def gen_unused_sizes : Int32
+  sizeof(GenUnusedOk(Int64)) + sizeof(GenUnusedAlias) + sizeof(GenUnusedNew(Array(Int32)))
+end
+
+puts gen_unused_sizes > 0
+puts GenUnusedSub.new.class

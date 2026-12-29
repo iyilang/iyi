@@ -1,7 +1,11 @@
 module compiler/types/instances
 
+import compiler/foundation/errors::{raise}
 import compiler/semantic/top_level::{GenericClassType, GenericModuleType, GenericTraitType, NonGenericModuleType, SemanticProgram, Type}
-import compiler/semantic/top_level::{ClassType}
+import compiler/semantic/top_level::{ClassType, TypeParameterType}
+import compiler/syntax/ast::{NumberLiteral}
+import compiler/types/intersect::{TypeIntersect}
+import compiler/types/merge::{TypeMerge}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, GenericTraitInstanceType, NamedArgumentType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries}
 
 # The instances of the type model, one object per spelling. The lookup of
@@ -23,13 +27,7 @@ pub class TypeInstances
       return cached.as(GenericClassInstanceType)
     end
 
-    tv_map = Hash(String, Type).new
-    i = 0
-    while i < type_args.size
-      name = i < generic_type.type_vars.size ? generic_type.type_vars[i] : "T#{i}"
-      tv_map[name] = type_args[i]
-      i = i + 1
-    end
+    tv_map = bind_type_vars(generic_type.type_vars, generic_type.splat_index, type_args)
 
     if generic_type.reference_storage
       # Hosted GenericReferenceStorageType#new_generic_instance (types.cr 3073-3083).
@@ -58,6 +56,7 @@ pub class TypeInstances
     # records the instance as an includer (the hosted instance's `include`).
     inst.tracks_includes = true
     inst.included_modules
+    include_in_inherited(inst)
     generic_type.instantiated_types << inst
     inst.announced_at = @program.tick_type_clock
     # Hosted GenericClassType#instantiate copies the generic's declared instance variables onto the new instance,
@@ -68,19 +67,46 @@ pub class TypeInstances
     inst
   end
 
+  # Hosted GenericClassInstanceType#after_initialize: an instance is an includer of the module instances its superclasses
+  # include as well, beside the class that wrote the include (`typeof(x)` of a `Hol(String)` taken as that class names both).
+  private def include_in_inherited(inst : GenericClassInstanceType) : Nil
+    above = inst.superclass
+    while klass = above
+      TypeIntersect.parents_of(klass).each do |parent|
+        parent.add_including_type(inst) if parent.is_a?(GenericModuleInstanceType) || parent.is_a?(GenericTraitInstanceType)
+      end
+      above = TypeMerge.superclass_of(klass)
+    end
+    nil
+  end
+
+  # The type each parameter of a generic names in its instance at *type_args* (hosted GenericType#instantiate, types.cr
+  # 1929-1953): a splatted parameter names the tuple of the arguments the others leave, `T` of `class X(*T)` in
+  # `X(Int32, Char)`. An instance at the generic's own parameters keeps them as they are.
+  private def bind_type_vars(names : Array(String), splat_index : Int32?, type_args : Array(Type)) : Hash(String, Type)
+    bound = Hash(String, Type).new
+    at = 0
+    names.each_with_index do |name, i|
+      if i == splat_index
+        taken = type_args.size - names.size + 1
+        own = taken == 1 && type_args[at].is_a?(TypeParameterType)
+        bound[name] = own ? type_args[at] : tuple_of(type_args[at, taken])
+        at = at + taken
+      else
+        bound[name] = type_args[at]
+        at = at + 1
+      end
+    end
+    bound
+  end
+
   def instantiate_generic_module(generic_type : GenericModuleType, type_args : Array(Type)) : GenericModuleInstanceType
     key = "#{generic_type.full_name}(#{type_args.map { |arg| TypeQueries.cache_name(arg) }.join(", ")})"
     if cached = @generic_cache[key]?
       return cached.as(GenericModuleInstanceType)
     end
 
-    tv_map = Hash(String, Type).new
-    i = 0
-    while i < type_args.size
-      name = i < generic_type.type_vars.size ? generic_type.type_vars[i] : "T#{i}"
-      tv_map[name] = type_args[i]
-      i = i + 1
-    end
+    tv_map = bind_type_vars(generic_type.type_vars, generic_type.splat_index, type_args)
 
     inst = GenericModuleInstanceType.new(@program, generic_type, tv_map, type_args)
     TypeQueries.refuse_too_nested(inst)
@@ -97,6 +123,9 @@ pub class TypeInstances
     inst.parents.each do |parent|
       if parent.is_a?(GenericModuleInstanceType)
         known = parent.as(GenericModuleInstanceType).including_types
+        parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }
+      elsif parent.is_a?(GenericTraitInstanceType)
+        known = parent.as(GenericTraitInstanceType).including_types
         parent.add_including_type(inst) unless known.any? { |t| t.object_id == inst.object_id }
       elsif parent.is_a?(NonGenericModuleType)
         known = parent.as(NonGenericModuleType).including_types
@@ -147,7 +176,7 @@ pub class TypeInstances
     TypeQueries.pointer_of(@program, element_type)
   end
 
-  def static_array_of(element_type : Type, size : Int64) : StaticArrayInstanceType
-    TypeQueries.static_array_of(@program, element_type, size)
+  def static_array_of(element_type : Type, size : Int64, literal : NumberLiteral? = nil) : StaticArrayInstanceType
+    TypeQueries.static_array_of(@program, element_type, size, literal)
   end
 end

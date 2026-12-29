@@ -1,0 +1,16 @@
+# `self` in the def of a generic module is the class that includes it.
+module Same(T)
+  def same(other : self) : Bool
+    true
+  end
+end
+
+class Left
+  include Same(Int32)
+end
+
+class Right
+  include Same(Int32)
+end
+
+puts Left.new.same(Right.new)

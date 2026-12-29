@@ -1,0 +1,21 @@
+module bt
+
+import std/debug
+
+def inner(x : Int32) : Int32
+  raise "from a macro #{x}"
+end
+
+macro go(v)
+  inner({{v}})
+end
+
+macro mk(name)
+  def {{name}}
+    [1].each { |x| inner(x) }
+  end
+end
+
+mk later
+puts go(3) if false
+later

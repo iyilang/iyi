@@ -1,4 +1,4 @@
-# The same for a size written with a sign, in a written type (hosted `StaticArray(Int32, +2)`).
+# The same for a size written with a sign, in a written type (hosted `StaticArray(Int32, +2)`): a type of its own.
 lib LibC
   fun putchar(c : Int32) : Int32
 end

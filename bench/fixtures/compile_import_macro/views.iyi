@@ -1,0 +1,18 @@
+module views
+
+# A macro another module exports: the file that imports it calls it as its own, in a def, in a class, in a block.
+pub macro render(name)
+  "<" + {{ name }} + ">"
+end
+
+pub macro framed(name, layout)
+  {{ layout }} + "(" + {{ name }} + ")"
+end
+
+macro hidden(name)
+  {{ name }}
+end
+
+pub def plain(name : String) : String
+  "[" + name + "]"
+end

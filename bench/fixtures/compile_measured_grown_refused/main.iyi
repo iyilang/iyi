@@ -1,0 +1,31 @@
+@[Unsafe("a buffer of raw bytes")]
+
+# The size read as a type argument is of a type that holds a module's value, and a larger type that includes the module is made
+# after it.
+module Any
+  def n : Int32
+    1
+  end
+end
+
+struct Large(T)
+  include Any
+
+  def initialize(@value : T)
+  end
+end
+
+struct Small
+  include Any
+  @k : Int64 = 3_i64
+end
+
+struct Hold
+  def initialize(@any : Any)
+  end
+end
+
+buffer = uninitialized UInt8[sizeof(Hold)]
+puts sizeof(typeof(buffer))
+Hold.new(Large.new({1_i64, 2_i64, 3_i64, 4_i64}))
+puts sizeof(Hold)

@@ -1,0 +1,129 @@
+# `(A | B).class` as a restriction takes the metaclass of whatever `A | B` takes, wherever the parameter stands, and leaves
+# the others to the next overload.
+module Named
+end
+
+class A
+end
+
+class B < A
+end
+
+class C
+  include Named
+end
+
+alias Number2 = Int32 | Int64
+
+def kind(x : (A | String).class) : String
+  "a or text #{x}"
+end
+
+def kind(x : Number2.class) : String
+  "number #{x}"
+end
+
+def kind(x : (Named | Nil).class) : String
+  "named #{x}"
+end
+
+def kind(x) : String
+  "other #{x}"
+end
+
+def many(*x : (A | String).class) : Int32
+  x.size
+end
+
+def many(*x) : Int32
+  -x.size
+end
+
+def by_name(*, of : Int32?.class) : String
+  of.to_s
+end
+
+def either(x : (A | C).class | Int32) : String
+  x.is_a?(Int32) ? "number" : x.to_s
+end
+
+class Box(T)
+  def initialize(@v : T)
+  end
+
+  def take(x : (T | Char).class) : String
+    "takes #{x}"
+  end
+
+  def take(x) : String
+    "leaves #{x}"
+  end
+end
+
+puts kind(A), kind(B), kind(String), kind(Int32), kind(Int64), kind(Number2), kind(C), kind(Nil), kind(Bool)
+puts kind([A, B][1]), kind([A, C][0]), kind(A | String), kind(3)
+puts many(A, String), many(A, Int32)
+puts by_name(of: Int32), by_name(of: Nil)
+puts either(A), either(B), either(C), either(3), either([A, C][0])
+puts Box(Int32).new(1).take(Int32), Box(Int32).new(1).take(Char), Box(Int32).new(1).take(String)
+
+# The same rule for one type: a module takes the metaclass of what includes it, a generic instance its own, two classes under one
+# parent not the parent's, an alias of a metaclass the one of any subclass. `Class` is the metaclass of Object.
+alias AnyA = A.class
+
+def module_of(x : Named.class) : String
+  "named #{x}"
+end
+
+def module_of(x) : String
+  "other #{x}"
+end
+
+def box_of(x : Box(Int32).class) : String
+  "box"
+end
+
+def box_of(x) : String
+  "other"
+end
+
+class E < A
+end
+
+def either_kid(x : (B | E).class) : String
+  "kid #{x}"
+end
+
+def either_kid(x) : String
+  "other #{x}"
+end
+
+def aliased(x : AnyA) : String
+  "an a #{x}"
+end
+
+def aliased(x) : String
+  "other #{x}"
+end
+
+def root(x : Value.class) : String
+  "value"
+end
+
+def root(x : Object.class) : String
+  "object"
+end
+
+def root(x) : String
+  "other"
+end
+
+def free(x : T.class) : String forall T
+  T.to_s
+end
+
+puts module_of(C), module_of(A)
+puts box_of(Box(Int32)), box_of(Box(String))
+puts either_kid(A), either_kid(B), either_kid([A, B][0]), either_kid([A, B][1])
+puts aliased(A), aliased(B), aliased([A, B][1]), aliased(C)
+puts root(Class), root(Int32), free(Class), free(B)

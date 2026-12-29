@@ -1,0 +1,49 @@
+# `sizeof` and `alignof` in macro code answer the size a value has when the program runs, and `is_a?` asks for a kind of
+# node: the class itself, a class above it, or any of several.
+class Node
+  @next : Node? = nil
+end
+
+enum Level : UInt8
+  Low
+  High
+end
+
+alias Id = Int32 | String
+
+{% if sizeof(Pointer(Void)) == 8 %}
+  puts "64 bits"
+{% else %}
+  puts "not 64 bits"
+{% end %}
+
+puts {{ sizeof(Bool) }}, {{ sizeof(Char) }}, {{ sizeof(UInt16) }}, {{ sizeof(Float32) }}, {{ sizeof(Int64) }}, {{ sizeof(Int128) }}
+puts {{ sizeof(Node) }}, {{ sizeof(Node?) }}, {{ sizeof(Node | String) }}, {{ sizeof(Array(Int32)) }}, {{ sizeof(Level) }}
+puts {{ sizeof(Id) }}, {{ sizeof(Int8?) }}, {{ sizeof(Int128?) }}, {{ sizeof({Int64, Int64, Int8} | Int32) }}
+puts {{ sizeof(Int32 -> String) }}, {{ sizeof(Proc(Nil)?) }}, {{ sizeof(UInt8*) }}, {{ sizeof(Int32.class) }}
+puts {{ sizeof({Int8, Int32}) }}, {{ sizeof({Int8, Int128}) }}, {{ sizeof({a: Int8, b: Int16}) }}, {{ sizeof(Int8[5]) }}
+puts {{ alignof({Int8, Int32}) }}, {{ alignof(Int16[3]) }}, {{ alignof(Int8?) }}, {{ alignof(Int128?) }}, {{ alignof(Bool) }}
+puts sizeof(Int8?), sizeof(Int128?), sizeof({Int8, Int128}), sizeof(Id), sizeof(Level)
+
+macro kind(node)
+  {% if node.is_a?(BinaryOp) %}
+    puts "binary"
+  {% elsif node.is_a?(UnaryExpression) %}
+    puts "unary"
+  {% elsif node.is_a?(NumberLiteral | StringLiteral) %}
+    puts "literal"
+  {% elsif node.is_a?(Nothing) %}
+    puts "no such node"
+  {% elsif node.is_a?(ASTNode) %}
+    puts "node"
+  {% end %}
+end
+
+kind(a && b)
+kind(a || b)
+kind(!a)
+kind(sizeof(Int32))
+kind(1)
+kind("a")
+kind(:a)
+kind(a + b)

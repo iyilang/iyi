@@ -70,7 +70,7 @@ PY="${PYTHON:-python3}"
 # unit while a takeover holds it leaves the takeover a record that names
 # no unit, and one left to the takeover and dropped there a partition
 # nobody names, which only the program's `takendeath:` check sees.
-VALUE_COPIES="TlsIdentity chain copy,a death that keeps its emptied runs,spare runs left off the idle test,a parked connection that keeps its last request,a parked connection that keeps its last request (plain),a takeover that keeps a woken fiber waiting,a takeover that keeps the look's token,an idle walk that drops a held unit,a clock turned again with a time behind it,a death that ignores a takeover's hold,a takeover that drops the death left to it"
+VALUE_COPIES="TlsIdentity chain copy,a death that keeps its emptied runs,spare runs left off the idle test,a parked connection that keeps its last request,a takeover that keeps a woken fiber waiting,a takeover that keeps the look's token,an idle walk that drops a held unit,a clock turned again with a time behind it,a death that ignores a takeover's hold,a takeover that drops the death left to it"
 
 # heap_local.sh's copies not run here: `nobusy` (a busy program's parked
 # unit taken after two ticks) is a timing, which no heap word shows, and
@@ -83,7 +83,11 @@ VALUE_COPIES="TlsIdentity chain copy,a death that keeps its emptied runs,spare r
 # defect, where the wait parks 4 to 5 KiB down; this script builds the
 # http copies --release, and on Linux a --release wait parks 1,632 bytes
 # down, inside 2 KiB: heap_local.sh catches it, built plain.
-NOT_RUN="nobusy,rereadunit,httpwindow"
+# `httpkeepsplain` (that loop as the flag-off build has it) is built plain
+# there for the same reason: which words a --release loop's frames leave
+# behind is the compiler's choice, and on darwin they left no request (CI
+# run 52332983959). `httpkeeps`, which leaves one on purpose, is run here.
+NOT_RUN="nobusy,rereadunit,httpwindow,httpkeepsplain"
 
 # heap_crossings.sh's copies, sourced below, skip what Windows lacks.
 WINDOWS=0

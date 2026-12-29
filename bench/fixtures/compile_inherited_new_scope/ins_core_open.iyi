@@ -1,0 +1,12 @@
+module ins_core_open
+
+import ins_errors::{Lost}
+
+pub abstract class Wire
+  abstract def id : Int32
+end
+
+# This file imports `Lost` only: `DBError` of the default's restriction is the program's name when the program's own file
+# imports it.
+pub class WireLost < Lost(Wire)
+end

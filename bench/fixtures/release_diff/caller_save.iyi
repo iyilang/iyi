@@ -1,0 +1,62 @@
+# Values that live across calls in a loop with more of them than the callee-saved registers hold: the allocator may keep
+# some in caller-saved registers, saved before each call and reloaded after. Each call changes the registers it may.
+def mix(x : Int64, y : Int64) : Int64
+  (x &* 6364136223846793005_i64) ^ (y &+ 1442695040888963407_i64)
+end
+
+def pressure(n : Int32) : Int64
+  a = 1_i64
+  b = 2_i64
+  c = 3_i64
+  d = 4_i64
+  e = 5_i64
+  f = 6_i64
+  g = 7_i64
+  h = 8_i64
+  i = 0
+  while i < n
+    a = a &+ b
+    b = b ^ c
+    c = c &+ d
+    d = d ^ e
+    e = e &+ f
+    f = f ^ g
+    g = g &+ h
+    h = h ^ a
+    if i % 5 == 0
+      a = mix(a, i.to_i64)
+    end
+    if i % 7 == 3
+      h = mix(h, b)
+    end
+    i += 1
+  end
+  a &+ b &* 3_i64 &+ c &* 5_i64 &+ d &* 7_i64 &+ e &* 11_i64 &+ f &* 13_i64 &+ g &* 17_i64 &+ h &* 19_i64
+end
+
+def floats(n : Int32) : Float64
+  x = 1.5
+  y = 2.5
+  z = 0.25
+  w = -1.0
+  i = 0
+  while i < n
+    x = x * 1.0001 + z
+    y = y - x * 0.001
+    z = z + w * 0.0001
+    w = w + y * 0.0002
+    if i % 11 == 0
+      x = x + mix(i.to_i64, 3_i64).to_f64 * 1.0e-18
+    end
+    i += 1
+  end
+  x + y + z + w
+end
+
+puts pressure(0)
+puts pressure(1)
+puts pressure(1000)
+puts pressure(100000)
+puts floats(0)
+puts floats(1000)
+puts floats(100000)

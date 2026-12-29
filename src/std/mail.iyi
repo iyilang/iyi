@@ -1925,6 +1925,7 @@ pub struct Mail
     @attachments : Array({String, String, String}) = [] of {String, String, String}
     @extra : Array({String, String}) = [] of {String, String}
 
+    @[SafeReach("set before the first parallel task starts, then only read")]
     OWN = ["from", "to", "cc", "bcc", "reply-to", "subject", "date", "message-id", "mime-version"]
 
     def initialize

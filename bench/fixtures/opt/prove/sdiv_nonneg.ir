@@ -1,0 +1,21 @@
+; iyi-ir 1
+source_filename = "sdiv_nonneg"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal void @sdiv_nonneg(i32 %n, ptr %q_out, ptr %r_out) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %q = sdiv i32 %i, 7
+  %r = srem i32 %i, 7
+  store i32 %q, ptr %q_out, align 4
+  store i32 %r, ptr %r_out, align 4
+  %next = add i32 %i, 1
+  br label %head
+done:
+  ret void
+}

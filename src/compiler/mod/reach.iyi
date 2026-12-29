@@ -1,0 +1,256 @@
+module compiler/mod/reach
+
+import std/file
+import std/dir::{Dir}
+import std/text
+import compiler/mod/modfile::{mod_fail}
+import compiler/syntax/parser::{Parser}
+import compiler/syntax/visitor::{Visitor}
+import compiler/syntax/ast::{ASTNode, Annotation, Call, Expressions, FunDef, ImportDecl, LibDef, MacroFor, MacroIf, MacroLiteral, Path, StringLiteral}
+
+# A package's reach: what its own source touches outside the language - the standard-library modules that call C which it
+# reaches, `File` from the prelude, and the C it declares itself, `@[Link]` libraries and `lib` functions (SPEC.md III.7;
+# hosted src/compiler/iyi/mod/reach.cr). A std module counts when it, or a std module it imports, declares a C function or
+# calls one of the runtime's `__iyi_` hooks. The rule is read off std's own source rather than kept as a list. It is read
+# from the source, not from a build, and it is a report and not a sandbox.
+#
+# Tests are left out - a consumer builds the package, never its tests - and so are hidden directories, `lib/` and any
+# directory with an `iyi.mod` of its own, which is another package.
+pub class ModReach
+  getter std : Array(String)
+  getter prelude : Array(String)
+  getter links : Array(String)
+  getter c : Array(String)
+
+  # The directories std's modules are found in (the search path a build resolves `std/x` on).
+  @@roots = [] of String
+
+  def self.roots=(roots : Array(String)) : Nil
+    @@roots = roots
+  end
+
+  def initialize(@std : Array(String), @prelude : Array(String), @links : Array(String), @c : Array(String))
+  end
+
+  def self.none : ModReach
+    ModReach.new([] of String, [] of String, [] of String, [] of String)
+  end
+
+  # What *self* reaches that *other* does not.
+  def -(other : ModReach) : ModReach
+    ModReach.new(@std - other.std, @prelude - other.prelude, @links - other.links, @c - other.c)
+  end
+
+  def empty? : Bool
+    @std.empty? && @prelude.empty? && @links.empty? && @c.empty?
+  end
+
+  # What *self* reaches that *allowed* - a `reaches` clause's items - does not let it: the std modules and `File` by name,
+  # and `C` for any C the package declares itself, links or functions.
+  def beyond(allowed : Array(String)) : Array(String)
+    over = [] of String
+    @std.each { |name| over << name unless allowed.includes?(name) }
+    @prelude.each { |name| over << name unless allowed.includes?(name) }
+    over << "C" if !(@links.empty? && @c.empty?) && !allowed.includes?("C")
+    over
+  end
+
+  # `std/file, std/socket; File; links z; C LibZ.zlibVersion`
+  def to_s : String
+    parts = [] of String
+    parts << @std.join(", ") unless @std.empty?
+    parts << @prelude.join(", ") unless @prelude.empty?
+    parts << "links #{@links.join(", ")}" unless @links.empty?
+    parts << "C #{@c.join(", ")}" unless @c.empty?
+    parts.empty? ? "nothing outside the language" : parts.join("; ")
+  end
+
+  # The package source at *dir*, read.
+  def self.of(dir : String) : ModReach
+    visitor = ReachVisitor.new
+    ModReach.sources(dir).each do |file|
+      visitor.read(ModReach.text_of(file), file)
+    end
+    own = visitor.reach
+    std = [] of String
+    seen = [] of String
+    own.std.each do |imported|
+      ModReach.std_calls_c(imported, seen).each { |name| std << name unless std.includes?(name) }
+    end
+    ModReach.new(std.sorted, own.prelude, own.links, own.c)
+  end
+
+  def self.text_of(file : String) : String
+    read = File.read?(file)
+    return read if read.is_a?(String)
+    mod_fail(read.message)
+  end
+
+  # The std modules, *name* among them, that *name* reaches and that declare C functions.
+  def self.std_calls_c(name : String, seen : Array(String)) : Array(String)
+    found = [] of String
+    return found if seen.includes?(name)
+    seen << name
+    file = ModReach.std_file(name)
+    if file
+      visitor = ReachVisitor.new
+      visitor.read(ModReach.text_of(file), file)
+      read = visitor.reach
+      found << name unless read.c.empty?
+      read.std.each do |imported|
+        ModReach.std_calls_c(imported, seen).each { |item| found << item unless found.includes?(item) }
+      end
+    end
+    found
+  end
+
+  # Where `std/x/y` is, on the search path a build resolves it on.
+  def self.std_file(name : String) : String?
+    @@roots.each do |entry|
+      file = File.join(File.expand_path(entry), "#{name}.iyi")
+      return file if File.file?(file)
+    end
+    nil
+  end
+
+  # The `.iyi` files a consumer builds of the package at *dir*.
+  def self.sources(dir : String) : Array(String)
+    found = [] of String
+    Dir.each_child(dir) do |entry|
+      full = File.join(dir, entry)
+      if File.directory?(full)
+        next if entry.starts_with?('.') || entry == "lib"
+        next if File.file?(File.join(full, "iyi.mod"))
+        ModReach.sources(full).each { |file| found << file }
+      elsif entry.ends_with?(".iyi") && !entry.ends_with?("_test.iyi")
+        found << full
+      end
+    end
+    found.sorted
+  end
+end
+
+# The runtime hooks that are memory, which every program uses.
+ALLOCATOR_HOOKS = ["__iyi_malloc", "__iyi_realloc", "__iyi_free"]
+
+class ReachVisitor < Visitor
+  def initialize
+    @std = [] of String
+    @prelude = [] of String
+    @links = [] of String
+    @c = [] of String
+    @lib = nil.as(String?)
+  end
+
+  # Reads *text* as a file; one that does not parse does not build either, and says why where it is built, so its reach is
+  # not a question yet.
+  def read(text : String, filename : String) : Nil
+    parsed = group do |g|
+      task = g.spawn { Parser.new(text, filename).parse }
+      task.value
+    end
+    return if parsed.is_a?(Panicked)
+    parsed.as(ASTNode).accept(self)
+  end
+
+  def reach : ModReach
+    ModReach.new(@std.sorted, @prelude.sorted, @links.sorted, @c.sorted)
+  end
+
+  def add(list : Array(String), name : String) : Nil
+    list << name unless list.includes?(name)
+  end
+
+  def visit(node : ImportDecl) : Bool
+    add(@std, node.path.join("/")) if node.path.size > 1 && node.path[0] == "std"
+    false
+  end
+
+  def visit(node : Annotation) : Bool
+    if node.path.names.size > 0 && node.path.names[node.path.names.size - 1] == "Link"
+      first = node.args.first?
+      if first.is_a?(StringLiteral)
+        add(@links, first.value)
+      end
+      if named = node.named_args
+        named.each do |argument|
+          value = argument.value
+          add(@links, value.value) if argument.name == "lib" && value.is_a?(StringLiteral)
+        end
+      end
+    end
+    false
+  end
+
+  def visit(node : LibDef) : Bool
+    @lib = node.name.names.join("::")
+    true
+  end
+
+  def end_visit(node : LibDef) : Nil
+    @lib = nil
+  end
+
+  def visit(node : FunDef) : Bool
+    owner = @lib
+    if owner
+      real = node.real_name || node.name
+      add(@c, "#{owner}.#{node.name}") unless real.starts_with?("llvm.")
+    end
+    false
+  end
+
+  def visit(node : Call) : Bool
+    name = node.name
+    if name.starts_with?("__iyi_")
+      allocator = false
+      ALLOCATOR_HOOKS.each { |hook| allocator = true if name.starts_with?(hook) }
+      add(@c, name) unless allocator
+    end
+    true
+  end
+
+  def visit(node : Path) : Bool
+    if node.names.size == 1 && node.names[0] == "File"
+      add(@prelude, "File")
+    end
+    false
+  end
+
+  # Macro text is parsed where the branch is plain code - the `{% if flag?(:win32) %}` around a `lib` - so a platform's C is
+  # counted on every platform.
+  def visit(node : MacroIf) : Bool
+    read_macro_text(node.then)
+    read_macro_text(node.else)
+    false
+  end
+
+  def visit(node : MacroFor) : Bool
+    read_macro_text(node.body)
+    false
+  end
+
+  def visit(node : ASTNode) : Bool
+    true
+  end
+
+  private def read_macro_text(branch : ASTNode) : Nil
+    text = ""
+    if branch.is_a?(MacroLiteral)
+      text = branch.value
+    elsif branch.is_a?(Expressions)
+      branch.expressions.each do |piece|
+        if piece.is_a?(MacroLiteral)
+          text = text + piece.value
+        elsif piece.is_a?(MacroIf) || piece.is_a?(MacroFor)
+          piece.accept(self)
+        end
+        # An interpolation: its text is not known until expansion.
+      end
+    else
+      branch.accept(self)
+      return
+    end
+    read(text, "") unless text.blank?
+  end
+end

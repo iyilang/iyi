@@ -1,0 +1,359 @@
+module compiler/native/obj/pdb_info
+
+# The program database of a Windows program built with `--debug`: the one obj/pdb.iyi writes for every program, which a
+# backtrace reads, and beside it all a debugger looks things up in. The types are in the type stream, with the hash of each
+# by its name; the functions with their variables and scopes in the module's; the names of the functions, of the constants and
+# class variables and of the types in the globals', behind a hash table; and the image's sections are told of twice, as the
+# image has them and as the format's own map.
+#
+# lldb and Microsoft's debuggers both read it. A function's lines are given in the order of its code, a block for each run
+# of one file.
+
+import compiler/ir/debug::{DebugInfo}
+import compiler/native/emit::{SectionWriter}
+import compiler/native/obj/codeview_symbols::{CodeViewSymbols, codeview_global, codeview_lines, codeview_record, codeview_type_name}
+import compiler/native/obj/codeview_types::{CodeViewRecords, CodeViewTypes, codeview_name}
+import compiler/native/obj/pdb::{PdbFunction, pdb_cstring, pdb_hash, pdb_info_stream, pdb_names_stream, pdb_pad4, pdb_subsection, write_msf}
+import std/slice::{Bytes}
+
+# A section of the image as its header has it.
+pub struct PdbSection
+  getter header : Array(UInt8)
+  getter size : Int64
+  getter flags : Int64
+
+  def initialize(@header : Array(UInt8), @size : Int64, @flags : Int64)
+  end
+end
+
+# A constant or a class variable at its place in the image.
+pub struct PdbGlobal
+  getter name : String
+  getter type : Int32
+  getter section : Int64
+  getter offset : Int64
+
+  def initialize(@name : String, @type : Int32, @section : Int64, @offset : Int64)
+  end
+end
+
+# The streams beside the ones every database has: the numbers the others name them by.
+class PdbStreams
+  MODULE   =  6_i64
+  HASHES   =  7_i64
+  GLOBALS  =  8_i64
+  PUBLICS  =  9_i64
+  RECORDS  = 10_i64
+  SECTIONS = 11_i64
+  INLINED  = 12_i64
+end
+
+# The buckets of the hash of the types, and of the hash of the names.
+TYPE_BUCKETS = 0x3ffff_i64
+NAME_BUCKETS =    4096_i64
+
+pub def write_debug_pdb(guid : Array(UInt8), functions : Array(PdbFunction), files : Array(String), sections : Array(PdbSection), globals : Array(PdbGlobal), debug : DebugInfo) : Bytes
+  types = CodeViewTypes.new(debug, true)
+  name_offsets = [] of Int64
+  names = pdb_names_stream(files, name_offsets)
+  # The module's stream: its symbols, then its lines.
+  mod = SectionWriter.new
+  mod.put_le(4_i64, 4) # C13 line information
+  symbols = CodeViewSymbols.new(mod, types, files, true)
+  symbols.unit(debug.source)
+  functions.each { |f| symbols.function(f) }
+  symbol_bytes = mod.offset
+  lines = SectionWriter.new
+  pdb_subsection(lines, 0xf6_i64, symbols.inlinees) if symbols.inlinees.offset > 4_i64
+  functions.each do |f|
+    next if f.rows.empty?
+    body = SectionWriter.new
+    codeview_lines(body, f)
+    pdb_subsection(lines, 0xf2_i64, body)
+  end
+  checks = SectionWriter.new
+  name_offsets.each do |offset|
+    checks.put_le(offset, 4)
+    checks.put_le(0_i64, 4) # no checksum
+  end
+  pdb_subsection(lines, 0xf4_i64, checks)
+  mod.append(lines.bytes, lines.relocs)
+  mod.put_le(0_i64, 4) # the global references: none
+  # The records of the names, and where each is.
+  records = SectionWriter.new
+  known = [] of {String, Int64}
+  functions.each_with_index do |f, k|
+    next if f.name.empty?
+    at = codeview_record(records, 0x1125_i64) do |w| # S_PROCREF
+      w.put_le(0_i64, 4)
+      w.put_le(symbols.functions[k], 4)
+      w.put_le(1_i64, 2) # the first module
+      codeview_name(w, f.name)
+    end
+    known << {f.name, at}
+  end
+  globals.each do |global|
+    at = codeview_global(records, global.name, types.number(global.type)) do |w|
+      w.put_le(global.offset, 4)
+      w.put_le(global.section, 2)
+    end
+    known << {global.name, at}
+  end
+  types.named.each { |number, name| known << {name, codeview_type_name(records, name, number)} }
+  hashes = SectionWriter.new
+  type_stream = pdb_type_stream(types.records, hashes, PdbStreams::HASHES)
+  inlined_hashes = SectionWriter.new
+  inlined = pdb_type_stream(types.ids.as(CodeViewRecords), inlined_hashes, PdbStreams::INLINED)
+  nothing = [] of {String, Int64}
+  streams = [] of Array(UInt8)
+  streams << ([] of UInt8)
+  streams << pdb_info_stream(guid, 1_i64)
+  streams << type_stream
+  streams << pdb_debug_stream(sections, files, symbol_bytes, lines.offset)
+  streams << inlined
+  streams << names
+  streams << mod.bytes
+  streams << hashes.bytes
+  streams << pdb_name_table(known)
+  streams << pdb_public_stream(pdb_name_table(nothing))
+  streams << records.bytes
+  headers = [] of UInt8
+  sections.each { |section| headers.concat(section.header) }
+  streams << headers
+  streams << inlined_hashes.bytes
+  write_msf(streams)
+end
+
+# The stream of *types*, whose hashes and whose table of where every eighth kilobyte of records begins go into *hashes*, the
+# stream numbered *beside*.
+def pdb_type_stream(types : CodeViewRecords, hashes : SectionWriter, beside : Int64) : Array(UInt8)
+  records = types.written.bytes
+  count = types.starts.size
+  table = pdb_crc_table
+  places = SectionWriter.new
+  count.times do |k|
+    start = types.starts[k]
+    finish = k + 1 < count ? types.starts[k + 1] : records.size.to_i64
+    name = types.names[k]
+    hash = name.empty? ? pdb_crc(table, records, start.to_i32, finish.to_i32) : pdb_hash(name)
+    hashes.put_le((hash & 0xffffffff_i64) % TYPE_BUCKETS, 4)
+    if k == 0 || start // 8192_i64 < finish // 8192_i64
+      places.put_le(CodeViewTypes::FIRST + k.to_i64, 4)
+      places.put_le(start, 4)
+    end
+  end
+  hashed = hashes.offset
+  hashes.append(places.bytes, places.relocs)
+  w = SectionWriter.new
+  w.put_le(20040203_i64, 4)
+  w.put_le(56_i64, 4) # header size
+  w.put_le(CodeViewTypes::FIRST, 4)
+  w.put_le(CodeViewTypes::FIRST + count.to_i64, 4)
+  w.put_le(records.size.to_i64, 4)
+  w.put_le(beside, 2)
+  w.put_le(0xffff_i64, 2)
+  w.put_le(4_i64, 4) # hash key size
+  w.put_le(TYPE_BUCKETS, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(hashed, 4)
+  w.put_le(hashed, 4)
+  w.put_le(places.offset, 4)
+  w.put_le(hashes.offset, 4)
+  w.put_le(0_i64, 4) # no record is found under another's hash
+  w.append(records, types.written.relocs)
+  w.bytes
+end
+
+def pdb_crc_table : Array(Int64)
+  Array(Int64).new(256) do |k|
+    value = k.to_i64
+    8.times { value = value & 1_i64 == 1_i64 ? (value >> 1) ^ 0xedb88320_i64 : value >> 1 }
+    value
+  end
+end
+
+def pdb_crc(table : Array(Int64), bytes : Array(UInt8), start : Int32, finish : Int32) : Int64
+  value = 0_i64
+  at = start
+  while at < finish
+    value = (value >> 8) ^ table[((value ^ bytes[at].to_i64) & 255_i64).to_i32]
+    at += 1
+  end
+  value
+end
+
+# Which of two names comes first in a bucket: the shorter, and of two as long the first in the alphabet, in which a capital is no
+# other letter.
+def pdb_name_order(a : String, b : String) : Int32
+  return a.bytesize - b.bytesize unless a.bytesize == b.bytesize
+  plain = a.size == a.bytesize && b.size == b.bytesize
+  a.bytesize.times do |k|
+    x = a.byte_at(k).to_i32
+    y = b.byte_at(k).to_i32
+    if plain
+      x += 32 if x >= 65 && x <= 90
+      y += 32 if y >= 65 && y <= 90
+    end
+    return x - y unless x == y
+  end
+  0
+end
+
+# The hash table of the records of names: *known* has each name and where its record is.
+def pdb_name_table(known : Array({String, Int64})) : Array(UInt8)
+  buckets = Array(Array({String, Int64})).new(NAME_BUCKETS.to_i32) { [] of {String, Int64} }
+  known.each { |entry| buckets[((pdb_hash(entry[0]) & 0xffffffff_i64) % NAME_BUCKETS).to_i32] << entry }
+  held = SectionWriter.new
+  present = SectionWriter.new
+  starts = SectionWriter.new
+  word = 0_i64
+  buckets.each_with_index do |bucket, k|
+    unless bucket.empty?
+      word |= 1_i64 << (k % 32)
+      starts.put_le(held.offset // 8_i64 * 12_i64, 4) # counted by the size the entries have in memory
+      bucket.sort_in_place do |a, b|
+        order = pdb_name_order(a[0], b[0])
+        order == 0 ? (a[1] < b[1] ? -1 : (a[1] > b[1] ? 1 : 0)) : order
+      end
+      bucket.each do |entry|
+        held.put_le(entry[1] + 1_i64, 4)
+        held.put_le(1_i64, 4)
+      end
+    end
+    if k % 32 == 31
+      present.put_le(word, 4)
+      word = 0_i64
+    end
+  end
+  present.put_le(0_i64, 4)
+  w = SectionWriter.new
+  w.put_le(0xffffffff_i64, 4)
+  w.put_le(0xeffe0000_i64 + 19990810_i64, 4)
+  w.put_le(held.offset, 4)
+  if known.empty? # then the table ends here
+    w.put_le(0_i64, 4)
+    return w.bytes
+  end
+  w.put_le(present.offset + starts.offset, 4)
+  [held, present, starts].each { |part| w.append(part.bytes, part.relocs) }
+  w.bytes
+end
+
+# The stream of the names the linker would give out, none.
+def pdb_public_stream(table : Array(UInt8)) : Array(UInt8)
+  w = SectionWriter.new
+  w.put_le(table.size.to_i64, 4)
+  w.put_le(0_i64, 4) # no addresses
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+  w.bytes.concat(table)
+  w.bytes
+end
+
+def pdb_contribution(w : SectionWriter, number : Int64, size : Int64, flags : Int64) : Nil
+  w.put_le(number, 2)
+  w.put_le(0_i64, 2)
+  w.put_le(0_i64, 4)
+  w.put_le(size, 4)
+  w.put_le(flags, 4)
+  w.put_le(0_i64, 2) # the first module
+  w.put_le(0_i64, 2)
+  w.put_le(0_i64, 4)
+  w.put_le(0_i64, 4)
+end
+
+# The stream that names the others: one module, which all of the image is.
+def pdb_debug_stream(sections : Array(PdbSection), files : Array(String), symbol_bytes : Int64, line_bytes : Int64) : Array(UInt8)
+  modules = SectionWriter.new
+  modules.put_le(0_i64, 4)
+  pdb_contribution(modules, 1_i64, sections[0].size, sections[0].flags)
+  modules.put_le(0_i64, 2) # flags
+  modules.put_le(PdbStreams::MODULE, 2)
+  modules.put_le(symbol_bytes, 4)
+  modules.put_le(0_i64, 4)
+  modules.put_le(line_bytes, 4)
+  modules.put_le(files.size.to_i64 & 0xffff_i64, 2)
+  modules.put_le(0_i64, 2)
+  modules.put_le(0_i64, 4)
+  modules.put_le(0_i64, 4)
+  modules.put_le(0_i64, 4)
+  pdb_cstring(modules, "iyi")
+  pdb_cstring(modules, "iyi")
+  pdb_pad4(modules)
+  contributions = SectionWriter.new
+  contributions.put_le(0xf12eba2d_i64, 4)
+  sections.each_with_index { |section, k| pdb_contribution(contributions, k.to_i64 + 1_i64, section.size, section.flags) }
+  # Each section, and last all that is at no section's address.
+  map = SectionWriter.new
+  map.put_le(sections.size.to_i64 + 1_i64, 2)
+  map.put_le(sections.size.to_i64 + 1_i64, 2)
+  sections.each_with_index do |section, k|
+    flags = 0x108_i64 # addresses of 32 bits, a selector
+    flags |= 1_i64 if section.flags & 0x40000000_i64 != 0_i64
+    flags |= 2_i64 if section.flags & 0x80000000_i64 != 0_i64
+    flags |= 4_i64 if section.flags & 0x20000000_i64 != 0_i64
+    pdb_map_entry(map, flags, k.to_i64 + 1_i64, section.size)
+  end
+  pdb_map_entry(map, 0x208_i64, sections.size.to_i64 + 1_i64, 0xffffffff_i64)
+  sources = SectionWriter.new
+  sources.put_le(1_i64, 2)
+  sources.put_le(files.size.to_i64 & 0xffff_i64, 2)
+  sources.put_le(0_i64, 2)
+  sources.put_le(files.size.to_i64 & 0xffff_i64, 2)
+  texts = SectionWriter.new
+  files.each do |name|
+    sources.put_le(texts.offset, 4)
+    pdb_cstring(texts, name)
+  end
+  sources.append(texts.bytes, texts.relocs)
+  pdb_pad4(sources)
+  # Edit and continue: a table of names with none in it.
+  edits = SectionWriter.new
+  edits.put_le(0xeffeeffe_i64, 4)
+  edits.put_le(1_i64, 4)
+  edits.put_le(1_i64, 4)
+  edits.put_le(0_i64, 1)
+  edits.put_le(1_i64, 4)
+  edits.put_le(0_i64, 4)
+  edits.put_le(0_i64, 4)
+  pdb_pad4(edits)
+  headers = SectionWriter.new
+  11.times { |k| headers.put_le(k == 5 ? PdbStreams::SECTIONS : 0xffff_i64, 2) }
+  w = SectionWriter.new
+  w.put_le(0xffffffff_i64, 4)
+  w.put_le(19990903_i64, 4)
+  w.put_le(1_i64, 4) # age
+  w.put_le(PdbStreams::GLOBALS, 2)
+  w.put_le(0x8e00_i64, 2) # written as a linker of version 14 writes it
+  w.put_le(PdbStreams::PUBLICS, 2)
+  w.put_le(0_i64, 2)
+  w.put_le(PdbStreams::RECORDS, 2)
+  w.put_le(0_i64, 2)
+  w.put_le(modules.offset, 4)
+  w.put_le(contributions.offset, 4)
+  w.put_le(map.offset, 4)
+  w.put_le(sources.offset, 4)
+  w.put_le(0_i64, 4) # type server map
+  w.put_le(0_i64, 4)
+  w.put_le(headers.offset, 4)
+  w.put_le(edits.offset, 4)
+  w.put_le(0_i64, 2)
+  w.put_le(0x8664_i64, 2)
+  w.put_le(0_i64, 4)
+  [modules, contributions, map, sources, edits, headers].each { |part| w.append(part.bytes, part.relocs) }
+  w.bytes
+end
+
+def pdb_map_entry(w : SectionWriter, flags : Int64, number : Int64, size : Int64) : Nil
+  w.put_le(flags, 2)
+  w.put_le(0_i64, 2)
+  w.put_le(0_i64, 2)
+  w.put_le(number, 2)
+  w.put_le(0xffff_i64, 2)
+  w.put_le(0xffff_i64, 2)
+  w.put_le(0_i64, 4)
+  w.put_le(size, 4)
+end

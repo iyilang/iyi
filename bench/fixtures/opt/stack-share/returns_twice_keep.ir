@@ -1,0 +1,16 @@
+; iyi-ir 1
+source_filename = "returns_twice_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare external i32 @again(ptr) [returns_twice]
+define internal i64 @returns_twice(i64 %x, ptr %buffer) {
+entry:
+  %a = alloca i64, align 8
+  %b = alloca i64, align 8
+  store i64 %x, ptr %a, align 8
+  %u = load i64, ptr %a, align 8
+  %r = call i32 (ptr) @again(ptr %buffer)
+  store i64 %u, ptr %b, align 8
+  %v = load i64, ptr %b, align 8
+  ret i64 %v
+}

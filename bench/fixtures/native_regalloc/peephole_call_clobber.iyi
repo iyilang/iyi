@@ -1,0 +1,39 @@
+module peephole_call_clobber
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegList}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/regs::{rax, rbx}
+import compiler/native/amd64/abi::{sysv_caller_saved, win64_caller_saved}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/amd64/peephole::{peephole_function}
+
+# rbx is a copy of rax; a call clobbers rax; the compare after the call reads rbx. The peephole reads a copy through its
+# source only while nothing has written the source, so the compare must still name rbx, under either convention's
+# caller-saved set. Prints the register the compare reads after the peephole, for the System V and the Win64 call.
+def read_after_call(clobbers : Array(Int32)) : Int32
+  fn = MFunction.new("clobber")
+  fn.isa = isa_amd64
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  init = MInst.new(XOp::MovImm.value.to_i32)
+  init.imm = 5_i64
+  init.defs << Operand.new(OperandKind::Physical, rax)
+  block.insts << init
+  copy = MInst.new(XOp::Mov.value.to_i32)
+  copy.defs << Operand.new(OperandKind::Physical, rbx)
+  copy.uses << Operand.new(OperandKind::Physical, rax)
+  block.insts << copy
+  call = MInst.new(XOp::Call.value.to_i32)
+  call.call = true
+  call.clobbers = RegList.new(clobbers)
+  block.insts << call
+  use = MInst.new(XOp::CmpImm.value.to_i32)
+  use.imm = 1_i64
+  use.uses << Operand.new(OperandKind::Physical, rbx)
+  block.insts << use
+  block.insts << MInst.new(XOp::Ret.value.to_i32)
+  peephole_function(fn)
+  use.uses[0].reg
+end
+
+puts "sysv #{read_after_call(sysv_caller_saved)} win64 #{read_after_call(win64_caller_saved)} rbx #{rbx}"

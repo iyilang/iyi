@@ -30,6 +30,27 @@ for candidate in python3 python; do
   fi
 done
 
+# The hosted compiler the gates build their tools with, behind bench/lib/hostcache.py: a build of the very same inputs is
+# answered from an earlier build's executable (the compiler's own record of what it read, taken by content). IYI and
+# IYI_COMPILER name the wrapper, and IYI_HOSTCACHE_REAL the compiler it runs: the one IYI_COMPILER named, or else IYI, or else
+# this checkout's bin/iyi. Only the self-host and native gates (the script run is bench/selfhost_* or bench/native_*, or
+# bench/lib/selfhost_*) take it, and only when IYI_HOSTCACHE=1 asks for it: the two CI
+# shards that ran with it on by default lost their runners (run 51311758756, cause not known), and the same shard without it
+# finished (run 51324635311). Unset, or with no Python, it leaves them as they were; a gate run by a gate (the
+# wrapper is already named) keeps the one choice.
+hostcache_enable() {
+  local here wrapper real main="${BASH_SOURCE[${#BASH_SOURCE[@]}-1]##*/}"
+  case "$main" in selfhost_* | native_*) ;; *) return 0 ;; esac
+  [ "${IYI_HOSTCACHE:-0}" = 1 ] && [ -n "$PY" ] || return 0
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || return 0
+  wrapper="$here/iyi_hostcache"
+  [ -x "$wrapper" ] && [ -f "$here/hostcache.py" ] || return 0
+  real="${IYI_COMPILER:-${IYI:-$here/../../bin/iyi}}"
+  [ "$real" != "$wrapper" ] || return 0
+  export IYI_HOSTCACHE_REAL="$real" IYI="$wrapper" IYI_COMPILER="$wrapper"
+}
+hostcache_enable
+
 require_test_host() {
   if [ -n "${CI:-}" ] && [ -z "${SELFHOST_HOST:-}" ]; then
     echo 'SELFHOST_HOST must identify the CI runner' >&2

@@ -1,0 +1,12 @@
+require "../compile_late_answers/shapes"
+
+# A def that says what it returns answers that, whatever it meets.
+def shown(s : Shape) : String
+  side(s)
+  "shown"
+end
+
+if shape = no_shape
+  puts shown(shape).zork
+end
+puts side(Tile.new(3))

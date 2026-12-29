@@ -12,8 +12,9 @@ head:
 body:
   store i1 false, ptr %too_high, align 1
   store i1 false, ptr %too_low, align 1
-  %next = sub i32 %i, 1
+  %next = sub nsw i32 %i, 1
   br label %head
 done:
   ret void
 }
+

@@ -1,0 +1,104 @@
+; iyi-ir 1
+source_filename = "fold_overflow_const"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define external i64 @uadd8_wrap() {
+entry:
+  ret i64 4294967296
+}
+define external i64 @uadd8_fit() {
+entry:
+  ret i64 127
+}
+define external i64 @sadd8_over() {
+entry:
+  ret i64 4294967424
+}
+define external i64 @sadd8_under() {
+entry:
+  ret i64 4294967423
+}
+define external i64 @sadd8_fit() {
+entry:
+  ret i64 183
+}
+define external i64 @ssub32_under() {
+entry:
+  ret i64 6442450943
+}
+define external i64 @usub32_borrow() {
+entry:
+  ret i64 8589934591
+}
+define external i64 @usub32_fit() {
+entry:
+  ret i64 69995
+}
+define external i64 @umul32_over() {
+entry:
+  ret i64 4294967296
+}
+define external i64 @smul32_edge() {
+entry:
+  ret i64 2147483648
+}
+define external i64 @smul32_over() {
+entry:
+  ret i64 6442450944
+}
+define external i64 @uadd64_wrap() {
+entry:
+  ret i64 1
+}
+define external i64 @sadd64_over() {
+entry:
+  ret i64 -9223372036854775807
+}
+define external i64 @ssub64_under() {
+entry:
+  ret i64 9223372036854775806
+}
+define external i64 @smul64_min() {
+entry:
+  ret i64 -9223372036854775807
+}
+define external i64 @smul64_fit() {
+entry:
+  ret i64 12
+}
+define external i64 @umul64_over() {
+entry:
+  ret i64 1
+}
+define external i64 @usub64_borrow() {
+entry:
+  ret i64 -1
+}
+define external i64 @usub64_len() {
+entry:
+  ret i64 1048568
+}
+define external i64 @smul64_neg() {
+entry:
+  ret i64 -15
+}
+define external i64 @usub64_equal() {
+entry:
+  ret i64 0
+}
+define external i64 @uadd64_zero() {
+entry:
+  ret i64 5
+}
+define external i64 @smul64_zero() {
+entry:
+  ret i64 0
+}
+define external i64 @umul32_top() {
+entry:
+  ret i64 4294967297
+}
+define external i64 @umul32_half() {
+entry:
+  ret i64 4294967296
+}

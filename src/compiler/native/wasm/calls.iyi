@@ -1,0 +1,233 @@
+module compiler/native/wasm/calls
+
+# What the calls of a module can lead to: a collection, for which the caller keeps what it holds in linear memory
+# (plan.iyi), and more room on the stack than is kept free, for which a function looks at what is left (body.iyi).
+#
+# A collection reads the shadow stack from the stack pointer on, so every one begins in a function that asks for it
+# (`llvm.stacksave`: IyiRoots.scan_stack). A call may collect when its callee is such a function or calls one that may; when it goes through a
+# pointer, to whatever function has its address taken; and when it leaves the program for code that may call back into it or
+# run another task. The host's `__wasi_` functions do neither.
+
+import compiler/ir/inst::{Inst, IntrinsicAux, Op}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/values::{Value}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/native/wasm/graph::{WasmGraph}
+
+pub class WasmCalls
+  @places : Hash(String, Int32)
+  @collects : Array(Bool)
+  @recursive : Array(Bool)
+  @calls : Array(Array(Int32))
+  # The functions by their places, each behind all it calls but those that may call it back.
+  getter order : Array(Int32) = [] of Int32
+  # What a function and all below it take of the stack before one of them looks at the room, -1 while that is not known.
+  @unlooked : Array(Int64)
+  @declared : Array(Bool)
+  # The functions in which a collection always runs: the collector's own, whose calls come seldom and take long.
+  @scans : Hash(String, Bool)
+
+  def initialize(mod : Module)
+    @places = Hash(String, Int32).new
+    @scans = Hash(String, Bool).new
+    # One more than the functions: where every call through a pointer goes.
+    pointed = mod.functions.size
+    @collects = Array(Bool).new(pointed + 1, false)
+    @recursive = Array(Bool).new(pointed + 1, false)
+    calls = Array(Array(Int32)).new(pointed + 1) { [] of Int32 }
+    @calls = calls
+    @unlooked = Array(Int64).new(pointed + 1, -1_i64)
+    @declared = Array(Bool).new(pointed + 1, false)
+    seen = Hash(Value, Bool).new
+    mod.functions.each_with_index do |fn, k|
+      @places[fn.name] = k
+      @declared[k] = fn.declaration?
+      @collects[k] = fn.declaration? && !fn.name.starts_with?("__wasi_")
+    end
+    mod.functions.each_with_index do |fn, k|
+      fn.blocks.each do |block|
+        block.insts.each do |inst|
+          if inst.op == Op::Intrinsic && inst.aux.as(IntrinsicAux).id == IntrinsicId::Stacksave
+            @collects[k] = true # a-collection-begins
+            @scans[fn.name] = true
+          end
+          first = inst.op == Op::Call || inst.op == Op::Invoke
+          if first
+            callee = inst.args[0]
+            calls[k] << (callee.is_a?(Function) ? place(callee) : pointed)
+          end
+          inst.each_arg do |arg|
+            note_pointed(arg, calls[pointed], seen) unless first
+            first = false
+          end
+        end
+      end
+    end
+    mod.globals.each do |global|
+      if written = global.initializer
+        note_pointed(written, calls[pointed], seen)
+      end
+    end
+    spread(calls)
+    find_cycles(calls)
+    find_scans(mod)
+  end
+
+  # From who reads the stack up: `scan_stack`, `each_root`, `mark`, `collect`. An allocation collects only at times, so it is
+  # none of them.
+  private def find_scans(mod : Module) : Nil
+    found = true
+    while found
+      found = false
+      mod.functions.each do |fn|
+        next if fn.declaration? || @scans.has_key?(fn.name)
+        next unless fn.blocks.any? { |block| block.insts.any? { |inst| scans?(inst) } }
+        graph = WasmGraph.new(fn)
+        ends = graph.order.select { |block| block.terminator.op == Op::Ret }
+        always = graph.order.any? { |block| block.insts.any? { |inst| scans?(inst) } && ends.all? { |last| graph.dominates?(block.number, last.number) } }
+        next unless always && !ends.empty? # a-collection-on-every-way
+        @scans[fn.name] = true
+        found = true
+      end
+    end
+    nil
+  end
+
+  # Whether a collection always runs while the instruction does.
+  def scans?(inst : Inst) : Bool
+    return false unless inst.op == Op::Call || inst.op == Op::Invoke
+    callee = inst.args[0]
+    callee.is_a?(Function) && @scans.has_key?(callee.name)
+  end
+
+  private def place(fn : Function) : Int32
+    @places[fn.name]? || raise("BUG: the module has no function #{fn.name}")
+  end
+
+  # Notes the functions whose address the operand is, or a constant with it in it.
+  private def note_pointed(value : Value, pointed : Array(Int32), seen : Hash(Value, Bool)) : Nil
+    if value.is_a?(Function)
+      return if seen.has_key?(value)
+      seen[value] = true
+      pointed << place(value)
+    elsif value.is_a?(Inst) && (value.op == Op::ConstAggregate || value.op == Op::ConstExpr || value.op == Op::FunctionAddr)
+      return if seen.has_key?(value)
+      seen[value] = true
+      value.each_arg { |arg| note_pointed(arg, pointed, seen) }
+    end
+    nil
+  end
+
+  # A caller of one that collects collects.
+  private def spread(calls : Array(Array(Int32))) : Nil
+    callers = Array(Array(Int32)).new(calls.size) { [] of Int32 }
+    calls.each_with_index { |called, from| called.each { |to| callers[to] << from } }
+    work = [] of Int32
+    @collects.each_with_index { |yes, k| work << k if yes }
+    while !work.empty?
+      callers[work.pop].each do |from|
+        next if @collects[from]
+        @collects[from] = true
+        work << from
+      end
+    end
+    nil
+  end
+
+  # Tarjan's strongly connected components, with a list in place of the recursion.
+  private def find_cycles(calls : Array(Array(Int32))) : Nil
+    count = calls.size
+    index = Array(Int32).new(count, -1)
+    low = Array(Int32).new(count, 0)
+    held = Array(Bool).new(count, false)
+    stack = [] of Int32
+    made = 0
+    count.times do |root|
+      next if index[root] >= 0
+      walk = [root]
+      nexts = [0]
+      while !walk.empty?
+        at = walk[walk.size - 1]
+        k = nexts[nexts.size - 1]
+        if k == 0
+          index[at] = made
+          low[at] = made
+          made += 1
+          stack << at
+          held[at] = true
+        end
+        if k < calls[at].size
+          nexts[nexts.size - 1] = k + 1
+          to = calls[at][k]
+          @recursive[at] = true if to == at
+          if index[to] < 0
+            walk << to
+            nexts << 0
+          elsif held[to]
+            low[at] = index[to] if index[to] < low[at]
+          end
+          next
+        end
+        walk.pop
+        nexts.pop
+        unless walk.empty?
+          above = walk[walk.size - 1]
+          low[above] = low[at] if low[at] < low[above]
+        end
+        next unless low[at] == index[at]
+        first = stack.pop
+        held[first] = false
+        @order << first if first < count - 1
+        next if first == at
+        @recursive[first] = true
+        while first != at
+          first = stack.pop
+          held[first] = false
+          @order << first if first < count - 1
+          @recursive[first] = true
+        end
+      end
+    end
+    nil
+  end
+
+  # Whether a collection may run while the instruction does.
+  def collects?(inst : Inst) : Bool
+    return false unless inst.op == Op::Call || inst.op == Op::Invoke
+    callee = inst.args[0]
+    return @collects[@collects.size - 1] unless callee.is_a?(Function) # call-through-a-pointer
+    at = @places[callee.name]?
+    at.nil? || @collects[at]
+  end
+
+  # The most that one of the functions this one calls takes of the stack, with all below it, before one of them looks at the room.
+  # They are written before it. One that may call it back looks, or has none below it that does not.
+  def below(fn : Function) : Int64
+    most_of(@places[fn.name]? || raise("BUG: the module has no function #{fn.name}"))
+  end
+
+  # Notes what the function itself takes that way.
+  def takes(fn : Function, bytes : Int64) : Nil
+    @unlooked[@places[fn.name]? || raise("BUG: the module has no function #{fn.name}")] = bytes
+    nil
+  end
+
+  private def most_of(at : Int32) : Int64
+    most = 0_i64
+    @calls[at].each do |to|
+      # Every call through a pointer: once, for its functions are many.
+      @unlooked[to] = most_of(to) if to == @calls.size - 1 && to != at && @unlooked[to] < 0_i64
+      taken = @unlooked[to]
+      raise "BUG: a function is written before one it calls" if taken < 0_i64 && !@recursive[to] && !@declared[to]
+      most = taken if taken > most
+    end
+    most
+  end
+
+  # Whether a call of the function may end in another one of it before it returns.
+  def recursive?(fn : Function) : Bool
+    at = @places[fn.name]?
+    at.nil? || @recursive[at]
+  end
+end

@@ -1,0 +1,10 @@
+# Three defs that do not type are three errors, in the order the defs are written, as hosted prints them (one per definition,
+# the later ones after the first): the port's refusal carries the same lines (bench/selfhost_compile_exercise.sh).
+def first_value : Int32
+end
+
+def second_value : Int64
+end
+
+def third_value : Int8
+end

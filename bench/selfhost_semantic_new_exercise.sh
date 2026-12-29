@@ -254,14 +254,14 @@ prove_mutation "adding a def does not change the shape" "$TOP_LEVEL_FILE" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "an impl's trait is instantiated in the parents without a shape change" "$TOP_LEVEL_FILE" \
-  $'      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)\n      bump_shape\n' \
-  $'      parents[index] = hook.as(TypeHook).instantiate_type(generic, args)\n' \
+  $'      instance.add_including_type(target.as(ModuleType))\n      bump_shape\n' \
+  $'      instance.add_including_type(target.as(ModuleType))\n' \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a file scope is looked up only by the name in the location" "$MAIN_VISITOR_FILE" \
-  '      if imports.nil? || defs.nil?' \
-  '      if false' \
+  '      if imports && defs' \
+  '      if true' \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
@@ -278,8 +278,8 @@ prove_mutation "a second import of a called name is never asked for a match" "$M
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation "a generic instance's kept name is returned whatever its arguments are now" "$TYPES_FILE" \
-  '              break if cached_args[i] != @type_args[i].devirtualize.arg_full_name' \
-  '              break if false' \
+  $'    @type_args = args\n    spelled_anew\n' \
+  $'    @type_args = args\n' \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

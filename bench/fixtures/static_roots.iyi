@@ -1,0 +1,100 @@
+# What a class variable or a constant comes to hold lives as long as the program, whatever it started with: nothing, a
+# literal, a struct of literals, a number. The collector looks for these variables in the image, on musl in .bss
+# alone (bench/native_arm_linux_exercise.sh builds this for both C libraries).
+module static_roots
+
+class Node
+  getter name : String
+  getter behind : Node?
+
+  def initialize(@name : String, @behind : Node? = nil)
+  end
+
+  def names : String
+    if node = @behind
+      @name + " < " + node.names
+    else
+      @name
+    end
+  end
+end
+
+struct Pair
+  getter label : String
+  getter number : Int64
+
+  def initialize(@label : String, @number : Int64)
+  end
+end
+
+struct Early
+  def self.label : String
+    Held.early
+  end
+end
+
+class Kept(T)
+  @@last : String? = nil
+
+  def self.keep(value : T) : Nil
+    @@last = value.to_s + " kept"
+  end
+
+  def self.last : String?
+    @@last
+  end
+end
+
+NAMES = ["name " + 0.to_s]
+NODE  = Node.new("constant " + NAMES.size.to_s, Node.new("under it " + NAMES.size.to_s))
+PAIR  = Pair.new("constant pair " + NAMES.size.to_s, 9_i64)
+
+class Held
+  @@text : String = "a literal"
+  @@late : String? = nil
+  @@node : Node = Node.new("first")
+  @@pair : Pair = Pair.new("pair literal", 7_i64)
+  @@text_first : String | Int64 = "a literal of two"
+  @@number_first : String | Int64 = 5_i64
+  @@list : Array(String) = ["one"]
+  @@call : Proc(String) = -> { "a literal's" }
+  @@early : String = "early " + 1.to_s
+
+  def self.early : String
+    @@early
+  end
+
+  def self.fill(n : Int32) : Nil
+    @@text = "text " + n.to_s
+    @@late = "late " + n.to_s
+    @@node = Node.new("node " + n.to_s, Node.new("second " + n.to_s, Node.new("third " + n.to_s)))
+    @@pair = Pair.new("pair " + n.to_s, n.to_i64)
+    @@text_first = "text first " + n.to_s
+    @@number_first = "number first " + n.to_s
+    @@list = ["list " + n.to_s]
+    said = "called " + n.to_s
+    @@call = -> { said }
+    @@early = @@early + " and " + n.to_s
+    NAMES << "name " + n.to_s
+    Kept(Int32).keep(n)
+  end
+
+  def self.say : Nil
+    puts @@text, @@late, @@node.names, @@pair.label, @@pair.number, @@text_first, @@number_first, @@list.join(","), @@call.call, @@early
+    puts NAMES.join(","), NODE.names, PAIR.label, Kept(Int32).last
+  end
+end
+
+# Strings of the sizes the kept ones have, so that a place freed under a variable is taken again.
+def churn : Int64
+  total = 0_i64
+  200_000.times { |n| total += ("filler " + n.to_s).bytesize.to_i64 }
+  total
+end
+
+puts Early.label
+Held.fill(42)
+puts churn
+IyiMark.collect
+puts churn
+Held.say

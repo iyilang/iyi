@@ -1,0 +1,9 @@
+module app/own
+
+import app/base::{Base, Color}
+
+# A file with a header reaches a name through a global path when it imports it itself, and the entry imported it too.
+pub def show : Nil
+  puts ::Base
+  puts ::Color::Green.value
+end

@@ -1,0 +1,782 @@
+@[Unsafe("raw buffers: copy and fill loops of every element size, overlapping in both directions")]
+# The loops of the idiom pass at runtime: one function holds each loop, and it is called with every pair of ranges in one
+# buffer from fifteen elements below to fifteen above (so the ranges overlap, in both directions, and meet exactly) and
+# with lengths around the point where a call takes over, zero, negative and the 32-bit minimum included. Each buffer is read
+# back whole, so a copy that is an element short or long, or runs the wrong way, shows.
+import std/int
+import std/float
+
+def fold_f64(x : Float64) : Int64
+  return 7_i64 if x.nan?
+  return 4000000000000_i64 if x > 4e12
+  return -4000000000000_i64 if x < -4e12
+  s = x == 0.0 ? ((1.0 / x) > 0.0 ? 0_i64 : 1_i64) : 0_i64
+  x.to_i64 &* 3_i64 &+ s
+end
+
+def init_u8(p : Pointer(UInt8), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i &* 37 &+ 11).unsafe_to_u8
+    i += 1
+  end
+end
+
+def hash_u8(p : Pointer(UInt8), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ p[i].unsafe_to_i64
+    i += 1
+  end
+  r
+end
+
+def copy_u8(d : Pointer(UInt8), s : Pointer(UInt8), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_u8(d : Pointer(UInt8), s : Pointer(UInt8), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_u8(d : Pointer(UInt8), n : Int32, v : UInt8) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_u8(d : Pointer(UInt8), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = 0x5A_u8
+    j += 1
+  end
+end
+
+def run_u8(n : Int32) : Int64
+  buf = Pointer(UInt8).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_u8(buf, 160)
+    copy_u8(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_u8(buf, 160)
+    init_u8(buf, 160)
+    copy_u8(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_u8(buf, 160)
+    init_u8(buf, 160)
+    copy_wide_u8(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_u8(buf, 160)
+    a += 1
+  end
+  init_u8(buf, 160)
+  fill_u8(buf + 20_i64, n, 99_u8)
+  total = total &* 31_i64 &+ hash_u8(buf, 160)
+  fillk_u8(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_u8(buf, 160)
+  total
+end
+
+def init_i16(p : Pointer(Int16), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i &* 37 &+ 11).unsafe_to_i16
+    i += 1
+  end
+end
+
+def hash_i16(p : Pointer(Int16), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ p[i].unsafe_to_i64
+    i += 1
+  end
+  r
+end
+
+def copy_i16(d : Pointer(Int16), s : Pointer(Int16), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_i16(d : Pointer(Int16), s : Pointer(Int16), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_i16(d : Pointer(Int16), n : Int32, v : Int16) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_i16(d : Pointer(Int16), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = 0x5A_i16
+    j += 1
+  end
+end
+
+def run_i16(n : Int32) : Int64
+  buf = Pointer(Int16).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_i16(buf, 160)
+    copy_i16(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_i16(buf, 160)
+    init_i16(buf, 160)
+    copy_i16(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_i16(buf, 160)
+    init_i16(buf, 160)
+    copy_wide_i16(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_i16(buf, 160)
+    a += 1
+  end
+  init_i16(buf, 160)
+  fill_i16(buf + 20_i64, n, 99_i16)
+  total = total &* 31_i64 &+ hash_i16(buf, 160)
+  fillk_i16(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_i16(buf, 160)
+  total
+end
+
+def init_u32(p : Pointer(UInt32), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i &* 37 &+ 11).unsafe_to_u32
+    i += 1
+  end
+end
+
+def hash_u32(p : Pointer(UInt32), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ p[i].unsafe_to_i64
+    i += 1
+  end
+  r
+end
+
+def copy_u32(d : Pointer(UInt32), s : Pointer(UInt32), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_u32(d : Pointer(UInt32), s : Pointer(UInt32), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_u32(d : Pointer(UInt32), n : Int32, v : UInt32) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_u32(d : Pointer(UInt32), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = 0x5A_u32
+    j += 1
+  end
+end
+
+def run_u32(n : Int32) : Int64
+  buf = Pointer(UInt32).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_u32(buf, 160)
+    copy_u32(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_u32(buf, 160)
+    init_u32(buf, 160)
+    copy_u32(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_u32(buf, 160)
+    init_u32(buf, 160)
+    copy_wide_u32(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_u32(buf, 160)
+    a += 1
+  end
+  init_u32(buf, 160)
+  fill_u32(buf + 20_i64, n, 99_u32)
+  total = total &* 31_i64 &+ hash_u32(buf, 160)
+  fillk_u32(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_u32(buf, 160)
+  total
+end
+
+def init_i64(p : Pointer(Int64), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i &* 37 &+ 11).unsafe_to_i64
+    i += 1
+  end
+end
+
+def hash_i64(p : Pointer(Int64), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ p[i].unsafe_to_i64
+    i += 1
+  end
+  r
+end
+
+def copy_i64(d : Pointer(Int64), s : Pointer(Int64), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_i64(d : Pointer(Int64), s : Pointer(Int64), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_i64(d : Pointer(Int64), n : Int32, v : Int64) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_i64(d : Pointer(Int64), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = 0x5A_i64
+    j += 1
+  end
+end
+
+def run_i64(n : Int32) : Int64
+  buf = Pointer(Int64).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_i64(buf, 160)
+    copy_i64(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_i64(buf, 160)
+    init_i64(buf, 160)
+    copy_i64(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_i64(buf, 160)
+    init_i64(buf, 160)
+    copy_wide_i64(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_i64(buf, 160)
+    a += 1
+  end
+  init_i64(buf, 160)
+  fill_i64(buf + 20_i64, n, 99_i64)
+  total = total &* 31_i64 &+ hash_i64(buf, 160)
+  fillk_i64(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_i64(buf, 160)
+  total
+end
+
+def init_i8(p : Pointer(Int8), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i &* 37 &+ 11).unsafe_to_i8
+    i += 1
+  end
+end
+
+def hash_i8(p : Pointer(Int8), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ p[i].unsafe_to_i64
+    i += 1
+  end
+  r
+end
+
+def copy_i8(d : Pointer(Int8), s : Pointer(Int8), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_i8(d : Pointer(Int8), s : Pointer(Int8), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_i8(d : Pointer(Int8), n : Int32, v : Int8) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_i8(d : Pointer(Int8), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = 0x5A_i8
+    j += 1
+  end
+end
+
+def run_i8(n : Int32) : Int64
+  buf = Pointer(Int8).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_i8(buf, 160)
+    copy_i8(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_i8(buf, 160)
+    init_i8(buf, 160)
+    copy_i8(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_i8(buf, 160)
+    init_i8(buf, 160)
+    copy_wide_i8(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_i8(buf, 160)
+    a += 1
+  end
+  init_i8(buf, 160)
+  fill_i8(buf + 20_i64, n, 99_i8)
+  total = total &* 31_i64 &+ hash_i8(buf, 160)
+  fillk_i8(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_i8(buf, 160)
+  total
+end
+
+def init_u16(p : Pointer(UInt16), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i &* 37 &+ 11).unsafe_to_u16
+    i += 1
+  end
+end
+
+def hash_u16(p : Pointer(UInt16), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ p[i].unsafe_to_i64
+    i += 1
+  end
+  r
+end
+
+def copy_u16(d : Pointer(UInt16), s : Pointer(UInt16), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_u16(d : Pointer(UInt16), s : Pointer(UInt16), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_u16(d : Pointer(UInt16), n : Int32, v : UInt16) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_u16(d : Pointer(UInt16), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = 0x5A_u16
+    j += 1
+  end
+end
+
+def run_u16(n : Int32) : Int64
+  buf = Pointer(UInt16).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_u16(buf, 160)
+    copy_u16(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_u16(buf, 160)
+    init_u16(buf, 160)
+    copy_u16(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_u16(buf, 160)
+    init_u16(buf, 160)
+    copy_wide_u16(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_u16(buf, 160)
+    a += 1
+  end
+  init_u16(buf, 160)
+  fill_u16(buf + 20_i64, n, 99_u16)
+  total = total &* 31_i64 &+ hash_u16(buf, 160)
+  fillk_u16(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_u16(buf, 160)
+  total
+end
+
+def init_i32(p : Pointer(Int32), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i &* 37 &+ 11).unsafe_to_i32
+    i += 1
+  end
+end
+
+def hash_i32(p : Pointer(Int32), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ p[i].unsafe_to_i64
+    i += 1
+  end
+  r
+end
+
+def copy_i32(d : Pointer(Int32), s : Pointer(Int32), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_i32(d : Pointer(Int32), s : Pointer(Int32), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_i32(d : Pointer(Int32), n : Int32, v : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_i32(d : Pointer(Int32), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = 0x5A_i32
+    j += 1
+  end
+end
+
+def run_i32(n : Int32) : Int64
+  buf = Pointer(Int32).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_i32(buf, 160)
+    copy_i32(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_i32(buf, 160)
+    init_i32(buf, 160)
+    copy_i32(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_i32(buf, 160)
+    init_i32(buf, 160)
+    copy_wide_i32(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_i32(buf, 160)
+    a += 1
+  end
+  init_i32(buf, 160)
+  fill_i32(buf + 20_i64, n, 99_i32)
+  total = total &* 31_i64 &+ hash_i32(buf, 160)
+  fillk_i32(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_i32(buf, 160)
+  total
+end
+
+def init_u64(p : Pointer(UInt64), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i &* 37 &+ 11).unsafe_to_u64
+    i += 1
+  end
+end
+
+def hash_u64(p : Pointer(UInt64), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ p[i].unsafe_to_i64
+    i += 1
+  end
+  r
+end
+
+def copy_u64(d : Pointer(UInt64), s : Pointer(UInt64), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_u64(d : Pointer(UInt64), s : Pointer(UInt64), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_u64(d : Pointer(UInt64), n : Int32, v : UInt64) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_u64(d : Pointer(UInt64), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = 0x5A_u64
+    j += 1
+  end
+end
+
+def run_u64(n : Int32) : Int64
+  buf = Pointer(UInt64).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_u64(buf, 160)
+    copy_u64(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_u64(buf, 160)
+    init_u64(buf, 160)
+    copy_u64(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_u64(buf, 160)
+    init_u64(buf, 160)
+    copy_wide_u64(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_u64(buf, 160)
+    a += 1
+  end
+  init_u64(buf, 160)
+  fill_u64(buf + 20_i64, n, 99_u64)
+  total = total &* 31_i64 &+ hash_u64(buf, 160)
+  fillk_u64(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_u64(buf, 160)
+  total
+end
+
+def init_f32(p : Pointer(Float32), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i.to_f32 * 0.37_f32) - 5.0_f32
+    i += 1
+  end
+  p[3] = 0.0_f32 / 0.0_f32; p[5] = -0.0_f32; p[7] = Float32::INFINITY
+end
+
+def hash_f32(p : Pointer(Float32), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ fold_f64(p[i].to_f64)
+    i += 1
+  end
+  r
+end
+
+def copy_f32(d : Pointer(Float32), s : Pointer(Float32), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_f32(d : Pointer(Float32), s : Pointer(Float32), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_f32(d : Pointer(Float32), n : Int32, v : Float32) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_f32(d : Pointer(Float32), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = -0.0_f32
+    j += 1
+  end
+end
+
+def run_f32(n : Int32) : Int64
+  buf = Pointer(Float32).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_f32(buf, 160)
+    copy_f32(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_f32(buf, 160)
+    init_f32(buf, 160)
+    copy_f32(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_f32(buf, 160)
+    init_f32(buf, 160)
+    copy_wide_f32(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_f32(buf, 160)
+    a += 1
+  end
+  init_f32(buf, 160)
+  fill_f32(buf + 20_i64, n, 7.5_f32)
+  total = total &* 31_i64 &+ hash_f32(buf, 160)
+  fillk_f32(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_f32(buf, 160)
+  total
+end
+
+def init_f64(p : Pointer(Float64), n : Int32) : Nil
+  i = 0
+  while i < n
+    p[i] = (i.to_f64 * 0.37_f64) - 5.0_f64
+    i += 1
+  end
+  p[3] = 0.0_f64 / 0.0_f64; p[5] = -0.0_f64; p[7] = Float64::INFINITY
+end
+
+def hash_f64(p : Pointer(Float64), n : Int32) : Int64
+  r = 0_i64
+  i = 0
+  while i < n
+    r = r &* 1000003_i64 &+ fold_f64(p[i].to_f64)
+    i += 1
+  end
+  r
+end
+
+def copy_f64(d : Pointer(Float64), s : Pointer(Float64), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = s[j]
+    j += 1
+  end
+end
+
+def copy_wide_f64(d : Pointer(Float64), s : Pointer(Float64), n : Int64) : Nil
+  j = 0_i64
+  while j < n
+    (d + j).value = (s + j).value
+    j += 1_i64
+  end
+end
+
+def fill_f64(d : Pointer(Float64), n : Int32, v : Float64) : Nil
+  j = 0
+  while j < n
+    d[j] = v
+    j += 1
+  end
+end
+
+def fillk_f64(d : Pointer(Float64), n : Int32) : Nil
+  j = 0
+  while j < n
+    d[j] = -0.0_f64
+    j += 1
+  end
+end
+
+def run_f64(n : Int32) : Int64
+  buf = Pointer(Float64).malloc(160_u64)
+  total = 0_i64
+  a = -15
+  while a <= 15
+    # the destination at element 64 + a, the source at 64
+    init_f64(buf, 160)
+    copy_f64(buf + (64 + a).to_i64, buf + 64_i64, n)
+    total = total &* 31_i64 &+ hash_f64(buf, 160)
+    init_f64(buf, 160)
+    copy_f64(buf + 64_i64, buf + (64 + a).to_i64, n)
+    total = total &* 31_i64 &+ hash_f64(buf, 160)
+    init_f64(buf, 160)
+    copy_wide_f64(buf + (64 + a).to_i64, buf + 64_i64, n.to_i64)
+    total = total &* 31_i64 &+ hash_f64(buf, 160)
+    a += 1
+  end
+  init_f64(buf, 160)
+  fill_f64(buf + 20_i64, n, 7.5_f64)
+  total = total &* 31_i64 &+ hash_f64(buf, 160)
+  fillk_f64(buf + 21_i64, n)
+  total = total &* 31_i64 &+ hash_f64(buf, 160)
+  total
+end
+
+lengths = [-2147483648, -100, -1, 0, 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 40, 63, 64, 65, 80]
+lengths.each do |n|
+  puts "#{n}"
+  puts "  u8 #{run_u8(n)}"
+  puts "  i16 #{run_i16(n)}"
+  puts "  u32 #{run_u32(n)}"
+  puts "  i64 #{run_i64(n)}"
+  puts "  i8 #{run_i8(n)}"
+  puts "  u16 #{run_u16(n)}"
+  puts "  i32 #{run_i32(n)}"
+  puts "  u64 #{run_u64(n)}"
+  puts "  f32 #{run_f32(n)}"
+  puts "  f64 #{run_f64(n)}"
+end

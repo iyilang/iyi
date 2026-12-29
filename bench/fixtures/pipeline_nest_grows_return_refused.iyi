@@ -1,0 +1,9 @@
+# What the recursive call returns is one level deeper in each of them.
+def build(n : Int32)
+  return nil if n == 0
+  left = build(n - 1)
+  right = build(n - 1)
+  {left, n, right}
+end
+
+puts build(2).inspect

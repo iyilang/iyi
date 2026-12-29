@@ -1,0 +1,32 @@
+# A Float32 literal is the single nearest the decimal as it is written. Each of these lies beside a point halfway between two
+# singles, closer to it than a double can tell, so a literal read as a double first is rounded to the wrong one.
+import std/float
+
+ABOVE = 1.00000005960464477539062500001_f32
+
+class Holder
+  getter declared : Float32 = 1.00000005960464477539062500001
+  getter given : Float32
+
+  def initialize(@given : Float32 = 16777217.0000000000001)
+  end
+end
+
+def show(value : Float32) : Nil
+  puts value
+end
+
+puts ABOVE
+show(1.00000005960464477539062500001)
+show(-1.00000005960464477539062500001)
+puts Holder.new.declared, Holder.new.given
+
+puts "halfway, a little above it, a little below it"
+puts 1.000000059604644775390625_f32, 1.00000005960464477539062500001_f32, 1.00000005960464477539062499999_f32
+puts 16777219.0_f32, 16777219.0000000000001_f32, 16777218.9999999999999_f32
+puts 0.167772195e8_f32, 1.67772190000000000001e7_f32, 167772189999999999999e-13_f32
+puts "the smallest, and the largest"
+puts 7.00649232162408535461864791645e-46_f32, 7.00649232162408535461864791644e-46_f32
+puts 340282356779733661637539395458142568447.0_f32
+wide : Array(Float32 | String) = [1.00000005960464477539062500001_f32, "a"]
+puts wide

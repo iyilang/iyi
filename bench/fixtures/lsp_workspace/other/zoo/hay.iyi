@@ -1,0 +1,5 @@
+module zoo/hay
+
+pub def make_hay(food : String) : Int32
+  food.size
+end

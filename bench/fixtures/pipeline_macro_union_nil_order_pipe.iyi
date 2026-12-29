@@ -1,0 +1,14 @@
+# `A | Nil` written as a type argument, with A an abstract class: hosted holds the union of A's virtual type, which is not a
+# NilableType, so it lists [Animal, Nil], where `A?` lists [Nil, Animal] (pipeline_macro_union_nil_order_abstract). The port holds
+# the virtual type here too (a type written with `|` is merged from the virtual types of its members), and lists it the same.
+abstract class Animal
+end
+
+class Dog < Animal
+end
+
+def members(t : T.class) : String forall T
+  {{ T.union_types.stringify }}
+end
+
+puts members(Animal | Nil)

@@ -1,0 +1,110 @@
+# An assignment in an `&&` whose value is a call on an abstract type no concrete class descends from has no type, and the
+# variable is Nil only where the `&&` stopped before it: the branch the condition guards reads it with no type, and hosted
+# reports nothing. The compiler's own lookup_type_node? reads `union_member_refusal` so in every file that does not load
+# the type system. A local declared with such a value (type_merge's `merged : Type = hook.merge_members(types)`) is declared,
+# and its reads have no type either.
+abstract class Hook
+  abstract def refusal(x : Int32) : String?
+  abstract def merge(x : Int32) : String
+end
+
+class Prog
+  @hook : Hook?
+
+  def refuse(message : String) : NoReturn
+    puts message
+    exit 1
+  end
+
+  def look(x : Int32) : Int32
+    if (refusing = @hook) && (message = refusing.refusal(x))
+      refuse(message)
+    end
+    x
+  end
+
+  # The variable is assigned before the `&&`'s last expression.
+  def look_below(x : Int32) : Int32
+    if (refusing = @hook) && begin
+         text = refusing.refusal(x)
+         x > 0
+       end
+      refuse(text)
+    end
+    x + 1
+  end
+
+  def declared(x : Int32) : String
+    if hook = @hook
+      merged : String = hook.merge(x)
+      return merged
+    end
+    "declared"
+  end
+
+  # A literal holds the call, and a call reads the literal.
+  def listed(x : Int32) : Int32
+    if hook = @hook
+      return total([x.to_s, hook.merge(x)])
+    end
+    x + 2
+  end
+
+  def total(texts : Array(String)) : Int32
+    texts.size
+  end
+
+  # A branch reads the variable, and the `if` has the other branch's type.
+  def branched(x : Int32) : String?
+    hook = @hook
+    return "branched" if hook.nil?
+    text = hook.merge(x)
+    text = same(text) if text.size > 2
+    text
+  end
+
+  def same(text : String) : String
+    text
+  end
+
+  # The value is asked what it is.
+  def asked(x : Int32) : String
+    if (hook = @hook) && !(message = hook.refusal(x)).nil? && message.size > 2
+      return message
+    end
+    "asked"
+  end
+
+  # The variable is assigned before the `&&` too.
+  def set_before(x : Int32) : String
+    message = nil
+    if (hook = @hook) && (message = hook.refusal(x))
+      refuse(message)
+    end
+    message || "set before"
+  end
+
+  # The declared local is assigned again, in a branch and in a loop.
+  def declared_again(x : Int32) : String
+    if hook = @hook
+      merged : String = hook.merge(x)
+      merged = "k" if x > 3
+      text : String? = hook.merge(x)
+      while x > 0
+        text = nil
+        x -= 1
+      end
+      return text || merged
+    end
+    "again"
+  end
+end
+
+puts Prog.new.look(3)
+puts Prog.new.look_below(3)
+puts Prog.new.declared(3)
+puts Prog.new.declared_again(3)
+puts Prog.new.listed(3)
+puts Prog.new.branched(3)
+puts Prog.new.asked(3)
+puts Prog.new.set_before(3)

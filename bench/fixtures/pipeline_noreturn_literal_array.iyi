@@ -1,0 +1,13 @@
+# An array literal whose every element is a call with an argument that never returns: hosted gives the literal no type, and the
+# statement that holds it panics with "can't execute `a = raise("x")`" where it is reached, not with "x". The port refuses it by
+# name (bench/lib/selfhost_pipeline.sh). With another element or a written type it runs (pipeline_noreturn_literals).
+def foo(x)
+  true
+end
+
+def top : Nil
+  a = [foo(raise "x")]
+  puts a.size
+end
+
+top

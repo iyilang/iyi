@@ -20,3 +20,4 @@ exit_a:
 join:
   ret i32 %value
 }
+

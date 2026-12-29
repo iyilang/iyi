@@ -1,0 +1,5 @@
+# The nearest name is looked for in either case, whatever the script.
+class Ölçü
+end
+
+"ğ"; ÖLÇÜ.new

@@ -1,0 +1,228 @@
+# A call on an abstract type no concrete class descends from has no match and no error (hosted call.cr:861-881: the owner
+# is an abstract leaf, so "small code comments" compile). Nothing can reach it, since no instance exists. What reads the
+# call stays untyped, and the def keeps its declared type.
+abstract class Shape
+  abstract def label : String
+  abstract def twice(n : Int32) : Int32
+end
+
+# A generic subclass nothing instantiates, and an abstract subclass: both leave Shape a leaf.
+class Boxed(T) < Shape
+  def label : String
+    "boxed"
+  end
+
+  def twice(n : Int32) : Int32
+    n * 2
+  end
+end
+
+abstract class Middle < Shape
+end
+
+def returned(v : Shape?) : String
+  return "none" if v.nil?
+  return v.label
+end
+
+def interpolated(v : Shape?) : String
+  return "none" if v.nil?
+  "a#{v.label}b"
+end
+
+def stored(v : Shape?) : String
+  return "none" if v.nil?
+  name = v.label
+  if name.size > 1
+    "long"
+  else
+    "short"
+  end
+end
+
+def passed(v : Shape?) : String
+  return "none" if v.nil?
+  show(v.label)
+end
+
+def show(s : String) : String
+  s
+end
+
+def chained(v : Shape?) : String
+  return "none" if v.nil?
+  v.label.upcase + "z"
+end
+
+def with_argument(v : Shape?) : String
+  return "none" if v.nil?
+  v.twice(3).to_s
+end
+
+def branching(v : Shape?) : String
+  return "none" if v.nil?
+  1 > 2 ? v.label : "n"
+end
+
+# A value that is a call with no type is an argument of a call, or the value a block gives to its yield: what reads it is
+# untyped too, and nothing is refused.
+class Failure
+  getter message : String = ""
+end
+
+impl Error for Failure
+  def message : String
+    @message
+  end
+end
+
+class Holder
+end
+
+class Wrapper
+  def initialize(@held : Holder)
+  end
+end
+
+abstract class Maker
+  abstract def build(n : Int32) : Holder | Failure
+end
+
+class Cache(T)
+  def initialize
+    @items = {} of String => T
+  end
+
+  def fetch(key : String, & : -> T | Failure) : T | Failure
+    value = yield
+    return value if value.is_a?(Failure)
+    @items[key] = value
+    value
+  end
+end
+
+class Pool
+  def self.build(&factory : -> Holder | Failure) : String
+    factory.call
+    "built"
+  end
+
+  def self.open(&factory : -> Holder | Failure) : String
+    build(&factory)
+  end
+end
+
+def wrapped(m : Maker?) : String | Failure
+  return "none" if m.nil?
+  Wrapper.new(m.build(1)!)
+  "wrapped"
+end
+
+def wrapped_named(m : Maker?) : String | Failure
+  return "none" if m.nil?
+  Wrapper.new(held: m.build(1)!)
+  "wrapped"
+end
+
+def cached(m : Maker?) : String
+  return "none" if m.nil?
+  Cache(Holder).new.fetch("k") { m.build(3) }
+  "cached"
+end
+
+puts returned(nil)
+puts interpolated(nil)
+puts stored(nil)
+puts passed(nil)
+puts chained(nil)
+puts with_argument(nil)
+puts branching(nil)
+
+def pooled(m : Maker?) : String
+  return "none" if m.nil?
+  Pool.open { m.build(4) }
+  "pooled"
+end
+
+puts wrapped(nil)
+puts wrapped_named(nil)
+puts cached(nil)
+puts pooled(nil)
+
+# A receiverless call in a branch of an `if` of an abstract class no concrete class descends from has no type either: the `if`
+# is its other branch's type, and nothing is refused.
+abstract class Source
+  def lookup(flag : Bool) : String | Failure
+    if flag
+      "cached"
+    else
+      load(flag)
+    end
+  end
+
+  abstract def load(flag : Bool) : String | Failure
+end
+
+def sourced(s : Source?) : String
+  return "none" if s.nil?
+  s.lookup(true)
+  "sourced"
+end
+
+puts sourced(nil)
+
+# A branch whose call takes a local that was a call on such a type (`at = position`) has no type for that, and the `if` is
+# its other branch's.
+class Mismatch
+  def initialize(@at : Int32)
+  end
+end
+
+abstract class Cursor
+  abstract def position : Int32
+
+  def check(value : Int32 | String) : Int32 | Mismatch
+    at = position
+    if value.is_a?(Int32)
+      value
+    else
+      Mismatch.new(at)
+    end
+  end
+end
+
+def checked(c : Cursor?) : String
+  return "none" if c.nil?
+  c.check(1)
+  "checked"
+end
+
+puts checked(nil)
+
+# A block that ends in such a call, captured by a def that writes no output type for it, and yielded to by a def whose value is
+# what it yields: neither has a value, and nothing is refused.
+def held(&block)
+  block
+end
+
+def given(&)
+  yield
+end
+
+def blocks(m : Maker?) : String
+  return "none" if m.nil?
+  held { m.build(5) }.call
+  given { m.build(6) }
+  "blocks"
+end
+
+puts blocks(nil)
+
+# The same in the code a type leaves unreached: `n` is a String after the `return`, and the block has no type.
+def unreached(n : Int32 | String) : String
+  return "s" unless n.is_a?(Int32)
+  held { n + 1 }.call
+  "n"
+end
+
+puts unreached("a"), unreached(1)

@@ -1,0 +1,48 @@
+# A free variable written under `.class` is bound from a named argument as from a positional one.
+def describe(route : String, *, response : M.class = Nil, status : Int32 = 200) : String forall M
+  "#{route} #{response} #{status}"
+end
+
+def forward(route : String, *, response : M.class = Nil) : String forall M
+  describe(route, response: response, status: 201)
+end
+
+def pick(kind : K.class) : String forall K
+  kind.to_s
+end
+
+class Router
+  def get(route : String, workers : Int32? = nil, response : M.class = Nil, &block : Int32 -> B) : String forall B, M
+    "#{route} #{workers.inspect} #{response} #{block.call(1)}"
+  end
+end
+
+# The variable a defaulted parameter binds is the body's: `M` is Nil where the call leaves `response` out.
+def show(kind : T.class) : String forall T
+  kind.to_s
+end
+
+def kind_of(route : String, response : M.class = Nil, &block : Int32 -> B) : String forall B, M
+  show(M) + route
+end
+
+# A proc literal in the body reads the variable too (the router's handlers are written so).
+def later(route : String, response : M.class = Nil) : String forall M
+  handler = ->(n : Int32) { show(M) + route + n.to_s }
+  handler.call(7)
+end
+
+router = Router.new
+puts describe("/a")
+puts describe("/b", response: Int32)
+puts describe("/c", response: String, status: 404)
+puts forward("/d")
+puts forward("/e", response: Array(Int32))
+puts pick(kind: Float64)
+puts router.get("/f", response: Bool) { |x| x + 1 }
+puts router.get("/g", workers: 2) { |x| "v#{x}" }
+puts kind_of("/p") { |x| x }
+puts kind_of("/q", Int32) { |x| x }
+puts kind_of("/r", response: String) { |x| x }
+puts later("/s")
+puts later("/t", response: Bool)

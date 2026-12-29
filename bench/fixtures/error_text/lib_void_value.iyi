@@ -1,0 +1,6 @@
+@[Unsafe("the fixture is about a C function's value")]
+lib LibRandom
+  fun seed = srand(value : UInt32)
+end
+
+x = LibRandom.seed(1_u32)

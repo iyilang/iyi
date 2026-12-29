@@ -1,0 +1,54 @@
+; iyi-ir 1
+source_filename = "nsw_range"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @counter(i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %next, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %next = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %i
+}
+
+define internal i32 @countdown(i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ %n, label %entry ], [ %next, label %body ]
+  %more = icmp sgt i32 %i, 0
+  br i1 %more, label %body, label %done
+body:
+  %next = sub i32 %i, 1
+  br label %head
+done:
+  ret i32 %i
+}
+
+define internal i32 @masked_checked(i32 %x) {
+entry:
+  %small = and i32 %x, 255
+  %pair = intrinsic llvm.sadd.with.overflow.i32(i32 %small, i32 1)
+  %value = extractvalue { i32, i1 } %pair, 0
+  %flag = extractvalue { i32, i1 } %pair, 1
+  br i1 %flag, label %overflow, label %ok
+overflow:
+  ret i32 -1
+ok:
+  ret i32 %value
+}
+
+define internal i32 @masked_sub(i32 %a, i32 %b) {
+entry:
+  %x = and i32 %a, 255
+  %y = and i32 %b, 255
+  %d = sub i32 %x, %y
+  %neg = icmp slt i32 %d, 0
+  %r = select i1 %neg, i32 0, i32 %d
+  ret i32 %r
+}

@@ -1,0 +1,4 @@
+# A module's own def of a name, and an import's that takes what the own one does not.
+import app/user
+
+App::User.run

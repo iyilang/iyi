@@ -1,0 +1,29 @@
+; iyi-ir 1
+source_filename = "forwarded_arms_phi_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i32 @phi_names_the_arm(i32 %a) {
+entry:
+  %c = icmp slt i32 %a, 0
+  br i1 %c, label %hop_true, label %hop_false
+hop_false:
+  br label %join
+hop_true:
+  br label %join
+join:
+  %v = phi i32 [ 1, label %hop_true ], [ 2, label %hop_false ]
+  ret i32 %v
+}
+define internal i32 @one_arm_is_a_loop_header(i32 %a) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %n, label %body ]
+  %c = icmp slt i32 %i, %a
+  br i1 %c, label %body, label %done
+body:
+  %n = add i32 %i, 1
+  br label %head
+done:
+  ret i32 %i
+}

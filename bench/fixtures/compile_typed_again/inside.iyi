@@ -24,7 +24,7 @@ example do
   last = nil
   bell = Bell.new
   bell.ring { |count| last = count; nil }
-  puts typeof(last)
+  puts typeof(last) == Union(Int32, Nil)
   bell.rung(4)
   puts last ? last.to_s : "none"
   nil
@@ -41,7 +41,7 @@ module Tower
   heard = nil
   bell = Bell.new
   bell.ring { |count| heard = count > 1 ? "often" : count; nil }
-  puts typeof(heard)
+  puts typeof(heard) == Union(Int32, String, Nil)
   bell.rung(7)
   puts heard
 end

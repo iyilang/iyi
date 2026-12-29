@@ -863,10 +863,11 @@ typed_again() {
 }
 # A channel of a class with a class below it takes the address of a local that is of the hierarchy already; a local read as its
 # one class before its address is taken has the program typed again. A refused write through a pointer has it typed twice more: for the pointer
-# to both classes, then for the local.
+# to both classes, then for the local. A variable of a closure's own that a closure in it writes has it typed again too, and not
+# the body in passes, which would leave the copies of its first pass on a class.
 typed_again_port() {
   typed_again once "4|3|Square|4|" &&
-    typed_again inside "true|4|TEXT|" && typed_again inside_module "true|often|" &&
+    typed_again nested_copies "aA|aA|bs|SSaC|aA|aA|bs|SSaC|" "a variable a closure reads" &&
     typed_again twice "34|Shape 3|Square 4|" "\`local\`, a local whose address is taken" &&
     typed_again refused "3|" "\`shape\`, a local whose address is taken" "\`shape\`, a local whose address is taken"
 }
@@ -2691,7 +2692,7 @@ else
 fi
 rm -f "$WORK/why"
 if typed_again_port; then
-  echo "  compile_typed_again: a channel of a hierarchy and a variable a closure writes in a kept block are typed once, a local written through its address twice, a refused write three times"
+  echo "  compile_typed_again: a channel of a hierarchy is typed once, a closure's variable that a closure in it writes and a local written through its address twice, a refused write three times"
 else
   echo "  FAIL: compile_typed_again: $(cat "$WORK/why" 2>/dev/null)"
   status=1
@@ -7155,16 +7156,17 @@ mutate_compiler_source "every local of a hierarchy whose address is taken has th
   '    typed.visitor.settle_addressed' \
   '    nil' \
   -- check_port_fn typed_again_port
-mutate_compiler_source "a variable of a kept block that a closure in it writes has the program typed again" \
+mutate_compiler_source "a variable of a closure's own has the body typed in passes" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      meet(known.first) if known.own_candidate?
-      known.leave' \
-  '      known.leave' \
-  -- check_port_fn typed_again_port
-mutate_compiler_source "a variable of a module's body that a closure writes has the program typed again" \
-  "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)' \
-  '    return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)' \
+  '    if @depth > 0
+      @captured.add(name)
+    elsif !@first.has_key?(name)
+      @first[name] = @statement
+    end' \
+  '    @captured.add(name) if @depth > 0
+    if !@first.has_key?(name)
+      @first[name] = @statement
+    end' \
   -- check_port_fn typed_again_port
 mutate_compiler_source "a local whose address is taken is one with those of the other instances" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

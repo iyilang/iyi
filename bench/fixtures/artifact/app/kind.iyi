@@ -161,3 +161,33 @@ end
 pub def tell(cube : Square) : Nil
   puts cube.told, Square.new(4).told
 end
+
+# The class meets a trait's requirement with a def that asks, and a class below writes its own: no call tells a copy from the def.
+pub trait Named
+  abstract def title : String
+end
+
+pub abstract class Leaf
+  def title : String
+    {{ @type.name.stringify }}
+  end
+end
+
+impl Named for Leaf
+end
+
+pub class Oak < Leaf
+end
+
+pub class Pair < Leaf
+  def title : String
+    "a pair"
+  end
+end
+
+pub class Twin < Pair
+end
+
+pub def titles(all : Array(Leaf)) : String
+  all.map(&.title).join(", ")
+end

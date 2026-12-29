@@ -1,0 +1,66 @@
+; iyi-ir 1
+module "lone_save"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external i32 @printf(ptr, ...)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+
+define internal i64 @one(i64 %x) {
+entry:
+  %r = sub i64 %x, 1
+  ret i64 %r
+}
+
+; One value is read behind the one call: it is saved around it, and the caller's x19 is left alone.
+define external i64 @keeps_one(i64 %x, i64 %y) {
+entry:
+  %a = call i64 (i64) @one(i64 %x)
+  %s = add i64 %a, %y
+  ret i64 %s
+}
+
+; It crosses two calls: a callee-saved register is written once and read once, and the saves would be four.
+define external i64 @crosses_two(i64 %x, i64 %y) {
+entry:
+  %a = call i64 (i64) @one(i64 %x)
+  %b = call i64 (i64) @one(i64 %a)
+  %s = add i64 %b, %y
+  ret i64 %s
+}
+
+; Two values cross the call, and two registers go in one pair: one store and one load.
+define external i64 @keeps_two(i64 %x, i64 %y, i64 %z) {
+entry:
+  %a = call i64 (i64) @one(i64 %x)
+  %s = add i64 %a, %y
+  %t = mul i64 %s, %z
+  ret i64 %t
+}
+
+; In a loop the call is made on every turn, and the saves would be too.
+define external i64 @in_a_loop(i64 %n) {
+entry:
+  br label %turn
+turn:
+  %i = phi i64 [ %n, label %entry ], [ %j, label %turn ]
+  %j = call i64 (i64) @one(i64 %i)
+  %more = icmp sgt i64 %j, 0
+  br i1 %more, label %turn, label %out
+out:
+  %k = phi i64 [ %n, label %turn ]
+  %s = add i64 %k, %j
+  ret i64 %s
+}
+
+define i32 @main() {
+entry:
+  %r1 = call i64 (i64, i64) @keeps_one(i64 5, i64 7)
+  %p_r1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r1)
+  %r2 = call i64 (i64, i64) @crosses_two(i64 5, i64 7)
+  %p_r2 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r2)
+  %r3 = call i64 (i64, i64, i64) @keeps_two(i64 5, i64 7, i64 3)
+  %p_r3 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r3)
+  %r4 = call i64 (i64) @in_a_loop(i64 4)
+  %p_r4 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r4)
+  ret i32 0
+}

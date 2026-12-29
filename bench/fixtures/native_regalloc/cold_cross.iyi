@@ -7,10 +7,11 @@ import compiler/native/amd64/opcodes::{XOp}
 import compiler/native/regalloc_linear::{allocate_linear}
 
 # A value that lives across a call only a conditional branch reaches is kept in a caller-saved register and saved around
-# that call: the function saves no callee-saved register. The same call made in every run of the function takes one.
+# that call: the function saves no callee-saved register. The same call made on every turn of a loop takes one. Between the two the
+# processors differ: a register of its own costs a store and a load, as much as saving the value around one call a run, and aarch64
+# saves the value then (`give_back_lone`), so that what the register held for the caller stays out of memory.
 # `shape` 0: the call is in a block a branch can jump over; 1: the call is in the entry block; 2: the call is in a loop
-# that the branch skips, which counts as half a run of the function, so it takes a callee-saved register only where saving
-# that costs one access and not two (aarch64 saves two registers at a time); 3: the call is in a loop every run enters.
+# that the branch skips, which counts as half a run of the function; 3: the call is in a loop every run enters.
 # 4: the call is behind a branch inside a loop that has its test at its end and is entered there; 5: both ways of a branch
 # call, the value is read ahead of the second call, and the first way is said to be hardly ever gone; 6: the
 # call is in a loop that asks at its head whether it goes on, and nothing behind the loop calls: every turn makes it;

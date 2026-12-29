@@ -59,6 +59,23 @@ inline.cont3:
   ret i64 %5
 }
 
+define external i64 @second(i64 %x) {
+entry:
+  br label %entry1
+entry1:
+  %0 = icmp slt i64 %x, 0
+  br i1 %0, label %bad, label %good
+bad:
+  %1 = call i64 (i64) @a(i64 %x)
+  unreachable
+good:
+  %2 = add i64 %x, 1
+  br label %inline.cont
+inline.cont:
+  %3 = phi i64 [ %2, label %good ]
+  ret i64 %3
+}
+
 define external i64 @pad(i64 %x) {
 entry:
   %p0 = add i64 %x, 1

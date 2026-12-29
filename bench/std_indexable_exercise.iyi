@@ -248,18 +248,18 @@ assert_equal("1-2-3-4-5", seq.join("-"), "seq join")
 # builder: adding each element to the text so far copied that text once per
 # element, and 20,000 elements took 1.8 s where the same array's `join`
 # took 1 ms. A bound, not a benchmark: twenty times the array's time and
-# 200 ms over.
+# 200 ms over, and 80,000 elements since a run of bytes is copied eight at a time.
 assert_equal("1-2-3", IndexOnly.new([1, 2, 3]).join("-"), "indexable join")
 assert_equal("", IndexOnly.new([] of Int32).join("-"), "indexable join of nothing")
-long_data = Array(Int32).new(20000) { |i| i % 10 }
+long_data = Array(Int32).new(80000) { |i| i % 10 }
 join_started = __iyi_monotonic_ns
 long_joined = IndexOnly.new(long_data).join(",")
 seq_join_ns = __iyi_monotonic_ns - join_started
 join_started = __iyi_monotonic_ns
 array_joined = long_data.join(",")
 array_join_ns = __iyi_monotonic_ns - join_started
-assert_true(long_joined == array_joined, "indexable join of 20,000 elements matches the array's")
-assert_true(seq_join_ns <= array_join_ns * 20 + 200_000_000_i64, "indexable join in linear time: 20,000 elements took #{seq_join_ns // 1000000} ms where the array's took #{array_join_ns // 1000000} ms")
+assert_true(long_joined == array_joined, "indexable join of 80,000 elements matches the array's")
+assert_true(seq_join_ns <= array_join_ns * 20 + 200_000_000_i64, "indexable join in linear time: 80,000 elements took #{seq_join_ns // 1000000} ms where the array's took #{array_join_ns // 1000000} ms")
 assert_equal("1,2,3,4,5", seq.to_a.join(","), "seq to_a")
 assert_true(seq.bsearch { |x| x >= 3 } == 3, "seq bsearch")
 assert_true(seq.bsearch_index { |x| x >= 3 } == 2, "seq bsearch_index")

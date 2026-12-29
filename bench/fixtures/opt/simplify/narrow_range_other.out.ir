@@ -1,15 +1,14 @@
 ; iyi-ir 1
-source_filename = "narrow_range_keep"
+source_filename = "narrow_range_other"
 target triple = "aarch64-apple-darwin"
 target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
-
-; Not a narrowing check: an edge one off, two different values, and unsigned compares stay as written.
 define internal i1 @off_by_one(i64 %x) {
 entry:
   %lo = icmp slt i64 %x, -2147483648
   %hi = icmp sgt i64 %x, 2147483648
-  %out = or i1 %lo, %hi
-  ret i1 %out
+  %0 = add i64 %x, -2147483649
+  %1 = icmp ule i64 %0, -4294967298
+  ret i1 %1
 }
 
 define internal i1 @two_values(i64 %x, i64 %y) {
@@ -24,14 +23,13 @@ define internal i1 @unsigned(i64 %x) {
 entry:
   %lo = icmp ult i64 %x, -2147483648
   %hi = icmp ugt i64 %x, 2147483647
-  %out = or i1 %lo, %hi
-  ret i1 %out
+  ret i1 true
 }
 
 define internal i1 @same_side(i64 %x) {
 entry:
   %lo = icmp slt i64 %x, -2147483648
   %hi = icmp slt i64 %x, -2147483648
-  %out = or i1 %lo, %hi
-  ret i1 %out
+  ret i1 %lo
 }
+

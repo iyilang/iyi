@@ -982,8 +982,9 @@ else
 fi
 
 # A value that lives across a call only a branch can skip is kept in a caller-saved register and saved around the call, so
-# the function saves no callee-saved register; across a call every run makes, or one in a loop every run enters, it takes a
-# callee-saved one. A loop a branch skips takes one where saving that is the cheaper of the two. Behind a branch in a loop that is
+# the function saves no callee-saved register; across a call in a loop every run enters it takes a callee-saved one. Across one call
+# a run it takes one on amd64, and on aarch64 only where that goes in a pair: alone it costs as much as saving the value (check_lone_save).
+# A loop a branch skips counts as half a run. Behind a branch in a loop that is
 # entered at the test at its end, and on a way said to be hardly ever gone, the call is saved around too. A
 # loop that asks at its head whether it goes on makes its call every turn, and a call ahead of a loop is none that is rarely made.
 check_cold_cross() {
@@ -993,11 +994,11 @@ check_cold_cross() {
     return 2
   fi
   line=$("$exe" 2>&1)
-  if [ "$line" != "aarch64 0 saved 1 none 1 none 1 none 1 none 0 saved 1 none 1 none amd64 0 saved 1 none 0 saved 1 none 0 saved 0 saved 1 none 1 none" ]; then
+  if [ "$line" != "aarch64 0 saved 0 saved 0 saved 1 none 0 saved 0 saved 1 none 0 saved amd64 0 saved 1 none 0 saved 1 none 0 saved 0 saved 1 none 1 none" ]; then
     echo "a call behind a branch did not leave the callee-saved registers alone, or a call every run makes did not use one: $line"
     return 1
   fi
-  echo "cold crossing: a value across a call behind a branch is saved around it; across a call every run makes, or in a loop, it takes a callee-saved register, on aarch64 and amd64"
+  echo "cold crossing: a value across a call behind a branch is saved around it; across a call every turn of a loop makes it takes a callee-saved register, on aarch64 and amd64; across one every run makes, on amd64"
 }
 if ! check_cold_cross "$DRV" >"$WORK/cold_cross.pristine.log" 2>&1; then
   cat "$WORK/cold_cross.pristine.log"
@@ -1687,7 +1688,7 @@ text = Path(sys.argv[1]).read_text()
 if not text.startswith("function sum_to\n") or "\nfunction read_ahead\n" not in text:
     print("invalid MIR for the dead-call fixture")
     sys.exit(2)
-bad = re.findall(r"^  (?:SpStore|SpLoad|StrFrame|LdrFrame)/", text, re.M)
+bad = re.findall(r"^  (?:SpStore|SpLoad|Stp|Ldp|StrFrame|LdrFrame)/", text, re.M)
 if bad:
     print(f"a value crosses a call it is not read behind: {len(bad)} callee-saved or frame operation(s)")
     sys.exit(1)
@@ -1699,6 +1700,35 @@ if check_dead_call_crossing "$DRV" >"$WORK/dead_call.pristine.log" 2>&1; then
 else
   cat "$WORK/dead_call.pristine.log"
   fail "dead-call crossing MIR fixture"
+fi
+# A callee-saved register that would go in no pair: the value is saved around the one call of a run, and the register keeps what it
+# held for the caller. Where the saves would be more, or two registers go in a pair, they are taken as ever.
+check_lone_save() {
+  local drv=$1 out="$WORK/lone_save.txt" name
+  [ -x "$drv" ] || return 2
+  : >"$out"
+  for name in keeps_one crosses_two keeps_two in_a_loop; do
+    if ! "$drv" mir "$FIX_RA/lone_save.ir" "$name" >"$WORK/lone_save.mir" 2>&1; then
+      echo "could not emit the lone-register fixture"
+      return 2
+    fi
+    echo "$name $(grep -Ec '^  (StrFrame|LdrFrame)/64 x' "$WORK/lone_save.mir") $(grep -Ec '^  (SpStore|SpLoad|Stp|Ldp)/64 x(19|2[0-8])' "$WORK/lone_save.mir")" >>"$out"
+  done
+  if [ "$(cat "$out")" != "keeps_one 2 0
+crosses_two 0 2
+keeps_two 0 2
+in_a_loop 0 2" ]; then
+    echo "a lone callee-saved register (function, saves around calls, saves at the entry and exit):"
+    cat "$out"
+    return 1
+  fi
+  echo "lone register: a value across the one call of a run is saved around it, and the caller's register is left alone"
+}
+if check_lone_save "$DRV" >"$WORK/lone_save.pristine.log" 2>&1; then
+  cat "$WORK/lone_save.pristine.log"
+else
+  cat "$WORK/lone_save.pristine.log"
+  fail "lone callee-saved register MIR fixture"
 fi
 
 # R10 copy renaming: a copy whose source dies where the destination is not live merges; the copy whose source is
@@ -2421,7 +2451,7 @@ prove_mutation "pin: a parameter is pinned to a register an asm input is staged 
   src/compiler/native/regalloc.iyi check_named_regs \
   '    pool << r unless named[r] # pin-skips-named-register' \
   '    pool << r # pin-skips-named-register'
-prove_mutation "frame: a callee-saved register an asm input is staged into is not saved (every host)" \
+prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
   src/compiler/native/frame.iyi check_named_regs \
   '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
   '  saves = regs_of(fn).callee_fprs.to_a'
@@ -2446,16 +2476,11 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '        close_segment(v, first, open_end[v])' \
     '        nil'
-  prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
-    src/compiler/native/frame.iyi check_linear_outputs \
-    '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
-    '  saves = regs_of(fn).callee_fprs.to_a'
 else
   host_limited "runtime mutation: a value live into a call-headed block is not counted as crossing (macOS arm64)"
   host_limited "runtime mutation: a value live out of its block is not counted as crossing its call (macOS arm64)"
   host_limited "runtime mutation: a value live out of a block ends before the block does (macOS arm64)"
   host_limited "runtime mutation: a value live into a block laid out before its definition starts at the block's end (macOS arm64)"
-  host_limited "runtime mutation: a callee-saved register an asm input is staged into is not saved (macOS arm64)"
 fi
 prove_mutation "hoisting: a constant moves into the block that reads it, not into its preheader" \
   src/compiler/native/mir_const.iyi check_mir_constants \
@@ -2473,6 +2498,18 @@ prove_mutation "crossing: a value live into a block with a boundary counts as cr
   src/compiler/native/regalloc_linear.iyi check_dead_call_crossing \
   $'      copy_words(live, @live_out[b])\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)' \
   $'      live = Array(UInt64).new(@live_out[b].size) { |w| @live_out[b][w] | @live_in[b][w] }\n      insts = @fn.blocks[b].insts\n      unwind = unwind_live(b)'
+prove_mutation "lone register: a value across one call takes a callee-saved register of its own" \
+  src/compiler/native/regalloc_linear.iyi check_lone_save \
+  '    return unless used.size == 1 # lone-register' \
+  '    return # lone-register'
+prove_mutation "lone register: a value across two calls of a run is saved around both" \
+  src/compiler/native/regalloc_linear.iyi check_lone_save \
+  '      return if saves > 2_i64 * entry_frequency || (@crossing[v] && !savable?(v)) # lone-register-cost' \
+  '      return if @crossing[v] && !savable?(v) # lone-register-cost'
+prove_mutation "lone register: a value moved out of a callee-saved register is not saved around the call" \
+  src/compiler/native/regalloc_linear.iyi check_lone_save \
+  '      @saver[v] = @crossing[v] # lone-register-saves' \
+  '      @saver[v] = false # lone-register-saves'
 prove_mutation "copy renaming: a source redefined while the destination is live does not block the merge" \
   src/compiler/native/regalloc_linear.iyi check_copy_rename \
   '          conflict[s_k] = true if bit?(live, cand_dst[s_k])' \

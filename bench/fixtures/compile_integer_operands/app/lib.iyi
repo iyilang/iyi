@@ -1,0 +1,5 @@
+module app/lib
+
+pub def summed(x : T, y : U) : T forall T, U
+  x + y
+end

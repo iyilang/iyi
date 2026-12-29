@@ -1,0 +1,73 @@
+; iyi-ir 1
+source_filename = "fill_moving_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; The pointer goes on by less than is counted; the store is volatile; the count begins with one; so few that no turn of 32 fits.
+define internal void @slower(ptr %start, i64 %count) {
+entry:
+  br label %while
+body:
+  store i64 0, ptr %p, align 1
+  %p1 = getelementptr inbounds i32, ptr %p, i64 1
+  br label %while
+while:
+  %p = phi ptr [ %start, label %entry ], [ %p1, label %body ]
+  %n = phi i64 [ 0, label %entry ], [ %n1, label %body ]
+  %n1 = add i64 %n, 8
+  %more = icmp ule i64 %n1, %count
+  br i1 %more, label %body, label %end
+end:
+  ret void
+}
+
+define internal void @seen(ptr %start, i64 %count) {
+entry:
+  br label %while
+body:
+  store volatile i64 0, ptr %p, align 8
+  %p1 = getelementptr inbounds i64, ptr %p, i64 1
+  br label %while
+while:
+  %p = phi ptr [ %start, label %entry ], [ %p1, label %body ]
+  %n = phi i64 [ 0, label %entry ], [ %n1, label %body ]
+  %n1 = add i64 %n, 8
+  %more = icmp ule i64 %n1, %count
+  br i1 %more, label %body, label %end
+end:
+  ret void
+}
+
+define internal void @begun(ptr %start, i64 %count) {
+entry:
+  br label %while
+body:
+  store i64 0, ptr %p, align 8
+  %p1 = getelementptr inbounds i64, ptr %p, i64 1
+  br label %while
+while:
+  %p = phi ptr [ %start, label %entry ], [ %p1, label %body ]
+  %n = phi i64 [ 8, label %entry ], [ %n1, label %body ]
+  %n1 = add i64 %n, 8
+  %more = icmp ule i64 %n1, %count
+  br i1 %more, label %body, label %end
+end:
+  ret void
+}
+
+define internal void @few(ptr %start) {
+entry:
+  br label %while
+body:
+  store i64 0, ptr %p, align 8
+  %p1 = getelementptr inbounds i64, ptr %p, i64 1
+  br label %while
+while:
+  %p = phi ptr [ %start, label %entry ], [ %p1, label %body ]
+  %n = phi i64 [ 0, label %entry ], [ %n1, label %body ]
+  %n1 = add i64 %n, 8
+  %more = icmp ule i64 %n1, 32
+  br i1 %more, label %body, label %end
+end:
+  ret void
+}

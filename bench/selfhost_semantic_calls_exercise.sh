@@ -331,7 +331,7 @@ prove_mutation "a double splat does not take the names no parameter has" "$MATCH
   -- check_calls_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "a def with a block argument does not yield" "$MATCH_FILE" \
+prove_mutation "a def with a block argument does not yield" "$REPO/src/compiler/semantic/top_level.iyi" \
   "    return true if definition.block_arg" \
   "    return false if definition.block_arg" \
   -- check_calls_diverge || status=1

@@ -92,6 +92,13 @@ pub def in_class_body?(low : Lowerer) : Bool
   low.globals.body_scopes.size > 0
 end
 
+# The type whose body the statement being lowered stands in, whose class object is its `self`; nil in a function, whose context
+# has it, and in the program's own code.
+pub def body_class(low : Lowerer) : ModuleType?
+  scopes = low.globals.body_scopes
+  in_class_body?(low) ? scopes[scopes.size - 1] : nil
+end
+
 # The hosted `visit(ClassDef)`, `visit(ModuleDef)` and `visit(EnumDef)` enter the type *name* names: its body is lowered
 # with it as the scope. Answers whether a scope was entered, which `class_body_leave` needs. The definition's name reaches
 # private items (reopening `A::Inn` of a private Inn is not a reference); semantic has already resolved it.

@@ -1,0 +1,159 @@
+# Every pair of two integer types over the edges of both: what each operator answers, one hash a pair. The checked ones are asked
+# where the wrapping ones say the answer fits; overflow.iyi asks where it does not. A pair of which the left type does not hold
+# the right one has a sum, a difference and a product where the right one is no wider, and compares alone where it is. The
+# hashes are 0.22.0's.
+import std/int
+
+def mixed(hash : UInt64, text : String) : UInt64
+  text.size.times { |i| hash = (hash ^ text.byte_at(i).to_u64) &* 1099511628211_u64 }
+  hash
+end
+
+INT8    = [-128_i8, -127_i8, -64_i8, -1_i8, 0_i8, 1_i8, 7_i8, 64_i8, 126_i8, 127_i8]
+INT16   = [-32768_i16, -32767_i16, -16384_i16, -1_i16, 0_i16, 1_i16, 7_i16, 16384_i16, 32766_i16, 32767_i16]
+INT32   = [-2147483648_i32, -2147483647_i32, -1073741824_i32, -1_i32, 0_i32, 1_i32, 7_i32, 1073741824_i32, 2147483646_i32, 2147483647_i32]
+INT64   = [-9223372036854775808_i64, -9223372036854775807_i64, -4611686018427387904_i64, -1_i64, 0_i64, 1_i64, 7_i64, 4611686018427387904_i64, 9223372036854775806_i64, 9223372036854775807_i64]
+INT128  = [-170141183460469231731687303715884105728_i128, -170141183460469231731687303715884105727_i128, -85070591730234615865843651857942052864_i128, -1_i128, 0_i128, 1_i128, 7_i128, 85070591730234615865843651857942052864_i128, 170141183460469231731687303715884105726_i128, 170141183460469231731687303715884105727_i128]
+UINT8   = [0_u8, 1_u8, 2_u8, 7_u8, 128_u8, 254_u8, 255_u8]
+UINT16  = [0_u16, 1_u16, 2_u16, 7_u16, 32768_u16, 65534_u16, 65535_u16]
+UINT32  = [0_u32, 1_u32, 2_u32, 7_u32, 2147483648_u32, 4294967294_u32, 4294967295_u32]
+UINT64  = [0_u64, 1_u64, 2_u64, 7_u64, 9223372036854775808_u64, 18446744073709551614_u64, 18446744073709551615_u64]
+UINT128 = [0_u128, 1_u128, 2_u128, 7_u128, 170141183460469231731687303715884105728_u128, 340282366920938463463374607431768211454_u128, 340282366920938463463374607431768211455_u128]
+
+macro compared(left, right)
+  hash = 14695981039346656037_u64
+  {{left.upcase.id}}.each do |a|
+    {{right.upcase.id}}.each do |b|
+      hash = mixed(hash, "#{a < b} #{a <= b} #{a > b} #{a >= b} #{a == b} #{a != b}")
+    end
+  end
+  puts "{{left.id}} {{right.id}} #{hash}"
+end
+
+# `*` is asked where both are small or one is 0 or 1: a division across signs, which would tell, is refused.
+macro summed(left, right)
+  hash = 14695981039346656037_u64
+  {{left.upcase.id}}.each do |a|
+    {{right.upcase.id}}.each do |b|
+      same = b.unsafe_to_{{left.downcase.gsub(/uint/, "u").gsub(/int/, "i").id}}
+      sum = a &+ same
+      rest = a &- same
+      hash = mixed(hash, "#{a < b} #{a <= b} #{a > b} #{a >= b} #{a == b} #{a != b}")
+      hash = mixed(hash, "+#{a + b}") if b < 0 ? sum < a : sum >= a
+      hash = mixed(hash, "-#{a - b}") if b < 0 ? rest > a : rest <= a
+      hash = mixed(hash, "*#{a * b}") if a == 0 || b == 0 || b == 1 || a == 1 && b > 0 && b <= 7 || a == 7 && b == 7
+    end
+  end
+  puts "{{left.id}} {{right.id}} #{hash}"
+end
+
+macro computed(left, right)
+  hash = 14695981039346656037_u64
+  {{left.upcase.id}}.each do |a|
+    {{right.upcase.id}}.each do |b|
+      sum = a &+ b
+      rest = a &- b
+      product = a &* b
+      hash = mixed(hash, "#{a < b} #{a == b} #{sum} #{rest} #{product} #{a & b} #{a | b} #{a ^ b}")
+      hash = mixed(hash, "+#{a + b}") if b < 0 ? sum < a : sum >= a
+      hash = mixed(hash, "-#{a - b}") if b < 0 ? rest > a : rest <= a
+      next if b == 0
+      hash = mixed(hash, "%#{a % b}")
+      next if b < 0 && a < -1 && a &- 1 > a
+      hash = mixed(hash, "/#{a // b}")
+      hash = mixed(hash, "*#{a * b}") if product // b == a && product % b == 0
+    end
+  end
+  puts "{{left.id}} {{right.id}} #{hash}"
+end
+
+compared("Int8", "Int16")
+compared("Int8", "Int32")
+compared("Int8", "Int64")
+compared("Int8", "Int128")
+summed("Int8", "UInt8")
+compared("Int8", "UInt16")
+compared("Int8", "UInt32")
+compared("Int8", "UInt64")
+compared("Int8", "UInt128")
+computed("Int16", "Int8")
+compared("Int16", "Int32")
+compared("Int16", "Int64")
+compared("Int16", "Int128")
+computed("Int16", "UInt8")
+summed("Int16", "UInt16")
+compared("Int16", "UInt32")
+compared("Int16", "UInt64")
+compared("Int16", "UInt128")
+computed("Int32", "Int8")
+computed("Int32", "Int16")
+compared("Int32", "Int64")
+compared("Int32", "Int128")
+computed("Int32", "UInt8")
+computed("Int32", "UInt16")
+summed("Int32", "UInt32")
+compared("Int32", "UInt64")
+compared("Int32", "UInt128")
+computed("Int64", "Int8")
+computed("Int64", "Int16")
+computed("Int64", "Int32")
+compared("Int64", "Int128")
+computed("Int64", "UInt8")
+computed("Int64", "UInt16")
+computed("Int64", "UInt32")
+summed("Int64", "UInt64")
+compared("Int64", "UInt128")
+computed("Int128", "Int8")
+computed("Int128", "Int16")
+computed("Int128", "Int32")
+computed("Int128", "Int64")
+computed("Int128", "UInt8")
+computed("Int128", "UInt16")
+computed("Int128", "UInt32")
+computed("Int128", "UInt64")
+summed("Int128", "UInt128")
+summed("UInt8", "Int8")
+compared("UInt8", "Int16")
+compared("UInt8", "Int32")
+compared("UInt8", "Int64")
+compared("UInt8", "Int128")
+compared("UInt8", "UInt16")
+compared("UInt8", "UInt32")
+compared("UInt8", "UInt64")
+compared("UInt8", "UInt128")
+summed("UInt16", "Int8")
+summed("UInt16", "Int16")
+compared("UInt16", "Int32")
+compared("UInt16", "Int64")
+compared("UInt16", "Int128")
+computed("UInt16", "UInt8")
+compared("UInt16", "UInt32")
+compared("UInt16", "UInt64")
+compared("UInt16", "UInt128")
+summed("UInt32", "Int8")
+summed("UInt32", "Int16")
+summed("UInt32", "Int32")
+compared("UInt32", "Int64")
+compared("UInt32", "Int128")
+computed("UInt32", "UInt8")
+computed("UInt32", "UInt16")
+compared("UInt32", "UInt64")
+compared("UInt32", "UInt128")
+summed("UInt64", "Int8")
+summed("UInt64", "Int16")
+summed("UInt64", "Int32")
+summed("UInt64", "Int64")
+compared("UInt64", "Int128")
+computed("UInt64", "UInt8")
+computed("UInt64", "UInt16")
+computed("UInt64", "UInt32")
+compared("UInt64", "UInt128")
+summed("UInt128", "Int8")
+summed("UInt128", "Int16")
+summed("UInt128", "Int32")
+summed("UInt128", "Int64")
+summed("UInt128", "Int128")
+computed("UInt128", "UInt8")
+computed("UInt128", "UInt16")
+computed("UInt128", "UInt32")
+computed("UInt128", "UInt64")

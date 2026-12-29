@@ -1,0 +1,55 @@
+; iyi-ir 1
+source_filename = "same_store"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+define internal i64 @limb(ptr %to, i64 %x, i64 %y, i64 %i) {
+entry:
+  %fits = icmp uge i64 %x, %y
+  %p = getelementptr inbounds i64, ptr %to, i64 %i
+  %0 = add i64 %x, 4294967296
+  %1 = select i1 %fits, i64 %x, i64 %0
+  %2 = sub i64 %1, %y
+  store i64 %2, ptr %p, align 4
+  %3 = xor i1 %fits, true
+  %4 = zext i1 %3 to i64
+  br label %join
+join:
+  ret i64 %4
+}
+
+define internal i32 @apart(ptr %to, i32 %x, i32 %y, i1 %c) {
+entry:
+  %0 = add i32 %x, 7
+  %1 = xor i32 %y, 3
+  %2 = select i1 %c, i32 %0, i32 %1
+  store i32 %2, ptr %to, align 4
+  %3 = select i1 %c, i32 %0, i32 %1
+  br label %join
+join:
+  ret i32 %3
+}
+
+define internal i64 @read_again(ptr %to, i64 %x, i64 %y, i64 %z, i1 %c) {
+entry:
+  %0 = sub i64 %x, %y
+  %1 = sub i64 %z, %y
+  %2 = select i1 %c, i64 %0, i64 %1
+  store i64 %2, ptr %to, align 8
+  %3 = select i1 %c, i64 %0, i64 5
+  br label %join
+join:
+  ret i64 %3
+}
+
+define internal void @alike_twice(ptr %to, i64 %x, i64 %y, i1 %c) {
+entry:
+  %s = add i64 %x, 7
+  %0 = xor i64 %s, %y
+  %1 = sub i64 %s, %s
+  %2 = select i1 %c, i64 %0, i64 %1
+  store i64 %2, ptr %to, align 8
+  br label %join
+join:
+  ret void
+}
+

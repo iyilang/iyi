@@ -254,6 +254,22 @@ pub class ClosuredHints
     grew
   end
 
+  # What a typing found that this run's hints lack, for `--probe-phase`: why the program is typed again.
+  def self.asked : String
+    found = @@found
+    active = @@active
+    found.addressed.each do |key, names|
+      known = active.addressed[key]?
+      return "`#{key.split(":")[-1]}`, a local whose address is taken" if known.nil? || names.any? { |name| !known.includes?(name) }
+    end
+    found.fields.each do |key, members|
+      members.each_key { |name| return "`#{key.split("|")[-1]}` takes a #{name}" unless active.field_member?(key, name) }
+    end
+    return "a pointer to a local that is given another type" if found.pointers.any? { |key, _| !active.pointers.has_key?(key) }
+    return "a local declared narrower than a macro's write" if found.declared.any? { |key, _| !active.declared.has_key?(key) }
+    found_new? ? "a variable a closure reads" : "a refusal that another typing may take back"
+  end
+
   # The next typings of the program start from source with no hints, and none is made on the spot.
   def self.abandon_in_place : Nil
     reset

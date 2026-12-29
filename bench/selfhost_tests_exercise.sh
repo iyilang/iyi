@@ -139,6 +139,23 @@ while IFS= read -r file; do
       "$WORK/$compiler$EXE" > "$WORK/$compiler.cases" 2> "$WORK/$compiler.err"
     rc=$?
     if [ "$rc" -ne 0 ]; then cat "$WORK/$compiler.cases" "$WORK/$compiler.err"; fail "$compiler could not run $file"; fi
+    # On macOS the frames of a panic follow its lines, at addresses no two programs share.
+    if [ "$HOST_OS" = darwin ]; then
+      grep -vE "^[0-9]+ +$compiler +0x[0-9a-f]+ .+ \+ [0-9]+\$" "$WORK/$compiler.err" > "$WORK/$compiler.other" || true
+      mv "$WORK/$compiler.other" "$WORK/$compiler.err"
+    fi
+    # A test that asks for a budget to be broken has the panic's four lines there, each of them.
+    if [ "${#counted[@]}" -gt 0 ]; then
+      grep -vE '^(iyi: panic: assert_max_allocs failed|  expected: at most [0-9]+ (allocations|bytes)|    actual: [0-9]+ .*|  at .*[/\\]budget_test\.iyi:[0-9]+)$' "$WORK/$compiler.err" > "$WORK/$compiler.other" || true
+      mv "$WORK/$compiler.other" "$WORK/$compiler.err"
+    fi
+    # So has a test that asks a property to fail: the same lines from both compilers.
+    if grep -q '^import std/property' "$file"; then
+      cp "$WORK/$compiler.err" "$WORK/$compiler.asked"
+      grep -vE '^(iyi: panic: (property "nothing to check" checked nothing: .*|no such value)|property "broken": its generator panics on case [0-9]+ of 100|  at .*[/\\]property_test\.iyi:[0-9]+)$' "$WORK/$compiler.err" > "$WORK/$compiler.other" || true
+      mv "$WORK/$compiler.other" "$WORK/$compiler.err"
+      [ "$compiler" = hosted ] || cmp -s "$WORK/hosted.asked" "$WORK/port.asked" || { diff "$WORK/hosted.asked" "$WORK/port.asked"; fail "the panics asked for differ for $file"; }
+    fi
     [ ! -s "$WORK/$compiler.err" ] || { cat "$WORK/$compiler.err"; fail "$compiler wrote to stderr for $file"; }
   done
   cmp -s "$WORK/hosted.cases" "$WORK/port.cases" || { diff -u "$WORK/hosted.cases" "$WORK/port.cases"; fail "output differs for $file"; }
@@ -148,7 +165,7 @@ import sys
 from pathlib import Path
 
 source = Path(sys.argv[1]).read_text(encoding="utf-8")
-names = re.findall(r'^test "([^"\n]+)"', source, re.M)
+names = re.findall(r'^(?:test|for_all) "([^"\n]+)"', source, re.M)
 lines = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines()
 if not names or any(lines.count("ok - " + name) != 1 for name in names):
     sys.exit(f"missing or repeated named verdict in {sys.argv[1]}")

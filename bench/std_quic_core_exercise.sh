@@ -146,6 +146,10 @@ mutation unbounded-retirements \
   'if @retiring.size >= MAX_RETIRING' \
   'if false' \
   'unacknowledged retirements were not bounded' 'retire-only'
+mutation first-update-unacknowledged \
+  'if @write_phase == @read_phase && @peer_update_pending_ack' \
+  'if @write_phase == @read_phase' \
+  'a first key update before any 1-RTT ACK closed the connection' 'early-update-only'
 mutation terminal-wake \
   '    signal_waiters(true)' \
   '    signal_waiters(false)' \

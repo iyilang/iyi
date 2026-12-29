@@ -191,6 +191,36 @@ def run_retirement_bound(server : QuicCore, now : Int64) : Nil
   {% end %}
 end
 
+# A client's first key update as soon as the handshake is confirmed, before the
+# server has sent any 1-RTT acknowledgment: it waits for none (RFC 9001 section
+# 6.1), and once it is acknowledged the next one may follow.
+def run_early_key_update(client : QuicCore, server : QuicCore, now : Int64) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    check(client.test_confirmed? && client.stats.key_updates == 0_u64, "early key update setup")
+    check(client.test_force_key_update.nil?, "first key update was refused")
+    rounds = 0
+    while rounds < 200
+      now = now + 1000000_i64
+      client.service(now)
+      packets = [] of Array(UInt8)
+      client.transmit(now, packets)
+      packets.each { |packet| receive_counted(server, packet, "127.0.0.1", 1234, now) }
+      server.service(now)
+      packets = [] of Array(UInt8)
+      server.transmit(now, packets)
+      packets.each { |packet| receive_counted(client, packet, "127.0.0.1", 443, now) }
+      rounds = rounds + 1
+    end
+    info = server.close_info
+    check(server.state == QuicState::Established && client.state == QuicState::Established,
+      "a first key update before any 1-RTT ACK closed the connection: #{info ? info.reason : "no close info"}")
+    check(server.stats.key_updates == 1_u64, "the server did not follow the key update")
+    check(client.request_key_update.nil?, "the acknowledged first update did not allow a second")
+  {% else %}
+    raise "the early key update check needs -Diyi_quic_open_count"
+  {% end %}
+end
+
 def run_handshake(directory : String, scenario : String) : Nil
   client_config = TlsConfig.new
   client_config.roots = scenario == "untrusted" ? [] of Certificate : Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -349,6 +379,10 @@ def run_handshake(directory : String, scenario : String) : Nil
           elsif scenario == "h3-close"
             client.close(0x100_u64, "", true)
             closing = true
+          elsif scenario == "early-key-update"
+            run_early_key_update(client, current, now)
+            completed = true
+            break
           elsif scenario == "retire-cids"
             run_retirement_bound(current, now)
             completed = true
@@ -1564,6 +1598,8 @@ elsif Program.args[1]? == "full-window-only"
   run_full_window_initial_ack(Program.args[0])
 elsif Program.args[1]? == "retire-only"
   run_handshake(Program.args[0], "retire-cids")
+elsif Program.args[1]? == "early-update-only"
+  run_handshake(Program.args[0], "early-key-update")
 elsif Program.args[1]? == "illegal-only"
   run_stream_smoke(Program.args[0], false, false, "illegal")
 elsif Program.args[1]? == "contention-only"
@@ -1584,6 +1620,7 @@ else
       run_handshake(Program.args[0], "pre-flip")
       run_handshake(Program.args[0], "congested-ack")
       run_handshake(Program.args[0], "retire-cids")
+      run_handshake(Program.args[0], "early-key-update")
     {% end %}
     run_stream_smoke(Program.args[0], false, false, "force")
     run_stream_smoke(Program.args[0], false, false, "auto")

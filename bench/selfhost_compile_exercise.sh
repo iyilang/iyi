@@ -1896,7 +1896,9 @@ lib_out_port() {
   prelude_port lib_out "$REPO/bench/fixtures/compile_lib_out" main.iyi
 }
 macro_strings_port() {
-  prelude_port macro_strings "$REPO/bench/fixtures/compile_macro_strings" main.iyi
+  printf '5000000000\nInt64\nInt32\n' > "$WORK/out_cr_macro_wide.txt"
+  prelude_port macro_strings "$REPO/bench/fixtures/compile_macro_strings" main.iyi \
+    && prelude_port macro_wide "$REPO/bench/fixtures/compile_macro_strings" wide.iyi
 }
 # Packed C structs, and one that includes another.
 c_layouts_port() {

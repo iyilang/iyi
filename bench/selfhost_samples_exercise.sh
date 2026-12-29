@@ -810,7 +810,7 @@ else
   if ! prove_mutation "a proc pointer's expansion is not lowered" "$REPO/src/compiler/lower/lower.iyi" \
     ' || node.is_a?(Select) || node.is_a?(ProcPointer)' \
     ' || node.is_a?(Select)' \
-    -- mutation_refuses_hello 'Error: lower: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
+    -- mutation_refuses_hello 'Error: the compiler cannot build this as it is written, by a fault of its own and not of the program. Written another way, with its parts as statements of their own or the types of its variables spelled out, it may build. Please report it with this program at https://github.com/iyilang/iyi/issues: visit(ProcPointer) (hosted codegen.cr) is not ported yet'; then
     status=1
   fi
   if ! prove_mutation 'Crystal::IYI_UNSAFE_MODULES is not defined' "$REPO/src/compiler/compiler.iyi" \

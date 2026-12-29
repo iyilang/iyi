@@ -14,7 +14,7 @@ seen from four sides: a module is compiled against its dependencies'
 | **Developer experience** | edit one module in a 7,207-line project and rebuild: **0.13 s**, against Crystal's 1.17 s and `go build`'s 0.16 s |
 | **Agentic experience** | `iyi mod context` hands an edit the exact surface of every import at **52–59%** of the sources' size, and a model writing against it spent **31–43% fewer prompt tokens** (`bench/context_pack.py`, AI_FIRST.md §5) |
 | **Portability** | one compiler writes programs for Linux on x86-64 and arm64, with glibc or musl, for macOS on arm64, for Windows on x86-64, and for WebAssembly, under WASI or in a browser |
-| **Performance** | native code the compiler writes itself for x86-64 and arm64, with no LLVM and no C compiler installed, and a front end that answers `hello` in **0.034 s**. At run time, within noise of Crystal's library wherever both do the same work |
+| **Performance** | native code the compiler writes itself for x86-64 and arm64, with no LLVM and no C compiler installed, and a front end that answers `hello` in **0.034 s**. What run time costs or gains against 0.22.0 is measured in [the 0.23.0 guide](doc/migrating-0.23.0.md#what-gets-better) |
 | **Efficiency** | that `hello` is a **36 KB** binary that starts in **1.6 ms**; the same program with Crystal's library is 1,553 KB and 3.2 ms |
 
 <sup>Build times: AMD Ryzen AI 9 465 under WSL2; size and start-up: macOS arm64. Every number names the
@@ -22,7 +22,7 @@ command that prints it ([BENCHMARKS.md](BENCHMARKS.md)), and `python3 bench/doc_
 
 ## Install
 
-Linux x86-64, or macOS 14.4 or later on arm64, into `~/.local`:
+Linux on x86-64 or arm64, or macOS 14.4 or later on arm64, into `~/.local`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/iyilang/iyi/master/install.sh | sh
@@ -125,7 +125,8 @@ three. The 52–59% was measured on two samples and is not a general ratio.
 ## Errors name the rule
 
 Errors are ordinary union members (`Int32 | IOError | ParseError`, propagated
-with `!`), so an incomplete `case` does not compile:
+with `!`), so an incomplete `case` does not compile. Take the `in ParseError`
+branch out of [`errors.iyi`](samples/iyi/errors.iyi) and:
 
 ```console
 $ iyi build samples/iyi/errors.iyi
@@ -155,7 +156,8 @@ is what lets coherence be checked without a global pass
 ```
 
 A framework's promise is checked at your line: [`webapp.iyi`](samples/iyi/webapp.iyi), a port of [Kemal](https://kemalcr.com)'s
-router, refuses a handler a body cannot be made of, where Kemal serves an empty body forever:
+router, refuses a handler a body cannot be made of, where Kemal serves an empty body forever.
+Add `get "/bad" do |env| [1, 2] end` to it, over three lines, and:
 
 ```console
 $ iyi build samples/iyi/webapp.iyi
@@ -177,11 +179,11 @@ last release that takes `.cr` files, `--crystal` and shards.
 |---|---|---|
 | `require "foo"` pulls a file into the program | `import app/foo` names a module, and the module's path is its file's path | R-1: a module is a unit, so it has a name rather than a location in a concatenation |
 | a `require`d file's names are simply *there* | `import app/foo::{bar}` brings them in, written by the consumer | R-2b: a library cannot take a name in your file |
-| reopen any class, anywhere, including `String` | you may not reopen | R-3: what a type is, is settled where it is written |
-| `include`/`extend` a module into a class | `trait` and `impl Trait for Type`, in the trait's module or the type's | R-3's orphan rule, which is what makes coherence checkable without reading the program |
+| reopen any class, anywhere, and replace its methods | another module's class cannot be reopened, and no method of the library's replaced; `class ::String` may add one | R-3: what another module's type is, is settled where it is written |
+| `include`/`extend` a module into a class | for a contract, `trait` and `impl Trait for Type`, in the trait's module or the type's; a trait is never `include`d | R-3's orphan rule, which is what makes coherence checkable without reading the program |
 | everything is public unless `private` | everything is the module's own unless `pub`, and `pub` writes its types | R-2 |
 | shards, `shard.yml` | packages: `iyi get`, `iyi.mod`, `iyi.sum` | a dependency is a module path and a git tag (SPEC.md III.7) |
-| `sort!`, `not_nil!` | `a = a.sort`, `maybe.as(String)`: `!` propagates an error, so a `.iyi` file cannot call these; Crystal's standard library has **50 such names** | |
+| `sort!`, `not_nil!` | `a = a.sorted`, `maybe.as(String)`: `!` propagates an error, so a `.iyi` file cannot call these; Crystal's standard library has **50 such names** | |
 | macros, `Nil`, union types, blocks, local inference | kept | |
 
 ## What is young, and what is not here

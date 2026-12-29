@@ -769,6 +769,7 @@ puts "\n== the server, from a raw socket"
 listener = IyiSocket.listen("127.0.0.1", 0)
 assert_str "127.0.0.1", listener.local_address, "raw socket listener binds to loopback"
 sport = listener.local_port
+
 # How long the server below takes to echo a body of so many bytes, and to
 # measure one of so many chunks of 64 KB: the least of three.
 def upload_ns(port : Int32, size : Int32) : Int64

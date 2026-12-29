@@ -28,8 +28,8 @@ unsafe, std, from-ruby-crystal, tools.
   `App::Users.find`.
 - Only `pub` items are visible to other modules, and `pub` methods write their
   parameter and return types.
-- No reopening classes and no `include`: use `trait` and `impl Trait for Type`
-  in the trait's or the type's module.
+- No reopening another module's class and no `include` of a trait: use `trait`
+  and `impl Trait for Type` in the trait's or the type's module.
 - No `raise`/`rescue`: return `T | MyError` (a type with `impl Error`), then
   `expr!`, `.or(default)`, `.or_panic` or an exhaustive `case ... in`.
 - No method names end in `!`. Use `sorted` and `sort_in_place`, not `sort!`.

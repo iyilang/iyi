@@ -84,7 +84,7 @@ exercised() { # exercised <binary> <log>
   [ "$(uname -s) $(uname -m)" = "Linux x86_64" ] && grep -Eq "$kept" "$2" || return 1
   echo "asked five times more, for a register can name the text by chance: $(grep -Em1 "$kept" "$2")"
   for turn in 1 2 3 4 5; do
-    timeout 60 "$1" > "$2.again" 2>&1 && { mv "$2.again" "$2"; continue; }
+    timeout 60 "$1" > "$2.again" 2>&1 && { cat "$2.again" >> "$2"; continue; }
     grep -Eq "$kept" "$2.again" && [ "$again" -eq 0 ] || { mv "$2.again" "$2"; return 1; }
     again=1
   done

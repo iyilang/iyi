@@ -1,0 +1,4 @@
+# A cast whose operand is a union none of whose types is the target is refused where the typing meets it, as hosted's cleanup
+# does: the lowering refuses an operand of one type by itself.
+count = Program.args.size > 0 ? "three" : 3
+puts count.as(Float64)

@@ -421,7 +421,7 @@ Path(sys.argv[2]).write_text(source, encoding="utf-8")
 
 path = Path(sys.argv[3])
 source = path.read_text(encoding="utf-8")
-anchor = "@[ThreadLocal]\n@@thread_depth = 0_i32"
+anchor = "@[ThreadLocal]\n@@thread_depth : ::Int32 = 0_i32"
 if source.count(anchor) != 1 or source.count("fiber.observe_depth") != 11:
     sys.exit("FAIL: fiber depth mutation no longer applies")
 source = source.replace(anchor, anchor + "\n@@mutant_fiber_depth = 0_i32", 1)

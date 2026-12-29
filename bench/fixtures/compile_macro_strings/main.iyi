@@ -27,4 +27,3 @@ end
 
 broken "\xffaB: c\x80"
 broken "\xffé aB"
-puts {{ "5000000000".to_i }}, typeof({{ "-5000000000".to_i }}), typeof({{ "50".to_i }})

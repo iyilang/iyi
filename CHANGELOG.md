@@ -117,6 +117,11 @@
   self-hosted compiler.** In `last = nil; list.map { |x| was = last; last = x; -> {
   was } }` the proc kept the type `was` has in the first turn: it answered nil in
   every turn, and the program could die where the types were text and number.
+- **`std/file` and `std/dir` refuse by name what `wasm32-unknown-unknown` cannot
+  do.** `File.rename`, `File.chmod`, `File.symlink`, `File.truncate` and
+  `Dir.mkdir` returned as if they had worked, `Dir.cd` too, `File.file?` and
+  `Dir.exists?` answered false and `Dir.glob` an empty array. They panic now, as
+  `File.write` does.
 - **A block may hand on what its last turn left in a variable, in the self-hosted
   compiler.** `last = nil; list.map { |item| was = last; last = item; {was, item} }`
   was refused: "expected block to return Tuple(Nil, Int32)".

@@ -966,6 +966,8 @@ pub class ProbeCollect
   getter failed : Hash(String, Refusal) = Hash(String, Refusal).new
   # The refusals (by the object id of their origin) that are a probe's first.
   @told : Set(UInt64) = Set(UInt64).new
+  # How many refusals there were when the probe being typed started.
+  getter refusal_mark : Int32 = 0
   # What the instances typed in this probe failed with, in order.
   @probe_failures : Array(Refusal) = [] of Refusal
   # Where the missing names the probes were told are written. The def one of them types (its return type) is left without a type, and
@@ -979,9 +981,10 @@ pub class ProbeCollect
   @pending_marks : Array(Int32) = [] of Int32
   @pending_refusals : Array(Refusal) = [] of Refusal
 
-  def begin_probe(number : Int32) : Nil
+  def begin_probe(number : Int32, refusal_mark : Int32) : Nil
     @live = true
     @number = number
+    @refusal_mark = refusal_mark
     @first = nil
     @first_deferred = false
     @first_place = nil
@@ -1038,6 +1041,11 @@ pub class ProbeCollect
       return @told.includes?(refusal.origin.object_id)
     end
     false
+  end
+
+  # Whether a probe was told the refusal whose origin has the object id *origin*.
+  def told?(origin : UInt64) : Bool
+    @told.includes?(origin)
   end
 
   # Whether a probe that did not type said something put off.
@@ -1112,6 +1120,8 @@ pub class SpeculationLedger
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
   # The constants typed inside a recursion, by object id.
   getter unsettled_consts : Hash(UInt64, UnsettledConst) = Hash(UInt64, UnsettledConst).new
+  # The first refusal the typing of a value met that is typed once for all its readers (MainVisitor#lost_value?).
+  getter failed_values : Hash(UInt64, Refusal) = Hash(UInt64, Refusal).new
   # Which typing of a constant's value is made (each has a number of its own, 0 outside one) and how many recursive frames
   # stand around it.
   property const_typing : Int32 = 0
@@ -5373,7 +5383,9 @@ pub class MainVisitor < TypeNodeHost
 
   def prepare_allocation_initializers(real : Type, lenient : Bool = false) : Nil
     allocation_initializer_chain(real).each do |type|
-      next if @instance_var_initializer_lists[type.object_id]?
+      next if @instance_var_initializer_lists[type.object_id]? && !lost_value?(type.object_id)
+      refused_before = @speculation.met
+      @speculation.met = nil
       entries = [] of InstanceVarInitializer
       # Install even an empty list before typing: an initializer may allocate its
       # own type, and the lowerer must distinguish prepared-empty from missing.
@@ -5463,6 +5475,7 @@ pub class MainVisitor < TypeNodeHost
         end
         entries << InstanceVarInitializer.new(entry.owner, entry.name, value)
       end
+      close_value(type.object_id, refused_before)
     end
     nil
   end
@@ -6757,7 +6770,7 @@ pub class MainVisitor < TypeNodeHost
       elsif predefined_type = predefined_const_type(c)
         set_type(c.value, predefined_type)
         set_type(node, predefined_type)
-      elsif !unsettled_const?(c) && (c_type = type_of?(c.value))
+      elsif !unsettled_const?(c) && (c.typing || !lost_value?(c.object_id)) && (c_type = type_of?(c.value))
         LateInstances.take_const(c.object_id)
         set_type(node, c_type)
       elsif c.typing
@@ -6797,6 +6810,8 @@ pub class MainVisitor < TypeNodeHost
         @speculation.const_typing = @speculation.const_typings
         @speculation.const_frames = @speculation.recursive_frames.size
         @speculation.met_outputs = [] of BlockOutput
+        refused_before = @speculation.met
+        @speculation.met = nil
         c.value.accept(inner)
         changed = @speculation.met_outputs.find { |output| !output.same? }
         @speculation.const_typing = outer_typing
@@ -6811,6 +6826,7 @@ pub class MainVisitor < TypeNodeHost
         @speculation.unsure = was_unsure
         inner.check_const_type(c)
         c.typing = false
+        close_value(c.object_id, refused_before)
         LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
         # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
         unless c.initializer_typed
@@ -6871,6 +6887,30 @@ pub class MainVisitor < TypeNodeHost
     end
     @speculation.unsettled_consts.delete(c.object_id)
     true
+  end
+
+  # Whether a value typed once for all its readers, a constant's or those of the variables of the class with the object id *id*, has
+  # to be typed again: what it was refused for went with a pass thrown away. Where that stands, a reader is no better typed.
+  private def lost_value?(id : UInt64) : Bool
+    return false if @speculation.failed_values.empty?
+    said = @speculation.failed_values[id]?
+    return false if said.nil?
+    if standing?(said)
+      @speculation.taint = @speculation.taint + 1
+      @speculation.met = said if @speculation.met.nil?
+      return false
+    end
+    @speculation.failed_values.delete(id)
+    true
+  end
+
+  # The value of *id* is typed: what it met since *outer* was set aside is what it is refused for.
+  private def close_value(id : UInt64, outer : Refusal?) : Nil
+    if met = @speculation.met
+      @speculation.failed_values[id] = met
+    end
+    @speculation.met = outer if outer
+    nil
   end
 
   # The type of a constant whose value is being typed, told from what is written: a body the value reaches reads it
@@ -7503,7 +7543,7 @@ pub class MainVisitor < TypeNodeHost
       begin_late_root(false)
       @speculation.unsure = false
       if live = collect
-        live.begin_probe(i)
+        live.begin_probe(i, @refusals.size)
         @total = true
         @program.probing = true
       end
@@ -8715,6 +8755,21 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Whether *said* was told by an instance that called the one it is of: in the probe being typed or as what an earlier one says.
+  private def standing?(said : Refusal) : Bool
+    origin = said.origin.object_id
+    from = 0
+    if (collect = @probe_collect) && collect.live
+      return true if collect.told?(origin)
+      from = collect.refusal_mark
+    end
+    while from < @refusals.size
+      return true if @refusals[from].origin.object_id == origin
+      from += 1
+    end
+    false
+  end
+
   # Throws away what a pass over a recursion typed, but the instances that read no type of it: a recursion they hold has
   # settled, and typing it again in every pass of the one around it would double the work at every level.
   def discard_recursive_pass(cache_mark : Int32, instance_mark : Int32) : Nil
@@ -8813,12 +8868,12 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # A call takes the failed *instance*. In the pass that typed it nothing more is told; after a pass thrown away, *node*'s
-  # call is told what typing it again would.
-  def tell_failure(key : String, instance : DefInstance, node : ASTNode) : Nil
+  # A call takes the failed *instance*. In the pass that typed it nothing more is told; where what it refused is *lost*, with a
+  # pass thrown away, *node*'s call is told what typing it again would.
+  def tell_failure(key : String, instance : DefInstance, node : ASTNode, lost : Bool) : Nil
     said = instance.failed.as(Refusal)
-    if instance.untold
-      instance.untold = false
+    instance.untold = false
+    if lost
       again = Refusal.new(said.reason, said.file, said.line, said.column, said.def_name, node)
       again.source = said.origin
       again.call_frame = calls_from(said, instance, node)
@@ -12076,11 +12131,6 @@ pub class MainVisitor < TypeNodeHost
       place = slot < 0 ? @def_instances.place_of(k) : slot
       return nil if place < 0
       if latest = @def_instances.at(place)
-        if latest.untold && !told && latest.clock >= 0 && latest.clock != @program.type_clock
-          # A generic instance made since may have what the call found missing.
-          @def_instances.delete(k)
-          return nil
-        end
         LateInstances.take_noted if latest.late_noted
         instance : DefInstance = latest
         answer : Type? = nil
@@ -12121,6 +12171,15 @@ pub class MainVisitor < TypeNodeHost
           return nil if @speculation.fresh || @settle_depth == 0
           @speculation.stale_hits = @speculation.stale_hits + 1
         end
+        lost = false
+        if !active && !told && (said = instance.failed) && !standing?(said)
+          if instance.alone.nil? || instance.late_noted || (instance.clock >= 0 && instance.clock != @program.type_clock)
+            # Typed anew: with a block it is this call's own, and a generic instance made since may have what it found missing.
+            @def_instances.delete(k)
+            return nil
+          end
+          lost = true
+        end
         unless active
           @speculation.lean = instance.lean if instance.lean < @speculation.lean
           @speculation.grows = true if instance.clock >= 0
@@ -12130,7 +12189,7 @@ pub class MainVisitor < TypeNodeHost
           if told
             @speculation.met = said if @speculation.met.nil?
           else
-            tell_failure(k, instance, node)
+            tell_failure(k, instance, node, lost)
           end
         elsif !@speculation.dirty_keys.empty? && @speculation.dirty_keys[k]?
           @speculation.taint = @speculation.taint + 1

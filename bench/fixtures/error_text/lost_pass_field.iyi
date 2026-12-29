@@ -1,0 +1,29 @@
+# The values a generic class gives its variables are typed once for each of its instances.
+def half(& : -> Float64) : Float64
+  given = yield
+  given / 2
+end
+
+class Cell(T)
+  @half : Float64 = half { 3 }
+
+  def initialize(@item : T)
+  end
+
+  def half : Float64
+    @half
+  end
+end
+
+def outer(n : Int32, x)
+  puts Cell.new(n).half
+end
+
+def go(n : Int32) : Nil
+  x : Int32 | String = 1
+  y = x
+  x = "s"
+  outer(n, y)
+end
+
+go(1)

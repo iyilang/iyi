@@ -67,6 +67,12 @@
 - **A field that starts as `:low` and may be a `Symbol` holds the symbol, in the
   self-hosted compiler.** `property x : Level | Symbol = :low` held the enum's
   member, and a class variable of that type printed the name of another symbol.
+- **A method that is wrong is refused wherever it is called, in the self-hosted
+  compiler.** With `x : Int32? = nil; y = x; x = 1; outer(n, y)`, what a method
+  that `outer` calls was wrong about was lost: `iyi check` said nothing, and
+  `iyi build` ended in "a fault of its own" or built the program. A block that
+  gave a method the wrong type ran: `names.any? { |name| nil }`. So did a wrong
+  constant, and a wrong first value in a generic class.
 - **A constant that only a method nobody calls names is left out when its module
   comes from an artifact, in the self-hosted compiler.** With `--use-iyimod`,
   `LOG = open_log("app.log")` opened the file as the program started; from source

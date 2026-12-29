@@ -271,6 +271,18 @@ pub class Compiler
   # total-mode run, which finds them. The first refusal stands when no instance is new, every such call saw them all or
   # hosted's lookup would miss one. A keep-going run (the probe's refusal table) compiles once.
   def compile(root_filename : String) : CompileResult
+    # A program a macro runs is built with `IYI_RUN_REQUIRES` naming a file (macros/runner.iyi): what the build reads and
+    # looks for is written there, under the rules of a build's record, for a later compile to know whether the program is
+    # still the one.
+    requires = Program.env(MacroRunner::RUN_REQUIRES)
+    outer = BuildInputs.current
+    recorder : BuildInputs? = nil
+    if requires
+      made = BuildInputs.new(requires, File.dirname(requires), [root_filename])
+      made.every_variable = true
+      recorder = made
+      BuildInputs.current = made
+    end
     kept = Parser.keeps_docs?
     Parser.keeps_docs = kept || @config.describes_modules
     defer Parser.keeps_docs = kept
@@ -357,7 +369,10 @@ pub class Compiler
       # What the probes found is raised before the program's own code is typed.
       @refusal = "bodies: " + Compiler.probe_errors_text(@probe_errors)
     end
-    record_requires(result) if @refusal.nil?
+    if recorder
+      BuildInputs.current = outer
+      File.write(requires.as(String), recorder.seen) if @refusal.nil?
+    end
     result
   end
 
@@ -371,59 +386,6 @@ pub class Compiler
     return errors[0] if errors.size == 1
     rest = errors[1, errors.size - 1].map { |message| "\nError: #{message}" }.join
     "#{errors[0]}#{rest}\n#{errors.size} errors, one per definition that does not type"
-  end
-
-  # The files a build loaded, for the program that started this one to keep what it built (macros/runner.iyi,
-  # `IYI_RUN_REQUIRES`): `file SIZE MTIME PATH` for each, and `dir DIGEST PATH` for the directory of each (the source
-  # files in it), so a file added beside them is noticed.
-  def record_requires(result : CompileResult) : Nil
-    named = Program.env(MacroRunner::RUN_REQUIRES)
-    return nil if named.nil?
-    text = ""
-    seen = Hash(String, Bool).new
-    current = hosted_current_dir
-    entries = @loader.iyi_path.entries.map { |entry| File.expand_path(entry, current) }
-    result.resolved_modules.each do |loaded|
-      path = File.expand_path(loaded.filename)
-      text = text + Compiler.absent_lines(path, entries)
-      if info = File.info?(path)
-        text = text + "file #{info.size} #{info.modification_time} #{path}\n"
-        directory = File.dirname(path)
-        unless seen.has_key?(directory)
-          seen[directory] = true
-          text = text + "dir #{MacroRunner.directory_digest(directory)} #{directory}\n"
-        end
-      end
-    end
-    File.write(named.as(String), text)
-    nil
-  end
-
-  # `absent PATH` for each file the search of the path looked at, before the one that holds *path*, for the module it is:
-  # a file added there later changes which file a build loads, and the program built from the old one is stale.
-  def self.absent_lines(path : String, entries : Array(String)) : String
-    text = ""
-    holder = -1
-    i = 0
-    while i < entries.size && holder < 0
-      holder = i if path.starts_with?(entries[i] + "/")
-      # A Windows host writes `\` after the entry (File.expand_path), however the entry was spelled.
-      {% if flag?(:win32) %}
-        holder = i if path.starts_with?(entries[i] + "\\")
-      {% end %}
-      i = i + 1
-    end
-    return text if holder <= 0
-    relative = path[entries[holder].bytesize + 1, path.bytesize - entries[holder].bytesize - 1]
-    stem = relative
-    stem = relative[0, relative.bytesize - 4] if relative.ends_with?(".iyi")
-    stem = relative[0, relative.bytesize - 3] if relative.ends_with?(".cr")
-    j = 0
-    while j < holder
-      text = text + "absent #{entries[j]}/#{stem}.iyi\nabsent #{entries[j]}/#{stem}.cr\n"
-      j = j + 1
-    end
-    text
   end
 
   # What a macro of this compile may reach: the package its file methods and `env` are judged by is the program's own

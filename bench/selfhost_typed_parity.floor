@@ -441,7 +441,6 @@ src/compiler/semantic/macro_bindings.iyi 52
 # t13 batch: regex measured 924 on its own base (c5b293393, 919); master 918 and metaclass (919 -> 918) each hold one node less: 918 + 5 - 1 = 922, then allocate (919 -> 921) + 2 and the batch's own c340b5694 dead-yield code (replaced by allocate's at the merge) - 1: 923, measured
 # 1741 -> 1732: what a block typed twice kept is taken back (c44c84f59b): the file went from 1748 to 1739 nodes, and 7 differ as before
 src/compiler/semantic/main_visitor.iyi 2026
-src/compiler/semantic/main_visitor.iyi@windows 1941
 src/compiler/semantic/match.iyi 141
 src/compiler/semantic/math_interpreter.iyi 79
 src/compiler/semantic/method_lookup.iyi 51
@@ -467,7 +466,6 @@ src/compiler/semantic/std_hints.iyi 51
 src/compiler/semantic/thread_locals.iyi 34
 # t17 batch: 1244 of 1296 nodes with the lowering's impossible-cast table; dropping SemanticProgram#impossible_casts (one node, matched) = 1243 of 1295, measured
 src/compiler/semantic/top_level.iyi 1945
-src/compiler/semantic/top_level.iyi@windows 1916
 # file shrank: the file holds 32 nodes and every one matches; this row was 33 while the file held more
 src/compiler/semantic/type_node_host.iyi 33
 # file shrank: the file holds 48 nodes and every one matches; this row was 49 while the file held more

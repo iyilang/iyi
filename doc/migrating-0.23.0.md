@@ -421,6 +421,37 @@ work(1)
 ```
 
 Give it a value before the `defer`: `r = nil`. Then it is 7.
+**A struct's own `==` that takes `self`, below an abstract struct,** is not
+asked any more once a value of the parent's type was compared with a struct of
+another class: `Struct#==` answers, field by field. 0.22.0 has the same fault.
+
+```iyi
+abstract struct Shape
+  getter size : Int32
+
+  def initialize(@size : Int32)
+  end
+end
+
+struct Square < Shape
+end
+
+struct Ring < Shape
+  def ==(other : self) : Bool
+    (size - other.size).abs < 2
+  end
+end
+
+def pick(size : Int32) : Shape
+  size > 9 ? Square.new(size) : Ring.new(size)
+end
+
+puts pick(1) == Square.new(10)
+puts Ring.new(1) == Ring.new(2)
+```
+
+It prints `false` twice, and `true` for the second line alone. Write the parent
+for `self`: with `def ==(other : Shape)` the second line is `true` in both.
 
 **A block whose type is written wider than what it is given** has the written
 type inside, so an overload for the narrower one is not chosen.
@@ -518,6 +549,90 @@ Ask for `@type` in a method of its own, which calls no `super`, and call that:
 `super + " for " + kind`.
 `--emit-iyimod` refuses this second form in a module of yours, and names the
 class below.
+
+**A method with overloads that asks a macro for `@type`, written again in a class
+between,** can be passed over where a local in the argument is declared with one
+value and given another type below: the class at the top answers.
+
+<!-- old: a dog's number | new: a number for Puppy -->
+```iyi
+class Animal
+  def say(n : Int32) : String
+    "a number for " + {{ @type.name.stringify }}
+  end
+
+  def say(n : Nil) : String
+    "nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : Int32) : String
+    "a dog's number"
+  end
+end
+
+class Puppy < Dog
+end
+
+def pick(small : Bool) : Animal
+  small ? Puppy.new : Animal.new
+end
+
+def speak(small : Bool) : Nil
+  animal = pick(small)
+  x : Int32 | Nil = nil
+  x = 4 if small
+  puts animal.say(x)
+end
+
+speak(true)
+```
+
+Ask for the type first and call in each branch, and `Dog`'s answers in both
+releases:
+
+<!-- old: a dog's number | new: a dog's number -->
+```iyi
+class Animal
+  def say(n : Int32) : String
+    "a number for " + {{ @type.name.stringify }}
+  end
+
+  def say(n : Nil) : String
+    "nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : Int32) : String
+    "a dog's number"
+  end
+end
+
+class Puppy < Dog
+end
+
+def pick(small : Bool) : Animal
+  small ? Puppy.new : Animal.new
+end
+
+def speak(small : Bool) : Nil
+  animal = pick(small)
+  x : Int32 | Nil = nil
+  x = 4 if small
+  case x
+  when Int32 then puts animal.say(x)
+  else            puts animal.say(x)
+  end
+end
+
+speak(true)
+```
+
+For the same reason `typeof` of a field, read through the parent of a generic
+class, can name a type that no object has when the class was made with such a
+local.
 
 **An alias that names a class declared again further down.** With a `Key`
 outside a module and another `Key` in it below an alias that is used in

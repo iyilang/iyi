@@ -1,0 +1,24 @@
+module app/told
+
+pub abstract struct Top
+  @a : Int32 = 1
+
+  abstract def fields : Int32
+end
+
+pub abstract struct Mid < Top
+  @b : Int32 = 2
+
+  def fields : Int32
+    {{ @type.instance_vars.size }}
+  end
+end
+
+pub struct Low < Mid
+  @c : Int32 = 3
+end
+
+# Top tells `fields` and no macro of it asks: the call runs what Mid has, of Mid.
+pub def show(all : Array(Top)) : Nil
+  all.each { |one| puts one.fields }
+end

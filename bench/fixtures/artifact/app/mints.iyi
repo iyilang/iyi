@@ -1,0 +1,6 @@
+module app/mints
+
+import app/mint::{Penny, Worn, struck, told}
+
+told
+puts Worn.new(5) == struck(6), Penny.new(12) == struck(32), Worn.new(5) == Worn.new(7)

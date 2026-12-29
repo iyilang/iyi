@@ -61,6 +61,7 @@ for phrase in \
   "testing literal parsing... ok (literals verified)" \
   "testing variable and path parsing... ok (variables and paths verified)" \
   "testing operator precedence and associativity... ok (precedence and associativity verified)" \
+  "ok (2129 trees read as they were printed)" \
   "testing call and block parsing... ok (calls and blocks verified)" \
   "testing control expressions (if, unless, while, until, case, modifiers)... ok (control expressions verified)" \
   "testing declaration parsing... ok (declarations verified)" \
@@ -2016,6 +2017,13 @@ prove_mutation "a short block's indexed store is read as an index with one more 
 prove_mutation "a short block's bang is no negation" "$PARSER" \
   '      return parse_atomic_method_suffix(parse_negation_suffix(obj).at(location), location)' \
   $'      parse_negation_suffix(obj)\n      return parse_atomic_method_suffix(obj, location)' -- short_block_syntax_matches || status=1
+
+prove_mutation "a comparison is printed without the parentheses it needs" "$REPO/src/compiler/syntax/ast.iyi" \
+  '      call.name != "[]" && call.name != "[]?"' \
+  '      !["[]", "[]?", "<", "<=", ">", ">="].includes?(call.name)' -- check_parser_exercise || status=1
+prove_mutation "a negation before a dot is printed without parentheses" "$REPO/src/compiler/syntax/ast.iyi" \
+  '  node.is_a?(Not) || need_parens?(node)' \
+  '  need_parens?(node)' -- check_parser_exercise || status=1
 
 named_forward_syntax_matches || status=1
 prove_mutation "parenthesized named arguments cannot precede a forwarded block" "$PARSER" \

@@ -58,7 +58,7 @@ pub class Wire < Ring
   end
 end
 
-# The defs a `previous_def` calls, one in what macro code writes.
+# The defs a `previous_def` calls, one in what a macro writes and one in macro code of its own.
 pub class Card
   def kept(size : Int32) : String
     "a size"
@@ -74,6 +74,17 @@ pub class Card
 
   def kept(size : Int32) : String
     "<" + previous_def + ">"
+  end
+
+  def worn : String
+    "worn"
+  end
+
+  # The parser sees no call of the def above in this one.
+  def worn : String
+    {% if @type.name.size > 0 %}
+      previous_def + " twice"
+    {% end %}
   end
 
   macro layer(name)
@@ -108,6 +119,40 @@ pub def walk(by : B) : Nil forall B
   [Path.new, Fair.new].each { |path| puts path.walked(3) { |step| step.to_s } }
 end
 
+# An `until` on a comparison.
+pub def reached(goal : Int32) : Int32
+  steps = 0
+  until steps * steps >= goal
+    steps += 1
+  end
+  steps
+end
+
+# Reference tells `hash` above Kin, and no value is a Reference.
+pub abstract class Kin
+  def hash : UInt64
+    {{ @type.name.size }}.to_u64
+  end
+end
+
+pub class Aunt < Kin
+end
+
+pub class Nephew < Kin
+end
+
+pub def hashed : UInt64
+  [Aunt.new, Nephew.new].sum(&.hash)
+end
+
+pub def rung(word : String) : String
+  puts word
+  word
+end
+
+# Named by a def of the program that nobody calls: it is not made.
+pub BELL = rung("the bell")
+
 pub def shown(shape : Shape) : String
   puts typeof(shape)
   shape.to_s
@@ -115,4 +160,34 @@ end
 
 pub def tell(cube : Square) : Nil
   puts cube.told, Square.new(4).told
+end
+
+# The class meets a trait's requirement with a def that asks, and a class below writes its own: no call tells a copy from the def.
+pub trait Named
+  abstract def title : String
+end
+
+pub abstract class Leaf
+  def title : String
+    {{ @type.name.stringify }}
+  end
+end
+
+impl Named for Leaf
+end
+
+pub class Oak < Leaf
+end
+
+pub class Pair < Leaf
+  def title : String
+    "a pair"
+  end
+end
+
+pub class Twin < Pair
+end
+
+pub def titles(all : Array(Leaf)) : String
+  all.map(&.title).join(", ")
 end

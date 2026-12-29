@@ -101,6 +101,8 @@ reason, jobs = dispatched("darwin-heap22", "a-mac")
 check("and only the jobs it names when it names some", jobs == {"darwin-heap22"}, f"{reason}: {sorted(jobs)}")
 reason, jobs = dispatched(label='x"]')
 check("a darwin_label that is no label is refused", reason.startswith("exit 1") and not jobs, reason)
+reason, jobs = dispatched(label="macos-15")
+check("a darwin_label of GitHub's own runners is refused", reason.startswith("exit 1") and not jobs, reason)
 for hosted in ("macos-15", "macOS-latest"):
     reason, jobs = dispatched("darwin-heap22", hosted)
     check(f"a darwin_label that names GitHub's machines is refused ({hosted})", reason.startswith("exit 1") and not jobs, reason)

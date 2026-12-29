@@ -1,0 +1,17 @@
+# `go` is typed in passes, for `x` is written after it is read: the first calls `outer` with an Int32, the last with both types.
+def outer(n : Int32, x)
+  answer(n)
+end
+
+def go(n : Int32) : Int32
+  x : Int32 | String = 1
+  y = x
+  x = "s"
+  outer(n, y)
+end
+
+def answer(n : Int32) : Int32
+  "seven"
+end
+
+puts go(1)

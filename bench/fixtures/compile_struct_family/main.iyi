@@ -1,0 +1,30 @@
+# Values of an abstract struct compared again and again: Struct's `==` reads `@type`, so each struct below is given a copy of it,
+# whose `self` is the family in the call that makes it and the struct itself in the next.
+abstract struct Shape
+  getter size : Int32
+
+  def initialize(@size : Int32)
+  end
+
+  def like(other : self) : String
+    "#{{{ @type.name.stringify }}} #{size} #{typeof(other)} #{other.size}"
+  end
+end
+
+struct Square < Shape
+end
+
+struct Ring < Shape
+  def ==(other : Ring) : Bool
+    (size - other.size).abs < 2
+  end
+end
+
+def pick(kind : Int32, size : Int32) : Shape
+  kind == 0 ? Square.new(size) : Ring.new(size)
+end
+
+puts pick(0, 1) == pick(1, 2), pick(1, 1) == pick(1, 2), pick(0, 3) == pick(0, 3)
+puts pick(1, 4) == Ring.new(5), Square.new(5) == pick(0, 5), Square.new(5) == pick(0, 6)
+puts [pick(0, 1), pick(1, 2)] == [pick(0, 1), pick(1, 3)], [pick(1, 7)].includes?(Ring.new(8))
+puts pick(0, 1).like(pick(1, 2)), pick(1, 1).like(pick(1, 2)), Ring.new(1).like(Ring.new(2))

@@ -1,0 +1,22 @@
+# `down` calls itself, so it is typed in passes. `wrong` is refused once: there, and not again as a method of its own.
+def outer(n : Int32)
+  wrong(n)
+end
+
+def go(n : Int32) : Int32
+  down(n)
+  1
+end
+
+def down(n : Int32)
+  outer(n)
+  return "s" if n == 0
+  down(n - 1)
+  1
+end
+
+def wrong(n : Int32) : Int32
+  "seven"
+end
+
+puts go(1)

@@ -1,0 +1,5 @@
+module app/coins
+
+import app/coin::{Penny, Token, struck}
+
+puts Penny.new(1) == struck(2), struck(1) == Token.new(11), Penny.new(1) == Penny.new(2)

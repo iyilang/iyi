@@ -557,16 +557,32 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `ancestors`, `instance_vars` and `class?` in a `def self.` were the class
   object's own: `Reference.class` for `Reference`, and 0 variables.
 
+- **A macro keeps the bytes of a string that are no UTF-8, in the self-hosted
+  compiler.** `{{ "\xffa".upcase }}` wrote U+FFFD for the first byte, and
+  `downcase`, `capitalize`, `titleize`, `split`, `identify`, `tr` of one letter
+  and `[1..3]` did too. `{{ "5000000000".to_i }}` was refused: it is an `Int64`.
+
 - **A generic class that keeps its block may be made with its argument written
   and without, in the self-hosted compiler.** `Lazy.new { 1 }` beside
   `Lazy(Int32).new { 2 }`, `def initialize(&@made : -> T)`, was refused: "a fault
   of its own ... incompatible arity".
+
+- **A call that reaches a method that keeps its block and one that yields to it
+  gives both the block's value, in the self-hosted compiler.** With `def
+  visit(&seen : Int32 -> R)` in a class, `def visit(& : Int32 -> R)` in a class
+  below it and one call on either, the yield read what the other method's
+  parameter says: the program died, or printed nil or a number out of memory. A
+  `next` in such a block was refused: "a fault of its own".
 
 - **A block a method keeps gives any class of its value's hierarchy, in the
   self-hosted compiler.** With `def hold(&b : -> U) : Proc(U) forall U`, a proc
   from `hold { last }` could answer with the base class's method where `last`
   held a subclass's object, and `hold { x }`, `x` a class with subclasses or nil,
   was refused with "must return Proc((Square+ | Nil))".
+
+- **Values of an abstract struct may be compared more than once in a program, in
+  the self-hosted compiler.** With `abstract struct Shape` and two structs below
+  it, the second `shape == other` was refused: "a fault of its own ... downcast".
 
 - **A method that calls `super`, called with an argument of two types, runs a
   method above it once, in the self-hosted compiler.** Where that method asks a
@@ -581,8 +597,54 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 - **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
   `super`, where a class below runs it too, in the self-hosted compiler.** An
   artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
-  Nor can it where a class above writes one of the method's overloads again and
-  a class below is given both: `--use-iyimod` ran the farther one.
+  Nor can it where a class above writes one of the method's overloads again, or
+  one that takes some of the same arguments, and a class below is given the
+  farther one: `--use-iyimod` ran that one. Nor where the method takes a `self`:
+  that is the class above, and `--use-iyimod` read it as the class below. Nor
+  std's `==`, which a comparison through the class above gives a struct with
+  its own `==`: write `def ==(other : Coin)`, the class above, in both. Nor
+  where the class above only names the method (`abstract def fields`): a call
+  through it runs what the class between has, for that class.
+
+- **More programs build with `--use-iyimod`, in the self-hosted compiler.** A
+  lib whose functions a `{% if %}` writes, a field named by a word of the
+  language (`def initialize(@using : String)`), and a call of `std/digest` or
+  `std/password` in a `Mutex`'s block were refused when their modules were read
+  back.
+
+- **A symbol that stands for a member of an enum has the enum for its type, in
+  the self-hosted compiler.** With `def draw(level : Level? = :low)`, `level` was
+  a `Level | Nil` where 0.22.0 has a `Level`, so `Box.new(level)` was another
+  class; a method that ends in `@level = :low` and says it gives a `Level?` was
+  refused ("the IR verifier refused the module").
+
+- **A module may write `:low` for a member when it is read from its artifact, in
+  the self-hosted compiler.** With `--use-iyimod` a default `level : Level? =
+  :low`, or `@level = :low` in a method, was refused: "a fault of its own".
+  So was `levels << :low`.
+
+- **A field that starts as `:low` and may be a `Symbol` holds the symbol, in the
+  self-hosted compiler.** `property x : Level | Symbol = :low` held the enum's
+  member, and a class variable of that type printed the name of another symbol.
+
+- **A method that is wrong is refused wherever it is called, in the self-hosted
+  compiler.** With `x : Int32? = nil; y = x; x = 1; outer(n, y)`, what a method
+  that `outer` calls was wrong about was lost: `iyi check` said nothing, and
+  `iyi build` ended in "a fault of its own" or built the program. A block that
+  gave a method the wrong type ran: `names.any? { |name| nil }`. So did a wrong
+  constant, and a wrong first value in a generic class. A `case .. in` that
+  misses a member was lost too, called behind such a local: the program died,
+  without a word, when the member came.
+
+- **A constant that only a method nobody calls names is left out when its module
+  comes from an artifact, in the self-hosted compiler.** With `--use-iyimod`,
+  `LOG = open_log("app.log")` opened the file as the program started; from source
+  it did not.
+
+- **An operator keeps its operands in a method read from its module's artifact,
+  in the self-hosted compiler.** With `--use-iyimod`, `box.on?.!.to_s` was read as
+  `!(box.on?.to_s)` and printed "false" for "true"; `until n >= 3`, `tally += n <
+  3` and `n.<(3).to_s` were refused: "undefined method '>=' for Bool".
 
 - **A method that takes a block and never yields to it itself keeps its block in
   a module's artifact, in the self-hosted compiler.** Where such a method called

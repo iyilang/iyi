@@ -905,6 +905,82 @@ module BenchSelfhostParserExercise
     puts " fixtures)"
   end
 
+  BINARY_OPERATORS = ["||", "&&", "..", "...", "<", "<=", ">", ">=", "<=>", "==", "!=", "=~", "!~", "===", "|", "^", "&", "<<", ">>",
+                      "+", "-", "&+", "&-", "*", "/", "//", "%", "&*", "**", "&**"]
+
+  def self.binary(name : String, left : ASTNode, right : ASTNode) : ASTNode
+    case name
+    when "||"  then Or.new(left, right)
+    when "&&"  then And.new(left, right)
+    when ".."  then RangeLiteral.new(left, right, false)
+    when "..." then RangeLiteral.new(left, right, true)
+    else            Call.new(left, name, [right] of ASTNode)
+    end
+  end
+
+  # The tree of *node* with each operator's operands in brackets, and no parentheses the source wrote.
+  def self.shape(node : ASTNode) : String
+    if node.is_a?(Expressions) && node.as(Expressions).expressions.size == 1
+      shape(node.as(Expressions).expressions[0])
+    elsif node.is_a?(Or)
+      "[#{shape(node.as(Or).left)} || #{shape(node.as(Or).right)}]"
+    elsif node.is_a?(And)
+      "[#{shape(node.as(And).left)} && #{shape(node.as(And).right)}]"
+    elsif node.is_a?(RangeLiteral)
+      "[#{shape(node.as(RangeLiteral).from)} #{node.as(RangeLiteral).exclusive ? "..." : ".."} #{shape(node.as(RangeLiteral).to)}]"
+    elsif node.is_a?(Not)
+      "[! #{shape(node.as(Not).exp)}]"
+    elsif node.is_a?(IsA)
+      "[#{shape(node.as(IsA).obj)} is_a #{node.as(IsA).const.to_s}]"
+    elsif node.is_a?(RespondsTo)
+      "[#{shape(node.as(RespondsTo).obj)} responds_to #{node.as(RespondsTo).name}]"
+    elsif node.is_a?(Cast)
+      "[#{shape(node.as(Cast).obj)} as #{node.as(Cast).to.to_s}]"
+    elsif node.is_a?(Call) && (obj = node.as(Call).obj)
+      "[#{shape(obj)} #{node.as(Call).name} #{node.as(Call).args.map { |arg| shape(arg) }.join(", ")}]"
+    else
+      node.to_s
+    end
+  end
+
+  # A tree a macro or the normalizer made has no parentheses of its own (`tally += age < 3` is `tally = tally + (age < 3)`): it is
+  # printed with those it needs, or an artifact's body is read back as another.
+  def self.test_printed_operators
+    puts "testing operators printed and parsed again... "
+    trees = [] of ASTNode
+    BINARY_OPERATORS.each do |outer|
+      BINARY_OPERATORS.each do |inner|
+        trees << binary(outer, binary(inner, Var.new("a"), Var.new("b")), Var.new("c"))
+        trees << binary(outer, Var.new("a"), binary(inner, Var.new("b"), Var.new("c")))
+      end
+      trees << binary(outer, Not.new(Call.new(Var.new("a"), "on")), Var.new("c"))
+      trees << binary(outer, Var.new("a"), Not.new(binary(outer, Var.new("b"), Var.new("c"))))
+    end
+    bare = [Not.new(Call.new(Var.new("a"), "on")), Call.new(Var.new("a"), "-")] of ASTNode
+    BINARY_OPERATORS.each { |name| bare << binary(name, Var.new("a"), Var.new("b")) }
+    bare.each do |operand|
+      trees << Not.new(operand.clone)
+      trees << Call.new(operand.clone, "-")
+      trees << Call.new(operand.clone, "to_s")
+      trees << Call.new(operand.clone, "[]", [Var.new("c")] of ASTNode)
+      trees << Call.new(operand.clone, "[]=", [Var.new("c"), Var.new("d")] of ASTNode)
+      trees << Cast.new(operand.clone, Path.new(["Int32"]))
+      trees << IsA.new(operand.clone, Path.new(["Int32"]))
+      trees << RespondsTo.new(operand.clone, "to_s")
+    end
+    # What the source wrote in parentheses keeps them.
+    ["(a = b).is_a?(Int32)", "(a = b).nil?", "(a = b).responds_to?(:to_s)", "(a + b).is_a?(Int32)", "(a = b).as(Int32)", "(a = b).to_s",
+     "!(a = b).is_a?(Int32)", "(a = b) < c", "a < (b = c)", "(a < b).to_s", "(!a.on).to_s", "(a = b) && c", "((a = b)..c)"].each do |written|
+      trees << Parser.new("a = b = c = 1\n#{written}", "written").parse.as(Expressions).expressions[1]
+    end
+    trees.each do |tree|
+      text = tree.to_s
+      again = Parser.new("a = b = c = d = 1\n#{text}", "printed").parse.as(Expressions).expressions[1]
+      assert(shape(again) == shape(tree), "`#{text}` is read as #{shape(again)}, not #{shape(tree)}")
+    end
+    puts "ok (#{trees.size} trees read as they were printed)"
+  end
+
   def self.run_all
     puts "============================================================="
     puts "Running Selfhost Parser Verification Suite (pure iyi stage 0)"
@@ -912,6 +988,7 @@ module BenchSelfhostParserExercise
     test_literals
     test_variables_and_paths
     test_operators
+    test_printed_operators
     test_calls_and_blocks
     test_control
     test_declarations

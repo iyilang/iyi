@@ -1,0 +1,17 @@
+# A def with its types written is typed before any call of it, and what its `case` misses is told when a call reaches it: here
+# in the first pass over what follows `x`, which is thrown away.
+enum Level
+  Low
+  High
+end
+
+def word(level : Level) : String
+  case level
+  in .low? then "low"
+  end
+end
+
+x : Int32 | String = 1
+y = x
+x = "s"
+puts word(Level::Low), y

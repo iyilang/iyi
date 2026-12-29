@@ -1,0 +1,19 @@
+module app/tag
+
+pub abstract struct Tag
+  def same(other : self) : String
+    "same " + {{ @type.name.stringify }}
+  end
+end
+
+pub struct Red < Tag
+end
+
+pub struct Blue < Tag
+end
+
+# On a Tag `self` is a Tag; Blue's own copy would take a Blue alone.
+pub def compare(blue : Bool) : Nil
+  other = blue ? Blue.new : Red.new
+  [Red.new, Blue.new].each { |tag| puts tag.same(other) }
+end

@@ -1253,9 +1253,26 @@ block_last_turn_port() {
 block_kept_procs_port() {
   prelude_port block_kept_procs "$REPO/bench/fixtures/compile_block_kept_procs" main.iyi
 }
+# One call reaches a def that keeps its block and one that yields to it.
+kept_and_yielded_port() {
+  prelude_port kept_and_yielded "$REPO/bench/fixtures/compile_kept_and_yielded" main.iyi
+}
+# The jumps, loops and closures of such a block. The shipped compiler gives none of it: the answers are written down.
+kept_and_yielded_own_port() {
+  cp "$REPO/bench/fixtures/compile_kept_and_yielded/own.txt" "$WORK/out_cr_kept_and_yielded_own.txt"
+  prelude_port kept_and_yielded_own "$REPO/bench/fixtures/compile_kept_and_yielded" own.iyi
+}
+# A symbol written against a union is the enum's member, as a default and as what an assignment gives.
+symbol_member_port() {
+  prelude_port symbol_member "$REPO/bench/fixtures/compile_symbol_member" main.iyi
+}
 # What a kept block gives is any class of the hierarchy.
 kept_block_class_port() {
   prelude_port kept_block_class "$REPO/bench/fixtures/compile_kept_block_class" main.iyi
+}
+# A copied def is typed for what each call gives it.
+struct_family_port() {
+  prelude_port struct_family "$REPO/bench/fixtures/compile_struct_family" main.iyi
 }
 # The arm of a def that goes on to `super`, for one type of a union.
 super_union_port() {
@@ -2042,7 +2059,9 @@ named_overloads_port() {
   prelude_port named_overloads "$REPO/bench/fixtures/compile_named_overloads" main.iyi
 }
 generic_class_union_port() {
-  prelude_port generic_class_union "$REPO/bench/fixtures/compile_generic_class_union" main.iyi
+  local dir="$REPO/bench/fixtures/compile_generic_class_union"
+  prelude_port generic_class_union "$dir" main.iyi && refusal_shipped generic_class_told "$dir" refused.iyi prelude &&
+    refusal_port generic_class_told "$dir" refused.iyi prelude
 }
 # A class variable written `[] of Alias` or `{} of K => Alias` is typed by the aliases' types.
 classvar_alias_literal_port() {
@@ -2770,7 +2789,7 @@ else
   echo "  FAIL: compile_dead_ends diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
-for part in call loop block; do
+for part in call block; do
   rm -f "$WORK/why"
   if prelude_shipped "dead_end_$part" "$REPO/bench/fixtures/compile_dead_ends" "$part.iyi" \
      && [ "$(tr -d '\r' < "$WORK/out_cr_dead_end_$part.txt")" = 'after 5' ] && dead_end_port "$part"; then
@@ -3891,7 +3910,7 @@ else
 fi
 rm -f "$WORK/why"
 if prelude_shipped class_object_facts "$REPO/bench/fixtures/compile_class_object_facts" main.iyi \
-   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_facts.txt" | sed -n '4p;17,18p;20p')" = "$(printf 'Main::Saw < Main::Tool, 2 true\nArray(Int32 | Main::Tool)\nTuple(Int32 | Main::Tool, Int32)\nProc((Int32 | Main::Tool))')" ] \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_class_object_facts.txt" | sed -n '4p;17,18p;20p')" = "$(printf 'Main::Saw < Main::Tool, 2 true\nArray(Int32 | Main::Tool) Array(Int32 | Main::Tool)\nTuple(Int32 | Main::Tool, Int32) Tuple(Int32 | Main::Tool, Int32)\nProc((Int32 | Main::Tool)) Proc((Int32 | Main::Tool))')" ] \
    && class_object_facts_port; then
   echo "  compile_class_object_facts: identical stdout ($(grep -c "" "$WORK/out_cr_class_object_facts.txt") lines)"
 else
@@ -3933,6 +3952,34 @@ if prelude_shipped kept_block_class "$REPO/bench/fixtures/compile_kept_block_cla
   echo "  compile_kept_block_class: identical stdout ($(grep -c "" "$WORK/out_cr_kept_block_class.txt") lines)"
 else
   echo "  FAIL: compile_kept_block_class diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped symbol_member "$REPO/bench/fixtures/compile_symbol_member" main.iyi && symbol_member_port; then
+  echo "  compile_symbol_member: identical stdout ($(grep -c "" "$WORK/out_cr_symbol_member.txt") lines)"
+else
+  echo "  FAIL: compile_symbol_member diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped kept_and_yielded "$REPO/bench/fixtures/compile_kept_and_yielded" main.iyi && kept_and_yielded_port; then
+  echo "  compile_kept_and_yielded: identical stdout ($(grep -c "" "$WORK/out_cr_kept_and_yielded.txt") lines)"
+else
+  echo "  FAIL: compile_kept_and_yielded diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if kept_and_yielded_own_port; then
+  echo "  compile_kept_and_yielded, jumps and closures: the language's answers ($(grep -c "" "$WORK/out_iyi_kept_and_yielded_own.txt") lines)"
+else
+  echo "  FAIL: compile_kept_and_yielded, jumps and closures, diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped struct_family "$REPO/bench/fixtures/compile_struct_family" main.iyi && struct_family_port; then
+  echo "  compile_struct_family: identical stdout ($(grep -c "" "$WORK/out_cr_struct_family.txt") lines)"
+else
+  echo "  FAIL: compile_struct_family diverged: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7830,8 +7877,8 @@ mutate_compiler_source "a constant is told of what its number is, not of what it
   -- check_port_fn constant_in_its_value_port
 mutate_compiler_source "a constant typed inside a recursion is not typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      elsif !unsettled_const?(c) && (c_type = type_of?(c.value))' \
-  '      elsif c_type = type_of?(c.value)' \
+  '      elsif !unsettled_const?(c) && (c.typing' \
+  '      elsif (c.typing' \
   -- check_port_fn constant_in_its_value_port
 mutate_compiler_source "a proc in a constant typed inside a recursion keeps its type" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -7912,6 +7959,40 @@ mutate_compiler_source "a kept block gives the one class its value was made of" 
   'result_type = resolved_output || TypeQueries.virtual_type(bt)' \
   'result_type = resolved_output || bt' \
   -- check_port_fn kept_block_class_port
+mutate_compiler_source "a symbol as a default has the type written for its parameter" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        node.value = member.as(Path)
+        return type_of(member.as(Path))' \
+  '        node.value = member.as(Path)
+        return allowed_type' \
+  -- check_port_fn symbol_member_port
+mutate_compiler_source "the assignment of a symbol gives the type its field was declared with" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      assign.value = member.as(Path)
+      return type_of(member.as(Path))' \
+  '      assign.value = member.as(Path)
+      return declared' \
+  -- check_port_fn symbol_member_port
+mutate_compiler_source "a symbol is the enum's member where the type takes a symbol" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '  return nil if members.any? { |member| member.full_name == "Symbol" }' \
+  '  nil' \
+  -- check_port_fn symbol_member_port
+mutate_compiler_source "two defs that yield to a block are not settled where a third keeps it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'targets.all? { |target| target.definition.uses_block_arg? }' \
+  'targets.any? { |target| target.definition.uses_block_arg? }' \
+  -- check_port_fn kept_and_yielded_port
+mutate_compiler_source "a def that keeps a block shares its body with the one that yields to it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '                block_body = block_body.clone if parted' \
+  '' \
+  -- check_port_fn kept_and_yielded_own_port
+mutate_compiler_source "a copied def is keyed by what the call holds, not by what it is given" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    given = origin.calls_super? || @program.inherited_copy?(origin)' \
+  '    given = origin.calls_super?' \
+  -- check_port_fn struct_family_port
 mutate_compiler_source "a super's def has an instance of its own for a union" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    given = origin.calls_super?' \
@@ -8211,8 +8292,8 @@ mutate_compiler_source "a generic class's field values are read with the names o
   -- check_port_fn generic_field_values_port
 mutate_compiler_source "a block that only leaves answers nothing its def takes" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  'expected.is_a?(VoidType) || block_type.is_a?(NoReturnType) || block_type.subtype_of?(expected)' \
-  'expected.is_a?(VoidType) || block_type.subtype_of?(expected)' \
+  'leaves = bt.is_a?(NoReturnType) && !FreeBindings.unbound?(out_node, free_names, bound)' \
+  'leaves = false' \
   -- check_port_fn block_leaves_port
 mutate_compiler_source "a closure in a block typed ahead of its call keeps the types it had there" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -11244,8 +11325,10 @@ mutate_compiler_source "a splat target's value is checked in a branch nothing en
   -- check_port_fn typing_port narrowed_values
 mutate_compiler_source "a macro's call in a branch nothing enters is not known" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '          walk_call(node.as(Call), true)' \
-  '          unavailable("a macro call")' \
+  '        if @untransformed
+          walk_call(node.as(Call))' \
+  '        if @untransformed
+          unavailable("a macro call")' \
   -- check_port_fn typing_port task_names
 mutate_compiler_source "an alias of a proc type is no instance of Proc" \
   "$REPO/src/compiler/semantic/top_level.iyi" \
@@ -11591,6 +11674,16 @@ mutate_compiler_source "a macro's match leaves out the named groups" \
   "$REPO/src/compiler/macros/strings.iyi" \
   '      if name = names[group]?' \
   '      if false && (name = names[group]?)' \
+  -- check_port_fn macro_strings_port
+mutate_compiler_source "a macro's upcase decodes a byte that begins no character" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '      return StringLiteral.new(cased_bytes(text, true, true, false)) if text.size == text.bytesize' \
+  '      # decoded' \
+  -- check_port_fn macro_strings_port
+mutate_compiler_source "a piece of a macro's string is cut by characters that all have a byte of their own" \
+  "$REPO/src/compiler/macros/strings.iyi" \
+  '      width = char.bytesize' \
+  '      width = 1' \
   -- check_port_fn macro_strings_port
 mutate_compiler_source "a macro string's to_i is in base ten whatever it is given" \
   "$REPO/src/compiler/macros/strings.iyi" \

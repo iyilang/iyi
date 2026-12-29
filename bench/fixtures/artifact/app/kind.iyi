@@ -191,23 +191,3 @@ end
 pub def titles(all : Array(Leaf)) : String
   all.map(&.title).join(", ")
 end
-
-# No `==` of their own: std has two, one of them for any object, and a comparison with a nilable gives a struct both.
-abstract struct Weight
-  getter grams : Int32
-
-  def initialize(@grams : Int32)
-  end
-end
-
-struct Stone < Weight
-end
-
-struct Feather < Weight
-end
-
-pub def weighed(asked : T) : String forall T
-  held = Stone.new(7).as(Weight)
-  other = Program.args.empty? ? Stone.new(7) : nil
-  "#{held == other} #{held == 7} #{Stone.new(7) == Stone.new(7)} #{[held, nil].includes?(other)} #{held == Feather.new(7)} #{other == held}"
-end

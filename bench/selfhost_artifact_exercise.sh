@@ -249,9 +249,9 @@ if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a c
 # levels_alone TOOL: a symbol that stands for the member of an enum, which the module's own text never names.
 levels_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/levelled" -o "$WORK/first" app/levels.iyi) || return 1
-  "$WORK/first" 2>&1 | diff <(printf 'High\nLow\n') - || return 1
+  "$WORK/first" 2>&1 | diff <(printf 'High\nLow\n[Low]\n') - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/levelled" -o "$WORK/second" app/levels.iyi) || return 1
-  "$WORK/second" 2>&1 | diff <(printf 'High\nLow\n') -
+  "$WORK/second" 2>&1 | diff <(printf 'High\nLow\n[Low]\n') -
 }
 if levels_alone "$PORT"; then echo "  and a symbol is the member it stands for"; else fail "a build from an artifact whose symbols stand for members"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
@@ -598,6 +598,10 @@ prove "a copy hides a nearer class's def of the same parameters alone" "$SOURCE/
 prove "the member a symbol stands for has no type of its own" "$SOURCE/semantic/main_visitor.iyi" \
   '    set_type(member.as(Const).value, enum_type.as(EnumType))' \
   '    nil' \
+  -- levels_again
+prove "a symbol beside an operator is written in parentheses" "$SOURCE/syntax/ast.iyi" \
+  ' && !(sb.placing && @args[0].is_a?(SymbolLiteral))' \
+  '' \
   -- levels_again
 prove "a bare block parameter is left out of a def's header" "$SOURCE/artifact/iyimod.iyi" \
   'a_def.macro_yields ? "&" : ""' \

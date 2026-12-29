@@ -63,6 +63,10 @@
 - **A module may write `:low` for a member when it is read from its artifact, in
   the self-hosted compiler.** With `--use-iyimod` a default `level : Level? =
   :low`, or `@level = :low` in a method, was refused: "a fault of its own".
+  So was `levels << :low`.
+- **A field that starts as `:low` and may be a `Symbol` holds the symbol, in the
+  self-hosted compiler.** `property x : Level | Symbol = :low` held the enum's
+  member, and a class variable of that type printed the name of another symbol.
 - **A constant that only a method nobody calls names is left out when its module
   comes from an artifact, in the self-hosted compiler.** With `--use-iyimod`,
   `LOG = open_log("app.log")` opened the file as the program started; from source

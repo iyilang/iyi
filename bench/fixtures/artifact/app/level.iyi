@@ -10,6 +10,13 @@ pub def said(level : Level? = :high) : String
   level.inspect
 end
 
+# The operand of an operator, which prints as `(:low)` elsewhere.
+pub def kept : String
+  levels = [] of Level?
+  levels << :low
+  levels.inspect
+end
+
 pub class Tank
   getter level : Level | Int32 = 3
 

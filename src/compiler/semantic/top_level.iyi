@@ -15092,7 +15092,8 @@ end
 
 # The enum a symbol literal is cast to where *target* is wanted (hosted check_automatic_cast / downcast_distinct: a symbol is
 # the member of that name, underscored on both sides): *target* itself, or of an enum union's alternatives the first with a
-# member of that name. Nil when *node* is no symbol literal or no enum of *target* has such a member.
+# member of that name. Nil when *node* is no symbol literal, no enum of *target* has such a member, or *target* takes the symbol
+# as it is (`Level | Symbol`).
 pub def symbol_enum_target(node : ASTNode, target : Type) : EnumType?
   return nil unless node.is_a?(SymbolLiteral)
   name = node.as(SymbolLiteral).value
@@ -15101,7 +15102,9 @@ pub def symbol_enum_target(node : ASTNode, target : Type) : EnumType?
     return nil
   end
   return nil unless target.is_a?(UnionType)
-  target.as(UnionType).union_types.each do |member|
+  members = target.as(UnionType).union_types
+  return nil if members.any? { |member| member.full_name == "Symbol" }
+  members.each do |member|
     return member.as(EnumType) if member.is_a?(EnumType) && !member.as(EnumType).find_member(name).nil?
   end
   nil

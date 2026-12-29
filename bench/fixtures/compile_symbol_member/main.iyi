@@ -107,3 +107,24 @@ puts typeof(v), v.inspect
 arr = [:mid, nil] of Lev?
 arr << :low
 puts arr.inspect, Box(Lev?).new(:low).v.inspect
+
+# A union with Symbol in it takes the symbol as it is.
+class Either
+  property x : Lev | Symbol = :low
+  @@y : Lev | Symbol = :mid
+
+  def self.y : Lev | Symbol
+    @@y
+  end
+end
+
+def both(x : Lev | Symbol = :mid) : Nil
+  y = Either.y
+  puts x.inspect, y.inspect, Either.new.x.inspect
+  y = Lev::Low
+  puts y.inspect
+end
+
+both
+both :low
+both Lev::Mid

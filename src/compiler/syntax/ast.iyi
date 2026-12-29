@@ -4100,7 +4100,8 @@ pub class Call < ASTNode
         # `a < b < c` is `(a < b) < c`.
         print_in_parenthesis(need && !(compares?(o) && (@name == "<=>" || compares?(self))), o, sb)
         sb << " " << @name << " "
-        print_in_parenthesis(need_parens?(@args[0]), @args[0], sb)
+        # The text of a def that travels is read again, and `(:low)` is no literal an enum's member is made of.
+        print_in_parenthesis(need_parens?(@args[0]) && !(sb.placing && @args[0].is_a?(SymbolLiteral)), @args[0], sb)
       else
         end_loc = o.end_location
         name_loc = @name_location

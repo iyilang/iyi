@@ -7973,6 +7973,11 @@ mutate_compiler_source "the assignment of a symbol gives the type its field was 
   '      assign.value = member.as(Path)
       return declared' \
   -- check_port_fn symbol_member_port
+mutate_compiler_source "a symbol is the enum's member where the type takes a symbol" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '  return nil if members.any? { |member| member.full_name == "Symbol" }' \
+  '  nil' \
+  -- check_port_fn symbol_member_port
 mutate_compiler_source "two defs that yield to a block are not settled where a third keeps it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   'targets.all? { |target| target.definition.uses_block_arg? }' \

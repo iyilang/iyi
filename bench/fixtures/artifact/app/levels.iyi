@@ -1,5 +1,5 @@
 module app/levels
 
-import app/level::{Tank, said}
+import app/level::{Tank, kept, said}
 
-puts said, Tank.new.fill
+puts said, Tank.new.fill, kept

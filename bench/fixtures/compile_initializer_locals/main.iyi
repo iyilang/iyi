@@ -1,67 +1,56 @@
-# The value of a constant, and the one a class or an instance variable begins with, have locals of their own, and a `typeof` sets
-# none: a block's or a proc's local of the same name is no variable they share. Hosted stops at `K`, so what is right is written
-# in main.txt.
-def keep(&block : Int32 -> Int32) : Proc(Int32, Int32)
-  block
-end
+# The locals of a constant's, a class variable's and an instance variable's initializer and of a fun's body are stored as
+# the union of what each is given, and one that is read where nothing gave it a value is nil.
+@[Unsafe("a fun is written here")]
 
-def text(&block : -> String) : Proc(String)
-  block
-end
+class Setup
+  @width : Int32 = (value = 1; value = "wide" if Setup.on?; value.is_a?(String) ? value.size : value)
+  @given : Int32 = (first = 5 if Setup.on?; first || 8)
+  @missed : Int32 = (second = 5 unless Setup.on?; second || 8)
+  @last : String = (seen = nil; [1, 2].each { |i| seen = "seen#{i}" }; seen || "none")
+  getter width, given, missed, last
 
-BY_CONST = begin
-  one = 1
-  one + 1
-end
+  @@total : Int32 = (sum = nil; [3, 4].each { |i| sum = (sum || 0) + i }; sum || -1)
+  @@label : String = (text = 7; text = "label" if Setup.on?; text.to_s)
 
-class Held
-  @@shared : Int32 = (two = 4)
-  @own : Int32 = (three = 5)
-  getter own
+  def self.on? : Bool
+    true
+  end
 
-  def self.shared : Int32
-    @@shared
+  def self.show : Nil
+    puts @@total, @@label
   end
 end
 
-puts BY_CONST, Held.shared, Held.new.own, typeof(four = 1)
-
-by_const = keep { |x| one = x * 100; one }
-puts keep { |x| one = x; by_const.call(7); one }.call(1)
-by_class = keep { |x| two = x * 100; two }
-puts keep { |x| two = x; by_class.call(7); two }.call(2)
-by_own = keep { |x| three = x * 100; three }
-puts keep { |x| three = x; by_own.call(7); three }.call(3)
-by_typeof = keep { |x| four = x * 100; four }
-puts keep { |x| four = x; by_typeof.call(7); four }.call(4)
-
-# A name of the program's too, with a type of its own in each.
-K = begin
-  zed = 1
-  add = keep { |x| zed += x }
-  add.call(4)
-  add.call(5)
-  zed
+class Slot(T)
+  @kept : T? = (made = nil; made = T.new(3) if Setup.on?; made)
+  getter kept
 end
 
-class A
-  @@a : Proc(String) = begin
-    zed = 'c'
-    text { zed.to_s + "!" }
-  end
-  @b : Int32 = begin
-    zed = 2_i64
-    more = -> { zed += 1; zed.to_i32 }
-    more.call + more.call
-  end
-  getter b
+struct Item
+  getter count : Int32
 
-  def self.a : String
-    @@a.call
+  def initialize(@count : Int32)
   end
 end
 
-zed = "s"
-say = text { zed + "t" }
-zed = "u"
-puts K, A.a, A.new.b, say.call, zed
+STEPS = (step = 1; while step.is_a?(Int32)
+  step = "step#{step}"
+end; step)
+FOUND = ([4, 5].each { |i| found = i if i == 5 }; late = "late" unless Setup.on?; late || "early")
+
+fun fixture_mixed(x : Int32) : Int32
+  y = x
+  y = "abc" if x > 2
+  z = 5 if x == 1
+  (y.is_a?(String) ? y.size &* 10 : y) &+ (z || 100)
+end
+
+2.times do
+  setup = Setup.new
+  puts setup.width, setup.given, setup.missed, setup.last
+end
+Setup.show
+kept = Slot(Item).new.kept
+puts kept.count if kept
+puts STEPS, FOUND
+puts fixture_mixed(1), fixture_mixed(2), fixture_mixed(7)

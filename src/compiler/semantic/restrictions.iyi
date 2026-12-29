@@ -1611,12 +1611,13 @@ pub class FreeBindings
   # is matched in written order (hosted Type#restrict(Union)), so `T | Array(T)` given `[1]` binds T to Array(Int32), a
   # free name takes even a Nil that `Nil` also takes, and one that does not fit leaves its names to the others
   # (`{Int64, V} | V` given `{1, 2}`). A name bound already is a type like any other in the union (hosted
-  # has_unbound_free_var?), restricted when the argument is matched. False when no alternative takes the argument.
+  # has_unbound_free_var?), restricted when the argument is matched. False when no alternative takes the argument; a union that
+  # writes no free name binds nothing, and whether it takes the argument, a number of another type too, is asked with the match.
   def self.bind_union(node : Union, arg_type : Type, all_free : Array(String), bound : Hash(String, Type), ts : TypeSystem?, scope : ModuleType?, owner : Type?, self_type : Type?) : Bool
     free = [] of String
     all_free.each { |name| free << name unless bound.has_key?(name) }
     system = ts
-    return true if free.empty? || system.nil?
+    return true if free.empty? || system.nil? || !FreeBindings.mentions?(node, free)
     home = scope || system.program
     if arg_type.is_a?(UnionType)
       FreeBindings.bind_union_members(node, arg_type, all_free, free, bound, system, home, owner, self_type)

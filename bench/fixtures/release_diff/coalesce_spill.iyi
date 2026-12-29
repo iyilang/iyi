@@ -192,6 +192,19 @@ def early_exit(n : Int32, limit : Int64) : Int64
   v0 &+ v1 &* 3_i64 &+ v2 &* 5_i64 &+ v3 &* 7_i64 &+ v4 &* 11_i64 &+ v5 &* 13_i64 &+ v6 &* 17_i64 &+ v7 &* 19_i64 &+ v8 &* 23_i64 &+ v9 &* 29_i64 &+ v10 &* 31_i64 &+ v11 &* 37_i64 &+ v12 &* 41_i64 &+ v13 &* 43_i64 &+ v14 &* 47_i64 &+ v15 &* 53_i64 &+ v16 &* 59_i64 &+ last
 end
 
+# Values that live over calls, read once, and then as many again: the later ones take the places of the earlier in the frame.
+@[NoInline]
+def places_again(n : Int64) : Int64
+  v0 = id(n &+ 1_i64); v1 = id(n &+ 2_i64); v2 = id(n &+ 3_i64); v3 = id(n &+ 4_i64); v4 = id(n &+ 5_i64)
+  v5 = id(n &+ 6_i64); v6 = id(n &+ 7_i64); v7 = id(n &+ 8_i64); v8 = id(n &+ 9_i64); v9 = id(n &+ 10_i64)
+  v10 = id(n &+ 11_i64); v11 = id(n &+ 12_i64); v12 = id(n &+ 13_i64); v13 = id(n &+ 14_i64)
+  s = v0 &* 3_i64 ^ v1 &* 3_i64 ^ v2 &* 3_i64 ^ v3 &* 3_i64 ^ v4 &* 3_i64 ^ v5 &* 3_i64 ^ v6 &* 3_i64 ^ v7 &* 3_i64 ^ v8 &* 3_i64 ^ v9 &* 3_i64 ^ v10 &* 3_i64 ^ v11 &* 3_i64 ^ v12 &* 3_i64 ^ v13
+  w0 = id(s &+ 1_i64); w1 = id(s &+ 2_i64); w2 = id(s &+ 3_i64); w3 = id(s &+ 4_i64); w4 = id(s &+ 5_i64)
+  w5 = id(s &+ 6_i64); w6 = id(s &+ 7_i64); w7 = id(s &+ 8_i64); w8 = id(s &+ 9_i64); w9 = id(s &+ 10_i64)
+  w10 = id(s &+ 11_i64); w11 = id(s &+ 12_i64); w12 = id(s &+ 13_i64); w13 = id(s &+ 14_i64)
+  w0 &* 5_i64 ^ w1 &* 5_i64 ^ w2 &* 5_i64 ^ w3 &* 5_i64 ^ w4 &* 5_i64 ^ w5 &* 5_i64 ^ w6 &* 5_i64 ^ w7 &* 5_i64 ^ w8 &* 5_i64 ^ w9 &* 5_i64 ^ w10 &* 5_i64 ^ w11 &* 5_i64 ^ w12 &* 5_i64 ^ w13
+end
+
 puts fib(40)
 puts old_value(100)
 puts copy_changed(100)
@@ -202,3 +215,4 @@ puts early_exit(50, id(1000000_i64))
 puts early_exit(50, id(2000_i64))
 puts early_exit(50, id(60_i64))
 puts changed_and_read(1), changed_and_read(9)
+puts places_again(1_i64), places_again(-77_i64)

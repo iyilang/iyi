@@ -30,6 +30,7 @@ ifeq ($(strip $(hosted)),)
 
 seed    ?= ## Path of the iyi that builds this one (default: the release seed.lock names)
 threads ?= 4## Threads of each compile (default: 4)
+target  ?= ## With iyi_for: the triple of the system it builds iyi for
 
 O       := .build
 INSTALL ?= /usr/bin/install
@@ -39,7 +40,8 @@ BINDIR  ?= $(PREFIX)/bin
 DATADIR ?= $(PREFIX)/share
 
 IYI_VERSION := $(shell cat src/IYI_VERSION)
-IYI_PACKAGE := iyi-$(IYI_VERSION)-$(shell uname -s | tr A-Z a-z)-$(shell uname -m)
+# Linux names the processor aarch64 that every archive calls arm64.
+IYI_PACKAGE := iyi-$(IYI_VERSION)-$(shell uname -s | tr A-Z a-z)-$(shell uname -m | sed s/aarch64/arm64/)
 
 LIBRARY_SOURCES  := $(shell find src/iyi src/std -type f)
 COMPILER_SOURCES := $(shell find src/compiler -name '*.iyi' -o -name '*.ir') $(wildcard src/compiler/command/guide/*.md) src/IYI_VERSION
@@ -90,6 +92,11 @@ $(O)/iyi-perf: $(O)/perf/iyi-perf
 fixed_point: $(O)/stage3/iyi ## Check that iyi, built by itself, is the same byte for byte
 	cmp "$(O)/stage2/iyi" "$(O)/stage3/iyi"
 	@echo "fixed point: iyi, built by itself, is the same byte for byte"
+
+.PHONY: iyi_for
+iyi_for: $(O)/iyi ## Build iyi for another system (target=TRIPLE), to be the seed of the first build there
+	@test -n "$(strip $(target))" || { echo "iyi_for needs the system: make iyi_for target=aarch64-linux-gnu"; exit 1; }
+	STAGE_TARGET="$(strip $(target))" sh scripts/stage.sh $(CURDIR)/$(O)/stage2/iyi $(O)/for/$(strip $(target))/iyi src/compiler/stage1.iyi
 
 .PHONY: test iyi_test
 test: iyi_test

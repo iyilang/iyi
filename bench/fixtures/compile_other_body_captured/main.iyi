@@ -1,0 +1,11 @@
+# A closure in a module's file reads a local written behind it; the program has a captured local of its own that is written
+# again. The compiler before this one prints the text's address, so what is right is written in the gate. The first values are
+# a program of their own (values.iyi): either fault has the other's program typed again from source, and hides there.
+import app/keeper::{Keeper}
+
+word = 3
+tell = -> { word.inspect }
+if word > 8
+  word = 7
+end
+puts Keeper.call, tell.call

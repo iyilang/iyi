@@ -10,7 +10,8 @@
 # IYI_SEED_ARCHIVE  the archive as a file on this machine, for a build without a
 #                   network; it is checked like a fetched one
 #
-# Needs curl, tar (unzip or bsdtar on Windows) and sha256sum or shasum.
+# Needs curl, tar (on Windows unzip or the tar.exe Windows has) and sha256sum or
+# shasum.
 set -eu
 
 die() { printf 'seed.sh: %s\n' "$*" >&2; exit 1; }
@@ -22,12 +23,13 @@ version=$(awk '$1 == "version" { print $2 }' "$root/seed.lock")
 exe=
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) asset=iyi-$version-linux-x86_64.tar.gz ;;
+  Linux-aarch64) asset=iyi-$version-linux-arm64.tar.gz ;;
   Darwin-arm64) asset=iyi-$version-darwin-arm64.tar.gz ;;
   MINGW*-x86_64 | MSYS*-x86_64 | CYGWIN*-x86_64) asset=iyi-$version-windows-x86_64.zip exe=.exe ;;
-  *) die "iyi $version was released for linux-x86_64, darwin-arm64 and windows-x86_64, and this is $(uname -s) $(uname -m): name an iyi that runs here as \`make seed=PATH\`" ;;
+  *) asset= ;;
 esac
 expected=$(awk -v name="$asset" '$2 == name { print $1 }' "$root/seed.lock")
-[ -n "$expected" ] || die "seed.lock has no checksum for $asset"
+[ -n "$expected" ] || die "iyi $version was released for $(awk -v head="iyi-$version-" 'index($2, head) == 1 { sub(/\.(tar\.gz|zip)$/, "", $2); printf "%s%s", comma, substr($2, length(head) + 1); comma = ", " }' "$root/seed.lock"), and this is $(uname -s) $(uname -m): name an iyi that runs here as \`make seed=PATH\` (\`make iyi_for target=TRIPLE\` makes one where iyi runs already)"
 
 there=$into/$(printf %.16s "$expected")
 if [ ! -x "$there/bin/iyi$exe" ]; then
@@ -52,7 +54,14 @@ if [ ! -x "$there/bin/iyi$exe" ]; then
   [ "$actual" = "$expected" ] || die "$asset is not the archive seed.lock names: expected $expected, got $actual. Nothing was unpacked"
   mkdir "$tmp/iyi"
   case "$asset" in
-    *.zip) unzip -q "$tmp/$asset" -d "$tmp/iyi" || die "cannot unpack $asset" ;;
+    *.zip)
+      if command -v unzip >/dev/null 2>&1; then
+        unzip -q "$tmp/$asset" -d "$tmp/iyi" || die "cannot unpack $asset"
+      else
+        # Git's shell may come without unzip, and its tar reads no zip. Windows' own does.
+        "$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32/tar.exe" -xf "$(cygpath -m "$tmp/$asset")" -C "$(cygpath -m "$tmp/iyi")" || die "cannot unpack $asset"
+      fi
+      ;;
     *) tar -xzof "$tmp/$asset" -C "$tmp/iyi" || die "cannot unpack $asset" ;;
   esac
   # Another build of this checkout may have been first.

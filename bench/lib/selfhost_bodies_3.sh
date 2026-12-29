@@ -1276,6 +1276,6 @@ body_prove prove_mutation "an argument whose own type fits an alternative of a u
   '      return type if fits' \
   '      return nil if fits' -- typecheck_at_expected bodies_free_name_cast_closed.iyi || status=1
 body_prove prove_mutation "an instance is keyed by the types the match gave a cast argument" "$MAIN_VISITOR" \
-  '      if cast.exact_name != name && ((NumericAutocast.numeric?(type) && NumericAutocast.numeric?(cast)) || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' \
-  '      if cast.exact_name != name && (false || (cast.is_a?(EnumType) && type.full_name == "Symbol"))' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
+  '      if cast.object_id != type.object_id && (number = cast.name_number(@program))' \
+  '      if false && cast.object_id != type.object_id && (number = cast.name_number(@program))' -- typecheck_at_expected bodies_free_name_cast.iyi || status=1
 bodies_verdict

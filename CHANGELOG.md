@@ -4,6 +4,74 @@
 
 ### Changed
 
+- **A local that no path has set yet can be read in the body of a class or a
+  module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
+  (or a branch the types rule out), then `puts x.inspect` was refused with
+  "BUG: variable x is read before it is assigned"; the program's own code took it.
+- **The first value of a class variable in a trait or an `impl` has locals of its
+  own, in the self-hosted compiler.** `@@first : Int32 = begin step = 5 ... end`
+  beside a `step` of the body gave that one the 5, or a crash.
+- **Code behind a value that never comes is taken when it asks `!` of it, in the
+  self-hosted compiler.** With `type = host.child(1)`, a method that only raises,
+  `return if !type.small? || other` was refused with "the value of '__temp_198'
+  cannot be typed".
+
+- **A closure in a module's file or in a constant's value reads what is written
+  after it, in the self-hosted compiler.** With `word = 1`, a closure that reads
+  `word` and `[1, 2].each { word = "text" }` behind it, the closure printed the
+  text's address as a number when the program's own code captured a local it
+  writes again.
+- **A refused `@[SafeReach]` on a collection a field keeps names the way out, in
+  the self-hosted compiler:** "Give it a copy of its own, `COLOURS.dup`".
+- **A constant can be read by what its own value makes, and `super` given what a
+  branch rules out, in the self-hosted compiler.** `METHODS = [simple, root]`,
+  where `root` makes a proc that makes an object whose `initialize` reads
+  `METHODS`, was refused with "can't infer type of constant"; `super(Down.new(e.x),
+  ui)` in `when Down` with "argument has no analysed type" for a call that
+  passes another event.
+- **`asm` for x86-64 takes `.p2align`, `.balign` and the address of a label of
+  its own, in the self-hosted compiler.** `leaq 2b(%rip), %r11` reads a table the
+  text holds; the boundary counts from where the function starts, up to 16.
+- **A local a macro sets on one path only can be captured, and one name can be
+  a local of two types in the bodies of two classes, in the self-hosted
+  compiler.** `a = 4 if k == 1` and a proc that reads `a`, both in a macro, and
+  `rows = [1, 2]` captured in one class's body with `rows = "none"` in another's
+  were refused.
+- **`Int128` with an unsigned right operand in `+` and `-` answers right, in the
+  self-hosted compiler.** The overflow check looked at 64 bits.
+- **`std/tuple` over a pointer needs no mark of its own, in the self-hosted
+  compiler.** `{place, place}.each { |x| ... }` in a module marked `@[Unsafe]`
+  was refused inside the library's file: "`self[0]` answers `Pointer(UInt8)` ...
+  and `std/tuple` is not marked unsafe".
+- **`1` fits a `Float64?` parameter of a def with a `forall`, in the self-hosted
+  compiler.** `def f(min : Float64? = nil) forall T` refused `f(1)` with "no
+  overload matches"; without the `forall` it was taken.
+- **A class method called in a class's body is that class's, in the self-hosted
+  compiler.** With `def self.table(name)` in Model, `table "users"` in `class
+  User < Model` and `table "posts"` in `class Post < Model`, both ran as the
+  first class that called it, or as a `def table` of the program. `new` and
+  `allocate` there were refused.
+- **Every statement in a class's body runs where it stands, in the self-hosted
+  compiler.** An `if`, `while`, `case`, `a && b` or an assignment to a local ran
+  before the statements above it and before the program's code above the class.
+  A statement in the body of an `impl` was left out.
+- **A module's function calls the class methods written beside it, in the
+  self-hosted compiler.** In a file with `def self.puts(x : Int32)`, or that
+  extends a module with a `puts`, `puts 1` in a `pub def` of the file printed
+  through the program's `puts`, and through a plain `def` of the name where the
+  file had both. Without another def of the name it was refused, as were
+  `self.puts 1` there and `App::Aa.puts 1` for a `def self.puts` without `pub`.
+  `self` in the body of a type (`WIDTH = self.wide`) is its class again.
+- **`allocate` on one of several generic classes makes an object of the class
+  it is, in the self-hosted compiler.** With `kind = few ? Low(Int32) :
+  Up(Int32)` and `def self.raw : self; allocate; end`, `kind.raw` was an `Up`
+  where `kind` was `Low`.
+- **Text is copied eight bytes at a time in a build without `--release`.**
+  `text + "x"` copied `text` byte by byte, two calls for each. A loop that
+  makes a text of 40,000 bytes that way takes 76% fewer cycles on an M2,
+  and one that puts strings of 1 to 12 bytes together 2% fewer. A copy that
+  begins inside the eight bytes it reads first still repeats them, as
+  before.
 - **What a module's file includes for itself is there over its `.iyimod`
   (self-hosted compiler).** With `module Im; macro shown(x) ...; end` and
   `include Im` in a file, a def of that file called `shown` of another import
@@ -23,6 +91,22 @@
   3; defer err = "late"; next; end; err = nil }; puts err.inspect` printed nil,
   and a string written where a number stood was printed as a number. The hosted
   compiler still does.
+- **A loop's counter stays out of memory on AArch64.** A small method that
+  kept one value across its one call saved a register of its caller for it,
+  often the one with the counter of the loop around the call. The value is
+  saved around the call instead. A loop over a `StaticArray` built without a
+  flag takes 22% fewer cycles on an M2; over 45 programs it is 0.7% fewer
+  without a flag and none with `--release`.
+- **Integer code with `--release` needs fewer steps.** `a <= x <= b` and
+  the test of a checked conversion are one compare. The low half of a
+  product or a sum is made at 32 bits, a product by 10, 24 or 31 takes no
+  multiply, and a division whose sides fit 32 bits divides at 32 (these on
+  x86-64). Memory is cleared 32 bytes a turn, the borrow of a long
+  subtraction is a choice and no branch, `i < 0 ? i + size : i` goes where
+  a loop's index is known, and a `new` that its own `initialize` calls
+  takes it in. On x86-64 Brainfuck2 of iyi-metric executes 18% fewer
+  instructions and Pidigits 27% fewer; on an M2 Pidigits takes 13 to 29%
+  fewer cycles and Fannkuchredux 7% fewer.
 - **A build without a flag optimizes.** The self-hosted compiler now runs
   the cheap passes there too: locals leave memory, constants fold, and what
   nothing reads goes. Over 48 programs that is 26% fewer instructions on
@@ -207,6 +291,12 @@
   to 12% less CPU time on an eight-thread Windows machine, with wall time
   unchanged. A program running threads of its own still gets the whole pool
   (#430, @jwaldrip).
+- **The self-hosted compiler types a large program in less time.** A call
+  on an abstract class asks the subclasses that declare the method, an `if`
+  the variables its branches touched, and what a path, a type or a list of
+  statements was asked before is kept. `iyi check` of `iyi-web`'s sample takes
+  9% less time and a build after one edit 16% less, a program of 600 lines 7%
+  and 5%; the compiler's own source is typed in two thirds of the time.
 - **The self-hosted AArch64 back end selects rotates.** A pair of opposite
   shifts of one value is now one `ror`. A string-keyed `Hash` loop runs 16%
   fewer instructions and 15% fewer cycles (`--release`) (#432, @jwaldrip).
@@ -380,7 +470,9 @@
   as one program: the first references in iyi-web (161 files) come after
   8 s on a desktop and 18 s on a machine at three times its load, where they
   took 7 and a half minutes and a hover waited as long. The next ones take
-  milliseconds until a file changes, and 5 s then.
+  milliseconds until a file changes, and 5 s then. Five minutes after the
+  last question the server gives back the memory of its programs, some 90 of
+  145 MB with one small file open.
 - **References and renames of the self-hosted compiler find the calls they
   left out:** those in a `case`, beside `||` and `&&`, in an interpolation, in
   a list, and in what a macro is called with. A rename takes along the defs
@@ -1007,6 +1099,10 @@
   block that allocates more often than it promised, `bytes:` bounds the bytes
   too, and `count_allocs { ... }` answers both. `iyi test` builds a test that
   imports it with the counters, `-Diyi_count_allocs`; no other program has them.
+- **There is an archive for Linux on arm64**, `iyi-<version>-linux-arm64.tar.gz`,
+  and `install.sh` takes it. Its compiler is one static program that asks for
+  no C library, no C compiler and no LLVM. `make iyi_for target=TRIPLE` builds
+  the compiler another system begins with.
 - **The self-hosted compiler builds for arm64 Linux.** `iyi build --target
   aarch64-linux-gnu` (or `-musl`) writes a static executable from any host,
   with no C tool: threads, tasks across cores, preemption, the collector and
@@ -2785,8 +2881,9 @@
   change: the executable of the compiler's own source and the IR of the
   1,102 fixtures that build are the same as before.
 
-- **Integers of two different types no longer take the left one's type:
-  `2 * big` is an `Int64` when `big` is one (#320).** Arithmetic and bitwise
+- **Integers of two different types take the left one's type only where it
+  holds the right one's: `Int32 + Int64` is refused, and `2 * big` is an
+  `Int64` when `big` is one (#320).** Arithmetic and bitwise
   operators (`+ - * / // % ** &+ &- &* & | ^` and their compound
   assignments) used Crystal's rule, so `2 * big` was an `Int32` that compiled
   and then panicked with "arithmetic overflow" while `big * 2` was fine. In
@@ -2797,24 +2894,32 @@
   `60 * 60 * secs`, `24 * 60 * 60 * n` and `(2) * secs` take the type of
   `secs` or `n`, folded in it at compile time, so a step past it is refused
   naming the value ("`200 * 2` is 400, which doesn't fit in an UInt8"), and
-  `60 * 60` alone stays an `Int32`. Two typed operands of different types, a
-  suffixed literal included (`9_i64 * rounds`), are a compile error that
-  names both conversions, a suffixed literal's as another suffix (`9_i32 *
-  rounds`), a tree's by suffixing its literals (`2_i64 ** 40 * x`). A tree
+  `60 * 60` alone stays an `Int32`. Of two typed operands, a suffixed literal
+  included (`9_i64 * rounds`), the left's type is the answer's as before where
+  it holds every value of the right's: `Int64 + Int32`, `Int32 | UInt8`,
+  `Int64 * UInt32`. For `+`, `-` and `*` a right side no wider than the left is
+  enough, whatever the signs (`UInt64 * Int32`, `count += delta`): the answer is
+  exact or the program stops with "arithmetic overflow". Any other pair (`Int32 +
+  Int64`, `Int32 + UInt64`, `UInt32 | Int32`, `UInt64 // Int8`) is a compile
+  error that names both conversions, a suffixed literal's
+  as another suffix (`9_i64 * big` for `9_i32 * big`), a tree's by suffixing its
+  literals (`2_i64 ** 40 * x`), and `iyi fix` writes one: the left operand in
+  the wider type, or, for `total += n`, the right one in the variable's. A tree
   takes the other operand's type even when that type settles later, as a
   recursive call's does (`2 * 1 * g(n - 1)`). A union is checked member by
-  member: a literal right of it fits every integer member, a tree right of it
+  member, each integer one on the right against each on the left: a literal
+  right of it fits every integer member, a tree right of it
   takes its one integer type (`z * (100000 * 100000)` computes in `Int64`), and
   a literal left of it takes its one integer type (`2 * z` with `z : Float64 |
   Int64`) or is refused when it has two. A macro call or `{{ }}` operand is not
-  a literal, even when it expands to one, and is refused as a typed operand. The
+  a literal, even when it expands to one, but a typed operand. The
   rule asks where a body was written, so a body read from an `.iyimod`
   follows it too. Shifts, comparisons, integer-float mixing, `.cr` files and
   `--prelude empty` programs are unchanged. The printer writes a literal back
   the way it was written (`2_i32` keeps its suffix, `3000000000` gains none),
   which is how a body travels in an artifact. Migration: convert one operand
-  where the compiler asks, as its message spells (`total + n.to_i64`); a
-  constant written as a tree of literals needs nothing. The left operand's
+  where the compiler asks, as its message spells (`a.to_i64 + b`), or run
+  `iyi fix`; a constant written as a tree of literals needs nothing. The left operand's
   type used to be the result's, so swapping the operands changed the type;
   the repository needed 70 such lines, and the rule fixed
   `samples/iyi/cores.iyi`'s `collatz_steps` and `std/debug`'s 64-bit DWARF
@@ -34990,7 +35095,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,319-line library and nothing else. Every other
+  written against iyi's own 38,328-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

@@ -11751,9 +11751,28 @@ require "./file"
 # part 9). Written in a runtime file, so the run carries no check of its
 # own: with one, a short string's copy paid a load and a branch per byte,
 # and a join of 1,000,000 strings took 6.6 ms against 5.1.
+#
+# Bytes go eight at a time where the target does not begin inside the eight
+# the source begins with: nothing read is then what this copy wrote, but
+# for what a copy byte by byte would have read written too. The rest, and
+# every other run, goes one element at a time, which a copy ahead of its
+# source is told by: it repeats what lies between them. No byte outside of
+# the two runs is touched. An element that is wider is one load and one
+# store, so a reference is never seen in halves; the bytes of a string or
+# a buffer say nothing to the collector. With `--release` the optimizer
+# does this and more, for every element, so the source leaves it alone.
 struct Pointer(T)
   def copy_run(source : Pointer(T), count : Int32) : Nil
     index = 0
+    {% if T == UInt8 && !flag?(:release) %}
+      if count >= 8 && address &- source.address >= 8_u64 # copy-words-apart
+        last = count &- 8
+        while index <= last
+          (self + index).as(Pointer(UInt64)).value = (source + index).as(Pointer(UInt64)).value
+          index = index &+ 8
+        end
+      end
+    {% end %}
     while index < count
       self[index] = source[index]
       index = index + 1

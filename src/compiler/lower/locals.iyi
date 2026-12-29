@@ -1,6 +1,6 @@
 module compiler/lower/locals
 
-import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, Def, Expressions, FunDef, If, LibDef, Macro, ModuleDef, Out, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
+import compiler/syntax/ast::{ASTNode, Assign, Block, Call, ClassDef, ClassVar, Def, Expressions, FunDef, If, ImplDef, InstanceVar, LibDef, Macro, ModuleDef, Out, Path, ProcLiteral, TraitDef, TypeDeclaration, UninitializedVar, Var}
 import compiler/syntax/visitor::{Visitor}
 import compiler/ir/values::{Value}
 import compiler/lower/cast::{assign}
@@ -13,7 +13,6 @@ import compiler/semantic/closures::{ClosureFacts}
 import compiler/semantic/error_sites::{raise_at}
 import compiler/semantic/main_visitor::{MainVisitor}
 import compiler/semantic/top_level::{NoReturnType, Type, UnionType, VoidType}
-import compiler/types/types::{TypeQueries, VirtualMetaclassType}
 
 # Collect locals in the order analysis first creates them, following the same
 # expansions that lowering uses while keeping nested scopes separate. *types* has what is written to each, merged, where
@@ -26,6 +25,15 @@ pub class LocalOrder < Visitor
     @vars = [] of Var
     @types = Hash(String, Type).new
     @names = Set(String).new
+  end
+
+  # The locals of the statements in a type's body are the program's or the file's. The first value of a constant or of a
+  # variable of the type has its own, in a function of its own (prepare_initializer): places for them here would stay empty.
+  # `@held = (x = 1)` in a function is a statement, and no type's body stands in one.
+  @type_body : Bool = false
+
+  private def initializes?(target : ASTNode) : Bool
+    target.is_a?(Path) || (@type_body && (target.is_a?(ClassVar) || target.is_a?(InstanceVar)))
   end
 
   def record(node : ASTNode, written_type : Type? = nil) : Nil
@@ -47,10 +55,11 @@ pub class LocalOrder < Visitor
 
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Expressions) && node.code_of
-    return false if node.is_a?(Block) || node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ProcLiteral) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro)
+    return false if node.is_a?(Block) || node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ProcLiteral) || node.is_a?(LibDef) || node.is_a?(Macro)
     return false if node.is_a?(If) && node.as(If).iyi_definition_probe
-    return false if node.is_a?(Assign) && node.as(Assign).target.is_a?(Path)
-    return false if node.is_a?(TypeDeclaration) && node.as(TypeDeclaration).var.is_a?(Path)
+    @type_body = true if node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(TraitDef) || node.is_a?(ImplDef)
+    return false if node.is_a?(Assign) && initializes?(node.target)
+    return false if node.is_a?(TypeDeclaration) && initializes?(node.var)
 
     if expanded = @analysed.expansions[node]?
       expanded.accept(self)
@@ -101,8 +110,6 @@ private def slot_holds?(slot : Type, type : Type) : Bool
   return true if slot.object_id == type.object_id || type.is_a?(NoReturnType)
   # An alias that names itself is no union until it is opened.
   return true if slot.alias? || type.alias?
-  # The class object of a hierarchy has room for each class of it, a generic one's instances too.
-  return slot_holds?(slot.instance_type, TypeQueries.instance_type(type)) if slot.is_a?(VirtualMetaclassType) && TypeQueries.metaclass?(type)
   type.implements?(slot) || type.subtype_of?(slot) || type.flow_name == slot.flow_name
 end
 

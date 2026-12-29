@@ -367,6 +367,10 @@ prove_mutation "a closure's late read is not followed into a block's parameter" 
   '          elements(list, into)' \
   '          into << node' \
   -- told_own late_through_block late_through_list || status=1
+prove_mutation "a claim refused for a field's sake does not name the copy" "$SEMANTIC/reach_proof.iyi" \
+  'and #{why}. #{own_copy(claim, write)}#{PROOFS}' \
+  'and #{why}. #{PROOFS}' \
+  -- told_own claim_kept_in_field claim_kept_by_initialize || status=1
 prove_mutation "no claim on module state is proven" "$SEMANTIC/spawn_notes.iyi" \
   '    ReachProof.run(visitor, root, analysis)' \
   '    nil' \

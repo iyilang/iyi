@@ -2,6 +2,10 @@
 # Raise with NATIVE_SELFCOMPILE_RAISE=1 bash bench/native_selfcompile_exercise.sh (keeps the higher phase).
 # src/iyi/concurrency.iyi stands at declarations since train 22, verify before: alone, the file names LibC.GetStdHandle, which
 # prelude.iyi declares, and hosted refuses it with the same words (undefined fun 'GetStdHandle' for LibC).
+# src/compiler/command/removed.iyi stands at declarations since 0.23.0, verify before: alone, the file splits a text by a pattern without
+# importing std/regex, and 0.22.0 refuses it too (its String#gsub and #split are std/regex's).
+# src/compiler/native/wasm/code.iyi and generate.iyi stand at declarations: alone, the first shifts a UInt64 without std/int and the second
+# names File.basename without std/file, and 0.22.0 refuses both with the same words.
 src/compiler/artifact/collect.iyi verify
 src/compiler/artifact/declarations.iyi verify
 src/compiler/artifact/iyimod.iyi verify
@@ -45,7 +49,8 @@ src/compiler/command/mod_commands.iyi verify
 src/compiler/command/path_filter.iyi verify
 src/compiler/command/receipts.iyi verify
 src/compiler/command/release.iyi verify
-src/compiler/command/removed.iyi verify
+src/compiler/command/removed.iyi declarations
+src/compiler/command/sandbox.iyi verify
 src/compiler/command/source_tools.iyi verify
 src/compiler/command/surface.iyi verify
 src/compiler/command/surface_build.iyi verify
@@ -68,19 +73,24 @@ src/compiler/foundation/output_files.iyi declarations
 src/compiler/foundation/panics.iyi verify
 src/compiler/foundation/parallel.iyi verify
 src/compiler/foundation/port_warnings.iyi verify
+src/compiler/foundation/seen_ids.iyi verify
 src/compiler/foundation/stage_clock.iyi declarations
 src/compiler/foundation/string_pool.iyi verify
 src/compiler/foundation/suggestions.iyi declarations
+src/compiler/foundation/text_scan.iyi verify
 src/compiler/foundation/working_dir.iyi verify
 src/compiler/ir/builder.iyi verify
+src/compiler/ir/debug.iyi verify
 src/compiler/ir/function.iyi verify
 src/compiler/ir/inst.iyi verify
 src/compiler/ir/intrinsics.iyi verify
 src/compiler/ir/layout.iyi verify
 src/compiler/ir/module.iyi verify
 src/compiler/ir/numbering.iyi verify
+src/compiler/ir/numbers.iyi verify
 src/compiler/ir/opt/analysis.iyi verify
 src/compiler/ir/opt/barrier.iyi verify
+src/compiler/ir/opt/between.iyi verify
 src/compiler/ir/opt/bounds.iyi verify
 src/compiler/ir/opt/bytes.iyi verify
 src/compiler/ir/opt/callgraph.iyi verify
@@ -89,10 +99,12 @@ src/compiler/ir/opt/copies.iyi verify
 src/compiler/ir/opt/cse.iyi verify
 src/compiler/ir/opt/dce.iyi verify
 src/compiler/ir/opt/deadfn.iyi verify
+src/compiler/ir/opt/debug_copy.iyi verify
 src/compiler/ir/opt/edit.iyi verify
 src/compiler/ir/opt/effects.iyi verify
 src/compiler/ir/opt/entry.iyi verify
 src/compiler/ir/opt/escape.iyi verify
+src/compiler/ir/opt/fills.iyi verify
 src/compiler/ir/opt/fold.iyi verify
 src/compiler/ir/opt/idiom.iyi verify
 src/compiler/ir/opt/ifconv.iyi verify
@@ -142,6 +154,8 @@ src/compiler/lower/closure.iyi verify
 src/compiler/lower/cond.iyi verify
 src/compiler/lower/const.iyi verify
 src/compiler/lower/context.iyi verify
+src/compiler/lower/debug.iyi verify
+src/compiler/lower/debug_types.iyi verify
 src/compiler/lower/ensure.iyi verify
 src/compiler/lower/fun.iyi verify
 src/compiler/lower/gc_table.iyi verify
@@ -150,6 +164,7 @@ src/compiler/lower/headed.iyi verify
 src/compiler/lower/helpers.iyi verify
 src/compiler/lower/instance_var.iyi verify
 src/compiler/lower/layouts.iyi verify
+src/compiler/lower/lib_intrinsics.iyi verify
 src/compiler/lower/locals.iyi verify
 src/compiler/lower/lower.iyi verify
 src/compiler/lower/pending.iyi verify
@@ -259,30 +274,55 @@ src/compiler/native/link/msvc_link.iyi verify
 src/compiler/native/link/pe_exe.iyi verify
 src/compiler/native/link/pe_imports.iyi verify
 src/compiler/native/link/pkg_config.iyi verify
+src/compiler/native/link/wasi_link.iyi verify
 src/compiler/native/lower.iyi verify
 src/compiler/native/mir.iyi verify
 src/compiler/native/mir_clean.iyi verify
 src/compiler/native/mir_const.iyi verify
 src/compiler/native/obj/codeview.iyi verify
+src/compiler/native/obj/codeview_symbols.iyi verify
+src/compiler/native/obj/codeview_types.iyi verify
 src/compiler/native/obj/coff.iyi verify
 src/compiler/native/obj/dwarf.iyi verify
+src/compiler/native/obj/dwarf_info.iyi verify
 src/compiler/native/obj/elf.iyi verify
 src/compiler/native/obj/macho.iyi verify
 src/compiler/native/obj/merge.iyi verify
 src/compiler/native/obj/object.iyi verify
 src/compiler/native/obj/pdb.iyi verify
+src/compiler/native/obj/pdb_info.iyi verify
 src/compiler/native/regalloc.iyi verify
 src/compiler/native/regalloc_linear.iyi verify
 src/compiler/native/rt/builtins_text.iyi verify
+src/compiler/native/rt/helpers_wasm32_text.iyi verify
 src/compiler/native/rt/libc_linux_amd64_text.iyi verify
+src/compiler/native/rt/libc_linux_arm64_text.iyi verify
+src/compiler/native/rt/overflow_host_text.iyi verify
+src/compiler/native/rt/overflow_wasi_text.iyi verify
 src/compiler/native/rt/start_linux_amd64_text.iyi verify
+src/compiler/native/rt/start_linux_arm64_text.iyi verify
+src/compiler/native/rt/start_wasi_text.iyi verify
 src/compiler/native/rt/start_wasm32_text.iyi verify
 src/compiler/native/rt/start_windows_amd64_text.iyi verify
 src/compiler/native/target.iyi verify
 src/compiler/native/targets.iyi verify
 src/compiler/native/thread_locals.iyi verify
+src/compiler/native/wasm/body.iyi verify
+src/compiler/native/wasm/calls.iyi verify
+src/compiler/native/wasm/code.iyi declarations
+src/compiler/native/wasm/debug.iyi verify
+src/compiler/native/wasm/generate.iyi declarations
+src/compiler/native/wasm/graph.iyi verify
 src/compiler/native/wasm/leb.iyi declarations
+src/compiler/native/wasm/link.iyi verify
 src/compiler/native/wasm/module.iyi verify
+src/compiler/native/wasm/object.iyi verify
+src/compiler/native/wasm/plan.iyi verify
+src/compiler/native/wasm/program.iyi verify
+src/compiler/native/wasm/relocatable.iyi verify
+src/compiler/native/wasm/standalone.iyi verify
+src/compiler/native/wasm/symbols.iyi verify
+src/compiler/native/wasm/tables.iyi verify
 src/compiler/parse_ahead.iyi verify
 src/compiler/platform/cpu_features.iyi verify
 src/compiler/platform/cpu_names.iyi verify

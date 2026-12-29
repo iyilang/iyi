@@ -13,6 +13,12 @@
   that builds more of the same is copied too, a
   field's address is no longer held over a call beside its object, and a value
   made on a way seldom taken stays off the busy one.
+- **`--release` programs that index arrays or work on floats' bits run faster, in
+  the self-hosted compiler.** The way of an index counted from the end is moved
+  out of the line a common index runs in, so an array-heavy Sudoku solver takes
+  about a fifth less time. A size checked once is not checked again behind a
+  second look at it. A float read as its bits, as `Math.exp` does, no longer
+  goes through memory.
 - **A class variable of a trait or an `impl` works in three more places, in the
   self-hosted compiler:** in an enum that takes the trait, in an `impl` for a
   class the program does not import itself, and from an artifact where the first

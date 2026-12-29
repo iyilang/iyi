@@ -337,7 +337,9 @@ for name in thread_pred_two_preds thread_wrapper_used_elsewhere thread_xor_false
 for name in thread_loop_header thread_loop_header_entry thread_self_edge; do fixture_check cfg-simplify "$name" keep; done
 fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
-for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
+for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use punned_default_keep; do fixture_check mem2reg "$name" keep; done
+fixture_check sroa punned changed
+fixture_check sroa punned_keep keep
 for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global fold_icmp_range_open number_first; do fixture_check simplify "$name" changed; done
 # The NaN of 0.0 / 0.0 is one constant whatever machine compiles, and a NaN that was there keeps its bits.
 fixture_check simplify fold_nan changed
@@ -644,8 +646,8 @@ for file in "$FIXTURES/prove/"*.ir; do
   fixture_stats prove "$file"
 done
 # R5 (range proof): each rule's changed and keep fixture, pinned by name. The loop above also runs them.
-for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith extended_pair full_array; do fixture_check prove "$name" changed; done
-for name in extended_pair_keep full_array_keep srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep; do fixture_check prove "$name" keep; done
+for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith extended_pair full_array extended_number shifted; do fixture_check prove "$name" changed; done
+for name in extended_pair_keep full_array_keep srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep extended_number_keep shifted_keep; do fixture_check prove "$name" keep; done
 
 echo '== 2b-rt. range proof: runtime negatives, hosted and native at release'
 case "$HOST_ID" in
@@ -2532,10 +2534,30 @@ prove_mutation 'LC6: a load of a global leaves the loop' src/compiler/ir/opt/lic
   -- mutation_check LC6 licm first_turn_load_stays || fail 'LC6 was not caught'
 mutation_result LC6
 prove_mutation 'PX1: a zero extension keeps the signed order' src/compiler/ir/opt/prove.iyi \
-  'left.as(Inst).op == Op::SExt && right.as(Inst).op == Op::SExt # prove-extended-pair' \
-  '(left.as(Inst).op == Op::SExt || left.as(Inst).op == Op::ZExt) && (right.as(Inst).op == Op::SExt || right.as(Inst).op == Op::ZExt) # prove-extended-pair' \
+  'right.is_a?(Inst) && right.as(Inst).op == Op::SExt # prove-extended-pair' \
+  'right.is_a?(Inst) && (right.as(Inst).op == Op::SExt || right.as(Inst).op == Op::ZExt) # prove-extended-pair' \
   -- mutation_check PX1 prove extended_pair_keep || fail 'PX1 was not caught'
 mutation_result PX1
+prove_mutation 'PX2: a number past a narrow type is taken for one of it' src/compiler/ir/opt/prove.iyi \
+  'int_value(a).nil? && number >= min_int(bits) && number <= max_int(bits) # prove-extended-number' \
+  'int_value(a).nil? # prove-extended-number' \
+  -- mutation_check PX2 prove extended_number_keep || fail 'PX2 was not caught'
+mutation_result PX2
+prove_mutation 'PS1: a shift up that leaves the type has a range' src/compiler/ir/opt/prove.iyi \
+  '      return nil unless positive && source.hi <= hi >> places # prove-shl-fits' \
+  '      return nil unless positive # prove-shl-fits' \
+  -- mutation_check PS1 prove shifted_keep || fail 'PS1 was not caught'
+mutation_result PS1
+prove_mutation 'LY1: the way of an index below its size goes behind' src/compiler/ir/opt/layout.iyi \
+  '    other = @cfg.index(term.targets[1])' \
+  '    other = @cfg.index(term.targets[0])' \
+  -- mutation_check LY1 layout index_slow_way || fail 'LY1 was not caught'
+mutation_result LY1
+prove_mutation 'MR1: a part of a slot is taken for its bits' src/compiler/ir/opt/mem2reg.iyi \
+  '  (a.int? && b.float? || a.float? && b.int?) && a.bits == b.bits # mem2reg-same-bits' \
+  '  (a.int? && b.float? || a.float? && b.int?) # mem2reg-same-bits' \
+  -- mutation_check MR1 sroa punned_keep || fail 'MR1 was not caught'
+mutation_result MR1
 prove_mutation 'LP1: the proof runs once' src/compiler/ir/opt/pipeline.iyi \
   'PassId::Licm, PassId::Cse, PassId::Prove,' \
   'PassId::Licm, PassId::Cse,' \

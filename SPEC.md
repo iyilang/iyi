@@ -76,7 +76,7 @@ own reference accepts.
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
 | iyi's own prelude | 38,328 lines, of which 4,906 are the library held to the 4,906 ceiling (7,960 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 159,265 lines of Crystal |
+| hosted compiler | 159,267 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -1229,8 +1229,8 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 159,265 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 38,328-line own prelude + 159,909 in std |
+| Compiler | 24,984 lines, **written in Crystal** | 159,267 lines, Crystal, forked |
+| Library | 8,161 lines (3,551 of it core) | 38,328-line own prelude + 159,917 in std |
 | Specs | 21,146 lines | 20,164 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -10133,7 +10133,10 @@ needs: the self-hosted compiler links the module itself
 `bench/native_wasm_link_exercise.sh`). A program with C of its own is linked by
 wasi-sdk, and refused by name where there is none.
 
-What this is not, said plainly: it is not an argument that native iyi
+What this is not, said plainly: it does not sandbox the compile. The file is
+compiled on this machine with the reach `iyi build` has, and only the module
+that comes out runs under wasmtime, so source that would not be built is not
+to be handed to it. Nor is it an argument that native iyi
 binaries are sandboxes — a native binary has the kernel — and it is not a
 capability system. When the wasm32 arm grows real IO it will grow it
 through WASI's preopens, and this section is where that negotiation gets

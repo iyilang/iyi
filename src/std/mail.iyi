@@ -1222,7 +1222,11 @@ class MailScan
       elsif b == 92_u8
         @at = @at + 1
         break if @at >= @n
-        io.write_byte(@p[@at])
+        escaped = @p[@at]
+        return MailError.new("a quoted string holds a line break in #{@text.inspect}") if escaped == 13_u8 || escaped == 10_u8 || escaped == 0_u8
+        io.write_byte(escaped)
+      elsif b == 0_u8
+        return MailError.new("a quoted string holds a NUL in #{@text.inspect}")
       elsif b != 13_u8 && b != 10_u8
         io.write_byte(b)
       end
@@ -1239,7 +1243,9 @@ class MailScan
       b = @p[@at]
       if b == 93_u8
         @at = @at + 1
-        return MailText.cut(@text, start, @at)
+        kept = MailText.cut(@text, start, @at)
+        return MailError.new("a domain literal holds a line break in #{@text.inspect}") if MailText.line_break?(kept)
+        return kept
       elsif b == 92_u8
         @at = @at + 1
       elsif b == 91_u8
@@ -1827,8 +1833,10 @@ pub struct Mail
 
     # *address* is an addr-spec: `user@example.com`, or
     # `"john doe"@example.com` with its local part quoted. Anything else
-    # is a panic, as is a name with a line break in it.
+    # is a panic, as is an address or a name with a line break or a NUL
+    # in it.
     def initialize(address : String, @name : String = "")
+      raise "mail: an address holds a line break" if MailText.line_break?(address)
       raise "mail: a display name holds a line break" if MailText.line_break?(@name)
       raise "mail: a display name is not UTF-8" unless MailText.utf8?(@name)
       reader = MailAddresses.new(address)

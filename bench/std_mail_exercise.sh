@@ -620,6 +620,8 @@ when "not-address"
   Mail::Address.new("not an address")
 when "name-break"
   Mail::Address.new("a@x.test", "Ann\r\nBcc: b@x.test")
+when "address-break"
+  Mail::Address.new("user@[a\r\nX: y]")
 when "offset"
   Mail.date(0_i64, 1440)
 when "year"
@@ -661,6 +663,7 @@ refuse own-header "mail: From is set through the message's own property"
 refuse content-header "mail: Content-Type is set through the message's own property"
 refuse not-address "mail: \"not an address\" is not an address: a local part has two words with no dot between them in \"not an address\""
 refuse name-break "mail: a display name holds a line break"
+refuse address-break "mail: an address holds a line break"
 refuse offset "mail: a Date's offset is within a day of UTC, -1439 to 1439 minutes, not 1440"
 refuse year "mail: a Date is in the years 1900 to 9999, not 1899"
 refuse media-type "mail: \"not a type\" is not a media type"

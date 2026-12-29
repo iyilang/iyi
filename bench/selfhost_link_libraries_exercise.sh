@@ -289,12 +289,14 @@ case_run_and_test() {
 }
 case_artifact() {
   local compiler out rc
+  # Alone, for a module whose source is beside the program is compiled from it.
+  mkdir -p "$WORK/out/alone" && cp "$FX/through_artifact.iyi" "$WORK/out/alone" || return 2
   for compiler in "$IYI" "$STAGE1"; do
     out="$WORK/out/artifacts"
     rm -rf "$out" "$WORK/out/through$EXE"
     rc=0
     env "$WITH_LIBS" "$compiler" build -o "$WORK_NATIVE/out/whole$EXE" --emit-iyimod "$(native_path "$out")" "$FX/through_artifact.iyi" >"$WORK/out/artifact.log" 2>&1 &&
-      env "$WITH_LIBS" "$compiler" build -o "$WORK_NATIVE/out/through$EXE" --use-iyimod "$(native_path "$out")" "$FX/through_artifact.iyi" >>"$WORK/out/artifact.log" 2>&1 || rc=$?
+      env "$WITH_LIBS" "$compiler" build -o "$WORK_NATIVE/out/through$EXE" --use-iyimod "$(native_path "$out")" "$WORK_NATIVE/out/alone/through_artifact.iyi" >>"$WORK/out/artifact.log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ] || [ "$("$WORK/out/through$EXE" 2>&1 | tr -d '\r')" != 42 ]; then
       cat "$WORK/out/artifact.log"
       [ "$compiler" = "$STAGE1" ] || return 2

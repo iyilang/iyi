@@ -29,7 +29,8 @@ pub class ArtifactBuild
   getter flags : Array(String)
   # The package name the types of each module of a package live under, by module path.
   getter packages : Hash(String, String)
-  # The artifacts this build read in place of a module's source, by the file: such a module is not written again.
+  # The artifacts this build read and found to be their modules still, by the artifact or by the module's source: such a
+  # module is not written again.
   getter read : Hash(String, Artifact)
   # No code is generated, so the artifacts hold declarations and the bodies a consumer compiles, and a build that links
   # refuses them by name. With code, they hold the module's other bodies in place of its machine code.

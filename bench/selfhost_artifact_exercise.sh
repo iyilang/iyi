@@ -140,7 +140,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -281,6 +281,21 @@ levels_alone() {
   "$WORK/second" 2>&1 | diff <(printf 'High\nLow\n[Low]\n') -
 }
 if levels_alone "$PORT"; then echo "  and a symbol is the member it stands for"; else fail "a build from an artifact whose symbols stand for members"; fi
+# noted_alone TOOL: what a macro of another module reads of this one's annotations and of the order of its methods. With the
+# source beside the artifact the source is compiled, and the artifact is written over by no build, one that generates no code
+# among them. From the artifact alone the annotations are read, which the hosted compiler's declarations leave out; the order
+# of the methods is then by name, as theirs is.
+noted_alone() {
+  printf '{"userName":"ada"}\nmixed a a=first enum\n9\n7\n2\na zz aa \n' >"$WORK/noted.told"
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/noted" -o "$WORK/first" app/notes.iyi) || return 1
+  "$WORK/first" 2>&1 | diff "$WORK/noted.told" - || return 1
+  (cd "$WORK/whole" && "$1" build --use-iyimod "$WORK/noted" -o "$WORK/second" app/notes.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/noted.told" - || return 1
+  (cd "$WORK/whole" && "$1" build --no-codegen --emit-iyimod "$WORK/noted" --use-iyimod "$WORK/noted" app/notes.iyi) || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/noted" -o "$WORK/second" app/notes.iyi) || return 1
+  "$WORK/second" 2>&1 | head -n 5 | diff <(head -n 5 "$WORK/noted.told") -
+}
+if noted_alone "$PORT"; then echo "  and a macro reads what the module wrote"; else fail "a build from an artifact whose annotations and order a macro reads"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
 # what std marked in its modules counts. A lib whose functions a macro writes, and a field named by a word of the language, are read back.
 guards_alone() {
@@ -414,6 +429,11 @@ kinds_again() {
 levels_again() {
   mutant || return 2
   levels_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# noted_again: what a macro reads of an artifact's module.
+noted_again() {
+  mutant || return 2
+  noted_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # guards_again: what a marked module vouches for.
 guards_again() {
@@ -672,6 +692,27 @@ prove "what is Share in an artifact is Share whatever the program adds" "$SOURCE
 prove "an artifact is read whatever its module's source says" "$SOURCE/artifact/shelf.iyi" \
   'unless IyiMod.digest(File.read(source)) == summary.hashes.source' 'unless true' \
   -- refuses_stale
+prove "a module whose source is here is read from its artifact" "$SOURCE/loader.iyi" \
+  'return ImportTarget.new(path, kept, kept, kept) if source.nil? || path.starts_with?("std/")' 'return ImportTarget.new(path, kept, kept, kept)' \
+  -- noted_again
+prove "a module compiled from source beside its artifact is described over it" "$SOURCE/compiler.iyi" \
+  'current = @loader.artifacts.merge(@loader.fresh_artifacts)' 'current = @loader.artifacts' \
+  -- noted_again
+prove "a module's variables stay behind" "$SOURCE/artifact/collect.iyi" \
+  '          fields: @held ? fields_of(declared) : [] of {String, String, String},' '          fields: [] of {String, String, String},' \
+  -- noted_again
+prove "a default for an inherited variable stays behind" "$SOURCE/artifact/collect.iyi" \
+  '    add_inherited_defaults(type.as(ModuleType), defaults, fields) if @held && defaults' '    nil' \
+  -- noted_again
+prove "a variable's annotations stay behind" "$SOURCE/artifact/collect.iyi" \
+  '      hold_annotations(type.as(ModuleType), variable, name) if @held' '      nil' \
+  -- noted_again
+prove "an enum's annotations stay behind" "$SOURCE/artifact/collect.iyi" \
+  '    written = @held ? read_annotations(type) : [] of String' '    written = [] of String' \
+  -- noted_again
+prove "a type is declared before the annotation type it wears" "$SOURCE/artifact/declarations.iyi" \
+  ' + types.reject { |declaration| declaration.kind == "annotation" } if @whole' ' + types.reject { |declaration| declaration.kind == "annotation" } if false' \
+  -- noted_again
 
 echo "  $MUTATIONS_RUN mutations tried"
 echo

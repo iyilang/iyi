@@ -9,6 +9,16 @@ compiler written in iyi; "hosted" and "the shipped compiler" are the one built o
 Crystal, which 0.22.0 was and this release no longer has.
 
 ## Its faults found and repaired before this release
+- **A module read back from the artifact this compiler wrote is its module.** A
+  macro of another module saw no annotation on its instance variables or its
+  enums, so a type with `derive serializable` wrote a field marked
+  `JSON::Field(ignore: true)` and dropped a `key:`, and it listed methods,
+  constants and subclasses by name instead of as written. A build now compiles
+  the source of a module of the program where it is there, and an artifact alone
+  carries the annotations. An artifact alone also lost the instance variables a
+  module gives the classes that include it, and a default a class wrote for a
+  variable it inherits.
+
 
 - **`iyi fix` writes an edit only where the error offers one, in the
   self-hosted compiler.** It read one out of any sentence that said "Did you

@@ -38,26 +38,30 @@ wrong number, without a message. Without `--release` all runs were right, and
 
   | Seconds you wait, Linux (Intel Core i5-14400F) | 0.22.0 | 0.23.0 |
   |---|---|---|
-  | `hello`, `--release` | 2.0 | 0.44 |
-  | 618 lines, `--release` | 4.4 | 1.1 |
-  | a small web app, `--release` | 13.2 | 7.3 |
-  | the same, processor time | 141 | 17 |
-  | 618 lines, first build | 0.45 | 0.45 |
-  | a small web app, first build | 2.3 | 2.2 |
-  | 618 lines, build after one edit | 0.31 | 0.41 |
-  | a small web app, build after one edit | 1.6 | 2.3 |
-  | 618 lines, `iyi check` | 0.20 | 0.29 |
-  | a small web app, `iyi check` | 1.2 | 1.5 |
-  | size of `hello`, plain / `--release` | 435 / 521 KB | 346 / 235 KB |
+  | `hello`, `--release` | 2.6 | 0.54 |
+  | 618 lines, `--release` | 5.3 | 1.4 |
+  | a small web app, `--release` | 16.5 | 9.3 |
+  | the same, processor time | 152 | 21 |
+  | 618 lines, first build | 0.55 | 0.56 |
+  | a small web app, first build | 2.9 | 2.7 |
+  | 618 lines, build after one edit | 0.39 | 0.51 |
+  | a small web app, build after one edit | 2.1 | 2.5 |
+  | 618 lines, `iyi check` | 0.25 | 0.36 |
+  | a small web app, `iyi check` | 1.5 | 1.9 |
+  | iyi-web's `hello` example, `iyi check` | 1.5 | 1.9 |
+  | size of `hello`, plain / `--release` | 435 / 521 KB | 320 / 234 KB |
 
-  <!-- 28 December, a quiet machine, best of seven, the compiler built by itself, 67572f1832: measured again with rc1's package -->
+  <!-- 29 December, a quiet machine, best of seven (the iyi-web `hello` row: of five), rc1's package bd4c4adb5a -->
 
-- **`iyi check` and a build after one edit take longer**, a quarter to a half
+- **`iyi check` and a build after one edit take longer**, a fifth to a half
   more in the table. 0.22.0 was compiled by LLVM and kept the machine code LLVM
   had made; this compiler is compiled by itself. A build with nothing changed is
-  skipped by both, in about 0.01 s. Some programs are read more than once, and
-  `iyi check` of them takes 2 to 10 times as long: iyi-web apps that use sessions or keep values in the request's
-  context, and programs on kilim or kurt.
+  skipped by both, in about 0.01 s. Some programs are read more than once:
+  iyi-web apps that use sessions or keep values in the request's context,
+  programs on kilim and some on kurt. `iyi check` of those measured takes 1.5 to
+  5.5 times as long: iyi-web's `sessions_and_csrf` 1.5 s → 3.3 s and
+  `cookies_and_context` 1.5 → 3.2 s, kilim's `notes_app` 1.6 → 2.4 s,
+  `smoke_files` 1.6 → 4.1 s and `smoke_access` 1.8 → 9.7 s.
 - **Some programs run slower.** Built with `--release`, 26 programs that stress
   one thing each take on average 1.05 times as long as with 0.22.0, whose code
   LLVM optimized. Measure yours before you move a program that has to be fast:

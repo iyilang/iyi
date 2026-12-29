@@ -54,25 +54,26 @@ wrong number, without a message. Without `--release` all runs were right, and
 - **`iyi check` and a build after one edit take longer**, a quarter to a half
   more in the table. 0.22.0 was compiled by LLVM and kept the machine code LLVM
   had made; this compiler is compiled by itself. A build with nothing changed is
-  skipped by both, in about 0.01 s.
-- **Some number-heavy programs run slower.** Built with `--release`, 26 programs
-  that stress one thing each take on average 1.2 times as long as with 0.22.0,
-  whose code LLVM optimized. Four programs of plain loops and arrays are 1.15
-  times faster on average, and the 26 need half the memory at their peak. Measure
-  yours before you move a program that has to be fast:
+  skipped by both, in about 0.01 s. Some programs are read twice and take 2 to 4
+  times as long: iyi-web apps that use sessions or keep values in the request's
+  context, and programs on kilim or kurt.
+- **Some programs run slower.** Built with `--release`, 26 programs that stress
+  one thing each take on average 1.05 times as long as with 0.22.0, whose code
+  LLVM optimized. Measure yours before you move a program that has to be fast:
 
   | Seconds, `--release` | 0.22.0 | 0.23.0 |
   |---|---|---|
-  | spectral norm, a division in the inner loop | 0.82 | 5.19 |
-  | a text ray tracer | 1.09 | 2.01 |
-  | a Brainfuck interpreter | 1.19 | 1.84 |
-  | digits of pi, big integers | 0.61 | 0.94 |
-  | binary trees | 0.66 | 0.87 |
-  | JSON, writing | 1.41 | 1.69 |
-  | matrix product | 2.08 | 1.12 |
-  | Mandelbrot | 1.19 | 0.88 |
+  | a Brainfuck interpreter | 1.18 | 1.85 |
+  | binary trees | 0.67 | 0.89 |
+  | JSON, reading | 0.33 | 0.43 |
+  | pancake flips in small arrays | 2.10 | 2.44 |
+  | JSON, writing | 1.48 | 1.65 |
+  | digits of pi, big integers | 0.61 | 0.66 |
+  | spectral norm | 0.84 | 0.82 |
+  | matrix product | 0.45 | 0.43 |
+  | Mandelbrot | 1.19 | 0.89 |
 
-  <!-- 28 December, package aa83453ccd; to be made again on the day: FloatSpeed and CallSpeed work on these -->
+  <!-- 28 December 13:30, a quiet machine, least of three, landing 3 with t23-call-speed (table-26-quiet-1228.txt); measured again with rc1's package. With t23-set-aside the first row is 1.16 and the average 1.03 -->
 
   Built without flags, the same 26 take 0.87 of 0.22.0's time on average. The
   exceptions: binary trees take 11% longer, Fannkuch 5%, and a loop that builds a
@@ -336,6 +337,9 @@ puts LibM.cbrt(27.0)
 | a block that two `yield`s call with different `with` scopes | give the scope as the block's parameter: `yield a` |
 | `JSON.from_json(text, Rec)`, where the alias `Rec` names itself | `JSON.from_json("[" + text + "]", Array(Rec))[0]` |
 | `-> { self.name }` as a constant's value in a class | `-> { Names.name }` |
+| `LIST = [1, 2].map { \|i\| wide(i) }`, where `wide` is written `Int32 \| Nil`, only answers nil, and makes a proc that reads `LIST` | the type at the block's end, `wide(i).as(Int32 \| Nil)`; the message says which |
+| a constant whose value calls a def that reads the constant and has no written answer | the def's answer: `def first(n : Int32) : Int32` |
+| `dish.class.add(v)` on one of several classes, `v` of two types, where one of the classes writes `add` again with a macro that asks for `@type` | the call on each class by its name, or one type for `v` |
 
 ## What 0.23.0 leaves out
 
@@ -391,6 +395,32 @@ other tasks run past the end of their groups, and the program can end with
 status 0, print a wrong value, crash or wait. 0.22.0 has the same fault. Let
 the task answer the status, and call `exit` behind the group.
 
+**A name first written inside a `defer`**, in an `if`, and again in a block behind
+it is nil after that block. 0.22.0 refuses most such programs, and prints a wild
+number for the others.
+
+<!-- old: refused: read before assignment | new: nil -->
+```iyi
+def once(&)
+  yield 1
+end
+
+def work(k : Int32) : Nil
+  begin
+    defer begin
+      if k == 5
+        r = 9
+      end
+    end
+    once { r = 7 }
+  end
+  puts r.inspect
+end
+
+work(1)
+```
+
+Give it a value before the `defer`: `r = nil`. Then it is 7.
 **A struct's own `==` that takes `self`, below an abstract struct,** is not
 asked any more once a value of the parent's type was compared with a struct of
 another class: `Struct#==` answers, field by field. 0.22.0 has the same fault.
@@ -451,6 +481,159 @@ give { |a| puts name([a]) }
 
 Write the type where it matters: `name([a.as(Cat)])`.
 
+**A method that asks a macro for `@type`, in a class with classes below.** Two
+forms go wrong, and 0.22.0 has both. A class that takes such a method from a
+module hands it on: an object of a class below, called through a class above, is
+told the class between, so a method that writes the fields leaves its own out.
+
+<!-- old: salt,salt size,salt size | new: salt,salt size,salt size -->
+```iyi
+module Fields
+  def fields : String
+    {{ @type.instance_vars.map { |field| field.name.stringify }.join(" ") }}
+  end
+end
+
+class Dish
+  @salt : Int32 = 1
+
+  def fields : String
+    "salt"
+  end
+end
+
+class Plate < Dish
+  include Fields
+  @size : Int32 = 2
+end
+
+class Saucer < Plate
+  @cup : Int32 = 3
+end
+
+[Dish.new, Plate.new, Saucer.new].each { |dish| puts dish.fields }
+```
+
+Write `include Fields` in `Saucer` too, and its line is `salt size cup`.
+
+The same can happen without a module, where `Plate` writes such a method and
+`Dish` one that asks for nothing: 0.22.0 and 0.23.0 may leave the field out in
+different calls. Write the method once, in `Dish`, and every class is told its
+own fields.
+
+And where `super` stands in such a method, or leads to one, the method can run
+twice or more for a class below that does not write it. How often can hang on
+which call comes first, so the two releases may differ:
+
+<!-- old: a dish for Plate,a dish for Saucer for Saucer | new: a dish for Plate,a dish for Saucer for Saucer -->
+```iyi
+class Dish
+  def told : String
+    "a dish"
+  end
+end
+
+class Plate < Dish
+  def told : String
+    super + " for " + {{ @type.name.stringify }}
+  end
+end
+
+class Saucer < Plate
+end
+
+[Plate.new, Saucer.new].each { |plate| puts plate.told }
+```
+
+Ask for `@type` in a method of its own, which calls no `super`, and call that:
+`super + " for " + kind`.
+`--emit-iyimod` refuses this second form in a module of yours, and names the
+class below.
+
+**A method with overloads that asks a macro for `@type`, written again in a class
+between,** can be passed over where a local in the argument is declared with one
+value and given another type below: the class at the top answers.
+
+<!-- old: a dog's number | new: a number for Puppy -->
+```iyi
+class Animal
+  def say(n : Int32) : String
+    "a number for " + {{ @type.name.stringify }}
+  end
+
+  def say(n : Nil) : String
+    "nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : Int32) : String
+    "a dog's number"
+  end
+end
+
+class Puppy < Dog
+end
+
+def pick(small : Bool) : Animal
+  small ? Puppy.new : Animal.new
+end
+
+def speak(small : Bool) : Nil
+  animal = pick(small)
+  x : Int32 | Nil = nil
+  x = 4 if small
+  puts animal.say(x)
+end
+
+speak(true)
+```
+
+Ask for the type first and call in each branch, and `Dog`'s answers in both
+releases:
+
+<!-- old: a dog's number | new: a dog's number -->
+```iyi
+class Animal
+  def say(n : Int32) : String
+    "a number for " + {{ @type.name.stringify }}
+  end
+
+  def say(n : Nil) : String
+    "nothing"
+  end
+end
+
+class Dog < Animal
+  def say(n : Int32) : String
+    "a dog's number"
+  end
+end
+
+class Puppy < Dog
+end
+
+def pick(small : Bool) : Animal
+  small ? Puppy.new : Animal.new
+end
+
+def speak(small : Bool) : Nil
+  animal = pick(small)
+  x : Int32 | Nil = nil
+  x = 4 if small
+  case x
+  when Int32 then puts animal.say(x)
+  else            puts animal.say(x)
+  end
+end
+
+speak(true)
+```
+
+For the same reason `typeof` of a field, read through the parent of a generic
+class, can name a type that no object has when the class was made with such a
+local.
+
 **An alias that names a class declared again further down.** With a `Key`
 outside a module and another `Key` in it below an alias that is used in
 between, the alias is of the nearer class; 0.22.0 kept the one its first use
@@ -480,3 +663,12 @@ puts Store::Box.new.kind
 ```
 
 Write which one it is: `alias Keys = Array(::Key)`.
+
+**A module's file with both `def self.show(n)` and `def show(n)`**: a class inside
+the module that calls `show(1)` gets the module's plain `def show`. 0.22.0 went
+past the module to the main file's. Give the two their own names.
+
+**Building from an `.iyimod` whose source is not there** (`--use-iyimod`): where a
+module reopens a library class and includes two modules that define one method,
+the first of them answers, and with the source there the last. Include one module
+that includes both.

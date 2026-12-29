@@ -255,13 +255,16 @@ try {
             if ($stdOut.Count -eq 0) { Die "std_text.iyi out of the zip printed nothing" }
             Say "std_text.iyi: built and ran, $($stdOut.Count) lines out of share\iyi\src\std"
 
-            # `iyi perf` is the extension beside it, and builds with the
-            # compiler beside itself.
+            # `iyi perf` is the extension beside it, found on PATH as any
+            # `iyi-NAME` is, and builds with the compiler beside itself.
             $baseline = Join-Path $scratch 'perf.json'
+            $alone = $env:PATH
+            $env:PATH = "$(Join-Path $unpacked 'bin');$alone"
             & $iyi perf $hello --save $baseline | Out-Null
             if ($LASTEXITCODE -ne 0) { Die "``iyi perf hello.iyi --save`` out of the zip failed with $LASTEXITCODE" }
             & $iyi perf $hello --compare $baseline | Out-Null
             if ($LASTEXITCODE -ne 0) { Die "``iyi perf hello.iyi --compare`` out of the zip failed with $LASTEXITCODE" }
+            $env:PATH = $alone
             Say "iyi perf: a baseline saved and compared"
 
             # `iyi build` writes a binary a person then runs, and where it

@@ -5511,8 +5511,10 @@ jobs:
       - name: iyi perf, out of the tarball
         run: |
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/unpacked/bin/iyi" perf "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi" --save perf.json
-          "$RUNNER_TEMP/unpacked/bin/iyi" perf "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi" --compare perf.json
+          # An extension is found on PATH, as any `iyi-NAME` is.
+          export PATH="$RUNNER_TEMP/unpacked/bin:$PATH"
+          iyi perf "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi" --save perf.json
+          iyi perf "$RUNNER_TEMP/unpacked/share/iyi/samples/hello.iyi" --compare perf.json
 
       - name: The kqueue runtime, out of the tarball
         run: |

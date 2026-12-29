@@ -9064,7 +9064,8 @@ tasks running while the block runs are counted too.
 
 #### `iyi perf`: **BUILT — `tools/iyi-perf`, shipped beside `iyi` as its extension**
 
-`iyi perf FILE` builds a program with allocation counting, runs it on one
+An `iyi-NAME` on `PATH` is what `iyi NAME` runs, and `iyi-perf` is the one that
+ships. `iyi perf FILE` builds a program with allocation counting, runs it on one
 worker `--runs` times (3 by default) and reports what it cost: allocations,
 bytes and, where the system counts them (macOS `time -l`, Linux `perf stat`),
 instructions. `--save BASELINE` records them with the target, tier and

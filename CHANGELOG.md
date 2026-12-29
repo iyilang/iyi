@@ -5,7 +5,7 @@
 **`iyi` is written in iyi.** The compiler of this release is a program in its
 own language. It writes machine code for x86-64, arm64 and WebAssembly itself
 and links it, with no LLVM, no C compiler and, on Windows, no Visual Studio. The
-Linux download is 14 MB; 0.22.0's was 87. A `--release` build takes a fraction
+Linux download is 15 MB; 0.22.0's was 87. A `--release` build takes a fraction
 of the time it took. The compiler of the releases before, built on Crystal and
 LLVM, is gone, and what only it did with it.
 
@@ -18,7 +18,7 @@ write, what answers differently, what is left out, and the known faults.
 
 **What is slower than 0.22.0.** `iyi check` and a build after one edit take a
 quarter to a half longer; apps with iyi-web's sessions, and programs on kilim or
-kurt, are read twice and take 2 to 4 times as long. Some programs built with
+kurt, are read more than once: `iyi check` of them takes 2 to 10 times as long. Some programs built with
 `--release` run slower, since LLVM optimized them before: a Brainfuck
 interpreter, binary trees and reading JSON take 1.3 to 1.6 times as long, 26
 programs on average 1.05 times. The guide has the seconds.
@@ -33,7 +33,7 @@ repaired (see Fixed).
 - **What only the old compiler did is refused by name:** Crystal sources and
   `--crystal`; `iyi bind`, `iyi migrate`, `iyi daemon`; `--emit llvm-ir`,
   `llvm-bc` and `asm`; `-Dgc_boehm`, `-Dgc_none`, `-Dheap_partitions`;
-  `--mcmodel` but `small`; the targets x86-64 macOS, Windows with GNU's tools
+  `--mcmodel`; the targets x86-64 macOS, Windows with GNU's tools
   and Android. 0.22.0 has them all and installs beside this release.
 - **An integer operation refuses a right side that does not fit the left's
   type** (#320, reported by @Lillevang): `Int32 * Int64`, and `|`, `&`, `^` or
@@ -102,6 +102,16 @@ repaired (see Fixed).
 
 ### Known
 
+- **A method that lists the fields** (`{% for iv in @type.instance_vars %}`),
+  written in a class between, can leave out the field of a class below when the
+  object comes out of a generic box. Write it in the class at the top.
+- **A class method that calls `super` in a generic class and leads to
+  `{{ @type }}`**, called on one of several class objects, runs until the stack
+  is full. Call it on each class by its name, or make it a method of the object.
+- **Read back from an artifact**, a method that asks `{{ @type }}` in a class
+  above, called with an argument of two types where a class below writes the
+  name for the other type, can answer for the class below. Give the call one
+  type, with a `case`.
 - **`exit` in a task whose `defer` waits** lets other tasks run past the end of
   their groups; 0.22.0 has this too.
 - **A method that asks a macro for `@type`**, in two forms 0.22.0 gets wrong too.

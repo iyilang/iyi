@@ -55,8 +55,8 @@ wrong number, without a message. Without `--release` all runs were right, and
 - **`iyi check` and a build after one edit take longer**, a quarter to a half
   more in the table. 0.22.0 was compiled by LLVM and kept the machine code LLVM
   had made; this compiler is compiled by itself. A build with nothing changed is
-  skipped by both, in about 0.01 s. Some programs are read twice and take 2 to 4
-  times as long: iyi-web apps that use sessions or keep values in the request's
+  skipped by both, in about 0.01 s. Some programs are read more than once, and
+  `iyi check` of them takes 2 to 10 times as long: iyi-web apps that use sessions or keep values in the request's
   context, and programs on kilim or kurt.
 - **Some programs run slower.** Built with `--release`, 26 programs that stress
   one thing each take on average 1.05 times as long as with 0.22.0, whose code
@@ -663,6 +663,21 @@ end
 
 puts Box.new.x.inspect
 ```
+
+**A method that lists the fields** (`{% for iv in @type.instance_vars %}`),
+written in a class between, can leave out the field of a class below when the
+object comes out of a generic box. 0.22.0 does not here. Write the method in the
+class at the top.
+
+**A class method that calls `super` in a generic class and leads to
+`{{ @type }}`**, called on one of several class objects (`b.class.add(1)`), runs
+until the stack is full. Call it on each class by its name, or make it a method
+of the object.
+
+**Read back from an artifact** (`--use-iyimod`), a method that asks
+`{{ @type }}` in a class above, called with an argument of two types where a
+class below writes the name for the other type, can answer for the class below.
+Give the call one type, with a `case`.
 
 **An alias that names a class declared again further down.** With a `Key`
 outside a module and another `Key` in it below an alias that is used in

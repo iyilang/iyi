@@ -20582,50 +20582,61 @@ class ClosureScan < Visitor
 end
 
 # The variables of a body that a proc literal or a block a call may capture closes over, and that are assigned more than
-# once or inside it. Told from the text alone, so some are none: the closure analysis of the typed body decides
-# (MainVisitor#closured_in_place?).
+# once or inside it: the body's own, and those of a closure in it that one in that closes over. Told from the text alone, so
+# some are none: the closure analysis of the typed body decides (MainVisitor#closured_in_place?).
 class ClosuredCandidates < Visitor
   property statement : Int32 = 0
-  # Name -> the first statement it is in outside a closure.
+  # Name -> the first statement it is in, and how many closures are around it there: the ones that ended have taken theirs out.
   @first = Hash(String, Int32).new
+  @home = Hash(String, Int32).new
+  # Name -> its assignments; one in a closure inside that place counts for two.
   @assigns = Hash(String, Int32).new
   @captured = Set(String).new
+  # The names closures that ended had for their own, and those assigned there: the body may have the variable all the same.
+  @ended = Set(String).new
+  @ended_assigns = Set(String).new
   @captured_blocks = Set(UInt64).new
   @depth : Int32 = 0
+  @found : Int32 = -1
 
   def assign(name : String) : Nil
-    @assigns[name] = (@assigns[name]? || 0) + (@depth > 0 ? 2 : 1)
     mention(name)
+    @assigns[name] = (@assigns[name]? || 0) + (@depth > @home[name] ? 2 : 1)
+    nil
   end
 
   def mention(name : String) : Nil
-    if @depth > 0
-      @captured.add(name)
-    elsif !@first.has_key?(name)
+    home = @home[name]?
+    if home.nil?
       @first[name] = @statement
+      @home[name] = @depth
+    elsif home < @depth
+      @captured.add(name)
     end
     nil
   end
 
   def first_statement : Int32
-    found = -1
-    @captured.each do |name|
-      next if (@assigns[name]? || 0) < 2
-      if at = @first[name]?
-        found = at if found < 0 || at < found
-      end
+    @first.each do |name, at|
+      count = (@assigns[name]? || 0) + (@ended_assigns.includes?(name) ? 2 : 0)
+      meet(at) if count >= 2 && (@captured.includes?(name) || @ended.includes?(name))
     end
-    found
+    @found
+  end
+
+  private def meet(at : Int32) : Nil
+    @found = at if @found < 0 || at < @found
+    nil
   end
 
   def visit_any(node : ASTNode) : Bool
     return false if node.is_a?(Def) || node.is_a?(FunDef) || node.is_a?(ClassDef) || node.is_a?(ModuleDef) || node.is_a?(LibDef) || node.is_a?(Macro) || node.is_a?(TraitDef) || node.is_a?(ImplDef) || node.is_a?(EnumDef)
     if node.is_a?(ProcLiteral)
-      enclosed(node.as(ProcLiteral).def.body)
+      enclosed(node.as(ProcLiteral).def.body, node.as(ProcLiteral).def.args.map { |arg| arg.name })
       return false
     elsif node.is_a?(Block)
       return true unless @captured_blocks.includes?(node.object_id)
-      enclosed(node.as(Block).body)
+      enclosed(node.as(Block).body, node.as(Block).args.map { |arg| arg.name })
       return false
     elsif node.is_a?(Var)
       mention(node.as(Var).name)
@@ -20651,9 +20662,21 @@ class ClosuredCandidates < Visitor
     true
   end
 
-  def enclosed(body : ASTNode) : Nil
+  def enclosed(body : ASTNode, parameters : Array(String)) : Nil
     @depth = @depth + 1
+    parameters.each { |name| assign(name) }
     body.accept(self)
+    own = [] of String
+    @home.each { |name, home| own << name if home == @depth }
+    own.each do |name|
+      count = @assigns.delete(name) || 0
+      meet(@first[name]) if count >= 2 && @captured.includes?(name)
+      @captured.delete(name)
+      @first.delete(name)
+      @home.delete(name)
+      @ended.add(name)
+      @ended_assigns.add(name) if count > 0
+    end
     @depth = @depth - 1
     nil
   end

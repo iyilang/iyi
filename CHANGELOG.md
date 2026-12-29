@@ -39,8 +39,20 @@
   modified-signature cases), plain and `--release`, and to Python's
   `cryptography`, each side's keys signed by and verified under the other's,
   and a copy of the module with one rounding constant changed is caught at
-  the first ACVP signature. Not yet: SLH-DSA (FIPS 205), a timing
-  measurement of the signing path, and the pre-hash interface (HashML-DSA).
+  the first ACVP signature. Not yet: a timing measurement of the signing
+  path, and the pre-hash interface (HashML-DSA).
+
+- **std/slhdsa: SLH-DSA (FIPS 205), the hash-based signature, in iyi**
+  (#465, by @onurcangnc). All twelve parameter sets, SHAKE and SHA2, over
+  std/digest: key generation from a seed, signing with a context,
+  deterministic or hedged with the caller's randomness, and verification.
+  `bench/std_slhdsa_exercise.sh` holds it to a subset of NIST's ACVP vectors
+  (`bench/std_slhdsa_fixture`: signatures byte for byte and verifications,
+  refused ones among them), to known answers of the twelve sets, and to
+  broken copies of the module (the context, the randomness, a signature too
+  long, a root compared in part). Signing is slow, the s sets most; std/x509
+  and std/tls do not use it, and there is no pre-hash interface
+  (HashSLH-DSA).
 
 ### Changed
 

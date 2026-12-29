@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Compares two directories of .iyimod files, the hosted compiler's and the port's, section by section and whole.
 
-  selfhost_artifact_compare.py HOSTED PORT [-v] [--limit N] [--only MODULE] [--section NAME] [--temporaries]
+  selfhost_artifact_compare.py HOSTED PORT [-v] [--limit N] [--only MODULE] [--section NAME] [--temporaries] [--mended]
 
 Prints a line for each module that differs, with the sections that do, then how many are byte-equal; -v shows where.
 
 --temporaries forgives one thing: the number of a `__temp_N` the compiler made in a body that travels. It counts every such
 name of the program so far, and the two compilers read a program's files in another order. The rest of the body, the places
 of its nodes and every hash that is not over such a body still have to agree; the last line says how many modules it forgave.
+
+--mended forgives what the port writes right and hosted wrong, in a module whose bodies differ in nothing else: a def that yields
+without naming its block has `&` in its header (read back without it, it took no block), and the copy of `to_s` a class object was
+given is left out (`puts typeof(shape)`: read back it was the objects' own `to_s`).
 """
 import argparse
 import os
@@ -20,6 +24,7 @@ NAMES = {1: "Header", 2: "Hashes", 3: "Imports", 4: "Exports", 5: "MacroBodies",
          15: "Symbols", 16: "TopLevel", 17: "Reopened", 18: "Libs", 19: "TopLevelFuns", 20: "Inputs", 21: "SymbolLiterals",
          64: "Layouts", 65: "SourcePositions", 66: "Spawns", 67: "Reaches", 68: "Demands", 69: "Doc", 128: "Bodies"}
 TEMPORARY = re.compile(rb"__temp_\d+")
+CLASS_COPY = re.compile(rb"[^#]+#to_s\([^)]*\)")
 
 
 class Reader:
@@ -92,6 +97,21 @@ def renumbered(found):
     return blank, moved
 
 
+def mended(one, other):
+    """Whether the two modules' bodies are the same but for the two things --mended forgives."""
+    forgiven = False
+    for mine, theirs in zip(renumbered(one), renumbered(other)):
+        for key in [key for key in theirs if key not in mine and key.endswith(b"&") and key[:-1] in mine]:
+            theirs[key[:-1]] = theirs.pop(key)
+            forgiven = True
+        for key in [key for key in mine if key not in theirs and CLASS_COPY.fullmatch(key)]:
+            del mine[key]
+            forgiven = True
+        if mine != theirs:
+            return False
+    return forgiven
+
+
 def tokens(payload):
     """The payload as length-prefixed strings where it reads as them, else as numbers and bytes."""
     at, found = 0, []
@@ -148,6 +168,7 @@ def main():
     parser.add_argument("--only")
     parser.add_argument("--section")
     parser.add_argument("--temporaries", action="store_true")
+    parser.add_argument("--mended", action="store_true")
     options = parser.parse_args()
 
     def modules(root):
@@ -166,18 +187,25 @@ def main():
         for name, ((_, a), (_, b)) in read.items():
             if a.get("MonoBodies") != b.get("MonoBodies") and renumbered(a) == renumbered(b):
                 counted.add(name.replace(os.sep, "/").encode())
+    better = set()
+    if options.mended:
+        for name, ((_, a), (_, b)) in read.items():
+            if mended(a, b):
+                better.add(name.replace(os.sep, "/").encode())
 
     def differ(name, section, a, b):
         if a.get(section) == b.get(section):
             return False
         here = name.replace(os.sep, "/").encode()
+        if here in better and section in ("Hashes", "Exports", "MonoBodies", "SourcePositions", "Reopened"):
+            return False
         if section in ("MonoBodies", "SourcePositions"):
             return here not in counted
         if section == "Hashes" and here in counted:
             mine, theirs = [[r.text() for _ in range(3)] for r in (Reader(a[section]), Reader(b[section]))]
             return (mine[0], mine[2]) != (theirs[0], theirs[2])
-        if section == "Imports" and counted:
-            blank = [([[to, face, b"" if to in counted else body, handed] for to, face, body, handed in found], rest)
+        if section == "Imports" and (counted or better):
+            blank = [([[to, b"" if to in better else face, b"" if to in counted or to in better else body, handed] for to, face, body, handed in found], rest)
                      for found, rest in (edges(a[section]), edges(b[section]))]
             return blank[0] != blank[1]
         return True
@@ -193,8 +221,8 @@ def main():
             same += 1
             continue
         found = [section for section in dict.fromkeys([*a, *b]) if differ(name, section, a, b)]
-        if not found and list(a) == list(b) and options.temporaries:
-            forgiven += 1
+        if not found and list(a) == list(b) and (options.temporaries or options.mended):
+            forgiven += name.replace(os.sep, "/").encode() not in better
             continue
         for section in found or ["order"]:
             tally[section] = tally.get(section, 0) + 1
@@ -207,6 +235,7 @@ def main():
                 show(section, a.get(section, b""), b.get(section, b""), options.limit)
     said = "".join(f", {section} {count}" for section, count in sorted(tally.items(), key=lambda entry: -entry[1]))
     extra = f", {forgiven} but for the numbers of temporaries" if options.temporaries else ""
+    extra += f", {len(better)} but for what the port mends" if better else ""
     print(f"  {same} of {len(names)} artifacts byte-equal{extra}{said}")
     return 1 if tally else 0
 

@@ -4,8 +4,9 @@
 # `--emit-iyimod` writes what a consumer compiles against instead of a module's source: its surface, the bodies that travel,
 # where each node of them was written, what its functions reach and the hashes a stale artifact is known by. For every module
 # of std and of a program of its own (bench/fixtures/artifact), a build that generates no code writes the same bytes under
-# both compilers, but for the numbers of the temporaries in five modules' bodies (bench/selfhost_artifact_compare.py). Then
-# each reads the other's: the program checks against them with no source of its modules there, and an error is told alike.
+# both compilers, but for the numbers of the temporaries in some modules' bodies and what the hosted compiler writes wrong
+# (bench/selfhost_artifact_compare.py). Then each reads the other's: the program checks against them with no source of its
+# modules there, and an error is told alike.
 #
 # A build that generates code differs, because the hosted compiler puts the module's machine code in the file and the port
 # has none that another program could link: it holds the bodies that machine code would answer for, in a section hosted goes
@@ -91,7 +92,7 @@ std_entry() {
 }
 std_entry >"$WORK/all.iyi"
 if emit "$HOSTED" "$WORK/std.hosted" "$WORK/all.iyi" && emit "$PORT" "$WORK/std.port" "$WORK/all.iyi"; then
-  compare --temporaries -v "$WORK/std.hosted" "$WORK/std.port" || fail "a std module's artifact is not the hosted compiler's"
+  compare --temporaries --mended -v "$WORK/std.hosted" "$WORK/std.port" || fail "a std module's artifact is not the hosted compiler's"
 else
   fail "std was not described"
 fi
@@ -101,7 +102,7 @@ echo "== 3. A program's modules, written and read by both"
 cp -R "$FIXTURE" "$WORK/whole"
 cd "$WORK/whole" || exit 1
 emit "$HOSTED" "$WORK/hosted" app/main.iyi && emit "$PORT" "$WORK/port" app/main.iyi || fail "the program was not described"
-compare -v "$WORK/hosted" "$WORK/port" || fail "the program's artifacts are not the hosted compiler's"
+compare --mended -v "$WORK/hosted" "$WORK/port" || fail "the program's artifacts are not the hosted compiler's"
 cd pack || exit 1
 emit "$HOSTED" "$WORK/pack.hosted" solo.iyi && emit "$PORT" "$WORK/pack.port" solo.iyi || fail "the package was not described"
 compare -v "$WORK/pack.hosted" "$WORK/pack.port" || fail "the package's artifact is not the hosted compiler's"
@@ -340,7 +341,7 @@ late_alike() {
 writes_alike() {
   mutant || return 2
   (cd "$WORK/whole" && emit "$WORK/mutant" "$WORK/mutated" app/main.iyi) || return 1
-  compare "$WORK/hosted" "$WORK/mutated"
+  compare --mended "$WORK/hosted" "$WORK/mutated"
 }
 # reads_alone: the program from the artifacts of a build, with no source of its modules there.
 reads_alone() {

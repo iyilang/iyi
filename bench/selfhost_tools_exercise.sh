@@ -108,6 +108,34 @@ integers() {
   echo "  iyi fix writes the conversion of integer operands"
 }
 integers "$WORK/instP" || status=1
+# Where the hosted compiler writes into a place that does not hold the name, or offers none: each pair of
+# bench/fixtures/fix_edits is fixed as it stands, with a byte order mark, with CR LF and with both, and is to come out
+# byte for byte as the other of the pair written the same way. A column counts characters, and the letters are not ASCII.
+edits() {
+  local at="$WORK/edits" before name form said failed=0
+  for before in "$REPO"/bench/fixtures/fix_edits/*.iyi; do
+    name="$(basename "$before" .iyi)"
+    for form in lf bom crlf bom-crlf; do
+      rm -rf "$at" && mkdir -p "$at" || return 1
+      written "$form" "$before" "$at/$name.iyi" && written "$form" "${before%.iyi}.after" "$at/want" || return 1
+      said="$(cd "$at" && "$1/bin/iyi$EXE" fix "$name.iyi" 2>&1)"
+      if ! cmp -s "$at/want" "$at/$name.iyi"; then
+        echo "  FAILED: iyi fix of $name ($form): $said"
+        failed=1
+      fi
+    done
+  done
+  [ "$failed" = 0 ] && echo "  iyi fix writes where the name is, and nowhere else"
+  return "$failed"
+}
+# written FORM FROM TO: the text of FROM in that form.
+written() {
+  local mark='' cr='s/$//'
+  case "$1" in bom*) mark='\357\273\277' ;; esac
+  case "$1" in *crlf) cr='s/$/\r/' ;; esac
+  { printf "$mark"; sed "$cr" "$2"; } >"$3"
+}
+edits "$WORK/instP" || status=1
 
 echo
 echo "== 5. Module downloads under both compilers"
@@ -160,6 +188,7 @@ asks() {
     debug_info) debug_info "$WORK/instM" ;;
     receipts) receipts --port "$WORK/instM" "${names[@]}" ;;
     integers) integers "$WORK/instM" ;;
+    edits) edits "$WORK/instM" ;;
     *) compare --port "$WORK/instM" "${names[@]}" ;;
   esac
 }
@@ -169,6 +198,7 @@ asks_removed() { ASKED=removed asks "$@"; }
 # asks_debug_info: 1 when a program built with --debug describes no variable.
 asks_debug_info() { ASKED=debug_info asks; }
 asks_integers() { ASKED=integers asks; }
+asks_edits() { ASKED=edits asks; }
 asks_receipts() { ASKED=receipts asks "$@"; }
 asks_places() { ASKED=places asks "$@"; }
 asks_held() { ASKED=held asks "$@"; }
@@ -289,10 +319,22 @@ prove_mutation "a test run told to end leaves its tests running" "$COMMAND/test_
   '@running.each { |child| child.kill }' 'nil' \
   -- asks "a test run told to end ends its tests" || status=1
 
+SUGGESTIONS="$REPO/src/compiler/foundation/suggestions.iyi"
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "an error offers no edit" "$REPO/src/compiler/foundation/suggestions.iyi" \
-  '    return nil if size < 1' '    return nil if size < 1000' \
+prove_mutation "an error offers no edit" "$SUGGESTIONS" \
+  '|| written.empty? ||' '|| !written.empty? ||' \
   -- asks "check -f json typo.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "an edit is written where the name is not" "$SUGGESTIONS" \
+  '    return nil unless ErrorText.chars(line, location.column_number, written.size) == written' '    nil' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "every sentence that says Did you mean offers an edit" "$REPO/src/compiler/command/diagnostic.iyi" \
+  '    Diagnostic.new(anchor.line, anchor.column, size, message, anchor.edit, related)' \
+  '    Diagnostic.new(anchor.line, anchor.column, size, message, anchor.edit || (anchor.message.includes?("Did you mean") ? ErrorEdit.new(anchor.line, anchor.column, anchor.size, "times") : nil), related)' \
+  -- asks "fix named.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix writes nothing" "$COMMAND/fix.iyi" \
@@ -325,6 +367,17 @@ prove_mutation "fix converts the last name of an expression" "$INTEGERS" \
   '    converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", type)' \
   '    converted = integer_converted(operand, text, type)' \
   -- asks_integers || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix reads an operand from the byte of its column" "$INTEGERS" \
+  '    text = ErrorText.chars(lines[start.line_number - 1], start.column_number, size)' \
+  '    text = lines[start.line_number - 1][start.column_number - 1, size]' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix reads a byte order mark as the first column" "$INTEGERS" \
+  "    lines = source.lchop('\\uFEFF').split('\\n')" "    lines = source.split('\\n')" \
+  -- asks_edits || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix converts in a body several types are made from" "$INTEGERS" \
@@ -373,7 +426,7 @@ prove_mutation "a line of a macro's text is a line of the file" "$REPO/src/compi
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "the edit of a refused call is lost" "$REPO/src/compiler/semantic/error_report.iyi" \
-  '      frame.edit = site.edit
+  '      frame.edit = site.edit || ErrorReport.offered(site)
       if (cause' '      if (cause' \
   -- asks "fix spawn_old.iyi" || status=1
 

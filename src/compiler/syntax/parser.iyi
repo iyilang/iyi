@@ -1152,7 +1152,7 @@ pub class Parser < Lexer
     return nil unless nothing_follows
     text = subject.to_s
     attached = text.includes?("\n") || text.size > 60 ? "`f(x)!`" : "`#{text}!`"
-    syntax_error("`?` starts a ternary here (`a ? b : c`); an error propagates with an attached `!`: #{attached} (SPEC.md III.1.2)", location, 1)
+    syntax_error("`?` starts a ternary here (`a ? b : c`); an error propagates with an attached `!`: #{attached} (SPEC.md III.1.2)", location, 1, "!")
   end
 
   # A space or a tab stands before the token (hosted iyi_space_before_bang?).
@@ -4015,7 +4015,7 @@ pub class Parser < Lexer
       colons = @token.location
       next_token_skip_space_or_newline
       if @token.type == TokenKind::IDENT
-        syntax_error("a module's function is called with `.`: `#{names.join("::")}.#{@token.value}`; `::` reaches a type or a constant", colons, 2)
+        syntax_error("a module's function is called with `.`: `#{names.join("::")}.#{@token.value}`; `::` reaches a type or a constant", colons, 2, ".")
       end
       check(TokenKind::CONST)
       names << @token.value
@@ -5881,7 +5881,7 @@ pub class Parser < Lexer
       where_location = @token.location
       next_token_skip_space
       written_bounds = parse_where_bounds
-      check_method_where(where_location, written_bounds, is_abstract)
+      check_method_where(where_location, written_bounds, is_abstract, free_vars.nil?)
       where_bounds = written_bounds
     end
 
@@ -5929,14 +5929,14 @@ pub class Parser < Lexer
   end
 
   # A `where` after a method's signature bounds an associated type of the trait the method is written in, on a default method.
-  private def check_method_where(location : Location, bounds : Hash(String, ASTNode), is_abstract : Bool) : Nil
+  private def check_method_where(location : Location, bounds : Hash(String, ASTNode), is_abstract : Bool, no_free_vars : Bool) : Nil
     return nil unless iyi?
     bounds.each do |name, bound|
       if is_abstract
         syntax_error("`where` can't bound a requirement: every impl answers an `abstract def`, whatever its associated types are, so `where #{name} : #{bound.to_s}` would withhold nothing. `where` goes on a default method, which the types that don't meet it go without (SPEC.md II.6)", location, 5)
       end
       return nil unless @type_nest == 0
-      syntax_error("`where` bounds an associated type of the trait a method is written in; a method's own type parameter is introduced by `forall`, which takes the same bounds: `forall #{name} : #{bound.to_s}` (SPEC.md II.6, II.7)", location, 5)
+      syntax_error("`where` bounds an associated type of the trait a method is written in; a method's own type parameter is introduced by `forall`, which takes the same bounds: `forall #{name} : #{bound.to_s}` (SPEC.md II.6, II.7)", location, 5, no_free_vars ? "forall" : nil)
     end
     nil
   end
@@ -6724,7 +6724,7 @@ pub class Parser < Lexer
   private def refuse_import_path(why : String, location : Location, written_end : Location?, path : String) : NoReturn
     size = 0
     size = written_end.column_number - location.column_number + 1 if written_end && written_end.line_number == location.line_number
-    syntax_error("#{why}: `import #{path}`", location, size)
+    syntax_error("#{why}: `import #{path}`", location, size, "import #{path}")
   end
 
   def parse_import_path : Array(String)
@@ -6795,7 +6795,7 @@ pub class Parser < Lexer
       if (last = @import_end) && last.line_number == location.line_number
         size = last.column_number - location.column_number + 1
       end
-      syntax_error("`using` is gone: one keyword loads a module and names what it brings into scope, so this line is `#{now}` (SPEC.md R-2b). `iyi fix .` rewrites every `using` in a project, folding an `import` of the same module into it", location, size)
+      syntax_error("`using` is gone: one keyword loads a module and names what it brings into scope, so this line is `#{now}` (SPEC.md R-2b). `iyi fix .` rewrites every `using` in a project, folding an `import` of the same module into it", location, size, now)
     end
 
     node = UsingDecl.new(path, names).at(location)
@@ -8292,8 +8292,9 @@ pub class Parser < Lexer
   end
 
   # An error at *loc*, the current token unless given; `raise_syntax_error` places one where the lexer stands.
-  def syntax_error(msg : String, loc : Location? = nil, size : Int32 = 0) : NoReturn
+  # *offered* is what `iyi fix` writes in the place of the *size* characters at *loc*.
+  def syntax_error(msg : String, loc : Location? = nil, size : Int32 = 0, offered : String? = nil) : NoReturn
     l = loc || @token.location
-    refuse(noted_syntax_error(msg, l, size))
+    refuse(noted_syntax_error(msg, l, size, offered))
   end
 end

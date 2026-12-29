@@ -510,6 +510,20 @@
 
 ### Fixed
 
+- **`iyi fix` writes an edit only where the error offers one, in the
+  self-hosted compiler.** It read one out of any sentence that said "Did you
+  mean": a misspelled named argument renamed the call (`greet("a", timse: 3)`
+  became `times("a", timse: 3)`), and a `@[Deprecated("Did you mean 'size'?")]`
+  rewrote a program that built. An edit is named where 0.22.0 names one, and is
+  written only where the file holds the name it replaces: `c.coutn += 2` and
+  `c.coutn = 3` are no longer rewritten into something else, as they were with
+  0.22.0 too.
+- **`iyi fix` converts integer operands where a letter past ASCII stands before
+  them, or the file has a byte order mark.** A column counted as a byte cut the
+  operand short, and the program it wrote could build and answer differently
+  (`puts "ı", ab + t` became `puts "ı",  t.to_i64 + t`); the import it adds
+  replaced the first character of a marked file with the mark.
+
 - **A `WeakRef` no longer answers freed memory in a `--release` program with
   threads.** The target's address was in the reference before the collector
   listed it, and a collection in between freed a target nothing else held

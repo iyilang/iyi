@@ -5,7 +5,6 @@ module compiler/command/diagnostic
 
 import compiler/command/json_report::{JsonReport}
 import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText}
-import compiler/foundation/suggestions::{Suggestions}
 import compiler/foundation/working_dir::{HostNames}
 
 # One frame of an error, where it is in a file.
@@ -67,10 +66,6 @@ pub class Diagnostic
         size = wider.size
       end
     end
-    edit = anchor.edit
-    if edit.nil? && (replacement = Suggestions.of(anchor.message, anchor.size))
-      edit = ErrorEdit.new(anchor.line, anchor.column, anchor.size, replacement)
-    end
-    Diagnostic.new(anchor.line, anchor.column, size, message, edit, related)
+    Diagnostic.new(anchor.line, anchor.column, size, message, anchor.edit, related)
   end
 end

@@ -4,6 +4,7 @@ import compiler/foundation/seen_ids::{SeenIds}
 import compiler/syntax/lexer::{Lexer}
 import compiler/artifact/iyimod::{Artifact, ReachRecord}
 import compiler/foundation/port_warnings::{PortWarnings}
+import compiler/foundation/suggestions::{Suggestions}
 import compiler/foundation/compile_stop::{CompileStop}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/location::{Location}
@@ -8488,7 +8489,7 @@ pub class SemanticProgram < NonGenericModuleType
     written = "#{lead}#{path.names.join("::")}"
     named = "#{lead}#{prefix}::#{path.names.join("::")}"
     message = "`#{written}` is `#{named}`: the package's own modules live under its name in its own build, as they do in a consumer's (SPEC.md III.7). The old spelling still resolves here and nowhere else - a build that requires this package has no `#{lead}#{first}` - so write `#{named}`; `iyi fix` makes the edit"
-    PortWarnings.add(place, lead.size + first.size, message)
+    PortWarnings.add(place, lead.size + first.size, message, Suggestions.edit(place, "#{lead}#{first}", "#{lead}#{prefix}::#{first}"))
   end
 
   # Hosted Program#iyi_walled_unit?: whether *found* lives in a unit module the file that wrote *location* does not reach

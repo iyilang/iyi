@@ -38,8 +38,9 @@ pub class CollectorGrowth
   # left (native/code_cache). All it allocates to the end of the typing lives as long as the typed program does, so a
   # collection there frees next to nothing: without one, `check` of an iyi-web application takes a third less processor
   # time and peaks where it did (770 MB for 720, the hosted compiler 730), and a program of 6,000 lines a fifth less wall
-  # time. A build from nothing keeps the smaller budget: its native code would come on top.
-  LIGHT_BUDGET = 1073741824_u64
+  # time. A check of an application that embeds three fonts allocates over 1 GiB and was collected once, a fifth of its
+  # instructions. A build from nothing keeps the smaller budget: its native code would come on top.
+  LIGHT_BUDGET = 2147483648_u64
 
   # The heap (what the last mark kept and what was allocated since) at the end of the lowering from which a compile is
   # paced under CEILING. The compiler's own source comes to 2.1 GB at the least, when a collection has just ended there; a web

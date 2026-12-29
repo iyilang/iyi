@@ -1,0 +1,19 @@
+# A read is known by what it runs, not by its name.
+@[SafeReach("built in its initializer and only read")]
+CODES = [1, 2, 3]
+
+class Array(T)
+  def count(more : T, times : Int32) : Int32
+    times.times { self << more }
+    size
+  end
+end
+
+def codes : Int32
+  CODES.count(4, 2)
+end
+
+group do |g|
+  g.spawn { codes }
+  nil
+end

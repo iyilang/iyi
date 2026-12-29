@@ -1,0 +1,9 @@
+# `Router#handle` keeps the block in its list.
+import std/http::{Response}
+import std/router::{Router}
+
+words = ["a", "bcd"]
+router = Router.new
+while word = words.shift?
+  router.handle("GET /#{word}") { |request, params| Response.new(200, "#{word.size}") }
+end

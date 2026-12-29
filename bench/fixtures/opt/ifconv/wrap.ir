@@ -1,0 +1,31 @@
+; iyi-ir 1
+source_filename = "ifconv-wrap"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; An index counted from the end when it is below zero, asked of the narrow value and of the widened one.
+define external i64 @widened(i32 %i) {
+entry:
+  %x = sext i32 %i to i64
+  %low = icmp slt i64 %x, 0
+  br i1 %low, label %from_end, label %plain
+from_end:
+  %y = add nsw i64 %x, 192
+  br label %join
+plain:
+  br label %join
+join:
+  %at = phi i64 [ %x, label %plain ], [ %y, label %from_end ]
+  ret i64 %at
+}
+
+define external i32 @straight(i32 %i, i32 %n) {
+entry:
+  %high = icmp sge i32 %i, 0
+  br i1 %high, label %join, label %from_end
+from_end:
+  %y = add i32 %n, %i
+  br label %join
+join:
+  %at = phi i32 [ %i, label %entry ], [ %y, label %from_end ]
+  ret i32 %at
+}

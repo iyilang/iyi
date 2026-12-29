@@ -1,0 +1,9 @@
+# A type parameter belongs to the type that writes it: the module's own is no name for the class that includes it.
+module Listed(E)
+end
+
+class Row(T)
+  include Listed(Array(E))
+end
+
+puts Row(Int32).new

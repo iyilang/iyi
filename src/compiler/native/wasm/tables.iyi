@@ -1,0 +1,135 @@
+module compiler/native/wasm/tables
+
+# What the functions of one module share while they are written: the object they go to, with the symbols and types they
+# name, the layout, and what their calls lead to.
+
+import compiler/ir/types::{IrType}
+import compiler/ir/inst::{Attribute}
+import compiler/ir/function::{Function, Global, Linkage}
+import compiler/ir/layout::{DataLayout}
+import compiler/ir/module::{Module}
+import compiler/native/wasm/calls::{WasmCalls}
+import compiler/native/wasm/code::{WasmType}
+import compiler/native/wasm/object::{WasmObject, WasmSignature, WasmSymbol, WasmSymbolKind}
+import compiler/native/wasm/plan::{WasmLeaves, wasm_type}
+
+pub class WasmTables
+  getter object : WasmObject
+  getter layout : DataLayout
+  getter leaves : WasmLeaves
+  getter calls : WasmCalls
+  @module : Module
+  getter debug_lines : Bool
+  getter int32 : IrType
+  getter int64 : IrType
+
+  def initialize(mod : Module, @object : WasmObject, simd : Bool)
+    @module = mod
+    @layout = mod.layout
+    @leaves = WasmLeaves.new(@layout, simd)
+    @calls = WasmCalls.new(mod)
+    @debug_lines = mod.debug_lines
+    @int32 = mod.types.int32
+    @int64 = mod.types.int64
+  end
+
+  # Whether a function of this type gives an i128, which C takes through memory. Any other result of several scalars is an
+  # aggregate that only iyi's own functions give: C's travel by an address the lowering has made a parameter.
+  def returns_wide?(type : IrType) : Bool
+    type.return_type.int? && type.return_type.bits > 64
+  end
+
+  def signature(type : IrType) : WasmSignature
+    params = [] of UInt8
+    params << WasmType::I32 if returns_wide?(type)
+    type.param_types.each { |param| @leaves.of(param).each { |leaf| params << wasm_type(leaf[1]) } }
+    params << WasmType::I32 if type.varargs?
+    results = [] of UInt8
+    unless type.return_type.void? || returns_wide?(type)
+      @leaves.of(type.return_type).each { |leaf| results << wasm_type(leaf[1]) }
+    end
+    WasmSignature.new(params, results)
+  end
+
+  def type(type : IrType) : Int32
+    @object.type_index(signature(type))
+  end
+
+  # The symbol of a function, made when it is first named.
+  def function(fn : Function) : Int32
+    if known = @object.symbol?(fn.name)
+      return known
+    end
+    symbol = WasmSymbol.new(fn.name, WasmSymbolKind::Function)
+    symbol.local = !fn.declaration? && fn.linkage != Linkage::External
+    symbol.type = type(fn.fn_type)
+    symbol.import_module = named(fn, "wasm-import-module")
+    symbol.import_name = named(fn, "wasm-import-name")
+    symbol.export_name = fn.declaration? ? nil : named(fn, "wasm-export-name")
+    @object.add_symbol(symbol)
+  end
+
+  private def named(fn : Function, attribute : String) : String?
+    fn.attrs.each { |attr| return attr.string_value if attr.name == attribute }
+    nil
+  end
+
+  def data(global : Global) : Int32
+    if known = @object.symbol?(global.name)
+      return known
+    end
+    symbol = WasmSymbol.new(global.name, WasmSymbolKind::Data)
+    symbol.local = !global.initializer.nil? && global.linkage != Linkage::External
+    @object.add_symbol(symbol)
+  end
+
+  def stack_pointer : Int32
+    @object.symbol?("__stack_pointer") || @object.add_symbol(WasmSymbol.new("__stack_pointer", WasmSymbolKind::Global))
+  end
+
+  # Where the runtime keeps how far the running task's stack ends above that place (IyiFiber.stack_end in concurrency.iyi), nil in a
+  # program that has no tasks.
+  def task_stack_end : Int32?
+    return nil if @module.get_function?("iyi_fiber_entry").nil?
+    global = @module.get_global?("IyiFiber::stack_end")
+    raise "the program has tasks, and its library does not say where their stacks end (IyiFiber.stack_end)" if global.nil?
+    data(global)
+  end
+
+  # The linker's: where the program's data ends and the stack's room begins.
+  def data_end : Int32
+    @object.symbol?("__data_end") || @object.add_symbol(WasmSymbol.new("__data_end", WasmSymbolKind::Data))
+  end
+
+  # A function of the native runtime (rt/builtins.ir) or of its wasm32 part (rt/helpers_wasm32.ir).
+  def helper(name : String) : Int32
+    if known = @object.symbol?(name)
+      return known
+    end
+    i32 = WasmType::I32
+    i64 = WasmType::I64
+    shape = case name
+            when "__iyi_wasm_stack_overflow"
+              {[] of UInt8, [] of UInt8}
+            when "__iyi_wasm_multiply_high"
+              {[i64, i64], [i64]}
+            when "__iyi_wasm_signed_product_lost", "__iyi_wasm_unsigned_product_lost"
+              {[i64, i64, i64], [i32]}
+            when "__iyi_wasm_signed_wide_product_lost", "__iyi_wasm_unsigned_wide_product_lost"
+              {[i64, i64, i64, i64, i64, i64], [i32]}
+            when "__iyi_native_divti3", "__iyi_native_udivti3", "__iyi_native_modti3", "__iyi_native_umodti3"
+              {[i32, i64, i64, i64, i64], [] of UInt8}
+            when "__iyi_native_floattidf", "__iyi_native_floatuntidf"
+              {[i64, i64], [WasmType::F64]}
+            when "__iyi_native_floattisf", "__iyi_native_floatuntisf"
+              {[i64, i64], [WasmType::F32]}
+            when "__iyi_native_fptosi_sat_i128", "__iyi_native_fptoui_sat_i128"
+              {[i32, WasmType::F64], [] of UInt8}
+            else
+              raise "BUG: no wasm helper is called #{name}"
+            end
+    symbol = WasmSymbol.new(name, WasmSymbolKind::Function)
+    symbol.type = @object.type_index(WasmSignature.new(shape[0], shape[1]))
+    @object.add_symbol(symbol)
+  end
+end

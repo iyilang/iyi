@@ -239,9 +239,10 @@ pub class Linker
     mcpu : String = "",
     msvc_linker : String = "cl.exe",
     msvc_link_args : Array(String) = [] of String,
+    default_linker : String = "cc",
+    export_stack_pointer : Bool = false,
+    strip_debug : Bool = false,
   ) : LinkCommandResult
-    default_linker = "cc"
-
     if target.msvc?
       # Discovery belongs to the caller. The formatter only uses its result.
       direct = direct_msvc_linker?(msvc_linker)
@@ -273,10 +274,17 @@ pub class Linker
       cmd = "#{linker} #{args}"
       return LinkCommandResult.new(linker, cmd, nil)
     elsif target.architecture == "wasm32"
-      combined_flags = link_flags.empty? ? " --target=wasm32-wasi" : "#{link_flags} --target=wasm32-wasi"
-      tail = lib_flags.empty? ? "" : " #{lib_flags}"
       out_arg = quote_posix(output_filename)
-      cmd = %(#{default_linker} "${@}" -o #{out_arg} #{combined_flags}#{tail})
+      unless target.wasi?
+        # No libc and no entry: the linker itself. A program with tasks has its stack pointer read and set by its loader,
+        # and a release build keeps the functions' names but no DWARF, which a browser does not read.
+        flags = link_flags
+        flags = "#{flags} --export=__stack_pointer" if export_stack_pointer
+        flags = "#{flags} --strip-debug" if strip_debug
+        return LinkCommandResult.new("wasm-ld", %(wasm-ld "${@}" -o #{out_arg} --no-entry #{flags}), object_names)
+      end
+      combined_flags = "#{link_flags} --target=wasm32-wasi"
+      cmd = %(#{default_linker} "${@}" -o #{out_arg} #{combined_flags} #{lib_flags})
       return LinkCommandResult.new(default_linker, cmd, object_names)
     elsif target.avr?
       m_cpu = mcpu.empty? ? "atmega328p" : mcpu

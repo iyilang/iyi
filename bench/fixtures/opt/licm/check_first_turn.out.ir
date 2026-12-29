@@ -1,0 +1,56 @@
+; iyi-ir 1
+source_filename = "check_first_turn"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @out_of_range(i64)
+
+declare external i64 @other(i64)
+
+define internal i64 @row(ptr %rows, i64 %i, i64 %size) {
+entry:
+  %ok = icmp ult i64 %i, %size
+  %row_ptr = getelementptr inbounds ptr, ptr %rows, i64 %i
+  br i1 %ok, label %licm.checked, label %bad
+head:
+  %k = phi i64 [ 1, label %licm.checked ], [ %next, label %inside ]
+  %sum = phi i64 [ 0, label %licm.checked ], [ %total, label %inside ]
+  %more = icmp sle i64 %k, 8
+  br i1 %more, label %body, label %done
+body:
+  br label %inside
+inside:
+  %slot = getelementptr inbounds i64, ptr %row, i64 %k
+  %element = load i64, ptr %slot, align 8
+  %total = add i64 %sum, %element
+  %next = add i64 %k, 1
+  br label %head
+bad:
+  call void (i64) @out_of_range(i64 %i)
+  unreachable
+done:
+  ret i64 %sum
+licm.checked:
+  %row = load ptr, ptr %row_ptr, align 8
+  br label %head
+}
+
+define internal i64 @at_the_head(i64 %i, i64 %size) {
+entry:
+  %bad_index = icmp uge i64 %i, %size
+  br i1 %bad_index, label %bad, label %licm.checked
+head:
+  %k = phi i64 [ 1, label %licm.checked ], [ %next, label %inside ]
+  br label %inside
+inside:
+  %next = add i64 %k, %i
+  %more = icmp slt i64 %next, 100
+  br i1 %more, label %head, label %done
+bad:
+  call void (i64) @out_of_range(i64 %size)
+  unreachable
+done:
+  ret i64 %next
+licm.checked:
+  br label %head
+}
+

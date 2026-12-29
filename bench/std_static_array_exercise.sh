@@ -74,7 +74,7 @@ fi
 
 echo
 echo "== every static_array section reported"
-for phrase in "== new" "== index" "== compare" "== fill"; do
+for phrase in "== new" "== index" "== compare" "== fill" "== literal"; do
   if ! grep -q "$phrase" "$WORK/static_array-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -175,7 +175,7 @@ PY
 
 # The text grown by `+` a piece at a time again, as `to_s` was written: the
 # bound beside `to_a.to_s` catches it.
-prove_fails "to_s grown by + again" broken_to_s "ASSERTION FAILED: to_s: 10,000 elements took" \
+prove_fails "to_s grown by + again" broken_to_s "ASSERTION FAILED: to_s: 40,000 elements took" \
   '    String.build do |io|
       io << "StaticArray["
       i = 0
@@ -236,9 +236,9 @@ fi
 # element type is not taken, and `==(other : Object)` answers false.
 prove_fails "equality restricted to its own element type again" broken_eq_type "ASSERTION FAILED: == of a wider element type" \
   '  def ==(other : StaticArray(U, M)) : Bool forall U, M
-    return false unless {{ T <= U || U <= T }} && N == M' '  def ==(other : StaticArray(T, N)) : Bool'
+    return false unless N == M' '  def ==(other : StaticArray(T, N)) : Bool'
 prove_fails "equality across element types one way only" broken_eq_one_way "ASSERTION FAILED: == of a narrower element type" \
-  '{{ T <= U || U <= T }}' '{{ T <= U }}'
+  '    return false unless N == M' '    return false unless {{ T <= U }} && N == M'
 
 # Into an IO as the array's own text rather than this type's: the check of
 # `to_s(io)` and `inspect(io)` sees the name missing.
@@ -246,6 +246,13 @@ prove_fails "to_s into an IO written as the array's" broken_to_s_io "ASSERTION F
   '  def to_s(io : IO) : Nil
     io.write(to_s)' '  def to_s(io : IO) : Nil
     io.write(to_a.to_s)'
+
+# The literal macro reading the first tuple member for every slot: the
+# exercise compiles in an unmarked module, and the first literal assertion
+# sees the wrong values.
+prove_fails "the [] macro taking the first element for every slot" broken_literal "ASSERTION FAILED: a literal builds the array" \
+  '    ::StaticArray(typeof({{args.splat}}), {{args.size}}).new { |%index| %values[%index] }' \
+  '    ::StaticArray(typeof({{args.splat}}), {{args.size}}).new { |%index| %values[0] }'
 
 echo
 if [ "$status" -eq 0 ]; then

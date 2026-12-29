@@ -1,0 +1,20 @@
+# A `break` hands the state on.
+class Table
+  @[SafeReach("only read")]
+  @@rows : Array(Int32) = [0]
+
+  def self.found : Array(Int32)
+    [1, 2].each { |n| return @@rows if n == 2 }
+    @@rows
+  end
+
+  def self.add : Nil
+    found << 1
+    nil
+  end
+end
+
+group do |g|
+  g.spawn { Table.add }
+end
+puts 1

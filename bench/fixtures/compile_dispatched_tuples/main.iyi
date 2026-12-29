@@ -1,0 +1,87 @@
+# A member read straight off a dispatched call is of the result of the def that ran, not of the last one written.
+
+struct Weight
+  getter grams : Int32
+
+  def initialize(@grams : Int32)
+  end
+
+  def bump : Int32
+    @grams += 1
+  end
+end
+
+abstract class Shape
+  getter size : Int32
+
+  def initialize(@size : Int32)
+  end
+
+  abstract def pair(n : Int32) : {Int32, String}
+  abstract def named(n : Int32) : {area: Int32, weight: Weight}
+end
+
+class Square < Shape
+  def pair(n : Int32) : {Int32, String}
+    {@size + n, "square#{n}"}
+  end
+
+  def named(n : Int32) : {area: Int32, weight: Weight}
+    {area: @size * n, weight: Weight.new(n)}
+  end
+end
+
+class Circle < Shape
+  def pair(n : Int32) : {Int32, String}
+    {@size - n, "circle#{n}"}
+  end
+
+  def named(n : Int32) : {area: Int32, weight: Weight}
+    {area: @size * n * 3, weight: Weight.new(-n)}
+  end
+end
+
+class Disc < Circle
+  def pair(n : Int32) : {Int32, String}
+    {super[0] * 100, "disc#{n}"}
+  end
+end
+
+def measured(value : Int32) : {Int32, Int64}
+  {value, 1_i64}
+end
+
+def measured(value : String) : {Int32, Int64}
+  {value.size, 2_i64}
+end
+
+def measured(value : Nil) : {Int32, Int64}
+  {-1, 3_i64}
+end
+
+# Too wide to travel in registers.
+struct Row
+  getter first : {Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64}
+  getter last : {Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64}
+
+  def initialize(n : Int64)
+    @first = {n, n, n, n, n, n, n, n, n}
+    @last = {n, n, n, n, n, n, n, n, n + 1}
+  end
+end
+
+def wide(value : Int32) : {Row, Int32}
+  {Row.new(value.to_i64), value}
+end
+
+def wide(value : String) : {Row, Int32}
+  {Row.new(7_i64), value.size}
+end
+
+[Square.new(1), Circle.new(2), Disc.new(3)].each do |shape|
+  puts shape.pair(5)[0], shape.pair(6)[1], shape.pair(7)[0..1], shape.pair(8)[1..][0]
+  puts shape.named(4)[:area], shape.named(4)[:weight].grams, shape.named(9)[:weight].bump
+end
+
+[1, "abc", nil].each { |value| puts measured(value)[0], measured(value)[1] }
+[5, "four"].each { |value| puts wide(value)[0].last[8], wide(value)[1] }

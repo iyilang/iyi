@@ -1,0 +1,17 @@
+# Two pieces of module state, one of them reached from two blocks: one refusal says all of it.
+NAMES = ["a"]
+CODES = {1 => 2}
+
+def names : Int32
+  NAMES.size
+end
+
+def codes : Int32
+  CODES.size
+end
+
+group do |g|
+  g.spawn(unit: :new) { names; nil }
+  g.spawn(unit: :new) { names + 1; nil }
+  g.spawn(unit: :new) { codes; nil }
+end

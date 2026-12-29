@@ -192,7 +192,7 @@ prove_fails "fetch default fallback" broken_fetch "assertion failed: fetch out o
 
 # 3. Break bsearch binary search: return nil unconditionally
 prove_fails "bsearch binary search" broken_bsearch "assertion failed: bsearch found" \
-  's/idx ? unsafe_fetch(idx) : nil/nil/'
+  's/idx ? self\[idx\]? : nil/nil/'
 
 # 4. Break values_at: skip last element
 prove_fails "values_at lookup" broken_values "expected .10,50,30., got" \
@@ -205,6 +205,21 @@ prove_fails "rotate_in_place reversal" broken_rotate "expected .3,2,10,101,4., g
 # 6. Break delete_if: keep everything
 prove_fails "delete_if compaction" broken_delete_if "expected .1,3,5,99., got" \
   's/unsafe_set_size(kept)/unsafe_set_size(size)/'
+
+# 6b. The size not asked again after the block, one walk at a time: the walk
+#     reads a slot its block took the element out of.
+prove_fails "reverse_each reads what is gone" gone_reverse "died of a memory fault" \
+  's/^      yield unsafe_fetch(i) if i < size$/      yield unsafe_fetch(i)/'
+prove_fails "rindex reads what is gone" gone_rindex "died of a memory fault" \
+  's/^      return i if i < size \&\& (yield unsafe_fetch(i))$/      return i if yield unsafe_fetch(i)/'
+prove_fails "bsearch_index reads what is gone" gone_bsearch_index "died of a memory fault" \
+  's/^      if mid >= size || (yield unsafe_fetch(mid))$/      if yield unsafe_fetch(mid)/'
+prove_fails "bsearch answers what is gone" gone_bsearch "bsearch: an element its block took out" \
+  's/idx ? self\[idx\]? : nil/idx ? unsafe_fetch(idx) : nil/'
+prove_fails "equals? reads what is gone" gone_equals "died of a memory fault" \
+  's/^      return false unless i < other.size \&\& (yield unsafe_fetch(i), other.unsafe_fetch(i))$/      return false unless yield unsafe_fetch(i), other.unsafe_fetch(i)/'
+prove_fails "delete_if brings back what is gone" gone_delete_if "died of a memory fault" \
+  's/unsafe_set_size(kept) if kept < size/unsafe_set_size(kept)/'
 
 # 7. Break the sample of a count: an element past the first n never takes
 #    a slot, so the three are always the first three, shuffled.
@@ -250,6 +265,23 @@ else
       "$(grep -m1 'panic' "$WORK/probe-probe_fill_huge_count.out" | sed 's/^iyi: panic: //')"
   fi
   status=$held_status
+fi
+
+# 10. A prelude whose array leaves what it takes out in its buffer (#439):
+#     `clear` then keeps every element alive.
+mkdir -p "$WORK/keeps/iyi"
+cp -R "$REPO/src/iyi/." "$WORK/keeps/iyi/"
+sed '/^    (@buffer + size).forget(@size - size) if size < @size$/d' "$REPO/src/iyi/array.iyi" > "$WORK/keeps/iyi/array.iyi"
+IYI_PATH="$WORK/keeps${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" "$IYI" run \
+  "$REPO/bench/std_indexable_exercise.iyi" >"$WORK/keeps.out" 2>&1
+code=$?
+if [ "$code" -ne 0 ] && grep -q "clear lets go of what it took out" "$WORK/keeps.out"; then
+  printf '  an array that keeps what it took out: caught, "%s"\n' \
+    "$(grep -m1 -o 'clear lets go.*' "$WORK/keeps.out")"
+else
+  echo "  an array that keeps what it took out: exit $code, not at the check of clear"
+  tail -n 4 "$WORK/keeps.out" | sed 's/^/    /'
+  status=1
 fi
 
 echo

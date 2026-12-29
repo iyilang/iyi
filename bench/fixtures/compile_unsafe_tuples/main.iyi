@@ -1,0 +1,16 @@
+# The bodies of `Tuple` and `NamedTuple` over a pointer hold the caller's: only the caller's module says why it handles
+# one, as with `Array` and `Hash`.
+@[Unsafe("a tuple of two addresses")]
+module main
+
+import std/tuple
+
+byte = 5_u8
+place = pointerof(byte)
+{place, place}.each { |x| puts x.value }
+{place, 1}.each_with_index { |x, i| puts i }
+puts({place, place}.map { |x| x.value }[1])
+puts({place, 1}.to_a.size)
+{a: place, b: place}.each { |key, x| puts "#{key} #{x.value}" }
+puts({a: place, b: 1}.keys)
+puts [{place, 1}].map { |x| x[1] }

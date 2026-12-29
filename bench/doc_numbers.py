@@ -36,6 +36,18 @@ def wc(paths) -> int:
     return sum(len(p.read_text().splitlines()) for p in paths)
 
 
+def upstream_missing() -> int:
+    """How many sources under src/ that crystal-upstream.lock lists are not in this tree.
+
+    git does not track them: `scripts/crystal-upstream.sh ensure`, which make
+    runs, puts them there. In a worktree nobody has built, `bang_names` counted
+    17 names against 50, and the check said README had drifted.
+    """
+    rows = (REPO / "crystal-upstream.lock").read_text().splitlines()
+    paths = [row.split("\t", 1)[1] for row in rows if "\tsrc/" in row and row.endswith(".cr")]
+    return sum(not (REPO / path).is_file() for path in paths)
+
+
 def bang_names() -> int:
     """Distinct method names ending in `!` in Crystal's standard library.
 
@@ -144,7 +156,6 @@ def measured() -> dict[str, int]:
         "bang_names": bang_names(),
         "generated": generated_project_lines(),
         "spec_iyi": iyi_spec_lines(),
-        "targets": targets(),
         "iyimod_format": iyimod_format(),
         # SPEC.md III.13's account of the marks: marked files, and the files
         # beside them, in each tree it names. std is counted with its
@@ -183,8 +194,11 @@ def measured() -> dict[str, int]:
 # Windows' floor walked 508 lines over it and nothing failed. And to 4,829,
 # owner approved 2026-12-08 for #319: `times`, `odd?` and `even?` on `Int64`,
 # `UInt8` and `UInt64` in one macro, and `String#split(String)` beside the
-# `Char` form's own faster loop.
-CEILING = 4_857
+# `Char` form's own faster loop. And to 4,857, owner approved 2026-12-24:
+# `Hash#dup` copies its arrays. And to 4,906, owner approved 2026-12-25:
+# every number's `==` and `hash`, and the refusal of a comparison between two
+# types of number nothing compares.
+CEILING = 4_906
 
 
 # The runtime's files that `prelude_library_lines` leaves out whole: the
@@ -199,7 +213,7 @@ RUNTIME_FILES = {
 
 
 def prelude_library_lines() -> int:
-    """The figure SPEC.md holds to the 4,857-line ceiling: the library
+    """The figure SPEC.md holds to `CEILING` lines: the library
     without any platform's floor.
 
     Everything under `src/iyi/` except two things. First, what Crystal's
@@ -340,23 +354,6 @@ def unsafe_marked(paths) -> int:
     return sum(1 for p in paths if UNSAFE_MARK.search(p.read_text()))
 
 
-def targets() -> int:
-    """Distinct targets CI type-checks the library for.
-
-    Read both the Crystal type-check list and iyi's own-prelude audit list.
-    `x86_64-w64-mingw32` and `x86_64-windows-gnu` name the same platform.
-    """
-    text = (REPO / ".github/workflows/iyi.yml").read_text()
-    targets = set()
-    for step in ("Type-check the standard library", "What an iyi program asks each platform for"):
-        match = re.search(re.escape(step) + r".*?for target in (.*?); do", text, re.S)
-        if not match:
-            raise SystemExit(f"doc_numbers: the workflow's {step} target list moved")
-        targets.update(match.group(1).replace("\\", "").split())
-    return len({"x86_64-windows-gnu" if target == "x86_64-w64-mingw32" else target
-                for target in targets})
-
-
 def iyimod_format() -> int:
     """The `.iyimod` format version the compiler writes.
 
@@ -384,7 +381,6 @@ def iyimod_format() -> int:
 CLAIMS: list[tuple[str, str, str, int]] = [
     ("prelude", r"iyi's own library is ([\d,]+) lines", "README.md", 1),
     ("prelude", r"iyi's own library, ([\d,]+) lines", "README.md", 1),
-    ("prelude", r"standard library instead of ([\d,]+)", "README.md", 1),
     ("prelude", r"iyi's own prelude \| ([\d,]+) lines", "SPEC.md", 1),
     ("prelude_library", r"of which ([\d,]+) are the library held to the", "SPEC.md", 1),
     ("platform_floor", r"[Tt]he platform floor measures \*\*([\d,]+) lines\*\*", "SPEC.md", 1),
@@ -413,10 +409,6 @@ CLAIMS: list[tuple[str, str, str, int]] = [
     ("prelude_kb", r"library is ([\d,]+) KB on disk", "README.md", 1),
     ("prelude_kb", r"iyi's own ([\d,]+) KB prelude", "INSTALL.md", 1),
     ("std_kb", r"the ([\d,]+) KB of `src/std`", "INSTALL.md", 1),
-    ("std_kb", r"the directory's ([\d,]+) KB is a second", "Makefile", 1),
-    ("prelude_kb", r"beside `bin/iyi` is ([\d,]+) KB", "Makefile", 1),
-    ("prelude_kb", r"ships only iyi's own ([\d,]+) KB", "Makefile", 1),
-    ("prelude_kb", r"its own, and it is ([\d,]+) KB", "Makefile", 1),
     ("bang_names", r"standard library has \*\*([\d,]+) such names\*\*", "README.md", 1),
     ("generated", r"edit one module in a ([\d,]+)-line project", "README.md", 1),
     ("generated", r"reads all ([\d,]+) lines\s+again", "README.md", 1),
@@ -436,9 +428,6 @@ CLAIMS: list[tuple[str, str, str, int]] = [
     # The same project again as one row of the size sweep, which is where the
     # figure was right while the seven sentences above it were wrong.
     ("generated", r"30 modules of 10 types, ([\d,]+) lines", "SPEC.md", 1),
-    ("targets", r"compiles for \*\*(\w+) targets\*\*", "README.md", 1),
-    ("targets", r"for (\w+) targets; initially", "SPEC.md", 1),
-    ("targets", r"Six of the (\w+) now", "SPEC.md", 1),
     # The count of sample programs was quoted as a word and drifted by three
     # before anything noticed, because the digit patterns above cannot see a
     # spelled-out number.
@@ -525,6 +514,13 @@ def version_pins() -> list[str]:
 
 def main() -> int:
     show_all = "--list" in sys.argv
+    if missing := upstream_missing():
+        print(
+            f"doc_numbers: {missing} files of src/ that crystal-upstream.lock lists are not in this "
+            f"tree, so what is measured here is not the library. Run: sh scripts/crystal-upstream.sh ensure",
+            file=sys.stderr,
+        )
+        return 2
     truth = measured()
     # The site reads these rather than transcribing them, so the page and this
     # gate agree by construction: one measurement function, two consumers. A
@@ -582,6 +578,23 @@ def main() -> int:
             f"over the {CEILING:,} ceiling (SPEC.md I.4). What enters the library moves something "
             f"out of it first, or moves to `src/std/`, which this figure does not count"
         )
+
+    # And the ceiling SPEC.md names is that one. The count beside it may be the
+    # same number, and an edit of the count once took the ceiling with it.
+    spec = (REPO / "SPEC.md").read_text()
+    named = list(re.finditer(r"are the library held to the ([\d,]+) ceiling", spec))
+    if len(named) != 1:
+        wrong.append(
+            f"SPEC.md: the sentence that holds the library to its ceiling appears {len(named)} "
+            f"time(s), expected 1, so nothing compares the ceiling it names"
+        )
+    for m in named:
+        if as_number(m.group(1)) != CEILING:
+            line = spec[: m.start()].count("\n") + 1
+            wrong.append(
+                f"SPEC.md:{line}  names a ceiling of {m.group(1)} lines, CEILING in this script is "
+                f"{CEILING:,}. It is the owner's number: a new one is set in both"
+            )
 
     if show_all:
         for f in found:

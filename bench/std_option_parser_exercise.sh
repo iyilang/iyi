@@ -193,6 +193,10 @@ PY
     $'    takes = Value::Optional if bracketed?' \
     $'    takes = Value::Required if bracketed?' \
     "a bracketed value may be left out"
+  caught_at shaped "an optional value that is any flag but one known by its spelling" \
+    '    arg.starts_with?("-") && arg.bytesize >= 2' \
+    '    @long.has_key?(arg) || @short.has_key?(arg)' \
+    "what is written as a flag is not an optional value"
   caught_at one-spelling "a pair stored under its first spelling alone" \
     $'    store(first, takes, block)\n    store(second, takes, block)\n' \
     $'    store(first, takes, block)\n' \

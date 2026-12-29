@@ -1,0 +1,92 @@
+; iyi-ir 1
+source_filename = "pack-lanes"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Two buffers that may meet: the distance is asked ahead of the packed loop.
+define external void @add_scaled(ptr %x, ptr %y, double %a, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds double, ptr %x, i64 %w
+  %q = getelementptr inbounds double, ptr %y, i64 %w
+  %u = load double, ptr %p, align 8
+  %v = load double, ptr %q, align 8
+  %m = fmul double %a, %v
+  %s = fadd double %u, %m
+  store double %s, ptr %p, align 8
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; One buffer read an element ahead of where it is written: known to be right, nothing is asked.
+define external void @move_down(ptr %x, i64 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %k = add nsw i64 %i, 1
+  %p = getelementptr inbounds i32, ptr %x, i64 %k
+  %q = getelementptr inbounds i32, ptr %x, i64 %i
+  %v = load i32, ptr %p, align 4
+  store i32 %v, ptr %q, align 4
+  %j = add nsw i64 %i, 1
+  br label %head
+done:
+  ret void
+}
+
+; Numbers of 32 bits gathered in 64, and all of them and-ed, from a number of its own each.
+define external i64 @sum(ptr %x, i64 %from, i64 %mask, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %s = phi i64 [ %from, label %entry ], [ %t, label %body ]
+  %a = phi i64 [ %mask, label %entry ], [ %b, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %x, i64 %w
+  %v = load i32, ptr %p, align 4
+  %wide = sext i32 %v to i64
+  %t = sub i64 %s, %wide
+  %b = and i64 %wide, %a
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  %both = xor i64 %s, %a
+  ret i64 %both
+}
+
+; Sixteen numbers at once, one number in every lane, and shifts by a number of their own.
+define external void @bytes(ptr %x, i16 %k, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i16, ptr %x, i64 %w
+  %v = load i16, ptr %p, align 2
+  %m = mul i16 %v, %k
+  %h = lshr i16 %m, 3
+  %r = xor i16 %h, 21
+  store i16 %r, ptr %p, align 2
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret void
+}

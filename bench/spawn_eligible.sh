@@ -77,6 +77,15 @@
 #      proven claim to hold for every importer; a walk that stops at std
 #      (`callbacks`), and an artifact whose own spawns stand on a claim
 #      proven for its producer alone (`claimed`).
+#   6. What the runtime calls where it may not allocate (bench/lib/allocates.py
+#      reads it from the IR, for three systems, with and without
+#      -Dheap_partitions): the monitor and a mark's helper, which no stop
+#      knows of, and `grow` with the scheduler's lock held or the runtime's
+#      taken. Broken copies, each caught at its own line: captures in the
+#      block `grow` starts a worker with, which hosted allocates as the def is
+#      entered; each of `grow`'s three checks gone; a string made by the
+#      monitor and by a helper. A run dies of the first about once in ten to
+#      forty (bench/heap_partition.iyi, `-Dheap_partitions`).
 set -u
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
@@ -95,6 +104,15 @@ esac
 cd "$WORK" || exit 1
 
 step() { echo "== $1"; }
+
+PY=""
+for candidate in python3 python; do
+  if "$candidate" -c 'import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)' 2>/dev/null; then
+    PY="$candidate"
+    break
+  fi
+done
+[ -n "$PY" ] || { echo "spawn eligibility needs a python 3"; exit 1; }
 
 # ── 1. The exercise, twice ────────────────────────────────────────────────
 for build in plain release; do
@@ -1203,5 +1221,62 @@ if grep -qF "$claimed_unit" claimed-broken-dump.log; then
 fi
 (cd claimed && "$IYI" build --use-iyimod trusting -o app_trusting app.iyi) > claimed-trusting.log 2>&1
 echo "  caught: the artifact reads \"$(grep -m1 -F 'Dep::Ledger.fill' claimed-broken-dump.log | sed 's/^ *//')\", and the program printed $(cd claimed && timeout -k 5 120 ./app_trusting --workers=4 2>&1 | tail -1) of 40000"
+
+# ── 6. Where the runtime may not allocate ─────────────────────────────────
+# allocations NAME TARGET PRELUDE [FLAGS]: what allocates.py says of the program built for TARGET with the runtime in PRELUDE.
+allocations() {
+  local name="$1" target="$2" prelude="$3"
+  shift 3
+  if ! IYI_PATH="$prelude${PSEP}$REPO/src" "$IYI" build --cross-compile --target "$target" --single-module --no-debug --emit llvm-ir "$@" \
+       "$REPO/bench/spawn_eligible.iyi" -o "$name" > "$name.log" 2>&1; then
+    echo "the build for $target failed:"; tail -20 "$name.log"; exit 1
+  fi
+  "$PY" "$REPO/bench/lib/allocates.py" "$name.ll" > "$name.said" 2>&1
+}
+
+step "the monitor, a mark's helper and a refused start of a worker allocate nothing"
+for target in x86_64-linux-gnu aarch64-darwin x86_64-windows-msvc; do
+  for flag in "" -Dheap_partitions; do
+    # shellcheck disable=SC2086 # one flag or none
+    if ! allocations quiet "$target" "$REPO/src" $flag; then
+      echo "$target $flag:"; cat quiet.said; exit 1
+    fi
+    echo "  $target $flag: $(sed -n 's/: \([0-9]*\) defs followed, no allocation$/ \1/p' quiet.said | tr '\n' ';' | sed 's/;$//; s/;/, /g') defs"
+  done
+done
+
+# allocating NAME FILE LINE AWK: a copy of the runtime with FILE changed, caught where LINE, a regular expression, says.
+allocating() {
+  local name="$1" file="$2" want="$3" program="$4" code
+  mkdir -p "$name/iyi"
+  cp "$REPO"/src/iyi/*.iyi "$name/iyi/"
+  awk "$program" "$REPO/src/iyi/$file" > "$name/iyi/$file" ||
+    { echo "the awk for $name failed: an anchor is missing or duplicated"; exit 1; }
+  allocations "$name-ir" x86_64-linux-gnu "$WORK/$name"
+  code=$?
+  if [ "$code" -ne 1 ] || ! grep -qE "^$want" "$name-ir.said"; then
+    echo "the broken copy $name was not caught at \"$want\" (exit $code):"; head -20 "$name-ir.said"; exit 1
+  fi
+  echo "  caught: $(grep -m1 -E "^$want" "$name-ir.said" | sed 's/ allocates: .* > / allocates through /')"
+}
+
+step "failure proof: the block a worker is started with captures a variable"
+allocating captures concurrency.iyi "grow, the scheduler's lock held allocates: \\*IyiWorkers::grow:Nil > __iyi_malloc" '
+  /^  def self\.grow : Nil$/ { inside = 1 }
+  inside && /^    IyiThread\.start \{ IyiWorkers\.work \}$/ { print "    kept = 0_i64"; print "    IyiThread.start { IyiWorkers.work if kept == 0_i64 }"; found++; next }
+  inside && /^  end$/ { inside = 0 }
+  { print } END { if (found != 1) exit 3 }'
+for check in "stateless|IyiScheduler.state_id == 0_u64 [|][|] |the monitor" "locked|IyiSchedLock.held_here[?] [|][|] |grow, the scheduler's lock held" "taken| [|][|] !runtime_lock_free[?]|grow, the runtime's lock taken"; do
+  name="${check%%|*}"; who="${check##*|}"; gone="${check#*|}"; gone="${gone%|*}"
+  step "failure proof: grow without its check, $who"
+  allocating "$name" concurrency.iyi "$who allocates: .*IyiThread::start" "
+    /^    if IyiSchedLock\\.held_here\\? \\|\\| IyiScheduler\\.state_id == 0_u64 \\|\\| !runtime_lock_free\\?\$/ { found += sub(/$gone/, \"\") }
+    { print } END { if (found != 1) exit 3 }"
+done
+step "failure proof: a string made by the monitor, and by a mark's helper"
+allocating monitor-string concurrency.iyi "the monitor allocates: .*String" '
+  { print } /^      IyiStat\.add\(IyiStat::LOOKS, 1_u64\)$/ { print "      \"look #{page}\".bytesize"; found++ } END { if (found != 1) exit 3 }'
+allocating helper-string prelude.iyi "a mark.s helper allocates: .*String" '
+  { print } /^          seen = wait_generation\(seen\)$/ { print "          \"mark #{seen}\".bytesize"; found++ } END { if (found != 1) exit 3 }'
 
 echo "== spawn eligibility: every check held"

@@ -1,0 +1,72 @@
+; iyi-ir 1
+module "narrow"
+target triple = "wasm32-wasi"
+target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+; What C and this code hand each other in an i32 that is a narrower number: each function is called through a pointer as another type
+; than its own, which is the same to wasm and shows the bits above.
+%Three = type { i64, i64, i64 }
+declare external void @__iyi_print_i64(i64)
+@whole = internal global ptr @reads, align 4
+@byte = internal global ptr @takes, align 4
+@more = internal global ptr @gives, align 4
+@signed = internal global ptr @answers, align 4
+
+define internal i64 @reads(i32 %x) noinline {
+entry:
+  %w = sext i32 %x to i64
+  ret i64 %w
+}
+
+define internal i64 @takes(signext i8 %x) noinline {
+entry:
+  %w = zext i8 %x to i64
+  ret i64 %w
+}
+
+define internal i32 @gives() noinline {
+entry:
+  ret i32 511
+}
+
+define internal signext i16 @answers(i64 %n) noinline {
+entry:
+  %s = trunc i64 %n to i16
+  ret i16 %s
+}
+
+define internal void @spoils(byval(%Three) ptr %p) noinline {
+entry:
+  %at = getelementptr inbounds %Three, ptr %p, i32 0, i32 1
+  store i64 0, ptr %at, align 8
+  ret void
+}
+
+define external i32 @main() {
+entry:
+  %whole = load ptr, ptr @whole, align 4
+  %a = call i64 (i8) %whole(signext i8 -5)
+  call void (i64) @__iyi_print_i64(i64 %a)
+  %b = call i64 (i8) %whole(zeroext i8 -5)
+  call void (i64) @__iyi_print_i64(i64 %b)
+  %byte = load ptr, ptr @byte, align 4
+  %c = call i64 (i32) %byte(i32 -123)
+  call void (i64) @__iyi_print_i64(i64 %c)
+  %more = load ptr, ptr @more, align 4
+  %d = call i8 () %more()
+  %dw = zext i8 %d to i64
+  call void (i64) @__iyi_print_i64(i64 %dw)
+  %signed = load ptr, ptr @signed, align 4
+  %e = call i32 (i64) %signed(i64 65535)
+  %ew = sext i32 %e to i64
+  call void (i64) @__iyi_print_i64(i64 %ew)
+  %own = call i16 (i64) @answers(i64 65535)
+  %ow = zext i16 %own to i64
+  call void (i64) @__iyi_print_i64(i64 %ow)
+  %s = alloca %Three, align 8
+  %at = getelementptr inbounds %Three, ptr %s, i32 0, i32 1
+  store i64 77, ptr %at, align 8
+  call void (ptr) @spoils(byval(%Three) ptr %s)
+  %f = load i64, ptr %at, align 8
+  call void (i64) @__iyi_print_i64(i64 %f)
+  ret i32 0
+}

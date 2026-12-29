@@ -1,0 +1,6 @@
+# A line end a macro closes its message with writes no empty line.
+macro refusing
+  {% raise "first\nsecond\n" %}
+end
+
+refusing

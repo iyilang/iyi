@@ -7,8 +7,9 @@ import compiler/command/driver::{CommandDriver}
 import compiler/command/front::{CommandFront}
 import compiler/loader::{IyiPath}
 import compiler/mod/cache::{ModCache}
+import compiler/mod/modfile::{ModErrors}
+import std/dir::{Dir}
 import std/file
-import std/file_utils::{FileUtils}
 import std/process::{Process}
 {% if !flag?(:win32) %}
   import std/shlex::{Shlex}
@@ -16,11 +17,11 @@ import std/process::{Process}
 
 pub class EnvironmentCommand
   # The library directories an install carries beside the executable; the build of this compiler may name others.
-  LIBRARY_PATH = "$ORIGIN/../lib/iyi"
+  LIBRARY_PATH = {{ flag?(:win32) ? "$ORIGIN\\..\\lib\\iyi" : "$ORIGIN/../lib/iyi" }}
 
   # Prints every variable as a shell script, or the value of each one *names* names (env.cr). *config_path* and
   # *config_library* are the search paths baked into this compiler.
-  def self.env(names : Array(String), config_path : String?, config_library : String?) : Int32
+  def self.env(names : Array(String), config_path : String?) : Int32
     keys = [] of String
     values = [] of String
     origin = EnvironmentCommand.origin
@@ -28,8 +29,7 @@ pub class EnvironmentCommand
     add(keys, values, "IYI_EXEC_PATH", CommandFront.exec_path || "")
     add(keys, values, "IYI_PATH", search_path(config_path || IyiPath::CONFIG_PATH, origin))
     add(keys, values, "CRYSTAL_VERSION", CommandDriver::BASE_VERSION)
-    library = CommandFront.either("LIBRARY_PATH") || config_library || LIBRARY_PATH
-    add(keys, values, "IYI_LIBRARY_PATH", expanded(parts(library), origin))
+    add(keys, values, "IYI_LIBRARY_PATH", library_paths.join(CommandFront.delimiter))
     add(keys, values, "IYI_OPTS", CommandFront.either("OPTS") || "")
     add(keys, values, "IYI_PROXY", Program.env("IYI_PROXY") || "direct")
     add(keys, values, "IYI_SUMDB", Program.env("IYI_SUMDB") || "off")
@@ -52,11 +52,39 @@ pub class EnvironmentCommand
     0
   end
 
+  # The libraries' search path baked into this compiler, nil for LIBRARY_PATH.
+  @@config_library : String? = nil
+
+  def self.config_library=(path : String?) : Nil
+    @@config_library = path
+  end
+
+  # Where a linker looks for libraries (iyi_path.cr IyiLibraryPath).
+  def self.library_paths : Array(String)
+    expanded(parts(CommandFront.either("LIBRARY_PATH") || @@config_library || LIBRARY_PATH), origin)
+  end
+
   def self.clear_cache(verbose : Bool) : Int32
     dir = ModCache.dir
     STDOUT.puts "Clearing compiler cache at #{dir.inspect}" if verbose
-    FileUtils.rm_rf(dir)
-    0
+    refusals = [] of String
+    remove(dir, refusals)
+    return 0 if refusals.empty?
+    STDERR.puts "Error: clear_cache: #{refusals[0]}"
+    1
+  end
+
+  # Removes *path* and what is under it as far as the system lets it: a program of the cache may be running on Windows. What
+  # stays is named in *refusals*, the deepest first.
+  private def self.remove(path : String, refusals : Array(String)) : Nil
+    info = File.info?(path, false)
+    return if info.nil?
+    if info.directory?
+      Dir.children(path).each { |name| remove(File.join(path, name), refusals) } if File.readable?(path)
+      refusals << "cannot remove #{path}" unless Dir.delete?(path)
+    elsif refused = File.delete?(path)
+      refusals << "#{path}: #{ModErrors.reason(refused)}" unless Dir.delete?(path)
+    end
   end
 
   def self.origin : String
@@ -79,15 +107,15 @@ pub class EnvironmentCommand
   # what the author set, and the baked one has `lib` first.
   private def self.search_path(config : String, origin : String) : String
     if named = CommandFront.either("PATH")
-      return expanded(parts(named), origin)
+      return expanded(parts(named), origin).join(CommandFront.delimiter)
     end
     entries = parts(config)
     entries.unshift("lib") unless entries.includes?("lib")
-    expanded(entries, origin)
+    expanded(entries, origin).join(CommandFront.delimiter)
   end
 
-  private def self.expanded(entries : Array(String), origin : String) : String
-    whole = entries.map do |entry|
+  private def self.expanded(entries : Array(String), origin : String) : Array(String)
+    entries.map do |entry|
       if entry == "$ORIGIN"
         origin
       elsif entry.starts_with?("$ORIGIN/") || entry.starts_with?("$ORIGIN\\")
@@ -96,7 +124,6 @@ pub class EnvironmentCommand
         entry
       end
     end
-    whole.join(CommandFront.delimiter)
   end
 
   private def self.quote(value : String) : String

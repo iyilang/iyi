@@ -1,0 +1,47 @@
+; iyi-ir 1
+source_filename = "cfg-simplify-tags"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external i64 @some(i32 %x, i32 %n) {
+entry:
+  %fits = icmp ult i32 %x, %n
+  br i1 %fits, label %yes, label %no
+yes:
+  %v = zext i32 %x to i64
+  %r = add i64 %v, 1
+  ret i64 %r
+no:
+  ret i64 -1
+}
+
+define external i64 @one_unknown(i1 %c, i32 %t, i64 %x) {
+entry:
+  br i1 %c, label %known, label %asks
+known:
+  br label %then
+asks:
+  %is = icmp eq i32 %t, 4
+  br i1 %is, label %then, label %else
+then:
+  %0 = phi i32 [ %t, label %asks ], [ 4, label %known ]
+  %1 = phi i64 [ %x, label %asks ], [ 9, label %known ]
+  %r = add i64 %1, 1
+  ret i64 %r
+else:
+  %s = add i64 %x, 2
+  ret i64 %s
+}
+
+define external i64 @each_its_own(i1 %c, i64 %x, i64 %y) {
+entry:
+  br i1 %c, label %a, label %b
+a:
+  %v = add i64 %x, 1
+  %r = xor i64 %v, 5
+  ret i64 %r
+b:
+  %w = mul i64 %y, 3
+  %s = xor i64 %w, 6
+  ret i64 %s
+}
+

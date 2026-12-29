@@ -1,0 +1,19 @@
+# A recursion that a task's stack has room for, and one it has not. What lies below the stack is an object of the heap: here
+# arrays of ones, whose sum says whether a frame was written over them.
+@[NoInline]
+def down(n : Int32) : Int32
+  room = {n, n + 1, n + 2, n + 3}
+  got = n == 0 ? 0 : down(n - 1)
+  text = "#{room[0]} #{room[1]}"
+  got &+ room[2] &- room[3] &+ (text.empty? ? 1 : 0)
+end
+
+[200, 20000].each do |depth|
+  arrays = [] of Array(Int64)
+  90.times { arrays << Array(Int64).new(4000) { 1_i64 } }
+  reached = 0
+  group do |g|
+    g.spawn { reached = down(depth) }
+  end
+  puts "#{depth} #{reached} #{arrays.sum { |a| a.sum }}"
+end

@@ -1,83 +1,79 @@
 # selfhost_tools floor: the command lines of bench/lib/selfhost_tools_cases.py the port does not answer as the hosted compiler
-# does yet, one a line: `missing` (it refuses by name) or `differs`, a tab, the case. Every case that is not here is the
-# same. A line may only be taken out, or go from `missing` to `differs`.
-# help
-differs	daemon start --help
-differs	daemon build --help
-# build
-missing	build bad.txt
-missing	build cr.cr
+# does, one a line: `removed` (it says that 0.23.0 removed what the line asks for) or `differs`, a tab, the case. `@windows` or
+# `@darwin` behind the word is that system's alone, and `same@windows` takes a line back there. Every case that is not here is
+# the same. A line may only be taken out.
+# top, help: a verb of Crystal's is Crystal's, and no more is said of what the compiler is built on
+differs	spec
+differs	eval 1
+differs	help spec
+# hosted's `guide --help` returns where every other verb's ends the run, and `help` prints its own page behind it
+differs	help guide
+# build: `--prelude empty` needs nothing of Crystal's here
+removed	build bad.txt
+removed	build cr.cr
 differs	build --prelude empty empty.iyi
-# build flags
+# build flags: the phases are other ones (--stats, --progress), and --verbose has no linker command to show
 differs	build --stats hello.iyi
 differs	build --progress hello.iyi
 differs	build --verbose hello.iyi
-missing	build --emit asm hello.iyi
-missing	build --emit obj hello.iyi
-missing	build --emit llvm-ir hello.iyi
-missing	build --emit llvm-bc hello.iyi
-missing	build --cross-compile hello.iyi
-missing	build --cross-compile --target aarch64-apple-darwin hello.iyi
-missing	build --target zz hello.iyi
-missing	build --mattr +avx2 hello.iyi
-missing	build --link-flags -s hello.iyi
-missing	build --ll hello.iyi
-missing	build --iyi-keep App hello.iyi
-missing	build --emit-iyimod mods -o a.out app/app.iyi
-missing	build --use-iyimod adir -o a.out app/app.iyi
-differs	build --crystal cr.cr
-missing	build --prelude nope hello.iyi
-differs	build --emit-bind adir hello.iyi
+removed	build --emit asm hello.iyi
+removed	build --emit llvm-ir hello.iyi
+removed	build --emit llvm-bc hello.iyi
+removed	build --ll hello.iyi
+removed	build --iyi-keep App hello.iyi
+removed	build --emit-bind adir hello.iyi
+removed	build --x86-asm-syntax intel hello.iyi
+removed	build --mcmodel small hello.iyi
+removed	build --mcmodel zz hello.iyi
+removed	build -Dgc_none hello.iyi
+removed	run -Dgc_boehm hello.iyi
+removed	build -Dheap_partitions hello.iyi
+# lldb reads a `.dSYM` beside the program, which the port writes too
+differs@darwin	build --debug hello.iyi
+differs	build --emit-iyimod mods -o a.out app/app.iyi
+removed	build --crystal cr.cr
+removed	run --stdin-filename s.cr
+removed	check --stdin-filename s.cr
 # build
 differs	build twice, --force, --stats
 # run
 differs	run --stats hello.iyi
-missing	run --sandbox hello.iyi
-missing	run --emit obj hello.iyi
-missing	run cr.cr
+differs	run --sandbox hello.iyi
+removed	run cr.cr
 # check
-missing	check cr.cr
+removed	check cr.cr
 differs	check -s hello.iyi
-# test
-missing	test --cached app
-missing	test --explain app
-missing	test --import-index a=b
-missing	test --export-index a=b
-missing	test --list-imports
-missing	test --clear-imports
-# tool
-missing	tool macro_code_coverage macro.iyi
-missing	tool bind hello.iyi
-# doc
-missing	doc app/lib.iyi
-missing	doc String
-missing	doc Nonesuch
-missing	doc hello.iyi
-differs	doc std/file
-differs	doc adir
-missing	doc Int32
-missing	doc lib.iyi [cwd app]
-differs	doc lib [cwd app]
-# mod
-missing	mod release
-missing	mod release v0.1.0
-missing	mod context hello.iyi
-missing	mod context app/app.iyi
-missing	mod context --json app/app.iyi
-missing	mod context app/lib.iyi
-missing	mod release [cwd app]
-missing	mod release v0.1.0 [cwd app]
-missing	emit, dump, diff and use an artifact
-# migrate
-missing	migrate nodir
-missing	migrate adir
-missing	migrate --check adir
-# daemon
-missing	daemon
-missing	daemon build hello.iyi
-# lsp
-missing	lsp
-# mcp
-missing	mcp
-# env vars
+# test: receipts of other machines went with 0.23.0, and their switches are unknown flags
+differs	test --import-index a=b
+differs	test --export-index a=b
+differs	test --list-imports
+differs	test --clear-imports
+# verbs of 0.22.0
+removed	bind
+removed	migrate nodir
+removed	daemon status
+removed	tool bind hello.iyi
+# mod: an artifact holds no machine code, whose type names hosted lists
+differs	emit, dump, diff and use an artifact
+# lsp: hosted ends at the end of its input with the request before it unanswered
+differs	lsp
+# env vars: no linker is looked for on PATH
 differs	run hello.iyi [PATH=/nonexistent]
+# Windows: the command that links an object is `cl.exe`, for a developer's prompt; hosted names the link.exe it found and its libraries
+differs@windows	build --cross-compile hello.iyi
+differs@windows	an object of a program is linked by the host's linker
+differs@windows	an object brings the runtime its program calls
+differs@windows	objects of other targets
+# Windows: the port links a Linux program by itself, where hosted finds no `cc`; it does not print Microsoft's linker's warning of a flag that is ignored
+differs@windows	build --target x86_64-unknown-linux-gnu hello.iyi
+differs@windows	build --link-flags -s hello.iyi
+# Windows: hosted finds its linker with no PATH too
+same@windows	run hello.iyi [PATH=/nonexistent]
+# macOS: hosted hands these to Apple's linker, which refuses the first two; the port says why, and links a Linux program by itself
+differs@darwin	build --static hello.iyi
+differs@darwin	build --target x86_64-unknown-linux-gnu hello.iyi
+differs@darwin	build --link-flags -s hello.iyi
+# macOS: hosted names the system's version in the target; it ignores another architecture's feature a line for each object, the port refuses it
+differs@darwin	build --mcpu nonesuch hello.iyi
+differs@darwin	build --mattr +avx2 hello.iyi
+differs@darwin	objects of other targets

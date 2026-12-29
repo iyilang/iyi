@@ -54,12 +54,13 @@ if len(records) != 1:
 record = records[0]
 cases = []
 for line in record.read_text().splitlines()[1:]:
-    if line == 'end':
+    # `f` is a file or a directory the build asked for; the lines before are what it was asked with.
+    if not line.startswith('f '):
         continue
-    kind, encoded, value = line.split(' ')
+    _, encoded, value = line.split(' ')
     path = pathlib.Path(bytes.fromhex(encoded).decode()).resolve()
     stamp = bytes.fromhex(value).decode()
-    if kind != 'f' or not path.is_relative_to(root) or path == root / output:
+    if not path.is_relative_to(root) or path == root / output:
         continue
     if stamp.startswith('file:'):
         cases.append((path, True))
@@ -74,7 +75,8 @@ for path, exists in cases:
         raise SystemExit('FAIL: mutation baseline rebuilt: ' + str(path))
     old = path.read_bytes() if exists else None
     try:
-        path.write_bytes(old + b'\n# mutation\n' if exists else b'\n')
+        # A line before the rest moves every line after it; a comment after the code would be the same program.
+        path.write_bytes(b'\n' + old if exists else b'\n')
         result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         if b' is up to date' in result.stdout:
             raise SystemExit('FAIL: mutation skipped: ' + str(path))
@@ -86,12 +88,68 @@ for path, exists in cases:
     subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
     print('PASS: recorded input mutation:', path.relative_to(root))
 PY
-printf '\n# source change\n' >> main.iyi
+printf '\nfun source_change : Int32\n  1\nend\n' >> main.iyi
 rebuilt source
 skipped source-stable
-printf '\n# dependency change\n' >> dep.iyi
+printf '\n# dependency change\nfun dependency_change : Int32\n  1\nend\n' >> dep.iyi
 rebuilt dependency
 skipped dependency-stable
+# What a shell says of itself is another build's only where a macro asks for it.
+(export OLDPWD=/another SHLVL=7 WINDOWID=9; skipped another-window) || exit 1
+(export LANG=another; rebuilt another-variable) || exit 1
+rebuilt variable-as-it-was
+cp main.iyi "$WORK/main.kept"
+printf '\n{%% if env("WINDOWID") == "9" %%}\nfun ninth : Int32\n  9\nend\n{%% end %%}\n' >> main.iyi
+(export WINDOWID=8; rebuilt window-asked; skipped window-asked-stable) || exit 1
+(export WINDOWID=9; rebuilt window-changed) || exit 1
+(export WINDOWID=9 SHLVL=8; skipped window-kept) || exit 1
+cp "$WORK/main.kept" main.iyi
+rebuilt window-not-asked
+skipped window-not-asked-stable
+# The words of a comment are in no program; its line is.
+sed 's/# dependency change/# the dependency, changed/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+skipped comment-reworded
+printf '# a line more\n' >> dep.iyi
+skipped comment-after-the-code
+printf '\n\n   # and another, indented\n' >> dep.iyi
+skipped lines-after-the-code
+cp dep.iyi "$WORK/dep.kept"
+printf '# {%% a macro in a comment %%}\n' >> dep.iyi
+rebuilt macro-after-the-code
+cp "$WORK/dep.kept" dep.iyi
+rebuilt macro-gone
+printf 'fun more : Int32\n  1\nend\n' >> dep.iyi
+rebuilt code-after-the-comments
+cp "$WORK/dep.kept" dep.iyi
+rebuilt code-gone
+{ echo '# a line before'; cat "$WORK/dep.kept"; } > dep.iyi
+rebuilt comment-added
+sed 's/  20/  21 # was 20/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+rebuilt code-beside-comment
+sed 's/  21 # was 20/  20 # was 21/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+rebuilt code-and-comment
+# A macro that reads the file reads its comments.
+cp main.iyi "$WORK/main.kept"
+printf '\n{%% if read_file("dep.iyi").includes?("was 22") %%}\nfun read : Int32\n  9\nend\n{%% end %%}\n' >> main.iyi
+rebuilt reader
+sed 's/# was 21/# was 22/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+rebuilt comment-read-by-a-macro
+{ echo '# and more'; cat "$WORK/main.kept"; } > main.iyi
+rebuilt reader-gone
+sed 's/# and more/# or less/' main.iyi >"$WORK/main.new" && cp "$WORK/main.new" main.iyi
+skipped entry-comment-reworded
+# Nor where the directory is reached by a link, and the entry is read under both names of it.
+if ln -s "$WORK/app" "$WORK/linked" 2>/dev/null && [ -L "$WORK/linked" ]; then
+  mkdir "$WORK/linked-cache"
+  (
+    export IYI_CACHE_DIR="$NATIVE_CACHE/../linked-cache"
+    cd "$WORK/linked"
+    rebuilt linked-directory
+    sed 's/# or less/# and more/' main.iyi >"$WORK/main.new" && cp "$WORK/main.new" main.iyi
+    skipped linked-entry-comment-reworded
+  ) || exit 1
+  build
+fi
 printf '\n# manifest change\n' >> iyi.mod
 rebuilt manifest
 skipped manifest-stable
@@ -136,8 +194,7 @@ skipped record-stable
 "$STAGE1" build --force --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
 ! grep -q ' is up to date' "$WORK/build.log" || { echo 'FAIL: force skipped'; exit 1; }
 echo 'PASS: force rebuilt'
-rebuilt force-successor
-skipped force-stable
+skipped force-successor
 "$STAGE1" build -D --force --no-color --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
 "$STAGE1" build -D --no-color --prelude=empty -o "program$EXE" main.iyi >"$WORK/build.log" 2>&1 || { cat "$WORK/build.log"; exit 1; }
 ! grep -q ' is up to date' "$WORK/build.log" || { echo 'FAIL: literal define collided'; exit 1; }
@@ -145,11 +202,123 @@ echo 'PASS: literal --force define invalidated'
 rebuilt normal-after-define
 skipped normal-after-define-stable
 mkdir mods
-if build; then echo 'FAIL: workspace mods accepted'; exit 1; fi
-grep -q 'workspace mods are not in the self-hosted compiler yet' "$WORK/build.log" || { cat "$WORK/build.log"; exit 1; }
-echo 'PASS: workspace mods refused'
+rebuilt workspace-made
+skipped workspace-made-stable
 rmdir mods
-skipped workspace-restored
+rebuilt workspace-gone
+# `check`: a program that passed with nothing to say passes again unread, and any other is checked.
+check() { "$STAGE1" check --stats --prelude=empty "$@" main.iyi >"$WORK/check.log" 2>&1; }
+checked() {
+  check || { cat "$WORK/check.log"; exit 1; }
+  grep -q '^Up-to-date check: checking: ' "$WORK/check.log" && grep -q '^Bodies:' "$WORK/check.log" || { echo "FAIL: $1 was not checked"; cat "$WORK/check.log"; exit 1; }
+  echo "PASS: $1 checked"
+}
+unread() {
+  check || { cat "$WORK/check.log"; exit 1; }
+  grep -q '^Bodies:' "$WORK/check.log" && { echo "FAIL: $1 checked again"; cat "$WORK/check.log"; exit 1; }
+  echo "PASS: $1 passed unread"
+}
+checked first-check
+unread check-unchanged
+printf '\n# another change\nfun another_change : Int32\n  1\nend\n' >> dep.iyi
+checked check-dependency
+unread check-dependency-stable
+sed 's/# another change/# another one/' dep.iyi >"$WORK/dep.new" && cp "$WORK/dep.new" dep.iyi
+unread check-comment-reworded
+cp dep.iyi "$WORK/dep.kept"
+printf '\nfun broken : Int32\n  "text"\nend\n' >> dep.iyi
+for turn in 1 2; do
+  if check; then echo "FAIL: a program with an error passed, turn $turn"; exit 1; fi
+done
+echo 'PASS: an error is found each time'
+cp "$WORK/dep.kept" dep.iyi
+unread check-as-it-was
+if check -D spare && grep -q '^Up-to-date check: checking: ' "$WORK/check.log"; then
+  echo 'PASS: another command line is checked'
+else
+  echo 'FAIL: a flag did not have the program checked'; cat "$WORK/check.log"; exit 1
+fi
+checked check-flag-gone
+# A build of the program leaves its record alone, and the other way round.
+rebuilt after-check
+unread check-after-build
+skipped build-after-check
+cat > noted.iyi <<'EOF'
+@[Deprecated("no more")]
+def old : Int32
+  3
+end
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  old
+end
+EOF
+for turn in 1 2; do
+  "$STAGE1" check --prelude=empty noted.iyi >"$WORK/noted.$turn" 2>&1 || { cat "$WORK/noted.$turn"; exit 1; }
+done
+if [ -s "$WORK/noted.1" ] && cmp -s "$WORK/noted.1" "$WORK/noted.2"; then
+  echo 'PASS: a warning is given each time'
+else
+  echo 'FAIL: the second check of a program with a warning does not give it'; cat "$WORK/noted.1" "$WORK/noted.2"; exit 1
+fi
+# `iyi run` keeps the program as a build does, for each command line. Its own arguments build nothing.
+cat > told.iyi <<'EOF'
+fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
+  argc &+ 10 # as many as it was given
+end
+EOF
+ran() { # ran STATUS WORDS built|kept ARG...: the run ends with STATUS and says whether it built
+  local want=$1 words=$2 how=$3 rc=0
+  shift 3
+  "$STAGE1" run --stats --prelude=empty told.iyi "$@" >"$WORK/ran.log" 2>&1 || rc=$?
+  [ "$rc" -eq "$want" ] || { echo "FAIL: $words ended with $rc, not $want"; cat "$WORK/ran.log"; exit 1; }
+  case "$(grep -c '^Link:' "$WORK/ran.log")$how" in
+    1built|0kept) echo "PASS: $words, $how" ;;
+    *) echo "FAIL: $words is not $how"; cat "$WORK/ran.log"; exit 1 ;;
+  esac
+}
+ran 11 run-first built
+ran 11 run-again kept
+ran 13 run-with-arguments kept -- one two
+sed 's/as many as/how many/' told.iyi >"$WORK/told.new" && cp "$WORK/told.new" told.iyi
+ran 11 run-comment-reworded kept
+sed 's/&+ 10/\&+ 20/' told.iyi >"$WORK/told.new" && cp "$WORK/told.new" told.iyi
+ran 21 run-edited built
+for file in "$NATIVE_CACHE"/ran-*-told$EXE; do printf x >> "$file"; done
+ran 21 run-damaged built
+"$STAGE1" run --prelude=empty -D spare told.iyi >/dev/null 2>&1 || true
+ran 21 run-beside-another-command-line kept
+"$STAGE1" run --prelude=empty noted.iyi >"$WORK/noted.1" 2>&1 || true
+"$STAGE1" run --prelude=empty noted.iyi >"$WORK/noted.2" 2>&1 || true
+if [ -s "$WORK/noted.1" ] && cmp -s "$WORK/noted.1" "$WORK/noted.2" && ! ls "$NATIVE_CACHE"/ran-*-noted* "$NATIVE_CACHE"/iyi-run-* >/dev/null 2>&1; then
+  echo 'PASS: a run with a warning gives it each time and leaves no program'
+else
+  echo 'FAIL: a run with a warning'; cat "$WORK/noted.1" "$WORK/noted.2"; ls "$NATIVE_CACHE"; exit 1
+fi
+{ echo; cat told.iyi; } > "$WORK/told.new" && cp "$WORK/told.new" told.iyi
+for turn in 1 2 3 4; do
+  ( rc=0; "$STAGE1" run --prelude=empty told.iyi || rc=$?; echo "$rc" > "$WORK/at-once.$turn" ) &
+done
+wait
+[ "$(cat "$WORK"/at-once.*)" = "$(printf '21\n21\n21\n21')" ] || { echo 'FAIL: four runs at once'; cat "$WORK"/at-once.*; exit 1; }
+echo 'PASS: four runs at once'
+# A program that goes on holds nobody up: the lock is let go once it runs.
+printf 'sleep 20000 if Program.args.size == 1\nputs Program.args.size\n' > waits.iyi
+"$STAGE1" run waits.iyi >"$WORK/waits" 2>&1 || { cat "$WORK/waits"; exit 1; }
+"$STAGE1" run waits.iyi -- on >"$WORK/waits.on" 2>&1 &
+going=$!
+sleep 1
+began=$SECONDS
+"$STAGE1" run waits.iyi >"$WORK/waits" 2>&1 || { cat "$WORK/waits"; exit 1; }
+took=$((SECONDS - began))
+# Nor is the program that goes on in the way of the one an edit makes.
+printf 'puts "edited"\n' >> waits.iyi
+"$STAGE1" run waits.iyi >"$WORK/waits.edited" 2>&1 || { cat "$WORK/waits.edited"; exit 1; }
+kill "$going" 2>/dev/null || true
+wait "$going" 2>/dev/null || true
+[ "$took" -lt 15 ] && [ "$(tr -d '\r' <"$WORK/waits")" = 0 ] || { echo "FAIL: a run waited $took s for the one before it"; cat "$WORK/waits"; exit 1; }
+echo 'PASS: a program that goes on holds no other run up'
+[ "$(tr -d '\r' <"$WORK/waits.edited" | tr '\n' ' ')" = '0 edited ' ] || { echo 'FAIL: an edit while the program runs'; cat "$WORK/waits.edited"; exit 1; }
+echo 'PASS: an edit while the program runs'
 cat > race.iyi <<'EOF'
 fun main(argc : Int32, argv : Pointer(Pointer(UInt8))) : Int32
   {% if flag?(:race_a) %} 1 {% else %} 2 {% end %}
@@ -180,10 +349,14 @@ def build():
 build()
 if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity baseline rebuilt')
-if sys.argv[3]:
-    # A PE image has no build ID to stand for its content, so the content is read and the file's time says nothing.
-    with open(candidate, 'ab') as image:
-        image.write(b'\0')
+if sys.platform != 'darwin':
+    # A PE image has no build ID to stand for its content, nor an ELF one this compiler linked: the content is read, and
+    # the file's time says nothing. A new file takes its place: the old one can be busy for a moment after its run, while
+    # something else on the machine reads that process (ETXTBSY).
+    changed = candidate.with_name('changed' + sys.argv[3])
+    changed.write_bytes(candidate.read_bytes() + b'\0')
+    os.chmod(changed, os.stat(sys.argv[1]).st_mode)
+    os.replace(changed, candidate)
 else:
     stamp = candidate.stat().st_mtime
     os.utime(candidate, (stamp + 5, stamp + 5))
@@ -191,7 +364,55 @@ if b' is up to date' in build():
     raise SystemExit('FAIL: changed compiler skipped')
 if b' is up to date' not in build():
     raise SystemExit('FAIL: compiler identity did not stabilize')
+data = candidate.read_bytes()
+if sys.platform == 'linux' and b'\3\0\0\0GNU\0' not in data[:65536]:
+    # No build ID, as this compiler links: other bytes of the same count, and the time of the write taken back.
+    before = candidate.stat()
+    candidate.write_bytes(data[:-1] + b'\1')
+    os.utime(candidate, ns=(before.st_atime_ns, before.st_mtime_ns))
+    if b' is up to date' in build():
+        raise SystemExit('FAIL: a compiler written over in place, its time put back, skipped')
 print('PASS: compiler identity invalidated')
+PY
+# A cache keeps the records of the 256 outputs built last, each with its lock and what a killed build left beside it.
+python3 - "$STAGE1" "$NATIVE_CACHE" "$EXE" <<'PY'
+import hashlib, os, pathlib, subprocess, sys
+
+cache = pathlib.Path(sys.argv[2])
+def build(output):
+    return subprocess.run([sys.argv[1], 'build', '--prelude=empty', '-o', output + sys.argv[3], 'main.iyi'],
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True).stdout
+def record(i):
+    return 'up-to-date-' + hashlib.sha256(b'%d' % i).hexdigest()
+build('program')
+if b' is up to date' not in build('program'):
+    raise SystemExit('FAIL: rotation baseline rebuilt')
+for i in range(300):
+    for name in (record(i), record(i) + '.lock') + ((record(i) + '.tmp-9-0',) if i == 7 else ()):
+        (cache / name).write_bytes(b'')
+        os.utime(cache / name, (1000 + i, 1000 + i))
+(cache / 'up-to-date-').write_bytes(b'')
+build('rotated')
+names = {p.name for p in cache.glob('up-to-date-*')}
+outputs = {name[:75] for name in names if len(name) >= 75}
+if len(outputs) != 256:
+    raise SystemExit('FAIL: the cache keeps the records of %d outputs, not of 256' % len(outputs))
+old = [name for i in range(40) for name in names if name.startswith(record(i))]
+if old or record(299) not in names or 'up-to-date-' not in names:
+    raise SystemExit('FAIL: the rotation kept %s or dropped the last built' % old[:3])
+if b' is up to date' not in build('rotated') or b' is up to date' not in build('program'):
+    raise SystemExit('FAIL: the rotation dropped the record of a build that had just been made')
+print('PASS: records rotate')
+# So does a cache with the programs that passed `iyi check`.
+for i in range(300):
+    name = 'checked-' + hashlib.sha256(b'%d' % i).hexdigest()
+    (cache / name).write_bytes(b'')
+    os.utime(cache / name, (1000 + i, 1000 + i))
+kept = len(list(cache.glob('up-to-date-*')))
+subprocess.run([sys.argv[1], 'check', '--prelude=empty', '-D', 'rotated', 'main.iyi'], check=True)
+if len(list(cache.glob('checked-*'))) != 256 or len(list(cache.glob('up-to-date-*'))) != kept:
+    raise SystemExit('FAIL: the cache keeps %d checks, not 256' % len(list(cache.glob('checked-*'))))
+print('PASS: checks rotate')
 PY
 python3 - "$STAGE1" "$EXE" <<'PY'
 import statistics, subprocess, sys, time

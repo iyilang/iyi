@@ -42,8 +42,8 @@ body_prove prove_mutation "a splat call is not resolved by the calls lookup" "$R
   "    splat = definition.splat_index
     return MatchAttempt.none unless splat.nil?" -- bodies_at_floor || status=1
 body_prove prove_mutation "a union restriction is not instantiated from its members" "$REPO/src/compiler/semantic/restrictions.iyi" \
-  "      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound)" \
-  "      found = LookupError.new(\"unbound union\")" -- bodies_at_floor || status=1
+  "      found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)" \
+  "      found = LookupError.new(\"unbound union\").as(Type | LookupError)" -- bodies_at_floor || status=1
 body_prove prove_mutation "pointer_set types the assigned value" "$MAIN_VISITOR" \
   "set_type(node, pst)" \
   "set_type(node, @program.nil_type)" -- bodies_at_floor || status=1
@@ -61,7 +61,7 @@ body_prove prove_mutation "metaclass owner binds its instance parameters" "$MAIN
   "    if instance = receiver_instance(owner)
       found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, instance)" \
   "    if instance = receiver_instance(owner)
-      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, owner)" -- bodies_at_floor || status=1
+      found = ArgRestriction.lookup_bound(type_node_system(@program), @current_type, node, nil)" -- bodies_at_floor || status=1
 body_prove prove_mutation "typeof inside type arguments yields the instance type" "$REPO/src/compiler/semantic/type_nodes.iyi" \
   "  if depth > 0" \
   "  if false" -- bodies_at_floor || status=1
@@ -86,7 +86,7 @@ body_prove prove_mutation "a generic union member retains its arguments" "$REPO/
       member = ArgRestriction.lookup_bound(ts, scope, member_node, owner, self_type)" -- generic_union_matches_hosted || status=1
 type_lookup_at_expected || status=1
 body_prove prove_mutation "written class types are virtualized" "$MAIN_VISITOR" \
-  "      return TypeQueries.virtual_type(quiet)" \
+  "      return TypeQueries.virtual_type(@program.remove_alias_if_simple(quiet))" \
   "      return quiet" -- type_lookup_at_expected || status=1
 body_prove prove_mutation "a call types its receiver before its arguments" "$MAIN_VISITOR" \
   "    if obj = node.obj
@@ -99,12 +99,11 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         end
       end
       obj.accept(self)
+      @late_receiver = LateInstances.flow
       if ot = child_type(obj)
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
         rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
-        # A lib's \`type H = Void*\` delegates its defs and parents to the type it names (hosted TypeDefType).
-        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil
@@ -134,7 +133,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       # Hosted prepare_call (main_visitor.cr:1680): \`@scope || current_type.metaclass\`, so a constant's
       # initializer (typed with no scope in its owner) calls the owner's class methods (\`A = blocks([...])\`).
       # \`::shout\` is the program's, whatever the scope has.
-      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
+      rec_type = node.global ? @program : scope_self || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
     end
     if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
       @needs_type_filters = saved_call_ntf
@@ -147,6 +146,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       unless tree_receiver && index == 0
         @annotation_arg = arg
         arg.accept(self)
+        @late_argument = index + 1 if @late_argument == 0 && LateInstances.flow > @late_receiver
       end
     end" \
   "    saved_annotation_arg = @annotation_arg
@@ -166,12 +166,11 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
         end
       end
       obj.accept(self)
+      @late_receiver = LateInstances.flow
       if ot = child_type(obj)
         # A value typed as a recursive alias is looked up as the union the alias stands for (hosted AliasType delegates
         # lookup_matches to its aliased type).
         rec_type = ot.is_a?(AliasType) ? @program.remove_alias(ot) : ot
-        # A lib's \`type H = Void*\` delegates its defs and parents to the type it names (hosted TypeDefType).
-        rec_type = rec_type.remove_typedef if rec_type.is_a?(TypeDefType)
         if !literal_tree.nil? && !tree_receiver && !type_literal_tree(node, node.args[0], ot)
           @needs_type_filters = saved_call_ntf
           @type_filters = nil
@@ -201,7 +200,7 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
       # Hosted prepare_call (main_visitor.cr:1680): \`@scope || current_type.metaclass\`, so a constant's
       # initializer (typed with no scope in its owner) calls the owner's class methods (\`A = blocks([...])\`).
       # \`::shout\` is the program's, whatever the scope has.
-      rec_type = node.global ? @program : @scope || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
+      rec_type = node.global ? @program : scope_self || (@current_type.is_a?(SemanticProgram) ? @current_type : @current_type.metaclass)
     end
     if !node.obj.nil? && lib_struct_named_new?(node, rec_type)
       @needs_type_filters = saved_call_ntf
@@ -210,8 +209,10 @@ body_prove prove_mutation "a call types its receiver before its arguments" "$MAI
     end
     return false unless expand_call_splats(node)" -- bodies_at_floor || status=1
 body_prove prove_mutation "a proc literal inherits its enclosing scope" "$MAIN_VISITOR" \
-  "    inner.scope = @scope" \
-  "    inner.scope = @program" -- bodies_at_floor || status=1
+  "    inner.scope = @scope
+    inner.typedef_self = @typedef_self" \
+  "    inner.scope = @program
+    inner.typedef_self = @typedef_self" -- bodies_at_floor || status=1
 body_prove prove_mutation "unit definitions resolve in their lexical scope" "$MAIN_VISITOR" \
   "      if mod.iyi_unit" \
   "      if false" -- bodies_at_floor || status=1
@@ -257,8 +258,10 @@ ensure_at_floor() {
   [ "$matched" -ge "${floor:-0}" ]
 }
 body_prove prove_mutation "ensure assignments reach following code" "$MAIN_VISITOR" \
-  "          @vars[name] = type" \
-  "          nil" -- ensure_at_floor || status=1
+  "        if type = after_cleanup[name]?
+          @vars[name] = type" \
+  "        if type = after_cleanup[name]?
+          nil" -- ensure_at_floor || status=1
 
 # The oracle and port both normalize this fixture with the iyi prelude mode.
 defer_at_floor() {
@@ -333,7 +336,7 @@ macro_bindings_at_floor() {
   [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "a macro site in a def body does not see the receiver's type parameters" "$MAIN_VISITOR" \
-  "    MacroBindings.of(@scope, free, written)" \
+  "    MacroBindings.of(defining_body_instance(@scope) || @scope, free, written)" \
   "    MacroBindings.of(nil, free, written)" -- macro_bindings_at_floor || status=1
 body_prove prove_mutation_all "a macro site in a def body does not see the def's free variables" "$MAIN_VISITOR" \
   "@def_free_types[target_def] = free_types unless free_types.empty?" \
@@ -414,7 +417,7 @@ macro_empty_at_floor() {
   [ "$matched" -ge 18 ]
 }
 body_prove prove_mutation "an empty def-body macro is dropped, so the preceding expression types the def" "$REPO/src/compiler/semantic/inline_macros.iyi" \
-  "        out << n if keep_empty" \
+  "        out << Nop.new.at(n) if keep_empty" \
   "        nil" -- macro_empty_at_floor || status=1
 macro_uninitialized_at_floor() {
   "$IYI" build -o "$WORK_NATIVE/macro_uninitialized$EXE" "$REPO_NATIVE/bench/selfhost_macro_uninitialized_exercise.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return 2; }
@@ -441,12 +444,7 @@ free_types_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "a callee's free types are unavailable to body and return lookup" "$MAIN_VISITOR" \
-  "    if cd = (@current_def || @literal_enclosing)
-      free = @def_free_types[cd]?
-    end" \
-  "    if cd = (@current_def || @literal_enclosing)
-      free = nil
-    end" -- free_types_at_floor || status=1
+  "      return @def_free_types[cd]?" "      return nil" -- free_types_at_floor || status=1
 block_free_output_at_floor() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }
   for name in sem_bodies_block_free_output sem_bodies_block_free_body; do
@@ -471,9 +469,9 @@ captured_free_output_at_floor() {
   [ -n "$floor" ] && [ "$matched" -ge "$floor" ]
 }
 body_prove prove_mutation "captured block output binds its callee's free variable" "$MAIN_VISITOR" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
                         @def_free_types[target_def] = bound unless bound.empty?" \
-  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.def_owner(target_def))
+  "                      if FreeBindings.bind(output, bt, free_names, bound, type_node_system(@program), @program.written_owner(target_def), rec_type)
                         nil" -- captured_free_output_at_floor || status=1
 captured_wildcard_at_expected() {
   "$IYI" build -o "$(native_path "$MUT_TD")" "$REPO_NATIVE/src/compiler/tools/typed_dump.iyi" > "$WORK/mut_build.log" 2>&1 || { body_build_failed "$WORK/mut_build.log"; return $?; }

@@ -1,0 +1,12 @@
+# Includes in String what another module has included already: it stays where it stands, behind the later one's. Read from its
+# source where the other two are artifacts.
+module app/string_late
+
+import app/string_far::{far}
+import app/string_mid::{mid}
+
+class ::String
+  include App::StringFar::Far
+end
+
+puts far, mid, "x".which

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # native_opt_pipeline: the optimizer tiers of the typed pipeline (compiler/ir/opt/pipeline, tier_passes).
 #
-#   no -O flag, -O0      no optimizer pass runs. The pipeline has no opt phase, and a build writes the bytes it
-#                        wrote before the tiers were wired.
+#   no -O flag           the default tier runs, on each function where its code is made (native/driver NativeStream), or on
+#                        the module where `--emit ir`, IYI_VERIFY_PASSES or IYI_TIME_PASSES asks for it.
+#   -O0                  no optimizer pass runs.
 #   --release, -O3       the release tier runs between the verifier and the back end.
 #   -O1, -O2, -Os, -Oz   refused by name, with no output written.
 #
@@ -11,7 +12,7 @@
 # refusals.
 #
 #   1. the hosted compiler builds the tool, the optimizer tool (tools/ir_opt.iyi) and stage one
-#   2. the tool's IR for two fixtures at each flag: no flag and -O0 are byte-identical and run no opt phase;
+#   2. the tool's IR for two fixtures at each flag: no flag runs the default tier, and -O0 runs no opt phase;
 #      --release and -O3 are byte-identical, run the opt phase after verify, and equal `iyi-opt run --verify-each
 #      release` applied to the unoptimized IR; the four other levels are refused. With no --pipeline typed the tool
 #      takes --release and -O3 the same way; on an IR input it refuses them by name. A program that reads the `release`
@@ -19,10 +20,11 @@
 #      sets the growth of the compiler's own collector (compiler/collector_growth): a program that calls the setter
 #      alone reads the growth back, the tool's IR does not depend on it, and a value that is not a whole percentage
 #      from 1 to 100000 is refused by name with nothing written
-#   3. stage one builds the same fixtures: no flag and -O 0 are one executable, --release and -O 3 are one
-#      executable and a different one, and each exits as the fixture computes. With IYI_GC_GROWTH set stage one
-#      builds the same executable, and it refuses the value the tool refuses. On 1 and on 8 threads
-#      (IYI_COMPILER_THREADS) it builds the same executables too
+#   3. stage one builds the same fixtures: -O 0, no flag and --release are three executables, -O 3 is the one of
+#      --release, and each exits as the fixture computes. With IYI_GC_GROWTH set stage one builds the same
+#      executable, and it refuses the value the tool refuses. On 1 and on 8 threads (IYI_COMPILER_THREADS), and with no
+#      flag under IYI_VERIFY_PASSES=1, it builds the same executables too. --debug alone runs no pass: the executable of
+#      --debug -O 0
 #   4. every samples/iyi/*.iyi program: stage one builds it plain and at --release, the release build verifying the
 #      IR after every pass (IYI_VERIFY_PASSES=1). The two builds refuse with the same first diagnostic, or both build
 #      and the two executables give the same exit status, stdout and stderr. Which samples build is the samples
@@ -164,20 +166,22 @@ for fixture in tier release; do
     fail "$fixture: the tool did not emit IR at every flag"
     continue
   fi
-  if ! cmp -s "$ir.plain.ir" "$ir.o0.ir"; then
-    fail "$fixture: no flag and -O0 emitted different IR"
-  elif [ "$(phases_passed "$ir.plain.trace")" != "$PLAIN_PHASES" ] || [ "$(phases_passed "$ir.o0.trace")" != "$PLAIN_PHASES" ]; then
-    fail "$fixture: with no tier the phases were '$(phases_passed "$ir.plain.trace")' and, at -O0, '$(phases_passed "$ir.o0.trace")'; expected '$PLAIN_PHASES'"
+  if [ "$(phases_passed "$ir.plain.trace")" != "$RELEASE_PHASES" ] || [ "$(phases_passed "$ir.o0.trace")" != "$PLAIN_PHASES" ]; then
+    fail "$fixture: default phases were '$(phases_passed "$ir.plain.trace")' and -O0 phases were '$(phases_passed "$ir.o0.trace")'"
+  elif ! "$OPT" run --verify-each default "$ir.o0.ir" >"$ir.expected-default.ir" 2>"$ir.default-opt.log" ||
+       ! "$OPT" print "$ir.plain.ir" >"$ir.canonical-default.ir" 2>"$ir.default-print.log" ||
+       ! cmp -s "$ir.expected-default.ir" "$ir.canonical-default.ir"; then
+    fail "$fixture: the compiler's default IR differs from iyi-opt default on its -O0 IR"
   else
-    echo "  $fixture: no flag and -O0 emit the same IR and run no opt phase"
+    echo "  $fixture: the default tier matches iyi-opt, and -O0 runs no optimizer"
   fi
   if ! cmp -s "$ir.release.ir" "$ir.o3.ir"; then
     fail "$fixture: --release and -O3 emitted different IR"
-  elif cmp -s "$ir.release.ir" "$ir.plain.ir"; then
+  elif cmp -s "$ir.release.ir" "$ir.o0.ir"; then
     fail "$fixture: --release emitted the unoptimized IR"
   elif [ "$(phases_passed "$ir.release.trace")" != "$RELEASE_PHASES" ]; then
     fail "$fixture: at --release the phases were '$(phases_passed "$ir.release.trace")'; expected '$RELEASE_PHASES'"
-  elif ! "$OPT" run --verify-each release "$ir.plain.ir" >"$ir.expected.ir" 2>"$ir.opt.log" ||
+  elif ! "$OPT" run --verify-each release "$ir.o0.ir" >"$ir.expected.ir" 2>"$ir.opt.log" ||
        ! "$OPT" print "$ir.release.ir" >"$ir.canonical.ir" 2>"$ir.print.log"; then
     cat "$ir.opt.log" "$ir.print.log" 2>/dev/null
     fail "$fixture: iyi-opt refused the fixture's IR"
@@ -318,8 +322,8 @@ else
     echo '  IYI_GC_GROWTH: unset and empty leave 200, a whole percentage from 1 to 100000 is set, 7 other values are refused'
 fi
 # Without the variable the growth follows the live set (CollectorGrowth.growth_for): 800 for a small one, 200 for a larger,
-# and in a compile whose heap came to 2 GiB what a ceiling of 5 GiB leaves it, never under 50. A lowered program under 2 GiB
-# that is optimized is collected after one and a half times what the last collection kept, and 96 MiB at the least
+# and from a live set of 1 GiB on, or in a compile whose heap came to 1.5 GiB, what a ceiling of 4 GiB leaves it, never under
+# 50. A lowered program under 1.5 GiB that is optimized is collected after 1.3 times what the last collection kept, and 96 MiB at the least
 # (CollectorGrowth.paced_for).
 cat >"$WORK/growth/ceiling.iyi" <<'IYI'
 import compiler/collector_growth::{CollectorGrowth}
@@ -327,7 +331,7 @@ import compiler/collector_growth::{CollectorGrowth}
 [1_u64, 33554431_u64, 33554432_u64, 1073741824_u64, 1610612736_u64, 2147483648_u64, 17179869184_u64].each do |live|
   puts "#{live} #{CollectorGrowth.growth_for(live, false)} #{CollectorGrowth.growth_for(live, true)}"
 end
-[0_u64, 67108864_u64, 67108964_u64, 629145600_u64].each do |live|
+[0_u64, 67108864_u64, 77433400_u64, 629145600_u64].each do |live|
   puts "#{live} #{CollectorGrowth.paced_for(live)}"
 end
 IYI
@@ -336,9 +340,9 @@ if ! "$IYI" build -o "$WORK/growth/ceiling" "$WORK/growth/ceiling.iyi" >"$WORK/g
   fail 'the hosted compiler did not build the program that reads the growth and the pace'
 else
   printed="$("$WORK/growth/ceiling" 2>&1 | tr '\n' ' ')"
-  expected='1 800 800 33554431 800 800 33554432 200 200 1073741824 200 133 1610612736 200 77 2147483648 200 50 17179869184 200 50 0 100663296 67108864 100663296 67108964 100663350 629145600 943718400 '
+  expected='1 800 800 33554431 800 800 33554432 200 200 1073741824 100 100 1610612736 55 55 2147483648 50 50 17179869184 50 50 0 100663296 67108864 100663296 77433400 100663420 629145600 817889280 '
   [ "$printed" = "$expected" ] || fail "the growth and the pace by live set read '$printed'; expected '$expected'"
-  [ "$printed" != "$expected" ] || echo '  the collector growth: 800 under 32 MiB, 200 above, 133 to 50 only in a compile of 2 GiB or more; the pace: one and a half times the live set, 96 MiB at the least'
+  [ "$printed" != "$expected" ] || echo '  the collector growth: 800 under 32 MiB, 200 above, 100 to 50 from 1 GiB on or in a compile of 1.5 GiB; the pace: 1.3 times the live set, 96 MiB at the least'
 fi
 rm -f "$WORK/growth/tier.ir"
 if ! IYI_GC_GROWTH=800 "$TOOL" "$FIX/tier.iyi" -o "$WORK/growth/tier.ir" --pipeline typed --probe-phase --emit ir >"$WORK/growth/tier.trace" 2>&1; then
@@ -375,20 +379,21 @@ for fixture in tier release; do
     fail "$fixture: stage one did not build at every flag"
     continue
   fi
-  if ! cmp -s "$exe/plain/probe" "$exe/o0/probe"; then
-    fail "$fixture: no flag and -O 0 built different executables"
+  if [ "$fixture" = tier ] && cmp -s "$exe/plain/probe" "$exe/o0/probe"; then
+    fail "$fixture: no flag and -O 0 built the same executable"
   elif ! cmp -s "$exe/release/probe" "$exe/o3/probe"; then
     fail "$fixture: --release and -O 3 built different executables"
   elif cmp -s "$exe/plain/probe" "$exe/release/probe"; then
     fail "$fixture: --release built the plain executable"
   else
     plain_status="$(run_program "$exe/plain/probe" "$exe/plain")"
+    o0_status="$(run_program "$exe/o0/probe" "$exe/o0")"
     release_status="$(run_program "$exe/release/probe" "$exe/release")"
-    if [ "$plain_status" != "$expected" ] || [ "$release_status" != "$expected" ] ||
-       ! cmp -s "$exe/plain/stdout" "$exe/release/stdout"; then
+    if [ "$plain_status" != "$expected" ] || [ "$o0_status" != "$expected" ] || [ "$release_status" != "$expected" ] ||
+       ! cmp -s "$exe/plain/stdout" "$exe/o0/stdout" || ! cmp -s "$exe/plain/stdout" "$exe/release/stdout"; then
       fail "$fixture: the plain build exited $plain_status and the release build $release_status; expected $expected from both, with the same stdout"
     else
-      echo "  $fixture: no flag and -O 0 are one executable, --release and -O 3 another, and both exit $expected"
+      echo "  $fixture: --release and -O 3 match, and all three programs exit $expected"
     fi
   fi
 done
@@ -422,6 +427,25 @@ for spec in 1:plain: 8:plain: 1:release:--release 8:release:--release; do
     fail "stage one did not make the $tier build on $threads threads"
   elif ! cmp -s "$WORK/growth/exe/probe" "$WORK/exe/tier/$tier/probe"; then
     fail "stage one made another $tier executable on $threads threads"
+  fi
+done
+# --debug alone keeps every variable where a debugger reads it.
+debug_failures="$failures"
+if ! build_fixture "$STAGE1" tier "$WORK/exe/tier/debug" --debug || ! build_fixture "$STAGE1" tier "$WORK/exe/tier/debug_o0" --debug -O 0; then
+  cat "$WORK"/exe/tier/debug*/build.log
+  fail 'stage one did not build with --debug'
+elif ! cmp -s "$WORK/exe/tier/debug/probe" "$WORK/exe/tier/debug_o0/probe"; then
+  fail 'stage one built another executable with --debug than with --debug -O 0'
+fi
+[ "$failures" -ne "$debug_failures" ] || echo '  stage one with --debug: the executable of --debug -O 0'
+# The default tier as a phase of its own, over the whole module, makes what it makes function by function.
+for fixture in tier release; do
+  rm -f "$WORK/growth/exe/probe"
+  if ! IYI_VERIFY_PASSES=1 "$STAGE1" build --prelude empty -o "$WORK/growth/exe/probe" "$FIX/$fixture.iyi" >"$WORK/growth/exe/build.log" 2>&1; then
+    cat "$WORK/growth/exe/build.log"
+    fail "stage one did not build $fixture with IYI_VERIFY_PASSES=1"
+  elif ! cmp -s "$WORK/growth/exe/probe" "$WORK/exe/$fixture/plain/probe"; then
+    fail "stage one built a different $fixture with IYI_VERIFY_PASSES=1"
   fi
 done
 [ "$failures" -ne "$threads_failures" ] || echo '  stage one on 1 and on 8 threads: the plain and the release executable it builds with IYI_COMPILER_THREADS unset'
@@ -500,10 +524,10 @@ echo '== 5. mutation proofs'
 # changed tier. A mutant that does not build, or that shows neither the baseline nor the changed tier, is an
 # invalid proof (2), which prove_mutation reports as a failure.
 check_release_ir_unoptimized() {
-  [ -s "$WORK/ir/release.plain.ir" ] && [ -s "$WORK/ir/release.release.ir" ] || { echo 'INVALID: the IR baseline is missing'; return 2; }
+  [ -s "$WORK/ir/release.o0.ir" ] && [ -s "$WORK/ir/release.release.ir" ] || { echo 'INVALID: the IR baseline is missing'; return 2; }
   hosted_build "$WORK/mutant/tool" tools/compile_native.iyi "$WORK/mutant/tool.build.log" || { cat "$WORK/mutant/tool.build.log"; return 2; }
   emit_ir "$WORK/mutant/tool" release "$WORK/mutant/release.ir" "$WORK/mutant/release.trace" --release || { cat "$WORK/mutant/release.trace"; return 2; }
-  if cmp -s "$WORK/mutant/release.ir" "$WORK/ir/release.plain.ir" && [ "$(phases_passed "$WORK/mutant/release.trace")" = "$PLAIN_PHASES" ]; then
+  if cmp -s "$WORK/mutant/release.ir" "$WORK/ir/release.o0.ir" && [ "$(phases_passed "$WORK/mutant/release.trace")" = "$PLAIN_PHASES" ]; then
     echo 'decisive: --release emitted the unoptimized IR and ran no opt phase'
     return 1
   fi
@@ -524,10 +548,10 @@ check_plain_ir_optimized() {
   return 2
 }
 check_release_exe_plain() {
-  [ -s "$WORK/exe/release/plain/probe" ] && [ -s "$WORK/exe/release/release/probe" ] || { echo 'INVALID: the executable baseline is missing'; return 2; }
+  [ -s "$WORK/exe/release/o0/probe" ] && [ -s "$WORK/exe/release/release/probe" ] || { echo 'INVALID: the executable baseline is missing'; return 2; }
   hosted_build "$WORK/mutant/iyi" stage1.iyi "$WORK/mutant/stage1.build.log" || { cat "$WORK/mutant/stage1.build.log"; return 2; }
   build_fixture "$WORK/mutant/iyi" release "$WORK/mutant/exe" --release || { cat "$WORK/mutant/exe/build.log"; return 2; }
-  if cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/release/plain/probe"; then
+  if cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/release/o0/probe"; then
     echo 'decisive: --release built the plain executable'
     return 1
   fi
@@ -547,14 +571,40 @@ check_plain_exe_optimized() {
   echo 'INVALID: the mutant built neither the plain nor the release executable'
   return 2
 }
+check_plain_exe_unoptimized() {
+  [ -s "$WORK/exe/tier/plain/probe" ] && [ -s "$WORK/exe/tier/o0/probe" ] || { echo 'INVALID: the executable baseline is missing'; return 2; }
+  hosted_build "$WORK/mutant/iyi" stage1.iyi "$WORK/mutant/stage1.build.log" || { cat "$WORK/mutant/stage1.build.log"; return 2; }
+  build_fixture "$WORK/mutant/iyi" tier "$WORK/mutant/exe" || { cat "$WORK/mutant/exe/build.log"; return 2; }
+  if cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/tier/o0/probe"; then
+    echo 'decisive: a build with no flag is the -O 0 executable'
+    return 1
+  fi
+  cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/tier/plain/probe" && return 0
+  echo 'INVALID: the mutant built neither the plain nor the -O 0 executable'
+  return 2
+}
+check_debug_optimized() {
+  [ -s "$WORK/exe/tier/debug_o0/probe" ] || { echo 'INVALID: the executable baseline is missing'; return 2; }
+  hosted_build "$WORK/mutant/iyi" stage1.iyi "$WORK/mutant/stage1.build.log" || { cat "$WORK/mutant/stage1.build.log"; return 2; }
+  build_fixture "$WORK/mutant/iyi" tier "$WORK/mutant/exe" --debug || { cat "$WORK/mutant/exe/build.log"; return 2; }
+  cmp -s "$WORK/mutant/exe/probe" "$WORK/exe/tier/debug_o0/probe" && return 0
+  echo 'decisive: a build with --debug alone is optimized'
+  return 1
+}
+prove_mutation '--debug alone runs the default tier' "$COMPILER_SRC" \
+  '(wasm32? || @config.debug_info)' \
+  'wasm32?' -- check_debug_optimized || fail 'mutation: --debug alone runs the default tier'
+prove_mutation 'the back end leaves the default tier out' "$REPO/src/compiler/native/driver.iyi" \
+  '    return fn if @passes.empty?' \
+  '    return fn' -- check_plain_exe_unoptimized || fail 'mutation: the back end leaves the default tier out'
 prove_mutation 'the pipeline ignores the tier it was given' "$COMPILER_SRC" \
-  '    passes = tier_passes(@config.opt_tier)' \
-  '    passes = tier_passes(OptTier::None)' -- check_release_ir_unoptimized || fail 'mutation: the pipeline ignores the tier'
+  '    tier_passes(tier)' \
+  '    tier_passes(OptTier::None)' -- check_release_ir_unoptimized || fail 'mutation: the pipeline ignores the tier'
 prove_mutation 'the tool gives --release no tier' "$TOOL_SRC" \
   $'      elsif args[i] == "--release" || args[i] == "-O3"\n        opt_tier = OptTier::Release' \
   $'      elsif args[i] == "--release" || args[i] == "-O3"\n        opt_tier = OptTier::None' -- check_release_ir_unoptimized || fail 'mutation: the tool gives --release no tier'
 prove_mutation 'the tool runs the release tier with no flag' "$TOOL_SRC" \
-  $'    opt_tier = OptTier::None\n    i = 3' \
+  $'    opt_tier = OptTier::Default\n    i = 3' \
   $'    opt_tier = OptTier::Release\n    i = 3' -- check_plain_ir_optimized || fail 'mutation: the tool runs the release tier with no flag'
 prove_mutation 'the command gives --release no tier' "$EXECUTE_SRC" \
   '    config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"' \
@@ -563,7 +613,7 @@ prove_mutation 'the command runs the release tier with no flag' "$EXECUTE_SRC" \
   '    config.opt_tier = OptTier::Release unless opts.optimization_mode == "0"' \
   '    config.opt_tier = OptTier::Release' -- check_plain_exe_optimized || fail 'mutation: the command runs the release tier with no flag'
 prove_mutation 'a configuration that names no tier gets the release tier' "$COMPILER_SRC" \
-  '    @opt_tier : OptTier = OptTier::None,' \
+  '    @opt_tier : OptTier = OptTier::Default,' \
   '    @opt_tier : OptTier = OptTier::Release,' -- check_plain_exe_optimized || fail 'mutation: a configuration that names no tier gets the release tier'
 check_ir_tier_taken() {
   hosted_build "$WORK/mutant/tool" tools/compile_native.iyi "$WORK/mutant/tool.build.log" || { cat "$WORK/mutant/tool.build.log"; return 2; }

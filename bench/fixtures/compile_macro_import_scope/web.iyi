@@ -1,0 +1,9 @@
+module web
+
+pub macro render(x)
+  puts "macro {{ x }}"
+end
+
+pub macro shout(x)
+  puts "shouted {{ x }}"
+end

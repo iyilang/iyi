@@ -9,7 +9,7 @@ declare external i32 @printf(ptr, ...)
 ; `;` as a statement separator; the hosted compiler's LLVM does not, so its twin separates the lines with newlines.
 define internal i64 @const42() [naked] {
 entry:
-  call void () asm sideeffect "mov x0, #42; ret", ""()
+  call void () asm sideeffect "mov x0, #42\0Aret", ""()
   unreachable
 }
 

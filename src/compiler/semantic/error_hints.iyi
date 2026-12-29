@@ -23,6 +23,15 @@ pub class UndefinedMethodHint < ErrorHint
   end
 end
 
+# A call whose sentence is whole: only a full trace adds to it, with where *owner*, its receiver's type, comes from.
+pub class ReceiverHint < ErrorHint
+  getter call : Call
+  getter owner : Type
+
+  def initialize(@call : Call, @owner : Type)
+  end
+end
+
 # A def that answers a type outside its declared one: *answered* is the type a full trace follows into its body.
 pub class AnswerHint < ErrorHint
   getter definition : Def
@@ -32,13 +41,24 @@ pub class AnswerHint < ErrorHint
   end
 end
 
+# *value*, whose type is not *expected*, the one of what it is given to.
+pub class ValueHint < ErrorHint
+  getter value : ASTNode
+  getter expected : Type
+
+  def initialize(@value : ASTNode, @expected : Type)
+  end
+end
+
 # A variable no declaration and no guess gives a type to: *kind* is "instance variable" or "class variable".
 pub class VariableTypeHint < ErrorHint
   getter kind : String
   getter name : String
   getter owner : Type
+  # Whether a variable of a like name is told: hosted tells none for a value the type's body assigns.
+  getter near : Bool
 
-  def initialize(@kind : String, @name : String, @owner : Type)
+  def initialize(@kind : String, @name : String, @owner : Type, @near : Bool = true)
   end
 end
 
@@ -63,6 +83,8 @@ pub class OverloadsHint < ErrorHint
   property expected : Array(Type) = [] of Type
   # The call has the wrong number of arguments.
   property count : Bool = false
+  # What is said below the overloads: the argument types none of them takes.
+  property missing : String = ""
 
   # The argument is a one-character string where a character is wanted, or a character where a string is.
   def one_character? : Bool

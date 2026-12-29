@@ -1,0 +1,7 @@
+module shop/unreached_block
+
+pub class Bench
+  def each(& : Tool -> Int32) : Int32
+    1
+  end
+end

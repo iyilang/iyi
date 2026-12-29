@@ -137,7 +137,8 @@ pub class DefaultArguments
       body << Assign.new(Var.new(dsplat.name).at(dsplat), NamedTupleLiteral.new(entries).at(dsplat)).at(dsplat)
     end
     original = rec_def.body
-    expanded_body : ASTNode = if original.is_a?(Primitive)
+    # A header stays one: the assignments would be a body that answers nil.
+    expanded_body : ASTNode = if original.is_a?(Primitive) || rec_def.header_only
       original.clone
     else
       body << original.clone
@@ -154,9 +155,11 @@ pub class DefaultArguments
     wrapper.raises = rec_def.raises
     # Hosted default_arguments.cr:155 copies the annotations, so `@[NoPreempt]` keeps the expansion's loops unchecked.
     wrapper.no_preempt = rec_def.no_preempt
+    wrapper.effect = rec_def.effect
     wrapper.share_serial = rec_def.share_serial
     wrapper.share_crossing = rec_def.share_crossing
     wrapper.share_elements = rec_def.share_elements
+    wrapper.header_only = rec_def.header_only
     wrapper
   end
 
@@ -274,8 +277,11 @@ pub class DefaultArguments
       return nil if DefaultArguments.all_magic_from?(rec_def, given)
     end
     retain = CallMatch.yields?(rec_def) || rec_def.macro_def
-    rec_def.args.each do |arg|
-      retain = true if arg.default_value && arg.restriction
+    # An artifact's header has no body to keep: the call goes on to the whole def.
+    unless rec_def.header_only
+      rec_def.args.each do |arg|
+        retain = true if arg.default_value && arg.restriction
+      end
     end
 
     new_name = rec_def.name
@@ -321,7 +327,7 @@ pub class DefaultArguments
     if retain
       body_list << rec_def.body.clone
     else
-      forwarding = Call.new(nil, rec_def.name, call_args)
+      forwarding = Call.new(nil, rec_def.name, call_args).at(rec_def.location)
       forwarding.expansion = true
       body_list << forwarding
     end
@@ -335,6 +341,7 @@ pub class DefaultArguments
     wrapper.calls_previous_def = rec_def.calls_previous_def
     wrapper.share_annotated = rec_def.share_annotated
     wrapper.no_preempt = rec_def.no_preempt
+    wrapper.effect = rec_def.effect
     wrapper.raises = rec_def.raises
     wrapper.free_var_bounds = rec_def.free_var_bounds
     wrapper.where_bounds = rec_def.where_bounds
@@ -359,6 +366,7 @@ pub class DefaultArguments
     return false if rec_def.splat_index || rec_def.double_splat || CallMatch.yields?(rec_def) || rec_def.macro_def
     return false if given >= rec_def.args.size || !supported_count?(rec_def, given, nil)
     return false if all_magic_from?(rec_def, given)
+    return true if rec_def.header_only
     rec_def.args.each do |arg|
       return false if arg.default_value && arg.restriction
     end

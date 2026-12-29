@@ -1,0 +1,14 @@
+# The task makes LATE itself, and with it what its initializer reaches behind the artifact.
+module app/late_far
+
+import app/tally::{Tally, count}
+
+def size : Int32
+  LATE + 1
+end
+
+group do |g|
+  g.spawn(unit: :new) { puts size }
+end
+LATE = Tally.add("late")
+puts LATE

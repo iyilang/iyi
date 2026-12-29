@@ -1,0 +1,29 @@
+; iyi-ir 1
+source_filename = "copy_checked"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; the check of an unsigned index against the signed range fails for no index below a signed bound
+define internal i64 @f(ptr %dst, ptr %src, i64 %size) {
+entry:
+  br label %while
+body:
+  %far = icmp ugt i64 %i, 9223372036854775807
+  %hint = intrinsic llvm.expect.i1(i1 %far, i1 false)
+  br i1 %hint, label %overflow, label %fine
+fine:
+  %dp = getelementptr inbounds i8, ptr %dst, i64 %i
+  %sp = getelementptr inbounds i8, ptr %src, i64 %i
+  %v = load i8, ptr %sp, align 1
+  store i8 %v, ptr %dp, align 1
+  %next = add nuw i64 %i, 1
+  br label %while
+while:
+  %i = phi i64 [ 0, label %entry ], [ %next, label %fine ]
+  %c = icmp ult i64 %i, %size
+  br i1 %c, label %body, label %fail
+fail:
+  ret i64 1
+overflow:
+  ret i64 0
+}

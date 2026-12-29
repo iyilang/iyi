@@ -1,0 +1,141 @@
+module compiler/native/link/wasi_link
+
+# The link of a wasm32 program: our own linker's (native/wasm/link.iyi), which needs no tool at all, unless the program has
+# C of its own. A `@[Link]` that names a library or gives flags, `--link-flags`, or a function nothing here defines asks for
+# wasi-sdk: its clang links a wasi program with wasi-libc, as hosted links every one, and its wasm-ld a freestanding module,
+# which has no libc. The program is then written as one object file (native/wasm/relocatable.iyi).
+
+import compiler/command/build_inputs::{BuildInputs}
+import compiler/loader::{IyiPath}
+import compiler/native/link/ask::{LinkAsk}
+import compiler/native/link/libc_link::{link_failure_line}
+import compiler/native/wasm/link::{WasmLinker, WasmLinkOptions}
+import compiler/native/wasm/object::{WasmObject}
+import compiler/native/wasm/relocatable::{wasm_relocatable}
+import std/dir::{Dir}
+import std/file::{File}
+import std/process::{Process, ProcessError, ProcessResult}
+import std/slice::{Slice, Bytes}
+
+# The module of *objects*. *entry* is the object with a wasi program's `_start`, nil for a freestanding module: beside
+# wasi-libc its own takes that one's place.
+pub def link_wasm_program(objects : Array(WasmObject), entry : WasmObject?, ask : LinkAsk, options : WasmLinkOptions) : Bytes | String
+  all = objects.dup
+  all << entry if entry
+  why = ""
+  if !ask.beyond.empty?
+    why = "the program links #{ask.beyond}"
+  elsif !ask.flags.empty?
+    why = "the link has flags of its own (#{ask.flags.join(" ")})"
+  else
+    linker = WasmLinker.new(all, options)
+    linker.reach
+    return linker.finish if linker.undefined.empty?
+    why = "the program calls #{linker.undefined.join(", ")}, which it does not define"
+  end
+  link_with_wasi_sdk(objects, ask, why, options)
+end
+
+def wasi_tool_name(name : String) : String
+  {{ flag?(:win32) }} ? "#{name}.exe" : name
+end
+
+# Where a wasi-sdk is looked for when IYI_WASI_CC does not name its clang.
+def wasi_sdk_directories : Array(String)
+  directories = [] of String
+  if sdk = Program.env("WASI_SDK")
+    directories << File.join(sdk, "bin")
+  end
+  directories << "/opt/wasi-sdk/bin"
+  if home = Program.env({{ flag?(:win32) ? "USERPROFILE" : "HOME" }})
+    directories << "#{home}/.local/opt/wasi-sdk/bin"
+  end
+  directories
+end
+
+# What the lookup found: a program, or why there is none.
+class WasiTool
+  getter path : String?
+  getter refusal : String
+
+  def initialize(@path : String?, @refusal : String = "")
+  end
+end
+
+# wasi-sdk's clang, or its wasm-ld beside it for a module with no libc: that one may stand alone on PATH too.
+def wasi_tool(wasi : Bool) : WasiTool
+  name = wasi_tool_name(wasi ? "clang" : "wasm-ld")
+  directories = wasi_sdk_directories
+  if named = Program.env("IYI_WASI_CC")
+    unless File.file?(named)
+      return WasiTool.new(nil, "IYI_WASI_CC is #{named}, and there is no file there. Point it at wasi-sdk's clang, or unset it")
+    end
+    return WasiTool.new(named) if wasi
+    directories.unshift(File.dirname(named))
+  end
+  candidates = directories.map { |directory| File.join(directory, name) }
+  unless wasi
+    (Program.env("PATH") || "").split(IyiPath::PATH_DELIMITER).each { |entry| candidates << File.join(entry, name) unless entry.empty? }
+  end
+  found = candidates.find { |candidate| File.file?(candidate) }
+  return WasiTool.new(found) if found
+  shown = wasi ? candidates.join(", ") : "#{candidates[0, directories.size].join(", ")} or on PATH"
+  WasiTool.new(nil, "there is none at #{shown}. Set IYI_WASI_CC to a wasi-sdk clang, or install wasi-sdk (https://github.com/WebAssembly/wasi-sdk) and set WASI_SDK")
+end
+
+# Links *objects* by wasi-sdk; *why* says what of the program asks for it.
+def link_with_wasi_sdk(objects : Array(WasmObject), ask : LinkAsk, why : String, options : WasmLinkOptions) : Bytes | String
+  linker = options.wasi ? "a wasi-sdk clang" : "wasi-sdk's wasm-ld"
+  tool = wasi_tool(options.wasi)
+  path = tool.path
+  return "#{why}, so #{linker} links it: #{tool.refusal}" if path.nil?
+
+  marker = File.tempfile("iyi-link-", "")
+  directory = marker + ".d"
+  Dir.mkdir(directory)
+  object = File.join(directory, "program.wasm")
+  output = File.join(directory, "linked.wasm")
+  File.write(object, String.new(wasm_relocatable(objects)))
+  args = [object, "-o", output]
+  if options.wasi
+    args << "--target=wasm32-wasi"
+    # The stack our own linker gives; what the program asks for comes after it and wins.
+    args << "-Wl,-z,stack-size=#{options.stack_bytes}"
+  else
+    args << "--no-entry"
+    args << "-z"
+    args << "stack-size=#{options.stack_bytes}"
+    args << "--export=__stack_pointer" if options.export_stack_pointer
+    args << "--strip-debug" unless options.debug
+  end
+  args.concat(ask.flags)
+  ask.library_paths.each { |searched| args << "-L#{searched}" if Dir.exists?(searched) }
+  args.concat(ask.args)
+  # What the linker reads beside its arguments is not known here: the next build links again.
+  BuildInputs.cannot
+  ran = Process.run(path, args)
+  answer = wasi_answer(path, ran, output, why)
+  File.delete?(object)
+  File.delete?(output)
+  Dir.delete?(directory)
+  File.delete?(marker)
+  answer.is_a?(String) ? answer.gsub("#{directory}/", "") : answer
+end
+
+def wasi_answer(path : String, ran : ProcessResult | ProcessError | Cancelled, output : String, why : String) : Bytes | String
+  return "#{why}, so #{path} links it, which could not be started (#{ran.message})" if ran.is_a?(ProcessError)
+  return "#{why}, so #{path} links it, and the link was cancelled" unless ran.is_a?(ProcessResult)
+  unless ran.success?
+    said = ran.stderr.strip
+    said = ran.stdout.strip if said.empty?
+    return "#{why}, so #{path} links it, which failed (exit #{ran.exit_code}): #{link_failure_line(said)}"
+  end
+  module_bytes = File.read(output)
+  bytes = Slice(UInt8).new(module_bytes.bytesize)
+  i = 0
+  while i < module_bytes.bytesize
+    bytes[i] = module_bytes.byte_at(i)
+    i = i + 1
+  end
+  bytes
+end

@@ -1,0 +1,47 @@
+; iyi-ir 1
+source_filename = "thread-run"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external i32 @update(ptr %p, i64 %i, i32 %n) {
+entry:
+  %w = trunc i64 %i to i32
+  %in = icmp ult i32 %w, %n
+  br i1 %in, label %plain, label %wraps
+plain:
+  %a = getelementptr inbounds i32, ptr %p, i64 %i
+  %u = load i32, ptr %a, align 4
+  br label %thread
+wraps:
+  %b = getelementptr inbounds i32, ptr %p, i64 7
+  %v = load i32, ptr %b, align 4
+  br label %thread2
+back:
+  %0 = phi i32 [ %3, label %thread1 ]
+  %c = getelementptr inbounds i32, ptr %p, i64 %i
+  store i32 %0, ptr %c, align 4
+  br label %end
+back_wrapped:
+  %1 = phi i32 [ %6, label %thread3 ]
+  %d = getelementptr inbounds i32, ptr %p, i64 7
+  store i32 %1, ptr %d, align 4
+  br label %end
+end:
+  ret i32 1
+bad:
+  unreachable
+thread:
+  %2 = intrinsic llvm.sadd.with.overflow.i32(i32 %u, i32 1)
+  %3 = extractvalue { i32, i1 } %2, 0
+  %4 = extractvalue { i32, i1 } %2, 1
+  br i1 %4, label %bad, label %thread1
+thread1:
+  br label %back
+thread2:
+  %5 = intrinsic llvm.sadd.with.overflow.i32(i32 %v, i32 1)
+  %6 = extractvalue { i32, i1 } %5, 0
+  %7 = extractvalue { i32, i1 } %5, 1
+  br i1 %7, label %bad, label %thread3
+thread3:
+  br label %back_wrapped
+}
+

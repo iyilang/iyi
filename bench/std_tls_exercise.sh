@@ -174,7 +174,7 @@ fi
 
 echo
 echo "== every tls section reported"
-for phrase in "== RFC 8448's simple 1-RTT handshake, through the key schedule" "== the trace's records, sealed and opened" "== TLS 1.2's PRF, through the key schedule" "== server_name's form (RFC 6066 section 3)" "== a session's tickets, between this run's own client and server" "== Encrypted Client Hello (RFC 9849)"; do
+for phrase in "== RFC 8448's simple 1-RTT handshake, through the key schedule" "== the trace's records, sealed and opened" "== TLS 1.2's PRF, through the key schedule" "== server_name's form (RFC 6066 section 3)" "== a session's tickets, between this run's own client and server" "== a mutual ML-DSA-44 session, resumed" "== Encrypted Client Hello (RFC 9849)"; do
   if ! grep -q "$phrase" "$WORK/tls-plain.out" 2>/dev/null; then
     echo "  missing section: $phrase"
     status=1
@@ -2988,7 +2988,7 @@ prove_broken "an Ed25519 CertificateVerify unchecked" "bad-cv-ed25519: expected 
 prove_broken "a server's Certificate of any length searched" "cert-many:" \
   '      return TlsError.new("a Certificate of more than #{X509::MAX_CHAIN} certificates", TlsAlert::BAD_CERTIFICATE) if chain.size == X509::MAX_CHAIN' '' scenarios
 prove_broken "a client's handshake bounded by each wait alone" "FAILED: slow-server: " \
-  '    return @socket.read(buffer, count) if @deadline_ns == 0_i64' '    return @socket.read(buffer, count) if true' scenarios
+  '    return @socket.read(Bytes.new(buffer, count)) if @deadline_ns == 0_i64' '    return @socket.read(Bytes.new(buffer, count)) if true' scenarios
 prove_broken "a KeyUpdate's request taken whatever it is" "keyupdate-bad:" \
   '        return TlsError.new("a KeyUpdate asking #{message[4]}", TlsAlert::ILLEGAL_PARAMETER) unless message[4] <= 1_u8' '' scenarios
 prove_broken "handshake bytes after the ServerHello taken under the keys" "sh-and-more:" \
@@ -3320,9 +3320,10 @@ prove_broken "a server_name's own certificate passed over" "FAIL sni-other " \
 prove_broken "a client that hangs up without an alert" "FAIL no alert read by OpenSSL" \
   '    return client.fail(problem) if problem' '    return problem if problem' client-alert
 prove_broken "a handshake bounded by each wait alone" "FAIL slow-hello " \
-  '    return @socket.read(buffer, count) if @deadline_ns == 0_i64' '    return @socket.read(buffer, count) if true' server
+  '    return @socket.read(Bytes.new(buffer, count)) if @deadline_ns == 0_i64' '    return @socket.read(Bytes.new(buffer, count)) if true' server
+# Rebuilt byte by byte: a run of bytes copied whole, as `+` does, is through 60 KB of them in time.
 prove_broken "a handshake message rebuilt for each record of it" "FAIL byte-records " \
-  '    @handshake.concat(content)' '    @handshake = @handshake + content' server
+  '    @handshake.concat(content)' '    @handshake = @handshake.map { |byte| byte } + content' server
 prove_broken "ChangeCipherSpec records passed over without end" "FAIL ccs-flood " \
   '    return TlsError.new("more than #{MAX_CCS} ChangeCipherSpec records", TlsAlert::UNEXPECTED_MESSAGE) if @ccs_seen > MAX_CCS' '' server
 prove_broken "a ChangeCipherSpec before the ClientHello passed over" "FAIL ccs-first " \
@@ -3875,6 +3876,11 @@ prove_broken 'an ECHConfigList cut short taken' 'a malformed ECHConfigList' \
 # proofs, which run before ECH's checks).
 prove_broken 'a ticket that came over ECH held for the public_name' 'a ticket that came over ECH is held for the inner name' \
   'lifetime * 1000_i64, age_add, @host, @port, under, @alpn_protocol,' 'lifetime * 1000_i64, age_add, (ech = @ech) ? ech.config.public_name : @host, @port, under, @alpn_protocol,'
+# A ClientHello offering a mutual ML-DSA-44 session's ticket is past one
+# record.
+prove_broken 'a ClientHello past one record written as one' 'mutual ML-DSA-44: connection 2 resumes' \
+  '    put(plain_records(type, content, first ? 1_u8 : 3_u8))' \
+  '    put([type, 3_u8, first ? 1_u8 : 3_u8] + TlsBytes.u16(content.size) + content)'
 mutations_report
 # A server stop_server could not end was named where it was stopped, in a
 # broken copy's subshell as often as not; the gate fails for it here.

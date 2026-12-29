@@ -824,6 +824,7 @@ for fixture in \
   "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi \
   "$REPO"/bench/fixtures/syntax_implicit_rescue.iyi \
   "$REPO"/bench/fixtures/syntax_dotted_import.iyi \
+  "$REPO"/bench/fixtures/syntax_names_after_dot.iyi \
   "$REPO"/bench/fixtures/syntax_paren_types.iyi; do
   fixture_name="${fixture#"$REPO/"}"
   fixture_native="$(native_path "$fixture")"
@@ -2013,20 +2014,16 @@ prove_mutation "a short block's indexed store is read as an index with one more 
   '        indexed.name = "#{indexed.name}="' \
   '        indexed.name = indexed.name' -- short_block_syntax_matches || status=1
 prove_mutation "a short block's bang is no negation" "$PARSER" \
-  '      return parse_atomic_method_suffix(Not.new(obj).at_end(end_location).at(location), location)' \
-  '      return parse_atomic_method_suffix(obj.at_end(end_location).at(location), location)' -- short_block_syntax_matches || status=1
+  '      return parse_atomic_method_suffix(parse_negation_suffix(obj).at(location), location)' \
+  $'      parse_negation_suffix(obj)\n      return parse_atomic_method_suffix(obj, location)' -- short_block_syntax_matches || status=1
 
 named_forward_syntax_matches || status=1
 prove_mutation "parenthesized named arguments cannot precede a forwarded block" "$PARSER" \
-  '          # Hosted parse_call_args_named_args permits a trailing &block.
-          next if @token.type == TokenKind::OP_AMP' \
-  '          # Hosted parse_call_args_named_args permits a trailing &block.
-          nil' -- named_forward_syntax_matches || status=1
+  '    return parse_call_block_arg(args, allow_newline, named_args) if call_block_arg_follows?' \
+  '    return parse_call_block_arg(args, allow_newline, named_args) if !allow_newline && call_block_arg_follows?' -- named_forward_syntax_matches || status=1
 prove_mutation "unparenthesized named arguments cannot precede a forwarded block" "$PARSER" \
-  '        # The unparenthesized form permits the same trailing &block.
-        next if @token.type == TokenKind::OP_AMP' \
-  '        # The unparenthesized form permits the same trailing &block.
-        nil' -- named_forward_syntax_matches || status=1
+  '    return parse_call_block_arg(args, allow_newline, named_args) if call_block_arg_follows?' \
+  '    return parse_call_block_arg(args, allow_newline, named_args) if allow_newline && call_block_arg_follows?' -- named_forward_syntax_matches || status=1
 
 # bench/fixtures/syntax_macro_escaped_close.iyi: an escaped closing delimiter keeps a percent literal open in a macro
 # body, so the `end` inside it does not close the macro. The port's AST must stay the hosted parser's.
@@ -2058,9 +2055,9 @@ escaped_close_syntax_matches() {
 escaped_close_syntax_matches || status=1
 prove_mutation "an escaped closing delimiter in a macro body is matched against the opening one" \
   "$REPO/src/compiler/syntax/lexer.iyi" \
-  '          if delimiter_matches_char?(ds.the_end, char)
+  '          if char == ds.closer
             char = next_char' \
-  '          if delimiter_matches_char?(ds.nest, char)
+  '          if char == ds.opener
             char = next_char' -- escaped_close_syntax_matches || status=1
 
 # Mutation 1: break operator precedence in parse_add_or_sub
@@ -2158,6 +2155,7 @@ new_fixtures_match() {
     "$REPO"/bench/fixtures/syntax_begin_shorthand_and_comma_lines.iyi \
     "$REPO"/bench/fixtures/syntax_macro_heredoc.iyi \
     "$REPO"/bench/fixtures/syntax_dotted_import.iyi \
+    "$REPO"/bench/fixtures/syntax_names_after_dot.iyi \
     "$REPO"/bench/fixtures/syntax_paren_types.iyi; do
     if ! fixture_native="$(native_path "$fixture")"; then
       invalid_mutant "could not convert fixture path: $fixture"
@@ -2232,9 +2230,9 @@ PARSER="$REPO/src/compiler/syntax/parser.iyi"
 run_proof_in "mutation 18: -> is not a call argument start" "$PARSER" \
   "TokenKind::OP_TILDE, TokenKind::UNDERSCORE, TokenKind::OP_MINUS_GT" "TokenKind::OP_TILDE, TokenKind::UNDERSCORE"
 run_proof_in "mutation 19: index arguments refuse a tuple literal" "$PARSER" \
-  "parse_call_args_space_consumed(true, true, true)" "parse_call_args_space_consumed(false, true)"
+  "parse_call_args_space_consumed(true, true, TokenKind::OP_RSQUARE, true)" "parse_call_args_space_consumed(false, true, TokenKind::OP_RSQUARE, true)"
 run_proof_in "mutation 20: a keyword name followed by a colon is refused in call arguments" "$PARSER" \
-  "        return nil unless next_comes_colon_space?" "        return nil"
+  "      return nil unless next_comes_colon_space?" "      return nil"
 # T19Apps: a package path's host-shaped segment is read before the lexer moves past it (github.com/acme/lib), and a
 # parenthesized type is a union that keeps its parentheses (`(String -> Nil)?`, which printed back as `String -> Nil | Nil`).
 run_proof_in "mutation 20a: a dotted import segment is not joined" "$PARSER" \
@@ -2260,21 +2258,22 @@ run_proof_in "mutation 24: a heredoc is not read with its indent removed" "$PARS
 run_proof_in "mutation 25: a begin block gets the paren keyword" "$PARSER" \
   "      node.keyword = Expressions::Keyword::Begin" "      node.keyword = Expressions::Keyword::Paren"
 run_proof_in "mutation 26: &.name with a local of that name reads the local" "$PARSER" \
-  "      if is_var && !call_only" "      if is_var"
+  "      elsif is_var && !call_only" "      elsif is_var"
 run_proof_in "mutation 26b: a brace block after a local does not make it a call" "$PARSER" \
-  "        if @token.type == TokenKind::OP_LCURLY
-          # hosted parser.cr 6380-6402" \
-  "        if false && @token.type == TokenKind::OP_LCURLY
-          # hosted parser.cr 6380-6402"
+  $'arguments came first.\n      block = parse_block(nil, false)' \
+  $'arguments came first.\n      block = is_var ? nil : parse_block(nil, false)'
 run_proof_in "mutation 27: a comma does not continue a call across the line break" "$PARSER" \
   $'        next_token_skip_space_or_newline\n        if (@token.keyword == Keyword::END' \
   $'        next_token_skip_space\n        if (@token.keyword == Keyword::END'
 run_proof_in "mutation 28: a control keyword before a colon is refused as a void value" "$PARSER" \
   'syntax_error("void value expression", @token.location, @token.value.size) unless next_comes_colon_space?' \
   'syntax_error("void value expression", @token.location, @token.value.size)'
+run_proof_in "mutation 28a: a declared name cannot be if" "$PARSER" \
+  $'        if next_comes_colon_space?\n          return check_type_declaration' \
+  $'        if kw != Keyword::IF && next_comes_colon_space?\n          return check_type_declaration'
 run_proof_in "mutation 29: discard the closing call delimiter location" "$PARSER" \
-  'CallArgs.new(args, block, block_arg, named_args, false, end_location, true)' \
-  'CallArgs.new(args, block, block_arg, named_args, false, nil, true)'
+  'CallArgs.new(args, nil, nil, nil, false, end_location, true)' \
+  'CallArgs.new(args, nil, nil, nil, false, nil, true)'
 prove_mutation "mutation 30: an opening parenthesis or brace after a type list starts a type" "$PARSER" \
   $'    while @token.type == TokenKind::OP_LPAREN || @token.type == TokenKind::OP_LCURLY\n      next_token_skip_space_or_newline\n    end\n' \
   $'    return true if @token.type == TokenKind::OP_LPAREN || @token.type == TokenKind::OP_LCURLY\n' \
@@ -2350,8 +2349,8 @@ run_proof_in "mutation 39: var? searches every enclosing scope, not only the inn
   $'    i = @var_scopes.size - 1\n    while i >= 0\n      return true if @var_scopes[i].includes?(name)\n      i = i - 1\n    end\n    false'
 # Mutation 40: a proc literal is isolated, so an outer local inside it is a call.
 run_proof_in "mutation 40: a proc literal is isolated, so an outer local is a call" "$PARSER" \
-  $'    with_lexical_var_scope do\n      params.each' \
-  $'    with_isolated_var_scope do\n      params.each'
+  $'    literal = with_lexical_var_scope do\n      params.each' \
+  $'    literal = with_isolated_var_scope do\n      params.each'
 # Mutation 41: a block is isolated, so an outer local inside it is a call.
 run_proof_in "mutation 41: a block is isolated, so an outer local is a call" "$PARSER" \
   $'    body = with_lexical_var_scope do\n      all_names' \
@@ -2436,9 +2435,9 @@ prove_mutation "mutation 54: a def body takes no implicit rescue handler" "$PARS
         next_token_skip_space' -- implicit_rescue_hold || status=1
 # Mutation 55: a fun body takes no implicit handler.
 prove_mutation "mutation 55: a fun body takes no implicit rescue handler" "$PARSER" \
-  '          body, fun_end, _ = parse_exception_handler(parsed, true)' \
+  '          body, end_location, _ = parse_exception_handler(parsed, true)' \
   '          check_keyword(Keyword::END)
-          fun_end = token_end_location
+          end_location = token_end_location
           next_token_skip_space
           body = parsed' -- implicit_rescue_hold || status=1
 # Mutation 56: a do-block body takes no implicit handler.
@@ -2520,8 +2519,8 @@ prove_mutation "mutation 64: a string glued to its colon is not a named tuple's 
   '        syntax_error("a named tuple has no string name", @token.location)' -- strkey_hold || status=1
 # Mutation 65: a string literal a colon follows is not a named argument in a call (parser.cr 6819-6820).
 prove_mutation "mutation 65: a call's string name is not a named argument" "$PARSER" \
-  $'        if @token.type == TokenKind::OP_COLON && arg.is_a?(StringLiteral)\n          named_args = parse_named_args(allow_newline: true, first_name: arg.value)' \
-  $'        if false && @token.type == TokenKind::OP_COLON && arg.is_a?(StringLiteral)\n          named_args = parse_named_args(allow_newline: true, first_name: arg.value)' -- strkey_hold || status=1
+  '        return parse_call_args_named_args(arg.location || @token.location, args, arg.value, true)' \
+  '        unexpected_token' -- strkey_hold || status=1
 # corpus_hold: a mutant's verdicts over the whole corpus. Caught when it refuses a corpus file hosted accepts.
 corpus_hold() {
   if ! build_mutant_exercise; then
@@ -2585,12 +2584,12 @@ run_proof_in "mutation 74: the line break after a heredoc's opener takes the bla
 run_proof_in "mutation 75: an empty heredoc's terminator is read as its text" "$LEXER" \
   "    if @token.type == TokenKind::NEWLINE && delimiter_state.kind == DelimiterKind::HEREDOC && check_heredoc_end(delimiter_state)" \
   "    if false"
-run_proof_in "mutation 76: a heredoc's terminator letters inside its body end it" "$LEXER" \
-  $'      if delimiter_state.kind == DelimiterKind::HEREDOC\n        # A heredoc ends only' \
-  $'      if false\n        # A heredoc ends only'
-run_proof_in "mutation 94: an escape in a heredoc writes the terminator that starts with its letter" "$LEXER" \
-  '          heredoc = delimiter_state.kind == DelimiterKind::HEREDOC' \
-  '          heredoc = false'
+run_proof_in "mutation 76: a heredoc's terminator letters inside its body end it" "$REPO/src/compiler/syntax/token.iyi" \
+  '    @kind == DelimiterKind::HEREDOC ? nil : @the_end.byte_at(0).unsafe_chr' \
+  '    @the_end.byte_at(0).unsafe_chr'
+run_proof_in "mutation 94: an escape in a heredoc writes the terminator that starts with its letter" "$REPO/src/compiler/syntax/token.iyi" \
+  '    @kind == DelimiterKind::HEREDOC ? nil : @nest.byte_at(0).unsafe_chr' \
+  '    @nest.byte_at(0).unsafe_chr'
 run_proof_in "mutation 79: a heredoc opener in macro text queues no body, so its quote opens a string" "$LEXER" \
   '        if delimiter_state.nil? && @delimiter_state_stack.empty?' \
   '        if false && @delimiter_state_stack.empty?'
@@ -2617,6 +2616,21 @@ run_proof_in "mutation 95: a do block after an argument call's own arguments goe
 run_proof_in "mutation 96: a do block after a local's name is lost" "$PARSER" \
   "      if is_var && !force_call && block.nil?" \
   "      if is_var && !force_call"
+run_proof_in "mutation 97: a bang after a dot is no negation" "$PARSER" \
+  $'        if @token.type == TokenKind::OP_BANG\n          res = parse_negation_suffix(res).at(location)' \
+  $'        if false\n          res = parse_negation_suffix(res).at(location)'
+run_proof_in "mutation 98: an operator after a dot opens a literal" "$PARSER" \
+  $'        @wants_def_or_macro_name = true\n        next_token_skip_space_or_newline\n        @wants_def_or_macro_name = false' \
+  '        next_token_skip_space_or_newline'
+run_proof_in "mutation 99: a range with no end goes on past an arrow" "$PARSER" \
+  '@token.type == TokenKind::OP_SEMICOLON || @token.type == TokenKind::OP_EQ_GT || @token.type == TokenKind::NEWLINE' \
+  '@token.type == TokenKind::OP_SEMICOLON || @token.type == TokenKind::NEWLINE'
+run_proof_in "mutation 100: a quoted heredoc's name ends at a space" "$LEXER" \
+  'if Lexer.ident_part?(char) || has_single_quote' \
+  'if Lexer.ident_part?(char)'
+run_proof_in "mutation 101: a proc in a defer is a part of it" "$PARSER" \
+  $'    inside_defer = @inside_defer\n    @inside_defer = 0\n    literal' \
+  $'    inside_defer = @inside_defer\n    literal'
 prove_mutation "mutation 77: a heredoc inside an interpolation is taken" "$PARSER" \
   '      syntax_error("heredoc cannot be used inside interpolation", location) if @inside_interpolation' \
   '      nil' -- refusal_text_hold || status=1

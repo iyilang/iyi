@@ -1,0 +1,3 @@
+enum Level
+  Low = 1_u8
+end

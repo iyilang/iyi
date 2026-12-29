@@ -690,6 +690,7 @@ module Iyi::Stale
                 "--stale-key", out_key_path, "--stale-accept", accept_path,
                 "--stale-block", block_path, "--stale-inputs", inputs_path,
               ]
+              build_args << "-Diyi_count_allocs" if Command.counts_allocations?(file)
               build_env = Profile.build_env
               build_env["IYI_STALE_PARENT_IMAGE_CHANGED"] = "1" if image_refusal
               run_build = -> do

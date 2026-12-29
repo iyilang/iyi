@@ -1,0 +1,55 @@
+# A drawn program (ShapeCorpus, seed 139): the block's own `b` was the loop's once a list was typed again.
+class Node
+  getter n : Int32
+
+  def initialize(@n : Int32)
+  end
+
+  def inspect : String
+    "node#{@n}"
+  end
+end
+
+def show(v) : Nil
+  puts v.inspect
+end
+
+def twice(&) : Nil
+  yield 1
+  yield 2
+end
+
+def f0 : Nil
+  i4 = 0
+  while i4 < 2
+    i4 += 1
+    a = 4 if i4 == 2
+    [1, 2].each do |q8|
+      p9 = -> {
+        show(a)
+      }
+      b = true
+    end
+    case i4
+    when 1
+      i11 = 0
+      i11 += 1
+      b = false if i11 != 1
+      show(b)
+      b = a
+      d = Node.new(11)
+    end
+  end
+  i16 = 0
+  show(a) if a
+  case i16
+  when 1
+    show(d)
+    c = b
+  end
+  p24 = -> {
+    d ||= c
+  }
+end
+
+f0

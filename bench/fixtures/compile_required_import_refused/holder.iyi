@@ -1,0 +1,7 @@
+module compile_required_import_refused/holder
+
+require "./plain"
+
+pub def first : Int32
+  CompileRequiredImportRefused::Inventory::Item.new.code
+end

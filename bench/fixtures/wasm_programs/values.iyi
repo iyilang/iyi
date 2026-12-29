@@ -1,0 +1,119 @@
+# Objects held only by a value of a function at the moment a collection comes: by an argument that waits for the next one, a union,
+# a tuple, a closure, a string half built, a loop's variable, a pointer into a buffer that grows.
+class Box
+  getter value : Int32
+  property next_box : Box?
+
+  def initialize(@value : Int32, @next_box : Box? = nil)
+  end
+end
+
+struct Pair
+  getter left : Box
+  getter right : Box | String
+
+  def initialize(@left : Box, @right : Box | String)
+  end
+end
+
+def add(a : Box, b : Box, c : Box) : Int32
+  a.value + b.value * 10 + c.value * 100
+end
+
+def pick(n : Int32) : Box | String | Nil
+  return Box.new(n) if n % 3 == 0
+  return "s#{n}" if n % 3 == 1
+  nil
+end
+
+def deep(n : Int32) : Box
+  return Box.new(0) if n == 0
+  mine = Box.new(n)
+  below = deep(n - 1)
+  Box.new(mine.value + below.value, mine)
+end
+
+def pairs(n : Int32) : {Box, String}
+  {Box.new(n), "p#{n}"}
+end
+
+puts add(Box.new(1), Box.new(2), Box.new(3))
+said = [] of String
+9.times do |i|
+  case one = pick(i)
+  when Box    then said << "box #{one.value}"
+  when String then said << one
+  else             said << "none"
+  end
+end
+puts said.join(",")
+puts deep(12).value
+
+first, second = pairs(5)
+junk = Array(String).new(20) { |i| "junk #{i}" }
+puts first.value, second, junk.size
+
+held = Pair.new(Box.new(8), junk[3])
+other = Pair.new(Box.new(9), Box.new(10))
+right = other.right
+puts held.left.value, held.right.is_a?(String), right.is_a?(Box) ? right.value : -1
+
+counter = Box.new(100)
+steps = [] of -> Int32
+4.times { |i| own = Box.new(i); steps << -> { own.value + counter.value } }
+puts steps.map { |step| step.call }.join(" ")
+
+head : Box? = nil
+30.times { |i| head = Box.new(i, head) }
+sum = 0
+while box = head
+  sum += box.value
+  head = box.next_box
+end
+puts sum
+
+words = Hash(String, Array(Int32)).new
+40.times { |i| (words["k#{i % 7}"] ||= [] of Int32) << i }
+puts words.map { |key, list| "#{key}:#{list.size}:#{list[0]}" }.join(" ")
+puts said.map { |s| s + "!" }.select { |s| s.bytesize > 4 }.join
+puts (1..12).map { |n| "#{n}" * 3 }.join("-")
+
+# A Bool that is known only when it runs, beside structs of three, five and seven words.
+struct Three
+  getter a : Int32
+
+  def initialize(@a : Int32, @b : Int32, @c : Int32)
+  end
+end
+
+struct Five
+  getter a : Int32
+
+  def initialize(@a : Int32, @b : Int32, @c : Int32, @d : Int32, @e : Int32)
+  end
+end
+
+struct Seven
+  getter a : Int32
+
+  def initialize(@a : Int32, @b : Int32, @c : Int32, @d : Int32, @e : Int32, @f : Int32, @g : Int32)
+  end
+end
+
+def three(n : Int32) : Bool | Three
+  n > 3 ? n > 5 : Three.new(n, 2, 3)
+end
+
+def five(n : Int32) : Bool | Five
+  n > 3 ? n > 5 : Five.new(n, 2, 3, 4, 5)
+end
+
+def seven(n : Int32) : Bool | Seven | Nil
+  return nil if n == 2
+  n > 3 ? n > 5 : Seven.new(n, 2, 3, 4, 5, 6, 7)
+end
+
+[1, 2, 4, 9].each do |n|
+  a, b, c = three(n), five(n), seven(n)
+  puts "#{a.is_a?(Three) ? a.a : a} #{b.is_a?(Five) ? b.a : b} #{c.is_a?(Seven) ? c.a : c.inspect}"
+end

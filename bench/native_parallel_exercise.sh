@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # The phases that take a module's functions on several threads (compiler/foundation/parallel): the native phase
-# (native/driver compile_ahead) and the IR verifier. What they write must not depend on the number of threads.
+# (native/driver compile_ahead) and the IR verifier, and both at once beside the lowering (native/driver NativeStream).
+# What they write must not depend on the number of threads.
 #
 # 1. The driver (bench/native_parallel_exercise.iyi) builds.
-# 2. run_parallel runs every step once, gives no two threads one worker number, and keeps a step's panic a value.
+# 2. run_parallel runs every step once, gives no two threads one worker number, and keeps a step's panic a value; so does
+#    feed_parallel with the pieces it is given one after another, which only the feed holds while collections run.
 # 3. How many threads a phase takes: one for a small phase, at most eight by itself, and what IYI_COMPILER_THREADS names.
-# 4. A module of 241 functions for x86_64 Linux, aarch64 darwin and x86_64 Windows: the object is the same bytes at 1, 2,
-#    8 and 24 threads, and 30 times in a row at 8.
+# 4. A module of 243 functions for x86_64 Linux, aarch64 darwin and x86_64 Windows: the object is the same bytes at 1, 2,
+#    8 and 24 threads, and 30 times in a row at 8; and the same again when the threads compile the functions while the
+#    module is made, one of them declared until functions that take its address are compiled, and `memcpy` likewise.
 # 5. The first refusal in the module's order is the one told, and the verifier lists its errors in that order, at any
 #    number of threads.
 # 6. No thread writes to an object the module, the symbol table or the target's description reaches. A class variable the
@@ -15,6 +18,8 @@
 #    pool has workers, so most start after the first ones' collections; and the collection a compile that optimizes makes on
 #    one of its threads, on a stack of the 256 KiB a program has that asks for no more. The driver of these is a --release build, as the compiler is: a debug
 #    build keeps in its frames what an optimized one has forgotten.
+#    How many collections there are is counted, not timed: a step runs the one that is due whichever thread takes it, and the
+#    next none; and the budget a collection left comes down where a def is taken up.
 # 8. Mutation proofs.
 #
 #   bench/native_parallel_exercise.sh
@@ -98,6 +103,9 @@ def module(triple, layout, bad=(), refused=(), count=240):
             op = ('add', 'xor', 'mul', 'sub')[j % 4]
             out.append(f'  %x{j + 1} = {op} i64 %{last}, {"%n" if j % 3 else str(1000 + j * k)}')
             last = f'x{j + 1}'
+        # One or the other: a function that took the address of @late too early is compiled again whatever else it did.
+        out.append('  store ptr @late, ptr %p, align 8' if k % 2 else
+                   '  intrinsic llvm.memcpy.p0.p0.i64(ptr %p, ptr @table, i64 100, i1 false)')
         if k:
             out.append(f'  %c = call i64 (i64, ptr) @f{k - 1}(i64 %{last}, ptr @table)')
             last = 'c'
@@ -110,6 +118,8 @@ def module(triple, layout, bad=(), refused=(), count=240):
                 out += [f'case{j}:', f'  ret i64 {j * k}']
             out.append('done:')
         out += ['  ret i32 0' if k in bad else f'  ret i64 %{last}', '}']
+    out += ['', 'define void @late() {', 'entry:', '  ret void', '}',
+            '', 'define ptr @memcpy(ptr %to, ptr %from, i64 %n) {', 'entry:', '  ret ptr %to', '}']
     out += ['', 'define i32 @main() {', 'entry:', f'  %r = call i64 (i64, ptr) @f{count - 1}(i64 3, ptr @table)',
             '  %t = trunc i64 %r to i32', '  ret i32 %t', '}', '']
     return '\n'.join(out)
@@ -138,6 +148,13 @@ steps_check() {
   done
 }
 steps_check "$DRV" || fail "the steps of a phase"
+feed_check() {
+  local threads
+  for threads in 1 2 8 24; do
+    run_driver "$1" 0 feed 12 "$threads" || { tail -3 "$WORK/run.err"; return 1; }
+  done
+}
+feed_check "$DRV" || fail "the pieces of a feed"
 
 echo "== 3. the threads a phase takes"
 threads_check() {
@@ -156,6 +173,10 @@ threads_check() {
   esac
   said=$(IYI_WORKERS=64 "$drv" threads 5000 90000000 4000 | tr -d '\r')
   [ "$said" = 8 ] || { echo "a large phase on 64 processors takes $said threads, not 8"; return 1; }
+  said=$(for workers in 1 2 4 64; do IYI_WORKERS=$workers "$drv" feedthreads; done
+    for asked in 1 2 24; do IYI_COMPILER_THREADS=$asked "$drv" feedthreads; done)
+  said=$(echo "$said" | tr '\r\n' '  ' | tr -s ' ')
+  [ "$said" = "0 1 3 8 0 2 24 " ] || { echo "a feed takes $said threads"; return 1; }
 }
 threads_check "$DRV" || fail "the number of threads"
 
@@ -176,6 +197,18 @@ object_check "$DRV" 1 || fail "the object depends on the threads"
 run_driver "$DRV" 8 object "$(native_path "$WORK/linux.ir")" "$(native_path "$WORK/linux.many")" 30 ||
   { cat "$WORK/run.err"; fail "30 builds at 8 threads"; }
 
+streamed_check() {
+  local drv=$1 repeats=$2 name threads
+  for name in linux darwin windows; do
+    for threads in 2 8 24; do
+      run_driver "$drv" "$threads" streamed "$(native_path "$WORK/$name.ir")" "$(native_path "$WORK/$name.many")" "$repeats" ||
+        { tail -3 "$WORK/run.err"; echo "$name: a stream of $threads threads"; return 1; }
+      cmp -s "$WORK/$name.one" "$WORK/$name.many" || { echo "$name: the object is not the one of 1 thread"; return 1; }
+    done
+  done
+}
+streamed_check "$DRV" 3 || fail "the object depends on when its functions were compiled"
+
 echo "== 5. refusals and errors in the module's order"
 order_check() {
   local drv=$1 threads
@@ -195,6 +228,7 @@ unwritten_check() {
   local name
   for name in linux darwin windows; do
     run_driver "$1" 4 unwritten "$(native_path "$WORK/$name.ir")" || { cat "$WORK/run.err"; return 1; }
+    run_driver "$1" 4 unwritten-stream "$(native_path "$WORK/$name.ir")" || { cat "$WORK/run.err"; return 1; }
   done
 }
 unwritten_check "$DRV" || fail "a shared object was written"
@@ -215,8 +249,21 @@ paced_check() {
     cmp -s "$WORK/linux.one" "$WORK/linux.many" || { echo "the paced object at $threads threads is not the one of 1"; return 1; }
   done
 }
+due_check() {
+  run_driver "$1" 2 due "$(native_path "$WORK/linux.ir")" || { tail -3 "$WORK/run.err"; return 1; }
+  grep -Fxq "due ok: 1 0 1" "$WORK/run.out" || { echo "decisive: the collections of two steps on the second thread: $(cat "$WORK/run.out")"; return 1; }
+}
+settled_check() {
+  local expected="settled ok: 62 930000000, 200 3000000000, 200 1000000000"
+  run_driver "$1" 1 settled || { tail -3 "$WORK/run.err"; return 1; }
+  grep -Fxq "$expected" "$WORK/run.out" || { echo "decisive: the growth and the budget read '$(cat "$WORK/run.out")', not '$expected'"; return 1; }
+}
+due_check "$DRV" || fail "a collection that is due"
+settled_check "$DRV" || fail "the budget a collection left"
 if build_driver "$RELEASE_DRV" --release; then
   late_check "$RELEASE_DRV" || fail "a thread that starts after a collection"
+  feed_check "$RELEASE_DRV" || fail "the pieces of a feed, --release"
+  streamed_check "$RELEASE_DRV" 10 || fail "a stream, --release"
   paced_check "$RELEASE_DRV" || fail "a collection on a thread of the phase"
 else
   cat "$RELEASE_DRV.log"
@@ -252,8 +299,8 @@ class_variable_refused() {
   return 2
 }
 proof "the threads keep what they met in a class variable" "$DRIVER" \
-  $'  def run(step : Int32, worker : Int32) : Nil\n    pace_collector' \
-  $'  @@met = [] of Int32\n\n  def run(step : Int32, worker : Int32) : Nil\n    @@met << step\n    pace_collector' -- class_variable_refused
+  $'  def run(step : Int32, worker : Int32) : Nil\n    # A collection' \
+  $'  @@met = [] of Int32\n\n  def run(step : Int32, worker : Int32) : Nil\n    @@met << step\n    # A collection' -- class_variable_refused
 proof "the next step is read and written in two moves" "$PARALLEL" \
   '    @next.add(1)' $'    step = @next.get\n    @next.set(step + 1)\n    step' -- mutant_check steps_check "$MUTANT"
 proof "the last step is left out" "$PARALLEL" \
@@ -271,14 +318,45 @@ else
   proof "a thread that collects clears more than its stack holds" src/compiler/collector_growth.iyi \
     '      clear_dead_stack unless task # a-fiber-stack-is-short' '      clear_dead_stack' -- release_mutant_check paced_check "$MUTANT"
 fi
+proof "the collection that is due waits for the first thread" "$DRIVER" \
+  '    if @pacing.compare_and_set(0, 1)[1]' '    if worker == 0 && @pacing.compare_and_set(0, 1)[1]' -- mutant_check due_check "$MUTANT"
+proof "the threads of a stream over a whole module do not collect" "$DRIVER" \
+  '      @stream.pace
+' '' -- mutant_check due_check "$MUTANT"
+proof "no thread paces after the first step" "$DRIVER" \
+  '      pace_collector(task: true)' '      nil' -- mutant_check due_check "$MUTANT"
+proof "the budget stands where the phase has set the growth" src/compiler/collector_growth.iyi \
+  '    IyiMark.growth = growth if growth < IyiMark.growth' '    return if growth >= IyiMark.growth
+    IyiMark.growth = growth' -- mutant_check settled_check "$MUTANT"
+proof "the budget of a compile that does not optimize stays a small live set's" src/compiler/collector_growth.iyi \
+  '(CollectorGrowth.optimizing? ? CollectorGrowth::SMALL_LIVE : CollectorGrowth::LARGE_LIVE)' '(CollectorGrowth.optimizing? ? CollectorGrowth::SMALL_LIVE : 18446744073709551615_u64)' -- mutant_check settled_check "$MUTANT"
 proof "a worker's panic ends the caller" "$PARALLEL" \
   '      tasks.each { |task| task.value }' '      nil' -- mutant_check steps_check "$MUTANT"
 proof "a small phase takes the threads of a large one" "$PARALLEL" \
   '    threads = paid.to_i32 if paid < threads' '    threads = paid.to_i32 if paid < 1' -- mutant_check threads_check "$MUTANT"
 proof "a large phase takes every processor" "$PARALLEL" \
   '    threads = PARALLEL_MAX_THREADS if threads > PARALLEL_MAX_THREADS' '    threads = 64 if threads > 64' -- mutant_check threads_check "$MUTANT"
+# The stream: what a thread read of the module before it was whole.
+proof "a function that takes an address as another image's is compiled while the module may yet define it" "$DRIVER" \
+  'if symbols.meet(fn) && !@whole # defined-since' 'if symbols.meet(fn) && @worker < 0' -- mutant_check streamed_check "$MUTANT" 1
+proof "the module's own memcpy is taken for the native helper" "$DRIVER" \
+  'defined.nil? || defined.declaration? ? "__iyi_native_" + name : name' 'true ? "__iyi_native_" + name : name' -- mutant_check streamed_check "$MUTANT" 1
+proof "the threads ask the module, which is being made, whether it defines memcpy" "$DRIVER" \
+  '    memory_routines.each { |name| add(undecided_routine(name)) }' '    nil' -- mutant_check streamed_check "$MUTANT" 1
+proof "the symbols of one thread are read with the numbers of another" "$DRIVER" \
+  '    numbers = @numbers[piece.worker]' '    numbers = @numbers[(piece.worker + 1) % @numbers.size]' -- mutant_check streamed_check "$MUTANT" 1
+proof "a function's code is found under the next one's name" "$DRIVER" \
+  '{ |fn, at| @found[fn] = {piece, at} }' '{ |fn, at| @found[fn] = {piece, (at + 1) % piece.functions.size} }' -- mutant_check streamed_check "$MUTANT" 1
+proof "the threads of a stream keep what they find of a type in the module's layout" src/compiler/ir/module.iyi \
+  'Module.new(@name, @target, @layout.fresh, @types.aside)' 'Module.new(@name, @target, @layout, @types.aside)' -- mutant_check unwritten_check "$MUTANT"
+proof "the feed is closed before its last piece is sent" "$PARALLEL" \
+  $'    made = yield\n    feed.pieces.close' $'    feed.pieces.close\n    made = yield' -- mutant_check feed_check "$MUTANT"
+proof "every thread of a feed has one worker number" "$PARALLEL" \
+  '{ consume(feed, worker) }' '{ consume(feed, 0) }' -- mutant_check feed_check "$MUTANT"
+proof "a feed on every processor" "$PARALLEL" \
+  '    threads > PARALLEL_MAX_THREADS ? PARALLEL_MAX_THREADS : threads' '    threads' -- mutant_check threads_check "$MUTANT"
 proof "the verifier lists a function's errors in another's place" src/compiler/ir/verifier.iyi \
-  'if found = ahead ? ahead.errors[at] : nil' 'if found = ahead ? ahead.errors[functions.size - 1 - at] : nil' -- mutant_check order_check "$MUTANT"
+  'if found = ahead ? ahead.errors[at] : ' 'if found = ahead ? ahead.errors[functions.size - 1 - at] : ' -- mutant_check order_check "$MUTANT"
 
 if [ "$failed" -ne 0 ]; then
   echo "SOME NATIVE PARALLEL CHECKS FAILED"

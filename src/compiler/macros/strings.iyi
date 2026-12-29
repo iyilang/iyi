@@ -341,6 +341,9 @@ pub class MacroStrings
       node.as(CharLiteral).value.to_s
     elsif node.is_a?(Var)
       node.as(Var).name
+    elsif node.is_a?(Call) && node.obj.nil? && node.block.nil? && node.args.empty?
+      # The bare name, whatever named arguments or block argument follow it.
+      node.name
     elsif node.is_a?(TypeNode) && node.as(TypeNode).name == "<Program>"
       # Hosted TypeNode#to_macro_id is `type.devirtualize.to_s`, which spells the program `main` (`to_s(io)`, what `stringify` prints, spells it `<Program>`).
       "main"

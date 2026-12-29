@@ -1,0 +1,46 @@
+# What a task's block may name without reading it: the types of a proc type, of a size, an alignment or an offset, and
+# the receiver a `responds_to?` asks, a macro's argument in a branch nothing enters. The task still runs in a unit of its own.
+class Kv
+  property v : Int32
+
+  def initialize(@v : Int32)
+  end
+end
+
+def pick(x : Int32) : Int32 | Kv
+  x > 0 ? x : Kv.new(x)
+end
+
+macro double(x)
+  {{ x }} * 2
+end
+
+group do |g|
+  g.spawn do
+    callbacks = [] of -> Int32
+    callbacks << -> { 2 }
+    puts callbacks.map(&.call)
+    typed = [] of Int32 -> Nil
+    keyed = {} of String => Array(-> Nil)
+    puts typed.size, keyed.size
+    maybe : (Int32 -> Int32)? = nil
+    puts maybe.nil?
+    puts sizeof(Kv), instance_sizeof(Kv), alignof(Int64), instance_alignof(Kv)
+    puts sizeof({Int32, Kv}), offsetof({Int8, Int32}, 1), offsetof(Kv, @v)
+    k = Kv.new(3)
+    puts k.responds_to?(:v), k.responds_to?(:nope) ? 1 : 2
+    [pick(1), pick(-4)].each do |w|
+      if w.responds_to?(:v)
+        puts w.v
+      else
+        puts "a number"
+      end
+    end
+    # A branch the test leaves out keeps a macro's call as the call it is.
+    if k.is_a?(Int32)
+      puts double(k)
+    end
+    pair = {1, 2}
+    puts({*pair, 3})
+  end
+end

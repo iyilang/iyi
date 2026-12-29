@@ -1,0 +1,15 @@
+# EARLY is made before the task starts, which then only reads it.
+module app/late_early
+
+import app/tally::{Tally, count}
+
+EARLY = Tally.add("early")
+
+def size : Int32
+  EARLY + 1
+end
+
+group do |g|
+  g.spawn(unit: :new) { puts size }
+end
+puts EARLY

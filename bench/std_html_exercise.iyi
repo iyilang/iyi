@@ -52,4 +52,10 @@ assert_str("©2024 &x ¬it; ∉", HTML.unescape("&copy2024 &ampx &notit; &notin;
 assert_str("?q=x&lang=en a&ge=5 ¬in ∉ &hellip … ©", HTML.unescape("?q=x&lang=en a&ge=5 &notin &notin; &hellip &hellip; &copy"), "only a legacy name goes without its ;")
 puts "  named, decimal, hex, astral, overflow, unknown, longest name, round trip"
 
+puts "\n== character lookups"
+assert_true HTML.named_entity("euro") == "\u{20AC}", "named_entity reads a name from the 253 table"
+assert_true HTML.named_entity("Euro").nil?, "named_entity is nil for a name not in the table"
+assert_true HTML.named_entity("ngE").nil?, "the 253 table leaves HTML5-only names to std/html5_entities"
+puts "  named_entity returns the characters or nil"
+
 puts "\nALL CHECKS PASSED"

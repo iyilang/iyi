@@ -1,0 +1,16 @@
+# C's own functions, declared in a lib of the program's: the own PE linker imports them from ucrtbase.dll, which its
+# table lists the C library of (native/link/pe_imports.iyi), as hosted's link takes them from ucrt.lib.
+@[Unsafe("calls C functions the compiler does not check")]
+module pipeline_msvc_libc
+
+lib LibCrt
+  fun strlen(text : UInt8*) : UInt64
+  fun atoi(text : UInt8*) : Int32
+  fun qsort(base : Void*, count : UInt64, size : UInt64, compare : (Void*, Void*) -> Int32) : Void
+  fun toupper(c : Int32) : Int32
+  fun strtod(text : UInt8*, rest : UInt8**) : Float64
+end
+
+values = [5, 2, 9, 1]
+LibCrt.qsort(values.to_unsafe.as(Void*), 4_u64, 4_u64, ->(a : Void*, b : Void*) { a.as(Int32*).value - b.as(Int32*).value })
+puts "#{values} #{LibCrt.strlen("fourteen chars")} #{LibCrt.atoi("42x")} #{LibCrt.toupper(97)} #{LibCrt.strtod("1.5", Pointer(UInt8*).new(0_u64))}"

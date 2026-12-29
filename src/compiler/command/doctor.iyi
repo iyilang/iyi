@@ -1,0 +1,47 @@
+# `iyi doctor`, ported from src/compiler/iyi/command/doctor.cr: the prelude, the cache and a program built from scratch.
+
+module compiler/command/doctor
+
+import compiler/command/analysis::{Analysis}
+import compiler/command/driver::{CommandDriver}
+import compiler/foundation/working_dir::{HostNames}
+import compiler/mod/cache::{ModCache}
+import std/dir::{Dir}
+import std/file::{File}
+import std/file_utils::{FileUtils}
+import std/process::{Process, ProcessResult, ProcessError}
+
+pub class DoctorCommand
+  def self.run(config_path : String?) : Int32
+    STDOUT.puts "iyi #{CommandDriver::IYI_VERSION}"
+    preludes = Analysis.search_path(config_path).entries.map { |entry| File.join(entry, "iyi", "prelude.iyi") }
+    prelude = preludes.find { |path| File.file?(path) }
+    return fail("cannot find iyi/prelude.iyi. Check IYI_PATH.") if prelude.nil?
+    STDOUT.puts "Prelude: #{HostNames.native(prelude)}"
+    STDOUT.puts "Cache: #{ModCache.dir}"
+    compiler = Process.executable
+    return fail("cannot locate compiler") if compiler.nil?
+    # What is built holds the cache's lock on its own record: the cache is written by it as by any build.
+    work = File.join(Dir.tempdir, "iyi-doctor-#{Process.pid}")
+    Dir.mkdir_p(work)
+    defer FileUtils.rm_rf(work)
+    source = File.join(work, "main.iyi")
+    File.write(source, "module main\nputs 1\n")
+    STDOUT.flush
+    built = Process.run(compiler, ["build", source, "-o", File.join(work, "main")])
+    if built.is_a?(ProcessResult)
+      STDERR.print built.stdout
+      STDERR.print built.stderr
+    elsif built.is_a?(ProcessError)
+      STDERR.puts built.message
+    end
+    return fail("native build failed. Check the compiler and linker output above.") unless built.is_a?(ProcessResult) && built.success?
+    STDOUT.puts "Native build: OK"
+    0
+  end
+
+  private def self.fail(message : String) : Int32
+    STDERR.puts "Error: doctor: #{message}"
+    1
+  end
+end

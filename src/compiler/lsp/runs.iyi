@@ -1,0 +1,129 @@
+# The verbs the client runs on a buffer (hosted lsp/server.cr, "The agent endpoints"): `iyi run`, `iyi doc` and
+# `iyi mod context --json`, each this compiler started again beside the loop, which goes on answering.
+
+module compiler/lsp/runs
+
+import compiler/lsp/wire::{Arrival, Wire}
+import std/dir::{Dir}
+import std/file::{File}
+import std/process::{ChildOutput, ChildProcess, Process, ProcessStatus, Redirect}
+
+# One verb to run: the request it answers, its words, and what of the disk was made for it.
+pub class VerbRun
+  # How long a verb may take, and how much of what it writes is read.
+  MILLISECONDS =   30000
+  LIMIT        = 1048576
+  # How many run at once.
+  AT_ONCE = 4
+
+  getter id : String
+  getter words : Array(String)
+  # A file that holds the buffer's text where the disk's differs, and the directory made for one that has no file.
+  getter scratch : String?
+  getter directory : String?
+
+  def initialize(@id : String, @words : Array(String), @scratch : String?, @directory : String?)
+  end
+
+  def self.refused : String
+    "{\"ok\":false,\"output\":\"\",\"error\":\"#{AT_ONCE} verbs are already running for this session\"}"
+  end
+
+  # Runs each verb of *asked* on a task of its own, its answer to *arrivals*, until the channel is closed.
+  def self.serve(asked : Channel(VerbRun), arrivals : Channel(Arrival)) : Nil
+    group do |g|
+      while true
+        run = asked.receive
+        break unless run.is_a?(VerbRun)
+        run.start(g, arrivals)
+      end
+      0
+    end
+    nil
+  end
+
+  def start(g : IyiGroup, arrivals : Channel(Arrival)) : Nil
+    g.spawn do
+      arrivals.send(Arrival.new(Arrival::ANSWER, Wire.answer(@id, result)))
+      0
+    end
+    nil
+  end
+
+  def result : String
+    child = Process.spawn(Process.executable || "iyi", @words, Redirect::Null, Redirect::Pipe, Redirect::Pipe)
+    unless child.is_a?(ChildProcess)
+      clear
+      return written(false, "", child.message)
+    end
+    note = ""
+    status : ProcessStatus? = nil
+    output = ""
+    error = ""
+    ended = Channel(Int32).new(1)
+    group do |g|
+      said = g.spawn { VerbRun.read(child.stdout) }
+      blamed = g.spawn { VerbRun.read(child.stderr) }
+      g.spawn do
+        # The verb hands the end on to the program it runs, and is ended itself when that does not help.
+        select
+        when done = ended.receive
+        when timeout(MILLISECONDS)
+          note = "killed after #{MILLISECONDS // 1000}s: the verb did not return\n"
+          child.terminate
+          select
+          when done = ended.receive
+          when timeout(2000)
+            child.kill
+          end
+        end
+        0
+      end
+      waited = child.wait
+      ended.send(0)
+      status = waited if waited.is_a?(ProcessStatus)
+      output = VerbRun.text(said.value)
+      error = VerbRun.text(blamed.value)
+      0
+    end
+    clear
+    error += "\n" unless error.empty? || error.ends_with?("\n")
+    error += note
+    error += "the program passed #{LIMIT // 1024} KiB and the rest was not read\n" if output.bytesize >= LIMIT || error.bytesize >= LIMIT
+    ended_well = status
+    written(ended_well ? ended_well.success? : false, output, error)
+  end
+
+  def self.text(read : String | Panicked | Cancelled) : String
+    read.is_a?(String) ? read : ""
+  end
+
+  # What the program writes, up to the limit; the rest is read and dropped, as a full pipe would stop it.
+  def self.read(from : ChildOutput) : String
+    String.build do |io|
+      size = 0
+      while true
+        piece = from.read
+        break unless piece.is_a?(String)
+        if size < LIMIT
+          kept = piece.bytesize > LIMIT - size ? piece[0, LIMIT - size] : piece
+          io << kept
+          size += kept.bytesize
+        end
+      end
+    end
+  end
+
+  private def written(ok : Bool, output : String, error : String) : String
+    "{\"ok\":#{ok},\"output\":#{Wire.quoted(output)}#{ok ? "" : ",\"error\":#{Wire.quoted(error)}"}}"
+  end
+
+  private def clear : Nil
+    if file = @scratch
+      File.delete(file) if File.file?(file)
+    end
+    if directory = @directory
+      Dir.delete(directory) if Dir.exists?(directory)
+    end
+  end
+end

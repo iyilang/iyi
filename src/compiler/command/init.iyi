@@ -3,10 +3,11 @@
 
 module compiler/command/init
 
+import std/unicode::{Unicode}
 import compiler/command/analysis::{Analysis}
 import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
 import compiler/macros/strings::{MacroStrings}
-import compiler/mod/modfile::{ModFile}
+import compiler/mod/modfile::{ModErrors, ModFile}
 import std/file
 import std/dir::{Dir}
 
@@ -58,10 +59,13 @@ pub class InitCommand
       STDOUT.puts "no module path given; using #{path}, this directory's name. Pass a path like " \
                   "example.com/you/#{path} instead if other projects will import this one"
     end
-    Dir.mkdir_p(target)
+    if refusal = ModErrors.mkdir_p(target)
+      STDERR.puts "Error: #{shown(target, here)}: #{refusal}"
+      return 1
+    end
     names.each_with_index do |file, index|
       written = File.join(target, file)
-      File.write(written, texts[index])
+      ModErrors.write(written, texts[index])
       STDOUT.puts "wrote #{shown(written, here)}"
     end
     # Two lines, not one joined with `&&`: no one separator means the same in cmd, PowerShell and a POSIX shell.
@@ -81,7 +85,7 @@ pub class InitCommand
     plain = true
     single = false
     path.each_char do |char|
-      plain = false unless char.alphanumeric? || char.in?('.', '_', '/', '\\', ':', '-')
+      plain = false unless Unicode.letter?(char) || Unicode.number?(char) || char.in?('.', '_', '/', '\\', ':', '-')
       single = true if char.in?('$', '`', '!', '"')
     end
     return path if plain

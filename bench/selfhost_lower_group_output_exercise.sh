@@ -46,7 +46,7 @@ check_group_output() {
     return 2
   fi
   local result=0
-  "$WORK/stage$EXE" "$fixture" -o "$WORK_NATIVE/port.ir" --pipeline typed --prelude --probe-phase --emit ir > "$WORK/stage.log" 2>"$WORK/stage.err" || result=$?
+  "$WORK/stage$EXE" "$fixture" -o "$WORK_NATIVE/port.ir" --pipeline typed --prelude --probe-phase --emit ir -O0 > "$WORK/stage.log" 2>"$WORK/stage.err" || result=$?
   if [ "$result" -ne 0 ]; then
     if [ -f "$WORK/group.baseline" ] &&
        expected_refusal "$result" "$WORK/stage.err" refuse_port '^undefined constant T$' &&

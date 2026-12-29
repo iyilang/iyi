@@ -1,0 +1,10 @@
+Showing last frame. Use --error-trace for full trace.
+
+In late_proc_return.iyi:29:12
+
+ 29 | read = -> : String { x }
+             ^
+Error: expected Proc to return String, not (String | Nil)
+
+x can be nil here: the closure reads it when it runs, and it is assigned again after the closure is made. Make the closure in a def that takes `x`, which nothing assigns again there. A copy (`value = x`) before the closure does too, but not in a `while` or `until`: its turns share one `value`, and every closure would read the last one's. In a `loop do` each turn has its own
+status 1

@@ -3162,7 +3162,7 @@ module Iyi::IyiMod
     # symbol nobody emitted.
     signature.annotations.each { |source| io << indent << source << '\n' }
     io << indent
-    io << "pub " if exported
+    io << "pub " if exported && signature.visibility.empty?
     io << render_signature(signature) << '\n'
     # An `abstract def` ends at its signature. Anything else needs the `end`
     # its absent body would have carried.
@@ -3371,7 +3371,8 @@ module Iyi::IyiMod
     artifact.exports.functions.each do |signature|
       io << '\n'
       write_doc io, signature.doc, "" if docs
-      io << "pub " << render_signature(signature) << '\n'
+      io << "pub " if signature.visibility.empty?
+      io << render_signature(signature) << '\n'
     end
 
     # The macro's line and not its body, as a function is its signature,

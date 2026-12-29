@@ -1,0 +1,10 @@
+# A library of the program's own by its name, its function called through a proc too, and `iyi`'s own code called back.
+@[Unsafe("calls a C library the compiler does not check")]
+@[Link("zork")]
+lib LibZork
+  fun zork_answer : Int32
+  fun zork_call(callback : Int32 -> Int32, n : Int32) : Int32
+end
+
+puts LibZork.zork_answer
+puts LibZork.zork_call(->(n : Int32) { n * 10 }, 4)

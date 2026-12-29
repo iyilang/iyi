@@ -2,6 +2,50 @@ module compiler/semantic/local_table
 
 import compiler/semantic/top_level::{Type}
 
+# What the tables of one def know of its names together: where each was found last, by the string it was asked with, and which
+# names were ever there. The first is a guess, taken only if that very string stands there. Of the second a table has some, so
+# one that was never there is in none of them.
+pub class LocalNames
+  PLACES = 256
+  WORDS  =  16
+
+  @places : Array(Int32) = Array(Int32).new(PLACES, 0)
+  @seen : Array(UInt64) = Array(UInt64).new(WORDS, 0_u64)
+
+  def place(name : String) : Int32
+    @places[slot(name)]
+  end
+
+  def found(name : String, place : Int32) : Nil
+    @places[slot(name)] = place
+    nil
+  end
+
+  def add(name : String) : Nil
+    bit = seen_bit(name)
+    @seen[bit // 64] = @seen[bit // 64] | 1_u64.unsafe_shl((bit & 63).to_u64)
+    nil
+  end
+
+  def seen?(name : String) : Bool
+    bit = seen_bit(name)
+    (@seen[bit // 64] & 1_u64.unsafe_shl((bit & 63).to_u64)) != 0_u64
+  end
+
+  private def slot(name : String) : Int32
+    id = name.object_id
+    ((id.unsafe_shr(4_u64) ^ id.unsafe_shr(12_u64)) & (PLACES - 1).to_u64).to_i32
+  end
+
+  # Names differ at their ends, in the middle and in their size.
+  private def seen_bit(name : String) : Int32
+    size = name.bytesize
+    return 0 if size < 2
+    ends = name.byte_at(0).to_i32 * 5 + name.byte_at(size - 1).to_i32 * 37
+    (ends + name.byte_at(size - 2).to_i32 * 11 + name.byte_at(size // 2).to_i32 * 17 + size * 101) & (WORDS * 64 - 1)
+  end
+end
+
 # The locals of the flow being typed and the type each has there, in the order they were first bound.
 #
 # Every `if`, `while`, block and `defer` keeps the table from before it and types on in a copy, and most of the copies are
@@ -13,21 +57,36 @@ pub class LocalTable
   # the very string of the lexer's pool, and one of another length is told without reading either.
   SCANNED = 128
 
+  # A table with more names than this has a LocalNames.
+  READ = 8
+
   @names : Array(String)
   @types : Array(Type)
   @names_shared : Bool = false
   @types_shared : Bool = false
   # A bit for each name (name_bit), so most names that are not there are told without a look at the list.
   @bits : UInt64 = 0_u64
+  # Another bit for each, of other bytes of it (name_mark): a def with thirty locals has half of @bits set.
+  @marks : UInt64 = 0_u64
   # Each name's place, in a table of more than SCANNED names; it goes with @names.
   @places : Hash(String, Int32)? = nil
+  # What this table and its copies know of their names, which have most of them at one place; nil in a table of a few.
+  @near : LocalNames? = nil
+  # The slots of a block's body typed ahead of its call to learn what it answers (type_block_before_body), which nothing keeps.
+  property? scratch : Bool = false
+  # The names the text has before this place that have no value on the way here: an earlier branch of an `if` set them. They are
+  # this scope's own all the same (MainVisitor#hold_unset). Nobody writes to the list: tables share it.
+  property unset : Array(String)? = nil
+  # The names held for what a loop's last turn left in them alone: no write of them stands before this place in the text, so to a
+  # block or a proc they are not there yet (written). A write takes a name off (wrote). Nobody writes to the list: tables share it.
+  property kept : Array(String)? = nil
 
   def initialize
     @names = [] of String
     @types = [] of Type
   end
 
-  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @places : Hash(String, Int32)?)
+  protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @marks : UInt64, @places : Hash(String, Int32)?, @near : LocalNames?, @unset : Array(String)?, @kept : Array(String)?)
     @names_shared = true
     @types_shared = true
   end
@@ -35,13 +94,90 @@ pub class LocalTable
   def self.name_bit(name : String) : UInt64
     size = name.bytesize
     return 1_u64 if size == 0
-    1_u64 << ((name.byte_at(0).to_i32 + name.byte_at(size - 1).to_i32 * 5 + size * 11) & 63)
+    1_u64.unsafe_shl(((name.byte_at(0).to_i32 + name.byte_at(size - 1).to_i32 * 5 + size * 11) & 63).to_u64)
+  end
+
+  def self.name_mark(name : String) : UInt64
+    size = name.bytesize
+    return 1_u64 if size == 0
+    1_u64.unsafe_shl(((name.byte_at(size // 2).to_i32 * 7 + name.byte_at(size - 1 - size // 4).to_i32 * 3 + name.byte_at(size > 1 ? 1 : 0).to_i32) & 63).to_u64)
   end
 
   def dup : LocalTable
     @names_shared = true
     @types_shared = true
-    LocalTable.new(@names, @types, @bits, @places)
+    LocalTable.new(@names, @types, @bits, @marks, @places, @near, @unset, @kept)
+  end
+
+  # Notes the names *branch* had, or knew of, that this table lacks: the text goes on behind that branch.
+  def note_unset(branch : LocalTable) : Nil
+    if branch.names_id != @names.object_id
+      place = 0
+      while place < branch.size
+        name = branch.name_at(place)
+        add_unset(name) unless place < @names.size && @names[place].object_id == name.object_id
+        place = place + 1
+      end
+    end
+    if names = branch.unset
+      # Both lists grew from the one of the table before the branches, nearly always: what they begin with alike is known.
+      place = 0
+      if known = @unset
+        return nil if known.object_id == names.object_id
+        while place < names.size && place < known.size && names[place].object_id == known[place].object_id
+          place = place + 1
+        end
+      end
+      while place < names.size
+        add_unset(names[place])
+        place = place + 1
+      end
+    end
+    nil
+  end
+
+  def add_unset(name : String) : Nil
+    return if has_key?(name)
+    known = @unset
+    return if known && LocalTable.place_in(known, name) >= 0
+    @unset = known ? known + [name] : [name]
+    nil
+  end
+
+  # A copy for code with locals of its own: what is there by the text.
+  def written : LocalTable
+    copy = dup
+    if names = @kept
+      names.each { |name| copy.delete(name) }
+      copy.kept = nil
+    end
+    copy
+  end
+
+  # Whether *name* is there by the text.
+  def written?(name : String) : Bool
+    return false unless has_key?(name)
+    names = @kept
+    names.nil? || !names.includes?(name)
+  end
+
+  # The text writes *name* here.
+  def wrote(name : String) : Nil
+    if (names = @kept) && names.includes?(name)
+      @kept = names.size == 1 ? nil : names.reject { |held| held == name }
+    end
+    nil
+  end
+
+  # Takes off the names *branch* has written: its text stands before this place.
+  def release(branch : LocalTable) : Nil
+    names = @kept
+    return if names.nil?
+    others = branch.kept
+    return if others && others.object_id == names.object_id
+    left = others ? names.select { |name| others.includes?(name) } : [] of String
+    @kept = left.empty? ? nil : left
+    nil
   end
 
   def size : Int32
@@ -62,17 +198,34 @@ pub class LocalTable
 
   # The place of *name*, -1 when it is not there.
   def place_of(name : String) : Int32
-    return -1 if (@bits & LocalTable.name_bit(name)) == 0_u64
-    if places = @places
-      return places[name]? || -1
-    end
-    names = @names
+    return -1 if (@bits & LocalTable.name_bit(name)) == 0_u64 || (@marks & LocalTable.name_mark(name)) == 0_u64
+    near = @near
+    return LocalTable.place_in(@names, name) if near.nil?
+    guess = near.place(name)
+    return guess if guess < @names.size && @names[guess].object_id == name.object_id # near-is-a-guess
+    return -1 unless near.seen?(name)
+    place = (places = @places) ? places[name]? || -1 : LocalTable.place_in(@names, name)
+    near.found(name, place) if place >= 0
+    place
+  end
+
+  # The place of *name* in *names*, -1 when it is not there.
+  def self.place_in(names : Array(String), name : String) : Int32
+    # The string itself is looked for first: that reads the list alone, where another string's size is in the string.
     count = names.size
+    id = name.object_id
+    place = 0
+    while place < count
+      return place if names[place].object_id == id
+      place = place + 1
+    end
+    # Names the compiler makes differ at their ends (`__temp_41`, `__temp_42`).
     size = name.bytesize
+    last = size == 0 ? 0_u8 : name.byte_at(size - 1)
     place = 0
     while place < count
       held = names[place]
-      return place if held.object_id == name.object_id || (held.bytesize == size && held == name)
+      return place if held.bytesize == size && (size == 0 || held.byte_at(size - 1) == last) && held == name
       place = place + 1
     end
     -1
@@ -104,12 +257,32 @@ pub class LocalTable
       @names << name
       @types << type
       @bits = @bits | LocalTable.name_bit(name)
+      @marks = @marks | LocalTable.name_mark(name)
+      note_name(name) if @near || @names.size > READ
       find_places if @names.size == SCANNED + 1
-    elsif @types[place].object_id != type.object_id
-      own_types # locals-copied-on-write
-      @types[place] = type
+    else
+      set_type_at(place, type)
     end
     type
+  end
+
+  # Tells the tables' LocalNames of the name added last, and of every one when it is made here.
+  private def note_name(name : String) : Nil
+    if near = @near
+      near.add(name)
+    else
+      @near = near = LocalNames.new
+      @names.each { |held| near.add(held) }
+    end
+    nil
+  end
+
+  # Gives the local at *place* another type.
+  def set_type_at(place : Int32, type : Type) : Nil
+    return nil if @types[place].object_id == type.object_id
+    own_types # locals-copied-on-write
+    @types[place] = type
+    nil
   end
 
   def delete(name : String) : Type?
@@ -133,6 +306,7 @@ pub class LocalTable
     names = Array(String).new(@names.size)
     types = Array(Type).new(@names.size)
     @bits = 0_u64
+    @marks = 0_u64
     next_out = 0
     each do |name, type|
       if next_out < places.size && places[next_out] == names.size + next_out
@@ -141,6 +315,7 @@ pub class LocalTable
         names << name
         types << type
         @bits = @bits | LocalTable.name_bit(name)
+        @marks = @marks | LocalTable.name_mark(name)
       end
     end
     @names = names
@@ -156,6 +331,7 @@ pub class LocalTable
     @names_shared = false
     @types_shared = false
     @bits = 0_u64
+    @marks = 0_u64
     @places = nil
   end
 

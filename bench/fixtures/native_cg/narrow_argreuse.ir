@@ -1,0 +1,27 @@
+; iyi-ir 1
+module "narrow_argreuse"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external i32 @printf(ptr, ...)
+declare external i64 @__fixture_argbits(i8)
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+define internal i32 @once(i32 %n, i8 %v) {
+entry:
+  %more = icmp sgt i32 %n, 1
+  br i1 %more, label %then, label %join
+then:
+  %got = call i64 (i8) @__fixture_argbits(zeroext i8 %v)
+  br label %join
+join:
+  %bits = phi i64 [ %got, label %then ], [ 0, label %entry ]
+  %wide = sext i8 %v to i64
+  %sum = add i64 %bits, %wide
+  %r = call i32 (ptr, ...) @printf(ptr @fmt, i64 %sum)
+  ret i32 0
+}
+define i32 @main() {
+entry:
+  %a = call i32 (i32, i8) @once(i32 2, i8 -1)
+  %b = call i32 (i32, i8) @once(i32 1, i8 -1)
+  ret i32 0
+}

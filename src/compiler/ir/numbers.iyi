@@ -1,0 +1,74 @@
+module compiler/ir/numbers
+
+import compiler/ir/values::{Value, Param}
+import compiler/ir/inst::{Block}
+
+# What a pass keeps for the function it is at beside the numbers (ir/opt/analysis.iyi, KeptTables).
+pub abstract class WorkTables
+end
+
+# The numbers given out to the values and blocks of the functions one thread works on, one function after another: a module has
+# one for all of its own, and a thread that works on copies of them has one for its copies. ir/numbering.iyi says what for.
+pub class Numbers
+  getter value_base : Int32 = 1
+  getter block_base : Int32 = 1
+  property tables : WorkTables? = nil
+  # What a table that holds nothing yet has for a row: one for all of them, and nothing is ever added to it.
+  getter no_words : Array(UInt64) = [] of UInt64
+  getter no_numbers : Array(Int32) = [] of Int32
+  getter no_flags : Array(Bool) = [] of Bool
+  @value_next : Int32 = 1
+  @block_next : Int32 = 1
+
+  # Begins a new range with these parameters, and with these blocks and their instructions, in order.
+  def start(params : Array(Param), blocks : Array(Block)) : Nil
+    @value_base = @value_next
+    @block_base = @block_next
+    value = @value_next
+    block = @block_next
+    params.each do |param|
+      param.number = value
+      value = value + 1
+    end
+    blocks.each do |b|
+      b.number = block
+      block = block + 1
+      b.insts.each do |inst|
+        inst.number = value
+        value = value + 1
+      end
+    end
+    @value_next = value
+    @block_next = block
+  end
+
+  # How many values, and how many blocks, the range holds now.
+  def value_count : Int32
+    @value_next - @value_base
+  end
+
+  def block_count : Int32
+    @block_next - @block_base
+  end
+
+  # The place of a value in a table made when the range began at `base`, given now when it has none.
+  def place(value : Value, base : Int32) : Int32
+    number = value.number
+    if number < base
+      number = @value_next
+      value.number = number
+      @value_next = number + 1
+    end
+    number - base
+  end
+
+  def block_place(block : Block, base : Int32) : Int32
+    number = block.number
+    if number < base
+      number = @block_next
+      block.number = number
+      @block_next = number + 1
+    end
+    number - base
+  end
+end

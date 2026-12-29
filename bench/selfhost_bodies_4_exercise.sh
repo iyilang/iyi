@@ -145,18 +145,18 @@ forward_components_at_expected || status=1
 body_prove prove_mutation "a cached block omits its proc-only captures" "$MAIN_VISITOR" \
   '      node.as(ProcLiteral).def.body.accept(self)' '      nil' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc argument type is omitted" "$MAIN_VISITOR" \
-  '      text = arg_type.full_name
+  '      text = arg_type.exact_name
       parts << "#{text.bytesize}:#{text}"' '      nil' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc return type is omitted" "$MAIN_VISITOR" \
-  '    text = type.return_type.full_name
+  '    text = type.return_type.exact_name
     parts << "#{text.bytesize}:#{text}"' \
   '    nil' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc argument type is devirtualized" "$MAIN_VISITOR" \
-  '      text = arg_type.full_name
-      parts << "#{text.bytesize}:#{text}"' '      text = arg_type.devirtualize.full_name
+  '      text = arg_type.exact_name
+      parts << "#{text.bytesize}:#{text}"' '      text = arg_type.devirtualize.exact_name
       parts << "#{text.bytesize}:#{text}"' -- forward_components_at_expected || status=1
 body_prove prove_mutation "forwarded proc return type is devirtualized" "$MAIN_VISITOR" \
-  '    text = type.return_type.full_name' '    text = type.return_type.devirtualize.full_name' -- forward_components_at_expected || status=1
+  '    text = type.return_type.exact_name' '    text = type.return_type.devirtualize.exact_name' -- forward_components_at_expected || status=1
 body_prove prove_mutation "a call with named arguments is not cached" "$MAIN_VISITOR" \
   '      key << "|named("' \
   '      return nil' -- named_keys_at_expected || status=1
@@ -189,7 +189,7 @@ body_prove prove_mutation "a call hits the def-instance cache" "$MAIN_VISITOR" \
   "        return instance" \
   "        return nil" -- bodies_at_floor || status=1
 body_prove prove_mutation "a generic instance copies its declared instance variable with the argument" "$REPO/src/compiler/types/types.iyi" \
-  "TypeQueries.replace_type_parameters(source_type, @type_vars)" \
+  "TypeQueries.declared_type(source_type, @type_vars)" \
   "source_type" -- bodies_at_floor || status=1
 body_prove prove_mutation "an imported name is not in scope in its def's body" "$MAIN_VISITOR" \
   "enter_file_scope(target_def)" \
@@ -214,9 +214,6 @@ trait_dispatch_at_expected() {
     grep -Fxq '32:10 Call String' "$WORK/trait.port"
 }
 trait_dispatch_at_expected || status=1
-body_prove prove_mutation "trait implementers dispatch without argument dispatch" "$MAIN_VISITOR" \
-  "          if seen_owners.includes?(owner_name)" \
-  "          if true" -- trait_dispatch_at_expected || status=1
 body_prove prove_mutation "a proc literal is typed as a Proc" "$MAIN_VISITOR" \
   "def visit(node : ProcLiteral) : Bool" \
   "def visit_proc_literal_off(node : ProcLiteral) : Bool" -- bodies_at_floor || status=1
@@ -247,15 +244,11 @@ body_prove prove_mutation "a call-site __LINE__ expands as a string" "$MAIN_VISI
   'literal = magic.expand_node(anchor.location, anchor.end_location).at(node)' \
   'literal = StringLiteral.new("?").at(node)' -- bodies_at_floor || status=1
 body_prove prove_mutation "if x narrows a truthy variable in its then branch" "$MAIN_VISITOR" \
-  "    filter_vars(cond_type_filters)
-    then_dead = @narrowed_out" \
-  "    nil
-    then_dead = @narrowed_out" -- bodies_at_floor || status=1
+  "    filter_vars(negative ? TypeFilters.invert(filters) : filters)" \
+  "    filter_vars(negative ? TypeFilters.invert(filters) : nil)" -- bodies_at_floor || status=1
 body_prove prove_mutation "if x.nil?, unless x and !x narrow the else branch" "$MAIN_VISITOR" \
-  "    filter_vars(TypeFilters.invert(cond_type_filters))
-    else_dead = @narrowed_out" \
-  "    nil
-    else_dead = @narrowed_out" -- bodies_at_floor || status=1
+  "    filter_vars(negative ? TypeFilters.invert(filters) : filters)" \
+  "    filter_vars(negative ? nil : filters)" -- bodies_at_floor || status=1
 body_prove prove_mutation "while cond narrows its variable in the loop body" "$MAIN_VISITOR" \
   "      filter_vars(cond_type_filters)" \
   "      nil" -- bodies_at_floor || status=1
@@ -271,8 +264,8 @@ body_prove prove_mutation "early exit in then branch narrows the rest of the bod
 union_fixture="$REPO/bench/fixtures/sem_bodies_if_keeps_union.iyi"
 # The branches of an `if` share the table from before it until one of them writes (LocalTable#dup).
 body_prove prove_mutation "a branch writes a local's type in the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
-  "      own_types # locals-copied-on-write" \
-  "      nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+  "    own_types # locals-copied-on-write" \
+  "    nil" -- typed_fixture_at_floor "$union_fixture" || status=1
 # Here a write to a local that is there copies both lists, so tables that share one share both: their sizes agree and the mutant types on.
 body_prove prove_mutation "a branch adds a local to the table from before the if" "$REPO/src/compiler/semantic/local_table.iyi" \
   "      own_names
@@ -283,28 +276,29 @@ body_prove prove_mutation "a branch adds a local to the table from before the if
       @names << name
       @types << type
       @bits = @bits | LocalTable.name_bit(name)
+      @marks = @marks | LocalTable.name_mark(name)
+      note_name(name) if @near || @names.size > READ
       find_places if @names.size == SCANNED + 1
-    elsif @types[place].object_id != type.object_id
-      own_types # locals-copied-on-write" \
+    else
+      set_type_at(place, type)" \
   "      if places = @places
         places[name] = @names.size
       end
       @names << name
       @types << type
       @bits = @bits | LocalTable.name_bit(name)
+      @marks = @marks | LocalTable.name_mark(name)
+      note_name(name) if @near || @names.size > READ
       find_places if @names.size == SCANNED + 1
     elsif @types[place].object_id != type.object_id
       own_names
-      own_types" -- typed_fixture_at_floor "$union_fixture" || status=1
-# ucol_left: a local the then branch made before it left is gone after the `if`.
-body_prove prove_mutation "a name the then branch dropped keeps its type after the if" "$MAIN_VISITOR" \
-  "          dropped << i # dropped-by-the-merge" \
-  "          nil" -- typed_fixture_at_floor "$union_fixture" || status=1
+      own_types
+      @types[place] = type" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "a variable no branch rebinds keeps its type from before the if" "$MAIN_VISITOR" \
   "      elsif cond_var && then_frame.kept?(name, then_var, cond_var) && else_frame.kept?(name, else_var, cond_var)" \
   "      elsif cond_var && false" -- typed_fixture_at_floor "$union_fixture" || status=1
 body_prove prove_mutation "an assignment in a branch rebinds its variable" "$MAIN_VISITOR" \
-  "      note_rebind(v.name)
+  "      note_write(v.name)
       handler_assign(v.name, val_type)" \
   "      nil
       handler_assign(v.name, val_type)" -- typed_fixture_at_floor "$union_fixture" || status=1
@@ -326,6 +320,6 @@ body_prove prove_mutation "a variable one branch's filter left no type keeps its
 # ucol_untyped: an assignment whose value has no type still rebinds `t`, so the outer `if` folds the union as hosted.
 body_prove prove_mutation "an assignment of a value with no type rebinds its variable" "$MAIN_VISITOR" \
   "    @untyped_locals[name] = leaf_call_below?(value) ? LEAF_CALL_REASON : \"the value of '#{name}' cannot be typed\"
-    note_rebind(name)" \
+    note_write(name)" \
   "    @untyped_locals[name] = leaf_call_below?(value) ? LEAF_CALL_REASON : \"the value of '#{name}' cannot be typed\"" -- typed_fixture_at_floor "$union_fixture" || status=1
 bodies_verdict

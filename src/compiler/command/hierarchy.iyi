@@ -13,6 +13,7 @@ import compiler/platform/target::{Target}
 import compiler/semantic/top_level::{ClassType, GenericClassType, MetaTypeVar, NonGenericClassType, Type, TypeParameterType, UnionType}
 import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, NamedTupleInstanceType, PointerInstanceType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType}
 import compiler/semantic/type_nodes::{type_node_system}
+import std/colorize::{Colorize}
 import std/json::{JSON}
 import std/regex::{Regex}
 
@@ -25,17 +26,24 @@ pub class HierarchyTool
   @filtered : Bool = false
   # Whether each level of the tree has another branch below it.
   @open : Array(Bool) = [] of Bool
+  # The escapes of the tree, of a size or a variable, and of neither; empty where no colour is.
+  @bold : String
+  @light : String
+  @plain : String
 
-  def initialize(@typed : TypedProgram, @typer : LowerTyper)
+  def initialize(@typed : TypedProgram, @typer : LowerTyper, color : Bool)
+    @bold = color ? "\e[37;1m" : ""
+    @light = color ? "\e[22;37m" : ""
+    @plain = color ? "\e[39;22m" : ""
   end
 
-  def self.run(typed : TypedProgram, expression : String?, json : Bool) : Int32
+  def self.run(typed : TypedProgram, expression : String?, json : Bool, color : Bool) : Int32
     made = Module.for_target("hierarchy", Target.new(Analysis.host_target))
     if made.is_a?(LayoutError)
       STDERR.puts "Error: #{made.to_s}"
       return 1
     end
-    tool = HierarchyTool.new(typed, LowerTyper.new(made.types, made.layout, iyi_object_layout?(typed.prog)))
+    tool = HierarchyTool.new(typed, LowerTyper.new(made.types, made.layout, iyi_object_layout?(typed.prog)), color && !json && Colorize.enabled?)
     if written = expression
       # A pattern the engine does not take panics with the reason.
       if refusal = ModErrors.caught { tool.keep(Regex.compile(written)) }
@@ -99,13 +107,13 @@ pub class HierarchyTool
   def print_type(type : Type) : Nil
     return unless type.is_a?(ClassType)
     size = type_size(type)
-    STDOUT.puts "#{indent}#{@open.empty? ? "" : "+"}- #{kind(type)} #{named(type)}#{size ? " (#{size} bytes)" : ""}"
+    STDOUT.puts "#{@bold}#{indent}#{@open.empty? ? "" : "+"}- #{kind(type)} #{named(type)}#{size ? "#{@light} (#{size} bytes)" : ""}#{@plain}"
     subs = shown(type)
     print_variables(type, !subs.empty?)
     @open << true
     subs.each_with_index do |sub, index|
       @open[@open.size - 1] = false if index == subs.size - 1
-      STDOUT.puts "#{indent}|"
+      STDOUT.puts "#{@bold}#{indent}|#{@plain}"
       print_type(sub)
     end
     @open.pop
@@ -138,7 +146,7 @@ pub class HierarchyTool
     end
     bar = !@open.empty? && @open[@open.size - 1] ? "|" : " "
     variables.each do |variable|
-      line = "#{indent}#{bar}#{has_subclasses ? "  .   " : "      "}#{variable.name}#{" " * (name_width - variable.name.size)} : "
+      line = "#{@bold}#{indent}#{bar}#{has_subclasses ? "  .   " : "      "}#{@light}#{variable.name}#{" " * (name_width - variable.name.size)} : "
       if held = variable.var_type
         size = variable_size(held, type)
         if size
@@ -149,7 +157,7 @@ pub class HierarchyTool
       else
         line += "MISSING"
       end
-      STDOUT.puts line
+      STDOUT.puts line + @plain
     end
   end
 

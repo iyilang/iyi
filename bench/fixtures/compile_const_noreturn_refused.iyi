@@ -1,0 +1,6 @@
+# A constant that is read and whose value never comes.
+module compile_const_noreturn_refused
+
+LIMIT = raise "none"
+
+puts LIMIT

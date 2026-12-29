@@ -1,0 +1,10 @@
+# `@a = @a` does nothing in a proc of a method either.
+class Kept
+  @a = 1
+
+  def again : Int32
+    -> { @a = @a }.call
+  end
+end
+
+puts Kept.new.again

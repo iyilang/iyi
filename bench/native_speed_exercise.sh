@@ -2,7 +2,7 @@
 # native_speed: how fast programs built by the native back end run, against the hosted LLVM compiler's builds of the
 # same programs, in the matched mode.
 #
-#   default   a build with no -O flag on both sides: LLVM -O0 against the native back end with no optimizer pass
+#   default   a build with no -O flag on both sides: LLVM -O0 against the native default optimizer tier
 #   release   --release on both sides: LLVM -O3 against the release tier
 #
 # Each bench/fixtures/native_speed/workloads/*.iyi program is built four ways and timed in interleaved rounds under
@@ -556,10 +556,10 @@ prove_mutation "a row without a ceiling is reported, not failed" "$HELPER" \
   '                failure = verdict not in ("PASS", "NO CEILING")' \
   '                failure = verdict != "PASS"' -- check_missing_row || fail "missing-row mutation was not proven"
 prove_mutation "the writer adds instruction rows only" "$HELPER" \
-  '        if key not in ceilings and item["metric"] != "instructions":' \
+  '        if key not in ceilings and item["metric"] != "instructions" and not args.allow_time_rows:' \
   '        if False:' -- check_instruction_writer || fail "instruction-only mutation was not proven"
 prove_mutation "a new row needs counts that repeat" "$HELPER" \
-  '        elif key not in ceilings and not repeats(row):' \
+  '        elif key not in ceilings and item["metric"] == "instructions" and not repeats(row):' \
   '        elif False:' -- check_instruction_writer || fail "repeat mutation was not proven"
 prove_mutation "instruction ratchet checks the first five runs" "$HELPER" \
   '                noisy = noisy or instruction_five_run_noisy(row)' \

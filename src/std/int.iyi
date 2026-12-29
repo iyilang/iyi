@@ -236,7 +236,8 @@ module std/int
         # announced itself.
 
         {% unless prelude_comparables.includes?(from[0]) && prelude_comparables.includes?(other[0]) %}
-          {% for op in %w(== != < <= > >=) %}
+          # A number's `==` with its own kind is the prelude's too, for all ten.
+          {% for op in (from[0] == other[0] ? %w(!= < <= > >=) : %w(== != < <= > >=)) %}
             # Compares the value `{{ op.id }}` *other*, a `{{ other[0].id }}`,
             # as numbers, exactly, whatever the two widths and signs.
             #
@@ -728,11 +729,6 @@ module std/int
           def to_s(base : Int32) : String
             to_i64.to_s(base)
           end
-
-          # A hash code for the value: equal values hash alike.
-          def hash : Int32
-            {% if bits < 32 || signed %} to_i32 {% else %} unsafe_shr(1).to_i32 ^ (self & 1).to_i32 {% end %}
-          end
         {% else %}
           # Digits backward, the negative magnitude divided rather than
           # negated so the smallest value prints (its negation is not one of
@@ -786,13 +782,6 @@ module std/int
                 rev = rev - 1
               end
             end
-          end
-
-          # A hash code for the value: equal values hash alike.
-          def hash : Int32
-            mix = (self ^ unsafe_shr(64)) & 18446744073709551615_{{ suffix.id }}
-            mix = mix ^ mix.unsafe_shr(32)
-            (mix & 2147483647).to_i32
           end
         {% end %}
       {% end %}

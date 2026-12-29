@@ -1,0 +1,31 @@
+# A function with a loop is lowered before the class that declares the preemption word: what its checks name is not in the
+# module yet, and takes its place there when the module ends. Built with the prelude beside this file.
+def spin(n : Int32) : Int32
+  s = 0
+  i = 0
+  while i < n
+    i = i &+ 1
+    s = s &+ i
+  end
+  s
+end
+
+first = spin(5)
+
+class IyiWorkers
+  @[ThreadLocal]
+  @@preempt : UInt64 = 0_u64
+  @@preempt_slot : UInt64 = 0x28_u64
+  @@started : Int32 = 0
+
+  def self.start : Nil
+    @@started = 27
+  end
+
+  def self.started : Int32
+    @@started
+  end
+end
+
+IyiWorkers.start
+finish(first &+ IyiWorkers.started)

@@ -1,0 +1,10 @@
+# The value would not fit where the closure is made either.
+def run(list : Array(String)) : Nil
+  counts = {1 => 1}
+  while x = list.pop?
+    read = -> { counts.fetch(x, 0) }
+    puts read.call
+  end
+end
+
+run(["a", "b"])

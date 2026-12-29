@@ -1,0 +1,6 @@
+alias Json = Int32 | Array(Json)
+
+def store(x : Json)
+end
+
+store("a")

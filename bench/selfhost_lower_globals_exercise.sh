@@ -89,7 +89,7 @@ hosted_module() {
     output="$out.o"
   fi
   case "$name" in
-    lowglob_cvar_lazy*)
+    lowglob_cvar_lazy* | cvar_tls_start)
       built_in=$("$IYI" env | awk -F= '/^IYI_PATH=/ { print substr($0, index($0, "=") + 1); exit }')
       if [ "$HOST_OS" = windows ]; then path_sep=';'; else path_sep=':'; fi
       IYI_PATH="$REPO_NATIVE/bench/fixtures/lowglob_abi${path_sep}${built_in}" "$IYI" build ${target[@]+"${target[@]}"} --prelude iyi/prelude --emit llvm-ir --no-debug -o "$(native_path "$output")" "$(native_path "$fixture")" > "$log" 2>&1
@@ -114,6 +114,19 @@ hosted_once_check() {
     return 2
   fi
   [ "$result" -eq 1 ]
+}
+
+# A thread-local class variable's first value, where the port parts from hosted on purpose: the comparison of the two
+# modules, function by function, is the one bench/fixtures/lowglob_own/cvar_tls_start.txt holds. Its module-level lines
+# hold whole modules and are left out: the flag they differ by stands in the differing call of @__iyi_main.
+tls_start_check() {
+  "$1" lower "$REPO_NATIVE/bench/fixtures/lowglob_own/cvar_tls_start.iyi" "$WORK_NATIVE/cvar_tls_start.oracle.ll" > "$WORK/tls_start.out" 2> "$WORK/tls_start.err" || {
+    echo 'INVALID: cvar_tls_start did not lower'
+    cat "$WORK/tls_start.err"
+    return 2
+  }
+  tr -d '\r' < "$WORK/tls_start.out" | awk '/^  module-level/ { skip = 1; next } /^  @/ { skip = 0 } !skip && !/^SUMMARY/' > "$WORK/tls_start.txt"
+  tr -d '\r' < "$REPO/bench/fixtures/lowglob_own/cvar_tls_start.txt" | diff - "$WORK/tls_start.txt"
 }
 
 echo
@@ -169,6 +182,14 @@ for fixture in "$REPO"/bench/fixtures/lowglob_*.iyi; do
     diverged=$((diverged + 1))
   fi
 done
+if hosted_module cvar_tls_start "$REPO/bench/fixtures/lowglob_own/cvar_tls_start.iyi" "$WORK/cvar_tls_start" "$WORK/cvar_tls_start.log" &&
+   awk "$CALL_TYPES" "$WORK/cvar_tls_start.ll" > "$WORK/cvar_tls_start.oracle.ll" && tls_start_check "$WORK/port$EXE"; then
+  echo "  cvar_tls_start: the port parts from the hosted module where it is meant to, and nowhere else"
+else
+  echo "  FAIL: cvar_tls_start: not the difference bench/fixtures/lowglob_own/cvar_tls_start.txt holds"
+  cat "$WORK/cvar_tls_start.log"
+  diverged=$((diverged + 1))
+fi
 lazy_host="$WORK/lowglob_cvar_lazy$EXE"
 if [ "$HOST_ID" != darwin-arm64 ]; then
   if ! hosted_module lowglob_cvar_lazy "$REPO/bench/fixtures/lowglob_cvar_lazy.iyi" "$WORK/lazy-runtime" "$WORK/lazy-runtime.log" native; then
@@ -251,7 +272,7 @@ fi
 echo "== 3b. Real prelude Atomic class variable"
 atomic_fixture="$REPO_NATIVE/bench/fixtures/aggregate_cvar_atomic.iyi"
 if "$IYI" build -o "$WORK_NATIVE/atomic-hosted$EXE" "$atomic_fixture" > "$WORK/atomic-hosted.log" 2>&1 &&
-   "$WORK/compile_native$EXE" "$atomic_fixture" -o "$WORK_NATIVE/atomic.ir" --pipeline typed --prelude --emit ir > "$WORK/atomic-native.log" 2>&1 &&
+   "$WORK/compile_native$EXE" "$atomic_fixture" -o "$WORK_NATIVE/atomic.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/atomic-native.log" 2>&1 &&
    { [ "$HOST_ID" != darwin-arm64 ] ||
      { codesign -v --strict "$WORK/compile_native$EXE" > "$WORK/atomic-signature.log" 2>&1 &&
        "$WORK/compile_native$EXE" "$atomic_fixture" -o "$WORK_NATIVE/atomic-native" --pipeline typed --prelude >> "$WORK/atomic-native.log" 2>&1 &&
@@ -394,8 +415,8 @@ prove_mutation "a comparison of two integer constants is an instruction, not hos
   $'    b = right.aux_int\n    return nil if bits > 0\n    if bits < 64\n      padding = 64 - bits' -- lowglob_check || status=1
 # A number literal without a suffix takes the declared type it fits (`@@b : UInt8 = 200`, hosted check_automatic_cast).
 prove_mutation "a declared class variable's unsuffixed literal keeps Int32" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        elsif autocast.is_a?(Type)\n          val_type = set_type(val, autocast)' \
-  $'        elsif autocast.is_a?(Type) && false\n          val_type = set_type(val, autocast)' \
+  $'        if cast = autocast_number_literal(val, decl_type)\n          val_type = set_type(val, cast)' \
+  $'        if false && (cast = autocast_number_literal(val, decl_type))\n          val_type = set_type(val, cast)' \
   -- lowglob_check lowglob_cvar_unsigned_compare "^class variable '@@b' of [A-Za-z]+ must be UInt8, not Int32$" src/compiler/semantic/main_visitor.iyi || status=1
 # A class method with no declared return type is guessed from its body in hosted (C's `@@z = Cnt.five`): the class
 # variable is declared, not refused as one no guess reads.
@@ -435,8 +456,8 @@ prove_mutation "an integer literal retyped to Float64 lowers as an integer const
   -- lowglob_check lowglob_cvar_widened_literal '^a ConstInt needs an integer type, not double$' src/compiler/ir/builder.iyi || status=1
 # An assignment after the declaration casts a literal too (hosted type_assign): `@@u = 201` to UInt8, `@kv = 3` to Float64.
 prove_mutation "an assignment's literal keeps Int32 against a declared variable" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "    return set_type(value, autocast) if autocast.is_a?(Type)" \
-  "    return set_type(value, autocast) if autocast.is_a?(Type) && false" \
+  "    if cast = autocast_number_literal(value, declared)" \
+  "    if false && (cast = autocast_number_literal(value, declared))" \
   -- lowglob_check lowglob_cvar_widened_literal "^(class variable '@@u' of [A-Za-z]+ must be UInt8, not Int32|instance variable '@kv' of K must be Float64, not Int32)$" src/compiler/semantic/main_visitor.iyi || status=1
 # A subclass reads and writes its own copy of an inherited class variable (lowglob_cvar_subclass_copy, and the lazy copy
 # in lowglob_cvar_lazy_inherited).
@@ -453,6 +474,17 @@ prove_mutation "a subclass's copy of a thread-local class variable is a plain gl
 # declaration) and Sub's copy (lowglob_cvar_lazy_tls). A plain flag tells a second thread its slot is initialised.
 prove_mutation "a thread-local class variable's initialised flag is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \
   "  f.tls = cvar_tls_model(low) if cvar.thread_local" "  f.tls = TlsModel::None" -- lowglob_check || status=1
+# Declared before every read, each thread still computes it: hosted's one call at the declaration runs on one thread.
+tls_start_mutant() {
+  if ! "$IYI" build -o "$WORK_NATIVE/port_m$EXE" "$REPO_NATIVE/bench/selfhost_lower_globals_exercise.iyi" > "$WORK/port_m.build.log" 2>&1; then
+    echo "INVALID PROOF: global-lowering driver did not compile"
+    cat "$WORK/port_m.build.log"
+    return 2
+  fi
+  tls_start_check "$WORK/port_m$EXE"
+}
+prove_mutation "a thread-local class variable declared before its reads starts on the program's first thread alone" "$REPO/src/compiler/lower/class_var.iyi" \
+  "  if st.read || each_thread_initializes?(low, cvar)" "  if st.read" -- tls_start_mutant || status=1
 # A guessed class variable assigned only in a def is nilable (Late's `@@x`), so it needs no initializer.
 prove_mutation "a class variable guessed only in a def is not nilable" "$REPO/src/compiler/semantic/instance_vars.iyi" \
   "      var.var_type = program.type_merge(var.type, program.nil_type) unless og.class_outside.includes?(name)" \
@@ -468,14 +500,15 @@ prove_mutation "an aggregate initializer stores the old global instead of its re
   '      global.initializer = low.builder.const_zero(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)'$'\n''      assign(low, global, cvar.type, value_type, val)' \
   '      global.initializer = low.builder.const_zero(ir)'$'\n''      value_type = low.analysed.type_of?(node).as(Type)'$'\n''      assign(low, global, cvar.type, value_type, global)' -- lowglob_check || status=1
 prove_mutation "a class variable initializer loses its declaring scope" "$REPO/src/compiler/lower/class_var.iyi" \
-  '  context = LowerContext.new(fn, fun_type, owner, Hash(String, LowerVar).new)' \
-  '  context = LowerContext.new(fn, fun_type, nil, Hash(String, LowerVar).new)' -- lowglob_check || status=1
+  '  context = LowerContext.new(fn, fun_type, owner, LowerVars.new)' \
+  '  context = LowerContext.new(fn, fun_type, nil, LowerVars.new)' -- lowglob_check \
+  lowglob_cvar_lazy_aggregate '^BUG: the analysed program has no class variable @@ran in main ' src/compiler/lower/class_var.iyi || status=1
 prove_mutation "an aggregate class variable is loaded instead of read by address" "$REPO/src/compiler/lower/class_var.iyi" \
   "  low.last = to_lhs(low, class_var_pointer(low, cvar), cvar.type)" \
   "  low.last = load_aligned(low, cvar_ir_type(low, cvar), class_var_pointer(low, cvar))" -- lowglob_check || status=1
 prove_mutation "a by-value constant is loaded instead of read by address" "$REPO/src/compiler/lower/const.iyi" \
-  "      low.last = to_lhs(low, g.as(Global), low.analysed.type_of?(c.value).as(Type))" \
-  "      low.last = load_aligned(low, ir, g.as(Global))" -- lowglob_check \
+  "    low.last = to_lhs(low, address, low.analysed.type_of?(c.value).as(Type))" \
+  "    low.last = load_aligned(low, ir, address)" -- lowglob_check \
   lowglob_const_large_struct '^lower: visit\(an indirectly passed Large argument held as a value' || status=1
 prove_mutation "a constant passed indirectly is refused" "$REPO/src/compiler/lower/const.iyi" \
   "  if !passed_by_value?(t)
@@ -520,7 +553,7 @@ prove_mutation "the initialiser is not called at the assignment" "$REPO/src/comp
 prove_mutation "a constant with a constant value is stored at run time, not folded" "$REPO/src/compiler/lower/const.iyi" \
   "  if val.is_a?(Inst) && (val.as(Inst).op == Op::ConstInt || val.as(Inst).op == Op::ConstFloat)" "  if false" -- lowglob_check || status=1
 prove_mutation "a read of an initialised constant is not a load" "$REPO/src/compiler/lower/const.iyi" \
-  "  low.last = load_aligned(low, ir, g.as(Global))" "  low.last = llvm_nil(low)" -- lowglob_check || status=1
+  "    low.last = load_aligned(low, ir, address)" "    low.last = llvm_nil(low)" -- lowglob_check || status=1
 prove_mutation "the constant initialiser has the C convention, not iyi" "$REPO/src/compiler/lower/const.iyi" \
   "  fn.call_convention = CallConv::Iyi" "  fn.call_convention = CallConv::C" -- lowglob_check || status=1
 prove_mutation "a class variable read is not a load of its global" "$REPO/src/compiler/lower/class_var.iyi" \
@@ -547,12 +580,12 @@ prove_mutation "a union global's value area is a GEP instruction, not a constant
 # lowglob_const_unreached prints "RF" and exits 152, lowglob_const_unreached_proc prints "L" and exits 76. Each mutant
 # initialises a constant that no code that runs reads.
 prove_mutation "a used constant nothing that runs reads is initialised at its declaration" "$REPO/src/compiler/lower/const.iyi" \
-  "  if c.used? && low.analysed.program.const_reached?(c)" "  if c.used?" -- lowglob_check || status=1
+  "  if !nil_const?(c) && c.used? && low.analysed.program.const_reached?(c)" "  if !nil_const?(c) && c.used?" -- lowglob_check || status=1
 prove_mutation "a definition probe's call counts as code that runs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   "    return if @reach_probing && @reach_owner == 0_u64
     @program.note_reach_call(@reach_owner, call)" "    @program.note_reach_call(@reach_owner, call)" -- lowglob_check || status=1
 prove_mutation "a proc literal's body counts as code that runs" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  "    inner.reach_owner = @reach_owner" "    inner.reach_owner = 0_u64" -- lowglob_check || status=1
+  $'    inner.reach_owner = @reach_owner\n    # Unlike a fun body' $'    inner.reach_owner = 0_u64\n    # Unlike a fun body' -- lowglob_check || status=1
 # A string constant a read typed gets its global at the program's start (hosted initialize_simple_constants walks
 # const_initializers); one nothing reads is never typed and gets none (hosted type_assign(Path) only binds it).
 cat > "$WORK/startup-only.iyi" <<'IYI'
@@ -665,7 +698,7 @@ else
 fi
 prove_mutation "pointerof of a class variable is refused" "$REPO/src/compiler/lower/lower.iyi" \
   "    if exp.is_a?(ClassVar)" \
-  "    if false" -- lowglob_check lowglob_cvar_pointer '^lower: visit\(pointerof of a ClassVar \(hosted codegen\.cr: visit\(PointerOf\), only a local variable is ported\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
+  "    if false" -- lowglob_check lowglob_cvar_pointer '^lower: visit\(pointerof of a ClassVar \(hosted codegen\.cr: visit\(PointerOf\)\)\) \(hosted codegen\.cr\) is not ported yet$' || status=1
 prove_mutation "a float class-variable literal is not stored" "$REPO/src/compiler/lower/const.iyi" \
   "    return float_constant(low, low.typer.llvm_type(typ), text)" \
   "    return nil" -- lowglob_check lowglob_cvar_float '^lower: class variable @@f has a literal initialiser that is not an integer, Bool or Char \(hosted class_var\.cr: initialize_class_var\)$' || status=1
@@ -673,8 +706,8 @@ prove_mutation "a class variable initializer stores null instead of its value" "
   $'      global.initializer = low.builder.const_null(ir)\n      value_type = low.analysed.type_of?(node).as(Type)\n      assign(low, global, cvar.type, value_type, val)' \
   $'      global.initializer = low.builder.const_null(ir)\n      value_type = low.analysed.type_of?(node).as(Type)\n      assign(low, global, cvar.type, value_type, low.builder.const_null(ir))' -- lowglob_check || status=1
 prove_mutation "the initialiser function is not passed to once" "$REPO/src/compiler/lower/const.iyi" \
-  '  low.builder.call_aux(CallAux.new(ft, CallConv::C), once_fn, [flag.as(Value), fn.as(Value)] of Value, "")' \
-  '  low.builder.call_aux(CallAux.new(ft, CallConv::C), once_fn, [flag.as(Value), flag.as(Value)] of Value, "")' -- lowglob_check || status=1
+  '  given = [flag.as(Value), fn.as(Value)] of Value' \
+  '  given = [flag.as(Value), flag.as(Value)] of Value' -- lowglob_check || status=1
 else
   echo "    FAIL: the unmutated code does not pass the check; mutations were not run"
   status=1

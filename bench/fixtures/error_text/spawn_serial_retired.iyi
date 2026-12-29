@@ -1,0 +1,8 @@
+# With parentheses there is no edit, and the group comes from a def.
+def start(tasks : IyiGroup) : Nil
+  tasks.spawn_serial() { puts 1 }
+end
+
+group do |g|
+  start(g)
+end

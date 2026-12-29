@@ -1,0 +1,80 @@
+# What iyi 0.22.0 took on a command line and 0.23.0 does not: that release was the compiler built on Crystal and LLVM, and this
+# one has neither. Each is refused by name, with what does its work now, or with the release that still has it.
+
+module compiler/command/removed
+
+import compiler/platform/target::{Target}
+
+pub class Removed
+  LAST = "iyi 0.22.0 is the last release that has it"
+
+  # Why there is no command *name*, or nil when none was removed under it.
+  def self.command(name : String) : String?
+    case name
+    when "bind", "tool bind"
+      "`iyi #{name}` was removed in 0.23.0, with the building of Crystal's sources: #{LAST}"
+    when "migrate"
+      "`iyi migrate` was removed in 0.23.0, with Crystal's library, which the modules it wrote were built with: #{LAST}"
+    when "daemon"
+      "`iyi daemon` was removed in 0.23.0: `iyi build` compiles without one"
+    else
+      nil
+    end
+  end
+
+  # Why the switch *word* begins with is not taken, or nil when none was removed under that name.
+  def self.option(word : String) : String?
+    name = word.split('=', 2)[0]
+    case name
+    when "--crystal", "--prelude prelude"
+      "#{name} was removed in 0.23.0: a program is built with iyi's own library. #{LAST}"
+    when "--iyi-keep", "--emit-bind"
+      "#{name} was removed in 0.23.0, with `iyi bind`: #{LAST}"
+    when "--ll", "--x86-asm-syntax"
+      "#{name} was removed in 0.23.0, with LLVM: #{instructions}"
+    when "--mcmodel"
+      "--mcmodel was removed in 0.23.0: code is written for the small model. #{LAST}"
+    else
+      nil
+    end
+  end
+
+  # Why `--emit KIND` is not taken, or nil when it was not removed.
+  def self.emit(kind : String) : String?
+    case kind.gsub('_', '-')
+    when "asm", "llvm-ir", "llvm-bc"
+      "--emit #{kind} was removed in 0.23.0, with LLVM: #{instructions}"
+    else
+      nil
+    end
+  end
+
+  private def self.instructions : String
+    "`--emit obj` writes the object, and `objdump -d` prints its instructions"
+  end
+
+  # Why a program is not built with -D*flag* for *target*, or nil when it is.
+  def self.define(flag : String, target : Target) : String?
+    case flag
+    when "gc_none", "gc_boehm", "heap_partitions"
+      "-D#{flag} was removed in 0.23.0: a program's heap is iyi's own collector. #{LAST}"
+    when "no_number_autocast", "preview_overload_order"
+      "-D#{flag} was removed in 0.23.0: a program is typed by one set of rules. #{LAST}"
+    when "preempt_check_accessor"
+      target.windows? ? "-D#{flag} was removed on Windows in 0.23.0: #{LAST}" : nil
+    else
+      nil
+    end
+  end
+
+  # Why *source* is not built: a source in Crystal, or none this compiler knows.
+  def self.source(source : String) : String
+    "#{source} is no .iyi file, and iyi builds no other since 0.23.0. iyi 0.22.0 is the last release that builds Crystal's sources"
+  end
+
+  # Whether 0.22.0 built for *target*, which this compiler does not.
+  def self.target?(target : Target) : Bool
+    return target.architecture == "aarch64" if target.android?
+    target.architecture == "x86_64" && (target.darwin? || (target.windows? && !target.msvc?))
+  end
+end

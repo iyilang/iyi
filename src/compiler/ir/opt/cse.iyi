@@ -12,7 +12,8 @@ import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/numbering::{Numbering, ValueSet, ValueMap, ValueInts}
-import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse}
+import compiler/ir/rows::{int_row}
+import compiler/ir/opt/analysis::{Cfg, DefUse, KeptTables, BlockIds}
 import compiler/ir/opt/edit::{Editor}
 import compiler/ir/opt/effects::{opaque?, pure?, reads_memory?, writes_memory?, has_side_effects?}
 import compiler/ir/opt/fold::{canonical, int_value}
@@ -113,7 +114,7 @@ def returned_source?(inst : Inst) : Bool
 end
 
 # The byte offset that a getelementptr with constant indices adds to its base, through the data layout.
-def gep_delta(layout : DataLayout, gep : Inst) : Int64?
+pub def gep_delta(layout : DataLayout, gep : Inst) : Int64?
   delta = 0_i64
   current = gep.aux.as(GepAux).source_type
   k = 1
@@ -318,7 +319,7 @@ class FlagFlow
 
   def initialize(@fn : Function, @roots : FlagRoots, @du : DefUse?)
     Numbering.enter(@fn)
-    @derived = ValueSet.new
+    @derived = ValueSet.new(@fn)
     @escaped = false
   end
 
@@ -515,26 +516,36 @@ end
 
 class Cse
   def initialize(@mod : Module, @fn : Function, @contained : Bool)
-    @cfg = Cfg.new(@fn)
-    @dom = DomTree.new(@cfg)
-    @du = DefUse.new(@fn)
-    @editor = Editor.new(@fn, @du)
-    @numbers = ValueInts.new
+    @cfg = KeptTables.cfg(@fn)
+    @dom = KeptTables.dom(@fn)
+    @du = KeptTables.uses(@fn)
+    # Made at the first edit: most functions have nothing to take out.
+    @editor = nil.as(Editor?)
+    @numbers = ValueInts.new(@fn)
     @next_number = 1
     @keys = KeyTable.new
     @flow = FlagFlow.new(@fn, FlagRoots.new, @du)
     @escaped = !@contained # mutation R5-module: an address escaping any function opens every function
-    @addresses = ValueMap(CseAddress).new
-    @boundaries = ValueInts.new
-    @last_boundary = [[] of Int32, [] of Int32, [] of Int32]
-    @entry_version = [[] of Int32, [] of Int32, [] of Int32]
-    @exit_version = [[] of Int32, [] of Int32, [] of Int32]
-    @classes = ValueInts.new
+    @addresses = ValueMap(CseAddress).new(@fn)
+    @boundaries = ValueInts.new(@fn)
+    @last_boundary = Array(Array(Int32)).new(3) { int_row(@cfg.size, -1) }
+    @entry_version = Array(Array(Int32)).new(3) { int_row(@cfg.size, 0) }
+    @exit_version = Array(Array(Int32)).new(3) { int_row(@cfg.size, 0) }
+    @classes = ValueInts.new(@fn)
     @available = [] of Value?
     @insertions = [] of Int32
     @changed = false
     find_marking_derivations
     number_memory_versions
+  end
+
+  def editor : Editor
+    if made = @editor
+      return made
+    end
+    made = Editor.new(@fn, @du)
+    @editor = made
+    made
   end
 
   # A derived address of the flag is just as opaque as the direct load. Its derivations follow their users. When the
@@ -600,10 +611,11 @@ class Cse
   # belongs to; the three channels are numbered one after another over the same components.
   def number_memory_versions : Nil
     next_boundary = 1 + @cfg.size
-    @fn.blocks.each do |block|
+    @fn.blocks.each_with_index do |block, b|
       block.insts.each do |inst|
         if memory_boundary?(inst)
           @boundaries[inst] = next_boundary
+          @last_boundary.each_with_index { |last, channel| last[b] = next_boundary unless leaves?(inst, channel) }
           next_boundary = next_boundary + 1
         end
       end
@@ -611,15 +623,15 @@ class Cse
 
     # Cfg's RPO is decreasing DFS finish order. A reverse-graph DFS in that
     # order finds SCCs in topological order, without recursion or LoopInfo.
-    components = [] of Array(Int32)
-    component = [] of Int32
-    @fn.blocks.each { |_| component << -1 }
+    count = 0
+    component = int_row(@cfg.size, -1)
+    work = [] of Int32
     @cfg.rpo.each do |start|
       next unless component[start] < 0
-      id = components.size
-      components << [] of Int32
+      id = count
+      count = count + 1
       component[start] = id
-      work = [start] of Int32
+      work << start
       while !work.empty?
         block = work.pop
         @cfg.preds(block).each do |pred|
@@ -631,33 +643,36 @@ class Cse
     end
     # Bucket each SCC in RPO, so forward edges within a clobbered SCC have
     # already been numbered. No decision depends on hash iteration order.
-    @cfg.rpo.each { |block| components[component[block]] << block }
+    starts = int_row(count + 1, 0)
+    @cfg.rpo.each { |block| starts[component[block] + 1] = starts[component[block] + 1] + 1 }
+    id = 0
+    while id < count
+      starts[id + 1] = starts[id + 1] + starts[id]
+      id = id + 1
+    end
+    filled = starts.dup
+    members = int_row(@cfg.rpo.size, 0)
+    @cfg.rpo.each do |block|
+      at = component[block]
+      members[filled[at]] = block
+      filled[at] = filled[at] + 1
+    end
 
     channel = 0
     while channel < 3
-      number_channel(channel, components, component)
+      number_channel(channel, members, starts, component)
       channel = channel + 1
     end
   end
 
-  def number_channel(channel : Int32, components : Array(Array(Int32)), component : Array(Int32)) : Nil
+  # The blocks of component i are members[starts[i]...starts[i + 1]].
+  def number_channel(channel : Int32, members : Array(Int32), starts : Array(Int32), component : Array(Int32)) : Nil
     last_boundary = @last_boundary[channel]
     entry_version = @entry_version[channel]
     exit_version = @exit_version[channel]
-    @fn.blocks.each do |block|
-      last = -1
-      block.insts.each do |inst|
-        boundary = @boundaries[inst]
-        last = boundary if boundary >= 0 && !leaves?(inst, channel)
-      end
-      last_boundary << last
-      entry_version << 0
-      exit_version << 0
-    end
-
     id = 0
-    while id < components.size
-      blocks = components[id]
+    while id + 1 < starts.size
+      blocks = BlockIds.new(members, starts[id], starts[id + 1] - starts[id])
       clobbered = false
       blocks.each { |block| clobbered = true if last_boundary[block] >= 0 }
       if !clobbered
@@ -841,8 +856,8 @@ class Cse
 
   def replace(inst : Inst, value : Value) : Nil
     @numbers[inst] = number(value)
-    @editor.replace_all_uses(inst, value)
-    @editor.erase(inst)
+    editor.replace_all_uses(inst, value)
+    editor.erase(inst)
     @changed = true
   end
 
@@ -899,7 +914,7 @@ class Cse
         if length
           target = address_of(insts[index].args[0])
           if target.exact && zeroed_then_overwritten?(insts, index, target, length.as(Int64))
-            @editor.erase(insts[index])
+            editor.erase(insts[index])
             @changed = true
           end
         end
@@ -999,7 +1014,11 @@ class Cse
         if inst.args.size == 1 && stable_operand?(inst.args[0])
           key = load_key(inst.type, inst.args[0], version_of(class_of(inst.args[0]), versions))
           if value = available(key)
-            replace(inst, value)
+            if counts_in_place?(inst) # mutation CSE-increment: an incremented field is read again
+              number(inst)
+            else
+              replace(inst, value)
+            end
           else
             number(inst)
             remember(key, inst)
@@ -1018,6 +1037,38 @@ class Cse
           end
         end
       end
+    end
+  end
+
+  # An array field read only to have a constant added and be stored back (`@size = @size + 1`) is read again, though the
+  # element store between cannot have changed it. On Apple's M5 a field loaded at a function's head, just after the last
+  # call stored it, is forwarded slowly, and a sum made from that load waits for it: an append loop takes twice the cycles.
+  def counts_in_place?(load : Inst) : Bool
+    field = array_field_index(load.args[0])
+    return false if field < 0
+    uses = @du.uses(load)
+    return false unless uses.size == 1 && uses[0].index == 0
+    sum = uses[0].user
+    return false unless sum.args.size == 2 && int_value(sum.args[1])
+    case sum.op
+    when Op::Add, Op::Sub
+      stored_back?(sum, load.args[0].as(Inst), field)
+    when Op::Intrinsic
+      id = sum.aux.as(IntrinsicAux).id
+      return false unless id == IntrinsicId::SAddOverflow || id == IntrinsicId::SSubOverflow
+      @du.uses(sum).any? { |usage| usage.user.op == Op::ExtractValue && stored_back?(usage.user, load.args[0].as(Inst), field) }
+    else
+      false
+    end
+  end
+
+  # Whether `value` is stored to field `field` of the object `address` names.
+  def stored_back?(value : Inst, address : Inst, field : Int32) : Bool
+    @du.uses(value).any? do |usage|
+      store = usage.user
+      next false unless store.op == Op::Store && usage.index == 0
+      target = store.args[1]
+      array_field_index(target) == field && target.as(Inst).args[0] == address.args[0]
     end
   end
 
@@ -1051,7 +1102,7 @@ class Cse
         frames.pop
       end
     end
-    @editor.flush if @changed
+    editor.flush if @changed
     @changed
   end
 end

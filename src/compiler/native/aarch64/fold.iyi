@@ -131,3 +131,35 @@ pub def division_magic(divisor : UInt64) : DivMagic
   multiplier = quotient &+ 1_u64 # division-magic
   DivMagic.new(u64_as_i64(multiplier), shift, adjust)
 end
+
+# Signed reciprocal division by a positive divisor that is not a power of two (Hacker's Delight 10-1): the quotient is
+# mulhs(n, multiplier), plus n when `adjust` (the multiplier is past 2^63 and reads negative), arithmetically shifted
+# right by `shift`, plus its own sign bit.
+pub def signed_magic(divisor : UInt64) : DivMagic
+  two63 = 0x8000000000000000_u64
+  limit = two63 &- 1_u64 &- two63.unsafe_mod(divisor) # the largest dividend that leaves a remainder of divisor - 1
+  p = 63
+  q1 = two63.unsafe_div(limit)
+  r1 = two63 &- q1 &* limit
+  q2 = two63.unsafe_div(divisor)
+  r2 = two63 &- q2 &* divisor
+  while true
+    p = p + 1
+    q1 = q1 &+ q1
+    r1 = r1 &+ r1
+    if r1 >= limit
+      q1 = q1 &+ 1_u64
+      r1 = r1 &- limit
+    end
+    q2 = q2 &+ q2
+    r2 = r2 &+ r2
+    if r2 >= divisor
+      q2 = q2 &+ 1_u64
+      r2 = r2 &- divisor
+    end
+    delta = divisor &- r2
+    break unless q1 < delta || (q1 == delta && r1 == 0_u64)
+  end
+  multiplier = q2 &+ 1_u64 # signed-magic
+  DivMagic.new(u64_as_i64(multiplier), p - 64, multiplier >= two63)
+end

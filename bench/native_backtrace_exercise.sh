@@ -18,7 +18,7 @@
 #      search table that is unsorted, short, or names a description that is not where its row says.
 #   2. The program database: bench/lib/pdb_lines.py walks it as PdbReader does (the GUID, the DBI stream, the module's
 #      procedure records and line blocks) and answers for each address what a Windows backtrace would print.
-#   3. Six broken copies of the writers, each caught by the check above that reads what it wrote.
+#   3. Seven broken copies of the writers, each caught by the check above that reads what it wrote.
 #   4. On Linux x86_64 and macOS arm64 (the frames of a macOS one compared without the address and the binary's name
 #      libc's backtrace prints): programs whose panic the hosted compiler and the native one print the same (stdout, stderr and
 #      status), through nested calls, blocks, generics, macros, a required file, a task, primitives and procs,
@@ -85,9 +85,9 @@ pdb_lines_equal() {
   return 1
 }
 
-check_tables() { # one rebuild of both harnesses and every check; 1 when a table is not as reviewed
-  build_harness elf_tables elf_tables || return 1
-  build_harness pdb_tables pdb_tables || return 1
+check_tables() { # one rebuild of both harnesses and every check; 1 when a table is not as reviewed, 2 when one does not build
+  build_harness elf_tables elf_tables || return 2
+  build_harness pdb_tables pdb_tables || return 2
   elf_tables_equal x86_64 x86_64-unknown-linux-gnu && elf_tables_equal aarch64 aarch64-unknown-linux-gnu && pdb_lines_equal
 }
 
@@ -108,12 +108,14 @@ prove_mutation 'a stack adjustment moves the CFA by the wrong amount' "$REPO/src
   '      w.put_le(0x0e_i64, 1) # DW_CFA_def_cfa_offset
       put_uleb(w, e.value)' '      w.put_le(0x0e_i64, 1) # DW_CFA_def_cfa_offset
       put_uleb(w, e.value + 8_i64)' -- check_tables_quiet || status=1
+prove_mutation 'the place rbp is saved at is a word off' "$REPO/src/compiler/native/obj/dwarf.iyi" \
+  'put_uleb(w, e.value // 8_i64)' 'put_uleb(w, e.value // 8_i64 + 1_i64)' -- check_tables_quiet || status=1
 prove_mutation 'a call row has the wrong column' "$REPO/src/compiler/native/obj/dwarf.iyi" \
   'put_uleb(w, row.column.to_i64)' 'put_uleb(w, row.column.to_i64 + 1_i64)' -- check_tables_quiet || status=1
 prove_mutation 'the search index is not sorted' "$REPO/src/compiler/native/link/elf_exe.iyi" \
-  'order = order.sorted_by { |i| starts[i] } unless sorted' 'order = order' -- check_tables_quiet || status=1
+  'order = order.sorted_by { |i| starts[i] } unless sorted' 'order.sorted_by { |i| starts[i] } unless sorted' -- check_tables_quiet || status=1
 prove_mutation 'the program header of the index is left out' "$REPO/src/compiler/native/link/elf_exe.iyi" \
-  '@nph = @nph + 1_i64 if @fde_count > 0_i64' '@nph = @nph' -- check_tables_quiet || status=1
+  '@nph = @nph + 1_i64 if @fde_count > 0_i64' '@nph = @nph + 0_i64 if @fde_count > 0_i64' -- check_tables_quiet || status=1
 prove_mutation 'a line block names the wrong line' "$REPO/src/compiler/native/obj/pdb.iyi" \
   'body.put_le(row[2].to_i64 & 0xffffff_i64 | 0x80000000_i64, 4)' 'body.put_le((row[2].to_i64 + 1_i64) & 0xffffff_i64 | 0x80000000_i64, 4)' -- check_tables_quiet || status=1
 
@@ -186,7 +188,29 @@ else
   fail 'a native build prints other frames than the hosted one'
 fi
 
+# A System V function has rbp for a register like any other, and saves it where its unwind row says: a frame of C's under
+# it may be measured from rbp. The rows of the stack pointer and of rbp are held to the code at every instruction.
+rows_hold() { # rows_hold <native tool>
+  local name
+  for name in bt_nested bt_late; do
+    "$1" "$FXN/$name.iyi" -o "$WORK_NATIVE/rbp" $TARGET_ARGS --pipeline typed --prelude --release > "$WORK/rbp.build" 2>&1 || { cat "$WORK/rbp.build"; return 2; }
+    "$PY" "$(native_path "$REPO/bench/native_frame_flow.py")" "$WORK_NATIVE/rbp" 2>&1 || return 1
+  done
+}
+if [ "$HOST_ID" = linux-x86_64 ]; then
+  if rows_hold "$TOOL" > "$WORK/rbp.log"; then
+    sed 's/^/  /' "$WORK/rbp.log"
+  else
+    cat "$WORK/rbp.log"
+    fail 'the unwind table does not say where the frame is'
+  fi
+fi
+
 # A broken copy of the compiler is a tool built again, and the programs run against it.
+check_rows_mutant() { # as check_mutant, by the unwind rows
+  "$IYI" build -o "$WORK_NATIVE/mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mutant.build" 2>&1 || return 2
+  rows_hold "$WORK/mutant$EXE" > "$WORK/mutant.log"
+}
 mutant_tool_fails() {
   "$IYI" build -o "$WORK_NATIVE/mutant$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/mutant.build" 2>&1 || return 2
   programs_equal "$WORK/mutant$EXE" > "$WORK/mutant.log" 2>&1
@@ -200,14 +224,18 @@ check_mutant() { # 1 when the programs catch it, 2 when the broken compiler did 
   esac
 }
 if [ "$HOST_ID" = linux-x86_64 ]; then
+prove_mutation 'a saved rbp has no unwind row' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
+  '        events << FrameEvent.new(enc.here.to_i32, FrameOp::SaveReg, 0, cfa - inst.imm)' '        nil' -- check_rows_mutant || status=1
+prove_mutation 'the save of rbp waits for a later block' "$REPO/src/compiler/native/frame.iyi" \
+  '    next if reg == at_entry # rbp-saved-at-entry' '    nil # rbp-saved-at-entry' -- check_rows_mutant || status=1
 prove_mutation 'a call row is written at the end of the call' "$REPO/src/compiler/native/amd64/encode_fn.iyi" \
-  'rows << {start.to_i32, inst.loc} if inst.loc >= 0' 'rows << {enc.here.to_i32, inst.loc} if inst.loc >= 0' -- check_mutant || status=1
+  'rows << {start.to_i32, inst.loc} if inst.loc != -1' 'rows << {enc.here.to_i32, inst.loc} if inst.loc != -1' -- check_mutant || status=1
 else
 # macOS arm64 (T20Batch): the same two halves of the compiler's own, for its selector and encoder, and the three things that
 # make its frames the hosted ones: a naked body's row (a fiber's root frame is named by it), and __iyi_main's and the
 # initializers' frame pointer, which hosted leaves alone so libc's walk shows no frame for them.
 prove_mutation 'a call row is written at the end of the call' "$REPO/src/compiler/native/aarch64/encode.iyi" \
-  'rows << {start.to_i32, inst.loc} if inst.loc >= 0' 'rows << {enc.here.to_i32, inst.loc} if inst.loc >= 0' -- check_mutant || status=1
+  'rows << {start.to_i32, inst.loc} if inst.loc != -1' 'rows << {enc.here.to_i32, inst.loc} if inst.loc != -1' -- check_mutant || status=1
 prove_mutation 'a naked body is given no line row' "$REPO/src/compiler/native/driver.iyi" \
   '      note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines' '      note_lines(obj, fn, mf.as(MFunction), enc, index) if mod.debug_lines && !mf.as(MFunction).naked' -- check_mutant || status=1
 prove_mutation 'the asm of a naked body carries no place' "$REPO/src/compiler/native/aarch64/isel.iyi" \
@@ -221,6 +249,10 @@ prove_mutation 'an initializer sets the frame pointer' "$REPO/src/compiler/nativ
 fi
 prove_mutation 'a def call is given no place' "$REPO/src/compiler/lower/call.iyi" \
   '  set_debug_location(low, node) # hosted codegen_call_or_invoke (call.cr:638)
-  mark = fun_raises(low, target, func.name)' '  mark = fun_raises(low, target, func.name)' -- check_mutant || status=1
+  mark = 0
+  if low.marks
+    mark = fun_raises(low, target, func.name)' '  mark = 0
+  if low.marks
+    mark = fun_raises(low, target, func.name)' -- check_mutant || status=1
 
 exit "$status"

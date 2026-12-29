@@ -1,0 +1,151 @@
+# `self` of a class method in a proc, a task, a cleanup and a kept block: the class the method is called on, which for an
+# inherited one is the heir.
+abstract class Base
+  getter n : Int32
+
+  def initialize(@n : Int32 = 0)
+  end
+
+  def self.name_of : String
+    "base"
+  end
+
+  def self.told : String
+    p = -> { x = self; "#{self.name_of} #{x} #{name_of} #{self == Left} #{self.class}" }
+    p.call
+  end
+
+  def self.made(n : Int32) : Base
+    -> { self.new(n) }.call
+  end
+
+  def self.nested(n : Int32) : String
+    -> { -> { [1, n].map { |i| "#{self.name_of}#{i}" }.join(",") }.call + self.to_s }.call
+  end
+
+  def self.told_by_a_task(into : Array(String)) : Nil
+    group { |g| g.spawn { into << self.name_of; 2.times { into << self.to_s } } }
+    defer into << "left #{self.name_of}"
+  end
+
+  def self.kept : -> String
+    -> { self.name_of + self.to_s }
+  end
+end
+
+class Left < Base
+  def self.name_of : String
+    "left"
+  end
+end
+
+class Below < Left
+  def initialize(@n : Int32 = 0)
+    @n += 100
+  end
+
+  def self.told : String
+    super + -> { "/below #{self.name_of}" }.call
+  end
+end
+
+class Right < Base
+  def self.name_of : String
+    "right"
+  end
+end
+
+class Keeper
+  @given : -> String
+
+  def initialize(&block : -> String)
+    @given = block
+  end
+
+  def give : String
+    @given.call
+  end
+end
+
+class Holder
+  def self.name_of : String
+    "holder"
+  end
+
+  def self.keep : Keeper
+    Keeper.new { self.name_of + self.to_s }
+  end
+end
+
+class HeldHere < Holder
+  def self.name_of : String
+    "here"
+  end
+end
+
+class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def self.make(v : T) : Box(T)
+    -> { self.new(v) }.call
+  end
+
+  def self.told : String
+    -> { "#{self} #{self == Box(Int32)}" }.call
+  end
+end
+
+module Tools
+  extend self
+
+  def hit(n : Int32) : Int32
+    n + 1
+  end
+
+  def run(n : Int32) : Int32
+    sum = 0
+    -> { [1, 2].each { |x| sum += self.hit(x) + hit(n) } }.call
+    sum
+  end
+end
+
+enum Colour
+  Red
+  Blue
+
+  def self.last_one : Colour
+    Blue
+  end
+
+  def self.picked : Bool
+    -> { self.last_one == last_one }.call
+  end
+end
+
+# Called on the class by its name.
+puts Left.told, Below.told, Right.told
+puts Left.made(1).n, Below.made(2).n, Right.made(3).class
+puts Left.nested(4), Below.nested(5)
+one_by_one = [] of String
+Left.told_by_a_task(one_by_one)
+Below.told_by_a_task(one_by_one)
+puts one_by_one.join(" ")
+puts Left.kept.call, Right.kept.call
+puts Holder.keep.give, HeldHere.keep.give
+
+# Called on one of several: the method is one for all of them, and the class is known when it runs.
+into = [] of String
+kept = [] of -> String
+[Left, Below, Right].each do |one|
+  puts one.told, one.made(6).n, one.nested(7)
+  one.told_by_a_task(into)
+  kept << one.kept
+end
+puts into.join(" ")
+kept.each { |one| puts one.call }
+
+puts Box(Int32).make(3).v, Box(String).make("x").v, Box(Int32).told, Box(String).told
+puts Tools.run(5), Colour.picked

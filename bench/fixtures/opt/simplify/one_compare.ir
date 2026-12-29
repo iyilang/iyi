@@ -1,0 +1,56 @@
+; iyi-ir 1
+source_filename = "one_compare"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; Two compares of one value with constants, joined, are one compare where what they let through lies in one run.
+define internal i1 @to_u8(i32 %x) {
+entry:
+  %a = icmp slt i32 %x, 0
+  %b = icmp sge i32 %x, 0
+  %c = icmp sgt i32 %x, 255
+  %d = and i1 %b, %c
+  %out = or i1 %a, %d
+  ret i1 %out
+}
+
+; Neither end is an end of the numbers: a subtraction ahead of the compare.
+define internal i1 @digit(i8 %x) {
+entry:
+  %a = icmp uge i8 %x, 48
+  %b = icmp ule i8 %x, 57
+  %in = and i1 %a, %b
+  ret i1 %in
+}
+
+define internal i1 @round_the_end(i8 %x) {
+entry:
+  %a = icmp sgt i8 %x, 120
+  %b = icmp slt i8 %x, -120
+  %out = or i1 %a, %b
+  ret i1 %out
+}
+
+define internal i1 @all_but_one(i64 %x) {
+entry:
+  %a = icmp ult i64 %x, 7
+  %b = icmp ugt i64 %x, 7
+  %out = or i1 %a, %b
+  ret i1 %out
+}
+
+define internal i1 @never(i16 %x) {
+entry:
+  %a = icmp ugt i16 %x, 9
+  %b = icmp ult i16 %x, 5
+  %in = and i1 %a, %b
+  ret i1 %in
+}
+
+define internal i1 @always(i16 %x) {
+entry:
+  %a = icmp ult i16 %x, 9
+  %b = icmp ugt i16 %x, 5
+  %out = or i1 %a, %b
+  ret i1 %out
+}

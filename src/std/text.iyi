@@ -96,11 +96,11 @@ module std/text
 #    center), character inspection, and robust conversions with nilable
 #    failure paths.
 #
-# Written against iyi's own prelude, and only that one. Its `index`, `split`
-# and `sub` are byte-indexed by the convention above, which is not Crystal's,
-# and the names it gives `::String` and `::Char` are names Crystal has — so
-# `import std/text` in a `--crystal` program is refused rather than replacing
-# the library's methods under the whole program (SPEC.md III.6).
+# Written against iyi's own prelude. Its `index`, `split` and `sub` are
+# byte-indexed by the convention above, which is not Crystal's, though the
+# names it gives `::String` and `::Char` are names Crystal's library has
+# too. What `import std/text` brings, it brings to the whole program
+# (SPEC.md III.6).
 
 struct ::Char
   # Whether this is an ASCII letter, `a`-`z` or `A`-`Z`.
@@ -1267,6 +1267,7 @@ class ::String
       # No newline after it, so a `\r` here is text: `"b\r"` is `"b\r"`.
       yield byte_slice(start, bytesize - start)
     end
+    nil
   end
 
   # The integer in *base*; panics with the text when `to_i?` answers nil.

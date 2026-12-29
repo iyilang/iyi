@@ -1,0 +1,45 @@
+# `@def` in a macro names the def the code stands in, and in a proc, or a kept block that is the
+# proc's own: `->` with its parameters. Outside a def there is none.
+macro told
+  {{ @def ? @def.name.stringify : "none" }}
+end
+
+macro params
+  {{ @def ? @def.args.map(&.name.stringify) : ["none"] }}
+end
+
+def keep(&b : Int32 -> Nil) : Nil
+  b.call(1)
+end
+
+def plain(x : Int32) : Nil
+  puts told, {{ @def.args.size }}
+  [1].each { |y| puts told, params.inspect }
+end
+
+def kept(x : Int32) : Nil
+  defer puts {{ @def.name.stringify }}
+  keep { |z| puts told, params.inspect, {{ @def.args.size }} }
+  keep do |z|
+    {% for arg in @def.args %} puts {{ arg.name.stringify }}, {{ arg.name }} {% end %}
+    plain(z)
+    puts told
+  end
+  p = ->(a : Int32, b : Int32) { [1].each { |c| puts told, params.inspect }; a &+ b }
+  puts p.call(1, x)
+end
+
+class Holder
+  @first : String = -> { told }.call
+  @second = told
+
+  def show : Nil
+    puts @first, @second
+    puts -> { told }.call
+  end
+end
+
+keep { |z| puts told }
+puts -> { told }.call
+kept(3)
+Holder.new.show

@@ -1,0 +1,9 @@
+# iyi-sqlite's form: the library, and the DLL that goes beside a Windows program.
+@[Unsafe("calls a C library the compiler does not check")]
+@[Link("zork")]
+@[Link(dll: "zork.dll")]
+lib LibZork
+  fun zork_answer : Int32
+end
+
+puts LibZork.zork_answer

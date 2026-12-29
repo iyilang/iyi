@@ -54,6 +54,13 @@
   and std/tls do not use it, and there is no pre-hash interface
   (HashSLH-DSA).
 
+- **`iyi perf`** (#445, by @jwaldrip): builds a program with allocation
+  counting, runs it and reports its allocations, bytes and, where the system
+  counts them, instructions. `--save BASELINE` records them and
+  `--compare BASELINE` exits 1 when the program allocates more. It is a
+  program of its own, `iyi-perf`, shipped beside `iyi`. A program built with
+  `-Diyi_count_allocs` writes its totals to the file `IYI_ALLOC_REPORT` names.
+
 ### Changed
 
 - **A local that no path has set yet can be read in the body of a class or a

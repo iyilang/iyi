@@ -9058,8 +9058,22 @@ fact about one build's run, not about a declaration. The counters are built
 only under `-Diyi_count_allocs`, at the compiler's allocation entries, so no
 other program pays for them; without the flag the calls panic and say how to
 build. `iyi test` adds the flag to a test that imports `std/budget`, directly
-or through a project module. Allocations of other tasks running while the
-block runs are counted too.
+or through a project module. A flagged program writes its totals, `COUNT
+BYTES`, to the file `IYI_ALLOC_REPORT` names as it ends. Allocations of other
+tasks running while the block runs are counted too.
+
+#### `iyi perf`: **BUILT — `tools/iyi-perf`, shipped beside `iyi` as its extension**
+
+`iyi perf FILE` builds a program with allocation counting, runs it on one
+worker `--runs` times (3 by default) and reports what it cost: allocations,
+bytes and, where the system counts them (macOS `time -l`, Linux `perf stat`),
+instructions. `--save BASELINE` records them with the target, tier and
+compiler, and `--compare BASELINE` exits 1 when the program allocates more or
+asks for more bytes: both are exact, so their tolerance is zero.
+Instructions vary with collector helper threads and gate only under
+`--max-instructions PCT`. A baseline measured another way is refused rather
+than compared, and a metric the host cannot count is shown as `not counted`
+and cannot be gated on. A program that fails fails the run.
 
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 

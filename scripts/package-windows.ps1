@@ -134,6 +134,7 @@ try {
     $required = @(
         'bin\iyi.exe',
         'bin\iyi-fetch.exe',
+        'bin\iyi-perf.exe',
         'share\iyi\src\iyi\prelude.iyi',
         'share\iyi\src\std\text.iyi',
         'share\iyi\samples\hello.iyi',
@@ -152,7 +153,7 @@ try {
 
     $iyi = Join-Path $unpacked 'bin\iyi.exe'
     $programs = @(Get-ChildItem -LiteralPath (Join-Path $unpacked 'bin') | ForEach-Object { $_.Name } | Sort-Object)
-    if (($programs -join ' ') -ne 'iyi-fetch.exe iyi.exe') { Die "bin holds something else than iyi.exe and iyi-fetch.exe: $($programs -join ', ')" }
+    if (($programs -join ' ') -ne 'iyi-fetch.exe iyi-perf.exe iyi.exe') { Die "bin holds something else than iyi.exe, iyi-fetch.exe and iyi-perf.exe: $($programs -join ', ')" }
     $crystal = @(Get-ChildItem -LiteralPath $unpacked -Recurse -Filter '*.cr')
     if ($crystal.Count -gt 0) { Die "the zip carries $($crystal.Count) Crystal sources, $($crystal[0].FullName) for one" }
 
@@ -253,6 +254,15 @@ try {
             if ($LASTEXITCODE -ne 0) { Die "``iyi run std_text.iyi`` out of the zip failed with $LASTEXITCODE" }
             if ($stdOut.Count -eq 0) { Die "std_text.iyi out of the zip printed nothing" }
             Say "std_text.iyi: built and ran, $($stdOut.Count) lines out of share\iyi\src\std"
+
+            # `iyi perf` is the extension beside it, and builds with the
+            # compiler beside itself.
+            $baseline = Join-Path $scratch 'perf.json'
+            & $iyi perf $hello --save $baseline | Out-Null
+            if ($LASTEXITCODE -ne 0) { Die "``iyi perf hello.iyi --save`` out of the zip failed with $LASTEXITCODE" }
+            & $iyi perf $hello --compare $baseline | Out-Null
+            if ($LASTEXITCODE -ne 0) { Die "``iyi perf hello.iyi --compare`` out of the zip failed with $LASTEXITCODE" }
+            Say "iyi perf: a baseline saved and compared"
 
             # `iyi build` writes a binary a person then runs, and where it
             # lands matters: the program is linked in the current directory,

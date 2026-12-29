@@ -2270,6 +2270,20 @@ pub class Lexer
   # The decimal digits of *s* written in *base*, as hosted reads them (`to_u64?` then `to_u128?`): nil when the value
   # does not fit in a UInt128. Done on digits, so no width wraps.
   private def convert_base_to_decimal_string(s : String, base : Int32) : String?
+    # A value that fits in 64 bits, as nearly every literal does, is read and written as one number: the digit by digit
+    # arithmetic below made a string a digit, 7,000 instructions a literal.
+    small = 0_u64
+    i = 0
+    while i < s.bytesize
+      ch = s[i]
+      if ch != '_'
+        digit = char_to_digit(ch).to_u64
+        break if small > (18446744073709551615_u64 - digit) // base.to_u64
+        small = small * base.to_u64 + digit
+      end
+      i = i + 1
+    end
+    return small.to_s if i == s.bytesize
     digits = [0]
     i = 0
     while i < s.bytesize

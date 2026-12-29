@@ -350,6 +350,7 @@ puts LibM.cbrt(27.0)
 | `LIST = [1, 2].map { \|i\| wide(i) }`, where `wide` is written `Int32 \| Nil`, only answers nil, and makes a proc that reads `LIST` | the type at the block's end, `wide(i).as(Int32 \| Nil)`; the message says which |
 | a constant whose value calls a def that reads the constant and has no written answer | the def's answer: `def first(n : Int32) : Int32` |
 | `dish.class.add(v)` on one of several classes, `v` of two types, where one of the classes writes `add` again with a macro that asks for `@type` | the call on each class by its name, or one type for `v` |
+| a `@[SafeReach]` claim in a module read from its artifact (`--use-iyimod`), which a build from source takes | build without artifacts there, or use a `Mutex` or an `Atomic` |
 
 ## What 0.23.0 leaves out
 
@@ -399,6 +400,17 @@ These build with both releases and print something else. Most were faults.
   compares printed output may need the new text.
 
 ## Known faults
+
+**`iyi fix` leaves two things to a hand** and says the file is clean. A
+`@[SafeReach]` claim that belongs in a dependency's file is not written there,
+where 0.22.0 wrote it: add
+`@[SafeReach("set before the first parallel task starts, then only read")]`
+above the constant. And a package's old spelling of a module, `::Codec` for
+`::IyiWeb::Codec`, is left as it is: write the new one; the warning stays until
+then.
+
+**`iyi check` takes a recursive block whose return type nothing says**, which
+0.22.0 refuses.
 
 **`exit` in a task whose `defer` waits** (for time, a lock or a channel) lets
 other tasks run past the end of their groups, and the program can end with

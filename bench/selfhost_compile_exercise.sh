@@ -11320,8 +11320,10 @@ mutate_compiler_source "a splat target's value is checked in a branch nothing en
   -- check_port_fn typing_port narrowed_values
 mutate_compiler_source "a macro's call in a branch nothing enters is not known" \
   "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '          walk_call(node.as(Call), true)' \
-  '          unavailable("a macro call")' \
+  '        if @untransformed
+          walk_call(node.as(Call))' \
+  '        if @untransformed
+          unavailable("a macro call")' \
   -- check_port_fn typing_port task_names
 mutate_compiler_source "an alias of a proc type is no instance of Proc" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

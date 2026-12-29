@@ -39,17 +39,14 @@
   self-hosted compiler.** Where a function of the module printed `typeof(shape)`,
   a program built with `--use-iyimod` alone printed the class's name for the
   object too.
-- **`--emit-iyimod` refuses a method that asks a macro for `@type` and calls
-  `super`, where a class below runs it too, in the self-hosted compiler.** An
-  artifact cannot hold it for that class: `--use-iyimod` ran the method twice.
-  Nor can it where a class above writes one of the method's overloads again, or
-  one that takes some of the same arguments, and a class below is given the
-  farther one: `--use-iyimod` ran that one. Nor where the method takes a `self`:
-  that is the class above, and `--use-iyimod` read it as the class below. Nor
-  std's `==`, which a comparison through the class above gives a struct with
-  its own `==`: write `def ==(other : Coin)`, the class above, in both. Nor
-  where the class above only names the method (`abstract def fields`): a call
-  through it runs what the class between has, for that class.
+- **`--emit-iyimod` refuses a method that asks a macro for `@type` where the
+  classes below cannot each hold one of their own, in the self-hosted
+  compiler.** With `--use-iyimod` such a program answered otherwise than from
+  source. It is refused where another class of the line writes a method of that
+  name too, or only names it (`abstract def fields`); where the method calls
+  `super` or `previous_def`; and where it takes a `self`. So is std's `==` for a
+  struct with its own `==(other : self)` below an abstract struct: write
+  `def ==(other : Coin)`, the class above. The message names the way round.
 - **More programs build with `--use-iyimod`, in the self-hosted compiler.** A
   lib whose functions a `{% if %}` writes, a field named by a word of the
   language (`def initialize(@using : String)`), and a call of `std/digest` or

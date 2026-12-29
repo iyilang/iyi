@@ -1,0 +1,6 @@
+module app/parts
+
+import app/part::{cuts}
+
+cuts(0)
+cuts(1)

@@ -225,16 +225,16 @@ if marks_alone "$PORT"; then echo "  and a type has the variables of the trait i
 # that lies on the one of a nearer class's def. A def whose `&` the body never names takes a block.
 kinds_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/kinds" -o "$WORK/first" app/kinds.iyi) || return 1
-  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\nworn twice\nwalked 3\nwalked 6 in the fair\n5\n32\n' >"$WORK/kinds.told"
+  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring\n<a size again>\na name\nab\nworn twice\nwalked 3\nwalked 6 in the fair\n5\n32\ntrue\nfalse\ntrue\nfalse\n' >"$WORK/kinds.told"
   "$WORK/first" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/kinds" -o "$WORK/second" app/kinds.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/handed" -o "$WORK/first" app/hands.iyi) >"$WORK/refused" 2>&1 || return 1
   grep -q "\`told\` calls the def above it and asks a macro for \`@type\`, and a call through a class above it reaches it for \`Saucer\`" "$WORK/refused" || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/shelved" -o "$WORK/first" app/shelves.iyi) >"$WORK/refused" 2>&1 || return 1
-  grep -q "\`add\` is written again in a class above \`Map\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused" || return 1
+  grep -q "\`add\` of \`Book\` asks a macro for \`@type\`, and another class that \`Map\` is made of" "$WORK/refused" || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/racked" -o "$WORK/first" app/racks.iyi) >"$WORK/refused" 2>&1 || return 1
-  grep -q "\`put\` is written again in a class above \`Slot\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused" || return 1
+  grep -q "\`put\` of \`Rack\` asks a macro for \`@type\`, and another class that \`Slot\` is made of" "$WORK/refused" || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/tags.iyi) >"$WORK/refused" 2>&1 || return 1
   grep -q "\`same\` takes a \`self\`, a macro in it asks for \`@type\`" "$WORK/refused" || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/labels.iyi) >"$WORK/refused" 2>&1 || return 1
@@ -244,7 +244,9 @@ kinds_alone() {
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/mints.iyi) >"$WORK/refused" 2>&1 || return 1
   grep -q "gives it std's \`==\`" "$WORK/refused" || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/tolds.iyi) >"$WORK/refused" 2>&1 || return 1
-  grep -q "\`fields\` asks a macro for \`@type\` and is told in a class above \`Mid\` too" "$WORK/refused"
+  grep -q "\`fields\` of \`Mid\` asks a macro for \`@type\`, and another class that \`Low\` is made of" "$WORK/refused" || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/parts.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "\`cut\` of \`Bread\` asks a macro for \`@type\`, and another class that \`Roll\` is made of, or \`Roll\` itself" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
 # levels_alone TOOL: a symbol that stands for the member of an enum, which the module's own text never names.
@@ -540,23 +542,27 @@ prove "a def the class object was given is written down as the objects' own" "$S
   '    false' \
   -- kinds_again
 prove "a copy that lies on a nearer class's def is written down" "$SOURCE/artifact/collect.iyi" \
-  '    if @program.farther_copy?(item)' \
-  '    if false' \
+  '    if @program.unheld_copy?(item) && (written' \
+  '    if false && (written' \
   -- kinds_again
 prove "a copy's self is the class it was given to" "$SOURCE/artifact/collect.iyi" \
   '(type = arg.restriction) ? ArgRestriction.mentions_self?(type) : false' \
   'false' \
   -- kinds_again
 prove "std's == is copied over a struct's own" "$SOURCE/semantic/main_visitor.iyi" \
-  'if own || hides_nearer?(match.definition, subtype)' \
-  'if hides_nearer?(match.definition, subtype)' \
+  'hides_own?(match.definition, change_owner.as(ModuleType)) || hides_nearer?(match.definition, subtype)' \
+  'hides_nearer?(match.definition, subtype)' \
   -- kinds_again
-prove "a def told above the class it is written in is held as a copy" "$SOURCE/semantic/main_visitor.iyi" \
-  '!above.macro_def && takes_same?(above, written)' \
-  'false' \
+prove "a def two classes of a line write is held as a copy" "$SOURCE/semantic/main_visitor.iyi" \
+  '                 told_by_another?(match.definition, subtype)' \
+  '                 hides_nearer?(match.definition, subtype)' \
+  -- kinds_again
+prove "a def of a root class is in the way of a module's own" "$SOURCE/semantic/main_visitor.iyi" \
+  ' || abstract_root_type?(@program, declaring)' \
+  '' \
   -- kinds_again
 prove "a second copy hides nothing" "$SOURCE/semantic/main_visitor.iyi" \
-  '!@program.inherited_copy?(near) || @program.farther_copy?(near)' \
+  '!@program.inherited_copy?(near) || @program.unheld_copy?(near)' \
   '!@program.inherited_copy?(near)' \
   -- kinds_again
 prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/collect.iyi" \
@@ -592,9 +598,9 @@ prove "a constant of a module read back is made whoever names it" "$SOURCE/seman
   '    location.macro_expansion || !(from_artifact?(location) || ' \
   '    location.macro_expansion || !(' \
   -- kinds_again
-prove "a copy hides a nearer class's def of the same parameters alone" "$SOURCE/semantic/main_visitor.iyi" \
+prove "a copy hides a nearer class's def of any parameters" "$SOURCE/semantic/main_visitor.iyi" \
   '      return false if one && other && apart?(one, other)' \
-  '      return false if one && other && one != other' \
+  '      nil' \
   -- kinds_again
 prove "the member a symbol stands for has no type of its own" "$SOURCE/semantic/main_visitor.iyi" \
   '    set_type(member.as(Const).value, enum_type.as(EnumType))' \

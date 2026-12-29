@@ -41,7 +41,7 @@ pub class Cube < Square
   end
 end
 
-# Two overloads of which one asks, and a class below that writes the other alone.
+# Two overloads of which one asks: a class below is given both.
 pub class Ring
   def sized(size : Int32) : String
     {{ @type.name.stringify }}
@@ -53,9 +53,6 @@ pub class Ring
 end
 
 pub class Wire < Ring
-  def sized(size : String) : String
-    super + " of wire"
-  end
 end
 
 # The defs a `previous_def` calls, one in what a macro writes and one in macro code of its own.
@@ -139,6 +136,30 @@ pub class Aunt < Kin
 end
 
 pub class Nephew < Kin
+end
+
+# Struct's `==` is Memo's after a comparison through Note, and no text is one.
+pub abstract struct Note
+  getter size : Int32
+
+  def initialize(@size : Int32)
+  end
+end
+
+pub struct Sheet < Note
+end
+
+pub abstract struct Marked < Note
+  def ==(other : String) : Bool
+    other.size == size
+  end
+end
+
+pub struct Memo < Marked
+end
+
+pub def noted(size : Int32) : Note
+  size > 9 ? Sheet.new(size) : Memo.new(size)
 end
 
 pub def hashed : UInt64

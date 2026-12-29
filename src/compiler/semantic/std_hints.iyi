@@ -3,6 +3,7 @@
 
 module compiler/semantic/std_hints
 
+import compiler/syntax/lexer::{Lexer}
 import std/dir::{Dir}
 import std/file
 import std/text
@@ -87,9 +88,9 @@ pub class StdHints
   # Whether *rest* starts with the name *name* and it ends there: no letter, digit, `_` or character of *more* follows.
   private def self.named?(rest : String, name : String, more : String) : Bool
     return false unless rest.starts_with?(name)
-    return true if rest.size == name.size
-    char = rest[name.size]
-    !(char.alphanumeric? || char == '_' || more.includes?(char.to_s))
+    return true if rest.bytesize == name.bytesize
+    char = rest[name.bytesize]
+    !(Lexer.ident_part?(char) || more.includes?(char.to_s))
   end
 
   private def self.after(text : String, count : Int32) : String
@@ -193,7 +194,7 @@ pub class StdHints
       rest = after(stripped, lead.size)
       next unless named?(rest, name, "?!=")
       return true if size.nil?
-      return true if def_takes?(after(rest, name.size), size.as(Int32))
+      return true if def_takes?(after(rest, name.bytesize), size.as(Int32))
     end
     false
   end

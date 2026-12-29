@@ -1,0 +1,201 @@
+module compiler/ir/opt/entry
+
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, CallAux, IntrinsicAux}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
+import compiler/ir/builder::{Builder}
+import compiler/ir/opt/fold::{int_value, fold_binary, fold_icmp, fold_cast}
+import compiler/ir/opt/effects::{pure?}
+import compiler/ir/opt/escape::{sizeof_value}
+
+# The runtime's allocating entries, at their calls.
+#
+# `__iyi_new(size, type, flags)` decides from its size and its flags what to ask of the heap, and at nearly every call both
+# are constants: with those the entry is one call of the heap's own function and a cast of what it gives back, and a call of
+# the entry pays for a second frame to find that out. This pass follows the entry's body from the call's arguments, folding
+# what is constant and taking the way each branch is known to go, and puts what is left in the place of the call. An entry
+# that asks something of an argument that is no constant, calls more than once, or touches memory keeps its call.
+#
+# Escape analysis and the write barriers know an allocation by the entry's name, so this runs behind them.
+def allocating_entry?(fn : Function) : Bool
+  case fn.name
+  when "__iyi_new", "__iyi_malloc64", "__iyi_malloc_atomic64"
+    !fn.declaration?
+  else
+    false
+  end
+end
+
+# The most blocks an entry's way goes through, and the most instructions it leaves.
+ENTRY_BLOCKS = 16
+ENTRY_LEFT   =  6
+
+class EntryCall
+  getter left : Array(Inst)
+  getter result : Value?
+
+  def initialize(@mod : Module, @builder : Builder, @call : Inst, @callee : Function)
+    @left = [] of Inst
+    @result = nil
+    @values = Hash(Value, Value).new
+    @calls = 0
+  end
+
+  # Whether the entry's way is known from the call's arguments to its return, and what it leaves is one call.
+  def follow : Bool
+    @callee.params.each_with_index do |param, k|
+      arg = @call.args[k + 1]
+      if size = sizeof_value(@mod, arg)
+        arg = @builder.const_int(arg.type, size) unless arg.as(Inst).op == Op::ConstInt
+      end
+      @values[param] = arg
+    end
+    from = nil.as(Block?)
+    block = @callee.blocks[0]
+    steps = 0
+    while steps < ENTRY_BLOCKS
+      steps = steps + 1
+      block.insts.each do |inst|
+        next if inst == block.insts[-1]
+        return false unless inst.op == Op::Phi ? arrive(inst, from) : take(inst)
+      end
+      last = block.terminator
+      case last.op
+      when Op::Ret
+        return false if last.args.size != 1 || @calls != 1 # entry-one-call
+        @result = mapped(last.args[0])
+        drop_unread
+        return true
+      when Op::Br
+        from = block
+        block = last.targets[0]
+      when Op::CondBr
+        way = int_value(mapped(last.args[0]))
+        return false if way.nil? # entry-way-known
+        from = block
+        block = last.targets[way == 0_i64 ? 1 : 0]
+      else
+        return false
+      end
+    end
+    false
+  end
+
+  def mapped(value : Value) : Value
+    found = @values[value]?
+    found ? found : value
+  end
+
+  def arrive(phi : Inst, from : Block?) : Bool
+    phi.targets.each_with_index do |pred, k|
+      if pred == from
+        @values[phi] = mapped(phi.args[k])
+        return true
+      end
+    end
+    false
+  end
+
+  # Folds the instruction, or keeps a copy of it.
+  def take(inst : Inst) : Bool
+    args = [] of Value
+    inst.args.each { |arg| args << mapped(arg) }
+    if known = folded(inst, args)
+      @values[inst] = known
+      return true
+    end
+    return false unless inst.op == Op::Call || pure?(inst) # entry-touches-memory
+    if inst.op == Op::Call
+      return false unless args[0].is_a?(Function)
+      @calls = @calls + 1
+    end
+    return false if @left.size >= ENTRY_LEFT
+    copy = Inst.new(inst.op, inst.type, args, inst.aux_int, inst.aux, [] of Block, [] of Int64, "")
+    copy.loc = @call.loc
+    @values[inst] = copy
+    @left << copy
+    true
+  end
+
+  def folded(inst : Inst, args : Array(Value)) : Value?
+    case inst.op
+    when Op::Add, Op::Sub, Op::Mul, Op::Shl, Op::LShr, Op::AShr, Op::And, Op::Or, Op::Xor
+      fold_binary(@builder, inst.op, inst.type, args[0], args[1], inst.aux_int)
+    when Op::ICmp
+      fold_icmp(@builder, inst.aux_int, args[0], args[1])
+    when Op::Trunc, Op::ZExt, Op::SExt
+      fold_cast(@builder, inst.op, args[0], inst.type)
+    when Op::Select
+      way = int_value(args[0])
+      way.nil? ? nil : (way == 0_i64 ? args[2] : args[1])
+    when Op::Intrinsic
+      inst.aux.is_a?(IntrinsicAux) && inst.aux.as(IntrinsicAux).id == IntrinsicId::ExpectI1 ? args[0] : nil
+    else
+      nil
+    end
+  end
+
+  # What only a way not taken asked for goes.
+  def drop_unread : Nil
+    kept = [] of Inst
+    k = @left.size - 1
+    while k >= 0
+      inst = @left[k]
+      kept << inst if inst.op == Op::Call || inst == @result || kept.any? { |user| user.args.includes?(inst) }
+      k = k - 1
+    end
+    @left = kept.reversed
+    nil
+  end
+end
+
+def entry_call?(inst : Inst, entries : Array(Function)) : Bool
+  return false unless inst.op == Op::Call && inst.args[0].is_a?(Function) && entries.includes?(inst.args[0].as(Function))
+  callee = inst.args[0].as(Function)
+  return false unless inst.aux.is_a?(CallAux) && inst.aux.as(CallAux).fn_type == callee.fn_type && inst.args.size == callee.params.size + 1
+  !callee.attrs.any? { |attr| attr.name == "noinline" }
+end
+
+pub def run_entry(mod : Module, fn : Function) : Bool
+  return false if fn.declaration? || allocating_entry?(fn)
+  entries = [] of Function
+  {"__iyi_new", "__iyi_malloc64", "__iyi_malloc_atomic64"}.each do |name|
+    found = mod.function?(name)
+    entries << found if found && !found.declaration?
+  end
+  return false if entries.empty?
+  builder = Builder.new(mod)
+  results = Hash(Value, Value).new
+  fn.blocks.each do |block|
+    next unless block.insts.any? { |inst| entry_call?(inst, entries) }
+    rebuilt = Array(Inst).new(block.insts.size + 2)
+    block.insts.each do |inst|
+      if entry_call?(inst, entries)
+        entry = EntryCall.new(mod, builder, inst, inst.args[0].as(Function))
+        if entry.follow
+          entry.left.each { |copy| rebuilt << copy }
+          results[inst] = entry.result.as(Value)
+          next
+        end
+      end
+      rebuilt << inst
+    end
+    refill(block.insts, rebuilt)
+  end
+  return false if results.empty?
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      k = 0
+      while k < inst.args.size
+        if result = results[inst.args[k]]?
+          inst.args[k] = result # entry-result
+        end
+        k = k + 1
+      end
+    end
+  end
+  true
+end

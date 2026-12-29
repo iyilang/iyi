@@ -3,21 +3,27 @@
 
 module compiler/semantic/error_report
 
+import std/unicode::{Unicode}
 import compiler/foundation/call_marks::{CallMarks}
-import compiler/foundation/error_text::{ErrorFrame, ErrorTrace}
+import compiler/foundation/error_text::{ErrorFrame, ErrorTrace, KeptNames}
 import compiler/foundation/location::{Location}
+import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/foundation/working_dir::{HostNames}
+import compiler/macros/strings::{MacroStrings}
 import compiler/semantic/arrival_hints::{ArrivalHints}
-import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, UndefinedMethodHint, VariableTypeHint}
+import compiler/semantic/closured_hints::{ClosuredHints, LateHeld}
+import compiler/semantic/error_hints::{AnswerHint, NilReasonHint, OverloadsHint, ReceiverHint, UndefinedMethodHint, ValueHint, VariableTypeHint}
 import compiler/semantic/error_sites::{CallFrame, ErrorHint, ErrorSite, ErrorSites, MacroTextHint}
 import compiler/semantic/main_visitor::{MainVisitor, Refusal}
-import compiler/semantic/match::{CallMatch}
+import compiler/semantic/match::{CallMatch, CallSignature}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, underscore}
-import compiler/syntax/ast::{ASTNode, Call, CharLiteral, Def, Extend, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, Path, StringLiteral, SymbolLiteral, TypeDeclaration, Var, Visibility}
-import compiler/types/types::{GenericInstanceType, TypeQueries, VirtualType}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?}
+import compiler/semantic/type_nodes::{type_node_system}
+import compiler/syntax/ast::{And, ArrayLiteral, Assign, ASTNode, Call, Cast, CharLiteral, Def, DoubleSplat, Expressions, Extend, HashLiteral, If, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, NodeMap, NumberLiteral, Or, Path, ProcLiteral, Return, Splat, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Union, Unless, Var, Visibility}
+import compiler/syntax/visitor::{Visitor}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericInstanceType, GenericModuleInstanceMetaclassType, GenericTraitInstanceType, NamedArgumentType, NamedTupleInstanceType, TupleInstanceType, TypeQueries, VirtualType}
 import std/levenshtein
 
 # What is told below the sentence on a constant nothing has. It asks the declarations alone, so a program refused before its
@@ -84,7 +90,7 @@ class ConstantHints
 
   # `App::Greeter` as an import writes it, `app/greeter`.
   def written_path(type : Type) : String
-    type.to_s.split("::").map { |part| underscore(part) }.join("/")
+    type.to_s.split("::").map { |part| MacroStrings.underscore(part) }.join("/")
   end
 
   private def package_module(name : String) : String?
@@ -132,7 +138,7 @@ class ConstantHints
   private def unimported_module(path : Path) : String?
     place = path.location
     return nil if place.nil? || !place.filename.ends_with?(".iyi")
-    written = path.names.map { |part| underscore(part) }.join("/")
+    written = path.names.map { |part| MacroStrings.underscore(part) }.join("/")
     return nil unless StdHints.module_file?(written)
     "`#{path}` is module `#{written}`, which this file has not imported: `import #{written}` (SPEC.md R-2b)"
   end
@@ -141,10 +147,10 @@ class ConstantHints
   # types around it.
   private def similar_path(path : Path, scope : Type) : String?
     start = path.global ? @program : TypeQueries.instance_type(scope)
-    similar_from(start, path.names, true)
+    similar_from(start, path.names, true, path.location)
   end
 
-  private def similar_from(scope : Type, names : Array(String), outward : Bool) : String?
+  private def similar_from(scope : Type, names : Array(String), outward : Bool, written : Location?) : String?
     type : Type? = scope
     index = 0
     while index < names.size
@@ -152,18 +158,19 @@ class ConstantHints
       break if previous.nil?
       name = names[index]
       type = previous.is_a?(NamedType) ? previous.as(NamedType).types[name]? : nil
+      type = nil if type && index == 0 && private_elsewhere?(type, written)
       break if type && index > 0 && type.private?
       if type.nil?
         near = [] of String
         shown = [] of String
         if previous.is_a?(NamedType)
           previous.as(NamedType).types.each do |type_name, candidate|
-            next if index > 0 && candidate.private?
-            near << type_name.downcase
+            next if index > 0 ? candidate.private? : private_elsewhere?(candidate, written)
+            near << Unicode.downcase(type_name)
             shown << type_name
           end
         end
-        if best = Levenshtein.find(name.downcase, near)
+        if best = Levenshtein.find(Unicode.downcase(name), near)
           at = near.index { |candidate| candidate == best }
           return (names[0, index] + [shown[at || 0]]).join("::")
         end
@@ -173,16 +180,107 @@ class ConstantHints
     end
     if scope.is_a?(ModuleType)
       scope.as(ModuleType).parents.each do |parent|
-        if match = similar_from(parent, names, false)
+        if match = similar_from(parent, names, false, written)
           return match
         end
       end
     end
     return nil if !outward || scope.is_a?(SemanticProgram)
     if around = scope.namespace
-      return similar_from(around, names, true)
+      return similar_from(around, names, true, written)
     end
     nil
+  end
+
+  # Whether *type* is another file's private top-level type, which hosted keeps out of the program's names.
+  private def private_elsewhere?(type : Type, written : Location?) : Bool
+    return false unless written && type.private? && type.namespace.is_a?(SemanticProgram)
+    !@program.declared_in_file?(type, TopLevelVisitor.expanded_source(written.filename))
+  end
+end
+
+# What the `return`s of a proc's body give, but those of the procs and defs in it.
+class ReturnedValues < Visitor
+  getter values : Array(ASTNode) = [] of ASTNode
+
+  def visit(node : Return) : Bool
+    if value = node.exp
+      @values << value
+    end
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  def visit(node : ProcLiteral) : Bool
+    false
+  end
+end
+
+# Whether *sought* stands in what is walked, or in what it is written out as.
+class Standing < Visitor
+  getter found : Bool = false
+
+  def initialize(@sought : ASTNode, @expansions : NodeMap(ASTNode))
+  end
+
+  def visit_any(node : ASTNode) : Bool
+    @found = true if node.object_id == @sought.object_id
+    if !@found && (written = @expansions[node]?)
+      written.accept(self)
+    end
+    !@found
+  end
+end
+
+# Where a body gives the local *name* a value: what it assigns to it, and the calls whose block has it as a parameter.
+class LocalValues < Visitor
+  getter values : Array(ASTNode) = [] of ASTNode
+  getter calls : Array(Call) = [] of Call
+
+  def initialize(@name : String, @expansions : NodeMap(ASTNode))
+  end
+
+  def visit(node : Assign) : Bool
+    target = node.target
+    @values << node.value if target.is_a?(Var) && target.name == @name
+    true
+  end
+
+  def visit(node : Call) : Bool
+    if block = node.block
+      @calls << node if block.args.any? { |arg| arg.name == @name }
+    end
+    true
+  end
+
+  # An entry that is no plain value stands in a local of the literal's own.
+  def visit(node : ArrayLiteral) : Bool
+    entries(node)
+  end
+
+  def visit(node : HashLiteral) : Bool
+    entries(node)
+  end
+
+  private def entries(literal : ASTNode) : Bool
+    if written = @expansions[literal]?
+      written.accept(self)
+      return false
+    end
+    true
+  end
+
+  def visit(node : Def) : Bool
+    false
+  end
+
+  # A proc's locals are its def's, and its own too.
+  def visit(node : ProcLiteral) : Bool
+    node.def.body.accept(self)
+    false
   end
 end
 
@@ -193,10 +291,15 @@ pub class ErrorReport
   @visitor : MainVisitor
   @program : SemanticProgram
   @constants : ConstantHints
+  # The body the refusal being told stands in.
+  @body : ASTNode
+  # The variables `answers` went through there.
+  @followed : Array(String) = [] of String
 
   # *root* is the program's own code; *traced* is whether the errors are written with their full trace.
   def initialize(@visitor : MainVisitor, @program : SemanticProgram, @root : ASTNode, @traced : Bool)
     @constants = ConstantHints.new(@program)
+    @body = @root
   end
 
   # The frames of the sentence *message*, which typing raised, put off or kept: those of the refusal it is (the string
@@ -238,11 +341,15 @@ pub class ErrorReport
     outer
   end
 
+  HOOKS = ["inherited", "included", "extended", "finished", "method_added"]
+
   # *told* inside the macro calls whose expansions hold its place, for what hosted reads after it expanded them.
   def self.in_expansions(told : ErrorFrame) : ErrorFrame
     frame = told
     place = told.location
     while place && (text = place.macro_text || place.pasted_by) && (site = text.site)
+      # Hosted reads what a hook wrote where the hook is run, inside no expansion of a call.
+      return frame if HOOKS.includes?(text.name)
       outer = ErrorFrame.new("expanding macro", site, text.name.starts_with?("macro_") ? 0 : text.name.size)
       outer.inner = frame
       frame = outer
@@ -315,17 +422,18 @@ pub class ErrorReport
     ErrorFrame.new(message, nil)
   end
 
+  # The refusal that said *message*, where it was first met.
   private def refusal_of(message : String) : Refusal?
     refusals = @visitor.refusals
     i = refusals.size - 1
     while i >= 0
-      return refusals[i] if refusals[i].reason.object_id == message.object_id
+      return refusals[i].origin if refusals[i].reason.object_id == message.object_id
       i -= 1
     end
     return nil if ErrorSites.exactly(message)
     i = refusals.size - 1
     while i >= 0
-      return refusals[i] if refusals[i].reason == message
+      return refusals[i].origin if refusals[i].reason == message
       i -= 1
     end
     nil
@@ -333,8 +441,10 @@ pub class ErrorReport
 
   def refusal_frame(refusal : Refusal) : ErrorFrame
     node = refusal.node
+    @body = body_around(node, refusal.call_frame)
     if site = ErrorSites.exactly(refusal.reason)
-      frame = ErrorFrame.new(told(refusal.reason, site.hint), site.location, site.size)
+      frame = ErrorFrame.new(told(refusal.reason, site.hint) + late_value(refusal, site.hint), site.location, site.size)
+      frame.edit = site.edit
       if (cause = site.hint) && cause.is_a?(NilReasonHint)
         reason = cause.as(NilReasonHint)
         nodes = reason.nodes.map { |met| ErrorFrame.new("", ErrorSites.place(met), met.is_a?(Call) || ErrorSites.name_location(met) ? ErrorSites.name_size(met) : -1) }
@@ -350,10 +460,22 @@ pub class ErrorReport
       frame = calling(frame, node, node.as(Call).name, node.as(Call).args) if node.is_a?(Call) && refusal.reason.starts_with?("undefined constant ") && about.object_id != node.object_id
       frame = ErrorReport.in_macro(frame, site, node)
     else
-      frame = ErrorFrame.new(refusal.reason, ErrorSites.place(node), ErrorSites.name_size(node))
+      frame = ErrorFrame.new(refusal.reason + late_value(refusal, nil), ErrorSites.place(node), ErrorSites.name_size(node))
     end
     frame = called(frame, refusal.call_frame)
     refusal.probe ? frame : ErrorReport.in_expansions(frame)
+  end
+
+  # The body *node* is written in: a block is typed inside the calls that yield to it.
+  private def body_around(node : ASTNode, call_frame : CallFrame?) : ASTNode
+    frame = call_frame
+    while frame
+      standing = Standing.new(node, @visitor.expansions)
+      frame.definition.body.accept(standing)
+      return frame.definition.body if standing.found
+      frame = frame.outer
+    end
+    @root
   end
 
   # *told* inside the calls that led to it, as a full trace shows them.
@@ -387,6 +509,10 @@ pub class ErrorReport
       if receiver = hint.as(UndefinedMethodHint).call.obj
         return OwnerTrace.new(@visitor, hint.as(UndefinedMethodHint).owner, @root).of(receiver, body)
       end
+    elsif hint.is_a?(ReceiverHint)
+      if receiver = hint.call.obj
+        return OwnerTrace.new(@visitor, hint.owner, @root).of(receiver, body)
+      end
     elsif hint.is_a?(AnswerHint)
       return OwnerTrace.new(@visitor, hint.as(AnswerHint).answered, @root).of_answer(hint.as(AnswerHint).definition)
     elsif hint.is_a?(OverloadsHint)
@@ -404,8 +530,16 @@ pub class ErrorReport
   # Hosted Call#signature: the call's receiver and name, and the types of its arguments.
   private def signature(site : ASTNode, name : String, given : Array(ASTNode)) : String
     arguments = [] of String
+    # A written call is told with what it is written with: *given* also holds its named arguments and the defaults.
+    given = site.as(Call).args if site.is_a?(Call)
     given.each do |argument|
-      if type = @visitor.type_of?(argument)
+      type = @visitor.type_of?(argument)
+      next if type.nil?
+      if argument.is_a?(Splat) && type.is_a?(TupleInstanceType)
+        type.tuple_types.each { |entry| arguments << entry.to_s }
+      elsif argument.is_a?(DoubleSplat) && type.is_a?(NamedTupleInstanceType)
+        type.entries.each { |entry| arguments << "#{quote_for_named_argument(entry.name)}: #{entry.type.to_s}" }
+      else
         arguments << type.to_s
       end
     end
@@ -415,7 +549,7 @@ pub class ErrorReport
       if named = call.named_args
         named.each do |argument|
           if type = @visitor.type_of?(argument.value)
-            arguments << "#{argument.name}: #{type.to_s}"
+            arguments << "#{quote_for_named_argument(argument.name)}: #{type.to_s}"
           end
         end
       end
@@ -438,7 +572,7 @@ pub class ErrorReport
       return overloads(message, hint.as(OverloadsHint))
     elsif hint.is_a?(VariableTypeHint)
       variable = hint.as(VariableTypeHint)
-      near = similar_variable(variable)
+      near = variable.near ? similar_variable(variable) : nil
       return "#{message}#{near ? "\nDid you mean '#{near}'?" : ""}\n\n#{annotation_wanted(variable)}"
     end
     message
@@ -485,7 +619,9 @@ pub class ErrorReport
         text = "#{text}\n\nOverloads are:"
       end
     else
-      if actual = hint.actual
+      if read = late_argument(hint)
+        text = "#{text}\n\n#{late_sentence(read)}"
+      elsif actual = hint.actual
         argument_hints(hint, actual).each { |below| text = "#{text}\n\n#{below}" }
       end
       text = "#{text}\n\nOverloads are:"
@@ -494,7 +630,269 @@ pub class ErrorReport
     hint.defs.each do |definition|
       text = "#{text}\n - #{@visitor.format_overload_signature(hint.owner, definition, types)}" unless definition.abstract
     end
-    text
+    text + hint.missing
+  end
+
+  # -- a variable a closure reads late ------------------------------------------------------------------------------------
+  #
+  # A closure's read of a variable has the type of everything assigned after the closure is made too (ClosureFrame's
+  # record_late), so a value that fits in the code around the closure may not fit in it. Below such an error stands why, when
+  # it is the reason: with what the variable held where the closure was made, the value would fit.
+
+  private def late_sentence(node : Var) : String
+    name = node.name
+    held = ClosuredHints.late_held?(node)
+    type = @visitor.type_of?(node)
+    added = held && type ? members(type).reject { |member| held.members.includes?(member) } : [] of String
+    now = type.nil? || added == ["Nil"] ? "can be nil" : "is #{type}"
+    "#{name} #{now} here: the closure reads it when it runs, and it is assigned again after the closure is made. Make the closure in a def that takes `#{name}`, which nothing assigns again there. A copy (`value = #{name}`) before the closure does too, but not in a `while` or `until`: its turns share one `value`, and every closure would read the last one's. In a `loop do` each turn has its own"
+  end
+
+  private def members(type : Type) : Array(String)
+    type.is_a?(UnionType) ? type.as(UnionType).union_types.map { |member| member.to_s } : [type.to_s]
+  end
+
+  # The late read that gave *receiver* its type *type*, of which a member has not the method called. The first typing took
+  # what the variables held where the closures were made, and passed: whatever is refused now, a late read brought.
+  private def late_receiver(receiver : ASTNode, type : Type) : Var?
+    leaves(receiver).each do |part|
+      next unless part.is_a?(Var) && ClosuredHints.late_held?(part)
+      read = @visitor.type_of?(part)
+      return part if read && read.full_name == type.full_name
+    end
+    nil
+  end
+
+  # The type the late read *node* would have with what the variable held where the closure was made.
+  private def held_type(node : Var) : Type?
+    held = ClosuredHints.late_held?(node)
+    type = @visitor.type_of?(node)
+    return nil if held.nil? || !type.is_a?(UnionType)
+    found : Type? = nil
+    type.as(UnionType).union_types.each do |member|
+      next unless held.members.includes?(member.to_s)
+      found = found ? @program.type_merge(found, member) : member
+    end
+    found
+  end
+
+  # The late read a call no overload takes fails for.
+  private def late_argument(hint : OverloadsHint) : Var?
+    if argument = hint.argument
+      argument = argument.value if argument.is_a?(NamedArgument)
+      return argument if argument.is_a?(Var) && ClosuredHints.late_held?(argument)
+      actual = hint.actual
+      return actual ? late_part(leaves(argument), actual.to_s, hint.expected.map { |type| type.to_s }) : nil
+    end
+    named = hint.call.named_args
+    read : Var? = nil
+    types = [] of Type
+    hint.arguments.each do |given|
+      type = @visitor.type_of?(given)
+      if given.is_a?(Var) && (held = held_type(given))
+        read ||= given
+        type = held
+      end
+      return nil if type.nil?
+      types << type
+    end
+    names : Array(NamedArgumentType)? = nil
+    if named
+      names = [] of NamedArgumentType
+      named.each do |entry|
+        given = entry.value
+        type = @visitor.type_of?(given)
+        if given.is_a?(Var) && (held = held_type(given))
+          read ||= given
+          type = held
+        end
+        return nil if type.nil?
+        names << NamedArgumentType.new(entry.name, type)
+      end
+    end
+    return nil if read.nil?
+    signature = CallSignature.new(hint.name, types, names, !hint.call.block.nil?)
+    taken = hint.defs.any? { |definition| takes?(signature, definition, hint.owner) }
+    taken ? read : nil
+  end
+
+  private def takes?(signature : CallSignature, definition : Def, owner : Type) : Bool
+    defining = @program.written_owner(definition)
+    return false if defining.nil?
+    imports = @program.current_imports
+    import_defs = @program.current_import_defs
+    @visitor.enter_file_scope(definition)
+    attempt = CallMatch.attempt(type_node_system(@program), signature, definition, owner, defining)
+    @program.current_imports = imports
+    @program.current_import_defs = import_defs
+    !attempt.match.nil?
+  end
+
+  # What stands below *refusal*, a value of another type than the one written for it.
+  private def late_value(refusal : Refusal, hint : ErrorHint?) : String
+    node = refusal.node
+    parts : Array(ASTNode)? = nil
+    before = " must be "
+    if hint.is_a?(ValueHint)
+      value = hint.value
+      if value.is_a?(Var) && (held = held_type(value)) && held.subtype_of?(hint.expected)
+        return "\n\n#{late_sentence(value)}"
+      end
+      parts = leaves(value)
+    elsif node.is_a?(ProcLiteral) && refusal.reason.starts_with?("expected Proc to return ")
+      parts = leaves(node)
+      before = " to return "
+    elsif node.is_a?(Call) && (block = node.block) && refusal.reason.starts_with?("expected block to return ")
+      parts = leaves(block.body)
+      before = " to return "
+    end
+    return "" if parts.nil?
+    line = refusal.reason.split('\n')[0]
+    from = line.index(before)
+    at = line.rindex(", not ")
+    return "" if from.nil? || at.nil? || at < from
+    wanted = line[from + before.bytesize, at - from - before.bytesize]
+    given = line[at + 6, line.bytesize - at - 6]
+    read = late_part(parts, given, [wanted])
+    read ? "\n\n#{late_sentence(read)}" : ""
+  end
+
+  # The late read among *parts*, what a value is made of, that makes its type *given* none of *wanted*, by their texts.
+  private def late_part(parts : Array(ASTNode), given : String, wanted : Array(String)) : Var?
+    whole = bare(given)
+    asked = wanted.map { |text| bare(text) }
+    parts.each do |part|
+      read = part.is_a?(Cast) ? without_parentheses(part.obj) : part
+      next unless read.is_a?(Var)
+      held = ClosuredHints.late_held?(read)
+      type = @visitor.type_of?(part)
+      next if held.nil? || type.nil?
+      now = bare(type.to_s)
+      at = whole.rindex(now)
+      next if at.nil?
+      ahead = whole[0, at]
+      behind = whole[at + now.bytesize, whole.bytesize - at - now.bytesize]
+      if part.is_a?(Cast)
+        # A cast to a union the variable's type was in has that union.
+        target = part.to
+        next unless target.is_a?(Union)
+        fits = asked.any? do |text|
+          next false unless text.bytesize > ahead.bytesize + behind.bytesize && text.starts_with?(ahead) && text.ends_with?(behind)
+          names = text[ahead.bytesize, text.bytesize - ahead.bytesize - behind.bytesize].split(" | ")
+          names.size == target.types.size && held.members.all? { |member| names.includes?(member) }
+        end
+      else
+        fits = asked.includes?("#{ahead}#{bare(held.text)}#{behind}") || (ahead.empty? && behind.empty? && asked.any? { |text| (held.members - text.split(" | ")).empty? })
+      end
+      return read if fits
+    end
+    nil
+  end
+
+  private def without_parentheses(node : ASTNode) : ASTNode
+    inner = node
+    while inner.is_a?(Expressions) && inner.expressions.size == 1
+      inner = inner.expressions[0]
+    end
+    inner
+  end
+
+  # A type's text without the parentheses, which stand around a union in some places and not in others.
+  private def bare(text : String) : String
+    text.gsub("(", "").gsub(")", "")
+  end
+
+  # What *node*'s value is, or is made of: the reads, casts, literals and calls it comes from.
+  private def leaves(node : ASTNode) : Array(ASTNode)
+    @followed.clear
+    answers(node)
+  end
+
+  private def answers(node : ASTNode, into : Array(ASTNode) = [] of ASTNode) : Array(ASTNode)
+    case node
+    when Var
+      if ClosuredHints.late_held?(node) || @followed.includes?(node.name)
+        into << node
+      else
+        @followed << node.name
+        given = LocalValues.new(node.name, @visitor.expansions)
+        @body.accept(given)
+        if given.values.size == 1 && given.calls.empty?
+          answers(given.values[0], into)
+        elsif given.values.empty? && given.calls.size == 1 && (list = given.calls[0].obj) && holds?(list, node)
+          elements(list, into)
+        else
+          into << node
+        end
+      end
+    when Expressions
+      answers(node.expressions.last, into) unless node.expressions.empty?
+    when Assign
+      answers(node.value, into)
+    when And, Or
+      written = @visitor.expansions[node]?
+      written ? answers(written, into) : (into << node)
+    when If, Unless
+      answers(node.then, into)
+      answers(node.else, into)
+    when ProcLiteral
+      answers(node.def.body, into)
+      returned = ReturnedValues.new
+      node.def.body.accept(returned)
+      returned.values.each { |value| answers(value, into) }
+    when ArrayLiteral
+      elements(node, into)
+    when TupleLiteral
+      node.elements.each { |element| answers(element, into) }
+    when Splat
+      answers(node.exp, into)
+    when Call
+      picked = node.obj
+      picked = without_parentheses(picked) if picked
+      called = node.name == "call" && picked.is_a?(ProcLiteral)
+      index = node.name == "[]" && node.args.size == 1 ? node.args[0] : nil
+      if picked && called
+        answers(picked, into)
+      elsif picked.is_a?(TupleLiteral) && index.is_a?(NumberLiteral) && (element = picked.elements[index.value.to_i? || -1]?)
+        answers(element, into)
+      else
+        into << node
+      end
+    else
+      into << node
+    end
+    into
+  end
+
+  # Whether the collection *list* is one of *element*'s type.
+  private def holds?(list : ASTNode, element : ASTNode) : Bool
+    type = @visitor.type_of?(list)
+    if type.nil? && (written = @visitor.expansions[list]?)
+      type = @visitor.type_of?(written)
+    end
+    held = @visitor.type_of?(element)
+    return false if held.nil? || !type.is_a?(GenericInstanceType)
+    type.as(GenericInstanceType).type_args.any? { |arg| arg.full_name == held.full_name }
+  end
+
+  # What the elements of the collection *list* are made of.
+  private def elements(list : ASTNode, into : Array(ASTNode)) : Nil
+    if list.is_a?(ArrayLiteral)
+      # What is typed are copies of its elements, each stored by a call.
+      written = @visitor.expansions[list]?
+      if written.is_a?(Expressions)
+        written.expressions.each do |store|
+          answers(store.args.last, into) if store.is_a?(Call) && (store.name == "[]=" || store.name == "<<")
+        end
+      else
+        list.elements.each { |element| answers(element, into) }
+      end
+    elsif list.is_a?(Call) && (block = list.block) && holds?(list, block.body)
+      answers(block.body, into)
+    else
+      into << list
+    end
+    nil
   end
 
   # The module of the standard library whose def of the name takes this many arguments.
@@ -513,7 +911,7 @@ pub class ErrorReport
     expected = hint.expected
     sole = expected.size == 1 ? expected[0].full_name : ""
     if argument.is_a?(StringLiteral) && argument.as(StringLiteral).value.size == 1 && sole == "Char"
-      found << "Did you mean #{argument.as(StringLiteral).value[0].inspect}? A one-character string is still a `String`; `#{hint.name}` takes a `Char`, written in single quotes"
+      found << "Did you mean #{argument.as(StringLiteral).value.chars[0].inspect}? A one-character string is still a `String`; `#{hint.name}` takes a `Char`, written in single quotes"
     elsif argument.is_a?(CharLiteral) && sole == "String"
       found << "Did you mean #{argument.as(CharLiteral).value.to_s.inspect}? `#{hint.name}` takes a `String`, written in double quotes; single quotes make a `Char`"
     end
@@ -522,7 +920,7 @@ pub class ErrorReport
         found << reach
       end
     end
-    if wanted = expected.find { |type| type.is_a?(TraitType) }
+    if wanted = expected.find { |type| type.is_a?(TraitType) || type.is_a?(GenericTraitInstanceType) }
       plain = actual.devirtualize
       if plain.is_a?(UnionType)
         found << union_lacks_trait(plain.as(UnionType), wanted, argument)
@@ -587,6 +985,8 @@ pub class ErrorReport
   # A type the compiler or iyi's prelude declares.
   private def prelude_type?(owner : Type) : Bool
     return false unless StdHints.prelude?
+    # The metaclass of a generic's instance (`Array(Int32).foo`) is no MetaclassType in hosted: nothing is said of it.
+    return false if owner.is_a?(GenericClassInstanceMetaclassType) || owner.is_a?(GenericModuleInstanceMetaclassType)
     type = TypeQueries.instance_type(owner)
     type = type.as(GenericInstanceType).generic_type if type.is_a?(GenericInstanceType)
     return false unless type.is_a?(NamedType)
@@ -650,8 +1050,8 @@ pub class ErrorReport
     found = [] of Def
     similar_candidates(hint.owner, hint, outside, found, Set(String).new)
     return nil if found.empty?
-    lower = hint.name.downcase
-    found.each { |definition| return definition.name if definition.name.downcase == lower }
+    lower = Unicode.downcase(hint.name)
+    found.each { |definition| return definition.name if Unicode.downcase(definition.name) == lower }
     Levenshtein.find(hint.name, found.map { |definition| definition.name })
   end
 
@@ -687,8 +1087,9 @@ pub class ErrorReport
     exporting = [] of ModuleType
     hiding = [] of ModuleType
     @constants.units.each do |unit|
-      next unless unit.defs.has_key?(name)
-      if unit.exported_names.includes?(name)
+      defs = unit.defs[name]?
+      next if defs.nil?
+      if defs.any? { |item| !iyi_unexported?(unit, item.visibility) }
         exporting << unit
       else
         hiding << unit
@@ -735,11 +1136,13 @@ pub class ErrorReport
     type = TypeQueries.instance_type(owner)
     return nil unless type.is_a?(NamedType) && !type.is_a?(SemanticProgram)
     others = [] of Type
-    if other = @program.types[type.name]?
+    # The program's own, not another file's private one.
+    name = KeptNames.shown(type.name)
+    if (other = @program.type_read_at(name, nil)) && !other.private?
       others << other
     end
     @constants.units.each do |unit|
-      if other = unit.types[type.name]?
+      if other = unit.types[name]?
         others << other
       end
     end
@@ -753,8 +1156,8 @@ pub class ErrorReport
       shadowed = type
     end
     return nil if shadow.nil? || shadowed.nil?
-    vars = shadow.all_instance_vars?
-    return nil if vars.nil? || !vars.empty?
+    return nil unless shadow.is_a?(NonGenericClassType) || shadow.is_a?(NonGenericModuleType)
+    return nil unless shadow.as(ModuleType).all_instance_vars.empty?
     places = shadow.locations
     return nil if places.nil? || places.empty?
     around = shadowed.namespace
@@ -781,7 +1184,7 @@ pub class ErrorReport
     verb = at ? name[0, at] : name
     return nil if verb.empty?
     tail = at ? name[at, name.bytesize - at] : ""
-    ["#{verb}ed#{tail}", "#{verb}d#{tail}", "#{verb}#{verb[verb.size - 1]}ed#{tail}"].each do |candidate|
+    ["#{verb}ed#{tail}", "#{verb}d#{tail}", "#{verb}#{verb.chars.last}ed#{tail}"].each do |candidate|
       return candidate if candidate != name && public_def?(owner, candidate)
     end
     nil
@@ -818,10 +1221,11 @@ pub class ErrorReport
     text.includes?("\n") || text.size > 60 ? nil : text
   end
 
-  private def nil_receiver(node : ASTNode, name : String) : String
+  private def nil_receiver(node : ASTNode, name : String, late : Var?) : String
     lead = ""
     lead = "There is no `try`. " if name == "try"
     lead = "There is no `not_nil!`: `!` propagates an error here (SPEC.md III.1.7a). " if name == "not_nil"
+    return "#{lead}#{late_sentence(late)}" if late
     code = receiver_code(node)
     if node.is_a?(Var)
       return "#{lead}#{code} can be nil here: narrow it first (`if #{code}`) or give the nil an answer (`#{code} || default`)"
@@ -886,8 +1290,12 @@ pub class ErrorReport
     end
     hinted = false
     if receiver && (type = @visitor.type_of?(receiver)) && type.full_name != owner.full_name
+      late = late_receiver(receiver, type)
       if owner.nil_type?
-        text = "#{text}\n#{nil_receiver(receiver, name)}"
+        text = "#{text}\n#{nil_receiver(receiver, name, late)}"
+        hinted = true
+      elsif late
+        text = "#{text}\n#{late_sentence(late)}"
         hinted = true
       elsif type.is_a?(UnionType) && error_member?(owner)
         text = "#{text}\n#{error_receiver(receiver, type.as(UnionType))}"

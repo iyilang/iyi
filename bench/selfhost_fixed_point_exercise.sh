@@ -124,8 +124,8 @@ setup_fail() { echo "selfhost_fixed_point: SETUP FAILURE: $*"; exit 2; }
 [ "$HOST_OS" = windows ] || [ -n "${TIME[0]}" ] || setup_fail "Python is required to measure the stages' peak RSS and wall time"
 
 # The proof's patch: the source line it replaces and the line it writes (SELF_SIZE: the running compiler's size).
-PROOF_OLD='  executable = String.new(image.executable)'
-PROOF_NEW="  executable = String.new(image.executable) + $SELF_SIZE.to_s"
+PROOF_OLD='  refusal = write_image(String.new(image.executable), '
+PROOF_NEW="  refusal = write_image(String.new(image.executable) + $SELF_SIZE.to_s, "
 
 # A backup left by a run that was killed before it could restore the source. It is untracked, so it survives a
 # checkout or reset: restore it only while the source still carries the proof's patch, else it is stale.
@@ -252,7 +252,8 @@ stage() {
   printf "%s %s: rc=%s phase=%s peak_rss=%s MB time=%s s md5=%s\n" "$([ "$p" = s ] && echo stage || echo "proof stage")" \
     "$n" "$rc" "$phase" "$rss" "$wall" "$([ -f "$out" ] && md5_of "$out" || echo none)"
   if [ "$rc" != 0 ] || [ ! -x "$out" ]; then
-    tail -20 "$log" "$WORK/$p$n.out" 2>/dev/null
+    # Windows keeps what the measuring script itself says apart, in the .time file.
+    tail -n 20 "$log" "$log.time" "$WORK/$p$n.out" "$WORK/$p$n.probe" 2>/dev/null
     setup_fail "$([ "$p" = s ] || echo "proof ")stage $n did not build (log $log)"
   fi
   [ "$rss" != "?" ] && [ "$wall" != "?" ] ||

@@ -1,0 +1,8 @@
+# After the last turn `job` is what the closed channel answers.
+jobs = Channel(Int32).new(4)
+group do |tasks|
+  tasks.spawn { 3.times { |i| jobs.send(i) }; jobs.close }
+  while (job = jobs.receive).is_a?(Int32)
+    tasks.spawn { puts job * 2 }
+  end
+end

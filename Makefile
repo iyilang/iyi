@@ -2,6 +2,163 @@ all: ##
 
 -include Makefile.local # for optional local options e.g. threads
 
+hosted ?= ## Build the compiler written in Crystal, which the gates compare with, and not iyi
+
+ifeq ($(strip $(hosted)),)
+
+# iyi is built by an iyi: the release seed.lock names, or the compiler `seed`
+# is the path of. No Crystal and no LLVM is asked for.
+#
+# The seed compiles this source, what comes out compiles it again, and that
+# second compiler is the one that is used and packed: its code is written by
+# this source and not by the seed. A package is made only when a third one,
+# built by the second, is the same byte for byte.
+#
+# With `hosted=1` everything below the `else` is read instead: the compiler
+# written in Crystal, which bench/ compares this one with. It is in no package.
+
+## Build iyi with the release seed.lock names, then run a program with ./bin/iyi
+##   $ make
+## Build it with a compiler that is here already
+##   $ make seed=/path/to/bin/iyi
+## Install it
+##   $ make && sudo make install_iyi
+## Make the archive a release publishes
+##   $ make iyi-tarball
+## Build the compiler written in Crystal, which the gates compare with
+##   $ make hosted=1
+
+seed    ?= ## Path of the iyi that builds this one (default: the release seed.lock names)
+threads ?= 4## Threads of each compile (default: 4)
+target  ?= ## With iyi_for: the triple of the system it builds iyi for
+
+O       := .build
+INSTALL ?= /usr/bin/install
+DESTDIR ?=
+PREFIX  ?= /usr/local
+BINDIR  ?= $(PREFIX)/bin
+DATADIR ?= $(PREFIX)/share
+
+IYI_VERSION := $(shell cat src/IYI_VERSION)
+# Linux names the processor aarch64 that every archive calls arm64.
+IYI_PACKAGE := iyi-$(IYI_VERSION)-$(shell uname -s | tr A-Z a-z)-$(shell uname -m | sed s/aarch64/arm64/)
+
+LIBRARY_SOURCES  := $(shell find src/iyi src/std -type f)
+COMPILER_SOURCES := $(shell find src/compiler -name '*.iyi' -o -name '*.ir') $(wildcard src/compiler/command/guide/*.md) src/IYI_VERSION
+
+export THREADS := $(threads)
+
+.PHONY: all iyi iyi-fetch
+all: iyi iyi-fetch
+
+iyi: $(O)/iyi ## Build iyi, runnable as ./bin/iyi [default, with iyi-fetch]
+
+iyi-fetch: $(O)/iyi-fetch ## Build the HTTPS fetch helper
+
+$(O)/stage1/iyi: $(COMPILER_SOURCES) seed.lock
+	sh scripts/stage.sh "$(strip $(seed))" $@ src/compiler/stage1.iyi seed
+
+$(O)/stage2/iyi: $(O)/stage1/iyi $(LIBRARY_SOURCES)
+	sh scripts/stage.sh $(CURDIR)/$< $@ src/compiler/stage1.iyi
+
+$(O)/stage3/iyi: $(O)/stage2/iyi
+	sh scripts/stage.sh $(CURDIR)/$< $@ src/compiler/stage1.iyi
+
+# Moved into place, so that one that runs goes on as it was. The compiler
+# written in Crystal stands there after a `hosted=1`: whatever is not stage
+# two is replaced, however new it is.
+ifneq ($(shell cmp -s $(O)/stage2/iyi $(O)/iyi && echo same),same)
+.PHONY: $(O)/iyi
+endif
+$(O)/iyi: $(O)/stage2/iyi
+	cp "$<" "$@.new" && mv -f "$@.new" "$@"
+	@echo "built $@: run it as ./bin/iyi"
+
+$(O)/fetch/iyi-fetch: $(O)/stage2/iyi tools/iyi-fetch/fetch.iyi
+	sh scripts/stage.sh $(CURDIR)/$< $@ tools/iyi-fetch/fetch.iyi
+
+$(O)/iyi-fetch: $(O)/fetch/iyi-fetch
+	cp "$<" "$@.new" && mv -f "$@.new" "$@"
+
+.PHONY: fixed_point
+fixed_point: $(O)/stage3/iyi ## Check that iyi, built by itself, is the same byte for byte
+	cmp "$(O)/stage2/iyi" "$(O)/stage3/iyi"
+	@echo "fixed point: iyi, built by itself, is the same byte for byte"
+
+.PHONY: iyi_for
+iyi_for: $(O)/iyi ## Build iyi for another system (target=TRIPLE), to be the seed of the first build there
+	@test -n "$(strip $(target))" || { echo "iyi_for needs the system: make iyi_for target=aarch64-linux-gnu"; exit 1; }
+	STAGE_TARGET="$(strip $(target))" sh scripts/stage.sh $(CURDIR)/$(O)/stage2/iyi $(O)/for/$(strip $(target))/iyi src/compiler/stage1.iyi
+
+.PHONY: test iyi_test
+test: iyi_test
+
+iyi_test: $(O)/iyi ## Run iyi's own tests (test/)
+	$(O)/iyi test test/
+
+.PHONY: format
+format: $(O)/iyi ## Format sources (check=1: only say what would change)
+# bench/fixtures holds texts a formatter would spoil: hosted=1's `format` names them.
+	git -c safe.directory='*' ls-files -z --cached --others --exclude-standard '*.iyi' ':!:bench/fixtures/**' \
+	  | xargs -0 $(O)/iyi fmt$(if $(check), --check)
+
+.PHONY: install_iyi
+install_iyi: $(O)/iyi $(O)/iyi-fetch ## Install iyi and its library at DESTDIR
+# The library is replaced, not merged into: a file an older install left is
+# still found by an import. What installs before 0.23.0 had beside `iyi`, the
+# build daemon and the other compiler, go with them.
+	rm -rf "$(DESTDIR)$(DATADIR)/iyi"
+	rm -f "$(DESTDIR)$(BINDIR)/iyi-daemon" "$(DESTDIR)$(BINDIR)/iyi-native" "$(DESTDIR)$(BINDIR)/iyi-hosted"
+	$(INSTALL) -d -m 0755 "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(DATADIR)/iyi/src" "$(DESTDIR)$(DATADIR)/licenses/iyi"
+	$(INSTALL) -m 0755 "$(O)/iyi" "$(DESTDIR)$(BINDIR)/iyi"
+	$(INSTALL) -m 0755 "$(O)/iyi-fetch" "$(DESTDIR)$(BINDIR)/iyi-fetch"
+	cp -R -p src/iyi src/std "$(DESTDIR)$(DATADIR)/iyi/src/"
+	$(INSTALL) -m 0644 LICENSE NOTICE.md src/compiler/mod/GO_LICENSE "$(DESTDIR)$(DATADIR)/licenses/iyi/"
+
+.PHONY: uninstall_iyi
+uninstall_iyi: ## Remove what install_iyi installed
+	rm -f "$(DESTDIR)$(BINDIR)/iyi" "$(DESTDIR)$(BINDIR)/iyi-fetch"
+	rm -rf "$(DESTDIR)$(DATADIR)/iyi" "$(DESTDIR)$(DATADIR)/licenses/iyi"
+
+# The same layout in a file somebody can download. Relocatable, because the
+# compiler finds its library relative to itself.
+.PHONY: iyi-tarball
+iyi-tarball: fixed_point $(O)/iyi $(O)/iyi-fetch ## Make the archive a release publishes, at .build
+	@commit=$$(git rev-parse --short=10 HEAD 2>/dev/null) || exit 0; $(O)/iyi version | grep -qF "($$commit " || \
+	  { echo "$(O)/iyi was built from another commit than $$commit: make clean, then make iyi-tarball"; exit 1; }
+	rm -rf "$(O)/iyi-package"
+	$(MAKE) install_iyi DESTDIR="$(CURDIR)/$(O)/iyi-package" PREFIX=""
+	$(INSTALL) -m 0644 README.md SPEC.md BENCHMARKS.md INSTALL.md "$(O)/iyi-package/share/iyi/"
+	cp -R -p samples/iyi "$(O)/iyi-package/share/iyi/samples"
+# A sample that was built here left its program beside it, and one with a
+# dependency the artifacts of it.
+	find "$(O)/iyi-package/share/iyi/samples" \( -name lib -o -name mods \) -type d -prune -exec rm -rf {} +
+	find "$(O)/iyi-package/share/iyi/samples" -type f -perm -u+x -delete
+	find "$(O)/iyi-package/share/iyi/samples" -type d -empty -delete
+	sh scripts/package-closed.sh "$(O)/iyi-package"
+# COPYFILE_DISABLE, because Apple's tar otherwise writes the extended attributes of `f` as a file `._f` beside it and does
+# not list them: 0.22.0's darwin archive had 2,074.
+	COPYFILE_DISABLE=1 tar -czf "$(O)/$(IYI_PACKAGE).tar.gz" -C "$(O)/iyi-package" .
+	@echo "wrote $(O)/$(IYI_PACKAGE).tar.gz"
+
+.PHONY: clean
+clean: ## Clean up built directories and files
+	rm -rf $(O)
+
+.PHONY: help
+help: ## Show this help
+	@echo
+	@printf '\033[34mtargets:\033[0m\n'
+	@awk '/^else # hosted/ { exit } /^[a-zA-Z_-]+:.*## / { split($$0, a, ":"); sub(/.*## /, ""); printf "  \033[36m%-15s\033[0m %s\n", a[1], $$0 }' Makefile | sort
+	@echo
+	@printf '\033[34moptional variables:\033[0m\n'
+	@awk '/^else # hosted/ { exit } /^[a-zA-Z_-]+ *\?=.*## / { split($$0, a, " "); sub(/.*## /, ""); printf "  \033[36m%-15s\033[0m %s\n", a[1], $$0 }' Makefile | sort
+	@echo
+	@printf '\033[34mrecipes:\033[0m\n'
+	@awk '/^else # hosted/ { exit } /^## [a-zA-Z]/ { sub(/^## /, ""); printf "  \033[36m%s\033[0m\n", $$0 } /^##  / { sub(/^## /, ""); print }' Makefile
+
+else # hosted
+
 # Populate pinned upstream files before parse-time source and version reads.
 ifneq ($(strip $(if $(MAKECMDGOALS),$(filter-out clean clean_crystal clean_man clean_cache help,$(MAKECMDGOALS)),all)),)
 ifneq ($(shell sh scripts/crystal-upstream.sh),ok)
@@ -51,7 +208,7 @@ sequential_codegen ?= $(if $(filter 0,$(supports_mt)),true,)## Enforce sequentia
 O            := .build
 # iyi: the two version files are compiled in with `read_file`, so a build that
 # does not depend on them says the old number after the number changes.
-SOURCES      := $(shell find src -name '*.cr') src/VERSION src/IYI_VERSION
+SOURCES      := $(shell find src -name '*.cr') src/VERSION src/IYI_VERSION $(wildcard src/compiler/command/guide/*.md)
 SPEC_SOURCES := $(shell find spec -name '*.cr')
 MAN1PAGES    := $(patsubst doc/man/%.adoc,man/%.1,$(wildcard doc/man/*.adoc))
 override FLAGS += -D strict_multi_assign -D preview_overload_order $(if $(release),--release )$(if $(stats),--stats )$(if $(progress),--progress )$(if $(threads),--threads $(threads) )$(if $(debug),-d )$(if $(static),--static )$(if $(LDFLAGS),--link-flags="$(LDFLAGS)" )$(if $(target),--cross-compile --target $(target) )
@@ -183,37 +340,8 @@ CRYSTAL_DAEMON_BIN := crystal-daemon$(EXE)
 # `iyi daemon start` looks for a sibling named after the binary that was typed.
 IYI_DAEMON_BIN := iyi-daemon$(EXE)
 IYI_FETCH_BIN := iyi-fetch$(EXE)
-
-# iyi: what a downloadable build of iyi is called.
-IYI_VERSION ?= $(shell cat src/IYI_VERSION)
-IYI_PACKAGE := iyi-$(IYI_VERSION)-$(shell uname -s | tr A-Z a-z)-$(shell uname -m)
-
-# iyi: "beside this binary", in the loader's own words — the token differs
-# per platform and nothing else about the rule does.
-#
-# The compiler needs one shared library at *runtime* that a fresh machine
-# has no reason to own: LLVM's. A tarball that does not carry it is a
-# tarball whose `bin/iyi` dies on `libLLVM.so.NN: cannot open shared object
-# file` — which every release before this one shipped, invisibly, because
-# the gate that unpacks the tarball ran on the machine that built it and
-# found the library it had just linked against. So the package carries
-# libLLVM in `lib/`, the binaries carry an rpath that finds it there, and
-# CI's clean room runs the whole thing in an image with nothing on it.
-# `\$$ORIGIN` and not `$$ORIGIN`: the bootstrap compiler runs its link command through a
-# shell, so an unescaped token is expanded there and the binary is left
-# asking for `/../lib` — which resolves to the *system* library and hides
-# the bug it was written to fix. Measured, not guessed: the first cut
-# shipped exactly that.
-# A comma cannot be written inside a `$(if ...)` without this: make reads
-# it as an argument separator.
-comma := ,
-ORIGIN_TOKEN := $(if $(filter Darwin,$(shell uname -s)),@loader_path,\$$ORIGIN)
-# `--disable-new-dtags` earns its keep: the modern `DT_RUNPATH` applies
-# only to the object that declares it, so the binary found the bundled
-# libLLVM and libLLVM then went looking for *its* libedit in /usr/lib.
-# The old `DT_RPATH` is inherited by the whole chain, which is what a
-# self-contained package needs.
-SELF_RPATH   := --link-flags='-Wl,-rpath,$(ORIGIN_TOKEN)/../lib $(if $(filter Darwin,$(shell uname -s)),,-Wl$(comma)--disable-new-dtags)'
+# iyi: the compiler written in iyi, built by the one written in Crystal, for the gates that compare the two.
+IYI_NATIVE_BIN := iyi-native$(EXE)
 
 DESTDIR ?=
 PREFIX  ?= /usr/local
@@ -347,6 +475,9 @@ crystal-daemon: $(O)/$(CRYSTAL_DAEMON_BIN) ## Build the single-threaded build da
 .PHONY: iyi-daemon
 iyi-daemon: $(O)/$(IYI_DAEMON_BIN) ## iyi: build iyi's own single-threaded build daemon
 
+.PHONY: iyi-native
+iyi-native: $(O)/$(IYI_NATIVE_BIN) ## iyi: build the compiler written in iyi
+
 .PHONY: iyi-fetch
 iyi-fetch: $(O)/$(IYI_FETCH_BIN) ## Build the HTTPS fetch helper
 
@@ -376,16 +507,18 @@ format: ## Format sources
 # the same reason, `safe.directory` included: inside the build image the
 # checkout is owned by another user and git 2.35+ refuses `ls-files`
 # without it, which would turn this gate into a crash rather than a check.
-# Five fixture sets are left out because their text is what they test: the
+# Six fixture sets are left out because their text is what they test: the
 # formatter deletes a `#<loc:...>` pragma line (magic_names/, the pipeline's
 # run-after-pragma fixture), cannot parse a malformed one (pragma_bad), and
 # drops the blank line a header-form entry starts with (compile_header_forms/),
-# and cannot parse a def without parentheses (compile_def_parens_refused);
+# and cannot parse a def without parentheses (compile_def_parens_refused)
+# or an entry with a syntax error (compile_entry_first/);
 # error_text/ holds programs whose errors, places and spacing are compared.
 	git -c safe.directory='*' ls-files -z --cached --others --exclude-standard '*.cr' '*.iyi' \
 	  ':!:bench/fixtures/magic_names/**' ':!:bench/fixtures/pipeline_macro_run_pragma.iyi' \
 	  ':!:bench/fixtures/compile_header_forms/**' \
 	  ':!:bench/fixtures/compile_def_parens_refused.iyi' \
+	  ':!:bench/fixtures/compile_entry_first/**' \
 	  ':!:bench/fixtures/error_text/**' \
 	  | xargs -0 ./bin/crystal tool format$(if $(check), --check)
 
@@ -400,152 +533,6 @@ install: install_compiler install_man install_completions
 .PHONY: uninstall
 uninstall: ## Uninstall the Crystal compiler package from DESTDIR
 uninstall: uninstall_compiler uninstall_man uninstall_completions
-
-# iyi: the binary and its prelude, and nothing else — an iyi program requires
-# only the prelude and the prelude requires only itself, so what is installed
-# beside `bin/iyi` is 1,585 KB rather than a standard library.
-.PHONY: install_iyi
-install_iyi: ## iyi: install `iyi` and its prelude at DESTDIR
-install_iyi: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
-# The library is replaced, not merged into. `cp -R` writes the files it has
-# and leaves the ones a release deleted where they are, and this directory is
-# not a pile of files - `crystal/dwarf.cr` requires `./dwarf/**`, so one stale
-# file from an older install is still *required*, and a machine that upgraded
-# in place had every `--crystal` build die on a constant a deleted file
-# mentioned. Under `DESTDIR` (packaging, and the tarball rule above) the
-# directory is fresh and this does nothing; installing over yourself is where
-# it matters.
-	rm -rf "$(DESTDIR)$(DATADIR)/iyi"
-	$(INSTALL) -d -m 0755 "$(DESTDIR)$(BINDIR)/"
-	$(INSTALL) -m 0755 "$(O)/iyi$(EXE)" "$(DESTDIR)$(BINDIR)/iyi$(EXE)"
-
-# Beside `iyi`, because that is where `iyi daemon start` looks. Shipped rather
-# than left to be built: the daemon halves a `--crystal` build (SPEC.md IV.1d),
-# and a feature that needs `make` first is a feature nobody who downloaded a
-# tarball has.
-	$(INSTALL) -m 0755 "$(O)/$(IYI_DAEMON_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)"
-	$(INSTALL) -m 0755 "$(O)/$(IYI_FETCH_BIN)" "$(DESTDIR)$(BINDIR)/$(IYI_FETCH_BIN)"
-
-	$(INSTALL) -d -m 0755 "$(DESTDIR)$(DATADIR)/iyi/src"
-	cp -R -p $(if $(deref_symlinks),-L,-P) src/iyi "$(DESTDIR)$(DATADIR)/iyi/src/iyi"
-
-# And the standard library beside it, because `import std/text` is a program's
-# line and not a checkout's. It rode into the tarball under the other
-# language's directory before this - `src/.` below copies everything there -
-# so it resolved by accident, out of a library it is not part of. Here it is
-# on `IYI_PATH` under its own name.
-	cp -R -p $(if $(deref_symlinks),-L,-P) src/std "$(DESTDIR)$(DATADIR)/iyi/src/std"
-
-# iyi: the other library, because `--crystal` is not a developer's switch.
-#
-# A program built with it gets Crystal's standard library, and an install that
-# ships only iyi's own 1,585 KB answers `require "json"` with "can't find file",
-# which is the headline feature failing in the thing people download.
-#
-# `compiler/` was cut from this, on the grounds that a compiler carrying its own
-# source carries it twice. That was wrong, and the way it was wrong is the
-# lesson: **the standard library requires it.** `crystal/syntax_highlighter`
-# requires `compiler/crystal/syntax`, Crystal's exception page requires the
-# highlighter, and Kemal requires the exception page — so `require "kemal"`,
-# this README's headline example, could not be built from the tarball anybody
-# downloaded. Shipping a library means shipping what it requires, and deciding
-# otherwise from the outside is guessing. Crystal's own install copies all of
-# `src` for the same reason. `iyi/` stays out because it is already above.
-	$(INSTALL) -d -m 0755 "$(DESTDIR)$(DATADIR)/iyi/crystal"
-# `src/.` rather than `src/*/`: a glob's trailing slash means two different
-# things to the two cps — GNU copies the directory, BSD copies its *contents* —
-# so the darwin tarball shipped Crystal's library flattened into one directory
-# and `--crystal` could not find `crystal/system/time` out of it. `dir/.` is
-# the one spelling POSIX gives both cps the same meaning for; `iyi/` and
-# `std/` ride in and are removed below.
-	cp -R -p $(if $(deref_symlinks),-L,-P) src/. "$(DESTDIR)$(DATADIR)/iyi/crystal/"
-	rm -rf "$(DESTDIR)$(DATADIR)/iyi/crystal/iyi"
-# And `std/`, for the reason it is above under its own name: nothing in
-# Crystal's library requires `std/...`, the directory's 6,079 KB is a second
-# copy of a library that already shipped, and while it is there it answers
-# `import std/text` out of `share/iyi/crystal` — which is how the accident
-# looked before `src/std` was installed at all, and which would let that
-# line break again without a program noticing. `bench/tarball_std.sh`
-# proves the absence by moving the real one aside.
-	rm -rf "$(DESTDIR)$(DATADIR)/iyi/crystal/std"
-
-	$(INSTALL) -d -m 0755 "$(DESTDIR)$(DATADIR)/licenses/iyi/"
-	$(INSTALL) -m 644 LICENSE "$(DESTDIR)$(DATADIR)/licenses/iyi/LICENSE"
-	$(INSTALL) -m 644 NOTICE.md "$(DESTDIR)$(DATADIR)/licenses/iyi/NOTICE.md"
-
-.PHONY: uninstall_iyi
-uninstall_iyi: ## iyi: remove what install_iyi installed
-	rm -f "$(DESTDIR)$(BINDIR)/iyi$(EXE)"
-	rm -f "$(DESTDIR)$(BINDIR)/$(IYI_DAEMON_BIN)"
-	rm -f "$(DESTDIR)$(BINDIR)/$(IYI_FETCH_BIN)"
-	rm -rf "$(DESTDIR)$(DATADIR)/iyi"
-	rm -rf "$(DESTDIR)$(DATADIR)/licenses/iyi"
-
-# iyi: the binaries about to be packaged are optimised ones.
-#
-# `release := 1` above asks for that, and asking is not enough: make rebuilds
-# on file times, so a `.build/iyi` left over from an ordinary `make iyi` is
-# newer than every source and gets packaged as it is. Nothing about the tarball
-# would look wrong. The binary would simply be an unoptimised compiler, and
-# every build every user ran would go through it — a release nobody could see
-# was slow.
-#
-# So it is asked of the binary rather than of the build: `--version` says which
-# it is.
-.PHONY: check_iyi_is_release
-check_iyi_is_release: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN)
-	@for bin in $(IYI_FETCH_BIN) iyi$(EXE) $(IYI_DAEMON_BIN); do \
-	   if $(O)/$$bin --version | grep -q "not built in release mode"; then \
-	     echo "$(O)/$$bin is not an optimised build, and a tarball ships what it packages."; \
-	     echo "It is up to date by file times, so make will not rebuild it. Force it:"; \
-	     echo "  make -B iyi iyi-daemon iyi-fetch release=1"; \
-	     exit 1; \
-	   fi; \
-	 done
-
-# iyi: the same layout in a file somebody can download. Relocatable, because
-# the binary finds its prelude relative to itself.
-.PHONY: iyi-tarball
-iyi-tarball: ## iyi: build a relocatable tarball at $(O)
-# bake-format off: Mbake bug with Duplicate target rule https://github.com/EbodShojaei/bake/issues/106
-iyi-tarball: release := 1
-iyi-tarball: $(O)/iyi$(EXE) $(O)/$(IYI_DAEMON_BIN) $(O)/$(IYI_FETCH_BIN) check_iyi_is_release
-# bake-format on
-	rm -rf "$(O)/iyi-package"
-# `release=1` again, for the sub-make: `release := 1` above is this goal's
-# and does not travel. Under `make -B iyi-tarball` the sub-make inherits
-# `-B`, rebuilds `iyi` for `install_iyi` *after* the guard above passed, and
-# without the word rebuilt it unoptimised — the exact package the guard
-# exists to refuse, found by running the tarball this way once.
-	$(MAKE) install_iyi release=1 DESTDIR="$(CURDIR)/$(O)/iyi-package" PREFIX=""
-	$(INSTALL) -m 644 README.md "$(O)/iyi-package/share/iyi/README.md"
-	$(INSTALL) -m 644 SPEC.md "$(O)/iyi-package/share/iyi/SPEC.md"
-	$(INSTALL) -m 644 BENCHMARKS.md "$(O)/iyi-package/share/iyi/BENCHMARKS.md"
-	$(INSTALL) -m 644 INSTALL.md "$(O)/iyi-package/share/iyi/INSTALL.md"
-	cp -R -p samples/iyi "$(O)/iyi-package/share/iyi/samples"
-	cp -R -p samples/crystal "$(O)/iyi-package/share/iyi/samples/crystal"
-# A sample that depends on a shard leaves what it builds beside it, and the
-# copy above takes whatever is on disk. `samples/crystal/kemal` had 82 MB of
-# `mods/`, a fetched `lib/` and a linked binary sitting in it after one run —
-# none of it the sample, all of it in the tarball. Pruned by what it is rather
-# than by name, so the next sample of that shape is covered too.
-	find "$(O)/iyi-package/share/iyi/samples" \
-	     \( -name lib -o -name mods \) -type d -prune -exec rm -rf {} +
-	find "$(O)/iyi-package/share/iyi/samples" -type f -perm -u+x -delete
-	find "$(O)/iyi-package/share/iyi/samples" -type d -empty -delete
-# What the binaries need at runtime and a fresh machine has no reason to
-# own. The collector is no longer among them by default; `collector=1` puts
-# libgc back and the bundle follows it. What is left depends on how LLVM was
-# linked, and both cases are measured: against `scripts/build-static-llvm.sh`
-# LLVM is inside the binary and `lib/` is empty, and the script refuses a
-# package that carries libLLVM in that case; against a shared LLVM, `lib/`
-# carries it and whatever it names (here libLLVM, libz3, libzstd), plus
-# libstdc++ on Linux. Not a curated list: the script takes what the loader
-# reports, which is why it needed no change when the collector left, and
-# CI's clean room (a bare image with nothing but a C toolchain) judges it.
-	bash scripts/bundle-runtime-libs.sh "$(O)/iyi-package"
-	tar -czf "$(O)/$(IYI_PACKAGE).tar.gz" -C "$(O)/iyi-package" .
-	@echo "wrote $(O)/$(IYI_PACKAGE).tar.gz"
 
 .PHONY: install_compiler
 install_compiler: $(O)/$(CRYSTAL_BIN)
@@ -630,15 +617,16 @@ $(O)/$(CRYSTAL_BIN): $(DEPS) $(SOURCES)
 # iyi: the same compiler under its own name — the commands iyi has, a usage
 # line that names them, and a version that says what it is a fork of. It links
 # what `crystal` links, because it *is* `crystal`; what differs is the surface.
-# Its prelude is its own, and it is 1,585 KB: `iyi` installed as `bin/iyi` finds
-# `share/iyi/src/iyi/prelude.iyi` beside it and needs nothing else — no
-# `IYI_PATH`, no standard library, because an iyi program requires only the
-# prelude and the prelude requires only itself.
+# It is `.build/iyi`, where the compiler written in iyi stands without
+# `hosted=1`: one that is there is replaced.
+ifeq ($(shell cmp -s $(O)/stage2/iyi $(O)/iyi && echo same),same)
+.PHONY: $(O)/iyi$(EXE)
+endif
 $(O)/iyi$(EXE): $(DEPS) $(SOURCES)
 	$(call check_llvm_config)
 	@mkdir -p $(O)
 	$(EXPORTS) $(EXPORTS_BUILD) IYI_CONFIG_PATH='$$ORIGIN/../share/iyi/src:$$ORIGIN/../share/iyi/crystal:$$ORIGIN/../src' \
-	  ./bin/crystal build $(FLAGS) $(COMPILER_FLAGS) $(BINARY_GC_FLAGS) $(SELF_RPATH) -o $@ src/compiler/iyi.cr
+	  ./bin/crystal build $(FLAGS) $(COMPILER_FLAGS) $(BINARY_GC_FLAGS) -o $@ src/compiler/iyi.cr
 	@echo "built $@ — run it as ./bin/iyi"
 
 # iyi: the same compiler, single-threaded, which is what lets it fork.
@@ -651,12 +639,20 @@ $(O)/$(IYI_DAEMON_BIN): $(DEPS) $(SOURCES)
 	$(call check_llvm_config)
 	@mkdir -p $(O)
 	$(EXPORTS) $(EXPORTS_BUILD) IYI_CONFIG_PATH='$$ORIGIN/../share/iyi/src:$$ORIGIN/../share/iyi/crystal:$$ORIGIN/../src' \
-	  ./bin/crystal build $(FLAGS) $(COMPILER_FLAGS) $(BINARY_GC_FLAGS) $(SELF_RPATH) -Dwithout_mt -o $@ src/compiler/iyi.cr
+	  ./bin/crystal build $(FLAGS) $(COMPILER_FLAGS) $(BINARY_GC_FLAGS) -Dwithout_mt -o $@ src/compiler/iyi.cr
 	@echo "built $@ — \`iyi daemon start\` finds it beside iyi"
 
 $(O)/$(IYI_FETCH_BIN): $(O)/iyi$(EXE) tools/iyi-fetch/fetch.iyi $(shell find src/iyi src/std -name '*.iyi')
 	@mkdir -p $(O)
 	$(O)/iyi$(EXE) build $(if $(release),--release )-o $@ tools/iyi-fetch/fetch.iyi
+
+# iyi: the compiler written in iyi. The paths are read as it is compiled, the way `iyi`'s are, and it has no
+# `share/iyi/crystal` among them: it reads no Crystal.
+$(O)/$(IYI_NATIVE_BIN): $(O)/iyi$(EXE) $(shell find src/compiler src/iyi src/std -name '*.iyi')
+	@mkdir -p $(O)
+	$(EXPORTS) $(EXPORTS_BUILD) IYI_CONFIG_PATH='$$ORIGIN/../share/iyi/src:$$ORIGIN/../src' IYI_PATH="$(CURDIR)/src" \
+	  $(O)/iyi$(EXE) build $(if $(release),--release )-o $@ src/compiler/stage1.iyi
+	@echo "built $@"
 
 # iyi: the front end on its own. Linking libLLVM costs 26 ms of load-time
 # initialisers whether or not anything generates code, and `--no-codegen` never
@@ -726,3 +722,5 @@ help: ## Show this help
 	@printf '\033[34mrecipes:\033[0m\n'
 	@grep -hE '^##.*$$' $(MAKEFILE_LIST) |\
 		awk 'BEGIN {FS = "## "}; /^## [a-zA-Z_-]/ {printf "  \033[36m%s\033[0m\n", $$2}; /^##  / {printf "  %s\n", $$2}'
+
+endif # hosted

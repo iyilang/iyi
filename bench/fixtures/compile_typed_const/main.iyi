@@ -1,0 +1,26 @@
+# A constant declared with its type (`LIMIT : Int64 = 5`) is a constant like any other: hosted types its value at the first
+# read, gives a number literal the written type where it fits, and otherwise holds the value to it (main_visitor.cr 205-250).
+LIMIT : Int64 = 5
+MIXED : Int8 | Int64 = 7
+NAMES : Array(String) = ["a", "b"]
+HOOK : Int32 -> Nil = ->(x : Int32) { x + 1 }
+UNREAD : Int64 = "never typed"
+SIDE = 4 * 2
+
+class Box
+  WIDTH : UInt8 = 200
+
+  def width : UInt8
+    WIDTH
+  end
+end
+
+def size_of_names : Int32
+  NAMES.size
+end
+
+puts LIMIT, typeof(LIMIT), typeof(MIXED), typeof(HOOK)
+puts Box.new.width, typeof(Box::WIDTH), size_of_names
+
+# A StaticArray's size reads a constant that computes it.
+puts StaticArray(Int32, SIDE)

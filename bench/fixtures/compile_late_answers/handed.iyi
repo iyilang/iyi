@@ -1,0 +1,8 @@
+require "./shapes"
+
+# The answer is handed to a def that uses it.
+def answer(s : Shape) : Int32
+  doubled(side(s))
+end
+
+puts answer(Tile.new(3))

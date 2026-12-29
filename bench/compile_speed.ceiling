@@ -1,0 +1,6 @@
+# Compile time ratios: this checkout's iyi / the published iyi 0.22.0 (bench/compile_speed_exercise.sh). No ratio is held yet:
+# those measured before 0.23.0's compiler was finished were another compiler's, and a time ratio is only worth a line from a
+# quiet machine. COMPILE_SPEED_RECORD=1 writes them. CPU ceilings may only fall. A run may be 10% above its ceiling, and a
+# sample that spreads by more than twice that is refused as noisy.
+noise wall 0.10
+noise cpu 0.10

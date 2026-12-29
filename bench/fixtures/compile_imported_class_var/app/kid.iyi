@@ -1,0 +1,9 @@
+module app/kid
+
+import app/base::{Shape}
+
+pub class Cube < Shape
+  pub def sides : Int32
+    6
+  end
+end

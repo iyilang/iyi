@@ -1,0 +1,60 @@
+module app/base
+
+pub class Shape
+  pub def sides : Int32
+    3
+  end
+end
+
+pub class Square < Shape
+  pub def sides : Int32
+    4
+  end
+end
+
+pub alias Table = Hash(String, Int32)
+pub alias Maybe = Array(Int32) | Nil
+pub alias Twice = Table
+
+@@shape : Shape = Shape.new
+@@kind : Shape.class = Shape
+@@table : Table = {} of String => Int32
+@@again : Twice = {"a" => 1}
+@@maybe : Maybe = nil
+
+# In a type of the file too.
+pub class Holder
+  @@held : Shape = Shape.new
+  @@names : Table = {} of String => Int32
+
+  pub def told : String
+    first = @@held.sides
+    @@held = Square.new
+    @@names["one"] = 1
+    "#{first} #{@@held.sides} #{@@names.size}"
+  end
+end
+
+pub def set(shape : Shape) : Nil
+  @@shape = shape
+end
+
+pub def sides : Int32
+  @@shape.sides
+end
+
+pub def run : Nil
+  puts @@shape.sides
+  @@shape = Square.new
+  puts @@shape.sides
+  @@kind = Square
+  puts @@kind.new.sides
+  @@table["k"] = 3
+  @@again["b"] = 2
+  puts @@table.size, @@again.size, @@maybe.nil?
+  @@maybe = [1]
+  if list = @@maybe
+    list << 2
+    puts list
+  end
+end

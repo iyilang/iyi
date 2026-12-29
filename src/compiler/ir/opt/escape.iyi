@@ -7,6 +7,7 @@ import compiler/ir/function::{Function, Global, Linkage}
 import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{DefUse}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/fold::{int_value}
@@ -1308,7 +1309,7 @@ def run_escape_with_facts(mod : Module, fn : Function, partitioned : Bool, frame
         k = k + 1
       end
     end
-    block.insts[0, block.insts.size] = output
+    refill(block.insts, output)
     bi = bi + 1
   end
   true

@@ -206,11 +206,11 @@ pub struct Complex
     imag_inf = @imag.infinite?
     if real_inf && imag_inf
       half = Math.sqrt(0.5)
-      Complex.new(half * real_inf, half * imag_inf)
+      Complex.new(half * Math.copysign(1.0, @real), half * Math.copysign(1.0, @imag))
     elsif imag_inf
-      Complex.new(Math.copysign(0.0, @real), imag_inf)
+      Complex.new(Math.copysign(0.0, @real), Math.copysign(1.0, @imag))
     elsif real_inf
-      Complex.new(real_inf, Math.copysign(0.0, @imag))
+      Complex.new(Math.copysign(1.0, @real), Math.copysign(0.0, @imag))
     else
       angle = phase
       Complex.new(Math.cos(angle), Math.sin(angle))

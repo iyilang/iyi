@@ -304,10 +304,14 @@ if [ -z "$PY" ]; then
 elif ! "$PY" - <<PY
 from pathlib import Path
 src = Path("$REPO/src/std/file.iyi").read_text()
-old = '    File.write(p, "") if info?(p).nil?'
+old = '''    if info?(p).nil?
+      failed = write?(p, "")
+      return "cannot write #{p}" unless failed.nil?
+    end'''
 if old not in src:
     raise SystemExit("touch patch site missing")
-Path("$WORK/patched_touch/std/file.iyi").write_text(src.replace(old, '    File.write(p, "")', 1))
+Path("$WORK/patched_touch/std/file.iyi").write_text(src.replace(old, '''    failed = write?(p, "")
+    return "cannot write #{p}" unless failed.nil?''', 1))
 PY
 then
   echo "  the touch patch did not apply"
@@ -317,6 +321,34 @@ elif IYI_PATH="$WORK/patched_touch${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" "$IY
   status=1
 else
   echo "  a truncating touch is caught"
+fi
+
+echo
+echo "== proving a touch? that panics where it should answer false is caught"
+mkdir -p "$WORK/patched_touchq/std"
+if [ -z "$PY" ]; then
+  echo "  no python3 on this machine, so the broken-module proof is unmeasured"
+elif ! "$PY" - <<PY
+from pathlib import Path
+src = Path("$REPO/src/std/file.iyi").read_text()
+old = '''  def self.touch?(path : String | Path, time : Int64 = 0_i64) : Bool
+    touch_failure(path.to_s, time).nil?
+  end'''
+if old not in src:
+    raise SystemExit("touch? patch site missing")
+Path("$WORK/patched_touchq/std/file.iyi").write_text(src.replace(old, '''  def self.touch?(path : String | Path, time : Int64 = 0_i64) : Bool
+    touch(path, time)
+    true
+  end''', 1))
+PY
+then
+  echo "  the touch? patch did not apply"
+  status=1
+elif IYI_PATH="$WORK/patched_touchq${PSEP}$REPO/src${PSEP}$REPO/samples/iyi" "$IYI" run "$REPO/bench/std_file_exercise.iyi" -- "$WORK/sandbox" >"$WORK/mut_touchq.out" 2>&1; then
+  echo "  the exercise PASSED on a touch? that panics where touch does"
+  status=1
+else
+  echo "  a panicking touch? is caught"
 fi
 
 echo
@@ -492,9 +524,9 @@ exercise_broken "an unlock that unlocks nothing" lock_kept std \
   "$unlock_old" '      nil' \
   "locks: unlocked, another file takes it"
 exercise_broken "a wait that does not wait" lock_nowait std \
-  '      slept = ::sleep(delay)
-      return slept if slept.is_a?(Cancelled)' \
-  '      return nil' \
+  '        slept = ::sleep(delay)
+        return slept if slept.is_a?(Cancelled)' \
+  '        return nil' \
   "locks: a lock another task holds is waited for"
 exercise_broken "a block that keeps its lock after a panic" lock_block std \
   '    defer flock_unlock
@@ -563,6 +595,13 @@ exercise_broken "a close? that drops its flush's refusal" close_swallowed std \
     taken_refusal
     nil' \
   "close? answers its flush's refusal"
+exercise_broken "a delete? that drops the refusal" delete_swallowed std \
+  '    return Std::File::IOError.last("delete", p, result) if result < 0_i64' '' \
+  "delete? of a missing file answers its refusal"
+exercise_broken "a delete? that panics" delete_panics std \
+  '    return Std::File::IOError.last("delete", p, result) if result < 0_i64' \
+  '    raise "cannot delete #{p}" if result < 0_i64' \
+  "panic: cannot delete "
 case "$(uname -s)" in
   Linux) number_site='      (0_i64 - result).to_i32' ;;
   Darwin) number_site='      Std::File::LibC.__error.value' ;;
@@ -602,8 +641,10 @@ if [ "$unreadable_measured" -eq 1 ]; then
       # Whether to make the file decided by whether it reads, as `exists?`
       # decided it by opening it to read: a write-only file was emptied.
       exercise_broken "a touch that makes what it cannot read" touch_unread std \
-        '    File.write(p, "") if info?(p).nil?' \
-        '    File.write(p, "") unless File.exists?(p) && File.readable?(p)' \
+        '    if info?(p).nil?
+      failed = write?(p, "")' \
+        '    unless File.exists?(p) && File.readable?(p)
+      failed = write?(p, "")' \
         "touch keeps the content of a file it may not read" ;;
   esac
   if [ "$(uname -s)" = Linux ]; then
@@ -1036,6 +1077,19 @@ PY
       'File.tempfile("bad\xFF")'
     ;;
 esac
+
+echo
+echo "== std/file builds for an Intel Mac, which has no concurrency runtime"
+# Typed whole on any host: `flock_wait` named `sleep`, which that target
+# does not have, and every program that imported std/file was refused.
+printf 'import std/file::{File}\n\nputs File.exists?("x")\nFile.open("x", "w") { |f| f.flock_exclusive { puts "held" } }\n' > "$WORK/intel_mac.iyi"
+if "$IYI" build --cross-compile --target x86_64-apple-darwin -o "$WORK/intel_mac" "$WORK/intel_mac.iyi" > "$WORK/intel_mac.log" 2>&1; then
+  echo "  a program that opens and locks a file builds for x86_64-apple-darwin"
+else
+  echo "  std/file does not build for x86_64-apple-darwin:"
+  tail -5 "$WORK/intel_mac.log" | sed 's/^/    /'
+  status=1
+fi
 
 echo
 if [ "$status" -eq 0 ]; then

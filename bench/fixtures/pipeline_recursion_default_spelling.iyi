@@ -1,0 +1,33 @@
+# A def with a default argument, reached again under its other spelling while its body is typed, in a recursion whose
+# passes type it more than once: the short spelling's instance goes with the pass that typed it, or the program keeps
+# a body of that pass, whose spawn nothing placed.
+class Walk
+  @seen = 0
+
+  def top(n : Int32)
+    return 0 if n <= 0
+    long(n, wide: true)
+  end
+
+  def long(n : Int32, wide = false)
+    @seen += wide ? 1 : 10
+    return 0 if n <= 0
+    group do |g|
+      task = g.spawn { @seen += 100 }
+      task.value
+    end
+    short(n - 1)
+  end
+
+  def short(n : Int32)
+    long(n) + top(n - 1)
+  end
+
+  def seen : Int32
+    @seen
+  end
+end
+
+walk = Walk.new
+puts walk.top(3)
+puts walk.seen

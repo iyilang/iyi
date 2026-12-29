@@ -1,6 +1,8 @@
 # Programs of bench/fixtures whose run under the port differs from the hosted compiler's at every tier, today and before
 # train19: a gap in the port's parity, not something a tier does. native_release_diff.py reports these, and the corpus
 # run leaves them out. One path (under bench/fixtures) and its reason per line.
+compile_class_var_pointer/main.iyi hosted makes a class variable's first value again at a pointerof (a hosted bug, documented in the fixture)
+compile_late_narrowing/main.iyi hosted narrows a later subclass out of a type test and runs into undefined behaviour (hosted bug H10, documented in the fixture)
 ivar_initializer_late.iyi documented in the fixture: hosted runs a late generic instance's inherited default twice (a hosted bug the port deliberately does not copy), so its own assert panics there
 magic_names/casts.iyi the cast panic's location: hosted ends it with :<length> (file:3:6:3), the port with file:3:6; stdout and status equal, same from the fixture's own directory
 magic_names/pragma_cast.iyi the cast panic's location: hosted ends it with :<length>, the port does not; stdout and status equal

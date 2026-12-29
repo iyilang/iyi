@@ -1,0 +1,132 @@
+# What the refusal of refused.iyi says to write: a def that takes the variable, in every loop, and a copy before the closure
+# outside a `while` and an `until`, whose turns share one copy.
+def words : Array(String)
+  ["a", "bb", "ccc"]
+end
+
+def sizer(word : String) : Proc(Int32)
+  -> { word.size }
+end
+
+# The same where the variable is not what the method is called on: given on, answered, cast, put into an array.
+def fetcher(counts : Hash(String, Int32), word : String) : Proc(Int32)
+  -> { counts.fetch(word, 0) }
+end
+
+def answer(word : String) : Proc(String)
+  -> { word }
+end
+
+def widened(word : String) : Proc(Int32 | String)
+  -> { word.as(Int32 | String) }
+end
+
+def pusher(texts : Array(String), word : String) : Proc(Nil)
+  -> { texts << "<" + word; nil }
+end
+
+def report(g, word : String, sizes : Channel(Int32)) : Nil
+  g.spawn { sizes.send(word.size) }
+end
+
+def shown(what : String, closures : Array(Proc(Int32))) : Nil
+  puts "#{what} #{closures.map { |closure| closure.call }}"
+end
+
+def in_while : Nil
+  closures = [] of Proc(Int32)
+  i = -1
+  while word = words[i += 1]?
+    closures << sizer(word)
+  end
+  shown "while", closures
+end
+
+def in_until : Nil
+  closures = [] of Proc(Int32)
+  i = 0
+  until i == 3
+    word = words[i]
+    closures << sizer(word)
+    word = words[i += 1]?
+  end
+  shown "until", closures
+end
+
+def in_loop : Nil
+  closures = [] of Proc(Int32)
+  i = -1
+  word : String? = nil
+  loop do
+    word = words[i += 1]?
+    break unless word
+    value = word
+    closures << -> { value.size }
+  end
+  shown "loop", closures
+end
+
+def in_block : Nil
+  closures = [] of Proc(Int32)
+  last : String? = nil
+  words.each do |word|
+    last = word
+    value = last
+    closures << -> { value.size }
+  end
+  last = nil
+  shown "block", closures
+end
+
+def shared_copy : Nil
+  closures = [] of Proc(Int32)
+  i = -1
+  while word = words[i += 1]?
+    value = word
+    closures << -> { value.size }
+  end
+  shown "one copy", closures
+end
+
+def given_on : Nil
+  counts = {"a" => 1, "ccc" => 3}
+  texts = [] of String
+  closures = [] of Proc(Int32)
+  answers = [] of Proc(String)
+  wide = [] of Proc(Int32 | String)
+  pushes = [] of Proc(Nil)
+  i = -1
+  while word = words[i += 1]?
+    closures << fetcher(counts, word)
+    answers << answer(word)
+    wide << widened(word)
+    pushes << pusher(texts, word)
+  end
+  shown "given on", closures
+  pushes.each { |push| push.call }
+  puts "answered #{answers.map { |closure| closure.call }} #{wide.map { |closure| closure.call }} #{texts}"
+end
+
+in_while
+in_until
+in_loop
+in_block
+shared_copy
+given_on
+
+name : String? = words.last
+if name
+  value = name
+  closure = -> { value.size }
+  name = nil
+  shown "top level", [closure]
+end
+
+sizes = Channel(Int32).new(3)
+at = -1
+group do |g|
+  while line = words[at += 1]?
+    report(g, line, sizes)
+  end
+end
+puts "tasks #{sizes.receive.or(0) + sizes.receive.or(0) + sizes.receive.or(0)}"

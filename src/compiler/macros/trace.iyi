@@ -13,6 +13,12 @@ pub class MacroTrace
     @@calls
   end
 
+  # Forgets the calls kept, which hold their program.
+  def self.reset : Nil
+    @@macros = Hash(UInt64, Macro).new
+    @@calls = [] of Call
+  end
+
   def self.on=(value : Bool) : Nil
     @@on = value
   end

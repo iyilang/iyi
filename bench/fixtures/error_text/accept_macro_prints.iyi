@@ -1,0 +1,18 @@
+# What macro code prints while the program is compiled: `p` a node as written, `puts` a string's own text.
+macro show(e, *rest)
+  {% p(e, rest) %}
+  {% pp(e.stringify, 1, "a", :b, nil, "x".id) %}
+  {% puts "line\n", "b" %}
+  {% puts [1, "a"], {a: 1} %}
+  {% print "a", 1, e %}
+end
+
+macro body(&block)
+  {% puts block.body, block %}
+end
+
+show(x + 1, 2, "k")
+body do
+  puts 1
+  puts 2
+end

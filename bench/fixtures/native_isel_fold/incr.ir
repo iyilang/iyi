@@ -1,0 +1,49 @@
+; iyi-ir 1
+module "incr"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external i32 @printf(ptr, ...)
+declare external void @abort()
+@fmt = private constant [5 x i8] c"%ld\0A\00"
+@count = internal global i32 41
+
+define internal void @bumped(ptr %p) {
+entry:
+  %v = load i32, ptr %p, align 4
+  %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %v, i32 1)
+  %next = extractvalue { i32, i1 } %sum, 0
+  %over = extractvalue { i32, i1 } %sum, 1
+  br i1 %over, label %full, label %grown
+full:
+  call void () @abort()
+  unreachable
+grown:
+  store i32 %next, ptr %p, align 4
+  ret void
+}
+define internal i64 @bumped_and_read(ptr %p) {
+entry:
+  %v = load i32, ptr %p, align 4
+  %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %v, i32 -100)
+  %next = extractvalue { i32, i1 } %sum, 0
+  %over = extractvalue { i32, i1 } %sum, 1
+  br i1 %over, label %full, label %grown
+full:
+  call void () @abort()
+  unreachable
+grown:
+  store i32 %next, ptr %p, align 4
+  %w = sext i32 %next to i64
+  ret i64 %w
+}
+define i32 @main() {
+entry:
+  call void (ptr) @bumped(ptr @count)
+  call void (ptr) @bumped(ptr @count)
+  %a = load i32, ptr @count, align 4
+  %aw = sext i32 %a to i64
+  %p0 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %aw)
+  %b = call i64 (ptr) @bumped_and_read(ptr @count)
+  %p1 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %b)
+  ret i32 0
+}

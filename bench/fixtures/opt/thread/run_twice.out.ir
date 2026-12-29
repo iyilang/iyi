@@ -1,0 +1,39 @@
+; iyi-ir 1
+source_filename = "thread-run-twice"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external i32 @twice(i32 %x, i32 %y, i1 %d, ptr %p) {
+entry:
+  %s = add i32 %x, %y
+  br i1 %d, label %b6, label %thread
+b6:
+  br label %thread2
+b10:
+  %small = icmp ult i32 %y, 10
+  br i1 %small, label %b13, label %thread4
+b11:
+  store i32 1, ptr %p, align 4
+  br label %thread5
+b13:
+  store i32 2, ptr %p, align 4
+  br label %b15
+b15:
+  ret i32 %s
+thread:
+  br label %thread1
+thread1:
+  store i32 %s, ptr %p, align 4
+  br label %b11
+thread2:
+  br label %thread3
+thread3:
+  store i32 %s, ptr %p, align 4
+  br label %b10
+thread4:
+  store i32 %y, ptr %p, align 4
+  br label %b13
+thread5:
+  store i32 %y, ptr %p, align 4
+  br label %b15
+}
+

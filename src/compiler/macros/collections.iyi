@@ -9,7 +9,7 @@ import std/text
 import compiler/foundation/named_key::{quote_for_named_argument}
 import compiler/syntax/ast::{ASTNode, ArrayLiteral, BoolLiteral, HashLiteral, NamedTupleLiteral, NilLiteral, Nop, NumberLiteral, RangeLiteral, StringBuilder, StringLiteral, SymbolLiteral, TupleLiteral}
 import compiler/syntax/token::{NumberKind}
-import compiler/macros/ast::{MacroId}
+import compiler/macros/ast::{MacroId, TypeNode}
 import compiler/macros/nodes::{MacroNodes}
 import compiler/macros/numbers::{MacroNumbers}
 import compiler/macros/strings::{MacroStrings}
@@ -20,6 +20,7 @@ pub class MacroCollections
   def self.same?(a : ASTNode, b : ASTNode) : Bool
     return a.value == b.value if a.is_a?(MacroId) && b.is_a?(MacroId)
     return false if a.is_a?(MacroId) || b.is_a?(MacroId)
+    return a.as(TypeNode).same_type?(b.as(TypeNode)) if a.is_a?(TypeNode) && b.is_a?(TypeNode)
     a == b
   end
 

@@ -1,4 +1,5 @@
 import gdb
+import gdb.printing
 
 class CrystalStringPrinter:
     def __init__(self, val):

@@ -1,0 +1,5 @@
+# The same name in a body of a generic class of that module.
+import parts/tools::{Tool}
+import shop/unreached_generic::{Bench}
+
+puts Bench.new(1).holds(2)

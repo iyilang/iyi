@@ -1,0 +1,241 @@
+# `iyi mod release [VERSION]`, ported from src/compiler/iyi/command/mod_release.cr: what the next release of this package has
+# to be called, from what its exported surface did since the last one. Both commits are checked out beside the tree, every
+# exporting module of each is compiled, and the surfaces are compared line by line. It tags nothing.
+
+module compiler/command/release
+
+import compiler/command/driver::{Exit}
+import compiler/command/surface::{SurfaceLine}
+import compiler/command/surface_build::{PackageSurface}
+import compiler/foundation/working_dir::{hosted_current_dir, relative_to}
+import compiler/mod/fetcher::{Fetcher}
+import compiler/mod/installer::{Installer}
+import compiler/mod/modfile::{mod_fail, ModErrors, ModFile}
+import compiler/mod/reach::{ModReach}
+import std/dir::{Dir}
+import std/file::{File}
+import std/file_utils::{FileUtils}
+import std/semantic_version::{SemanticVersion}
+import std/text
+
+pub class ReleaseCommand
+  # Lines gone, lines new, new lines every impl of a type has to add, and defs that only gained defaulted parameters.
+  @gone : Array(String) = [] of String
+  @added : Array(String) = [] of String
+  @asked : Array(String) = [] of String
+  @grown : Array(String) = [] of String
+
+  @dir : String
+
+  def initialize(@config_path : String?)
+    @dir = hosted_current_dir
+  end
+
+  def run(options : Hash(String, String)) : Int32
+    status = Exit::USAGE_ERROR.value
+    refusal = ModErrors.caught { status = release(options["version"]?) }
+    if refusal
+      STDERR.puts "Error: mod release: #{refusal}"
+      return Exit::USAGE_ERROR.value
+    end
+    status
+  end
+
+  private def relative(path : String) : String
+    relative_to(path, @dir, {{ flag?(:win32) }})
+  end
+
+  private def release(written : String?) : Int32
+    proposed = written ? ModFile.check_module_version(written) : nil
+    path = File.join(@dir, Installer::MANIFEST)
+    unless File.file?(path)
+      mod_fail("there is no iyi.mod in #{relative(@dir)}; a release is of a package, and a package is a directory with one")
+    end
+    root = ModFile.parse(ModReach.text_of(path), path)
+    top = Fetcher.git(@dir, ["rev-parse", "--show-toplevel"])
+    mod_fail("#{relative(@dir)} is not in a git repository; a release is a tag on one") if top.nil?
+    top = top.strip
+    # Asked of git: a working directory reached through a link has another spelling than git's top level.
+    inside = (Fetcher.git(@dir, ["rev-parse", "--show-prefix"]) || "").strip.rchop('/')
+    manifest = inside.empty? ? Installer::MANIFEST : "#{inside}/#{Installer::MANIFEST}"
+    # A tag names a commit, so a package no commit holds has nothing a release could compare.
+    if Fetcher.git(@dir, ["cat-file", "-e", "HEAD:#{manifest}"]).nil?
+      mod_fail("HEAD of the repository at #{relative(top)} has no #{Installer::MANIFEST} at #{inside.empty? ? "its root" : inside}; " \
+               "a release is of what a commit holds, so commit the package first")
+    end
+
+    released = released(ModFile.split_major(root.path)[1])
+    base = last_release(released, manifest)
+    if proposed && released.any? { |version| (version <=> proposed) == 0 }
+      mod_fail("v#{proposed} is already a tag, and a version is released once")
+    end
+    unless (Fetcher.git(@dir, ["status", "--porcelain", "--untracked-files=no", "--", "."]) || "").strip.empty?
+      STDOUT.puts "note: the tree has changes no commit holds; what is compared is HEAD, which is what a tag names"
+    end
+    if base.nil?
+      if proposed
+        ModFile.check_major(root.path, proposed)
+        STDOUT.puts "no release before this one: v#{proposed} starts #{root.path}"
+      else
+        STDOUT.puts "no release before this one: any version starts #{root.path}, as `git tag v0.1.0`"
+      end
+      return 0
+    end
+
+    scratch = Fetcher.tempname("iyi-release", Dir.tempdir)
+    Dir.mkdir_p(scratch)
+    surfaces = [] of Hash(String, Hash(String, SurfaceLine))
+    refusal = ModErrors.caught do
+      surfaces << surface(top, "v#{base}", inside, File.join(scratch, "before"))
+      surfaces << surface(top, "HEAD", inside, File.join(scratch, "after"))
+    end
+    FileUtils.rm_rf(scratch)
+    mod_fail(refusal) if refusal
+    compare(surfaces[0], surfaces[1])
+    report(base, surfaces[1].size)
+    verdict(root.path, base, proposed)
+  end
+
+  # The releases HEAD holds of the major the package's path names.
+  private def released(major : Int32) : Array(SemanticVersion)
+    found = [] of SemanticVersion
+    (Fetcher.git(@dir, ["tag", "--list", "v*", "--merged", "HEAD"]) || "").each_line do |line|
+      if version = SemanticVersion.parse?(line.strip.lchop('v'))
+        found << version if major > 1 ? version.major == major : version.major <= 1
+      end
+    end
+    found
+  end
+
+  # The highest release, or the highest pre-release when there is no release, whose tag holds this package: in a repository
+  # with other things in it the tags are theirs too.
+  private def last_release(released : Array(SemanticVersion), manifest : String) : SemanticVersion?
+    ordered = released.sorted do |a, b|
+      a_release = a.prerelease.empty? ? 1 : 0
+      b_release = b.prerelease.empty? ? 1 : 0
+      a_release == b_release ? b <=> a : b_release <=> a_release
+    end
+    ordered.find { |version| !Fetcher.git(@dir, ["cat-file", "-e", "v#{version}:#{manifest}"]).nil? }
+  end
+
+  # The package's surface at *rev*, from the commit checked out at *into*.
+  private def surface(top : String, rev : String, inside : String, into : String) : Hash(String, Hash(String, SurfaceLine))
+    mod_fail("cannot check out #{rev}") if Fetcher.git(top, ["worktree", "add", "--detach", "--quiet", into, rev]).nil?
+    found = [] of Hash(String, Hash(String, SurfaceLine))
+    refusal = ModErrors.caught do
+      package = inside.empty? ? into : File.join(into, inside)
+      unless File.file?(File.join(package, Installer::MANIFEST))
+        mod_fail("#{rev} has no iyi.mod at #{inside.empty? ? "the repository's root" : inside}")
+      end
+      # HEAD is compiled as it is: a `using` there is what a consumer meets.
+      found << PackageSurface.of(package, rev, rev != "HEAD", @config_path)
+    end
+    Fetcher.git(top, ["worktree", "remove", "--force", into])
+    mod_fail(refusal) if refusal
+    found[0]
+  end
+
+  private def compare(before : Hash(String, Hash(String, SurfaceLine)), after : Hash(String, Hash(String, SurfaceLine))) : Nil
+    before.each do |name, lines|
+      now = after[name]?
+      if now.nil?
+        @gone << "#{name}: module"
+        next
+      end
+      appeared = now.keys.reject { |line| lines.has_key?(line) }
+      lines.each do |line, was|
+        next if now.has_key?(line)
+        if wider = appeared.find { |candidate| extends?(was, now[candidate]) }
+          appeared.delete(wider)
+          @grown << "#{name}: #{line} -> #{wider}"
+        else
+          @gone << "#{name}: #{line}"
+        end
+      end
+      appeared.each do |line|
+        entry = now[line]
+        required = entry.requirement && lines.values.any? { |other| other.declares == entry.owner }
+        (required ? @asked : @added) << "#{name}: #{line}"
+      end
+    end
+    after.each_key { |name| @added << "#{name}: module" unless before.has_key?(name) }
+  end
+
+  # Whether the def *now* takes every call the gone one took: the same def, its parameters the old ones and then only
+  # defaulted ones, splats or a bare `*`. A requirement is not one: an impl written to the old one no longer matches.
+  private def extends?(was : SurfaceLine, now : SurfaceLine) : Bool
+    old = was.signature
+    wide = now.signature
+    return false if old.nil? || wide.nil? || was.owner != now.owner || old.required || wide.required
+    return false unless old.name == wide.name && old.receiver == wide.receiver && old.visibility == wide.visibility
+    return false unless old.block_parameter == wide.block_parameter && old.return_type == wide.return_type
+    return false unless old.free_variables == wide.free_variables && old.free_variable_bounds == wide.free_variable_bounds
+    return false unless old.where_bounds == wide.where_bounds
+    kept = old.parameters.size
+    return false unless wide.parameters.size > kept && wide.parameters[0, kept] == old.parameters
+    wide.parameters[kept, wide.parameters.size - kept].all? { |parameter| parameter.starts_with?('*') || parameter.includes?(" = ") }
+  end
+
+  private def news : Int32
+    @added.size + @asked.size + @grown.size
+  end
+
+  private def report(base : SemanticVersion, modules : Int32) : Nil
+    STDOUT.puts "compared with v#{base}: #{modules} module#{modules == 1 ? "" : "s"}, " \
+                "#{@gone.size} thing#{@gone.size == 1 ? "" : "s"} gone, #{news} new"
+    @gone.sorted.each { |line| STDOUT.puts "  gone  #{line}" }
+    @asked.sorted.each { |line| STDOUT.puts "  new   #{line} - a requirement, which every impl of it has to add" }
+    @grown.sorted.each { |line| STDOUT.puts "  grown #{line}" }
+    @added.sorted.each { |line| STDOUT.puts "  new   #{line}" }
+  end
+
+  private def verdict(path : String, base : SemanticVersion, proposed : SemanticVersion?) : Int32
+    breaking = !@gone.empty? || !@asked.empty?
+    additive = news > 0
+    wanted = next_version(base, breaking, additive)
+    why = "the surface is as it was"
+    why = "something is new" if additive
+    why = "a type a consumer implements requires something new" unless @asked.empty?
+    why = "something a consumer uses is gone" unless @gone.empty?
+    repository = ModFile.split_major(path)[0]
+    next_path = wanted.major >= 2 ? "#{repository}/v#{wanted.major}" : repository
+    if proposed.nil?
+      STDOUT.puts "the next release is v#{wanted}: #{why}"
+      STDOUT.puts "and its path is #{next_path}, which iyi.mod has to say first" if next_path != path
+      return 0
+    end
+    if (proposed <=> base) <= 0
+      STDOUT.puts "v#{proposed} is not after v#{base}, the release before it"
+      return 1
+    end
+    unless enough?(base, proposed, breaking, additive)
+      STDOUT.puts "v#{proposed} is too small: #{why}, so the next release is v#{wanted}" \
+                  "#{next_path != path ? ", at the path #{next_path}" : ""}"
+      return 1
+    end
+    if problem = ModErrors.caught { ModFile.check_major(path, proposed) }
+      STDOUT.puts "v#{proposed} holds what changed, and #{problem}"
+      return 1
+    end
+    STDOUT.puts "v#{proposed} holds what changed: `git tag v#{proposed}` and push it"
+    0
+  end
+
+  # The smallest version after *base* that says what changed. After a pre-release that is its own release, whatever moved.
+  private def next_version(base : SemanticVersion, breaking : Bool, additive : Bool) : SemanticVersion
+    return SemanticVersion.new(base.major, base.minor, base.patch) unless base.prerelease.empty?
+    if base.major == 0
+      return breaking ? SemanticVersion.new(0, base.minor + 1, 0) : SemanticVersion.new(0, base.minor, base.patch + 1)
+    end
+    return SemanticVersion.new(base.major + 1, 0, 0) if breaking
+    additive ? SemanticVersion.new(base.major, base.minor + 1, 0) : SemanticVersion.new(base.major, base.minor, base.patch + 1)
+  end
+
+  # Whether *wanted* moves far enough from *base* for the change.
+  private def enough?(base : SemanticVersion, wanted : SemanticVersion, breaking : Bool, additive : Bool) : Bool
+    return true if !base.prerelease.empty? || wanted.major > base.major
+    return !breaking || wanted.minor > base.minor if base.major == 0
+    return false if breaking
+    !additive || wanted.minor > base.minor
+  end
+end

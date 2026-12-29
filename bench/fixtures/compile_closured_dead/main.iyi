@@ -1,0 +1,120 @@
+# A local a proc closes over and the scope assigns again has every value it is ever given wherever it is read, also in a
+# branch whose test left it no value: what the branch assigns from it counts.
+def taken(pr) : Nil
+  list = [3, nil]
+  if list.is_a?(Nil)
+    shown = -> { list.class.to_s }
+    pr = list if pr.is_a?(Int32)
+    puts shown.call
+  else
+    list = 0.5
+  end
+  puts typeof(pr), typeof(list)
+  puts pr
+end
+
+def before(pr) : Nil
+  list = [3, nil]
+  size = -> { typeof(list) }
+  pr = list if list.is_a?(Nil)
+  list = 0.5
+  puts typeof(pr), size.call
+end
+
+def hold(&block : -> String) : String
+  block.call
+end
+
+def kept(pr) : Nil
+  list = [3, nil]
+  if list.is_a?(Nil)
+    hold { list.class.to_s }
+    puts typeof(list), [list].size
+    pr = list
+  else
+    list = 0.5
+  end
+  puts typeof(pr)
+end
+
+def alike(pr) : Nil
+  list = [3, nil]
+  if list.is_a?(Nil)
+    shown = -> { list.class.to_s }
+    pr = list
+    puts shown.call
+  else
+    list = [4, nil]
+  end
+  puts typeof(pr)
+end
+
+def once(pr) : Nil
+  list = [3, nil]
+  size = -> { typeof(list) }
+  pr = list if list.is_a?(Nil)
+  puts typeof(pr), size.call
+end
+
+# The block's value has no type where no value reaches it, so a `_` output is given none.
+def hold_any(&block : -> _)
+  block.call
+end
+
+def unreached(k : Int32) : Nil
+  held = 1
+  while k > 0
+    k -= 1
+    held = "a"
+  end
+  if (held = [k]).is_a?(Char)
+    hold_any { held }
+  end
+  puts k
+end
+
+# A block whose value a proc gives, in a branch nothing enters before the loop's body is typed with what it assigns.
+def one(& : Int32 -> T) : T forall T
+  yield 1
+end
+
+def later : Nil
+  seen = "a"
+  [1, 2].each do |z|
+    if seen.is_a?(Int32)
+      seen = nil
+    elsif seen.nil?
+      puts one { |x| -> { seen }.call.inspect }
+    end
+  end
+  puts seen.nil?
+end
+
+later
+taken(3)
+taken("a")
+unreached(2)
+before(3)
+once(3)
+kept(3)
+alike(3)
+
+top = "a"
+[1, 2].each do |z|
+  if top.is_a?(Int32)
+    top = nil
+  elsif top.nil?
+    puts one { |x| -> { top }.call.inspect }
+  end
+end
+puts top.nil?
+
+held = -> { top }
+[1, 2].each do |z|
+  if top.is_a?(Int32)
+    top = 'c'
+  elsif top.is_a?(Char)
+    puts one { |x| top.inspect }
+  end
+end
+puts held.call.inspect

@@ -1,0 +1,10 @@
+# `iyi test` links and runs it elsewhere than beside its source: the DLL goes there too.
+@[Unsafe("calls a C library the compiler does not check")]
+module zork_test
+
+@[Link("zork", dll: "zork.dll")]
+lib LibZork
+  fun zork_answer : Int32
+end
+
+raise "the library answers another number" unless LibZork.zork_answer == 42

@@ -1,5 +1,6 @@
 # A generic written with a wider argument takes a narrower instance (`Array(Int32 | String)` an `Array(Int32)`), alone, as an
-# alternative of a union, through an alias, and as a member of a union that is passed.
+# alternative of a union, through an alias, and as a member of a union that is passed. A written proc type takes the procs
+# of such a union.
 alias Items = Array(Int32 | String)
 
 def wide(x : Array(Int32 | String)) : String
@@ -104,6 +105,34 @@ def load(x : Crate(Animal)) : String
   "animals #{x.class}"
 end
 
+def work(x : Int32 -> T) : String forall T
+  "gives #{T}"
+end
+
+def work(x : (Int32 | Char) -> _) : String
+  "wide"
+end
+
+def work(x) : String
+  "no proc"
+end
+
+def told(x : Int32 -> T) : String forall T
+  "proc"
+end
+
+def told(x : Items | Nil) : String
+  "items"
+end
+
+def any_result(x : Int32 -> _) : String
+  "takes an Int32"
+end
+
+def any_result(x) : String
+  "other"
+end
+
 narrow = [1]
 mixed = narrow.size > 0 ? narrow : [1, "b"]
 other = narrow.size > 1 ? narrow : [1, "b"]
@@ -119,3 +148,8 @@ puts table({1 => 1}), table({"a" => 1, 1 => 2}), table({1 => 'a'}), table(5)
 puts pets([Dog.new]), pets([Dog.new, Cat.new]), pets([Animal.new]), pets([Loud.new] of Barks), pets(nil)
 puts load(DogCrate.new), load(narrow.size > 0 ? Crate(Animal).new : DogCrate.new)
 [[1], [1, "b"], 'c', nil].each { |x| puts maybe(x), named(x), aliased(x) }
+
+to_text = ->(n : Int32) { n.to_s }
+either = ->(n : Int32 | Char) { 1 }
+job = narrow.size > 0 ? to_text : 5
+puts work(to_text), work(job), work(5), work(either), any_result(to_text), any_result(job), any_result(either), told(to_text), told(narrow)

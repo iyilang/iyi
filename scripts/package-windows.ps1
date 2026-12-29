@@ -14,10 +14,9 @@
         both are removed from the environment first: the compiler falls back
         to `CRYSTAL_PATH`, so a stray one would answer for the zip and this
         would stop proving anything about the zip.
-      * The zip carries what its own binary loads. `dumpbin /dependents`
-        names LLVM-C.dll and VCRUNTIME140.dll; the first is in `bin` beside
-        the binary, where the loader reads before it reads PATH, and with
-        PATH trimmed there is no LLVM anywhere on it to hide a missing copy.
+      * It is one compiler and what it needs. The zip carries no DLL and no
+        Crystal source, and with PATH trimmed there is no linker and no LLVM
+        on it: `iyi.exe` writes and links a program itself.
       * The library a program opts into shipped. 0.11.0 shipped no `src/std`
         at all and answered `import std/text` with "can't find module" for
         everybody who downloaded it, and a hello-world passed that release.
@@ -27,33 +26,11 @@
 
     What it does not prove
 
-      * That the Visual C++ build tools are optional. They are not, and this
-        gate runs on a machine that has them installed — what the trimmed
-        PATH proves is that no *developer prompt*, no directory on PATH and
-        no LLVM install are needed, not that the toolset can be absent.
-        Measured, not assumed: an iyi program links through `cl.exe`
-        (`src/compiler/iyi/compiler.cr`, `Compiler.msvc_linker`), and the compiler finds
-        it by absolute path out of the registry together with the Windows
-        SDK's `/LIBPATH`s (`Crystal::System::VisualStudio.find_latest_msvc_path`,
-        `WindowsSDK.find_win10_sdk_libpath`) rather than off PATH. That is why
-        the trimmed PATH below does not stop a build, and it is also why it
-        says nothing about a machine where the toolset was never installed.
-        The zip carries no linker and is not going to: MSVC is a
-        gigabyte-scale download under a licence this project does not hold.
-        So the build tools are a prerequisite and `install.ps1` says so and
-        checks for them.
-      * `--crystal`. The zip carries iyi's own prelude and `std` and neither
-        Crystal's library nor the import libraries its prelude links, so a
-        program built with `--crystal` out of this zip stops in the linker.
-      * Anything about `iyi daemon`. The zip carries no `iyi-daemon.exe`:
-        `make -f Makefile.win iyi-daemon` stops at `can't find file 'c/poll'`
-        from `src/compiler/iyi/command/daemon.cr:4`, and the design behind
-        that line is the rest of it — the server loop is `poll(2)` and the
-        per-build worker is `fork` — so there is no Windows binary to
-        package.
-      * That the binary starts where the Visual C++ runtime is absent. It
-        comes with the build tools above, and Windows' own directories carry
-        a copy, so the case does not arise on a machine that can link.
+      * That a program binding a C library links. That one goes through the
+        Visual C++ build tools, which iyi finds in the registry, and nothing
+        here builds one.
+      * That a machine without the build tools runs it: this one may have
+        them. The trimmed PATH hides them, the registry does not.
 #>
 [CmdletBinding()]
 param(
@@ -146,7 +123,7 @@ New-Item -ItemType Directory -Path $scratch | Out-Null
 try {
     # `ZipFile` rather than `Expand-Archive`: the same call the makefile
     # writes the zip with, and on PowerShell 5.1 it is seconds where
-    # Expand-Archive is minutes over 85 MB of LLVM.
+    # Expand-Archive is minutes over a thousand files.
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $unpacked)
     Say "unpacked into $unpacked"
@@ -157,7 +134,6 @@ try {
     $required = @(
         'bin\iyi.exe',
         'bin\iyi-fetch.exe',
-        'bin\LLVM-C.dll',
         'share\iyi\src\iyi\prelude.iyi',
         'share\iyi\src\std\text.iyi',
         'share\iyi\samples\hello.iyi',
@@ -167,13 +143,18 @@ try {
         'share\iyi\BENCHMARKS.md',
         'share\iyi\INSTALL.md',
         'share\licenses\iyi\LICENSE',
-        'share\licenses\iyi\NOTICE.md'
+        'share\licenses\iyi\NOTICE.md',
+        'share\licenses\iyi\GO_LICENSE'
     )
     $missing = @($required | Where-Object { -not (Test-Path -LiteralPath (Join-Path $unpacked $_)) })
     if ($missing.Count -gt 0) { Die "the zip does not carry: $($missing -join ', ')" }
     Say "layout: $($required.Count) required paths, all present"
 
     $iyi = Join-Path $unpacked 'bin\iyi.exe'
+    $programs = @(Get-ChildItem -LiteralPath (Join-Path $unpacked 'bin') | ForEach-Object { $_.Name } | Sort-Object)
+    if (($programs -join ' ') -ne 'iyi-fetch.exe iyi.exe') { Die "bin holds something else than iyi.exe and iyi-fetch.exe: $($programs -join ', ')" }
+    $crystal = @(Get-ChildItem -LiteralPath $unpacked -Recurse -Filter '*.cr')
+    if ($crystal.Count -gt 0) { Die "the zip carries $($crystal.Count) Crystal sources, $($crystal[0].FullName) for one" }
 
     # Windows' own directories and nothing else: no LLVM, no Visual Studio,
     # no Crystal, no toolchain a developer put there. Built out of
@@ -234,7 +215,10 @@ try {
                 Die "iyi-fetch.exe is missing, unoptimised, or has the wrong contract"
             }
             $fetchOutput = Join-Path $scratch 'fetch-output'
+            # Windows PowerShell 5.1 makes an error of what a program says on stderr when that is redirected.
+            $ErrorActionPreference = 'Continue'
             & $fetch --contract 1 --output $fetchOutput --max-bytes 100 --idle-timeout-ms 1000 --deadline-ms 2000 --user-agent smoke -- https://127.0.0.1:9/x 2>$null
+            $ErrorActionPreference = 'Stop'
             if ($LASTEXITCODE -ne 2 -or (Test-Path -LiteralPath $fetchOutput)) { Die 'iyi-fetch.exe did not refuse the unreachable server cleanly' }
 
             # What a person who downloads it does. The text is the sample's
@@ -283,6 +267,11 @@ try {
                 Die "the built program printed something else: $($ranBuilt -join ' | ')"
             }
             Say "iyi build: wrote $built and it prints the same six lines"
+
+            # What left with 0.23.0 is refused by name, and not looked for beside it.
+            $refused = (& cmd /c "`"$iyi`" migrate nodir 2>&1") -join "`n"
+            if ($LASTEXITCODE -eq 0 -or $refused -notmatch '`iyi migrate` was removed in 0\.23\.0') { Die "``iyi migrate nodir`` said: $refused" }
+            Say "iyi migrate: $refused"
         } finally {
             Pop-Location
         }
@@ -307,3 +296,6 @@ try {
         Remove-Item -LiteralPath $WorkDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
+
+# `iyi migrate` above fails, as it must; that is not the exit status of this script.
+exit 0

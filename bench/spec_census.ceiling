@@ -26,7 +26,7 @@ spec/compiler/codegen/regex_literal_spec.cr	1
 spec/compiler/codegen/sizeof_spec.cr	13
 spec/compiler/codegen/typer_layout_spec.cr	1
 spec/compiler/compiler_spec.cr	19
-spec/compiler/config_spec.cr	1
+spec/compiler/config_spec.cr	2
 spec/compiler/formatter/formatter_spec.cr	17
 spec/compiler/formatter/iyi_formatter_spec.cr	85
 spec/compiler/iyi/cache_dir_spec.cr	9
@@ -42,7 +42,7 @@ spec/compiler/macro/iyi_package_security_spec.cr	13
 spec/compiler/macro/macro_expander_spec.cr	1
 spec/compiler/macro/macro_methods_spec.cr	17
 spec/compiler/mod_proxy_spec.cr	10
-spec/compiler/mod_spec.cr	14
+spec/compiler/mod_spec.cr	15
 spec/compiler/mod_sum_spec.cr	19
 spec/compiler/mod_sumdb_spec.cr	13
 spec/compiler/mod_zip_spec.cr	2

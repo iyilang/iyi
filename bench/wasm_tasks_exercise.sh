@@ -12,14 +12,15 @@ cp "$REPO/bench/wasm_tasks_exercise.mjs" "$WORK/bench/"
 cp "$REPO/src/iyi/wasm/iyi.mjs" "$WORK/src/iyi/wasm/"
 
 # Give the broken builds a single modified source file and the real remainder.
-for variant in bad-roots bad-canary bad-pool bad-main; do
+for variant in bad-roots bad-canary bad-pool bad-main bad-end; do
   mkdir -p "$WORK/src-$variant/iyi"
   for source in "$REPO"/src/iyi/*; do
     name="${source##*/}"
     if [[ "$variant:$name" == bad-roots:prelude.iyi ||
           "$variant:$name" == bad-canary:concurrency.iyi ||
           "$variant:$name" == bad-pool:concurrency.iyi ||
-          "$variant:$name" == bad-main:concurrency.iyi ]]; then
+          "$variant:$name" == bad-main:concurrency.iyi ||
+          "$variant:$name" == bad-end:concurrency.iyi ]]; then
       continue
     fi
     ln -s "$source" "$WORK/src-$variant/iyi/$name"
@@ -45,6 +46,12 @@ awk '
   { print }
   END { if (changed != 1) exit 1 }
 ' "$REPO/src/iyi/concurrency.iyi" > "$WORK/src-bad-main/iyi/concurrency.iyi"
+# Every frame then looks for the end of the main stack, which a task's lies far above.
+awk '
+  /^      fiber.enter_stack$/ { changed++; print "      fiber.enter_stack if previous.object_id == 0_u64"; next }
+  { print }
+  END { if (changed != 1) exit 1 }
+' "$REPO/src/iyi/concurrency.iyi" > "$WORK/src-bad-end/iyi/concurrency.iyi"
 
 build_wasm() {
   local name="$1" source="$2" path="$3" command
@@ -102,6 +109,8 @@ for mode in plain release; do
   build_wasm bad-canary "$REPO/bench/wasm_tasks_exercise.iyi" "$WORK/src-bad-canary:$REPO/src"
   build_wasm bad-pool "$REPO/bench/wasm_tasks_exercise.iyi" "$WORK/src-bad-pool:$REPO/src"
   build_wasm bad-main "$REPO/bench/wasm_tasks_exercise.iyi" "$WORK/src-bad-main:$REPO/src"
+  build_wasm deep "$REPO/bench/fixtures/wasm_tasks_deep.iyi" "$REPO/src"
+  build_wasm bad-end "$REPO/bench/fixtures/wasm_tasks_deep.iyi" "$WORK/src-bad-end:$REPO/src"
   echo "== tasks: $mode, Node =="
   (cd "$WORK" && node "$REPO/bench/wasm_node.mjs" "$WORK/bench/wasm_tasks_exercise.mjs")
   echo "== tasks: $mode, Chrome =="

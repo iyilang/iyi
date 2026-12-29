@@ -1,0 +1,360 @@
+module allocation_walk
+
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, Role, RegList}
+import compiler/native/target::{isa_amd64, is_role?, regs_of}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{allocate_linear}
+
+# Random functions (straight blocks, branches with one and two arms, loops with calls and early ends) allocated and then
+# walked: the walk follows random ways through the blocks and keeps, for every value, register and slot, which write it
+# holds. An instruction that reads a register holding another write than its value's last one is an allocation that loses
+# the value. Prints the reads checked, and the first few that were wrong.
+
+class Random
+  def initialize(@state : UInt64)
+  end
+
+  def below(n : Int32) : Int32
+    @state = @state &* 6364136223846793005_u64 &+ 1442695040888963407_u64
+    ((@state >> 33) % n.to_u64).to_i32
+  end
+end
+
+# What an instruction reads and writes, by its number, before registers are given out: a value's number, -1 for nothing, -2 - r
+# for register r itself.
+class Script
+  property uses : Array(Int32)
+  property def_of : Int32
+  # The value whose last write `def_of` holds from here on, -1 when the instruction makes a write of its own.
+  property copied : Int32
+
+  def initialize(@uses : Array(Int32), @def_of : Int32, @copied : Int32 = -1)
+  end
+end
+
+class Maker
+  property fn : MFunction
+  property scripts : Array(Script)
+
+  # `copies`: values are copied to one another as well, as the ends of blocks do for phis.
+  def initialize(@random : Random, @amd64 : Bool, width : Int32, @copies : Bool)
+    @fn = MFunction.new("walk")
+    if @amd64
+      @fn.isa = isa_amd64
+      @fn.regs = x86_64_target(false).regs
+    end
+    @scripts = [] of Script
+    @values = [] of Int32
+    @floats = [] of Int32
+    entry = open_block
+    k = 0
+    while k < width
+      v = @fn.new_vreg(RegClass::Gpr)
+      operate(entry, [] of Int32, v)
+      @values << v
+      k = k + 1
+    end
+    k = @random.below(3) == 0 ? 2 + @random.below(20) : 0
+    while k > 0
+      f = @fn.new_vreg(RegClass::Fpr)
+      convert(entry, any, f)
+      @floats << f
+      k = k - 1
+    end
+    region(0)
+    last = open_block
+    @values.each { |x| operate(last, [x], -1) }
+    @floats.each { |f| add_floats(last, f, f, @fn.new_vreg(RegClass::Fpr)) }
+    last.insts << MInst.new(@amd64 ? XOp::Ret.value.to_i32 : MOp::Ret.value.to_i32)
+  end
+
+  def open_block : MBlock
+    block = MBlock.new(@fn.blocks.size, "b" + @fn.blocks.size.to_s)
+    @fn.blocks << block
+    block
+  end
+
+  # An address computation reads two values and writes a third; its displacement is its number. One that reads none is a call's
+  # stand-in for a constant the allocator does not rebuild.
+  def operate(block : MBlock, uses : Array(Int32), result : Int32) : Nil
+    m = MInst.new(@amd64 ? (uses.size == 2 ? XOp::LeaIdx.value.to_i32 : XOp::Lea.value.to_i32) : (uses.size == 2 ? MOp::Add.value.to_i32 : MOp::AddImm.value.to_i32))
+    numbered(block, m, uses, result)
+  end
+
+  # A value goes through a register the instructions name themselves, over another instruction, as an argument or a dividend does.
+  def through_fixed(block : MBlock, a : Int32, b : Int32) : Nil
+    pool = regs_of(@fn).caller_gprs.to_a
+    reg = pool[@random.below(pool.size)]
+    return if regs_of(@fn).scratch_gprs.to_a.includes?(reg) || regs_of(@fn).reserved.to_a.includes?(reg)
+    operate(block, [a], -2 - reg)
+    operate(block, [b], -1)
+    operate(block, [-2 - reg], -1)
+  end
+
+  # A copy may go: two values can come to share a register or a slot. What says that the one now holds what the other does is an
+  # instruction behind it that reads and writes nothing.
+  def copy(block : MBlock, from : Int32, to : Int32) : Nil
+    m = MInst.new(@amd64 ? XOp::Mov.value.to_i32 : MOp::Mov.value.to_i32)
+    m.uses << operand(from)
+    m.defs << operand(to)
+    block.insts << m
+    note = MInst.new(@amd64 ? XOp::Lea.value.to_i32 : MOp::AddImm.value.to_i32)
+    note.imm = @scripts.size.to_i64 + 1_i64
+    @scripts << Script.new([] of Int32, to, from)
+    block.insts << note
+  end
+
+  # A float made of a general value, and the sum of two floats.
+  def convert(block : MBlock, a : Int32, result : Int32) : Nil
+    m = MInst.new(@amd64 ? XOp::MovToF.value.to_i32 : MOp::FMovToFp.value.to_i32)
+    numbered(block, m, [a], result)
+  end
+
+  def add_floats(block : MBlock, a : Int32, b : Int32, result : Int32) : Nil
+    m = MInst.new(@amd64 ? XOp::FAdd.value.to_i32 : MOp::FAdd.value.to_i32)
+    m.fp = true
+    numbered(block, m, [a, b], result)
+  end
+
+  def numbered(block : MBlock, m : MInst, uses : Array(Int32), result : Int32) : Nil
+    m.imm = @scripts.size.to_i64 + 1_i64
+    uses.each { |u| m.uses << operand(u) }
+    m.defs << operand(result) if result != -1
+    @scripts << Script.new(uses, result)
+    block.insts << m
+  end
+
+  def operand(v : Int32) : Operand
+    v < -1 ? Operand.new(OperandKind::Physical, -2 - v) : Operand.new(OperandKind::Virtual, v)
+  end
+
+  def call(block : MBlock) : Nil
+    m = MInst.new(@amd64 ? XOp::Call.value.to_i32 : MOp::Bl.value.to_i32)
+    m.call = true
+    m.clobbers = RegList.new(regs_of(@fn).caller_gprs.to_a + regs_of(@fn).caller_fprs.to_a)
+    block.insts << m
+  end
+
+  def branch(block : MBlock, target : Int32) : MInst
+    m = MInst.new(@amd64 ? XOp::Jcc.value.to_i32 : MOp::Bcond.value.to_i32)
+    m.target = target
+    block.insts << m
+    m
+  end
+
+  def jump(block : MBlock, target : Int32) : MInst
+    m = MInst.new(@amd64 ? XOp::Jmp.value.to_i32 : MOp::B.value.to_i32)
+    m.target = target
+    block.insts << m
+    m
+  end
+
+  def any : Int32
+    @values[@random.below(@values.size)]
+  end
+
+  # Up to eight instructions. Returns a value of the block's own, or -1.
+  def work(block : MBlock) : Int32
+    short = [] of Int32
+    n = @random.below(9)
+    while n > 0
+      a = short.size > 0 && @random.below(3) > 0 ? short[@random.below(short.size)] : any
+      b = short.size > 0 && @random.below(2) > 0 ? short[@random.below(short.size)] : any
+      kind = @random.below(14)
+      if @copies && @random.below(3) == 0
+        to = any
+        copy(block, a, to) unless a == to
+        n = n - 1
+        next
+      end
+      if @floats.size > 0 && @random.below(4) == 0
+        f = @floats[@random.below(@floats.size)]
+        g = @floats[@random.below(@floats.size)]
+        if @random.below(8) == 0
+          convert(block, a, f)
+        else
+          add_floats(block, f, g, @random.below(4) == 0 ? f : @fn.new_vreg(RegClass::Fpr))
+        end
+      elsif kind == 0
+        operate(block, [a, b], any)
+      elsif kind == 1
+        call(block)
+      elsif kind == 12
+        through_fixed(block, a, b)
+      elsif kind < 4
+        operate(block, [a], -1)
+      else
+        fresh = @fn.new_vreg(RegClass::Gpr)
+        operate(block, [a, b], fresh)
+        short << fresh
+      end
+      n = n - 1
+    end
+    short.size > 0 ? short[@random.below(short.size)] : -1
+  end
+
+  def region(depth : Int32) : Nil
+    parts = 1 + @random.below(3)
+    while parts > 0
+      kind = @random.below(5)
+      if depth >= 4 || kind == 0
+        work(open_block)
+      elsif kind == 1
+        head = open_block
+        work(head)
+        skip = branch(head, 0)
+        region(depth + 1)
+        skip.target = @fn.blocks.size
+      elsif kind == 2
+        head = open_block
+        own = work(head)
+        other = branch(head, 0)
+        # A chain of tests goes on in the block after its first branch, and a block may end with a branch and a jump.
+        second = nil.as(MInst?)
+        if @random.below(2) == 0
+          operate(head, own >= 0 ? [own, any] : [any], -1)
+          second = branch(head, 0)
+        end
+        jump(head, @fn.blocks.size) if @random.below(2) == 0
+        region(depth + 1)
+        tail = open_block
+        leave = jump(tail, 0)
+        other.target = @fn.blocks.size
+        second.as(MInst).target = @fn.blocks.size unless second.nil?
+        region(depth + 1)
+        leave.target = @fn.blocks.size
+      else
+        # The test at the head with a way out, or at the end; the end goes back with a branch, or a branch and a jump.
+        first = @fn.blocks.size
+        head = open_block
+        work(head)
+        out = @random.below(2) == 0 ? branch(head, 0) : nil
+        region(depth + 1)
+        tail = open_block
+        work(tail)
+        both = [] of MInst
+        if @random.below(2) == 0
+          branch(tail, first)
+        else
+          both << branch(tail, 0)
+          jump(tail, first)
+        end
+        unless out.nil?
+          out.as(MInst).target = @fn.blocks.size
+        end
+        both.each { |m| m.target = @fn.blocks.size }
+      end
+      parts = parts - 1
+    end
+    nil
+  end
+end
+
+class Walk
+  property checked : Int32
+  property wrong : Array(String)
+
+  def initialize(@fn : MFunction, @scripts : Array(Script), @random : Random, @amd64 : Bool)
+    @fixed = Array(Int32).new(64, 0)
+    @checked = 0
+    @wrong = [] of String
+    @clock = 0
+  end
+
+  def tick : Int32
+    @clock = @clock + 1
+    @clock
+  end
+
+  def run(steps : Int32) : Nil
+    values = Array(Int32).new(@fn.vreg_count, 0)
+    registers = Array(Int32).new(64, 0)
+    slots = Hash(Int32, Int32).new
+    b = 0
+    left = steps
+    while left > 0 && b < @fn.blocks.size
+      left = left - 1
+      following = b + 1
+      @fn.blocks[b].insts.each do |inst|
+        if is_role?(@fn.isa, inst, Role::SlotStore)
+          slots[slot_of(inst)] = registers[inst.uses[0].reg]
+        elsif is_role?(@fn.isa, inst, Role::SlotLoad)
+          registers[inst.defs[0].reg] = slots[slot_of(inst)]? || -1
+        elsif inst.call
+          inst.clobbers.each { |r| registers[r] = tick }
+        elsif is_role?(@fn.isa, inst, Role::CondBranch)
+          if @random.below(2) == 0
+            following = inst.target
+            break
+          end
+        elsif is_role?(@fn.isa, inst, Role::Branch)
+          following = inst.target
+          break
+        elsif is_role?(@fn.isa, inst, Role::Return)
+          return
+        elsif is_role?(@fn.isa, inst, Role::Copy)
+          registers[inst.defs[0].reg] = registers[inst.uses[0].reg]
+        else
+          follow(inst, values, registers)
+        end
+      end
+      b = following
+    end
+    nil
+  end
+
+  def slot_of(inst : MInst) : Int32
+    found = -1
+    inst.uses.each { |op| found = op.reg if op.kind == OperandKind::FrameSlot }
+    found
+  end
+
+  def follow(inst : MInst, values : Array(Int32), registers : Array(Int32)) : Nil
+    script = @scripts[(inst.imm - 1_i64).to_i32]
+    if script.copied >= 0
+      values[script.def_of] = values[script.copied]
+      return
+    end
+    script.uses.each_with_index do |v, k|
+      @checked = @checked + 1
+      r = inst.uses[k].reg
+      if registers[r] != (v < -1 ? @fixed[-2 - v] : values[v])
+        @wrong << "instruction #{inst.imm} reads v#{v} from register #{r}, which holds another write" if @wrong.size < 3
+      end
+    end
+    return if script.def_of == -1
+    written = tick
+    if script.def_of < -1
+      @fixed[-2 - script.def_of] = written
+    else
+      values[script.def_of] = written
+    end
+    registers[inst.defs[0].reg] = written
+    nil
+  end
+end
+
+# The functions from this one on copy values.
+COPIES = 100000
+
+checked = 0
+wrong = [] of String
+# The first thousand functions, three found among the next sixty thousand, and a thousand that copy values.
+seeds = (1..1000).to_a + [2236, 12746, 28387] + (COPIES + 1..COPIES + 1000).to_a
+seeds.each do |seed|
+  amd64 = seed % 4 != 0
+  random = Random.new(seed.to_u64 &* 7919_u64)
+  made = Maker.new(random, amd64, 4 + random.below(22), seed > COPIES)
+  allocate_linear(made.fn)
+  walk = Walk.new(made.fn, made.scripts, random, amd64)
+  k = 0
+  while k < 12
+    walk.run(120)
+    k = k + 1
+  end
+  checked = checked + walk.checked
+  walk.wrong.each { |text| wrong << "seed #{seed}: #{text}" }
+end
+puts "reads #{checked} wrong #{wrong.size}"
+wrong.first(5).each { |text| puts text }

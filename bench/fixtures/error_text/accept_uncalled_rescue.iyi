@@ -1,0 +1,18 @@
+# A def that says neither its types nor is called is not typed, so a handler written there is no error.
+def parsed(text)
+  text.size
+rescue
+  0
+end
+
+class Kept(T)
+  def held(v)
+    begin
+      v
+    ensure
+      puts "left"
+    end
+  end
+end
+
+puts 1

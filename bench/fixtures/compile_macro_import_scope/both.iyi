@@ -1,0 +1,34 @@
+module both
+
+# A macro an import brought goes before a def of the module, in every place of it.
+import web::{render}
+
+def render(n : Int32) : Nil
+  puts "own #{n}"
+end
+
+class Both
+  def read : Nil
+    render 11
+  end
+end
+
+# An instance of a generic is no named scope: it sees the def.
+class Held(T)
+  def read : Nil
+    render sizeof(T)
+  end
+end
+
+pub def read : Nil
+  render 10
+  Both.new.read
+  Held(Int8).new.read
+  Inner.read
+end
+
+module Inner
+  def self.read : Nil
+    render 12
+  end
+end

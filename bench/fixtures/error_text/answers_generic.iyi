@@ -1,0 +1,10 @@
+class Pair(T)
+  def initialize(@a : T, @b : T)
+  end
+
+  def self.twice(a : T) : Pair(T)
+    puts a
+  end
+end
+
+puts Pair.twice(1)

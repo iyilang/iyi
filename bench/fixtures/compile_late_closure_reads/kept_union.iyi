@@ -1,0 +1,23 @@
+# One of the two locks keeps its block.
+import std/mutex::{Mutex}
+
+class Later
+  @kept = [] of Proc(Int32, Nil)
+
+  def lock(&block : Int32 -> Nil) : Nil
+    @kept << block
+  end
+
+  def run : Nil
+    @kept.each { |block| block.call(1) }
+  end
+end
+
+words = ["a", "bcd"]
+later = Later.new
+now = Mutex.new { 0 }
+while word = words.shift?
+  either = words.empty? ? now : later
+  either.lock { |n| puts word.size }
+end
+later.run

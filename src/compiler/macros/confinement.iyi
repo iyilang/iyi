@@ -72,6 +72,20 @@ pub class MacroConfinement
     @@current = value
   end
 
+  # The source each artifact read was written from, by the artifact's path (hosted Program#iyi_artifact_source_paths): a
+  # macro that travelled in one names files as the file that wrote it could, `run("./eiy/process", ...)` in std/eiy.
+  @@sources = Hash(String, String).new
+
+  def self.written_from(artifact : String, source : String) : Nil
+    @@sources[artifact] = source unless source.empty?
+    nil
+  end
+
+  # The file a macro read from *file* was written in.
+  def self.source_of(file : String) : String
+    @@sources[file]? || file
+  end
+
   # The confinement for compiling *root_filename* with *search_path* (the loader's entries), relative paths taken
   # from the process's current directory.
   def self.for_program(root_filename : String, search_path : Array(String)) : MacroConfinement

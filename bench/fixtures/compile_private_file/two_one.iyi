@@ -1,0 +1,60 @@
+private struct Item
+  getter kept : Int32 = 1
+end
+
+private class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def told : String
+    "one #{T} #{@v}"
+  end
+end
+
+private module Mark
+  def mark : String
+    "mark"
+  end
+end
+
+private class Kid < Box(Int32)
+  include Mark
+end
+
+private enum Step
+  First
+  Last
+end
+
+private alias Num = Int32 | String
+
+private LIMIT = 3
+
+private class Count
+  @@n = 0
+  LIST = [1, 2]
+
+  def self.tick : Int32
+    @@n += LIST.size
+  end
+end
+
+private macro made
+  Item.new
+end
+
+def one : String
+  kid = Kid.new(4)
+  num : Num = LIMIT
+  "#{Item.new.kept + 1} #{sizeof(Item)} #{kid.told} #{kid.mark} #{Box.new("s").told} #{typeof(kid)} #{Box(Char)} #{Step::Last.value} #{typeof(num)} #{Count.tick} #{made}"
+end
+
+def one_more : Int32
+  Count.tick
+end
+
+def one_item
+  Item.new
+end

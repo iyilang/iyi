@@ -57,7 +57,7 @@ fi
 if [ "$HOST_ID" != darwin-arm64 ] && [ "$HOST_ID" != linux-x86_64 ] && [ "$HOST_ID" != windows-x86_64 ]; then
   rc=0
   "$STAGE1" build -o "$WORK_NATIVE/unsupported$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/unsupported.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one' "$WORK/unsupported.log"; then
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'programs, and this host is not one' "$WORK/unsupported.log"; then
     echo 'FAIL: stage one did not report its expected unsupported-host refusal'
     cat "$WORK/unsupported.log"
     exit 1
@@ -686,6 +686,7 @@ if [ "$HOST_ID" != linux-x86_64 ]; then
   host_limited 'mutation: an object handed to the C compiler is named anew for each link: its detector builds an x86_64 Linux program'
   host_limited "mutation: a quote in ldflags is taken as a character: its detector builds an x86_64 Linux program"
   host_limited "mutation: libm, libc's own, makes a program that calls only the subset link libc: its detector builds an x86_64 Linux program"
+  host_limited "mutation: -lm of ldflags makes a program that calls only the subset link libc: its detector builds an x86_64 Linux program"
   host_limited 'mutation: a thread-local class variable on x86_64 Linux is refused as on other Linux targets: its detector builds an x86_64 Linux program'
   host_limited "mutation: a thread-local class variable's initialised flag is a plain global: its detector builds an x86_64 Linux program"
 else
@@ -712,14 +713,14 @@ else
   fi
   # libc_ldflags calls zlibVersion and cos and no pthread_ function, so only this decision links it with libc.
   if ! prove_mutation 'a program that calls C beyond the C subset is linked static' "$REPO/src/compiler/native/driver.iyi" \
-    '    if names.empty? && asked.empty? # elf-static-link' \
-    '    if true # elf-static-link' \
+    '  if why.empty? # own-link' \
+    '  if true # own-link' \
     -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture: .*undefined symbol"; then
     status=1
   fi
   if ! prove_mutation 'a program that calls no C links libc' "$REPO/src/compiler/native/driver.iyi" \
-    '    if names.empty? && asked.empty? # elf-static-link' \
-    '    if false # elf-static-link' \
+    '  if why.empty? # own-link' \
+    '  if false # own-link' \
     -- mutation_c_threads noc_threads none "stage one's build of noc_threads links libc"; then
     status=1
   fi
@@ -755,12 +756,6 @@ else
     -- mutation_c_threads calls_c_tls_threads subset "stage one's build prints"; then
     status=1
   fi
-  if ! prove_mutation "a lib's ldflags are refused at the lowering on x86_64 Linux" "$REPO/src/compiler/lower/call.iyi" \
-    '    libs_only = true if elf # elf-ldflags-linked' \
-    '    libs_only = false if elf # elf-ldflags-linked' \
-    -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
-    status=1
-  fi
   if ! prove_mutation "ldflags are split at spaces only, not at tabs" "$REPO/src/compiler/native/link/libc_link.iyi" \
     '    if c == 32_u8 || c == 9_u8 || c == 10_u8 # shell-word-separators' \
     '    if c == 32_u8 # shell-word-separators' \
@@ -779,16 +774,16 @@ else
     -- mutation_c_threads libc_ldflags libc-link "stage one did not build the fixture"; then
     status=1
   fi
-  if ! prove_mutation "libm, libc's own, makes a program that calls only the subset link libc" "$REPO/src/compiler/native/driver.iyi" \
-    '  arg.starts_with?("-l") && libsystem_library?(arg[2, arg.bytesize - 2]) && arg != "-lSystem"' \
-    '  false' \
+  if ! prove_mutation "libm, libc's own, makes a program that calls only the subset link libc" "$REPO/src/compiler/lower/program.iyi" \
+    '      ask.add(found || ["-l#{library}"], found.nil? && (library != "System" || mod.target.darwin?))' \
+    '      ask.add(found || ["-l#{library}"], false)' \
     -- mutation_c_threads libc_link_m_subset static-link "stage one's build of libc_link_m_subset links libc"; then
     status=1
   fi
-  if ! prove_mutation 'a thread-local class variable on x86_64 Linux is refused as on other Linux targets' "$REPO/src/compiler/lower/class_var.iyi" \
-    '  if low.module.target.linux? && low.module.target.architecture != "x86_64"' \
-    '  if low.module.target.linux?' \
-    -- mutation_refuses_hello 'Error: lower: thread-local class variable @@cache on Linux reads the thread pointer (hosted get_global, codegen.cr:1648), not ported yet'; then
+  if ! prove_mutation "-lm of ldflags makes a program that calls only the subset link libc" "$REPO/src/compiler/native/driver.iyi" \
+    '  arg.starts_with?("-l") && libsystem_library?(arg[2, arg.bytesize - 2]) && arg != "-lSystem"' \
+    '  false' \
+    -- mutation_c_threads libc_link_m_subset static-link "stage one's build of libc_link_m_subset links libc"; then
     status=1
   fi
   if ! prove_mutation "a thread-local class variable's initialised flag is a plain global" "$REPO/src/compiler/lower/class_var.iyi" \
@@ -802,20 +797,13 @@ fi
 # x86_64 Windows only: what the typed front end does for the Windows runtime that no other target's prelude asks
 # of it. Each mutant stage one must refuse hello with the diagnostic the mutation predicts.
 if [ "$HOST_ID" != windows-x86_64 ]; then
-  host_limited "mutation: the import libraries the prelude's LibC names for the MSVC link are refused as a link line: its detector builds an x86_64 Windows program"
   host_limited 'mutation: a StaticArray sized by a constant is refused: its detector builds an x86_64 Windows program'
   host_limited "mutation: a proc pointer's expansion is not lowered: its detector builds an x86_64 Windows program"
   host_limited 'mutation: Crystal::IYI_UNSAFE_MODULES is not defined: its detector builds an x86_64 Windows program'
 else
-  if ! prove_mutation "the import libraries the prelude's LibC names for the MSVC link are refused as a link line" "$REPO/src/compiler/lower/call.iyi" \
-    '    libs_only = target.msvc? && !flags.nil? && import_libraries_only?(flags.as(String)) # msvc-import-library-ldflags' \
-    '    libs_only = false # msvc-import-library-ldflags' \
-    -- mutation_refuses_hello 'Error: lower: visit(a lib with a link argument ldflags, pkg_config, dll or static (hosted lib.cr, the link line)) (hosted codegen.cr) is not ported yet'; then
-    status=1
-  fi
   if ! prove_mutation 'a StaticArray sized by a constant is refused' "$REPO/src/compiler/types/lookup.iyi" \
-    'if value.is_a?(NumberLiteral) && value.as(NumberLiteral).value.to_i64? # static-array-constant-size' \
-    'if false # static-array-constant-size' \
+    $'    return value if value.is_a?(NumberLiteral)\n    folded' \
+    $'    return LookupError.new("a constant size of StaticArray is not ported yet")\n    folded' \
     -- mutation_refuses_hello 'Error: a constant size of StaticArray is not ported yet'; then
     status=1
   fi

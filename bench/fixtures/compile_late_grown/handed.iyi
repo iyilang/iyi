@@ -1,0 +1,12 @@
+require "./shapes"
+
+# The side is handed to a def that uses it.
+def beside(value, other : Int32 | String) : String
+  same(value, other)
+end
+
+def answer(s : Shape, other : Int32 | String) : String
+  beside(side(s), other)
+end
+
+[2, "b"].each { |other| shapes.each { |shape| puts answer(shape, other) } }

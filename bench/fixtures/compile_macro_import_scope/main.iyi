@@ -1,0 +1,15 @@
+# A macro another module exports is seen where it is imported: in the type or module whose import it is and what is in it, and in
+# the whole program where a file with no `module` header imports it.
+import web::{shout}
+import handlers
+import pages
+import reader
+import both
+import classes
+
+Handlers.handle
+Pages.page
+Reader.read
+Both.read
+Classes.read
+shout 16

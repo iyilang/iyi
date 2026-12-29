@@ -1,0 +1,8 @@
+Showing last frame. Use --error-trace for full trace.
+
+In splat_target_between.iyi:2:12
+
+ 2 | x, *y, z = [1, 2, 3, 4]
+                ^
+Error: `*y` takes what is left of several values, as in `x, *y = 1, 2, 3`: one value (Array(Int32)) is not taken apart, so read its parts by index
+status 1

@@ -1,10 +1,10 @@
 # iyi-compile-native: compiles one program to an executable, with no LLVM and no host tool: a signed arm64 Mach-O
-# for aarch64-apple-darwin, the default, a static ELF for x86_64-unknown-linux-gnu, or a PE32+ console executable
+# for aarch64-apple-darwin, the default, a static ELF for x86_64-unknown-linux-gnu and aarch64-unknown-linux-gnu, or a PE32+ console executable
 # for x86_64-pc-windows-msvc. The target is chosen by --target on any host: the linkers read nothing of the host.
 #
-#   iyi-compile-native <program.iyi> -o <exe> [--prelude] [--backend native] [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc] [-O0|-O3|--release]
+#   iyi-compile-native <program.iyi> -o <exe> [--prelude] [--backend native] [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-pc-windows-msvc] [-O0|-O3|--release]
 #   iyi-compile-native <program.iyi> -o <exe> --hosted-errors [--error-trace] [--no-color]   writes a refusal as the hosted compiler writes the error: its place, the line and the sentence
-#   iyi-compile-native <program.ir>  -o <exe> [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|x86_64-pc-windows-msvc]
+#   iyi-compile-native <program.ir>  -o <exe> [--target aarch64-apple-darwin|x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu|x86_64-pc-windows-msvc]
 #   iyi-compile-native <program.ir>  -o <exe>   with <program.ir>.imports beside it: one library per line, loaded too
 #   iyi-compile-native <program.iyi> -o <exe> --probe-phase   prints the phase each stage reached, and writes no executable on a refusal
 #
@@ -13,9 +13,9 @@
 # and names that same pipeline, the only one. A .ir program is IR text: it is parsed and verified, then compiled by
 # the native backend the same way. Either way the
 # object is linked with the native runtime (rt/builtins.ir) by the native linker, which writes the signature too on
-# darwin; on Linux the start code (rt/start_linux_x86_64.ir) is linked first and no library is, and on Windows the
+# darwin; on Linux the start code (rt/start_linux_x86_64.ir, rt/start_linux_aarch64.ir) is linked first and no library is, and on Windows the
 # start code (rt/start_windows_x86_64.ir) is linked first and the imports bind to the floor's DLLs. No host tool takes
-# part: no ld, cc, clang, codesign or LLVM, except for an x86_64 Linux program that calls C beyond the C subset or
+# part: no ld, cc, clang, codesign or LLVM, except for a Linux program that calls C beyond the C subset or
 # names a library: as Go links a program that uses cgo, the host's C compiler driver (`$CC` or `cc`) links it with
 # libc. A refusal names the function, construct or symbol, and the tool exits 1 with no output written.
 #
@@ -32,24 +32,24 @@ import compiler/ir/module::{Module}
 import compiler/ir/verifier::{verify}
 import compiler/ir/opt/pipeline::{OptTier}
 import compiler/native/driver::{link_native_program, elf_program?, pe_program?, native_runtime_text}
-import compiler/native/rt/start_wasm32_text::{start_wasm32_ir}
-import compiler/native/wasm/codegen::{compile_wasm}
-import compiler/native/emit::{to_bytes}
+import compiler/native/wasm/standalone::{wasm_command}
 import compiler/native/link/link::{LinkedImage}
 import compiler/compiler::{Compiler, CompilerConfig}
-import compiler/collector_growth::{set_collector_growth}
+import compiler/collector_growth::{clear_dead_stack, set_collector_growth}
 import compiler/foundation/error_text::{ErrorText}
 import compiler/foundation/errors::{ErrorTelling}
+import compiler/foundation/working_dir::{settle_working_dir}
 import compiler/loader::{Loader}
-import compiler/semantic/top_level::{PortWarnings}
+import compiler/foundation/port_warnings::{PortWarnings}
 import compiler/backend/backend::{Backend}
 import compiler/macros/runner::{MacroRunBuild}
 import std/process::{Process}
 import std/file
 
 module CompileNative
-  TARGET       = "aarch64-apple-darwin"
-  LINUX_TARGET = "x86_64-unknown-linux-gnu"
+  TARGET           = "aarch64-apple-darwin"
+  LINUX_TARGET     = "x86_64-unknown-linux-gnu"
+  LINUX_ARM_TARGET = "aarch64-unknown-linux-gnu"
   # x86_64 Windows, and the same target as the hosted compiler spells it.
   WINDOWS_TARGET        = "x86_64-pc-windows-msvc"
   WINDOWS_TARGET_HOSTED = "x86_64-windows-msvc"
@@ -112,6 +112,7 @@ module CompileNative
     prelude = false
     emit_ir = false
     no_debug = false
+    full_debug = false
     print_backend = false
     asked_llvm = false
     pipeline_named = false
@@ -123,7 +124,7 @@ module CompileNative
     error_trace = false
     no_color = false
     tier_flag = ""
-    opt_tier = OptTier::None
+    opt_tier = OptTier::Default
     i = 3
     while i < args.size
       if args[i] == "--target" && i + 1 < args.size
@@ -176,6 +177,9 @@ module CompileNative
       elsif args[i] == "--no-debug"
         no_debug = true
         i = i + 1
+      elsif args[i] == "--debug"
+        full_debug = true
+        i = i + 1
       elsif args[i] == "--emit" && i + 1 < args.size && args[i + 1] == "ir"
         emit_ir = true
         i = i + 2
@@ -210,8 +214,10 @@ module CompileNative
       return nil
     end
     windows = target == WINDOWS_TARGET || target == WINDOWS_TARGET_HOSTED
-    unless target == TARGET || target == LINUX_TARGET || windows || target == "wasm32-wasi"
-      fail("the native backend builds #{TARGET}, #{LINUX_TARGET}, #{WINDOWS_TARGET} and wasm32-wasi only, and #{target} was asked for")
+    linux = target == LINUX_TARGET || target == LINUX_ARM_TARGET
+    wasm = target == "wasm32-wasi" || target == "wasm32-unknown-unknown"
+    unless target == TARGET || linux || windows || wasm
+      fail("the native backend builds #{TARGET}, #{LINUX_TARGET}, #{LINUX_ARM_TARGET}, #{WINDOWS_TARGET}, wasm32-wasi and wasm32-unknown-unknown only, and #{target} was asked for")
     end
     unless File.exists?(input)
       fail("no such file: #{input}")
@@ -219,9 +225,6 @@ module CompileNative
     if input.ends_with?(".iyi")
       # Source mode: the typed pipeline runs with the native back end, so the build links no LLVM. A refusal is
       # recorded by name, before the output is written.
-      unless target == TARGET || target == LINUX_TARGET || windows
-        fail("source programs build for #{TARGET}, #{LINUX_TARGET} and #{WINDOWS_TARGET} with the native backend, and #{target} was asked for")
-      end
       config = CompilerConfig.new(output, target, probe)
       config.keep_going = keep_going
       config.stub_refused = stub_refused
@@ -229,6 +232,7 @@ module CompileNative
       config.opt_tier = opt_tier
       config.release = opt_tier == OptTier::Release && single_module
       config.debug_lines = !no_debug
+      config.debug_info = full_debug
       config.tell_errors = hosted_errors
       ErrorTelling.on = hosted_errors
       config.error_trace = error_trace
@@ -245,6 +249,9 @@ module CompileNative
       refusal = compiler.refusal
       unless refusal.nil?
         if text = compiler.error_text
+          if warned = PortWarnings.report
+            STDERR.puts warned
+          end
           STDERR.print text
           STDERR.puts
           exit(1)
@@ -261,22 +268,15 @@ module CompileNative
     fail("--emit ir writes the IR of a source program, and #{input} is already IR") if emit_ir
     mod = module_of(File.read(input), input)
     if target == "wasm32-wasi"
-      unless mod.target.architecture == "wasm32" && mod.target.wasi?
-        fail("#{input}: the module's target is not wasm32-wasi")
-      end
-      runtime = module_of(start_wasm32_ir, "rt/start_wasm32.ir")
-      built = compile_wasm(mod, runtime)
-      if built.is_a?(String)
-        fail("#{input}: #{built.as(String)}")
-      end
-      bytes = built.as(Array(UInt8))
-      File.write(output, String.new(to_bytes(bytes)))
-      print "BUILT #{output} #{bytes.size}\n"
+      built = wasm_command(mod)
+      fail("#{input}: #{built}") if built.is_a?(String)
+      File.write(output, String.new(built))
+      print "BUILT #{output} #{built.size}\n"
       return nil
     end
     # The module is built for the target asked for, which is darwin's when none is: IR for another is refused.
-    if target == LINUX_TARGET
-      fail("#{input}: the module's target is not #{LINUX_TARGET}") unless elf_program?(mod)
+    if linux
+      fail("#{input}: the module's target is not #{target}") unless elf_program?(mod) && target.starts_with?(mod.target.architecture)
     elsif windows
       fail("#{input}: the module's target is not #{WINDOWS_TARGET}") unless pe_program?(mod)
     else
@@ -297,4 +297,8 @@ module CompileNative
   end
 end
 
+# What ran before leaves addresses under this frame, and the frames of a compile stand as long as it does: one of them in a
+# slot nothing writes names whatever the heap has there by then, once the whole typed program.
+clear_dead_stack
+settle_working_dir
 CompileNative.run

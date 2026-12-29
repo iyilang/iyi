@@ -1,0 +1,88 @@
+module compiler/ir/opt/pool
+
+# A float constant that no single instruction makes is read from memory. In a register it is made through a general one, two
+# instructions on x86-64 and up to five on AArch64, wherever it is read: `x * 0.1 + 0.5` made both numbers at every turn of a loop.
+# From memory it is one operand of the operation itself on x86-64, and two instructions on AArch64.
+#
+# Each number is one constant of the module, named by its bits, however many functions read it. The last pass to look at a
+# function's values: to those before it the constant was a number, which they compute with.
+
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, MemAux}
+import compiler/ir/function::{Function, Global, Linkage}
+import compiler/ir/module::{Module}
+import compiler/ir/types::{IrType}
+import compiler/ir/opt/edit::{new_inst}
+
+# Whether an operation takes its float operands from registers or memory: of a store, a call or a choice the constant is
+# handed on as the bits it is.
+def reads_floats?(op : Op) : Bool
+  op == Op::FAdd || op == Op::FSub || op == Op::FMul || op == Op::FDiv || op == Op::FCmp
+end
+
+# Whether the number is read from memory: any but zero, and where an instruction makes 16 bits of it (*parts*) one of more than one such part.
+def pooled?(bits : Int64, parts : Bool) : Bool
+  return bits != 0_i64 unless parts # pool-zero
+  steps = 0
+  at = 0
+  while at < 64
+    steps += 1 if (bits >> at) & 65535_i64 != 0_i64
+    at += 16
+  end
+  steps > 1 # pool-steps
+end
+
+def constant_global(mod : Module, type : IrType, bits : Int64) : Global
+  name = "~float#{type.float32? ? 32 : 64}:#{bits}"
+  if known = mod.global?(name)
+    return known
+  end
+  made = mod.add_global(name, type)
+  made.linkage = Linkage::Internal
+  made.constant = true
+  made.unnamed_addr = true
+  made.alignment = type.float32? ? 4 : 8
+  made.initializer = Inst.new(Op::ConstFloat, type, [] of Value, bits, nil, [] of Block, [] of Int64)
+  made
+end
+
+pub def run_pool(mod : Module, fn : Function) : Bool
+  machine = mod.target.architecture
+  return false unless machine == "x86_64" || machine == "aarch64" # pool-targets
+  changed = false
+  fn.blocks.each do |block|
+    next unless block.insts.any? { |inst| reads_floats?(inst.op) }
+    kept = Array(Inst).new(block.insts.size + 4)
+    block.insts.each do |inst|
+      if reads_floats?(inst.op)
+        # The second operand is the one an instruction reads from memory.
+        if (inst.op == Op::FAdd || inst.op == Op::FMul) && float_constant(inst.args[0]) && !float_constant(inst.args[1]) # pool-second
+          inst.args[0], inst.args[1] = inst.args[1], inst.args[0]
+          changed = true
+        end
+        inst.args.each_with_index do |arg, k|
+          next unless constant = float_constant(arg)
+          next unless pooled?(constant.aux_int, machine == "aarch64")
+          read = new_inst(Op::Load, constant.type, [constant_global(mod, constant.type, constant.aux_int)] of Value, 0_i64, MemAux.plain(constant.type.float32? ? 4 : 8))
+          read.loc = inst.loc
+          kept << read
+          inst.args[k] = read
+          changed = true
+        end
+      end
+      kept << inst
+    end
+    block.insts = kept
+  end
+  changed
+end
+
+# A constant of 32 or 64 bits, no NaN: of two of those an operation hands on the first.
+def float_constant(value : Value) : Inst?
+  return nil unless value.is_a?(Inst) && value.as(Inst).op == Op::ConstFloat
+  type = value.type
+  return nil unless type.float32? || type.double?
+  bits = value.as(Inst).aux_int
+  magnitude = type.float32? ? bits & 2147483647_i64 : bits & 9223372036854775807_i64
+  magnitude > (type.float32? ? 2139095040_i64 : 9218868437227405312_i64) ? nil : value.as(Inst) # pool-nan
+end

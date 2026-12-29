@@ -2,6 +2,7 @@ module compiler/semantic/cover
 
 import compiler/semantic/top_level::{AliasType, ClassType, NonGenericModuleType, TraitType, Type, UnionType}
 import compiler/types/types::{GenericClassInstanceType, TypeQueries, VirtualMetaclassType, VirtualType}
+import compiler/types/intersect::{TypeIntersect}
 import compiler/semantic/match::{CallSignature, Match}
 
 # One answer of CallCover.all? with what its key names.
@@ -18,57 +19,46 @@ end
 # positions participate in the cartesian product; unrestricted positions are
 # covered by every arm.
 pub class CallCover
-  # A module already expanded on this walk is not expanded again (visited), as in
-  # TypeIntersect.add_including_types: an includer graph with diamonds would
-  # otherwise append a shared module's includers once per path to it.
-  @@visited : Array(UInt64) = [] of UInt64
-
-  # The one list serves every walk: a walk ends before the next begins (nothing below blocks), and it was made new
-  # for each of the many types a call's cover expands.
   def self.append(type : Type, result : Array(Type)) : Nil
-    @@visited.clear
-    append(type, result, @@visited)
-  end
-
-  private def self.append(type : Type, result : Array(Type), visited : Array(UInt64)) : Nil
     if type.is_a?(AliasType)
-      append(type.as(AliasType).process_value, result, visited)
+      append(type.as(AliasType).process_value, result)
     elsif type.is_a?(VirtualMetaclassType)
-      append(type.as(VirtualMetaclassType).instance_type, result, visited)
+      append(type.as(VirtualMetaclassType).instance_type, result)
     elsif type.is_a?(UnionType)
-      type.as(UnionType).union_types.each { |member| append(member, result, visited) }
+      type.as(UnionType).union_types.each { |member| append(member, result) }
     elsif type.is_a?(VirtualType)
       base = type.as(VirtualType).base_type
       if base.abstract?
         if base.is_a?(ClassType)
-          base.as(ClassType).subclasses.each { |sub| append(TypeQueries.virtual_type(sub), result, visited) }
+          base.as(ClassType).subclasses.each { |sub| append(TypeQueries.virtual_type(sub), result) }
         elsif base.is_a?(GenericClassInstanceType)
-          base.as(GenericClassInstanceType).subclasses.each { |sub| append(TypeQueries.virtual_type(sub), result, visited) }
+          base.as(GenericClassInstanceType).subclasses.each { |sub| append(TypeQueries.virtual_type(sub), result) }
         end
       else
         result << base
       end
-    elsif type.is_a?(NonGenericModuleType) && !type.as(NonGenericModuleType).including_types.empty?
-      return nil if visited.includes?(type.object_id)
-      visited << type.object_id
-      type.as(NonGenericModuleType).including_types.each { |member| append(member, result, visited) }
-    elsif type.is_a?(TraitType) && !type.as(TraitType).including_types.empty?
-      return nil if visited.includes?(type.object_id)
-      visited << type.object_id
-      type.as(TraitType).including_types.each { |member| append(member, result, visited) }
+    elsif type.is_a?(NonGenericModuleType) || type.is_a?(TraitType)
+      # A class that includes the module stands for its subclasses too, which are what an abstract one has for values. One found
+      # through its superclass and by an include of its own is there twice, which nothing covers (all?).
+      if including = TypeIntersect.including_union(type.program, type)
+        append(including, result)
+      else
+        result << type
+      end
     else
       result << type
     end
     nil
   end
 
-  # each_cover on a virtual restriction visits every subtype; ordinary cover
-  # of a concrete-base virtual type contains only that base.
+  # What a def that takes *type* accepts of a cover (hosted each_cover, then the cover of each). The ordinary cover of an
+  # abstract class holds a generic subclass as it is written, which is no subtype: a def that takes the class covers it in a
+  # union alone, whose members are taken by their ordinary covers.
   def self.append_match(type : Type, result : Array(Type)) : Nil
     if type.is_a?(VirtualType)
-      type.as(VirtualType).subtypes.each { |member| append(member, result) }
+      type.as(VirtualType).hosted_subtypes.each { |member| append(member, result) }
     elsif type.is_a?(UnionType)
-      type.as(UnionType).union_types.each { |member| append_match(member, result) }
+      type.as(UnionType).union_types.each { |member| append(member, result) }
     else
       append(type, result)
     end
@@ -83,12 +73,11 @@ pub class CallCover
   @@answers : Hash(String, CoverAnswer) = Hash(String, CoverAnswer).new
   @@answers_epoch : Int64 = -1_i64
 
-  # Forgets the answers and the modules the last walk visited: both hold types, and through them the whole typed
+  # Forgets the answers: they hold types, and through them the whole typed
   # program (compile calls it where the typed program is dropped; `clear` would keep the words of the old buffer).
   def self.reset : Nil
     @@answers = Hash(String, CoverAnswer).new
     @@answers_epoch = -1_i64
-    @@visited = [] of UInt64
     nil
   end
 
@@ -134,6 +123,18 @@ pub class CallCover
     answer
   end
 
+  # Whether a type is in *types* twice: hosted marks the first of them only (Cover#mark_cover_item), so no arms cover both.
+  private def self.repeated?(types : Array(Type)) : Bool
+    types.each_with_index do |type, index|
+      place = index + 1
+      while place < types.size
+        return true if types[place].object_id == type.object_id
+        place += 1
+      end
+    end
+    false
+  end
+
   private def self.compute_all?(signature : CallSignature, matches : Array(Match)) : Bool
     choices = [] of Array(Type)
     indices = [] of Bool
@@ -154,6 +155,7 @@ pub class CallCover
       types = [] of Type
       if restricted
         append(signature.arg_types[i], types)
+        return false if repeated?(types)
       else
         types << signature.arg_types[i]
       end
@@ -174,6 +176,7 @@ pub class CallCover
         types = [] of Type
         if restricted
           append(arg.type, types)
+          return false if repeated?(types)
         else
           types << arg.type
         end
@@ -203,6 +206,47 @@ pub class CallCover
       arms << covers
     end
     covered?(choices, indices, arms)
+  end
+
+  # The combinations of the arguments' types no match takes (hosted Cover#missing), the first argument's types outermost. Every
+  # position counts, restricted or not.
+  def self.missing(arguments : Array(Type), matches : Array(Match)) : Array(Array(Type))
+    choices = arguments.map do |type|
+      types = [] of Type
+      append(type, types)
+      types
+    end
+    arms = matches.map do |match|
+      taken = match.arg_types.dup
+      match.named_arg_types.each { |arg| taken << arg.type }
+      taken.map do |type|
+        types = [] of Type
+        append_match(type, types)
+        types.map { |member| member.full_name }
+      end
+    end
+    found = [] of Array(Type)
+    return found if choices.any? { |list| list.empty? }
+    at = Array(Int32).new(choices.size, 0)
+    while true
+      types = [] of Type
+      choices.each_with_index { |list, index| types << list[at[index]] }
+      found << types unless arms.any? { |arm| takes?(arm, types) }
+      position = choices.size - 1
+      while position >= 0
+        at[position] += 1
+        break if at[position] < choices[position].size
+        at[position] = 0
+        position -= 1
+      end
+      return found if position < 0
+    end
+  end
+
+  private def self.takes?(arm : Array(Array(String)), types : Array(Type)) : Bool
+    return false if arm.size != types.size
+    types.each_with_index { |type, index| return false unless arm[index].includes?(type.full_name) }
+    true
   end
 
   # Whether every combination of one choice per position is accepted by some arm, an arm accepting a combination

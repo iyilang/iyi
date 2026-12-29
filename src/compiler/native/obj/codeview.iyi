@@ -1,0 +1,80 @@
+module compiler/native/obj/codeview
+
+# The names and lines of an object's functions as Microsoft's linker reads them (`.debug$S`), from which it writes the
+# program database a backtrace reads: what the own PE linker writes there itself (pdb.iyi), with a relocation for each
+# function's place.
+#
+# With `--debug` the section tells of the functions' variables and scopes and of the program's constants and class variables
+# too (codeview_symbols.iyi), and `.debug$T` holds the types they name.
+
+import compiler/native/emit::{SectionWriter, to_bytes}
+import compiler/native/obj/codeview_symbols::{CodeViewSymbols, codeview_global, codeview_lines, codeview_type_name}
+import compiler/native/obj/codeview_types::{CodeViewTypes}
+import compiler/native/obj/object::{ObjectFile, ObjFormat, RelocKind, Section, SectionKind}
+import compiler/native/obj/pdb::{pdb_cstring, pdb_function, pdb_line_blocks, pdb_pad4, pdb_symbol_record, PdbFiles}
+
+# Adds the section to a COFF object that has functions with names.
+pub def add_codeview(obj : ObjectFile) : Nil
+  return if obj.format != ObjFormat::Coff || obj.debug_funcs.empty?
+  w = SectionWriter.new
+  w.put_le(4_i64, 4) # C13 line information
+  symbols = SectionWriter.new
+  lines = SectionWriter.new
+  files = PdbFiles.new
+  told = nil
+  types = nil
+  if debug = obj.debug
+    types = CodeViewTypes.new(debug, false)
+    told = CodeViewSymbols.new(symbols, types, files.names, false)
+    told.unit(debug.source)
+  end
+  obj.debug_funcs.each do |func|
+    placed = pdb_function(func, obj.debug_files, files, 0, 0_i64, obj.symbols[func.symbol].size, func.symbol)
+    told ? told.function(placed) : pdb_symbol_record(symbols, placed)
+    next if placed.rows.empty?
+    body = SectionWriter.new
+    told ? codeview_lines(body, placed) : pdb_line_blocks(body, placed)
+    codeview_part(lines, 0xf2_i64, body)
+  end
+  if types && (debug = obj.debug)
+    numbers = Hash(String, Int32).new
+    obj.symbols.each_with_index { |symbol, k| numbers[symbol.name] = k }
+    debug.globals.each do |global|
+      number = numbers[global.symbol]?
+      next if number.nil?
+      codeview_global(symbols, global.name, types.number(global.type)) do |record|
+        record.reloc(RelocKind::CoffSecRel32, number, 0_i64)
+        record.put_le(0_i64, 4)
+        record.reloc(RelocKind::CoffSection, number, 0_i64)
+        record.put_le(0_i64, 2)
+      end
+    end
+    types.named.each { |number, name| codeview_type_name(symbols, name, number) }
+    held = SectionWriter.new
+    held.put_le(4_i64, 4)
+    held.append(types.records.written.bytes, types.records.written.relocs)
+    obj.sections << Section.new(".debug$T", SectionKind::Other, 4, to_bytes(held.bytes), held.offset, held.relocs)
+  end
+  codeview_part(w, 0xf1_i64, symbols)
+  codeview_part(w, 0xf6_i64, told.inlinees) if told && told.inlinees.offset > 4_i64
+  w.append(lines.bytes, lines.relocs)
+  names = SectionWriter.new
+  names.put_le(0_i64, 1)
+  checks = SectionWriter.new
+  files.names.each do |name|
+    checks.put_le(names.offset, 4)
+    checks.put_le(0_i64, 4) # no checksum
+    pdb_cstring(names, name)
+  end
+  codeview_part(w, 0xf4_i64, checks)
+  codeview_part(w, 0xf3_i64, names)
+  obj.sections << Section.new(".debug$S", SectionKind::Other, 4, to_bytes(w.bytes), w.offset, w.relocs)
+  nil
+end
+
+def codeview_part(sink : SectionWriter, kind : Int64, body : SectionWriter) : Nil
+  sink.put_le(kind, 4)
+  sink.put_le(body.offset, 4)
+  sink.append(body.bytes, body.relocs)
+  pdb_pad4(sink)
+end

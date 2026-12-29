@@ -57,4 +57,25 @@ assert_str "1.4.2", SemanticVersion.parse("1.4.2\r\n").to_s, "CRLF"
 assert_true SemanticVersion.parse?("1.4.2\r").nil?, "a lone CR is not a line break"
 puts "  1.4.2 read from a CRLF file"
 
+puts "== ranges"
+assert_true v.satisfies?("^1.2") && v.satisfies?(">= 1.0, < 2"), "partial bounds"
+assert_true v.satisfies?(">=1.2.3 <1.3.0") && !v.satisfies?(">1.2.3"), "endpoints"
+assert_true v.satisfies?("2.x || 1.2.*") && !v.satisfies?("1.3.x"), "alternatives"
+assert_true v.satisfies?(">1.1 <=1.2") && !v.satisfies?(">1.2"), "partial comparisons"
+assert_true v.satisfies?("*") && v.satisfies?("1.X"), "wildcards"
+assert_true !v.satisfies?("1.2.4") && v.satisfies?("1.2.3"), "exact versions"
+assert_true v.satisfies?("=1.2.3+other"), "metadata does not affect precedence"
+assert_true v.satisfies?("~1.2.0") && !v.satisfies?("~1.1.9"), "tilde"
+assert_true !SemanticVersion.parse("2.0.0").satisfies?("^1.2.3"), "caret upper bound"
+assert_true SemanticVersion.parse("0.2.9").satisfies?("^0.2.1"), "zero major"
+assert_true !SemanticVersion.parse("0.3.0").satisfies?("^0.2.1"), "zero major limit"
+assert_true !SemanticVersion.parse("0.0.2").satisfies?("^0.0.1"), "zero minor limit"
+candidate = SemanticVersion.parse("1.2.3-rc.2")
+assert_true candidate.satisfies?(">=1.2.3-rc.1 <1.2.3"), "explicit prerelease"
+assert_true !candidate.satisfies?("* || >=1.2.2-beta"), "unrelated prereleases"
+assert_true SemanticVersion.parse("2147483647.0.1").satisfies?("^2147483647.0.0"), "no upper bound overflow"
+["", "1..2", "1.x.2", "01.2", "1.2.3 ||", "*,", ">", "* || invalid"].each do |bad|
+  assert_true !v.satisfies?(bad), "invalid range #{bad}"
+end
+
 puts "\nALL CHECKS PASSED"

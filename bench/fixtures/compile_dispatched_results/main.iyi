@@ -1,0 +1,113 @@
+# What a call that several classes answer gives is used where it is written, with no variable between: each class answers
+# with a type of its own, from a getter, a def or a literal.
+
+struct Point
+  property x : Int32
+
+  def initialize(@x : Int32)
+  end
+
+  def to_s : String
+    "point#{@x}"
+  end
+
+  def bump : Int32
+    @x += 1
+  end
+end
+
+struct Span
+  property x : Int32
+  getter tail : {Int64, Int64, Int64} = {1_i64, 2_i64, 3_i64}
+
+  def initialize(@x : Int32)
+  end
+
+  def to_s : String
+    "span#{@x}#{@tail[2]}"
+  end
+
+  def bump : Int32
+    @x += 10
+  end
+end
+
+class First
+  getter side : Int32 = 3
+  getter wide : Int32 = 40
+  getter spot : Point = Point.new(1)
+  getter maybe : Int32 = 5
+  getter pair : {Int32, String} = {6, "six"}
+
+  def initialize
+  end
+
+  def next_one : First | Second
+    Second.new
+  end
+end
+
+class Second
+  getter side : String = "k"
+  getter wide : Int64 = 50_i64
+  getter spot : Span = Span.new(2)
+  getter maybe : Nil = nil
+
+  def initialize
+  end
+
+  def pair : {String, Int64}
+    {"seven", 7_i64}
+  end
+
+  def next_one : First | Second
+    First.new
+  end
+end
+
+def told(x : Int32 | Int64) : String
+  "number #{x}"
+end
+
+def told(x : String) : String
+  "text #{x}"
+end
+
+def told(x : Nil) : String
+  "nothing"
+end
+
+def handed(owner : First | Second)
+  return owner.side
+end
+
+def lent(owner : First | Second, &) : String
+  yield owner.side
+end
+
+class Holder
+  getter kept : Int32 | String
+
+  def initialize(@kept : Int32 | String)
+  end
+end
+
+def show(owner : First | Second) : Nil
+  puts owner.side.to_s, owner.side.to_s.size, owner.side.inspect, "<#{owner.side}>"
+  puts owner.side == 3, owner.side == "k", owner.side.is_a?(String), owner.side.as?(Int32).nil?
+  puts owner.wide.to_s, owner.wide.to_i64 + 1, owner.wide > 45, told(owner.wide)
+  puts owner.maybe.to_s, (owner.maybe || 9).to_s, owner.maybe.nil?, told(owner.maybe)
+  puts owner.spot.to_s, owner.spot.bump, owner.spot.x, owner.spot.bump
+  puts owner.pair[0].to_s, owner.pair[1].to_s, owner.pair.inspect
+  puts told(owner.side), handed(owner).to_s, lent(owner) { |side| told(side) }, Holder.new(owner.side).kept.to_s
+  puts [owner.side, 1][0].to_s, {owner.side, 1}[0].to_s, (owner.side ? owner.side : 0).to_s, (owner.side).to_s
+  puts owner.next_one.side.to_s, owner.next_one.next_one.side.to_s, owner.next_one.spot.bump
+  text = case owner.side
+         when Int32 then "whole"
+         else            "words"
+         end
+  puts text, [owner].map(&.side.to_s)[0], -> { owner.side.to_s }.call
+end
+
+show(First.new.as(First | Second))
+show(Second.new.as(First | Second))

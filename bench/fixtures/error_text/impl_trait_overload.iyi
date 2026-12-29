@@ -1,0 +1,14 @@
+# A requirement only the trait's own overload of the name could answer: the overload is named.
+trait Ordered
+  abstract def <=>(other : self) : Int32
+
+  def <=>(other : Array(Int32)) : Int32
+    other.size
+  end
+end
+
+class Card
+end
+
+impl Ordered for Card
+end

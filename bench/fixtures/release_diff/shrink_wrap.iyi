@@ -22,6 +22,7 @@ def churn(i : Int64) : Int64
 end
 
 # Early return, then six values across calls; the parameter is not one of them.
+@[NoInline]
 def heavy(a : Int64, n : Int32) : Int64
   return a if n == 0
   x1 = churn(a)
@@ -35,6 +36,7 @@ def heavy(a : Int64, n : Int32) : Int64
 end
 
 # The registers are first written inside a loop: the save belongs before the loop, not in it.
+@[NoInline]
 def looped(n : Int32, seed : Int64) : Int64
   return seed if n <= 0
   acc = seed
@@ -49,6 +51,7 @@ def looped(n : Int32, seed : Int64) : Int64
 end
 
 # Two arms write registers behind one early return: the save belongs to the block both arms follow.
+@[NoInline]
 def arms(n : Int32, a : Int64) : Int64
   return a &+ 1_i64 if n == 0
   if n == 1
@@ -62,6 +65,23 @@ def arms(n : Int32, a : Int64) : Int64
     w = churn(u &+ v)
     u ^ v ^ w
   end
+end
+
+# Both ways end in one return: a save behind the branch would be one the return cannot undo.
+@[NoInline]
+def rejoined(n : Int32, seed : Int64) : Int64
+  acc = seed
+  if n > 1
+    keep = seed &+ 5_i64
+    i = 0
+    while i < n
+      acc = churn(acc &+ keep) ^ acc
+      keep = keep &+ i.to_i64
+      i += 1
+    end
+    acc = acc &+ keep
+  end
+  acc &* 3_i64
 end
 
 def caller(rounds : Int32) : Int64
@@ -79,6 +99,7 @@ def caller(rounds : Int32) : Int64
     total = total &+ heavy(round.to_i64, round % 3)
     total = total &+ looped(round % 4, total & 255_i64)
     total = total &+ arms(round % 3, round.to_i64)
+    total = total &+ rejoined(round % 4, total & 127_i64)
     box_a.value = box_a.value &+ p
     box_b.value = box_b.value ^ q
     list << (r &+ s &+ t)

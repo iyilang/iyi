@@ -1,0 +1,60 @@
+module compiler/native/obj/merge
+
+# Several objects of one format as one relocatable object, for a linker that is not this compiler's: each keeps its
+# sections beside the others', and a name one of them defines and another leaves undefined is one symbol.
+
+import compiler/native/obj/object::{ObjectFile, ObjFormat, Reloc, Section, SectionKind, Symbol, SymbolBinding, SymbolKind}
+import compiler/native/obj/coff
+import compiler/native/obj/elf
+import compiler/native/obj/macho
+import std/slice::{Bytes}
+
+pub def merge_objects(objects : Array(ObjectFile)) : ObjectFile
+  first = objects[0]
+  whole = ObjectFile.new(first.format, first.target, first.producer)
+  whole.build_version = first.build_version
+  shared = Hash(String, Int32).new
+  objects.each do |obj|
+    base = whole.sections.size
+    numbers = obj.symbols.map { |symbol| symbol_in(whole, shared, symbol, base) }
+    obj.sections.each do |section|
+      relocs = section.relocs.map { |reloc| Reloc.new(reloc.offset, reloc.kind, numbers[reloc.symbol], reloc.addend) }
+      placed = Section.new(section.name, section.kind, section.align, section.bytes, section.size, relocs, section.flags)
+      placed.entsize = section.entsize
+      whole.sections << placed
+    end
+  end
+  whole
+end
+
+# The number *symbol* has in *whole*, whose sections it follows from *base*.
+def symbol_in(whole : ObjectFile, shared : Hash(String, Int32), symbol : Symbol, base : Int32) : Int32
+  known = symbol.binding == SymbolBinding::Local ? nil : shared[symbol.name]?
+  if known && symbol.kind == SymbolKind::Undefined # merge-one-symbol
+    return known
+  end
+  section = symbol.section >= 0 ? symbol.section + base : symbol.section
+  placed = Symbol.new(symbol.name, symbol.kind, symbol.binding, section, symbol.value, symbol.size, symbol.import_library, symbol.desc, symbol.private_extern)
+  if known
+    whole.symbols[known] = placed
+    return known
+  end
+  number = whole.symbols.size
+  shared[symbol.name] = number unless symbol.binding == SymbolBinding::Local
+  whole.symbols << placed
+  number
+end
+
+# *obj* as the file its format has.
+pub def object_bytes(obj : ObjectFile) : Bytes
+  case obj.format
+  when ObjFormat::Elf
+    # An object that does not say so asks GNU ld for a stack that can be executed.
+    obj.sections << Section.new(".note.GNU-stack", SectionKind::Other, 1, Bytes.empty, 0_i64) # stack-note
+    Compiler::Native::Obj::Elf.write_object(obj)
+  when ObjFormat::Coff
+    Compiler::Native::Obj::Coff.write_object(obj)
+  else
+    Compiler::Native::Obj::Macho.write_object(obj)
+  end
+end

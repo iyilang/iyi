@@ -7,7 +7,15 @@ i	"x"(b)	ACCEPTED
 i	"0"(a)	ACCEPTED
 i	"1"(a)	REFUSED:ties to output 1
 i	"m"(v)	REFUSED:is not one of
-o	"=&r"(v)	REFUSED:early-clobber
+o	"=&r"(v)	ACCEPTED
+o	"=&{x3}"(v)	ACCEPTED
+i	"{X8}"(v)	ACCEPTED
+i	"w"(v)	ACCEPTED
+i	"i"(5)	ACCEPTED
+i	"ri"(5)	ACCEPTED
+i	"rm"(v)	ACCEPTED
+o	"=i"(v)	REFUSED:is not one of
+o	"=m"(v)	REFUSED:is not one of
 o	"+r"(v)	REFUSED:must start with
 o	"r"(v)	REFUSED:must start with
 i	"=r"(v)	REFUSED:cannot be written with
@@ -16,6 +24,7 @@ c	memory	ACCEPTED
 c	cc	ACCEPTED
 c	x9	ACCEPTED
 c	~{x30}	ACCEPTED
+c	NZCV	ACCEPTED
 c	foo bar	REFUSED:is not memory, cc or a register name
 p	volatile	ACCEPTED
 p	nomerge	REFUSED:is not volatile

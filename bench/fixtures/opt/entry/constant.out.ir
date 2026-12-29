@@ -1,0 +1,83 @@
+; iyi-ir 1
+source_filename = "entry-constant"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+%Pair = type { ptr, ptr }
+declare internal i64 @take(i64, i1, i64, i64)
+
+declare internal void @write_header(i64, i64)
+
+define external ptr @__iyi_new(i64 %size, i64 %type_id, i64 %flags) {
+entry:
+  %h = and i64 %flags, 1
+  %asked = icmp ne i64 %h, 0
+  %a = and i64 %flags, 2
+  %atomic = icmp ne i64 %a, 0
+  %large = icmp ugt i64 %size, 1048568
+  br i1 %large, label %big, label %small
+big:
+  br label %known
+small:
+  br label %known
+known:
+  %headed = phi i1 [ true, label %big ], [ %asked, label %small ]
+  %clear = xor i1 %atomic, true
+  %hw = zext i1 %headed to i64
+  %hb = shl i64 %hw, 5
+  %aw = zext i1 %atomic to i64
+  %ab = shl i64 %aw, 3
+  %bits = or i64 %hb, %ab
+  %unread = add i64 %type_id, 1
+  %at = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 %clear, i64 %bits, i64 %type_id)
+  %hint = intrinsic llvm.expect.i1(i1 %headed, i1 false)
+  br i1 %hint, label %header, label %plain
+header:
+  call void (i64, i64) @write_header(i64 %at, i64 %unread)
+  br label %done
+plain:
+  br label %done
+done:
+  %p = inttoptr i64 %at to ptr
+  ret ptr %p
+}
+
+define external ptr @__iyi_malloc64(i64 %size) {
+entry:
+  %at = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 true, i64 64, i64 0)
+  %p = inttoptr i64 %at to ptr
+  ret ptr %p
+}
+
+define external ptr @pair(ptr %a, ptr %b) {
+entry:
+  %0 = call i64 (i64, i1, i64, i64) @take(i64 16, i1 true, i64 0, i64 73)
+  %1 = inttoptr i64 %0 to ptr
+  store ptr %a, ptr %1, align 8
+  %second = getelementptr inbounds %Pair, ptr %1, i32 0, i32 1
+  store ptr %b, ptr %second, align 8
+  ret ptr %1
+}
+
+define external ptr @atomic_bytes() {
+entry:
+  %0 = call i64 (i64, i1, i64, i64) @take(i64 24, i1 false, i64 8, i64 9)
+  %1 = inttoptr i64 %0 to ptr
+  ret ptr %1
+}
+
+define external ptr @buffer(i64 %size, i1 %c) {
+entry:
+  br i1 %c, label %one, label %two
+one:
+  %0 = call i64 (i64, i1, i64, i64) @take(i64 %size, i1 true, i64 64, i64 0)
+  %1 = inttoptr i64 %0 to ptr
+  br label %out
+two:
+  %2 = call i64 (i64, i1, i64, i64) @take(i64 64, i1 true, i64 64, i64 0)
+  %3 = inttoptr i64 %2 to ptr
+  br label %out
+out:
+  %r = phi ptr [ %1, label %one ], [ %3, label %two ]
+  ret ptr %r
+}
+

@@ -1,0 +1,15 @@
+# Only the program's own ARGV_UNSAFE holds by its name.
+class Holder
+  @[SafeReach("set before the first parallel task starts, then only read")]
+  ARGV_UNSAFE = [1, 2, 3]
+
+  def self.push : Int32
+    ARGV_UNSAFE << 4
+    ARGV_UNSAFE.size
+  end
+end
+
+group do |g|
+  g.spawn { Holder.push }
+  nil
+end

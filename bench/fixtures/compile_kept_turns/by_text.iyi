@@ -1,0 +1,369 @@
+# What a turn left in a local is there in the next one, but no write of the name stands before the block or the proc
+# that has it here: by the text `late` is their own, and the loop's local keeps its value. Hosted reads the loop's
+# without what the turn before left, so what is right is written in by_text.txt.
+def once(&)
+  yield 1
+end
+
+def held(&b : Int32 -> Nil) : Nil
+  b.call(4)
+end
+
+def late : String
+  "a def's"
+end
+
+macro told
+  puts late.inspect
+end
+
+# A def called on the way has a `late` of its own, too, and is typed for a second type once the loop has given it one.
+def with_its_own(seen : Int32?) : Nil
+  late = "callee #{seen.inspect}"
+  once { |x| puts late }
+end
+
+def in_a_block(n : Int32) : Nil
+  seen = nil
+  k = 0
+  while k < n
+    k += 1
+    told
+    with_its_own(seen)
+    seen = k
+    ["a", "bc"].each do |word|
+      late = word.size + k
+      puts "own #{late}"
+    end
+    late = "loop" if k == 3
+    puts late.inspect
+    late = 2.5
+  end
+end
+
+def answer(& : -> T) : T forall T
+  yield
+end
+
+def word_of(k : Int32) : Int32 | String | Nil
+  k == 1 ? 1 : k == 2 ? "p" : nil
+end
+
+# A block whose value the call is chosen by is typed ahead of it, and what it writes there is its own, too.
+def in_an_answer(k : Int32) : Nil
+  i = 0
+  while i < 2
+    i += 1
+    answer do
+      late = "own"
+      late
+    end
+    j = 0
+    while j < 2
+      j += 1
+      late = 1 if k == 7
+      puts late.inspect
+    end
+    late = word_of(k)
+  end
+end
+
+# The other branch stands before it in the text: the block writes the loop's.
+def in_an_else(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    if k == 3
+      late = "then"
+    else
+      once { |x| late = x + k }
+    end
+    puts late.inspect
+    late = 2.5
+  end
+end
+
+# A loop in the branch before makes every local a new binding, and writes none of them.
+def in_a_branch_with_a_loop(k : Int32) : Nil
+  i = 0
+  while i < 3
+    i += 1
+    if k == 2
+      if k == 1
+        j = 0
+        while j < 3
+          j += 1
+        end
+      end
+      once { |x| late = x }
+    else
+      if k > 9
+        late = nil
+      end
+      puts late.nil?
+      late = "abc"
+    end
+  end
+  puts late.inspect
+end
+
+def in_a_kept_block(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    held do |x|
+      late = x + k
+      puts "own #{late}"
+    end
+    late = "loop" if k == 3
+    puts late.inspect
+    late = 2.5
+  end
+end
+
+# Set on one path only, the block's own is of its own type or nil.
+def in_a_branch(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    held do |x|
+      late = x if k == 2
+      puts late.inspect, typeof(late)
+    end
+    late = "loop" if k == 3
+    puts late.inspect
+    late = 2.5
+  end
+end
+
+def in_a_proc(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    own = ->(x : Int32) {
+      late = x + k
+      puts "own #{late}"
+      nil
+    }
+    own.call(5)
+    late = "loop" if k == 3
+    puts late.inspect
+    late = 2.5
+  end
+end
+
+# Behind the write the block has the loop's.
+def in_a_block_behind(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    late = k if k == 1
+    once do |x|
+      puts late.inspect
+      late = "block #{k}"
+    end
+    puts late.inspect
+    late = 2.5
+  end
+end
+
+# Two loops, one name.
+def in_two_loops(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    i = 0
+    while i < 2
+      i += 1
+      once { |x| late = x; puts "own #{late}" }
+      late = i if i == k
+      puts late.inspect
+    end
+    # The inner loop wrote it, so the block has the loop's here.
+    once { |x| late = "behind #{k}" if x == k }
+    puts late.inspect
+    late = "outer #{k}"
+  end
+  puts late.inspect
+end
+
+# Behind the loop it holds what `next` left in the last turn.
+def behind_a_next(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    late = 1
+    next if k == n
+    late = "s"
+  end
+  puts late.inspect
+end
+
+def behind_a_sure_next(n : Int32) : Nil
+  k = 0
+  while k < n
+    k += 1
+    late = k
+    if late
+      next
+    end
+    late = 2.5
+  end
+  puts late.inspect
+end
+
+# A `break` before the turn's own write leaves with the turn before's.
+def behind_a_break(n : Int32) : Nil
+  k = 0
+  while true
+    k += 1
+    break if k > n
+    late = "turn #{k}"
+  end
+  puts late.inspect
+end
+
+# No turn gets to the write.
+def behind_no_write(n : Int32) : Nil
+  k = 0
+  while k < n
+    break if k.is_a?(Int32)
+    late = k
+  end
+  puts late.inspect
+end
+
+in_a_block(3)
+in_an_else(3)
+in_a_branch_with_a_loop(2)
+in_a_branch_with_a_loop(3)
+in_an_answer(1)
+in_an_answer(2)
+in_an_answer(3)
+in_a_kept_block(3)
+in_a_branch(3)
+in_a_proc(3)
+in_a_block_behind(3)
+in_two_loops(2)
+behind_a_next(2)
+behind_a_sure_next(3)
+behind_a_break(2)
+behind_a_break(0)
+behind_no_write(2)
+
+class Shape
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+end
+
+# A `break` takes along what the last turn left where this one has set the local on some ways only.
+def broken_off(last : Int32) : Nil
+  i = 0
+  while true
+    i += 1
+    x = 1 if i == 5
+    break if i == last
+    x = "s"
+  end
+  puts typeof(x), x.inspect
+end
+
+def broken_heir(last : Int32) : Nil
+  i = 0
+  while true
+    i += 1
+    x = Shape.new if i == 2
+    break if i == last
+    x = Square.new
+  end
+  puts x ? x.sides : 0
+end
+
+def broken_condition(last : Int32) : Nil
+  i = 0
+  while i < 4
+    i += 1
+    if i == 2
+      x = 'c'
+    end
+    next if i == 1
+    break if i == last
+    x = [i]
+  end
+  puts x.inspect
+end
+
+def broken_within : Nil
+  i = 0
+  while i < 3
+    i += 1
+    y = 2.5 if i == 3
+    j = 0
+    while true
+      j += 1
+      z = j if j == 3
+      break if j == i
+      z = "z"
+    end
+    puts y.inspect, z.inspect
+    y = "y"
+  end
+end
+
+# What the cleanup of a turn leaves is there in the next one, also where it reads the local it writes.
+def left_by_cleanup : Nil
+  i = 0
+  while i < 2
+    i += 1
+    e = nil if i == 3
+    defer e = (e || 5)
+    puts e.inspect
+  end
+end
+
+def told_by_cleanup : Nil
+  i = 0
+  while i < 3
+    i += 1
+    e = "s" if i == 3
+    defer e = (e.is_a?(Int32) ? e + 1 : 5)
+    puts e.inspect, typeof(e)
+  end
+  puts e.inspect, typeof(e)
+end
+
+def by_its_own : Nil
+  i = 0
+  while i < 2
+    i += 1
+    e = nil if i == 3
+    defer begin
+      t = e || 5
+      e = t
+    end
+    puts e.inspect
+  end
+  puts e.inspect
+end
+
+broken_off 1
+broken_off 3
+broken_off 5
+broken_heir 1
+broken_heir 2
+broken_heir 3
+broken_condition 1
+broken_condition 2
+broken_condition 3
+broken_condition 9
+broken_within
+left_by_cleanup
+told_by_cleanup
+by_its_own

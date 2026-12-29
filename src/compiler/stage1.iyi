@@ -11,6 +11,7 @@ module compiler/stage1
 import compiler/command/driver::{CommandDriver}
 import compiler/command/front::{CommandFront}
 import compiler/command/execute::{CommandExecutor}
+import compiler/collector_growth::{clear_dead_stack}
 import compiler/foundation/errors::{ErrorTelling}
 import compiler/foundation/working_dir::{settle_working_dir}
 import compiler/mod/modfile::{ModErrors}
@@ -46,4 +47,6 @@ def run_driver : Int32
   status
 end
 
+# As in tools/compile_native.iyi: the frames of a compile are made over zeroes.
+clear_dead_stack
 exit(run_driver)

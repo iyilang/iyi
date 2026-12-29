@@ -1,0 +1,32 @@
+module lone_save
+
+# The hosted compiler's program with the same output as lone_save.ir.
+
+def one(x : Int64) : Int64
+  x - 1_i64
+end
+
+def keeps_one(x : Int64, y : Int64) : Int64
+  one(x) + y
+end
+
+def crosses_two(x : Int64, y : Int64) : Int64
+  one(one(x)) + y
+end
+
+def keeps_two(x : Int64, y : Int64, z : Int64) : Int64
+  (one(x) + y) * z
+end
+
+def in_a_loop(n : Int64) : Int64
+  i = one(n)
+  while i > 0_i64
+    i = one(i)
+  end
+  n + i
+end
+
+puts "#{keeps_one(5_i64, 7_i64)}"
+puts "#{crosses_two(5_i64, 7_i64)}"
+puts "#{keeps_two(5_i64, 7_i64, 3_i64)}"
+puts "#{in_a_loop(4_i64)}"

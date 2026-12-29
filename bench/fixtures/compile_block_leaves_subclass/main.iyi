@@ -1,0 +1,117 @@
+# A block gives a variable of its writer an object of a subclass: the block's next turn reads that object, not one of the class
+# the variable was first given.
+class Shape
+  def sides : Int32
+    3
+  end
+end
+
+class Square < Shape
+  def sides : Int32
+    4
+  end
+end
+
+class Corner(T) < Shape
+  def initialize(@held : T)
+  end
+
+  def sides : Int32
+    5
+  end
+end
+
+def told(value) : Int32
+  value.sides
+end
+
+def in_a_loop(&) : Nil
+  i = 0
+  while i < 3
+    yield i
+    i += 1
+  end
+end
+
+shape = Shape.new
+2.times do
+  puts shape.sides, shape.class, typeof(shape)
+  shape = Square.new
+end
+
+def in_a_def : Nil
+  shape = Shape.new
+  [1, 2].each do |n|
+    puts told(shape)
+    shape = Corner.new(n)
+  end
+end
+
+in_a_def
+
+# Left by a `next`, and by a block inside the block.
+shape = Shape.new
+in_a_loop do |i|
+  puts shape.sides
+  if i == 0
+    shape = Square.new
+    next
+  end
+  1.times { shape = Corner.new("x") }
+end
+
+# Handed on before it is read.
+first = Shape.new
+second = Shape.new
+in_a_loop do
+  puts first.sides
+  first = second
+  second = Square.new
+end
+
+# In a union, asked for its class.
+def in_a_union(k : Int32) : Nil
+  held = k > 5 ? 1 : Shape.new
+  2.times do
+    puts held.is_a?(Shape) ? held.sides : 0
+    held = Square.new
+  end
+end
+
+in_a_union(1)
+
+# A subclass of a generic class's instance.
+class Box(T)
+  def initialize(@held : T)
+  end
+
+  def name : String
+    "box"
+  end
+end
+
+class IntBox < Box(Int32)
+  def name : String
+    "int box"
+  end
+end
+
+box = Box.new(1)
+[1, 2].each do |n|
+  puts box.name
+  box = IntBox.new(n)
+end
+puts box.name
+
+# Exchanged with the block's own.
+def twice(&) : Nil
+  yield
+  yield
+end
+
+swapped = Shape.new
+twice do
+  own = Square.new
+  swapped, own = own, swapped
+end
+puts swapped.sides

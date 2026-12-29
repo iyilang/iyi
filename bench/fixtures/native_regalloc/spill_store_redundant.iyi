@@ -14,16 +14,17 @@ class Ops
   getter load : Int32
   getter call : Int32
   getter mov : Int32
+  getter copy : Int32
 
-  def initialize(@store : Int32, @load : Int32, @call : Int32, @mov : Int32)
+  def initialize(@store : Int32, @load : Int32, @call : Int32, @mov : Int32, @copy : Int32)
   end
 end
 
 def ops(amd64 : Bool) : Ops
   if amd64
-    Ops.new(XOp::StoreFrame.value.to_i32, XOp::LoadFrame.value.to_i32, XOp::CallInd.value.to_i32, XOp::MovImm.value.to_i32)
+    Ops.new(XOp::StoreFrame.value.to_i32, XOp::LoadFrame.value.to_i32, XOp::CallInd.value.to_i32, XOp::MovImm.value.to_i32, XOp::Mov.value.to_i32)
   else
-    Ops.new(MOp::StrFrame.value.to_i32, MOp::LdrFrame.value.to_i32, MOp::Bl.value.to_i32, MOp::MovImm.value.to_i32)
+    Ops.new(MOp::StrFrame.value.to_i32, MOp::LdrFrame.value.to_i32, MOp::Bl.value.to_i32, MOp::MovImm.value.to_i32, MOp::Mov.value.to_i32)
   end
 end
 
@@ -52,6 +53,14 @@ end
 def write_reg(o : Ops, reg : Int32) : MInst
   m = MInst.new(o.mov)
   m.defs << Operand.new(OperandKind::Physical, reg)
+  m
+end
+
+def copy_to(o : Ops, reg : Int32, from : Int32) : MInst
+  m = MInst.new(o.copy)
+  m.size = 64
+  m.defs << Operand.new(OperandKind::Physical, reg)
+  m.uses << Operand.new(OperandKind::Physical, from)
   m
 end
 
@@ -102,6 +111,14 @@ def left(amd64 : Bool, spilled : Int32, build : Int32) : Int32
     block.insts << load_from(o, 0, 0)
     block.insts << load_from(o, 0, 1)
     block.insts << store_to(o, 0, 0)
+  elsif build == 8 # a copy of the register is stored
+    block.insts << load_from(o, 0, 0)
+    block.insts << copy_to(o, 1, 0)
+    block.insts << store_to(o, 1, 0)
+  elsif build == 9 # the register is a copy of another one between
+    block.insts << load_from(o, 0, 0)
+    block.insts << copy_to(o, 0, 1)
+    block.insts << store_to(o, 0, 0)
   end
   drop_redundant_spill_stores(fn)
   n = 0
@@ -110,7 +127,7 @@ def left(amd64 : Bool, spilled : Int32, build : Int32) : Int32
 end
 
 def row(amd64 : Bool) : String
-  "#{left(amd64, 2, 0)} #{left(amd64, 2, 1)} #{left(amd64, 2, 2)} #{left(amd64, 2, 3)} #{left(amd64, 2, 4)} #{left(amd64, 2, 5)} #{left(amd64, 2, 6)} #{left(amd64, 2, 7)} #{left(amd64, 0, 0)}"
+  "#{left(amd64, 2, 0)} #{left(amd64, 2, 1)} #{left(amd64, 2, 2)} #{left(amd64, 2, 3)} #{left(amd64, 2, 4)} #{left(amd64, 2, 5)} #{left(amd64, 2, 6)} #{left(amd64, 2, 7)} #{left(amd64, 0, 0)} #{left(amd64, 2, 8)} #{left(amd64, 2, 9)}"
 end
 
 puts "aarch64 #{row(false)} amd64 #{row(true)}"

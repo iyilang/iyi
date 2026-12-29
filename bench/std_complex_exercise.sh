@@ -162,7 +162,7 @@ proofs = {
              "    return self if zero?\n    mag = abs\n    return Complex.new(@real / mag, @imag / mag)\n"),
     "hash": ("    h = @real.hash\n    return h if @imag == 0.0\n"
              "    (h.to_i64.unsafe_to_u64 &* 0x100000001B3_u64 ^ @imag.hash.to_i64.unsafe_to_u64).hash\n",
-             "    @real.to_i64.to_i32 ^ @imag.to_i64.to_i32\n"),
+             "    (@real.hash.to_i64.unsafe_to_u64 &* 0x100000001B3_u64 ^ @imag.hash.to_i64.unsafe_to_u64).hash\n"),
     "equal": ("  def ==(other : Std::Complex::Complex) : ::Bool\n    other == self\n  end\n", ""),
     "cis": ("Std::Math::Math.cos(val), Std::Math::Math.sin(val)", "Math.cos(val), Math.sin(val)"),
     "zero": ("    n = other.to_f64\n    Complex.new(@real / n, @imag / n)\n",

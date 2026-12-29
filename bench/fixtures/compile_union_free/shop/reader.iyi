@@ -31,6 +31,11 @@ pub struct Reader
     {{ T.stringify }}
   end
 
+  # The alternative that writes a bound name does not fit, the one beside it does.
+  def self.paired(first : T, x : Pair(T, U) | Row) : String forall T, U
+    first.to_s
+  end
+
   def self.named(x : T | Shape) : String forall T
     {{ T.stringify }}
   end
@@ -38,6 +43,13 @@ end
 
 struct Shape
 end
+
+pub class Pair(A, B)
+  def initialize(@a : A, @b : B)
+  end
+end
+
+alias Row = Pair(String, Int32)
 
 pub def shape_or(n : Int32) : Int32 | String | Shape
   n == 0 ? 1 : n == 1 ? "s" : Shape.new

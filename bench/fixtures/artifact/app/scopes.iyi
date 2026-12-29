@@ -1,0 +1,44 @@
+module app/scopes
+
+import app/scope
+
+# Not the one the types below import for themselves.
+def name : String
+  "scopes"
+end
+
+class Kept
+  import app/scope::{name}
+
+  def go : String
+    name
+  end
+
+  class Inner
+    import app/scope::{name}
+
+    def go : String
+      name + " in"
+    end
+  end
+end
+
+module Mixed
+  import app/scope::{name}
+
+  def self.go : String
+    name
+  end
+end
+
+pub class Open
+  import app/scope::{name}
+
+  pub def go : String
+    name
+  end
+end
+
+pub def run : String
+  [Kept.new.go, Kept::Inner.new.go, Mixed.go, name].join(", ")
+end

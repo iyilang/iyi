@@ -100,21 +100,27 @@ fi
 
 echo
 echo "== proving the checks can fail when the module is broken"
-prove_fails() { # prove_fails <label> <dir> <phrase> <old> <new>
-  local label="$1" dir="$2" phrase="$3" old="$4" new="$5"
+prove_fails() { # prove_fails <label> <dir> <phrase> <source> <old> <new>
+  local label="$1" dir="$2" phrase="$3" source="$4" old="$5" new="$6"
   if [ -z "$PY" ]; then
     echo "  $label: skipped, no working python3 to make the broken copy with"
     unmeasured=$((unmeasured + 1))
     return 0
   fi
-  mkdir -p "$WORK/$dir/std"
-  "$PY" - "$old" "$new" "$WORK/$dir/std/symbol.iyi" <<'PY'
+  local rel="${source#src/}"
+  if [ "${source#src/iyi/}" != "$source" ]; then
+    mkdir -p "$WORK/$dir/iyi"
+    cp -R "$REPO/src/iyi/." "$WORK/$dir/iyi/"
+  else
+    mkdir -p "$WORK/$dir/$(dirname "$rel")"
+  fi
+  "$PY" - "$old" "$new" "$REPO/$source" "$WORK/$dir/$rel" <<'PY'
 import sys
 from pathlib import Path
 old = sys.argv[1]
 new = sys.argv[2]
-out_path = Path(sys.argv[3])
-src = Path("src/std/symbol.iyi").read_text()
+out_path = Path(sys.argv[4])
+src = Path(sys.argv[3]).read_text()
 if old not in src:
     raise SystemExit(f"patch site missing: {old!r}")
 out_path.write_text(src.replace(old, new, 1))
@@ -148,46 +154,54 @@ PY
 
 prove_fails "inverted <=> ordering" inv_order \
   "ASSERTION FAILED: <=> less" \
+  src/std/symbol.iyi \
   's1 < s2 ? -1 : 1' \
   's1 < s2 ? 1 : -1'
 
 prove_fails "inspect omits required quotes" dropped_quotes \
   "ASSERTION FAILED: inspect with space" \
-  ':\"" + Symbol.escape_quoted_body(val) + "\""' \
-  ':" + val'
+  src/iyi/object.iyi \
+  'Symbol.needs_quotes?(name) ? ":" + name.inspect : ":" + name' \
+  '":" + name'
 
 prove_fails "quote_for_named_argument leaves special names raw" raw_named \
   "ASSERTION FAILED: quote_for_named_argument _" \
+  src/std/symbol.iyi \
   '"\"" + escape_quoted_body(string) + "\""' \
   'string'
 
 prove_fails "inspect does not escape an inner quote" unescaped_quote \
   "ASSERTION FAILED: inspect escapes inner quote" \
-  'Symbol.escape_quoted_body(val)' \
-  'val'
+  src/iyi/string.iyi \
+  "if self == quote || self == '\\\\'" \
+  "if self == '\\\\'"
 
 prove_fails "needs_quotes? quotes a legal bang identifier" quoted_bang \
   "ASSERTION FAILED: needs_quotes? sort!" \
-  'last_byte == 33_u8 || last_byte == 63_u8' \
-  'false'
+  src/iyi/object.iyi \
+  '(b == 33_u8 || b == 63_u8)' \
+  '(b == 63_u8)'
 
 # The escapes the other library's inspect writes, each dropped in turn: a
 # control with no name of its own left raw, the escape byte without its
 # name, and `#{` left to read as interpolation.
 prove_fails "inspect leaves a bare control raw" raw_control \
   "ASSERTION FAILED: inspect writes other controls as" \
-  'elsif byte < 32_u8 || byte == 127_u8' \
-  'elsif false'
+  src/iyi/string.iyi \
+  'return io << self if printable?' \
+  'return io << self'
 
 prove_fails "inspect writes the escape byte by number" unnamed_escape \
   "ASSERTION FAILED: inspect escapes an escape byte" \
-  'elsif byte == 27_u8' \
-  'elsif byte == 26_u8'
+  src/iyi/string.iyi \
+  'o == 27 ? "\\e" : "\\0"' \
+  'o == 26 ? "\\e" : "\\0"'
 
 prove_fails "inspect leaves #{ to interpolate" raw_interpolation \
   "ASSERTION FAILED: inspect escapes interpolation" \
-  'string.byte_at(index + 1) == 123_u8' \
-  'string.byte_at(index + 1) == 0_u8'
+  src/iyi/string.iyi \
+  'to_unsafe[at + 1] == 123_u8' \
+  'to_unsafe[at + 1] == 0_u8'
 
 echo
 if [ "$status" -ne 0 ]; then

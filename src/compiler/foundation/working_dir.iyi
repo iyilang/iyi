@@ -1,3 +1,4 @@
+@[Unsafe("a file parsed on a thread of its own could reach the host names, and ends its parse before it does")]
 module compiler/foundation/working_dir
 
 import std/file
@@ -61,8 +62,11 @@ end
 # is, and a `#<loc:"file",...>` pragma's, which hosted keeps as written, is never looked up (Location#pragma_file).
 pub class HostNames
   # The host name of each file by its name in the front end, and by its absolute path with `.` and `..` taken out.
+  @[UnsafeReach("the loader writes the names, alone; a file parsed beside others ends its parse before it would ask for one (Parser#leave_apart)")]
   @@names = Hash(String, String).new
+  @[UnsafeReach("the loader writes the names, alone; a file parsed beside others ends its parse before it would ask for one (Parser#leave_apart)")]
   @@files = Hash(String, String).new
+  @[UnsafeReach("the loader writes the names, alone; a file parsed beside others ends its parse before it would ask for one (Parser#leave_apart)")]
   @@base = ""
 
   # Forgets every name: a compile records the files it loads from the start. *base*: the working directory the front end's

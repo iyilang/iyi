@@ -221,7 +221,7 @@ else
       # lists them: the exercise's spawns whose blocks capture only `Share`
       # values run on the pool (SPEC.md III.4.15), and its start reads
       # `IYI_WORKERS` from the environment.
-      allowed='___error|__tlv_bootstrap|_backtrace|_dladdr|_dprintf|_pipe|_pthread_create|_pthread_kill|_sigaction|_sigaltstack|_sysctlbyname|_thread_switch|__dyld_get_image_header|__dyld_get_image_vmaddr_slide|_clock_gettime_nsec_np|_close|_environ|_exit|_fstat64|_kevent|_kqueue|_malloc|_memset|_mmap|_mprotect|_munmap|_os_sync_wait_on_address|_os_sync_wake_by_address_all|_pthread_get_stackaddr_np|_pthread_self|_read|_realloc|_write'
+      allowed='___error|__tlv_bootstrap|_backtrace|_dladdr|_dprintf|_pipe|_pthread_create|_pthread_kill|_pthread_sigmask|_sigaction|_sigaltstack|_sysctlbyname|_thread_switch|__dyld_get_image_header|__dyld_get_image_vmaddr_slide|_clock_gettime_nsec_np|_close|_environ|_exit|_fstat64|_kevent|_kqueue|_malloc|_memset|_mmap|_mprotect|_munmap|_os_sync_wait_on_address|_os_sync_wake_by_address_all|_pthread_get_stackaddr_np|_pthread_self|_read|_realloc|_write'
       added="$("$NM" -u exercise | sed -e 's/^ *//' | awk '{ print $NF }' |
         grep -E -cv "^($allowed)\$")"
       extra_libs="$(otool -L exercise | sed -n '2,$p' | awk '{ print $1 }' |
@@ -808,7 +808,12 @@ pool_copy() { # pool_copy <dir> <awk program>: stack_pool.iyi on that copy of th
 pool_proof() { # pool_proof <label> <dir> <awk program> <phrase, "" when it may die before it prints one> [argument]
   step "failure proof: $1 is caught"
   pool_copy "$2" "$3"
-  IYI_WORKERS=8 pool_run "$2-run" "$2.txt" "${5:-}"; code=$?
+  # A copy that runs over another task's stack may die of it on another worker before it prints its phrase: two of 60 runs
+  # with no guard page did on a loaded Mac, two in a row once in 40. Any of five runs may say it.
+  for try in 1 2 3 4 5; do
+    IYI_WORKERS=8 pool_run "$2-run" "$2.txt" "${5:-}"; code=$?
+    { [ "$code" -ne 0 ] && [ -n "$4" ] && ! grep -Eq "$4" "$2.txt"; } || break
+  done
   if [ "$code" -eq 0 ] || grep -q 'every check held' "$2.txt" || { [ -n "$4" ] && ! grep -Eq "$4" "$2.txt"; }; then
     echo "$1 passed the stack checks, so they check nothing (exit $code):"; tail -5 "$2.txt"; exit 1
   fi

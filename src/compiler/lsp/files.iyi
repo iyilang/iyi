@@ -1,0 +1,196 @@
+# The answers about a whole file or all of them, off the text and the parse alone (hosted lsp/server.cr): the outline, what
+# folds, the colors, the links of its imports, the lens that runs it, and the workspace's symbols.
+
+module compiler/lsp/files
+
+import compiler/loader::{IyiPath}
+import compiler/lsp/completion::{Completion}
+import compiler/lsp/outline::{Outline, Symbol, Syntax}
+import compiler/lsp/programs::{BufferPrograms}
+import compiler/lsp/text::{WireText}
+import compiler/lsp/tokens::{TokenColors}
+import compiler/lsp/wire::{Asked, Wire}
+import compiler/lsp/workspace::{Workspace}
+import std/file::{File}
+
+# The colors a client was last sent for a buffer.
+class SentColors
+  getter id : String
+  getter data : Array(Int32)
+
+  def initialize(@id : String, @data : Array(Int32))
+  end
+end
+
+pub class FileAnswers
+  # What a client is sent of the workspace's symbols, and how many files are read for them.
+  SYMBOLS =  400
+  FILES   = 2000
+
+  @sent : Hash(String, SentColors) = Hash(String, SentColors).new
+  @colored : Int32 = 0
+
+  def initialize(@workspace : Workspace, @programs : BufferPrograms)
+  end
+
+  def close(uri : String) : Nil
+    @sent.delete(uri)
+  end
+
+  def symbols(asked : Asked) : String
+    text = @workspace.text_of(asked.uri)
+    lines = text.lines
+    written = [] of String
+    Outline.of(text, Workspace.path_of(asked.uri)).each { |symbol| symbol.write(lines, written) }
+    Wire.list(written)
+  end
+
+  # Declarations, and the runs of comment and import lines.
+  def folds(asked : Asked) : String
+    text = @workspace.text_of(asked.uri)
+    found = [] of String
+    fold(Outline.of(text, Workspace.path_of(asked.uri)), found)
+    lines = text.lines
+    kind = ""
+    from = 0
+    index = 0
+    while index <= lines.size
+      line = index < lines.size ? lines[index].strip : ""
+      here = line.starts_with?('#') ? "comment" : line.starts_with?("import ") || line.starts_with?("pub import ") ? "imports" : ""
+      if here != kind || index == lines.size
+        found << "{\"startLine\":#{from},\"endLine\":#{index - 1},\"kind\":\"#{kind}\"}" unless kind.empty? || index - 1 <= from
+        from = index
+        kind = here
+      end
+      index += 1
+    end
+    Wire.list(found)
+  end
+
+  private def fold(symbols : Array(Symbol), into : Array(String)) : Nil
+    symbols.each do |symbol|
+      into << "{\"startLine\":#{symbol.line - 1},\"endLine\":#{symbol.last_line - 1}}" if symbol.last_line > symbol.line
+      fold(symbol.children, into)
+    end
+  end
+
+  def workspace_symbols(asked : Asked) : String
+    said = asked.option("query")
+    query = (said ? said.as_s? : nil) || ""
+    paths = @workspace.documents.values.map { |document| document.path }
+    @workspace.files(false, FILES).each { |file| paths << file.path unless @workspace.document_at(file.path) }
+    found = [] of String
+    paths.each do |path|
+      break if found.size >= SYMBOLS
+      if text = @workspace.text_at(path)
+        list(Outline.of(text, path), @workspace.uri_of(path), text.lines, query, nil, found)
+      end
+    end
+    Wire.list(found)
+  end
+
+  private def list(symbols : Array(Symbol), uri : String, lines : Array(String), query : String, container : String?, into : Array(String)) : Nil
+    symbols.each do |symbol|
+      if Completion.fuzzy?(query, symbol.name)
+        from, to = symbol.selection(lines)
+        line = symbol.name_line - 1
+        into << "{\"name\":#{Wire.quoted(symbol.name)},\"kind\":#{symbol.kind},\"location\":{\"uri\":#{Wire.quoted(uri)},\"range\":#{Wire.range(line, from, line, to)}}#{container ? ",\"containerName\":#{Wire.quoted(container)}" : ""}}"
+      end
+      list(symbol.children, uri, lines, query, symbol.name, into)
+    end
+  end
+
+  def colors(asked : Asked) : String
+    data = TokenColors.of(@workspace.text_of(asked.uri), Workspace.path_of(asked.uri))
+    "{\"resultId\":\"#{keep(asked.uri, data)}\",\"data\":[#{data.join(",")}]}"
+  end
+
+  private def keep(uri : String, data : Array(Int32)) : String
+    @colored += 1
+    @sent[uri] = SentColors.new(@colored.to_s, data)
+    @colored.to_s
+  end
+
+  # What changed in the colors since the ones the client names; all of them when those are not the last sent.
+  def color_changes(asked : Asked) : String
+    before = asked.option("previousResultId")
+    known = @sent[asked.uri]?
+    return colors(asked) if known.nil? || before.nil? || before.as_s? != known.id
+    old = known.data
+    data = TokenColors.of(@workspace.text_of(asked.uri), Workspace.path_of(asked.uri))
+    id = keep(asked.uri, data)
+    least = old.size < data.size ? old.size : data.size
+    head = 0
+    while head < least && old[head] == data[head]
+      head += 1
+    end
+    return "{\"resultId\":\"#{id}\",\"edits\":[]}" if head == old.size && head == data.size
+    tail = 0
+    while tail < least - head && old[old.size - 1 - tail] == data[data.size - 1 - tail]
+      tail += 1
+    end
+    "{\"resultId\":\"#{id}\",\"edits\":[{\"start\":#{head},\"deleteCount\":#{old.size - head - tail},\"data\":[#{data[head, data.size - head - tail].join(",")}]}]}"
+  end
+
+  # Each `import`'s module as a link to the file it is read from.
+  def links(asked : Asked) : String
+    uri = asked.uri
+    path = Workspace.path_of(uri)
+    text = @workspace.text_of(uri)
+    roots = [] of String
+    header = IyiPath.module_header_of(text)
+    if header && Workspace.posix(path).ends_with?("/#{header}.iyi")
+      root = path[0, path.bytesize - header.bytesize - 5]
+      roots << (root.empty? ? "/" : root)
+    end
+    roots << File.dirname(path)
+    files = @programs.module_files(path, text)
+    found = [] of String
+    text.lines.each_with_index do |line, index|
+      stripped = line.lstrip
+      keyword = ["pub import ", "import "].find { |word| stripped.starts_with?(word) }
+      next if keyword.nil?
+      named = FileAnswers.module_path(stripped[keyword.bytesize, stripped.bytesize - keyword.bytesize])
+      next if named.empty?
+      file = files[named]?
+      if file.nil?
+        roots.each do |root|
+          candidate = File.join(root, "#{named}.iyi")
+          file = candidate if file.nil? && (File.file?(candidate) || @workspace.document_at(candidate))
+        end
+      end
+      next if file.nil?
+      from = WireText.length(line[0, line.bytesize - stripped.bytesize]) + keyword.bytesize
+      found << "{\"range\":#{Wire.range(index, from, index, from + named.bytesize)},\"target\":#{Wire.quoted(@workspace.uri_of(file))}}"
+    end
+    Wire.list(found)
+  end
+
+  # The module path *text* starts with. A `.` or `-` between two letters or digits is a package's host's.
+  def self.module_path(text : String) : String
+    size = 0
+    while size < text.bytesize
+      byte = text.byte_at(size)
+      joint = byte == 46_u8 || byte == 45_u8
+      if joint
+        break unless size > 0 && size + 1 < text.bytesize && FileAnswers.word?(text.byte_at(size - 1)) && FileAnswers.word?(text.byte_at(size + 1))
+      elsif byte != 47_u8 && !FileAnswers.word?(byte)
+        break
+      end
+      size += 1
+    end
+    text[0, size]
+  end
+
+  def self.word?(byte : UInt8) : Bool
+    byte == 95_u8 || (byte >= 48_u8 && byte <= 57_u8) || (byte >= 97_u8 && byte <= 122_u8) || (byte >= 65_u8 && byte <= 90_u8)
+  end
+
+  # A file whose top level does something can be run, from the line that does.
+  def lenses(asked : Asked) : String
+    tree = Syntax.of(@workspace.text_of(asked.uri), Workspace.path_of(asked.uri))
+    line = tree ? Syntax.first_statement(tree) : nil
+    return "[]" if line.nil?
+    "[{\"range\":#{Wire.range(line - 1, 0, line - 1, 0)},\"command\":{\"title\":\"▶ run\",\"command\":\"iyi.run\",\"arguments\":[#{Wire.quoted(asked.uri)}]}}]"
+  end
+end

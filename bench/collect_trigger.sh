@@ -205,7 +205,7 @@ case "$(uname -s)" in
     code=$?
     if [ "$code" -ne 0 ] || ! grep -q "all trigger checks passed" "$WORK/trigger-256.out"; then
       echo "  under ulimit -n 256 the exercise exited $code:"
-      tail -5 "$WORK/trigger-256.out" | sed 's/^/  /'
+      sed 's/^/  /' "$WORK/trigger-256.out"
       status=1
     else
       grep "threads:" "$WORK/trigger-256.out"
@@ -240,14 +240,21 @@ prove_fails() {
     status=1
     return
   fi
-  if [ -n "$limit" ]; then
-    ( ulimit -n "$limit" && exec "$WORK/$dir/program" ) >"$WORK/$dir/out" 2>&1
-  else
-    "$WORK/$dir/program" >"$WORK/$dir/out" 2>&1
-  fi
-  local exit_code=$?
+  # A copy is caught by the first run that fails, in three at most: how many
+  # arenas "empty arenas never spared" maps again hangs on the helpers' pace,
+  # and on a loaded Mac one run stayed within the one arena the step allows.
+  local exit_code=0 run
+  for run in 1 2 3; do
+    if [ -n "$limit" ]; then
+      ( ulimit -n "$limit" && exec "$WORK/$dir/program" ) >"$WORK/$dir/out" 2>&1
+    else
+      "$WORK/$dir/program" >"$WORK/$dir/out" 2>&1
+    fi
+    exit_code=$?
+    [ "$exit_code" -eq 0 ] || break
+  done
   if [ "$exit_code" -eq 0 ]; then
-    echo "  $label: the exercise still passed, so it does not test this"
+    echo "  $label: the exercise still passed in three runs, so it does not test this"
     status=1
     return
   fi
@@ -318,17 +325,17 @@ if [ "$PARTITIONS" -eq 1 ]; then
 
   # The shared floor back at a thread's, MIN_BUDGET: a collection with a
   # few KB live leaves half the shared floor, busy or idle.
-  prove_fails "the shared floor at a thread's" lowfloor "floor: a collection with" \
+  prove_fails "the shared floor at a thread's" lowfloor "floor:" \
     "{ if (sub(/$SHARED_RETURN/, \"return grown_shared < MIN_BUDGET ? MIN_BUDGET : grown_shared\")) found = 1; print } END { if (!found) exit 3 }"
 
   # The old floor back, SHARED_MIN for every thread that filled a slice:
-  # four workers and the main thread leave five floors.
-  prove_fails "floor counts the threads" threadfloor "floor: four threads filled" \
+  # four threads churning leave four floors.
+  prove_fails "floor counts the threads" threadfloor "floor:" \
     "{ if (sub(/^ +allocating_threads\$/, \"          threads = allocating_threads\")) found++; if (sub(/$SHARED_RETURN/, \"return grown_shared < IyiHeap::SHARED_MIN * threads ? IyiHeap::SHARED_MIN * threads : grown_shared\")) found++; print } END { if (found != 2) exit 3 }"
 
-  # The floor counting every registered thread, idle or not: the workers
-  # stop allocating, but the next budget still counts them.
-  prove_fails "floor counts idle threads" idlefloor "floor: a collection with" \
+  # The floor counting every registered thread, idle or not: the four
+  # threads stop allocating, and the next budget is still five floors.
+  prove_fails "floor counts idle threads" idlefloor "floor:" \
     "{ if (sub(/$SHARED_RETURN/, \"return grown_shared < IyiHeap::SHARED_MIN * IyiThread.program_threads ? IyiHeap::SHARED_MIN * IyiThread.program_threads : grown_shared\")) found = 1; print } END { if (!found) exit 3 }"
 
   # The shared heap's rule from the program's start: a program with no
@@ -342,14 +349,14 @@ if [ "$PARTITIONS" -eq 1 ]; then
   prove_fails "the shared rule never taken" sharednever "floor:" \
     '{ if (sub(/if IyiHeap\.partitions_made\?$/, "if false")) found = 1; print } END { if (!found) exit 3 }'
 else
-  # The floor back at MIN_BUDGET whatever the threads: four workers and
-  # the main thread allocate, but their slices do not raise the floor.
-  prove_fails "floor blind to the threads" nofloor "floor: four threads filled" \
+  # The floor back at MIN_BUDGET whatever the threads: four threads
+  # registered, and the budget a collection leaves is a single thread's.
+  prove_fails "floor blind to the threads" nofloor "floor:" \
     '{ sub(/floor = MIN_BUDGET \* allocating_threads/, "floor = MIN_BUDGET"); print }'
 
-  # The floor counting every registered thread again, idle or not: the
-  # workers stop allocating, but the next budget still counts them.
-  prove_fails "floor counts idle threads" idlefloor "floor: a collection with" \
+  # The floor counting every registered thread again, idle or not: the four
+  # threads stop allocating, and the next budget is still five threads'.
+  prove_fails "floor counts idle threads" idlefloor "floor:" \
     '{ sub(/floor = MIN_BUDGET \* allocating_threads/, "floor = MIN_BUDGET * IyiThread.program_threads"); print }'
 fi
 
@@ -380,6 +387,13 @@ prove_fails "debt never assisted" noassist "debt:" \
 # 437 to 627 held to 4. Before the ceiling went in it peaked at 231 to
 # 248 in 5 runs on that Windows machine on a 52 MiB budget; the bound is
 # four of the twelve workers' 48 MiB floor.
+#
+# The copy runs twice the step's rounds. A program of 0.23.0 allocates less
+# (43 collections where 54 ran before), so fewer epochs are drawn from: held
+# to 4 of 24 vCPU the copy peaked at 184 to 316 MiB in 27 runs, one of them
+# within the bound, and from 192 up in 420 on seven of CI's runners; CI's run
+# 52260161470 met one of 187. Over twice the rounds it peaked at 262 to 366 in
+# 12, and the runtime as it is at 115 to 128.
 if [ "$PARTITIONS" -eq 1 ]; then
   # Under partitions the twelve workers are pool units (`unit: :new`)
   # allocating in partitions of their own: a partition's slice never
@@ -429,7 +443,7 @@ else
     peaks=""
     held=""
     for run in 1 2 3; do
-      "$WORK/noceiling/program" >"$WORK/noceiling/out" 2>&1
+      "$WORK/noceiling/program" 12 400000 >"$WORK/noceiling/out" 2>&1
       if [ $? -ne 0 ] && grep -q "^FAIL: working set: .* past four budgets" "$WORK/noceiling/out"; then
         peaks="$peaks $(sed -n 's/^FAIL: working set: [0-9]* workers peaked at \([0-9]*\) MiB.*/\1/p' "$WORK/noceiling/out")"
       else

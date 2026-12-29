@@ -32,8 +32,10 @@ end
 # every value in the function, blocks and parameters included, as LLVM's LastUnique is. "" is
 # unnamed and is never claimed. The text parser registers the names it reads as written, so the
 # verifier still sees a duplicate that the text itself contains.
+# Only the printer shows these names, so a module nobody prints keeps none (*kept*, Module#value_names): every value and
+# block of it is unnamed.
 pub class SymbolTable
-  def initialize
+  def initialize(@kept : Bool = true)
     @taken = Hash(String, Bool).new
     @last_unique = 0
   end
@@ -48,6 +50,7 @@ pub class SymbolTable
 
   def claim(name : String) : String
     return name if name.empty?
+    return "" unless @kept
     candidate = name
     while taken?(candidate)
       @last_unique += 1

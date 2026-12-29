@@ -1,0 +1,77 @@
+# A macro of a generic class or module, called in its own class methods and in those of a class below, for an instance and for the
+# bare name. A class method of the name hides it.
+class Up(T)
+  macro greet
+    "up"
+  end
+
+  macro more(x)
+    {{ x }} + 1
+  end
+
+  def told : String
+    greet
+  end
+
+  def self.told : String
+    greet
+  end
+
+  def self.next_of(n : Int32) : Int32
+    more n
+  end
+
+  def self.each(&) : Nil
+    2.times { |i| yield more(i) }
+  end
+end
+
+class Low(T) < Up(T)
+  macro own(*names)
+    { {% for name in names %} {{ name.stringify }}, {% end %} T }
+  end
+
+  def self.both : String
+    greet + told + own(a, b).to_s
+  end
+end
+
+class Plain < Low(Int8)
+  def self.last : String
+    greet + own(c).to_s
+  end
+end
+
+class Hides(T) < Up(T)
+  def self.greet : String
+    "hides"
+  end
+
+  def self.which : String
+    greet
+  end
+end
+
+module Kit(T)
+  macro size
+    sizeof(T)
+  end
+
+  def self.wide : Int32
+    size
+  end
+
+  def width : Int32
+    size
+  end
+end
+
+class Has
+  include Kit(Int64)
+end
+
+puts Up(Int32).told, Up(Int32).new.told, Up(Int32).next_of(3), Up.told
+Up(Int8).each { |i| puts i }
+puts Low(String).both, Low(String).told, Low(Int32).next_of(4), Plain.last, Plain.told
+puts Hides(Int32).which, Hides(Int32).told, Hides(Int32).new.told
+puts Kit(Int16).wide, Has.new.width

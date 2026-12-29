@@ -1,0 +1,42 @@
+# A def with a free name beside a parameter that is a union without it: a number written without a type becomes the union's, as in
+# a def without one.
+def least(min : Float64? = nil) : Float64? forall T
+  min
+end
+
+def number(value : T, min : Float64? = nil, step : Float64 = 1.0) : String forall T
+  "#{value} #{min.inspect} #{step}"
+end
+
+def told(x : Float64?) : String forall T
+  "float #{x.inspect}"
+end
+
+def told(x : String | Nil | Bool) : String forall T
+  "other #{x.inspect}"
+end
+
+# The free name is in the union here, and takes what the rest leaves.
+def held(x : Float64 | Array(T)) : String forall T
+  typeof(x).to_s
+end
+
+def bare(x : Float64 | T) : String forall T
+  "#{x.inspect} #{typeof(x)}"
+end
+
+class Holder(T)
+  def self.made(x : Int64?) : String forall U
+    "#{x.inspect} #{T}"
+  end
+
+  def set(x : Float32 | Nil, by : Int64 | String = 3) : String forall U
+    "#{x.inspect} #{by.inspect} #{typeof(by)}"
+  end
+end
+
+puts least(1).inspect, least(1.5).inspect, least.inspect
+puts number(1, min: 1, step: 2), number("s", 3), number('c')
+puts told(1), told("s"), told(true), told(2.5)
+puts held([1]), held(1), bare(1), bare(1.5), bare("s")
+puts Holder(Int32).made(4), Holder(Int8).new.set(5), Holder(Int8).new.set(5, by: 6), Holder(Int8).new.set(5, by: "x")

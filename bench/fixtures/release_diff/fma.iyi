@@ -1,0 +1,14 @@
+# A multiplication and an addition rounded once: rounded twice, the first would give 0.0.
+import std/math::{Math}
+import std/float
+
+def shown(a : Float64, b : Float64, c : Float64) : Nil
+  puts Math.fma(a, b, c), a * b + c
+end
+
+tenth = Program.args.size + 0.1
+shown(tenth, 10.0, -1.0)
+shown(1.0 + 1.1102230246251565e-16 * 4.0, 1.0 - 1.1102230246251565e-16, -1.0)
+shown(tenth * 1e300, 1e300, -1.0)
+shown(-0.0, tenth, 0.0)
+shown(3.0, 4.0, tenth)

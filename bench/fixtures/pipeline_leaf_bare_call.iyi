@@ -1,0 +1,85 @@
+# A bare call in a method of an abstract class, typed while no class below it has an instance: a generic one gets its first after
+# that, and the call runs it, with an argument, a block, a value it hands on or a default beside it.
+abstract class Held
+  abstract def kind : String
+  abstract def grown(by : Int32) : Int32
+  abstract def each_part(& : String -> Nil) : Nil
+
+  def size : Int32
+    kind.size
+  end
+
+  def twice : String
+    text = ""
+    2.times { text += kind }
+    text
+  end
+
+  def told(by : Int32 = grown(1)) : Int32
+    by + grown(by)
+  end
+
+  def parts : String
+    text = ""
+    each_part { |part| text += part + ";" }
+    text
+  end
+
+  def named?(name : String) : Bool
+    kind == name
+  end
+end
+
+class Kept(T) < Held
+  def initialize(@value : T)
+  end
+
+  def kind : String
+    T.to_s
+  end
+
+  def grown(by : Int32) : Int32
+    kind.size + by
+  end
+
+  def each_part(& : String -> Nil) : Nil
+    yield kind
+    yield @value.to_s
+    nil
+  end
+end
+
+class Store
+  @held : Held?
+
+  def held : Held?
+    @held
+  end
+
+  def held=(value : Held) : Nil
+    @held = value
+    nil
+  end
+end
+
+def show(store : Store) : Nil
+  if held = store.held
+    puts held.size, held.twice, held.told, held.told(5), held.parts, held.named?("Int32")
+  else
+    puts "none"
+  end
+  nil
+end
+
+store = Store.new
+if held = store.held
+  puts held.size, held.twice, held.told, held.told(5), held.parts, held.named?("Int32")
+end
+show(store)
+store.held = Kept(Int32).new(3)
+if held = store.held
+  puts held.size, held.twice, held.told, held.told(5), held.parts, held.named?("Int32")
+end
+show(store)
+store.held = Kept(String).new("a")
+show(store)

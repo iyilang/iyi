@@ -1,0 +1,5 @@
+module use/farm
+
+import zoo/animal::{feed}
+
+puts feed("bone")

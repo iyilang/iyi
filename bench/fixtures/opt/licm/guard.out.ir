@@ -1,0 +1,68 @@
+; iyi-ir 1
+source_filename = "licm-guard"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%"Array(Int32)" = type { i32, i32, ptr }
+define external i32 @walk(ptr %a, i32 %n) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %buffer_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
+  %0 = icmp slt i32 0, %n
+  br i1 %0, label %licm.enter, label %licm.never
+head:
+  %i = phi i32 [ 0, label %licm.enter ], [ %j, label %fine ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %licm.ended
+body:
+  %in = icmp ult i32 %i, %size
+  br i1 %in, label %fine, label %bad
+fine:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %buffer, i64 %w
+  store i32 %i, ptr %p, align 4
+  %j = add nsw i32 %i, 1
+  br label %head
+bad:
+  call void () @raise()
+  unreachable
+done:
+  %1 = phi i32 [ %i, label %licm.ended ], [ 0, label %licm.never ]
+  ret i32 %1
+licm.enter:
+  %size = load i32, ptr %size_ptr, align 4
+  %buffer = load ptr, ptr %buffer_ptr, align 8
+  br label %head
+licm.never:
+  br label %done
+licm.ended:
+  br label %done
+}
+
+define external i32 @handed_on(ptr %a, i32 %n, i32 %from) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %0 = lshr i32 %from, 1
+  %1 = icmp slt i32 %0, %n
+  br i1 %1, label %licm.enter, label %licm.never
+head:
+  %i = phi i32 [ %from, label %licm.enter ], [ %j, label %body ]
+  %half = lshr i32 %i, 1
+  %more = icmp slt i32 %half, %n
+  br i1 %more, label %body, label %licm.ended
+body:
+  %j = add i32 %i, %size
+  br label %head
+done:
+  %last = phi i32 [ %half, label %licm.ended ], [ %0, label %licm.never ]
+  ret i32 %last
+licm.enter:
+  %size = load i32, ptr %size_ptr, align 4
+  br label %head
+licm.never:
+  br label %done
+licm.ended:
+  br label %done
+}
+
+declare external void @raise()
+

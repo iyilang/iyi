@@ -1,0 +1,42 @@
+0
+0
+4
+0
+4
+0
+1
+(Int32 | String) 4
+String 4
+(String | Nil) nil
+0
+3
+other 4
+end
+""
+123
+0
+1
+0
+6
+0
+had Int32 3
+filled Int32 8
+taken
+(Bool | Char)
+c
+(Bool | Char)
+false
+String
+s
+A
+a
+or (Int32 | String) 1
+or String new
+or String new
+neither Nil nil
+kept Array(Int32) 2 (Int32 | Nil) 2
+gone (Int32 | Nil) nil
+kept Array(Int32) 2 Int32 2
+gone (Int32 | Nil) nil
+self Bool true
+not Bool false

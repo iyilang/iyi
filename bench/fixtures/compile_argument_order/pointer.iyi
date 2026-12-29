@@ -1,0 +1,42 @@
+@[Unsafe("takes a pointer to a variable, to write it from another def")]
+# A variable a pointer was taken to earlier: a later argument changes it without naming it. 1008; the shipped compiler's
+# program prints 8008 (H111).
+
+struct Small
+  property a : Int64
+
+  def initialize(@a : Int64)
+  end
+end
+
+abstract class Shape
+end
+
+class Round < Shape
+  def two(s : Small, n : Int64) : Int64
+    s.a &* 1000_i64 &+ n
+  end
+end
+
+class Square < Shape
+  def two(s : Small, n : Int64) : Int64
+    s.a &* 1000_i64 &- n
+  end
+end
+
+def through(p : Pointer(Small)) : Int64
+  p.value = Small.new(8_i64)
+  8_i64
+end
+
+def in_a_def(shape : Shape) : Int64
+  v = Small.new(1_i64)
+  pointer = pointerof(v)
+  shape.two(v, through(pointer))
+end
+
+shape = Program.args.size == 0 ? Round.new : Square.new
+v = Small.new(1_i64)
+pointer = pointerof(v)
+puts shape.two(v, through(pointer))
+puts in_a_def(shape)

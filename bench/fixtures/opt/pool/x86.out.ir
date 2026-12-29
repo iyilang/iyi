@@ -1,0 +1,40 @@
+; iyi-ir 1
+source_filename = "pool-x86"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+@"~float64:4591870180066957722" = internal constant double 0x3fb999999999999a, align 8 unnamed_addr
+@"~float64:4613937818241073152" = internal constant double 0x4008000000000000, align 8 unnamed_addr
+@"~float32:1036831949" = internal constant float 0x3dcccccd, align 4 unnamed_addr
+@"~float32:1069547520" = internal constant float 0x3fc00000, align 4 unnamed_addr
+@"~float64:4621819117588971520" = internal constant double 0x4024000000000000, align 8 unnamed_addr
+define external double @line(double %x) {
+entry:
+  %0 = load double, ptr @"~float64:4591870180066957722", align 8
+  %a = fmul double %x, %0
+  %1 = load double, ptr @"~float64:4591870180066957722", align 8
+  %b = fadd double %a, %1
+  %2 = load double, ptr @"~float64:4613937818241073152", align 8
+  %c = fsub double %2, %b
+  ret double %c
+}
+
+define external float @narrow(float %x) {
+entry:
+  %0 = load float, ptr @"~float32:1036831949", align 4
+  %a = fmul float %x, %0
+  %1 = load float, ptr @"~float32:1069547520", align 4
+  %b = fdiv float %1, %a
+  ret float %b
+}
+
+define external double @others(double %x, ptr %p) {
+entry:
+  %a = fadd double %x, 0x0000000000000000
+  %b = fadd double 0x7ff8000000000001, %a
+  store double 0x3fb999999999999a, ptr %p, align 8
+  %0 = load double, ptr @"~float64:4621819117588971520", align 8
+  %c = fcmp olt double %b, %0
+  %d = select i1 %c, double %b, double 0x3fb999999999999a
+  ret double %d
+}
+

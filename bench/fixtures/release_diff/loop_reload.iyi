@@ -1,0 +1,139 @@
+module loop_reload
+
+import std/int
+
+# More values live across loops than there are registers: the ones a loop only reads are loaded ahead of it, and again after a
+# call in it. The loops call on some turns, write some of the values between, enter from a branch, and nest. Every result is
+# printed; the hosted compiler's run is the reference.
+
+@[NoInline]
+def mixed(x : Int64, y : Int64, z : Int64) : Int64
+  (x &* 31_i64) ^ (y &+ z)
+end
+
+@[NoInline]
+def seeds(k : Int64) : Int64
+  k &* 6364136223846793005_i64 &+ 1442695040888963407_i64
+end
+
+@[NoInline]
+def read_only(n : Int64, s : Int64) : Int64
+  a = seeds(s); b = seeds(a); c = seeds(b); d = seeds(c); e = seeds(d); f = seeds(e)
+  g = seeds(f); h = seeds(g); i = seeds(h); j = seeds(i); k = seeds(j); l = seeds(k)
+  m = seeds(l); o = seeds(m); p = seeds(o); q = seeds(p)
+  sum = 0_i64
+  t = 0_i64
+  while t < n
+    sum = sum &+ (a ^ t)
+    sum = sum &+ (b ^ sum)
+    sum = sum &- (c & t)
+    sum = sum &+ (d | t)
+    u = 0_i64
+    while u < 5
+      sum = (sum &+ e) ^ f
+      sum = (sum &+ g) ^ h
+      if (sum & 7) == 3
+        sum = sum ^ mixed(sum, i, j)
+      end
+      sum = (sum &- k) ^ l
+      u = u &+ 1
+    end
+    t = t &+ 1
+  end
+  mixed(sum, a &+ b &+ c &+ d &+ e &+ f &+ g &+ h, i &+ j &+ k &+ l &+ m &+ o &+ p &+ q)
+end
+
+@[NoInline]
+def written_too(n : Int64, s : Int64) : Int64
+  a = seeds(s); b = seeds(a); c = seeds(b); d = seeds(c); e = seeds(d); f = seeds(e)
+  g = seeds(f); h = seeds(g); i = seeds(h); j = seeds(i); k = seeds(j); l = seeds(k)
+  m = seeds(l); o = seeds(m)
+  sum = 0_i64
+  t = 0_i64
+  while t < n
+    sum = sum &+ (a ^ t) &+ (b ^ sum) &- (c & t)
+    if (t & 3) == 2
+      a = a &+ sum
+      g = mixed(g, a, t)
+    end
+    u = 0_i64
+    while u < 7
+      sum = (sum &+ e) ^ (f &+ g)
+      sum = (sum &+ h) ^ (i &+ j)
+      if (sum & 15) == 5
+        k = k ^ sum
+      end
+      sum = sum &+ (k ^ l) &+ (m & o) &+ d
+      u = u &+ 1
+    end
+    e = e &+ sum if (sum & 1) == 0
+    t = t &+ 1
+  end
+  mixed(sum, a &+ b &+ c &+ d &+ e &+ f &+ g &+ h, i &+ j &+ k &+ l &+ m &+ o)
+end
+
+@[NoInline]
+def entered_from_a_test(n : Int64, s : Int64, skip : Bool) : Int64
+  a = seeds(s); b = seeds(a); c = seeds(b); d = seeds(c); e = seeds(d); f = seeds(e)
+  g = seeds(f); h = seeds(g); i = seeds(h); j = seeds(i); k = seeds(j); l = seeds(k)
+  m = seeds(l); o = seeds(m); p = seeds(o)
+  sum = skip ? 1_i64 : mixed(a, b, c)
+  t = skip ? 0_i64 : 2_i64
+  while true
+    sum = sum &+ (a ^ t) &+ (b ^ sum) &- (c & t) &+ (d | t)
+    sum = (sum &+ e) ^ (f &+ g) ^ (h &- i)
+    break if t >= n
+    x = sum &+ j
+    y = sum ^ k
+    z = x &* y
+    w = z &- l
+    v = (w ^ x) &+ (y & z)
+    sum = v &+ (x | w) &+ m
+    sum = sum &+ mixed(o, p, sum) if (sum & 31) == 9
+    t = t &+ 1
+  end
+  mixed(sum, a &+ b &+ c &+ d &+ e &+ f &+ g &+ h, i &+ j &+ k &+ l &+ m &+ o &+ p)
+end
+
+@[NoInline]
+def shared_with_short_ones(n : Int64, s : Int64, lots : Array(Int64)) : Int64
+  a = seeds(s); b = seeds(a); c = seeds(b); d = seeds(c); e = seeds(d); f = seeds(e)
+  g = seeds(f); h = seeds(g); i = seeds(h); j = seeds(i); k = seeds(j); l = seeds(k)
+  sum = 0_i64
+  t = 0
+  while t < lots.size
+    x = lots[t]
+    if (x & 1) == 0
+      q1 = x &+ a
+      q2 = q1 &* 3_i64
+      q3 = q2 ^ q1
+      q4 = q3 &- x
+      q5 = q4 | q2
+      q6 = (q5 &+ q1) ^ (q2 &+ q3) ^ (q4 &+ x)
+      sum = sum &+ q6 // (n | 1_i64)
+    else
+      sum = sum &+ (b ^ x) &- (c & sum)
+    end
+    sum = (sum &+ d) ^ (e &+ x)
+    sum = (sum &+ f) ^ (g &- x)
+    sum = sum ^ x.unsafe_shl((sum & 7).to_i32)
+    sum = sum &+ (h | x) &+ (i & sum) &+ (j ^ x)
+    t = t &+ 1
+  end
+  mixed(sum, a &+ b &+ c &+ d &+ e &+ f &+ g &+ h, i &+ j &+ k &+ l)
+end
+
+lots = [] of Int64
+r = 0_i64
+while r < 40
+  lots << (seeds(r) >> 7)
+  r += 1
+end
+r = 0_i64
+while r < 12
+  puts read_only(r &* 3, r)
+  puts written_too(r &* 5, r)
+  puts entered_from_a_test(r &* 4, r, (r & 1) == 0)
+  puts shared_with_short_ones(r, r, lots)
+  r += 1
+end

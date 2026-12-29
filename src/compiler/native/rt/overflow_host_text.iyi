@@ -1,0 +1,27 @@
+module compiler/native/rt/overflow_host_text
+
+# GENERATED from overflow_host.ir by bench/native_wasm_gen.py: do not edit by hand.
+# The IR text of how a freestanding wasm32 program ends when its stack has run out, one array element per line, so the compiler needs no file at run time.
+
+pub def overflow_host_ir : String
+  lines = [] of String
+  lines << "; iyi-ir 1"
+  lines << "module \"overflow_host\""
+  lines << "target triple = \"wasm32-unknown-unknown\""
+  lines << "target datalayout = \"e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20\""
+  lines << ""
+  lines << "; As overflow_wasi.ir, by the functions the host of a freestanding program gives it (src/iyi/wasm/iyi.mjs)."
+  lines << ""
+  lines << "declare void @iyi_wasm_overflow_exit(i32) [\"wasm-import-module\"=\"iyi\", \"wasm-import-name\"=\"exit\"]"
+  lines << "declare i32 @iyi_wasm_overflow_write(i32, ptr, i32) [\"wasm-import-module\"=\"iyi\", \"wasm-import-name\"=\"write\"]"
+  lines << ""
+  lines << "@iyi_wasm_overflow_text = internal constant [88 x i8] c\"iyi: panic: stack overflow: the stack ran out, which is infinite or very deep recursion\\0A\""
+  lines << ""
+  lines << "define void @__iyi_wasm_stack_overflow() {"
+  lines << "entry:"
+  lines << "  %done = call i32 (i32, ptr, i32) @iyi_wasm_overflow_write(i32 2, ptr @iyi_wasm_overflow_text, i32 88)"
+  lines << "  call void (i32) @iyi_wasm_overflow_exit(i32 1)"
+  lines << "  unreachable"
+  lines << "}"
+  lines.join("\n") + "\n"
+end

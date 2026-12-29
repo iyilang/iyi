@@ -1,0 +1,12 @@
+(Int32 | String) s1
+"s2"
+4
+(Int32 | String | Nil) 1
+nil s
+nil s
+(Int32 | String) 1
+(Int32 | String) y
+(Int32 | String) y
+none
+nil
+nil

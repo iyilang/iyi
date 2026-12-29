@@ -1,0 +1,119 @@
+# A macro writes the code it is given again: what every declaration and call was written with is still there.
+module main
+
+macro again
+  {{ yield }}
+end
+
+macro value(e)
+  puts {{ e }}
+end
+
+macro told(&block)
+  puts {{ block.stringify }}
+end
+
+trait Named
+  abstract def name_of : String
+end
+
+trait First
+  abstract def first_of : Int32
+end
+
+struct Box(T)
+  def initialize(@held : T)
+  end
+end
+
+class Bag
+  getter items : Array(Int32)
+
+  def initialize
+    @items = [] of Int32
+  end
+
+  def <<(x : Int32) : Nil
+    @items << x
+  end
+end
+
+again do
+  def same(x : T) : T forall T
+    x
+  end
+
+  def twice(&) : Nil
+    yield 1
+    yield 2
+  end
+
+  def pair(a : Int32, *rest, **named, &) : Nil
+    puts named
+    yield a, rest.size
+  end
+
+  impl Named for Box(T) forall T
+    def name_of : String
+      "box"
+    end
+  end
+
+  trait Second : First
+    abstract def second_of : Int32
+  end
+
+  macro check(x)
+    {% unless x > 1 %}
+      puts "small"
+    {% else %}
+      puts "big"
+    {% end %}
+    {% for y in [1, 2] %}
+      puts {{ x }} + {{ y }}
+    {% end %}
+  end
+end
+
+puts same(3), Box(Int32).new(1).name_of
+twice { |x| puts x }
+pair(1, 2, 3, z: 4) { |a, n| puts a + n }
+check(1)
+check(5)
+
+again do
+  [{ {1, 2}, 3 }].each { |(a, b), c| puts a + b + c }
+  puts [[1, 2], [3]].map(&.map { |x| x + 1 }.size)
+end
+
+a = "12".to_i?
+value((1 + 2).as(Int32))
+value((a ? 1 : 2)..5)
+value(Bag{1, 2}.items)
+value(a.or(5))
+value(a.or_panic)
+
+told do
+  {% if true %}
+    1
+  {% end %}
+  {{ 3 }}
+  {%
+    x = 1
+    y = 2
+  %}
+  {% unless false %}5{% else %}6{% end %}
+end
+told do
+  puts({ {1, 2} => 3 }, {
+    one: 1,
+
+    two: 2,
+  })
+  begin
+    1
+  end
+
+  def f(x : Int32 = 1, @[Tag] to y : Int32 = 2) : Nil forall T
+  end
+end

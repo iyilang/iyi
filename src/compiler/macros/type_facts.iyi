@@ -18,6 +18,13 @@ pub class MacroInstanceVarFact
 
   def initialize(@name : String, @type_name : String?, @annotations : Array(Annotation) = [] of Annotation, @default_value : ASTNode? = nil, @certain : Bool = true)
   end
+
+  # The variable as a virtual type holds it: the values are its class's.
+  def without_value : MacroInstanceVarFact
+    held = MacroInstanceVarFact.new(@name, @type_name, @annotations, nil, @certain)
+    held.type_shape = @type_shape
+    held
+  end
 end
 
 # Declaration facts supplied by semantic analysis to an inline macro site.
@@ -29,6 +36,8 @@ pub class MacroTypeFacts
   # supplies none.
   property instance_vars_lookup : Proc(Array(MacroInstanceVarFact))? = nil
   getter instance_vars : Array(MacroInstanceVarFact)
+  # The class variables of the type and of what it inherits, worked out when the macro asks.
+  property class_vars_of : Proc(Array(MacroInstanceVarFact))? = nil
   property ancestors_known : Bool = false
   property methods_known : Bool = false
   getter ancestors : Array(MacroAncestorFact)
@@ -37,6 +46,8 @@ pub class MacroTypeFacts
   # caller that can answer it keys each node it makes from one program-wide key space and supplies the
   # question; the operators then ask it with the other node's key.
   property type_key : UInt64 = 0_u64
+  # How the program prints the generic these are the facts of (`Array(T)`), nil for any other type.
+  property generic_name : String? = nil
   # Nil when the caller cannot answer the pair as hosted does; the comparison is then refused by name.
   property implements : Proc(UInt64, Bool?)? = nil
   # Whether the other key's type is this one, for `<` and `>` (hosted `self_type != other_type` after
@@ -55,6 +66,8 @@ pub class MacroTypeFacts
   # Hosted TypeNode#type_vars (methods.cr:2416, 2602-2632): the type arguments of a generic instance, a tuple's members, each
   # as the node `TypeNode.new(type)` is; none for a class that has none. Nil when the caller did not work them out.
   property type_var_members : Array(MacroMemberNode)? = nil
+  # The same worked out when it is asked for, as `@type` answers it.
+  property type_var_lookup : Proc(Array(MacroMemberNode)?)? = nil
   # Hosted TypeNode#class? and #struct? (methods.cr:2403-2406): a class type that is not a struct, and one that is.
   # Nil when the caller did not key the node or the type is a described one it did not make.
   property is_class : Bool? = nil
@@ -90,6 +103,13 @@ pub class MacroTypeFacts
   # Hosted TypeNode#subclasses and #all_subclasses (methods.cr:2729-2744): the direct subclasses, or every one below
   # (the argument). Nil when a subclass is declared after a top-level site, which hosted had not read yet.
   property subclasses_of : Proc(Bool, Array(ASTNode)?)? = nil
+  # Hosted TypeNode#ancestors (methods.cr:2686-2693): every type above the type, in the order its lookups walk them. Nil
+  # when one is a generic the port holds without the arguments it was written with.
+  property ancestors_of : Proc(Array(ASTNode)?)? = nil
+  # Hosted TypeNode#annotations without an argument (methods.cr:2457-2462): every annotation the type carries, by kind.
+  property all_annotations_of : Proc(Array(Annotation))? = nil
+  # The parameters of a generic named without arguments (hosted TypeNode#type_vars of `Array`).
+  property type_params : Array(String)? = nil
   # Hosted TypeNode#includers (methods.cr:2584-2594): the types that include the module, in the order they did.
   property includers_of : Proc(Array(ASTNode)?)? = nil
   # Hosted TypeNode#constants and #constant (methods.cr:2756-2775): the names the type's own types table holds
@@ -97,6 +117,9 @@ pub class MacroTypeFacts
   # table lacks). Both answer nil when the port cannot answer as hosted does: an entry declared after a top-level site,
   # a type with no table.
   property constant_names : Proc(Array(String)?)? = nil
+  # Hosted TypeNode#has_inner_pointers? and #overrides?(type, name), the type by its key.
+  property inner_pointers_of : Proc(Bool)? = nil
+  property overrides_of : Proc(UInt64, String, Bool?)? = nil
   property constant_of : Proc(String, ASTNode?)? = nil
   # Hosted TypeNode#all_methods and #has_method? (methods.cr:2791-2806): the defs of the type and of every ancestor
   # (the argument is whether the site stands in top-level code), and the defs by a name the type or an ancestor holds.

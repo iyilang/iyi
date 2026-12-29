@@ -79,6 +79,15 @@ pub class MacroMethods
     @@defaulted_public
   end
 
+  # What an earlier run left: its defs, and where it was when it ended.
+  def self.reset : Nil
+    @@defaulted_public = Set(UInt64).new
+    @@method_error = nil
+    @@site = nil
+    @@in_derive = false
+    @@all_declared = false
+  end
+
   # The order the program's files are read in (hosted loads a file where its require or import is written), set by the
   # program the macros read the types of.
   @@load_order : LoadOrder? = nil
@@ -212,7 +221,7 @@ pub class MacroMethods
 
   # The hosted compiler's name for a node's class, as `class_desc` gives it.
   def self.node_class_name(node : ASTNode) : String
-    return "MetaMacroVar" if node.is_a?(MetaMacroVar)
+    return "MetaVar" if node.is_a?(MetaMacroVar)
     MacroAnswers.class_name_of(node)
   end
 
@@ -293,27 +302,6 @@ pub class MacroMethods
     nums
   end
 
-  # The hosted compiler's `compare_versions`: -1, 0 or 1 by the order of two
-  # `MAJOR.MINOR.PATCH` versions, or nil when either is not one.
-  def self.compare_versions(first : String, second : String) : Int32?
-    if a = version_numbers(first)
-      if b = version_numbers(second)
-        i = 0
-        while i < 3
-          if a[i] < b[i]
-            return -1
-          end
-          if a[i] > b[i]
-            return 1
-          end
-          i = i + 1
-        end
-        return 0
-      end
-    end
-    nil
-  end
-
   # A node as hosted interpolates it into a message (`#{node}`, its to_s).
   def self.node_text(node : ASTNode) : String
     sb = StringBuilder.new
@@ -378,6 +366,7 @@ pub class MacroMethods
   def self.accepts_block?(definition : Def) : Bool
     return true if definition.block_arg || definition.macro_yields
     finder = DefYieldFinder.new
+    definition.args.each { |arg| arg.accept(finder) }
     definition.body.accept(finder)
     finder.found
   end
@@ -414,7 +403,14 @@ pub class MacroMethods
   end
 
   # The type node a caller described: its name, its members where it has them, and what it knows of each.
-  def self.member_node(shape : MacroMemberNode) : TypeNode
+  def self.member_node(shape : MacroMemberNode) : ASTNode
+    # The size of a StaticArray.
+    first = shape.name.byte_at(0)
+    return NumberLiteral.new(shape.name) if first == 45_u8 || (first >= 48_u8 && first <= 57_u8)
+    member_type_node(shape)
+  end
+
+  def self.member_type_node(shape : MacroMemberNode) : TypeNode
     node = TypeNode.new(shape.name, shape.type_args, shape.sized)
     node.facts = shape.facts
     node.member_facts = shape.member_facts
@@ -422,8 +418,11 @@ pub class MacroMethods
   end
 
   def self.keyed_annotation(carried : Array(Annotation)?, class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    return carried_annotations(carried || [] of Annotation, class_name, method, args, named_args, block) if method == "annotations"
     return nil unless plain_args?(class_name, method, args, named_args, block, 1, 1)
-    return nil unless args[0].is_a?(TypeNode)
+    unless args[0].is_a?(TypeNode)
+      return refuse("argument to '#{class_name}#annotation' must be a TypeNode, not #{node_class_name(args[0])}")
+    end
     wanted = args[0].as(TypeNode).facts
     return nil if wanted.nil?
     return nil unless wanted.as(MacroTypeFacts).is_annotation_type == true
@@ -443,6 +442,7 @@ pub class MacroMethods
   # type names), the same name implements itself. Nil otherwise: a node the semantic layer did not make
   # (a written `Kid?` or `Union(...)`) cannot be compared with a type, and the comparison is refused.
   def self.type_implements?(a : TypeNode, b : TypeNode) : Bool?
+    return written_instance_implements?(a, b) if a.by_generic? || b.by_generic?
     mine = a.facts
     theirs = b.facts
     if mine && theirs
@@ -455,15 +455,52 @@ pub class MacroMethods
     nil
   end
 
-  # Whether two type nodes are one type (hosted `self_type != other_type` after devirtualizing): asked of
-  # the type when the caller keyed both, else by the nodes' names.
-  def self.same_type?(a : TypeNode, b : TypeNode) : Bool
-    if (mine = a.facts) && (theirs = b.facts)
-      if (query = mine.same) && theirs.type_key != 0_u64
-        return query.call(theirs.type_key)
-      end
+  # The same where the program knows one of the two by its generic only (TypeNode#by_generic?): of a union each member is asked,
+  # two instances of one generic are the same or neither implements the other, and what the generic does not implement, or
+  # implements without type arguments, its instance does as well. Nil where the answer hangs on the type arguments of an
+  # ancestor (`Sub(Int32) <= Base(Int32)`), which the comparison is refused for.
+  def self.written_instance_implements?(a : TypeNode, b : TypeNode) : Bool?
+    return true if a.same_type?(b)
+    mine = a.facts
+    theirs = b.facts
+    return nil if mine.nil? || theirs.nil?
+    if mine.is_union == true
+      return nil unless members = mine.union_members
+      answers = members.map { |member| type_implements?(member_type_node(member), b) }
+      return false if answers.includes?(false)
+      return answers.includes?(nil) ? nil : true
     end
-    a.name == b.name
+    if theirs.is_union == true
+      return nil unless members = theirs.union_members
+      answers = members.map { |member| type_implements?(a, member_type_node(member)) }
+      return true if answers.includes?(true)
+      return answers.includes?(nil) ? nil : false
+    end
+    return false if a.name.includes?("(") && b.name.includes?("(") && a.name.split("(")[0] == b.name.split("(")[0]
+    return nil unless (query = mine.implements) && theirs.type_key != 0_u64
+    answer = query.call(theirs.type_key)
+    return answer if answer == false && b.by_generic?
+    return answer unless b.name.includes?("(")
+    nil
+  end
+
+  # The annotations a node carries, all of them or those of the annotation type the argument names (hosted
+  # fetch_annotations, methods.cr:3923-3941).
+  def self.carried_annotations(carried : Array(Annotation), class_name : String, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    return nil unless plain_args?(class_name, method, args, named_args, block, 0, 1)
+    found = [] of ASTNode
+    if args.empty?
+      carried.each { |written| found << written }
+      return ArrayLiteral.new(found)
+    end
+    unless args[0].is_a?(TypeNode)
+      return refuse("argument to '#{class_name}#annotation' must be a TypeNode, not #{node_class_name(args[0])}")
+    end
+    wanted = args[0].as(TypeNode).facts
+    return nil if wanted.nil? || wanted.as(MacroTypeFacts).is_annotation_type != true
+    key = wanted.as(MacroTypeFacts).type_key
+    carried.each { |written| found << written if written.type_key == key }
+    ArrayLiteral.new(found)
   end
 
   # Hosted `[] of ::NoReturn`, the empty array its TypeNode and Def answers hand back (empty_no_return_array).
@@ -505,6 +542,13 @@ pub class MacroMethods
           return node_list(found_subclasses)
         end
       end
+    when "ancestors"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if answer_ancestors = facts.ancestors_of
+        if found_ancestors = answer_ancestors.call
+          return node_list(found_ancestors)
+        end
+      end
     when "includers"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
       return refuse_in_derive(method) if @@in_derive
@@ -512,6 +556,25 @@ pub class MacroMethods
         if found_includers = answer_includers.call
           return node_list(found_includers)
         end
+      end
+    when "has_inner_pointers?"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if (answer_pointers = facts.inner_pointers_of) && !@@site
+        return BoolLiteral.new(answer_pointers.call)
+      end
+    when "overrides?"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 2, 2)
+      target = args[0]
+      return refuse("TypeNode#overrides? expects TypeNode as a first argument, not #{node_class_name(target)}") unless target.is_a?(TypeNode)
+      return nil unless args[1].is_a?(StringLiteral) || args[1].is_a?(SymbolLiteral) || args[1].is_a?(MacroId)
+      if (answer_overrides = facts.overrides_of) && !@@site && (over = target.facts) && over.type_key != 0_u64
+        known_overrides = answer_overrides.call(over.type_key, MacroStrings.macro_id(args[1]))
+        return known_overrides.nil? ? nil : BoolLiteral.new(known_overrides)
+      end
+    when "class_vars"
+      return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
+      if answer_class_vars = facts.class_vars_of
+        return ArrayLiteral.new(answer_class_vars.call.map { |variable| meta_macro_var(variable).as(ASTNode) })
       end
     when "constants"
       return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
@@ -570,6 +633,16 @@ pub class MacroMethods
     nil
   end
 
+  # What the string a macro id or a symbol writes answers: another of the receiver's kind where that is a string. The
+  # string of an id stands where the id does, a symbol's nowhere (hosted MacroId#interpret, SymbolLiteral#interpret).
+  private def self.forwarded(flags : Array(String), rec : ASTNode, method : String, args : Array(ASTNode), named_args : Hash(String, ASTNode)?, block : Block?) : ASTNode?
+    written = StringLiteral.new(MacroStrings.macro_id(rec))
+    written.at(rec) if rec.is_a?(MacroId)
+    result = interpret_method(flags, written, method, args, named_args, block)
+    return result unless result.is_a?(StringLiteral)
+    rec.is_a?(MacroId) ? MacroId.new(result.value) : SymbolLiteral.new(result.value)
+  end
+
   # The value a macro method called on `receiver` answers, or nil when this port
   # has no branch for it. Whether the hosted compiler answers `method` on that
   # receiver at all is `MacroAnswers.receiver?`, which the interpreter asks
@@ -589,6 +662,13 @@ pub class MacroMethods
     end
 
     rec = receiver.as(ASTNode)
+
+    case method
+    when "id", "stringify", "class_name", "symbolize", "nil?", "!"
+      return nil unless plain_args?(node_class_name(rec), method, args, named_args, block, 0, 0)
+    when "doc", "filename", "line_number", "column_number", "end_line_number", "end_column_number"
+      return forwarded(flags, rec, method, args, named_args, block) if rec.is_a?(MacroId) || rec.is_a?(SymbolLiteral)
+    end
 
     case method
     when "id"
@@ -618,8 +698,7 @@ pub class MacroMethods
       place = method.starts_with?("end_") ? rec.end_location : rec.location
       return NilLiteral.new if place.nil?
       # A node an expansion made is placed in it, and hosted answers the place of the call that made it.
-      return nil if place.macro_expansion
-      return NumberLiteral.new((method.ends_with?("line_number") ? place.line_number : place.column_number).to_s, NumberKind::I32)
+      return NumberLiteral.new((method.ends_with?("line_number") ? place.expanded_line : place.expanded_column).to_s, NumberKind::I32)
     when "!"
       return BoolLiteral.new(!truthy?(rec))
     when "==", "!="
@@ -629,12 +708,7 @@ pub class MacroMethods
     # Hosted identifiers and symbols forward string methods, preserving their
     # receiver kind when the answer is a string.
     if rec.is_a?(MacroId) || rec.is_a?(SymbolLiteral)
-      result = interpret_method(flags, StringLiteral.new(MacroStrings.macro_id(rec)), method, args, named_args, block)
-      if result.is_a?(StringLiteral)
-        return MacroId.new(result.value) if rec.is_a?(MacroId)
-        return SymbolLiteral.new(result.value)
-      end
-      return result
+      return forwarded(flags, rec, method, args, named_args, block)
     end
 
     # Hosted MetaMacroVar#interpret, methods.cr:1640-1655.
@@ -654,17 +728,17 @@ pub class MacroMethods
 
     # Hosted MetaMacroVar#interpret `annotation` (methods.cr:1593-1596): the annotations written before the
     # variable's declaration.
-    if rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain && (method == "annotation" || method == "default_value" || method == "has_default_value?")
+    if rec.is_a?(MetaMacroVar) && !rec.as(MetaMacroVar).certain && (method == "annotation" || method == "annotations" || method == "default_value" || method == "has_default_value?")
       return refuse("MetaMacroVar##{method} on #{rec.as(MetaMacroVar).name}: a variable of a generic instance, or one a module or a generic ancestor also declares, is not ported")
     end
 
-    if rec.is_a?(MetaMacroVar) && method == "annotation"
-      return keyed_annotation(rec.as(MetaMacroVar).annotations, "MetaMacroVar", method, args, named_args, block)
+    if rec.is_a?(MetaMacroVar) && (method == "annotation" || method == "annotations")
+      return keyed_annotation(rec.as(MetaMacroVar).annotations, "MetaVar", method, args, named_args, block)
     end
 
     # Hosted MetaMacroVar#interpret `default_value` and `has_default_value?` (methods.cr:1754-1759).
     if rec.is_a?(MetaMacroVar) && (method == "default_value" || method == "has_default_value?")
-      return nil unless plain_args?("MetaMacroVar", method, args, named_args, block, 0, 0)
+      return nil unless plain_args?("MetaVar", method, args, named_args, block, 0, 0)
       initial = rec.as(MetaMacroVar).default_value
       return BoolLiteral.new(!initial.nil?) if method == "has_default_value?"
       return initial.as(ASTNode) unless initial.nil?
@@ -687,7 +761,7 @@ pub class MacroMethods
           answer = type_implements?(other, tn)
         end
         return nil if answer.nil?
-        if (method == "<" || method == ">") && same_type?(tn, other)
+        if (method == "<" || method == ">") && tn.same_type?(other)
           return BoolLiteral.new(false)
         end
         return BoolLiteral.new(answer.as(Bool))
@@ -738,20 +812,42 @@ pub class MacroMethods
       # `[] of ::NoReturn` for a type with none.
       if method == "type_vars"
         return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 0)
-        if (known = tn.facts) && (members = known.type_var_members)
+        known = tn.facts
+        members = known ? known.type_var_members : nil
+        if members.nil? && known && (lookup = known.type_var_lookup)
+          members = lookup.call
+        end
+        if members
           nodes = [] of ASTNode
           members.each do |member|
             nodes << member_node(member)
           end
           return node_list(nodes)
         end
+        if (known = tn.facts) && (params = known.type_params)
+          names = [] of ASTNode
+          params.each { |param| names << MacroId.new(param) }
+          return node_list(names)
+        end
         return nil
       end
       # Hosted TypeNode#annotation (methods.cr:2453-2456, fetch_annotation 3907-3921): the last annotation of
       # the argument's annotation type the type carries, nil when it carries none. An argument that is not
       # an annotation type the caller keyed is left unanswered, so the site is refused by name.
+      if method == "annotations" && (known = tn.facts) && (all = known.all_annotations_of)
+        # A type holds its annotations by their kind, so the type itself answers for one kind.
+        if (query = known.annotation_of) && args.size == 1 && args[0].is_a?(TypeNode) && (kind = args[0].as(TypeNode).facts) && kind.type_key != 0_u64
+          return nil unless plain_args?("TypeNode", method, args, named_args, block, 0, 1)
+          written = query.call(kind.type_key)
+          return written ? ArrayLiteral.new(written.map(&.as(ASTNode))) : nil
+        end
+        return carried_annotations(all.call, "TypeNode", method, args, named_args, block)
+      end
       if method == "annotation"
         return nil unless plain_args?("TypeNode", method, args, named_args, block, 1, 1)
+        unless args[0].is_a?(TypeNode)
+          return refuse("argument to 'TypeNode#annotation' must be a TypeNode, not #{node_class_name(args[0])}")
+        end
         if (known = tn.facts) && (query = known.annotation_of) && args[0].is_a?(TypeNode)
           if (wanted_type = args[0].as(TypeNode).facts) && wanted_type.type_key != 0_u64
             if carried = query.call(wanted_type.type_key)
@@ -1001,7 +1097,7 @@ pub class MacroMethods
     if rec.is_a?(Def)
       def_node = rec.as(Def)
       case method
-      when "annotation"
+      when "annotation", "annotations"
         return keyed_annotation(def_node.annotations, "Def", method, args, named_args, block)
       when "visibility"
         return nil unless plain_args?("Def", method, args, named_args, block, 0, 0)
@@ -1013,6 +1109,10 @@ pub class MacroMethods
         return nil unless plain_args?("Def", method, args, named_args, block, 0, 0)
         return BoolLiteral.new(MacroMethods.accepts_block?(def_node))
       end
+    end
+
+    if rec.is_a?(Arg) && (method == "annotation" || method == "annotations")
+      return keyed_annotation(rec.as(Arg).parsed_annotations, "Arg", method, args, named_args, block)
     end
 
     if rec.is_a?(Annotation) && method == "[]"

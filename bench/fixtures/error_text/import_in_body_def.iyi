@@ -1,0 +1,11 @@
+# The names an import in a type's body brings are that type's.
+class Shed
+  import parts/tools::{hammer}
+
+  def use : Int32
+    hammer
+  end
+end
+
+puts Shed.new.use
+puts hammer

@@ -1,0 +1,8 @@
+# A proc of a class method has no instance variables, as the method has none.
+class Kept
+  def self.reads
+    -> { @held }.call
+  end
+end
+
+Kept.reads

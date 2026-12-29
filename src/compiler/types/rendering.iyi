@@ -26,6 +26,13 @@ pub def symbol_text(text : String) : String
 end
 
 pub class TypeRenderer
+  # *type* as hosted Type#to_s spells it in a message: a union's members and a generic's arguments without the `+` of a
+  # virtual type, which the port's own names keep.
+  def self.type_name(type : Type) : String
+    name = type.to_s
+    name.includes?("+") ? render(type) : name
+  end
+
   # An unbound generic's parameters; the splat one is `*T` (hosted GenericClassType#to_s_with_options).
   def self.spell_type_vars(type_vars : Array(String), splat_index : Int32?) : String
     String.build do |io|
@@ -113,7 +120,7 @@ pub class TypeRenderer
 
     if type.is_a?(StaticArrayInstanceType)
       sary = type.as(StaticArrayInstanceType)
-      return "StaticArray(#{render(shown(sary.element_type, codegen), skip_union_parens: true, generic_args: generic_args, codegen: codegen)}, #{sary.size_literal.to_s})"
+      return "StaticArray(#{render(shown(sary.element_type, codegen), skip_union_parens: true, generic_args: generic_args, codegen: codegen)}, #{sary.size_text})"
     end
 
     if type.is_a?(GenericInstanceType)

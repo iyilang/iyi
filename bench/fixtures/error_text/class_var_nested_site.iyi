@@ -1,0 +1,14 @@
+# A class variable that only a macro's code inside an `if` of the body assigns has no initializer.
+class Holder
+  if 1 == 1
+    {% begin %}
+      @@held = "x".size
+    {% end %}
+  end
+
+  def self.held
+    @@held
+  end
+end
+
+puts Holder.held

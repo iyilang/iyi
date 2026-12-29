@@ -1,0 +1,63 @@
+# What a macro writes to a local from within a block is in the `defer` around it, as what the block writes in its own text is.
+def once(&)
+  yield 1
+end
+
+macro put(name, value)
+  {{ name }} = {{ value }}
+end
+
+macro put_within(name, value)
+  once { |unit| put {{ name }}, {{ value }} + unit }
+end
+
+def by_yield : Nil
+  x = 1
+  defer {puts x.class, x}
+  once { |e| put x, "s" }
+end
+
+def at_times(k : Int32) : Nil
+  if k > 3
+    x = 1
+  end
+  begin
+    defer {puts x.class, x.inspect}
+    [1, 2].each { |e| put x, "s" if e == k }
+  end
+  puts x.inspect
+end
+
+def in_a_block_of_a_block : Nil
+  x = 'c'
+  begin
+    defer {puts x.class, x}
+    once { |e| put x, "s"; once { |q| put x, q + 0.5 } }
+  end
+  puts x
+end
+
+def in_a_macro_of_a_macro : Nil
+  x = 'c'
+  begin
+    defer {puts x.class, x}
+    put_within x, 1.5
+  end
+  puts x
+end
+
+def before_a_return : Nil
+  x = 1
+  defer {puts x.inspect}
+  once do |e|
+    x = 2.5
+    put x, "s"
+    return if e == 1
+  end
+end
+
+by_yield
+[0, 1, 4].each { |k| at_times k }
+in_a_block_of_a_block
+in_a_macro_of_a_macro
+before_a_return

@@ -1,0 +1,7 @@
+# The body of a type runs once and has no object.
+class Meter
+  @start : Int32 = 1
+  puts @start
+end
+
+puts Meter.new

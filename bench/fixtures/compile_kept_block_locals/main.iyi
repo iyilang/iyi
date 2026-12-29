@@ -1,0 +1,88 @@
+# A kept block has locals of its own, also where a `defer` stands around the call: the cleanup reads what the block writes of the
+# scope's, and the scope never gets the block's.
+def once(&)
+  yield 1
+end
+
+def kept(&b : ->) : Nil
+  b.call
+end
+
+def twice(&b : Int32 -> Nil) : Nil
+  b.call(1)
+  b.call(2)
+end
+
+# The next block has an `x` of its own too: the scope's stands behind both.
+def next_block(k : Int32) : Nil
+  if k == 1
+    defer once { puts "bye" }
+    kept { x = 1 }
+  end
+  once { x = "s" }
+  x = 2 if k > 5
+  puts x.inspect
+end
+
+def read_behind(k : Int32) : Nil
+  if k == 1
+    defer once { puts "bye" }
+    kept { x = 1; puts x }
+  end
+  if k == 7
+    x = "m"
+  end
+  puts typeof(x)
+  puts x.inspect
+end
+
+def literal(k : Int32) : Nil
+  if k == 1
+    defer once { puts "bye" }
+    p = -> { x = 1; puts x }
+    p.call
+  end
+  if k == 7
+    x = "m"
+  end
+  puts typeof(x)
+  puts x.inspect
+end
+
+def scope_written(k : Int32) : Nil
+  v = 1
+  w = "w"
+  defer begin
+    puts v.inspect
+    puts w.inspect
+  end
+  kept do
+    own = 5
+    v = "written" if k == 1
+    once { w = nil if k == 2 }
+    kept { own = "deep"; v = 2.5 if k == 3 }
+    puts own.inspect
+  end
+  twice { |v| v = v + 1; puts v }
+  own = nil if k == 9
+  puts own.inspect
+end
+
+def in_cleanup(k : Int32) : Nil
+  x = 1
+  defer begin
+    kept { x = "in"; own = 3; puts own }
+    puts x.inspect
+  end
+  once { y = "s" }
+  y = 2.5 if k == 2
+  puts y.inspect
+end
+
+[1, 2, 7].each do |k|
+  next_block(k)
+  read_behind(k)
+  literal(k)
+end
+[1, 2, 3].each { |k| scope_written(k) }
+[1, 2].each { |k| in_cleanup(k) }

@@ -1,0 +1,288 @@
+module compiler/native/wasm/code
+
+# The instructions of one function body as they are written: bytes, and the relocations of what a linker fills in.
+
+import compiler/native/wasm/leb::{sleb, uleb}
+import compiler/native/wasm/object::{WasmReloc, WasmRelocKind}
+
+# The opcodes the code generator writes, by the names of the core specification. Those behind the prefixes 0xFC and 0xFD
+# are numbers of their own (SAT, SIMD).
+pub class WasmOp
+  UNREACHABLE   = 0x00_u8
+  BLOCK         = 0x02_u8
+  LOOP          = 0x03_u8
+  IF            = 0x04_u8
+  ELSE          = 0x05_u8
+  END           = 0x0B_u8
+  BR            = 0x0C_u8
+  BR_IF         = 0x0D_u8
+  BR_TABLE      = 0x0E_u8
+  RETURN        = 0x0F_u8
+  CALL          = 0x10_u8
+  CALL_INDIRECT = 0x11_u8
+  DROP          = 0x1A_u8
+  SELECT        = 0x1B_u8
+  LOCAL_GET     = 0x20_u8
+  LOCAL_SET     = 0x21_u8
+  LOCAL_TEE     = 0x22_u8
+  GLOBAL_GET    = 0x23_u8
+  GLOBAL_SET    = 0x24_u8
+
+  I32_LOAD     = 0x28_u8
+  I64_LOAD     = 0x29_u8
+  F32_LOAD     = 0x2A_u8
+  F64_LOAD     = 0x2B_u8
+  I32_LOAD8_S  = 0x2C_u8
+  I32_LOAD8_U  = 0x2D_u8
+  I32_LOAD16_S = 0x2E_u8
+  I32_LOAD16_U = 0x2F_u8
+  I32_STORE    = 0x36_u8
+  I64_STORE    = 0x37_u8
+  F32_STORE    = 0x38_u8
+  F64_STORE    = 0x39_u8
+  I32_STORE8   = 0x3A_u8
+  I32_STORE16  = 0x3B_u8
+  MEMORY_GROW  = 0x40_u8
+
+  I32_CONST = 0x41_u8
+  I64_CONST = 0x42_u8
+  F32_CONST = 0x43_u8
+  F64_CONST = 0x44_u8
+
+  I32_EQZ  = 0x45_u8
+  I32_EQ   = 0x46_u8
+  I32_NE   = 0x47_u8
+  I32_LT_S = 0x48_u8
+  I32_LT_U = 0x49_u8
+  I32_GT_S = 0x4A_u8
+  I32_GT_U = 0x4B_u8
+  I32_LE_S = 0x4C_u8
+  I32_LE_U = 0x4D_u8
+  I32_GE_S = 0x4E_u8
+  I32_GE_U = 0x4F_u8
+  I64_EQZ  = 0x50_u8
+  I64_EQ   = 0x51_u8
+  I64_NE   = 0x52_u8
+  I64_LT_S = 0x53_u8
+  I64_LT_U = 0x54_u8
+  I64_GT_S = 0x55_u8
+  I64_GT_U = 0x56_u8
+  F32_EQ   = 0x5B_u8
+  F32_NE   = 0x5C_u8
+  F32_LT   = 0x5D_u8
+  F32_GT   = 0x5E_u8
+  F32_LE   = 0x5F_u8
+  F32_GE   = 0x60_u8
+  F64_EQ   = 0x61_u8
+
+  I32_CLZ    = 0x67_u8
+  I32_CTZ    = 0x68_u8
+  I32_POPCNT = 0x69_u8
+  I32_ADD    = 0x6A_u8
+  I32_SUB    = 0x6B_u8
+  I32_MUL    = 0x6C_u8
+  I32_DIV_S  = 0x6D_u8
+  I32_DIV_U  = 0x6E_u8
+  I32_REM_S  = 0x6F_u8
+  I32_REM_U  = 0x70_u8
+  I32_AND    = 0x71_u8
+  I32_OR     = 0x72_u8
+  I32_XOR    = 0x73_u8
+  I32_SHL    = 0x74_u8
+  I32_SHR_S  = 0x75_u8
+  I32_SHR_U  = 0x76_u8
+  I32_ROTL   = 0x77_u8
+  I32_ROTR   = 0x78_u8
+
+  I64_CLZ    = 0x79_u8
+  I64_CTZ    = 0x7A_u8
+  I64_POPCNT = 0x7B_u8
+  I64_ADD    = 0x7C_u8
+  I64_SUB    = 0x7D_u8
+  I64_MUL    = 0x7E_u8
+  I64_DIV_S  = 0x7F_u8
+  I64_DIV_U  = 0x80_u8
+  I64_REM_S  = 0x81_u8
+  I64_REM_U  = 0x82_u8
+  I64_AND    = 0x83_u8
+  I64_OR     = 0x84_u8
+  I64_XOR    = 0x85_u8
+  I64_SHL    = 0x86_u8
+  I64_SHR_S  = 0x87_u8
+  I64_SHR_U  = 0x88_u8
+  I64_ROTL   = 0x89_u8
+  I64_ROTR   = 0x8A_u8
+
+  # f64's are 14 above f32's.
+  F32_ABS      = 0x8B_u8
+  F32_NEG      = 0x8C_u8
+  F32_CEIL     = 0x8D_u8
+  F32_FLOOR    = 0x8E_u8
+  F32_TRUNC    = 0x8F_u8
+  F32_NEAREST  = 0x90_u8
+  F32_SQRT     = 0x91_u8
+  F32_ADD      = 0x92_u8
+  F32_SUB      = 0x93_u8
+  F32_MUL      = 0x94_u8
+  F32_DIV      = 0x95_u8
+  F32_MIN      = 0x96_u8
+  F32_MAX      = 0x97_u8
+  F32_COPYSIGN = 0x98_u8
+  F64_OVER_F32 =   14_u8
+
+  I32_WRAP_I64        = 0xA7_u8
+  I64_EXTEND_I32_S    = 0xAC_u8
+  I64_EXTEND_I32_U    = 0xAD_u8
+  F32_CONVERT_I32_S   = 0xB2_u8
+  F32_CONVERT_I32_U   = 0xB3_u8
+  F32_CONVERT_I64_S   = 0xB4_u8
+  F32_CONVERT_I64_U   = 0xB5_u8
+  F32_DEMOTE_F64      = 0xB6_u8
+  F64_CONVERT_I32_S   = 0xB7_u8
+  F64_CONVERT_I32_U   = 0xB8_u8
+  F64_CONVERT_I64_S   = 0xB9_u8
+  F64_CONVERT_I64_U   = 0xBA_u8
+  F64_PROMOTE_F32     = 0xBB_u8
+  I32_REINTERPRET_F32 = 0xBC_u8
+  I64_REINTERPRET_F64 = 0xBD_u8
+  F32_REINTERPRET_I32 = 0xBE_u8
+  F64_REINTERPRET_I64 = 0xBF_u8
+  I32_EXTEND8_S       = 0xC0_u8
+  I32_EXTEND16_S      = 0xC1_u8
+end
+
+# The value types, as the binary format writes them.
+pub class WasmType
+  I32   = 127_u8
+  I64   = 126_u8
+  F32   = 125_u8
+  F64   = 124_u8
+  V128  = 123_u8
+  EMPTY =  64_u8 # a block that leaves nothing
+end
+
+pub class WasmCode
+  getter bytes : Array(UInt8)
+  getter relocs : Array(WasmReloc)
+
+  def initialize
+    @bytes = [] of UInt8
+    @relocs = [] of WasmReloc
+  end
+
+  def size : Int32
+    @bytes.size
+  end
+
+  def op(code : UInt8) : Nil
+    @bytes << code
+    nil
+  end
+
+  def unsigned(value : Int64) : Nil
+    uleb(@bytes, value.unsafe_to_u64)
+  end
+
+  # One of the numeric instructions behind 0xFC: saturating conversions, memory.copy and memory.fill.
+  def misc(code : Int32) : Nil
+    @bytes << 0xFC_u8
+    unsigned(code.to_i64)
+  end
+
+  def simd(code : Int32) : Nil
+    @bytes << 0xFD_u8
+    unsigned(code.to_i64)
+  end
+
+  # An i32 constant: the value's low 32 bits.
+  def i32(value : Int64) : Nil
+    @bytes << WasmOp::I32_CONST
+    sleb(@bytes, (value << 32) >> 32)
+  end
+
+  def i64(value : Int64) : Nil
+    @bytes << WasmOp::I64_CONST
+    sleb(@bytes, value)
+  end
+
+  def float(bits : Int64, double : Bool) : Nil
+    @bytes << (double ? WasmOp::F64_CONST : WasmOp::F32_CONST)
+    k = 0
+    while k < (double ? 8 : 4)
+      @bytes << ((bits >> (k * 8)) & 255_i64).to_u8
+      k += 1
+    end
+    nil
+  end
+
+  def local_get(index : Int32) : Nil
+    @bytes << WasmOp::LOCAL_GET
+    unsigned(index.to_i64)
+  end
+
+  # Takes the value on the stack into a local.
+  def local_set(index : Int32) : Nil
+    @bytes << WasmOp::LOCAL_SET
+    unsigned(index.to_i64)
+  end
+
+  def local_tee(index : Int32) : Nil
+    @bytes << WasmOp::LOCAL_TEE
+    unsigned(index.to_i64)
+  end
+
+  # A field a linker fills in: five bytes of LEB128 that say zero until then.
+  def field(kind : WasmRelocKind, symbol : Int32, addend : Int64 = 0_i64) : Nil
+    @relocs << WasmReloc.new(@bytes.size, kind, symbol, addend)
+    4.times { @bytes << 0x80_u8 }
+    @bytes << 0_u8
+    nil
+  end
+
+  # The address of a symbol and *addend*, as an i32 constant.
+  def address(symbol : Int32, addend : Int64) : Nil
+    @bytes << WasmOp::I32_CONST
+    field(WasmRelocKind::MemoryAddrSleb, symbol, addend)
+  end
+
+  # A pointer to a function: its place in the table.
+  def function_address(symbol : Int32) : Nil
+    @bytes << WasmOp::I32_CONST
+    field(WasmRelocKind::TableIndexSleb, symbol)
+  end
+
+  def call(symbol : Int32) : Nil
+    @bytes << WasmOp::CALL
+    field(WasmRelocKind::FunctionIndexLeb, symbol)
+  end
+
+  def call_indirect(type : Int32) : Nil
+    @bytes << WasmOp::CALL_INDIRECT
+    field(WasmRelocKind::TypeIndexLeb, type)
+    @bytes << 0_u8 # the one table
+    nil
+  end
+
+  def global(code : UInt8, symbol : Int32) : Nil
+    @bytes << code
+    field(WasmRelocKind::GlobalIndexLeb, symbol)
+  end
+
+  # The alignment, a power of two in bytes, and the offset of a load or store.
+  def access(align : Int32, offset : Int64) : Nil
+    exponent = 0
+    while (1 << (exponent + 1)) <= align
+      exponent += 1
+    end
+    unsigned(exponent.to_i64)
+    unsigned(offset)
+  end
+
+  # Takes back everything from *size* on. Nothing there holds a relocation.
+  def cut(size : Int32) : Nil
+    while @bytes.size > size
+      @bytes.pop
+    end
+    nil
+  end
+end

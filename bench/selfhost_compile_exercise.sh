@@ -872,7 +872,8 @@ typed_again_port() {
 # A def that calls the copies of a def that asks for its class is not typed again by itself, and neither is one that makes them
 # then, or whose macro lists them.
 late_copies_port() {
-  typed_again copied "AD+N|false|" "" && typed_again copies "none|C|B|C|" "" && typed_again listed '["names"]|nil|C1|["names"]|4|' ""
+  local why="a refusal that another typing may take back"
+  typed_again copied "AD+N|false|" "$why" && typed_again copies "none|C|B|C|" "$why" && typed_again listed '["names"]|nil|C1|["names"]|4|' "$why"
 }
 # A program whose reads were typed again on the spot, and whose library the linker does not find, is refused after one typing.
 unlinked_port() {
@@ -8430,9 +8431,9 @@ mutate_compiler_source "a tuple of a bare generic class is named without the cla
 mutate_compiler_source "a generic class's field values are read with the names of the file that makes the instance" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '          enter_file_scope(value)
-          value.accept(inner)
+          type_once(value, inner)
           @program.current_imports = saved_imports' \
-  '          value.accept(inner)
+  '          type_once(value, inner)
           @program.current_imports = saved_imports' \
   -- check_port_fn generic_field_values_port
 mutate_compiler_source "a block that only leaves answers nothing its def takes" \

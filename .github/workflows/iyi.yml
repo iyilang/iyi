@@ -926,12 +926,13 @@ jobs:
           # runners in three work directories, so RUNNER_TEMP and the
           # workspace differed between the two jobs and every receipt missed
           # (job 141476096466). Both jobs work in one directory named by the
-          # run, the same path on every runner: the fresh job starts only once
-          # this one is done, each removes it at its end, and one a cancelled
-          # job left is removed two days on.
-          stale="$HOME/iyi-ci/run-$GITHUB_RUN_ID-stale"
-          mkdir -p "$HOME/iyi-ci"
-          find "$HOME/iyi-ci" -maxdepth 1 -name 'run-*-stale' -mtime +1 -exec rm -rf {} +
+          # run, the same path on every runner of every Mac, whose accounts
+          # differ, so it is under /Users/Shared and no $HOME: the fresh job
+          # starts only once this one is done, each removes it at its end, and
+          # one a cancelled job left is removed two days on.
+          stale="/Users/Shared/iyi-ci/run-$GITHUB_RUN_ID-stale"
+          mkdir -p /Users/Shared/iyi-ci
+          find /Users/Shared/iyi-ci -maxdepth 1 -name 'run-*-stale' -mtime +1 -exec rm -rf {} +
           rm -rf "$stale"
           mkdir -p "$stale/tmp"
           echo "STALE_DIR=$stale" >> "$GITHUB_ENV"
@@ -1157,9 +1158,9 @@ jobs:
           for f in crystal coreutils pkgconf bash; do brew list --versions "$f" >/dev/null || brew install "$f"; done
           # The run's directory, at the path stale-darwin recorded its
           # receipts in (its setup step says why).
-          stale="$HOME/iyi-ci/run-$GITHUB_RUN_ID-stale"
-          mkdir -p "$HOME/iyi-ci"
-          find "$HOME/iyi-ci" -maxdepth 1 -name 'run-*-stale' -mtime +1 -exec rm -rf {} +
+          stale="/Users/Shared/iyi-ci/run-$GITHUB_RUN_ID-stale"
+          mkdir -p /Users/Shared/iyi-ci
+          find /Users/Shared/iyi-ci -maxdepth 1 -name 'run-*-stale' -mtime +1 -exec rm -rf {} +
           rm -rf "$stale"
           mkdir -p "$stale/tmp"
           echo "STALE_DIR=$stale" >> "$GITHUB_ENV"

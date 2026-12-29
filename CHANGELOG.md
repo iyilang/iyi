@@ -135,9 +135,9 @@ repaired (see Fixed).
   and says the file is clean. Write them by hand.
 - **`iyi check` takes a recursive block whose return type nothing says**, which
   0.22.0 refuses.
-- **On Windows, a method with an array in a local and a `defer` that reads it**
-  can be refused over a module's artifact once its caller has changed, where
-  0.22.0 and Linux build it. Build without `--use-iyimod`.
+- **Over a module's artifact, a method with an array literal beside a `defer`**
+  can be refused ("variable '__temp_6' is captured"), where 0.22.0 builds it.
+  Build without `--use-iyimod`.
 - **A method that asks a macro for `@type`**, in two forms 0.22.0 gets wrong too.
   Taken from a module by a class, it can tell an object of a class below the
   class between: a method that writes the fields leaves that object's own out.

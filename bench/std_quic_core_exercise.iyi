@@ -4,7 +4,7 @@
 # work on one unit can outlast a loopback PTO even with no packet loss.
 module bench/std_quic_core_exercise
 
-import std/quic::{QuicError, VarInt}
+import std/quic::{Frame, QuicError, VarInt}
 import std/quic_core::{QuicBell, QuicCore, QuicSettings, QuicState}
 import std/quic_packet::{PacketHeader, PacketType}
 import std/quic_recovery::{Space}
@@ -146,6 +146,49 @@ def spawn_server_tls(g : IyiGroup, core : QuicCore) : Nil
     0
   end
   nil
+end
+
+# NEW_CONNECTION_ID with a connection ID and a reset token made from *sequence*.
+def new_connection_id(sequence : UInt64, retire_before : UInt64) : Frame
+  data = Array(UInt8).new(24) { |i| ((sequence >> (8 * (i % 8))) & 255_u64).to_u8 }
+  Frame.new(0x18_u64, [sequence, retire_before], data)
+end
+
+# The server drops the connection IDs a peer asks it to as long as each
+# RETIRE_CONNECTION_ID is acknowledged, and refuses a peer that asks for more
+# than it holds unacknowledged.
+def run_retirement_bound(server : QuicCore, now : Int64) : Nil
+  {% if flag?(:iyi_quic_open_count) %}
+    sequence = 1_u64
+    while sequence <= 100_u64
+      now = now + 1000000_i64
+      check(server.test_process_frame(new_connection_id(sequence, sequence), now).nil?, "acknowledged retirement #{sequence} was refused")
+      packets = [] of Array(UInt8)
+      server.transmit(now, packets)
+      largest = server.test_next_application_number - 1_u64
+      check(server.test_process_frame(Frame.new(2_u64, [largest, 0_u64, 0_u64, largest]), now).nil?, "retirement ACK was refused")
+      check(server.test_retiring == 0, "acknowledged retirement is still held: #{server.test_retiring}")
+      sequence = sequence + 1_u64
+    end
+    check(server.test_process_frame(new_connection_id(1000000_u64, 1000000_u64), now).nil?, "high Retire Prior To was refused")
+    accepted = 0
+    refused = nil.as(QuicError?)
+    sequence = 1000_u64
+    while sequence < 3000_u64 && refused.nil?
+      now = now + 1000000_i64
+      refused = server.test_process_frame(new_connection_id(sequence, 0_u64), now)
+      refused = refused || server.test_process_frame(new_connection_id(sequence, 0_u64), now)
+      accepted = accepted + 1 if refused.nil?
+      packets = [] of Array(UInt8)
+      server.transmit(now, packets)
+      sequence = sequence + 1_u64
+    end
+    check(!!(refused && refused.code == QuicError::CONNECTION_ID_LIMIT_ERROR), "unacknowledged retirements were not bounded: #{accepted} accepted")
+    check(accepted == QuicCore::MAX_RETIRING - 1 && server.test_retiring == QuicCore::MAX_RETIRING,
+      "retirement bound: #{accepted} accepted, #{server.test_retiring} held")
+  {% else %}
+    raise "the retirement check needs -Diyi_quic_open_count"
+  {% end %}
 end
 
 def run_handshake(directory : String, scenario : String) : Nil
@@ -306,6 +349,10 @@ def run_handshake(directory : String, scenario : String) : Nil
           elsif scenario == "h3-close"
             client.close(0x100_u64, "", true)
             closing = true
+          elsif scenario == "retire-cids"
+            run_retirement_bound(current, now)
+            completed = true
+            break
           elsif scenario == "stream-limit"
             now = run_stream_limit(client, current, now)
             completed = true
@@ -1515,6 +1562,8 @@ elsif Program.args[1]? == "loss-sweep-only"
   run_loss_sweep(Program.args[0])
 elsif Program.args[1]? == "full-window-only"
   run_full_window_initial_ack(Program.args[0])
+elsif Program.args[1]? == "retire-only"
+  run_handshake(Program.args[0], "retire-cids")
 elsif Program.args[1]? == "illegal-only"
   run_stream_smoke(Program.args[0], false, false, "illegal")
 elsif Program.args[1]? == "contention-only"
@@ -1534,6 +1583,7 @@ else
     {% if flag?(:iyi_quic_open_count) %}
       run_handshake(Program.args[0], "pre-flip")
       run_handshake(Program.args[0], "congested-ack")
+      run_handshake(Program.args[0], "retire-cids")
     {% end %}
     run_stream_smoke(Program.args[0], false, false, "force")
     run_stream_smoke(Program.args[0], false, false, "auto")

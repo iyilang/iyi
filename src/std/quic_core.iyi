@@ -432,6 +432,9 @@ pub class QuicCore
   MAX_DATAGRAM     =  1200
   MAX_HELD_PACKETS =    16
   MAX_HELD_BYTES   = 32768
+  # Connection IDs retired and not yet acknowledged as such: eight times the
+  # `active_connection_id_limit` of 2 this endpoint advertises by default.
+  MAX_RETIRING = 16
 
   # Current connection lifecycle state.
   getter state : QuicState
@@ -522,6 +525,7 @@ pub class QuicCore
     @idle_send_armed = true
     @path_responses = [] of Array(UInt8)
     @retire_cids = [] of UInt64
+    @retiring = [] of UInt64
     @peer_initial_cid = @peer_cid
     @peer_cid_sequence = 0_u64
     @peer_retire_before = 0_u64
@@ -797,6 +801,20 @@ pub class QuicCore
     # to be sent again, as a loss does.
     def test_requeue_oldest(space : Space) : Nil
       probe(space, 0)
+    end
+
+    # Runs *frame* as one received in a 1-RTT packet.
+    def test_process_frame(frame : Frame, now : Int64) : QuicError?
+      process_frame(@application, frame, now)
+    end
+
+    # The number the next 1-RTT packet will take.
+    def test_next_application_number : UInt64
+      @application.next_number
+    end
+
+    def test_retiring : Int32
+      @retiring.size
     end
 
     def test_forget_next_read_key : Nil
@@ -1785,10 +1803,7 @@ pub class QuicCore
   private def accept_peer_cid(frame : Frame) : QuicError?
     sequence = frame.values[0]
     retire_before = frame.values[1]
-    if sequence < @peer_retire_before
-      @retire_cids << sequence unless @retire_cids.includes?(sequence)
-      return nil
-    end
+    return retire_peer_cid(sequence) if sequence < @peer_retire_before
     length = frame.data.size - 16
     cid = frame.data[0, length]
     token = frame.data[length, 16]
@@ -1815,7 +1830,8 @@ pub class QuicCore
     retired.each do |number|
       @peer_cids.delete(number)
       @peer_reset_tokens.delete(number)
-      @retire_cids << number unless @retire_cids.includes?(number)
+      error = retire_peer_cid(number)
+      return error if error
     end
     @peer_cids[sequence] = cid
     @peer_reset_tokens[sequence] = token
@@ -1824,6 +1840,18 @@ pub class QuicCore
       @peer_cid_sequence = sequence
       @peer_cid = cid
     end
+    nil
+  end
+
+  # Queues `RETIRE_CONNECTION_ID` for *sequence*, which stays outstanding until
+  # the frame is acknowledged. A peer that makes more than `MAX_RETIRING`
+  # outstanding is refused (RFC 9000 section 5.1.2), so what one connection
+  # holds and searches for them does not grow with what it sends.
+  private def retire_peer_cid(sequence : UInt64) : QuicError?
+    return nil if @retiring.includes?(sequence)
+    return QuicError.new("too many connection IDs waiting to be retired", QuicError::CONNECTION_ID_LIMIT_ERROR) if @retiring.size >= MAX_RETIRING
+    @retiring << sequence
+    @retire_cids << sequence
     nil
   end
 
@@ -1836,6 +1864,9 @@ pub class QuicCore
       elsif frame.kind == 0x1e_u64
         @handshake_done_acked = true
         @handshake_done_pending = false
+      elsif frame.kind == 0x19_u64
+        @retiring.delete(frame.a)
+        @retire_cids.delete(frame.a)
       elsif frame.kind >= 8_u64 && frame.kind <= 15_u64
         table = @stream_table
         record = table ? table.stream(frame.a) : nil
@@ -1866,7 +1897,7 @@ pub class QuicCore
       elsif frame.kind == 0x1e_u64 && !@handshake_done_acked
         @handshake_done_pending = true
       elsif frame.kind == 0x19_u64
-        @retire_cids << frame.a unless @retire_cids.includes?(frame.a)
+        @retire_cids << frame.a if @retiring.includes?(frame.a) && !@retire_cids.includes?(frame.a)
       elsif frame.kind >= 8_u64 && frame.kind <= 15_u64
         table = @stream_table
         record = table ? table.stream(frame.a) : nil

@@ -1158,6 +1158,23 @@ pub abstract class ModuleType < NamedType
     end
   end
 
+  # Takes *copy* off again, and puts back the def that made way for it (Trace).
+  def take_back_def(copy : Def, replaced : Def?) : Nil
+    list = @defs[copy.name]?
+    return nil if list.nil?
+    at = list.index { |held| held.object_id == copy.object_id }
+    return nil if at.nil?
+    if old = replaced
+      old.next = nil
+      list[at] = old
+    else
+      list.delete_at(at)
+      @defs.delete(copy.name) if list.empty?
+    end
+    @program.bump_shape
+    nil
+  end
+
   private def less_strict_before?(l : Array(Def), count : Int32, a_def : Def) : Bool
     yields = DeclarationOrder.yields?(a_def)
     i = 0
@@ -5369,6 +5386,21 @@ pub class ArmLevels
   end
 end
 
+# What a typing gave the classes while a statement list settles (SemanticProgram#settling): a copy of a def that asks
+# `@type` on a class below, with the def that made way for it, or an instance of a generic below a class. What a call
+# finds hangs on both, so a pass thrown away takes its own back (MainVisitor#take_back_traces).
+pub class Trace
+  getter owner : ModuleType?
+  getter copy : Def?
+  getter replaced : Def?
+  getter heir : Type?
+  # SemanticProgram#nesting when it was made.
+  getter nesting : Int32
+
+  def initialize(@nesting : Int32, @owner : ModuleType?, @copy : Def?, @replaced : Def?, @heir : Type?)
+  end
+end
+
 # What *path* names in *scope* with the names of *imports*, found with nothing private or walled off in its way.
 pub class PathAnswer
   getter path : Path
@@ -5507,6 +5539,14 @@ pub class SemanticProgram < NonGenericModuleType
   property typed_defs : Int64 = 0_i64
   # How many writes the typed calls keep to make again (MainVisitor#keep_settle_redo); counted as typed_defs is.
   property kept_writes : Int64 = 0_i64
+
+  # How many statement lists are being settled, what their typing gave the classes (Trace), and how many times a pass took
+  # some of that back: a body typed before then may have found it. `nesting` counts the loops and blocks that are open,
+  # whose bodies are typed with what they learned the time before.
+  property settling : Int32 = 0
+  property nesting : Int32 = 0
+  getter traces : Array(Trace) = [] of Trace
+  property strays : Int32 = 0
 
   def tick_type_clock : Int32
     @type_clock += 1
@@ -6802,6 +6842,23 @@ pub class SemanticProgram < NonGenericModuleType
   # (MainVisitor#hides_nearer?).
   def record_farther_copy(definition : Def) : Nil
     @farther_copies.add(definition.node_id)
+    nil
+  end
+
+  # Lays *copy* on *owner*, noted while a statement list settles.
+  def lay_copy(owner : ModuleType, copy : Def) : Nil
+    unless @settling > 0
+      owner.add_def(copy)
+      return nil
+    end
+    held = owner.defs[copy.name]?
+    before = held.nil? ? nil : held.dup
+    owner.add_def(copy)
+    replaced : Def? = nil
+    if before && (now = owner.defs[copy.name]?) && now.size == before.size
+      replaced = before.find { |other| now.none? { |kept| kept.object_id == other.object_id } }
+    end
+    @traces << Trace.new(@nesting, owner, copy, replaced, nil)
     nil
   end
 

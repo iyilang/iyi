@@ -4,6 +4,13 @@
 
 ### Changed
 
+- **A call on one of several classes runs the class's own method after a local
+  is given another type further down, in the self-hosted compiler.** With a
+  method that asks `{{ @type }}` in the class above and a local declared with a
+  type or held by a closure, the same statements typed more than once left the
+  class below a copy of that method, or an instance of a generic below it, which
+  the next typing found: the call ran the other method, or `typeof` named a type
+  0.22.0 does not.
 - **A class method that asks a macro about its class answers for the class,
   whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,

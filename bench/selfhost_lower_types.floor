@@ -74,7 +74,7 @@ src/compiler/foundation/port_warnings.iyi 2
 src/compiler/foundation/seen_ids.iyi 4
 src/compiler/foundation/stage_clock.iyi 5
 src/compiler/foundation/string_pool.iyi 4
-src/compiler/foundation/suggestions.iyi 4
+src/compiler/foundation/suggestions.iyi 2
 src/compiler/foundation/text_scan.iyi 4
 # file shrank: the file declares 2 types and every one is identical; this row was 4 while the file declared more
 src/compiler/foundation/working_dir.iyi 2

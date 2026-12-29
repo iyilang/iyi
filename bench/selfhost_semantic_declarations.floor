@@ -50,7 +50,7 @@ src/compiler/codegen/codegen.iyi 258
 src/compiler/collector_growth.iyi 41
 src/compiler/command/affected_check.iyi 26
 src/compiler/command/analysis.iyi 14
-src/compiler/command/build_inputs.iyi 93
+src/compiler/command/build_inputs.iyi 102
 src/compiler/command/clean.iyi 3
 src/compiler/command/context.iyi 34
 src/compiler/command/coverage_report.iyi 21
@@ -93,14 +93,14 @@ src/compiler/command/tool_commands.iyi 7
 src/compiler/command/unreachable.iyi 39
 src/compiler/command/using_rewrite.iyi 37
 # file shrank: the file holds 80 declarations and every one agrees; this row was 84 while the file held more
-src/compiler/compiler.iyi 138
+src/compiler/compiler.iyi 136
 src/compiler/exception_handlers.iyi 13
 src/compiler/foundation/call_marks.iyi 7
 src/compiler/foundation/compile_stop.iyi 7
 src/compiler/foundation/entry_source.iyi 12
 src/compiler/foundation/enums.iyi 12
-src/compiler/foundation/error_text.iyi 67
-src/compiler/foundation/errors.iyi 28
+src/compiler/foundation/error_text.iyi 68
+src/compiler/foundation/errors.iyi 29
 src/compiler/foundation/location.iyi 92
 src/compiler/foundation/named_key.iyi 5
 src/compiler/foundation/output_files.iyi 15
@@ -110,7 +110,7 @@ src/compiler/foundation/port_warnings.iyi 7
 src/compiler/foundation/seen_ids.iyi 16
 src/compiler/foundation/stage_clock.iyi 20
 src/compiler/foundation/string_pool.iyi 10
-src/compiler/foundation/suggestions.iyi 8
+src/compiler/foundation/suggestions.iyi 5
 src/compiler/foundation/text_scan.iyi 6
 src/compiler/foundation/working_dir.iyi 16
 src/compiler/ir/builder.iyi 134
@@ -268,7 +268,7 @@ src/compiler/macros/methods.iyi 56
 src/compiler/macros/nodes.iyi 22
 src/compiler/macros/numbers.iyi 26
 # file shrank: the file holds 91 declarations and every one agrees; this row was 92 while the file held more
-src/compiler/macros/runner.iyi 91
+src/compiler/macros/runner.iyi 87
 src/compiler/macros/site_scan.iyi 44
 src/compiler/macros/strings.iyi 34
 src/compiler/macros/target_flags.iyi 32
@@ -416,7 +416,7 @@ src/compiler/semantic/default_arguments.iyi 18
 src/compiler/semantic/definition_typing.iyi 39
 src/compiler/semantic/deprecations.iyi 42
 src/compiler/semantic/error_hints.iyi 60
-src/compiler/semantic/error_report.iyi 121
+src/compiler/semantic/error_report.iyi 124
 src/compiler/semantic/error_sites.iyi 56
 src/compiler/semantic/exhaustiveness.iyi 92
 # file shrank: the file holds 40 declarations and every one agrees; this row was 41 while the file held more
@@ -582,7 +582,7 @@ src/std/debug.iyi 8
 src/std/deque.iyi 45
 src/std/derives.iyi 10
 src/std/digest.iyi 212
-src/std/dir.iyi 52
+src/std/dir.iyi 53
 src/std/dns.iyi 152
 src/std/ecdsa.iyi 129
 src/std/eiy.iyi 70
@@ -591,7 +591,7 @@ src/std/enum.iyi 19
 src/std/enumerable.iyi 77
 src/std/env.iyi 42
 src/std/errno.iyi 38
-src/std/file.iyi 170
+src/std/file.iyi 171
 # Linux takes the `{% else %}` arm of the platform block at the top of the file (its syscall
 # layer, with its own architecture arms), which declares more than the Darwin arm. CI's Linux
 # host (x86-64) measures 176 of 176 (run 46435058220, after open_new?, rename_new? and fsync).

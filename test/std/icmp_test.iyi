@@ -1,0 +1,99 @@
+module std/icmp_test
+
+import std/icmp::{Icmp, PingReply}
+import std/slice::{Bytes}
+import std/socket::{SocketError}
+
+# The reply a host makes of *request*: the same bytes under type 0, or 129
+# for ICMPv6.
+def answered(request : Bytes) : Bytes
+  reply = Bytes.new(request.size)
+  request.size.times { |index| reply[index] = request[index] }
+  reply[0] = request[0] == 8_u8 ? 0_u8 : 129_u8
+  reply
+end
+
+# Whether *got* is the system keeping pings from this user, as Linux may.
+def refused?(got : PingReply | SocketError | Cancelled) : Bool
+  got.is_a?(SocketError) && (got.code == 1 || got.code == 13)
+end
+
+test "the checksum of RFC 1071's example" do
+  assert_eq(0x220D_u16, Icmp.checksum(Bytes.of("\x00\x01\xF2\x03\xF4\xF5\xF6\xF7")))
+end
+
+test "a request carries its numbers and its checksum" do
+  request = Icmp.echo_request(0xABCD_u16, 0x0102_u16, Bytes.of("abc"))
+  assert_eq(11, request.size)
+  assert_eq(8_u8, request[0])
+  assert_eq(0xAB_u8, request[4])
+  assert_eq(0xCD_u8, request[5])
+  assert_eq(1_u8, request[6])
+  assert_eq(2_u8, request[7])
+  assert_eq(0_u16, Icmp.checksum(request))
+end
+
+test "an ICMPv6 request leaves its checksum to the system" do
+  request = Icmp.echo_request(1_u16, 1_u16, Bytes.of("abc"), true)
+  assert_eq(128_u8, request[0])
+  assert_eq(0_u8, request[2])
+  assert_eq(0_u8, request[3])
+  assert_eq(3, Icmp.echo_reply?(answered(request), request))
+end
+
+test "only a whole echo is the reply" do
+  request = Icmp.echo_request(7_u16, 1_u16, Bytes.of("abc"))
+  reply = answered(request)
+  assert_eq(3, Icmp.echo_reply?(reply, request))
+  assert_eq(nil, Icmp.echo_reply?(request, request))
+  assert_eq(nil, Icmp.echo_reply?(reply[0, reply.size - 1], request))
+  reply[10] = reply[10] ^ 1_u8
+  assert_eq(nil, Icmp.echo_reply?(reply, request))
+end
+
+test "a reply of another identifier is taken only where the system chose it" do
+  request = Icmp.echo_request(7_u16, 1_u16, Bytes.of("abc"))
+  reply = answered(request)
+  reply[5] = 8_u8
+  assert_eq(nil, Icmp.echo_reply?(reply, request))
+  assert_eq(3, Icmp.echo_reply?(reply, request, false))
+end
+
+test "loopback answers with all the bytes sent" do
+  got = Icmp.ping("127.0.0.1", timeout_ms: 5000, size: 100)
+  unless refused?(got)
+    raise got.message if got.is_a?(SocketError)
+    reply = got.as(PingReply)
+    assert_eq("127.0.0.1", reply.host)
+    assert_eq(100, reply.size)
+  end
+end
+
+test "a refusal says what it takes" do
+  got = Icmp.ping("127.0.0.1", timeout_ms: 5000)
+  assert_eq(true, got.message.includes?("not permitted")) if got.is_a?(SocketError) && refused?(got)
+end
+
+test "pings of one group each get their own reply" do
+  own = 0
+  group do |g|
+    20.times do |size|
+      g.spawn(unit: :same) do
+        got = Icmp.ping("127.0.0.1", timeout_ms: 5000, size: size)
+        own = own + 1 if refused?(got) || (got.is_a?(PingReply) && got.size == size)
+        nil
+      end
+    end
+  end
+  assert_eq(20, own)
+end
+
+test "a host that is no address is unresolved" do
+  got = Icmp.ping("999.1.1.1")
+  assert_eq(true, got.is_a?(SocketError) && got.unresolved?)
+end
+
+test "a negative timeout and a size past 65,500 panic" do
+  assert_panics("negative timeout") { Icmp.ping("127.0.0.1", timeout_ms: -1) }
+  assert_panics("is not a ping's size") { Icmp.ping("127.0.0.1", size: 65501) }
+end

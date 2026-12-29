@@ -13,7 +13,7 @@
   ICMP socket, and on Linux a raw one where that is refused; on Windows
   iphlpapi's `IcmpSendEcho2`, which needs no administrator and adds
   `iphlpapi.dll` to the DLLs a program may import. Held by
-  `bench/std_icmp_exercise.sh`.
+  `bench/std_icmp_exercise.sh` and `test/std/icmp_test.iyi`.
 
 ### Changed
 

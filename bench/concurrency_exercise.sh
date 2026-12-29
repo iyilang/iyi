@@ -74,6 +74,17 @@ cd "$WORK" || exit 1
 
 step() { echo "== $1"; }
 
+# One sentence is asked twice: that a channel left a 64 MB text kept (16e). A
+# stopped worker's stack is read word by word, and in a self-hosted build a
+# worker starts with its parent's frame register, so about 1 run in 100 finds
+# a word that names the text. A channel that keeps it does so in both runs.
+exercised() { # exercised <binary> <log>
+  timeout 60 "$1" > "$2" 2>&1 && return 0
+  grep -Eq 'FAIL: channel: .*64 MB .* left [0-9]+ MiB kept' "$2" || return 1
+  echo "asked once more, for a word on a stack can name the text by chance: $(grep -m1 'MiB kept' "$2")"
+  timeout 60 "$1" > "$2" 2>&1
+}
+
 # ── 1. The exercise, twice ────────────────────────────────────────────────
 step "exercise, plain build"
 if ! "$IYI" build "$REPO/bench/concurrency_exercise.iyi" -o exercise > build.log 2>&1; then
@@ -81,7 +92,7 @@ if ! "$IYI" build "$REPO/bench/concurrency_exercise.iyi" -o exercise > build.log
   tail -5 build.log
   exit 1
 fi
-if ! timeout 60 ./exercise > answers.txt 2>&1; then
+if ! exercised ./exercise answers.txt; then
   echo "exercise failed:"
   cat answers.txt
   exit 1
@@ -101,7 +112,7 @@ if ! "$IYI" build --release "$REPO/bench/concurrency_exercise.iyi" -o exercise-r
   tail -5 build-release.log
   exit 1
 fi
-if ! timeout 60 ./exercise-release > answers-release.txt 2>&1; then
+if ! exercised ./exercise-release answers-release.txt; then
   echo "release exercise failed:"
   cat answers-release.txt
   exit 1

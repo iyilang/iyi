@@ -1498,7 +1498,7 @@ of that module's export metadata. Consumers never re-run it.**
 # module app/user : the derive expands HERE, once
 pub struct User
   getter name : String
-  derive JSON
+  derive serializable
 end
 
 # module app/api
@@ -1506,7 +1506,7 @@ import app/user
 user.to_json      # reads export metadata; no macro expansion happens here
 ```
 
-Coherence holds automatically: `derive JSON` generates `impl ToJSON for User`,
+Coherence holds automatically: `derive serializable` generates `impl ToJSON for User`,
 which lives in `User`'s own module: legal under R-3. And you cannot derive a
 trait for a type you do not own, which is the orphan rule again, consistently.
 
@@ -1522,7 +1522,7 @@ It matters for the realistic case:
 ```
 pub struct Order
   getter customer : Customer     # imported from another module
-  derive JSON
+  derive serializable
 end
 ```
 
@@ -1531,7 +1531,7 @@ exists only once it has run, and a derive reads the declarations above it. This
 example was first written the other way round, which is what building it
 corrected: see the ordering paragraph below.
 
-Expanding `derive JSON` here needs to know only whether `Customer` implements
+Expanding `derive serializable` here needs to know only whether `Customer` implements
 `ToJSON`. A fact in `Customer`'s export metadata. It never needs
 `Customer`'s method bodies. Bounded, cacheable, correct.
 
@@ -10486,14 +10486,14 @@ or, for a field, a class variable or a captured variable, when it runs
 code that is not seen to only read. Nothing else has a copy, in a
 default build or in a release one.
 
-**The shipped compiler does otherwise.** The one written in Crystal
+**0.22.0's compiler does otherwise.** The one written in Crystal
 passes the changed struct in the calls decided at run time, in `yield` and in
 `Proc#call` (its direct calls are right), and writes a thread-local's struct on the
 thread the task left. The difference is meant, and
 `bench/fixtures/compile_argument_order` holds both answers.
 
 A `--crystal` program keeps Crystal's answers, the changed struct in those
-three among them: the shipped compiler builds it.
+three among them: 0.22.0, the last release with `--crystal`, builds it.
 
 ---
 
@@ -12358,7 +12358,7 @@ IV.1g that no amount of reasoning about blocks would have produced.
 
 **The two exceptions, both of which cost something:**
 
-1. **Macro bodies.** `derive JSON` runs in the module declaring the type
+1. **Macro bodies.** `derive serializable` runs in the module declaring the type
    (II.4), so that module needs `std/json`'s macro body in order to run it.
    Macros are compile-time code; shipping them is loading a plugin, not reading
    an implementation.

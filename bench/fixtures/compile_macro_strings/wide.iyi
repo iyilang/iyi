@@ -1,0 +1,2 @@
+# A macro's number past Int32 is an Int64, as in 0.22.0: this tree's hosted compiler writes it with `_i32` and refuses it.
+puts {{ "5000000000".to_i }}, typeof({{ "-5000000000".to_i }}), typeof({{ "50".to_i }})

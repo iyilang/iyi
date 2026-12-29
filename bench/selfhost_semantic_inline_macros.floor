@@ -437,7 +437,6 @@ src/compiler/semantic/local_table.iyi 56
 src/compiler/semantic/macro_bindings.iyi 33
 # 1452 -> 1437: what a block typed twice kept is taken back (c44c84f59b): the file went from 1460 to 1445 declarations, and 8 differ as before
 src/compiler/semantic/main_visitor.iyi 1637
-src/compiler/semantic/main_visitor.iyi@windows 1563
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 123
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -464,7 +463,6 @@ src/compiler/semantic/spawn_placement.iyi 272
 src/compiler/semantic/std_hints.iyi 24
 src/compiler/semantic/thread_locals.iyi 10
 src/compiler/semantic/top_level.iyi 1640
-src/compiler/semantic/top_level.iyi@windows 1621
 # file shrank: the file holds 19 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/type_node_host.iyi 20
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more

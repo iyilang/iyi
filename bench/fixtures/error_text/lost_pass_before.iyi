@@ -1,0 +1,27 @@
+# The locals of `go` are typed twice, and `through` met the refusal of `wrong` in the pass thrown away: it is told once.
+def wrong(n : Int32) : Int32
+  "seven"
+end
+
+def through(n : Int32)
+  wrong(n)
+end
+
+def go(n : Int32) : Int32
+  x : Int32 | Nil = nil
+  y = x
+  through(n)
+  x = 1
+  y = x
+  down(n)
+  1
+end
+
+def down(n : Int32)
+  through(n)
+  return "s" if n == 0
+  down(n - 1)
+  1
+end
+
+puts go(1)

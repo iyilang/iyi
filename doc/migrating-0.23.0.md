@@ -15,8 +15,9 @@ of a library, nearly always for [mixed integers](#two-integer-types-in-one-opera
 
 1. Install over the old version; the installers are the same two lines. Your
    projects and `~/.cache/iyi` can stay.
-2. Run `iyi check`, change what it names, then `iyi test`. When it names a line
-   in a library, `iyi get` that library's newest version.
+2. Run `iyi check` on your program's main file (`iyi check app.iyi`), change
+   what it names, then `iyi test`. When it names a line in a library, `iyi get`
+   that library's newest version.
 3. Stuck on something? `IYI_VERSION=0.22.0` in front of `sh` installs the old
    release again; with `IYI_PREFIX="$HOME/iyi-0.22"` too it stands beside the new
    one. What you change for 0.23.0 builds with 0.22.0 as well. Then please
@@ -92,7 +93,8 @@ wrong number, without a message. Without `--release` all runs were right, and
 
 ## What 0.22.0 builds and 0.23.0 refuses
 
-Each refusal names the line, and most say what to write.
+Most refusals name the line and say what to write. One about `ldflags:` or
+`asm` quotes the text instead of naming a line.
 
 ### A closure that reads a variable the loop assigns again
 
@@ -208,7 +210,7 @@ puts bytes(4, 3_i64)
 
 ### Comparing two number types without their module
 
-0.22.0 answered `false`.
+0.22.0 answered `false` to `==`, and `true` to `!=`.
 
 <!-- old: false | new: refused: `==` of UInt32 and Int64 is in `std/int` -->
 ```iyi
@@ -333,7 +335,6 @@ puts LibM.cbrt(27.0)
 |---|---|
 | `asm` with AVX-512, SVE, x87 or kernel instructions, or in Intel's dialect | the instruction by its bytes: `.byte` on x86-64, `.inst` on arm64 |
 | `mutex.@value`, or setting a field such as `@size` in a subclass of `Array` | the type's methods, or `@[Unsafe("why")]` above the module |
-| a `defer` that writes one variable in a loop and again after it, with another type | let a def answer the value: `defer v = after(k)` |
 | a block that two `yield`s call with different `with` scopes | give the scope as the block's parameter: `yield a` |
 | `JSON.from_json(text, Rec)`, where the alias `Rec` names itself | `JSON.from_json("[" + text + "]", Array(Rec))[0]` |
 | `-> { self.name }` as a constant's value in a class | `-> { Names.name }` |
@@ -350,7 +351,7 @@ puts LibM.cbrt(27.0)
 | `iyi daemon` | nothing to do: `iyi build` never needed it, and an update removes `iyi-daemon` |
 | `--emit llvm-ir`, `llvm-bc` and `asm`, `--ll` | `--emit obj`, and `objdump -d` shows its code |
 | `-Dgc_boehm`, `-Dgc_none`, `-Dheap_partitions` | leave the flag out: every program has iyi's collector |
-| `--mcmodel` other than `small` | leave it out |
+| `--mcmodel`, also `--mcmodel small` | leave it out |
 | targets `x86_64-windows-gnu`, `x86_64-darwin`, `aarch64-linux-android` | `x86_64-windows-msvc`, which needs no Visual Studio now; 0.22.0 for the other two |
 
 0.22.0 does all of these and stays downloadable.

@@ -1433,9 +1433,10 @@ cast_impossible_mutation_check() {
   build_tool "$TOOL_SRC" "$WORK/cast_impossible_tool" || return 2
   cast_impossible_rows_refused "$@"
 }
-for fixture in pipeline_cast_impossible_broken pipeline_cast_unread_block_broken; do
+for fixture in pipeline_cast_impossible_broken pipeline_cast_impossible_union_broken pipeline_cast_unread_block_broken; do
   case "$fixture" in
     pipeline_cast_impossible_broken) text="can't cast Int32 to Float64" ;;
+    pipeline_cast_impossible_union_broken) text="can't cast (Int32 | String) to Float64" ;;
     *) text="can't cast Int32 to String" ;;
   esac
   if gate_run "$IYI" build -o "$WORK_NATIVE/$fixture.hosted$EXE" "$REPO_NATIVE/bench/fixtures/$fixture.iyi" > "$WORK/$fixture.hosted" 2>&1 ||
@@ -1452,7 +1453,7 @@ done
 prove_mutation "a cast of a number to another number type is refused where it is typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    refuse_impossible_cast(node)' \
   '    nil' -- \
-  cast_impossible_mutation_check "pipeline_cast_impossible_broken:can't cast Int32 to Float64" || status=1
+  cast_impossible_mutation_check "pipeline_cast_impossible_union_broken:can't cast (Int32 | String) to Float64" || status=1
 prove_mutation "a cast in a block no yield runs is accepted" "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    message = impossible_cast_message(node, @typeof_nest > 0)
     message = nil if message && loop_assigned_object?(node)' \

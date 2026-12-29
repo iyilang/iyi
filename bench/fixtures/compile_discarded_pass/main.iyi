@@ -1,0 +1,147 @@
+# A list whose declared or closed-over local widens is typed again. What the thrown-away pass gave the classes, the next one
+# does not find: a copy of a def that asks `@type` on a class below (the plain and callee's forms), and an instance of a
+# generic below a class. What was made in a block inside the list stays (the last form).
+
+class BaA
+  def ov(q : Int32) : String
+    {{ @type.name.stringify }}
+  end
+
+  def ov(q : String | Nil) : String
+    "b"
+  end
+end
+
+class HeA < BaA
+  def ov(q : String | Nil) : String
+    "h"
+  end
+end
+
+def declared(k : Int32) : Nil
+  r = k > 0 ? HeA.new : BaA.new
+  x : Int32 | String | Nil = 1
+  y = x
+  x = "s" if k > 5
+  puts r.ov(y)
+end
+
+declared(1)
+
+class BaE
+  def ov(q : Int32) : String
+    {{ @type.name.stringify }}
+  end
+
+  def ov(q : String | Nil) : String
+    "b"
+  end
+end
+
+class HeE < BaE
+  def ov(q : String | Nil) : String
+    "h"
+  end
+end
+
+def say(r) : Nil
+  w = 2
+  puts r.ov(w)
+end
+
+def callee(k : Int32) : Nil
+  r = k > 0 ? HeE.new : BaE.new
+  x : Int32 | String | Nil = 1
+  y = x
+  x = "s" if k > 5
+  say(r)
+  puts r.ov(y)
+end
+
+callee(1)
+
+abstract class Shape
+  abstract def v
+end
+
+class Kid(T) < Shape
+  def initialize(@v : T)
+  end
+
+  def v
+    [@v]
+  end
+end
+
+class Plain < Shape
+  def v
+    1.5
+  end
+end
+
+class Box(T)
+  def initialize(@t : T)
+  end
+end
+
+def told(b : Box(Float64)) : String
+  "a number"
+end
+
+def told(b) : String
+  "anything"
+end
+
+def keep(x) : Int32
+  Kid.new(x).v.size
+end
+
+def show(b : Shape) : Nil
+  r = b.v
+  puts told(Box.new(r)), typeof(r)
+end
+
+def heirs : Nil
+  x : Int32? = nil
+  y = x
+  x = 1
+  keep(y)
+end
+
+heirs
+show(Plain.new.as(Shape))
+
+class BaF
+  def ov(q : Int32) : String
+    {{ @type.name.stringify }}
+  end
+
+  def ov(q : String | Nil) : String
+    "b"
+  end
+end
+
+class HeF < BaF
+  def ov(q : String | Nil) : String
+    "h"
+  end
+end
+
+def once(&) : Nil
+  yield 1
+end
+
+def blocks(k : Int32) : Nil
+  once do |bb|
+    r : BaF = BaF.new
+    r = HeF.new if k > 0
+    v = 1
+    once do |z|
+      [r].each { |o| puts o.ov(v) }
+      v = nil
+    end
+    [r].each { |o| puts o.ov(v) }
+  end
+end
+
+blocks(1)

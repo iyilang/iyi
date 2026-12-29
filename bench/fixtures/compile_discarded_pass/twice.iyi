@@ -1,0 +1,37 @@
+# A closed-over local that widens again behind a read of a later pass.
+class BaG(E)
+  def ov(q : Int32) : String
+    "a" + q.to_s + {{ @type.name.stringify }}
+  end
+
+  def ov(q : String | Nil) : String
+    "b" + (q || "nil")
+  end
+end
+
+class HeG < BaG(Int32)
+  def ov(q : String | Nil) : String
+    "h" + (q || "nil")
+  end
+end
+
+def twice(k : Int32) : Nil
+  pp = -> do
+    r : BaG(Int32) = BaG(Int32).new
+    r = HeG.new if k > 0
+    v = 1
+    p_ = -> { v.to_s }
+    puts r.ov(v)
+    puts r.ov(v)
+    v = "t"
+    puts p_.call
+    puts r.ov(v)
+    puts r.ov(v)
+    nil
+  end
+  pp.call
+  nil
+end
+
+twice(0)
+twice(1)

@@ -1,0 +1,33 @@
+# The closure analysis of the typed body finds the reads that are wider: what was made from the first statement that
+# writes what a closure holds is taken back.
+
+class BaB
+  def ov(q : Int32) : String
+    {{ @type.name.stringify }}
+  end
+
+  def ov(q : String | Nil) : String
+    "b"
+  end
+end
+
+class HeB < BaB
+  def ov(q : String | Nil) : String
+    "h"
+  end
+end
+
+def closed(k : Int32) : Nil
+  v = 1
+  v = "s" if k > 5
+  r = k > 0 ? HeB.new : BaB.new
+  pr = -> do
+    puts r.ov(v)
+    v = 1
+    puts r.ov(v)
+    nil
+  end
+  pr.call
+end
+
+closed(1)

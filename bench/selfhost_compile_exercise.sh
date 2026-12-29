@@ -849,6 +849,12 @@ pointer_of_union_port() {
   prelude_port pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi
 }
 # A body that closes over a variable it assigns again is typed again by itself, and the program is typed from source once.
+# What a thrown-away pass gave the classes the next one does not find.
+DISCARDED_DIR="$REPO/bench/fixtures/compile_discarded_pass"
+discarded_pass_port() {
+  prelude_port discarded_main "$DISCARDED_DIR" main.iyi && prelude_port discarded_closed "$DISCARDED_DIR" closed.iyi \
+    && prelude_port discarded_twice "$DISCARDED_DIR" twice.iyi
+}
 closed_over_port() {
   prelude_port closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi && typed_once_port compile_closed_over
 }
@@ -2864,6 +2870,14 @@ else
   echo "  FAIL: compile_typed_again: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
+if prelude_shipped discarded_main "$DISCARDED_DIR" main.iyi && prelude_shipped discarded_closed "$DISCARDED_DIR" closed.iyi \
+   && prelude_shipped discarded_twice "$DISCARDED_DIR" twice.iyi && discarded_pass_port; then
+  echo "  compile_discarded_pass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_discarded_main.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_discarded_pass diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_closed_over.txt")" = "$(printf '42\n1 five\na\n7\n3!!\n"2" "1"\n30\nnil\n9\n10\n9')" ] \
    && closed_over_port; then
@@ -7505,6 +7519,36 @@ mutate_compiler_source "a body that closes over a variable it assigns again has 
   '        if pass.in_place && !widened && !closured_widened && @refusals.size == pass.refusal_mark && closured_in_place?(node)' \
   '        if false && closured_in_place?(node)' \
   -- check_port_fn closed_over_port
+mutate_compiler_source "a thrown-away pass leaves the copies it gave the classes" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'take_back_traces(from, pass) if from >= 0 && from < @program.traces.size' \
+  'from' \
+  -- check_port_fn discarded_pass_port
+mutate_compiler_source "a thrown-away pass leaves the instances it made below a class" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'type_node_system(@program).instances.take_back(trace.heir.as(Type).as(GenericClassInstanceType))' \
+  'nil' \
+  -- check_port_fn discarded_pass_port
+mutate_compiler_source "an instance that was typed with what is taken back is kept" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if entry.traces > from' \
+  'if false' \
+  -- check_port_fn discarded_pass_port
+mutate_compiler_source "what a block inside the list was given is taken back too" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'if trace.nesting > pass.nesting' \
+  'if false' \
+  -- check_port_fn discarded_pass_port
+mutate_compiler_source "the writes the closure analysis found do not say where the strays start" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'from = in_place_found ? in_place_stray_mark(node, pass, settle_from) : stray_mark(pass, !widened.nil?, closured_widened)' \
+  'from = stray_mark(pass, !widened.nil?, closured_widened)' \
+  -- check_port_fn discarded_pass_port
+mutate_compiler_source "a closed-over local that widened again leaves what stands behind it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'behind = ClosuredHints.active.traces_before_widening(pass.closured_mark)' \
+  'behind = -1' \
+  -- check_port_fn discarded_pass_port
 mutate_compiler_source "a captured block typed before the hints is taken as it was" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return false unless made.epoch == ClosuredHints.active.epoch' \

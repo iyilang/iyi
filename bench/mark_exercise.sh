@@ -210,6 +210,12 @@ prove_fails "the neighbour blackened" wrongslot "should be black" \
 prove_fails "no pointer follow" nofollow "should be black" \
   '{ if ($0 ~ /shade_word\(w, IyiHeap\.read64\(cursor\)\)/) { sub(/shade_word\(w, IyiHeap\.read64\(cursor\)\)/, "shade_word(w, 0_u64)") } print }'
 
+# Leave the ring unscanned: the objects the drain holds back to have them in
+# the cache stay gray when the stack runs out, and what only they reach is
+# never shaded.
+prove_fails "the ring left unscanned" noring "should be black" \
+  '{ sub(/elsif held > 0_u64$/, "elsif held > 99_u64"); print }'
+
 # Precision off: every lookup misses, so the marker word-scans typed objects
 # and follows the addresses their integer fields hold — the retention the
 # typed-fields check exists to refuse.

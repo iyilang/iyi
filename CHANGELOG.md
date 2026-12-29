@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **A mark that runs alone asks for an object's memory before it scans it.**
+  It takes eight objects off its stack ahead of the one it scans. A
+  binary-trees run on one core pauses 7% less and is done 5% sooner.
 - **A warm run taken off an arena is found without walking the rest of it.**
   The pages of a class's idle run were each tested before all but sixteen of
   them were left where they were: binary trees' runs were 850 pages. On one

@@ -110,6 +110,12 @@ pub class Lexer
   property quiet_refusal : Bool = false
   # The lines whose line break a literal in macro text holds, collected as next_macro_token passes them, when asked for.
   property macro_literal_breaks : Set(Int32)? = nil
+  # Set while the parser reads a literal that has shown no interpolation: in an expansion's text an escape then takes
+  # what follows it into its token (gathered_text).
+  property gathers_text : Bool = false
+  # The bytes from `@plain_from` to the quote at `@plain_until` were read ahead and hold no `#{`.
+  @plain_from : Int32 = 0
+  @plain_until : Int32 = -1
   # Whether the source is a macro's expansion: every location read from it says so.
   getter macro_expansion : Bool = false
   # Whether this lexer reads a macro's expansion, whatever the place it is at now (a pragma moves the place out of the
@@ -2904,11 +2910,11 @@ pub class Lexer
           when 'x'
             b = consume_string_hex_escape
             next_char(TokenKind::STRING)
-            @token.value = escape_byte_string(b)
+            @token.value = gathered_text(escape_byte_string(b), delimiter_state)
           when 'u'
             u = consume_string_unicode_escape
             next_char(TokenKind::STRING)
-            @token.value = u
+            @token.value = gathered_text(u, delimiter_state)
           when '0'..'7'
             b = consume_octal_escape(current_char)
             next_char(TokenKind::STRING)
@@ -3024,6 +3030,63 @@ pub class Lexer
   private def string_token_escape_value(val : String)
     next_char(TokenKind::STRING)
     @token.value = val
+  end
+
+  # *first*, what an escape spells, and the escapes and plain ASCII behind it, as one token's text, where the lexer reads
+  # a macro's expansion and the literal holds no interpolation: the same string, in the same tree. A font `read_file`
+  # writes is hundreds of thousands of escapes, and a token and a piece each were a part in fifteen of its check.
+  private def gathered_text(first : String, state : DelimiterState) : String
+    return first unless @gathers_text && @reads_expansion && state.kind == DelimiterKind::STRING && state.closer == '"' && literal_closes_plainly?
+    builder = String::Builder.new
+    builder << first
+    while true
+      char = current_char
+      if char == '\\'
+        kind = peek_next_char
+        if kind == 'x'
+          next_char
+          builder.write_byte(consume_string_hex_escape)
+        elsif kind == 'u'
+          next_char
+          if peek_next_char == '{'
+            builder << consume_string_unicode_escape
+          else
+            builder << consume_plain_unicode_escape.unsafe_chr
+          end
+        else
+          break
+        end
+      elsif char >= ' ' && char < '\u007F' && char != '"' && char != '#'
+        builder << char
+      else
+        break
+      end
+      next_char
+    end
+    builder.to_s
+  end
+
+  # Whether the literal the lexer is in reaches its closing quote without a `#{`.
+  private def literal_closes_plainly? : Bool
+    return true if @pos >= @plain_from && @pos <= @plain_until
+    bytes = @source.to_unsafe
+    size = @source.bytesize
+    index = @pos
+    while index < size
+      byte = bytes[index]
+      if byte == 92_u8
+        index = index + 2
+        next
+      end
+      if byte == 34_u8
+        @plain_from = @pos
+        @plain_until = index
+        return true
+      end
+      return false if byte == 35_u8 && index + 1 < size && bytes[index + 1] == 123_u8
+      index = index + 1
+    end
+    false
   end
 
   def next_string_token_noescape(delimiter_state : DelimiterState)

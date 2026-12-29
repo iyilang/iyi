@@ -1,7 +1,7 @@
 @[Unsafe("Win32 file errors use a bounded UTF-16 buffer passed to FormatMessageW")]
 module compiler/macros/interpreter
 
-import compiler/syntax/ast::{ASTNode, AlignOf, Metaclass, ProcNotation, SizeOf, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
+import compiler/syntax/ast::{ASTNode, AlignOf, Metaclass, ProcNotation, SizeOf, Union, And, AnnotationDef, Arg, ArrayLiteral, Assign, Block, BoolLiteral, Call, CharLiteral, ClassDef, ClassVar, Def, DoubleSplat, Expressions, FunDef, Generic, Global, HashLiteral, If, ImplDef, ImplicitObj, InstanceVar, IsA, LibDef, Macro, MacroExpression, MacroFor, MacroIf, MacroLiteral, MacroVar, MacroVerbatim, MagicConstant, ModuleDef, MultiAssign, NamedArgument, NamedTupleLiteral, Next, NilLiteral, Nop, Not, NumberLiteral, OpAssign, Or, Path, RangeLiteral, RegexLiteral, Return, Self, Splat, StringInterpolation, StringLiteral, string_literal_text, SymbolLiteral, TraitDef, TupleLiteral, Underscore, Unless, Until, Var, While, Yield, StringBuilder}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/transformer::{SourceTransformer}
 import compiler/syntax/token::{NumberKind}
@@ -2411,7 +2411,7 @@ pub class MacroInterpreter
           # nothing
         elsif val.is_a?(StringLiteral)
           @str.mark_node(place)
-          @str << val.as(StringLiteral).value.inspect
+          @str << string_literal_text(val.as(StringLiteral).value)
         elsif val.is_a?(SymbolLiteral)
           @str.mark_node(place)
           @str << MacroMethods.symbol_text(val.as(SymbolLiteral).value)

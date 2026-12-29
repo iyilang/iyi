@@ -906,6 +906,73 @@ pub class CharLiteral < ASTNode
   end
 end
 
+# *value* as a string literal spells it, byte for byte what `String#inspect` writes, with no string made for an escape
+# and no call for a plain byte: a font a macro reads (`read_file`) is written here as half a million characters of
+# escapes, and `inspect` allocated twice for each.
+pub def string_literal_text(value : String) : String
+  size = value.bytesize
+  io = String::Builder.new(size + 2)
+  io << '"'
+  index = 0
+  while index < size
+    byte = value.byte_at(index)
+    if byte >= 0x20_u8 && byte < 0x7F_u8 && byte != 34_u8 && byte != 92_u8 && !(byte == 35_u8 && index + 1 < size && value.byte_at(index + 1) == 123_u8)
+      io.write_byte(byte)
+      index = index + 1
+      next
+    end
+    point = byte.to_i32
+    width = 1
+    if byte >= 0x80_u8
+      # String#point_at: -1 for bytes that are no UTF-8.
+      width = point < 0xC2 || point > 0xF4 ? 1 : point < 0xE0 ? 2 : point < 0xF0 ? 3 : 4
+      point = width > 1 ? point & (0x7F >> width) : -1
+      k = 1
+      while k < width && point >= 0
+        following = index + k < size ? value.byte_at(index + k).to_i32 : 0
+        point = (following & 0xC0) == 0x80 ? (point << 6) | (following & 0x3F) : -1
+        k = k + 1
+      end
+      point = -1 if width > 1 && (point < (1 << (5 * width - 4)) || point > 0x10FFFF || (point >= 0xD800 && point < 0xE000))
+      width = 1 if point < 0
+      if point >= 0 && point.unsafe_chr.printable?
+        width.times { |i| io.write_byte(value.byte_at(index + i)) }
+        index = index + width
+        next
+      end
+    end
+    if point < 0
+      io << "\\x"
+      hex_digits(io, byte.to_i32, 2)
+    elsif point == 34 || point == 92 || point == 35
+      io << '\\' << point.unsafe_chr
+    elsif point >= 7 && point <= 13
+      io << '\\' << "abtnvfr"[point - 7]
+    elsif point == 27
+      io << "\\e"
+    elsif point > 0xFFFF
+      io << "\\u{"
+      hex_digits(io, point, point > 0xFFFFF ? 6 : 5)
+      io << '}'
+    else
+      io << "\\u"
+      hex_digits(io, point, 4)
+    end
+    index = index + width
+  end
+  io << '"'
+  io.to_s
+end
+
+private def hex_digits(io : String::Builder, value : Int32, count : Int32) : Nil
+  digits = "0123456789ABCDEF"
+  shift = (count - 1) * 4
+  while shift >= 0
+    io.write_byte(digits.byte_at((value >> shift) & 15))
+    shift = shift - 4
+  end
+end
+
 pub class StringLiteral < ASTNode
   property value : String
 
@@ -935,7 +1002,7 @@ pub class StringLiteral < ASTNode
   end
 
   def to_s_text(sb : StringBuilder) : Nil
-    sb << @value.inspect
+    sb << string_literal_text(@value)
   end
 end
 
@@ -986,7 +1053,7 @@ pub class StringInterpolation < ASTNode
           text = text + next_piece.value
           i += 1
         end
-        quoted = text.inspect
+        quoted = string_literal_text(text)
         sb << quoted[1, quoted.bytesize - 2]
       else
         sb << '#' << '{'

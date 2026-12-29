@@ -8656,6 +8656,7 @@ pub class MainVisitor < TypeNodeHost
     @late_narrowings = @late_narrowings.reject { |site| walk.met?(site.node) }
     @pending_casts.values.each { |node| @pending_casts.delete(node.object_id) if walk.met?(node) }
     @refusals.clear
+    @speculation.met = nil
     @deferred_refusal = nil
     @dead_refusal_nodes.clear
     @dead_refusal_messages.clear
@@ -8698,6 +8699,7 @@ pub class MainVisitor < TypeNodeHost
     if node.is_a?(Block)
       node.as(Block).fun_literal = nil
       @speculation.captured.delete(node)
+      @parted_blocks.delete(node)
     elsif node.is_a?(PointerOf)
       ClosuredHints.forget_pointer(node)
     end
@@ -20546,6 +20548,10 @@ class LateNodes < Visitor
       end
     elsif node.is_a?(Block)
       node.as(Block).args.each { |arg| @visitor.forget_typing(arg) }
+      # The proc a def keeps of a block another one yields to has a body of its own (MainVisitor#part_block).
+      if @visitor.parted_blocks.has_key?(node) && (literal = node.as(Block).fun_literal).is_a?(ProcLiteral)
+        literal.def.body.accept(self)
+      end
     end
     @visitor.forget_typing(node)
     true

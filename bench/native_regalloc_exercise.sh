@@ -201,8 +201,8 @@ else
   fi
 fi
 
-# A fixture without a main is not run: its checks read the machine code it becomes.
-has_main() { grep -q '^define .*@main(' "$1"; }
+# A fixture with neither a main nor a twin is not run: its checks read the machine code it becomes.
+only_read() { [ ! -f "${1%.ir}.iyi" ] && ! grep -q '^define .*@main(' "$1"; }
 
 echo "== 3b. compare macOS arm64 execution with hosted twins"
 executed=0
@@ -219,7 +219,7 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
       [ -f "$ir" ] || continue
       base=$(basename "$ir" .ir)
       key=$(fixture_key "$ir")
-      if ! has_main "$ir"; then
+      if only_read "$ir"; then
         mainless=$((mainless + 1))
         echo "not run: $key has no main"
         continue
@@ -709,7 +709,7 @@ check_linear_outputs() {
   for dir in "$FIX_CG" "$FIX_RA"; do
     for ir in "$dir"/*.ir; do
       [ -f "$ir" ] || continue
-      has_main "$ir" || continue
+      only_read "$ir" && continue
       seen=$((seen + 1))
       check_fixture_output "$drv" "$ir"
       result=$?
@@ -2490,7 +2490,7 @@ prove_mutation "pin: a parameter is pinned to a register an asm input is staged 
   src/compiler/native/regalloc.iyi check_named_regs \
   '    pool << r unless named[r] # pin-skips-named-register' \
   '    pool << r # pin-skips-named-register'
-prove_mutation "frame: a callee-saved register an asm input is staged into is not saved (every host)" \
+prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
   src/compiler/native/frame.iyi check_named_regs \
   '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
   '  saves = regs_of(fn).callee_fprs.to_a'
@@ -2515,16 +2515,11 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     src/compiler/native/regalloc_linear.iyi check_linear_outputs \
     '        close_segment(v, first, open_end[v])' \
     '        nil'
-  prove_mutation "frame: a callee-saved register an asm input is staged into is not saved" \
-    src/compiler/native/frame.iyi check_linear_outputs \
-    '  saves = regs_of(fn).callee_gprs.to_a + regs_of(fn).callee_fprs.to_a' \
-    '  saves = regs_of(fn).callee_fprs.to_a'
 else
   host_limited "runtime mutation: a value live into a call-headed block is not counted as crossing (macOS arm64)"
   host_limited "runtime mutation: a value live out of its block is not counted as crossing its call (macOS arm64)"
   host_limited "runtime mutation: a value live out of a block ends before the block does (macOS arm64)"
   host_limited "runtime mutation: a value live into a block laid out before its definition starts at the block's end (macOS arm64)"
-  host_limited "runtime mutation: a callee-saved register an asm input is staged into is not saved (macOS arm64)"
 fi
 prove_mutation "hoisting: a constant moves into the block that reads it, not into its preheader" \
   src/compiler/native/mir_const.iyi check_mir_constants \

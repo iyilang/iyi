@@ -382,7 +382,8 @@ def values_said(text):
 
 
 def gone(value):
-    return bool(re.search("optimized out|not available|unavailable", value))
+    """Whether a debugger says that it has no value. Where a function on arm64 has no frame, gdb names the frame's base."""
+    return bool(re.search("optimized out|not available|unavailable|Could not find the frame base", value))
 
 
 def misread(seen, right):

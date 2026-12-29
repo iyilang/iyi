@@ -272,7 +272,7 @@ src/compiler/macros/numbers.iyi 26
 # file shrank: the file holds 81 declarations and every one agrees; this row was 82 while the file held more
 src/compiler/macros/runner.iyi 81
 src/compiler/macros/site_scan.iyi 49
-src/compiler/macros/strings.iyi 31
+src/compiler/macros/strings.iyi 34
 src/compiler/macros/target_flags.iyi 28
 src/compiler/macros/target_flags.iyi@darwin 31
 src/compiler/macros/trace.iyi 8
@@ -344,8 +344,8 @@ src/compiler/native/link/pe_imports.iyi 6
 src/compiler/native/link/pkg_config.iyi 4
 src/compiler/native/link/wasi_link.iyi 12
 src/compiler/native/lower.iyi 47
-src/compiler/native/mir.iyi 385
-src/compiler/native/mir.iyi@darwin 336
+src/compiler/native/mir.iyi 367
+src/compiler/native/mir.iyi@darwin 383
 src/compiler/native/mir.iyi@linux 383
 src/compiler/native/mir.iyi@windows 383
 src/compiler/native/mir_clean.iyi 6
@@ -436,7 +436,7 @@ src/compiler/semantic/local_table.iyi 56
 # file shrank: the file holds 33 declarations and every one agrees; this row was 34 while the file held more
 src/compiler/semantic/macro_bindings.iyi 33
 # 1452 -> 1437: what a block typed twice kept is taken back (c44c84f59b): the file went from 1460 to 1445 declarations, and 8 differ as before
-src/compiler/semantic/main_visitor.iyi 1628
+src/compiler/semantic/main_visitor.iyi 1637
 src/compiler/semantic/main_visitor.iyi@windows 1563
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 123

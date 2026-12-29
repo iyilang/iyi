@@ -74,15 +74,21 @@ cd "$WORK" || exit 1
 
 step() { echo "== $1"; }
 
-# One sentence is asked twice: that a channel left a 64 MB text kept (16e). A
-# stopped worker's stack is read word by word, and in a self-hosted build a
-# worker starts with its parent's frame register, so about 1 run in 100 finds
-# a word that names the text. A channel that keeps it does so in both runs.
+# One sentence is asked again: that a channel left a 64 MB text kept (16e). On
+# x86-64 Linux a worker starts with its parent's frame register, and in a
+# self-hosted build that names the text by chance: 8 of 191 runs, 0 of 382 of
+# the hosted compiler's. Of five more runs one alone may say it too.
 exercised() { # exercised <binary> <log>
   timeout 60 "$1" > "$2" 2>&1 && return 0
-  grep -Eq 'FAIL: channel: .*64 MB .* left [0-9]+ MiB kept' "$2" || return 1
-  echo "asked once more, for a word on a stack can name the text by chance: $(grep -m1 'MiB kept' "$2")"
-  timeout 60 "$1" > "$2" 2>&1
+  local kept='FAIL: channel: .*64 MB .* left [0-9]+ MiB kept' again=0 turn
+  [ "$(uname -s) $(uname -m)" = "Linux x86_64" ] && grep -Eq "$kept" "$2" || return 1
+  echo "asked five times more, for a register can name the text by chance: $(grep -Em1 "$kept" "$2")"
+  for turn in 1 2 3 4 5; do
+    timeout 60 "$1" > "$2.again" 2>&1 && { mv "$2.again" "$2"; continue; }
+    grep -Eq "$kept" "$2.again" && [ "$again" -eq 0 ] || { mv "$2.again" "$2"; return 1; }
+    again=1
+  done
+  echo "  $((5 - again)) of 5 held every property"
 }
 
 # ── 1. The exercise, twice ────────────────────────────────────────────────

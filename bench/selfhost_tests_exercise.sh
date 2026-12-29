@@ -139,6 +139,11 @@ while IFS= read -r file; do
       "$WORK/$compiler$EXE" > "$WORK/$compiler.cases" 2> "$WORK/$compiler.err"
     rc=$?
     if [ "$rc" -ne 0 ]; then cat "$WORK/$compiler.cases" "$WORK/$compiler.err"; fail "$compiler could not run $file"; fi
+    # On macOS the frames of a panic follow its lines, at addresses no two programs share.
+    if [ "$HOST_OS" = darwin ]; then
+      grep -vE "^[0-9]+ +$compiler +0x[0-9a-f]+ .+ \+ [0-9]+\$" "$WORK/$compiler.err" > "$WORK/$compiler.other" || true
+      mv "$WORK/$compiler.other" "$WORK/$compiler.err"
+    fi
     # A test that asks for a budget to be broken has the panic's four lines there, each of them.
     if [ "${#counted[@]}" -gt 0 ]; then
       grep -vE '^(iyi: panic: assert_max_allocs failed|  expected: at most [0-9]+ (allocations|bytes)|    actual: [0-9]+ .*|  at .*[/\\]budget_test\.iyi:[0-9]+)$' "$WORK/$compiler.err" > "$WORK/$compiler.other" || true

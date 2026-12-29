@@ -442,11 +442,11 @@ if [ "$HOST_ID" = darwin-arm64 ]; then
     for ir in "$dir"/*.ir; do
       [ -f "$ir" ] || continue
       key=$(fixture_key "$ir")
-      if ! grep -q '^define .*@main(' "$ir"; then
+      iy="${ir%.ir}.iyi"
+      if [ ! -f "$iy" ] && ! grep -q '^define .*@main(' "$ir"; then
         echo "not run: $key has no main"
         continue
       fi
-      iy="${ir%.ir}.iyi"
       hosted="$WORK/$key.hosted$EXE"
       if [ ! -f "$iy" ]; then
         fail "$ir has no equivalent $iy"

@@ -1,0 +1,6 @@
+module app/observed
+
+import std/observe
+
+Std::Observe.host("a host")
+puts Std::Observe.enabled?, "seen"

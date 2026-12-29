@@ -36,15 +36,13 @@ check_cover || exit 1
 status=0
 COVER="$REPO/src/compiler/semantic/cover.iyi"
 prove_mutation 'alias cover follows the aliased type' "$COVER" \
-  '      append(type.as(AliasType).process_value, result, visited)' '      result << type' -- check_cover || status=1
+  '      append(type.as(AliasType).process_value, result)' '      result << type' -- check_cover || status=1
 prove_mutation 'union cover includes each member' "$COVER" \
-  '      type.as(UnionType).union_types.each { |member| append(member, result, visited) }' '      result << type' -- check_cover || status=1
+  '      type.as(UnionType).union_types.each { |member| append(member, result) }' '      result << type' -- check_cover || status=1
 prove_mutation 'abstract virtual cover descends into subclasses' "$COVER" \
   '      if base.abstract?' '      if false' -- check_cover || status=1
-prove_mutation 'module cover expands its includers' "$COVER" \
-  '      type.as(NonGenericModuleType).including_types.each { |member| append(member, result, visited) }' '      result << type' -- check_cover || status=1
-prove_mutation 'trait cover expands its implementers' "$COVER" \
-  '      type.as(TraitType).including_types.each { |member| append(member, result, visited) }' '      result << type' -- check_cover || status=1
+prove_mutation 'module and trait covers expand their includers' "$COVER" \
+  '        append(including, result)' '        result << type' -- check_cover || status=1
 # The combinations of the arguments' members are searched with a set of accepting arms per choice (covered?): a
 # combination is covered when some arm accepts every one of its choices. Each rule below is one the answers above read.
 prove_mutation 'the search ends covered where it ends on a combination some arm accepts' "$COVER" \

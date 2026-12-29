@@ -1,0 +1,218 @@
+# A C struct or union passed and returned by value: to a program's own `fun`, through a proc of one, to a proc literal, and
+# as an external variable's worth of bytes. Each shape travels its own way: in one register or two, of integers or floats
+# or one of each, in memory, or not whole in the registers that are left.
+@[Unsafe("the C side is written here, as funs")]
+import std/float
+import std/int
+import std/static_array
+
+lib LibValues
+  struct Padded
+    long : Float64
+    short : Int32
+  end
+
+  @[Packed]
+  struct Tight
+    head : Int32
+    tail : Padded
+  end
+
+  struct Point
+    x : Int32
+    y : Int32
+  end
+
+  struct Mixed
+    ratio : Float64
+    count : Int64
+  end
+
+  struct Spot
+    x : Float32
+    y : Float32
+    z : Float32
+  end
+
+  struct Box
+    left : Float64
+    top : Float64
+    right : Float64
+    bottom : Float64
+  end
+
+  struct Wide
+    a : Int64
+    b : Int64
+    c : Int64
+  end
+
+  struct Byte
+    value : UInt8
+  end
+
+  struct Odd
+    bytes : UInt8[3]
+  end
+
+  union Word
+    whole : UInt32
+    real : Float32
+  end
+
+  struct Nested
+    at : Point
+    kind : Word
+  end
+end
+
+fun values_point(p : LibValues::Point, by : Int32) : LibValues::Point
+  p.x += by
+  p.y -= by
+  p
+end
+
+fun values_mixed(m : LibValues::Mixed) : LibValues::Mixed
+  m.ratio = m.ratio * 2.0
+  m.count = m.count + 1_i64
+  m
+end
+
+fun values_spot(s : LibValues::Spot) : LibValues::Spot
+  held = s.x
+  s.x = s.z
+  s.z = held
+  s
+end
+
+fun values_box(b : LibValues::Box) : LibValues::Box
+  b.right = b.right + b.left
+  b
+end
+
+fun values_wide(w : LibValues::Wide) : LibValues::Wide
+  w.a = w.a + w.b + w.c
+  w
+end
+
+fun values_byte(b : LibValues::Byte) : LibValues::Byte
+  b.value = b.value &+ 100_u8
+  b
+end
+
+fun values_odd(o : LibValues::Odd) : LibValues::Odd
+  o
+end
+
+fun values_nested(n : LibValues::Nested) : LibValues::Nested
+  n.at.x = 41
+  n
+end
+
+# Seven integers leave no register for the struct, and the float after it still has one.
+fun values_late(a : Int64, b : Int64, c : Int64, d : Int64, e : Int64, f : Int64, g : Int64, m : LibValues::Mixed, s : LibValues::Spot, r : Float32) : Float64
+  (a + b + c + d + e + f + g + m.count).to_f64 + m.ratio + s.x.to_f64 + s.y.to_f64 + s.z.to_f64 + r.to_f64
+end
+
+fun values_apply(work : LibValues::Point -> LibValues::Wide, p : LibValues::Point) : LibValues::Wide
+  work.call(p)
+end
+
+# What lies above a number in its register is not part of it.
+fun values_narrow(a : UInt8, b : Int8, c : UInt16, d : Int16, e : Bool) : Int64
+  a.to_i64 + b.to_i64 * 1000_i64 + c.to_i64 * 1000000_i64 + d.to_i64 * 1000000000000_i64 + (e ? 1_i64 : 0_i64)
+end
+
+def opaque(x : T) : T forall T
+  Program.args.size > 9 ? raise("nothing") : x
+end
+
+def point(x : Int32, y : Int32) : LibValues::Point
+  p = LibValues::Point.new
+  p.x = x
+  p.y = y
+  p
+end
+
+p = point(3, 4)
+q = values_point(p, 10)
+puts q.x, q.y, p.x, p.y
+
+m = LibValues::Mixed.new
+m.ratio = 1.25
+m.count = 6_i64
+n = values_mixed(m)
+puts n.ratio, n.count, m.ratio
+
+s = LibValues::Spot.new
+s.x = 1.5_f32
+s.y = 2.5_f32
+s.z = 3.5_f32
+t = values_spot(s)
+puts t.x, t.y, t.z
+
+b = LibValues::Box.new
+b.left = 1.0
+b.top = 2.0
+b.right = 3.0
+b.bottom = 4.0
+c = values_box(b)
+puts c.left, c.top, c.right, c.bottom, b.right
+
+w = LibValues::Wide.new
+w.a = 1_i64
+w.b = 20_i64
+w.c = 300_i64
+v = values_wide(w)
+puts v.a, v.b, v.c, w.a
+
+y = LibValues::Byte.new
+y.value = 200_u8
+puts values_byte(y).value
+
+o = LibValues::Odd.new
+three = uninitialized StaticArray(UInt8, 3)
+three[0] = 7_u8
+three[1] = 8_u8
+three[2] = 9_u8
+o.bytes = three
+puts values_odd(o).bytes[0], values_odd(o).bytes[2]
+
+z = LibValues::Nested.new
+z.at = p
+z.kind.real = 1.0_f32
+u = values_nested(z)
+puts u.at.x, u.at.y, u.kind.whole, z.at.x
+
+puts values_late(1_i64, 2_i64, 3_i64, 4_i64, 5_i64, 6_i64, 7_i64, m, s, 0.5_f32)
+
+wide = ->(at : LibValues::Point) do
+  made = LibValues::Wide.new
+  made.a = at.x.to_i64
+  made.b = at.y.to_i64
+  made.c = 9_i64
+  made
+end
+puts values_apply(wide, p).b, wide.call(q).a
+turned = ->values_point(LibValues::Point, Int32)
+puts turned.call(p, 1).x
+
+narrow = ->values_narrow(UInt8, Int8, UInt16, Int16, Bool)
+puts values_narrow(opaque(200_u8) &+ 50_u8, opaque(-3_i8), opaque(65005_u16), opaque(-7_i16), true)
+puts narrow.call(opaque(200_u8) &+ 50_u8, opaque(-3_i8), opaque(65005_u16), opaque(-7_i16), true)
+
+# A proc of numbers is a C function or closes over something: which of the two is known when it runs.
+held = opaque(3)
+closed = ->(a : UInt8, b : Int8, on : Bool) { a.to_i32 + b.to_i32 * held + (on ? 1000 : 0) }
+puts closed.call(opaque(200_u8) &+ 50_u8, opaque(-3_i8), opaque(true))
+
+# An argument is what it is when it is evaluated, whatever a later one writes.
+def moved(at : Pointer(LibValues::Point)) : Int32
+  at.value = point(0, 0)
+  1
+end
+
+puts values_point(p, moved(pointerof(p))).x, p.x
+
+# The padding of a packed struct's last field is part of it.
+puts sizeof(StaticArray(LibValues::Tight, 3))

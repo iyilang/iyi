@@ -1,0 +1,41 @@
+# The program types, so what a build would lower is known. A variable a block assigns has it typed twice, as a build of it
+# would be; the spawn at its end is refused then, though a call on the generic class was typed before the class had an
+# instance, which has another refusal followed by a typing more (bench/selfhost_compile_exercise.sh).
+abstract class Shape
+  abstract def area : Int32
+end
+
+class Tile(T) < Shape
+  getter side : T
+
+  def initialize(@side : T)
+  end
+
+  def area : Int32
+    7
+  end
+end
+
+def side(s : Shape)
+  return s.side if s.is_a?(Tile)
+  1
+end
+
+def peek(s : Shape) : Nil
+  side(s)
+end
+
+def counted(from : Int32) : String | Int32
+  found = nil
+  [from].each { |x| found = x }
+  found = "none" if found.nil?
+  found
+end
+
+peek(Tile.new(3))
+puts counted(3)
+names = [] of String
+group do |g|
+  g.spawn(unit: :new) { names << "a" }
+end
+puts names.size

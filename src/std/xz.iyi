@@ -629,7 +629,9 @@ class XzCore
     i
   end
 
+  @[SafeReach("set before the first parallel task starts, then only read")]
   X86_ALLOWED = [true, true, true, false, true, false, false, false]
+  @[SafeReach("set before the first parallel task starts, then only read")]
   X86_BIT_NUM = [0, 1, 2, 2, 3, 3, 3, 3]
 
   # Steps until *want* bytes wait in the ring, the stream has ended, or

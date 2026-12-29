@@ -1608,7 +1608,7 @@ module Iyi
       # Primitives that write the memory their receiver points at, or
       # free it, or a C struct's field: everything else a primitive does
       # is a read or a new value.
-      WRITING_PRIMITIVES = {"pointer_set", "pointer_realloc", "store_atomic", "atomicrmw", "cmpxchg", "struct_or_union_set"}
+      WRITING_PRIMITIVES = {"pointer_set", "pointer_realloc", "pointer_forget", "store_atomic", "atomicrmw", "cmpxchg", "struct_or_union_set"}
 
       # --- events --------------------------------------------------------
 

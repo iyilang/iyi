@@ -7,7 +7,7 @@ import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
 import compiler/ir/numbering::{ValueInts}
-import compiler/ir/opt/analysis::{DefUse, FunctionIndex, Cfg, DomTree}
+import compiler/ir/opt/analysis::{DefUse, SparePlace, FunctionIndex, Cfg, DomTree}
 import compiler/ir/opt/edit::{Editor, new_phi}
 
 # All maps are lookup tables only. Traversal order comes from uses, blocks, and RPO.
@@ -270,10 +270,10 @@ pub def run_mem2reg(mod : Module, fn : Function) : Bool
   return false unless entry.insts.any? { |inst| inst.op == Op::Alloca && !allocated_scalar(inst).nil? }
   cfg = Cfg.new(fn)
   positions = FunctionIndex.new(fn)
-  du = DefUse.new(fn)
+  du = DefUse.spare(SparePlace::Mem2Reg, fn)
   builder = Builder.new(mod)
   slots = [] of PromotedSlot
-  slot_ids = ValueInts.new
+  slot_ids = ValueInts.new(fn)
   k = 0
   while k < entry.insts.size
     alloca = entry.insts[k]
@@ -290,7 +290,7 @@ pub def run_mem2reg(mod : Module, fn : Function) : Bool
   dom = DomTree.new(cfg)
   editor = Editor.new(fn, du)
   block_phis = Hash(Int32, Array(Inst)).new
-  phi_slot = ValueInts.new
+  phi_slot = ValueInts.new(fn)
   k = 0
   while k < slots.size
     slot = slots[k]

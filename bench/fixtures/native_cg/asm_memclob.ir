@@ -10,7 +10,7 @@ define i32 @main() {
 entry:
   %slot = alloca i64, align 8
   store i64 5, ptr %slot, align 8
-  call void (ptr) asm sideeffect "mov x9, #77; str x9, [$0]", "r,~{memory},~{x9}"(ptr %slot)
+  call void (ptr) asm sideeffect "mov x9, #77\0Astr x9, [$0]", "r,~{memory},~{x9}"(ptr %slot)
   %v = load i64, ptr %slot, align 8
   %p = call i32 (ptr, ...) @printf(ptr @fmt, i64 %v)
   ret i32 0

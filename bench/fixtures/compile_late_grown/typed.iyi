@@ -1,0 +1,8 @@
+require "./shapes"
+
+# The side goes to a parameter that gives the other one its type.
+def answer(s : Shape, other : Int32 | String) : String
+  same(side(s), other)
+end
+
+[2, "b"].each { |other| shapes.each { |shape| puts answer(shape, other) } }

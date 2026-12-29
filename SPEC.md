@@ -4,10 +4,10 @@
 Performance, and Efficiency.** This document is the design under that sentence:
 one rule — a module is compiled against its dependencies' declarations, never
 their bodies — and what every other part of a language has to become for it to
-hold. iyi is compatible with Crystal — the same compiler builds `.cr` files and
-an iyi program can require a shard — and it is its own language, because the
-rules below are ones Crystal does not have and cannot have. The compiler being
-built on Crystal's is a fact about provenance rather than about the language.
+hold. iyi began as a fork of Crystal and is its own language, because the rules
+below are ones Crystal does not have and cannot have. The compiler is written in
+iyi, translated from Crystal's: a fact about provenance rather than about the
+language.
 
 **Status: draft for discussion. Parts of it are built. Each section says which,
 and a heading that does not say so is a heading to distrust.** The current
@@ -24,6 +24,18 @@ Decisions are marked:
 - **SETTLED**: follows from measurement or from a rule already accepted.
 - **PROPOSED**: my recommendation, with reasoning; yours to accept or reject.
 - **OPEN**: genuinely undecided, needs a call.
+
+**What left with 0.23.0.** Up to 0.22.0 the compiler was a Crystal program that
+wrote its code with LLVM. 0.23.0 is written in iyi and writes its own code
+(B.2a), and what only the other one could do is gone from the command line, each
+refused by name: Crystal's sources and library (`--crystal`), `iyi bind` and
+`iyi migrate`, `iyi daemon`, LLVM's output (`--emit asm`, `llvm-ir` and
+`llvm-bc`, `--ll`), `--mcmodel`, the heaps that are not iyi's collector
+(`-Dgc_none`, `-Dgc_boehm`, `-Dheap_partitions`), and x86-64 macOS, MinGW and
+Android as targets. The sections that tell how those were built and measured are
+kept as they were written, with a line that says so where a section is about one
+of them alone. A number measured with one of them is a number of its day, and a
+gate or a sample named there is in 0.22.0's tree when it is not in this one.
 
 ---
 
@@ -63,8 +75,8 @@ own reference accepts.
 | warm full build, `hello` / 6,900-line pair | 0.07 s / 0.24 s, against `go build`'s 0.08 s / 0.09 s |
 | front end, `hello.iyi` | **0.036 s** against the 0.050 s target: MET |
 | starting the compiler and doing nothing | 0.018 s of that |
-| iyi's own prelude | 37,491 lines, of which 4,857 are the library held to the 4,857 ceiling (7,766 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
-| hosted compiler | 158,081 lines of Crystal |
+| iyi's own prelude | 38,328 lines, of which 4,906 are the library held to the 4,906 ceiling (7,960 with every platform's floor, which the ceiling stopped counting after Windows); the rest is the collector, the scheduler and the float printer, which 0.1.0's prelude got from libgc, pthreads and libc |
+| hosted compiler | 159,265 lines of Crystal |
 | artifact format | `.iyimod` v66, checksum per section |
 | samples | 28 programs, of which 12 rebuild from artifacts with their modules' source deleted |
 | what runs in CI | iyi's specs, Crystal's 13,798 compiler examples, the standard library's, the CLI's, the samples, nine targets on which Crystal's library is type-checked, eight whose own-prelude emitted objects are audited for undefined symbols, the tarball |
@@ -88,7 +100,7 @@ shape.
 > is a library and the rules are the language, so a program can keep one and
 > change the other: `--crystal` builds against Crystal's standard library, and
 > there `require` reaches the ecosystem while every rule stays where it was.
-> "No standard library worth the name" is still true of iyi's own 37,491 lines
+> "No standard library worth the name" is still true of iyi's own 38,328 lines
 > and no longer true of what a program can have. Part V item 12a is the
 > measurement, nine shards wide.
 
@@ -270,8 +282,8 @@ of binary. It is not made the default on that trade, and the middle needs the
 initialisers to run *later* rather than not at all, which is the `dlsym` table
 above, and a larger piece of work than the number it wins.
 
-**3. A deliberately tiny prelude, written in iyi. Done: 37,491 lines,
-primitives included, of which the library is 4,857.** Not a standard library:
+**3. A deliberately tiny prelude, written in iyi. Done: 38,328 lines,
+primitives included, of which the library is 4,906.** Not a standard library:
 integers, booleans, a string, one sequence, one dictionary, one range, `puts`,
 and an `enum`'s surface — the member's name, an order, the members, and the
 bits of a `@[Flags]` one. **Its scope is set by what the
@@ -302,11 +314,11 @@ the scheduler and the kernel thread (III.4, `concurrency.iyi` and
 seed under `-Diyi_chaos`, `chaos.iyi` and `chaos_points.iyi`, III.4.17),
 the shortest-round-trip float text (`float.iyi`) - and they
 are most of its lines. So the figure held to the ceiling is the library:
-**4,857 lines** of the 21,556, measured by `bench/doc_numbers.py` as
+**4,906 lines** of the 21,556, measured by `bench/doc_numbers.py` as
 everything under `src/iyi/` except those three and except every platform's
-floor of 2,909 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
+floor of 3,054 lines, the arms behind `flag?(:win32)`, `flag?(:linux)`,
 `flag?(:darwin)` and `flag?(:wasm32)`, which the paragraph on the breach
-below settles and explains. Opening `src/iyi/` counts 7,766 with the floor
+below settles and explains. Opening `src/iyi/` counts 7,960 with the floor
 still in it, and the whole-prelude figure is stated beside both because a
 reader sees the whole file, and a "tiny prelude" claim that hid 9,000 lines
 of runtime would be a claim about the wrong number.
@@ -353,11 +365,12 @@ Both are panics with names now, and the minimum `% -1` answers the zero it
 mathematically is. `bench/number_exercise.sh` holds all of it, with a proof
 that asks for SIGFPE itself to show the guard is load-bearing.
 
-**And integers of two types have no winner.** Crystal gives the left operand's
+**And of integers of two types the left one's wins only where it holds the
+other.** Crystal gives the left operand's
 type to `+`, `-`, `*` and the rest, so swapping the operands of a commutative
 operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
 `Int64` and `2 * big` an `Int32` that type-checked and then panicked with
-"arithmetic overflow" (#320). In an iyi file the rule is Go's and Rust's:
+"arithmetic overflow" (#320). In an iyi file:
 
 - An integer literal written without a suffix takes the other operand's
   integer type, on either side: `2 * big` and `big * 2` are both `Int64`, and
@@ -378,10 +391,10 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   call's or a variable a loop widens does, the tree takes it then: `2 * 1 *
   g(n - 1)` with `g` answering `Int64` is an `Int64`. A macro call or a `{{
   }}` expression is not a literal, even when it expands to one, so `one * x`
-  with a macro `one` expanding to `2` is two typed operands and refused;
-  write the literal, or splice it inside a macro body.
+  with a macro `one` expanding to `2` is two typed operands, and refused where
+  `x` is an `Int64`; write the literal, or splice it inside a macro body.
 - A suffix is a type. `9_i64 * rounds`, with `rounds` an `Int32`, is two typed
-  operands, as it is in Rust; taking the literal as untyped would have made it
+  operands, an `Int64`; taking the literal as untyped would have made it
   an `Int32`, the very overflow this rule removes, and two lines of the bench
   (`parallel_exercise`, `ct_timing`) were written exactly so. The lexer keeps
   whether a suffix was written, so `2_i32` is typed and `3000000000`, an
@@ -389,17 +402,33 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   way it was written, which is how a body travels in an artifact. The rule
   asks where a body was written, not which file it was read from, so a body
   read from an `.iyimod` follows it as its source does.
-- Two typed operands of different types, in width or in signedness, are a
-  compile error in `+ - * / // % ** &+ &- &* & | ^` and their compound
-  assignments, naming both types and both conversions: "`Int32 * Int64`:
-  integer operands of different types; convert one: `a.to_i64 * b`, or `a *
-  b.to_i32`". A suffixed literal is converted by its suffix: `9_i32 *
-  rounds`, or the suffix dropped, and a tree of literals by suffixing its
+- Of two typed operands of different types in `+ - * / // % ** &+ &- &* & | ^`
+  and their compound assignments, the right one's type has to fit the left's:
+  every value of it is one of the left's. For `+`, `-` and `*` it is enough that
+  the right one is no wider than the left, whatever their signs: a sum, a
+  difference and a product have one value, and it is the answer or, where the
+  left's type does not hold it, the panic of an overflow. The answer is of the
+  left's type, as in 0.22.0: `Int64 + Int32`, `Int32 | UInt8`, `UInt64 * Int32`,
+  `UInt32 - Int32`. The other pairs are a compile error naming both types and
+  both conversions: a wider right side, `Int32 + Int64` or `Int32 + UInt64`, and
+  two signs in `/ // % ** &+ &- &* & | ^`, which would read an operand's bits as
+  another number or answer one the left's type has no sign for, `UInt32 |
+  Int32`, `UInt64 // Int8`. "`Int32 * Int64`: integer operands
+  of different types; convert one: `a.to_i64 * b`, or `a * b.to_i32`". `iyi
+  fix` writes the one that loses nothing, the left operand in the right's wider
+  type; where there is none, and in `a += b`, whose variable keeps its type,
+  the right operand in the left's, which panics on a value that does not fit.
+  The compiler that was built on Crystal refuses every pair of two types, and
+  so do the sources it builds: the compiler's own and the library's.
+  A suffixed literal is converted by its suffix: `9_i32 *
+  big` as `9_i64 * big`, or the suffix dropped, and a tree of literals by suffixing its
   literals: `2_i64 ** 40 * x`, since `(2 ** 40).to_i64` would compute the
   power in `Int32` first. A conversion that cannot succeed, such as a literal
   the other type does not hold, is not offered.
 - A union is checked member by member, since it reaches each member's method:
-  `(Int32 | Int64) + Int64` is refused. A literal on its right only has to
+  each integer member on the right has to fit each one on the left, so
+  `(Int32 | Int64) + UInt8` is taken and `(Int32 | Int64) + Int64` refused. A
+  literal on its right only has to
   fit every integer member, because each member's method answers its own
   type. A tree on its right is computed before any member's method is
   reached, so it takes the union's integer type when there is one: with `z :
@@ -431,7 +460,11 @@ each: 2,000 `Array(Int32)` keys, which have an `==` of their own and no
 `hash`, answer in 28 ms against 3 ms for the same program keyed by tuples,
 and at 4,000 keys it is 104 ms against 8. The broken direction is the other
 one, a hash *finer* than `==`: two equal values land in different slots and
-the comparison is never reached. Nothing in the prelude does that, and this
+the comparison is never reached. The number types did that across types until
+0.23: `2 == 2_u32` and `-1 == -1_i64` were true, their hashes differed, and a
+`Hash(Int32 | Int64, V)` missed the key. Equal numbers have one hash now. A table whose
+keys are floats alone still hashes their bits, and turns the number it is asked
+with into a float first, so only tables that mix the two pay. This
 paragraph said the opposite for one commit — that a type-id hash "starts
 being wrong" once a type defines equality — which the measurement above
 replaced.
@@ -448,6 +481,15 @@ references and still compare by identity, which is coherent and is *not*
 the same defect — two sets with the same members are two objects — and it
 is recorded here because `Array#==` is element-wise beside them, so the
 prelude's collections do not answer that question the same way.
+
+**Two collections are equal when their elements are, whatever the two element
+types.** `[1] == [1_i64]`, `{1, 2} == {1_u8, 2_u8}`, `{1 => 2} == {1_i64 => 2}`,
+and `Set`, `Slice`, `Deque`, `List`, `StaticArray` and `NamedTuple` alike: the
+size, then each element's own `==`. It was false whenever neither element type
+held the other, with nothing said, while `1 == 1_i64` was true. So two number
+types that no `==` compares without `std/int` or `std/float` are refused inside
+a collection as they are outside it, and two empty arrays are equal whatever
+they would hold.
 
 **And it sat on the ceiling exactly, on the figure of that day.** A night of probing added the
 methods the defects needed - UTF-8 encode and decode, padding in characters,
@@ -495,7 +537,7 @@ where most of the 1,040 lines are.
 by hand.** Counting the lines inside a macro conditional whose condition
 names an OS, architecture or ABI flag — every arm of it, `else` included,
 since an `else` under `flag?(:linux)` is what the other platforms take and
-exists for the same reason, the platform floor measures **2,909 lines**
+exists for the same reason, the platform floor measures **3,054 lines**
 today (1,871 of the 4,803 that day), and Windows is the largest arm of it
 by a wide margin, which is what a platform whose every path, console byte
 and integer division needs its own answer costs.
@@ -613,6 +655,14 @@ them in: 4,829.
 pair into a new table one by one, hashing each key again; a table nothing
 was deleted from is copied array by array now, under the index it has, in
 the same order. The owner chose the number, as measured with it in: 4,857.
+
+**And to 4,906, owner approved 2026-12-25, for the number comparisons.**
+Without `std/int`, `1_u32 == 1_u32` was false, and so for `Int8`, `Int16`
+and the 128-bit integers, and for `Float32` without `std/float`: `==` was
+`Object`'s, and `hash` was the type's. Both are the prelude's now, and `==`
+of two types of number that only those modules compare is refused with the
+name of the import, where it answered false. The owner chose the number, as
+measured with them in: 4,906.
 
 What the rule does *not* forgive: a `pub def` a program calls is API and
 counts wherever it is written, macro arm or not — the exclusion is for the
@@ -1179,9 +1229,9 @@ Checking it moved two things and left the shape alone.
 
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
-| Compiler | 24,984 lines, **written in Crystal** | 158,081 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 37,491-line own prelude + 167,510 in std |
-| Specs | 21,146 lines | 19,677 for iyi |
+| Compiler | 24,984 lines, **written in Crystal** | 159,265 lines, Crystal, forked |
+| Library | 8,161 lines (3,551 of it core) | 38,328-line own prelude + 173,230 in std |
+| Specs | 21,146 lines | 20,164 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
 | Own status line | *"pre-alpha: we are still designing the language"* | design largely settled, 0.2.0 released, a language written in it |
@@ -1272,6 +1322,37 @@ Kemal port `Nil` implements `IntoBody` (returning `""`), so `String?` is
 returnable from a route. Where `Nil` does not implement a trait, the nilable
 type is rejected at compile time: nil-handling is forced at exactly the point
 it matters.
+
+### II.1a What a parameter does not take: **SETTLED**
+
+Three calls read as if they should compile, and do not. Both compilers refuse
+them; the self-hosted one names the rule.
+
+**A splat with a type takes at least one value.**
+
+```
+def f(*rest : Int32) : Int32
+  rest.size
+end
+
+f(1, 2)  # 2
+f        # ERROR: `*rest : Int32` takes at least one value
+```
+
+The type is one every value given has to fit, and with no values there is none
+to ask. Written `*rest`, without a type, it takes none too. A def that wants
+both writes the empty case beside it: `def f : Int32`.
+
+**One value is not taken apart by a target with a splat.** `x, *y = 1, 2, 3`
+gives `x` the 1 and `y` the tuple `{2, 3}`. `x, *y = array` is refused, for an
+array and a tuple alike: `x = array[0]` and `y = array[1..]` say which part is
+copied and what an empty array does. `x, y = array`, without a splat, reads
+`array[0]` and `array[1]`.
+
+**A parameter of two classes takes no value typed as their parent.** With `B`
+and `C` under `A`, `def t(x : B | C)` is not called with an `A`: it may be a
+plain `A`, or of a third class. The caller narrows it first (`if a.is_a?(B)`),
+or the parameter says `A`.
 
 ### II.2 Union types × dictionaries: **SETTLED**
 
@@ -2386,6 +2467,18 @@ language already had:
   no libgcc — the dependency floor does not move, which is what III.10's
   "own the walk" row turns out to cost: nothing, because III.1 left
   only panics to unwind and a list is a walk you can own outright.
+- **A program may ask to be told.** `IyiPanic.hook`, a proc set once
+  before any task starts, is called with an `IyiPanic::Report` - the
+  message and the `raise`'s file and line - on the task that panicked,
+  after the report is printed and before the defers. It may run on any
+  thread, so what it writes is held to III.4.5 as a parallel task's is.
+  It is for recording - a crash report, a log -
+  and never for resuming: it answers nothing, and the task dies all the
+  same. It hears the library's own site, which the report leaves out. It
+  is called once for each task that dies, so a panic no one reads is
+  heard again as its owner's `a task panicked: ...`. A panic inside it is
+  printed, does not call it again, and leaves the unwind and the task's
+  message as they were. A stack overflow unwinds nothing and is not told.
 - **A panicking task dies alone.** Its defers run, its group is told on
   the child's own stack, the siblings are cancelled — the same policy a
   returned error triggers (III.4.3) — and the fiber is never scheduled
@@ -2941,14 +3034,18 @@ field is mutable if any method other than `initialize` assigns it, by any
 spelling (the structural scan reads the type's own methods, those its
 superclasses and included modules give it, and macro code as it expands on
 the type), or a setter `field=` is defined for it — III.4.7's mechanical
-rule, on the compiler's own AST rather than the count's — and every
+rule, on the compiler's own AST rather than the count's — or if
+`initialize` writes it when others may have the object: run again on a made
+one, in a block or a proc it hands on, or after it has handed `self` to
+other code; and every
 field's type must be shareable in turn: integers, floats, `Bool`, `Char`,
 `Nil`, `Symbol` and enums are; `String` is by name, its one write after
 construction being the character count `size` caches, the same from every
 thread; `Pointer` is raw memory and is not, and a field whose address a
 method other than `initialize` takes with `pointerof` is mutable;
 `StaticArray` and a `Proc` are not; a tuple, named tuple or union is when
-every member is; a class typed as its base is when every subclass is. The
+every member is; a class typed as its base is when every subclass is, and
+a value typed as a module or a trait when every type that includes it is. The
 trust half is `@[Share]` on a declaration, meaning shareable whenever the
 type arguments are, whatever the fields do: `Atomic(T)` carries it, and
 `src/std/list.iyi`'s `List(T)` carries it, the list this section
@@ -2957,7 +3054,9 @@ into the artifact declaration of every type it found shareable, exported
 or kept private (a body that travels reaches the private ones), and a
 consumer reads that and never recomputes — the bodies that said no field
 is assigned are not in the artifact, so an imported type without the
-marker is refused with the artifact as the reason. What it gates is the
+marker is refused with the artifact as the reason. The marker says what the
+producer knew: a consumer that adds a subclass, an includer or an `impl`
+that writes a field is asked about the type's fields again. What it gates is the
 block `IyiThread.start` runs on another thread (III.4.11): every variable
 the block captures, and `self` when the block reaches an instance
 variable or calls one of its methods without a receiver, must be `Share`,
@@ -3442,6 +3541,16 @@ rule is the rest of what the block can reach, and it is a refusal, where
   thread's first touch of the scheduler, before it runs any unit's fiber,
   and kept on the runtime's list of states as well; the other eleven in
   `src/iyi` and the seven in `bench` hold numbers.
+- **A `@[ThreadLocal]` holds no reference: PROPOSED text, built in the
+  self-hosted compiler.** The collector's roots are the globals, the stacks
+  and the stopped threads' registers, not a thread's own memory, so an
+  object only a thread-local names is freed while the thread uses it: a
+  String kept in one printed another string's text. A thread-local class
+  variable's type is a number, `Bool`, `Char`, `Symbol`, an enum, `Nil`, or a
+  struct, a tuple, a union or a `StaticArray` of these; a class, a proc, a
+  `Pointer`, or a struct with a field of one is refused at the variable's
+  declaration, read or not. The runtime's own files are exempt, for
+  `IyiScheduler.@@state` above.
 - **The error** is one, raised once every block is checked, for the first
   piece of state a claim would be proven for, or the first reached:
   ``the block spawn(unit: :new) runs in a unit of its own, on another
@@ -4033,6 +4142,14 @@ Go's on churn and binary trees and level on the live items, and the
 footprint Go's on churn and binary trees and a budget over it on the
 live items.
 
+**The stop's signal is `SIGURG`**, on Linux and macOS; Windows suspends the
+thread. `Signal` does not name it and nothing ends by it, so every signal a
+program can wait for or ignore is its own. The stopper marks the line of
+each thread it signals, and a `SIGURG` that finds no mark, one sent from
+outside, returns. A C library that installs a handler of its own for
+`SIGURG` takes the stop away: the next collection with a second thread
+waits for good.
+
 **And a fiber gives its stack back, which a server is the only program
 that notices.** A fiber's stack defaults to 256 KiB of its own mapping with a
 guard page under it, and it was mapped and never returned: "a done
@@ -4208,10 +4325,12 @@ at compile time. WASI's refusal above is unchanged.
 
 The host contract is III.12.1. Each spawned fiber has a 256 KiB linear-memory
 shadow stack, with a canary at its low end checked at a switch. The main stack
-is the linker's default 64 KiB. The collector scans the running stack and
+is 1 MiB. The collector scans the running stack and
 each parked fiber's saved range, so an object held only by a parked fiber
 survives collection. A corrupted canary reports `iyi: fiber shadow stack
-overflow` and ends the program. A frame that writes beyond its stack can
+overflow` and ends the program. A program ends with `iyi: panic: stack
+overflow` before a frame of its own would come within 32 KiB of its stack's end,
+which the scheduler says at each switch. Code that does not look, C's, can still
 corrupt memory or trap before the next switch; the canary is not a guard page.
 
 Completed fibers return their atomic shadow stacks to a pool that grows with
@@ -4611,7 +4730,7 @@ allocating on every worker assist the mark, the remainder round stored
 the count of workers marking over the assists counted in, and the count
 went below zero, where no drain sees it end - collections stopped and
 the heap grew until a twelve-vCPU Windows machine ran out. The count
-moves by one now and nothing stores it, and a mark that does not end
+moves by one now and nothing stores it, and a mark that stands still
 says so on standard error, fatally where the count goes wrong.
 `bench/mark_stall.iyi` is that server's shape, and `bench/concurrent_mark.sh`
 runs it at twelve workers.
@@ -4845,6 +4964,9 @@ hash, std's and already checked, 0 to 8. Now:
   A copy of one run or less calls `copy_run` without the loop of runs,
   whose check sits at its latch and so ran once even for a copy of three
   bytes (below).
+  Without `--release` a run of bytes goes eight at a time where the target
+  does not begin inside the source's first eight; the optimizer does that,
+  and for every element, with it.
 - *Recursion.* Before optimisation the compiler finds call cycles among
   the functions that check (Tarjan over direct calls, across modules) and
   puts a call to `__iyi_preempt_entry` at each one's entry, which LLVM is
@@ -6645,7 +6767,7 @@ alias; `bench/chaos_exercise.sh` holds a `Unit` under seeds (III.4.17);
 `bench/lsp_session.py` steps 23s and 23u hold the hints, the definition
 in their tooltips, and the hovers on `Unit` and `spawn(in:)`.
 
-#### III.4.19 Heaps per unit: **EXPERIMENTAL — a prototype behind `-Dheap_partitions`, default off**
+#### III.4.19 Heaps per unit: **EXPERIMENTAL — a prototype behind `-Dheap_partitions`, which 0.23.0's compiler refuses**
 
 Every unit allocates in one shared heap today, and a collection marks it
 whole while the program stops. The prototype gives each pool unit
@@ -6805,6 +6927,16 @@ bytes: it must be 0. It fails on the compiler copy that counts a probe's reads
 (`IYI_SPAWN_BROKEN=probeused`, which builds the test's own 400 KB constant
 only an uncalled def reads), on a std/unicode that reads five tables as it
 starts, and on a std/curve25519 whose fixed-base table is a constant again.
+
+**A constant whose first value needs itself panics: PROPOSED text, built in the
+self-hosted compiler.** `FIRST = first`, whose def reads `SECOND`, beside
+`SECOND = second`, whose def reads `FIRST`, read the null or the zero that was
+there. Whether such a read comes first is known when the program runs, so a
+constant whose value may reach itself, through the defs it calls and the
+constants those read, is not refused. Every read of it asks whether the value is
+made (`__iyi_once_named`), and one that the value itself waits for ends in ``the
+first value of `FIRST` needs `SECOND`, and the first value of `SECOND` needs
+`FIRST` ``. Every other constant is read as before, with no question.
 
 **1. A module initialises after every module it imports.** R-1 makes `import` a
 DAG, so this is a partial order with no cycles to resolve, and it needs no
@@ -6969,7 +7101,11 @@ and so is the cycle refusal R-1 asserted and the compiler did not perform.
 Rule 5 is the one with a real cost and no measurement behind it yet, and it is
 the one to be suspicious of.
 
-### III.6 Crystal interoperation: **BUILT as an artifact — `iyi bind`; the `extern module` spelling below is not**
+### III.6 Crystal interoperation: **BUILT as an artifact — `iyi bind`; REMOVED in 0.23.0**
+
+**Read this section as history.** 0.22.0 is the last release that builds
+Crystal's sources, and with them went `--crystal`, `iyi bind`, `iyi tool bind`
+and `iyi migrate`. What follows is how they worked and what they cost.
 
 The question, asked as "how does iyi use a shard without rebuilding it every
 build, the way Gleam uses an Elixir package?"
@@ -8182,6 +8318,17 @@ so there is no second kind of line to keep in step. `iyi.sum` keeps one
 entry per module that builds. `--check` writes nothing and exits 1 when a
 change is due.
 
+**`iyi mod graph` and `iyi mod why` read the graph MVS walks.** `graph`
+prints one edge per requirement the resolver read: the root module names
+each line without a version of its own, and a dependency is named at the
+exact version whose manifest wrote the edge, including a version another
+minimum outbids because its requirements still count. `why MODULE` names
+the selected version - the highest minimum - and every requirement that
+asks for the module, each with a path from the root to the manifest that
+wrote it; a requirement read from an outbid manifest is included too. A
+module nothing requires is named as such rather than handed an empty
+answer, and neither verb writes `iyi.mod` or `iyi.sum`.
+
 **A package's reach is said when it arrives and when it moves.** Go's
 `go get` names the version and nothing about what came with it; an
 upgrade that starts opening sockets reads the same as one that fixed a
@@ -8651,28 +8798,28 @@ than they fix. A collector on the compiler binary is the ancestor
 library III.9 spent a release shedding, and it taxes every one-shot
 build (the Makefile's own measure: 29% more peak memory). A second
 binary with a collector keeps the floor but adds an exception to it.
-What the daemon does needs neither: **analyse, work, exit, and let the
-next process be the forgetting.** So `iyi lsp` is two processes — a
-proxy that speaks the protocol and keeps the open buffers, and a worker
-(`iyi lsp --worker`, today's server unchanged) that compiles and is
-*retired*: when it has cost half a gigabyte, which it measures and says
-(`iyi/footprint`), or when the wire has been quiet for two seconds, so
-the replacement's first compile is paid out of the silence instead of
-the next keystroke. A worker with a request in flight is never retired,
-which is what keeps the code lens that runs the person's program from
-being killed to save memory. The result is a session whose cost is what
-is open rather than how long it has been open: the same forty edits
-peak at 518 MB and rest at **95–112 MB**, measured by
-`bench/lsp_memory.py`, whose `--direct` flag drives the single process
-so the numbers it rules out stay reproducible rather than remembered.
-Two properties fell out and are worth as much as the megabytes: a
-front-end crash is now one bad answer — whoever was waiting is told
-`-32603` and the next question is answered by a fresh worker, where
-before the session died with the process — and the proxy is small
-enough to be boring, because it parses four notifications and two
-requests and relays everything else as bytes, malformed frames
-included, so the protocol's refusals still come from the one place that
-implements them.
+What the daemon does needs neither: analyse, work, exit, and let the next
+process forget. `iyi lsp` is a proxy that speaks the protocol and keeps
+the open buffers, plus a worker (`iyi lsp --worker`) that compiles.
+The proxy admits one ordinary turn at a time and observes its private
+fence before admitting another. It retires an idle worker after reported
+memory growth crosses its threshold or after two seconds of quiet. A
+request still owed an answer keeps its worker alive, so a code lens
+running the person's program is not killed to save memory. A successor
+receives the dispatched buffer versions before it takes the next turn.
+If a worker dies before it gets permission to analyze an edit, the
+successor checks the current full text and version. It does not apply
+the incremental ranges twice. An analysis already granted is not
+replayed automatically: the text itself may have caused the crash.
+
+For the forty-edit workload measured by `bench/lsp_memory.py`, the tree
+peaked at 518 MB and rested at 95-112 MB. The gate also drives a
+25-document restore and pipelined typing, checking answers, queueing and
+process-tree RSS. The queue stores waiting frames in the proxy; neither
+its size nor the memory used by one analysis has an absolute byte cap.
+A front-end crash reports `-32603` to requests it interrupted, and the
+next request can start a new worker. Malformed frames still reach the
+worker's protocol handler.
 
 #### 3. The rest of the verbs, and which are design consequences
 
@@ -8889,6 +9036,31 @@ not the subcommand's own usage. It prints `Usage: iyi tool` now.
 `test` and a package manager are both larger than any of these and neither is
 blocked by them.
 
+#### The guide in the binary: **BUILT — `iyi guide`, held by `bench/guide.py`**
+
+`iyi doc` answers what can be called; it does not teach the language, and a
+model's prior is Ruby's and Crystal's. `iyi guide [TOPIC]` prints a page of
+the language guide from the binary, with no network and no source tree, and
+`iyi guide skill` prints a skill file for coding agents. The pages are
+src/compiler/command/guide/*.md, read into the compiler as it is built and
+served by `iyi mcp` as `guide`. `bench/guide.py` compiles and runs every example in
+them, checks each claimed value and error, and checks that every verb, topic
+and std module they name exists. Whether the skill file saves an agent rounds
+is measured in AI_FIRST.md §5; nothing here claims it until that says so.
+
+#### Allocation budgets: **BUILT — `std/budget`, held by `test/std/budget_test.iyi`**
+
+`assert_max_allocs(3) { ... }` fails when a block allocates more than it
+promised, `bytes:` bounds the bytes too, and `count_allocs { ... }` answers
+both numbers. It is a library assertion with no language change: a count
+depends on the inputs, the optimizer tier and escape analysis, so it is a
+fact about one build's run, not about a declaration. The counters are built
+only under `-Diyi_count_allocs`, at the compiler's allocation entries, so no
+other program pays for them; without the flag the calls panic and say how to
+build. `iyi test` adds the flag to a test that imports `std/budget`, directly
+or through a project module. Allocations of other tasks running while the
+block runs are counted too.
+
 ### III.9 The dependency floor: **MEASURED; the collector decided (B #20): iyi writes its own**
 
 "Zero external dependencies" is two questions that have been asked as one. They
@@ -8982,10 +9154,10 @@ the floor next — allocate, never free, kept on purpose and documented
 loudly (Appendix B #23) — until GC_DESIGN.md's collector was built,
 gated, and measured against it (`bench/gc_default.py`). Now the owned
 collector is the default: same floor, plus collection. `-Dgc_none`
-selects the bump pointer for a program that wants the last nanosecond
-and accepts unbounded memory; `-Dgc_boehm` restores libgc, the four
-`GC_*` symbols and all, and is the third door, kept so nothing that
-passes it breaks.
+selected the bump pointer for a program that wanted the last nanosecond
+and accepted unbounded memory; `-Dgc_boehm` restored libgc, the four
+`GC_*` symbols and all. Both doors closed with 0.23.0, whose compiler
+refuses them by name: the owned collector is the heap of every program.
 
 #### The collector is not hygiene, it is R-4
 
@@ -9399,12 +9571,13 @@ artifact's hashing needs no libcrypto. The pattern to notice is that both were
 cheap and both removed a dependency permanently.
 
 **A syscall-backed C subset is not a libc, and links nothing (decided by the
-owner, 2026-12-01).** The self-hosted native backend writes an x86_64 Linux
-program as a static executable with no interpreter, no dynamic section and no
+owner, 2026-12-01).** The self-hosted native backend writes a Linux
+program (x86_64, and aarch64 since 2026-12-27) as a static executable with no interpreter, no dynamic section and no
 library. A program built with an empty prelude that calls C itself (the
 pipeline's fixtures: `exit`, `malloc`, `putchar`, ...) was refused there by
 the function's name. It now takes those functions from
-`src/compiler/native/rt/libc_linux_x86_64.ir`, a named C subset (`exit`,
+`src/compiler/native/rt/libc_linux_x86_64.ir`, or its twin
+`libc_linux_aarch64.ir`, a named C subset (`exit`,
 `malloc`, `free`, `calloc`, `realloc`, `putchar`, `puts`, `getpid`, `time`,
 `strchr`, `memset`, `memcmp`, `abs`, `labs`) written in IR on raw system calls
 and compiled into the executable, each function only when the program leaves
@@ -9428,6 +9601,14 @@ is made at the link, by what the output links. A program that calls only subset
 C gets the libc branch of the thread start too, as hosted answers
 `program_calls_c?`, and the subset's `pthread_create` (a raw clone on the
 runtime's stack, covering only what the runtime calls) keeps it static.
+
+macOS and Windows have the same rule. A program that names no library of its own
+and calls only what the floor's libraries have is linked by the compiler, which
+starts no other program. One that names another library or framework, or a
+function of the system's that the compiler's own linker does not know, is linked
+by the system's linker: `cc` on macOS, Microsoft's `link.exe` on Windows, which a
+machine then has to have. `ldflags:` never starts a command, as no macro does
+(`pkg_config:` asks pkg-config).
 
 #### The four that needed a real decision
 
@@ -9946,6 +10127,12 @@ sentence rather than a trap code, because a sandbox whose denials cannot
 be read teaches nobody. Run in CI beside the wasi arm that already links
 and runs `hello` there.
 
+`iyi run --sandbox FILE` is the same as a verb, and wasmtime is the one tool it
+needs: the self-hosted compiler links the module itself
+(`src/compiler/native/wasm/link.iyi`, held to wasm-ld's answers by
+`bench/native_wasm_link_exercise.sh`). A program with C of its own is linked by
+wasi-sdk, and refused by name where there is none.
+
 What this is not, said plainly: it is not an argument that native iyi
 binaries are sandboxes — a native binary has the kernel — and it is not a
 capability system. When the wasm32 arm grows real IO it will grow it
@@ -9955,9 +10142,10 @@ designed before it gets built.
 #### III.12.1 The freestanding wasm32 target: the host contract
 
 `wasm32-unknown-unknown` is a freestanding WebAssembly module. Its flags are
-`wasm32`, `unknown` and `bits32`, without `wasi` or `unix`. The link command
-uses `wasm-ld --no-entry` and carries no libc, WASI runtime, startup object or
-compiler-rt. Only referenced host functions are imported, all from module
+`wasm32`, `unknown` and `bits32`, without `wasi` or `unix`. The compiler links
+it itself, and `--cross-compile` prints the `wasm-ld --no-entry` command that
+links its object; either way it carries no libc, WASI runtime, startup object
+or compiler-rt. Only referenced host functions are imported, all from module
 `iyi`:
 
 | Import | Contract |
@@ -9971,11 +10159,21 @@ compiler-rt. Only referenced host functions are imported, all from module
 | `idle(timeout_ms: i32)` | JSPI suspending import. Resume after the timeout; -1 means no deadline. |
 | `fiber_exit(next: i32, next_stack_top: i32)` | Plain import. End this fiber and schedule its successor. |
 
-On this target `--release` passes `--strip-debug` to `wasm-ld`, removing
-DWARF from the linked module while retaining its function name section for
-host stack traces. Add `-d` to keep full symbolic debug information instead.
-The same rule applies to `--release -O z`; the latter asks LLVM to optimize
-for size. Plain builds and `wasm32-wasi` keep their existing debug policy.
+A `--release` module has no DWARF (`--strip-debug` in the command
+`--cross-compile` prints) and keeps the names of its functions for a host's
+stack traces. A plain build names the files and lines of its code too.
+
+**What the code is.** A module uses wasm's bulk memory, sign extension,
+saturating conversions, several results and exported mutable globals, which
+every current host has; `--mattr +simd128` lets it use the vectors of
+`UInt64x2` as well. A function whose frame has to lie in memory keeps it on a
+shadow stack of 1 MiB below the heap, and a value a collection has to find is
+written there where it is made, since no program can read a wasm local
+(GC_DESIGN.md, Stage 10). A recursion that comes to the end of that stack says
+so and exits with 1; one that comes to the end of the host's own stack is a
+trap of the host's. A function of C and one of iyi hand each other numbers and
+structs by the tool conventions' basic C ABI: a struct of one number travels
+as the number, any other by address.
 
 The module exports `memory`, `iyi_start() -> i32`, `iyi_alloc(size: i32) ->
 i32`, and `iyi_free(ptr: i32)`. The host calls `iyi_start` before any other
@@ -10192,19 +10390,30 @@ obligation. A plain spawn whose block reaches the program's own unsafe
 module still runs in parallel when it is otherwise proven, and
 `--explain-spawn` and the editor's hint say it reaches unsafe code.
 
-**The fault message is true.** A program that dies of a memory fault is
+**Two reads of an unwritten field are not refused: PROPOSED text.** Both
+die of a memory fault, or read a zero, in a module without the mark:
+
+- `C.allocate` makes an object no `initialize` has run on, and a field read
+  before it is written is null. It is for a macro that builds an object
+  field by field, as db's `derive db_serializable` does in the program's own
+  file; anything else calls `new`.
+- A method the superclass's `initialize` calls, overridden in a subclass,
+  reads the subclass's field before the subclass's `initialize` has assigned
+  it. Assign such a field before `super(...)`.
+
+**The fault message is true** but for those two. A program that dies of a memory fault is
 told that outside a module marked `@[Unsafe]` an iyi program cannot
 reach memory it does not own, and which of its own modules - std's and
 the runtime's aside - are marked: the compiler writes the list into the
 binary (`Crystal::IYI_UNSAFE_MODULES`), and the Windows handler prints
 it in pieces, allocating nothing.
 
-**Where the repository stands.** `src/std` has 87 marked modules of
-136, every reason read and rewritten by hand from `iyi fix`'s starting
+**Where the repository stands.** `src/std` has 88 marked modules of
+139, every reason read and rewritten by hand from `iyi fix`'s starting
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has
-106 marked programs of 265, and none of `samples/iyi`'s 28 programs
+108 marked programs of 270, and none of `samples/iyi`'s 28 programs
 needs one. The specs' snippets whose stand-in for the prelude or std (a
 `@[Primitive]`, a `lib`, a `Pointer` field, a `@[Share]` type,
 `uninitialized` storage) sits in the compiled module are marked as the
@@ -10231,8 +10440,60 @@ warning, which keeps the set honest, and splitting raw code into a small
 module of its own, the way Rust crates isolate theirs. Counted at
 2f070a01e by reading the sources, blocks (`unsafe { }`) would have
 wrapped 2,338 runs of lines in src/std, 900 in src/iyi and 607 in bench,
-and a mark per declaration 1,535, 469 and 258 defs, against 87, 15 and
-106 module marks.
+and a mark per declaration 1,535, 469 and 258 defs, against 88, 15 and
+108 module marks.
+
+### III.14 When a call reads its receiver and its arguments: **the behaviour DECIDED by the owner on 2026-12-26 and BUILT in the self-hosted compiler; this wording PROPOSED**
+
+A call evaluates its receiver, then its arguments from left to right in
+the order they are written, then runs the def.
+
+**An argument is a value, taken where it is written.** What a later
+argument does to the variable, field or class variable an earlier one
+names does not change the earlier one. A struct, a tuple and a union are
+values like a number:
+
+```iyi
+v = Point.new(1)
+shape.add(v, v.move(7)) # add gets the point at 1, and what move answers
+```
+
+It holds for every call: one decided at run time (a receiver of an
+abstract type or a union, overloads chosen by a union argument),
+`yield v, v.move(7)` and `Proc#call`. A reference is a value too: the
+def gets the object `v` named, and sees what a later argument changed in
+that object.
+
+An array or a hash literal is not covered yet: `[a, (a = 5)]` stores its
+computed elements first and reads `a` last, as in Crystal. A tuple reads
+each element where it is written.
+
+**A receiver is the variable itself.** `v.move(7)` on a struct changes
+`v`. So the receiver of a struct's method is a place, not a copy: `v.add(v.move(7))`
+runs `add` on the moved `v`.
+
+**A receiver in a `@[ThreadLocal]` is that of the thread the def runs
+on.** An argument may wait, and a task that waited may go on on another
+thread. `@@slot.set(channel.receive)` changes the `@@slot` of the thread
+that goes on, not of the one the task left. It holds for the variable and for a field
+of a struct in it (`@@slot.@inner.set(…)`). It ends where the def
+begins: a struct's own method that waits half way still has the `self`
+it was called on, the thread's that it started on.
+
+**What it costs.** An argument is copied only when a later argument may
+change it: when that one names the variable in a call or an assignment,
+or, for a field, a class variable or a captured variable, when it runs
+code that is not seen to only read. Nothing else has a copy, in a
+default build or in a release one.
+
+**The shipped compiler does otherwise.** The one written in Crystal
+passes the changed struct in the calls decided at run time, in `yield` and in
+`Proc#call` (its direct calls are right), and writes a thread-local's struct on the
+thread the task left. The difference is meant, and
+`bench/fixtures/compile_argument_order` holds both answers.
+
+A `--crystal` program keeps Crystal's answers, the changed struct in those
+three among them: the shipped compiler builds it.
 
 ---
 
@@ -11527,7 +11788,7 @@ The other honest limit: codegen's own prelude cost is untouched: 0.7 s of the
 2.2 s build, now the dominant term, and reducing it is the object-code
 section's job, which Crystal's existing `.o` reuse already does part of.
 
-### IV.1d The daemon. The measurement, shipped, and then outlived
+### IV.1d The daemon. The measurement, shipped, outlived, and REMOVED in 0.23.0
 
 **Read this section knowing how it ends.** The daemon was built to hold
 Crystal's 107,719-line prelude analysed between builds, and it did, and then
@@ -14324,8 +14585,8 @@ Named honestly, so nobody mistakes this draft for complete.
     source has to be.
 
 12c. **Portability, moved from compiled to run.** An iyi program compiles
-    for ten targets; initially it was tested on one. Six of the ten now
-    run in CI: x86-64 glibc natively, x86-64 musl in an Alpine container,
+    for ten targets; initially it was tested on one. Then six ran
+    in CI: x86-64 glibc natively, x86-64 musl in an Alpine container,
     aarch64 under emulation, wasm32-wasi under wasmtime, freestanding wasm in
     Node and headless Chrome, and aarch64-darwin natively. The wasm checks
     compare output with the same program's native output.
@@ -14333,6 +14594,9 @@ Named honestly, so nobody mistakes this draft for complete.
     A cross-compile emits the object and prints its link command. Native targets
     use their platform toolchain, WASI uses its C driver, and freestanding wasm
     uses `wasm-ld`. The default collector is part of iyi's runtime.
+
+    Since 0.23.0 the compiler links native programs itself, and three of the
+    ten are gone: arm-linux-gnueabihf, x86-64 macOS and MinGW.
 
     **Windows cost more than that, and what it cost is a lesson about the
     audit.** A Windows runner has the linker and the runtime this workflow was
@@ -14559,7 +14823,7 @@ Named honestly, so nobody mistakes this draft for complete.
     shards exist and none of them is written to iyi's rules, so "run them
     directly" is not a compatibility problem, it is the four rules: `require`
     against R-1, inference against R-2, monkey patching against R-3, and
-    Crystal's 8,161-line standard library against iyi's own 37,491-line prelude.
+    Crystal's 8,161-line standard library against iyi's own 38,328-line prelude.
 
     What is measurable is narrower and better than that framing suggests, and
     it was measured on **Kemal 1.12.0**, which compiles under this compiler
@@ -15674,6 +15938,13 @@ compiler builds itself, and the result builds itself again to the same
 bytes. The first release cut from that binary is what every later build
 starts from, and the Crystal-hosted compiler is deleted after it, when the
 same fixed point holds on every host iyi runs on.
+
+**Where it stands (27 December 2026).** 0.23.0 is that first release. No
+Crystal and no LLVM is in its packages or asked for by its build, whose rule is
+the Makefile's: a seed builds the compiler, that one builds it again, and a
+package is made only when a third build is the second one's bytes. The seed is
+the release `seed.lock` names, with its checksum. The Crystal-hosted compiler is
+in the repository as the oracle alone (`make hosted=1`), and 0.24.0 deletes it.
 
 **What was decided.** One decision: that iyi becomes a self-hosting project,
 which reverses Appendix B #10. The order it arrives in is part of the

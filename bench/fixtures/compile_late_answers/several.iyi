@@ -1,0 +1,16 @@
+require "./shapes"
+
+# The answer goes to one of two defs, and fits neither yet.
+def shown(value : Int32) : String
+  "whole #{value}"
+end
+
+def shown(value : String) : String
+  "text #{value}"
+end
+
+def answer(s : Shape) : String
+  shown(side(s))
+end
+
+puts answer(Tile.new(3))

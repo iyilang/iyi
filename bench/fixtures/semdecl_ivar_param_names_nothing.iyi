@@ -1,0 +1,26 @@
+# A type a parameter writes for its variable that nothing has, is private to another type, or has such an argument: hosted
+# guesses nothing from it and builds the class, and what else assigns the variable gives its type.
+class Shut
+  private class Hidden
+  end
+end
+
+class Held
+  def initialize(@output : Nope)
+  end
+
+  def initialize(@output : Pointer(Nope))
+  end
+
+  def initialize(@output : Shut::Hidden | Int32)
+  end
+
+  def initialize
+    @output = 1
+  end
+end
+
+class Lone
+  def initialize(@output : Nope)
+  end
+end

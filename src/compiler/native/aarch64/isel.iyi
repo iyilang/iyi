@@ -16,6 +16,7 @@ module compiler/native/aarch64/isel
 # reachable exception pads, and intrinsics outside the overflow family, trap,
 # expect, assume and donothing.
 
+import compiler/ir/debug::{debug_stop?}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{Op, Inst, Block, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
@@ -25,14 +26,17 @@ import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionM
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
-import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
+import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
-import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, reg_name, callee_saved_gprs, xzr_reg}
-import compiler/native/target::{TargetDesc, TlsForm}
+import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, cond_invert, reg_name, callee_saved_gprs, xzr_reg}
+import compiler/native/target::{TargetDesc, TlsForm, undecided_routine}
 import compiler/native/aarch64/abi::{aarch64_target}
-import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
-import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic}
+import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_call, assign_return, assign_iyi_call, assign_iyi_return, c_signature?, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, acquire_on_load?, release_on_store?, icmp_unsigned?}
+import compiler/native/held_addresses::{HeldAddresses}
+import compiler/ir/opt/effects::{leaves_base?}
+import compiler/ir/opt/fold::{high_word_zero?}
+import compiler/native/aarch64/fold::{integer_constant, add_immediate?, logical_immediate, single_bit, division_magic, signed_magic}
 import compiler/native/aarch64/peephole::{fold_peepholes}
 
 import compiler/native/asm/constraints::{parse_operand, parse_clobber, digits?, ConstraintClass, ConstraintError, OperandConstraint}
@@ -103,6 +107,8 @@ enum DeferredKind
   Overflow
   OverflowFlag
   OverflowValue
+  Rotate
+  BranchTests # an or, or an and, of compares, a float's among them, whose one use is a branch: one branch each
 end
 
 class Isel
@@ -119,7 +125,7 @@ class Isel
   getter failure : String?
   getter max_outgoing : Int64
   property cur : MBlock
-  property cur_ir_name : String
+  property cur_ir : Block
   property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
   property sret_vreg : Int32
 
@@ -131,19 +137,27 @@ class Isel
     @leaves = [] of Array(Int32)
     @index = FunctionInts.new(own)
     @uses = FunctionInts.new(own)
+    @zero_loaded = FunctionInts.new(own)
+    @mem_uses = FunctionInts.new(own)
+    @held = HeldAddresses.new(@fn, own)
+    @unindexed = FunctionMap(Bool).new(own)
     @users = FunctionMap(Array(Inst)).new(own)
     @inst_blocks = FunctionInts.new(own)
     @deferred = FunctionMap(DeferredKind).new(own)
+    @branch_tests = FunctionMap(Array(Inst)).new(own)
     @slots = FunctionInts.new(own)
     @overflow_value = Hash(Value, Inst).new
+    @rotates = Hash(Value, {Value, Int64}).new
     @paired = Hash(Value, Inst).new
     @block_index = Hash(Block, Int32).new
     @edge_count = 0
     @failure = nil
     @max_outgoing = 0_i64
     @cur = MBlock.new(0, "")
-    @cur_ir_name = ""
+    @cur_ir = @fn.blocks[0]
     @cur_loc = nil
+    @cur_stop = false
+    @arrivals = [] of DebugArrival?
     @sret_vreg = -1
     @iyi_result_vreg = -1
     @desc = desc || aarch64_target(@darwin)
@@ -152,10 +166,17 @@ class Isel
     # gives a function on darwin its frame-pointer attribute: LLVM spills x29 and x30 in them and never points x29 at the
     # record. The chain libc's `backtrace` walks goes from a frame below one of them to its caller's, so the function's own
     # return address is no frame: no `__iyi_program` under `__iyi_main`, no `__iyi_main` under an initializer.
-    @mf.omit_frame_pointer = @darwin && (@fn.name == "__iyi_main" || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init"))
+    # A debugger finds the variables of one from x29.
+    @mf.debug_optimized = !@fn.debug.nil? && (told = module_ref.debug) && told.optimized ? true : false
+    @mf.omit_frame_pointer = @darwin && (@fn.name == "__iyi_main" || @fn.name.ends_with?(":init") || @fn.name.ends_with?(":const_init")) && (@fn.debug.nil? || @mf.debug_optimized)
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------
+
+  # A refusal of an instruction, a register or a form of `asm`, with the way to write the instruction all the same.
+  def fail_asm(message : String) : Nil
+    fail("#{message}; `.inst` writes any instruction by its bytes")
+  end
 
   def fail(message : String) : Nil
     unless @failure
@@ -168,14 +189,24 @@ class Isel
   end
 
   def leaf_class(t : IrType) : RegClass
-    t.float? ? RegClass::Fpr : RegClass::Gpr
+    t.float? || t.vector? ? RegClass::Fpr : RegClass::Gpr
+  end
+
+  # A fresh virtual register for a leaf.
+  def leaf_vreg(t : IrType) : Int32
+    t.vector? ? @mf.new_wide_vreg : @mf.new_vreg(leaf_class(t))
+  end
+
+  # The bits a copy into a register moves: all of a vector's.
+  def copy_bits(d : Int32) : Int32
+    @mf.vreg_wide[d] ? 128 : 64
   end
 
   # One fresh virtual register per leaf of `t`, in layout order.
   def fresh_leaves(t : IrType) : Array(Int32)
     # The common scalar case has one leaf at offset zero; it needs no flattened tuple array.
     if !t.void? && !t.struct? && !t.array? && (!t.int? || t.bits <= 64 || t.bits % 64 != 0)
-      v = @mf.new_vreg(leaf_class(t))
+      v = leaf_vreg(t)
       @mf.mark_pointer(v) if t.pointer?
       return [v]
     end
@@ -203,8 +234,13 @@ class Isel
 
   def emit(inst : MInst) : Nil
     # A call, or inline asm, which may hold one: its return address lies in the asm.
-    if (inst.call || !inst.asm.nil?) && (loc = @cur_loc)
-      inst.loc = @mf.add_loc(loc)
+    # With a debugger to tell, every instruction has the line it is of.
+    if loc = @cur_loc
+      if inst.call || !inst.asm.nil? || @mf.debug_in_place?
+        inst.loc = @mf.add_loc(loc)
+      elsif @mf.debug_optimized
+        inst.loc = @mf.add_quiet_loc(loc, @cur_stop)
+      end
     end
     @cur.insts << inst
   end
@@ -263,8 +299,7 @@ class Isel
       return [const_gpr(v)]
     end
     if c.op == Op::ConstFloat
-      g = const_gpr(c.aux_int)
-      return [move_bits_to_fp(g, t.bits)]
+      return [float_bits(c.aux_int, t.bits)]
     end
     if c.op == Op::ConstNull || c.op == Op::ConstUndef || c.op == Op::ConstPoison || c.op == Op::ConstZero
       return zero_leaves(t)
@@ -292,12 +327,36 @@ class Isel
     acc = [] of Int32
     flatten_leaves(@layout, t).each do |l|
       if l[1].float?
-        acc << move_bits_to_fp(const_gpr(0_i64), l[1].bits)
+        acc << float_bits(0_i64, l[1].bits)
       else
         acc << const_gpr(0_i64)
       end
     end
     acc
+  end
+
+  # A float of a known pattern: zero, and what an fmov says itself, in one instruction.
+  def float_bits(bits : Int64, width : Int32) : Int32
+    immediate = bits == 0_i64 ? -1_i64 : float_immediate(bits, width)
+    return move_bits_to_fp(const_gpr(bits), width) if immediate.nil?
+    f = @mf.new_vreg(RegClass::Fpr)
+    m = mop(MOp::FMovImm)
+    m.fp = true
+    m.size = width
+    m.imm = immediate.as(Int64)
+    m.defs << vop(f)
+    emit(m)
+    f
+  end
+
+  # The 8 bits by which an fmov names a float: its sign, an exponent from -3 to 4 and four bits of fraction. nil for any other.
+  def float_immediate(bits : Int64, width : Int32) : Int64?
+    return nil unless width == 32 || width == 64
+    fraction = width == 32 ? 23 : 52
+    return nil unless bits & ((1_i64 << (fraction - 4)) - 1_i64) == 0_i64 # float-immediate-fraction
+    exponent = ((bits >> fraction) & (width == 32 ? 255_i64 : 2047_i64)) - (width == 32 ? 124_i64 : 1020_i64)
+    return nil unless exponent >= 0_i64 && exponent <= 7_i64 # float-immediate-exponent
+    (((bits >> (width - 1)) & 1_i64) << 7) | ((exponent ^ 4_i64) << 4) | ((bits >> (fraction - 4)) & 15_i64)
   end
 
   def move_bits_to_fp(g : Int32, bits : Int32) : Int32
@@ -347,7 +406,7 @@ class Isel
     if v.is_a?(Inst)
       inst = v.as(Inst)
       kind = @deferred[v]?
-      if kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress || kind == DeferredKind::Multiply || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest || kind == DeferredKind::SelectCompare || kind == DeferredKind::SelectFloatCompare || kind == DeferredKind::SelectHint
+      if kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress || kind == DeferredKind::Multiply || kind == DeferredKind::Compare || kind == DeferredKind::Hint || kind == DeferredKind::BitTest || kind == DeferredKind::SelectCompare || kind == DeferredKind::SelectFloatCompare || kind == DeferredKind::SelectHint || kind == DeferredKind::Rotate
         @deferred.delete(v)
         lower_inst(inst)
       elsif kind == DeferredKind::Overflow
@@ -445,6 +504,27 @@ class Isel
   # one (`load ptr, ptr @g` on a `thread_local` global): each such use computes the address afresh, so no
   # address outlives a call that may have moved the fiber to another thread.
   def thread_local_address(g : Global) : Int32
+    if @desc.tls == TlsForm::LocalExec && g.initializer.nil? && g.linkage == Linkage::External && g.tls == TlsModel::GeneralDynamic
+      # C's, in an object or a library of the program's own: the linker or the loader writes its offset (initial-exec,
+      # which a library loaded with the program allows).
+      tp = gpr
+      m = mop(MOp::Mrs)
+      m.imm = 0_i64
+      m.defs << vop(tp)
+      emit(m)
+      offset = gpr
+      m = mop(MOp::LoadGotTprel)
+      m.sym = symbol_index(g.name)
+      m.defs << vop(offset)
+      emit(m)
+      address = gpr
+      m = mop(MOp::Add)
+      m.defs << vop(address)
+      m.uses << vop(tp) # initial-exec-address
+      m.uses << vop(offset)
+      emit(m)
+      return address
+    end
     if @desc.tls == TlsForm::LocalExec && g.tls != TlsModel::LocalExec
       fail("thread-local #{g.name} has the #{g.tls} model; Linux lowers only the local-exec model in this slice")
       return gpr
@@ -612,8 +692,9 @@ class Isel
   # A copy of a register, of the same class.
   def copy_reg(src : Int32) : Int32
     cls = @mf.vreg_classes[src]
-    d = @mf.new_vreg(cls)
+    d = @mf.vreg_wide[src] ? @mf.new_wide_vreg : @mf.new_vreg(cls)
     m = mop(cls == RegClass::Fpr ? MOp::FMov : MOp::Mov)
+    m.size = copy_bits(d)
     m.fp = cls == RegClass::Fpr
     m.defs << vop(d)
     m.uses << vop(src)
@@ -688,6 +769,7 @@ class Isel
     while k < regs.size
       cls = @mf.vreg_classes[dest[k]]
       m = mop(cls == RegClass::Fpr ? MOp::FMov : MOp::Mov)
+      m.size = copy_bits(dest[k])
       m.fp = cls == RegClass::Fpr
       m.defs << vop(dest[k])
       m.uses << vop(regs[k])
@@ -734,11 +816,18 @@ class Isel
   def plan_folds : Nil
     block = 0
     @fn.blocks.each do |b|
+      @held.enter(b)
       b.insts.each do |i|
         @inst_blocks[i] = block
+        @held.see(i, i.op == Op::Call || i.op == Op::Invoke)
+        if i.op == Op::Load && !acquire_on_load?(i.aux.as(MemAux).ordering)
+          @mem_uses.count(i.args[0])
+        elsif i.op == Op::Store && !release_on_store?(i.aux.as(MemAux).ordering) && i.args[0] != i.args[1]
+          @mem_uses.count(i.args[1])
+        end
         i.each_arg do |arg|
           @uses.count(arg)
-          if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ExtractValue)
+          if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ExtractValue || arg.as(Inst).op == Op::Splat)
             users = @users[arg]?
             unless users
               users = [] of Inst
@@ -750,6 +839,7 @@ class Isel
       end
       block = block + 1
     end
+    @held.settle
     block = 0
     @fn.blocks.each do |b|
       b.insts.each do |i|
@@ -763,7 +853,19 @@ class Isel
           plan_mul_add(i, block)
         elsif i.op == Op::Select
           plan_select(i, block)
+        elsif i.op == Op::ZExt
+          plan_zero_load(i)
+        elsif i.op == Op::Intrinsic
+          plan_sum_load(i)
         end
+      end
+      block = block + 1
+    end
+    # After the folds above: an operand one of them takes is left to it.
+    block = 0
+    @fn.blocks.each do |b|
+      b.insts.each do |i|
+        plan_rotate(i, block) if i.op == Op::Or
       end
       block = block + 1
     end
@@ -798,6 +900,7 @@ class Isel
       return nil if plan.is_a?(String)
       shape = plan.as(GepPlan)
       return nil unless shape.terms.empty?
+      return {pointer, 0_i64} if leaves_base?(gep) && @deferred[gep]? != DeferredKind::Address # held-pair
       return {gep.args[0], shape.const_off}
     end
     {pointer, 0_i64}
@@ -808,6 +911,8 @@ class Isel
     a = first.aux.as(MemAux)
     b = second.aux.as(MemAux)
     return false if a.volatile || b.volatile || a.ordering != Ordering::NotAtomic || b.ordering != Ordering::NotAtomic
+    # A pair of words is loaded sign-extended, so a load planned zero-extended stays its own.
+    return false if @zero_loaded.has_key?(first) || @zero_loaded.has_key?(second)
     ta = first.op == Op::Load ? first.type : first.args[0].type
     tb = second.op == Op::Load ? second.type : second.args[0].type
     return false unless (ta.int? || ta.pointer? || ta.float?) && (tb.int? || tb.pointer? || tb.float?)
@@ -868,27 +973,69 @@ class Isel
     end
   end
 
+  # `or (shl x, k), (lshr x, w - k)` over 32 or 64 bits, each shift read by this `or` alone, is one rotate right of x
+  # by w - k. It stays an instruction of its own beside the `eor` that reads it: `eor x0, x1, x2, ror #n` takes two cycles
+  # from either register on an M2, which cost SHA-512 14 % and the hash of a long string 20 %.
+  def plan_rotate(o : Inst, block : Int32) : Nil
+    t = o.type
+    return unless t.int? && (t.bits == 32 || t.bits == 64)
+    x = o.args[0]
+    y = o.args[1]
+    return unless x.is_a?(Inst) && y.is_a?(Inst) && single_local_use?(x, block) && single_local_use?(y, block)
+    left = x.as(Inst).op == Op::Shl ? x.as(Inst) : y.as(Inst)
+    right = x.as(Inst).op == Op::Shl ? y.as(Inst) : x.as(Inst)
+    return unless left.op == Op::Shl && right.op == Op::LShr && left.args[0] == right.args[0] # rotate-source
+    k1 = integer_constant(left.args[1])
+    k2 = integer_constant(right.args[1])
+    return if k1.nil? || k2.nil?
+    return unless k1.as(Int64) > 0_i64 && k2.as(Int64) > 0_i64 && k1.as(Int64) + k2.as(Int64) == t.bits.to_i64 # rotate-amounts
+    @deferred[left] = DeferredKind::Rotate
+    @deferred[right] = DeferredKind::Rotate
+    @rotates[o] = {left.args[0], k2.as(Int64)}
+  end
+
+  def lower_rotate(o : Inst) : Nil
+    source, amount = @rotates[o]
+    a = first_leaf(source)
+    d = gpr
+    m = mop(MOp::RorImm)
+    m.size = o.type.bits
+    m.imm = amount
+    m.defs << vop(d)
+    m.uses << vop(a)
+    emit(m)
+    bind_result(o, [canon(d, o.type)])
+  end
+
+  # An address that only loads and stores read is named by each of them, base and distance: a fixed one in any block, one scaled by the
+  # width of all its accesses in its own block. Where one access cannot, none does.
   def plan_address(v : Value, access : IrType, block : Int32) : Nil
-    return unless v.is_a?(Inst) && single_local_use?(v, block)
+    return unless v.is_a?(Inst) && (@uses[v]? || 0) == (@mem_uses[v]? || 0) # address-only-uses
     gep = v.as(Inst)
     return unless gep.op == Op::Gep
     plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args)
     return if plan.is_a?(String)
     shape = plan.as(GepPlan)
-    if shape.terms.empty?
-      @deferred[gep] = DeferredKind::Address
-      return
+    fixed = shape.terms.empty?
+    folds = !@unindexed.has_key?(gep) && (fixed || (@inst_blocks[gep]? == block && scales_by_access?(gep, shape, access)))
+    if folds && !@held.held?(gep) # held-address
+      @deferred[gep] = fixed ? DeferredKind::Address : DeferredKind::IndexedAddress
+    else
+      @unindexed[gep] = true
+      @deferred.delete(gep) # mixed-width-address
     end
+  end
+
+  def scales_by_access?(gep : Inst, shape : GepPlan, access : IrType) : Bool
     flat = flatten_leaves(@layout, access)
-    return unless flat.size == 1 && flat[0][0] == 0_i64 && shape.const_off == 0_i64 && shape.terms.size == 1
+    return false unless flat.size == 1 && flat[0][0] == 0_i64 && shape.const_off == 0_i64 && shape.terms.size == 1
     leaf = flat[0][1]
-    return unless leaf.int? || leaf.float? || leaf.pointer?
+    return false unless leaf.int? || leaf.float? || leaf.pointer?
     bits = mem_bits(leaf)
-    return unless bits == 8 || bits == 16 || bits == 32 || bits == 64
+    return false unless bits == 8 || bits == 16 || bits == 32 || bits == 64
     term = shape.terms[0]
     index = gep.args[term[0]]
-    return unless index.type.int? && index.type.bits <= 64
-    @deferred[gep] = DeferredKind::IndexedAddress if term[1] == (bits // 8).to_i64
+    index.type.int? && index.type.bits <= 64 && term[1] == (bits // 8).to_i64
   end
 
   def bit_test(v : Value) : Int32
@@ -932,11 +1079,65 @@ class Isel
           @deferred[other] = DeferredKind::BitTest
         end
       end
+    elsif producer.op == Op::FCmp && producer.aux_int != 0_i64 && producer.aux_int != 15_i64
+      @deferred[producer] = DeferredKind::Compare
+      @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
+    elsif (producer.op == Op::Or || producer.op == Op::And) && producer.type.int? && producer.type.bits == 1
+      tests = [] of Inst
+      return unless gather_tests(producer, producer.op, block, tests) && tests.any? { |test| test.op == Op::FCmp }
+      tests.each { |test| @deferred[test] = DeferredKind::Compare }
+      @branch_tests[producer] = tests
+      @deferred[producer] = DeferredKind::BranchTests
+      @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
     elsif producer.op == Op::ExtractValue && producer.aux_int == 1_i64
       if plan_overflow(producer, block)
         @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
       end
     end
+  end
+
+  # The compares an or, or an and, is made of, in their order: each read by it alone and made in the branch's block. Those of the same
+  # operation within it are taken with it.
+  def gather_tests(joined : Inst, op : Op, block : Int32, tests : Array(Inst)) : Bool
+    return false if joined.args[0] == joined.args[1]
+    joined.args.all? do |arg|
+      next false unless arg.is_a?(Inst) && single_local_use?(arg, block) && !@deferred.has_key?(arg)
+      test = arg.as(Inst)
+      if test.op == op
+        gather_tests(test, op, block, tests)
+      elsif (test.op == Op::ICmp && !i128?(test.args[0].type)) || (test.op == Op::FCmp && test.aux_int != 0_i64 && test.aux_int != 15_i64)
+        tests << test
+        true
+      else
+        false
+      end
+    end
+  end
+
+  # To `target` when the compare is what `holds` says. A float's less or greater, and its opposite, are two conditions of which one does.
+  def branch_on(test : Inst, holds : Bool, target : Int32) : Nil
+    if test.op == Op::ICmp
+      emit_icmp(test)
+      branch_when(holds ? int_cond(test.aux_int) : cond_invert(int_cond(test.aux_int)), target) # tests-inverse
+      return
+    end
+    cond = select_float_compare(test)
+    if test.aux_int != 6_i64 && test.aux_int != 8_i64
+      branch_when(holds ? cond : cond_invert(cond), target) # tests-float-inverse
+    elsif (test.aux_int == 6_i64) == holds                  # tests-two
+      branch_when(cond_mi, target)
+      branch_when(cond_gt, target)
+    else
+      branch_when(cond_eq, target)
+      branch_when(cond_vs, target)
+    end
+  end
+
+  def branch_when(cond : Int32, target : Int32) : Nil
+    m = mop(MOp::Bcond)
+    m.cond = cond
+    m.target = target
+    emit(m)
   end
 
   # The value leaf may only be consumed after the branch: its definition moves
@@ -1008,12 +1209,13 @@ class Isel
       end
     end
     @cur = @mf.blocks[0]
-    @cur_ir_name = @fn.blocks[0].name
+    @cur_ir = @fn.blocks[0]
     lower_params
+    @mf.debug_homes = [] of Int32 if @fn.debug
     @fn.blocks.each_with_index do |b, at|
       next unless reachable[at]
       @cur = @mf.blocks[at]
-      @cur_ir_name = b.name
+      @cur_ir = b
       b.insts.each do |i|
         next if @deferred.has_key?(i)
         next if i.op == Op::Phi || is_const_op?(i.op)
@@ -1021,12 +1223,26 @@ class Isel
       end
     end
     @mf.frame.outgoing_bytes = @max_outgoing
+    keep_debug_homes
     @mf
+  end
+
+  # The slot of each variable a debugger is told of: its alloca's, which it lives in for the whole function. Of optimized code, how
+  # the variable arrives where it is an argument that nothing assigns.
+  def keep_debug_homes : Nil
+    if (body = @fn.debug) && (homes = @mf.debug_homes)
+      body.variables.each do |variable|
+        home = variable.home
+        homes << ((home && !@mf.debug_optimized ? @slots[home]? : nil) || -1)
+        at = home.is_a?(Param) && @mf.debug_optimized ? @fn.params.index(home) : nil
+        @mf.debug_arrivals << (at ? @arrivals[at]? : nil)
+      end
+    end
   end
 
   # The parameter assignment of this function, by its convention.
   def param_assignment(params : Array(IrType), sret_first : Bool) : CallAssignment | String
-    return assign_iyi_call(@layout, @desc, params, sret_first) if @fn.cc == CallConv::Iyi
+    return assign_iyi_call(@layout, @desc, params, sret_first) if @fn.cc == CallConv::Iyi && !c_signature?(params)
     assign_call(@layout, @desc, params, params.size, sret_first)
   end
 
@@ -1038,16 +1254,17 @@ class Isel
 
   # The argument assignment of a call, by the convention the call uses.
   def call_assignment(types : Array(IrType), fixed : Int32, sret_first : Bool, iyi : Bool) : CallAssignment | String
-    return assign_iyi_call(@layout, @desc, types, sret_first) if iyi
+    return assign_iyi_call(@layout, @desc, types, sret_first) if iyi && !c_signature?(types)
     assign_call(@layout, @desc, types, fixed, sret_first)
   end
 
-  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call
-  # takes the one its call site names.
+  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call takes the one
+  # its call site names, and so does a call of a function by another type: the branch a proc's call takes when it closes over
+  # something, once the function in it is known to be C's, which closes over nothing.
   def callee_iyi?(i : Inst) : Bool
     callee = i.args[0]
-    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function)
     aux = i.aux
+    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function) && !(aux.is_a?(CallAux) && aux.as(CallAux).fn_type != callee.as(Function).fn_type) # other-type-own-convention
     aux.is_a?(CallAux) && aux.as(CallAux).cc == CallConv::Iyi
   end
 
@@ -1102,6 +1319,14 @@ class Isel
     end
   end
 
+  # Where each parameter that arrives whole in one register, or in one place of the caller's outgoing area, is, for a debugger.
+  def note_arrivals(args : Array(Array(LeafLoc))) : Nil
+    args.each do |locs|
+      whole = locs.size == 1 && locs[0].kind >= 0 && locs[0].kind <= 2
+      @arrivals << (whole ? DebugArrival.new(locs[0].kind == 2 ? -1 : locs[0].reg, locs[0].bits, locs[0].offset) : nil)
+    end
+  end
+
   # Parameters arrive by the convention: registers, or the caller's outgoing area above the frame record.
   def lower_params : Nil
     # An internal result that travels in memory: the buffer's address arrives in the indirect-result register,
@@ -1123,6 +1348,7 @@ class Isel
       return
     end
     call = assignment.as(CallAssignment)
+    note_arrivals(call.args) if @mf.debug_optimized
     i = 0
     while i < @fn.params.size
       regs = lookup(@fn.params[i]).as(Array(Int32))
@@ -1144,7 +1370,7 @@ class Isel
           emit(m)
         else
           m = mop(MOp::Ldr)
-          m.size = loc.fp ? loc.bits : 64
+          m.size = loc.fp || loc.packed ? mem_bits(loc.leaf_type) : 64
           m.fp = loc.fp
           m.imm = 16_i64 + loc.offset
           m.defs << vop(dst)
@@ -1174,6 +1400,7 @@ class Isel
   def lower_inst(i : Inst) : Nil
     return if failed?
     @cur_loc = i.loc
+    @cur_stop = debug_stop?(i) if @mf.debug_optimized
     if first = @paired[i]?
       if @deferred[first]? == DeferredKind::PairedMemory
         lower_memory_pair(first, i)
@@ -1185,7 +1412,9 @@ class Isel
       return
     end
     op = i.op
-    if op == Op::Alloca
+    if op == Op::Splat || op == Op::Fold || (i.type.vector? && op != Op::Load && op != Op::Phi)
+      lower_packed(i)
+    elsif op == Op::Alloca
       lower_alloca(i)
     elsif op == Op::Load
       lower_load(i)
@@ -1235,6 +1464,8 @@ class Isel
       bind_result(i, [d])
     elsif op == Op::FPToSI || op == Op::FPToUI
       lower_fp_to_int(i, op == Op::FPToSI, false)
+    elsif (op == Op::SIToFP || op == Op::UIToFP) && i128?(i.args[0].type)
+      bind_result(i, [wide_to_fp(materialize(i.args[0]), i.type.bits, op == Op::SIToFP)])
     elsif op == Op::SIToFP || op == Op::UIToFP
       src = first_leaf(i.args[0])
       if op == Op::UIToFP
@@ -1382,7 +1613,7 @@ class Isel
         emit(m)
         regs << (lt.float? ? move_bits_to_fp(g, lt.bits) : canon(g, lt))
       else
-        d = @mf.new_vreg(leaf_class(lt))
+        d = leaf_vreg(lt)
         if @deferred[i.args[0]]? == DeferredKind::IndexedAddress
           address = indexed_address(i.args[0])
           m = mop(MOp::LdrReg)
@@ -1395,14 +1626,38 @@ class Isel
           m.uses << addr[0]
         end
         m.size = mem_bits(lt)
-        m.fp = lt.float?
-        m.signed = lt.int? && lt.bits > 1
+        m.fp = lt.float? || lt.vector?
+        m.signed = lt.int? && lt.bits > 1 && !@zero_loaded.has_key?(i)
         m.defs << vop(d)
         emit(m)
         regs << d
       end
     end
     bind_result(i, regs)
+  end
+
+  # A byte or half-word loaded for a zero extension alone is loaded zero-extended (`ldrb`, `ldrh`), and is that extension:
+  # `to_unsafe[i].to_i32` was `ldrsb`, `ubfx` and `sxtw`.
+  def plan_zero_load(widening : Inst) : Nil
+    value = widening.args[0]
+    return unless value.is_a?(Inst) && widening.type.int? && widening.type.bits <= 64
+    load = value.as(Inst)
+    return unless load.op == Op::Load && load.type.int? && (load.type.bits == 8 || load.type.bits == 16)
+    return if widening.type.bits <= load.type.bits || acquire_on_load?(load.aux.as(MemAux).ordering) || (@uses[value]? || 0) != 1
+    @zero_loaded[value] = 1
+  end
+
+  # An i32 loaded only for a checked add or subtract is loaded zero-extended (`ldr w`): the 32-bit `adds` and `subs` read
+  # the low half alone. Apple's M5 forwards the last store of the word to a `ldr w` at once, but not to a `ldrsw`, so
+  # `@size = @size + 1` in an append waited on the store of the call before it.
+  def plan_sum_load(sum : Inst) : Nil
+    id = sum.aux.as(IntrinsicAux).id
+    return unless id == IntrinsicId::SAddOverflow || id == IntrinsicId::SSubOverflow
+    value = sum.args[0]
+    return unless value.is_a?(Inst) && value.type.int? && value.type.bits == 32
+    load = value.as(Inst)
+    return if load.op != Op::Load || acquire_on_load?(load.aux.as(MemAux).ordering) || (@uses[value]? || 0) != 1
+    @zero_loaded[value] = 1
   end
 
   def lower_store(i : Inst) : Nil
@@ -1437,7 +1692,7 @@ class Isel
           m.uses << addr[0]
         end
         m.size = mem_bits(lt)
-        m.fp = lt.float?
+        m.fp = lt.float? || lt.vector?
         emit(m)
       end
       k = k + 1
@@ -1466,7 +1721,8 @@ class Isel
   # dyn + index * stride, for a dynamic index value.
   def scaled_add(dyn : Int32, index : Value, stride : Int64) : Int32
     scaled = canon(first_leaf(index), index.type)
-    product = binop(MOp::Mul, scaled, const_gpr(stride))
+    shift = single_bit(stride, 64)
+    product = shift >= 0 ? immediate_shift(MOp::LslImm, scaled, shift) : binop(MOp::Mul, scaled, const_gpr(stride))
     binop(MOp::Add, dyn, product)
   end
 
@@ -1514,7 +1770,11 @@ class Isel
     m.uses << vop(a)
     emit(m)
     narrow_nsw = (op == Op::Add || op == Op::Sub || op == Op::Shl) && i.aux_int & 2_i64 != 0_i64 && i.type.int? && (i.type.bits == 8 || i.type.bits == 16 || i.type.bits == 32) # n1-immediate-nsw
-    bind_result(i, [narrow_nsw ? d : canon(d, i.type)])
+    # And, or, xor and an arithmetic shift right of canonical values are canonical as computed: every bit from the
+    # width's sign bit up is the same function of bits that all equal their value's sign. A logical shift of the
+    # zero-extension by one or more leaves that sign bit clear.
+    extended = narrow_nsw || op == Op::And || op == Op::Or || op == Op::Xor || op == Op::AShr || (op == Op::LShr && value >= 1_i64) # canon-immediate
+    bind_result(i, [extended ? d : canon(d, i.type)])
     true
   end
 
@@ -1555,12 +1815,29 @@ class Isel
     emit(m)
     if t.bits == 64 || t.bits == 32
       cond = signed ? cond_vs : (sub ? cond_cc : cond_cs)
-      return {t.bits == 32 && needs_value ? canon(raw, t) : raw, cond}
+      return {t.bits == 32 && needs_value && !stored_word_only?(i) ? canon(raw, t) : raw, cond}
     end
     norm = signed ? canon(raw, t) : zext(raw, t)
     result = signed ? norm : (needs_value ? canon(raw, t) : raw)
     compare(raw, norm)
     {result, cond_ne}
+  end
+
+  # Whether only the low half of an i32 checked add or subtract's value is read: every use of it is a 32-bit store. `str w`
+  # takes the `adds` result itself, and the store of a sign extension of it is not forwarded at once on Apple's M5.
+  def stored_word_only?(sum : Inst) : Bool
+    users = @users[sum]?
+    return false unless users
+    users.each do |user|
+      return false unless user.op == Op::ExtractValue
+      next if user.aux_int != 0_i64
+      uses = @users[user]?
+      return false unless uses
+      uses.each do |u|
+        return false unless u.op == Op::Store && u.args[0] == user && u.args[1] != user # stored-word-uses
+      end
+    end
+    true
   end
 
   # Return the shift of a positive power-of-two constant, excluding one.
@@ -1635,27 +1912,31 @@ class Isel
         return true
       end
     end
-    magic = division_magic(divisor)
-    dividend = zext(dividend, i.type) unless signed
-    magnitude = dividend
-    sign = -1
-    if signed
-      sign = immediate_shift(MOp::AsrImm, dividend, 63)
-      magnitude = binop(MOp::Sub, binop(MOp::Eor, dividend, sign), sign)
-    end
-    if magic.multiplier == 0_i64
-      quotient = immediate_shift(MOp::LsrImm, magnitude, magic.shift)
+    if signed && raw > 1_i64
+      quotient = signed_quotient(dividend, divisor)
     else
-      quotient = binop(MOp::Umulh, magnitude, const_gpr(magic.multiplier))
-      if magic.adjust
-        correction = immediate_shift(MOp::LsrImm, binop(MOp::Sub, magnitude, quotient), 1)
-        quotient = binop(MOp::Add, quotient, correction)
+      magic = division_magic(divisor)
+      dividend = zext(dividend, i.type) unless signed
+      magnitude = dividend
+      sign = -1
+      if signed
+        sign = immediate_shift(MOp::AsrImm, dividend, 63)
+        magnitude = binop(MOp::Sub, binop(MOp::Eor, dividend, sign), sign)
       end
-      quotient = immediate_shift(MOp::LsrImm, quotient, magic.shift)
-    end
-    if signed
-      sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64
-      quotient = binop(MOp::Sub, binop(MOp::Eor, quotient, sign), sign)
+      if magic.multiplier == 0_i64
+        quotient = immediate_shift(MOp::LsrImm, magnitude, magic.shift)
+      else
+        quotient = binop(MOp::Umulh, magnitude, const_gpr(magic.multiplier))
+        if magic.adjust
+          correction = immediate_shift(MOp::LsrImm, binop(MOp::Sub, magnitude, quotient), 1)
+          quotient = binop(MOp::Add, quotient, correction)
+        end
+        quotient = immediate_shift(MOp::LsrImm, quotient, magic.shift)
+      end
+      if signed
+        sign = binop(MOp::Eor, sign, const_gpr(-1_i64)) if raw < 0_i64
+        quotient = binop(MOp::Sub, binop(MOp::Eor, quotient, sign), sign)
+      end
     end
     if op == Op::SRem || op == Op::URem
       result = gpr
@@ -1677,6 +1958,15 @@ class Isel
     end
     bind_result(i, [small ? quotient : canon(quotient, i.type)])
     true
+  end
+
+  # A positive divisor that is not a power of two: a signed reciprocal needs no magnitude and no sign restoring.
+  def signed_quotient(dividend : Int32, divisor : UInt64) : Int32
+    magic = signed_magic(divisor)
+    quotient = binop(MOp::Smulh, dividend, const_gpr(magic.multiplier))
+    quotient = binop(MOp::Add, quotient, dividend) if magic.adjust # signed-magic-adjust
+    quotient = immediate_shift(MOp::AsrImm, quotient, magic.shift)
+    binop(MOp::Add, quotient, immediate_shift(MOp::LsrImm, quotient, 63)) # signed-magic-sign
   end
 
   def lower_mul_add(i : Inst) : Bool
@@ -1714,6 +2004,10 @@ class Isel
     t = i.type
     if i128?(t)
       wide_binop(i)
+      return
+    end
+    if @rotates.has_key?(i)
+      lower_rotate(i)
       return
     end
     return if lower_mul_add(i)
@@ -1769,6 +2063,10 @@ class Isel
       bind_result(i, [binop(kind, a, b)])
       return
     end
+    if op == Op::And || op == Op::Or || op == Op::Xor || op == Op::AShr # canon-closed
+      bind_result(i, [binop(kind, a, b)])
+      return
+    end
     bind_result(i, [canon(binop(kind, a, b), t)])
   end
 
@@ -1778,13 +2076,10 @@ class Isel
     t.int? && t.bits == 128
   end
 
-  # Operations on i128 not lowered here: integer-to-float conversions, casts
-  # other than extensions and truncation, switches, and atomic accesses.
+  # Operations on i128 not lowered here: casts other than extensions, truncation and a conversion to a float,
+  # switches, and atomic accesses.
   def wide_unsupported?(i : Inst) : Bool
     op = i.op
-    if op == Op::SIToFP || op == Op::UIToFP
-      return i128?(i.args[0].type)
-    end
     if op == Op::Trunc || op == Op::ZExt || op == Op::SExt || op == Op::PtrToInt || op == Op::IntToPtr || op == Op::BitCast || op == Op::AddrSpaceCast
       return true if i128?(i.type) && op != Op::ZExt && op != Op::SExt
       return i128?(i.args[0].type) && op != Op::Trunc
@@ -1797,9 +2092,16 @@ class Isel
   end
 
   def wide_binop(i : Inst) : Nil
-    a = materialize(i.args[0])
-    b = materialize(i.args[1])
     op = i.op
+    a = materialize(i.args[0])
+    if op == Op::Shl || op == Op::LShr || op == Op::AShr
+      by = i.args[1].is_a?(Inst) && i.args[1].as(Inst).op == Op::ConstInt && i.args[1].as(Inst).aux_hi == 0_i64 ? i.args[1].as(Inst).aux_int : 0_i64
+      if by > 0_i64 && by < 128_i64
+        bind_result(i, wide_shift_by(op, a, by.to_i32))
+        return
+      end
+    end
+    b = materialize(i.args[1])
     if op == Op::Add
       lo = binop(MOp::Adds, a[0], b[0])
       bind_result(i, [lo, binop(MOp::Adc, a[1], b[1])])
@@ -1807,7 +2109,7 @@ class Isel
       lo = binop(MOp::Subs, a[0], b[0])
       bind_result(i, [lo, binop(MOp::Sbc, a[1], b[1])])
     elsif op == Op::Mul
-      bind_result(i, wide_mul(a, b))
+      bind_result(i, wide_mul(a, b, high_word_zero?(i.args[0]), high_word_zero?(i.args[1])))
     elsif op == Op::And
       bind_result(i, [binop(MOp::And, a[0], b[0]), binop(MOp::And, a[1], b[1])])
     elsif op == Op::Or
@@ -1822,13 +2124,27 @@ class Isel
   end
 
   # The low 128 bits of a product: the low halves give the low word, and the cross products of the low halves
-  # give the high word. Products of the high halves lie wholly above 2^128 and drop out.
-  def wide_mul(a : Array(Int32), b : Array(Int32)) : Array(Int32)
+  # give the high word. Products of the high halves lie wholly above 2^128 and drop out, as does one with a half that is zero.
+  def wide_mul(a : Array(Int32), b : Array(Int32), a_low : Bool, b_low : Bool) : Array(Int32)
     lo = binop(MOp::Mul, a[0], b[0])
     h0 = binop(MOp::Umulh, a[0], b[0])
-    t1 = binop(MOp::Mul, a[0], b[1])
-    t2 = binop(MOp::Mul, a[1], b[0])
-    [lo, binop(MOp::Add, binop(MOp::Add, h0, t1), t2)]
+    h0 = binop(MOp::Add, h0, binop(MOp::Mul, a[0], b[1])) unless b_low
+    h0 = binop(MOp::Add, h0, binop(MOp::Mul, a[1], b[0])) unless a_low
+    [lo, h0]
+  end
+
+  # A 128-bit shift by a number of 1 to 127.
+  def wide_shift_by(op : Op, a : Array(Int32), by : Int32) : Array(Int32)
+    if op == Op::Shl
+      return [const_gpr(0_i64), by == 64 ? a[0] : immediate_shift(MOp::LslImm, a[0], by - 64)] if by >= 64 # wide-by-word
+      return [immediate_shift(MOp::LslImm, a[0], by), binop(MOp::Orr, immediate_shift(MOp::LslImm, a[1], by), immediate_shift(MOp::LsrImm, a[0], 64 - by))]
+    end
+    plain = op == Op::LShr ? MOp::LsrImm : MOp::AsrImm
+    if by >= 64
+      fill = op == Op::LShr ? const_gpr(0_i64) : immediate_shift(MOp::AsrImm, a[1], 63)
+      return [by == 64 ? a[1] : immediate_shift(plain, a[1], by - 64), fill]
+    end
+    [binop(MOp::Orr, immediate_shift(MOp::LsrImm, a[0], by), immediate_shift(MOp::LslImm, a[1], 64 - by)), immediate_shift(plain, a[1], by)]
   end
 
   # The full unsigned 128 x 128 product's low 128 bits and an overflow flag (0 or 1): [lo, hi, overflow]. Overflow when
@@ -2011,6 +2327,110 @@ class Isel
     hi = binop(MOp::Adcs, a[1], b[1])
     cond = form.signed ? cond_vs : cond_cs
     bind_result(i, [lo, hi, set_flag(cond)])
+  end
+
+  # ---- vectors (ir/opt/pack.iyi makes them) ------------------------------------------------------
+
+  # The instruction whose word is `word`, of one register or of two.
+  def packed(word : Int64, a : Int32, b : Int32 = -1) : Int32
+    d = @mf.new_wide_vreg
+    m = mop(b < 0 ? MOp::PackedOne : MOp::Packed)
+    m.fp = true
+    m.size = 128
+    m.imm = word
+    m.defs << vop(d)
+    m.uses << vop(a)
+    m.uses << vop(b) if b >= 0
+    emit(m)
+    d
+  end
+
+  # 0 to 3 for lanes of 8 to 64 bits, where most instructions hold it.
+  def lane_field(bits : Int32) : Int64
+    (bits == 8 ? 0_i64 : (bits == 16 ? 1_i64 : (bits == 32 ? 2_i64 : 3_i64))) << 22
+  end
+
+  def packed_word(op : Op, bits : Int32) : Int64
+    case op
+    when Op::Add  then 0x4E208400_i64 | lane_field(bits)
+    when Op::Sub  then 0x6E208400_i64 | lane_field(bits)
+    when Op::Mul  then bits == 64 ? -1_i64 : 0x4E209C00_i64 | lane_field(bits)
+    when Op::And  then 0x4E201C00_i64
+    when Op::Or   then 0x4EA01C00_i64
+    when Op::Xor  then 0x6E201C00_i64
+    when Op::FAdd then 0x4E20D400_i64 | lane_field(bits == 64 ? 16 : 8)
+    when Op::FSub then 0x4EA0D400_i64 | lane_field(bits == 64 ? 16 : 8)
+    when Op::FMul then 0x6E20DC00_i64 | lane_field(bits == 64 ? 16 : 8)
+    when Op::FDiv then 0x6E20FC00_i64 | lane_field(bits == 64 ? 16 : 8)
+    else
+      -1_i64
+    end
+  end
+
+  # The lanes of `bits` bits shifted by a number: to the left the instruction holds the width more than it, to the right what is left of
+  # twice the width.
+  def packed_shift(op : Op, bits : Int32, a : Int32, by : Int64) : Int32
+    return a if by == 0_i64
+    return packed(0x4F005400_i64 | ((bits.to_i64 + by) << 16), a) if op == Op::Shl
+    packed((op == Op::LShr ? 0x6F000400_i64 : 0x4F000400_i64) | ((bits.to_i64 * 2_i64 - by) << 16), a)
+  end
+
+  def lower_packed(i : Inst) : Nil
+    op = i.op
+    if op == Op::Splat
+      # A shift's count is the instruction's own.
+      users = @users[i]?
+      return if users && users.all? { |user| (user.op == Op::Shl || user.op == Op::LShr || user.op == Op::AShr) && user.args[1] == i }
+      t = i.args[0].type
+      lane = (t.bits // 8).to_i64 << 16
+      bind_result(i, [packed((t.float? ? 0x4E000400_i64 : 0x4E000C00_i64) | lane, first_leaf(i.args[0]))])
+      return
+    end
+    a = first_leaf(i.args[0])
+    from = i.args[0].type
+    if op == Op::Fold
+      bind_result(i, [fold_lanes(Op.new(i.aux_int.to_i32), a, from)])
+    elsif op == Op::Shl || op == Op::LShr || op == Op::AShr
+      by = i.args[1].as(Inst).op == Op::Splat ? integer_constant(i.args[1].as(Inst).args[0]) : nil
+      if by.nil?
+        fail("a #{op} of #{from} is not lowered for aarch64")
+        return
+      end
+      bind_result(i, [packed_shift(op, from.element_type.bits, a, by.as(Int64))])
+    elsif op == Op::SExt || op == Op::ZExt
+      at = from.element_type.bits
+      while at < i.type.element_type.bits
+        a = packed((op == Op::SExt ? 0x0F00A400_i64 : 0x2F00A400_i64) | (at.to_i64 << 16), a)
+        at = at * 2
+      end
+      bind_result(i, [a])
+    elsif op == Op::Trunc
+      at = from.element_type.bits // 2
+      while at >= i.type.element_type.bits
+        a = packed(0x0E212800_i64 | lane_field(at), a)
+        at = at // 2
+      end
+      bind_result(i, [a])
+    else
+      code = i.args.size == 2 ? packed_word(op, i.type.element_type.bits) : -1_i64
+      if code < 0_i64
+        fail("a #{op} of #{i.type} is not lowered for aarch64")
+        return
+      end
+      bind_result(i, [packed(code, a, first_leaf(i.args[1]))])
+    end
+  end
+
+  # One number of all lanes: the upper half of them on the lower one, until one is left.
+  def fold_lanes(op : Op, v : Int32, t : IrType) : Int32
+    of = t.element_type
+    half = t.bits // 2
+    while half >= of.bits
+      other = half == 64 ? packed(0x6E004000_i64, v, v) : packed_shift(Op::LShr, 64, v, half.to_i64) # packed-fold-ext
+      v = packed(packed_word(op, of.bits), v, other)
+      half = half // 2
+    end
+    canon(move_bits_to_gp(v, of.bits == 64 ? 64 : 32), of)
   end
 
   def lower_fp_binop(i : Inst) : Nil
@@ -2197,13 +2617,18 @@ class Isel
       return
     end
     if op == Op::Trunc
-      bind_result(i, [canon(src, t)])
+      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || canonical_already?(i.args[0], t) ? src : canon(src, t)]) # trunc-keeps
+    elsif op == Op::ZExt && @zero_loaded.has_key?(i.args[0])
+      bind_result(i, [src])
     elsif op == Op::ZExt
-      bind_result(i, [canon(zext(src, src_type), t)])
+      # Zero-extended into a wider type, the value is already that type's canonical form.
+      bind_result(i, [t.int? && src_type.int? && t.bits > src_type.bits ? zext(src, src_type) : canon(zext(src, src_type), t)])
     elsif op == Op::SExt
       bind_result(i, [canon(sext64(src, src_type), t)])
     elsif op == Op::PtrToInt
       bind_result(i, [canon(src, t)])
+    elsif op == Op::IntToPtr && src_type.bits < 64
+      bind_result(i, [zext(src, src_type)])
     elsif op == Op::BitCast && src_type.float? && t.int?
       bind_result(i, [canon(move_bits_to_gp(src, src_type.bits), t)])
     elsif op == Op::BitCast && src_type.int? && t.float?
@@ -2211,6 +2636,15 @@ class Isel
     else
       bind_result(i, [src])
     end
+  end
+
+  def canonical_already?(v : Value, t : IrType) : Bool
+    return false unless v.is_a?(Inst) && t.int?
+    widening = v.as(Inst)
+    return false unless widening.op == Op::SExt || widening.op == Op::ZExt
+    from = widening.args[0].type
+    return false unless from.int? && from.bits > 1
+    widening.op == Op::SExt ? from.bits <= t.bits : from.bits < t.bits # canonical-extension
   end
 
   # The sign-extended 64-bit form of a value of type t. Canonical values already are, except i1, whose 1 widens to -1.
@@ -2421,7 +2855,7 @@ class Isel
   # The MIR block a branch from `pred` to IR block `target` lands in. When the target has phi nodes the copies
   # go into the current block (an unconditional branch) or into a fresh edge block (a conditional branch, so a
   # copy never runs on the path that does not take the edge).
-  def edge_block(pred : String, target : Block, split : Bool) : Int32
+  def edge_block(pred : Block, target : Block, split : Bool) : Int32
     phis = phis_of(target)
     dest = @block_index[target]
     return dest if phis.empty?
@@ -2439,17 +2873,17 @@ class Isel
     edge.index
   end
 
-  def copy_phis(pred : String, phis : Array(Inst)) : Nil
+  def copy_phis(pred : Block, phis : Array(Inst)) : Nil
     incoming = [] of Array(Int32)
     phis.each do |p|
       found = -1
       k = 0
       while k < p.targets.size
-        found = k if p.targets[k].name == pred
+        found = k if p.targets[k] == pred
         k = k + 1
       end
       if found < 0
-        fail("phi #{p.name} has no incoming value from #{pred}")
+        fail("phi #{p.name} has no incoming value from #{pred.name}")
         return
       end
       incoming << copy_all(materialize(p.args[found]))
@@ -2465,6 +2899,7 @@ class Isel
       while j < dest.size
         cls = @mf.vreg_classes[dest[j]]
         m = mop(cls == RegClass::Fpr ? MOp::FMov : MOp::Mov)
+        m.size = copy_bits(dest[j])
         m.fp = cls == RegClass::Fpr
         m.defs << vop(dest[j])
         m.uses << vop(incoming[k][j])
@@ -2476,7 +2911,7 @@ class Isel
   end
 
   def emit_edge_branch(target : Block) : Nil
-    dest = edge_block(@cur_ir_name, target, false)
+    dest = edge_block(@cur_ir, target, false)
     emit(branch(dest))
   end
 
@@ -2520,21 +2955,34 @@ class Isel
       compare(raw, norm)
     end
     if leaf = @overflow_value[i]?
-      bind_result(leaf, [flags32 ? canon(value, t) : value])
+      bind_result(leaf, [flags32 && !stored_word_only?(i) ? canon(value, t) : value])
     end
     cond
   end
 
   def lower_condbr(i : Inst) : Nil
-    t_dest = edge_block(@cur_ir_name, i.targets[0], true)
-    f_dest = edge_block(@cur_ir_name, i.targets[1], true)
+    t_dest = edge_block(@cur_ir, i.targets[0], true)
+    f_dest = edge_block(@cur_ir, i.targets[1], true)
+    seldom = seldom_way(i)
+    @cur.seldom = seldom == 0 ? t_dest : f_dest if seldom >= 0
     test = i.args[0]
     if test.is_a?(Inst) && @deferred[test]? == DeferredKind::Hint
       hint = test.as(Inst)
       test = hint.args[0]
     end
+    if test.is_a?(Inst) && (tests = @branch_tests[test]?)
+      any = test.as(Inst).op == Op::Or
+      tests.each { |one| branch_on(one, any, any ? t_dest : f_dest) } # tests-way
+      emit(branch(any ? f_dest : t_dest))
+      return
+    end
     if test.is_a?(Inst) && @deferred.has_key?(test)
       cmp = test.as(Inst)
+      if cmp.op == Op::FCmp
+        branch_on(cmp, true, t_dest)
+        emit(branch(f_dest))
+        return
+      end
       if @deferred[test]? == DeferredKind::Compare && cmp.op == Op::ICmp
         other = cmp.args[0]
         zero = integer_constant(cmp.args[1]) == 0_i64
@@ -2622,7 +3070,7 @@ class Isel
     while k < i.cases.size
       key = const_gpr(keys[k])
       compare(v, key)
-      dest = edge_block(@cur_ir_name, i.targets[k + 1], true)
+      dest = edge_block(@cur_ir, i.targets[k + 1], true)
       bc = mop(MOp::Bcond)
       bc.cond = cond_eq
       bc.target = dest
@@ -2637,7 +3085,7 @@ class Isel
   # entry for the default. Each entry is an edge of the switch, so phi copies land on the path that takes it.
   def lower_jump_table(i : Inst, plan : SwitchTable, keys : Array(Int64)) : Nil
     v = first_leaf(i.args[0])
-    default_dest = edge_block(@cur_ir_name, i.targets[0], true)
+    default_dest = edge_block(@cur_ir, i.targets[0], true)
     entries = [] of Int32
     filled = [] of Bool
     k = 0
@@ -2651,7 +3099,7 @@ class Isel
       slot = (keys[k] - plan.low).to_i32
       unless filled[slot]
         filled[slot] = true
-        entries[slot] = edge_block(@cur_ir_name, i.targets[k + 1], true)
+        entries[slot] = edge_block(@cur_ir, i.targets[k + 1], true)
       end
       k = k + 1
     end
@@ -2707,6 +3155,14 @@ class Isel
       end
       vals = materialize(i.args[0])
       locs = assigned.as(Array(LeafLoc))
+      # A C caller reads the whole 32-bit register of a narrower result.
+      if locs.size == 1 && ret_type.int?
+        if @fn.ret_attrs.any? { |attr| attr.name == "zeroext" } # narrow-result-extended
+          vals = [zext(vals[0], ret_type)]
+        elsif @fn.ret_attrs.any? { |attr| attr.name == "signext" }
+          vals = [signed_value(vals[0], ret_type)]
+        end
+      end
       k = 0
       while k < locs.size
         loc = locs[k]
@@ -2750,7 +3206,7 @@ class Isel
       return @mf
     end
     @cur = @mf.blocks[0]
-    @cur_ir_name = @fn.blocks[0].name
+    @cur_ir = @fn.blocks[0]
     @fn.blocks[0].insts.each do |i|
       next if i.op == Op::Unreachable
       if i.op == Op::Ret
@@ -2762,17 +3218,19 @@ class Isel
       end
       # The asm carries its source place as any call does: hosted's line table has a row for a naked body (its debug location
       # is the function's), and a frame whose address lies past it, a fiber's root, is named by the row before it.
+      @cur_stop = debug_stop?(i) if @mf.debug_optimized
       @cur_loc = i.loc
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
     end
     @mf
   end
 
-  # The symbol constraint `s`, for the one template the prelude writes with it: the address of a thread-local
-  # global's TLV descriptor on darwin (`adrp $0, ${1:c}@TLVPPAGE` then `ldr $0, [$0, ${1:c}@TLVPPAGEOFF]`, with
-  # constraints `=r,s`). That pair is what LoadTlvp emits, with the same two relocations. Any other template with
-  # a symbol operand is refused by name.
-  def lower_asm_tlv_descriptor(i : Inst, aux : AsmAux) : Nil
+  # The symbol constraint `s`, for the one template of each system the lowering writes with it (constraints `=r,s`): on
+  # darwin the address of a thread-local global's TLV descriptor (`adrp $0, ${1:c}@TLVPPAGE` then `ldr $0, [$0,
+  # ${1:c}@TLVPPAGEOFF]`), which LoadTlvp emits with the same two relocations; on Linux its offset from the thread
+  # pointer (`movz $0, #:tprel_g1:${1:c}` then `movk $0, #:tprel_g0_nc:${1:c}`), TprelOffset. Any other template with a
+  # symbol operand is refused by name.
+  def lower_asm_thread_local(i : Inst, aux : AsmAux) : Nil
     # The template with each run of blanks, tabs and line ends as one blank.
     words = String.build do |io|
       gap = false
@@ -2789,25 +3247,30 @@ class Isel
         k = k + 1
       end
     end
-    unless words == "adrp $0, ${1:c}@TLVPPAGE ldr $0, [$0, ${1:c}@TLVPPAGEOFF]"
-      fail("inline asm with a symbol operand ('s') is lowered only for the TLV descriptor load; this template is not it")
+    offset = words == "movz $0, #:tprel_g1:${1:c} movk $0, #:tprel_g0_nc:${1:c}"
+    unless offset || words == "adrp $0, ${1:c}@TLVPPAGE ldr $0, [$0, ${1:c}@TLVPPAGEOFF]"
+      fail("inline asm with a symbol operand ('s') is lowered only for the TLV descriptor load and the local-exec offset; this template is neither")
       return
     end
-    unless @darwin
-      fail("the TLV descriptor load is a darwin form")
+    if offset == @darwin # thread-local-asm-system
+      fail(offset ? "the local-exec offset is a Linux form" : "the TLV descriptor load is a darwin form")
       return
     end
     target = i.args.size == 2 ? i.args[1] : nil
     unless target.is_a?(Global) && target.as(Global).tls != TlsModel::None
-      fail("the TLV descriptor load names a value that is not a thread-local global")
+      fail("the #{offset ? "local-exec offset" : "TLV descriptor load"} names a value that is not a thread-local global")
       return
     end
-    desc = gpr
-    m = mop(MOp::LoadTlvp)
+    if offset && target.as(Global).tls != TlsModel::LocalExec
+      fail("thread-local #{target.as(Global).name} has the #{target.as(Global).tls} model; Linux lowers only the local-exec model")
+      return
+    end
+    made = gpr
+    m = mop(offset ? MOp::TprelOffset : MOp::LoadTlvp)
     m.sym = symbol_index(target.as(Global).name)
-    m.defs << vop(desc)
+    m.defs << vop(made)
     emit(m)
-    bind_result(i, [desc])
+    bind_result(i, [made])
   end
 
   # The constraint items of an asm call, split at their commas. An empty constraint string has none.
@@ -2826,17 +3289,92 @@ class Isel
     acc
   end
 
-  # The register an asm operand names: x0..x30 and sp are general purpose, d0..d31 floating-point. -1 for any other.
+  # The register an asm operand or clobber names, by any of its names: x0..x30 (w0, fp, lr) and sp are general purpose,
+  # v0..v31 (q0, d0, s0, h0, b0) floating-point. -1 for any other.
   def asm_register(name : String) : Int32
     return 31 if name == "sp"
-    return -1 if name.bytesize < 2
+    return 29 if name == "fp"
+    return 30 if name == "lr"
+    return -1 if name.bytesize < 2 || name.bytesize > 3
     letter = name.byte_at(0).to_i32
     digits = name[1, name.bytesize - 1]
     return -1 unless digits?(digits)
     n = digits.to_i
-    return n if letter == 120 && n <= 30
-    return 32 + n if letter == 100 && n <= 31
+    return n if (letter == 120 || letter == 119) && n <= 30
+    return 32 + n if "vqdshb".includes?(name[0, 1]) && n <= 31
     -1
+  end
+
+  # The first register of `pool` that nothing of the asm call has taken yet, or -1. The register is then taken.
+  def asm_fixed_register(pool : Array(Int32), taken : Array(Int32)) : Int32
+    pool.each do |r|
+      unless taken.includes?(r)
+        taken << r
+        return r
+      end
+    end
+    -1
+  end
+
+  # A register to stand in for one the allocator has not chosen yet, when the template is read for the first time: the
+  # `n`-th of those the call does not name, since some instructions refuse one register in two places.
+  def asm_stand_in(fp : Bool, taken : Array(Int32), n : Int32) : Int32
+    first = fp ? 63 : 28
+    count = fp ? 32 : 29
+    left = n
+    k = 0
+    while k < count
+      reg = first - k
+      k = k + 1
+      next if taken.includes?(reg) || reg == 18
+      return reg if left == 0
+      left = left - 1
+    end
+    first
+  end
+
+  # The name an operand's register has in a template: x8, or v3 for a floating-point one, whatever its type (`${0:w}` and
+  # its kin give the others).
+  def asm_name(reg : Int32) : String
+    reg == 31 ? "sp" : (reg >= 32 ? "v#{reg - 32}" : "x#{reg}")
+  end
+
+  # Whether a value of type `t` can be an asm operand: an integer or a pointer of at most 64 bits, or a float. A vector
+  # register takes the types of 32 and 64 bits.
+  def asm_type?(t : IrType, fp : Bool) : Bool
+    return true if t.pointer? || t.float?
+    t.int? && t.bits <= 64 && (!fp || t.bits == 32 || t.bits == 64)
+  end
+
+  # `v` as the 64 bits of an asm operand's register: a narrower integer has zeros above it, as LLVM's loads leave them,
+  # and `{w3}` holds 32 bits of a wider one.
+  def asm_wide(v : Int32, t : IrType, c : OperandConstraint) : Int32
+    bits = t.float? ? (t.double? ? 64 : 32) : (t.pointer? ? 64 : t.bits)
+    bits = 32 if bits > 32 && c.cls == ConstraintClass::Specific && c.register.starts_with?("w")
+    return v if bits == 64 || bits == 1 || (t.float? && !t.double?)
+    d = gpr
+    m = mop(MOp::Ubfm)
+    m.imm = bits.to_i64
+    m.defs << vop(d)
+    m.uses << vop(v)
+    emit(m)
+    d
+  end
+
+  # The value of an integer constant with its sign, which LLVM writes for a type without one too, or nil.
+  def asm_constant(v : Value) : Int64?
+    return nil unless v.is_a?(Inst) && v.type.int? && v.type.bits <= 64
+    return 0_i64 if v.as(Inst).op == Op::ConstZero
+    return nil unless v.as(Inst).op == Op::ConstInt
+    return v.as(Inst).aux_int & 1_i64 if v.type.bits == 1
+    above = 64 - v.type.bits
+    (v.as(Inst).aux_int << above) >> above # asm-signed-constant
+  end
+
+  # `v`, a value of type `t`, in a register of the file `fp` names, or a value of that file as one of type `t`.
+  def asm_file(v : Int32, t : IrType, fp : Bool) : Int32
+    bits = t.float? ? (t.double? ? 64 : 32) : (t.pointer? ? 64 : t.bits)
+    fp ? move_bits_to_fp(v, bits) : move_bits_to_gp(v, bits)
   end
 
   # A callee-saved register an asm body writes must be saved by a function that has a prologue.
@@ -2855,11 +3393,13 @@ class Isel
   end
 
   # One inline asm call (SPEC 2.2 step 3). The constraint string names the operands: outputs (`=`), inputs, and
-  # clobbers (`~{name}`). An `r` or `x` operand takes a fresh virtual register of its class, which regalloc places in
-  # any free register of that class. A `{reg}` operand is a physical register: an input is moved into it before the
+  # clobbers (`~{name}`). An `r` or `w` operand takes a fresh virtual register of its class, which regalloc places in
+  # any free register of that class, or a fixed one when the scratch registers a spilled one is reloaded through do not
+  # suffice. A value of the other register file goes through a copy of its bits, and an `i` operand is the constant
+  # itself. A `{reg}` operand is a physical register: an input is moved into it before the
   # template, and an output is moved out of it after. A tied input is moved into its output's register before the
   # template. A register clobber is a physical definition with no value, so nothing live across the template stays in
-  # that register. `memory` and `cc` add no code: the selector keeps no memory value in a register across an
+  # that register. `memory`, `cc` and a name the allocator gives out nothing for add no code: the selector keeps no memory value in a register across an
   # instruction and emits every IR load and store in program order, so each load after the template reads what the
   # template wrote. The template is checked here against the names its operands will carry; the encoder assembles it
   # after allocation.
@@ -2870,11 +3410,11 @@ class Isel
       return
     end
     if aux.dialect == AsmDialect::Intel
-      fail("the Intel asm dialect is not lowered in this slice")
+      fail_asm("the Intel asm dialect is not lowered in this slice")
       return
     end
     if aux.constraints == "=r,s"
-      lower_asm_tlv_descriptor(i, aux)
+      lower_asm_thread_local(i, aux)
       return
     end
     items = asm_items(aux.constraints)
@@ -2890,7 +3430,7 @@ class Isel
       else
         parsed = parse_operand(item, item.starts_with?("="), out_count)
         if parsed.is_a?(ConstraintError)
-          fail(parsed.as(ConstraintError).message)
+          fail_asm(parsed.as(ConstraintError).message)
           return
         end
         ops << parsed.as(OperandConstraint)
@@ -2923,130 +3463,177 @@ class Isel
       fail("a naked function's asm takes no operands in this slice")
       return
     end
-    out_types.each do |t|
-      if t.struct? || t.array? || (t.int? && t.bits > 64)
-        fail("an asm output must be a scalar of at most 64 bits in this slice")
-        return
-      end
-    end
     defs = [] of Operand
+    clobbered = [] of Operand
     uses = [] of Operand
     names = [] of String
+    texts = [] of String
+    bits = [] of Int32
     pre = [] of MInst
     post = [] of MInst
     out_regs = [] of Int32
     out_phys = [] of Int32
+    out_fp = [] of Bool
+    taken = [] of Int32
+    free_gprs = 0
+    free_fprs = 0
+    ops.each do |c|
+      if c.cls == ConstraintClass::Specific
+        reg = asm_register(c.register)
+        # LLVM gives no operand the frame pointer or the platform register its place in the frame needs.
+        if reg < 0 || reg == 29
+          fail_asm("'#{c.register}' is not an aarch64 register the native backend maps")
+          return
+        end
+        taken << reg
+      elsif c.cls == ConstraintClass::Vector
+        unless c.text.ends_with?("w")
+          fail_asm("'#{c.text}': a floating-point operand's constraint is 'w' on aarch64")
+          return
+        end
+        free_fprs = free_fprs + 1
+      elsif c.cls == ConstraintClass::Gpr || c.cls == ConstraintClass::Either
+        free_gprs = free_gprs + 1
+      end
+    end
+    # The encoder forms the address of a far stack slot in x16, wherever a value is reloaded, so an operand of x16 waits in
+    # another register, and the body itself moves it into x16 first and out of it last, with nothing between. A register
+    # the template writes is one it can wait in: the template begins after the first move and has ended before the last.
+    in_x16 = taken.includes?(16) # asm-x16-operand
+    operands = taken.dup
+    marked = [] of Int32
+    clobbers.each do |item|
+      name = parse_clobber(item)
+      if name.is_a?(ConstraintError)
+        fail_asm(name.as(ConstraintError).message)
+        return
+      end
+      reg = asm_register(name.as(String))
+      next if reg < 0 || reg == 31 || marked.includes?(reg)
+      marked << reg
+      taken << reg
+      clobbered << pop(reg)
+      note_callee_saved(reg) unless @mf.naked
+    end
+    regs = @desc.regs
+    gpr_pool = regs.caller_gprs.to_a + regs.scratch_gprs.to_a + regs.callee_gprs.to_a
+    waits = -1
+    if in_x16
+      waits = marked.find { |r| gpr_pool.includes?(r) && !operands.includes?(r) } || asm_fixed_register(gpr_pool, taken)
+    end
+    if in_x16 && waits < 0
+      fail("the asm call has an operand in x16 and leaves no register it could wait in")
+      return
+    end
+    fix_gprs = free_gprs > regs.scratch_gprs.to_a.count { |r| !taken.includes?(r) } # asm-fixed-when-over-scratch
+    fix_fprs = free_fprs > regs.scratch_fprs.to_a.count { |r| !taken.includes?(r) }
+    fpr_pool = regs.caller_fprs.to_a + regs.scratch_fprs.to_a + regs.callee_fprs.to_a
     k = 0
     while k < outs.size
       c = outs[k]
-      want_fp = out_types[k].float?
-      if c.cls == ConstraintClass::Specific
-        reg = asm_register(c.register)
+      reg = c.cls == ConstraintClass::Specific ? asm_register(c.register) : -1
+      reg = waits if reg == 16 && in_x16
+      fp = c.cls == ConstraintClass::Vector || reg >= 32
+      unless asm_type?(out_types[k], fp)
+        fail("the asm output '#{c.text}' is #{out_types[k]}, which its register does not hold")
+        return
+      end
+      if reg < 0 && (fp ? fix_fprs : fix_gprs)
+        reg = asm_fixed_register(fp ? fpr_pool : gpr_pool, taken)
         if reg < 0
-          fail("'#{c.register}' is not an aarch64 register the native backend maps")
+          fail("the asm call has more register operands than registers to give them")
           return
         end
-        fp = reg >= 32
-        if fp != want_fp
-          fail("the output '#{c.text}' is in the other register file from its value")
-          return
-        end
-        v = @mf.new_vreg(fp ? RegClass::Fpr : RegClass::Gpr)
+      end
+      v = @mf.new_vreg(fp ? RegClass::Fpr : RegClass::Gpr)
+      if reg >= 0
         defs << pop(reg)
         post << asm_copy(vop(v), pop(reg), fp)
-        out_regs << v
-        out_phys << reg
-        names << reg_name(reg)
         note_callee_saved(reg) unless @mf.naked
       else
-        fp = c.cls == ConstraintClass::Vector
-        if fp != want_fp
-          fail("the output '#{c.text}' is in the other register file from its value")
-          return
-        end
-        v = @mf.new_vreg(fp ? RegClass::Fpr : RegClass::Gpr)
         defs << vop(v)
-        out_regs << v
-        out_phys << -1
-        names << (fp ? "d0" : "x0")
       end
+      out_regs << v
+      out_phys << reg
+      out_fp << fp
+      texts << (reg >= 0 && reg == waits ? "x16" : "")
+      bits << 64
+      names << (reg >= 0 && reg == waits ? "x16" : asm_name(reg >= 0 ? reg : asm_stand_in(fp, taken, names.size)))
       k = k + 1
     end
+    enters = false
+    placed_src = [] of Int32
+    placed_reg = [] of Int32
     k = 0
     while k < ins.size
       c = ins[k]
       arg = i.args[k + 1]
-      if arg.type.struct? || arg.type.array? || (arg.type.int? && arg.type.bits > 64)
-        fail("an asm input must be a scalar of at most 64 bits in this slice")
+      constant = c.cls == ConstraintClass::Immediate || c.cls == ConstraintClass::Either ? asm_constant(arg) : nil
+      if constant
+        texts << "#{constant}"
+        bits << 0
+        names << "#{constant}"
+        k = k + 1
+        next
+      end
+      if c.cls == ConstraintClass::Immediate
+        fail("the asm input '#{c.text}' is not an integer constant")
+        return
+      end
+      tied = c.cls == ConstraintClass::Tied
+      reg = c.cls == ConstraintClass::Specific ? asm_register(c.register) : -1
+      reg = waits if reg == 16 && in_x16
+      fp = tied ? out_fp[c.tied] : (c.cls == ConstraintClass::Vector || reg >= 32)
+      unless asm_type?(arg.type, fp)
+        fail("the asm input '#{c.text}' is #{arg.type}, which its register does not hold")
         return
       end
       src = first_leaf(arg)
-      src_fp = @mf.vreg_classes[src] == RegClass::Fpr
-      if c.cls == ConstraintClass::Tied
-        o = c.tied
-        if out_phys[o] >= 0
-          reg = out_phys[o]
-          if (reg >= 32) != src_fp
-            fail("the tied input of output #{o} is in the other register file from its output")
-            return
-          end
-          pre << asm_copy(pop(reg), vop(src), src_fp)
-          uses << pop(reg)
-          names << reg_name(reg)
-        else
-          dst = out_regs[o]
-          dst_fp = @mf.vreg_classes[dst] == RegClass::Fpr
-          if dst_fp != src_fp
-            fail("the tied input of output #{o} is in the other register file from its output")
-            return
-          end
-          pre << asm_copy(vop(dst), vop(src), dst_fp)
-          uses << vop(dst)
-          names << (dst_fp ? "d0" : "x0")
-        end
-      elsif c.cls == ConstraintClass::Specific
-        reg = asm_register(c.register)
-        if reg < 0
-          fail("'#{c.register}' is not an aarch64 register the native backend maps")
-          return
-        end
-        if (reg >= 32) != src_fp
-          fail("the input '#{c.text}' is in the other register file from its value")
-          return
-        end
-        pre << asm_copy(pop(reg), vop(src), src_fp)
-        uses << pop(reg)
-        names << reg_name(reg)
+      src = asm_file(src, arg.type, fp) if fp != arg.type.float? # asm-other-file
+      src = asm_wide(src, arg.type, c) unless fp
+      if tied
+        home = out_phys[c.tied] >= 0 ? pop(out_phys[c.tied]) : vop(out_regs[c.tied])
+        pre << asm_copy(home, vop(src), fp)
+        uses << home
+        names << names[c.tied]
       else
-        fp = c.cls == ConstraintClass::Vector
-        if fp != src_fp
-          fail("the input '#{c.text}' is in the other register file from its value")
-          return
+        shared = false
+        if reg < 0 && (fp ? fix_fprs : fix_gprs)
+          # The same value twice is one register, as LLVM gives it.
+          at = placed_src.index(src)
+          shared = !at.nil?
+          reg = at.nil? ? asm_fixed_register(fp ? fpr_pool : gpr_pool, taken) : placed_reg[at.as(Int32)]
+          if reg < 0
+            fail("the asm call has more register operands than registers to give them")
+            return
+          end
+          unless shared
+            placed_src << src
+            placed_reg << reg
+          end
         end
-        uses << vop(src)
-        names << (fp ? "d0" : "x0")
+        if reg >= 0
+          pre << asm_copy(pop(reg), vop(src), fp) unless shared
+          uses << pop(reg)
+          note_callee_saved(reg) unless @mf.naked
+        else
+          uses << vop(src)
+        end
+        names << (reg >= 0 && reg == waits ? "x16" : asm_name(reg >= 0 ? reg : asm_stand_in(fp, taken, names.size)))
       end
+      entered = waits >= 0 && waits == (tied ? out_phys[c.tied] : reg)
+      texts << (entered ? "x16" : "")
+      enters = true if entered
+      bits << 64
       k = k + 1
     end
-    clobbers.each do |item|
-      name = parse_clobber(item)
-      if name.is_a?(ConstraintError)
-        fail(name.as(ConstraintError).message)
-        return
-      end
-      text = name.as(String)
-      next if text == "cc" || text == "memory"
-      reg = asm_register(text)
-      if reg < 0
-        fail("clobber '#{text}' is not an aarch64 register the native backend maps")
-        return
-      end
-      defs << pop(reg)
-      note_callee_saved(reg) unless @mf.naked
-    end
-    encoding = AsmAssembler.new(@darwin).assemble(aux.template, names)
+    clobbered.each { |d| defs << d unless d.reg == waits && out_phys.includes?(waits) }
+    template = aux.template
+    template = "mov x16, #{asm_name(waits)}\n#{template}" if enters
+    template = "#{template}\nmov #{asm_name(waits)}, x16" if waits >= 0 && out_phys.includes?(waits)
+    encoding = AsmAssembler.new(@darwin).assemble(template, names)
     if msg = encoding.failure
-      fail(msg)
+      fail_asm(msg)
       return
     end
     encoding.relocs.each do |r|
@@ -3059,7 +3646,9 @@ class Isel
       emit(m)
     end
     body = mop(MOp::InlineAsm)
-    body.asm = AsmBody.new(aux.template, outs.size, ins.size, @syms, @darwin)
+    statement = AsmBody.new(template, outs.size, uses.size, @syms, @darwin, texts, bits)
+    statement.quiet = !aux.side_effects && !aux.unwind && !clobbers.any? { |item| item.includes?("memory") }
+    body.asm = statement
     defs.each do |d|
       body.defs << d
     end
@@ -3072,7 +3661,10 @@ class Isel
     end
     k = 0
     while k < out_regs.size
-      out_regs[k] = canon(out_regs[k], out_types[k])
+      v = out_regs[k]
+      v = asm_wide(v, out_types[k], outs[k]) if !out_fp[k] && width_of(out_types[k]) == 64
+      v = asm_file(v, out_types[k], out_types[k].float?) if out_fp[k] != out_types[k].float?
+      out_regs[k] = canon(v, out_types[k])
       k = k + 1
     end
     bind_result(i, out_regs) unless i.type.void?
@@ -3109,38 +3701,47 @@ class Isel
       @max_outgoing = call.stack_bytes
     end
     @mf.frame.has_calls = true
+    # A thread-local's address is made by a call on darwin, which writes x0: it is made before any argument is in place.
+    made : Hash(Int32, Int32)? = nil
+    actual.each_with_index do |value, index|
+      next unless value.is_a?(Global) && value.as(Global).tls != TlsModel::None # thread-local-arguments-first
+      made = Hash(Int32, Int32).new if made.nil?
+      made[index] = first_leaf(value)
+    end
     # Every argument is read from its register before the call; stack arguments are stored to the outgoing area.
     k = 0
     while k < actual.size
-      vals = arg_leaves(actual[k], byval_attr(cc_aux, k))
+      early = made.nil? ? nil : made[k]?
+      vals = early ? [early] : arg_leaves(actual[k], byval_attr(cc_aux, k))
       locs = call.args[k]
       j = 0
       while j < locs.size
         loc = locs[j]
+        v = vals[j] # the value's own registers stay as they are: it may be read again where this block does not lead
         if cc_aux && k < cc_aux.param_attrs.size && loc.leaf_type.int?
           if cc_aux.param_attrs[k].any? { |attr| attr.name == "zeroext" }
-            vals[j] = zext(vals[j], loc.leaf_type)
+            v = zext(v, loc.leaf_type)
           elsif cc_aux.param_attrs[k].any? { |attr| attr.name == "signext" }
-            vals[j] = signed_value(vals[j], loc.leaf_type)
+            v = signed_value(v, loc.leaf_type)
           end
         end
         if loc.kind == 0
           m = mop(MOp::Mov)
           m.defs << pop(loc.reg)
-          m.uses << vop(vals[j])
+          m.uses << vop(v)
           emit(m)
         elsif loc.kind == 1
           m = mop(MOp::FMov)
           m.fp = true
           m.defs << pop(loc.reg)
-          m.uses << vop(vals[j])
+          m.uses << vop(v)
           emit(m)
         else
           m = mop(MOp::StrOutgoing)
-          m.size = loc.fp ? loc.bits : 64
+          m.size = loc.fp || loc.packed ? mem_bits(loc.leaf_type) : 64
           m.fp = loc.fp
           m.imm = loc.offset
-          m.uses << vop(vals[j])
+          m.uses << vop(v)
           emit(m)
         end
         j = j + 1
@@ -3162,11 +3763,14 @@ class Isel
       m.uses << vop(buffer)
       emit(m)
     end
+    # The callee reads the address of its result, so nothing may take that register between the move above and the call.
+    room = sret_first || result_slot >= 0
     callee = i.args[0]
     if callee.is_a?(Function)
       m = mop(MOp::Bl)
       m.sym = symbol_index(callee.as(Function).name)
       m.reloc = RelocKind::A64Call26
+      m.uses << pop(@desc.indirect_result) if room # call-reads-result-room
       m.call = true
       m.clobbers = @desc.caller_saved
       emit(m)
@@ -3174,6 +3778,7 @@ class Isel
       target = first_leaf(callee)
       m = mop(MOp::Blr)
       m.uses << vop(target)
+      m.uses << pop(@desc.indirect_result) if room
       m.call = true
       m.clobbers = @desc.caller_saved
       emit(m)
@@ -3319,6 +3924,8 @@ class Isel
   # two assumptions about a module that defines these routines.
   def memory_target(name : String, fallback : String) : String
     return fallback if @fn.name == "memcpy" || @fn.name == "memmove" || @fn.name == "memset" # copy-fill-cycle-guard
+    undecided = undecided_routine(name)
+    return undecided if @syms.has_key?(undecided) # the-module-may-define-it-yet
     if target = @module_ref.function?(name)
       return name unless target.declaration?
     end
@@ -3370,6 +3977,14 @@ class Isel
       lower_transfer(i, id == IntrinsicId::Memmove)
     elsif id == IntrinsicId::Memset
       lower_memset(i)
+    elsif id == IntrinsicId::Bswap && i.type.int? && (i.type.bits == 32 || i.type.bits == 64)
+      turned = gpr
+      m = mop(MOp::Rev)
+      m.size = i.type.bits
+      m.defs << vop(turned)
+      m.uses << vop(first_leaf(i.args[0]))
+      emit(m)
+      bind_result(i, [canon(turned, i.type)])
     elsif id == IntrinsicId::Fabs
       fp_unary(i, MOp::FAbs, 0_i64)
     elsif id == IntrinsicId::Sqrt
@@ -3388,6 +4003,15 @@ class Isel
       fp_unary(i, MOp::FRint, 6_i64)
     elsif id == IntrinsicId::Minnum || id == IntrinsicId::Maxnum
       bind_result(i, [fbinop(id == IntrinsicId::Minnum ? MOp::FMinNm : MOp::FMaxNm, first_leaf(i.args[0]), first_leaf(i.args[1]), i.type.bits)])
+    elsif id == IntrinsicId::Fma
+      d = @mf.new_vreg(RegClass::Fpr)
+      m = mop(MOp::FMAdd)
+      m.fp = true
+      m.size = i.type.bits
+      m.defs << vop(d)
+      i.args.each { |arg| m.uses << vop(first_leaf(arg)) }
+      emit(m)
+      bind_result(i, [d])
     elsif id == IntrinsicId::Copysign
       lower_copysign(i)
     elsif id == IntrinsicId::FPToSISat || id == IntrinsicId::FPToUISat
@@ -3506,6 +4130,35 @@ class Isel
     [lo, hi]
   end
 
+  # An i128 to a float or a double, rounded once by a runtime helper (compiler-rt's __floattidf and its siblings) that
+  # takes it in x0:x1 and answers in d0.
+  def wide_to_fp(a : Array(Int32), bits : Int32, signed : Bool) : Int32
+    name = signed ? "__iyi_native_floattidf" : "__iyi_native_floatuntidf"
+    if bits == 32
+      name = signed ? "__iyi_native_floattisf" : "__iyi_native_floatuntisf"
+    end
+    @mf.frame.has_calls = true
+    a.each_with_index do |half, index|
+      m = mop(MOp::Mov)
+      m.defs << pop(@desc.integer_args[index])
+      m.uses << vop(half)
+      emit(m)
+    end
+    call = mop(MOp::Bl)
+    call.sym = symbol_index(name)
+    call.reloc = RelocKind::A64Call26
+    call.call = true
+    call.clobbers = @desc.caller_saved
+    emit(call)
+    result = @mf.new_vreg(RegClass::Fpr)
+    m = mop(MOp::FMov)
+    m.fp = true
+    m.defs << vop(result)
+    m.uses << pop(@desc.fp_results[0])
+    emit(m)
+    result
+  end
+
   # The overflow family: the value and a flag. Narrow widths compute in 64 bits and compare the result with
   # its own width; 64-bit forms use the flag-setting adds and subs, and the high half of a multiply.
   def lower_overflow(i : Inst, id : IntrinsicId) : Nil
@@ -3561,7 +4214,7 @@ class Isel
     if signed && bits == 32
       # A signed i32 add or subtract: the 32-bit flag-setting op sets V on 32-bit overflow.
       flags = binop32(sub ? MOp::Subs : MOp::Adds, a, b)
-      bind_result(i, [canon(flags, t), set_flag(cond_vs)])
+      bind_result(i, [stored_word_only?(i) ? flags : canon(flags, t), set_flag(cond_vs)])
       return
     end
     raw = binop(sub ? MOp::Sub : MOp::Add, a, b)

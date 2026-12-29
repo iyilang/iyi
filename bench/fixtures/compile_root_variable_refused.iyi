@@ -1,0 +1,3 @@
+# A root type is no variable's type.
+held : Object = 1
+puts held

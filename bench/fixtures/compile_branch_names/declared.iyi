@@ -1,0 +1,14 @@
+# The name is there: a block cannot declare it again.
+def once(&) : Nil
+  yield 1
+end
+
+def f(k : Int32) : Nil
+  if k == 1
+    x = 1
+  else
+    once { |e| x : Int32 = 2; puts x }
+  end
+end
+
+f(1)

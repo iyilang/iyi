@@ -8,7 +8,7 @@ declare external i32 @printf(ptr, ...)
 ; The context-switch shape: a pre-indexed stp saves the callee-saved pair, a post-indexed ldp restores it.
 define internal i64 @pair(i64 %a, i64 %b) [naked] {
 entry:
-  call void () asm sideeffect "stp x19, x20, [sp, #-16]!; mov x19, x0; mov x20, x1; add x0, x19, #1; ldp x19, x20, [sp], #16; ret", "~{x19},~{x20}"()
+  call void () asm sideeffect "stp x19, x20, [sp, #-16]!\0Amov x19, x0\0Amov x20, x1\0Aadd x0, x19, #1\0Aldp x19, x20, [sp], #16\0Aret", "~{x19},~{x20}"()
   unreachable
 }
 

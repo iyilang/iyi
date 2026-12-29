@@ -353,9 +353,10 @@ wide_check() {
 }
 
 # A layout is kept once every struct in the type has its body, and not before. The program is built from the sources as
-# they stand, so a mutation of them is in it; the driver is not asked.
+# they stand, so a mutation of them is in it; the driver is not asked. What the linker warns of is not
+# the program's answer.
 late_body_check() {
-  ./bin/iyi run "$(native_path "$REPO/bench/fixtures/ir/layout/late_body.iyi")" >"$WORK/late_body.out" 2>&1
+  ./bin/iyi run "$(native_path "$REPO/bench/fixtures/ir/layout/late_body.iyi")" >"$WORK/late_body.out" 2>"$WORK/late_body.err" || { cat "$WORK/late_body.err"; return 1; }
   diff - "$WORK/late_body.out" <<'LATE_BODY'
 before: size 1, align 1, field 1 at 1, 1 leaves
 two before: 2, 2 leaves
@@ -942,6 +943,29 @@ prove_mutation "verifier: an unreachable block is dominated by nothing, so a phi
   '    return true unless reachable?(b)' \
   '    return false unless reachable?(b)' \
   unreachable_check
+# A function of 25,000 blocks, and one of a block of 120,000 instructions: an instruction's place in either is told.
+check_large_functions() {
+  "$PY" - "$(native_path "$WORK/large.ir")" <<'PY' || return 1
+import sys
+
+out = ["; iyi-ir 1", 'module "large"', 'target triple = "x86_64-unknown-linux-gnu"',
+       'target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"',
+       "define i32 @blocks(i32 %x) {", "entry:", "  %v0 = add i32 %x, 1", "  br label %b1"]
+for k in range(1, 25000):
+    out += [f"b{k}:", f"  %v{k} = add i32 %v{k - 1}, 1", f"  br label %b{k + 1}"]
+out += ["b25000:", "  ret i32 %v0", "}", "define i32 @long(i32 %x) {", "entry:", "  %v0 = add i32 %x, 1"]
+out += [f"  %v{k} = add i32 %v{k - 1}, 1" for k in range(1, 120000)]
+out += ["  br label %next", "next:", "  ret i32 %v119999", "}"]
+open(sys.argv[1], "w", newline="\n").write("\n".join(out) + "\n")
+PY
+  "$1" verify "$(native_path "$WORK/large.ir")"
+}
+
+prove_mutation "verifier: an instruction's place is told in thousands, so a function of many blocks or a long one is refused" \
+  src/compiler/ir/verifier.iyi \
+  '    (block.to_i64 << 32) + at.to_i64 # verify-place' \
+  '    (block.to_i64 << 32) + (at % 100000).to_i64 # verify-place' \
+  check_large_functions
 prove_mutation "verifier: a phi incoming is not checked against the dominance of its value" \
   src/compiler/ir/verifier.iyi \
   '      if db != source && !dom.dominates?(db, source)' \

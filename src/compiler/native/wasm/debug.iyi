@@ -1,0 +1,77 @@
+module compiler/native/wasm/debug
+
+# The DWARF of a wasm32 module, by which a host's backtrace names files and lines: the tables an ELF object has
+# (obj/dwarf.iyi), with addresses of four bytes. An address is a function's place in the code section: from the count that
+# section begins with to the function's locals.
+
+import compiler/native/obj/dwarf::{add_debug_tables}
+import compiler/native/obj/object::{DebugFunc, LineRow, ObjectFile, ObjFormat, Section, Symbol, SymbolBinding, SymbolKind}
+import compiler/native/wasm/module::{wasm_name}
+import compiler/native/wasm/symbols::{WasmTogether, put_address}
+import compiler/platform/target::{Target}
+
+pub class WasmDebug
+  # The number of each function that has lines, and its address.
+  getter functions : Array(Int32) = [] of Int32
+  getter addresses : Array(Int64) = [] of Int64
+  @tables : ObjectFile
+  @files : Array(String) = [] of String
+  @file_base : Array(Int32) = [] of Int32
+
+  def initialize(@all : WasmTogether)
+    @tables = ObjectFile.new(ObjFormat::Elf, Target.new("wasm32-wasi"), "iyi-native")
+    @all.objects.each do |obj|
+      @file_base << @files.size
+      obj.files.each do |file|
+        directory = file[1]
+        @files << (directory.empty? || directory == "." ? file[0] : directory == "/" ? "/#{file[0]}" : "#{directory}/#{file[0]}")
+      end
+    end
+  end
+
+  # Notes function *f*, whose body stands at *address* and has *size* bytes. *places* says where in the body each of its
+  # lines begins.
+  def add(f : Int32, address : Int64, size : Int32, places : Array(Int32)) : Nil
+    lines = @all.functions[f].lines
+    return if lines.empty?
+    base = @file_base[@all.function_object[f]]
+    rows = [] of LineRow
+    lines.each_with_index do |line, k|
+      if k > 0
+        last = lines[k - 1]
+        next if last.file == line.file && last.line == line.line && last.column == line.column
+      end
+      rows << LineRow.new(places[k], base + line.file, line.line, line.column)
+    end
+    name = @all.symbol_of(f).name
+    @tables.debug_funcs << DebugFunc.new(@tables.symbols.size, name, rows)
+    @tables.symbols << Symbol.new(name, SymbolKind::Func, SymbolBinding::Local, 0, 0_i64, size.to_i64)
+    @functions << f
+    @addresses << address
+    nil
+  end
+
+  # The sections, whose relocations name a function by its place in `functions` and a section by `section_named`.
+  def sections : Array(Section)
+    add_debug_tables(@tables, @files, 4)
+    @tables.sections
+  end
+
+  # A section as a module holds it: its name, then its bytes with every address in them.
+  def content(section : Section) : Array(UInt8)
+    dst = [] of UInt8
+    wasm_name(dst, section.name)
+    start = dst.size
+    section.bytes.each { |b| dst << b }
+    section.relocs.each do |r|
+      base = section_named(r.symbol) < 0 ? @addresses[r.symbol] : 0_i64
+      put_address(dst, start + r.offset.to_i32, base + r.addend)
+    end
+    dst
+  end
+
+  # The place in `sections` a relocation's symbol names, -1 for a function's.
+  def section_named(symbol : Int32) : Int32
+    @tables.symbols[symbol].kind == SymbolKind::Section ? @tables.symbols[symbol].section : -1
+  end
+end

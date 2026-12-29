@@ -123,8 +123,9 @@ module Iyi
           # `MACOSX_DEPLOYMENT_TARGET` first, then the SDK version capped at the
           # system version. We take both steps: an explicit environment variable
           # override first, else the component-wise minimum of the resolved macOS
-          # SDK version and OS product version. If neither is available, LLVM's
-          # default triple is kept.
+          # SDK version and the system version as Clang has it, 26.0 on macOS 26.6
+          # (`macos_os_version`). If neither is available, LLVM's default triple is
+          # kept.
           if min_version = macos_target_env[0]
             triple = "#{target.architecture}-#{target.vendor}-macosx#{min_version}"
             target = Iyi::Codegen::Target.new(triple)
@@ -199,19 +200,15 @@ module Iyi
         nil
       end
 
+      # The system version Clang caps the SDK's at. It reads it from the kernel,
+      # which has no minor version of macOS: on 26.6 with the SDK 26.5 it links
+      # for 26.0, and objects made for 26.5 were a warning each.
       def self.macos_os_version : String?
         size = 256_u64
         buffer = uninitialized UInt8[256]
         if LibC.sysctlbyname("kern.osproductversion".to_unsafe, buffer.to_unsafe.as(Void*), pointerof(size), Pointer(Void).null, 0_u64) == 0 && size > 1
-          raw = String.new(buffer.to_unsafe).strip
-          parts = raw.split('.')
-          if parts.size >= 2
-            "#{parts[0]}.#{parts[1]}"
-          elsif parts.size == 1 && !parts[0].empty?
-            parts[0]
-          else
-            nil
-          end
+          major = String.new(buffer.to_unsafe).strip.partition('.')[0].to_i?
+          major ? "#{major}.0" : nil
         else
           nil
         end

@@ -1,0 +1,12 @@
+# The error is the block's own, whatever the def it is given to makes of its answer.
+def timed(& : Int32 -> U) : U forall U
+  yield 1
+end
+
+runs = 0
+timed do |n|
+  count = -> { runs += n }
+  count.call
+  3.time
+end
+puts runs

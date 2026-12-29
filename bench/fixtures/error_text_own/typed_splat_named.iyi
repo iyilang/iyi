@@ -1,0 +1,6 @@
+# With a parameter after the splat the names are looked at before the count.
+def f(*rest : Int32, last : Int32) : Int32
+  rest.size + last
+end
+
+puts f(last: 1)

@@ -1,0 +1,12 @@
+# A claim is checked against every start of a thread, not a group's alone.
+@[SafeReach("only read")]
+COUNTS = [0]
+
+def bump : Nil
+  COUNTS << 1
+  nil
+end
+
+runner = IyiThread.start { bump }
+runner.join
+puts COUNTS.size

@@ -1,0 +1,210 @@
+# A thread that a collection found inside the allocator stops itself on its way out, and shows the collector its stack and its
+# registers (`IyiThread.stop_here`). Here every register that a call keeps holds the only reference to an object of its own when
+# that happens: their addresses lie in a mapping of the kernel's besides, which the collector does not read. An object that is
+# lost is given out again, and what is read from it then is another's.
+
+@[Unsafe("the registers a call keeps are loaded by hand, and the allocator's own bracket is entered and left")]
+{% if flag?(:win32) %}
+  HELD = 7
+{% elsif flag?(:x86_64) %}
+  HELD = 5
+{% else %}
+  HELD = 10
+{% end %}
+
+class Kept
+  property name : UInt64
+  property more : UInt64
+  property last : UInt64
+
+  def initialize(@name : UInt64)
+    @more = @name
+    @last = @name
+  end
+end
+
+@[NoInline]
+fun iyi_stack_root_stop : Nil
+  IyiThread.park_if_requested
+end
+
+# words[0, HELD] into the kept registers, the stop, and what the registers then hold into the next HELD words.
+@[NoInline]
+@[Naked]
+fun iyi_stack_root_hold(words : Pointer(UInt64)) : Nil
+  {% if flag?(:win32) %}
+    asm("pushq %rbx
+         pushq %rbp
+         pushq %rsi
+         pushq %rdi
+         pushq %r12
+         pushq %r13
+         pushq %r14
+         pushq %r15
+         pushq %rcx
+         subq $$32, %rsp
+         movq 0(%rcx), %rbx
+         movq 8(%rcx), %rsi
+         movq 16(%rcx), %rdi
+         movq 24(%rcx), %r12
+         movq 32(%rcx), %r13
+         movq 40(%rcx), %r14
+         movq 48(%rcx), %r15
+         leaq iyi_stack_root_stop(%rip), %rax
+         callq *%rax
+         addq $$32, %rsp
+         popq %rcx
+         movq %rbx, 56(%rcx)
+         movq %rsi, 64(%rcx)
+         movq %rdi, 72(%rcx)
+         movq %r12, 80(%rcx)
+         movq %r13, 88(%rcx)
+         movq %r14, 96(%rcx)
+         movq %r15, 104(%rcx)
+         popq %r15
+         popq %r14
+         popq %r13
+         popq %r12
+         popq %rdi
+         popq %rsi
+         popq %rbp
+         popq %rbx
+         retq" :::: "volatile")
+  {% elsif flag?(:x86_64) %}
+    asm("pushq %rbx
+         pushq %rbp
+         pushq %r12
+         pushq %r13
+         pushq %r14
+         pushq %r15
+         pushq %rdi
+         movq 0(%rdi), %rbx
+         movq 8(%rdi), %r12
+         movq 16(%rdi), %r13
+         movq 24(%rdi), %r14
+         movq 32(%rdi), %r15
+         leaq iyi_stack_root_stop(%rip), %rax
+         callq *%rax
+         popq %rdi
+         movq %rbx, 40(%rdi)
+         movq %r12, 48(%rdi)
+         movq %r13, 56(%rdi)
+         movq %r14, 64(%rdi)
+         movq %r15, 72(%rdi)
+         popq %r15
+         popq %r14
+         popq %r13
+         popq %r12
+         popq %rbp
+         popq %rbx
+         retq" :::: "volatile")
+  {% else %}
+    asm("stp x29, x30, [sp, #-112]!
+         stp x19, x20, [sp, #16]
+         stp x21, x22, [sp, #32]
+         stp x23, x24, [sp, #48]
+         stp x25, x26, [sp, #64]
+         stp x27, x28, [sp, #80]
+         str x0, [sp, #96]
+         ldp x19, x20, [x0, #0]
+         ldp x21, x22, [x0, #16]
+         ldp x23, x24, [x0, #32]
+         ldp x25, x26, [x0, #48]
+         ldp x27, x28, [x0, #64]
+         bl {{ flag?(:darwin) ? "_".id : "".id }}iyi_stack_root_stop
+         ldr x0, [sp, #96]
+         stp x19, x20, [x0, #80]
+         stp x21, x22, [x0, #96]
+         stp x23, x24, [x0, #112]
+         stp x25, x26, [x0, #128]
+         stp x27, x28, [x0, #144]
+         ldp x19, x20, [sp, #16]
+         ldp x21, x22, [sp, #32]
+         ldp x23, x24, [sp, #48]
+         ldp x25, x26, [sp, #64]
+         ldp x27, x28, [sp, #80]
+         ldp x29, x30, [sp], #112
+         ret" :::: "volatile")
+  {% end %}
+end
+
+# The mapping: the objects' addresses, and the words the two threads meet at.
+class Meeting
+  @@page : UInt64 = 0_u64
+
+  def self.open : Nil
+    @@page = __iyi_mmap(4096_u64).address
+  end
+
+  def self.words : Pointer(UInt64)
+    Pointer(UInt64).new(@@page)
+  end
+
+  def self.reach(place : Int32) : Nil
+    Pointer(Atomic(UInt64)).new(@@page + 1024_u64 + place.to_u64 * 64_u64).value.set(1_u64)
+  end
+
+  def self.wait(place : Int32) : Nil
+    word = Pointer(Atomic(UInt64)).new(@@page + 1024_u64 + place.to_u64 * 64_u64)
+    while word.value.get == 0_u64
+      IyiThread.spin_pause
+    end
+  end
+end
+
+INSIDE = 0
+KEPT   = 1
+FILLED = 2
+
+@[NoInline]
+def make : Nil
+  i = 0
+  while i < HELD
+    Meeting.words[i] = Kept.new(1000_u64 + i.to_u64).object_id
+    i = i + 1
+  end
+end
+
+@[NoInline]
+def stop_holding : Nil
+  inside = Pointer(UInt64).new(IyiHeap.cache_page + IyiHeap::CACHE_INSIDE)
+  inside.value = inside.value + 1_u64
+  Meeting.reach(INSIDE)
+  while !IyiHeap.stop_requested?
+    IyiThread.spin_pause
+  end
+  inside.value = inside.value - 1_u64
+  iyi_stack_root_hold(Meeting.words)
+end
+
+def look : Nil
+  stop_holding
+  kept = [] of Kept
+  i = 0
+  while i < HELD
+    kept << Pointer(Void).new(Meeting.words[HELD + i]).as(Kept)
+    i = i + 1
+  end
+  Meeting.reach(KEPT)
+  Meeting.wait(FILLED)
+  lost = 0
+  kept.each_with_index do |object, k|
+    name = 1000_u64 + k.to_u64
+    if object.name != name || object.more != name || object.last != name
+      print "register #{k}: the object is gone, and #{object.name} is there\n"
+      lost = lost + 1
+    end
+  end
+  print lost == 0 ? "every register's object is still there\n" : "lost\n"
+end
+
+Meeting.open
+IyiThread.start { make }.join
+holder = IyiThread.start { look }
+Meeting.wait(INSIDE)
+IyiMark.collect
+Meeting.wait(KEPT)
+others = [] of Kept
+20_000.times { |i| others << Kept.new(7_u64) }
+Meeting.reach(FILLED)
+holder.join

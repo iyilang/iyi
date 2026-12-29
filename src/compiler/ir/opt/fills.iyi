@@ -1,0 +1,158 @@
+module compiler/ir/opt/fills
+
+import compiler/ir/types::{IrType}
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, GepAux, MemAux, Ordering, IntrinsicAux}
+import compiler/ir/function::{Function}
+import compiler/ir/module::{Module}
+import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/builder::{Builder}
+import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/edit::{new_inst}
+
+# Memory filled an element a turn by a pointer that moves on, for as long as a count of bytes allows, which is how the allocator clears
+# what it hands out and how the library's memset fills:
+#
+#   while filled + 8 <= count
+#     words.value = word
+#     words += 1
+#     filled += 8
+#
+# The pass puts a loop ahead of it that stores 32 bytes a turn, as many whole times as fit in the count. The loop as it was goes on
+# from there, with the pointer and the count it would have had, and so still does all that is left, its overflow check with it. No call
+# is made of it, which in memset itself would be a call of memset.
+#
+# A store of sixteen bytes is two of eight to whoever reads the memory meanwhile, as in the copies of ir/opt/idiom.iyi.
+FILL_STEP = 32_i64
+
+# What a loop fills: the block before it, the two phis, the element, and the count of bytes.
+class Fill
+  getter before : Block
+  getter pointer : Inst
+  getter filled : Inst
+  getter element : Value
+  getter count : Value
+  getter signed : Bool
+
+  def initialize(@before : Block, @pointer : Inst, @filled : Inst, @element : Value, @count : Value, @signed : Bool)
+  end
+end
+
+# Where a phi of two ways takes its value from: `from`, or the other one.
+def comes_from(phi : Inst, from : Block, other : Bool) : Value
+  at = phi.targets[0] == from ? 0 : 1
+  phi.args[other ? 1 - at : at]
+end
+
+# The next count when the head adds the step to the last one, plainly or with its overflow checked, and the block that asks whether
+# that is still in the count; or nil.
+def next_count(head : Block, filled : Inst, size : Int64) : {Value, Block}?
+  third = head.insts[2]
+  if third.op == Op::Add
+    return nil unless head.insts.size == 5 && third.args[0] == filled && int_value(third.args[1]) == size
+    return {third.as(Value), head}
+  end
+  return nil unless head.insts.size == 7 && third.op == Op::Intrinsic && third.aux.is_a?(IntrinsicAux) && third.aux.as(IntrinsicAux).id == IntrinsicId::UAddOverflow
+  return nil unless third.args[0] == filled && int_value(third.args[1]) == size
+  sum = head.insts[3]
+  over = head.insts[4]
+  hint = head.insts[5]
+  branch = head.insts[6]
+  return nil unless sum.op == Op::ExtractValue && sum.aux_int == 0_i64 && sum.args[0] == third && over.op == Op::ExtractValue && over.aux_int == 1_i64 && over.args[0] == third
+  return nil unless hint.op == Op::Intrinsic && hint.args[0] == over && branch.op == Op::CondBr && branch.args[0] == hint
+  asks = branch.targets[1]
+  return nil unless asks != head && asks.insts.size == 2 && asks.preds.size == 1
+  {sum.as(Value), asks}
+end
+
+def filled_by(head : Block) : Fill?
+  return nil unless head.insts.size >= 5 && head.preds.size == 2 && head.terminated? && head.loop_id == 0 && !head.no_vectorize
+  first = head.insts[0]
+  second = head.insts[1]
+  return nil unless first.op == Op::Phi && second.op == Op::Phi && first.args.size == 2 && second.args.size == 2
+  pointer = first.type.pointer? ? first : second
+  filled = first.type.pointer? ? second : first
+  return nil unless pointer.type.pointer? && pointer.type.address_space == 0 && filled.type.int? && filled.type.bits == 64
+  2.times do |k|
+    body = head.preds[k]
+    before = head.preds[1 - k]
+    next unless body.insts.size == 3 && body.preds.size == 1 && body.terminator.op == Op::Br && body.terminator.loop_mark == 0 && body.loop_id == 0
+    next unless before != head && before.terminated? && before.terminator.op == Op::Br && before.terminator.loop_mark == 0
+    store = body.insts[0]
+    moved = body.insts[1]
+    next unless store.op == Op::Store && moved.op == Op::Gep && store.args[1] == pointer && store.aux.is_a?(MemAux)
+    aux = store.aux.as(MemAux)
+    element = store.args[0]
+    next if aux.volatile || aux.ordering != Ordering::NotAtomic # fill-plain
+    next unless element.type.int? && (element.type.bits == 8 || element.type.bits == 16 || element.type.bits == 32 || element.type.bits == 64)
+    size = (element.type.bits // 8).to_i64
+    next if [pointer, filled, moved].any? { |own| own == element }
+    # The pointer goes on by the bytes that are counted. # fill-same-step
+    next unless moved.aux.is_a?(GepAux) && moved.args.size == 2 && moved.args[0] == pointer && comes_from(pointer, body, false) == moved
+    unit = moved.aux.as(GepAux).source_type
+    next unless unit.int? && !int_value(moved.args[1]).nil? && int_value(moved.args[1]).as(Int64) * unit.bits.to_i64 == size * 8_i64
+    next unless int_value(comes_from(filled, body, true)) == 0_i64 # fill-from-nothing
+    pair = next_count(head, filled, size)
+    next if pair.nil? || comes_from(filled, body, false) != pair[0]
+    test = pair[1].insts[pair[1].insts.size - 2]
+    branch = pair[1].terminator
+    next unless test.op == Op::ICmp && test.args[0] == pair[0] && branch.op == Op::CondBr && branch.args[0] == test && branch.targets[0] == body && branch.targets[1] != body && branch.loop_mark == 0
+    signed = test.aux_int == IntPredicate::SLE.value.to_i64 || test.aux_int == IntPredicate::SLT.value.to_i64
+    next unless signed || test.aux_int == IntPredicate::ULE.value.to_i64 || test.aux_int == IntPredicate::ULT.value.to_i64
+    count = test.args[1]
+    # The head and what asks hold nothing else, so a value from neither the loop's two phis nor its sums is from outside.
+    next if [head, pair[1], body].any? { |block| block.insts.any? { |inst| inst == count || inst == element } } # fill-outside
+    known = int_value(count)
+    next unless known.nil? || known.as(Int64) > FILL_STEP
+    return Fill.new(before, pointer, filled, element, count, signed)
+  end
+  nil
+end
+
+pub def widen_fills(mod : Module, fn : Function) : Bool
+  arch = mod.target.architecture
+  return false unless arch == "x86_64" || arch == "aarch64"
+  builder = Builder.new(mod)
+  changed = false
+  k = 0
+  count = fn.blocks.size
+  while k < count
+    head = fn.blocks[k]
+    k = k + 1
+    fill = filled_by(head)
+    next if fill.nil?
+    i64 = mod.types.int64
+    wide = fn.append_basic_block("fill.wide")
+    turn = fn.append_basic_block("fill.turn")
+    lanes = mod.types.vector_of(fill.element.type, 128 // fill.element.type.bits)
+    base = comes_from(fill.pointer, fill.before, false)
+    # A count of 32 more than the element, so that `< count` passes the last of them as `<= count` does.
+    fill.before.insts.pop
+    builder.position_at_end(fill.before)
+    long = builder.icmp(fill.signed ? IntPredicate::SGT : IntPredicate::UGT, fill.count, builder.const_int(i64, FILL_STEP)) # fill-long
+    builder.cond_br(long, wide, head)
+    builder.position_at_end(wide)
+    last = builder.build_and(builder.sub(fill.count, builder.const_int(i64, 1_i64)), builder.const_int(i64, 0_i64 - FILL_STEP)) # fill-whole-turns
+    many = new_inst(Op::Splat, lanes, [fill.element] of Value)
+    wide.insts << many
+    builder.br(turn)
+    builder.position_at_end(turn)
+    at = builder.phi(i64)
+    here = builder.gep(mod.types.int8, base, [at] of Value)
+    turn.insts << new_inst(Op::Store, mod.types.void, [many, here] of Value, 0_i64, MemAux.new(1))
+    there = builder.gep(mod.types.int8, here, [builder.const_int(i64, 16_i64)] of Value)
+    turn.insts << new_inst(Op::Store, mod.types.void, [many, there] of Value, 0_i64, MemAux.new(1))
+    following = builder.add(at, builder.const_int(i64, FILL_STEP))
+    at.add_incoming(builder.const_int(i64, 0_i64), wide)
+    at.add_incoming(following, turn)
+    rest = fn.append_basic_block("fill.rest")
+    builder.cond_br(builder.icmp(IntPredicate::ULT, following, last), turn, rest)
+    builder.position_at_end(rest)
+    fill.pointer.add_incoming(builder.gep(mod.types.int8, base, [last] of Value), rest) # fill-goes-on
+    fill.filled.add_incoming(last, rest)
+    builder.br(head)
+    fn.relink
+    changed = true
+  end
+  changed
+end

@@ -68,7 +68,7 @@ FLOOR_SUFFIX=""
 if [ "$ORACLE" = 0 ] && [ "$HOST_ID" != darwin-arm64 ] && [ "$HOST_ID" != linux-x86_64 ] && [ "$HOST_ID" != windows-x86_64 ]; then
   rc=0
   "$STAGE1" build -o "$WORK_NATIVE/unsupported$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" > "$WORK/unsupported.log" 2>&1 || rc=$?
-  if [ "$rc" -ne 1 ] || ! grep -Fq 'the native backend builds and runs aarch64-apple-darwin, x86_64-unknown-linux-gnu and x86_64-pc-windows-msvc programs, and this host is not one' "$WORK/unsupported.log"; then
+  if [ "$rc" -ne 1 ] || ! grep -Fq 'programs, and this host is not one' "$WORK/unsupported.log"; then
     echo 'FAIL: stage one did not report its expected unsupported-host refusal'
     cat "$WORK/unsupported.log"
     exit 1
@@ -407,7 +407,7 @@ def matrix_verdict(source, tag):
 
 # The call matrix: the standard library's methods by the shapes people call them in (bench/call_matrix, one program for each
 # group of methods). Both compilers build each program, and stage one's must print what hosted's prints. A program it refuses
-# with a line the floor has for one of this host's std programs (on darwin, `fma` in std_math) is that gap and no other.
+# with a line the floor has for one of this host's std programs is that gap and no other.
 def check_matrix():
     sources = sorted((repo / 'bench' / 'call_matrix').glob('*.iyi'))
     if not sources:

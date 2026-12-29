@@ -99,9 +99,9 @@ module std/format
 # `String.format` and `String#%` with it, and the reopenings below travel
 # with the import the way `std/text`'s do (SPEC.md III.9).
 #
-# And against iyi's own prelude only: `String#%` is a name Crystal has, so
-# `import std/format` in a `--crystal` program is refused rather than
-# replacing the library's under the whole program (SPEC.md III.6).
+# Written against iyi's own prelude: `String#%` is a name Crystal's library
+# has too, and the one here is what `import std/format` gives the whole
+# program (SPEC.md III.6).
 
 # The prelude's own module, reopened: `bits_of` and the rest of the bit
 # arithmetic are `src/iyi/float.iyi`'s, which is where `Float64#to_s`

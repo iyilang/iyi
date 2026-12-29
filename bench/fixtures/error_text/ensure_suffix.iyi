@@ -1,0 +1,5 @@
+def told(n : Int32) : Int32
+  n &+ 1 ensure puts "told"
+end
+
+puts told(3)

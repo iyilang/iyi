@@ -24,6 +24,9 @@
 #    templates with no adrp are compared on both triples (step 4b); the four
 #    adrp templates use a page relocation one format spells, so each is compared
 #    on the triple that spells it.
+# 4c. Every statement of bench/fixtures/native_asm/forms.x86_64.tmpl and forms.aarch64.tmpl: the bytes the assemblers
+#    write for it alone equal those the hosted compiler (LLVM) writes for the same line of one long template. A line is
+#    there for every instruction the assemblers know, in its operand shapes, so an instruction without one is unproved.
 # 5. A template or constraint outside the supported set is refused by name.
 # 6. otool -L on the driver shows /usr/lib/libSystem.B.dylib alone (macOS).
 # 7. Mutation proofs: each must be caught. A patch whose text is absent, or that
@@ -345,6 +348,70 @@ if [ "$shared_ok" -eq 1 ]; then
   done
 fi
 
+# check_forms: the forms of both processors, against the oracle built once below. Status 1 is a difference and 2 a
+# comparison that did not run.
+check_forms() {
+  local arch bad=0
+  for arch in x86_64 aarch64; do
+    if [ ! -s "$work/forms-$arch.oracle" ]; then
+      echo "CHECK NOT RUN: there is no oracle for the $arch forms"
+      return 2
+    fi
+    if ! "$tool" forms "$arch" "$(native_path "$fixtures/forms.$arch.tmpl")" >"$work/forms-$arch.txt" 2>"$work/forms-$arch.err"; then
+      echo "CHECK NOT RUN: the driver failed on the $arch forms: $(head -n 1 "$work/forms-$arch.err")"
+      return 2
+    fi
+    "$PY" - "$arch" "$(native_path "$work/forms-$arch.txt")" "$(native_path "$work/forms-$arch.oracle")" <<'PY' || bad=1
+import sys
+arch, ours, oracle = sys.argv[1:]
+theirs = [f[2] for f in (l.rstrip("\r\n").split("\t") for l in open(oracle, encoding="utf-8")) if f[:2] == ["FUNC", "asm_case_0"]]
+if len(theirs) != 1:
+    sys.exit("decisive: the oracle has no function of the %s forms" % arch)
+theirs, at, equal = theirs[0], 0, 0
+for line in open(ours, encoding="utf-8"):
+    kind, hexes, text = line.rstrip("\r\n").split("\t")
+    if kind != "FORM":
+        sys.exit("decisive: %s: '%s' is refused: %s" % (arch, text, hexes))
+    if theirs[at:at + len(hexes)] != hexes:
+        sys.exit("decisive: %s: '%s' is %s, and LLVM's bytes go on with %s" % (arch, text, hexes, theirs[at:at + max(len(hexes), 16)]))
+    at += len(hexes)
+    equal += 1
+# LLVM ends a naked function with a return or a trap of its own.
+if len(theirs) - at > 8 or equal == 0:
+    sys.exit("decisive: %s: LLVM wrote %d bytes more than the forms" % (arch, (len(theirs) - at) // 2))
+print("%s: %d statements equal LLVM's bytes" % (arch, equal))
+PY
+  done
+  return "$bad"
+}
+
+echo "== 4c. every statement the assemblers know: its bytes equal the hosted compiler's"
+for pair in "x86_64 x86_64-linux-gnu" "aarch64 aarch64-linux-gnu --mcpu apple-m1"; do
+  set -- $pair
+  arch=$1
+  triple=$2
+  shift 2
+  "$PY" - "$(native_path "$fixtures/forms.$arch.tmpl")" "$(native_path "$work/forms-$arch.iyi")" <<'PY'
+import sys
+lines = [l.strip() for l in open(sys.argv[1], encoding="utf-8")]
+body = "\\n".join(l for l in lines if l and not l.startswith("//"))
+with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as f:
+    f.write('@[Unsafe("a naked function of every inline asm statement, for the gate")]\n@[NoInline]\n@[Naked]\nfun asm_case_0 : Nil\n  asm("%s" :::: "volatile")\nend\n' % body)
+PY
+  if ! "$iyi" build --cross-compile --target "$triple" "$@" -o "$WORK_NATIVE/forms-$arch.o" "$WORK_NATIVE/forms-$arch.iyi" >"$work/forms-$arch.build.log" 2>&1; then
+    grep -v 'ld: warning' "$work/forms-$arch.build.log" | tail -n 8
+    fail "the oracle of the $arch forms does not build"
+  elif ! "$tool" oracle-elf "$WORK_NATIVE/forms-$arch.o" >"$work/forms-$arch.oracle" 2>"$work/forms-$arch.oracle.err"; then
+    fail "the oracle reader fails on the $arch forms: $(head -n 1 "$work/forms-$arch.oracle.err")"
+  fi
+done
+if check_forms >"$work/forms.out" 2>&1; then
+  sed 's/^/   /' "$work/forms.out"
+else
+  sed 's/^/   /' "$work/forms.out"
+  fail "a statement's bytes differ from the hosted compiler's"
+fi
+
 echo "== 5. refusals: outside the supported set, refused by name"
 # The fixtures end in .tmpl, not .s: the tree ignores *.s, and an ignored
 # fixture is on one machine only.
@@ -560,7 +627,21 @@ prove_mutation "the @PAGE relocation given the @PAGEOFF kind" "$src_asm" \
 prove_mutation "the @PAGEOFF relocation given the @PAGE kind" "$src_asm" \
   "RelocKind::A64AddLo12" "RelocKind::A64AdrpPage21" check_bytes
 prove_mutation "the Rn field shifted one place too far in the encoder" "$src_asm" \
-  "reg.to_i64 * 32_i64" "reg.to_i64 * 64_i64" check_bytes
+  "(ops[1].number << 5) | ops[0].number" "(ops[1].number << 6) | ops[0].number" check_bytes
+prove_mutation "a number with a 0 in front is read as decimal, not octal" "$root/src/compiler/native/asm/rows.iyi" \
+  'base = 8_u64 # asm-octal' 'base = 10_u64 # asm-octal' check_forms
+prove_mutation "x86_64: a jump keeps its first size" "$root/src/compiler/native/amd64/asm.iyi" \
+  "return enc if !enc.failure.nil? || resolve_local_jumps(enc, wide)" \
+  "resolve_local_jumps(enc, wide); return enc if true" check_forms
+prove_mutation "x86_64: the second source of a VEX form is written as it is, not inverted" "$root/src/compiler/native/amd64/asm.iyi" \
+  "last = ((v ^ 15) << 3)" "last = (v << 3)" check_forms
+prove_mutation "x86_64: lock is written in front of the operand size" "$root/src/compiler/native/amd64/asm.iyi" \
+  $'  put_byte(enc, 0x66) if bits == 16\n  put_lock(enc)\n  put_byte(enc, pfx)' \
+  $'  put_lock(enc)\n  put_byte(enc, 0x66) if bits == 16\n  put_byte(enc, pfx)' check_forms
+prove_mutation "aarch64: a store exclusive writes its status where the value goes" "$root/src/compiler/native/aarch64/asm_general.iyi" \
+  "(size << 30) | (t.number << 16) | base | ops[1].number" "(size << 30) | (ops[1].number << 16) | base | t.number" check_forms
+prove_mutation "aarch64: the number of a lane is not moved up by its size" "$root/src/compiler/native/aarch64/asm_vector.iyi" \
+  "((o.lane.to_i64 << 1) | 1_i64) << o.size.to_i32" "((o.lane.to_i64 << 1) | 1_i64)" check_forms
 prove_mutation "read {% unless %} as {% if %} in the scanner" "$src_inventory" \
   'if word == "unless"' 'if word == "never"' check_census
 prove_mutation "count only the asm expressions that sit in a live branch" "$src_inventory" \
@@ -569,7 +650,7 @@ prove_mutation "count only the asm expressions that sit in a live branch" "$src_
 expect_refused_patch "a patch whose text is absent" "$src_asm" \
   "NO_SUCH_TEXT_IN_THE_ASSEMBLER" "x"
 expect_refused_patch "a patch that leaves the text unchanged" "$src_asm" \
-  "reg.to_i64 * 32_i64" "reg.to_i64 * 32_i64"
+  "(ops[1].number << 5) | ops[0].number" "(ops[1].number << 5) | ops[0].number"
 
 # The driver built from the unmutated source serves the rest of the run.
 if ! restore_driver; then

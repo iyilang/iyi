@@ -1,0 +1,109 @@
+# A value held as a module is, for a parameter of a generic class, any instance of the class that includes it by then: a call made
+# after one more instance was made is typed for that one too, as the call before it is not.
+module Held
+end
+
+class Cell(T)
+  include Held
+
+  def initialize(@v : T)
+  end
+
+  def v
+    @v
+  end
+
+  def self.of(x : Cell)
+    x.v
+  end
+
+  def ==(other : Cell)
+    v == other.v
+  end
+end
+
+class Shelf
+  def initialize
+  end
+
+  def initialize(x : Cell)
+    puts x.v
+  end
+
+  def [](x : Cell)
+    x.v
+  end
+
+  def last=(x : Cell)
+    puts x.v
+  end
+end
+
+class Tall < Shelf
+  def initialize(x : Cell)
+    super(x)
+  end
+end
+
+def go(x : Cell) : String
+  "cell #{typeof(x)} #{x.v}"
+end
+
+def go(x) : String
+  "any"
+end
+
+def one(x : Cell | Int32) : String
+  x.is_a?(Int32) ? "#{x}" : "#{x.v}"
+end
+
+def one(x) : String
+  "any"
+end
+
+def named(x : Cell, *, y : Cell) : String
+  "#{x.v} #{y.v}"
+end
+
+def each(x : Cell, &)
+  yield x.v
+end
+
+def many(*x : Cell)
+  x[0].v
+end
+
+def rest(**x : Cell)
+  x[:a].v
+end
+
+def show(x : Held) : Nil
+  shelf = Shelf.new
+  puts go(x), Cell(Int32).of(x), named(x, y: x), named(y: x, x: x), many(x), rest(a: x), shelf[x]
+  each(x) { |v| puts v }
+  shelf.last = x
+  Shelf.new(x)
+  Tall.new(x)
+  [2, x].each { |y| puts one(y) }
+end
+
+number = Cell(Int32).new(1).as(Held)
+puts go(number), Cell(Int32).of(number), Cell(Int32).new(1) == number, named(number, y: number), named(y: number, x: number)
+puts many(number), rest(a: number), Shelf.new[number]
+each(number) { |v| puts v }
+Shelf.new.last = number
+Shelf.new(number)
+Tall.new(number)
+[2, number].each { |x| puts one(x) }
+
+letter = Cell(Char).new('c').as(Held)
+puts go(letter), Cell(Int32).of(letter), Cell(Char).new('c') == letter, named(letter, y: number), named(y: letter, x: number)
+puts many(letter), rest(a: letter), Shelf.new[letter]
+each(letter) { |v| puts v }
+Shelf.new.last = letter
+Shelf.new(letter)
+Tall.new(letter)
+[2, letter].each { |x| puts one(x) }
+puts go(number)
+show(number)
+show(letter)

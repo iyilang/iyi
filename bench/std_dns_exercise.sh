@@ -62,6 +62,26 @@ done
 status=0
 export IYI_PATH="$REPO/src"
 
+# The interfaces the registry section reads, under a key of this gate's:
+# an adapter that is gone, and beside it none, one whose lease runs, or two
+# whose leases have no end.
+if [ "${PSEP:-:}" = ';' ]; then
+  TREE='HKCU\Software\iyi-dns-exercise'
+  trap 'MSYS2_ARG_CONV_EXCL="*" reg delete "$TREE" /f >/dev/null 2>&1; rm -rf "$WORK"' EXIT
+  interface() { # NAME ID SERVERS [LEASE'S END]
+    local key="$TREE\\$1\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\{$2}"
+    export MSYS2_ARG_CONV_EXCL="*"
+    reg add "$key" /v DhcpIPAddress /d 192.0.2.77 /f >/dev/null || status=1
+    reg add "$key" /v DhcpNameServer /d "$3" /f >/dev/null || status=1
+    [ -z "${4:-}" ] || reg add "$key" /v LeaseTerminatesTime /t REG_DWORD /d "$4" /f >/dev/null || status=1
+    unset MSYS2_ARG_CONV_EXCL
+  }
+  for name in alone live endless; do interface "$name" 0 "198.51.100.1 198.51.100.2 198.51.100.3" 1734480000; done
+  interface live 1 "192.0.2.53 192.0.2.54" 4102444800
+  interface endless 1 192.0.2.53 0xFFFFFFFF
+  interface endless 2 192.0.2.54
+fi
+
 build_and_run() {
   local label="$1" name="$2"
   shift 2
@@ -92,7 +112,7 @@ build_and_run() {
 
 # A section that needs what this machine lacks - IPv6, a listener whose
 # backlog fills - reports itself skipped, with the reason.
-SECTIONS="query_bytes compression codec edns svcb_wire svcb_malformed a_record aaaa_record cname_chain cname_dangling cname_loop nxdomain servfail nodata mismatched_id forged_source truncated_tcp pointer_loop retry timeout hosts_override search_list literals from_files connect_by_name connect_fallback unresolved_connect https_records https_alias https_alias_bound he_order he_refused he_blackhole he_family he_fds he_deadline he_cancel"
+SECTIONS="query_bytes compression codec edns svcb_wire svcb_malformed a_record aaaa_record cname_chain cname_dangling cname_loop nxdomain servfail nodata mismatched_id forged_source truncated_tcp silent_tcp pointer_loop retry timeout hosts_override search_list literals from_files connect_by_name connect_fallback unresolved_connect https_records https_alias https_alias_bound he_order he_refused he_blackhole he_family he_fds he_deadline he_cancel registry"
 
 for mode in plain release; do
   if [ "$mode" = plain ]; then
@@ -330,6 +350,9 @@ else
   breaks "a truncated answer taken as it came" notcp "a truncated answer is asked again over TCP" socket.iyi \
     'return ask_tcp(server, query, id, name, type) if answer.is_a?(DnsMessage) && answer.truncated?' \
     ''
+  breaks "a server silent over UDP given up on" nostream "a server silent over UDP is asked over TCP" socket.iyi \
+    'if stream_too && answer.is_a?(DnsError) && answer.timed_out?' \
+    'if false'
   # The ID is checked twice - before the bytes are parsed, and again by
   # `answers?` - so the proof takes out both.
   breaks "an answer read without its ID" noid "a wrong ID and a wrong question are ignored" dns.iyi \
@@ -387,6 +410,14 @@ else
   breaks "another port asked at the host's own name" svcbport "another port asks _port._https.host" socket.iyi \
     'asked = port == 443 ? relative : "_#{port}._https.#{relative}"' \
     'asked = relative'
+
+  if grep -q "^registry: ok" "$WORK/dns-plain.out"; then
+    breaks "an adapter that is gone read as one in use" lapsed "a lease that ran out does not take a live one's place" socket.iyi \
+      '__sys_lease_over?(key) ? lapsed : servers' \
+      'servers'
+  else
+    echo "  an adapter that is gone read as one in use: skipped, the registry is Windows' alone"
+  fi
 
   # The race. Each copy needs what its section had in the plain run - a
   # full listener to race past, the descriptors counted (Linux), IPv6 to

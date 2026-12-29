@@ -1,0 +1,11 @@
+module parts/tools
+
+pub class Tool
+  def name : String
+    "tool"
+  end
+end
+
+pub def hammer : Int32
+  7
+end

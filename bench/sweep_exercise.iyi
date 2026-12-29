@@ -549,13 +549,15 @@
   # budget kept a fifth too few, and every epoch that fifth went back to
   # the kernel and came back by a fault a page (BigInt's limb arrays,
   # crystal-metric's Pidigits a third slower for it). Measured after eight
-  # epochs, when the class's pages have settled.
+  # epochs, when the class's pages have settled. Every epoch asks the same:
+  # the budget itself was larger while the 2 MiB object of check 4 stood in
+  # this frame, and falls once the compiler writes another value there.
   request = IyiHeap.chunk_of(IyiHeap.class_index(32768_u64)) + 1_u64
+  asked = IyiMark::MIN_BUDGET.unsafe_div(request) - 1_u64
   epoch = 0
   released_before = 0_u64
   while epoch < 16
     released_before = IyiHeap.pages_released if epoch == 8
-    asked = IyiMark.budget.unsafe_div(request) - 1_u64
     index = 0_u64
     while index < asked
       fresh(request)

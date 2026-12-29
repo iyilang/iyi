@@ -579,6 +579,12 @@ mutate "translate() taking a character's last place" \
 mutate "a number read past what is not a digit" \
   '    return 0.0 / 0.0 if at != stop || whole_digits + fraction_digits == 0' \
   '    return 0.0 / 0.0 if whole_digits + fraction_digits == 0' "number('1e3')"
+mutate "an encoding default dropped when the declaration omits encoding" \
+  '    consume("<?xml")
+    stage = 0 # 1 after version, 2 after encoding, 3 after standalone' \
+  '    consume("<?xml")
+    doc.encoding = ""
+    stage = 0 # 1 after version, 2 after encoding, 3 after standalone' 'a declaration without an encoding attribute reads UTF-8'
 
 echo
 if [ "$status" -eq 0 ]; then

@@ -1,0 +1,9 @@
+# The same for a block that is yielded to.
+def told(x : Int32, & : Int32 -> U) : Array(U) forall U
+  [yield x]
+end
+
+count = 1
+later = -> { count }
+count = "a"
+puts told(1) { |x| count + x }, later.call

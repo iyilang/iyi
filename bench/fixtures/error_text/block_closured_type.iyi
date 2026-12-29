@@ -1,0 +1,10 @@
+# A block that adds to a variable a closure holds, of two types: the addition is told, not the output type of the def the block
+# is given to, which nothing then gives.
+def told(x : Int32, &f : Int32 -> U) : Array(U) forall U
+  [f.call(x)]
+end
+
+count = 1
+later = -> { count }
+count = "a"
+puts told(1) { |x| count + x }, later.call

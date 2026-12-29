@@ -41,3 +41,10 @@ puts x.hello
 puts typeof(Mo(Int32))
 puts Mo(Int32).class.class
 puts Mo(Int32).hash == Mo(Int32).hash
+
+# A macro lists the class methods of the generic module for its instance.
+def listed(x : T) : String forall T
+  {{ T.methods.map(&.name.stringify).join(" ") }}
+end
+
+puts listed(Mo(Int32))

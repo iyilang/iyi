@@ -1,0 +1,142 @@
+# Numbers as type arguments: written, a constant's, a size's, and a generic's own passed on.
+@[Unsafe("a ring reads no slot it has not written")]
+import std/static_array
+
+class Ring(T, N)
+  @slots : StaticArray(T, N)
+  @at = 0
+
+  def initialize
+    @slots = uninitialized StaticArray(T, N)
+  end
+
+  def <<(x : T) : self
+    @slots[@at % N] = x
+    @at += 1
+    self
+  end
+
+  def to_a : Array(T)
+    r = [] of T
+    i = 0
+    while i < N && i < @at
+      r << @slots[i]
+      i += 1
+    end
+    r
+  end
+
+  def self.capacity : Int32
+    N
+  end
+end
+
+struct Matrix(R, C)
+  getter d : Array(Float64)
+
+  def initialize(@d : Array(Float64))
+  end
+
+  def turned : Matrix(C, R)
+    d = [] of Float64
+    C.times { |c| R.times { |r| d << @d[r * C + c] } }
+    Matrix(C, R).new(d)
+  end
+
+  # A number written before one passed on.
+  def widened : Matrix(8, C).class
+    Matrix(8, C)
+  end
+
+  def *(o : Matrix(C, K)) : Matrix(R, K) forall K
+    d = [] of Float64
+    R.times { |r| K.times { |k| s = 0.0; C.times { |c| s += @d[r * C + c] * o.d[c * K + k] }; d << s } }
+    Matrix(R, K).new(d)
+  end
+end
+
+module Sized(N)
+  def n : Int32
+    N
+  end
+end
+
+class Seven
+  include Sized(7)
+end
+
+class Held(T, N)
+  include Sized(N)
+  @next : Held(T, N)?
+
+  def twice : Int32
+    N + n
+  end
+
+  def types : String
+    "#{typeof(@next)} #{typeof(N)}"
+  end
+
+  def tests
+    Array(Proc(*Tuple(T, Bool), Bool)).new
+  end
+end
+
+class Nine < Held(Int32, 9)
+end
+
+def size_of(x : Sized(M)) : String forall M
+  "M#{M}"
+end
+
+def which(x : Held(Int32, 3)) : String
+  "three"
+end
+
+def which(x : Held(Int32, N)) : String forall N
+  "other #{N}"
+end
+
+MOST = 4 * 2
+alias Three = Held(Int32, 3)
+
+r = Ring(Int32, 3).new
+r << 1 << 2 << 3 << 4
+puts r.to_a, Ring(String, 2).capacity, (Ring(String, 2).new << "a").to_a, r.class
+puts r.is_a?(Ring(Int32, 3)), r.is_a?(Ring(Int32, 4)), r.is_a?(Ring)
+a = Matrix(2, 3).new([1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+puts a.turned.d, (a * a.turned).d, typeof(a * a.turned), a.widened, Held(Char, 5).new.tests.class
+puts Seven.new.n, Nine.new.twice, size_of(Seven.new), size_of(Nine.new)
+puts Held(Char, 5).new.is_a?(Sized(5)), Held(Char, 5).new.is_a?(Sized(6)), Held(Char, 5).new.types
+puts which(Three.new), which(Held(Int32, MOST).new), Held(Int32, 5_u8).new.types
+puts [Held(Int32, 1).new, Held(Int32, 2).new].map(&.n)
+puts Array(1), Array(MOST), Array(1).new.size, StaticArray(Int32, sizeof(Int64)), Array(sizeof(UInt8*))
+
+# The number a class or a module it includes gives a parameter, read by its name in the class's own defs.
+module Wide(W)
+end
+
+class Grid(T, C)
+end
+
+class Row < Grid(Char, 6)
+  include Wide(3)
+
+  def at(x : Int32) : Int32
+    x % C + W
+  end
+
+  def told : String
+    "#{C} #{typeof(C)} #{T} #{[W, 1]}"
+  end
+end
+
+class Line(U) < Grid(U, 5)
+  def turns : Int32
+    n = 0
+    C.times { |i| n += i }
+    n
+  end
+end
+
+puts Row.new.at(8), Row.new.told, Line(Bool).new.turns

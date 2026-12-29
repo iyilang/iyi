@@ -1,10 +1,11 @@
-import wrapper::{wrap, pad, each_twice, line}
+import wrapper::{wrap, pad, each_twice, line, mark}
 
 # A class that has a method of the imported function's name (a getter, a one-argument method) and calls the function with
 # another count of arguments: its own defs match nothing, so the imported one is asked next.
 class Label
   getter wrap : Bool
   property pad : Int32
+  getter mark : Bool = false
 
   def initialize(@wrap : Bool = false, @pad = 0)
   end
@@ -15,6 +16,11 @@ class Label
 
   def padded : String
     pad("ab", 5)
+  end
+
+  # With no number to cast the function is found by the lookup of the arguments as they are.
+  def marked : String
+    mark("ab")
   end
 
   def twice : Int32
@@ -45,6 +51,7 @@ end
 label = Label.new(true, 3)
 puts label.total
 puts label.padded
+puts label.marked
 puts label.twice
 puts label.own
 puts label.shifted

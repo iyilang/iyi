@@ -6,6 +6,7 @@ import compiler/ir/inst::{Op, Inst, Block, GepAux, MemAux, CallAux, IntrinsicAux
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
+import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{DefUse}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/effects::{marking_flag_load?}
@@ -650,10 +651,10 @@ class BarrierPass
           insts << inst
         end
       end
-      block.insts[0, block.insts.size] = insts
+      refill(block.insts, insts)
       blocks << block
     end
-    @fn.blocks[0, @fn.blocks.size] = blocks
+    refill(@fn.blocks, blocks)
     @fn.relink
     true
   end

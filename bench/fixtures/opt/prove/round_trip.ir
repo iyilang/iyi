@@ -1,0 +1,37 @@
+; iyi-ir 1
+source_filename = "prove-round_trip"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The check of a narrowing whose operand is in range.
+define external i32 @checked(i64 %x) {
+entry:
+  %fits = icmp ule i64 %x, 191
+  br i1 %fits, label %in, label %out
+in:
+  %n = trunc i64 %x to i32
+  %w = sext i32 %n to i64
+  %lost = icmp ne i64 %x, %w
+  br i1 %lost, label %out, label %good
+good:
+  %p = getelementptr inbounds i32, ptr null, i64 %w
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+out:
+  ret i32 -1
+}
+
+; One more than fits.
+define external i32 @too_wide(i64 %x) {
+entry:
+  %fits = icmp ule i64 %x, 2147483648
+  br i1 %fits, label %in, label %out
+in:
+  %n = trunc i64 %x to i32
+  %w = sext i32 %n to i64
+  %lost = icmp ne i64 %x, %w
+  br i1 %lost, label %out, label %good
+good:
+  ret i32 %n
+out:
+  ret i32 -1
+}

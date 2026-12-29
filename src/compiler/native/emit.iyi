@@ -14,7 +14,7 @@ import compiler/ir/function::{Function, Global, Linkage, TlsModel}
 import compiler/ir/module::{Module}
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/rows::{slice_of}
+import compiler/ir/rows::{slice_of}
 import compiler/native/obj/object::{ObjectFile, Section, SectionKind, Symbol, SymbolKind, SymbolBinding, Reloc, RelocKind, FrameEvent, FrameOp}
 import std/slice::{Slice, Bytes}
 
@@ -40,16 +40,22 @@ pub class EncodedFunction
   # Windows exception funclets: each call's start and end offsets, its state (-1 for a call that is no invoke's)
   # and its funclet (-1 for the function's own code), in order. Empty for every other function and target.
   property calls : Array({Int64, Int64, Int32, Int32})
-  # Each call that has a source place: the offset of its first byte and its place in MFunction#locs.
+  # Each instruction that has a source place, a call where no debugger is told of more: the offset of its first byte and its
+  # place in MFunction#locs, or below -1 a quiet one.
   property rows : Array({Int32, Int32})
+  # Of optimized code a debugger is told of, the offset of each instruction, in the order of the blocks.
+  property starts : Array(Int32) = [] of Int32
   # How the frame record comes and goes, for the unwinder's tables: pushed, set as the frame pointer, popped by a
   # return. Empty for a function with no frame record.
   property frame_events : Array(FrameEvent)
+  # Windows: the function's UNWIND_INFO, once it has been made (native/driver `describe_unwind`). Empty for any other.
+  property unwind : Array(UInt8)
 
   def initialize(@bytes : Array(UInt8), @relocs : Array(Reloc), @block_offsets : Array(Int64))
     @calls = [] of {Int64, Int64, Int32, Int32}
     @rows = [] of {Int32, Int32}
     @frame_events = [] of FrameEvent
+    @unwind = [] of UInt8
   end
 end
 
@@ -80,6 +86,16 @@ pub class SectionWriter
     @bytes.concat(code)
     relocs.each do |r|
       @relocs << Reloc.new(r.offset + base, r.kind, r.symbol, r.addend)
+    end
+    base
+  end
+
+  # The same with each relocation's symbol the one the block answers for it.
+  def append(code : Array(UInt8), relocs : Array(Reloc), & : Int32 -> Int32) : Int64
+    base = offset
+    @bytes.concat(code)
+    relocs.each do |r|
+      @relocs << Reloc.new(r.offset + base, r.kind, (yield r.symbol), r.addend)
     end
     base
   end
@@ -116,6 +132,21 @@ pub def global_bytes(layout : DataLayout, index : Hash(String, Int32), g : Globa
   return "#{g.name}: #{message}" if message
   w.pad_to(layout.abi_align(g.value_type).to_i64) # global-trailing-padding
   w
+end
+
+# Whether an initializer is zero in every byte.
+pub def zero_initializer?(value : Value?) : Bool
+  return true if value.nil?
+  return false unless value.is_a?(Inst)
+  i = value.as(Inst)
+  case i.op
+  when Op::ConstNull, Op::ConstUndef, Op::ConstPoison, Op::ConstZero then true
+  when Op::ConstFloat                                                then i.aux_int == 0_i64
+  when Op::ConstInt
+    i.type.bits > 64 ? i.int_words(i.type.bits).all? { |word| word == 0_i64 } : i.aux_int == 0_i64
+  when Op::ConstAggregate, Op::ConstBytes then i.args.all? { |a| zero_initializer?(a) }
+  else                                         false
+  end
 end
 
 # Writes one initializer of type `t` at `at` in `w`, recording a pointer relocation where it names a symbol.

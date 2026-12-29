@@ -7,11 +7,11 @@ declare external i32 @printf(ptr, ...)
 @fmt = private constant [5 x i8] c"%ld\0A\00"
 
 ; The first six parameters arrive in registers and the rest on the stack; the live result must survive a template
-; that writes every callee-saved register, and so must the caller's values.
+; that writes every callee-saved register (rdi and rsi are among them on Windows), and so must the caller's values.
 define internal i64 @clobbered(i64 %d0, i64 %d1, i64 %d2, i64 %d3, i64 %d4, i64 %d5, i64 %d6, i64 %d7, i64 %d8, i64 %d9, i64 %seed) {
 entry:
   %a = add i64 %seed, 1
-  call void () asm sideeffect "movq $$99, %rbx; movq $$99, %r12; movq $$99, %r13; movq $$99, %r14; movq $$99, %r15", "~{rbx},~{r12},~{r13},~{r14},~{r15}"()
+  call void () asm sideeffect "movq $$99, %rbx; movq $$99, %r12; movq $$99, %r13; movq $$99, %r14; movq $$99, %r15; movq $$99, %rdi; movq $$99, %rsi", "~{rbx},~{r12},~{r13},~{r14},~{r15},~{rdi},~{rsi}"()
   ret i64 %a
 }
 

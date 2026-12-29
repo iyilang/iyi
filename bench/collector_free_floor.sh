@@ -241,8 +241,8 @@ echo "== the default build is unchanged, daemon included"
 # `iyi-daemon` explicitly, and this is not tidiness. `daemon start` execs that
 # binary while the client is `iyi`, and the daemon compares its own
 # `Config.description` against the client's, so the pair has to be built
-# together. Rebuilding one of them made every case in
-# `bench/daemon_protocol.py` fail with "The build daemon and this client are
+# together. Rebuilding one of them made every request
+# fail with "The build daemon and this client are
 # different compilers.", three steps after this gate ran, with nothing in the
 # failure pointing back here.
 #

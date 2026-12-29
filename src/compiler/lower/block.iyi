@@ -26,13 +26,16 @@ module compiler/lower/block
 # The AST `Block` is written in full: inside this module the name `Block` means the module.
 
 import compiler/foundation/errors::{raise}
+import compiler/foundation/location::{Location}
+import compiler/lower/debug::{debug_scope, describe_variables}
 import compiler/syntax/ast::{ASTNode, Splat, Yield}
 import compiler/ir/values::{Value}
 import compiler/ir/types::{IrType}
+import compiler/lower/argument_order::{argument_as_written}
 import compiler/lower/cast::{aggregate_field, aggregate_pointer, assign, to_lhs, union_temp, upcast}
-import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerContext, LowerVar}
+import compiler/lower/context::{BodyVisit, BranchPhi, Lowerer, LowerContext, LowerVar, LowerVars}
 import compiler/lower/fun::{block_ended?, visit_node, visit_node_address}
-import compiler/lower/helpers::{enter_block_marks, llvm_nil}
+import compiler/lower/helpers::{enter_block_marks, llvm_nil, reads_untyped_local?, set_debug_location}
 import compiler/lower/pending::{pending_visit_node, refuse_port}
 import compiler/lower/phi::{LowerPhi}
 import compiler/lower/ensure::{execute_ensures_until, set_ensure_exception_handler}
@@ -89,7 +92,7 @@ end
 # function's alloca block, and the variable in the table. A NoReturn variable has no alloca and no entry (hosted
 # `# No alloca for NoReturn`; its reads and the yields that would assign it are unreachable). A void variable has
 # none in the hosted code either, and is refused here until a caller needs it.
-pub def alloca_local(low : Lowerer, vars : Hash(String, LowerVar), name : String, t : Type) : Nil
+pub def alloca_local(low : Lowerer, vars : LowerVars, name : String, t : Type, place : Location? = nil) : Nil
   if t.is_a?(NoReturnType)
     return
   end
@@ -97,7 +100,7 @@ pub def alloca_local(low : Lowerer, vars : Hash(String, LowerVar), name : String
     pending_visit_node("a #{t.full_name} local #{name} (hosted alloca_non_closured_vars, no alloca)")
   end
   pointer = low.alloca(low.typer.llvm_type(t), name)
-  vars[name] = LowerVar.new(pointer, t, false)
+  vars[name] = LowerVar.new(pointer, t, false, place)
 end
 
 # The hosted `assign` of a value into a variable (codegen.cr codegen_assign): stored as it is when the
@@ -110,7 +113,7 @@ end
 
 # Passed-by-value joins use the address of the semantic join type, as hosted Phi#add does.
 pub def join_pointer(low : Lowerer, value : Value, value_type : Type, join_type : Type) : Value
-  if value.type.pointer? && TypeIndirection.remove_indirection(value_type).full_name == TypeIndirection.remove_indirection(join_type).full_name
+  if value.type.pointer? && TypeIndirection.one_form?(TypeIndirection.remove_indirection(value_type), TypeIndirection.remove_indirection(join_type))
     return value
   end
   union_temp(low, join_type, value_type, value)
@@ -178,6 +181,13 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     allocate_closure(low, own, caller.closure_parent_context)
     low.context = frame
   end
+  scope = caller.debug_scope
+  if low.module.debug && (writer = caller.closure_parent_context)
+    # Each yield has a copy of the block's code. A scope of its own makes it a place of its own, where a stop at one of the
+    # block's lines is told apart from the others, and what this yield's closure holds is its alone.
+    scope = debug_scope(low, scope)
+    describe_variables(low, caller.vars, scope, writer.vars)
+  end
   if sc = node.scope
     st_opt = low.analysed.type_of?(sc)
     raise "BUG: the analysed program has no type for a with ... yield's scope" if st_opt.nil?
@@ -212,16 +222,17 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   exp_values = [] of Value
   exp_types = [] of Type
   low.needs_value = true
-  node.exps.each do |exp|
+  node.exps.each_with_index do |exp, at|
     visit_node(low, exp.is_a?(Splat) ? exp.exp : exp)
     v = low.last
     raise "BUG: a yield's expression left no value (hosted codegen.cr: visit(Yield))" if v.nil?
     t = low.analysed.type_of?(exp)
     raise "BUG: the analysed program has no type for a yield's expression (hosted codegen.cr: visit(Yield))" if t.nil?
+    value = argument_as_written(low, v.as(Value), t.as(Type), node.exps, at)
     if exp.is_a?(Splat)
-      spread_tuple(low, t.as(TupleInstanceType), v.as(Value), exp_values, exp_types)
+      spread_tuple(low, t.as(TupleInstanceType), value, exp_values, exp_types)
     else
-      exp_values << v.as(Value)
+      exp_values << value
       exp_types << t.as(Type)
     end
   end
@@ -254,6 +265,9 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   end
 
   bt = low.analysed.type_of?(block.as(ASTNode))
+  # A block that a call on an abstract type no concrete class descends from left with no type ends in that call's trap, and
+  # nothing runs one that reads a variable a test left no value (`while v.is_a?(A)` over an Int32).
+  bt = low.analysed.program.no_return_type if bt.nil? && reads_untyped_local?(low, block.body)
   raise "BUG: the analysed program has no type for a block (hosted codegen.cr: visit(Yield))" if bt.nil?
   noreturn = bt.as(Type).is_a?(NoReturnType)
   merge : IrType? = nil
@@ -269,10 +283,12 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   # The hosted `with_cloned_context(block_context)`: the body's context shares the block context's
   # variables and its return; `break` is the call's value, `next` is this yield's phi.
   body = LowerContext.new(caller.fun, caller.fun_type, caller.type, caller.vars)
+  body.definition = caller.definition
   body.top_level = caller.top_level
   body.inherit_preempt(caller)
   body.return_type = caller.return_type
   body.indirect_return = caller.indirect_return
+  body.c_return = caller.c_return
   body.return_phi = caller.return_phi
   body.break_phi = frame.return_phi
   body.return_target = caller.return_target
@@ -288,6 +304,7 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
   body.copy_closure_from(caller)
   body.var_unions = caller.var_unions
   body.nil_resets = caller.nil_resets
+  body.debug_scope = scope
 
   # A `while` around the call is not the target of a `break` or `next` written in the block.
   saved_next = low.loop_next
@@ -331,6 +348,7 @@ pub def lower_yield(low : Lowerer, node : Yield) : Nil
     phi.add(low, low.last, true)
   end
   low.context = frame
+  set_debug_location(low, node) if low.module.debug # what follows is the yielding def's again
   low.loop_next = saved_next
   low.loop_break = saved_break
   low.loop_target = saved_target

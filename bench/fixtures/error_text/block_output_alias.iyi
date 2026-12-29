@@ -1,0 +1,7 @@
+alias Row = Int32 | String
+
+def rows(& : -> Row) : Nil
+  yield
+end
+
+rows { 'c' }

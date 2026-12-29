@@ -1,0 +1,49 @@
+@[Unsafe("a float's sign is read from its bits, as the IR beside this does")]
+module float_branch_fixture
+
+VALUES = [0.0_f64 / 0.0_f64, -1.0_f64 / 0.0_f64, -1.0_f64, -0.0_f64, 0.0_f64, 1.0_f64, 2.5_f64, 1.0_f64 / 0.0_f64]
+
+# Every pair of values, a bit each: set where the branch is taken.
+def taken(& : Float64, Float64 -> Bool) : Int64
+  bits = 0_i64
+  VALUES.each do |x|
+    VALUES.each { |y| bits = (bits << 1) | ((yield x, y) ? 1_i64 : 0_i64) }
+  end
+  bits
+end
+
+puts taken { |x, y| x == y }
+puts taken { |x, y| x > y }
+puts taken { |x, y| x >= y }
+puts taken { |x, y| x < y }
+puts taken { |x, y| x <= y }
+puts taken { |x, y| x < y || x > y }
+puts taken { |x, y| x == x && y == y }
+puts taken { |x, y| !(x < y || x > y) }
+puts taken { |x, y| !(x <= y) }
+puts taken { |x, y| !(x < y) }
+puts taken { |x, y| !(x >= y) }
+puts taken { |x, y| !(x > y) }
+puts taken { |x, y| x != y }
+puts taken { |x, y| !(x == x && y == y) }
+puts taken { |x, y| (x < y) || (y >= 1.0_f64) }
+puts taken { |x, y| (x == y) || (y > 1.0_f64) }
+puts taken { |x, y| (x > y) || (y != 1.0_f64) }
+puts taken { |x, y| (x < y || x > y) || (!(y < 1.0_f64 || y > 1.0_f64)) }
+puts taken { |x, y| (!(x < y || x > y)) || (y < 1.0_f64) }
+puts taken { |x, y| (!(x == x && y == y)) || (y < 1.0_f64 || y > 1.0_f64) }
+puts taken { |x, y| (!(x > y)) || (y == y && 1.0_f64 == 1.0_f64) }
+puts taken { |x, y| (x < y) || (y > 1.0_f64) || (x == 2.5_f64) }
+puts taken { |x, y| (x != y) || (!(y <= 1.0_f64)) || (x <= 2.5_f64) }
+puts taken { |x, y| (x < y) && (y >= 1.0_f64) }
+puts taken { |x, y| (x == y) && (y > 1.0_f64) }
+puts taken { |x, y| (x > y) && (y != 1.0_f64) }
+puts taken { |x, y| (x < y || x > y) && (!(y < 1.0_f64 || y > 1.0_f64)) }
+puts taken { |x, y| (!(x < y || x > y)) && (y < 1.0_f64) }
+puts taken { |x, y| (!(x == x && y == y)) && (y < 1.0_f64 || y > 1.0_f64) }
+puts taken { |x, y| (!(x > y)) && (y == y && 1.0_f64 == 1.0_f64) }
+puts taken { |x, y| (x < y) && (y > 1.0_f64) && (x == 2.5_f64) }
+puts taken { |x, y| (x != y) && (!(y <= 1.0_f64)) && (x <= 2.5_f64) }
+puts taken { |x, y| pointerof(x).as(Pointer(Int64)).value < 0_i64 && y < x }
+puts taken { |x, y| x < y || !(x > 1.0_f64) }
+puts taken { |x, _| (x * 0.125_f64 - 31.0_f64 - 1.9375_f64 + 0.0_f64) * 0.1_f64 + 32.0_f64 + 0.12109375_f64 < 28.71_f64 }

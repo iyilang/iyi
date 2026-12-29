@@ -1,0 +1,83 @@
+module compiler/semantic/node_types
+
+import compiler/syntax/ast::{ASTNode, Call, Def}
+import compiler/semantic/top_level::{Type}
+
+# The type each node of a program was given. The node itself keeps where it is, beside the number of the map that gave it:
+# every visit asks for the types of the nodes below the one it is at, which are in the cache then, where a table beside the
+# tree (NodeMap) is read at a place of its own for each. A node is in one map at a time, the last that gave it a type. The
+# type itself is the map's, not the node's: a type leads to the whole typed program, and one node that something still names
+# when the program is lowered would keep all of it through the native phase.
+pub class NodeTypes
+  @@made : Int32 = 0
+
+  @number : Int32
+  @types : Array(Type) = [] of Type
+  # The nodes given a type here, and not taken out.
+  getter size : Int32 = 0
+
+  def initialize
+    @@made = @@made + 1
+    @number = @@made
+  end
+
+  def []?(node : ASTNode) : Type?
+    node.typed_by == @number ? @types[node.type_at] : nil
+  end
+
+  def []=(node : ASTNode, type : Type) : Type
+    if node.typed_by == @number
+      @types[node.type_at] = type
+    else
+      node.type_at = @types.size
+      node.typed_by = @number
+      @types << type
+      @size += 1
+    end
+    type
+  end
+
+  def has_key?(node : ASTNode) : Bool
+    node.typed_by == @number
+  end
+
+  def delete(node : ASTNode) : Nil
+    return unless node.typed_by == @number
+    node.typed_by = 0
+    @size -= 1
+    nil
+  end
+end
+
+# The def instance each call was given, kept as NodeTypes keeps a type.
+pub class CallTargets
+  @@made : Int32 = 0
+
+  @number : Int32
+  @targets : Array(Def) = [] of Def
+
+  def initialize
+    @@made = @@made + 1
+    @number = @@made
+  end
+
+  def []?(call : Call) : Def?
+    call.targeted_by == @number ? @targets[call.target_at] : nil
+  end
+
+  def []=(call : Call, target : Def) : Def
+    if call.targeted_by == @number
+      @targets[call.target_at] = target
+    else
+      call.target_at = @targets.size
+      call.targeted_by = @number
+      @targets << target
+    end
+    target
+  end
+
+  def delete(call : Call) : Nil
+    call.targeted_by = 0 if call.targeted_by == @number
+    nil
+  end
+end

@@ -96,6 +96,9 @@ int64_t n_align(int64_t x) {
   int64_t r = c_seven(x, 2, 3, 4, 5, 6, 7);
   return r + slot;
 }
+int64_t n_align_args(int64_t x, int64_t a2, int64_t a3, int64_t a4, int64_t a5, int64_t a6, int64_t a7, int64_t a8) {
+  return n_align(x) + (a7 - a8);
+}
 
 int main(void) {
   printf("%ld\n", c_mix(11LL, 2.5, -13LL, 4.25, 15LL, 6.5, -17LL, 8.75, 19LL, 10.5, -21LL, 12.25, 23LL, 14.5, -25LL, 16.75, 18.5, 20.25, -27, 22.5f));
@@ -136,6 +139,7 @@ int main(void) {
   printf("%ld\n", c_va("ididdi", 5LL, 2.5, -7LL, -4.25, 8.5, 9LL));
   printf("%ld\n", c_va("dddddddddiiiiiiid", 1.5, 3.0, 4.5, 6.0, 7.5, 9.0, 10.5, 12.0, 13.5, 11LL, 22LL, 33LL, 44LL, 55LL, 66LL, 77LL, -33.5));
   printf("%ld\n", n_align(41));
+  printf("%ld\n", n_align_args(41, 2, 3, 4, 5, 6, 7000, -8));
   printf("%ld\n", c_drive());
   return 0;
 }

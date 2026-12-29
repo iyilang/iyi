@@ -1,0 +1,8 @@
+# An array of four given where an alias asks for three.
+alias Three = StaticArray(Int32, 3)
+
+def bytes(x : Three) : Int32
+  sizeof(typeof(x))
+end
+
+puts bytes(StaticArray(Int32, 4).new)

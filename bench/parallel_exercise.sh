@@ -217,7 +217,7 @@ function check(text) {
   if (text ~ /(^|[^A-Za-z0-9_])_?exit\(/) refuse("an exit call")
   if (text ~ /(^|[^A-Za-z0-9_])abort\(/) refuse("an abort call")
   if (text ~ /(^|[^A-Za-z0-9_])svc([^A-Za-z0-9_]|$)/) refuse("an svc instruction")
-  if (text ~ /__iyi_write\(|LibC\.write\(/) refuse("a raw write")
+  if (text ~ /(^|[^.A-Za-z0-9_])__iyi_write\(|LibC\.write\(/) refuse("a raw write")
   if (text ~ /FAIL: / && (text !~ /(end_run|fail|progress_hang|setup_[A-Za-z_]*|held_exit)\([^";]*"FAIL: / || split(text, parts, "FAIL: ") != 2)) refuse("a FAIL: sentence that is not an argument of end_run, fail, progress_hang, setup_* or held_exit")
 }
 AWK
@@ -739,7 +739,7 @@ case "$(uname -s)" in
   Darwin)
     [ -n "$NM" ] || { echo "FAIL: dependency floor: setup: nm is unavailable"; exit 76; }
     runtime='___error __dyld_get_image_header __dyld_get_image_vmaddr_slide __tlv_bootstrap _backtrace _dladdr _dprintf _clock_gettime_nsec_np _exit _kevent _kqueue _mmap _mprotect _munmap _os_sync_wait_on_address _os_sync_wake_by_address_all _pthread_create _pthread_get_stackaddr_np _pthread_self _sigaction _sigaltstack _sysctlbyname _thread_switch _write'
-    thread='_close _pthread_kill'
+    thread='_close _pthread_kill _pthread_sigmask'
     pool='_environ'
     allowed="$(printf '%s\n' $runtime $thread $pool | sort -u)"
     for bin in exercise-plain exercise-release; do
@@ -3599,7 +3599,7 @@ in_join && /^      each do \|value\|$/ {
   print; print "        IyiWorkers.force_turn(4_u64, object_id, 0_u64, first && @size > 1)"; next
 }
 in_join && /^        io << separator unless first$/ { n_join_body++; at_join_body = NR }
-/^  def sort_in_place\(& : T, T -> Int32\) : self$/ { in_sort = 1; n_sort_def++ }
+/^  def merge_sort\(& : T, T -> Int32\) : self$/ { in_sort = 1; n_sort_def++ }
 in_sort && /^  end$/ { in_sort = 0 }
 in_sort && /^      while index < finish$/ {
   n_sort_loop++; at_sort_loop = NR

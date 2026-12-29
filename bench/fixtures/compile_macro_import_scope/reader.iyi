@@ -1,0 +1,32 @@
+module reader
+
+# The name is the def's here, whatever another module took.
+import text::*
+
+class Reader
+  def read : Nil
+    render 4
+  end
+
+  def self.read : Nil
+    render 5
+  end
+end
+
+class Cell(T)
+  def read : Nil
+    render sizeof(T)
+  end
+end
+
+pub def read : Nil
+  render 3
+  Reader.new.read
+  Reader.read
+  Cell(Int64).new.read
+  [6].each { |n| render n }
+  kept = ->(n : Int32) { render n }
+  kept.call(7)
+end
+
+render 9

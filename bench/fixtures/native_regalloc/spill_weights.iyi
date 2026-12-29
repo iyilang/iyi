@@ -46,7 +46,8 @@ allocate_linear(fn)
 puts "#{fn.vreg_home[hot]} #{fn.vreg_home[cold[22]]}"
 
 # All warm values are used once in the outer loop. The last value is used
-# once in the inner loop, so depth rather than use count decides the spill.
+# once in the inner loop, so depth rather than use count decides the spill:
+# it is made first, so it is the longest lived and at equal weights the least worth a register.
 nested = MFunction.new("nested")
 en = MBlock.new(0, "entry")
 outer = MBlock.new(1, "outer")
@@ -58,6 +59,10 @@ nested.blocks << outer
 nested.blocks << inner
 nested.blocks << latch
 nested.blocks << done
+inner_hot = nested.new_vreg(RegClass::Gpr)
+m = MInst.new(MOp::MovImm.value.to_i32)
+m.defs << Operand.new(OperandKind::Virtual, inner_hot)
+en.insts << m
 warm = [] of Int32
 i = 0
 while i < 23
@@ -68,10 +73,6 @@ while i < 23
   en.insts << m
   i = i + 1
 end
-inner_hot = nested.new_vreg(RegClass::Gpr)
-m = MInst.new(MOp::MovImm.value.to_i32)
-m.defs << Operand.new(OperandKind::Virtual, inner_hot)
-en.insts << m
 m = MInst.new(MOp::B.value.to_i32)
 m.target = 1
 en.insts << m
@@ -106,6 +107,10 @@ graph.blocks << en
 graph.blocks << side
 graph.blocks << cycle
 graph.blocks << done
+cycle_hot = graph.new_vreg(RegClass::Gpr)
+m = MInst.new(MOp::MovImm.value.to_i32)
+m.defs << Operand.new(OperandKind::Virtual, cycle_hot)
+en.insts << m
 cool = [] of Int32
 i = 0
 while i < 23
@@ -116,10 +121,6 @@ while i < 23
   en.insts << m
   i = i + 1
 end
-cycle_hot = graph.new_vreg(RegClass::Gpr)
-m = MInst.new(MOp::MovImm.value.to_i32)
-m.defs << Operand.new(OperandKind::Virtual, cycle_hot)
-en.insts << m
 m = MInst.new(MOp::Bcond.value.to_i32)
 m.target = 2
 en.insts << m

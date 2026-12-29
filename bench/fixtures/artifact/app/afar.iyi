@@ -1,0 +1,21 @@
+module app/afar
+
+module Far
+  def which : String
+    "far"
+  end
+end
+
+module Kind(T)
+  def which : String
+    "kind #{T}"
+  end
+end
+
+pub def counted(x : Int32) : String
+  "imported #{x}"
+end
+
+pub def tooled(x : Int32) : String
+  "imported #{x}"
+end

@@ -1,0 +1,58 @@
+private class Item
+  getter kept : String = "kept"
+  getter more : Int32 = 5
+end
+
+private class Box(T)
+  getter v : T
+
+  def initialize(@v : T)
+  end
+
+  def told : Int32
+    7
+  end
+end
+
+private module Mark
+  def mark : Int32
+    11
+  end
+end
+
+private class Kid < Box(Int32)
+  include Mark
+end
+
+private enum Step
+  First
+  Middle
+  Last
+end
+
+private alias Num = Int32 | Char
+
+private LIMIT = 'c'
+
+private class Count
+  @@n = 0.5
+  LIST = ["x"]
+
+  def self.tick : Float64
+    @@n += LIST[0].size
+  end
+end
+
+private macro made
+  Item.new.more
+end
+
+def two : String
+  kid = Kid.new(4)
+  num : Num = LIMIT
+  "#{Item.new.kept.size} #{kid.told + 1} #{kid.mark + 1} #{Box.new("s").told} #{typeof(kid)} #{Box(Char)} #{Step::Last.value} #{typeof(num)} #{Count.tick} #{made + 1}"
+end
+
+def two_item
+  Item.new
+end

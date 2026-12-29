@@ -1,0 +1,12 @@
+@[SafeReach("filled before the first task")]
+COUNTS = [0]
+
+COUNTS << 1
+
+def total : Int32
+  COUNTS.sum
+end
+
+group do |g|
+  2.times { g.spawn { puts total } }
+end

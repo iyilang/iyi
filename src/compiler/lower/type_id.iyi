@@ -57,15 +57,15 @@ pub class LowerTypeIds
     @ids[id_key(type)]?
   end
 
-  # The key a type is numbered under. Hosted keys its ids by the type object; the port keys them by name, which
-  # holds except for a generic class's metaclass and its unbound instance's metaclass: both print `GB(T).class`,
+  # The key a type is numbered under. Hosted keys its ids by the type object; the port keys them by `flow_name`,
+  # which holds except for a generic class's metaclass and its unbound instance's metaclass: both print `GB(T).class`,
   # and hosted numbers them apart (the metaclass walk numbers GB's, a dispatch over GB#including_types that holds
   # the instance GB(T) numbers the instance's own when its `.class` is asked).
   def id_key(type : Type) : String
     if type.is_a?(MetaclassType) && type.as(MetaclassType).instance_type.is_a?(GenericClassType)
       return "#{type.full_name} (generic)"
     end
-    type.full_name
+    type.flow_name
   end
 
   # The hosted `type_id` (llvm_id.cr:50-66): typedefs delegate, virtual types are

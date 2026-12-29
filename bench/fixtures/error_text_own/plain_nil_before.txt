@@ -1,0 +1,11 @@
+Showing last frame. Use --error-trace for full trace.
+
+In plain_nil_before.iyi:8:20
+
+ 8 | read = -> { said(x) }
+                      ^
+Error: expected argument #1 to 'said' to be String, not (String | Nil)
+
+Overloads are:
+ - said(word : String)
+status 1

@@ -1,0 +1,219 @@
+module compiler/native/debug_places
+
+# Where the arguments of an optimized function are, byte by byte of its code, for a debugger.
+#
+# The code is what it is without a debugger, so a variable is told of only where it is proven to be. An argument nothing in the
+# function assigns has one value for as long as the function runs, whatever the passes made of its uses: the value that arrives
+# in its register. The final code is followed from there. A copy to a register, or to the slot a value is spilled to, is another
+# place of it; a place holds it until an instruction writes there, and at the start of a block where it did at the end of each
+# block before it. Where nothing holds it, it is gone, which is what a debugger is told by silence.
+#
+# An argument that arrives in the caller's outgoing area stays there: no code writes to its own arguments.
+#
+# Slots and that area are told of by their distance from the frame's base. A return gives the frame back first, and a base
+# that is a register then is the caller's: from there on nothing is told by it.
+#
+# A frame under a stop is read by the address of its call, and the values its registers had then are not in the unwind tables of
+# every target. So a register holds nothing while a call is made, and a slot does.
+
+import compiler/native/amd64/regs::{rbp}
+import compiler/native/mir::{DebugArrival, MFunction, MInst, OperandKind, Role}
+import compiler/native/obj/object::{DebugRun}
+import compiler/native/regalloc_linear::{block_successors}
+import compiler/native/target::{copied_bits, leaves_slots?, regs_of, role_of}
+
+# The argument each register and each slot holds, -1 for none. Registers are numbered below 64.
+class PlaceTable
+  getter registers : Array(Int32)
+  getter slots : Array(Int32)
+
+  def initialize(@registers : Array(Int32), @slots : Array(Int32))
+  end
+
+  def copy : PlaceTable
+    PlaceTable.new(@registers.dup, @slots.dup)
+  end
+
+  # Keeps what *other* holds too, and answers whether that was all.
+  def meet(other : PlaceTable) : Bool
+    same = true
+    @registers.each_with_index do |held, k|
+      next if held < 0 || other.registers[k] == held
+      @registers[k] = -1
+      same = false
+    end
+    @slots.each_with_index do |held, k|
+      next if held < 0 || other.slots[k] == held
+      @slots[k] = -1
+      same = false
+    end
+    same
+  end
+end
+
+class PlaceWalk
+  @kept : Array(Bool) # the registers a value is followed into
+  @spills : Array(Bool)
+
+  def initialize(@fn : MFunction, @arrivals : Array(DebugArrival?))
+    regs = regs_of(@fn)
+    @kept = Array(Bool).new(64, true)
+    [regs.scratch_gprs, regs.scratch_fprs, regs.reserved].each { |list| list.each { |r| @kept[r] = false if r >= 0 && r < 64 } }
+    # A slot of the program's own may be written through its address.
+    @spills = Array(Bool).new(@fn.frame.slots.size, false)
+    @fn.vreg_slot.each { |slot| @spills[slot] = true if slot >= 0 }
+  end
+
+  # What is held where at the start of each block, nil for one no code comes to.
+  def solve : Array(PlaceTable?)
+    count = @fn.blocks.size
+    tables = Array(PlaceTable?).new(count, nil)
+    entry = PlaceTable.new(Array(Int32).new(64, -1), Array(Int32).new(@spills.size, -1))
+    @arrivals.each_with_index { |arrival, k| entry.registers[arrival.register] = k if arrival && arrival.register >= 0 }
+    tables[0] = entry
+    nothing = PlaceTable.new(Array(Int32).new(64, -1), Array(Int32).new(@spills.size, -1))
+    work = [0]
+    while b = work.pop?
+      table = tables[b].as(PlaceTable).copy
+      @fn.blocks[b].insts.each { |inst| step(table, inst) }
+      resumed = @fn.blocks[b].eh_succs
+      block_successors(@fn, b).each do |following|
+        # The unwinder comes from the middle of the block.
+        reached = resumed.includes?(following) ? nothing : table
+        if known = tables[following]
+          work << following unless known.meet(reached)
+        else
+          tables[following] = reached.copy
+          work << following
+        end
+      end
+    end
+    tables
+  end
+
+  def step(table : PlaceTable, inst : MInst) : Nil
+    unless inst.asm.nil?
+      64.times { |r| table.registers[r] = -1 }
+      return
+    end
+    role = role_of(@fn.isa, inst)
+    from = -1
+    bits = copied_bits(@fn.isa, inst)
+    if bits > 0
+      use = inst.uses[0]
+      from = held(table, use.kind, use.reg) if use.kind == OperandKind::Physical || use.imm == 0_i64
+    end
+    from = -1 if from >= 0 && bits < @arrivals[from].as(DebugArrival).bits
+    inst.defs.each { |operand| table.registers[operand.reg] = -1 if operand.kind == OperandKind::Physical }
+    inst.clobbers.each { |r| table.registers[r] = -1 }
+    unless role == Role::SlotLoad || leaves_slots?(@fn.isa, inst) # debug-slot-read
+      inst.uses.each { |operand| table.slots[operand.reg] = -1 if operand.kind == OperandKind::FrameSlot }
+      inst.defs.each { |operand| table.slots[operand.reg] = -1 if operand.kind == OperandKind::FrameSlot }
+    end
+    return if from < 0
+    if role == Role::SlotStore
+      slot = inst.uses[1]
+      table.slots[slot.reg] = from if slot.kind == OperandKind::FrameSlot && slot.imm == 0_i64 && @spills[slot.reg]
+    elsif inst.defs.size == 1 && inst.defs[0].kind == OperandKind::Physical && @kept[inst.defs[0].reg]
+      table.registers[inst.defs[0].reg] = from
+    end
+    nil
+  end
+
+  private def held(table : PlaceTable, kind : OperandKind, number : Int32) : Int32
+    return table.registers[number] if kind == OperandKind::Physical
+    kind == OperandKind::FrameSlot ? table.slots[number] : -1
+  end
+end
+
+# The code in which the function has its frame, from *begins* on, where it is laid out and filled: not from where a return gives it back
+# to the return itself, and in an exception funclet not before it has the frame's base. *starts* and *size* are argument_runs'.
+pub def frame_runs(fn : MFunction, starts : Array(Int32), begins : Int32, size : Int32) : Array({Int32, Int32})
+  runs = [] of {Int32, Int32}
+  funclets = [] of Int32
+  if eh = fn.eh
+    funclets = eh.funclets.map { |funclet| funclet.entry }
+  end
+  open = begins # -1 where there is no frame
+  at = 0
+  fn.blocks.each_with_index do |block, b|
+    entered = funclets.includes?(b)
+    block.insts.each_with_index do |inst, k|
+      from = starts[at]
+      at += 1
+      to = at < starts.size ? starts[at] : size
+      if entered && k == 0
+        runs << {open, from} if open >= 0 && open < from
+        open = -1
+      end
+      role = role_of(fn.isa, inst)
+      if role == Role::PopRecord || (role == Role::Adjust && inst.imm > 0_i64) # frame-given-back
+        runs << {open, to} if open >= 0 && open < to
+        open = -1
+      elsif role == Role::Return && open < 0
+        open = to > begins ? to : begins
+      elsif entered && open < 0 && inst.defs.any? { |operand| operand.kind == OperandKind::Physical && operand.reg == rbp }
+        open = to
+      end
+    end
+  end
+  runs << {open, size} if open >= 0 && open < size
+  runs
+end
+
+# By *arrivals*, where each of the arguments is: the runs of code in its order. *starts* has the offset of each instruction of the
+# function, in the order of its blocks, and *size* where the code ends. A slot is told of by its distance from the frame's base,
+# *base* above the final stack pointer, while the function has its frame (*framed*), or not at all where there is no base; the
+# caller's outgoing area is *incoming* above it, in the code of *area*.
+pub def argument_runs(fn : MFunction, arrivals : Array(DebugArrival?), starts : Array(Int32), size : Int32, base : Int64?, framed : Array({Int32, Int32}), area : Array({Int32, Int32}), incoming : Int64) : Array(Array(DebugRun))
+  runs = Array(Array(DebugRun)).new(arrivals.size) { [] of DebugRun }
+  # An exception funclet has a frame of its own.
+  return runs if fn.naked || !fn.eh.nil? || arrivals.none? { |arrival| !arrival.nil? }
+  if base
+    arrivals.each_with_index do |arrival, k|
+      next if arrival.nil? || arrival.register >= 0
+      area.each { |from, to| add_run(runs[k], from, to, -1, incoming + arrival.offset) }
+    end
+  end
+  walk = PlaceWalk.new(fn, arrivals)
+  tables = walk.solve
+  at = 0
+  span = 0
+  fn.blocks.each_with_index do |block, b|
+    table = tables[b]
+    block.insts.each do |inst|
+      from = starts[at]
+      at += 1
+      next if table.nil?
+      to = at < starts.size ? starts[at] : size
+      while span < framed.size && framed[span][1] <= from
+        span += 1
+      end
+      held = span < framed.size && framed[span][0] <= from
+      arrivals.each_with_index do |arrival, k|
+        next if arrival.nil? || arrival.register < 0 || from == to
+        if base && held && (slot = table.slots.index(k))
+          add_run(runs[k], from, to, -1, fn.frame.offsets[slot] - base)
+        elsif register = table.registers.index(k)
+          # An instruction that writes the register may be several in the code, the first of which writes it already.
+          ends = inst.call || inst.defs.any? { |written| written.kind == OperandKind::Physical && written.reg == register } ? from + 1 : to # debug-run-written
+          add_run(runs[k], from, ends, register, 0_i64)
+        end
+      end
+      walk.step(table, inst)
+    end
+  end
+  runs
+end
+
+def add_run(runs : Array(DebugRun), from : Int32, to : Int32, register : Int32, place : Int64) : Nil
+  unless runs.empty?
+    last = runs[runs.size - 1]
+    if last.to == from && last.register == register && last.place == place
+      runs[runs.size - 1] = DebugRun.new(last.from, to, register, place)
+      return
+    end
+  end
+  runs << DebugRun.new(from, to, register, place)
+  nil
+end

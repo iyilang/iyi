@@ -51,6 +51,14 @@ before_sha256sums() {
   return 1
 }
 
+# Releases before 0.23.0 linked every program through cc.
+links_with_cc() {
+  case "$1" in
+    0.[0-9].* | 0.1[0-9].* | 0.2[0-2].*) return 0 ;;
+  esac
+  return 1
+}
+
 main() {
   repo="iyilang/iyi"
   prefix="${IYI_PREFIX:-$HOME/.local}"
@@ -64,8 +72,9 @@ main() {
   arch="$(uname -m)"
   case "$os-$arch" in
     Linux-x86_64) target=linux-x86_64 ;;
+    Linux-aarch64 | Linux-arm64) target=linux-arm64 ;;
     Darwin-arm64) target=darwin-arm64 ;;
-    *) die "no release for $os $arch: releases ship linux-x86_64 and darwin-arm64, see INSTALL.md (From source) to build from source" ;;
+    *) die "no release for $os $arch: releases ship linux-x86_64, linux-arm64 and darwin-arm64, see INSTALL.md (From source) to build from source" ;;
   esac
 
   if [ -z "$version" ]; then
@@ -120,19 +129,17 @@ main() {
   # `tar` overwrites the files it carries and knows nothing about the ones
   # it no longer carries, so an upgrade used to leave every file the
   # release had deleted lying in the prefix. That is not tidy-versus-untidy:
-  # `share/iyi/crystal` is a *library*, `crystal/dwarf.cr` requires
-  # `./dwarf/**`, and a file a release removed is still required by the
-  # glob. One real case, found on a machine that had upgraded in place:
-  # `crystal/dwarf/line_numbers.cr` from an older release stayed behind and
-  # every `--crystal` build died with `undefined constant FORM`, naming a
-  # file the person never wrote and cannot find in the repository.
+  # `share/iyi/src` is a *library*, and a module a release removed is still
+  # found by the import that names it. What came before 0.23.0 goes this way
+  # too: the other compiler, its library and what it loaded.
   #
   # So each install writes down what it unpacked, and the next one removes
   # exactly that - no more, since `bin/` and `lib/` are shared with whatever
   # else lives under the prefix. An install from before this manifest
   # existed leaves no list, and for it the two directories iyi owns whole
   # are cleared instead, which is where the library that poisons a build
-  # lives.
+  # lives, and the daemon, which an archive may not bring any more: one of
+  # another version would go on serving builds.
   manifest="$prefix/share/iyi/installed-files"
   if [ -f "$manifest" ]; then
     while IFS= read -r path; do
@@ -140,7 +147,8 @@ main() {
         /*|*..*) continue ;;  # a manifest is this script's own writing; refuse anything that climbs out
       esac
       [ -n "$path" ] || continue
-      [ -d "$prefix/$path" ] || rm -f "$prefix/$path"
+      # A link to a directory goes too: rmdir leaves it, and the directory around it.
+      if [ -L "$prefix/$path" ] || [ ! -d "$prefix/$path" ]; then rm -f "$prefix/$path"; fi
     done < "$manifest"
     # Directories after their contents, and only the ones that emptied.
     sort -r "$manifest" | while IFS= read -r path; do
@@ -151,10 +159,11 @@ main() {
     done
   elif [ -d "$prefix/share/iyi" ]; then
     say "replacing the install at $prefix (no file list: it predates one)"
-    rm -rf "$prefix/share/iyi" "$prefix/share/licenses/iyi"
+    rm -rf "$prefix/share/iyi" "$prefix/share/licenses/iyi" "$prefix/bin/iyi-daemon"
   fi
 
-  tar -xzf "$tmp/$asset" -C "$prefix"
+  # -o: the files are the installing user's, which root would otherwise not make them.
+  tar -xzof "$tmp/$asset" -C "$prefix"
 
   # And what this install owns, for the next one to remove. Paths as the
   # archive names them, `./` stripped, so they read as prefix-relative.
@@ -163,8 +172,13 @@ main() {
   "$prefix/bin/iyi" version >/dev/null || die "$prefix/bin/iyi does not start"
 
   say "installed $prefix/bin/iyi"
-  command -v cc >/dev/null 2>&1 ||
-    say "note: no C compiler on PATH; iyi links through cc, so install gcc or clang before building"
+  if ! command -v cc >/dev/null 2>&1; then
+    if links_with_cc "$version"; then
+      say "note: no C compiler on PATH; iyi $version links through cc, so install gcc or clang before building"
+    else
+      say "note: no C compiler on PATH; iyi needs none, but a program that links a C library does: install gcc or clang for those"
+    fi
+  fi
 
   case ":$PATH:" in
     *":$prefix/bin:"*) ;;

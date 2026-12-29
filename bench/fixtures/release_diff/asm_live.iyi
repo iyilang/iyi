@@ -1,0 +1,365 @@
+# Values that live over an `asm` which writes the registers it names, and operands of every kind: each function computes
+# before the statement, writes its clobbers in it and prints what must have stayed.
+@[Unsafe("the program holds inline asm")]
+module asm_live
+
+import std/int
+import std/float
+import std/static_array
+
+{% if flag?(:x86_64) %}
+  # Every register a call may keep a value in, and those the allocator reloads spilled values through.
+  @[NoInline]
+  def scribble(a : Int64, b : Int64, x : Float64, y : Float64) : Nil
+    p = a &* 3_i64
+    q = b &* 5_i64
+    r = a ^ b
+    s = a &- b
+    t = p &+ q
+    u = x * 1.5
+    v = y - x
+    text = "text #{a}"
+    asm("movq $$1, %rax; movq $$2, %rbx; movq $$3, %rcx; movq $$4, %rdx; movq $$5, %rsi; movq $$6, %rdi; movq $$7, %r8
+         movq $$8, %r9; movq $$9, %r10; movq $$10, %r11; movq $$11, %r12; movq $$12, %r13; movq $$13, %r14; movq $$14, %r15
+         pcmpeqb %xmm0, %xmm0; pcmpeqb %xmm1, %xmm1; pcmpeqb %xmm2, %xmm2; pcmpeqb %xmm3, %xmm3; pcmpeqb %xmm4, %xmm4
+         pcmpeqb %xmm5, %xmm5; pcmpeqb %xmm6, %xmm6; pcmpeqb %xmm7, %xmm7; pcmpeqb %xmm8, %xmm8; pcmpeqb %xmm9, %xmm9
+         pcmpeqb %xmm10, %xmm10; pcmpeqb %xmm11, %xmm11; pcmpeqb %xmm12, %xmm12; pcmpeqb %xmm13, %xmm13
+         pcmpeqb %xmm14, %xmm14; pcmpeqb %xmm15, %xmm15" ::: "eax", "bl", "rcx", "dx", "rsi", "edi", "r8", "r9d", "r10", "r11",
+                                                             "r12", "r13w", "r14", "r15", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "xmm8", "xmm9", "xmm10",
+                                                             "xmm11", "xmm12", "xmm13", "xmm14", "xmm15", "cc" : "volatile")
+    puts "#{a} #{b} #{x} #{y} #{p} #{q} #{r} #{s} #{t} #{u} #{v} #{text}"
+  end
+
+  # The frame's own register, in a function with a slot it reads afterwards.
+  @[NoInline]
+  def frame_register(a : Int64) : Int64
+    slots = StaticArray(Int64, 4).new(a)
+    asm("movq $$77, %rbp" ::: "rbp" : "volatile")
+    slots[0] &+ slots[3] &+ a
+  end
+
+  # Operands of the allocator's choice where the statement writes both registers a spilled one is reloaded through.
+  @[NoInline]
+  def few_registers(a : Int64, b : Int64, c : Int64) : Int64
+    d = a &* 7_i64
+    e = b &* 11_i64
+    sum = 0_i64
+    asm("movq $$1, %r10; movq $$2, %r11; movq $$3, %rax; movq $$4, %rcx; movq $$5, %rdx; movq $$6, %rsi; movq $$7, %rdi
+         movq $1, $0; addq $2, $0; addq $3, $0; addq $4, $0" : "=&r"(sum) : "r"(a), "r"(b), "r"(d), "r"(a)
+                                                             : "r10", "r11", "rax", "rcx", "rdx", "rsi", "rdi", "cc" : "volatile")
+    sum &+ a &+ b &+ c &+ d &+ e
+  end
+
+  # Values put into named vector registers while more floats live than there are registers for them.
+  @[NoInline]
+  def named_vectors(x : Float64, y : Float64) : Float64
+    a = x + 1.0
+    b = x + 2.0
+    c = x + 3.0
+    d = x + 4.0
+    e = x + 5.0
+    f = x + 6.0
+    g = x + 7.0
+    h = x + 8.0
+    i = x + 9.0
+    j = x + 10.0
+    k = x + 11.0
+    l = x + 12.0
+    m = x + 13.0
+    n = x + 14.0
+    o = x + 15.0
+    p = x + 16.0
+    q = x + 17.0
+    sum = 0.0
+    asm("movq %xmm14, $0; addsd %xmm15, $0; addsd %xmm3, $0; addsd %xmm4, $0; addsd $5, $0; pxor %xmm5, %xmm5; pxor %xmm6, %xmm6"
+            : "=&{xmm7}"(sum) : "{xmm14}"(a), "{xmm15}"(b), "{xmm3}"(c), "{xmm4}"(y), "x"(q) : "xmm5", "xmm6" : "volatile")
+    sum + a + b + c + d * e + f + g + h * i + j + k + l * m + n + o + p * q
+  end
+
+  # The register's name follows the operand's type, a letter gives the others, and a tied operand begins with its value.
+  @[NoInline]
+  def widths(a : UInt8, b : Int16, c : Int32, d : Int64) : Nil
+    asm("addb $$200, $0" : "=r"(a) : "0"(a) : "cc")
+    asm("imul $1, $0" : "=r"(b) : "r"(b), "0"(b) : "cc")
+    asm("mov $1, $0; shll $$4, $0; addq ${1:q}, ${0:q}" : "=&r"(c) : "r"(c) : "cc")
+    asm("movslq ${1:k}, $0; subq $2, $0" : "=&r"(d) : "r"(d), "i"(1000) : "cc")
+    high = 0_u8
+    asm("movb %ah, $0" : "=r"(high) : "{ax}"(0x1234_i16))
+    puts "#{a} #{b} #{c} #{d} #{high}"
+  end
+
+  # A float in a general register and an integer in a vector one.
+  @[NoInline]
+  def other_file(x : Float64, n : Int64, y : Float32) : Nil
+    bits = 0_i64
+    asm("movq $1, $0" : "=r"(bits) : "r"(x))
+    back = 0.0
+    asm("movq $1, $0" : "=r"(back) : "r"(bits))
+    twice = 0_i64
+    asm("movdqa $1, $0; paddq $1, $0" : "=&x"(twice) : "x"(n))
+    half = 0_u32
+    asm("movl $1, $0" : "=r"(half) : "r"(y))
+    puts "#{bits} #{back} #{twice} #{half} #{x} #{n} #{y}"
+  end
+
+  # What stands above a narrower value in its register is zero.
+  @[NoInline]
+  def above(x : UInt32) : UInt64
+    wide = 0_u64
+    asm("movq ${1:q}, $0" : "=r"(wide) : "r"(x))
+    wide
+  end
+
+  @[NoInline]
+  def turns(n : Int64) : Int64
+    sum = 0_i64
+    k = 0_i64
+    while k < n
+      old = k
+      asm("leaq (,$1,4), %rax; movq %rax, $0; movq $$-1, %rax; movq $$-1, %rcx; movq $$-1, %rbx" : "=&r"(old) : "r"(k) : "rax", "rcx", "rbx" : "volatile")
+      sum = sum &+ old &+ k
+      k = k &+ 1_i64
+    end
+    sum
+  end
+
+  # A constant behind each letter: a size's leave it as it is, `c` takes the `$` away and `n` turns the sign.
+  @[NoInline]
+  def constants(n : Int64) : Nil
+    three = 3_i64
+    a = 0_i64
+    asm("movb ${1:b}, ${0:b}; addb ${1:b}, ${0:b}; movzbl ${0:b}, ${0:k}; addl ${1:k}, ${0:k}; addq ${1:q}, $0" : "=&r"(a) : "ri"(three) : "cc")
+    b = 0_i64
+    asm("leaq ${2:c}($1), $0; leaq ${3:n}($0), $0; leaq ${4:n}($0), $0; leaq ${2:P}($0), $0" : "=&r"(b) : "r"(n), "i"(16), "i"(1000), "i"(-3))
+    c = 0_i64
+    asm("movq $1, $0; addq $2, $0; addq $3, $0" : "=&r"(c) : "i"(200_u8), "i"(4294967295_u32), "i"(true) : "cc")
+    d = 0_i64
+    asm("movq $$010, $0; addq $$0b11, $0; leaq 0100($0), $0" : "=&r"(d) :: "cc")
+    puts "#{a} #{b} #{c} #{d}"
+  end
+
+  # `alignstack`: rsp is a multiple of 16 at the statement, in functions that call nothing and keep any number of registers.
+  @[NoInline]
+  def aligned(a : Int64) : Int64
+    rest = 0_i64
+    asm("movq %rsp, $0; andq $$15, $0" : "=r"(rest) :: "cc" : "volatile", "alignstack")
+    rest &+ a
+  end
+
+  @[NoInline]
+  def aligned_saves(a : Int64, b : Int64) : Int64
+    rest = 0_i64
+    c = a ^ b
+    asm("movq %rsp, $0; andq $$15, $0" : "=r"(rest) :: "rbx", "r12", "cc" : "volatile", "alignstack")
+    rest &+ a &* 3_i64 &+ b &+ c
+  end
+{% else %}
+  @[NoInline]
+  def scribble(a : Int64, b : Int64, x : Float64, y : Float64) : Nil
+    p = a &* 3_i64
+    q = b &* 5_i64
+    r = a ^ b
+    s = a &- b
+    t = p &+ q
+    u = x * 1.5
+    v = y - x
+    text = "text #{a}"
+    asm("mov x0, #1\nmov x1, #1\nmov x2, #1\nmov x3, #1\nmov x4, #1\nmov x5, #1\nmov x6, #1\nmov x7, #1\nmov x8, #1\nmov x9, #1
+         mov x10, #1\nmov x11, #1\nmov x12, #1\nmov x13, #1\nmov x14, #1\nmov x15, #1\nmov x19, #1\nmov x20, #1\nmov x21, #1
+         mov x22, #1\nmov x23, #1\nmov x24, #1\nmov x25, #1\nmov x26, #1\nmov x27, #1\nmov x28, #1\nmov x30, #1
+         movi v0.16b, #7\nmovi v1.16b, #7\nmovi v2.16b, #7\nmovi v3.16b, #7\nmovi v4.16b, #7\nmovi v5.16b, #7\nmovi v6.16b, #7
+         movi v7.16b, #7\nmovi v8.16b, #7\nmovi v9.16b, #7\nmovi v10.16b, #7\nmovi v11.16b, #7\nmovi v12.16b, #7\nmovi v13.16b, #7
+         movi v14.16b, #7\nmovi v15.16b, #7\nmovi v16.16b, #7\nmovi v17.16b, #7\nmovi v18.16b, #7\nmovi v31.16b, #7" ::: "x0", "w1",
+                                                                                                                         "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x19", "w20", "x21", "x22", "x23",
+                                                                                                                         "x24", "x25", "x26", "x27", "x28", "lr", "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "d9", "q10", "v11", "v12",
+                                                                                                                         "v13", "v14", "v15", "v16", "v17", "v18", "v31", "cc" : "volatile")
+    puts "#{a} #{b} #{x} #{y} #{p} #{q} #{r} #{s} #{t} #{u} #{v} #{text}"
+  end
+
+  @[NoInline]
+  def frame_register(a : Int64) : Int64
+    slots = StaticArray(Int64, 4).new(a)
+    asm("mov x30, #77" ::: "x30" : "volatile")
+    slots[0] &+ slots[3] &+ a
+  end
+
+  @[NoInline]
+  def few_registers(a : Int64, b : Int64, c : Int64) : Int64
+    d = a &* 7_i64
+    e = b &* 11_i64
+    sum = 0_i64
+    asm("mov x9, #1\nmov x10, #1\nmov x11, #1\nmov x12, #1\nmov x13, #1\nmov x14, #1\nmov x15, #1\nadd $0, $1, $2\nadd $0, $0, $3
+         add $0, $0, $4" : "=&r"(sum) : "r"(a), "r"(b), "r"(d), "r"(a) : "x9", "x10", "x11", "x12", "x13", "x14", "x15" : "volatile")
+    sum &+ a &+ b &+ c &+ d &+ e
+  end
+
+  @[NoInline]
+  def named_vectors(x : Float64, y : Float64) : Float64
+    a = x + 1.0
+    b = x + 2.0
+    c = x + 3.0
+    d = x + 4.0
+    e = x + 5.0
+    f = x + 6.0
+    g = x + 7.0
+    h = x + 8.0
+    i = x + 9.0
+    j = x + 10.0
+    k = x + 11.0
+    l = x + 12.0
+    m = x + 13.0
+    n = x + 14.0
+    o = x + 15.0
+    p = x + 16.0
+    q = x + 17.0
+    sum = 0.0
+    asm("fadd ${0:d}, d16, d17\nfadd ${0:d}, ${0:d}, d18\nfadd ${0:d}, ${0:d}, d4\nfadd ${0:d}, ${0:d}, ${5:d}\nmovi v5.16b, #7
+         movi v6.16b, #7" : "=&{d7}"(sum) : "{d16}"(a), "{d17}"(b), "{d18}"(c), "{d4}"(y), "w"(q) : "v5", "v6" : "volatile")
+    sum + a + b + c + d * e + f + g + h * i + j + k + l * m + n + o + p * q
+  end
+
+  @[NoInline]
+  def widths(a : UInt8, b : Int16, c : Int32, d : Int64) : Nil
+    asm("add ${0:w}, ${0:w}, #200" : "=r"(a) : "0"(a))
+    asm("mul ${0:w}, ${1:w}, ${2:w}" : "=r"(b) : "r"(b), "0"(b))
+    asm("mov ${0:w}, ${1:w}\nlsl $0, $0, #4\nadd ${0:w}, ${0:w}, ${1:w}" : "=&r"(c) : "r"(c))
+    asm("sxtw $0, ${1:w}\nsub $0, $0, #$2" : "=&r"(d) : "r"(d), "i"(1000))
+    high = 0_u8
+    asm("ubfx ${0:w}, w3, #8, #8" : "=r"(high) : "{w3}"(0x1234_i16))
+    puts "#{a} #{b} #{c} #{d} #{high}"
+  end
+
+  @[NoInline]
+  def other_file(x : Float64, n : Int64, y : Float32) : Nil
+    bits = 0_i64
+    asm("mov $0, $1" : "=r"(bits) : "r"(x))
+    back = 0.0
+    asm("mov $0, $1" : "=r"(back) : "r"(bits))
+    twice = 0_i64
+    asm("add ${0:d}, ${1:d}, ${1:d}" : "=w"(twice) : "w"(n))
+    half = 0_u32
+    asm("mov ${0:w}, ${1:w}" : "=r"(half) : "r"(y))
+    puts "#{bits} #{back} #{twice} #{half} #{x} #{n} #{y}"
+  end
+
+  @[NoInline]
+  def above(x : UInt32) : UInt64
+    wide = 0_u64
+    asm("mov $0, $1" : "=r"(wide) : "r"(x))
+    wide
+  end
+
+  @[NoInline]
+  def turns(n : Int64) : Int64
+    sum = 0_i64
+    k = 0_i64
+    while k < n
+      old = k
+      asm("lsl x0, $1, #2\nmov $0, x0\nmov x0, #-1\nmov x9, #-1\nmov x19, #-1" : "=&r"(old) : "r"(k) : "x0", "x9", "x19" : "volatile")
+      sum = sum &+ old &+ k
+      k = k &+ 1_i64
+    end
+    sum
+  end
+
+  # A constant behind each letter: a size's leave it as it is, `n` turns the sign and w and x write a 0 as the zero register.
+  @[NoInline]
+  def constants(n : Int64) : Nil
+    three = 3_i64
+    a = 0_i64
+    asm("mov ${0:w}, ${1:w}\nadd ${0:w}, ${0:w}, ${1:w}\nadd $0, $0, ${1:x}" : "=&r"(a) : "ri"(three))
+    b = 0_i64
+    asm("add $0, $1, #${2:c}\nsub $0, $0, #1000\nadd $0, $0, #${3:n}\nadd $0, $0, ${4:x}" : "=&r"(b) : "r"(n), "i"(16), "i"(-3), "i"(0))
+    c = 0_i64
+    asm("mov $0, #$1\nadd $0, $0, $2\nadd $0, $0, $3" : "=&r"(c) : "i"(200_u8), "i"(-1_i8), "i"(true))
+    d = 0_i64
+    asm("mov $0, #010\nadd $0, $0, #0b11\nadd $0, $0, #0100" : "=&r"(d))
+    puts "#{a} #{b} #{c} #{d}"
+  end
+
+  @[NoInline]
+  def aligned(a : Int64) : Int64
+    rest = 0_i64
+    asm("mov $0, sp\nand $0, $0, #15" : "=r"(rest) ::: "volatile", "alignstack")
+    rest &+ a
+  end
+
+  @[NoInline]
+  def aligned_saves(a : Int64, b : Int64) : Int64
+    rest = 0_i64
+    c = a ^ b
+    asm("mov $0, sp\nand $0, $0, #15" : "=r"(rest) :: "x19", "x20" : "volatile", "alignstack")
+    rest &+ a &* 3_i64 &+ b &+ c
+  end
+
+  @[NoInline]
+  def fill(bytes : Pointer(UInt8), n : Int32) : Nil
+    k = 0
+    while k < n
+      bytes[k] = 1_u8
+      k = k + 1
+    end
+  end
+
+  # Operands in x16 while the values wait in slots over 32 KB from sp, whose addresses are formed in x16.
+  @[NoInline]
+  def far_slots(a : Int64, b : Int64) : Int64
+    space = uninitialized StaticArray(UInt8, 70000)
+    fill(space.to_unsafe, 70000)
+    c = a &* 3_i64 ^ b
+    d = a &* 5_i64 ^ b
+    e = a &* 7_i64 ^ b
+    x = 0_i64
+    y = 0_i64
+    z = 0_i64
+    asm("add $0, $3, $4\nadd $0, $0, $5\nadd $0, $0, $6, lsl #1\nmov $1, x16\nmov $2, #9" : "=&{x0}"(x), "=&r"(y), "={x16}"(z)
+                                                                                          : "{x16}"(c), "{x1}"(d), "{x2}"(e), "r"(b)
+                                                                                          : "x3", "x4", "x5", "x6", "x7", "x8", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "memory" : "volatile")
+    asm("nop" ::: "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x19", "x20",
+                  "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28" : "volatile")
+    s = x &* 31_i64 &+ y
+    s = s &* 31_i64 &+ z
+    s = s &* 31_i64 &+ c
+    s = s &* 31_i64 &+ d
+    s = s &* 31_i64 &+ e
+    s = s &* 31_i64 &+ a
+    s &* 31_i64 &+ b &+ space[69999].to_i64
+  end
+
+  # The same in a loop, where a value is put back into its register as soon as the asm has left it.
+  @[NoInline]
+  def far_loop(a : Int64, b : Int64, turns : Int64) : Int64
+    space = uninitialized StaticArray(UInt8, 40000)
+    fill(space.to_unsafe, 40000)
+    c = a &* 3_i64 ^ b
+    d = a &* 5_i64 ^ b
+    s = 0_i64
+    k = 0_i64
+    while k < turns
+      x = k &+ c
+      y = 0_i64
+      asm("add $0, x16, $2\nadd x16, $0, x0\nmov x0, #-1" : "=&r"(y), "={x16}"(x) : "r"(d), "1"(x), "{x0}"(b)
+                                                          : "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x19", "x20", "x21",
+                                                            "x22", "x23", "x24", "x25", "x26", "x27", "x28" : "volatile")
+      s = s &* 31_i64 &+ x &+ y &* a &+ c &- d &+ k ^ b
+      k = k &+ 1_i64
+    end
+    s &+ space[39999].to_i64
+  end
+{% end %}
+
+scribble(11_i64, -5_i64, 2.5, 8.0)
+puts frame_register(6_i64)
+puts few_registers(3_i64, 4_i64, 5_i64)
+puts named_vectors(0.5, 100.0)
+widths(100_u8, 9_i16, 12345, 4294967297_i64)
+other_file(1.5, 21_i64, 2.5_f32)
+puts above(3000000000_u32)
+puts turns(5_i64)
+constants(5_i64)
+puts aligned(1_i64)
+puts aligned_saves(3_i64, 4_i64)
+{% unless flag?(:x86_64) %}
+  puts far_slots(5_i64, 9_i64)
+  puts far_loop(5_i64, 9_i64, 7_i64)
+{% end %}

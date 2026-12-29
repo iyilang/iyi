@@ -2349,7 +2349,8 @@ module BenchSelfhostAstExercise
     assert(!str_Until.empty?, "to_s non-empty for Until")
     node_UsingDecl = UsingDecl.new(["compiler", "foundation", "location"], ["Location"])
     str_UsingDecl = node_UsingDecl.to_s
-    assert(!str_UsingDecl.empty?, "to_s non-empty for UsingDecl")
+    # The names half of an import, which the import itself prints.
+    assert(str_UsingDecl.empty?, "to_s empty for UsingDecl")
     node_Var = Var.new("my_var")
     str_Var = node_Var.to_s
     assert(!str_Var.empty?, "to_s non-empty for Var")

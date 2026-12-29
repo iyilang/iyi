@@ -1,0 +1,88 @@
+@[Unsafe("addresses in a buffer that nothing else holds, across a collection")]
+# A buffer reached only through an address made from its end: `finish + -1`, `finish + by`. The end lies past the buffer, so what is
+# kept over a call has to be the address itself; the parts of it named in each load leave the buffer to the collector.
+import std/gc::{GC}
+import std/int
+
+@[NoInline]
+def filled(size : Int32, value : Int64) : Pointer(Int64)
+  start = Pointer(Int64).malloc(size.to_u64)
+  i = 0
+  while i < size
+    start[i] = value
+    i += 1
+  end
+  start + size
+end
+
+# A collection, and as many buffers of the size as take the place of one it freed.
+@[NoInline]
+def reuse(size : Int32) : Int64
+  GC.collect
+  sum = 0_i64
+  i = 0
+  while i < 200
+    sum &+= filled(size, 9_i64)[-1]
+    i += 1
+  end
+  sum
+end
+
+@[NoInline]
+def keep(x : Int64) : Int64
+  x &+ 0_i64
+end
+
+@[NoInline]
+def number_checked(size : Int32) : Int64
+  last = Pointer(Int64).new(filled(size, 41_i64).address - 8_u64)
+  sum = reuse(size)
+  last.value &+ sum
+end
+
+@[NoInline]
+def number_checked_branch(size : Int32, ask : Int32) : Int64
+  last = Pointer(Int64).new(filled(size, 41_i64).address - 8_u64)
+  if ask > 3
+    sum = reuse(size)
+    return last.value &+ sum
+  end
+  last.value
+end
+
+@[NoInline]
+def number_from_ahead(size : Int32) : Int64
+  first = Pointer(Int64).new((filled(size, 41_i64) + (0 - size - 1)).address + 8_u64)
+  sum = reuse(size)
+  first.value &+ sum
+end
+
+@[NoInline]
+def number_wrapping_add(size : Int32, back : Int32) : Int64
+  first = Pointer(Int64).new((filled(size, 41_i64) + (0 - size - 1)).address &+ 8_u64)
+  if back > 3
+    sum = reuse(size)
+    return first.value &+ sum
+  end
+  first.value
+end
+
+@[NoInline]
+def ahead_of_number_far(size : Int32) : Int64
+  k = 6_i64
+  finish = Pointer(Int64).new(filled(size, 41_i64).address)
+  k = reuse(1) if size > 9
+  last = finish + -1
+  sum = reuse(size)
+  last.value &+ sum &+ k &- 6_i64
+end
+
+def tell(name : String, wrong : Int32) : Nil
+  puts "#{name}: #{wrong} of 30 lost"
+end
+
+{% for call in ["number_checked(6)", "number_checked_branch(6, lost + 5)", "number_from_ahead(6)", "number_wrapping_add(6, lost + 5)", "ahead_of_number_far(6)"] %}
+  lost = 0
+  30.times { lost += 1 if {{call.id}} < 1800_i64 + 41_i64 || {{call.id}} > 1800_i64 + 82_i64 }
+  tell({{call}}, lost)
+{% end %}

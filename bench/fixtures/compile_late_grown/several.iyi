@@ -1,0 +1,16 @@
+require "./shapes"
+
+# The side goes to one of two defs, and fits neither yet.
+def shown(first : T, second : T) : String forall T
+  same(first, second)
+end
+
+def shown(first : Nil, second : Int32 | String) : String
+  "none #{second}"
+end
+
+def answer(s : Shape, other : Int32 | String) : String
+  shown(side(s), other)
+end
+
+[2, "b"].each { |other| shapes.each { |shape| puts answer(shape, other) } }

@@ -10,6 +10,7 @@ import compiler/semantic/cover::{CallCover}
 pub enum ArmWalk
   Parents
   Modules
+  Own
 end
 
 # The matches of a lookup, in the hosted order. *cover_all* says the first match
@@ -20,8 +21,13 @@ pub class Matches
   getter matches : Array(Match)
   getter cover_all : Bool
   getter error : String?
+  # The one match is exact and no def before it was in error: every lookup that asks the same finds it (CallMemo).
+  property settled : Bool = false
+  # Every def that took the call with its literals cast, the ones after the target too: what an ambiguous literal is
+  # looked for in (hosted `analyze_all`). Nil for a lookup that casts nothing.
+  getter considered : Array(Match)?
 
-  def initialize(@matches : Array(Match), @cover_all : Bool, @error : String? = nil)
+  def initialize(@matches : Array(Match), @cover_all : Bool, @error : String? = nil, @considered : Array(Match)? = nil)
   end
 
   def cover_all? : Bool
@@ -156,6 +162,7 @@ pub class MethodLookup
       made.double_splat = init.double_splat
       made.free_vars = init.free_vars
       made.no_preempt = init.no_preempt
+      made.effect = init.effect
       out << made
     end
     return nil if out.empty?
@@ -488,18 +495,7 @@ pub class MethodLookup
     second = lookup_receiver(receiver, ts, signature)
     signature.autocast_nodes = nil
     return second if second.error || second.matches.size <= 1
-    value = "0"
-    i = 0
-    while i < nodes.size
-      if nodes[i].is_a?(NumberLiteral)
-        value = nodes[i].as(NumberLiteral).value
-        break
-      elsif nodes[i].is_a?(SymbolLiteral)
-        value = nodes[i].to_s
-        break
-      end
-      i += 1
-    end
+    at = nodes.index { |node| node.is_a?(NumberLiteral) || node.is_a?(SymbolLiteral) } || 0
     names = [] of String
     second.matches.each do |m|
       if m.declared.size > 0
@@ -507,6 +503,6 @@ pub class MethodLookup
         names << text if !names.includes?(text)
       end
     end
-    Matches.new([] of Match, false, NumericAutocast.ambiguity(value, names))
+    Matches.new([] of Match, false, NumericAutocast.ambiguity(nodes[at], signature.arg_types[at], names))
   end
 end

@@ -1,0 +1,58 @@
+module wide_spill
+
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass}
+import compiler/native/target::{isa_amd64}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp, amd64_op}
+import compiler/native/regalloc::{allocate}
+
+# A 16-byte value takes a floating-point register ahead of every other value (linear), and where it has none its slot and
+# every access to it are 16 bytes wide (pin, which gives every floating-point value a slot). Three of them are loaded and
+# at the end stored, with `others` doubles in between that are read three times each; the answer is the homes, the slots' bytes and
+# the accesses' bits.
+def access(op : XOp, value : Operand, bits : Int32, offset : Int64) : MInst
+  m = MInst.new(op.value.to_i32)
+  m.size = bits
+  m.fp = true
+  m.imm = offset
+  op == XOp::Load ? (m.defs << value) : (m.uses << value)
+  m.uses << Operand.new(OperandKind::Physical, 0)
+  m
+end
+
+def run(others : Int32) : String
+  fn = MFunction.new("wide")
+  fn.isa = isa_amd64
+  fn.regs = x86_64_target(false).regs
+  block = MBlock.new(0, "entry")
+  fn.blocks << block
+  wide = [fn.new_wide_vreg, fn.new_wide_vreg, fn.new_wide_vreg] of Int32
+  wide.each_with_index { |v, i| block.insts << access(XOp::Load, Operand.new(OperandKind::Virtual, v), 128, 16_i64 * i.to_i64) }
+  doubles = [] of Int32
+  k = 0
+  while k < others
+    doubles << fn.new_vreg(RegClass::Fpr)
+    block.insts << access(XOp::Load, Operand.new(OperandKind::Virtual, doubles[k]), 64, 8_i64 * k.to_i64)
+    k = k + 1
+  end
+  3.times do
+    doubles.each_with_index { |v, i| block.insts << access(XOp::Store, Operand.new(OperandKind::Virtual, v), 64, 8_i64 * i.to_i64) }
+  end
+  wide.each_with_index { |v, i| block.insts << access(XOp::Store, Operand.new(OperandKind::Virtual, v), 128, 16_i64 * i.to_i64) }
+  block.insts << MInst.new(XOp::Ret.value.to_i32)
+  allocate(fn)
+  homes = wide.count { |v| fn.vreg_home[v] >= 0 }
+  slots = wide.map { |v| fn.vreg_slot[v] >= 0 ? fn.frame.slots[fn.vreg_slot[v]][0].to_i32 : 0 }
+  narrow = 0
+  whole = 0
+  block.insts.each do |inst|
+    op = amd64_op(inst.opcode)
+    next unless op == XOp::LoadFrame || op == XOp::StoreFrame
+    slot = inst.uses[-1].reg
+    next unless wide.any? { |v| fn.vreg_slot[v] == slot }
+    inst.size == 128 ? (whole = whole + 1) : (narrow = narrow + 1)
+  end
+  "homes #{homes} slots #{slots.sum} narrow #{narrow} whole #{whole}"
+end
+
+puts "#{run(0)}; #{run(14)}"

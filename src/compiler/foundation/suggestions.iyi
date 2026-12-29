@@ -20,10 +20,6 @@ pub class Suggestions
     if (at = message.index(": `import ")) && message.ends_with?("`")
       return message[at + 3, message.bytesize - at - 4]
     end
-    if message.includes?("` is gone: one verb starts a task now")
-      return nil unless size > 6
-      return between(message, "Write `g.", " { }`")
-    end
     lines = message.split('\n')
     lines.each do |line|
       if at = line.index("Did you mean ")

@@ -375,9 +375,13 @@ end
 # The seven Adam7 passes (section 8.2): the first column and row of each,
 # and the step between columns and between rows.
 struct Adam7
+  @[SafeReach("set before the first parallel task starts, then only read")]
   X0 = [0, 4, 0, 2, 0, 1, 0]
+  @[SafeReach("set before the first parallel task starts, then only read")]
   Y0 = [0, 0, 4, 0, 2, 0, 1]
+  @[SafeReach("set before the first parallel task starts, then only read")]
   DX = [8, 8, 4, 4, 2, 2, 1]
+  @[SafeReach("set before the first parallel task starts, then only read")]
   DY = [8, 8, 8, 4, 4, 2, 2]
 
   # The columns (or rows) a pass has of *size*: none where the image is
@@ -893,6 +897,7 @@ pub struct Png
   # How much image data one IDAT chunk carries, written.
   IDAT_SIZE = 65536
 
+  @[SafeReach("set before the first parallel task starts, then only read")]
   SIGNATURE = [137_u8, 80_u8, 78_u8, 71_u8, 13_u8, 10_u8, 26_u8, 10_u8]
 
   # The file in *data*, decoded; or what is wrong with it. A file whose
@@ -1046,7 +1051,9 @@ pub struct Png
         ended = true
       when "gAMA"
         return PngError.new("png: gAMA holds #{len} bytes, not 4") if len != 4
-        gamma = PngBytes.be32(p, body).to_i32
+        g32 = PngBytes.be32(p, body)
+        return PngError.new("png: gAMA's value is #{g32}; it is at most 2^31 - 1") if g32 > 0x7fffffff_u32
+        gamma = g32.to_i32
       when "sRGB"
         return PngError.new("png: sRGB holds #{len} bytes, not 1") if len != 1
         return PngError.new("png: sRGB's rendering intent is #{p[body]}; it is 0 to 3") if p[body] > 3_u8

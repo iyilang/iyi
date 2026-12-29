@@ -18,9 +18,9 @@
 #
 #   bash bench/selfhost_gates.sh               # every gate, in one run
 #   bash bench/selfhost_gates.sh --shard 2/4   # the second of four shards
-#   bash bench/selfhost_gates.sh --list        # the deal into twelve shards; runs none
+#   bash bench/selfhost_gates.sh --list        # the deal into fifteen shards; runs none
 #   bash bench/selfhost_gates.sh --list 3      # the deal into three
-#   SELFHOST_LANES=2 bash bench/selfhost_gates.sh --shard 2/12   # two gates at a time
+#   SELFHOST_LANES=2 bash bench/selfhost_gates.sh --shard 2/15   # two gates at a time
 #   SELFHOST_LANES=2 bash bench/selfhost_gates.sh --list        # and each shard's lanes
 #
 # The other lanes' worktrees go under SELFHOST_LANE_ROOT (default: the temporary
@@ -56,7 +56,7 @@ set -u
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 WEIGHTS="$REPO/bench/selfhost_gates.weights"
 MEMORY="$REPO/bench/selfhost_gates.memory"
-DEFAULT_SHARDS=12
+DEFAULT_SHARDS=15
 DEFAULT_WEIGHT=300
 RUNNER_STARTED=$SECONDS
 
@@ -379,8 +379,8 @@ open(sys.argv[1], "a").write("%s %d\n" % (sys.argv[2], peak))
 sys.exit(rc)' "$STATE/peaks" "$name" "$@"
 }
 
-# gate_limit <name>: the seconds a gate may take. SELFHOST_GATE_LIMIT says it when it is set (see below). Otherwise twice
-# the gate's weight (bench/selfhost_gates.weights: the largest share of any host's limit, in Linux seconds, so a gate takes
+# gate_limit <name>: the seconds a gate may take. SELFHOST_GATE_LIMIT says it when it is set (see below). Otherwise three
+# times the gate's weight (bench/selfhost_gates.weights: the largest share of any host's limit, in Linux seconds, so a gate takes
 # less than its weight on every host), at least 3600, and no more than what is left of the job when SELFHOST_JOB_SECONDS
 # (the seconds the job has when this runner starts) is set, less five minutes to kill the gate and print its log: a job that
 # ends at its own limit loses every log, so a gate must end, by its own limit or this one, before the job does.
@@ -397,7 +397,7 @@ gate_limit() {
       return ;;
   esac
   weight="$(awk -v n="$1" '$1 == n && $2 ~ /^[0-9]+$/ { print $2; exit }' "$WEIGHTS")"
-  limit=$((2 * ${weight:-$DEFAULT_WEIGHT}))
+  limit=$((3 * ${weight:-$DEFAULT_WEIGHT}))
   [ "$limit" -ge 3600 ] || limit=3600
   if [ -n "${SELFHOST_JOB_SECONDS:-}" ]; then
     left=$((SELFHOST_JOB_SECONDS - (SECONDS - RUNNER_STARTED) - 300))

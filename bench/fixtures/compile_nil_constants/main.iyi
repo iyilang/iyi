@@ -1,0 +1,20 @@
+# A constant that is nil, read as a value, in a union and from its module.
+NOTHING = nil
+
+module Limits
+  NONE = nil
+  SOME = 3
+
+  def self.none : Nil
+    NONE
+  end
+end
+
+def pick(flag : Bool) : Int32?
+  flag ? Limits::SOME : NOTHING
+end
+
+puts NOTHING.nil?, Limits::NONE.nil?, Limits.none.nil?
+puts pick(true), pick(false).nil?
+copy = NOTHING
+puts copy.nil?

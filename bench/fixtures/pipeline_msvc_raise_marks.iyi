@@ -1,0 +1,52 @@
+# An MSVC target invokes a call whose target raises inside a `defer`'s range and calls any other (hosted call.cr:651).
+# Refused once: a def that raises by a cast alone, first lowered inside a call with a block, and a block its def never
+# yields to. Beside them a recursive def that raises nothing. Every `defer` runs, at its own end.
+module pipeline_msvc_raise_marks
+
+class Seen
+  @@times = 0
+
+  def self.more : Nil
+    @@times &+= 1
+  end
+
+  def self.times : Int32
+    @@times
+  end
+end
+
+def pick(n : Int32) : String | Int32
+  n > 100 ? "x" : n
+end
+
+def cast(n : Int32) : Int32
+  pick(n).as(Int32)
+end
+
+def once(&) : Nil
+  yield 1
+end
+
+def down(n : Int32) : Int32
+  n == 0 ? 0 : held(n &- 1)
+end
+
+def held(n : Int32) : Int32
+  defer Seen.more
+  down(n)
+end
+
+def never(n : Int32, &) : Int32
+  exit(n)
+  yield n
+end
+
+def kept(n : Int32) : Int32
+  defer Seen.more
+  n > 100 ? never(n) { |v| cast(v) } : n
+end
+
+once { |x| defer print "o"; print cast(x) }
+print down(2)
+print kept(3)
+puts Seen.times

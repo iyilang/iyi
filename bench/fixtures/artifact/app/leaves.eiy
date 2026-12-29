@@ -1,0 +1,1 @@
+sized <%= Item.each_until(["z"]) { |x| true } %>

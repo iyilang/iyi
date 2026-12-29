@@ -1,0 +1,118 @@
+; iyi-ir 1
+source_filename = "thread-known_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+declare external void @seen(ptr)
+; Another flag, a way in that says nothing, a loop's head, a value another block reads, and more than is worth copying.
+define external i32 @other(i1 %c, i1 %d, ptr %p) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  store i32 1, ptr %p, align 4
+  br label %join
+no:
+  br label %join
+join:
+  br i1 %d, label %then, label %else
+then:
+  ret i32 1
+else:
+  br i1 %d, label %again, label %out
+again:
+  ret i32 3
+out:
+  ret i32 2
+}
+
+define external i32 @unknown(i1 %c, i1 %d, ptr %p) {
+entry:
+  br i1 %d, label %ask, label %join
+ask:
+  br i1 %c, label %yes, label %out
+yes:
+  store i32 1, ptr %p, align 4
+  br label %join
+join:
+  br i1 %c, label %then, label %out
+then:
+  ret i32 1
+out:
+  ret i32 2
+}
+
+define external i32 @loop(i1 %c, ptr %p, i32 %n) {
+entry:
+  br i1 %c, label %before, label %out
+before:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %before ], [ %j, label %body ]
+  store i32 %i, ptr %p, align 4
+  br i1 %c, label %body, label %out
+body:
+  %k = load i32, ptr %p, align 4
+  %j = add i32 %k, 1
+  %more = icmp slt i32 %j, %n
+  br i1 %more, label %head, label %out
+out:
+  ret i32 2
+}
+
+define external i32 @read_after(i1 %c, i1 %d, ptr %p) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  store i32 1, ptr %p, align 4
+  br i1 %d, label %join, label %then
+no:
+  br label %join
+join:
+  %x = load i32, ptr %p, align 4
+  br i1 %c, label %then, label %else
+then:
+  ret i32 1
+else:
+  ret i32 %x
+}
+
+define external i32 @called(i1 %c, ptr %p) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  store i32 1, ptr %p, align 4
+  br label %join
+no:
+  br label %join
+join:
+  call void (ptr) @seen(ptr %p)
+  br i1 %c, label %then, label %else
+then:
+  ret i32 1
+else:
+  ret i32 2
+}
+
+; The way in from the inner test's join passes both of its sides.
+define external i32 @both_sides(i1 %c, i1 %d, ptr %p) {
+entry:
+  br i1 %d, label %a, label %b
+a:
+  br i1 %c, label %meet, label %other
+other:
+  store i32 1, ptr %p, align 4
+  br label %meet
+meet:
+  br label %join
+b:
+  br i1 %c, label %known, label %out
+known:
+  br label %join
+join:
+  br i1 %c, label %then, label %else
+then:
+  ret i32 1
+else:
+  ret i32 2
+out:
+  ret i32 3
+}

@@ -1,0 +1,24 @@
+module compiler/native/wasm/standalone
+
+# A program that is IR already, made a wasm command: for the back end's tools and their gate. A source program is built by
+# Compiler#build_wasm, whose prelude has an entry and a runtime of its own.
+
+import compiler/ir/module::{Module}
+import compiler/ir/parser::{parse, IrParseError}
+import compiler/native/rt/start_wasm32_text::{start_wasm32_ir}
+import compiler/native/wasm/generate::{wasm_object}
+import compiler/native/wasm/link::{WasmLinkOptions, link_wasm}
+import compiler/native/wasm/program::{wasm_program}
+import std/slice::{Bytes}
+
+# The module of *mod* with the entry that calls its `main` and exits with what it answers, and the `printf` it may call.
+pub def wasm_command(mod : Module, simd : Bool = false) : Bytes | String
+  return "the module's target is not wasm32-wasi" unless mod.target.architecture == "wasm32" && mod.target.wasi?
+  objects = wasm_program(mod, simd)
+  return objects if objects.is_a?(String)
+  start = parse(start_wasm32_ir)
+  return "rt/start_wasm32.ir: #{start}" if start.is_a?(IrParseError)
+  runtime = wasm_object(start)
+  return "rt/start_wasm32.ir: #{runtime}" if runtime.is_a?(String)
+  link_wasm(objects + [runtime], WasmLinkOptions.new(true))
+end

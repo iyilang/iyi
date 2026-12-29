@@ -3,7 +3,7 @@ module compiler/native/aarch64/opcodes
 # The aarch64 opcodes: the reverse of MInst#opcode and the roles the shared passes ask for (SPEC 3.5).
 # MInst#opcode holds MOp's value, so the aarch64 encoder reads it back here.
 
-import compiler/native/mir::{MOp, Role}
+import compiler/native/mir::{MInst, MOp, Role}
 
 # The members are numbered from 0 with no gap.
 MOP_COUNT = MOp.values.size
@@ -33,6 +33,19 @@ pub def aarch64_role(op : MOp) : Role
   return Role::SlotLoad if op == MOp::LdrFrame
   return Role::SlotStore if op == MOp::StrFrame
   Role::Other
+end
+
+# How many of the low bits of its first input the instruction leaves as they are in the register or the slot it writes, 0 for one
+# that computes.
+pub def aarch64_copied_bits(inst : MInst) : Int32
+  case aarch64_op(inst.opcode)
+  when MOp::Mov, MOp::FMov, MOp::LdrFrame, MOp::StrFrame
+    inst.size
+  when MOp::Sbfm, MOp::Ubfm
+    inst.imm.to_i32
+  else
+    0
+  end
 end
 
 # The aarch64 opcode that carries a role, for the roles the frame and the spill code create.

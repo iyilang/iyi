@@ -103,8 +103,11 @@ pub struct Params
   end
 
   # Pairs *keys*[i] and *values*[i], in that order, the arrays taken (not
-  # copied). The two must be the same length; nothing checks it.
+  # copied). The two must be the same length; this panics with
+  # `Params.new: keys and values must be the same length, not N and M`
+  # otherwise.
   def initialize(keys : Array(String), values : Array(String))
+    raise "Params.new: keys and values must be the same length, not #{keys.size} and #{values.size}" unless keys.size == values.size
     @keys = keys
     @values = values
   end

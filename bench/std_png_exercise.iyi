@@ -579,7 +579,11 @@ refused(SIG + ihdr(8, 8, 1, 3, 0) + chunk("PLTE", bytes_of([1, 2, 3])) + pal_dat
 refused(head + chunk("zTXt", "k\u0000\u0000" + Zlib.compress("x" * 9_000_000)) + chunk("IDAT", idat) + tail, "zTXt inflates past 8388608 bytes", "a zTXt bomb")
 refused(head + chunk("tEXt", "\u0000text") + chunk("IDAT", idat) + tail, "a tEXt keyword is 0 bytes", "an empty tEXt keyword")
 refused(head + chunk("sRGB", "\u0004") + chunk("IDAT", idat) + tail, "sRGB's rendering intent is 4", "an sRGB intent past 3")
-puts "  twenty-seven malformed files refused, each by its sentence; an unknown ancillary chunk skipped by name"
+# A four-byte integer ends at 2^31 - 1 in this format (section 7.1).
+refused(head + chunk("gAMA", be32(2147483648_u32)) + chunk("IDAT", idat) + tail, "gAMA's value is 2147483648; it is at most 2^31 - 1", "a gAMA value past 2^31 - 1")
+top_gamma = decoded(head + chunk("gAMA", be32(2147483647_u32)) + chunk("IDAT", idat) + tail, "a gAMA value of 2^31 - 1")
+assert_true top_gamma.gamma == 2147483647, "a gAMA value of 2^31 - 1 is read"
+puts "  twenty-eight malformed files refused, each by its sentence; an unknown ancillary chunk skipped by name"
 
 puts "\n== bounded"
 # A header that claims more pixels than the limit is refused before

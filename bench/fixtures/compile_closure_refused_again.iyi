@@ -1,19 +1,17 @@
-# A captured block in a loop is refused in every pass that types it: a pass thrown away takes the refusal along. A variable a
-# closure reads and a loop assigns again is not narrowed by a type test. Hosted stops in the first pass, where `seen` is an Int32; the
-# port says it from the last, where it is an Int32 or a String, so its sentence also names that type.
+# A captured block is refused in every pass that types it. `last` is found wider behind the second block, so the whole list is typed
+# again: what a closure read still holds, and it is taken as it was unless it was refused. A variable a closure reads and an
+# assignment behind it writes is not narrowed by a type test. Hosted says the same.
 def held(&block : Int32 -> T) : T forall T
   block.call(1)
 end
 
 def shown : Nil
+  first = 2
   last = 2
-  i = 0
-  while i < 3
-    i += 1
-    seen = last
-    puts held { |n| seen.is_a?(String) ? seen.size : n }
-    last = "w"
-  end
+  puts held { |n| first.is_a?(String) ? first.size : n }
+  first = 3
+  puts held { |n| last.to_s.size }
+  last = "w"
 end
 
 shown

@@ -1,0 +1,35 @@
+class Tag
+  property text : String
+
+  def initialize(@text : String)
+  end
+end
+
+def said(word : String) : String
+  word + "!"
+end
+
+def many(*words : String) : Int32
+  words.size
+end
+
+def pair(given : Tuple(String, Int32)) : String
+  given[0]
+end
+
+def now(&read : -> String) : String
+  read.call
+end
+
+def run(list : Array(String)) : Nil
+  counts = {"a" => 1}
+  texts = [] of String
+  tag = Tag.new("t")
+  while x = list.pop?
+    read = -> : String { return x if list.empty?; "more" }
+    puts read.call
+  end
+  puts texts.size, counts.size, tag.text
+end
+
+run(["a", "b"])

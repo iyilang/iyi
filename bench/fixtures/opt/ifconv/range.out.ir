@@ -1,0 +1,99 @@
+; iyi-ir 1
+source_filename = "ifconv-range"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external i32 @letter(i8 %c) {
+entry:
+  %low = icmp uge i8 %c, 65
+  %0 = add i8 %c, -65
+  %1 = icmp ule i8 %0, 25
+  br i1 %1, label %in, label %out
+in:
+  ret i32 1
+out:
+  ret i32 0
+}
+
+define external i32 @other_way(i32 %x) {
+entry:
+  %below = icmp slt i32 %x, -5
+  %0 = add i32 %x, 5
+  %1 = icmp ule i32 %0, 14
+  br i1 %1, label %in, label %out
+in:
+  %r = phi i32 [ %x, label %entry ]
+  ret i32 %r
+out:
+  %s = phi i32 [ 7, label %entry ]
+  ret i32 %s
+}
+
+define external i32 @top_first(i64 %x) {
+entry:
+  %high = icmp ult i64 %x, 100
+  %0 = add i64 %x, -11
+  %1 = icmp ule i64 %0, 88
+  br i1 %1, label %in, label %out
+in:
+  ret i32 1
+out:
+  ret i32 0
+}
+
+define external i8 @through_blocks(i8 %c) {
+entry:
+  %low = icmp uge i8 %c, 65
+  %0 = add i8 %c, -65
+  %1 = icmp ule i8 %0, 25
+  br i1 %1, label %in, label %below
+below:
+  br label %other
+other:
+  %n = phi i8 [ 1, label %below ]
+  %d = add i8 %c, %n
+  br label %out
+in:
+  %u = add i8 %c, 32
+  br label %out
+out:
+  %r = phi i8 [ %d, label %other ], [ %u, label %in ]
+  ret i8 %r
+}
+
+define external i1 @asked_again(i64 %x) {
+entry:
+  %low = icmp slt i64 %x, 0
+  %high = icmp sgt i64 %x, 255
+  %0 = icmp ule i64 %x, 255
+  br i1 %0, label %in, label %out
+in:
+  %either = or i1 %low, %high
+  ret i1 %either
+out:
+  ret i1 true
+}
+
+define external i1 @upper_half(i64 %x) {
+entry:
+  %low = icmp ugt i64 %x, 9223372036854775807
+  %0 = add i64 %x, -9223372036854775808
+  %1 = icmp ule i64 %0, 9223372036854775799
+  br i1 %1, label %in, label %out
+in:
+  ret i1 true
+out:
+  ret i1 false
+}
+
+define external i1 @lower_half(i64 %x) {
+entry:
+  %low = icmp uge i64 %x, 16
+  %0 = add i64 %x, -16
+  %1 = icmp ule i64 %0, 9223372036854775791
+  br i1 %1, label %in, label %out
+in:
+  ret i1 true
+out:
+  ret i1 false
+}
+

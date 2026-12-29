@@ -300,6 +300,7 @@ def insert_epilogues(fn : MFunction, block : MBlock, gprs : Array(Int32), fprs :
   acc = [] of MInst
   block.insts.each do |inst|
     if amd64_op(inst.opcode) == XOp::Ret
+      first = acc.size
       k = 0
       while k < fprs.size
         m = xop(XOp::SpLoad)
@@ -323,6 +324,7 @@ def insert_epilogues(fn : MFunction, block : MBlock, gprs : Array(Int32), fprs :
         k = k - 1
       end
       acc << xop(XOp::PopFp)
+      acc[first].loc = inst.loc # a debugger stops at the return's line while there is a frame
     end
     acc << inst
   end

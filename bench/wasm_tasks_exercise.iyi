@@ -180,16 +180,12 @@ fun task_round_trips(rounds : Int32) : Int32
 end
 
 {% if flag?(:wasm32) && !flag?(:wasi) %}
-  # Reserve a real frame larger than the fiber's remaining stack. Write
-  # only the part crossing the canary, not unrelated heap bytes below it.
+  # What code that never looks at the room below it does, a C function say:
+  # a frame of iyi's own that crosses the word ends the program before it.
   @[NoInline]
   def task_overflow_frame : Nil
-    frame = uninitialized UInt8[262144]
-    bytes = pointerof(frame).as(Pointer(UInt8))
     boundary = IyiScheduler.current.stack_top - IyiScheduler.current.stack_span
-    bottom = bytes.address
-    task_check(bottom < boundary && boundary < bottom + 262144_u64, "oversized frame did not cross the stack boundary")
-    bytes[(boundary - bottom).to_i32] = 0_u8
+    Pointer(UInt8).new(boundary).value = 0_u8
     sleep(0)
   end
 

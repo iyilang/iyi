@@ -1,0 +1,47 @@
+# A task of a def typed for several arguments, with a loop that one of them never enters.
+class Shape
+  def name : String
+    "shape"
+  end
+end
+
+class Square < Shape
+  def name : String
+    "square"
+  end
+end
+
+def counted(x) : Nil
+  step = 5
+  group do |tasks|
+    tasks.spawn do
+      turn = 0
+      while x.is_a?(Int32) && turn < 2
+        turn += 1
+        puts x + step
+      end
+      until !x.is_a?(Int32) || turn > 3
+        turn += 1
+        puts x * step
+      end
+      puts x, step
+    end
+  end
+end
+
+def named(x) : Nil
+  group do |tasks|
+    tasks.spawn do
+      while x.is_a?(Square)
+        puts x.name
+        break
+      end
+      puts x.name
+    end
+  end
+end
+
+counted("a")
+counted(1)
+named(Shape.new)
+named(Square.new)

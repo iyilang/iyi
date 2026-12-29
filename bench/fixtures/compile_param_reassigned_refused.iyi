@@ -1,0 +1,10 @@
+# A parameter its initialize assigns before the instance variable takes it gives no guess, the written type being the old
+# value's.
+class Slot
+  def initialize(x : Int32?)
+    x = x || 3
+    @x = x
+  end
+end
+
+Slot.new(nil)

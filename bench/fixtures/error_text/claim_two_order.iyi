@@ -1,0 +1,17 @@
+# The constant's claim is told before the class variable's written above it.
+class Table
+  @[SafeReach("only read")]
+  @@rows : Array(Int32) = [0]
+
+  def self.add : Nil
+    @@rows << 1
+    nil
+  end
+end
+
+@[SafeReach("only read")]
+COUNTS = [0]
+
+group do |g|
+  g.spawn(unit: :new) { Table.add; COUNTS << 1; nil }
+end

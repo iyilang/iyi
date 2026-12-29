@@ -1,0 +1,4 @@
+@[Flags]
+enum Mode
+  None = 0
+end

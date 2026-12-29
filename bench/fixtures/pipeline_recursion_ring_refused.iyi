@@ -1,0 +1,17 @@
+# The ring of pipeline_recursion_ring with a mistake in one def: every def that calls it fails with it, and it is told once.
+{% for i in (0...16) %}
+def ring{{i}}(x : Int32)
+  k = 0
+  while k < 2
+    return {% if i % 3 == 0 %}"s"{% elsif i % 3 == 1 %}1{% else %}nil{% end %} if x < {{i % 3}}
+    {% for j in (0...16) %}
+    y{{j}} = ring{{j}}(x - 1) if k == 5
+    {% end %}
+    {% if i == 9 %}x.nope{% end %}
+    k += 1
+  end
+  ring{{(i + 1) % 16}}(x - 1)
+end
+{% end %}
+
+puts ring0(1).inspect

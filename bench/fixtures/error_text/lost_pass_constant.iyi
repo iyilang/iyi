@@ -1,0 +1,20 @@
+# The value of a constant is typed at its first read, in a pass that is thrown away.
+def half(& : -> Float64) : Float64
+  given = yield
+  given / 2
+end
+
+HALF = half { 3 }
+
+def outer(n : Int32, x)
+  puts HALF
+end
+
+def go(n : Int32) : Nil
+  x : Int32 | String = 1
+  y = x
+  x = "s"
+  outer(n, y)
+end
+
+go(1)

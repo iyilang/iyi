@@ -540,6 +540,22 @@ def run(v : R) : Nil forall R
 end
 run(3)
 
+#=== untyped_parent_block_of_untyped: builds
+def twice
+  yield 1
+end
+
+def run(v : R) : Nil forall R
+  bx = Box.new(1)
+  IyiThread.start do
+    if v.is_a?(String)
+      twice { |i| v.foo { bx.n } }
+    end
+    nil
+  end.join
+end
+run(3)
+
 #=== untyped_parent_block_sig: refuses the block IyiThread.start runs on another thread captures `bx : Box`, which is not Share
 def twice(&block : Int32 -> Int32) : Int32
   block.call(1)

@@ -6163,6 +6163,7 @@ pub class SemanticProgram < NonGenericModuleType
   # The defs a type was given as copies of what it inherits (record_inherited_copy), by node id.
   @inherited_copies : Set(UInt64) = Set(UInt64).new
   @farther_copies : Set(UInt64) = Set(UInt64).new
+  @copies_told_above : Set(UInt64) = Set(UInt64).new
 
   # The types those copies are written in, by node id of the copy and of each clone typed of it (written_owner).
   @written_owners : Hash(UInt64, ModuleType) = Hash(UInt64, ModuleType).new
@@ -6802,6 +6803,16 @@ pub class SemanticProgram < NonGenericModuleType
   def record_farther_copy(definition : Def) : Nil
     @farther_copies.add(definition.node_id)
     nil
+  end
+
+  # *definition* is a copy of a def that a class above its own tells too (MainVisitor#told_above?).
+  def record_copy_told_above(definition : Def) : Nil
+    @copies_told_above.add(definition.node_id)
+    nil
+  end
+
+  def copy_told_above?(definition : Def) : Bool
+    @copies_told_above.includes?(definition.node_id)
   end
 
   def farther_copy?(definition : Def) : Bool
@@ -7475,6 +7486,11 @@ pub class SemanticProgram < NonGenericModuleType
         found
       end
     end
+  end
+
+  # Whether *definition* is written in the prelude, which is no module's.
+  def prelude_def?(definition : Def) : Bool
+    (place = definition.location) ? in_prelude?(place.filename) : false
   end
 
   private def in_prelude?(filename : String) : Bool
@@ -15076,7 +15092,8 @@ end
 
 # The enum a symbol literal is cast to where *target* is wanted (hosted check_automatic_cast / downcast_distinct: a symbol is
 # the member of that name, underscored on both sides): *target* itself, or of an enum union's alternatives the first with a
-# member of that name. Nil when *node* is no symbol literal or no enum of *target* has such a member.
+# member of that name. Nil when *node* is no symbol literal, no enum of *target* has such a member, or *target* takes the symbol
+# as it is (`Level | Symbol`).
 pub def symbol_enum_target(node : ASTNode, target : Type) : EnumType?
   return nil unless node.is_a?(SymbolLiteral)
   name = node.as(SymbolLiteral).value
@@ -15085,7 +15102,9 @@ pub def symbol_enum_target(node : ASTNode, target : Type) : EnumType?
     return nil
   end
   return nil unless target.is_a?(UnionType)
-  target.as(UnionType).union_types.each do |member|
+  members = target.as(UnionType).union_types
+  return nil if members.any? { |member| member.full_name == "Symbol" }
+  members.each do |member|
     return member.as(EnumType) if member.is_a?(EnumType) && !member.as(EnumType).find_member(name).nil?
   end
   nil

@@ -1,0 +1,16 @@
+def outer(names : Array(String), x)
+  halves(names)
+end
+
+def go(names : Array(String)) : Int32
+  x : Int32 | String = 1
+  y = x
+  x = "s"
+  outer(names, y)
+end
+
+def halves(names : Array(String)) : Int32
+  names.splitted { |name| name.size > 2 }.size
+end
+
+puts go(["fern"])

@@ -1,0 +1,26 @@
+module app/level
+
+pub enum Level
+  Low
+  High
+end
+
+# A symbol for a member, as a default and in a body: nothing here says the member's name.
+pub def said(level : Level? = :high) : String
+  level.inspect
+end
+
+# The operand of an operator, which prints as `(:low)` elsewhere.
+pub def kept : String
+  levels = [] of Level?
+  levels << :low
+  levels.inspect
+end
+
+pub class Tank
+  getter level : Level | Int32 = 3
+
+  def fill : Level | Int32
+    @level = :low
+  end
+end

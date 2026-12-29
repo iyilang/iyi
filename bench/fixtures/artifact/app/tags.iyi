@@ -1,0 +1,5 @@
+module app/tags
+
+import app/tag::{compare}
+
+compare(false)

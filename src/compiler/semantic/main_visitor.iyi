@@ -28,7 +28,7 @@ import compiler/semantic/top_level::{LibFun, LibType}
 import compiler/semantic/top_level::{FileModule, VoidType}
 import compiler/semantic/top_level::{TypeParameterType, VirtualReach}
 import compiler/semantic/top_level::{normalize_path, private_path_macro_error?}
-import compiler/semantic/top_level::{DeclarationOrder}
+import compiler/semantic/top_level::{DeclarationOrder, abstract_root_type?}
 import compiler/semantic/normalizer::{Normalizer, NormalizerProgram}
 import compiler/semantic/literal_expander::{LiteralExpander}
 import compiler/semantic/exhaustiveness::{ExhaustivePattern, exhaustive_single_message, exhaustive_tuple_message}
@@ -966,6 +966,8 @@ pub class ProbeCollect
   getter failed : Hash(String, Refusal) = Hash(String, Refusal).new
   # The refusals (by the object id of their origin) that are a probe's first.
   @told : Set(UInt64) = Set(UInt64).new
+  # How many refusals there were when the probe being typed started.
+  getter refusal_mark : Int32 = 0
   # What the instances typed in this probe failed with, in order.
   @probe_failures : Array(Refusal) = [] of Refusal
   # Where the missing names the probes were told are written. The def one of them types (its return type) is left without a type, and
@@ -979,9 +981,10 @@ pub class ProbeCollect
   @pending_marks : Array(Int32) = [] of Int32
   @pending_refusals : Array(Refusal) = [] of Refusal
 
-  def begin_probe(number : Int32) : Nil
+  def begin_probe(number : Int32, refusal_mark : Int32) : Nil
     @live = true
     @number = number
+    @refusal_mark = refusal_mark
     @first = nil
     @first_deferred = false
     @first_place = nil
@@ -1038,6 +1041,11 @@ pub class ProbeCollect
       return @told.includes?(refusal.origin.object_id)
     end
     false
+  end
+
+  # Whether a probe was told the refusal whose origin has the object id *origin*.
+  def told?(origin : UInt64) : Bool
+    @told.includes?(origin)
   end
 
   # Whether a probe that did not type said something put off.
@@ -1112,6 +1120,8 @@ pub class SpeculationLedger
   getter recursive_frames : Array(RecursiveFrame) = [] of RecursiveFrame
   # The constants typed inside a recursion, by object id.
   getter unsettled_consts : Hash(UInt64, UnsettledConst) = Hash(UInt64, UnsettledConst).new
+  # The first refusal the typing of a value met that is typed once for all its readers (MainVisitor#lost_value?).
+  getter failed_values : Hash(UInt64, Refusal) = Hash(UInt64, Refusal).new
   # Which typing of a constant's value is made (each has a number of its own, 0 outside one) and how many recursive frames
   # stand around it.
   property const_typing : Int32 = 0
@@ -5373,7 +5383,9 @@ pub class MainVisitor < TypeNodeHost
 
   def prepare_allocation_initializers(real : Type, lenient : Bool = false) : Nil
     allocation_initializer_chain(real).each do |type|
-      next if @instance_var_initializer_lists[type.object_id]?
+      next if @instance_var_initializer_lists[type.object_id]? && !lost_value?(type.object_id)
+      refused_before = @speculation.met
+      @speculation.met = nil
       entries = [] of InstanceVarInitializer
       # Install even an empty list before typing: an initializer may allocate its
       # own type, and the lowerer must distinguish prepared-empty from missing.
@@ -5463,6 +5475,7 @@ pub class MainVisitor < TypeNodeHost
         end
         entries << InstanceVarInitializer.new(entry.owner, entry.name, value)
       end
+      close_value(type.object_id, refused_before)
     end
     nil
   end
@@ -5797,7 +5810,7 @@ pub class MainVisitor < TypeNodeHost
       end
       if member = symbol_enum_member_path(node.value, allowed_type)
         node.value = member.as(Path)
-        return allowed_type
+        return type_of(member.as(Path))
       end
       if node.value.is_a?(SymbolLiteral) && allowed_type.is_a?(EnumType)
         refuse(node, "can't autocast #{node.value} to #{allowed_type.to_s}: no matching enum member")
@@ -5858,6 +5871,8 @@ pub class MainVisitor < TypeNodeHost
     path = Path.new(member.as(Const).name).at(value)
     @target_consts[path] = member.as(Const)
     @enum_member_paths.add(path.object_id)
+    # An enum read from an artifact has no member typed but those the program names.
+    set_type(member.as(Const).value, enum_type.as(EnumType))
     set_type(path, enum_type.as(EnumType))
     path
   end
@@ -5868,7 +5883,7 @@ pub class MainVisitor < TypeNodeHost
     return val_type if val_type.subtype_of?(declared)
     if assign && (member = symbol_enum_member_path(value, declared))
       assign.value = member.as(Path)
-      return declared
+      return type_of(member.as(Path))
     end
     if cast = autocast_number_literal(value, declared)
       return set_type(value, cast)
@@ -6755,7 +6770,7 @@ pub class MainVisitor < TypeNodeHost
       elsif predefined_type = predefined_const_type(c)
         set_type(c.value, predefined_type)
         set_type(node, predefined_type)
-      elsif !unsettled_const?(c) && (c_type = type_of?(c.value))
+      elsif !unsettled_const?(c) && (c.typing || !lost_value?(c.object_id)) && (c_type = type_of?(c.value))
         LateInstances.take_const(c.object_id)
         set_type(node, c_type)
       elsif c.typing
@@ -6795,6 +6810,8 @@ pub class MainVisitor < TypeNodeHost
         @speculation.const_typing = @speculation.const_typings
         @speculation.const_frames = @speculation.recursive_frames.size
         @speculation.met_outputs = [] of BlockOutput
+        refused_before = @speculation.met
+        @speculation.met = nil
         c.value.accept(inner)
         changed = @speculation.met_outputs.find { |output| !output.same? }
         @speculation.const_typing = outer_typing
@@ -6809,6 +6826,7 @@ pub class MainVisitor < TypeNodeHost
         @speculation.unsure = was_unsure
         inner.check_const_type(c)
         c.typing = false
+        close_value(c.object_id, refused_before)
         LateInstances.keep_noted_const(c.object_id) if LateInstances.notes > late_notes
         # Hosted main_visitor.cr:242: a constant joins the program's initializers when a read first types its value.
         unless c.initializer_typed
@@ -6869,6 +6887,30 @@ pub class MainVisitor < TypeNodeHost
     end
     @speculation.unsettled_consts.delete(c.object_id)
     true
+  end
+
+  # Whether a value typed once for all its readers, a constant's or those of the variables of the class with the object id *id*, has
+  # to be typed again: what it was refused for went with a pass thrown away. Where that stands, a reader is no better typed.
+  private def lost_value?(id : UInt64) : Bool
+    return false if @speculation.failed_values.empty?
+    said = @speculation.failed_values[id]?
+    return false if said.nil?
+    if standing?(said)
+      @speculation.taint = @speculation.taint + 1
+      @speculation.met = said if @speculation.met.nil?
+      return false
+    end
+    @speculation.failed_values.delete(id)
+    true
+  end
+
+  # The value of *id* is typed: what it met since *outer* was set aside is what it is refused for.
+  private def close_value(id : UInt64, outer : Refusal?) : Nil
+    if met = @speculation.met
+      @speculation.failed_values[id] = met
+    end
+    @speculation.met = outer if outer
+    nil
   end
 
   # The type of a constant whose value is being typed, told from what is written: a body the value reaches reads it
@@ -7501,7 +7543,7 @@ pub class MainVisitor < TypeNodeHost
       begin_late_root(false)
       @speculation.unsure = false
       if live = collect
-        live.begin_probe(i)
+        live.begin_probe(i, @refusals.size)
         @total = true
         @program.probing = true
       end
@@ -8713,6 +8755,21 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Whether *said* was told by an instance that called the one it is of: in the probe being typed or as what an earlier one says.
+  private def standing?(said : Refusal) : Bool
+    origin = said.origin.object_id
+    from = 0
+    if (collect = @probe_collect) && collect.live
+      return true if collect.told?(origin)
+      from = collect.refusal_mark
+    end
+    while from < @refusals.size
+      return true if @refusals[from].origin.object_id == origin
+      from += 1
+    end
+    false
+  end
+
   # Throws away what a pass over a recursion typed, but the instances that read no type of it: a recursion they hold has
   # settled, and typing it again in every pass of the one around it would double the work at every level.
   def discard_recursive_pass(cache_mark : Int32, instance_mark : Int32) : Nil
@@ -8811,12 +8868,12 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # A call takes the failed *instance*. In the pass that typed it nothing more is told; after a pass thrown away, *node*'s
-  # call is told what typing it again would.
-  def tell_failure(key : String, instance : DefInstance, node : ASTNode) : Nil
+  # A call takes the failed *instance*. In the pass that typed it nothing more is told; where what it refused is *lost*, with a
+  # pass thrown away, *node*'s call is told what typing it again would.
+  def tell_failure(key : String, instance : DefInstance, node : ASTNode, lost : Bool) : Nil
     said = instance.failed.as(Refusal)
-    if instance.untold
-      instance.untold = false
+    instance.untold = false
+    if lost
       again = Refusal.new(said.reason, said.file, said.line, said.column, said.def_name, node)
       again.source = said.origin
       again.call_frame = calls_from(said, instance, node)
@@ -12074,11 +12131,6 @@ pub class MainVisitor < TypeNodeHost
       place = slot < 0 ? @def_instances.place_of(k) : slot
       return nil if place < 0
       if latest = @def_instances.at(place)
-        if latest.untold && !told && latest.clock >= 0 && latest.clock != @program.type_clock
-          # A generic instance made since may have what the call found missing.
-          @def_instances.delete(k)
-          return nil
-        end
         LateInstances.take_noted if latest.late_noted
         instance : DefInstance = latest
         answer : Type? = nil
@@ -12119,6 +12171,15 @@ pub class MainVisitor < TypeNodeHost
           return nil if @speculation.fresh || @settle_depth == 0
           @speculation.stale_hits = @speculation.stale_hits + 1
         end
+        lost = false
+        if !active && !told && (said = instance.failed) && !standing?(said)
+          if instance.alone.nil? || instance.late_noted || (instance.clock >= 0 && instance.clock != @program.type_clock)
+            # Typed anew: with a block it is this call's own, and a generic instance made since may have what it found missing.
+            @def_instances.delete(k)
+            return nil
+          end
+          lost = true
+        end
         unless active
           @speculation.lean = instance.lean if instance.lean < @speculation.lean
           @speculation.grows = true if instance.clock >= 0
@@ -12128,7 +12189,7 @@ pub class MainVisitor < TypeNodeHost
           if told
             @speculation.met = said if @speculation.met.nil?
           else
-            tell_failure(k, instance, node)
+            tell_failure(k, instance, node, lost)
           end
         elsif !@speculation.dirty_keys.empty? && @speculation.dirty_keys[k]?
           @speculation.taint = @speculation.taint + 1
@@ -17059,7 +17120,9 @@ pub class MainVisitor < TypeNodeHost
       if change_owner.is_a?(ModuleType)
         @program.copy_def_owner(match.definition, cloned)
         @program.record_inherited_copy(cloned, match.definition)
-        @program.record_farther_copy(cloned) if hides_nearer?(match.definition, subtype)
+        own = @program.prelude_def?(match.definition) && hides_own?(match.definition, change_owner.as(ModuleType))
+        @program.record_farther_copy(cloned) if own || hides_nearer?(match.definition, subtype)
+        @program.record_copy_told_above(cloned) if told_above?(match.definition)
         copies << {change_owner.as(ModuleType), cloned}
       end
       copied << Match.new(cloned, match.arg_types, subtype, match.defining, match.exact, match.named_arg_types, match.declared, match.bound)
@@ -17077,9 +17140,37 @@ pub class MainVisitor < TypeNodeHost
       return false if declaring.object_id == writer.object_id
       next unless declaring.is_a?(ModuleType)
       written = MethodLookup.own_defs(declaring.as(ModuleType), far.name)
-      return true if written && written.any? { |near| !near.abstract && !@program.inherited_copy?(near) && takes_same?(near, far) }
+      return true if written && written.any? { |near| !near.abstract && counts?(near) && takes_same?(near, far) }
     end
     false
+  end
+
+  # Whether a class above the one *written* stands in tells the name too, without a macro that asks `@type`: a call through that
+  # class copies nothing, and runs *written* for every class below.
+  private def told_above?(written : Def) : Bool
+    writer = @program.written_owner(written)
+    return false if writer.nil? || @program.unit_around(writer).nil?
+    declared_arm_levels(writer, written.name, ArmWalk::Parents).any? do |level|
+      declaring = level.is_a?(GenericInstanceType) ? level.as(GenericInstanceType).generic_type : level
+      # No value has a root class for its type, so no call goes through one.
+      next false if declaring.object_id == writer.object_id || !declaring.is_a?(ModuleType) || abstract_root_type?(@program, declaring)
+      told = MethodLookup.own_defs(declaring.as(ModuleType), written.name)
+      !told.nil? && told.any? { |above| !above.macro_def && takes_same?(above, written) }
+    end
+  end
+
+  # A copy that stands where a def the program wrote stood counts for that one, or the next copy would hide nothing.
+  private def counts?(near : Def) : Bool
+    !@program.inherited_copy?(near) || @program.farther_copy?(near)
+  end
+
+  # Whether a copy of *far* on *type* stands in the place of one of its own defs, or before it (ModuleType#place_by_strictness).
+  private def hides_own?(far : Def, type : ModuleType) : Bool
+    written = MethodLookup.own_defs(type, far.name)
+    return false if written.nil?
+    written.any? do |near|
+      !near.abstract && counts?(near) && takes_same?(near, far) && DeclarationOrder.stricter?(far, near, type)
+    end
   end
 
   # Whether some call is taken by both defs: false only where what a parameter of each says has no value in common.

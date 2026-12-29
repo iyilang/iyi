@@ -1,0 +1,17 @@
+# What a method two calls down is refused for is told, whichever pass over `go` typed it.
+def outer(n : Int32, x)
+  small?(n)
+end
+
+def go(n : Int32) : Bool
+  x : Int32? = nil
+  y = x
+  x = 1
+  outer(n, y)
+end
+
+def small?(n : Int32) : Bool
+  [n].any? { |i| i > 2 ? nil : i }
+end
+
+puts go(1)

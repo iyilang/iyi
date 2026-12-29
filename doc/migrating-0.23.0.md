@@ -391,6 +391,38 @@ other tasks run past the end of their groups, and the program can end with
 status 0, print a wrong value, crash or wait. 0.22.0 has the same fault. Let
 the task answer the status, and call `exit` behind the group.
 
+**A struct's own `==` that takes `self`, below an abstract struct,** is not
+asked any more once a value of the parent's type was compared with a struct of
+another class: `Struct#==` answers, field by field. 0.22.0 has the same fault.
+
+```iyi
+abstract struct Shape
+  getter size : Int32
+
+  def initialize(@size : Int32)
+  end
+end
+
+struct Square < Shape
+end
+
+struct Ring < Shape
+  def ==(other : self) : Bool
+    (size - other.size).abs < 2
+  end
+end
+
+def pick(size : Int32) : Shape
+  size > 9 ? Square.new(size) : Ring.new(size)
+end
+
+puts pick(1) == Square.new(10)
+puts Ring.new(1) == Ring.new(2)
+```
+
+It prints `false` twice, and `true` for the second line alone. Write the parent
+for `self`: with `def ==(other : Shape)` the second line is `true` in both.
+
 **A block whose type is written wider than what it is given** has the written
 type inside, so an overload for the narrower one is not chosen.
 

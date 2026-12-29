@@ -4,8 +4,9 @@
 # `--emit-iyimod` writes what a consumer compiles against instead of a module's source: its surface, the bodies that travel,
 # where each node of them was written, what its functions reach and the hashes a stale artifact is known by. For every module
 # of std and of a program of its own (bench/fixtures/artifact), a build that generates no code writes the same bytes under
-# both compilers, but for the numbers of the temporaries in five modules' bodies (bench/selfhost_artifact_compare.py). Then
-# each reads the other's: the program checks against them with no source of its modules there, and an error is told alike.
+# both compilers, but for the numbers of the temporaries in some modules' bodies and what the hosted compiler writes wrong
+# (bench/selfhost_artifact_compare.py). Then each reads the other's: the program checks against them with no source of its
+# modules there, and an error is told alike.
 #
 # A build that generates code differs, because the hosted compiler puts the module's machine code in the file and the port
 # has none that another program could link: it holds the bodies that machine code would answer for, in a section hosted goes
@@ -91,7 +92,7 @@ std_entry() {
 }
 std_entry >"$WORK/all.iyi"
 if emit "$HOSTED" "$WORK/std.hosted" "$WORK/all.iyi" && emit "$PORT" "$WORK/std.port" "$WORK/all.iyi"; then
-  compare --temporaries -v "$WORK/std.hosted" "$WORK/std.port" || fail "a std module's artifact is not the hosted compiler's"
+  compare --temporaries --mended -v "$WORK/std.hosted" "$WORK/std.port" || fail "a std module's artifact is not the hosted compiler's"
 else
   fail "std was not described"
 fi
@@ -101,7 +102,7 @@ echo "== 3. A program's modules, written and read by both"
 cp -R "$FIXTURE" "$WORK/whole"
 cd "$WORK/whole" || exit 1
 emit "$HOSTED" "$WORK/hosted" app/main.iyi && emit "$PORT" "$WORK/port" app/main.iyi || fail "the program was not described"
-compare -v "$WORK/hosted" "$WORK/port" || fail "the program's artifacts are not the hosted compiler's"
+compare --mended -v "$WORK/hosted" "$WORK/port" || fail "the program's artifacts are not the hosted compiler's"
 cd pack || exit 1
 emit "$HOSTED" "$WORK/pack.hosted" solo.iyi && emit "$PORT" "$WORK/pack.port" solo.iyi || fail "the package was not described"
 compare -v "$WORK/pack.hosted" "$WORK/pack.port" || fail "the package's artifact is not the hosted compiler's"
@@ -139,7 +140,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -224,7 +225,7 @@ if marks_alone "$PORT"; then echo "  and a type has the variables of the trait i
 # that lies on the one of a nearer class's def. A def whose `&` the body never names takes a block.
 kinds_alone() {
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/kinds" -o "$WORK/first" app/kinds.iyi) || return 1
-  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\nworn twice\nwalked 3\nwalked 6 in the fair\n5\n' >"$WORK/kinds.told"
+  printf 'fields,told,written\nApp::Kind::Shape\nApp::Kind::Square\nown 1\nown 2\nown 1\nown 2\nown 2\na App::Kind::Cube\na App::Kind::Square\nsides=6;deep="d";\nApp::Kind::Ring\na ring\nApp::Kind::Wire\na ring of wire\n<a size again>\na name\nab\nworn twice\nwalked 3\nwalked 6 in the fair\n5\n32\n' >"$WORK/kinds.told"
   "$WORK/first" 2>&1 | diff "$WORK/kinds.told" - || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/kinds" -o "$WORK/second" app/kinds.iyi) || return 1
   "$WORK/second" 2>&1 | diff "$WORK/kinds.told" - || return 1
@@ -233,9 +234,27 @@ kinds_alone() {
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/shelved" -o "$WORK/first" app/shelves.iyi) >"$WORK/refused" 2>&1 || return 1
   grep -q "\`add\` is written again in a class above \`Map\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused" || return 1
   (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/racked" -o "$WORK/first" app/racks.iyi) >"$WORK/refused" 2>&1 || return 1
-  grep -q "\`put\` is written again in a class above \`Slot\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused"
+  grep -q "\`put\` is written again in a class above \`Slot\`, a macro in one of its overloads asks for \`@type\`" "$WORK/refused" || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/tags.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "\`same\` takes a \`self\`, a macro in it asks for \`@type\`" "$WORK/refused" || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/labels.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "\`all\` takes a \`self\`, a macro in it asks for \`@type\`" "$WORK/refused" || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/coins.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "a value compared through a class above \`Penny\` gives it std's \`==\`" "$WORK/refused" || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/mints.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "gives it std's \`==\`" "$WORK/refused" || return 1
+  (cd "$WORK/whole" && ! "$1" build --emit-iyimod "$WORK/tagged" -o "$WORK/first" app/tolds.iyi) >"$WORK/refused" 2>&1 || return 1
+  grep -q "\`fields\` asks a macro for \`@type\` and is told in a class above \`Mid\` too" "$WORK/refused"
 }
 if kinds_alone "$PORT"; then echo "  and a def copied for a class is held as a copy"; else fail "a build from an artifact whose defs ask for \`@type\`"; fi
+# levels_alone TOOL: a symbol that stands for the member of an enum, which the module's own text never names.
+levels_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/levelled" -o "$WORK/first" app/levels.iyi) || return 1
+  "$WORK/first" 2>&1 | diff <(printf 'High\nLow\n[Low]\n') - || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/levelled" -o "$WORK/second" app/levels.iyi) || return 1
+  "$WORK/second" 2>&1 | diff <(printf 'High\nLow\n[Low]\n') -
+}
+if levels_alone "$PORT"; then echo "  and a symbol is the member it stands for"; else fail "a build from an artifact whose symbols stand for members"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
 # what std marked in its modules counts. A lib whose functions a macro writes, and a field named by a word of the language, are read back.
 guards_alone() {
@@ -322,7 +341,7 @@ late_alike() {
 writes_alike() {
   mutant || return 2
   (cd "$WORK/whole" && emit "$WORK/mutant" "$WORK/mutated" app/main.iyi) || return 1
-  compare "$WORK/hosted" "$WORK/mutated"
+  compare --mended "$WORK/hosted" "$WORK/mutated"
 }
 # reads_alone: the program from the artifacts of a build, with no source of its modules there.
 reads_alone() {
@@ -364,6 +383,11 @@ keeps_alone() {
 kinds_again() {
   mutant || return 2
   kinds_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# levels_again: the member a symbol stands for.
+levels_again() {
+  mutant || return 2
+  levels_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # guards_again: what a marked module vouches for.
 guards_again() {
@@ -519,6 +543,22 @@ prove "a copy that lies on a nearer class's def is written down" "$SOURCE/artifa
   '    if @program.farther_copy?(item)' \
   '    if false' \
   -- kinds_again
+prove "a copy's self is the class it was given to" "$SOURCE/artifact/collect.iyi" \
+  '(type = arg.restriction) ? ArgRestriction.mentions_self?(type) : false' \
+  'false' \
+  -- kinds_again
+prove "std's == is copied over a struct's own" "$SOURCE/semantic/main_visitor.iyi" \
+  'if own || hides_nearer?(match.definition, subtype)' \
+  'if hides_nearer?(match.definition, subtype)' \
+  -- kinds_again
+prove "a def told above the class it is written in is held as a copy" "$SOURCE/semantic/main_visitor.iyi" \
+  '!above.macro_def && takes_same?(above, written)' \
+  'false' \
+  -- kinds_again
+prove "a second copy hides nothing" "$SOURCE/semantic/main_visitor.iyi" \
+  '!@program.inherited_copy?(near) || @program.farther_copy?(near)' \
+  '!@program.inherited_copy?(near)' \
+  -- kinds_again
 prove "a def copied for a class goes on to super from there" "$SOURCE/artifact/collect.iyi" \
   '    if finder.found || item.calls_super? || item.calls_previous_def?' \
   '    if finder.found' \
@@ -556,6 +596,14 @@ prove "a copy hides a nearer class's def of the same parameters alone" "$SOURCE/
   '      return false if one && other && apart?(one, other)' \
   '      return false if one && other && one != other' \
   -- kinds_again
+prove "the member a symbol stands for has no type of its own" "$SOURCE/semantic/main_visitor.iyi" \
+  '    set_type(member.as(Const).value, enum_type.as(EnumType))' \
+  '    nil' \
+  -- levels_again
+prove "a symbol beside an operator is written in parentheses" "$SOURCE/syntax/ast.iyi" \
+  ' && !(sb.placing && @args[0].is_a?(SymbolLiteral))' \
+  '' \
+  -- levels_again
 prove "a bare block parameter is left out of a def's header" "$SOURCE/artifact/iyimod.iyi" \
   'a_def.macro_yields ? "&" : ""' \
   '""' \

@@ -1,0 +1,21 @@
+module app/coin
+
+pub abstract struct Coin
+  getter worth : Int32
+
+  def initialize(@worth : Int32)
+  end
+end
+
+pub struct Token < Coin
+end
+
+pub struct Penny < Coin
+  def ==(other : self) : Bool
+    (@worth - other.worth).abs < 2
+  end
+end
+
+pub def struck(worth : Int32) : Coin
+  worth > 9 ? Token.new(worth) : Penny.new(worth)
+end

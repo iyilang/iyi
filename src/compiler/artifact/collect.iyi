@@ -11,9 +11,10 @@ import compiler/artifact/written::{WrittenIndex}
 import compiler/foundation/location::{Location}
 import compiler/semantic/definition_typing::{WITNESS_PREFIX}
 import compiler/semantic/error_sites::{raise_at}
+import compiler/semantic/restrictions::{ArgRestriction}
 import compiler/semantic/share::{ShareFacts}
 import compiler/semantic/top_level::{AliasType, AnnotationType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, LibFun, LibType, MacroTypeLinks, MetaTypeVar, ModuleType, NonGenericModuleType, SemanticProgram, TraitType, Type, UnionType, TopLevelVisitor}
-import compiler/syntax/ast::{Annotation, ASTNode, Def, Macro, MacroLiteral, NilLiteral, Path, Primitive, Visibility}
+import compiler/syntax/ast::{Annotation, Arg, ASTNode, Def, Macro, MacroLiteral, NilLiteral, Path, Primitive, Visibility}
 import compiler/syntax/lexer::{Lexer}
 import compiler/syntax/visitor::{Visitor}
 import compiler/types/rendering::{TypeRenderer}
@@ -465,16 +466,37 @@ pub class ModuleCollector
 
   # Refuses *item*, a copy the compiler gave *owner* of a def it inherits, where it goes on to `super` or `previous_def`: a copy
   # read back is a def of the type's own, and would go on from there, to the def it is of. Nor can it hold a copy that is found before
-  # what a nearer class wrote for some of the same arguments: from source the call had found the nearer one.
+  # what the class or a nearer one wrote for some of the same arguments: from source the call had found that one. Nor one whose `self`
+  # is the class the call was on; std's prelude has such a one in `Struct#==`, which says the same of every class. Nor one a farther
+  # class tells too: a call through that one is given no copy.
   private def check_copy(owner : String, item : Def) : Nil
     if @program.farther_copy?(item)
+      if item.name == "==" && @program.prelude_def?(item)
+        raise_at item, "a value compared through a class above `#{IyiMod.drop_prefix(owner, "::")}` gives it std's `==`, and an artifact would run that for the `==` written in it or above it. Write that class for the parameter's `self` (`def ==(other : Coin)` for a `Penny` below an abstract `Coin`), or build without `--emit-iyimod`"
+      end
       raise_at item, "`#{item.name}` is written again in a class above `#{IyiMod.drop_prefix(owner, "::")}`, a macro in one of its overloads asks for `@type`, and a call through a class above it gives it the farther one: an artifact cannot hold that. Write `#{item.name}` in that class too, or build without `--emit-iyimod`"
+    end
+    if item.macro_def && (written = @program.written_owner(item)) && @program.unit_around(written) && takes_self?(item)
+      name = IyiMod.drop_prefix(owner, "::")
+      raise_at item, "`#{item.name}` takes a `self`, a macro in it asks for `@type`, and a call through a class above gives `#{name}` one of its own: there `self` is that class, and an artifact would read it as `#{name}`. Write that class's name for `self`, or build without `--emit-iyimod`"
+    end
+    if @program.copy_told_above?(item) && (written = @program.written_owner(item))
+      name = IyiMod.drop_prefix(owner, "::")
+      raise_at item, "`#{item.name}` asks a macro for `@type` and is told in a class above `#{written.name}` too: a call through that class runs it as `#{written.name}`'s, and an artifact would run it as `#{name}`'s. Write `#{item.name}` in `#{name}` too, or build without `--emit-iyimod`"
     end
     finder = HandOnFinder.new
     item.body.accept(finder)
     if finder.found || item.calls_super? || item.calls_previous_def?
       raise_at item, "`#{item.name}` calls the def above it and asks a macro for `@type`, and a call through a class above it reaches it for `#{IyiMod.drop_prefix(owner, "::")}`: an artifact cannot hold that. Write `#{item.name}` in that class too, or build without `--emit-iyimod`"
     end
+  end
+
+  private def takes_self?(item : Def) : Bool
+    item.args.any? { |arg| says_self?(arg) } || ((rest = item.double_splat) ? says_self?(rest) : false)
+  end
+
+  private def says_self?(arg : Arg) : Bool
+    (type = arg.restriction) ? ArgRestriction.mentions_self?(type) : false
   end
 
   private def primitive_written?(item : Def) : Bool

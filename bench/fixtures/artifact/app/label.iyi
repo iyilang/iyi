@@ -1,0 +1,18 @@
+module app/label
+
+pub abstract struct Label
+  def all(**others : self) : String
+    "all " + {{ @type.name.stringify }}
+  end
+end
+
+pub struct Paper < Label
+end
+
+pub struct Metal < Label
+end
+
+pub def stick(metal : Bool) : Nil
+  other = metal ? Metal.new : Paper.new
+  [Paper.new, Metal.new].each { |label| puts label.all(one: other) }
+end

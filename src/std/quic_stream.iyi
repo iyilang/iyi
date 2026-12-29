@@ -321,22 +321,44 @@ pub class Credit
   end
 end
 
-# A sparse receive chunk owns its bytes and advances without copying on read.
+# A run of received bytes that owns them and advances without copying on read.
 class RecvChunk
   getter offset : UInt64
   getter last : UInt64
-  property next : RecvChunk?
   @data : Array(UInt8)
   @at : Int32
 
   def initialize(@offset : UInt64, @data : Array(UInt8))
     @last = @offset + @data.size.to_u64
     @at = 0
-    @next = nil
   end
 
   def remaining : Int32
     @data.size - @at
+  end
+
+  # Appends *count* bytes of *source* starting at *start*, which follow `last`.
+  def append(source : Array(UInt8), start : Int32, count : Int32) : Nil
+    i = 0
+    while i < count
+      @data << source[start + i]
+      i = i + 1
+    end
+    @last = @last + count.to_u64
+  end
+
+  # Appends what *following*, which starts at `last`, still holds.
+  def absorb(following : RecvChunk) : Nil
+    following.copy_into(@data)
+    @last = following.last
+  end
+
+  def copy_into(target : Array(UInt8)) : Nil
+    i = @at
+    while i < @data.size
+      target << @data[i]
+      i = i + 1
+    end
   end
 
   def take(count : Int32, result : Array(UInt8)) : Nil
@@ -352,7 +374,15 @@ end
 
 # Sparse stream receive buffer storing only received ranges, not the
 # intervening gaps.
+#
+# The ranges are kept sorted and found by binary search, and a chunk under
+# `MERGE` bytes is joined with its neighbour, so small fragments do not cost a
+# chunk each. A peer that leaves more gaps than `max_chunks` allows is
+# refused: with packets of full size it cannot leave that many inside the
+# window.
 pub class RecvBuffer
+  MERGE = 4096
+
   # Greatest validated exclusive end offset (`offset + length`), including
   # empty frames and reset final sizes.
   getter highest : UInt64
@@ -362,8 +392,7 @@ pub class RecvBuffer
   # Known final stream size once a FIN or reset arrives, or `nil` if still
   # unknown.
   getter final_size : UInt64?
-  @head : RecvChunk?
-  @tail : RecvChunk?
+  @chunks : Array(RecvChunk)
   @credit : Credit
   @reset : Bool
   # Returns `true` once `abandon` has been called.
@@ -372,14 +401,19 @@ pub class RecvBuffer
   # Creates a sparse receive buffer with flow-control window *window*
   # (262144 bytes by default). Panics if *window* exceeds `VarInt::MAX`.
   def initialize(window : UInt64 = 262144_u64)
-    @head = nil
-    @tail = nil
+    @chunks = [] of RecvChunk
     @credit = Credit.new(window)
     @highest = 0_u64
     @consumed = 0_u64
     @final_size = nil
     @reset = false
     @abandoned = false
+  end
+
+  # The most chunks the buffer holds: 1024, and one for every 2048 bytes of
+  # the window.
+  def max_chunks : UInt64
+    1024_u64 + @credit.window // 2048_u64
   end
 
   # Current absolute receive flow-control limit.
@@ -405,16 +439,43 @@ pub class RecvBuffer
     nil
   end
 
-  private def add_chunk(previous : RecvChunk?, following : RecvChunk?, position : UInt64, last : UInt64, source_offset : UInt64, data : Array(UInt8)) : RecvChunk
-    chunk = RecvChunk.new(position, data[(position - source_offset).to_i32, (last - position).to_i32])
-    chunk.next = following
-    if previous
-      previous.next = chunk
-    else
-      @head = chunk
+  # The index of the first chunk that ends after *position*.
+  private def following(position : UInt64) : Int32
+    low = 0
+    high = @chunks.size
+    while low < high
+      middle = low + (high - low) // 2
+      if @chunks[middle].last <= position
+        low = middle + 1
+      else
+        high = middle
+      end
     end
-    @tail = chunk unless following
-    chunk
+    low
+  end
+
+  # Stores the bytes of *data*, which starts at *source_offset*, that fall in
+  # `[position, last)`, before the chunk at *index*, and answers the index of
+  # the chunk after them.
+  private def store(index : Int32, position : UInt64, last : UInt64, source_offset : UInt64, data : Array(UInt8)) : Int32
+    start = (position - source_offset).to_i32
+    count = (last - position).to_i32
+    chunk = index > 0 ? @chunks[index - 1] : nil
+    if chunk && chunk.last == position && chunk.remaining < MERGE
+      chunk.append(data, start, count)
+    else
+      chunk = RecvChunk.new(position, data[start, count])
+      @chunks.insert(index, chunk)
+      index = index + 1
+    end
+    if index < @chunks.size
+      after = @chunks[index]
+      if after.offset == chunk.last && after.remaining < MERGE && chunk.remaining < MERGE
+        chunk.absorb(after)
+        @chunks.delete_at(index)
+      end
+    end
+    index
   end
 
   # Validates and inserts *data* at *offset* (recording `final_size` when
@@ -422,7 +483,8 @@ pub class RecvBuffer
   #
   # Updates `highest`, advances `consumed` to `highest` if abandoned, and
   # skips buffering after `reset`. Returns `nil` on success, or `QuicError`
-  # on protocol or flow-control violation.
+  # on protocol or flow-control violation, or when the data is split into more
+  # than `max_chunks` pieces.
   def insert(offset : UInt64, data : Array(UInt8), fin : Bool) : QuicError?
     error = check_insert(offset, data.size.to_u64, fin)
     return error if error
@@ -436,28 +498,24 @@ pub class RecvBuffer
     return nil if @reset
     position = offset > @consumed ? offset : @consumed
     return nil if position >= last
-    tail = @tail
-    if !tail || position >= tail.last
-      add_chunk(tail, nil, position, last, offset, data)
-      return nil
-    end
-    previous : RecvChunk? = nil
-    current = @head
-    while current && position < last
-      if current.last <= position
-        previous = current
-        current = current.next
-      elsif current.offset > position
-        gap_end = current.offset < last ? current.offset : last
-        previous = add_chunk(previous, current, position, gap_end, offset, data)
-        position = gap_end
+    index = following(position)
+    while position < last
+      if index >= @chunks.size
+        store(index, position, last, offset, data)
+        break
+      end
+      chunk = @chunks[index]
+      if chunk.offset > position
+        gap_end = chunk.offset < last ? chunk.offset : last
+        index = store(index, position, gap_end, offset, data)
+        # The stored chunk may have taken the one after it along.
+        position = @chunks[index - 1].last
       else
-        position = current.last
-        previous = current
-        current = current.next
+        position = chunk.last
+        index = index + 1
       end
     end
-    add_chunk(previous, current, position, last, offset, data) if position < last
+    return QuicError.new("received data is split into too many pieces", QuicError::INTERNAL_ERROR) if @chunks.size.to_u64 > max_chunks
     nil
   end
 
@@ -488,8 +546,7 @@ pub class RecvBuffer
     @final_size = final_size
     @highest = final_size
     @consumed = final_size
-    @head = nil
-    @tail = nil
+    @chunks.clear
     @reset = true
     nil
   end
@@ -500,28 +557,25 @@ pub class RecvBuffer
   # at `consumed`.
   def read(max : Int32) : Array(UInt8)
     return [] of UInt8 if max <= 0
-    remaining = max
+    total = 0
     position = @consumed
-    current = @head
-    while current && current.offset == position && remaining > 0
-      count = current.remaining < remaining ? current.remaining : remaining
-      remaining = remaining - count
+    index = 0
+    while index < @chunks.size && total < max
+      chunk = @chunks[index]
+      break unless chunk.offset == position
+      count = chunk.remaining < max - total ? chunk.remaining : max - total
+      total = total + count
       position = position + count.to_u64
-      current = current.next
+      index = index + 1
     end
-    total = max - remaining
     result = Array(UInt8).new(total)
     while result.size < total
-      chunk = @head
-      break unless chunk
+      chunk = @chunks[0]
       left = total - result.size
       count = chunk.remaining < left ? chunk.remaining : left
       chunk.take(count, result)
       @consumed = @consumed + count.to_u64
-      if chunk.remaining == 0
-        @head = chunk.next
-        @tail = nil unless @head
-      end
+      @chunks.shift if chunk.remaining == 0
     end
     result
   end
@@ -529,8 +583,7 @@ pub class RecvBuffer
   # Returns `true` when at least one byte is buffered contiguously at
   # `consumed`.
   def readable? : Bool
-    chunk = @head
-    !!(chunk && chunk.offset == @consumed)
+    !@chunks.empty? && @chunks[0].offset == @consumed
   end
 
   # Marks the buffer abandoned, advances `consumed` to `highest`, and
@@ -538,18 +591,13 @@ pub class RecvBuffer
   def abandon : Nil
     @abandoned = true
     @consumed = @highest
-    @head = nil
-    @tail = nil
+    @chunks.clear
   end
 
   {% if flag?(:iyi_quic_open_count) %}
     def retained_bytes : Int32
       size = 0
-      chunk = @head
-      while chunk
-        size = size + chunk.remaining
-        chunk = chunk.next
-      end
+      @chunks.each { |chunk| size = size + chunk.remaining }
       size
     end
   {% end %}

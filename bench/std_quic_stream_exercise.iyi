@@ -59,6 +59,69 @@ check(reset.reset(7_u64).nil? && reset.highest == 7_u64 && reset.consumed == 7_u
 error_code(reset.reset(6_u64), QuicError::FINAL_SIZE_ERROR, "conflicting resets")
 check(reset.insert(0_u64, [1_u8], false).nil? && reset.read(2).empty?, "late data after reset")
 
+puts "== fragmented receive is bounded"
+# Gaps everywhere are refused one chunk past the bound, however many follow, so
+# no insert ever searches or moves more than that many ranges.
+gaps = RecvBuffer.new(65536_u64)
+refused_at = 0_u64
+i = 0
+while i < 20000 && refused_at == 0_u64
+  refused_at = (i + 1).to_u64 if gaps.insert((i * 2 + 1).to_u64, [1_u8], false)
+  i = i + 1
+end
+check(refused_at == gaps.max_chunks + 1_u64, "fragmented data was not bounded: refused at #{refused_at}")
+
+# Contiguous fragments are joined, in either order, so a peer that sends tiny
+# frames is not refused for it.
+backwards = RecvBuffer.new(65536_u64)
+i = 65535
+while i > 0
+  check(backwards.insert(i.to_u64, [(i % 251).to_u8], false).nil?, "contiguous one-byte fragments were refused at #{i}")
+  i = i - 1
+end
+check(backwards.insert(0_u64, [0_u8], false).nil? && backwards.read(65536) == Array(UInt8).new(65536) { |k| (k % 251).to_u8 }, "backwards fragments reassemble")
+
+forwards = RecvBuffer.new(65536_u64)
+check(forwards.insert(65535_u64, [(65535 % 251).to_u8], false).nil?, "forward setup")
+i = 1
+while i < 65535
+  check(forwards.insert(i.to_u64, [(i % 251).to_u8], false).nil?, "contiguous one-byte fragments were refused at #{i}")
+  i = i + 1
+end
+check(!forwards.readable? && forwards.insert(0_u64, [0_u8], false).nil?, "forward gap fills")
+check(forwards.read(65536) == Array(UInt8).new(65536) { |k| (k % 251).to_u8 }, "forward fragments reassemble")
+
+# Overlapping fragments of 1 to 7 bytes, shuffled within a window, with reads
+# between them, give the bytes back in order.
+mixed = RecvBuffer.new(65536_u64)
+starts = [] of Int32
+at = 0
+seed = 12345_u64
+while at < 65536
+  seed = (seed &* 6364136223846793005_u64) &+ 1442695040888963407_u64
+  starts << at
+  at = at + 1 + ((seed >> 33) % 5_u64).to_i32
+end
+i = starts.size - 1
+while i > 0
+  seed = (seed &* 6364136223846793005_u64) &+ 1442695040888963407_u64
+  j = i - ((seed >> 33) % (i % 512 + 1).to_u64).to_i32
+  swapped = starts[i]
+  starts[i] = starts[j]
+  starts[j] = swapped
+  i = i - 1
+end
+taken = [] of UInt8
+starts.each_with_index do |from, index|
+  seed = (seed &* 6364136223846793005_u64) &+ 1442695040888963407_u64
+  length = 5 + ((seed >> 33) % 3_u64).to_i32
+  length = 65536 - from if from + length > 65536
+  check(mixed.insert(from.to_u64, Array(UInt8).new(length) { |k| ((from + k) % 251).to_u8 }, false).nil?, "mixed fragment at #{from}")
+  mixed.read(999).each { |byte| taken << byte } if index % 97 == 0
+end
+mixed.read(65536).each { |byte| taken << byte }
+check(taken == Array(UInt8).new(65536) { |k| (k % 251).to_u8 }, "mixed fragments reassemble: #{taken.size} bytes")
+
 credit = Credit.new(10_u64)
 check(credit.update(5_u64).nil?, "credit threshold is strict")
 check(credit.update(6_u64) == 16_u64, "credit increases below half")

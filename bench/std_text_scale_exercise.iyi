@@ -20,8 +20,10 @@ def check(ok : Bool, what : String) : Nil
   raise "text scale: #{what}" unless ok
 end
 
-# A sequence of so many kilobytes, the letters of a genome and a separator.
-size = Program.args.size > 0 ? Program.args[0].to_i : 8192
+# A sequence of so many kilobytes, the letters of a genome and a separator. An argument that is no number asks for nothing:
+# bench/stale_equivalence.sh gives every exercise a directory.
+asked = (first = Program.args[0]?) ? first.to_i? : nil
+size = asked || 8192
 unit = "acgtACGT-"
 count = (size * 1024 + unit.bytesize - 1) // unit.bytesize
 pieces = [] of String
@@ -123,7 +125,7 @@ def bytes_equal?(one : String, other : String) : Bool
   true
 end
 
-if Program.args.size == 0
+if asked.nil?
   mega = "acgt" * 262144
   twin = "acgt" * 262144
   whole_ns = 9223372036854775807_i64
@@ -140,7 +142,7 @@ if Program.args.size == 0
     bytes_ns = t2 - t1 if t2 - t1 < bytes_ns
   end
   {% if flag?(:release) %}
-  check(whole_ns * 3 < bytes_ns, "40 == of equal megabytes took #{whole_ns // 1000} us, and a byte a step #{bytes_ns // 1000}")
+    check(whole_ns * 3 < bytes_ns, "40 == of equal megabytes took #{whole_ns // 1000} us, and a byte a step #{bytes_ns // 1000}")
   {% end %}
 end
 

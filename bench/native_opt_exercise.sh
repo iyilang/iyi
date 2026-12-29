@@ -3588,6 +3588,21 @@ prove_mutation 'SK5: a number an address is made of by one more step is made beh
   '(steps > 0 && !has_side_effects?(user)' '(steps > 9 && !has_side_effects?(user)' \
   -- mutation_check SK5 sink held_steps_keep || fail 'SK5 was not caught'
 mutation_result SK5
+prove_mutation 'SK6: the address of an element ahead of the one named is made twice' src/compiler/ir/opt/sink.iyi \
+  '      next unless inst.op == Op::Gep && !leaves_base?(inst) && inst.args.count { |arg| int_value(arg).nil? } == 1 # apart-held' \
+  '      next unless inst.op == Op::Gep && inst.args.count { |arg| int_value(arg).nil? } == 1 # apart-held' \
+  -- mutation_check SK6 sink fields || fail 'SK6 was not caught'
+mutation_result SK6
+prove_mutation 'SK7: an address a phi reads is made ahead of the phi' src/compiler/ir/opt/sink.iyi \
+  '          accesses = -1073741824 # apart-phi' \
+  '          others = others + 1 # apart-phi' \
+  -- mutation_check SK7 sink fields || fail 'SK7 was not caught'
+mutation_result SK7
+prove_mutation 'SK8: an access is given an address of its own' src/compiler/ir/opt/sink.iyi \
+  '        if arg.is_a?(Inst) && arg.as(Inst).op == Op::Gep && !accessed_through?(user, k) && apart.has_key?(arg)' \
+  '        if arg.is_a?(Inst) && arg.as(Inst).op == Op::Gep && apart.has_key?(arg)' \
+  -- mutation_check SK8 sink fields || fail 'SK8 was not caught'
+mutation_result SK8
 prove_mutation 'TH15: a block inside a run is asked for the way into the run' src/compiler/ir/opt/thread.iyi \
   'inst.targets.index(n == 0 ? pred : run[n - 1])' \
   'inst.targets.index(pred)' \

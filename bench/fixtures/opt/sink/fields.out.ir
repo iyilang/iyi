@@ -1,0 +1,41 @@
+; iyi-ir 1
+source_filename = "sink-fields"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+%T = type { i64, ptr }
+define external void @handed(ptr %a, ptr %v, i1 %told) {
+entry:
+  %field = getelementptr inbounds %T, ptr %a, i32 0, i32 1
+  store ptr %v, ptr %field, align 8
+  br i1 %told, label %tell, label %done
+tell:
+  %0 = getelementptr inbounds %T, ptr %a, i32 0, i32 1
+  call void (ptr) @told(ptr %0)
+  br label %done
+done:
+  ret void
+}
+
+define external void @element(ptr %a) {
+entry:
+  %at = getelementptr inbounds i64, ptr %a, i64 -1
+  store i64 0, ptr %at, align 8
+  call void (ptr) @told(ptr %at)
+  ret void
+}
+
+define external ptr @chosen(ptr %a, ptr %b, i1 %take) {
+entry:
+  %field = getelementptr inbounds %T, ptr %a, i32 0, i32 1
+  %had = load ptr, ptr %field, align 8
+  br i1 %take, label %other, label %done
+other:
+  call void (ptr) @told(ptr %had)
+  br label %done
+done:
+  %r = phi ptr [ %field, label %entry ], [ %b, label %other ]
+  ret ptr %r
+}
+
+declare external void @told(ptr)
+

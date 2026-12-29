@@ -5547,6 +5547,8 @@ pub class SemanticProgram < NonGenericModuleType
   property nesting : Int32 = 0
   getter traces : Array(Trace) = [] of Trace
   property strays : Int32 = 0
+  # The instances typed again for that (MainVisitor::STRAY_BUDGET).
+  property stray_instances : Int32 = 0
 
   def tick_type_clock : Int32
     @type_clock += 1

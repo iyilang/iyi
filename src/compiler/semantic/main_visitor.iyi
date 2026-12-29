@@ -1681,6 +1681,10 @@ end
 pub class MainVisitor < TypeNodeHost
   # The passes a statement list settles its declared locals in before more of them (declared_settle_limit).
   SETTLE_PASSES = 32
+  # The instances a compile types again for what thrown-away passes gave the classes (take_back_traces). Defs that each
+  # widen a local and call the next are typed twice as often for each one, so past this many such a pass keeps what it
+  # gave, as if the next had it from the start.
+  STRAY_BUDGET = 20_000
   # The passes over a loop's body or a block in which the type a variable enters with is what came before and what the last pass
   # left, so it can lose a type only an earlier pass left. The passes after them add only, so the loop settles.
   SHRINKING_PASSES = 8
@@ -8824,6 +8828,12 @@ pub class MainVisitor < TypeNodeHost
   # or a block inside the list stays: the next pass types those bodies with what they learned, not with what they were
   # typed with first, as hosted typed them too.
   private def take_back_traces(from : Int32, pass : DeclaredSettle) : Nil
+    entries = @speculation.entries
+    stale = 0
+    (pass.entry_mark...entries.size).each do |i|
+      stale += 1 if entries[i].traces > from
+    end
+    return nil if @program.stray_instances + stale > STRAY_BUDGET
     traces = @program.traces
     stays = [] of Trace
     taken = false
@@ -8845,7 +8855,7 @@ pub class MainVisitor < TypeNodeHost
     end
     return nil unless taken
     @program.strays = @program.strays + 1
-    entries = @speculation.entries
+    @program.stray_instances = @program.stray_instances + stale
     (pass.entry_mark...entries.size).each do |i|
       entry = entries[i]
       if entry.traces > from

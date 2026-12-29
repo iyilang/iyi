@@ -821,6 +821,18 @@ pointer_of_union_port() {
 # A body that closes over a variable it assigns again is typed again by itself, and the program is typed from source once.
 # What a thrown-away pass gave the classes the next one does not find.
 DISCARDED_DIR="$REPO/bench/fixtures/compile_discarded_pass"
+# chain.iyi without MainVisitor::STRAY_BUDGET types its last def 2^17 times, for minutes and gigabytes.
+discarded_chain_port() {
+  rm -f "$WORK/iyi_discarded_chain$EXE"
+  (cd "$DISCARDED_DIR" && "$PY" -c 'import subprocess, sys
+sys.exit(subprocess.run(sys.argv[1:], stdin=subprocess.DEVNULL, timeout=60).returncode)' \
+    "$COMPILE" chain.iyi -o "$WORK_NATIVE/iyi_discarded_chain$EXE" --target "$PORT_TARGET" --prelude) > "$WORK/iyi_discarded_chain.log" 2>&1 \
+    || { set_why "chain.iyi is not compiled within 60 s: $(tail -n 2 "$WORK/iyi_discarded_chain.log")"; return 1; }
+  "$WORK/iyi_discarded_chain$EXE" > "$WORK/out_iyi_discarded_chain.txt" 2> /dev/null \
+    && cmp -s "$WORK/out_iyi_discarded_chain.txt" "$WORK/out_cr_discarded_chain.txt" && return 0
+  set_why "chain.iyi printed $(cat "$WORK/out_iyi_discarded_chain.txt")"
+  return 1
+}
 discarded_pass_port() {
   prelude_port discarded_main "$DISCARDED_DIR" main.iyi && prelude_port discarded_closed "$DISCARDED_DIR" closed.iyi \
     && prelude_port discarded_twice "$DISCARDED_DIR" twice.iyi
@@ -2628,7 +2640,8 @@ else
   status=1
 fi
 if prelude_shipped discarded_main "$DISCARDED_DIR" main.iyi && prelude_shipped discarded_closed "$DISCARDED_DIR" closed.iyi \
-   && prelude_shipped discarded_twice "$DISCARDED_DIR" twice.iyi && discarded_pass_port; then
+   && prelude_shipped discarded_twice "$DISCARDED_DIR" twice.iyi && discarded_pass_port \
+   && prelude_shipped discarded_chain "$DISCARDED_DIR" chain.iyi && discarded_chain_port; then
   echo "  compile_discarded_pass: identical stdout ($(tr -d '\r' < "$WORK/out_cr_discarded_main.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_discarded_pass diverged: $(cat "$WORK/why" 2>/dev/null)"
@@ -7053,6 +7066,11 @@ mutate_compiler_source "a closed-over local that widened again leaves what stand
   'behind = ClosuredHints.active.traces_before_widening(pass.closured_mark)' \
   'behind = -1' \
   -- check_port_fn discarded_pass_port
+mutate_compiler_source "defs that widen a local and call the next are typed again without end" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'return nil if @program.stray_instances + stale > STRAY_BUDGET' \
+  'return nil if false' \
+  -- check_port_fn discarded_chain_port
 mutate_compiler_source "a captured block typed before the hints is taken as it was" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return false unless made.epoch == ClosuredHints.active.epoch' \

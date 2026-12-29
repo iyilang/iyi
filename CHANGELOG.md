@@ -10,7 +10,8 @@
   type or held by a closure, the same statements typed more than once left the
   class below a copy of that method, or an instance of a generic below it, which
   the next typing found: the call ran the other method, or `typeof` named a type
-  0.22.0 does not.
+  0.22.0 does not. A compile types at most 20,000 instances again for this;
+  past that a call may run the other method as before.
 - **A class method that asks a macro about its class answers for the class,
   whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,

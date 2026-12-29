@@ -1,0 +1,34 @@
+# Defs that each widen a local and call the next: each would be typed twice as often as the one before, so what is typed
+# again for a thrown-away pass is bounded (MainVisitor::STRAY_BUDGET).
+{% for j in 0..16 %}
+  {% i = 16 - j %}
+  class Ba{{i}}
+    def ov(q : Int32) : String
+      {% verbatim do %}{{ @type.name.stringify }}{% end %}
+    end
+
+    def ov(q : String | Nil) : String
+      "b"
+    end
+  end
+
+  class He{{i}} < Ba{{i}}
+    def ov(q : String | Nil) : String
+      "h"
+    end
+  end
+
+  def d{{i}}(k : Int32) : Nil
+    r = k > 0 ? He{{i}}.new : Ba{{i}}.new
+    x : Int32 | String | Nil = 1
+    y = x
+    x = "s" if k > 5
+    r.ov(y)
+    {% if i > 0 %}
+      d{{i - 1}}(k)
+    {% end %}
+    puts {{i}}
+  end
+{% end %}
+
+d16(1)

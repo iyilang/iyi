@@ -10,7 +10,9 @@
   `JSON::Field(ignore: true)` and dropped a `key:`, and it listed methods,
   constants and subclasses by name instead of as written. A build now compiles
   the source of a module of the program where it is there, and an artifact alone
-  carries the annotations.
+  carries the annotations. An artifact alone also lost the instance variables a
+  module gives the classes that include it, and a default a class wrote for a
+  variable it inherits.
 
 ### Changed
 

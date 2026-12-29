@@ -3,8 +3,8 @@ module app/noted
 import std/json::{JSON, serializable}
 
 # What a macro of another module reads of these: annotations on variables, on a variable's `getter` and on an enum, which
-# the declarations of the hosted compiler leave out, and the order the methods are written in. `Tag` sorts behind the types
-# that wear it.
+# the declarations of the hosted compiler leave out, the order the methods are written in, and the variable a module with
+# nothing else in it gives its includer. `Tag` sorts behind the types that wear it.
 pub annotation Tag
 end
 
@@ -13,7 +13,21 @@ pub enum Level
   Low
 end
 
+# The default is read where it is written: `Item` has a `LIMIT` of its own.
+module Mixed
+  LIMIT = 9
+  @mixed : Int32 = LIMIT
+
+  def mixed : Int32
+    @mixed
+  end
+end
+
 pub class Item
+  LIMIT = 100
+
+  include Mixed
+
   @[Tag("first")]
   getter a : Int32 = 1
 
@@ -24,6 +38,12 @@ pub class Item
   def aa : Int32
     2
   end
+end
+
+# A default for a variable the class does not declare itself, the module's and its superclass's.
+pub class Special < Item
+  @mixed = 7
+  @a = 2
 end
 
 pub class Account

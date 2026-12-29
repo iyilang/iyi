@@ -315,7 +315,10 @@ pub class ModuleCollector
         declarations << carried_trait(declared.as(TraitType), name, container)
       elsif declared.is_a?(NonGenericModuleType) || declared.is_a?(GenericModuleType)
         inner = declared.as(ModuleType)
+        # A module's variables are its includers', which get them from its declaration as from its text, with each
+        # default read where the module wrote it. The hosted compiler's declarations list them on the includers.
         declarations << TypeDecl.new(name: name, kind: declared.type_desc, type_parameters: type_parameters(declared), class_vars: class_vars_of(inner),
+          fields: @held ? fields_of(declared) : [] of {String, String, String},
           annotations: read_annotations(declared), methods: carried_methods(container, inner), visibility: hidden,
           types: carried_types(inner, nil, container), macros: macros_on(inner), extends_self: extends_self?(inner),
           includes: included_modules(declared), doc: declared.doc || "", usings: type_usings(declared))
@@ -714,7 +717,20 @@ pub class ModuleCollector
     if guessed = @program.module_guesses[type.object_id]?
       guessed.each { |name, resolved| fields << {name, type_name(resolved, type), ""} unless variables.has_key?(name) }
     end
+    add_inherited_defaults(type.as(ModuleType), defaults, fields) if @held && defaults
     fields
+  end
+
+  # A default written for a variable another declares (`@a = 7` below the class or the module that declares `@a`): the
+  # type has no variable of its own to carry it, and the hosted compiler's machine code did.
+  private def add_inherited_defaults(type : ModuleType, defaults : Hash(String, String), fields : Array({String, String, String})) : Nil
+    defaults.each do |name, value|
+      next if fields.any? { |field| field[0] == name }
+      variable = type.lookup_instance_var?(name)
+      if variable && (resolved = variable.type?)
+        fields << {name, type_name(resolved, type), value}
+      end
+    end
   end
 
   # What a macro reads of an instance variable's annotations, which the declarations do not name.
@@ -736,7 +752,8 @@ pub class ModuleCollector
   private def fields_written_here(type : Type) : Array({String, String, String})
     return [] of {String, String, String} if type.is_a?(EnumType) || !type.is_a?(ModuleType)
     variables = type.as(ModuleType).instance_vars
-    fields_of(type).select { |field| written_here?(variables[field[0]].location) }
+    # An inherited variable's default is its own type's to write, in its declaration.
+    fields_of(type).select { |field| (own = variables[field[0]]?) ? written_here?(own.location) : false }
   end
 
   private def class_vars_of(type : ModuleType) : Array(ClassVarDecl)

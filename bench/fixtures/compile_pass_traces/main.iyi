@@ -36,8 +36,9 @@ def declared(kind : Int32) : Nil
   animal = pick(kind)
   x : Int32 | String | Nil = 1
   y = x
+  either = kind > 5 ? "s" : 1
   x = "s" if kind > 5
-  puts animal.say(y), told(animal, y), [kind].map { |_| animal.say(y) }.first
+  puts animal.say(y), told(animal, either), [kind].map { |_| animal.say(y) }.first
 end
 
 # And behind it: the call was typed with an Int32, and is again with the union.
@@ -124,6 +125,17 @@ def yielded(kind : Int32) : Nil
   end
 end
 
+# The call in the inner block is typed with each yield's `x`.
+def nested(kind : Int32) : Nil
+  animal = pick(kind)
+  x : Int32 | String | Nil = 1
+  two do |z|
+    [animal].each { |one| puts one.say(x) }
+    x = z > 1 ? "s" : 2
+    nil
+  end
+end
+
 3.times do |kind|
   declared(kind)
   declared_behind(kind)
@@ -133,4 +145,5 @@ end
   held(kind)
   with_constant(kind)
   yielded(kind)
+  nested(kind)
 end

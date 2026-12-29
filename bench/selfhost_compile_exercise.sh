@@ -8036,8 +8036,8 @@ mutate_compiler_source "the pass after one widens what a later write did too" \
   -- check_port_fn pass_traces_port
 mutate_compiler_source "a call that is given other types finds no copy laid since" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '      next unless again || (entry.before' \
-  '      next unless (entry.before' \
+  '      next unless again || entry.copy.seen_by?' \
+  '      next unless entry.copy.seen_by?' \
   -- check_port_fn pass_traces_port
 mutate_compiler_source "a closure holds every value of its variable before one is assigned behind it" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

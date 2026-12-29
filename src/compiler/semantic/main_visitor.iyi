@@ -1253,33 +1253,31 @@ pub class LaidCopy
   getter tells : Bool
   # An earlier pass laid it, and hosted too.
   getter kept : Bool
-  # The call it was laid again for, before that was typed (MainVisitor#lay_ahead).
-  property before : UInt64? = nil
+  # The calls it was laid again for before they were typed (MainVisitor#lay_ahead).
+  getter seen : Array(UInt64)
 
   # The relay of it in a pass over what holds the *own* calls and names, nil where none of them led to it.
   def relay?(own : Set(UInt64), stays : Bool) : CopyRelay?
-    if (call = @before) && own.includes?(call)
-      return CopyRelay.new(call, self, stays, true)
-    end
-    if call = @ahead.find { |id| own.includes?(id) }
-      return CopyRelay.new(call, self, stays, true)
-    end
-    (site = @sites.find { |id| own.includes?(id) }) ? CopyRelay.new(site, self, stays, false) : nil
+    (site = @sites.find { |id| own.includes?(id) }) ? CopyRelay.new(site, self, stays) : nil
   end
 
-  def initialize(@owner : ModuleType, @definition : Def, @previous : Def?, @replaced : Def?, @place : Int32, @trace : Int32, @sites : Array(UInt64), @ahead : Array(UInt64), @tells : Bool, @kept : Bool)
+  # Whether the call with this id found it.
+  def seen_by?(call : UInt64) : Bool
+    @seen.includes?(call) || @ahead.includes?(call)
+  end
+
+  def initialize(@owner : ModuleType, @definition : Def, @previous : Def?, @replaced : Def?, @place : Int32, @trace : Int32, @sites : Array(UInt64), @ahead : Array(UInt64), @seen : Array(UInt64), @tells : Bool, @kept : Bool)
   end
 end
 
-# A copy a pass thrown away laid, for the next: *site* is the call or name it is laid again for, before that is typed or, with what the
-# call lays itself, after it. One that *stays* is there whatever becomes of that pass (LaidCopy#kept).
+# A copy a pass thrown away laid, for the next: *site* is the innermost call or name of what is typed again that led to it. One that
+# *stays* is there whatever becomes of that pass (LaidCopy#kept).
 struct CopyRelay
   getter site : UInt64
   getter copy : LaidCopy
   getter stays : Bool
-  getter before : Bool
 
-  def initialize(@site : UInt64, @copy : LaidCopy, @stays : Bool, @before : Bool)
+  def initialize(@site : UInt64, @copy : LaidCopy, @stays : Bool)
   end
 end
 
@@ -9073,24 +9071,22 @@ pub class MainVisitor < TypeNodeHost
   end
 
   # Lays all that are left for a call that is given other types than it was then: hosted looks that one up again, with the copies
-  # there are by the write that widened them.
+  # there are by the write that widened them. From then on it finds them.
   private def lay_ahead(call : Call) : Nil
     again = (asked = @speculation.asked[call.object_id]?) ? asked != asked_with(call) : false
     @speculation.relays.each do |entry|
-      next unless again || (entry.before && entry.site == call.object_id)
-      relay(entry, call, call.object_id)
+      next unless again || entry.copy.seen_by?(call.object_id)
+      entry.copy.seen << call.object_id unless entry.copy.seen_by?(call.object_id)
+      relay(entry, call)
     end
     nil
   end
 
-  private def relay(entry : CopyRelay, node : ASTNode, before : UInt64? = nil) : Nil
+  private def relay(entry : CopyRelay, node : ASTNode) : Nil
     copy = entry.copy
     return nil if copy.owner.gave_copy?(copy.definition)
     copy.definition.previous = copy.previous
     lay_copy(copy.owner, copy.definition, node, copy.tells, copy)
-    if laid = @speculation.laid.last?
-      laid.before = before
-    end
     nil
   end
 
@@ -9168,6 +9164,7 @@ pub class MainVisitor < TypeNodeHost
       frame = made.outer
     end
     trace = @program.traces
+    seen = [] of UInt64
     kept = false
     # The call may lay itself what it laid the last time.
     known = @speculation.relays.find { |entry| entry.copy.definition.object_id == definition.object_id }
@@ -9175,11 +9172,12 @@ pub class MainVisitor < TypeNodeHost
       trace = held.trace
       sites = held.sites
       ahead = held.ahead
+      seen = held.seen
       kept = held.kept || (!known.nil? && known.stays)
     else
       @program.traces += 1
     end
-    @speculation.laid << LaidCopy.new(owner, definition, previous, replaced, place, trace, sites, ahead, tells, kept)
+    @speculation.laid << LaidCopy.new(owner, definition, previous, replaced, place, trace, sites, ahead, seen, tells, kept)
     nil
   end
 
@@ -17621,7 +17619,10 @@ pub class MainVisitor < TypeNodeHost
         return Matches.new([] of Match, false, message)
       end
       copied_as = {match.definition.node_id, change_owner.object_id}
-      cloned = @speculation.copies[copied_as]? || match.definition.clone
+      # The same for each pass; one the class has and this call does not take is another call's.
+      made = @speculation.copies[copied_as]?
+      made = nil if made && change_owner.is_a?(ModuleType) && change_owner.gave_copy?(made)
+      cloned = made || match.definition.clone
       @speculation.copies[copied_as] = cloned if typed_in_passes?
       cloned.previous = match.definition.previous
       if change_owner.is_a?(ModuleType)

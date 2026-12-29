@@ -43,14 +43,16 @@ pub class MacroStrings
     when "camelcase"  then StringLiteral.new(camelcase(text))
     when "strip"      then StringLiteral.new(text.strip)
     when "chomp"      then StringLiteral.new(text.chomp('\n'))
-    when "identify"   then StringLiteral.new(text.tr(":", "_"))
+    when "identify"   then StringLiteral.new(swap_byte(text, 58_u8, 95_u8))
     when "lines"      then strings(lines(text))
     when "to_utf16"   then utf16(text)
     when "downcase"
+      return StringLiteral.new(cased_bytes(text, false, false, false)) if text.size == text.bytesize
       result = ::String::Builder.new(text.bytesize)
       text.each_char { |char| Unicode.downcase(char) { |part| result << part } }
       StringLiteral.new(result.to_s)
     when "upcase"
+      return StringLiteral.new(cased_bytes(text, true, true, false)) if text.size == text.bytesize
       result = ::String::Builder.new(text.bytesize)
       text.each_char { |char| Unicode.upcase(char) { |part| result << part } }
       StringLiteral.new(result.to_s)
@@ -137,6 +139,7 @@ pub class MacroStrings
       end
       return StringLiteral.new(result.to_s)
     end
+    return StringLiteral.new(swap_byte(text, from.byte_at(0), to.byte_at(0))) if from.bytesize == 1 && to.byte_at(0) < 128_u8
     sources = from.chars
     targets = to.chars
     text.each_char do |char|
@@ -204,13 +207,15 @@ pub class MacroStrings
     last += size if last < 0
     return "Index out of bounds" if first < 0 || first > size
     last -= 1 if arg.exclusive && !to.nil?
-    result = ::String::Builder.new(text.bytesize)
+    start = text.bytesize
+    stop = start
     index = 0
-    text.each_char do |char|
-      result << char if index >= first && index <= last
+    each_placed(text) do |char, at, width|
+      start = at if index == first
+      stop = at + width if index == last
       index += 1
     end
-    StringLiteral.new(result.to_s)
+    StringLiteral.new(last < first ? "" : text[start, stop - start])
   end
 
   # One end of a range that indexes: its number, nil when it is open, or the refusal hosted raises.
@@ -273,7 +278,9 @@ pub class MacroStrings
       return "Invalid base #{base.value}" unless radix >= 2 && radix <= 36 || radix == 62
     end
     value = text.strip.to_i64?(radix)
-    value ? NumberLiteral.new(value.to_s, NumberKind::I32) : "StringLiteral#to_i: #{text} is not an integer"
+    return "StringLiteral#to_i: #{text} is not an integer" if value.nil?
+    # Hosted writes one past Int32 without a suffix, so the program reads an Int64.
+    NumberLiteral.new(value.to_s, value >= -2147483648_i64 && value <= 2147483647_i64 ? NumberKind::I32 : NumberKind::I64)
   end
 
   # Hosted StringLiteral#regex_value: `/i` is the only flag a macro's pattern may have.
@@ -392,26 +399,58 @@ pub class MacroStrings
   # whitespace is a space and `\t` to `\r`.
   def self.whitespace_split(text : String) : Array(String)
     pieces = [] of String
-    piece = ::String::Builder.new(16)
-    open = false
-    text.each_char do |char|
+    start = -1
+    each_placed(text) do |char, at, width|
       space = char.ord < 128 ? char.ascii_whitespace? : Unicode.whitespace?(char)
-      if space
-        if open
-          pieces << piece.to_s
-          piece = ::String::Builder.new(16)
-          open = false
-        end
-      else
-        piece << char
-        open = true
+      if !space
+        start = at if start < 0
+      elsif start >= 0
+        pieces << text[start, at - start]
+        start = -1
       end
     end
-    pieces << piece.to_s if open
+    pieces << text[start, text.bytesize - start] if start >= 0
     pieces
   end
 
+  # Each character of *text* with the byte it starts at and how many bytes it takes: a byte that begins no character reads as
+  # U+FFFD and takes one.
+  private def self.each_placed(text : String, & : Char, Int32, Int32 -> Nil) : Nil
+    at = 0
+    text.each_char do |char|
+      width = char.bytesize
+      width = 1 if char == '\uFFFD' && !(at + 2 < text.bytesize && text.byte_at(at) == 0xef_u8 && text.byte_at(at + 1) == 0xbf_u8 && text.byte_at(at + 2) == 0xbd_u8)
+      yield char, at, width
+      at += width
+    end
+  end
+
+  # Hosted String#tr of one byte for another: the other bytes stay as they are, broken ones too.
+  private def self.swap_byte(text : String, from : UInt8, to : UInt8) : String
+    result = ::String::Builder.new(text.bytesize)
+    text.each_byte { |byte| result.write_byte(byte == from ? to : byte) }
+    result.to_s
+  end
+
+  # Hosted changes the case of a text with a byte for each character byte by byte, so a broken byte stays; in any other it
+  # reads as U+FFFD. *first* and *rest* say what is upper case, *words* whether each word has a first letter.
+  private def self.cased_bytes(text : String, first : Bool, rest : Bool, words : Bool) : String
+    result = ::String::Builder.new(text.bytesize)
+    starts = true
+    text.each_byte do |byte|
+      if starts ? first : rest
+        byte -= 32_u8 if byte >= 97_u8 && byte <= 122_u8
+      elsif byte >= 65_u8 && byte <= 90_u8
+        byte += 32_u8
+      end
+      result.write_byte(byte)
+      starts = words && (byte == 32_u8 || (byte >= 9_u8 && byte <= 13_u8))
+    end
+    result.to_s
+  end
+
   def self.capitalize(s : String) : String
+    return cased_bytes(s, true, false, false) if s.size == s.bytesize
     result = ::String::Builder.new(s.bytesize)
     first = true
     s.each_char do |char|
@@ -427,6 +466,7 @@ pub class MacroStrings
 
   # Hosted String#titleize: a letter after whitespace, and the first, in title case and every other in lower case.
   def self.titleize(text : String) : String
+    return cased_bytes(text, true, false, true) if text.size == text.bytesize
     result = ::String::Builder.new(text.bytesize)
     starts = true
     text.each_char do |char|

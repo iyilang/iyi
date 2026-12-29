@@ -192,6 +192,12 @@ pub class QuicSettings
   # Maximum concurrent connections accepted by a server endpoint using these
   # settings; defaults to 128.
   property max_connections : Int32 = 128
+  # Once this many of a server's connections have not had their client's
+  # address validated, a further Initial without a Retry token is answered
+  # with a Retry packet and nothing is held for it (RFC 9000 section 8.1.2);
+  # defaults to 32. Never more than half of `max_connections` count, and 0
+  # sends every new client a Retry.
+  property retry_threshold : Int32 = 32
   # Optional ceilings for tests and stricter local policy. Values above the
   # negotiated cipher's RFC limit never raise that limit.
   property aead_seal_limit : UInt64? = nil
@@ -215,6 +221,7 @@ pub class QuicSettings
     copy.max_streams_uni = @max_streams_uni
     copy.close_linger_ms = @close_linger_ms
     copy.max_connections = @max_connections
+    copy.retry_threshold = @retry_threshold
     copy.aead_seal_limit = @aead_seal_limit
     copy.aead_failed_open_limit = @aead_failed_open_limit
     copy
@@ -476,8 +483,12 @@ pub class QuicCore
   # monotonic timestamp *now* nanoseconds.
   #
   # Initial packet keys and TLS are not attached by this constructor; callers
-  # normally use `QuicCore.client` or `QuicCore.server`.
-  def initialize(settings : QuicSettings, @server : Bool, @original_cid : Array(UInt8), @local_cid : Array(UInt8), @peer_cid : Array(UInt8), @peer_host : String, @peer_port : Int32, @wake : QuicBell, now : Int64)
+  # normally use `QuicCore.client` or `QuicCore.server`. *retried_from* is set
+  # on a server whose client came back with a Retry token: the destination
+  # connection ID of the Initial that was answered with the Retry, while
+  # *original_cid* is the one the Retry gave the client. The token has then
+  # validated the client's address.
+  def initialize(settings : QuicSettings, @server : Bool, @original_cid : Array(UInt8), @local_cid : Array(UInt8), @peer_cid : Array(UInt8), @peer_host : String, @peer_port : Int32, @wake : QuicBell, now : Int64, @retried_from : Array(UInt8)? = nil)
     @settings = settings.dup
     @initial = CryptoSpace.new(Space::Initial)
     @handshake = CryptoSpace.new(Space::Handshake)
@@ -498,7 +509,7 @@ pub class QuicCore
     @held = [] of HeldPacket
     @held_bytes = 0
     @seen_server = false
-    @address_validated = !@server
+    @address_validated = !@server || !@retried_from.nil?
     @confirmed = false
     @handshake_done_pending = false
     @handshake_done_acked = false
@@ -573,14 +584,15 @@ pub class QuicCore
   # *tls*.
   #
   # Rings *wake* on state and outbound changes, and anchors initial clocks at
-  # *now* nanoseconds. Returns `QuicError` if *first* is not a QUIC v1 Initial
+  # *now* nanoseconds. *retried_from* is what a valid Retry token recorded (see
+  # `initialize`). Returns `QuicError` if *first* is not a QUIC v1 Initial
   # packet, its `dcid` is shorter than 8 bytes, Initial key derivation or
   # parameter encoding fails, or TLS server creation fails.
-  def self.server(settings : QuicSettings, tls : TlsServerConfig | TlsFrozenServerConfig, first : PacketHeader, host : String, port : Int32, wake : QuicBell, now : Int64) : QuicCore | QuicError
+  def self.server(settings : QuicSettings, tls : TlsServerConfig | TlsFrozenServerConfig, first : PacketHeader, host : String, port : Int32, wake : QuicBell, now : Int64, retried_from : Array(UInt8)? = nil) : QuicCore | QuicError
     return QuicError.new("first packet is not a QUIC v1 Initial", QuicError::PROTOCOL_VIOLATION) unless first.type == PacketType::Initial && first.version == 1_u32
     return QuicError.new("Initial destination connection ID is too short", QuicError::PROTOCOL_VIOLATION) if first.dcid.size < 8
     local = Random::Secure.random_bytes(CID_LENGTH)
-    core = QuicCore.new(settings, true, first.dcid, local, first.scid, host, port, wake, now)
+    core = QuicCore.new(settings, true, first.dcid, local, first.scid, host, port, wake, now, retried_from)
     error = core.prepare_initial(first.dcid)
     return error if error
     params = core.parameters
@@ -589,6 +601,23 @@ pub class QuicCore
     return QuicError.new(connection.message, connection.quic_code) if connection.is_a?(TlsError)
     core.attach_tls(connection)
     core
+  end
+
+  # Whether the Initial packet *header* describes, at the start of *datagram*,
+  # opens with the keys its destination connection ID gives (RFC 9001 section
+  # 5.2). A server holds nothing for one that does not.
+  def self.authentic_initial?(datagram : Bytes, header : PacketHeader) : Bool
+    keys = PacketKeys.initial(header.dcid, true)
+    return false if keys.is_a?(QuicError)
+    packet = Array(UInt8).new(header.packet_end) { |i| datagram[i] }
+    !keys.open(packet, header.pn_offset, nil).is_a?(QuicError)
+  end
+
+  # Whether the peer's address is validated: always on a client, and on a
+  # server once a Handshake packet or a Retry token proved the client receives
+  # what is sent to it (RFC 9000 section 8.1).
+  def address_validated? : Bool
+    @address_validated
   end
 
   # Attaches *connection* as the TLS handshake driver used by `run_tls` and
@@ -617,7 +646,11 @@ pub class QuicCore
   def parameters : Array(UInt8) | QuicError
     params = TransportParameters.new
     params.initial_source_connection_id = @local_cid
-    params.original_destination_connection_id = @original_cid if @server
+    if @server
+      retried_from = @retried_from
+      params.original_destination_connection_id = retried_from || @original_cid
+      params.retry_source_connection_id = @original_cid if retried_from
+    end
     params.disable_active_migration = true
     params.max_idle_timeout_ms = @settings.idle_timeout_ms
     params.max_udp_payload_size = MAX_DATAGRAM.to_u64
@@ -1573,7 +1606,7 @@ pub class QuicCore
       @stats.inbound_dropped = @stats.inbound_dropped + 1_u64
       return
     end
-    if type == PacketType::Handshake && @server && !@address_validated
+    if type == PacketType::Handshake && @server
       @address_validated = true
       @ack_amplification_blocked = false
       @recovery.amplification_blocked = false

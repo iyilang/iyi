@@ -2,8 +2,9 @@
 module bench/std_quic_endpoint_exercise
 
 import std/gc::{GC}
-import std/quic::{QuicError}
-import std/quic_core::{QuicBell}
+import std/quic::{PacketKeys, QuicError}
+import std/quic_core::{QuicBell, QuicCore}
+import std/random::{Random}
 import std/quic_endpoint::{QuicClient, QuicCloseInfo, QuicConnection, QuicServer, QuicSettings, QuicStream}
 import std/quic_packet::{PacketHeader, PacketType}
 import std/slice::{Bytes}
@@ -1414,6 +1415,166 @@ end
   end
 {% end %}
 
+class FloodState
+  property connected : Bool = false
+  property retries : UInt64 = 0_u64
+  property replayed : Bool = false
+
+  def initialize
+  end
+end
+
+# A 1200-byte v1 Initial from nobody: a well-formed cleartext header with a
+# connection ID of its own, then a payload of random bytes, or a payload that
+# opens with the Initial keys and holds one PING.
+def flood_initial(authentic : Bool) : Array(UInt8)
+  dcid = Random::Secure.random_bytes(8)
+  scid = Random::Secure.random_bytes(8)
+  header = PacketHeader.long_header(PacketType::Initial, dcid, scid, [] of UInt8, [0_u8], 1157).as(Array(UInt8))
+  if authentic
+    payload = Array(UInt8).new(1157, 0_u8)
+    payload[0] = 1_u8
+    keys = PacketKeys.initial(dcid, true).as(PacketKeys)
+    return keys.seal(header, payload, header.size - 1, 0_u64).as(Array(UInt8))
+  end
+  junk = Random::Secure.random_bytes(1200 - header.size)
+  junk.each { |byte| header << byte }
+  header
+end
+
+# 128 datagrams nobody will follow up arrive before a real client. Random bytes
+# behind a v1 header hold nothing, so the client is not even asked to prove its
+# address. Valid Initials, whose source address may be spoofed, hold at most
+# `retry_threshold` slots: past it a client gets a Retry, which the real one
+# answers and the flood cannot.
+def initial_flood(directory : String, authentic : Bool) : Nil
+  label = authentic ? "spoofed valid Initials" : "unauthenticated Initials"
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = 4000
+  settings.close_linger_ms = 100
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, settings)
+  raise server.message if server.is_a?(SocketError)
+  attacker = UdpSocket.bind?("127.0.0.1", 0)
+  raise attacker.message if attacker.is_a?(SocketError)
+  state = FloodState.new
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve do |connection|
+        while !connection.closed?
+          sleep(1)
+        end
+      end
+      0
+    end
+    128.times do |i|
+      datagram = flood_initial(authentic)
+      attacker.send_to?(view(datagram), "127.0.0.1", server.local_port)
+      sleep(1) if i % 16 == 15
+    end
+    sleep(50)
+    result = QuicClient.connect("127.0.0.1", server.local_port, "localhost", client_tls, settings) do |connection|
+      state.connected = true
+      state.retries = connection.stats.retry_received
+      connection.close
+    end
+    check(state.connected && result.is_a?(QuicCloseInfo), "#{label}: the real client did not connect")
+    server.stop
+    0
+  end
+  attacker.close
+  expected = authentic ? 1_u64 : 0_u64
+  check(state.retries == expected, "#{label}: the real client saw #{state.retries} Retry packets, not #{expected}")
+  puts "#{label}: PASS"
+end
+
+# A Retry token is bound to the address it was sent to: the same Initial from
+# another port is answered with another Retry, and from its own with the
+# server's Initial.
+def retry_token_binding(directory : String) : Nil
+  client_tls = TlsConfig.new
+  client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
+  client_tls.alpn = ["iyi-quic-test"]
+  server_tls = TlsServerConfig.from_pem(File.read(directory + "/leaf.pem"), File.read(directory + "/leaf.key")).or_panic
+  server_tls.alpn = ["iyi-quic-test"]
+  settings = QuicSettings.new
+  settings.handshake_timeout_ms = 2000
+  settings.close_linger_ms = 100
+  settings.retry_threshold = 0
+  server = QuicServer.bind("127.0.0.1", 0, server_tls, settings)
+  raise server.message if server.is_a?(SocketError)
+  owner = UdpSocket.bind?("127.0.0.1", 0)
+  raise owner.message if owner.is_a?(SocketError)
+  other = UdpSocket.bind?("127.0.0.1", 0)
+  raise other.message if other.is_a?(SocketError)
+  group do |g|
+    g.spawn(unit: :same) do
+      server.serve do |connection|
+        nil
+      end
+      0
+    end
+    core = QuicCore.client(settings, client_tls, "127.0.0.1", "localhost", server.local_port, QuicBell.new, Time.monotonic_nanoseconds.to_i64)
+    raise core.message if core.is_a?(QuicError)
+    g.spawn(unit: :same) do
+      core.run_tls
+      0
+    end
+    sleep(20)
+    first = flight(core)
+    owner.send_to?(view(first), "127.0.0.1", server.local_port)
+    retry_packet = answer(owner)
+    check(packet_type(retry_packet) == PacketType::Retry, "retry binding: the first Initial was not answered with a Retry")
+    core.receive(view(retry_packet), "127.0.0.1", server.local_port, Time.monotonic_nanoseconds.to_i64)
+    second = flight(core)
+    other.send_to?(view(second), "127.0.0.1", server.local_port)
+    check(packet_type(answer(other)) == PacketType::Retry, "retry binding: a token from another address was accepted")
+    owner.send_to?(view(second), "127.0.0.1", server.local_port)
+    check(packet_type(answer(owner)) == PacketType::Initial, "retry binding: the token was refused at its own address")
+    core.close(0_u64, "done", true)
+    server.stop
+    0
+  end
+  owner.close
+  other.close
+  puts "Retry token bound to the client address: PASS"
+end
+
+# A datagram as the slice the socket and the parser take.
+def view(datagram : Array(UInt8)) : Bytes
+  Bytes.new(datagram.size) { |i| datagram[i] }
+end
+
+def flight(core : QuicCore) : Array(UInt8)
+  packets = [] of Array(UInt8)
+  core.transmit(Time.monotonic_nanoseconds.to_i64, packets)
+  check(!packets.empty?, "retry binding: the client had nothing to send")
+  packets[0]
+end
+
+def answer(socket : UdpSocket) : Array(UInt8)
+  deadline = Time.monotonic_nanoseconds.to_i64 + 2000000000_i64
+  until socket.poll_read(0)
+    before(deadline, "retry binding: no answer")
+    sleep(1)
+  end
+  buffer = Bytes.new(65536)
+  received = socket.receive_from(buffer)
+  raise "retry binding: no answer" if received.is_a?(Cancelled)
+  bytes = received[0]
+  Array(UInt8).new(bytes.size) { |i| bytes[i] }
+end
+
+def packet_type(datagram : Array(UInt8)) : PacketType
+  header = PacketHeader.parse(view(datagram), 0, 8)
+  raise header.message if header.is_a?(QuicError)
+  header.type
+end
+
 def q2_retention(directory : String) : Nil
   client_tls = TlsConfig.new
   client_tls.roots = Certificate.from_pem(File.read(directory + "/ca.pem")).or_panic
@@ -1579,6 +1740,12 @@ elsif Program.args.size > 3 && Program.args[1] == "q2-measure-client"
 elsif Program.args.empty? || !File.exists?(Program.args[0] + "/ca.pem")
   # A directory without the test PKI is a bare run: the stale gate RG2a hands every program one empty directory and expects what no argument prints.
   puts "SKIPPED endpoint scenarios: test certificates were not supplied"
+elsif Program.args.size > 1 && Program.args[1] == "unauthenticated-flood-only"
+  initial_flood(Program.args[0], false)
+elsif Program.args.size > 1 && Program.args[1] == "spoofed-flood-only"
+  initial_flood(Program.args[0], true)
+elsif Program.args.size > 1 && Program.args[1] == "retry-binding-only"
+  retry_token_binding(Program.args[0])
 elsif Program.args.size > 1 && Program.args[1] == "q1-duplex-response"
   q1_duplex(Program.args[0], true)
 elsif Program.args.size > 1 && Program.args[1] == "q1-duplex-credit"
@@ -1628,5 +1795,8 @@ else
   untrusted(Program.args[0])
   unanswered(Program.args[0])
   negotiation(Program.args[0])
+  initial_flood(Program.args[0], false)
+  initial_flood(Program.args[0], true)
+  retry_token_binding(Program.args[0])
 end
 puts "ALL CHECKS PASSED"

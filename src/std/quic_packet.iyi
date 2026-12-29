@@ -225,6 +225,28 @@ pub struct PacketHeader
     result
   end
 
+  # Builds a version 1 Retry packet (RFC 9000 section 17.2.5): *dcid* is the
+  # client's source connection ID, *scid* the one the server chose, *token*
+  # the address validation token, and the integrity tag (RFC 9001 section
+  # 5.8) is computed with *original*, the destination connection ID of the
+  # Initial being answered.
+  #
+  # Returns `QuicError` if a connection ID exceeds 20 bytes or *token* is
+  # empty.
+  def self.retry_packet(dcid : Array(UInt8), scid : Array(UInt8), token : Array(UInt8), original : Array(UInt8)) : Array(UInt8) | QuicError
+    return QuicError.new("version 1 connection ID too long") if dcid.size > 20 || scid.size > 20
+    return QuicError.new("Retry needs a token") if token.empty?
+    result = [0xf0_u8, 0_u8, 0_u8, 0_u8, 1_u8, dcid.size.to_u8]
+    dcid.each { |byte| result << byte }
+    result << scid.size.to_u8
+    scid.each { |byte| result << byte }
+    token.each { |byte| result << byte }
+    tag = RetryIntegrity.tag(original, result)
+    return tag if tag.is_a?(QuicError)
+    tag.each { |byte| result << byte }
+    result
+  end
+
   # Builds a Version Negotiation packet carrying *dcid*, *scid* and the
   # 32-bit *versions* list.
   #

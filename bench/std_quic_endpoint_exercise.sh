@@ -155,6 +155,54 @@ if ! grep -qF 'failed client did not establish connection' "$WORK/broken.out"; t
 fi
 echo 'reader wake mutation rejected at expected assertion'
 
+# Each Initial flood check must fail without what it guards: an Initial that does
+# not authenticate takes a slot, no Retry is sent under load, and a Retry token
+# is not bound to the client address.
+flood_mutation() {
+  local name="$1" mode="$2" old="$3" new="$4" expected="$5"
+  mkdir -p "$WORK/$name/std"
+  python3 - "$REPO/src/std/quic_endpoint.iyi" "$WORK/$name/std/quic_endpoint.iyi" "$old" "$new" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path(sys.argv[1]).read_text()
+old, new = sys.argv[3:]
+if source.count(old) != 1:
+    raise SystemExit('flood mutation site missing or ambiguous')
+Path(sys.argv[2]).write_text(source.replace(old, new))
+PY
+  IYI_PATH="$WORK/$name${PSEP}$IYI_PATH" "$IYI" build -o "$WORK/$name-endpoint" "$REPO/bench/std_quic_endpoint_exercise.iyi" >"$WORK/$name.build.log" 2>&1 || {
+    echo "$name mutation build failed"
+    tail -40 "$WORK/$name.build.log"
+    exit 1
+  }
+  if "$WORK/$name-endpoint" "$WORK/pki" "$mode" >"$WORK/$name.out" 2>&1; then
+    echo "$name mutation was accepted"
+    exit 1
+  fi
+  if ! grep -qF "$expected" "$WORK/$name.out"; then
+    echo "$name mutation failed at the wrong assertion"
+    cat "$WORK/$name.out"
+    exit 1
+  fi
+  echo "$name mutation rejected at expected assertion"
+}
+flood_mutation unauthenticated-slot unauthenticated-flood-only \
+  '            next unless QuicCore.authentic_initial?(bytes, header)' \
+  '            nil' \
+  'unauthenticated Initials: the real client saw 1 Retry packets, not 0'
+flood_mutation no-retry spoofed-flood-only \
+  '    unvalidated >= threshold' \
+  '    false' \
+  'spoofed valid Initials: the real client did not connect'
+flood_mutation unbound-token retry-binding-only \
+  '    host.bytesize.times { |i| data << host.byte_at(i) }
+    data << 0_u8
+    data << ((port >> 8) & 255).to_u8
+    data << (port & 255).to_u8' \
+  '    data << 0_u8' \
+  'retry binding: a token from another address was accepted'
+
 # Corrupt one echoed byte in the endpoint's receive path. The loopback check
 # must fail at its byte comparison, not merely compile the mutated copy.
 mkdir -p "$WORK/broken-stream/std"

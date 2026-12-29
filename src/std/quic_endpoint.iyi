@@ -75,6 +75,11 @@
 # Endpoint tasks run on one unit and switch only when they park. A handler
 # that computes without parking also prevents its endpoint from progressing.
 #
+# A server holds no state for an Initial packet that does not open with its
+# Initial keys. Once `settings.retry_threshold` connections have not had their
+# client's address validated, it answers a further Initial with a Retry packet
+# (RFC 9000 section 8.1.2) and accepts the client when the token comes back.
+#
 # Not here: HTTP/3 framing, explicit key-update controls, arbitrary DNS
 # resolution (numeric IPv4, numeric IPv6, and `localhost` only), or
 # connection migration across peer addresses.
@@ -82,10 +87,12 @@
 module std/quic_endpoint
 
 pub import std/quic_core
+import std/aead::{AeadError, AesGcm}
 import std/quic::{QuicError}
 import std/quic_core::{QuicBell, QuicCloseInfo, QuicCore, QuicSettings, QuicState, QuicStats}
 import std/quic_packet::{PacketHeader, PacketType}
 import std/quic_recovery::{Space}
+import std/random::{Random}
 import std/slice::{Bytes}
 import std/socket::{IyiSocket, SocketError}
 import std/time::{Time}
@@ -178,6 +185,53 @@ class QuicInbox
   end
 end
 
+# Retry tokens (RFC 9000 section 8.1.4). A server keeps nothing when it sends a
+# Retry, so the token carries the destination connection ID of the Initial it
+# answered, sealed with a key only this server holds and bound to the client's
+# address, to the connection ID the Retry gave it, and to a short lifetime.
+class QuicRetryTokens
+  LIFETIME_NS = 10000000000_i64
+
+  def initialize
+    @aead = AesGcm.new(Random::Secure.random_bytes(16))
+  end
+
+  def issue(host : String, port : Int32, retry_id : Array(UInt8), original : Array(UInt8), now : Int64) : Array(UInt8)
+    plain = [] of UInt8
+    expires = (now + LIFETIME_NS).to_u64
+    8.times { |i| plain << ((expires >> (56 - 8 * i)) & 255_u64).to_u8 }
+    original.each { |byte| plain << byte }
+    token = Random::Secure.random_bytes(12)
+    sealed = @aead.seal(token, plain, bound(host, port, retry_id))
+    sealed.bytesize.times { |i| token << sealed.byte_at(i) }
+    token
+  end
+
+  # The original destination connection ID in *token*, or nil when this server
+  # did not seal it for this address and connection ID, or it has expired.
+  def original(token : Array(UInt8), host : String, port : Int32, retry_id : Array(UInt8), now : Int64) : Array(UInt8)?
+    return nil if token.size < 12
+    nonce = Array(UInt8).new(12) { |i| token[i] }
+    sealed = Array(UInt8).new(token.size - 12) { |i| token[12 + i] }
+    plain = @aead.open(nonce, sealed, bound(host, port, retry_id))
+    return nil if plain.is_a?(AeadError) || plain.bytesize < 8
+    expires = 0_u64
+    8.times { |i| expires = (expires << 8) | plain.byte_at(i).to_u64 }
+    return nil if now.to_u64 > expires
+    Array(UInt8).new(plain.bytesize - 8) { |i| plain.byte_at(8 + i) }
+  end
+
+  private def bound(host : String, port : Int32, retry_id : Array(UInt8)) : Array(UInt8)
+    data = [] of UInt8
+    host.bytesize.times { |i| data << host.byte_at(i) }
+    data << 0_u8
+    data << ((port >> 8) & 255).to_u8
+    data << (port & 255).to_u8
+    retry_id.each { |byte| data << byte }
+    data
+  end
+end
+
 class QuicNetwork
   getter wake : QuicBell
   getter inbox : QuicInbox
@@ -200,6 +254,16 @@ class QuicNetwork
       result = @socket.send_to?(Bytes.new(packet.to_unsafe, packet.size), connection.peer_host, connection.peer_port)
       connection.send_failed if result.is_a?(SocketError) || result != packet.size
     end
+  end
+
+  # Answers the Initial *header* with a Retry carrying a new connection ID and
+  # the token that proves, when it comes back, that the client receives here.
+  def retry(header : PacketHeader, host : String, port : Int32, tokens : QuicRetryTokens) : Nil
+    retry_id = Random::Secure.random_bytes(QuicCore::CID_LENGTH)
+    token = tokens.issue(host, port, retry_id, header.dcid, QuicNetwork.now)
+    packet = PacketHeader.retry_packet(header.scid, retry_id, token, header.dcid)
+    return if packet.is_a?(QuicError)
+    @socket.send_to?(Bytes.new(packet.to_unsafe, packet.size), host, port)
   end
 
   def negotiate(header : PacketHeader, datagram_size : Int32, host : String, port : Int32) : Nil
@@ -877,6 +941,7 @@ pub class QuicServer
   # snapshots *settings*.
   def initialize(@socket : UdpSocket, @tls : TlsServerConfig | TlsFrozenServerConfig, @settings : QuicSettings)
     @network = QuicNetwork.new(@socket)
+    @tokens = QuicRetryTokens.new
     @stopping = false
     @serving = false
   end
@@ -946,7 +1011,13 @@ pub class QuicServer
           if connection.nil?
             next if @stopping || (connections && accepted >= connections) || active.size >= @settings.max_connections
             next unless header.type == PacketType::Initial && bytes.size >= 1200 && header.dcid.size >= 8
-            core = QuicCore.server(@settings, @tls, header, datagram.host, datagram.port, @network.wake, QuicNetwork.now)
+            next unless QuicCore.authentic_initial?(bytes, header)
+            retried_from = header.token.empty? ? nil : @tokens.original(header.token, datagram.host, datagram.port, header.dcid, QuicNetwork.now)
+            if retried_from.nil? && retry_due?(active)
+              @network.retry(header, datagram.host, datagram.port, @tokens)
+              next
+            end
+            core = QuicCore.server(@settings, @tls, header, datagram.host, datagram.port, @network.wake, QuicNetwork.now, retried_from)
             next if core.is_a?(QuicError)
             collision = false
             core.local_cids.each do |cid|
@@ -1003,6 +1074,17 @@ pub class QuicServer
     end
     return Cancelled.new if cancelled
     nil
+  end
+
+  # Whether enough connections are unvalidated that a new client must prove its
+  # address before anything is held for it.
+  private def retry_due?(active : Array(QuicConnection)) : Bool
+    threshold = @settings.retry_threshold
+    half = @settings.max_connections // 2
+    threshold = half if threshold > half
+    unvalidated = 0
+    active.each { |connection| unvalidated = unvalidated + 1 unless connection.core.address_validated? }
+    unvalidated >= threshold
   end
 
   private def start_reader(g : IyiGroup, network : QuicNetwork) : Nil

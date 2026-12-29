@@ -1357,6 +1357,8 @@ pub class DeclaredSettle
   property closured : Bool = false
   # The list is a whole body that may close over a variable it assigns again (ClosuredCandidates).
   property in_place : Bool = false
+  # The first statement of the pass that had something refused, -1 before one has.
+  property refused_at : Int32 = -1
   getter growth : NestGrowth = NestGrowth.new
 
   def initialize(@vars : LocalTable, @untyped : Hash(String, String), @unreachable : Bool, @flow_dead : Bool, @dead_here : Bool, @cut_here : Bool, @dead_depth : Int32, @inert_depth : Int32, @refusal_mark : Int32, @entry_mark : Int32, @log_mark : Int32, @undo_mark : Int32)
@@ -7393,6 +7395,9 @@ pub class MainVisitor < TypeNodeHost
             @program.current_imports = outer_imports
             @program.current_import_defs = outer_import_defs
           end
+          if (open = settle) && open.refused_at < 0 && @refusals.size > open.refusal_mark
+            open.refused_at = i
+          end
           i = i + 1
         end
         break unless pass = settle
@@ -7401,7 +7406,9 @@ pub class MainVisitor < TypeNodeHost
         # A mutably closured variable's union widened after a read of it was typed (ClosuredHints): the pass is typed
         # again with nothing it refused kept, since every read it typed may have been narrower than hosted's.
         closured_widened = pass.closured && ClosuredHints.active.widened_since?(pass.closured_mark)
-        if pass.in_place && !widened && !closured_widened && @refusals.size == pass.refusal_mark && closured_in_place?(node)
+        # A refusal that stands behind the last write to such a variable may be of a read the port typed narrower than
+        # hosted, whose reads hold that write by then: it does not keep the body from being typed again.
+        if pass.in_place && !widened && !closured_widened && (@refusals.size == pass.refusal_mark || refused_past_closured_writes?(node, pass.refused_at)) && closured_in_place?(node)
           pass.closured = true
           closured_widened = true
         end
@@ -7442,6 +7449,7 @@ pub class MainVisitor < TypeNodeHost
           pass.stale_mark = @speculation.stale_hits
           @speculation.depth = @speculation.depth + 1
           ClosuredHints.active.truncate_log(pass.closured_mark) if pass.closured
+          pass.refused_at = -1
           i = settle_from
           next
         end
@@ -7695,8 +7703,12 @@ pub class MainVisitor < TypeNodeHost
       end
       return -1 unless closes
     end
+    closured_candidates(node, from).first_statement
+  end
+
+  private def closured_candidates(node : Expressions, from : Int32) : ClosuredCandidates
     scan = ClosuredCandidates.new
-    if d
+    if d = @current_def
       d.args.each { |arg| scan.assign(arg.name) }
     end
     j = from
@@ -7705,7 +7717,12 @@ pub class MainVisitor < TypeNodeHost
       node.expressions[j].accept(scan)
       j = j + 1
     end
-    scan.first_statement
+    scan
+  end
+
+  # Whether *statement* stands behind every statement of *node* that assigns a variable a closure holds, or closes over one.
+  private def refused_past_closured_writes?(node : Expressions, statement : Int32) : Bool
+    statement >= 0 && statement > closured_candidates(node, 0).last_write
   end
 
   # The closure analysis of the body just typed finds reads hosted types with the union of a variable's assignments that
@@ -20306,6 +20323,8 @@ class ClosuredCandidates < Visitor
   property statement : Int32 = 0
   # Name -> the first statement it is in outside a closure.
   @first = Hash(String, Int32).new
+  # Name -> the last statement that assigns it, or closes over it.
+  @last = Hash(String, Int32).new
   @assigns = Hash(String, Int32).new
   @captured = Set(String).new
   @captured_blocks = Set(UInt64).new
@@ -20313,12 +20332,14 @@ class ClosuredCandidates < Visitor
 
   def assign(name : String) : Nil
     @assigns[name] = (@assigns[name]? || 0) + (@depth > 0 ? 2 : 1)
+    @last[name] = @statement
     mention(name)
   end
 
   def mention(name : String) : Nil
     if @depth > 0
       @captured.add(name)
+      @last[name] = @statement
     elsif !@first.has_key?(name)
       @first[name] = @statement
     end
@@ -20331,6 +20352,18 @@ class ClosuredCandidates < Visitor
       next if (@assigns[name]? || 0) < 2
       if at = @first[name]?
         found = at if found < 0 || at < found
+      end
+    end
+    found
+  end
+
+  # The last statement that assigns one of those variables or closes over it, -1 when there is none.
+  def last_write : Int32
+    found = -1
+    @captured.each do |name|
+      next if (@assigns[name]? || 0) < 2
+      if at = @last[name]?
+        found = at if at > found
       end
     end
     found

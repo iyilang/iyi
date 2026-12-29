@@ -819,6 +819,11 @@ pointer_of_union_port() {
   prelude_port pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_union" main.iyi
 }
 # A body that closes over a variable it assigns again is typed again by itself, and the program is typed from source once.
+# A refusal behind the last write to a closed-over local is typed again with all of them; one ahead of it stands.
+closured_refused_port() {
+  prelude_port closured_refused "$REPO/bench/fixtures/compile_closured_refused" main.iyi \
+    && refusal_port closured_later "$REPO/bench/fixtures/compile_closured_refused" refused.iyi prelude
+}
 closed_over_port() {
   local runs
   prelude_port closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi || return 1
@@ -2621,6 +2626,15 @@ else
   echo "  FAIL: compile_typed_again: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
+if prelude_shipped closured_refused "$REPO/bench/fixtures/compile_closured_refused" main.iyi \
+   && refusal_shipped closured_later "$REPO/bench/fixtures/compile_closured_refused" refused.iyi prelude \
+   && closured_refused_port; then
+  echo "  compile_closured_refused: identical stdout and the same refusal ($(tr -d '\r' < "$WORK/out_cr_closured_refused.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: compile_closured_refused diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
 if prelude_shipped closed_over "$REPO/bench/fixtures/compile_closed_over" main.iyi \
    && [ "$(tr -d '\r' < "$WORK/out_cr_closed_over.txt")" = "$(printf '42\n1 five\na\n7\n3!!\n"2" "1"\n30\nnil\n9\n10\n9')" ] \
    && closed_over_port; then
@@ -7006,9 +7020,19 @@ mutate_compiler_source "a pointer to a local assigned another type later is not 
 # The closure analysis of a body as soon as it is typed finds the reads the union types.
 mutate_compiler_source "a body that closes over a variable it assigns again has the whole program typed again" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        if pass.in_place && !widened && !closured_widened && @refusals.size == pass.refusal_mark && closured_in_place?(node)' \
+  '        if pass.in_place && !widened && !closured_widened && (@refusals.size == pass.refusal_mark || refused_past_closured_writes?(node, pass.refused_at)) && closured_in_place?(node)' \
   '        if false && closured_in_place?(node)' \
   -- check_port_fn closed_over_port
+mutate_compiler_source "a refusal behind the writes of a closed-over local keeps its body from being typed again" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '(@refusals.size == pass.refusal_mark || refused_past_closured_writes?(node, pass.refused_at))' \
+  '@refusals.size == pass.refusal_mark' \
+  -- check_port_fn closured_refused_port
+mutate_compiler_source "a refusal ahead of the write of a closed-over local is typed again with it" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    statement >= 0 && statement > closured_candidates(node, 0).last_write' \
+  '    statement >= 0' \
+  -- check_port_fn closured_refused_port
 mutate_compiler_source "a captured block typed before the hints is taken as it was" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    return false unless made.epoch == ClosuredHints.active.epoch' \

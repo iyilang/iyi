@@ -1,0 +1,64 @@
+# A local a closure closes over and assigns again holds every value from there on. A statement behind the last such write
+# that does not type with the narrower type is typed again with them all.
+def keep(&block : -> Int32) : Int32
+  block.call
+end
+
+def told(x : T) : Int32 forall T
+  {% if T.union? %}
+    1
+  {% else %}
+    "one"
+  {% end %}
+end
+
+c = nil
+g = -> { c = 1; 0 }
+g.call
+b = [c]
+b << 5
+puts b.size, typeof(b)
+
+def called(n : Int32) : Nil
+  c = nil
+  g = -> { c = 1; 0 }
+  g.call
+  h = {"a" => c}
+  h["b"] = n
+  puts h.size, typeof(h)
+end
+
+called(4)
+
+def in_block(n : W) : Nil forall W
+  c = [1]
+  keep { c = nil; 0 }
+  b = [c]
+  b << nil
+  puts b.size, typeof(b)
+end
+
+in_block(4)
+
+def asked : Nil
+  c = 1
+  g = -> { c.to_s }
+  c = nil
+  puts told(c)
+  puts g.call
+end
+
+asked
+
+def branch(n : Int32) : Nil
+  c : Int32 | Nil = nil
+  g = -> { c = 1; 0 }
+  if n > 0
+    g.call
+    b = [c]
+    b << nil
+    puts b.size, typeof(b)
+  end
+end
+
+branch(4)

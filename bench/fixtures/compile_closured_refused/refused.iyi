@@ -1,0 +1,7 @@
+# The write stands behind the statement: it was typed with what the local held then, and stays refused.
+c = nil
+b = [c]
+b << 5
+g = -> { c = 1; 0 }
+g.call
+puts b.size

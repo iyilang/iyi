@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **A statement behind the last write to a local a closure assigns sees every
+  value of it, in the self-hosted compiler.** `c = nil; g = ->{ c = 1; 0 };
+  g.call; b = [c]; b << 5` was refused, `b` taken as an `Array(Nil)`; 0.22.0
+  builds it. A statement ahead of the write is refused as before.
 - **A class method that asks a macro about its class answers for the class,
   whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,

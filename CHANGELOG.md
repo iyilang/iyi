@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **A release's `NOTICE.md` names what the package ships.** It is headed iyi;
+  the list of libraries the compiler written in Crystal links, and what only the
+  benches and specs hold, are in the repository's `NOTICE.repository.md`.
 - **A class method that asks a macro about its class answers for the class,
   whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,

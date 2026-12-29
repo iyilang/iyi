@@ -3407,6 +3407,10 @@ prove_mutation 'PK5: a vector of two bytes is made' src/compiler/ir/opt/pack.iyi
   '    lanes # pack-fills' \
   -- mutation_check PK5 pack lanes_keep || fail 'PK5 was not caught'
 mutation_result PK5
+prove_mutation 'PK6: a sum of numbers of a quarter of its width is widened by halves' src/compiler/ir/opt/pack.iyi \
+  'leaf.as(Inst).args[0].type.bits * 2 == phi.type.bits && ' '' \
+  -- mutation_check PK6 pack widened || fail 'PK6 was not caught'
+mutation_result PK6
 prove_mutation 'SK1: a raise tells what was written, not what was compared' src/compiler/ir/opt/sink.iyi \
   '        next if written || opaque?(inst) # sink-written' \
   '        next if opaque?(inst) # sink-written' \

@@ -24,6 +24,9 @@ import compiler/ir/opt/prove::{inverse}
 # then (bounds.iyi). A phi beside the counter is a sum, or an and, or, xor, of integers: their order does not show. Numbers with a
 # fraction are not summed up here, whose sum depends on the order.
 #
+# A sum of numbers extended to twice their width is as many numbers a turn as the narrow ones: the lanes of each half are widened
+# (Op::Widen) and taken off the sum in turn.
+#
 # Every instruction of the body is done for a few turns before the next one is done for the first of them. That shows when an access
 # touches what another, later in the body, touches on an earlier one of these turns, and one of them writes: when the later one's
 # address is ahead by less than a register's width. Two accesses of one buffer are settled here; of two buffers it is asked ahead of the
@@ -89,6 +92,8 @@ class Pack
     @accesses = [] of Access
     @places = Hash(Value, Place).new
     @packed = Hash(Value, Bool).new
+    # The phis, sums and extensions of the sums of numbers half as wide as they are.
+    @wide = Hash(Value, Bool).new
     @outside = [] of Value
     @lanes = 0
   end
@@ -133,16 +138,23 @@ class Pack
     @accesses.clear
     @places.clear
     @packed.clear
+    @wide.clear
     @outside.clear
     return unless counted?(term, body)
     return unless header.insts.all? { |inst| inst.op != Op::Phi || inst == @counter || gathered(inst) >= 0_i64 }
     return unless body.insts.all? { |inst| inst == body.terminator || fits?(inst) }
     return unless reads_fit?
+    header.insts.each { |phi| widening(phi) if phi.op == Op::Phi && phi != @counter }
     lanes = lanes_of
-    return if lanes < 2 || @accesses.empty? || @outside.size > OUTSIDE_MOST
+    tests = lanes < 2 ? nil : meetings(lanes)
+    # Twice the lanes may make two accesses of one buffer meet that half of them did not.
+    if tests.nil? && !@wide.empty?
+      @wide.clear
+      lanes = lanes_of
+      tests = lanes < 2 ? nil : meetings(lanes)
+    end
+    return if tests.nil? || @accesses.empty? || @outside.size > OUTSIDE_MOST
     return unless @accesses.any? { |access| access.store? } || header.insts[1].op == Op::Phi
-    tests = meetings(lanes)
-    return if tests.nil?
     @lanes = lanes
     write(entry, tests)
   end
@@ -204,6 +216,25 @@ class Pack
     end
     return -1_i64 if steps == 0 || body_uses(phi) != 1
     kind
+  end
+
+  # Notes a sum whose every number is an extension to twice the width, read here alone.
+  def widening(phi : Inst) : Nil
+    chain = [phi] of Value
+    at = following(phi)
+    while at != phi
+      inst = at.as(Inst)
+      from = leads_back?(inst.args[0], phi, 0) ? 0 : 1
+      leaf = inst.args[1 - from]
+      return unless extension?(leaf) && leaf.as(Inst).args[0].type.bits * 2 == phi.type.bits && read_once?(leaf) && @packed.has_key?(leaf) # pack-widens
+      chain << inst << leaf
+      at = inst.args[from]
+    end
+    chain.each { |v| @wide[v] = true }
+  end
+
+  def extension?(v : Value) : Bool
+    v.is_a?(Inst) && (v.as(Inst).op == Op::SExt || v.as(Inst).op == Op::ZExt)
   end
 
   def read_once?(v : Value) : Bool
@@ -328,13 +359,15 @@ class Pack
     end
   end
 
-  # How many turns go at once: as many numbers of the widest kind as a register holds. 0 when the narrowest would not fill four bytes.
+  # How many turns go at once: as many numbers of the widest kind as a register holds, a widened sum counting as the numbers it
+  # takes. 0 when the narrowest would not fill four bytes.
   def lanes_of : Int32
     widest = 0
     narrowest = 64
     @packed.each_key do |v|
-      widest = v.type.bits if v.type.bits > widest
-      narrowest = v.type.bits if v.type.bits < narrowest
+      bits = counted_bits(v)
+      widest = bits if bits > widest
+      narrowest = bits if bits < narrowest
     end
     @accesses.each do |access|
       widest = access.size * 8 if access.size * 8 > widest
@@ -343,11 +376,26 @@ class Pack
     @header.insts.each do |phi|
       break unless phi.op == Op::Phi
       next if phi == @counter
-      widest = phi.type.bits if phi.type.bits > widest
+      bits = counted_bits(phi)
+      widest = bits if bits > widest
     end
     return 0 if widest == 0
     lanes = 128 // widest
     lanes * narrowest >= 32 ? lanes : 0 # pack-fills
+  end
+
+  def counted_bits(v : Value) : Int32
+    @wide.has_key?(v) ? v.type.bits // 2 : v.type.bits
+  end
+
+  # Whether a value of a widened sum has more lanes a turn than one register holds of it.
+  def halved?(v : Value) : Bool
+    @wide.has_key?(v) && @lanes * v.type.bits > 128
+  end
+
+  # The vector a sum over the turns, or a step of it, stands in.
+  def sum_type(v : Value) : IrType
+    halved?(v) ? @mod.types.vector_of(v.type, 128 // v.type.bits) : lanes_type(v.type)
   end
 
   # The pairs of accesses to ask of ahead of the loop, or nil when two meet that lie in one buffer, or there are too many.
@@ -499,9 +547,9 @@ class Pack
       break unless phi.op == Op::Phi
       next if phi == @counter
       nothing = @builder.const_int(phi.type, gathered(phi) == Op::And.value.to_i64 ? -1_i64 : 0_i64) # pack-nothing-yet
-      made = put(head, Op::Phi, lanes_type(phi.type), [] of Value)
+      made = put(head, Op::Phi, sum_type(phi), [] of Value)
       sums << {phi, made}
-      made.add_incoming(put(enter, Op::Splat, lanes_type(phi.type), [nothing] of Value), enter)
+      made.add_incoming(put(enter, Op::Splat, sum_type(phi), [nothing] of Value), enter)
       spread[phi] = made
     end
     enter.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [head])
@@ -525,8 +573,13 @@ class Pack
             turn.insts << new_inst(Op::Store, void, [lane_value(inst.args[0], spread, enter), to] of Value, 0_i64, MemAux.plain(aligned(access)))
           end
         elsif @packed.has_key?(inst)
-          args = inst.args.map { |arg| lane_value(arg, spread, enter) }
-          spread[inst] = put(turn, inst.op, lanes_type(inst.type), args)
+          if halved?(inst)
+            # An extension is made with the step of the sum that takes it, a half at a time.
+            take_halves(turn, inst, spread, enter) unless extension?(inst)
+          else
+            args = inst.args.map { |arg| lane_value(arg, spread, enter) }
+            spread[inst] = put(turn, inst.op, lanes_type(inst.type), args)
+          end
         end
       end
       sums.each { |sum| spread[sum[0]] = spread[following(sum[0])] }
@@ -550,6 +603,23 @@ class Pack
       end
     end
     done.insts << new_inst(Op::Br, void, [] of Value, 0_i64, nil, [@header])
+  end
+
+  # A step of a widened sum: the lanes of its narrow number taken off it, the low half then the high.
+  def take_halves(turn : Block, step : Inst, spread : Hash(Value, Value), enter : Block) : Nil
+    side = extension?(step.args[0]) && @wide.has_key?(step.args[0]) ? 0 : 1
+    leaf = step.args[side].as(Inst)
+    narrow = lane_value(leaf.args[0], spread, enter)
+    signed = leaf.op == Op::SExt ? 1_i64 : 0_i64 # pack-widen-sign
+    type = sum_type(step)
+    sum = lane_value(step.args[1 - side], spread, enter)
+    half = 0_i64
+    while half < 2_i64
+      wide = put(turn, Op::Widen, type, [narrow] of Value, signed + half * 2_i64) # pack-both-halves
+      sum = put(turn, step.op, type, side == 0 ? [wide, sum] of Value : [sum, wide] of Value)
+      half = half + 1_i64
+    end
+    spread[step] = sum
   end
 
   # A value in every lane. One the loop does not change has been put there ahead of it.

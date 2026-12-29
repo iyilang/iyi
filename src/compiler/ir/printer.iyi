@@ -493,6 +493,10 @@ class IrPrinter
       return "freeze #{typed(i.args[0], numbers)}"
     when Op::Splat
       return "splat #{typed(i.args[0], numbers)} to #{i.type.to_s}"
+    when Op::Widen
+      kind = (i.aux_int & 1_i64) != 0_i64 ? "sext" : "zext"
+      half = (i.aux_int & 2_i64) != 0_i64 ? "high" : "low"
+      return "widen #{kind} #{half} #{typed(i.args[0], numbers)} to #{i.type.to_s}"
     when Op::Fold
       return "fold #{binop_word(Op.new(i.aux_int.to_i32))} #{typed(i.args[0], numbers)}"
     when Op::Call

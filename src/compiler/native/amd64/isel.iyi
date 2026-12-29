@@ -215,6 +215,10 @@ class X64Isel
     @index_sums = Hash(Value, {Value, Int64}).new # by the address: the index without the number added to it, and that in bytes
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
+    # The last vector whose signs were made (sign_lanes), where, and what holds them.
+    @signed = -1
+    @signed_in = nil.as(Block?)
+    @signs = -1
     @places = FunctionInts.new(own)
     @held = HeldAddresses.new(@fn, own)
     @users = FunctionMap(Array(Inst)).new(own)
@@ -2860,6 +2864,8 @@ class X64Isel
         return
       end
       bind_result(i, [packed_shift(op == Op::Shl ? 6_i64 : (op == Op::LShr ? 2_i64 : 4_i64), from.element_type.bits, a, by.as(Int64))])
+    elsif op == Op::Widen
+      bind_result(i, [widen_half(a, from.element_type.bits, (i.aux_int & 1_i64) != 0_i64, (i.aux_int & 2_i64) != 0_i64)])
     elsif op == Op::SExt || op == Op::ZExt
       bind_result(i, [widen_lanes(a, from.element_type.bits, i.type.element_type.bits, op == Op::SExt)])
     elsif op == Op::Trunc
@@ -2920,6 +2926,23 @@ class X64Isel
       at = at * 2
     end
     packed_shift(signed ? 4_i64 : 2_i64, to, v, (to - from).to_i64) # packed-widen
+  end
+
+  # The lanes of one half of a register, each in one twice as wide: interleaved with themselves and shifted down, or, to 64 bits with
+  # their sign, with what that sign is. punpckh is punpckl plus 8.
+  def widen_half(v : Int32, from : Int32, signed : Bool, high : Bool) : Int32
+    code = from == 8 ? 0x60_i64 : (from == 16 ? 0x61_i64 : 0x62_i64)
+    code = code + 8_i64 if high # packed-widen-high
+    return packed(code, v, sign_lanes(v)) if signed && from == 32
+    packed_shift(signed ? 4_i64 : 2_i64, from * 2, packed(code, v, v), from.to_i64)
+  end
+
+  # The signs of four numbers of 32 bits, made once for the two halves that ask in a block.
+  def sign_lanes(v : Int32) : Int32
+    return @signs if v == @signed && @cur_ir == @signed_in
+    @signed = v
+    @signed_in = @cur_ir
+    @signs = packed_shift(4_i64, 32, v, 31_i64)
   end
 
   # The low halves of the lanes, again and again. Narrower lanes are packed with a bound to them, which a half with its own sign, or none, meets.

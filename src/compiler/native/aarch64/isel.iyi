@@ -2397,6 +2397,11 @@ class Isel
         return
       end
       bind_result(i, [packed_shift(op, from.element_type.bits, a, by.as(Int64))])
+    elsif op == Op::Widen
+      # sshll or ushll by nothing, of the low half or, with Q, of the high one.
+      word = (i.aux_int & 1_i64) != 0_i64 ? 0x0F00A400_i64 : 0x2F00A400_i64
+      word = word | 0x40000000_i64 if (i.aux_int & 2_i64) != 0_i64
+      bind_result(i, [packed(word | (from.element_type.bits.to_i64 << 16), a)])
     elsif op == Op::SExt || op == Op::ZExt
       at = from.element_type.bits
       while at < i.type.element_type.bits

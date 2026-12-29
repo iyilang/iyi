@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **A packed loop that sums numbers into a total of twice their width does as
+  many of them a turn as of the narrow kind.** An `Int32` array summed into an
+  `Int64` took two elements a register, and now takes four: the loop in #462
+  runs about a quarter faster on x86-64.
 - **A class method that asks a macro about its class answers for the class,
   whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,

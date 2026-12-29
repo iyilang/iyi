@@ -1196,6 +1196,17 @@ class IrParser
       c.expect_ident("to")
       t = parse_type(c, types)
       shape.set(Op::Splat, t, 0_i64, nil)
+    when "widen"
+      kind = c.take.text
+      half = c.take.text
+      unless (kind == "sext" || kind == "zext") && (half == "low" || half == "high")
+        c.fail("widen takes sext or zext and low or high, not #{kind} #{half}")
+        return shape
+      end
+      operand(c, types, resolve, shape, nil, true)
+      c.expect_ident("to")
+      t = parse_type(c, types)
+      shape.set(Op::Widen, t, (kind == "sext" ? 1_i64 : 0_i64) + (half == "high" ? 2_i64 : 0_i64), nil)
     when "fold"
       word = c.take.text
       t = peek_type(c, types)

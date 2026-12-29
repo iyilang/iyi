@@ -519,11 +519,13 @@ class LoopFunction(rule.RuleFunction):
         self.start(leave)
         self.keep("i64", i)
 
-    def lanes(self):
+    def lanes(self, widen=False):
         """A loop that does the same to every element: buffers and bound read ahead of it, no way out but its test. What it touches may
-        meet on the way: one buffer twice, a few elements or bytes apart, or two that lie on each other."""
+        meet on the way: one buffer twice, a few elements or bytes apart, or two that lie on each other. With `widen`, it also sums
+        numbers extended to twice their width."""
         rng = self.rng
-        kinds = rng.choice([["i32"], ["i32"], ["i64"], ["i8"], ["i16"], ["double"], ["double"], ["float"], ["i32", "i64"], ["i8", "i32"], ["i16", "i32"], ["i8", "i16"]])
+        kinds = rng.choice([["i8"], ["i16"], ["i32"], ["i32"], ["i8", "i16"], ["i16", "i32"]] if widen else
+                           [["i32"], ["i32"], ["i64"], ["i8"], ["i16"], ["double"], ["double"], ["float"], ["i32", "i64"], ["i8", "i32"], ["i16", "i32"], ["i8", "i16"]])
         wide = rng.random() < .25  # a counter of 64 bits
         most = lambda v: self.make(f"select i1 {self.make(f'icmp slt i32 {v}, 90')}, i32 {v}, i32 90")
         small = self.make(f"and i32 {self.integer(32, 1)}, 7")
@@ -558,6 +560,14 @@ class LoopFunction(rule.RuleFunction):
             if many or kind[0] == "i" and rng.random() < .5:
                 sums.append([kind, self.fresh(), f"%s{self.seed}.{self.names}", rng.choice(["add", "add", "add", "xor", "or", "and"])])
                 begun[sums[-1][1]] = rng.choice([same[kind], "0", "-1"])
+        halves = {}  # of a widened sum: the kind of the numbers it extends
+        for _ in range(rng.choice([1, 1, 2]) if widen else 0):
+            narrow = rng.choice(kinds)
+            if all(kind != narrow for _, kind in bases):
+                bases.append((self.make(f"load ptr, ptr {self.field(f'@{narrow}_{rng.randrange(MANY)}', 2)}, align 8"), narrow))
+            sums.append([f"i{2 * int(narrow[1:])}", self.fresh(), f"%s{self.seed}.{self.names}", rng.choice(["add", "add", "add", "xor", "or", "and"])])
+            begun[sums[-1][1]] = rng.choice(["0", "-1", "100"])
+            halves[sums[-1][1]] = narrow
         if wide:
             begin = self.make(f"sext i32 {begin} to i64") if begin[0] == "%" else begin
             end = rng.choice(["-9223372036854775808", "-9223372036854775790"]) if rng.random() < .06 and order != "ult" else self.make(f"sext i32 {end} to i64") if end[0] == "%" else end
@@ -629,6 +639,20 @@ class LoopFunction(rule.RuleFunction):
                 v = self.make(f"{('add', 'mul', 'xor')[k % 3]} i32 {v}, {one}")
             had = [(v, "i32")]
         for kind, s, s2, name in sums:
+            if s in halves:
+                narrow, at_sum = halves[s], s
+                last = rng.choice([1, 1, 2]) - 1
+                for term in range(last + 1):
+                    old = [v for v, k in had[-3:] if k == narrow]
+                    v = rng.choice(old) if old and rng.random() < .5 else self.make(f"load {narrow}, ptr {place(rng.choice([b for b in bases if b[1] == narrow])[0], narrow)}, align 1")
+                    v = self.make(f"{rng.choice(['sext', 'zext'])} {narrow} {v} to {kind}")
+                    op = rng.choice(["add", "sub"]) if name == "add" else name
+                    sides = f"{at_sum}, {v}" if op == "sub" or rng.random() < .5 else f"{v}, {at_sum}"
+                    if term == last:
+                        self.emit(f"{s2} = {op} {kind} {sides}")
+                    else:
+                        at_sum = self.make(f"{op} {kind} {sides}")
+                continue
             v, had_kind = rng.choice(had[-3:])
             v = turned(v, had_kind, kind)
             roll = rng.random()

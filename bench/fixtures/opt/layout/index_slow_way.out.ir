@@ -1,0 +1,31 @@
+; iyi-ir 1
+source_filename = "index_slow_way"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+declare external void @raise_error()
+
+define internal i32 @at(ptr %data, i32 %size, i32 %index) {
+entry:
+  %i = sext i32 %index to i64
+  %n = sext i32 %size to i64
+  %fits = icmp ult i64 %i, %n
+  br i1 %fits, label %direct, label %wrapped
+direct:
+  br label %read
+read:
+  %w = phi i32 [ %index, label %direct ], [ %from, label %back ]
+  %wide = sext i32 %w to i64
+  %p = getelementptr inbounds i32, ptr %data, i64 %wide
+  %v = load i32, ptr %p, align 4
+  ret i32 %v
+wrapped:
+  %from = add i32 %size, %index
+  %below = icmp slt i32 %from, 0
+  br i1 %below, label %fatal, label %back
+back:
+  br label %read
+fatal:
+  call void () @raise_error()
+  unreachable
+}
+

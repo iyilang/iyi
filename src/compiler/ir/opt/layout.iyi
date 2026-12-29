@@ -1,7 +1,7 @@
 module compiler/ir/opt/layout
 
 import compiler/ir/function::{Function}
-import compiler/ir/inst::{Block, Inst, IntrinsicAux, Op}
+import compiler/ir/inst::{Block, Inst, IntrinsicAux, Op, IntPredicate}
 import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/module::{Module}
 import compiler/ir/rows::{refill}
@@ -227,6 +227,24 @@ class BlockLayout
     -1
   end
 
+  # The way of an index that is not below its size as it stands, `ult (sext index) (sext size)` false: it goes on to ask whether
+  # the index counts from the end, and raises or comes back. Out of the line the common index runs in. -1 for any other branch.
+  def index_slow_way(b : Int32, cold : Array(Bool)) : Int32
+    term = @cfg.block(b).terminator
+    return -1 unless term.op == Op::CondBr && term.targets[0] != term.targets[1]
+    condition = term.args[0]
+    return -1 unless condition.is_a?(Inst)
+    test = condition.as(Inst)
+    return -1 unless test.op == Op::ICmp && test.aux_int == IntPredicate::ULT.value.to_i64
+    index = test.args[0]
+    return -1 unless index.is_a?(Inst) && index.as(Inst).op == Op::SExt
+    other = @cfg.index(term.targets[1])
+    return -1 unless @cfg.preds(other).size == 1
+    asks = @cfg.block(other).terminator
+    return -1 unless asks.op == Op::CondBr && (cold[@cfg.index(asks.targets[0])] || cold[@cfg.index(asks.targets[1])])
+    other
+  end
+
   def hot_blocks(cold : Array(Bool), unlikely : Array(Int32)) : Array(Bool)
     hot = [] of Bool
     i = 0
@@ -429,7 +447,8 @@ class BlockLayout
     unlikely = [] of Int32
     i = 0
     while i < @cfg.size
-      unlikely << unlikely_successor(i)
+      way = unlikely_successor(i)
+      unlikely << (way < 0 ? index_slow_way(i, cold) : way)
       i = i + 1
     end
     hot = hot_blocks(cold, unlikely)

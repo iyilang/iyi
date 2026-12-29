@@ -239,7 +239,7 @@ else
   breaks "a request taken for its reply" '(request[0] == 8_u8 ? 0_u8 : 129_u8)' 'request[0]'
   breaks "an identifier not compared" 'index = own_id ? 4 : 6' 'index = 6'
   if [ -n "$LONELY" ]; then
-    breaks "a timeout longer than asked" 'timeout_ms.to_i64 * 1000000_i64' 'timeout_ms.to_i64 * 20000000_i64' silent
+    breaks "a timeout longer than asked" 'started + timeout_ms.to_i64 * 1000000_i64' 'started + timeout_ms.to_i64 * 20000000_i64' silent
     breaks "a raw socket that keeps every message" 'only(fd, token, v6) if own_id' 'own_id' crowd
     breaks "data compared only where it is random" 'while index < request.size' 'while index < request.size && index < 16' mangled
   fi

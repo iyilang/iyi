@@ -1230,7 +1230,7 @@ Checking it moved two things and left the shape alone.
 | | Crystal 0.1.0 (2014-06-18) | iyi today |
 |---|---|---|
 | Compiler | 24,984 lines, **written in Crystal** | 159,265 lines, Crystal, forked |
-| Library | 8,161 lines (3,551 of it core) | 38,328-line own prelude + 159,902 in std |
+| Library | 8,161 lines (3,551 of it core) | 38,328-line own prelude + 160,623 in std |
 | Specs | 21,146 lines | 20,164 for iyi |
 | Samples | 24 **programs** | 8 **explanations**, a first half hour, and `calc`, a language |
 | History | 3,165 commits over 21 months | 266 |
@@ -10409,8 +10409,8 @@ the runtime's aside - are marked: the compiler writes the list into the
 binary (`Crystal::IYI_UNSAFE_MODULES`), and the Windows handler prints
 it in pieces, allocating nothing.
 
-**Where the repository stands.** `src/std` has 87 marked modules of
-126, every reason read and rewritten by hand from `iyi fix`'s starting
+**Where the repository stands.** `src/std` has 88 marked modules of
+127, every reason read and rewritten by hand from `iyi fix`'s starting
 point; four of them (box, deque, static_array, weak_ref) are marked by
 hand outright, since only a program that instantiates their generic
 bodies types them and `iyi fix src/std` cannot see them. bench has

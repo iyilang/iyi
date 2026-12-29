@@ -658,6 +658,7 @@ src/std/set.iyi 24
 src/std/shared_proc.iyi 10
 src/std/shlex.iyi 26
 src/std/signal.iyi 29
+src/std/slhdsa.iyi 244
 src/std/slice.iyi 78
 src/std/smtp.iyi 86
 src/std/socket.iyi 223

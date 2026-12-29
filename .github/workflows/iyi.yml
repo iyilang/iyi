@@ -640,7 +640,8 @@ jobs:
     needs: [plan, build]
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'stale-callpath') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # 82 minutes on a good runner (run 52466161309), past 120 on a slow one (52491496751).
+    timeout-minutes: 180
     container:
       image: crystallang/crystal:1.21.0-build
     name: "The stale key: link, reach, RG4, RG8 and RG9"

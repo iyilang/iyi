@@ -6510,7 +6510,10 @@ jobs:
           retention-days: 7
 
   selfhost-linux-arm64:
-    needs: [plan, selfhost]
+    needs: [plan]
+    permissions:
+      actions: read
+      contents: read
     if: ${{ contains(fromJSON(needs.plan.outputs.jobs), 'selfhost-linux-arm64') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
@@ -6521,9 +6524,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+          ref: a1a8b3e9b4b245b8327bab88b20e14e9cb20e9b4
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: selfhost-elf-aarch64
+          run-id: 52355558895
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/selfhost-elf
       - name: Execute the same-head image on the target kernel
         run: |
@@ -6533,9 +6540,12 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: selfhost-arm-linux
+          run-id: 52355558895
+          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/arm-linux
       # The runner's kernel has 4 KiB pages: two that have longer ones run in an emulator of the whole machine.
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends gdb qemu-system-arm
+      - run: git checkout -q be5848749625789fe55e77c352eb1208707a8770 && git log -1 --oneline
       - name: Restore the two kernels
         id: arm-kernels
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

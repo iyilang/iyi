@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **A program of one thread collects sooner done on a machine of up to 15
+  cores.** Its mark asks for every helper up to 8 cores and for fewer the more
+  there are up to 15, where it asked for two and one more for every 8 MiB
+  alive. A binary-trees run on 8 cores takes 12% less time for 9% more
+  processor time; from 16 cores up nothing changes.
 - **A thread holds nothing its parent had in a register, on Linux.** `clone`
   gives a new thread its parent's registers, and the thread's first frames kept
   them as long as it lived: 61 MiB of a text a task had made stayed in a worker

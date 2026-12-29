@@ -45,7 +45,7 @@ import compiler/macros/coverage::{MacroCoverage}
 import compiler/macros/runner::{MacroRunner, MacroRunBuild}
 import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_current_dir}
-import compiler/foundation/error_text::{ErrorFrame, ErrorText, KeptNames}
+import compiler/foundation/error_text::{ErrorEdit, ErrorFrame, ErrorText, KeptNames}
 import compiler/semantic/error_report::{ErrorReport}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/std_hints::{StdHints}
@@ -1059,6 +1059,9 @@ pub class Compiler
       if ErrorTelling.noted?(message)
         frame = ErrorFrame.new(ErrorTelling.sentence, ErrorTelling.place, ErrorTelling.size)
         frame.plain = ErrorTelling.plain?
+        if (offered = ErrorTelling.offered) && (place = ErrorTelling.place) && ErrorTelling.size > 0 && !place.macro_text
+          frame.edit = ErrorEdit.new(place.line_number, place.column_number, ErrorTelling.size, offered)
+        end
         frames << frame
       else
         frames << (report ? report.frame(message) : ErrorReport.noted(message))

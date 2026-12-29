@@ -203,6 +203,12 @@ pub class ErrorText
     line
   end
 
+  # The *size* characters of *line* at *column*, the first of them 1: a column counts characters.
+  def self.chars(line : String, column : Int32, size : Int32) : String
+    from = first_chars(line, column - 1).bytesize
+    line[from, first_chars(line, column - 1 + size).bytesize - from]
+  end
+
   # The first *count* characters of *line*, whose `[]` counts bytes.
   def self.first_chars(line : String, count : Int32) : String
     at = 0

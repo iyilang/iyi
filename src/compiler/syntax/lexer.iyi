@@ -926,9 +926,9 @@ pub class Lexer
   end
 
   # The text a syntax error raises, noted with the sentence and the place hosted tells.
-  def noted_syntax_error(msg : String, at : Location, size : Int32 = 0) : String
+  def noted_syntax_error(msg : String, at : Location, size : Int32 = 0, offered : String? = nil) : String
     text = syntax_error_text(msg, at.line_number, at.column_number, at.filename)
-    ErrorTelling.on? ? ErrorTelling.note(text, msg, at, size) : text
+    ErrorTelling.on? ? ErrorTelling.note(text, msg, at, size, true, offered) : text
   end
 
   def syntax_error_text(msg : String, line : Int32, col : Int32, filename : String) : String

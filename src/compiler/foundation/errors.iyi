@@ -50,6 +50,8 @@ pub class ErrorTelling
   @@place : Location? = nil
   @@size : Int32 = 0
   @@plain : Bool = false
+  # What a parse error offers in the place of what it is about (hosted SyntaxException#suggestion).
+  @@offered : String? = nil
 
   # The imports and requires being loaded, outermost first: what each is told as and where it is written (hosted `while
   # importing "x"`). An error in a file it loads leaves them here.
@@ -79,7 +81,8 @@ pub class ErrorTelling
     nil
   end
 
-  def self.note(raised : String, sentence : String, place : Location?, size : Int32 = 0, plain : Bool = true) : String
+  def self.note(raised : String, sentence : String, place : Location?, size : Int32 = 0, plain : Bool = true, offered : String? = nil) : String
+    @@offered = offered
     @@raised = raised
     @@sentence = sentence
     @@place = place
@@ -106,6 +109,10 @@ pub class ErrorTelling
 
   def self.plain? : Bool
     @@plain
+  end
+
+  def self.offered : String?
+    @@offered
   end
 end
 

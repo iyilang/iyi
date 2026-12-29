@@ -8,7 +8,6 @@ import compiler/command/diagnostic::{Diagnostic, PlacedFrame}
 import compiler/command/driver::{CommandDriver, CompilerOptions, Exit}
 import compiler/command/using_rewrite::{FixEdit, UsingRewrite}
 import compiler/foundation/error_text::{ErrorEdit, ErrorText}
-import compiler/foundation/suggestions::{Suggestions}
 import compiler/foundation/working_dir::{hosted_current_dir, HostNames, relative_to}
 import compiler/mod/modfile::{ModErrors}
 import compiler/mod/zip::{ModZip}
@@ -159,11 +158,7 @@ pub class FixCommand
     PortWarnings.frames.each do |warning|
       place = warning.location
       next if place.nil? || place.macro_text || HostNames.of(place.filename) != path
-      offered = warning.edit
-      if offered.nil? && (replacement = Suggestions.of(warning.message, warning.size))
-        offered = ErrorEdit.new(place.line_number, place.column_number, warning.size, replacement)
-      end
-      if offered
+      if offered = warning.edit
         return Diagnostic.new(place.line_number, place.column_number, warning.size, warning.message, offered)
       end
     end

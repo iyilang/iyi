@@ -1,0 +1,7 @@
+class Counter
+  property count : Int32 = 0
+end
+
+c = Counter.new
+c.count = 3
+puts c.count

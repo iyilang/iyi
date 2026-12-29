@@ -874,6 +874,15 @@ typed_again_port() {
 late_copies_port() {
   typed_again copied "AD+N|false|" "" && typed_again copies "none|C|B|C|" "" && typed_again listed '["names"]|nil|C1|["names"]|4|' ""
 }
+# A program whose reads were typed again on the spot, and whose library the linker does not find, is refused after one typing.
+unlinked_port() {
+  local runs
+  "$COMPILE" "$REPO_NATIVE/bench/fixtures/compile_typed_again/unlinked.iyi" -o "$WORK_NATIVE/unlinked$EXE" --target "$PORT_TARGET" --prelude --probe-phase > "$WORK/unlinked.log" 2>&1
+  runs=$(grep -c '^\[phase\] bodies: start' "$WORK/unlinked.log" || true)
+  [ "$runs" -eq 1 ] && grep -q 'no_such_library_of_iyi' "$WORK/unlinked.log" && return 0
+  printf '%s\n' "unlinked.iyi was typed $runs times, 1 expected: $(tail -1 "$WORK/unlinked.log")" > "$WORK/why"
+  return 1
+}
 # A test for one of two classes is not a test for the class both come from.
 is_a_union_port() {
   prelude_port is_a_union "$REPO/bench/fixtures/compile_is_a_union" main.iyi
@@ -2618,6 +2627,13 @@ if prelude_shipped pointer_of_union "$REPO/bench/fixtures/compile_pointer_of_uni
   echo "  compile_pointer_of_union: identical stdout ($(tr -d '\r' < "$WORK/out_cr_pointer_of_union.txt" | tr '\n' ' '))"
 else
   echo "  FAIL: compile_pointer_of_union diverged: $(cat "$WORK/why" 2>/dev/null)"
+  status=1
+fi
+rm -f "$WORK/why"
+if unlinked_port; then
+  echo "  compile_typed_again: a library the linker does not find has nothing typed again"
+else
+  echo "  FAIL: compile_typed_again, a missing library: $(cat "$WORK/why" 2>/dev/null)"
   status=1
 fi
 rm -f "$WORK/why"
@@ -7016,6 +7032,11 @@ mutate_compiler_source "a captured block typed before the hints is taken as it w
   '    return false unless made.epoch == ClosuredHints.active.epoch' \
   '    nil' \
   -- check_port_fn closed_over_port
+mutate_compiler_source "a missing library has the whole program typed again" \
+  "$REPO/src/compiler/compiler.iyi" \
+  '      break if first && first.starts_with?("link: ")' \
+  '      nil' \
+  -- check_port_fn unlinked_port
 mutate_compiler_source "a def typed again calls the copies an earlier call made for a class" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '    met = calls_copies?(stays) unless met' \

@@ -285,6 +285,8 @@ pub class Compiler
     while !@refusal.nil? && !@config.keep_going && @closured_runs < CLOSURED_RUNS && @late_runs < LATE_RUNS
       break if @typed_through
       first = @refusal
+      # What the linker does not find is missing for every typing of the program.
+      break if first && first.starts_with?("link: ")
       # A pointer whose local was given another type before the refusal is one to both.
       ClosuredHints.find_widened_pointers unless first == RETYPED
       asked = @config.probe_phase ? ClosuredHints.asked : ""

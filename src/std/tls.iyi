@@ -160,6 +160,7 @@
 # The client defaults to listing X25519MLKEM768, X25519, secp256r1 and
 # secp384r1, and sends the first two's shares - X25519's alone when
 # `post_quantum` is off. A server that takes only one of the elliptic
+# curves asks again (HelloRetryRequest) and is answered in it - a round
 # trip for that server, where a share sent up front in each would cost
 # every handshake keys made and dropped. A HelloRetryRequest for a cookie
 # is answered too; one for a group whose share was sent, or for one not
@@ -278,7 +279,9 @@
 # the PSK the ticket's nonce makes of the resumption master secret, its
 # lifetime (`ticket_lifetime`: two hours unless set, seven days at most)
 # and age_add, the name asked for, the protocol, the identity shown and
-# the client's certificates; a ticket past 8 KiB is not sent. The key
+# the client's certificates; a ticket past 8 KiB is not sent. So a mutual
+# session whose client shows ML-DSA-65 or ML-DSA-87 certificates, a leaf
+# and its issuer, is never resumed: each is over 5 KiB. The key
 # seals for one lifetime and opens for one more, and lives in this process
 # alone. A pre_shared_key is taken for the first identity that is such a
 # ticket, within its lifetime by the server's clock and by the age the
@@ -2169,21 +2172,24 @@ pub abstract class TlsConnection
     put(records)
   end
 
+  # A hello, or a ChangeCipherSpec, in as many records as its length asks
+  # for: a ClientHello offering a long ticket, and a GREASE
+  # encrypted_client_hello as long again, is past one record's 2^14 bytes.
+  # *first* is the initial ClientHello, whose records say TLS 1.0.
   private def send_plain(type : UInt8, content : Array(UInt8), first : Bool) : TlsError?
-    version = first ? 1_u8 : 3_u8
-    record = [type, 3_u8, version] + TlsBytes.u16(content.size) + content
-    put(record)
+    put(plain_records(type, content, first ? 1_u8 : 3_u8))
   end
 
-  # *content* of *type* as plaintext records of at most 2^14 bytes each:
-  # a TLS 1.2 client's flight before its ChangeCipherSpec.
-  private def plain_records(type : UInt8, content : Array(UInt8)) : Array(UInt8)
+  # *content* of *type* as plaintext records of at most 2^14 bytes each,
+  # their legacy version 0x03 and *minor*: `send_plain`'s, and a TLS 1.2
+  # client's flight before its ChangeCipherSpec.
+  private def plain_records(type : UInt8, content : Array(UInt8), minor : UInt8 = 3_u8) : Array(UInt8)
     records = [] of UInt8
     at = 0
     while at < content.size
       size = content.size - at
       size = TlsRecords::MAX_PLAINTEXT if size > TlsRecords::MAX_PLAINTEXT
-      records.concat([type, 3_u8, 3_u8] + TlsBytes.u16(size) + content[at, size])
+      records.concat([type, 3_u8, minor] + TlsBytes.u16(size) + content[at, size])
       at = at + size
     end
     records

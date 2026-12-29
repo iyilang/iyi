@@ -344,17 +344,12 @@ prove_mutation "fix writes nothing" "$COMMAND/fix.iyi" \
 INTEGERS="$REPO/src/compiler/semantic/main_visitor.iyi"
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix narrows the wider operand" "$INTEGERS" \
-  '    widened = !compound && integer_holds?(right, left)' '    widened = false' \
-  -- asks_integers || status=1
-
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "fix widens a variable that is added to" "$INTEGERS" \
-  '    widened = !compound && integer_holds?(right, left)' '    widened = integer_holds?(right, left)' \
+  '    operand = node.name == "/" ? arg : obj' '    operand = arg' \
   -- asks_integers || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix writes an integer right of a slash" "$INTEGERS" \
-  '    widened = false if node.name == "/"' '    nil' \
+  '    operand = node.name == "/" ? arg : obj' '    operand = obj' \
   -- asks_integers || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -364,8 +359,8 @@ prove_mutation "fix writes a conversion no module gives" "$INTEGERS" \
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix converts the last name of an expression" "$INTEGERS" \
-  '    converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", type)' \
-  '    converted = integer_converted(operand, text, type)' \
+  '    converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", right)' \
+  '    converted = integer_converted(operand, text, right)' \
   -- asks_integers || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -382,6 +377,26 @@ prove_mutation "fix reads a byte order mark as the first column" "$INTEGERS" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix converts an operand of a wrapping operator" "$INTEGERS" \
   '    return nil if node.name == "&+" || node.name == "&-" || node.name == "&*"' '    nil' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts for an operator 0.22.0 has no two types for" "$INTEGERS" \
+  '    return nil if node.name == "//" || node.name == "%" || node.name == "**"' '    nil' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts a right operand, which panics where the line answered" "$INTEGERS" \
+  '      return nil unless integer_holds?(right, left)' '      nil' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix widens a side of a bit operator that changes the answer" "$INTEGERS" \
+  '      return nil if node.name == "|" || node.name == "^" || node.name == "&" && integer_kind(left).signed?' '      nil' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts the right side of a compound assignment" "$INTEGERS" \
+  '      return nil if ErrorText.chars(lines[place.line_number - 1], place.column_number + node.name.size, 1) == "="' '      nil' \
   -- asks_edits || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))

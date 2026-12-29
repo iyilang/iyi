@@ -415,11 +415,13 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   another number or answer one the left's type has no sign for, `UInt32 |
   Int32`, `UInt64 // Int8`. "`Int32 * Int64`: integer operands
   of different types; convert one: `a.to_i64 * b`, or `a * b.to_i32`". `iyi
-  fix` writes the one that loses nothing, the left operand in the right's wider
-  type; where there is none, and in `a += b`, whose variable keeps its type,
-  the right operand in the left's, which panics on a value that does not fit.
-  It writes none for `&+ &- &*`, which wrap in their left side's type, so a
-  conversion would change what they answer.
+  fix` writes a conversion only where the line then answers what 0.22.0
+  answered: the left operand of `+ - *`, and of `&` when it is unsigned, in the
+  right's wider type (the result is of that type), and the right operand of `/`
+  as a float. It writes none for a converted right operand (`a += b` among
+  them), which panics where 0.22.0 answered, for `| ^` and a signed `&`, which
+  keep bits 0.22.0 cut off, for `// % **`, which 0.22.0 does not have of two
+  types, and for `&+ &- &*`, which wrap in their left side's type.
   The compiler that was built on Crystal refuses every pair of two types, and
   so do the sources it builds: the compiler's own and the library's.
   A suffixed literal is converted by its suffix: `9_i32 *

@@ -4,5 +4,5 @@ t = 100_i64
 b = 2
 ab = 1
 puts "ı", ab.to_i64 + t
-	s = "ğ😀"; acc = 1; acc += t.to_i32
+	s = "ğ😀"; acc = 1; puts acc.to_i64 + t
 puts "ç🚀", acc.to_i64 * t, s, b

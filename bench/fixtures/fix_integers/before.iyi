@@ -2,15 +2,8 @@ module before
 
 class Box
   getter n : Int32
-  @all : Int32 = 0
 
   def initialize(@n : Int32)
-  end
-
-  def add(more : Int64) : Int32
-    @all += more
-    @all -= more * 2
-    @all
   end
 end
 
@@ -18,7 +11,7 @@ def sums(a : Int32, b : Int64, u : UInt32) : Nil
   puts a + b
   puts a * a + b
   puts Box.new(a).n + b
-  puts u | a
+  puts u & b
   puts [a][0] * b
   puts -a - b
   puts (a + 1) * b
@@ -26,7 +19,6 @@ def sums(a : Int32, b : Int64, u : UInt32) : Nil
   puts a / b
   puts a / (b + 1)
   puts "#{a + b}"
-  puts Box.new(a).add(b)
 end
 
 sums(1, 2_i64, 3_u32)

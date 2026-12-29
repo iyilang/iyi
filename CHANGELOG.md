@@ -12,7 +12,8 @@ LLVM, is gone, and what only it did with it.
 **What a user must change.** Most programs nothing: of 27 public projects that
 build with 0.22.0, 20 build as they are. `iyi check` names the lines of the
 others. Nearly always it is an integer operation whose right side is the wider
-type (`n * big`), and `iyi fix` writes the conversion.
+type (`n * big`), and `iyi fix` writes the conversion where it cannot change
+the answer.
 [Moving from 0.22.0](doc/migrating-0.23.0.md) has every case with the line to
 write, what answers differently, what is left out, and the known faults.
 
@@ -2626,8 +2627,9 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   Int64`, `Int32 + UInt64`, `UInt32 | Int32`, `UInt64 // Int8`) is a compile
   error that names both conversions, a suffixed literal's
   as another suffix (`9_i64 * big` for `9_i32 * big`), a tree's by suffixing its
-  literals (`2_i64 ** 40 * x`), and `iyi fix` writes one: the left operand in
-  the wider type, or, for `total += n`, the right one in the variable's. A tree
+  literals (`2_i64 ** 40 * x`), and `iyi fix` writes one where it cannot change
+  the answer: the left operand of `+ - *`, or of an unsigned `&`, in the wider
+  type, and the right operand of `/` as a float. A tree
   takes the other operand's type even when that type settles later, as a
   recursive call's does (`2 * 1 * g(n - 1)`). A union is checked member by
   member, each integer one on the right against each on the left: a literal

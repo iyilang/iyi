@@ -28,6 +28,12 @@ Crystal, which 0.22.0 was and this release no longer has.
   written only where the file holds the name it replaces: `c.coutn += 2` and
   `c.coutn = 3` are no longer rewritten into something else, as they were with
   0.22.0 too.
+- **`iyi fix` writes an integer conversion only where the line then answers
+  what 0.22.0 answered.** `h ^ k` of an `Int32` and an `Int64` became
+  `h.to_i64 ^ k`, which printed 5858420224 where 0.22.0 printed 1563452928;
+  `&+`, `&-` and `&*` moved where they wrap, and a converted right side
+  (`a += b`) panics where 0.22.0 answered. Those, `|`, `^`, a signed `&`, `//`,
+  `%` and `**` are left to a hand now.
 
 - **An arm64 Linux program whose variables lie more than 4 GiB apart is
   refused (self-hosted compiler).** It was linked with an address cut short,

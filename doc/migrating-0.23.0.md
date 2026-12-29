@@ -199,10 +199,15 @@ end
 puts bytes(4, 3_i64)
 ```
 
-Convert one of them. The message names the conversion, and `iyi fix FILE` writes
-it, except for `&+`, `&-` and `&*`, where a conversion would move the place they
-wrap. Look at the line afterwards: a wider type can choose another overload, so
-`show(n + big)` may call `show(Int64)` where 0.22.0 called `show(Int32)`. A
+Convert one of them. The message names the conversions. `iyi fix FILE` writes
+one only where the new line answers what 0.22.0 answered: for `+`, `-` and `*`
+the left side in the right side's wider type, for `&` the same where the left
+side has no sign, and for `/` the right side as a float (`a / b.to_f`). Where
+0.22.0 stopped on an overflow, the wider type holds the answer. A widened
+operation gives a result of the wider type too (`Int64`), so a later wrapping
+operator or an overload answers for `Int64`: `show(n + big)` may call
+`show(Int64)` where 0.22.0 called `show(Int32)`. Every other case, `a += b`
+among them, it leaves to you: there a conversion could change the answer. A
 number written without a suffix takes the other side's type by itself.
 
 <!-- old: 12 | new: 12 -->

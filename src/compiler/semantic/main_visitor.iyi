@@ -15788,13 +15788,16 @@ pub class MainVisitor < TypeNodeHost
     signed == integer_kind(held).signed? ? held_bits <= bits : signed && held_bits < bits
   end
 
-  # What `iyi fix` writes for two operands neither of which it may choose silently: the conversion that loses nothing, the
-  # left operand to the right's wider type; else, and in `a += b`, where the left is a variable that keeps its type, the
-  # right operand to the left's, which panics on a value that does not fit. None for `&+`, `&-` and `&*`, which wrap in the
-  # type of their left side, so a conversion of either side changes what they answer, for a body several types are made from,
-  # where another instance would need another one, for what a macro wrote and for an operand of several lines.
+  # What `iyi fix` writes for two operands neither of which it may choose silently, only where the converted line answers
+  # what 0.22.0 answered for every value it answered (checked by running both at the ends of every pair of types): the left
+  # operand of `+`, `-`, `*`, and of `&` when it is unsigned, to the right's wider type; the right operand of `/` to a float.
+  # A converted right operand panics where 0.22.0 answered, a widened `|`, `^` or signed `&` keeps bits 0.22.0 cut off, and
+  # 0.22.0 has no `//`, `%` or `**` of two types to compare with. None for `&+`, `&-` and `&*`, which wrap in the type of
+  # their left side, for a body several types are made from, where another instance would need another one, for what a macro
+  # wrote and for an operand of several lines.
   def integer_edit(node : Call, obj : ASTNode, left : Type, arg : ASTNode, right : Type) : ErrorEdit?
     return nil if node.name == "&+" || node.name == "&-" || node.name == "&*"
+    return nil if node.name == "//" || node.name == "%" || node.name == "**"
     return nil if @scope.is_a?(GenericInstanceType)
     if (enclosing = @current_def) && (enclosing.free_vars || enclosing.args.any? { |written| written.restriction.nil? })
       return nil
@@ -15806,10 +15809,12 @@ pub class MainVisitor < TypeNodeHost
     # A byte order mark is no column of line 1.
     lines = source.lchop('\uFEFF').split('\n')
     return nil if place.line_number < 1 || place.line_number > lines.size
-    compound = ErrorText.chars(lines[place.line_number - 1], place.column_number + node.name.size, 1) == "="
-    widened = !compound && integer_holds?(right, left)
-    widened = false if node.name == "/"
-    operand = widened ? obj : arg
+    if node.name != "/"
+      return nil if ErrorText.chars(lines[place.line_number - 1], place.column_number + node.name.size, 1) == "="
+      return nil unless integer_holds?(right, left)
+      return nil if node.name == "|" || node.name == "^" || node.name == "&" && integer_kind(left).signed?
+    end
+    operand = node.name == "/" ? arg : obj
     start = operand.location
     finish = operand.end_location
     return nil if start.nil? || finish.nil? || start.line_number != finish.line_number || start.filename != place.filename
@@ -15820,12 +15825,11 @@ pub class MainVisitor < TypeNodeHost
     if node.name == "/"
       return ErrorEdit.new(start.line_number, start.column_number, size, (converted_bare?(operand, text) ? text : "(#{text})") + ".to_f")
     end
-    type = widened ? right : left
-    converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", type)
+    converted = integer_converted(operand, converted_bare?(operand, text) ? text : "(#{text})", right)
     return nil if converted.nil?
     unless hint_tree?(operand)
       found = [] of Def
-      collect_candidate_defs(widened ? left : right, "to_#{integer_suffix(type)}", found, Set(String).new)
+      collect_candidate_defs(left, "to_#{integer_suffix(right)}", found, Set(String).new)
       return MainVisitor.import_edit(lines, "std/int") if found.empty?
     end
     ErrorEdit.new(start.line_number, start.column_number, size, converted)

@@ -1,0 +1,5 @@
+import std/int
+
+m = -1
+big = 1_i64 << 40
+puts "ığ", m & big

@@ -5998,6 +5998,7 @@ pub class SemanticProgram < NonGenericModuleType
   # The source each artifact read in place of a module was written from, by the artifact's loaded name.
   getter artifact_sources : Hash(String, String) = Hash(String, String).new
   @artifact_files : Set(String)? = nil
+  @artifacts_by_source : Hash(String, String)? = nil
 
   # Whether *place*, in a module's source, is where an artifact says a body it carries was written (hosted
   # Location#artifact): the file this build read is the artifact.
@@ -8564,8 +8565,10 @@ pub class SemanticProgram < NonGenericModuleType
 
   # Hosted Program#iyi_walled_unit?: whether *found* lives in a unit module the file that wrote *location* does not reach
   # (its own imports, then onward only through `pub import` edges), so the name is not in scope there and a lexical lookup goes
-  # on outward (R-1). Only a unit some file imported counts, and only for a writer the build read as a file.
-  def walled_unit?(location : Location, found : Type) : Bool
+  # on outward (R-1). Only a unit some file imported counts, and only for a writer the build read as a file. A *walk* for a
+  # name asks what an artifact carries, a body or a unit, as the artifact the build read (artifact_of): its text is placed
+  # in the module's source, so `Tuple(..)` in a body std/socket ships would meet the module `Std::Tuple` beside it.
+  def walled_unit?(location : Location, found : Type, walk : Bool = false) : Bool
     unit = unit_around(found)
     return false if unit.nil?
     header = unit.iyi_unit_place
@@ -8574,10 +8577,15 @@ pub class SemanticProgram < NonGenericModuleType
       return false if places.nil? || places.empty?
       header = places[0]
     end
-    unit_file = TopLevelVisitor.expanded_source(header.filename)
+    unit_name = header.filename
+    writer_name = location.import_file
+    if walk && !@artifact_sources.empty?
+      unit_name = artifact_of(unit_name)
+      writer_name = artifact_of(writer_name)
+    end
+    unit_file = TopLevelVisitor.expanded_source(unit_name)
     unit_path = @module_paths[unit_file]?
     return false if unit_path.nil?
-    writer_name = location.import_file
     writer = TopLevelVisitor.expanded_source(writer_name)
     return false if writer == unit_file
     return false unless writer == TopLevelVisitor.expanded_source(@entry_file) || @module_paths.has_key?(writer)
@@ -8591,6 +8599,17 @@ pub class SemanticProgram < NonGenericModuleType
       (@exported_edges[file]? || [] of String).each { |handed| queue << handed }
     end
     true
+  end
+
+  # The artifact whose module *name*, a source it carries text of, was written in; *name* itself for any other file.
+  def artifact_of(name : String) : String
+    table = @artifacts_by_source
+    if table.nil?
+      table = Hash(String, String).new
+      @artifact_sources.each { |file, source| table[TopLevelVisitor.expanded_source(source)] = file }
+      @artifacts_by_source = table
+    end
+    table[TopLevelVisitor.expanded_source(name)]? || name
   end
 
   # The unit module *found* is or lives in.
@@ -8616,7 +8635,7 @@ pub class SemanticProgram < NonGenericModuleType
     return false if unit.nil?
     reached = @reached_units[location.filename]?
     return false if reached && reached.includes?(unit.object_id)
-    walled_unit?(location, found)
+    walled_unit?(location, found, true)
   end
 
   # The units each file was found to reach (import_wall_error?), by the name its nodes carry.

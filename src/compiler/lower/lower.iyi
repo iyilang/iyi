@@ -663,7 +663,22 @@ pub def codegen_node(low : Lowerer, node : ASTNode) : Nil
   set_debug_place(low, node.location) if low.module.debug
   codegen_node_of_kind(low, node)
   low.needs_value = wants
+  resume_after_jump(low, node) if wants && at_terminator?(low)
   low.builder.set_debug_loc(around) if low.module.debug
+end
+
+# A value asked of what never comes back, though its type says it does: typing gives a yield the type of a block that is
+# `break q if true; q`, and `yield(x) &+ 1` is typed over it. Hosted's builder drops whatever follows a jump
+# (IyiLLVMBuilder, `@end`). Here the parts around it are lowered in a block nothing enters, with no value made.
+def resume_after_jump(low : Lowerer, node : ASTNode) : Nil
+  t = low.analysed.type_of?(node)
+  return if t.nil? || t.is_a?(NoReturnType)
+  low.builder.position_at_end(low.new_block("dead"))
+  low.last = if t.is_a?(NilType) || t.is_a?(VoidType)
+               llvm_nil(low)
+             else
+               low.builder.const_undef(passed_by_value?(t.as(Type)) ? low.module.types.ptr(0) : low.typer.llvm_type(t.as(Type)))
+             end
 end
 
 def codegen_node_of_kind(low : Lowerer, node : ASTNode) : Nil

@@ -19,6 +19,11 @@ Crystal, which 0.22.0 was and this release no longer has.
   (self-hosted compiler).** A proc literal with such a `case` in a loop, beside a
   block given to a method, stopped the compiler ("expected to find Unreachable
   node"). 0.22.0 builds it.
+- **A `break`, `next` or `return` under a condition that is true as it is
+  written is built where its value is asked for (self-hosted compiler).** With
+  `yield(x) &+ 1` in the def and `break q if true`, or `break q if x || true`, in
+  its block, the compiler stopped ("binary &+ with operand IR types %Nil and
+  i32", or "the IR verifier refused the module"). 0.22.0 builds it.
 - **A call with no receiver finds the def 0.22.0 finds.** The scopes around it
   are asked in one order now: each module's own defs and then what its file
   imports, from the module the call is written in outwards, the program's last.

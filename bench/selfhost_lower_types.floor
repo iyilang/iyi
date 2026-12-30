@@ -449,3 +449,4 @@ src/compiler/types/to_restriction.iyi 2
 src/compiler/types/type_system.iyi 2
 src/compiler/types/types.iyi 32
 src/compiler/types/unification.iyi 2
+src/std/region.iyi 3

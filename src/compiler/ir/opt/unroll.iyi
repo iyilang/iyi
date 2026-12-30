@@ -28,7 +28,7 @@ import compiler/ir/opt/mem2reg::{run_mem2reg}
 # The innermost loop goes first, and one around it that has no loop left in it then has its turn.
 
 # The most turns, and the most instructions the turns may come to: those that are left when the counter is a number.
-TURNS_MOST = 32
+TURNS_MOST =  32
 SIZE_MOST  = 300
 # The loops written out in one function.
 LOOPS_MOST = 24

@@ -185,7 +185,7 @@ if runs_code; then
     '      return true # reload-apart' \
     -- changes_a_function ir_opt field || fail "the fields' code does not see a place across another"
   prove_mutation 'optimizer: a place is what its first address says' src/compiler/ir/opt/reload.iyi \
-    '      if known.disputed || known.cls != memory_class(address) # reload-class' \
+    '      if known.disputed || known.cls != memory_class(address)  # reload-class' \
     '      if false # reload-class' \
     -- changes_a_function ir_opt field || fail "the fields' code does not see what is one of two things"
   prove_mutation 'optimizer: a word two kinds of object have says there is the rest of the first' src/compiler/ir/opt/reload.iyi \

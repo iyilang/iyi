@@ -165,9 +165,9 @@ class Reload
     list.each do |k|
       known = @places[k]
       next unless known.offset == found[1] && known.type == type
-      known.align = align if align < known.align # reload-align
+      known.align = align if align < known.align               # reload-align
       known.owner = nil if known.owner != owner(address, base) # reload-owner
-      if known.disputed || known.cls != memory_class(address) # reload-class
+      if known.disputed || known.cls != memory_class(address)  # reload-class
         known.cls = 0
         known.disputed = true
       end

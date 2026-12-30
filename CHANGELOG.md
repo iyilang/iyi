@@ -373,6 +373,12 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   `@[Effect]` marks of the runtime library. `--fresh` writes receipts and
   reads none, and `--json` says of each test whether a receipt answered.
 
+- **A comment edited in a file that holds a macro rebuilds nothing, in the
+  self-hosted compiler.** The file was recorded as read whole because the
+  compiler looked for it, so any comment in it built the program again. A file
+  a macro reads with `read_file` still does. The up-to-date check also has the
+  collector's budget a compile has, so a build with nothing changed marks less
+  (#474, @jwaldrip).
 - **The self-hosted compiler says why it builds again.** `iyi build
   --stats` and `--verbose` name the file that changed. Asking for more
   output, or a `--force` before, no longer makes the next build compile,

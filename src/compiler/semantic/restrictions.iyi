@@ -652,6 +652,9 @@ pub class ArgRestriction
     if node.is_a?(Generic) && ArgRestriction.stands_for_subtypes?(concrete_arg)
       return ArgRestriction.restrict_generic_parents(ts, scope, node, concrete_arg, owner, free, bound, self_type)
     end
+    if node.is_a?(Generic) && !ArgRestriction.walk_reaches?(concrete_arg, allowed)
+      return ArgRestriction.restrict_generic_parents(ts, scope, node, concrete_arg, owner, free, bound, self_type)
+    end
     restricted = ArgRestriction.restrict_type(ts, concrete_arg.as(Type), allowed.as(Type))
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
@@ -911,10 +914,14 @@ pub class ArgRestriction
       return ArgRestriction.restrict_type(ts, arg, allowed)
     end
     return nil if arg.arg_types.size != allowed.arg_types.size
+    inputs = written.inputs || [] of ASTNode
     arg.arg_types.each_with_index do |type, i|
       return nil unless ArgRestriction.restrict_type(ts, type, allowed.arg_types[i]) == type
+      return nil unless i >= inputs.size || ArgRestriction.walks_to?(inputs[i], type, allowed.arg_types[i])
     end
-    arg.return_type.is_a?(NoReturnType) || ArgRestriction.restrict_type(ts, arg.return_type, allowed.return_type) == arg.return_type ? arg : nil
+    return arg if arg.return_type.is_a?(NoReturnType)
+    return nil unless ArgRestriction.restrict_type(ts, arg.return_type, allowed.return_type) == arg.return_type
+    ArgRestriction.walks_to?(written.output.as(ASTNode), arg.return_type, allowed.return_type) ? arg : nil
   end
 
   # *arg* restricted by *allowed*, which *written*, the restriction of a parameter of any kind, names. Each alternative of a
@@ -951,12 +958,72 @@ pub class ArgRestriction
       end
       unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)
         restricted = ts.restrict(arg, allowed)
-        return RestrictResult.matched(restricted) if restricted
+        return RestrictResult.matched(restricted) if restricted && ArgRestriction.walk_reaches?(arg, allowed)
       end
       return ArgRestriction.restrict_generic_or_parents(ts, scope, written, arg, owner, free, bound, self_type)
     end
     restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)
     restricted.nil? ? RestrictResult.no_match : RestrictResult.matched(restricted)
+  end
+
+  # Whether the walk hosted takes for a written `M(...)` comes to the module instance *allowed* from *arg*, the elements
+  # of a written tuple each asked too: it enters no non-generic module parent (restrictions.cr 1000-1007), so
+  # `class X; include A` with `module A; include C(Int32)` is no `C(Int32)`, though the type `C(Int32)` an alias names
+  # takes it.
+  def self.walk_reaches?(arg : Type, allowed : Type) : Bool
+    if allowed.is_a?(GenericModuleInstanceType)
+      found = [] of GenericInstanceType
+      ArgRestriction.generic_candidates(arg, allowed.as(GenericModuleInstanceType).generic_type, Set(UInt64).new, found)
+      return found.any? { |instance| instance.object_id == allowed.object_id }
+    end
+    if arg.is_a?(TupleInstanceType) && allowed.is_a?(TupleInstanceType)
+      mine = arg.as(TupleInstanceType).tuple_types
+      theirs = allowed.as(TupleInstanceType).tuple_types
+      mine.each_with_index do |type, i|
+        return false if i < theirs.size && !ArgRestriction.walk_reaches?(type, theirs[i])
+      end
+    elsif arg.is_a?(NamedTupleInstanceType) && allowed.is_a?(NamedTupleInstanceType)
+      theirs = allowed.as(NamedTupleInstanceType)
+      arg.as(NamedTupleInstanceType).entries.each do |entry|
+        taken = theirs.name_type(entry.name)
+        return false if !taken.nil? && !ArgRestriction.walk_reaches?(entry.type, taken.as(Type))
+      end
+    end
+    true
+  end
+
+  # The instances of the generic *base* hosted's restrict walks to from *type*: *type* itself when it is one, else its
+  # parents, skipping a non-generic module parent without entering it (restrictions.cr 1000-1007). A generic instance
+  # that is no instance of *base* is walked through to its parents, as hosted's `super` does.
+  def self.generic_candidates(type : Type, base : Type, seen : Set(UInt64), found : Array(GenericInstanceType)) : Nil
+    current = type.devirtualize
+    return if seen.includes?(current.object_id)
+    seen.add(current.object_id)
+    parents = [] of Type
+    if current.is_a?(GenericInstanceType)
+      instance = current.as(GenericInstanceType)
+      if instance.generic_type.object_id == base.object_id
+        found << instance
+        return
+      end
+      parents = instance.parents
+    elsif current.is_a?(ModuleType)
+      parents = current.as(ModuleType).parents
+    else
+      return
+    end
+    parents.each do |parent|
+      next if parent.is_a?(NonGenericModuleType)
+      ArgRestriction.generic_candidates(parent, base, seen, found)
+    end
+  end
+
+  # Whether *type*, which the type *allowed* takes, comes to it as *written* restricts it: a written `M(...)` is met by
+  # hosted's walk, each member of a union by itself.
+  def self.walks_to?(written : ASTNode, type : Type, allowed : Type) : Bool
+    return true unless written.is_a?(Generic)
+    members = type.is_a?(UnionType) ? type.union_types : [type]
+    members.all? { |member| member.is_a?(NoReturnType) || ArgRestriction.walk_reaches?(member, allowed) }
   end
 
   # A virtual type or a module is met by a written generic one subtype at a time (hosted VirtualType#restrict(Generic),

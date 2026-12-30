@@ -1,0 +1,17 @@
+# Refused: the same for a block whose method never yields it.
+module C(T)
+end
+
+module A
+  include C(Int32)
+end
+
+class Via
+  include A
+end
+
+def unread(& : Int32 -> C(Int32))
+  1
+end
+
+unread { |x| Via.new }

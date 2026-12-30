@@ -397,7 +397,8 @@ end
   argument's parents to the instance (`MyArr < Array(Int32)`) and evaluates the type arguments there. Fix: answer true
   when hosted's restrict reaches the path: it evaluates the written type arguments left to right at each instance it
   walks to and stops at the first mismatch, and its walk skips non-generic module parents, so an instance reached only
-  through one is never restricted against (`CallMatch.restrict_sim`, `generic_candidates`, semantic/match.iyi;
+  through one is never restricted against (`CallMatch.restrict_sim`, semantic/match.iyi; `ArgRestriction.generic_candidates`,
+  semantic/restrictions.iyi;
   `bench/fixtures/pipeline_private_generic_prefix_mismatch.iyi`,
   `bench/fixtures/pipeline_private_generic_nongeneric_module.iyi` build as hosted builds them).
 

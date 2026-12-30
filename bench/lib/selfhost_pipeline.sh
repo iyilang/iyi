@@ -4867,16 +4867,16 @@ prove_mutation "a private path in a restricted splat's element restriction passe
   '            return MatchAttempt.failed(allowed_found.error.to_s)' -- \
   refuses_with_mutation_check pipeline_private_splat_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic restriction's arguments are evaluated only for an instance of it, not for its subclass" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '    CallMatch.generic_candidates(parent, base, seen, found)' '    nil' -- \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    ArgRestriction.generic_candidates(parent, base, seen, found)' '    nil' -- \
   refuses_with_mutation_check pipeline_private_generic_parent_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic restriction's later private argument is evaluated after an earlier written argument mismatches" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '    return ts.restrict(instance_type, resolved).nil? ? 0 : 1' '    1' -- \
   builds_mutation_check pipeline_private_generic_prefix_mismatch "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic instance reached through a plain module is restricted against" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '      next if parent.is_a?(NonGenericModuleType)' '      nil' -- \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'      next if parent.is_a?(NonGenericModuleType)\n      ArgRestriction' $'      nil\n      ArgRestriction' -- \
   builds_mutation_check pipeline_private_generic_nongeneric_module "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a defaulted parameter's restriction is not evaluated" \
   "$REPO/src/compiler/semantic/match.iyi" \

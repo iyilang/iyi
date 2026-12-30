@@ -1169,32 +1169,6 @@ pub class CallMatch
     true
   end
 
-  # The instances of the generic *base* hosted's restrict walks to from *type*: *type* itself when it is one, else its
-  # parents, skipping a non-generic module parent without entering it (restrictions.cr 1000-1007). A generic instance
-  # that is no instance of *base* is walked through to its parents, as hosted's `super` does.
-  def self.generic_candidates(type : Type, base : Type, seen : Set(UInt64), found : Array(GenericInstanceType)) : Nil
-    current = type.devirtualize
-    return if seen.includes?(current.object_id)
-    seen.add(current.object_id)
-    parents = [] of Type
-    if current.is_a?(GenericInstanceType)
-      instance = current.as(GenericInstanceType)
-      if instance.generic_type.object_id == base.object_id
-        found << instance
-        return
-      end
-      parents = instance.parents
-    elsif current.is_a?(ModuleType)
-      parents = current.as(ModuleType).parents
-    else
-      return
-    end
-    parents.each do |parent|
-      next if parent.is_a?(NonGenericModuleType)
-      CallMatch.generic_candidates(parent, base, seen, found)
-    end
-  end
-
   # Hosted's restrict of an argument of type *instance_type* by the written type *written*, answered only as far as
   # evaluating its paths goes: 2 when a path to a private item is evaluated, 0 when a mismatch stops the evaluation
   # before any such path, 1 when it restricts (or goes in a shape not simulated here, which is read as restricting, so
@@ -1213,7 +1187,7 @@ pub class CallMatch
       base = ArgRestriction.lookup_bound(ts, defining, generic.name, owner, nil)
       return 1 if base.is_a?(LookupError)
       candidates = [] of GenericInstanceType
-      CallMatch.generic_candidates(instance_type, base.as(Type), Set(UInt64).new, candidates)
+      ArgRestriction.generic_candidates(instance_type, base.as(Type), Set(UInt64).new, candidates)
       result = 0
       candidates.each do |candidate|
         sim = CallMatch.generic_args_sim(ts, defining, owner, candidate, generic.type_vars)

@@ -1,0 +1,202 @@
+# A parameter written `C(Int32)` is met by walking the argument's parents, and the walk enters no non-generic module:
+# what includes `C(Int32)` only through such a module takes the other overload. A type `C(Int32)` named by an alias
+# takes it all the same, as does an include of its own.
+module C(T)
+end
+
+module A
+  include C(Int32)
+end
+
+module B
+  include A
+end
+
+module D(T)
+  include A
+end
+
+module G(T)
+  include C(T)
+end
+
+class Via
+  include A
+end
+
+class Nested
+  include B
+end
+
+class Direct
+  include C(Int32)
+end
+
+class Both
+  include A
+  include C(Int32)
+end
+
+class Other
+  include C(Char)
+  include A
+end
+
+class Below < Via
+end
+
+struct Held
+  include A
+end
+
+class Generic
+  include G(Int32)
+end
+
+class Through
+  include D(Char)
+end
+
+def taken(x : C(Int32))
+  "C"
+end
+
+def taken(x)
+  "-"
+end
+
+puts taken(Via.new)
+puts taken(Nested.new)
+puts taken(Direct.new)
+puts taken(Both.new)
+puts taken(Other.new)
+puts taken(Below.new)
+puts taken(Held.new)
+puts taken(Generic.new)
+puts taken(Through.new)
+
+[Via.new, Direct.new, Nested.new, Generic.new].each { |v| puts taken(v) }
+
+def of_module(x : A)
+  taken(x)
+end
+
+puts of_module(Via.new)
+
+def named(*, y : C(Int32))
+  "C"
+end
+
+def named(*, y)
+  "-"
+end
+
+puts named(y: Via.new)
+puts named(y: Direct.new)
+
+def splat(*x : C(Int32))
+  "C"
+end
+
+def splat(*x)
+  "-"
+end
+
+puts splat(Via.new, Via.new)
+puts splat(Direct.new)
+
+def nilable(x : C(Int32)?)
+  "C"
+end
+
+def nilable(x)
+  "-"
+end
+
+puts nilable(Via.new)
+puts nilable(Direct.new)
+puts nilable(nil)
+
+def either(x : C(Int32) | String)
+  "C"
+end
+
+def either(x)
+  "-"
+end
+
+puts either(Via.new)
+puts either(Direct.new)
+
+def listed(x : Array(C(Int32)))
+  "C"
+end
+
+def listed(x)
+  "-"
+end
+
+puts listed([Via.new])
+
+def paired(x : {C(Int32), Int32})
+  "C"
+end
+
+def paired(x)
+  "-"
+end
+
+puts paired({Via.new, 1})
+puts paired({Direct.new, 1})
+
+def keyed(x : NamedTuple(a: C(Int32)))
+  "C"
+end
+
+def keyed(x)
+  "-"
+end
+
+puts keyed({a: Via.new})
+puts keyed({a: Direct.new})
+
+def returning(x : -> C(Int32))
+  "C"
+end
+
+def returning(x)
+  "-"
+end
+
+puts returning(-> { Via.new })
+puts returning(-> { Direct.new })
+
+def handed(x : C(Int32) -> Nil)
+  "C"
+end
+
+def handed(x)
+  "-"
+end
+
+puts handed(->(x : Via) { })
+puts handed(->(x : Direct) { })
+
+def captured(&block : -> C(Int32))
+  block.call
+  "kept"
+end
+
+puts captured { Via.new }
+
+alias Named = C(Int32)
+
+def by_alias(x : Named)
+  "C"
+end
+
+def by_alias(x)
+  "-"
+end
+
+puts by_alias(Via.new)

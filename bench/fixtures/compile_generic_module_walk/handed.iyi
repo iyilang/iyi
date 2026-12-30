@@ -1,0 +1,18 @@
+# Refused: the same for a proc handed on as the block.
+module C(T)
+end
+
+module A
+  include C(Int32)
+end
+
+class Via
+  include A
+end
+
+def forwarded(&block : -> C(Int32))
+  block.call
+end
+
+made = -> { Via.new }
+forwarded(&made)

@@ -10136,7 +10136,7 @@ pub class MainVisitor < TypeNodeHost
                   end
                   expected_ret = lookup_under(out_node, scope_self)
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
-                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)
+                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || (bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret))
                     return refuse_yielding_call(node, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
                   end
                 end
@@ -13173,7 +13173,7 @@ pub class MainVisitor < TypeNodeHost
                     if output = notation.output
                       unless output.is_a?(Underscore)
                         expected = lookup_def_return(output, self_type, target_def)
-                        unless return_fits?(proc_type.return_type, expected)
+                        unless return_fits?(proc_type.return_type, expected) && ArgRestriction.walks_to?(output, proc_type.return_type, expected)
                           refuse(call_node || blk, "expected block to return #{output}, not #{proc_type.return_type.to_s}")
                           return nil
                         end

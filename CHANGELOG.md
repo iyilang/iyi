@@ -135,6 +135,11 @@ repaired (see Fixed).
   objects 0.22.0 does not give it, and `alias X = H(Value)?` passed over an
   `H(Char)` held in a union. Each ran another `f` without a word. So did an
   arrow (`X -> Nil`) written with such an alias.
+- **A generic module met only through a plain module no longer takes an
+  overload written for it.** With `module A` including `C(Int32)`, a class that
+  includes `A` is no `C(Int32)` for `def f(x : C(Int32))`, as in 0.22.0: it took
+  that def without a word, for `def f(x)`. A block or a proc whose result is such
+  a value is refused where 0.22.0 refuses it.
 - **A class made from a generic of its parent no longer stops the build.** With
   `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
   value held as `H`'s base class ended in a compiler fault.

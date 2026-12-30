@@ -1337,10 +1337,21 @@ pub class DeclaredLocal
   # The refusal count when a write first took `assigned` past `flow` in the pass typing the declaration, -1 before:
   # hosted typed every statement before that write with what the local held there, and reported what failed.
   property widened_at : Int32
+  # What assignments wrote, without the declaration's own value.
+  property reassigned : Type?
+  # The declaration's own cast was typed in a pass thrown away for a closured union: what it gave then can be wider
+  # than what it gives the next one (`a.as?(T)` of an `a` still Nil is T?).
+  property stale : Bool
 
   def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
     @flow = nil
     @widened_at = -1
+    @stale = false
+  end
+
+  # The values written so far that the declaration, typed again, starts its reads from.
+  def carried : Type?
+    @stale ? @reassigned : @assigned
   end
 end
 
@@ -6141,7 +6152,8 @@ pub class MainVisitor < TypeNodeHost
     if existing = declared_local(name)
       if existing.node.object_id == node.object_id
         if written = assigned
-          existing.assigned = (before = existing.assigned) ? @program.type_merge(before, written) : written
+          existing.assigned = (before = existing.carried) ? @program.type_merge(before, written) : written
+          existing.stale = false
         end
         return nil
       end
@@ -6189,6 +6201,7 @@ pub class MainVisitor < TypeNodeHost
     return written if written.is_a?(NoReturnType)
     if proc_contract?(written, frozen)
       declared.assigned = frozen
+      declared.reassigned = frozen
       declared.site = target if declared.site.nil?
       return frozen
     end
@@ -6201,6 +6214,7 @@ pub class MainVisitor < TypeNodeHost
       declared.widened_at = @refusals.size
     end
     declared.assigned = merged
+    declared.reassigned = (others = declared.reassigned) ? @program.type_merge(others, written) : written
     declared.site = target if declared.site.nil?
     written
   end
@@ -6581,7 +6595,7 @@ pub class MainVisitor < TypeNodeHost
         # declaration's reads start from every value written to the local so far, as hosted's MetaVar holds them.
         flow = stored
         if (existing = declared_local(v.name)) && existing.node.object_id == node.object_id
-          if before = existing.assigned
+          if before = existing.carried
             flow = merge_flow(before, stored)
           end
         end
@@ -7465,9 +7479,7 @@ pub class MainVisitor < TypeNodeHost
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
-          # A pass typed again for a closured union starts its declarations from nothing written: a cast of a
-          # value read too narrowly is wider than what it is read as then (`a.as?(T)` of an `a` still Nil is T?).
-          forget_declared_writes(pass.log_mark) if closured_widened
+          stale_declared_casts(pass.log_mark) if closured_widened
           restore_blocks(pass.held_blocks)
           truncate_yields(pass.yields)
           # What the thrown-away pass met while unreachable is met again by the next pass.
@@ -7845,11 +7857,15 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
-  # What the declarations logged from *from* on were written, forgotten: the pass that is typed again writes it all.
-  private def forget_declared_writes(from : Int32) : Nil
+  # Marks the declarations logged from *from* on whose value is a cast (DeclaredLocal#stale).
+  private def stale_declared_casts(from : Int32) : Nil
     i = from
     while i < @declared_log.size
-      @declared_log[i].assigned = nil
+      declared = @declared_log[i]
+      if (node = declared.node).is_a?(TypeDeclaration)
+        value = node.value
+        declared.stale = true if value.is_a?(Cast) || value.is_a?(NilableCast)
+      end
       i = i + 1
     end
   end

@@ -21,10 +21,8 @@ def recast
   a = nil
   g = -> { a }
   b : Int32 | String | Nil = a.as?(Int32 | String)
-  c : Int32 | String | Nil = b
   puts typeof(b)
-  puts typeof(c)
-  puts c.inspect
+  puts b.inspect
   a = "late" if Program.args.size > 3
   puts g.call.inspect
 end

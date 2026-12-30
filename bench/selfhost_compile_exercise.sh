@@ -10851,8 +10851,8 @@ mutate_compiler_source "a call on a receiver with no type keeps the type an earl
   -- check_port_fn typing_port dead_flow_reads
 mutate_compiler_source "a list typed again for a closured union keeps what its declarations were written" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '          forget_declared_writes(pass.log_mark) if closured_widened' \
-  '          forget_declared_writes(pass.log_mark) if false' \
+  '          stale_declared_casts(pass.log_mark) if closured_widened' \
+  '          stale_declared_casts(pass.log_mark) if false' \
   -- check_port_fn typing_port dead_flow_reads
 mutate_compiler_source "a cleanup reads what the body of its handler read as a name no path assigned" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

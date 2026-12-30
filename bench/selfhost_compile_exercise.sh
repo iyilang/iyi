@@ -11485,8 +11485,8 @@ mutate_compiler_source "a module's first includer binds a free variable" \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "an instance of a generic module is one of a class that includes it" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      unless arg.is_a?(GenericModuleInstanceType) || ArgRestriction' \
-  '      unless ArgRestriction' \
+  '      unless ArgRestriction.stands_for_subtypes?(arg) || arg.is_a?(GenericModuleInstanceType) || ArgRestriction' \
+  '      unless arg.is_a?(VirtualType) || ArgRestriction' \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "a class is stricter than a generic of _" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

@@ -455,7 +455,7 @@ src/compiler/semantic/reach_proof.iyi 548
 # file shrank: the file holds 37 nodes and every one matches; this row was 38 while the file held more
 src/compiler/semantic/recursive_struct_checker.iyi 37
 # file shrank: the file holds 99 nodes and every one matches; this row was 100 while the file held more
-src/compiler/semantic/restrictions.iyi 107
+src/compiler/semantic/restrictions.iyi 108
 src/compiler/semantic/share.iyi 161
 src/compiler/semantic/share_boundary.iyi 22
 src/compiler/semantic/share_reach.iyi 337

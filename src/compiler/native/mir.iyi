@@ -81,12 +81,13 @@ pub enum MOp
   ZeroSp       # str xzr, [sp, #0]: the page probe
   Ldar         # acquire load, size bits
   Stlr         # release store, size bits
-  Ldaxr        # load-acquire exclusive
-  Stlxr        # store-release exclusive: defs[0] is the status register
-  Ldxr         # load-exclusive, no acquire: the monotonic read-modify-write load
-  Stxr         # store-exclusive, no release: defs[0] is the status register
-  Dmb          # imm: 0 ish, 1 ishld, 2 ishst
-  Add          # dst <- a + b
+  # A whole load-exclusive / store-exclusive loop, one instruction until it is encoded: a memory access between the two
+  # (a spill, a reload) clears the exclusive monitor on Apple silicon, and the loop never ends. size is the access's
+  # bits, cond the ordering (1 the load acquires, 2 the store releases). x16 and x17 are its temporaries.
+  CasLoop # defs old, success; uses address, expected, new. imm: the value's width in bits
+  RmwLoop # defs old; uses address, operand. imm: an RmwKind, and the value's width in bits times 256
+  Dmb     # imm: 0 ish, 1 ishld, 2 ishst
+  Add     # dst <- a + b
   Sub
   Mul
   Sdiv
@@ -172,6 +173,21 @@ pub enum MOp
   TprelOffset  # dst <- sym's local-exec offset from the thread pointer (movz lsl 16, movk; ELF)
   LoadGotTprel # dst <- sym's initial-exec offset from the thread pointer, out of its GOT entry (adrp, ldr; ELF)
   FMovImm      # fpr <- the number an fmov's 8 bits say, imm (see float_immediate), or zero for -1; size 32 or 64
+end
+
+# What RmwLoop computes out of the word it loaded and its operand, in the low byte of its imm.
+pub enum RmwKind
+  Add
+  Sub
+  And
+  Or
+  Xor
+  Xchg
+  Nand
+  Max
+  Min
+  Umax
+  Umin
 end
 
 pub struct Operand

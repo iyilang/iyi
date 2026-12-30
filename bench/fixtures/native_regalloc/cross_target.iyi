@@ -21,7 +21,7 @@ def constrained_merge(amd64 : Bool, atomic : Bool) : Int32
   init = MInst.new(amd64 ? XOp::MovImm.value.to_i32 : MOp::MovImm.value.to_i32)
   init.defs << Operand.new(OperandKind::Virtual, src)
   block.insts << init
-  constrained = MInst.new(amd64 ? XOp::InlineAsm.value.to_i32 : (atomic ? MOp::Stxr.value.to_i32 : MOp::InlineAsm.value.to_i32))
+  constrained = MInst.new(amd64 ? XOp::InlineAsm.value.to_i32 : (atomic ? MOp::RmwLoop.value.to_i32 : MOp::InlineAsm.value.to_i32))
   constrained.defs << Operand.new(OperandKind::Virtual, dst)
   constrained.uses << Operand.new(OperandKind::Virtual, src)
   if atomic

@@ -99,6 +99,10 @@ repaired (see Fixed).
 
 ### Fixed
 
+- **An atomic operation no longer hangs a `--release` build on Apple silicon.**
+  0.23.0-rc1 could keep a value in memory in the middle of an atomic's retry
+  loop, when a function had many values alive, and the loop then never ended.
+  0.22.0 did not have this.
 - **A test that opens or enters a directory (`Dir.new`, `Dir.open`, `Dir.cd`)
   or asks `File.executable?` is no longer answered from a receipt.** The
   directory could be removed, or the file lose its execute bit, and

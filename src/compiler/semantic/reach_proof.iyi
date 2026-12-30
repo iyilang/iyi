@@ -958,7 +958,7 @@ pub class ReachProof
     end
 
     main = @callables[0]
-    files = @statement_places.map { |place| place ? normalize_path(place.filename) : nil }
+    files = @statement_places.map { |place| place ? read_from(place) : nil }
     seen_from = Hash(String, Set(Int32)).new
     main.sites.each do |site|
       next if site.stmt < 0 || @dead_statements.includes?(site.stmt) || !site.callee.starts
@@ -987,6 +987,24 @@ pub class ReachProof
     end
     nil
   end
+
+  # The name the file *at* is in was loaded by, which the import edges are keyed by (hosted's original_read_from): the
+  # artifact's for a module read from one, whose bodies are placed in its source. Taken for a file no import names, an
+  # artifact's initialiser saw every start and refused the `@[SafeReach]` the source build proves.
+  private def read_from(at : Location) : String
+    file = normalize_path(at.filename)
+    artifacts = @program.artifact_sources
+    return file if artifacts.empty?
+    loaded = @loaded_by
+    if loaded.nil?
+      loaded = Hash(String, String).new
+      artifacts.each { |artifact, source| loaded[normalize_path(source)] = artifact }
+      @loaded_by = loaded
+    end
+    loaded[file]? || file
+  end
+
+  @loaded_by : Hash(String, String)? = nil
 
   # Whether *file* is a module this build read, other than the program's own file.
   private def module_file?(file : String) : Bool
@@ -1027,7 +1045,7 @@ pub class ReachProof
     definition = callable.definition
     at = definition ? definition.location || callable.body.location : callable.body.location
     return true if at.nil?
-    written = normalize_path(at.filename)
+    written = read_from(at)
     written == file || visible.includes?(written) || @reach.std_file?(at.filename)
   end
 

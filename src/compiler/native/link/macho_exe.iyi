@@ -7,10 +7,12 @@ module compiler/native/link/macho_exe
 # contents and resolves every relocation; this module writes what it was given.
 #
 # Layout: __PAGEZERO, then __TEXT at 0x100000000 with file offset 0 (the headers
-# are inside it), then __DATA, then __LINKEDIT last. Every segment boundary is a
-# 16 KiB page, which arm64 requires. __DATA holds its file-backed sections first
-# and its zero-fill sections last, so each segment's file bytes are one run.
-# This linker writes no __DATA_CONST.
+# are inside it), then __DATA_CONST when it has a section, then __DATA, then
+# __LINKEDIT last. Every segment boundary is a 16 KiB page, which arm64 requires.
+# Each data segment holds its file-backed sections first and its zero-fill
+# sections last, so its file bytes are one run. __DATA_CONST holds what nothing
+# writes once dyld has applied the fixups (__got and the constant pointers) and
+# carries SG_READ_ONLY, by which dyld then protects it.
 
 import compiler/native/link/codesign::{code_signature, code_signature_size}
 import std/digest::{SHA256}
@@ -47,6 +49,7 @@ pub class MachOExe
   LC_MAIN                =  0x80000028_i64
   PLATFORM_MACOS         =           1_i64
   MINOS_14_4             =  0x000e0400_i64
+  SG_READ_ONLY           =        0x10_i64
   S_TLV_VARS             =        0x13_i64
   N_SECT                 =         0xe_i64
   N_UNDF                 =         0x0_i64
@@ -66,8 +69,8 @@ pub class MachOExe
   BIND_SET_SEGMENT_AND_OFFSET        = 0x70_i64
   BIND_DO_BIND                       = 0x90_i64
   BIND_DONE                          = 0x00_i64
-  # Segment indexes: __PAGEZERO is 0, so __TEXT is 1 and __DATA is 2.
-  SEG_DATA_INDEX = 2_i64
+  # The first segment after __PAGEZERO (0) and __TEXT (1): __DATA_CONST when there is one, and __DATA after it.
+  SEG_AFTER_TEXT = 2_i64
 end
 
 # Unsigned LEB128 of `value` (non-negative), appended to `buf`.
@@ -279,6 +282,9 @@ pub class Executable
   property data_in_code : Array(ExeDataInCode)
   property entry : Int64
   property text_size : Int64
+  # __DATA_CONST starts where __TEXT ends, in the file and in memory; its sizes are zero when there is none.
+  property const_size : Int64
+  property const_filesize : Int64
   property data_vmaddr : Int64
   property data_vmsize : Int64
   property data_fileoff : Int64
@@ -300,6 +306,8 @@ pub class Executable
     @data_in_code = [] of ExeDataInCode
     @entry = 0_i64
     @text_size = 0_i64
+    @const_size = 0_i64
+    @const_filesize = 0_i64
     @data_vmaddr = 0_i64
     @data_vmsize = 0_i64
     @data_fileoff = 0_i64
@@ -308,24 +316,8 @@ pub class Executable
     @linkedit_fileoff = 0_i64
   end
 
-  def text_section_count : Int64
-    n = 0_i64
-    @sections.each do |sec|
-      if sec.segment == "__TEXT"
-        n = n + 1_i64
-      end
-    end
-    n
-  end
-
-  def data_section_count : Int64
-    n = 0_i64
-    @sections.each do |sec|
-      if sec.segment == "__DATA"
-        n = n + 1_i64
-      end
-    end
-    n
+  def has_const_segment : Bool
+    @sections.any? { |sec| sec.segment == "__DATA_CONST" }
   end
 
   def has_tls_vars : Bool
@@ -344,7 +336,8 @@ pub class Executable
 
   # The load commands in bytes, each one counted with its section headers.
   def commands_size : Int64
-    total = 4_i64 * MachOExe::SEGMENT_SIZE + (text_section_count + data_section_count) * MachOExe::SECTION_SIZE
+    segments = has_const_segment ? 5_i64 : 4_i64
+    total = segments * MachOExe::SEGMENT_SIZE + @sections.size.to_i64 * MachOExe::SECTION_SIZE
     total = total + 48_i64 + 24_i64 + 80_i64 + 32_i64 + 24_i64 + 24_i64 + 16_i64 + 24_i64
     total = total + 16_i64 + 16_i64 + 16_i64
     @dylibs.each do |path|
@@ -354,7 +347,7 @@ pub class Executable
   end
 
   def command_count : Int64
-    15_i64 + @dylibs.size.to_i64
+    (has_const_segment ? 16_i64 : 15_i64) + @dylibs.size.to_i64
   end
 
   # Gives every section its address and file offset (SPEC 2.3 layout). The
@@ -370,40 +363,58 @@ pub class Executable
       end
     end
     @text_size = align_to(cursor, MachOExe::PAGE)
-    @data_vmaddr = MachOExe::TEXT_BASE + @text_size
-    @data_fileoff = @text_size
-    dcur = 0_i64
-    @sections.each do |sec|
-      if sec.segment == "__DATA" && !sec.zero_fill
-        dcur = align_to(dcur, sec.align)
-        sec.addr = @data_vmaddr + dcur
-        sec.offset = @data_fileoff + dcur
-        dcur = dcur + sec.size
-      end
-    end
-    @data_filesize = align_to(dcur, MachOExe::PAGE)
-    @sections.each do |sec|
-      if sec.segment == "__DATA" && sec.zero_fill
-        dcur = align_to(dcur, sec.align)
-        sec.addr = @data_vmaddr + dcur
-        sec.offset = 0_i64
-        dcur = dcur + sec.size
-      end
-    end
-    @data_vmsize = align_to(dcur, MachOExe::PAGE)
+    @const_filesize, @const_size = place_segment("__DATA_CONST", MachOExe::TEXT_BASE + @text_size, @text_size)
+    @data_vmaddr = MachOExe::TEXT_BASE + @text_size + @const_size
+    @data_fileoff = @text_size + @const_filesize
+    @data_filesize, @data_vmsize = place_segment("__DATA", @data_vmaddr, @data_fileoff)
     @linkedit_vmaddr = @data_vmaddr + @data_vmsize
     @linkedit_fileoff = @data_fileoff + @data_filesize
   end
 
-  # The rebase opcodes: each absolute pointer in __DATA is slid by dyld.
+  # The sections of *segment* from *vmaddr* and *fileoff*, the file-backed ones first; its sizes in the file and in memory.
+  private def place_segment(segment : String, vmaddr : Int64, fileoff : Int64) : {Int64, Int64}
+    cursor = 0_i64
+    @sections.each do |sec|
+      if sec.segment == segment && !sec.zero_fill
+        cursor = align_to(cursor, sec.align)
+        sec.addr = vmaddr + cursor
+        sec.offset = fileoff + cursor
+        cursor = cursor + sec.size
+      end
+    end
+    filesize = align_to(cursor, MachOExe::PAGE)
+    @sections.each do |sec|
+      if sec.segment == segment && sec.zero_fill
+        cursor = align_to(cursor, sec.align)
+        sec.addr = vmaddr + cursor
+        sec.offset = 0_i64
+        cursor = cursor + sec.size
+      end
+    end
+    {filesize, align_to(cursor, MachOExe::PAGE)}
+  end
+
+  # The segment and offset of the pointer at *addr*, as a rebase or a bind names it by *opcode*.
+  private def fixup_place(ob : Array(UInt8), opcode : Int64, addr : Int64) : Nil
+    index = MachOExe::SEG_AFTER_TEXT
+    base = @data_vmaddr
+    if addr < @data_vmaddr
+      base = MachOExe::TEXT_BASE + @text_size
+    elsif @const_size > 0_i64
+      index = index + 1_i64
+    end
+    ob << (opcode | index).to_u8
+    uleb_encode(addr - base, ob)
+  end
+
+  # The rebase opcodes: each absolute pointer in the data segments is slid by dyld.
   def encode_rebases : Array(UInt8)
     ob = [] of UInt8
     if @rebases.size > 0
       ob << (MachOExe::REBASE_SET_TYPE_IMM | MachOExe::REBASE_TYPE_POINTER).to_u8
     end
     @rebases.each do |addr|
-      ob << (MachOExe::REBASE_SET_SEGMENT_AND_OFFSET | MachOExe::SEG_DATA_INDEX).to_u8
-      uleb_encode(addr - @data_vmaddr, ob)
+      fixup_place(ob, MachOExe::REBASE_SET_SEGMENT_AND_OFFSET, addr)
       ob << (MachOExe::REBASE_DO_IMM_TIMES | 1_i64).to_u8
     end
     ob << MachOExe::REBASE_DONE.to_u8
@@ -430,8 +441,7 @@ pub class Executable
       ob << (MachOExe::BIND_SET_TYPE_IMM | MachOExe::REBASE_TYPE_POINTER).to_u8
       ob << MachOExe::BIND_SET_ADDEND_SLEB.to_u8
       sleb_encode(b.addend, ob)
-      ob << (MachOExe::BIND_SET_SEGMENT_AND_OFFSET | MachOExe::SEG_DATA_INDEX).to_u8
-      uleb_encode(b.addr - @data_vmaddr, ob)
+      fixup_place(ob, MachOExe::BIND_SET_SEGMENT_AND_OFFSET, b.addr)
       ob << MachOExe::BIND_DO_BIND.to_u8
     end
     ob << MachOExe::BIND_DONE.to_u8
@@ -584,10 +594,13 @@ pub class Executable
     w = ImageWriter.new(image)
 
     text_secs = [] of ExeSection
+    const_secs = [] of ExeSection
     data_secs = [] of ExeSection
     @sections.each do |sec|
       if sec.segment == "__TEXT"
         text_secs << sec
+      elsif sec.segment == "__DATA_CONST"
+        const_secs << sec
       else
         data_secs << sec
       end
@@ -610,6 +623,9 @@ pub class Executable
 
     write_segment(w, "__PAGEZERO", 0_i64, MachOExe::PAGEZERO_SIZE, 0_i64, 0_i64, 0_i64, 0_i64, [] of ExeSection)
     write_segment(w, "__TEXT", MachOExe::TEXT_BASE, @text_size, 0_i64, @text_size, 7_i64, 5_i64, text_secs)
+    unless const_secs.empty?
+      write_segment(w, "__DATA_CONST", MachOExe::TEXT_BASE + @text_size, @const_size, @text_size, @const_filesize, 3_i64, 3_i64, const_secs, MachOExe::SG_READ_ONLY)
+    end
     write_segment(w, "__DATA", @data_vmaddr, @data_vmsize, @data_fileoff, @data_filesize, 7_i64, 3_i64, data_secs)
     write_segment(w, "__LINKEDIT", @linkedit_vmaddr, linkedit_vmsize, @linkedit_fileoff, linkedit_filesize, 7_i64, 1_i64, [] of ExeSection)
 
@@ -753,7 +769,7 @@ pub class Executable
     image
   end
 
-  def write_segment(w : ImageWriter, name : String, vmaddr : Int64, vmsize : Int64, fileoff : Int64, filesize : Int64, maxprot : Int64, initprot : Int64, secs : Array(ExeSection)) : Nil
+  def write_segment(w : ImageWriter, name : String, vmaddr : Int64, vmsize : Int64, fileoff : Int64, filesize : Int64, maxprot : Int64, initprot : Int64, secs : Array(ExeSection), flags : Int64 = 0_i64) : Nil
     w.num(MachOExe::LC_SEGMENT_64, 4)
     w.num(MachOExe::SEGMENT_SIZE + secs.size.to_i64 * MachOExe::SECTION_SIZE, 4)
     w.name_field(name, 16_i64)
@@ -764,7 +780,7 @@ pub class Executable
     w.num(maxprot, 4)
     w.num(initprot, 4)
     w.num(secs.size.to_i64, 4)
-    w.num(0_i64, 4)
+    w.num(flags, 4)
     secs.each do |sec|
       w.name_field(sec.name, 16_i64)
       w.name_field(sec.segment, 16_i64)

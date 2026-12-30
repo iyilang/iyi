@@ -390,6 +390,21 @@ shares_alone() {
   grep -q "Tally's field @n is assigned in \`bump\`" "$WORK/refused"
 }
 if shares_alone "$PORT"; then echo "  and what is Share there is asked again of what the program adds"; else fail "a class that is Share in its module's artifact"; fi
+# claimed_alone TOOL: an artifact's initialiser runs in its module's place among the others, as a source module's does:
+# a `@[SafeReach]` it writes before its own first task is proven, whatever a module it does not import starts.
+claimed_alone() {
+  rm -rf "$WORK/claim"
+  mkdir -p "$WORK/claim/dep" "$WORK/claim/alone"
+  printf '%s\n' 'module dep/first' '@[SafeReach("filled before anyone reads it")]' 'pub S0 = [] of Int32' \
+    'pub def read0 : Int32' '  S0.size' 'end' 'S0 << 1' >"$WORK/claim/dep/first.iyi"
+  printf '%s\n' 'module dep/second' 'pub def one : Int32' '  1' 'end' 'group do |g|' '  g.spawn { one; nil }' 'end' >"$WORK/claim/dep/second.iyi"
+  printf '%s\n' 'module main' 'import dep/first::{read0}' 'import dep/second::{one}' 'group do |g|' '  g.spawn { read0; nil }' 'end' \
+    'puts read0 + one' >"$WORK/claim/app.iyi"
+  (cd "$WORK/claim" && "$1" build --emit-iyimod mods -o first app.iyi && [ "$(./first)" = 2 ]) || return 1
+  cp -r "$WORK/claim/app.iyi" "$WORK/claim/mods" "$WORK/claim/alone/"
+  (cd "$WORK/claim/alone" && "$1" build --use-iyimod mods -o second app.iyi && [ "$(./second)" = 2 ])
+}
+if claimed_alone "$PORT"; then echo "  and a claim its module's initialiser proves is proven from its artifact"; else fail "a \`@[SafeReach]\` from a module's artifact"; fi
 "$HOSTED" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/coded" app/main.iyi || fail "the hosted compiler reads the declarations of a build's artifacts"
 if "$HOSTED" build --target "$TRIPLE" --use-iyimod "$WORK/coded" -o "$WORK/none" app/main.iyi >"$WORK/refused" 2>&1; then
   fail "the hosted compiler linked an artifact with no machine code"
@@ -548,6 +563,11 @@ needs_again() {
 marks_again() {
   mutant || return 2
   marks_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# claims_again: a claim from a module's artifact.
+claims_again() {
+  mutant || return 2
+  claimed_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # shares_again: what is Share in an artifact, of what the program adds.
 shares_again() {
@@ -868,6 +888,9 @@ prove "a replaced pub macro is written without its mark" "$SOURCE/artifact/colle
   '      return if macros.any? { |item| item.visibility == Visibility::Public }' '      return' \
   -- kept_again
 
+prove "an artifact's initialiser is its module's, among the others" "$SOURCE/semantic/reach_proof.iyi" \
+  '    loaded[file]? || file' '    file' \
+  -- claims_again
 echo "  $MUTATIONS_RUN mutations tried"
 echo
 if [ "$status" -eq 0 ]; then

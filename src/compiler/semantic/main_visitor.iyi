@@ -4286,6 +4286,7 @@ pub class MainVisitor < TypeNodeHost
               desc = instance.is_a?(GenericClassInstanceType) ? "generic #{instance.type_desc}" : instance.type_desc
               return refuse(node, "can't instantiate abstract #{desc} #{instance.to_s}")
             end
+            @program.allocated_classes.add(instance.object_id)
             prepare_allocation_initializers(instance)
           end
         end
@@ -4320,6 +4321,8 @@ pub class MainVisitor < TypeNodeHost
             node.extra = extra
             set_type(node, @program.no_return_type)
           else
+            # A class object of a virtual type builds its base; a subclass is built by its own arm of the dispatch.
+            @program.allocated_classes.add(instance.as(VirtualType).base_type.object_id) if instance.is_a?(VirtualType)
             set_type(node, instance)
           end
           return false
@@ -4408,6 +4411,7 @@ pub class MainVisitor < TypeNodeHost
     end
     base_instance = instance.is_a?(VirtualType) ? instance.as(VirtualType).base_type : instance
     if base_instance.is_a?(NonGenericClassType) || base_instance.is_a?(GenericClassInstanceType)
+      @program.allocated_classes.add(base_instance.object_id)
       prepare_allocation_initializers(base_instance)
     end
     set_type(node, instance)

@@ -838,7 +838,7 @@ pub class ShareReach
     cells = [] of ClassVarWrite
     @visitor.typed_instances.each do |instance|
       definition = instance.definition
-      next if library_place?(definition.location)
+      next if library_place?(definition.location) || never_made?(instance.self_type)
       next unless owner = @visitor.program.def_owner(definition)
       scan = ClassVarWrites.new(@visitor, owner.as(ModuleType))
       definition.body.accept(scan)
@@ -849,6 +849,20 @@ pub class ShareReach
     note_cells(scan.writes, cells)
     @written_cells = cells
     cells
+  end
+
+  # Whether no instance of exactly the class *type* is ever made, so no method typed for one runs, and none writes the
+  # class's cells (each subclass has its own): nothing here allocates it, and nothing elsewhere can. std/http's sockets
+  # dispatch to every subclass of `IyiSocket`, and a class the program declares and never makes had its counter refused.
+  # A program importing an artifact types the bodies it carries and checks its spawns again, so what it makes is asked
+  # there. The library's classes are not asked about: it makes some without allocating (`String`).
+  private def never_made?(type : Type?) : Bool
+    return false unless type.is_a?(NonGenericClassType) || type.is_a?(GenericClassInstanceType)
+    return false if type.struct? || type.abstract?
+    program = @visitor.program
+    return false if program.allocated_classes.includes?(type.object_id)
+    place = type.is_a?(GenericClassInstanceType) ? type.as(GenericClassInstanceType).generic_type.first_location : type.first_location
+    !place.nil? && !library_place?(place)
   end
 
   # What a pointer to a cell does is for the module marked `@[Unsafe]` that took it to answer: it may be read by atomics alone.

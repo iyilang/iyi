@@ -6028,6 +6028,9 @@ pub class SemanticProgram < NonGenericModuleType
     end
   end
 
+  # The classes the typed program allocates an instance of.
+  getter allocated_classes : Set(UInt64) = Set(UInt64).new
+
   # The source each artifact read in place of a module was written from, by the artifact's loaded name.
   getter artifact_sources : Hash(String, String) = Hash(String, String).new
   @artifact_files : Set(String)? = nil

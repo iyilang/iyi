@@ -692,6 +692,12 @@ prove_mutation 'a constant that is another constant is a state of its own' "$REP
   '    join_other_names
     walk' '    walk' -- \
   check_boundary_mutation m-other-names claim_other_name claim_class_var_name || exit 1
+prove_mutation 'a method of a class nothing makes writes its cell' "$REPO/src/compiler/semantic/share_reach.iyi" \
+  ' || never_made?(instance.self_type)' '' -- \
+  check_boundary_mutation m-never-made virtual_cell_never_made || exit 1
+prove_mutation 'what makes an object is not noted' "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '            @program.allocated_classes.add(instance.object_id)' '            nil' -- \
+  check_boundary_mutation m-not-noted virtual_cell_made virtual_cell_generic_made || exit 1
 prove_mutation 'a cell only a pointer writes is raced on' "$REPO/src/compiler/semantic/share_reach.iyi" \
   '      next if write.by_pointer || ' '      next if ' -- \
   check_boundary_mutation m-pointer-cell new_cell_pointer || exit 1

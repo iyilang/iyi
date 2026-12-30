@@ -138,11 +138,17 @@ try:
         raise ValueError("not an arm64 Mach-O executable")
     if 32 + size > len(data):
         raise ValueError("load commands extend past the image")
-    at, entry, signature, libraries = 32, False, False, []
+    at, entry, signature, libraries, got = 32, False, False, [], []
     for _ in range(ncmds):
         cmd, length = struct.unpack_from("<II", data, at)
         if length < 8 or at + length > 32 + size:
             raise ValueError("invalid Mach-O load command")
+        if cmd == 0x19:
+            segment = data[at + 8:at + 24].rstrip(b"\0")
+            count, flags = struct.unpack_from("<II", data, at + 64)
+            for k in range(count):
+                if data[at + 72 + 80 * k:at + 88 + 80 * k].rstrip(b"\0") == b"__got":
+                    got.append((segment, flags))
         if cmd == 0x80000028:
             if length < 24 or struct.unpack_from("<Q", data, at + 8)[0] >= len(data):
                 raise ValueError("invalid LC_MAIN entry")
@@ -162,6 +168,10 @@ try:
         at += length
     if at != 32 + size or not entry or not signature or b"/usr/lib/libSystem.B.dylib" not in libraries:
         raise ValueError("missing entry, signature, or libSystem")
+    # dyld makes a segment read-only after its fixups on SG_READ_ONLY (0x10): a writable __got is a table of code
+    # addresses anything may overwrite.
+    if got != [(b"__DATA_CONST", 0x10)]:
+        raise ValueError(f"__got is not in a read-only-after-fixups __DATA_CONST: {got}")
 except (OSError, ValueError, struct.error) as error:
     print(f"Mach-O inspection failed: {error}", file=sys.stderr)
     sys.exit(1)
@@ -660,6 +670,14 @@ if [ "$darwin" -eq 1 ]; then
   check_wrong_ordinal() {
     check_hello
   }
+  check_const_got() {
+    "$work/bin/link_macho$EXE" hello "$(native_path "$work/hello-const")" >/dev/null 2>&1 || return 1
+    check_macho "$work/hello-const"
+  }
+  prove_mutation "leave __DATA_CONST writable after the fixups" "$root/src/compiler/native/link/macho_exe.iyi" \
+    "const_secs, MachOExe::SG_READ_ONLY)" "const_secs, 0_i64)" \
+    check_const_got
+
   prove_mutation "bind one import to the wrong library ordinal" "$imports_src" \
     "LIBSYSTEM_ORDINAL = 1_i64" "LIBSYSTEM_ORDINAL = 2_i64" \
     check_wrong_ordinal

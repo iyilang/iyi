@@ -27,9 +27,9 @@ entry:
 define external ptr @chosen(ptr %a, ptr %b, i1 %take) {
 entry:
   %field = getelementptr inbounds %T, ptr %a, i32 0, i32 1
-  %had = load ptr, ptr %field, align 8
   br i1 %take, label %other, label %done
 other:
+  %had = load ptr, ptr %field, align 8
   call void (ptr) @told(ptr %had)
   br label %done
 done:

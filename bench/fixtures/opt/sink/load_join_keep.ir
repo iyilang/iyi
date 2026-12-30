@@ -1,0 +1,38 @@
+; iyi-ir 1
+source_filename = "load_join_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; A phi stays where one of its loads is read besides, or a write stands behind it in its block, and where the fields
+; differ, each way's address is its own.
+%P = type { i64, i64 }
+define external i64 @written(ptr %a, ptr %b, i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  %v1 = load i64, ptr %a, align 8
+  store i64 1, ptr %a, align 8
+  br label %join
+no:
+  %v2 = load i64, ptr %b, align 8
+  br label %join
+join:
+  %v = phi i64 [ %v1, label %yes ], [ %v2, label %no ]
+  ret i64 %v
+}
+
+define external i64 @read_twice(ptr %a, ptr %b, i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  %v1 = load i64, ptr %a, align 8
+  %d = add i64 %v1, 1
+  br label %join
+no:
+  %v2 = load i64, ptr %b, align 8
+  br label %join
+join:
+  %v = phi i64 [ %v1, label %yes ], [ %v2, label %no ]
+  %w = phi i64 [ %d, label %yes ], [ 0, label %no ]
+  %s = add i64 %v, %w
+  ret i64 %s
+}

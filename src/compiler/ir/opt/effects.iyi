@@ -24,7 +24,7 @@ pub def function_returns_twice?(fn : Function) : Bool
   false
 end
 
-def ordered_memory?(i : Inst) : Bool
+pub def ordered_memory?(i : Inst) : Bool
   return false unless i.aux.is_a?(MemAux)
   aux = i.aux.as(MemAux)
   aux.volatile || aux.ordering != Ordering::NotAtomic

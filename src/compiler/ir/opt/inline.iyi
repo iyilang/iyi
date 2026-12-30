@@ -1,6 +1,7 @@
 module compiler/ir/opt/inline
 
 import compiler/ir/opt/debug_copy::{DebugCopy}
+import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
 import compiler/ir/inst::{DebugLoc, Op, Inst, Block, Attribute, CallAux, AsmAux, IntrinsicAux}
 import compiler/ir/function::{Function, Linkage}
@@ -442,9 +443,12 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   match_helper = callee.name.includes?("~match<")
   return false if !match_helper && cost > 10 && dispatch_over_four?(block)
   # A call inside a loop runs more often than the function around it, so a callee a little over the usual size is
-  # still worth its copy there.
+  # still worth its copy there. A struct handed by value is read and placed a field at a time at each such call, and
+  # the copy reads where the struct lies, the fields it asks for alone: `was[i] == now[j]` mostly reads one of each.
+  # A callee handed a struct that nothing else calls, which a copy moves rather than doubles, is worth it twice as far.
   unless match_helper || cost <= 52 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit
-    return false
+    handed = handed_fields(call)
+    return false unless loops.include?(block, home) && (cost <= 120 + 2 * handed || (only_site && handed > 0 && cost <= 800)) # loop-site-handed
   end
   # Removing the call and adding the entry branch cancel; cloning preserves
   # the body's instruction count, plus a result phi for non-void calls.
@@ -460,6 +464,25 @@ def call_allowed?(fn : Function, block : Block, home : Int32, loops : SiteLoops,
   end
   return false if budget.used - budget.large_used - budget.gone + growth > budget.limit
   true
+end
+
+# The fields of the structs a call hands by value, those of the structs within them among them.
+def handed_fields(call : Inst) : Int32
+  count = 0
+  k = 1
+  while k < call.args.size
+    type = call.args[k].type
+    count = count + fields_of(type) if type.struct?
+    k = k + 1
+  end
+  count
+end
+
+def fields_of(type : IrType) : Int32
+  return 1 unless type.struct?
+  count = 0
+  type.struct_element_types.each { |field| count = count + fields_of(field) }
+  count
 end
 
 def mapped_value(value : Value, values : ValueMap(Value)) : Value

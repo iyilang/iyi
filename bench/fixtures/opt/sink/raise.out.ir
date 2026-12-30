@@ -6,13 +6,13 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 define external i32 @at(ptr %a, i32 %i) {
 entry:
   %size.p = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
-  %buffer.p = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
   %size = load i32, ptr %size.p, align 4
   %w = sext i32 %i to i64
   %count = sext i32 %size to i64
   %in = icmp ult i64 %w, %count
   br i1 %in, label %fine, label %bad
 fine:
+  %buffer.p = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
   %buffer = load ptr, ptr %buffer.p, align 8
   %p = getelementptr inbounds i32, ptr %buffer, i64 %w
   %v = load i32, ptr %p, align 4

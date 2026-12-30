@@ -1,0 +1,21 @@
+; iyi-ir 1
+source_filename = "load_join_fields"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; The two ways read two fields: their addresses differ in more than the base, and the phi is of the addresses.
+%P = type { i64, i64 }
+define external i64 @fields(ptr %a, ptr %b, i1 %c) {
+entry:
+  br i1 %c, label %yes, label %no
+yes:
+  %p1 = getelementptr inbounds %P, ptr %a, i64 0, i32 0
+  %v1 = load i64, ptr %p1, align 8
+  br label %join
+no:
+  %p2 = getelementptr inbounds %P, ptr %b, i64 0, i32 1
+  %v2 = load i64, ptr %p2, align 8
+  br label %join
+join:
+  %v = phi i64 [ %v1, label %yes ], [ %v2, label %no ]
+  ret i64 %v
+}

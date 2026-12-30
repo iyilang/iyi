@@ -1,14 +1,14 @@
 module compiler/ir/opt/sink
 
 import compiler/ir/values::{Value}
-import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux}
+import compiler/ir/inst::{Op, Inst, Block, IntPredicate, IntrinsicAux, GepAux, MemAux}
 import compiler/ir/function::{Function}
 import compiler/ir/module::{Module}
 import compiler/ir/intrinsics::{IntrinsicId}
-import compiler/ir/numbering::{ValueInts}
+import compiler/ir/numbering::{ValueInts, ValueMap}
 import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse, KeptTables}
-import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, held_itself?, collectors_own?, leaves_base?}
+import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, ordered_memory?, held_itself?, collectors_own?, leaves_base?}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/dce::{run_dce}
@@ -415,6 +415,280 @@ def accessed_through?(user : Inst, index : Int32) : Bool
   (user.op == Op::Load && index == 0) || (user.op == Op::Store && index == 1)
 end
 
+# How many blocks a load is carried over at most.
+MOST_CROSSED = 64
+
+# Whether an address is a thread's own: it is computed anew behind a call or a turn of a loop, never carried past one.
+def thread_address?(address : Value) : Bool
+  address.is_a?(Inst) && (address.as(Inst).op == Op::ThreadLocalAddr || address.as(Inst).op == Op::ThreadPointer)
+end
+
+# A load is made in the block that first needs it, when no way there writes: `a.x == b.x && a.y == b.y` reads `y` once `x`
+# has matched. A struct handed by value is read a field at a time, all of them ahead of the first compare, and the compare
+# that settles it mostly is the first. An address the load alone reads goes with it. Nothing moves past a write, a call or
+# into a loop; a load the program never reaches is one it did not need.
+class LoadLate
+  getter? changed : Bool
+
+  def initialize(@fn : Function)
+    @cfg = KeptTables.cfg(@fn)
+    @dom = KeptTables.dom(@fn)
+    @uses = KeptTables.uses(@fn)
+    @homes = ValueInts.new(@fn)
+    @changed = false
+    @writes = Array(Int8).new(@cfg.size, -1_i8)
+    @fn.blocks.each_with_index { |block, b| block.insts.each { |inst| @homes[inst] = b } }
+  end
+
+  def run : Nil
+    order = @cfg.rpo
+    r = order.size - 1
+    while r >= 0
+      from(order[r])
+      r = r - 1
+    end
+  end
+
+  # The block's loads and addresses from the last to the first: what reads one has moved before it is looked at.
+  private def from(b : Int32) : Nil
+    insts = @cfg.block(b).insts
+    written = false
+    k = insts.size - 1
+    while k >= 0
+      inst = insts[k]
+      if writes?(inst)
+        written = true # load-late-written
+      elsif (inst.op == Op::Load ? !written && !opaque?(inst) : inst.op == Op::Gep && (!written || !leaves_base?(inst))) && # load-late-held
+            !thread_address?(inst.args[0]) # load-late-thread
+        to = place(b, inst)
+        if to != b
+          insts.delete_at(k)
+          put(to, inst)
+        end
+      end
+      k = k - 1
+    end
+  end
+
+  # The lowest block that every reader is behind and that `b` reaches without a write and without going round, or `b`.
+  private def place(b : Int32, inst : Inst) : Int32
+    to = -1
+    @uses.uses(inst).each do |use|
+      user = use.user
+      at = user.op == Op::Phi ? @cfg.index(user.targets[use.index]) : @homes[user]
+      return b unless @cfg.reachable?(at)
+      if to < 0
+        to = at
+      else
+        while !@dom.dominates?(to, at)
+          to = @dom.idom(to)
+        end
+      end
+    end
+    return b if to < 0
+    while to != b && !clear?(b, to)
+      to = @dom.idom(to)
+    end
+    to
+  end
+
+  # Whether every way from `b`, which is above `to`, to `to` writes nothing and passes `to` once.
+  private def clear?(b : Int32, to : Int32) : Bool
+    seen = [] of Int32
+    work = [to] of Int32
+    while !work.empty?
+      @cfg.preds(work.pop).each do |p|
+        next if p == b || !@cfg.reachable?(p) || seen.includes?(p)
+        return false if p == to # load-late-round
+        return false if seen.size == MOST_CROSSED || block_writes?(p) # load-late-crossed
+        seen << p
+        work << p
+      end
+    end
+    true
+  end
+
+  private def block_writes?(b : Int32) : Bool
+    known = @writes[b]
+    return known == 1_i8 if known >= 0_i8
+    found = @cfg.block(b).insts.any? { |inst| writes?(inst) }
+    @writes[b] = found ? 1_i8 : 0_i8
+    found
+  end
+
+  # A store, a call, or a read that orders what follows it.
+  private def writes?(inst : Inst) : Bool
+    writes_memory?(inst) || ordered_memory?(inst) # load-late-ordered
+  end
+
+  private def put(to : Int32, inst : Inst) : Nil
+    insts = @cfg.block(to).insts
+    at = 0
+    while insts[at].op == Op::Phi
+      at = at + 1
+    end
+    insts.insert(at, inst)
+    @homes[inst] = to
+    @changed = true
+  end
+end
+
+# A value that is a load on every way into its block is loaded there, from the address the way brings: `array[i]` reads
+# the element behind the test of an index from the end as well, and each field of it was held in a register of its own.
+# The addresses that differ in their base alone share one phi of the bases.
+class LoadJoin
+  def initialize(@fn : Function)
+    @uses = KeptTables.uses(@fn)
+    # The phis gone, each to the load that took its place.
+    @joined = ValueMap(Value).new(@fn)
+    @changed = false
+  end
+
+  def run : Bool
+    @fn.blocks.each { |block| join(block) }
+    return false unless @changed
+    # The addresses made here name such a phi too, so every operand is asked, once all are known.
+    @fn.blocks.each do |block|
+      block.insts.each do |inst|
+        k = 0
+        while k < inst.args.size
+          inst.args[k] = @joined[inst.args[k]]? || inst.args[k] # join-renamed
+          k = k + 1
+        end
+      end
+    end
+    true
+  end
+
+  private def join(block : Block) : Nil
+    # What only a raise reads stays where the pass below made it, on each way.
+    return if block.terminator.op == Op::Unreachable
+    moved = [] of Inst
+    k = 0
+    while k < block.insts.size && block.insts[k].op == Op::Phi
+      moved << block.insts[k] if joins?(block.insts[k])
+      k = k + 1
+    end
+    return if moved.empty?
+    bases = [] of Inst
+    made = [] of Inst
+    moved.each do |phi|
+      loads = phi.args.map(&.as(Inst))
+      first = loads[0]
+      address = shared_address(phi, loads, bases, made)
+      load = Inst.new(Op::Load, first.type, [address] of Value, first.aux_int, first.aux, nil, nil, "")
+      load.loc = first.loc
+      made << load
+      loads.each_with_index do |old, n|
+        from = phi.targets[n].insts
+        from.delete_at(from.index(old).as(Int32))
+      end
+      @joined[phi] = load
+    end
+    refill(block.insts, block.insts.reject { |inst| moved.includes?(inst) })
+    at = 0
+    while block.insts[at].op == Op::Phi
+      at = at + 1
+    end
+    bases.each do |base|
+      block.insts.insert(at, base)
+      at = at + 1
+    end
+    made.each do |inst|
+      block.insts.insert(at, inst)
+      at = at + 1
+    end
+    @changed = true
+  end
+
+  # Whether each of the phi's values is a plain load that it alone reads, made in the block it comes from with no write
+  # behind it.
+  private def joins?(phi : Inst) : Bool
+    return false if phi.args.empty?
+    phi.args.each_with_index do |arg, n|
+      return false unless arg.is_a?(Inst)
+      load = arg.as(Inst)
+      return false unless load.op == Op::Load && load.args.size == 1 && load.type == phi.type && !opaque?(load) && @uses.use_count(load) == 1 # join-alone
+      return false unless alignment(load) == alignment(phi.args[0].as(Inst)) && !thread_address?(load.args[0])
+      from = phi.targets[n].insts
+      at = from.size - 1
+      while at >= 0 && from[at] != load
+        return false if writes_memory?(from[at]) || ordered_memory?(from[at]) # join-written
+        at = at - 1
+      end
+      return false if at < 0
+    end
+    true
+  end
+
+  private def alignment(load : Inst) : Int32
+    load.aux.is_a?(MemAux) ? load.aux.as(MemAux).align : 0
+  end
+
+  # The address the joined load reads: the one all the ways read, which the way into the block has made ahead of it, else
+  # a phi of the ways' addresses, or, where they are one element or field of bases that differ, that element of the phi of
+  # the bases.
+  private def shared_address(phi : Inst, loads : Array(Inst), bases : Array(Inst), made : Array(Inst)) : Value
+    addresses = loads.map { |load| load.args[0] }
+    one = addresses[0]
+    return one if addresses.all? { |address| address == one }
+    return phi_of(phi, addresses, bases) unless same_field?(addresses)
+    first = addresses[0].as(Inst)
+    args = first.args.dup
+    args[0] = phi_of(phi, addresses.map { |address| address.as(Inst).args[0] }, bases)
+    gep = Inst.new(Op::Gep, first.type, args, first.aux_int, first.aux, nil, nil, "")
+    gep.loc = first.loc
+    made << gep
+    gep
+  end
+
+  private def same_field?(addresses : Array(Value)) : Bool
+    return false unless addresses.all? { |address| address.is_a?(Inst) && address.as(Inst).op == Op::Gep }
+    first = addresses[0].as(Inst)
+    addresses.all? do |address|
+      gep = address.as(Inst)
+      next false unless gep.type == first.type && gep.args.size == first.args.size && gep.aux.is_a?(GepAux) && first.aux.is_a?(GepAux)
+      next false unless gep.aux.as(GepAux).source_type == first.aux.as(GepAux).source_type
+      same = true
+      k = 1
+      while k < gep.args.size
+        number = int_value(gep.args[k])
+        same = false if number.nil? || number != int_value(first.args[k]) # join-numbers
+        k = k + 1
+      end
+      same
+    end
+  end
+
+  private def phi_of(phi : Inst, values : Array(Value), bases : Array(Inst)) : Value
+    bases.each do |other|
+      next unless other.args.size == values.size
+      same = true
+      values.each_with_index { |value, n| same = false unless other.args[n] == value && other.targets[n] == phi.targets[n] }
+      return other if same
+    end
+    made = Inst.new(Op::Phi, values[0].type, values.dup, 0_i64, nil, phi.targets.dup, nil, "")
+    bases << made
+    made
+  end
+end
+
+def load_join(fn : Function) : Bool
+  return false if fn.blocks.size < 3 || !LoadJoin.new(fn).run
+  fn.relink
+  KeptTables.forget(fn)
+  true
+end
+
+def load_late(fn : Function) : Bool
+  return false if fn.blocks.size < 2
+  late = LoadLate.new(fn)
+  late.run
+  return false unless late.changed?
+  KeptTables.forget(fn)
+  true
+end
+
 pub def run_sink(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
   changed = sink_values(mod, fn)
@@ -425,6 +699,12 @@ end
 def sink_values(mod : Module, fn : Function) : Bool
   late = copy_structs(mod, fn)
   run_dce(mod, fn) if late
+  if load_join(fn)
+    # The addresses each way made for its loads are read no more.
+    run_dce(mod, fn)
+    late = true
+  end
+  late = true if load_late(fn)
   late = true if read_late(fn)
   return late if fn.blocks.size < 3
   sink = Sink.new(mod, fn)

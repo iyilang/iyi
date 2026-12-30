@@ -305,7 +305,8 @@ printf 'module app/hooked\n\nmodule Listed\n  macro finished\n    def self.all :
 printf 'module app/counted\n\nmodule Listed\n  FIRST = 1\n\n  class Second\n  end\nend\n\npub def told : String\n  {{ Listed.constants.map(&.stringify).join(",") }}\nend\n' >"$WORK/unheld/app/counted.iyi"
 printf 'module app/written\n\nmacro finished\n  {%% for name in ["MADE"] %%}\n    {{ name.id }} = 1\n  {%% end %%}\nend\n\npub def told : Int32\n  MADE\nend\n' >"$WORK/unheld/app/written.iyi"
 printf 'module app/topped\n\nLIMIT = 10\n\nclass Held\nend\n\npub def told : String\n  {{ @type.constants.map(&.stringify).join(",") }}\nend\n' >"$WORK/unheld/app/topped.iyi"
-for unheld in again relisted counted topped hooked written; do printf 'module app/use_%s\n\nimport app/%s\n\nputs App::%s.told\n' "$unheld" "$unheld" "${unheld^}" >"$WORK/unheld/app/use_$unheld.iyi"; done
+printf 'module app/extended\n\nmodule Lists\n  def list : String\n    {{ @type.constants.map(&.stringify).join(",") }}\n  end\nend\n\nclass Box\n  extend Lists\n  FIRST = 1\n\n  class Inner\n  end\nend\n\npub def told : String\n  Box.list\nend\n' >"$WORK/unheld/app/extended.iyi"
+for unheld in again relisted counted topped extended hooked written; do printf 'module app/use_%s\n\nimport app/%s\n\nputs App::%s.told\n' "$unheld" "$unheld" "${unheld^}" >"$WORK/unheld/app/use_$unheld.iyi"; done
 # declared_alone TOOL: what a type takes from its modules in the order declared, from the artifacts TOOL writes, and what
 # no artifact holds.
 declared_alone() {
@@ -314,12 +315,13 @@ declared_alone() {
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/declaring" -o "$WORK/second" app/declared.iyi) || return 1
   "$WORK/second" 2>&1 | diff <(printf 'f6 named named App::Declares::Zeta,App::Declares::Alpha tagged later WX Red,Green10\n') - || return 1
   local unheld said
-  for unheld in again relisted counted topped hooked written; do
+  for unheld in again relisted counted topped extended hooked written; do
     case $unheld in
       again) said='takes this default after `App::Again::Kept` wrote its own' ;;
       relisted) said='lists `App::Relisted::Zeta` after a type an artifact would declare later' ;;
       counted) said='lists `App::Counted::Listed::FIRST` before `App::Counted::Listed::Second`' ;;
       topped) said='lists `App::Topped::LIMIT` before `App::Topped::Held`' ;;
+      extended) said='lists `App::Extended::Box::FIRST` before `App::Extended::Box::Inner`' ;;
       written) said='an artifact cannot hold the hook' ;;
       hooked) said='an artifact cannot hold the hook' ;;
     esac
@@ -776,6 +778,9 @@ prove "a list asked of one type is taken for every type's" "$SOURCE/artifact/col
   -- declared_again
 prove "the module's own list is not looked at" "$SOURCE/artifact/collect.iyi" \
   '        next if segment.empty?' '        nil' \
+  -- declared_again
+prove "what extends the type that asks is not looked at" "$SOURCE/artifact/collect.iyi" \
+  '    tree.select { |type| named.any? { |one| one.object_id == type.object_id || descends?(type, one) || descends?(type.metaclass, one) } }' '    tree.select { |type| named.any? { |one| one.object_id == type.object_id || descends?(type, one) } }' \
   -- declared_again
 prove "a hook over the whole program is left out in silence" "$SOURCE/artifact/collect.iyi" \
   '        check_finished_hooks' '        nil' \

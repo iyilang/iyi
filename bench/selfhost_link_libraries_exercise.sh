@@ -331,6 +331,39 @@ case_cross_command() {
   echo "decisive: --cross-compile printed no command with the library: $(cat "$WORK/out/own.txt")"
   return 1
 }
+# `--verbose` prints the command of the linker it runs, as hosted does: the objects by name, kept in the cache
+# directory's folder of the program, and the program where it ends up. A script runs it again from there (another C
+# runtime, say: kriterm's release build), and the same program comes out.
+case_verbose() {
+  local line folder
+  rm -rf "$WORK"/cache/*-named.iyi # objects an earlier compiler kept
+  build_with "$STAGE1" named own "$WITH_LIBS" -- --verbose
+  line="$(grep -E '^cc |link\.exe"? ' "$WORK/out/own.txt" | tail -n 1)"
+  folder="$(ls -d "$WORK"/cache/*-named.iyi 2>/dev/null | head -n 1)"
+  if [ "$RC" -ne 0 ] || [ -z "$line" ] || [ -z "$folder" ]; then
+    echo "decisive: build --verbose printed no linker command, or kept no objects: $(cat "$WORK/out/own.txt")"
+    return 1
+  fi
+  run_of own
+  cp "$WORK/out/own.said" "$WORK/out/verbose.said"
+  rm -f "$WORK/out/own$EXE"
+  if [ "$HOST_OS" = windows ]; then
+    printf '%s\r\n' "${line//%/%%}" >"$folder/again.bat"
+    (cd "$folder" && MSYS_NO_PATHCONV=1 cmd /c again.bat) >"$WORK/out/again.log" 2>&1
+  else
+    (cd "$folder" && eval "$line") >"$WORK/out/again.log" 2>&1
+  fi
+  if [ ! -x "$WORK/out/own$EXE" ]; then
+    echo "decisive: the printed command does not link from the objects' folder: $line"
+    cat "$WORK/out/again.log"
+    return 1
+  fi
+  run_of own
+  cmp -s "$WORK/out/own.said" "$WORK/out/verbose.said" && return 0
+  echo "decisive: the printed command links another program"
+  diff "$WORK/out/verbose.said" "$WORK/out/own.said"
+  return 1
+}
 case_no_library() {
   local rc=0
   env CC=no-such-linker "$STAGE1" build -o "$WORK_NATIVE/out/plain$EXE" "$REPO_NATIVE/samples/iyi/hello.iyi" >"$WORK/out/plain.log" 2>&1 || rc=$?
@@ -339,7 +372,7 @@ case_no_library() {
   return 1
 }
 
-CASES="named release data order flags system lines over package framework thread_local library_package link_flags dll run_and_test artifact missing no_linker command package_name other_system cross_command no_library"
+CASES="named release data order flags system lines over package framework thread_local library_package link_flags dll run_and_test artifact missing no_linker command package_name other_system cross_command no_library verbose"
 
 # cases [NAME...]: runs them; 2 when one is invalid, else 1 when one is decisive.
 cases() {
@@ -381,6 +414,13 @@ mutant() { # mutant CASE...: the cases with a broken compiler
 LOWER="$REPO/src/compiler/lower/program.iyi"
 LINK="$REPO/src/compiler/native/link"
 prove() { prove_mutation "$@" || status=1; }
+
+prove "--verbose prints no linker command" "$LINK/ask.iyi" \
+  '    STDOUT.puts line.join(" ")' '    line.join(" ")' -- mutant verbose
+prove "the objects of the printed command are not kept" "$LINK/ask.iyi" \
+  '        File.write?(File.join(directory, name), File.read(word))' '        nil' -- mutant verbose
+prove "the printed command writes the link's temporary file" "$LINK/ask.iyi" \
+  '        word = word.sub(built, output)' '        nil' -- mutant verbose
 
 if [ "$HOST_OS" = windows ]; then
   prove "Microsoft's linker does not look where IYI_LIBRARY_PATH says" "$LINK/msvc_link.iyi" \

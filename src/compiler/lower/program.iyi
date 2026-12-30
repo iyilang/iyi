@@ -403,9 +403,11 @@ end
 # the program's own code calls (SemanticProgram#iyi_libc_thread_call) and `iyi_funs` names its top-level `fun`s with a
 # body: iyi code, which the link never takes for C. `link_flags` are the command line's `--link-flags`.
 # Returns the refusal, or nil when the executable is written. Nothing is written on a refusal.
-pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String, link_flags : String = "", static_link : Bool = false, library_paths : Array(String) = [] of String, cache_root : String? = nil) : String?
+pub def link_program(mod : Module, objects : Array(ObjectFile), identifier : String, output : String, annotations : Array(LinkAnnotationRecord), thread_call : String? = nil, iyi_funs : Array(String) = [] of String, link_flags : String = "", static_link : Bool = false, library_paths : Array(String) = [] of String, cache_root : String? = nil, kept : String? = nil) : String?
   ask = link_ask(mod, annotations, link_flags, static_link, library_paths)
   return ask if ask.is_a?(String)
+  ask.kept = kept
+  ask.output = File.expand_path(output)
   ask.thread_call = thread_call
   ask.iyi_funs = iyi_funs
   ask.debug = mod.debug_lines
@@ -421,9 +423,11 @@ end
 
 # The link phase of a wasm32 program (native/link/wasi_link.iyi): its objects become one module. *tasks*: whether the host
 # switches between the program's stacks. Returns the refusal, or nil when the module is written.
-pub def link_wasm_module(mod : Module, objects : Array(WasmObject), output : String, annotations : Array(LinkAnnotationRecord), link_flags : String, library_paths : Array(String), tasks : Bool, stripped : Bool = false) : String?
+pub def link_wasm_module(mod : Module, objects : Array(WasmObject), output : String, annotations : Array(LinkAnnotationRecord), link_flags : String, library_paths : Array(String), tasks : Bool, stripped : Bool = false, kept : String? = nil) : String?
   ask = link_ask(mod, annotations, link_flags, false, library_paths)
   return ask if ask.is_a?(String)
+  ask.kept = kept
+  ask.output = File.expand_path(output)
   entry = mod.target.wasi? ? wasm_start(mod) : nil
   return entry if entry.is_a?(String)
   options = WasmLinkOptions.new(mod.target.wasi?)

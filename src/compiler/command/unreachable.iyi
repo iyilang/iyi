@@ -7,7 +7,7 @@ import compiler/command/path_filter::{PathFilter}
 import compiler/foundation/location::{Location}
 import compiler/lower/program::{TypedProgram}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, NamedType, SemanticProgram, Type}
-import compiler/syntax/ast::{ASTNode, Call, Def, If, Macro}
+import compiler/syntax/ast::{ASTNode, Call, Def, If, Macro, Primitive, ProcLiteral}
 import compiler/syntax/visitor::{Visitor}
 import std/csv::{CSV}
 import std/json::{JSON}
@@ -73,6 +73,13 @@ pub class UnreachableTool < Visitor
     false
   end
 
+  # A proc literal's def is no declaration: its body is what the literal calls, and the `->name` and `->obj.name` that
+  # expand into one.
+  def visit(node : ProcLiteral) : Bool
+    node.def.body.accept(self)
+    false
+  end
+
   def visit(node : Macro) : Bool
     false
   end
@@ -133,7 +140,10 @@ pub class UnreachableTool < Visitor
 
   private def judge_def(definition : Def, owner : ModuleType) : Nil
     return if definition.abstract || @tallied.includes?(definition.object_id)
-    return if @typed.prog.typing_new?(definition) || @typed.prog.generated_initialize?(definition)
+    return if @typed.prog.made_new?(definition) || @typed.prog.generated_initialize?(definition)
+    # A C struct's field setter is the compiler's own (hosted knows it by its primitive's place, which has none here).
+    body = definition.body
+    return if body.is_a?(Primitive) && body.name == "struct_or_union_set"
     location = definition.location
     return if location.nil? || location == definition.body.location || !own?(location)
     @tallied.add(definition.object_id)

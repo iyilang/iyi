@@ -113,6 +113,7 @@ def link_with_wasi_sdk(objects : Array(WasmObject), ask : LinkAsk, why : String,
   args.concat(ask.args)
   # What the linker reads beside its arguments is not known here: the next build links again.
   BuildInputs.cannot
+  ask.print_link(path, args, [object], output, {{ flag?(:win32) }})
   ran = Process.run(path, args)
   answer = wasi_answer(path, ran, output, why)
   File.delete?(object)

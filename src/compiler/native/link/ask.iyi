@@ -7,7 +7,10 @@ module compiler/native/link/ask
 # flags or calls a function none of these has is linked by the platform's linker, as hosted links every program: the C
 # compiler driver (libc_link.iyi) or Microsoft's (msvc_link.iyi). That one runs only on the target's own system.
 
+import compiler/platform/linker::{Linker}
 import compiler/platform/target::{Target}
+import std/dir::{Dir}
+import std/file
 
 pub class LinkAsk
   # The used libs' ldflags, libraries and frameworks, in the order and the spelling of the platform linker's command line.
@@ -29,8 +32,35 @@ pub class LinkAsk
   property own_only : Bool = false
   # Where what is asked once a machine is kept, nil for nowhere.
   property cache_root : String? = nil
+  # `--verbose`: the platform linker's command is printed, its objects kept in this directory and the program named where
+  # it ends up, `output`. Nil prints none.
+  property kept : String? = nil
+  property output : String = ""
 
   def initialize
+  end
+
+  # Prints the link *linker* is about to do, as the hosted compiler prints the command it runs: each of *objects* by its
+  # name alone, copied into `kept`, and `output` in place of *built*, the temporary file this link writes. A script runs
+  # that line again from the objects' directory (another C runtime, say), so both outlast the link.
+  def print_link(linker : String, args : Array(String), objects : Array(String), built : String, windows : Bool) : Nil
+    directory = kept
+    return if directory.nil?
+    Dir.mkdir_p(directory)
+    words = [linker]
+    words.concat(args)
+    line = words.map do |word|
+      if objects.includes?(word)
+        name = File.basename(word)
+        File.write?(File.join(directory, name), File.read(word))
+        word = name
+      else
+        word = word.sub(built, output)
+      end
+      windows ? Linker.quote_windows(word) : Linker.quote_posix(word)
+    end
+    STDOUT.puts line.join(" ")
+    STDOUT.flush
   end
 
   # Adds the words one lib gives, *own* where the own linker does what they ask. A refusal calls them *name*.

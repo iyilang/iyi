@@ -29,7 +29,7 @@ samples/iyi/std_time.iyi 2
 samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 2
 samples/iyi/workers.iyi 10
-src/compiler/artifact/collect.iyi 83
+src/compiler/artifact/collect.iyi 86
 src/compiler/artifact/declarations.iyi 41
 # file shrank: the file holds 469 declarations and every one agrees; this row was 471 while the file held more
 src/compiler/artifact/iyimod.iyi 473
@@ -178,7 +178,7 @@ src/compiler/llvm/module.iyi 35
 src/compiler/llvm/pass_manager.iyi 23
 src/compiler/llvm/target.iyi 57
 src/compiler/llvm/values.iyi 109
-src/compiler/loader.iyi 189
+src/compiler/loader.iyi 190
 src/compiler/lower/argument_order.iyi 49
 src/compiler/lower/asm.iyi 10
 src/compiler/lower/block.iyi 15
@@ -595,7 +595,7 @@ src/std/file.iyi 171
 # Linux takes the `{% else %}` arm of the platform block at the top of the file (its syscall
 # layer, with its own architecture arms), which declares more than the Darwin arm. CI's Linux
 # host (x86-64) measures 176 of 176 (run 46435058220, after open_new?, rename_new? and fsync).
-src/std/file.iyi@linux 178
+src/std/file.iyi@linux 179
 src/std/file_utils.iyi 20
 src/std/fileserver.iyi 7
 # file shrank: the file holds 14 declarations and every one agrees; this row was 15 while the file held more

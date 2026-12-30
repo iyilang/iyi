@@ -28,7 +28,7 @@ samples/iyi/std_time.iyi 138
 samples/iyi/visited.iyi 77
 samples/iyi/webapp.iyi 75
 samples/iyi/workers.iyi 94
-src/compiler/artifact/collect.iyi 160
+src/compiler/artifact/collect.iyi 168
 src/compiler/artifact/declarations.iyi 72
 # file shrank: the file holds 434 nodes and every one matches; this row was 435 while the file held more
 src/compiler/artifact/iyimod.iyi 441
@@ -176,7 +176,7 @@ src/compiler/llvm/module.iyi 45
 src/compiler/llvm/pass_manager.iyi 29
 src/compiler/llvm/target.iyi 58
 src/compiler/llvm/values.iyi 109
-src/compiler/loader.iyi 267
+src/compiler/loader.iyi 268
 src/compiler/lower/argument_order.iyi 80
 src/compiler/lower/asm.iyi 32
 src/compiler/lower/block.iyi 60

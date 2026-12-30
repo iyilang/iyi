@@ -591,8 +591,8 @@ src/std/deque.iyi 40
 src/std/derives.iyi 8
 src/std/digest.iyi 191
 src/std/dir.iyi 60
-src/std/dir.iyi@linux 72
-src/std/dir.iyi@windows 65
+src/std/dir.iyi@linux 73
+src/std/dir.iyi@windows 66
 src/std/dns.iyi 151
 src/std/ecdsa.iyi 119
 src/std/eiy.iyi 66
@@ -601,9 +601,9 @@ src/std/enum.iyi 19
 src/std/enumerable.iyi 76
 src/std/env.iyi 44
 src/std/errno.iyi 93
-src/std/file.iyi 225
+src/std/file.iyi 226
 src/std/file.iyi@darwin 228
-src/std/file.iyi@windows 241
+src/std/file.iyi@windows 242
 src/std/file_utils.iyi 22
 src/std/fileserver.iyi 9
 # file shrank: the file holds 321 declarations and every one agrees; this row was 323 while the file held more

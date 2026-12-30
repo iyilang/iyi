@@ -26,7 +26,7 @@ import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionM
 import compiler/ir/layout::{DataLayout}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
-import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList}
+import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, JumpTable, AsmBody, RegList, RmwKind}
 import compiler/native/obj/object::{RelocKind}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/regs::{cond_eq, cond_ne, cond_cs, cond_cc, cond_mi, cond_vs, cond_vc, cond_hi, cond_ls, cond_ge, cond_lt, cond_gt, cond_le, cond_invert, reg_name, callee_saved_gprs, xzr_reg}
@@ -2699,7 +2699,9 @@ class Isel
     bind_result(i, copy_all(acc))
   end
 
-  # ---- atomics: load-exclusive / store-exclusive loops, as LLVM's AArch64 backend emits them at -O0 ----
+  # ---- atomics: load-exclusive / store-exclusive loops -----------------------------------------------------------
+  # Each loop is one instruction until it is encoded, so that nothing the allocator writes (a spill, a reload) lies
+  # between the exclusive load and its store. The instructions are those LLVM's AArch64 backend gives -O0.
 
   def lower_cmpxchg(i : Inst) : Nil
     aux = i.aux.as(MemAux)
@@ -2707,60 +2709,25 @@ class Isel
     expected = first_leaf(i.args[1])
     newv = first_leaf(i.args[2])
     value_type = i.args[1].type
-    bits = mem_bits(value_type)
     old = gpr
     success = gpr
-    loop_block = new_block("cmpxchg.loop")
-    fail_block = new_block("cmpxchg.fail")
-    done_block = new_block("cmpxchg.done")
-    @cur.insts << branch(loop_block.index)
-    @cur = loop_block
-    load = mop(rmw_load_op(acquire_on_load?(aux.ordering) || acquire_on_load?(aux.failure_ordering)))
-    load.size = bits
-    load.defs << vop(old)
-    load.uses << vop(ptr)
-    emit(load)
-    compare(canon(old, value_type), expected)
-    miss = mop(MOp::Bcond)
-    miss.cond = cond_ne
-    miss.target = fail_block.index
-    emit(miss)
-    status = gpr
-    store = mop(rmw_store_op(release_on_store?(aux.ordering)))
-    store.size = bits
-    store.defs << vop(status)
-    store.uses << vop(newv)
-    store.uses << vop(ptr)
-    emit(store)
-    compare_zero(status)
-    retry = mop(MOp::Bcond)
-    retry.cond = cond_ne
-    retry.target = loop_block.index
-    emit(retry)
-    emit(move_imm_inst(success, 1_i64))
-    emit(branch(done_block.index))
-    @cur = fail_block
-    emit(move_imm_inst(success, 0_i64))
-    emit(branch(done_block.index))
-    @cur = done_block
+    m = mop(MOp::CasLoop)
+    m.size = mem_bits(value_type)
+    m.imm = width_of(value_type).to_i64
+    m.cond = exclusive_ordering(acquire_on_load?(aux.ordering) || acquire_on_load?(aux.failure_ordering), release_on_store?(aux.ordering))
+    m.defs << vop(old)
+    m.defs << vop(success)
+    m.uses << vop(ptr)
+    m.uses << vop(expected)
+    m.uses << vop(newv)
+    emit(m)
     bind_result(i, [canon(old, value_type), success])
   end
 
-  # The exclusive load and store of a read-modify-write, by ordering (LLVM's AArch64 mapping): the load takes the
-  # acquire form and the store the release form only when the ordering asks for them. Monotonic selects the plain pair.
-  def rmw_load_op(acquire : Bool) : MOp
-    acquire ? MOp::Ldaxr : MOp::Ldxr
-  end
-
-  def rmw_store_op(release : Bool) : MOp
-    release ? MOp::Stlxr : MOp::Stxr
-  end
-
-  def move_imm_inst(dst : Int32, value : Int64) : MInst
-    m = mop(MOp::MovImm)
-    m.defs << vop(dst)
-    m.imm = value
-    m
+  # The ordering bits of an exclusive loop (LLVM's AArch64 mapping): the load takes the acquire form and the store the
+  # release form only when the ordering asks for them. Monotonic selects the plain pair.
+  def exclusive_ordering(acquire : Bool, release : Bool) : Int32
+    (acquire ? 1 : 0) | (release ? 2 : 0)
   end
 
   # dst <- cond ? a : b, on the flags the last compare set.
@@ -2780,64 +2747,45 @@ class Isel
     ptr = first_leaf(i.args[0])
     value = first_leaf(i.args[1])
     t = i.args[1].type
-    bits = mem_bits(t)
-    old = gpr
-    loop_block = new_block("atomicrmw.loop")
-    done_block = new_block("atomicrmw.done")
-    @cur.insts << branch(loop_block.index)
-    @cur = loop_block
-    load = mop(rmw_load_op(acquire_on_load?(aux.ordering)))
-    load.size = bits
-    load.defs << vop(old)
-    load.uses << vop(ptr)
-    emit(load)
-    rmw = aux.rmw_op
-    newv = value
-    if rmw == "add"
-      newv = binop(MOp::Add, old, value)
-    elsif rmw == "sub"
-      newv = binop(MOp::Sub, old, value)
-    elsif rmw == "and"
-      newv = binop(MOp::And, old, value)
-    elsif rmw == "or"
-      newv = binop(MOp::Orr, old, value)
-    elsif rmw == "xor"
-      newv = binop(MOp::Eor, old, value)
-    elsif rmw == "xchg"
-      newv = value
-    elsif rmw == "nand"
-      ones = binop(MOp::Sub, const_gpr(0_i64), const_gpr(1_i64))
-      newv = binop(MOp::Eor, binop(MOp::And, old, value), ones)
-    elsif rmw == "max" || rmw == "min" || rmw == "umax" || rmw == "umin"
-      signed = rmw == "max" || rmw == "min"
-      keep = rmw == "max" || rmw == "umax"
-      lhs = signed ? canon(old, t) : zext(old, t)
-      rhs = signed ? canon(value, t) : zext(value, t)
-      compare(lhs, rhs)
-      cond = signed ? cond_lt : cond_cc
-      if keep
-        cond = signed ? cond_gt : cond_hi
-      end
-      newv = csel_cond(old, value, cond)
-    else
-      fail("atomicrmw #{rmw} is not lowered in this slice")
+    name = aux.rmw_op
+    kind = rmw_kind(name)
+    unless kind
+      fail("atomicrmw #{name} is not lowered in this slice")
       return
     end
-    status = gpr
-    store = mop(rmw_store_op(release_on_store?(aux.ordering)))
-    store.size = bits
-    store.defs << vop(status)
-    store.uses << vop(newv)
-    store.uses << vop(ptr)
-    emit(store)
-    compare_zero(status)
-    retry = mop(MOp::Bcond)
-    retry.cond = cond_ne
-    retry.target = loop_block.index
-    emit(retry)
-    emit(branch(done_block.index))
-    @cur = done_block
+    # min and max compare as the type's signedness says, and the loop extends the loaded word to match.
+    if kind == RmwKind::Max || kind == RmwKind::Min
+      value = canon(value, t)
+    elsif kind == RmwKind::Umax || kind == RmwKind::Umin
+      value = zext(value, t)
+    end
+    old = gpr
+    m = mop(MOp::RmwLoop)
+    m.size = mem_bits(t)
+    m.imm = kind.value.to_i64 | width_of(t).to_i64.unsafe_shl(8_i64)
+    m.cond = exclusive_ordering(acquire_on_load?(aux.ordering), release_on_store?(aux.ordering))
+    m.defs << vop(old)
+    m.uses << vop(ptr)
+    m.uses << vop(value)
+    emit(m)
     bind_result(i, [canon(old, t)])
+  end
+
+  def rmw_kind(name : String) : RmwKind?
+    case name
+    when "add"  then RmwKind::Add
+    when "sub"  then RmwKind::Sub
+    when "and"  then RmwKind::And
+    when "or"   then RmwKind::Or
+    when "xor"  then RmwKind::Xor
+    when "xchg" then RmwKind::Xchg
+    when "nand" then RmwKind::Nand
+    when "max"  then RmwKind::Max
+    when "min"  then RmwKind::Min
+    when "umax" then RmwKind::Umax
+    when "umin" then RmwKind::Umin
+    else             nil
+    end
   end
 
   # ---- control flow and phi copies ---------------------------------------------------------------

@@ -1,0 +1,5 @@
+module atomic_pressure
+
+# The hosted compiler's program with the same results as atomic_pressure.ir: a hash of every word the exclusive loops
+# answered and of every success bit, then the four cells, as LLVM's atomics leave them.
+puts "-7712489413253618665 -100 -100 -100 -100"

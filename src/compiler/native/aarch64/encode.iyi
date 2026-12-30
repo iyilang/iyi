@@ -13,10 +13,10 @@ module compiler/native/aarch64/encode
 # `move_imm`), in which case the encoder uses x16 as the scratch the spec's
 # assembler uses for the same purpose.
 
-import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, FrameInfo, AsmBody}
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, FrameInfo, AsmBody, RmwKind}
 import compiler/native/obj/object::{Reloc, RelocKind, FrameEvent, FrameOp}
 import compiler/native/emit::{EncodedFunction, EncodeError, note_epilogue}
-import compiler/native/aarch64/regs::{cond_invert, reg_name}
+import compiler/native/aarch64/regs::{cond_invert, cond_cc, cond_gt, cond_hi, cond_lt, reg_name}
 import compiler/native/aarch64/asm::{AsmAssembler}
 import compiler/native/aarch64/opcodes::{aarch64_op}
 import compiler/native/aarch64/fold::{logical_immediate}
@@ -249,14 +249,10 @@ pub class Encoder
       word(acquire_word(inst.size, 0xC8DFFC00_i64, 0x88DFFC00_i64, 0x48DFFC00_i64, 0x08DFFC00_i64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
     elsif op == MOp::Stlr
       word(acquire_word(inst.size, 0xC89FFC00_i64, 0x889FFC00_i64, 0x489FFC00_i64, 0x089FFC00_i64) | (field(inst.uses[1].reg) << 5) | field(inst.uses[0].reg))
-    elsif op == MOp::Ldaxr
-      word(acquire_word(inst.size, 0xC85FFC00_i64, 0x885FFC00_i64, 0x485FFC00_i64, 0x085FFC00_i64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
-    elsif op == MOp::Stlxr
-      word(acquire_word(inst.size, 0xC800FC00_i64, 0x8800FC00_i64, 0x4800FC00_i64, 0x0800FC00_i64) | (field(inst.defs[0].reg) << 16) | (field(inst.uses[1].reg) << 5) | field(inst.uses[0].reg))
-    elsif op == MOp::Ldxr
-      word(acquire_word(inst.size, 0xC85F7C00_i64, 0x885F7C00_i64, 0x485F7C00_i64, 0x085F7C00_i64) | (field(inst.uses[0].reg) << 5) | field(inst.defs[0].reg))
-    elsif op == MOp::Stxr
-      word(acquire_word(inst.size, 0xC8007C00_i64, 0x88007C00_i64, 0x48007C00_i64, 0x08007C00_i64) | (field(inst.defs[0].reg) << 16) | (field(inst.uses[1].reg) << 5) | field(inst.uses[0].reg))
+    elsif op == MOp::CasLoop
+      cas_loop(inst)
+    elsif op == MOp::RmwLoop
+      rmw_loop(inst)
     elsif op == MOp::Dmb
       if inst.imm == 0_i64
         word(0xD5033BBF_i64)
@@ -478,6 +474,86 @@ pub class Encoder
       raise "invalid test bit #{inst.imm}" if inst.imm < 0_i64 || inst.imm >= 64_i64
       base = op == MOp::Tbz ? 0x36000000_i64 : 0x37000000_i64
       word(base | ((inst.imm & 32_i64) << 26) | ((inst.imm & 31_i64) << 19) | field(inst.uses[0].reg))
+    end
+  end
+
+  # ---- exclusive loops --------------------------------------------------------------------------------------
+  # No instruction between the exclusive load and the exclusive store touches memory: all of them are written here.
+
+  # ld[a]xr rt, [rn]
+  def load_exclusive(inst : MInst, rt : Int32, rn : Int32) : Nil
+    base = acquire_word(inst.size, 0xC85F7C00_i64, 0x885F7C00_i64, 0x485F7C00_i64, 0x085F7C00_i64)
+    base = base | 0x8000_i64 if (inst.cond & 1) != 0
+    word(base | (field(rn) << 5) | field(rt))
+  end
+
+  # st[l]xr w17, rt, [rn] ; cbnz w17, the load at `top`
+  def store_exclusive(inst : MInst, rt : Int32, rn : Int32, top : Int64) : Nil
+    base = acquire_word(inst.size, 0xC8007C00_i64, 0x88007C00_i64, 0x48007C00_i64, 0x08007C00_i64)
+    base = base | 0x8000_i64 if (inst.cond & 2) != 0
+    word(base | (17_i64 << 16) | (field(rn) << 5) | field(rt))
+    delta = (top - here) // 4_i64
+    word(0x35000000_i64 | ((delta & 0x7FFFF_i64) << 5) | 17_i64)
+  end
+
+  # The register holding the loaded word `rt` as a value of `width` bits: x16 extended from it, or rt itself at 64.
+  def extend_loaded(rt : Int32, width : Int64, signed : Bool) : Int32
+    return rt if width >= 64_i64
+    base = signed ? 0x93400000_i64 : 0xD3400000_i64 # sbfm, ubfm
+    word(base | ((width - 1_i64) << 10) | (field(rt) << 5) | 16_i64)
+    16
+  end
+
+  def cas_loop(inst : MInst) : Nil
+    old = inst.defs[0].reg
+    address = inst.uses[0].reg
+    width = inst.imm
+    top = here
+    load_exclusive(inst, old, address)
+    # An i1 is 0 or 1 in its canonical form, every other narrow value is sign-extended.
+    compared = extend_loaded(old, width, width > 1_i64)
+    word(0xEB00001F_i64 | (field(inst.uses[1].reg) << 16) | (field(compared) << 5)) # cmp
+    word(0x54000061_i64)                                                            # b.ne over the store and its retry
+    store_exclusive(inst, inst.uses[2].reg, address, top)
+    word(0x9A9F17E0_i64 | field(inst.defs[1].reg)) # cset success, eq
+  end
+
+  def rmw_loop(inst : MInst) : Nil
+    old = inst.defs[0].reg
+    address = inst.uses[0].reg
+    value = inst.uses[1].reg
+    kind = RmwKind.new((inst.imm & 255_i64).to_i32)
+    width = inst.imm.unsafe_shr(8_i64)
+    top = here
+    load_exclusive(inst, old, address)
+    operands = (field(value) << 16) | (field(old) << 5) | 16_i64
+    stored = 16
+    case kind
+    when RmwKind::Add  then word(0x8B000000_i64 | operands)
+    when RmwKind::Sub  then word(0xCB000000_i64 | operands)
+    when RmwKind::And  then word(0x8A000000_i64 | operands)
+    when RmwKind::Or   then word(0xAA000000_i64 | operands)
+    when RmwKind::Xor  then word(0xCA000000_i64 | operands)
+    when RmwKind::Xchg then stored = value
+    when RmwKind::Nand
+      word(0x8A000000_i64 | operands)
+      word(0xAA3003F0_i64) # mvn x16, x16
+    else
+      signed = kind == RmwKind::Max || kind == RmwKind::Min
+      kept = extend_loaded(old, width, signed && width > 1_i64)
+      word(0xEB00001F_i64 | (field(value) << 16) | (field(kept) << 5))                                          # cmp
+      word(0x9A800000_i64 | (field(value) << 16) | (rmw_keeps(kind).to_i64 << 12) | (field(old) << 5) | 16_i64) # csel
+    end
+    store_exclusive(inst, stored, address, top)
+  end
+
+  # The condition under which min and max keep the loaded word.
+  def rmw_keeps(kind : RmwKind) : Int32
+    case kind
+    when RmwKind::Max  then cond_gt
+    when RmwKind::Min  then cond_lt
+    when RmwKind::Umax then cond_hi
+    else                    cond_cc
     end
   end
 

@@ -9,8 +9,9 @@ module compiler/native/link/link
 # build the GOT and the import stubs; apply every relocation; and hand the
 # tables to macho_exe, which writes the bytes and the signature.
 #
-# Position independence: an absolute pointer in __DATA is recorded as a rebase,
-# and an import's pointer as an eager bind through __got. A TLS descriptor's
+# Position independence: an absolute pointer in __DATA or __DATA_CONST is recorded
+# as a rebase, and an import's pointer as an eager bind through __got. __got and
+# the __const sections go to __DATA_CONST, as ld puts them. A TLS descriptor's
 # offset word is the offset into the thread-local template, not an address.
 # Debug and unwind sections from the objects are dropped: nothing unwinds on
 # darwin, and named frames come from the symbol table.
@@ -141,10 +142,7 @@ def macho_name(name : String) : String
   return "__DATA,__thread_data" if name == ".tdata"
   return "__DATA,__thread_bss" if name == ".tbss"
   return "__DATA,__thread_vars" if name == ".tlv"
-  parts = name.split(',')
-  if parts.size == 2 && parts[0] == "__DATA_CONST"
-    return "__DATA,#{parts[1]}"
-  end
+  return "__DATA_CONST,__const" if name == "__DATA,__const"
   name
 end
 
@@ -248,7 +246,7 @@ class Linker
     @got_index = Hash(Int64, Int64).new
     @stub_codes = [] of Int64
     @stub_index = Hash(Int64, Int64).new
-    @got_sec = ExeSection.new("__DATA", "__got", 0_i64, LinkConst::GOT_ALIGN, 0_i64, Slice(UInt8).new(0), false, 0_i64)
+    @got_sec = ExeSection.new("__DATA_CONST", "__got", 0_i64, LinkConst::GOT_ALIGN, 0_i64, Slice(UInt8).new(0), false, 0_i64)
     @stub_sec = ExeSection.new("__TEXT", "__stubs", LinkConst::STUB_FLAGS, LinkConst::STUB_ALIGN, 0_i64, Slice(UInt8).new(0), false, LinkConst::STUB_SIZE)
     @exe = Executable.new(@options.identifier)
     @tls_base = 0_i64
@@ -680,39 +678,12 @@ class Linker
     got_size = @got_codes.size.to_i64 * LinkConst::GOT_SLOT
     got_bytes = Slice(UInt8).new(got_size.to_i32)
     got_bytes.fill(0_u8)
-    @got_sec = ExeSection.new("__DATA", "__got", 0_i64, LinkConst::GOT_ALIGN, got_size, got_bytes, false, 0_i64)
+    @got_sec = ExeSection.new("__DATA_CONST", "__got", 0_i64, LinkConst::GOT_ALIGN, got_size, got_bytes, false, 0_i64)
 
     secs = [] of ExeSection
-    r = 0_i64
-    while r <= 10_i64
-      if r == LinkConst::STUB_RANK && @stub_codes.size > 0
-        secs << @stub_sec
-      end
-      o = 0
-      while o < @out_name.size
-        if @out_name[o].starts_with?("__TEXT,") && section_rank(@out_name[o], zero_fill_kind(@out_kind[o])) == r
-          @out_pos[o] = secs.size.to_i64
-          secs << @out_sec[o]
-        end
-        o = o + 1
-      end
-      r = r + 1_i64
-    end
-    r = 0_i64
-    while r <= 10_i64
-      if r == LinkConst::GOT_RANK && @got_codes.size > 0
-        secs << @got_sec
-      end
-      o = 0
-      while o < @out_name.size
-        if @out_name[o].starts_with?("__DATA,") && section_rank(@out_name[o], zero_fill_kind(@out_kind[o])) == r
-          @out_pos[o] = secs.size.to_i64
-          secs << @out_sec[o]
-        end
-        o = o + 1
-      end
-      r = r + 1_i64
-    end
+    order_segment(secs, "__TEXT,", @stub_codes.size > 0 ? @stub_sec : nil, LinkConst::STUB_RANK)
+    order_segment(secs, "__DATA_CONST,", @got_codes.size > 0 ? @got_sec : nil, LinkConst::GOT_RANK)
+    order_segment(secs, "__DATA,", nil, 0_i64)
     @exe.sections = secs
     @exe.assign_addresses
     @tls_base = 0_i64
@@ -724,6 +695,25 @@ class Linker
       if !tbss.nil?
         @tls_base = tbss.as(ExeSection).addr
       end
+    end
+  end
+
+  # Appends the output sections whose names start with *prefix* by rank, *made* before those of *made_rank*.
+  private def order_segment(secs : Array(ExeSection), prefix : String, made : ExeSection?, made_rank : Int64) : Nil
+    r = 0_i64
+    while r <= 10_i64
+      if r == made_rank && made
+        secs << made
+      end
+      o = 0
+      while o < @out_name.size
+        if @out_name[o].starts_with?(prefix) && section_rank(@out_name[o], zero_fill_kind(@out_kind[o])) == r
+          @out_pos[o] = secs.size.to_i64
+          secs << @out_sec[o]
+        end
+        o = o + 1
+      end
+      r = r + 1_i64
     end
   end
 

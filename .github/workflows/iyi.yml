@@ -2834,7 +2834,10 @@ jobs:
           go-version: stable
           cache: false
       - name: The module exercises of this shard
-        shell: stoop sh {0}
+        # Not under stoop: std/process's gate has a broken copy that only a TERM landing between a child's clone and
+        # its execve catches, and stoop's tracer on Linux moves that moment. The step used the network, so stoop never
+        # saved a proof for it, and nothing that was skipped runs now.
+        shell: bash
         run: bash bench/std_siblings.sh ${{ matrix.shard }} 4
       # std/tls's reads and writes against OpenSSL, each set against its
       # cipher's own rate on the same machine (bench/tls_speed.sh): a share

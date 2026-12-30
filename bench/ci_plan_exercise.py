@@ -388,8 +388,9 @@ identified = sorted(name for name, job in actual_jobs.items()
                     if re.search(r"\bid-token: write\b", planner.code(job["text"])))
 check("only format, iyi-tests and release hold id-token: write",
       identified == ["format", "iyi-tests", "release"], f"{identified}")
-# stoop traces what it runs on Linux, which gdb and a wait for a stopped process do not survive.
-for job, step in (("selfhost", "The self-host gates"),
+# stoop traces what it runs on Linux. gdb and a wait for a stopped process do not survive that, and it moves the
+# moment a signal lands in a starting child, which std/process's broken copy is caught by.
+for job, step in (("selfhost", "The self-host gates"), ("std-siblings", "The module exercises of this shard"),
                   ("samples-surfaces", "An hour of editing costs what is open, not how long")):
     text = planner.code(actual_jobs[job]["text"])
     body = re.search(rf"^      - name: {re.escape(step)}\n(?:        .*\n|\s*\n)*", text, re.M)

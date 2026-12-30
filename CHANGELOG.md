@@ -122,8 +122,19 @@ repaired (see Fixed).
   as.** With `Q < P`, `def f(x : H(P))` takes an `H(Q)`. It was passed over
   without a word, for `def f(x : A)`, when the argument was held as a base class,
   a module or a trait. 0.22.0 takes it.
-  A union with such a member, `def f(x : B | H(Value))`, took every subclass of
-  the class `B` and `H` come from.
+- **A union restriction takes what its alternatives name, and no more.** Beside
+  an alternative that names what no value holds (`H(Value)`, `H(Int)`,
+  `{Int, String}`), `def f(x : B | H(Value))` took every class under the one `B`
+  and `H` come from, and a nested union (`B | H(Value)?`, `(B | _)?`), a
+  metaclass (`H(Int).class`), `Union(B, H(Int))` or a module written by an alias
+  took nothing, so another `f` ran without a word. Two defs that write an alias
+  of such a union are placed as in 0.22.0.
+- **A restriction by an alias of a union takes what 0.22.0 takes.** With
+  `alias X = M | C | Nil` a value held as the class above took `def f(x : X)` for
+  some subclasses and not for others; `alias X = C.class | Nil` took class
+  objects 0.22.0 does not give it, and `alias X = H(Value)?` passed over an
+  `H(Char)` held in a union. Each ran another `f` without a word. So did an
+  arrow (`X -> Nil`) written with such an alias.
 - **A class made from a generic of its parent no longer stops the build.** With
   `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
   value held as `H`'s base class ended in a compiler fault.

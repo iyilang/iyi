@@ -6753,7 +6753,7 @@ if [ "$decl_baseline" -eq 1 ]; then
   # A call's instance matches an alias of the same generic's instance when each type argument restricts to itself
   # (GenericInstanceType#restrict(GenericInstanceType)): a Box(Bar) takes `alias BU = Box(Foo | Bar)`.
   prove_mutation "an instance named through an alias matches only itself" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    $'    ArgRestriction.restrict_instance(ts, arg, allowed)\n  end' \
+    $'    ArgRestriction.restrict_instance(ts, arg, allowed) || (ArgRestriction.stands_under?(arg, allowed, 0) ? arg : nil)\n  end' \
     $'    nil\n  end' \
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then

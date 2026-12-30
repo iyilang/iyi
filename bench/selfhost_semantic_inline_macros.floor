@@ -551,9 +551,9 @@ src/iyi/io.iyi@windows 49
 src/iyi/macros.iyi 1
 src/iyi/number.iyi 69
 src/iyi/object.iyi 28
-src/iyi/prelude.iyi 769
-src/iyi/prelude.iyi@darwin 781
-src/iyi/prelude.iyi@windows 877
+src/iyi/prelude.iyi 773
+src/iyi/prelude.iyi@darwin 785
+src/iyi/prelude.iyi@windows 881
 src/iyi/primitives.iyi 587
 src/iyi/range.iyi 16
 src/iyi/set.iyi 13

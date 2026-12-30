@@ -1,0 +1,13 @@
+module a/b
+
+pub def lit(x : Int32) : String
+  "a/b lit"
+end
+
+module Ext
+  def lit(x : Int32) : String
+    "ext lit"
+  end
+end
+
+extend Ext

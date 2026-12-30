@@ -612,6 +612,7 @@ EI_DIR="$REPO/bench/fixtures/compile_enum_import"
 GP_DIR="$REPO/bench/fixtures/compile_global_path"
 MN_DIR="$REPO/bench/fixtures/compile_module_names"
 RN_DIR="$REPO/bench/fixtures/compile_root_names"
+SO_DIR="$REPO/bench/fixtures/compile_scope_owned"
 ON_DIR="$REPO/bench/fixtures/compile_outer_names"
 TN_DIR="$REPO/bench/fixtures/compile_template_names"
 FR_DIR="$REPO/bench/fixtures/compile_finished_require"
@@ -2326,6 +2327,9 @@ module_names_port() {
 # A call with no receiver asks each scope around it in hosted's order: a unit's own defs, then what its file imports, then
 # the module around it (the root module of a program with an iyi.mod, around every other), and defs that take only some of
 # an argument's types leave it to the next. Two imports that take it are ambiguous, however many come between them.
+scope_owned_port() {
+  prelude_port scope_owned "$SO_DIR" main.iyi
+}
 root_names_port() {
   prelude_port root_names "$RN_DIR" main.iyi && refusal_port root_clash "$RN_DIR" clash_refused.iyi prelude \
     && refusal_port root_global "$RN_DIR" global_refused.iyi prelude && refusal_port root_cast "$RN_DIR" cast_refused.iyi prelude
@@ -4714,6 +4718,16 @@ if prelude_shipped root_names "$RN_DIR" main.iyi \
 else
   echo "  FAIL: a call by a name the scopes around it share diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_root_names.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped scope_owned "$SO_DIR" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_scope_owned.txt")" = "$(printf 'root told\nroot told, root mixed, root inside, root inner\nroot told, root mixed, root inside, root inner\nbox beside\nroot lit\nroot shared\ny wide\ngen body\ngen body\ny body\ngen body\ngen body')" ] \
+   && scope_owned_port; then
+  echo "  compile_scope_owned: identical stdout ($(tr -d '\r' < "$WORK/out_cr_scope_owned.txt" | tr '\n' ' '))"
+else
+  echo "  FAIL: a call a module around it has only in part diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_scope_owned.log" 2>/dev/null
   status=1
 fi
 rm -f "$WORK/why"
@@ -10158,6 +10172,31 @@ mutate_compiler_source "a later item of a type position reads no import of the m
   '      curr = find_item(owner.as(ModuleType), path.names[i], false) || program.unit_imported_type?(owner, path.names[i])' \
   '      curr = find_item(owner.as(ModuleType), path.names[i], false)' \
   -- check_port_fn module_names_port
+mutate_compiler_source "a module around a call has it through a def of a module it extends" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    found.matches.all? { |match| own.any? { |definition| definition.object_id == match.definition.object_id } } ? found : @no_arms' \
+  '    found' \
+  -- check_port_fn scope_owned_port
+mutate_compiler_source "a number is cast for a module around a call only after its defs are taken as written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    cast_only = converting && walk == ArmWalk::Unit' \
+  '    cast_only = false' \
+  -- check_port_fn scope_owned_port
+mutate_compiler_source "an exact answer kept without casts stands for a module lookup with them" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  'walk == ArmWalk::Unit ? (autocast ? 256 : 128)' \
+  'walk == ArmWalk::Unit ? 128' \
+  -- check_port_fn scope_owned_port
+mutate_compiler_source "a generic instance asks the imports its generic type body writes" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return generic unless typed_on_instance?(scope) && generic.is_a?(ModuleType)' \
+  '    return generic' \
+  -- check_port_fn scope_owned_port
+mutate_compiler_source "a generic instance does not ask the module around its generic type" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    enclosing = walks_out?(node) && typed_on_instance?(TypeQueries.instance_type(@current_type).devirtualize)' \
+  '    enclosing = false' \
+  -- check_port_fn scope_owned_port
 mutate_compiler_source "the module around a file is asked before what the file imports" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '      if imports = scope_import_defs(mod)

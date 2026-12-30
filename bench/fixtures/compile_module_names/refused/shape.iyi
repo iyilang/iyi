@@ -1,0 +1,11 @@
+module refused/shape
+
+import shape::*
+
+class C
+  def f : String
+    Shape.go
+  end
+end
+
+puts C.new.f

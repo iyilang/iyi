@@ -1,0 +1,10 @@
+module d/shape
+
+import shape::{SIZE, T}
+
+def size : Int32
+  Shape::SIZE
+end
+
+puts size
+puts Shape::T.new.who

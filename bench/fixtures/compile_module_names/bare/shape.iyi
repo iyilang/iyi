@@ -1,0 +1,11 @@
+module bare/shape
+
+import shape
+
+class C
+  def f : Int32
+    Shape::LIMIT
+  end
+end
+
+puts C.new.f

@@ -218,7 +218,7 @@ end
 pub def distinct_inputs_and_defs?(isa : Int32, inst : MInst) : Bool
   if isa == isa_aarch64
     return true unless inst.asm.nil?
-    return inst.opcode == MOp::Stxr.value.to_i32 || inst.opcode == MOp::Stlxr.value.to_i32
+    return inst.opcode == MOp::CasLoop.value.to_i32 || inst.opcode == MOp::RmwLoop.value.to_i32
   end
   if isa == isa_amd64
     return amd64_distinct_inputs_and_defs?(inst)
@@ -318,7 +318,7 @@ end
 # instruction that reads the flags on x86_64.
 pub def condition_shown?(isa : Int32, inst : MInst) : Bool
   if isa == isa_aarch64
-    return inst.opcode == MOp::Bcond.value.to_i32
+    return inst.opcode == MOp::Bcond.value.to_i32 || inst.opcode == MOp::CasLoop.value.to_i32 || inst.opcode == MOp::RmwLoop.value.to_i32
   end
   if isa == isa_amd64
     return amd64_reads_condition?(inst)

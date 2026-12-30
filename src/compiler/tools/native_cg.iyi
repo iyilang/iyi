@@ -22,7 +22,7 @@ import compiler/platform/target::{Target}
 import compiler/native/driver::{compile_module, function_mir, macho_bytes, dump_mfunction, symbol_table}
 import compiler/native/targets::{encode_mir}
 import compiler/native/emit::{EncodedFunction, EncodeError}
-import compiler/native/mir::{MInst, MOp, Operand, OperandKind, FrameInfo}
+import compiler/native/mir::{MInst, MOp, Operand, OperandKind, FrameInfo, RmwKind}
 import compiler/native/aarch64/encode::{Encoder}
 import compiler/native/obj/object::{ObjectFile, ObjFormat, ObjError, RelocKind, SymbolKind, SectionKind}
 import compiler/native/obj/macho::{read_object}
@@ -41,6 +41,66 @@ class Form
 
   def initialize(@asm : String, @inst : MInst)
   end
+end
+
+# A whole exclusive loop of x1 = [x2] with x3, at an access of *size* bits and an ordering of *cond*.
+def cas_form(size : Int32, width : Int64, cond : Int32) : MInst
+  m = mk(MOp::CasLoop)
+  m.size = size
+  m.imm = width
+  m.cond = cond
+  m.defs << reg(1)
+  m.defs << reg(5)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  m.uses << reg(4)
+  m
+end
+
+def rmw_form(kind : RmwKind, size : Int32, width : Int64, cond : Int32) : MInst
+  m = mk(MOp::RmwLoop)
+  m.size = size
+  m.imm = kind.value.to_i64 | width.unsafe_shl(8_i64)
+  m.cond = cond
+  m.defs << reg(1)
+  m.uses << reg(2)
+  m.uses << reg(3)
+  m
+end
+
+# Each shape of the two loops: the four orderings, the four access sizes, every operation of the read-modify-write.
+# The two branches are words, the assembler having no `.+n`: 54000061 is b.ne .+12, 35ffffxx cbnz w17 back to the load.
+def exclusive_forms(acc : Array(Form)) : Nil
+  cas = " ; cmp x1, x3 ; .inst 0x54000061 ; "
+  set = " ; cset x5, eq"
+  acc << Form.new("ldxr x1, [x2]" + cas + "stxr w17, x4, [x2] ; .inst 0x35ffff91" + set, cas_form(64, 64_i64, 0))
+  acc << Form.new("ldaxr x1, [x2]" + cas + "stxr w17, x4, [x2] ; .inst 0x35ffff91" + set, cas_form(64, 64_i64, 1))
+  acc << Form.new("ldxr x1, [x2]" + cas + "stlxr w17, x4, [x2] ; .inst 0x35ffff91" + set, cas_form(64, 64_i64, 2))
+  acc << Form.new("ldaxr x1, [x2]" + cas + "stlxr w17, x4, [x2] ; .inst 0x35ffff91" + set, cas_form(64, 64_i64, 3))
+  acc << Form.new("ldaxr w1, [x2] ; sbfm x16, x1, #0, #31 ; cmp x16, x3 ; .inst 0x54000061 ; stlxr w17, w4, [x2] ; .inst 0x35ffff71 ; cset x5, eq", cas_form(32, 32_i64, 3))
+  acc << Form.new("ldaxrh w1, [x2] ; sbfm x16, x1, #0, #15 ; cmp x16, x3 ; .inst 0x54000061 ; stlxrh w17, w4, [x2] ; .inst 0x35ffff71 ; cset x5, eq", cas_form(16, 16_i64, 3))
+  acc << Form.new("ldaxrb w1, [x2] ; sbfm x16, x1, #0, #7 ; cmp x16, x3 ; .inst 0x54000061 ; stlxrb w17, w4, [x2] ; .inst 0x35ffff71 ; cset x5, eq", cas_form(8, 8_i64, 3))
+  acc << Form.new("ldxrb w1, [x2] ; ubfm x16, x1, #0, #0 ; cmp x16, x3 ; .inst 0x54000061 ; stxrb w17, w4, [x2] ; .inst 0x35ffff71 ; cset x5, eq", cas_form(8, 1_i64, 0))
+  plain = "ldaxr x1, [x2] ; "
+  back = " ; stlxr w17, x16, [x2] ; .inst 0x35ffffb1"
+  acc << Form.new(plain + "add x16, x1, x3" + back, rmw_form(RmwKind::Add, 64, 64_i64, 3))
+  acc << Form.new(plain + "sub x16, x1, x3" + back, rmw_form(RmwKind::Sub, 64, 64_i64, 3))
+  acc << Form.new(plain + "and x16, x1, x3" + back, rmw_form(RmwKind::And, 64, 64_i64, 3))
+  acc << Form.new(plain + "orr x16, x1, x3" + back, rmw_form(RmwKind::Or, 64, 64_i64, 3))
+  acc << Form.new(plain + "eor x16, x1, x3" + back, rmw_form(RmwKind::Xor, 64, 64_i64, 3))
+  acc << Form.new("ldxr x1, [x2] ; stxr w17, x3, [x2] ; .inst 0x35ffffd1", rmw_form(RmwKind::Xchg, 64, 64_i64, 0))
+  acc << Form.new("ldaxr w1, [x2] ; stxr w17, w3, [x2] ; .inst 0x35ffffd1", rmw_form(RmwKind::Xchg, 32, 32_i64, 1))
+  acc << Form.new("ldxrh w1, [x2] ; stlxrh w17, w3, [x2] ; .inst 0x35ffffd1", rmw_form(RmwKind::Xchg, 16, 16_i64, 2))
+  acc << Form.new("ldaxrb w1, [x2] ; stlxrb w17, w3, [x2] ; .inst 0x35ffffd1", rmw_form(RmwKind::Xchg, 8, 8_i64, 3))
+  acc << Form.new("ldaxr x1, [x2] ; and x16, x1, x3 ; mvn x16, x16 ; stlxr w17, x16, [x2] ; .inst 0x35ffff91", rmw_form(RmwKind::Nand, 64, 64_i64, 3))
+  pick = " ; stlxr w17, x16, [x2] ; .inst 0x35ffff91"
+  acc << Form.new(plain + "cmp x1, x3 ; csel x16, x1, x3, gt" + pick, rmw_form(RmwKind::Max, 64, 64_i64, 3))
+  acc << Form.new(plain + "cmp x1, x3 ; csel x16, x1, x3, lt" + pick, rmw_form(RmwKind::Min, 64, 64_i64, 3))
+  acc << Form.new(plain + "cmp x1, x3 ; csel x16, x1, x3, hi" + pick, rmw_form(RmwKind::Umax, 64, 64_i64, 3))
+  acc << Form.new(plain + "cmp x1, x3 ; csel x16, x1, x3, lo" + pick, rmw_form(RmwKind::Umin, 64, 64_i64, 3))
+  acc << Form.new("ldaxr w1, [x2] ; sbfm x16, x1, #0, #31 ; cmp x16, x3 ; csel x16, x1, x3, gt ; stlxr w17, w16, [x2] ; .inst 0x35ffff71", rmw_form(RmwKind::Max, 32, 32_i64, 3))
+  acc << Form.new("ldaxrb w1, [x2] ; ubfm x16, x1, #0, #7 ; cmp x16, x3 ; csel x16, x1, x3, hi ; stlxrb w17, w16, [x2] ; .inst 0x35ffff71", rmw_form(RmwKind::Umax, 8, 8_i64, 3))
+  nil
 end
 
 def reg(n : Int32) : Operand
@@ -174,12 +234,9 @@ def forms : Array(Form)
   m.imm = -4096_i64
   acc << Form.new("sub sp, sp, #4096", m)
   acc << Form.new("str xzr, [sp]", mk(MOp::ZeroSp))
-  acc << Form.new("ldar x1, [x2]", atomic(MOp::Ldar, 64, 1, 2, 0))
-  acc << Form.new("stlr x1, [x2]", atomic(MOp::Stlr, 64, 1, 2, 0))
-  acc << Form.new("ldaxr x1, [x2]", atomic(MOp::Ldaxr, 64, 1, 2, 0))
-  acc << Form.new("stlxr w3, x1, [x2]", atomic(MOp::Stlxr, 64, 1, 2, 3))
-  acc << Form.new("ldxr x1, [x2]", atomic(MOp::Ldxr, 64, 1, 2, 0))
-  acc << Form.new("stxr w3, x1, [x2]", atomic(MOp::Stxr, 64, 1, 2, 3))
+  acc << Form.new("ldar x1, [x2]", atomic(MOp::Ldar, 64, 1, 2))
+  acc << Form.new("stlr x1, [x2]", atomic(MOp::Stlr, 64, 1, 2))
+  exclusive_forms(acc)
   m = mk(MOp::Dmb)
   m.imm = 0_i64
   acc << Form.new("dmb ish", m)
@@ -698,17 +755,13 @@ def mem(op : MOp, bits : Int32, signed : Bool, fp : Bool, rt : Int32, rn : Int32
   m
 end
 
-def atomic(op : MOp, bits : Int32, rt : Int32, rn : Int32, status : Int32) : MInst
+def atomic(op : MOp, bits : Int32, rt : Int32, rn : Int32) : MInst
   m = mk(op)
   m.size = bits
-  if op == MOp::Ldar || op == MOp::Ldaxr || op == MOp::Ldxr
+  if op == MOp::Ldar
     m.defs << reg(rt)
     m.uses << reg(rn)
-  elsif op == MOp::Stlr
-    m.uses << reg(rt)
-    m.uses << reg(rn)
   else
-    m.defs << reg(status)
     m.uses << reg(rt)
     m.uses << reg(rn)
   end

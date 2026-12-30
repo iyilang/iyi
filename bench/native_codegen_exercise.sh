@@ -544,31 +544,52 @@ fi
 
 # ---- 4b. each ordering selects its own exclusive pair: acquire on the load for acquire and seq_cst, release on
 # the store for release and seq_cst, and the plain pair for monotonic (LLVM's AArch64 mapping) -----------------
-# expect_ord <function> <load op> <store op>: the function's MIR holds that pair and not the other forms.
+# expect_ord <function> <loop> <ordering bits>: the function's MIR holds that one loop (1 the load acquires, 2 the
+# store releases).
 expect_ord() {
-  local fn=$1 load=$2 store=$3 mir oload=Ldaxr ostore=Stlxr
-  [ "$load" = Ldaxr ] && oload=Ldxr
-  [ "$store" = Stlxr ] && ostore=Stxr
+  local fn=$1 loop=$2 cond=$3 mir
   if ! mir=$("$DRV" mir "$(native_path "$FIX/rmw.ir")" "$fn"); then
     fail "$fn: could not produce MIR"
     return
   fi
-  mir=$(printf '%s\n' "$mir" | tail -n +2)
-  if echo "$mir" | grep -qw "$load" && echo "$mir" | grep -qw "$store" && ! echo "$mir" | grep -qw "$oload" && ! echo "$mir" | grep -qw "$ostore"; then
-    echo "$fn: $load and $store"
+  if [ "$(printf '%s\n' "$mir" | grep -cE '(CasLoop|RmwLoop)/')" -eq 1 ] && printf '%s\n' "$mir" | grep -qE "$loop/64 .* cond=$cond( |\$)"; then
+    echo "$fn: $loop of ordering $cond"
   else
-    fail "$fn: its exclusive pair is not $load and $store"
+    fail "$fn: its exclusive loop is not $loop of ordering $cond"
   fi
 }
 echo "== 4b. each atomicrmw and cmpxchg ordering selects its own exclusive pair"
-expect_ord ord_mono Ldxr Stxr
-expect_ord ord_acq Ldaxr Stxr
-expect_ord ord_rel Ldxr Stlxr
-expect_ord ord_seq Ldaxr Stlxr
-expect_ord ord_cas_mono Ldxr Stxr
-expect_ord ord_cas_acq Ldaxr Stxr
-expect_ord ord_cas_rel Ldxr Stlxr
-expect_ord ord_cas_seq Ldaxr Stlxr
+expect_ord ord_mono RmwLoop 0
+expect_ord ord_acq RmwLoop 1
+expect_ord ord_rel RmwLoop 2
+expect_ord ord_seq RmwLoop 3
+expect_ord ord_cas_mono CasLoop 0
+expect_ord ord_cas_acq CasLoop 1
+expect_ord ord_cas_rel CasLoop 2
+expect_ord ord_cas_seq CasLoop 3
+
+# ---- 4b2. nothing lies between an exclusive load and its store: a spill or a reload there clears the monitor on Apple
+# silicon and the loop never ends. qemu does not show it, so the emitted instructions are read, of fixtures that keep
+# far more alive than there are registers, under both allocators and for both systems. -------------------------
+check_exclusive() {
+  local driver=$1 alloc base objects=()
+  for base in rmw narrow_cmpxchg atomic_pressure; do
+    sed -e 's/^target triple = .*/target triple = "aarch64-unknown-linux-gnu"/' \
+        -e 's/^target datalayout = .*/target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32"/' \
+        "$FIX/$base.ir" >"$WORK/x.$base.linux.ir" || return 124
+    for alloc in linear pin; do
+      rm -f "$WORK/x.$base.$alloc.o" "$WORK/x.$base.$alloc.linux.o" || return 124
+      IYI_NATIVE_REGALLOC=$alloc "$driver" obj "$(native_path "$FIX/$base.ir")" "$(native_path "$WORK/x.$base.$alloc.o")" >"$WORK/x.log" 2>&1 \
+        && IYI_NATIVE_REGALLOC=$alloc "$driver" obj "$(native_path "$WORK/x.$base.linux.ir")" "$(native_path "$WORK/x.$base.$alloc.linux.o")" >>"$WORK/x.log" 2>&1 \
+        || { cat "$WORK/x.log"; return 124; }
+      objects+=("$(native_path "$WORK/x.$base.$alloc.o")" "$(native_path "$WORK/x.$base.$alloc.linux.o")")
+    done
+  done
+  "$PY" "$(native_path "$REPO/bench/native_exclusive_check.py")" "$(native_path "$LLVM_OBJDUMP")" "${objects[@]}"
+  case $? in 0) return 0 ;; 1) return 1 ;; *) return 124 ;; esac
+}
+echo "== 4b2. every exclusive load reaches its store over register instructions alone"
+check_exclusive "$DRV" || fail "an exclusive loop holds something that can clear the monitor"
 
 # ---- 4c. switch forms: a dense switch indexes a jump table, a sparse one and one with no cases keep the compare
 # chain. The MIR dump names each table with its entry count and lowest case. ----------------------------------
@@ -841,7 +862,7 @@ prove_mutation() {
   fi
   mutation_total=$((mutation_total + 1))
   case "$check" in
-    check_probe|check_mono_pair|check_tlvp_kind|check_tls_clobbers|check_tbss_placed|check_tp_mask|check_sect_align|check_link_names) ;;
+    check_probe|check_mono_pair|check_exclusive|check_tlvp_kind|check_tls_clobbers|check_tbss_placed|check_tp_mask|check_sect_align|check_link_names) ;;
     *)
       if [ "$HOST_ID" != darwin-arm64 ]; then
         host_limited "mutation $name: its original runtime detector requires macOS arm64"
@@ -955,7 +976,7 @@ check_mono_pair() {
   local mir
   mir=$("$1" mir "$(native_path "$FIX/rmw.ir")" ord_mono) || return 124
   [ -n "$mir" ] || return 124
-  printf '%s\n' "$mir" | grep -qw Ldxr
+  printf '%s\n' "$mir" | grep -qE 'RmwLoop/64 .* cond=0( |$)'
 }
 check_jump_dense() { check_fixture "$1" jump_dense; }
 # This mutation is specific to linear-scan control-flow successors.
@@ -1094,9 +1115,9 @@ prove_mutation "asm: leave a narrow result uncanonicalised" \
   '      out_regs[k] = v' \
   check_narrow_asm
 prove_mutation "cmpxchg: compare the zero-extended exclusive load" \
-  src/compiler/native/aarch64/isel.iyi \
-  'compare(canon(old, value_type), expected)' \
-  'compare(old, expected)' \
+  src/compiler/native/aarch64/encode.iyi \
+  'compared = extend_loaded(old, width, width > 1_i64)' \
+  'compared = extend_loaded(old, width, false)' \
   check_narrow_cmpxchg
 prove_mutation "switch: retain the raw narrow case key" \
   src/compiler/native/aarch64/isel.iyi \
@@ -1160,9 +1181,9 @@ prove_mutation "byval: the caller passes its own object instead of a copy" \
   # Copies' \
   check_byval
 prove_mutation "atomicrmw max: the keep branch selects the smaller value" \
-  src/compiler/native/aarch64/isel.iyi \
-  'cond = signed ? cond_gt : cond_hi' \
-  'cond = signed ? cond_lt : cond_hi' \
+  src/compiler/native/aarch64/encode.iyi \
+  'when RmwKind::Max  then cond_gt' \
+  'when RmwKind::Max  then cond_lt' \
   check_rmw
 prove_mutation "memmove: a large move calls the copy helper" \
   src/compiler/native/aarch64/isel.iyi \
@@ -1186,9 +1207,17 @@ prove_mutation "i128 argument: the high half is passed in the low half's registe
   check_wide
 prove_mutation "atomicrmw monotonic: the load takes the acquire form" \
   src/compiler/native/aarch64/isel.iyi \
-  'acquire ? MOp::Ldaxr : MOp::Ldxr' \
-  'MOp::Ldaxr' \
+  '(acquire ? 1 : 0)' \
+  '1' \
   check_mono_pair
+prove_mutation "exclusive loop: the frame is written between the load and its store" \
+  src/compiler/native/aarch64/encode.iyi \
+  '    load_exclusive(inst, old, address)
+    operands = ' \
+  '    load_exclusive(inst, old, address)
+    word(0xF90003FF_i64)
+    operands = ' \
+  check_exclusive
 
 prove_mutation "jump table: the index is one too high, so every case reads the next entry" \
   src/compiler/native/aarch64/isel.iyi \
@@ -1298,15 +1327,15 @@ else
   fail "the proof helper accepted a mutation that changes nothing"
 fi
 if [ "$HOST_ID" = darwin-arm64 ]; then
-  expected_checked=42
+  expected_checked=43
   expected_limited=0
 else
-  expected_checked=14
+  expected_checked=15
   expected_limited=28
 fi
 printf 'mutations: %s total, %s checked, %s caught, %s host-limited\n' \
   "$mutation_total" "$mutation_checked" "$mutation_caught" "$mutation_limited"
-[ "$mutation_total" -eq 42 ] || fail "the mutation inventory is not 42"
+[ "$mutation_total" -eq 43 ] || fail "the mutation inventory is not 43"
 [ "$mutation_checked" -eq "$expected_checked" ] || fail "the expected mutations were not all checked"
 [ "$mutation_caught" -eq "$expected_checked" ] || fail "not every checked mutation was caught"
 [ "$mutation_limited" -eq "$expected_limited" ] || fail "the host-limited mutation inventory is incomplete"

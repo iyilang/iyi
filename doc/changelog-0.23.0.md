@@ -19,6 +19,12 @@ Crystal, which 0.22.0 was and this release no longer has.
   (self-hosted compiler).** A proc literal with such a `case` in a loop, beside a
   block given to a method, stopped the compiler ("expected to find Unreachable
   node"). 0.22.0 builds it.
+- **A module whose name ends like one it imports is itself inside.** In
+  `module b/shape`, importing `shape`, `Shape` in a class body was the root
+  `shape`: `Shape.go` ran its `go` and not the one of `b/shape`, without a
+  word, and names 0.22.0 refuses there built. At the top of the file and in its
+  defs, `Shape::LIMIT` and `Shape::T`, which the file's imports supply, were
+  refused. A path through a module reaches what its file imports, as in 0.22.0.
 - **A module read back from the artifact this compiler wrote is its module.** A
   macro of another module saw no annotation on its instance variables or its
   enums, so a type with `derive serializable` wrote a field marked

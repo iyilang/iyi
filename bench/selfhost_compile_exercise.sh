@@ -610,6 +610,7 @@ HN_PATH="$REPO_NATIVE/bench/fixtures/compile_header_names/lib${path_separator}$R
 PF_DIR="$REPO/bench/fixtures/compile_private_file"
 EI_DIR="$REPO/bench/fixtures/compile_enum_import"
 GP_DIR="$REPO/bench/fixtures/compile_global_path"
+MN_DIR="$REPO/bench/fixtures/compile_module_names"
 FR_DIR="$REPO/bench/fixtures/compile_finished_require"
 # prelude_shipped / prelude_port TAG CWD ENTRY: the shipped build with its default prelude and the pure compiler's with --prelude,
 # as header_guard is built; 0 when both build and the programs print the same.
@@ -2324,6 +2325,12 @@ mod_fetch_port() {
 global_path_port() {
   prelude_port global_main "$GP_DIR" main.iyi && prelude_port global_own "$GP_DIR" own_ok.iyi && prelude_port global_lone "$GP_DIR" lone.iyi \
     && prelude_port global_parents "$GP_DIR" parents.iyi && refusal_port global_wall "$GP_DIR" wall_refused.iyi prelude
+}
+# A module whose name ends like one it imports (`module b/shape` importing `shape`): a path through it reaches what its
+# file imports, as from any module, and its own items come before them, at whatever depth the path is written.
+module_names_port() {
+  prelude_port names_path "$MN_DIR" main.iyi && refusal_port names_own "$MN_DIR" own_refused.iyi prelude \
+    && refusal_port names_bare "$MN_DIR" bare_refused.iyi prelude
 }
 finished_port() {
   init_rank_port finished_loaded "$FR_DIR" loaded.iyi && init_rank_port finished_late "$FR_DIR" loaded_late.iyi \
@@ -4702,6 +4709,18 @@ if prelude_shipped global_main "$GP_DIR" main.iyi \
 else
   echo "  FAIL: a global path through an import diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_global_main.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+if prelude_shipped names_path "$MN_DIR" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_names_path.txt")" = "$(printf '7\nroot-T\n0\nroot-full u\nown-go\nroot-T 7\nArray(Shape::T)\nown-go\n13\n7\n7\n9\nroot-T\n7\nroot-T')" ] \
+   && refusal_shipped names_own "$MN_DIR" own_refused.iyi prelude && grep -q "undefined method 'go' for Refused::Shape:Module" "$WORK/msg_cr_names_own.txt" \
+   && refusal_shipped names_bare "$MN_DIR" bare_refused.iyi prelude && grep -q "undefined constant Shape::LIMIT" "$WORK/msg_cr_names_bare.txt" \
+   && module_names_port; then
+  echo "  compile_module_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_names_path.txt" | tr '\n' ' ')) and the same refusals where a module's name is that of one it imports"
+else
+  echo "  FAIL: a path through a module named like its import diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_names_path.log" 2>/dev/null
   status=1
 fi
 rm -f "$WORK/why"
@@ -10177,6 +10196,26 @@ mutate_compiler_source "a type position's global path reads no imported name" \
   '      curr = program.lookup_global_first(path.names[0], path)' \
   '      curr = program.lookup_type(path.names[0])' \
   -- check_port_fn global_path_port
+mutate_compiler_source "a module met on the way out loses to the program's of its name" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'      if found\n        t = found\n' \
+  $'      if found\n        if !own && found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit\n          if top = lookup_type(first_name)\n            found = top\n          end\n        end\n        t = found\n' \
+  -- check_port_fn module_names_port
+mutate_compiler_source "a path's first name meets no import wall" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      if found && walled_path?(path, found)' \
+  '      if false && found && walled_path?(path, found)' \
+  -- check_port_fn module_names_port
+mutate_compiler_source "a later item of a path reads no import of the module" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '            curr = lookup_path_item_in_parents(c.as(ModuleType), name) || unit_imported_type?(c, name)' \
+  '            curr = lookup_path_item_in_parents(c.as(ModuleType), name)' \
+  -- check_port_fn module_names_port
+mutate_compiler_source "a later item of a type position reads no import of the module" \
+  "$REPO/src/compiler/types/lookup.iyi" \
+  '      curr = find_item(owner.as(ModuleType), path.names[i], false) || program.unit_imported_type?(owner, path.names[i])' \
+  '      curr = find_item(owner.as(ModuleType), path.names[i], false)' \
+  -- check_port_fn module_names_port
 # A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong
 # directory it is refused; the file it would load first is refused by name.
 mutate_compiler_source "a require a finished hook writes reaches the lowering" \

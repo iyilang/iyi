@@ -222,7 +222,7 @@ pub class TypeLookup
         owner = target
       end
       return nil unless owner.is_a?(ModuleType)
-      curr = find_item(owner.as(ModuleType), path.names[i], false)
+      curr = find_item(owner.as(ModuleType), path.names[i], false) || program.unit_imported_type?(owner, path.names[i])
       if item = curr
         return nil if !include_private && item.private?
       end
@@ -257,9 +257,7 @@ pub class TypeLookup
         imports_open = false
         found = program.imported_in_scope?(scope, name)
       end
-      if found
-        return own ? found : unit_loses_to_program(found, name)
-      end
+      return found if found
       imports_open = false if hosts
       own = false
       scope = scope.namespace
@@ -306,18 +304,6 @@ pub class TypeLookup
       end
     end
     program.body_imported_type?(scope, name)
-  end
-
-  # A sibling unit module found by walking out through a namespace loses to the program's type of the same name
-  # (hosted path_lookup.cr:177-187): inside `Compiler::Lower::Asm`, `Compiler` is the program's module and not the
-  # unit `Compiler::Compiler`. A real type declared in the namespace keeps its place.
-  def unit_loses_to_program(match : Type?, name : String) : Type?
-    if match.is_a?(ModuleType) && match.as(ModuleType).iyi_unit
-      if top = program.lookup_type(name)
-        return top
-      end
-    end
-    match
   end
 
   # An alias stands for the type its value names, through any chain of aliases

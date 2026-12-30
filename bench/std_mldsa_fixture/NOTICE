@@ -51,3 +51,23 @@ operation. This software is not intended to be used in any situation
 where a failure could cause risk of injury or damage to property. The
 software developed by NIST employees is not subject to copyright
 protection within the United States.
+
+
+mldsa{44,65,87}_{verify,sign}.tsv: Project Wycheproof's ML-DSA test vectors,
+a subset, as bench/mldsa_wycheproof.iyi reads them.
+
+Source: https://github.com/C2SP/wycheproof at commit
+cb2308fa39a7451e03405ef4796d62dc9924d82d, the files
+  testvectors_v1/mldsa_44_sign_seed_test.json (sha256 cc12df1c6c7dd5591195151ed2ae98708bf5de2df24bb06dc00b031f7c60b8cd)
+  testvectors_v1/mldsa_44_verify_test.json (sha256 f70759c95146ff3057ae9708438f6e8d25ba822e3af11d2e87bb20d9a9c39d0e)
+  testvectors_v1/mldsa_65_sign_seed_test.json (sha256 e26b2bb9ab8d45ed570ba6828c7e40b6fa3e1545bb8bc2c449c77531760133e0)
+  testvectors_v1/mldsa_65_verify_test.json (sha256 1ca235f61928421a173a171780beb00264ae9155dc33c52a11e1766cc7979034)
+  testvectors_v1/mldsa_87_sign_seed_test.json (sha256 6e801c2916fee64e71cd845928513726cdbfe688ef41be4544e472e4d8742c8e)
+  testvectors_v1/mldsa_87_verify_test.json (sha256 54adffe10f6dad7941ffd97f77ad4e5c85cb3a54d44cf5ce1c95cb1757b9ba14)
+
+Changed by the iyi project, 2026-12-30: of each file the first case of each
+first flag, converted to tab-separated rows by
+bench/mldsa_wycheproof_vectors.py --subset.
+
+Wycheproof is licensed under the Apache License, Version 2.0:
+https://github.com/C2SP/wycheproof/blob/main/LICENSE

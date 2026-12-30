@@ -1661,8 +1661,11 @@
   modified-signature cases), plain and `--release`, and to Python's
   `cryptography`, each side's keys signed by and verified under the other's,
   and a copy of the module with one rounding constant changed is caught at
-  the first ACVP signature. Not yet: SLH-DSA (FIPS 205), a timing
-  measurement of the signing path, and the pre-hash interface (HashML-DSA).
+  the first ACVP signature. `sign_mu` and `verify_mu` are FIPS 204's
+  external mu, and the gate also runs a subset of Project Wycheproof's
+  vectors, its harness from Onurcan Genç (#464). Not yet: SLH-DSA (FIPS
+  205), a timing measurement of the signing path, and the pre-hash
+  interface (HashML-DSA).
 
 - **An x86_64 Linux program the self-hosted compiler builds may call any C,
   and then links libc, as Go links a cgo program** (decided by the owner,

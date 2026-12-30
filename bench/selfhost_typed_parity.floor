@@ -624,7 +624,7 @@ src/std/log.iyi 204
 src/std/mail.iyi 262
 src/std/math.iyi 1148
 src/std/mime.iyi 52
-src/std/mldsa.iyi 113
+src/std/mldsa.iyi 115
 src/std/mlkem.iyi 99
 src/std/mtc.iyi 146
 src/std/mutex.iyi 51

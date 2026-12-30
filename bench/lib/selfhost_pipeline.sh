@@ -7790,6 +7790,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   prove_mutation "a generic class with implementors is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \
     '      return llvm_type(including, wants_size) unless including.object_id == type.object_id' '      nil' \
     -- prelude_mutation pipeline_generic_narrow || status=1
+  # `.class` is the one call asked of the unbound instance GB(T): left out with the rest, its metaclass is not numbered.
+  prove_mutation "an unbound instance is not asked its class" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    'next if node.name != "class" && ' 'next if ' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
   # GB's metaclass and its unbound instance GB(T)'s both print `GB(T).class`: numbered as one, Class's id is one less.
   prove_mutation "a generic class's metaclass is numbered under its instance's name" "$REPO/src/compiler/lower/type_id.iyi" \
     '      return "#{type.full_name} (generic)"' '      return type.full_name' \

@@ -10711,8 +10711,8 @@ mutate_compiler_source "an unbound instance is listed among the subclasses of it
   -- check_port_fn typing_port generic_variance
 mutate_compiler_source "a call on a generic class's value is typed for its unbound instance too" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        next if member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member)' \
-  '        next if member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member) && first_pass' \
+  '        next if node.name != "class" && member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member)' \
+  '        next if node.name != "class" && member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member) && first_pass' \
   -- check_port_fn typing_port generic_variance
 mutate_compiler_source "a union with an alternative that names no type joins what it takes into their parent" \
   "$REPO/src/compiler/semantic/match.iyi" \

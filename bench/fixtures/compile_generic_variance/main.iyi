@@ -241,6 +241,20 @@ class Wrapped(T) < Plainer
   def of : String
     T.to_s
   end
+
+  def bool? : Bool
+    T == Bool
+  end
+
+  # What a method makes of `T` as a value: no such method is typed for `Wrapped(T)`, which could not be built.
+  def held : String
+    x = T
+    "#{[T].size} #{[T, Int32].size} #{{T, 1}[1]} #{x.inspect} #{T.inspect}"
+  end
+
+  def twice : String
+    of + held
+  end
 end
 
 class Deeper(T) < Wrapped(T)
@@ -252,6 +266,8 @@ held.each do |x|
     puts x.of
   end
   puts x.as(Wrapped).of
+  puts x.as(Wrapped).bool?
+  puts x.as(Wrapped).twice
 end
 
 # A union whose member names no type as written (`H(Value)`) takes what its members take, not their parent.

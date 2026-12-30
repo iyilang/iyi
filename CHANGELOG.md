@@ -4,6 +4,15 @@
 
 ### Changed
 
+- **The collector's marker keeps its live counts on its worker's own page.**
+  Each object a mark blackens is counted in its arena. A worker kept one
+  pending count and added it, atomically, at every change of arena, and that
+  add was the hottest function of the compiler building itself. A worker now
+  keeps a count for each of up to 64 arenas and adds each once. The compiler
+  building itself in debug on an 18-core arm64 Mac took 49% fewer cycles from
+  nothing and 55% fewer after an edit, and 32% fewer in release, with the
+  same peak memory.
+
 - **A local that no path has set yet can be read in the body of a class or a
   module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
   (or a branch the types rule out), then `puts x.inspect` was refused with
@@ -35095,7 +35104,7 @@ the same flags.
 
 - **`samples/iyi/calc`: a language, in the language.** Three modules — a
   scanner, a parser and an evaluator — reading a program from standard input,
-  written against iyi's own 38,328-line library and nothing else. Every other
+  written against iyi's own 38,365-line library and nothing else. Every other
   sample is a page long, and a language that has only been used for pages has
   not been used.
 

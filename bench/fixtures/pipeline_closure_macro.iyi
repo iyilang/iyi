@@ -1,0 +1,86 @@
+# A variable a macro writes (`%x`) that a proc literal or captured block closes over and that is assigned again: hosted
+# binds the macro's reads to the variable's MetaVar as any others, so each has the type of every value assigned. The port
+# names those reads by the expansion and the place in its text (ClosuredHints.key), a `%x` by which of the text's
+# temporaries it is (bench/lib/selfhost_pipeline.sh). Built by hosted and the port, and run.
+macro written_after(first, later)
+  %x = {{first}}
+  %read = -> { %x }
+  puts %x.class
+  %x = {{later}}
+  puts %x.class
+  puts %read.call.inspect
+end
+
+macro written_by_proc(first, later)
+  %x = {{first}}
+  %write = -> { %x = {{later}}; nil }
+  puts %x.inspect
+  %write.call
+  puts %x.inspect
+end
+
+macro written_in_loop(first, later)
+  %x = {{first}}
+  %i = 0
+  while %i < 2
+    %i += 1
+    %read = -> { %x }
+    puts %read.call.inspect
+    %x = {{later}}
+  end
+  puts typeof(%x)
+end
+
+macro two_of_them(a, b)
+  %x = {{a}}
+  %y = {{b}}
+  %read = -> { puts %x.class; puts %y.class }
+  %x = "x"
+  %y = 'y'
+  puts %x.inspect
+  puts %y.inspect
+  %read.call
+end
+
+macro inside(value)
+  written_after({{value}}, :inner)
+  written_by_proc({{value}}, 2.5)
+end
+
+macro each_of(*values)
+  {% for value in values %}
+    %x = {{value}}
+    %read = -> { %x }
+    %x = nil
+    puts %read.call.inspect
+  {% end %}
+end
+
+macro define(name, first, later)
+  def {{name.id}}
+    x = {{first}}
+    read = -> { x }
+    puts x.class
+    x = {{later}}
+    puts read.call.inspect
+  end
+end
+
+define generated, 1, "s"
+
+def instance(value)
+  written_after(value, false)
+  written_by_proc(value, value)
+end
+
+written_after(1, "s")
+written_after(1, "s")
+written_after('a', 2)
+written_by_proc(1, "s")
+written_in_loop(1, "s")
+two_of_them(1, 2)
+inside(3)
+each_of(1, "two", 'c')
+generated
+instance(4)
+instance("five")

@@ -34,14 +34,67 @@ pub class MacroText
   getter source : String
   getter defined : Location?
   getter site : Location?
+  # The expansion's name from one typing of the program to the next (ClosuredHints.expansion_name), nil until asked for.
+  property hint_name : String? = nil
+  # The loader's own expansion of a top-level call (Loader#expand_macro_call), which numbers its temporaries apart.
+  property early : Bool = false
+  @temps : Array(String)? = nil
 
   def initialize(@name : String, @source : String, @defined : Location?, @site : Location?)
+  end
+
+  # The temporaries (`%x`) the text writes, each once, in the order met.
+  def temps : Array(String)
+    if found = @temps
+      return found
+    end
+    found = [] of String
+    each_temp do |from, to|
+      temp = @source[from, to - from]
+      found << temp unless found.includes?(temp)
+    end
+    @temps = found
+    found
+  end
+
+  # The text with each temporary replaced by its number in the text.
+  def untemped : String
+    names = temps
+    return @source if names.empty?
+    String.build(@source.bytesize) do |io|
+      copied = 0
+      each_temp do |from, to|
+        io << @source[copied, from - copied] << '%' << names.index(@source[from, to - from])
+        copied = to
+      end
+      io << @source[copied, @source.bytesize - copied]
+    end
+  end
+
+  # Yields where each `__temp_` name of the text starts and ends.
+  private def each_temp(&) : Nil
+    from = @source.byte_index("__temp_")
+    while start = from
+      finish = start + 7
+      while finish < @source.bytesize && MacroText.name_byte?(@source.byte_at(finish))
+        finish += 1
+      end
+      yield start, finish unless start > 0 && MacroText.name_byte?(@source.byte_at(start - 1))
+      from = @source.byte_index("__temp_", finish)
+    end
+  end
+
+  def self.name_byte?(byte : UInt8) : Bool
+    byte === '_' || (byte >= 48_u8 && byte <= 57_u8) || (byte >= 97_u8 && byte <= 122_u8)
   end
 end
 
 # The expansions parsed so far, by the number their places carry (Location#macro_text).
 pub class MacroTexts
   @@texts : Array(MacroText) = [MacroText.new("", "", nil, nil)]
+  # The first expansion that writes each temporary, indexed as far as asked for.
+  @@homes : Hash(String, Int32) = Hash(String, Int32).new
+  @@indexed : Int32 = 1
 
   def self.add(name : String, source : String, defined : Location?, site : Location?) : Int32
     @@texts << MacroText.new(name, source, defined, site)
@@ -52,8 +105,29 @@ pub class MacroTexts
     @@texts[index]
   end
 
+  # The first expansion of the program's own that writes the temporary *name*; nil where none does.
+  def self.home(name : String) : MacroText?
+    while @@indexed < @@texts.size
+      written = @@texts[@@indexed]
+      unless written.early
+        written.temps.each { |temp| @@homes[temp] = @@indexed unless @@homes.has_key?(temp) }
+      end
+      @@indexed += 1
+    end
+    at = @@homes[name]?
+    at ? @@texts[at] : nil
+  end
+
+  # A typing from source numbers its temporaries anew: what the runs before it wrote is no home of a name (`home`).
+  def self.next_run : Nil
+    @@homes = Hash(String, Int32).new
+    @@indexed = @@texts.size
+  end
+
   def self.reset : Nil
     @@texts = [MacroText.new("", "", nil, nil)]
+    @@homes = Hash(String, Int32).new
+    @@indexed = 1
   end
 end
 

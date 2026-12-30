@@ -1,0 +1,50 @@
+# Refused by hosted and the port: the last closure's `case` leaves out `E::B` (beside pipeline_case_retyped,
+# bench/lib/selfhost_pipeline.sh).
+enum E
+  A
+  B
+end
+
+def value(i : Int32) : E | Int32
+  return E::B if i == 1
+  i
+end
+
+case E::A
+in E then puts "e"
+end
+
+i = 0
+while i < 3
+  f = -> {
+    case value(i)
+    in E     then puts "enum"
+    in Int32 then puts "int"
+    end
+  }
+  f.call
+  group do |g|
+    t = g.spawn { i }
+    case t.value
+    in Int32    then puts "ok"
+    in Panicked then puts "P"
+    end
+  end
+  [E::A, E.new(1)].each do |e|
+    g = -> {
+      case e
+      in E::A then puts "a"
+      in E::B then puts "b"
+      end
+    }
+    g.call
+  end
+  i += 1
+end
+
+last = -> {
+  case E.new(7)
+  in E::A then puts "a"
+  end
+}
+last.call

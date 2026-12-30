@@ -20,6 +20,11 @@ import std/dir::{Dir}
 #
 # Nothing here raises: the port has no rescue, so each question answers with a
 # PathCheck that says what happened and why.
+#
+# What is asked here is where a file is, never what it says, so the build record
+# observes these as it observes a source (BuildInputs.observe): a macro's own
+# file, only located, keeps the reuse of a comment edit. `read_file` observes
+# what it reads itself.
 
 # The answer to one question about a path or a package. `outcome` is
 # "resolved" or "unresolved" for a resolved path or a package root, and
@@ -102,7 +107,7 @@ pub class MacroConfinement
     i = 0
     while i < search_path.size
       entry = File.expand_path(search_path[i], base)
-      BuildInputs.observe(File.join(entry, "iyi", "prelude.iyi"))
+      BuildInputs.observe(File.join(entry, "iyi", "prelude.iyi"), true)
       if File.file?(File.join(entry, "iyi", "prelude.iyi"))
         j = 0
         while j < names.size
@@ -134,14 +139,14 @@ pub class MacroConfinement
       full = Path.new(path).absolute? ? path : File.join(@base_dir, path)
     {% end %}
     missing = [] of String
-    BuildInputs.observe(full)
+    BuildInputs.observe(full, true)
     until File.exists?(full)
       return PathCheck.new("", "unresolved", "cannot resolve a symbolic link") if File.symlink?(full)
       parent = File.dirname(full)
       return PathCheck.new("", "unresolved", "cannot resolve the path") if parent == full
       missing << File.basename(full)
       full = parent
-      BuildInputs.observe(full)
+      BuildInputs.observe(full, true)
     end
     real = File.real_path(full)
     i = missing.size - 1
@@ -155,8 +160,8 @@ pub class MacroConfinement
   # hosted Iyi.same_file? (src/compiler/iyi/util.cr 338-343), asked of the file
   # system: two spellings of one file are the same file.
   def self.same_file?(a : String, b : String) : Bool
-    BuildInputs.observe(a)
-    BuildInputs.observe(b)
+    BuildInputs.observe(a, true)
+    BuildInputs.observe(b, true)
     return true if File.expand_path(a) == File.expand_path(b)
     File.exists?(a) && File.exists?(b) && File.same?(a, b)
   end

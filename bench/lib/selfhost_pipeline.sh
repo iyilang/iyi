@@ -2366,6 +2366,37 @@ prove_mutation "a macro's %x is told by the number of the run that expands it" \
   '    return name unless name.starts_with?("__temp_")' '    return name' -- \
   builds_mutation_check pipeline_closure_macro "$CLOSURE_ANY" || status=1
 
+# An exhaustive `case` over an enum in a closure typed again (a proc literal in a `while` beside a block given to a
+# method): the arm replaced by a `raise` was remembered by the visitor that replaced it alone, and the next one to type
+# the same expansion found no `Unreachable` and faulted ("expected to find Unreachable node") on a program hosted builds.
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_case_retyped panic; then
+    echo "  pipeline_case_retyped runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_case_retyped.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_case_retyped does not run as hosted's"
+    status=1
+  fi
+else
+  host_limited "selfhost_pipeline: pipeline_case_retyped's run check needs a host that runs the programs it builds"
+fi
+RETYPED_CASE="case is not exhaustive for enum E"
+if gate_run "$IYI" build -o "$WORK_NATIVE/pipeline_case_retyped_broken.hosted$EXE" \
+     "$REPO_NATIVE/bench/fixtures/pipeline_case_retyped_broken.iyi" > "$WORK/pipeline_case_retyped_broken.hosted" 2>&1 ||
+   ! grep -Fq -- "$RETYPED_CASE" "$WORK/pipeline_case_retyped_broken.hosted"; then
+  echo "  FAIL: hosted did not refuse pipeline_case_retyped_broken with '$RETYPED_CASE'"
+  status=1
+elif port_refuses_fixture "$WORK/tool$EXE" pipeline_case_retyped_broken "$RETYPED_CASE"; then
+  echo "  pipeline_case_retyped_broken refused by hosted and native: $RETYPED_CASE"
+else
+  echo "  FAIL: the port did not refuse pipeline_case_retyped_broken with '$RETYPED_CASE'"
+  status=1
+fi
+prove_mutation "each visitor remembers for itself which Unreachable arms it replaced" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    @unreachable_raised = outer ? outer.unreachable_raised : NodeMap(Bool).new' \
+  '    @unreachable_raised = NodeMap(Bool).new' -- \
+  builds_mutation_check pipeline_case_retyped "expected to find Unreachable node" || status=1
+
 # TypeNode#<, <=, >, >= and nilable? on a def's free variable, a generic owner's parameter, a path and `@type`
 # (pipeline_macro_typenode; hosted macros/methods.cr:2407, 2536-2556): each node's type is keyed (MacroTypeKeys) and
 # the operators ask it. The port refused each by name; the run check compares the program's output with hosted's.

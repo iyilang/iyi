@@ -22,6 +22,9 @@
 # random_bytes` from std/random is where they come from. This module imports
 # std/digest's SHAKE128 and SHAKE256 and nothing else.
 #
+# FIPS 204's external mu is here too: `sign_mu` and `verify_mu` take the
+# 64-byte message representative, SHAKE256(tr || M'), that a caller computed.
+#
 # The arithmetic is FIPS 204's: polynomials of 256 coefficients modulo
 # q = 8380417, multiplied in the NTT domain (Algorithms 41 and 42), the
 # zetas 1753^BitRev8(i) tabled in Montgomery form. A coefficient is an
@@ -760,6 +763,15 @@ pub struct MlDsaPublicKey
 
   # ML-DSA.Verify_internal (Algorithm 8) over M' = *prime*.
   def verify_internal(prime : Array(UInt8), signature : String | Array(UInt8)) : Bool
+    verify_mu(SHAKE256.new.update(@tr).update(prime).read(64), signature)
+  end
+
+  # Verification from the message representative *mu*, FIPS 204's external
+  # mu: whether *signature* signs the 64 bytes SHAKE256(tr || M') that the
+  # caller computed. A *mu* of another length is false.
+  def verify_mu(mu : String | Array(UInt8), signature : String | Array(UInt8)) : Bool
+    representative = MlDsaBytes.copy(mu)
+    return false unless representative.size == 64
     p = @params
     sp, sn = MlDsaBytes.of(signature)
     return false unless sn == p.signature_size
@@ -802,7 +814,6 @@ pub struct MlDsaPublicKey
       i = i + 1
     end
     return false unless MlDsaPoly.max_norm(z, l) < p.gamma1 - p.beta
-    mu = SHAKE256.new.update(@tr).update(prime).read(64)
     c = MlDsaCore.sample_in_ball(ctilde, p.tau)
     MlDsaPoly.ntt(c)
     MlDsaPoly.ntt_all(z, l)
@@ -822,7 +833,7 @@ pub struct MlDsaPublicKey
       w[i] = MlDsaPoly.use_hint(h[i], w[i], p.gamma2)
       i = i + 1
     end
-    other = SHAKE256.new.update(mu).update(MlDsaCore.w1_encode(w, p)).read(p.c_tilde_size)
+    other = SHAKE256.new.update(representative).update(MlDsaCore.w1_encode(w, p)).read(p.c_tilde_size)
     other == ctilde
   end
 end
@@ -1007,6 +1018,18 @@ pub struct MlDsaPrivateKey
 
   # ML-DSA.Sign_internal (Algorithm 7) over M' = *prime*.
   def sign_internal(prime : Array(UInt8), rnd : String | Array(UInt8)) : Array(UInt8) | MlDsaError
+    sign_mu(SHAKE256.new.update(@tr).update(prime).read(64), rnd)
+  end
+
+  # Signing from the message representative *mu*, FIPS 204's external mu:
+  # the 64 bytes SHAKE256(tr || M') the caller computed, where tr is the
+  # public key's 64-byte hash, so the message itself never comes here. *rnd*
+  # is as `sign` takes it.
+  def sign_mu(mu : String | Array(UInt8), rnd : String | Array(UInt8)) : Array(UInt8) | MlDsaError
+    representative = MlDsaBytes.copy(mu)
+    unless representative.size == 64
+      return MlDsaError.new("#{@params.name}: an external mu is 64 bytes, not #{representative.size}")
+    end
     rnd_bytes = MlDsaBytes.copy(rnd)
     unless rnd_bytes.size == 32
       return MlDsaError.new("#{@params.name}: the randomness of a signature is 32 bytes, not #{rnd_bytes.size}")
@@ -1014,8 +1037,7 @@ pub struct MlDsaPrivateKey
     p = @params
     k = p.k
     l = p.l
-    mu = SHAKE256.new.update(@tr).update(prime).read(64)
-    rho2 = SHAKE256.new.update(@key).update(rnd_bytes).update(mu).read(64)
+    rho2 = SHAKE256.new.update(@key).update(rnd_bytes).update(representative).read(64)
     zbits = p.z_bits
     kappa = 0
     while kappa + l <= 65535
@@ -1041,7 +1063,7 @@ pub struct MlDsaPrivateKey
         w1[i] = MlDsaPoly.high_bits(w[i], p.gamma2)
         i = i + 1
       end
-      ctilde = SHAKE256.new.update(mu).update(MlDsaCore.w1_encode(w1, p)).read(p.c_tilde_size)
+      ctilde = SHAKE256.new.update(representative).update(MlDsaCore.w1_encode(w1, p)).read(p.c_tilde_size)
       c_hat = MlDsaCore.sample_in_ball(ctilde, p.tau)
       MlDsaPoly.ntt(c_hat)
       # z = y + c s1; the norm check on it.

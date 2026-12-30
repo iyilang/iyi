@@ -630,7 +630,7 @@ src/std/log.iyi 169
 src/std/mail.iyi 231
 src/std/math.iyi 646
 src/std/mime.iyi 20
-src/std/mldsa.iyi 108
+src/std/mldsa.iyi 110
 src/std/mlkem.iyi 82
 src/std/mutex.iyi 38
 src/std/named_tuple.iyi 22

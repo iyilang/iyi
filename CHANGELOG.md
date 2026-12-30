@@ -109,6 +109,15 @@ repaired (see Fixed).
   programs were right.
 - **On arm64 Linux with 16 or 64 KB pages** (Raspberry Pi 5, Asahi) a collection
   could set live objects to zero. 0.22.0's programs do it too: build them again.
+- **The overload written for a generic is taken whatever the argument is held
+  as.** With `Q < P`, `def f(x : H(P))` takes an `H(Q)`. It was passed over
+  without a word, for `def f(x : A)`, when the argument was held as a base class,
+  a module or a trait. 0.22.0 takes it.
+- **A class made from a generic of its parent no longer stops the build.** With
+  `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
+  value held as `H`'s base class ended in a compiler fault.
+  The same program could run one instance's method for every value narrowed by
+  `is_a?(G)` or `when G`, or end in that fault on a call after the narrowing.
 - **An array and a table let go of what was taken out of them** (#439).
 
 ### Known

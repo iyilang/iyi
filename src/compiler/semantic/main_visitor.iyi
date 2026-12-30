@@ -17378,6 +17378,9 @@ pub class MainVisitor < TypeNodeHost
     if receiver.is_a?(UnionType)
       result = [] of Match
       receiver.as(UnionType).union_types.each do |member|
+        # `G(T)`, which a generic class's instances hold where `class K(T) < G(T)` names it: no value is one, and a
+        # method typed for it has `T` unbound.
+        next if member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member)
         # A module member of a union is looked up over its includers, as a module receiver alone is (hosted
         # lookup_matches_in(NonGenericModuleType | GenericModuleInstanceType)); a module nothing includes has no arm.
         if TypeIndirection.includer_dispatch?(member)

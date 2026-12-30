@@ -46,7 +46,10 @@ pub class TypeInstances
     if superclass = generic_type.superclass
       resolved = TypeQueries.replace_type_parameters(superclass, tv_map)
       inst.superclass = resolved
-      if resolved.is_a?(GenericClassInstanceType)
+      # Hosted add_subclass leaves an unbound instance out (`H(T)`, the superclass `class K(T) < H(T)` names): no value
+      # is one, and a dispatch over its parent's subclasses has no type id to test it by.
+      if TypeQueries.unbound?(inst)
+      elsif resolved.is_a?(GenericClassInstanceType)
         resolved.as(GenericClassInstanceType).subclasses << inst
       elsif resolved.is_a?(ClassType)
         resolved.as(ClassType).subclasses << inst

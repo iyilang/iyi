@@ -1,0 +1,255 @@
+# A parameter written `H(P)` takes an `H(Q)` where `Q < P`. It does so as well when the argument is held as something the
+# instance is only one value of: a base class's virtual type, a module or a trait's value, or the metaclass of those.
+class P
+end
+
+class Q < P
+end
+
+class R
+end
+
+module Mark
+end
+
+class N < P
+  include Mark
+end
+
+abstract class A
+end
+
+class H(T) < A
+  def of : String
+    T.to_s
+  end
+end
+
+class Two(T, U) < A
+end
+
+# Never made: `H(T)`, its superclass, is no value of A.
+class K(T) < H(T)
+end
+
+class Plain < A
+end
+
+class Sub < H(Q)
+end
+
+def by_class(x : H(P))
+  "H(P) #{x.of}"
+end
+
+def by_class(x : A)
+  "A"
+end
+
+[H(Q).new, H(P).new, H(R).new, Sub.new, Plain.new].each { |v| puts by_class(v) }
+
+def by_module_argument(x : H(Mark))
+  "H(Mark)"
+end
+
+def by_module_argument(x : A)
+  "A"
+end
+
+[H(N).new, H(Mark).new, H(R).new].each { |v| puts by_module_argument(v) }
+
+def by_two(x : Two(P, P))
+  "Two(P, P)"
+end
+
+def by_two(x : A)
+  "A"
+end
+
+[Two(Q, Q).new, Two(P, Q).new, Two(Q, R).new, Plain.new].each { |v| puts by_two(v) }
+
+def by_array(x : H(Array(P)))
+  "H(Array(P))"
+end
+
+def by_array(x : A)
+  "A"
+end
+
+[H(Array(Q)).new, H(Array(P)).new, Plain.new].each { |v| puts by_array(v) }
+
+def by_tuple(x : H(Tuple(P, P)))
+  "H(Tuple(P, P))"
+end
+
+def by_tuple(x : A)
+  "A"
+end
+
+[H(Tuple(Q, Q)).new, Plain.new].each { |v| puts by_tuple(v) }
+
+def by_proc(x : H(Proc(P, Nil)))
+  "H(Proc(P, Nil))"
+end
+
+def by_proc(x : A)
+  "A"
+end
+
+[H(Proc(Q, Nil)).new, Plain.new].each { |v| puts by_proc(v) }
+
+def by_name(*, y : H(P))
+  "H(P)"
+end
+
+def by_name(*, y : A)
+  "A"
+end
+
+def by_splat(*x : H(P))
+  "H(P)"
+end
+
+def by_splat(*x : A)
+  "A"
+end
+
+[H(Q).new, Plain.new].each do |v|
+  puts by_name(y: v)
+  puts by_splat(v, v)
+end
+
+def by_metaclass(x : H(P).class)
+  "H(P).class"
+end
+
+def by_metaclass(x : A.class)
+  "A.class"
+end
+
+[H(Q), H(P), Plain].each { |v| puts by_metaclass(v) }
+
+def any_instance(x : H(_))
+  "H(_)"
+end
+
+def any_instance(x)
+  "other"
+end
+
+[Plain.new, H(Int32).new].each { |v| puts any_instance(v) }
+
+module Held
+end
+
+class G(T)
+  include Held
+end
+
+class Other
+  include Held
+end
+
+def by_held(x : G(P))
+  "G(P)"
+end
+
+def by_held(x : Held)
+  "Held"
+end
+
+[G(Q).new, G(P).new, G(R).new, Other.new].each { |v| puts by_held(v.as(Held)) }
+
+pub trait Named
+  abstract def name : String
+end
+
+class Box(T)
+end
+
+class Loose
+end
+
+impl Named for Box(T) forall T
+  def name : String
+    "box"
+  end
+end
+
+impl Named for Loose
+  def name : String
+    "loose"
+  end
+end
+
+def by_trait(x : Box(P))
+  "Box(P)"
+end
+
+def by_trait(x : Named)
+  "Named"
+end
+
+[Box(Q).new, Box(R).new, Loose.new].each { |v| puts by_trait(v.as(Named)) }
+
+abstract class Base(T)
+end
+
+class Leaf(T) < Base(Int32)
+end
+
+class Bare < Base(Int32)
+end
+
+def by_generic_base(x : Leaf(P))
+  "Leaf(P)"
+end
+
+def by_generic_base(x : Base(Int32))
+  "Base(Int32)"
+end
+
+[Leaf(Q).new, Leaf(R).new, Bare.new].each { |v| puts by_generic_base(v.as(Base(Int32))) }
+
+# A generic class's name narrows a virtual type to the instances that are one, each with its own methods.
+class Root(U)
+end
+
+class Mid(T, U) < Root(U)
+  def of : String
+    T.to_s
+  end
+end
+
+class Low(T) < Mid(T, String)
+end
+
+[Low(Bool).new, Low(Char).new].each do |x|
+  if x.is_a?(Mid)
+    puts x.of
+  end
+  case x
+  when Mid then puts x.of
+  end
+end
+
+# `Wrapped(T)`, which `class Deeper(T) < Wrapped(T)` names, is no value of Plainer: no method is typed for it.
+class Plainer
+end
+
+class Wrapped(T) < Plainer
+  def of : String
+    T.to_s
+  end
+end
+
+class Deeper(T) < Wrapped(T)
+end
+
+held = [Deeper(Bool).new, Deeper(Char).new] of Plainer
+held.each do |x|
+  if x.is_a?(Wrapped)
+    puts x.of
+  end
+  puts x.as(Wrapped).of
+end

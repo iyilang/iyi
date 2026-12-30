@@ -7,7 +7,7 @@ import compiler/syntax/ast::{ASTNode, Def, Generic, NumberLiteral, Path, Visibil
 import compiler/syntax/token::{NumberKind}
 import compiler/semantic/error_sites::{ErrorSites}
 import compiler/semantic/top_level::{TypeHierarchyMarks, AliasType, ClassType, Const, EnumType, GenericClassType, GenericModuleType, GenericTraitType, ImplRecord, MetaclassType, MetaTypeVar, ModuleType, NamedType, NilType, NonGenericClassType, NoReturnType, SemanticProgram, TraitType, Type, TypeException, TypeParameterType, UnionType, VoidType}
-import compiler/semantic/top_level::{InstanceVarWalk, MacroTypeLinks, NonGenericModuleType, UnionMetaclassType}
+import compiler/semantic/top_level::{InstanceVarWalk, MacroTypeLinks, NonGenericModuleType, SubtypeWalk, UnionMetaclassType}
 
 pub class VirtualType < Type
   property base_type : Type
@@ -824,7 +824,8 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
 
   # What the generic class extends is read at this instance's arguments, its superclass's at the superclass's
   # (hosted GenericClassInstanceMetaclassType#parents): `K(Int32).class` is a `C(Int32)` where K(T) extends `C(T)`.
-  def subtype_of?(other : Type) : Bool
+  # The walk itself is answered here, so a class object below this one (`Mid < Sub < K(Int32)`) reads it too.
+  def subtype_of?(other : Type, walk : SubtypeWalk) : Bool
     return true if super
     inst = generic_instance_type
     extended = inst.generic_type.as(ModuleType).metaclass.parents

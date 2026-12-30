@@ -140,3 +140,24 @@ when Al
 else
   puts "else"
 end
+
+# A class object two levels below the instance: `Mid < Sub < Base(Int32)`.
+class Sub < Base(Int32)
+end
+
+class Mid < Sub
+end
+
+mid = Mid
+puts mid.is_a?(C(Int32))
+puts by_name(Mid)
+puts written(Mid)
+if mid.is_a?(Al)
+  puts mid.c
+end
+
+class Included
+  include C(Int32)
+end
+
+puts [Mid, Included, nil][0].is_a?(C(Int32))

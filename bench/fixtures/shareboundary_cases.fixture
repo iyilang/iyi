@@ -1675,6 +1675,18 @@ end
 
 puts Kept.name
 
+#=== thread_local_beside_prelude: port refuses `@@name : String` is `@[ThreadLocal]` and may hold a reference (String is a class)
+class Kept
+  @[ThreadLocal]
+  @@name : String = "a"
+
+  def self.name : String
+    @@name
+  end
+end
+
+puts Kept.name
+
 #=== thread_local_guessed: port refuses is `@[ThreadLocal]` and may hold a reference (Array(Int32) is a class)
 class Kept
   @[ThreadLocal]

@@ -9,8 +9,8 @@
   pending count and added it, atomically, at every change of arena, and that
   add was the hottest function of the compiler building itself. A worker now
   keeps a count for each of up to 64 arenas and adds each once. The compiler
-  building itself in debug on an 18-core arm64 Mac took 49% fewer cycles from
-  nothing and 55% fewer after an edit, and 32% fewer in release, with the
+  building itself on an 18-core arm64 Mac took 49% fewer cycles in debug from
+  nothing, 55% fewer in debug after an edit and 30% fewer in release, with the
   same peak memory.
 
 - **A local that no path has set yet can be read in the body of a class or a

@@ -7465,6 +7465,9 @@ pub class MainVisitor < TypeNodeHost
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
+          # A pass typed again for a closured union starts its declarations from nothing written: a cast of a
+          # value read too narrowly is wider than what it is read as then (`a.as?(T)` of an `a` still Nil is T?).
+          forget_declared_writes(pass.log_mark) if closured_widened
           restore_blocks(pass.held_blocks)
           truncate_yields(pass.yields)
           # What the thrown-away pass met while unreachable is met again by the next pass.
@@ -7840,6 +7843,15 @@ pub class MainVisitor < TypeNodeHost
       i = i + 1
     end
     nil
+  end
+
+  # What the declarations logged from *from* on were written, forgotten: the pass that is typed again writes it all.
+  private def forget_declared_writes(from : Int32) : Nil
+    i = from
+    while i < @declared_log.size
+      @declared_log[i].assigned = nil
+      i = i + 1
+    end
   end
 
   # The refusal count at the first widening write to a declaration logged in [from, to) (DeclaredLocal#widened_at),

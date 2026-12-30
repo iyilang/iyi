@@ -1,0 +1,25 @@
+# A string a macro writes back with escapes in it, integer literals in other bases, and a proc that reads a variable
+# given another type after it: what an escape spells, every digit and the variable's name each reach the program.
+macro written(text)
+  {{ text }}
+end
+
+def run : Nil
+  s = written("a\u0001\u0002bc\u007F\xFFd\u0000e \"q\" \\ # \#{x} \n é\u00A0\u{1F600}")
+  puts s.bytesize
+  i = 0
+  while i < s.bytesize
+    puts s.byte_at(i)
+    i = i + 1
+  end
+  puts 0xFFFF_FFFF
+  puts 0b1010
+  puts 0o17
+  puts 0xFFFF_FFFF_FFFF_FFFF_u64
+end
+
+x = 1
+f = -> { x }
+x = "two"
+puts f.call
+run

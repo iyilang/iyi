@@ -4,6 +4,9 @@
 
 ### Changed
 
+- **`iyi check` of a program that embeds a file with `read_file` is faster, in the
+  self-hosted compiler,** and `--release` copies a function of a few
+  instructions wherever it is called.
 - **A class method that asks a macro about its class answers for the class,
   whichever way it is called, in the self-hosted compiler.** On `typeof(shape)`
   or `shape.class`, of a class with a subclass, `{{ @type.superclass }}`,

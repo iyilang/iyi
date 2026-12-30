@@ -1864,6 +1864,10 @@ macro_type_class_port() {
 macro_collections_port() {
   prelude_port macro_collections "$REPO/bench/fixtures/compile_macro_collections" main.iyi
 }
+# A literal a macro writes with escapes in it, integer literals in other bases, a hinted variable's name.
+written_literals_port() {
+  prelude_port written_literals "$REPO/bench/fixtures/compile_written_literals" main.iyi
+}
 # `==` and `hash` of the numbers whose arithmetic is std/int's and std/float's, without either and with both.
 number_equality_shipped() {
   # A key that is not found ends the program.
@@ -4613,7 +4617,7 @@ else
   status=1
 fi
 rm -f "$WORK/why"
-for methods in "macro_collections [3, 1, 2]" "macro_strings ['h', 'e', 'l', 'l', 'o', ',', ' ', 'w', 'o', 'r', 'l', 'd', '\\n', 'a', 'g', 'a', 'i', 'n', ':', 'x'] of ::Char" "macro_node_fields foo"; do
+for methods in "written_literals two" "macro_collections [3, 1, 2]" "macro_strings ['h', 'e', 'l', 'l', 'o', ',', ' ', 'w', 'o', 'r', 'l', 'd', '\\n', 'a', 'g', 'a', 'i', 'n', ':', 'x'] of ::Char" "macro_node_fields foo"; do
   stem="${methods%% *}"
   if prelude_shipped "$stem" "$REPO/bench/fixtures/compile_$stem" main.iyi \
      && [ "$(tr -d '\r' < "$WORK/out_cr_$stem.txt" | head -1)" = "${methods#* }" ] && "${stem}_port"; then
@@ -11798,6 +11802,21 @@ mutate_compiler_source "a macro array's uniq keeps every element" \
   '      elements.each { |element| found << element unless includes?(found, element) }' \
   '      elements.each { |element| found << element }' \
   -- check_port_fn macro_collections_port
+mutate_compiler_source "a string a macro writes with escapes keeps what the first escape spells" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  '    builder << first' \
+  '    builder << ""' \
+  -- check_port_fn written_literals_port
+mutate_compiler_source "a based integer literal is converted with every digit" \
+  "$REPO/src/compiler/syntax/lexer.iyi" \
+  '        small = small * base.to_u64 + digit' \
+  '        small = small * (base == 8 ? 10_u64 : base.to_u64) + digit' \
+  -- check_port_fn written_literals_port
+mutate_compiler_source "a variable the hints name is asked for by its name" \
+  "$REPO/src/compiler/semantic/closured_hints.iyi" \
+  '    @names.has_key?(name)' \
+  '    false' \
+  -- check_port_fn written_literals_port
 mutate_compiler_source "a macro array's reduce starts from its first element whatever it is given" \
   "$REPO/src/compiler/macros/interpreter.iyi" \
   '    if memo.nil?

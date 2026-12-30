@@ -188,6 +188,10 @@
     # asm: it loads the function and argument the parent left at the top
     # of its stack, calls, and exits with the thread-exit syscall. Verbatim
     # from the probe, which found aarch64's argument order the hard way.
+    # The child begins with its parent's registers. Those the callee keeps are
+    # emptied before the call: its first frames save them on a stack that lives
+    # as long as the thread, and the collector would hold whatever the parent
+    # had in them, 64 MB of a task's text in a worker that never ran it.
     fun __iyi_thread_clone(stack_top : UInt64, entry : UInt64, argument : UInt64, tid_word : UInt64, thread_pointer : UInt64) : Int64
       result = uninitialized Int64
       {% if flag?(:x86_64) %}
@@ -205,6 +209,7 @@
              movq 8(%rsp), %rdi
              movq 0(%rsp), %rax
              andq $$-16, %rsp
+             xorl %ebp, %ebp
              callq *%rax
              movq $$60, %rax
              xorq %rdi, %rdi
@@ -225,6 +230,12 @@
              svc #0
              cbnz x0, 1f
              ldp x9, x0, [sp], #16
+             mov x24, xzr
+             mov x25, xzr
+             mov x26, xzr
+             mov x27, xzr
+             mov x28, xzr
+             mov x29, xzr
              blr x9
              mov x8, #93
              mov x0, #0

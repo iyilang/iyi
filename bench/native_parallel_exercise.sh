@@ -254,8 +254,16 @@ due_check() {
   grep -Fxq "due ok: 1 0 1" "$WORK/run.out" || { echo "decisive: the collections of two steps on the second thread: $(cat "$WORK/run.out")"; return 1; }
 }
 settled_check() {
-  local expected="settled ok: 62 930000000, 200 3000000000, 200 1000000000"
+  local ceiling growth budget expected
   run_driver "$1" 1 settled || { tail -3 "$WORK/run.err"; return 1; }
+  ceiling="$(awk '/^settled ceiling: [0-9]+$/ {print $3}' "$WORK/run.out")"
+  case "$ceiling" in ''|*[!0-9]*) echo "invalid ceiling: $ceiling"; return 1 ;; esac
+  [ "$ceiling" -ge 4294967296 ] && [ "$ceiling" -le 8589934592 ] || { echo "invalid ceiling: $ceiling"; return 1; }
+  growth=$(( (ceiling - 1500000000) * 100 / 4500000000 ))
+  [ "$growth" -ge 50 ] || growth=50
+  [ "$growth" -le 200 ] || growth=200
+  budget=$((15000000 * growth))
+  expected="settled ok: $growth $budget, 200 3000000000, 200 1000000000"
   grep -Fxq "$expected" "$WORK/run.out" || { echo "decisive: the growth and the budget read '$(cat "$WORK/run.out")', not '$expected'"; return 1; }
 }
 due_check "$DRV" || fail "a collection that is due"

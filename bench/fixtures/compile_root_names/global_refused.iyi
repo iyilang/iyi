@@ -1,0 +1,6 @@
+module global_refused
+
+# At a file's top level a `::` call asks the program alone, whatever the file imports.
+import a::{pick}
+
+puts ::pick(1)

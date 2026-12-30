@@ -1,0 +1,8 @@
+module b/c
+
+import b/c/d::{deeper}
+
+# What the file of a module around this one imports comes before the root's too: `b` imports `a::*`.
+pub def inner : String
+  total(7) + ", " + deeper
+end

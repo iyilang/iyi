@@ -611,6 +611,7 @@ PF_DIR="$REPO/bench/fixtures/compile_private_file"
 EI_DIR="$REPO/bench/fixtures/compile_enum_import"
 GP_DIR="$REPO/bench/fixtures/compile_global_path"
 MN_DIR="$REPO/bench/fixtures/compile_module_names"
+RN_DIR="$REPO/bench/fixtures/compile_root_names"
 FR_DIR="$REPO/bench/fixtures/compile_finished_require"
 # prelude_shipped / prelude_port TAG CWD ENTRY: the shipped build with its default prelude and the pure compiler's with --prelude,
 # as header_guard is built; 0 when both build and the programs print the same.
@@ -2291,6 +2292,13 @@ global_path_port() {
 module_names_port() {
   prelude_port names_path "$MN_DIR" main.iyi && refusal_port names_own "$MN_DIR" own_refused.iyi prelude \
     && refusal_port names_bare "$MN_DIR" bare_refused.iyi prelude
+}
+# A call with no receiver asks each scope around it in hosted's order: a unit's own defs, then what its file imports, then
+# the module around it (the root module of a program with an iyi.mod, around every other), and defs that take only some of
+# an argument's types leave it to the next. Two imports that take it are ambiguous, however many come between them.
+root_names_port() {
+  prelude_port root_names "$RN_DIR" main.iyi && refusal_port root_clash "$RN_DIR" clash_refused.iyi prelude \
+    && refusal_port root_global "$RN_DIR" global_refused.iyi prelude && refusal_port root_cast "$RN_DIR" cast_refused.iyi prelude
 }
 finished_port() {
   init_rank_port finished_loaded "$FR_DIR" loaded.iyi && init_rank_port finished_late "$FR_DIR" loaded_late.iyi \
@@ -4642,6 +4650,19 @@ else
   status=1
 fi
 rm -f "$WORK/why"
+if prelude_shipped root_names "$RN_DIR" main.iyi \
+   && [ "$(tr -d '\r' < "$WORK/out_cr_root_names.txt")" = "$(printf 'a total 2\na total 3\na pick 4\nentry pick s\nb deep t\na deep 5\nentry deep true\na total 6, d total u, entry pick v\na total 7, a pick 8, b deep z\nentry both 8\na total 9\nentry total 1')" ] \
+   && refusal_shipped root_clash "$RN_DIR" clash_refused.iyi prelude && grep -q "'pick' is ambiguous here: it is exported by both Main::A and Main::F" "$WORK/msg_cr_root_clash.txt" \
+   && refusal_shipped root_global "$RN_DIR" global_refused.iyi prelude && grep -q "undefined method 'pick' for top-level" "$WORK/msg_cr_root_global.txt" \
+   && refusal_shipped root_cast "$RN_DIR" cast_refused.iyi prelude && grep -q "undefined method 'wide'" "$WORK/msg_cr_root_cast.txt" \
+   && root_names_port; then
+  echo "  compile_root_names: identical stdout ($(tr -d '\r' < "$WORK/out_cr_root_names.txt" | tr '\n' ' ')) and the same refusals of a name two imports take, of a `::` call at the top level and of a number cast for the module around a call"
+else
+  echo "  FAIL: a call by a name the scopes around it share diverged: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_root_names.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
 if init_rank_shipped finished_loaded "$FR_DIR" loaded.iyi && init_rank_shipped finished_late "$FR_DIR" loaded_late.iyi \
    && init_rank_shipped finished_dir "$FR_DIR" other_dir.iyi \
    && [ "$(cat "$WORK/out_cr_finished_loaded.txt")" = XE ] && [ "$(cat "$WORK/out_cr_finished_late.txt")" = XE ] \
@@ -6864,13 +6885,13 @@ mutate_compiler_source "an alias is read with the imports of the file that asks 
 # A receiverless call the receiver's own defs do not take asks the imports next (two lookups: the arms and the pinned one).
 mutate_compiler_source "a receiverless call that the receiver's defs do not take is refused" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'        return around if around.error || around.cover_all?\n        found = around unless around.empty?' \
+  $'      return around if around.error || around.cover_all?\n      found = around unless around.empty?' \
   '' \
   -- check_port_fn scope_fallthrough_port
 mutate_compiler_source "a call with no receiver on a virtual self asks no imports" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'    return nil unless node.obj.nil?\n    scoped = [] of Def' \
-  $'    return nil if true || !node.obj.nil?\n    scoped = [] of Def' \
+  $'    return nil unless node.obj.nil?\n    name = node.name' \
+  $'    return nil if true || !node.obj.nil?\n    name = node.name' \
   -- check_port_fn scope_fallthrough_port
 # A tuple that is not a member of a union but implements one is converted to it.
 mutate_compiler_source "a tuple assigned into a union is not converted to its compatible member" \
@@ -7653,8 +7674,8 @@ mutate_compiler_source "a new with a double splat hands its named arguments on b
   -- check_port_fn new_double_splat_port
 mutate_compiler_source "a module's own defs of a name hide an import's that takes the call" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    past.empty? ? found : past' \
-  '    found' \
+  '    beyond_class = call_node.obj.nil? && scope_fallback && walk != ArmWalk::Own' \
+  '    beyond_class = call_node.obj.nil? && scope_fallback && walk != ArmWalk::Own && levels.empty?' \
   -- check_port_fn import_beside_own_port
 mutate_compiler_source "a read of a variable a path never assigned does not give it Nil" \
   "$REPO/src/compiler/semantic/closures.iyi" \
@@ -10062,6 +10083,40 @@ mutate_compiler_source "a later item of a type position reads no import of the m
   '      curr = find_item(owner.as(ModuleType), path.names[i], false) || program.unit_imported_type?(owner, path.names[i])' \
   '      curr = find_item(owner.as(ModuleType), path.names[i], false)' \
   -- check_port_fn module_names_port
+mutate_compiler_source "the module around a file is asked before what the file imports" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '      if imports = scope_import_defs(mod)
+        if found = imported_arms' \
+  '      if imports = (enclosing ? scope_import_defs(mod) : nil)
+        if found = imported_arms' \
+  -- check_port_fn root_names_port
+mutate_compiler_source "a unit around a call is not asked what its own file imports" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return @program.unit_import_defs[scope.object_id]? if scope.iyi_unit' \
+  '    return @program.current_import_defs if scope.iyi_unit' \
+  -- check_port_fn root_names_port
+mutate_compiler_source "an import's defs that take part of a call's types end the walk" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '        if found = imported_arms(node, imports, infer_class_vars, autocast)
+          return found if found.error || found.cover_all?' \
+  '        if found = imported_arms(node, imports, infer_class_vars, autocast)
+          return found if found.error || !found.empty?' \
+  -- check_port_fn root_names_port
+mutate_compiler_source "a third import of a called name is forgotten" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      table["#{name}:ambiguous"] = others ? others + defs : defs' \
+  '      table["#{name}:ambiguous"] = others || defs' \
+  -- check_port_fn root_names_port
+mutate_compiler_source "a \`::\` call at a file's top level asks what the file imports" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    return @program unless walks_out?(node)' \
+  '' \
+  -- check_port_fn root_names_port
+mutate_compiler_source "a number is cast for the module around a call that hosted only asks as written" \
+  "$REPO/src/compiler/semantic/main_visitor.iyi" \
+  '    converting = retried_with_casts?(call_node, levels, name) if converting && beyond_class' \
+  '' \
+  -- check_port_fn root_names_port
 # A require a `macro finished` hook writes: left in the tree it stops the lowering; unrecorded or read from the wrong
 # directory it is refused; the file it would load first is refused by name.
 mutate_compiler_source "a require a finished hook writes reaches the lowering" \
@@ -11565,8 +11620,8 @@ mutate_compiler_source "a parameter of a recursive alias takes no number that is
   -- check_port_fn typing_port partial_casts
 mutate_compiler_source "defs around the class that take some of an argument's types keep a call from casting its numbers" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '        return around if around.error || around.cover_all?' \
-  '        return around if around.error || !around.empty?' \
+  $'      return around if around.error || around.cover_all?\n      found' \
+  $'      return around if around.error || !around.empty?\n      found' \
   -- check_port_fn typing_port partial_casts
 mutate_compiler_source "a number the class's defs and the file's take as different types is cast for the file's" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

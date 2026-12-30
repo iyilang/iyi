@@ -1,0 +1,7 @@
+module cast/outer
+
+import cast/outer/in
+
+def wide(x : Int64) : Int64
+  x
+end

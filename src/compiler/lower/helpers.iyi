@@ -21,7 +21,7 @@ import compiler/lower/pending::{refuse_port}
 import compiler/foundation/working_dir::{HostNames}
 import compiler/ir/types::{IrType}
 import compiler/lower/context::{Lowerer, MarkDecision, MarkEvent, MarkRecord, MarkStep}
-import compiler/syntax/ast::{AlignOf, ASTNode, ArrayLiteral, Assign, Call, Cast, ClassDef, Def, ExceptionHandler, Expressions, FunDef, Generic, HashLiteral, If, MacroLiteral, ModuleDef, NamedArgument, NamedTupleLiteral, NilableCast, Not, NumberLiteral, Path, Primitive, ProcLiteral, RangeLiteral, ReadInstanceVar, SizeOf, Splat, StringInterpolation, TupleLiteral, TypeOf, Var, Yield}
+import compiler/syntax/ast::{AlignOf, ASTNode, ArrayLiteral, Assign, Call, Cast, ClassDef, Def, ExceptionHandler, Expressions, FunDef, Generic, HashLiteral, If, MacroLiteral, ModuleDef, NamedArgument, NamedTupleLiteral, Next, NilableCast, Not, NumberLiteral, Path, Primitive, ProcLiteral, RangeLiteral, ReadInstanceVar, Return, SizeOf, Splat, StringInterpolation, TupleLiteral, TypeOf, Var, Yield}
 import compiler/syntax/token::{NumberKind}
 import compiler/lower/typer::{primitive_kind}
 import compiler/syntax/visitor::{Visitor}
@@ -786,6 +786,11 @@ pub def reads_untyped_local?(low : Lowerer, node : ASTNode) : Bool
   return false unless low.analysed.type_of?(node).nil?
   return true if node.is_a?(Var) || low.analysed.leaf_call?(node)
   return true if untyped_operands(node).any? { |operand| reads_untyped_local?(low, operand) }
+  # `y { return v }` for a *v* that has no type: the block leaves nothing for the call to be typed from.
+  if node.is_a?(Return) || node.is_a?(Next)
+    value = node.exp
+    return !value.nil? && reads_untyped_local?(low, value)
+  end
   # A yield is what the block given to the def leaves, whose own yields are its writer's.
   if node.is_a?(Yield)
     frame = low.current_context

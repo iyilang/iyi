@@ -1337,10 +1337,21 @@ pub class DeclaredLocal
   # The refusal count when a write first took `assigned` past `flow` in the pass typing the declaration, -1 before:
   # hosted typed every statement before that write with what the local held there, and reported what failed.
   property widened_at : Int32
+  # What assignments wrote, without the declaration's own value.
+  property reassigned : Type?
+  # The declaration's own cast was typed in a pass thrown away for a closured union: what it gave then can be wider
+  # than what it gives the next one (`a.as?(T)` of an `a` still Nil is T?).
+  property stale : Bool
 
   def initialize(@type : Type, @node : ASTNode, @assigned : Type?, @site : ASTNode?)
     @flow = nil
     @widened_at = -1
+    @stale = false
+  end
+
+  # The values written so far that the declaration, typed again, starts its reads from.
+  def carried : Type?
+    @stale ? @reassigned : @assigned
   end
 end
 
@@ -6141,7 +6152,8 @@ pub class MainVisitor < TypeNodeHost
     if existing = declared_local(name)
       if existing.node.object_id == node.object_id
         if written = assigned
-          existing.assigned = (before = existing.assigned) ? @program.type_merge(before, written) : written
+          existing.assigned = (before = existing.carried) ? @program.type_merge(before, written) : written
+          existing.stale = false
         end
         return nil
       end
@@ -6189,6 +6201,7 @@ pub class MainVisitor < TypeNodeHost
     return written if written.is_a?(NoReturnType)
     if proc_contract?(written, frozen)
       declared.assigned = frozen
+      declared.reassigned = frozen
       declared.site = target if declared.site.nil?
       return frozen
     end
@@ -6201,6 +6214,7 @@ pub class MainVisitor < TypeNodeHost
       declared.widened_at = @refusals.size
     end
     declared.assigned = merged
+    declared.reassigned = (others = declared.reassigned) ? @program.type_merge(others, written) : written
     declared.site = target if declared.site.nil?
     written
   end
@@ -6581,7 +6595,7 @@ pub class MainVisitor < TypeNodeHost
         # declaration's reads start from every value written to the local so far, as hosted's MetaVar holds them.
         flow = stored
         if (existing = declared_local(v.name)) && existing.node.object_id == node.object_id
-          if before = existing.assigned
+          if before = existing.carried
             flow = merge_flow(before, stored)
           end
         end
@@ -7465,6 +7479,7 @@ pub class MainVisitor < TypeNodeHost
           # flow holds, and makes its writes again (DefInstance#redo), or types its clone again (reusable_clone).
           discard_loop_pass(pass.entry_mark, pass.refusal_mark)
           undo_settle_writes(pass.undo_mark)
+          stale_declared_casts(pass.log_mark) if closured_widened
           restore_blocks(pass.held_blocks)
           truncate_yields(pass.yields)
           # What the thrown-away pass met while unreachable is met again by the next pass.
@@ -7842,6 +7857,19 @@ pub class MainVisitor < TypeNodeHost
     nil
   end
 
+  # Marks the declarations logged from *from* on whose value is a cast (DeclaredLocal#stale).
+  private def stale_declared_casts(from : Int32) : Nil
+    i = from
+    while i < @declared_log.size
+      declared = @declared_log[i]
+      if (node = declared.node).is_a?(TypeDeclaration)
+        value = node.value
+        declared.stale = true if value.is_a?(Cast) || value.is_a?(NilableCast)
+      end
+      i = i + 1
+    end
+  end
+
   # The refusal count at the first widening write to a declaration logged in [from, to) (DeclaredLocal#widened_at),
   # `mark` when none was written past its reads' type.
   def declared_widened_at(from : Int32, to : Int32, mark : Int32) : Int32
@@ -8015,6 +8043,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       @vars = handler_vars
+      lose_read_type(before_untyped)
       writes = Set(String).new
       @handler_writes << writes
       swap = CleanupSwap.new
@@ -8035,6 +8064,7 @@ pub class MainVisitor < TypeNodeHost
       @cleanup_swaps.delete(writes.object_id)
       after_cleanup = @vars
       @vars = after_body
+      lose_read_type(before_untyped)
       swap.renewed.each do |name|
         if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
           # What the body left stays: Nil where a path of it leaves the variable unset.
@@ -8081,6 +8111,15 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, type)
     end
     false
+  end
+
+  # A read gives a mutably closured local that a test left no type the MetaVar's again (visit(Var)). Where a handler's
+  # tables do not hold the name that read put in the body's, or in the cleanup's, it has no type as before the handler,
+  # and is read as such there rather than as a name no path assigned.
+  private def lose_read_type(before_untyped : Hash(String, String)) : Nil
+    before_untyped.each do |name, reason|
+      @untyped_locals[name] = reason unless @vars.has_key?(name)
+    end
   end
 
   # Where the `next` and `break` of the code being typed put what the locals hold: the loop's and the block's around it.
@@ -16735,6 +16774,9 @@ pub class MainVisitor < TypeNodeHost
           end
         end
         @untyped_reasons[node] = LEAF_CALL_REASON if leaf_call?(obj)
+        # A pass that was typed again can have typed the call: a kept type would have it lowered on a receiver
+        # that has none.
+        @node_types.delete(node)
         @needs_type_filters = saved_call_ntf
         @type_filters = nil
         return false

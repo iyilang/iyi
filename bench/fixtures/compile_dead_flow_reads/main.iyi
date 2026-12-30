@@ -1,0 +1,97 @@
+# What the port refused where hosted builds: code a test leaves a variable no type in, and code typed again
+# (compile_dead_flow_reads, bench/selfhost_compile_exercise.sh).
+
+# A call an earlier pass of the declaration typed, on a receiver the last one leaves no type.
+def settled : String
+  a : String? = "q"
+  if a
+    a = nil
+  else
+    while a
+      puts a.size
+      break
+    end
+  end
+  "settled"
+end
+
+# A declared local whose value casts a closured variable: read as Nil first, the cast is wider than it is read as
+# once the later write is known.
+def recast
+  a = nil
+  g = -> { a }
+  b : Int32 | String | Nil = a.as?(Int32 | String)
+  puts typeof(b)
+  puts b.inspect
+  a = "late" if Program.args.size > 3
+  puts g.call.inspect
+end
+
+def once(&)
+  yield
+end
+
+def twice(&)
+  x = yield
+  puts x.inspect
+end
+
+# A jump whose value reads a variable the loop's condition left none.
+def jumps_next(a) : String
+  while a.is_a?(Value)
+    once { next a if true }
+    twice { next a.size if true; 7 }
+    break
+  end
+  "next"
+end
+
+def jumps_break(a) : String
+  while a.is_a?(Value)
+    once { break {a, 1} if true }
+    break
+  end
+  "break"
+end
+
+def jumps_return(a) : String
+  while a.is_a?(Value)
+    once { return a }
+    break
+  end
+  "return"
+end
+
+# A closured variable a test leaves no type, read in a scope that defers: the body's read does not take the
+# cleanup's lack of a type.
+def deferred(a)
+  g = -> { a = 1; nil }
+  if a.is_a?(String)
+    defer puts a
+    a
+  end
+  g.call
+  puts a
+end
+
+# The same where the statements behind the handler read it again.
+def behind_handler(a)
+  g = -> { a = 2; nil }
+  if a.is_a?(String)
+    begin
+      defer puts a
+      1
+    end
+    a
+  end
+  g.call
+  puts a
+end
+
+puts settled
+recast
+puts jumps_next("bc")
+puts jumps_break("bc")
+puts jumps_return("bc")
+deferred(5)
+behind_handler(6)

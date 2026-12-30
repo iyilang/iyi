@@ -1,0 +1,14 @@
+# A file that imports this one can hand `total` a subtype that answers another type.
+module main
+
+pub class Shape
+  pub def area : Int32
+    1
+  end
+end
+
+def total(s : Shape, k : Int64) : Int32
+  s.area + k
+end
+
+puts "ığ", total(Shape.new, 1_i64)

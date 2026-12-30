@@ -397,6 +397,11 @@ prove_mutation "check offers a conversion nothing has borne out" "$COMMAND/json_
   -- asks_integers || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "fix converts in a main file another can import" "$COMMAND/fix.iyi" \
+  '    says_pub?(EntrySource.read(path))' '    false' \
+  -- asks_edits || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "fix runs an index twice" "$INTEGERS" \
   '    call.args.all? { |index| plain_value?(index) }' '    true' \
   -- asks_edits || status=1

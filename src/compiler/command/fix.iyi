@@ -204,13 +204,27 @@ pub class FixCommand
     false
   end
 
-  # Whether the file is a module other files import: a program that does can give its code what this compile never types,
-  # a subtype whose methods answer in other types.
+  # Whether another file can import this one and give its code what this compile never types, a subtype whose methods
+  # answer in other types: the file is a module other than `main`, or it declares something `pub`, itself or by a macro.
   private def imported?(path : String) : Bool
     header = ModuleNamed.new
     pristine(path).accept(header)
     name = header.name
-    !name.nil? && name != "main"
+    return true unless name.nil? || name == "main"
+    index = 1
+    while index < MacroTexts.size
+      expansion = MacroTexts.at(index)
+      if site = expansion.site
+        return true if says_pub?(expansion.source) && HostNames.of(site.filename) == path
+      end
+      index += 1
+    end
+    says_pub?(EntrySource.read(path))
+  end
+
+  # The word anywhere, a comment's too: nothing that declares with it is missed.
+  private def says_pub?(text : String) : Bool
+    text.includes?("pub ") || text.includes?("pub\t")
   end
 
   private def pristine(path : String) : ASTNode

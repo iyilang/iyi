@@ -210,7 +210,8 @@ including type has too, for an expression of several lines, where a loop, a
 block or a proc gives a variable a wider type later, where the program has a
 method of its own that the line would reach (`def /(other : Int64)` on
 `Int32`), where the line is given to a macro, and in every file whose `module`
-line names a module other than `main`, since other files can import it. `iyi
+line names a module other than `main`, or that declares something `pub`, since
+other files can import it. `iyi
 check -f json` and the editor offer no conversion. A number
 written without a suffix takes the other side's type by itself.
 

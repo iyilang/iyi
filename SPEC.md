@@ -430,8 +430,9 @@ operation changed its type: with `big = 3_000_000_000_i64`, `big * 2` was an
   has a union there), and nothing where the program declares a method of its own
   by the operator's or a conversion's name on them. Nor for what a macro is
   given, which it may write again elsewhere or as text, nor in a file whose
-  `module` line names a module other than `main`: another program that imports
-  it can hand its code a subtype that answers in another type.
+  `module` line names a module other than `main`, or which declares something
+  `pub`: another program that imports it can hand its code a subtype that
+  answers in another type.
   The compiler that was built on Crystal refuses every pair of two types, and
   so do the sources it builds: the compiler's own and the library's.
   A suffixed literal is converted by its suffix: `9_i32 *

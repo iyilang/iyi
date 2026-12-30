@@ -622,6 +622,7 @@ ENV.each { |k, v| }
 import std/dir::{Dir}
 target = ENV[\"INPUT_DIR\"]? || \"/tmp\"
 Dir.cd(target)
+Dir.current
 ''')
     elif kind == 'host':
         with open(fixture_src, 'w') as f:

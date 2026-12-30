@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **The self-hosted compiler's heap ceiling follows the machine.** It was 4 GiB
+  everywhere; it is now a quarter of physical memory, from 4 to 8 GiB, and on
+  Linux of the control group's limit where that is lower. A machine of 16 GB or
+  less and Windows keep 4 GiB. A larger machine spends more memory on a large
+  compile and less processor time (`compiler/collector_growth.iyi`).
 - **A local that no path has set yet can be read in the body of a class or a
   module and in a module's file, in the self-hosted compiler.** `x = 4 if false`
   (or a branch the types rule out), then `puts x.inspect` was refused with

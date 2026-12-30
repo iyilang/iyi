@@ -1,0 +1,12 @@
+# A library's variable, read, written and seen changed by its function: on Windows it is reached through the import table.
+@[Unsafe("reads and writes a C library's variable")]
+@[Link("zork")]
+lib LibZork
+  $zork_data : Int32
+  fun zork_answer : Int32
+end
+
+puts LibZork.zork_data
+LibZork.zork_data = 50
+puts LibZork.zork_answer
+puts pointerof(LibZork.zork_data).value

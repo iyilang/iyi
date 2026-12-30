@@ -1,0 +1,101 @@
+module app/shapes
+
+import std/set
+
+# A shape has an area.
+pub trait Shape
+  abstract def area : Int32
+
+  def twice : Int32
+    area * 2
+  end
+end
+
+pub struct Box
+  getter side : Int32
+  @@made = 0
+
+  def initialize(@side : Int32)
+    @@made += 1
+  end
+
+  def self.made : Int32
+    @@made
+  end
+
+  def grow(by : Int32 = 1) : Box
+    Box.new(helper(by))
+  end
+
+  private def helper(by : Int32) : Int32
+    @side + by
+  end
+
+  def each_corner(& : Int32 -> Nil) : Nil
+    4.times { |i| yield i * @side }
+  end
+end
+
+impl Shape for Box
+  def area : Int32
+    @side * @side
+  end
+end
+
+pub class Stack(T)
+  @items : Array(T) = [] of T
+
+  def push(value : T) : Nil
+    @items << value
+  end
+
+  def pop : T | Nil
+    @items.pop?
+  end
+end
+
+# Holds any shape: what its methods answer depends on the shapes a program has.
+pub class Gallery
+  @shapes : Array(Shape) = [] of Shape
+
+  def hang(shape : Shape) : Nil
+    @shapes << shape
+  end
+
+  def total : Int32
+    sum = 0
+    @shapes.each do |shape|
+      sum += shape.area
+    end
+
+    sum
+  end
+
+  def full? : Bool
+    total > 100
+  end
+end
+
+pub enum Color
+  Red
+  Green
+end
+
+pub LIMIT = 5 + 2
+
+pub def largest(a : Int32, b : Int32) : Int32
+  a > b ? a : b
+end
+
+pub def describe(color : Color) : String
+  case color
+  in .red?   then "red"
+  in .green? then "green"
+  end
+end
+
+pub macro shout(text)
+  puts {{ text }}.upcase
+end
+
+puts "shapes loaded"

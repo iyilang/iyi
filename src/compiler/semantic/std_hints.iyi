@@ -1,0 +1,263 @@
+# Which module of the standard library has a name a program used without importing it, read off the modules' text on the
+# search path (hosted call_error.cr iyi_std_*_hint). Asked only when a compile ends with an error.
+
+module compiler/semantic/std_hints
+
+import compiler/syntax/lexer::{Lexer}
+import std/dir::{Dir}
+import std/file
+import std/text
+
+pub class StdHints
+  DECLARERS = ["pub class ", "pub struct ", "pub module ", "pub trait ", "pub enum ", "pub alias "]
+
+  # The roots modules are looked for under, and whether the program is written against iyi's prelude (set by the compile).
+  @@roots : Array(String) = [] of String
+  @@prelude : Bool = false
+  # The program's own roots, which an import searches first: the entry file's directory and the root its header names.
+  @@own_roots : Array(String) = [] of String
+
+  def self.search(roots : Array(String), prelude : Bool) : Nil
+    @@roots = roots
+    @@prelude = prelude
+    @@own_roots = [] of String
+    nil
+  end
+
+  def self.own_roots(project : String?, header : String?) : Nil
+    @@own_roots << project unless project.nil?
+    @@own_roots << header unless header.nil?
+    nil
+  end
+
+  def self.roots : Array(String)
+    @@roots
+  end
+
+  def self.prelude? : Bool
+    @@prelude
+  end
+
+  # Whether an import of *written* finds a file.
+  def self.module_file?(written : String) : Bool
+    file = "#{written}.iyi"
+    @@own_roots.any? { |root| File.file?(File.join(root, file)) } || @@roots.any? { |root| File.file?(File.join(root, file)) }
+  end
+
+  # Whether *filename* is iyi's own: under an `iyi/` or `std/` directory beside the prelude.
+  def self.library_file?(filename : String) : Bool
+    posix = filename.split('\\').join("/")
+    ["/iyi/", "/std/"].any? do |marker|
+      at = posix.rindex(marker)
+      !at.nil? && File.file?(File.join(posix[0, at], "iyi/prelude.iyi"))
+    end
+  end
+
+  private def self.read(path : String) : String?
+    return nil unless File.file?(path)
+    text = File.read?(path)
+    text.is_a?(String) ? text.as(String) : nil
+  end
+
+  # The `std/<module>` that declares the type *name*, and the import that brings it in.
+  def self.declares(name : String) : String?
+    @@roots.each do |root|
+      dir = File.join(root, "std")
+      next unless Dir.exists?(dir)
+      Dir.children(dir).each do |file|
+        next unless file.ends_with?(".iyi")
+        text = read(File.join(dir, file))
+        next if text.nil? || !declares_at_top?(text.as(String), name)
+        return "`#{name}` comes with `import std/#{file[0, file.bytesize - 4]}::{#{name}}`."
+      end
+    end
+    nil
+  end
+
+  private def self.declares_at_top?(text : String, name : String) : Bool
+    text.split('\n').each do |line|
+      next unless line.starts_with?("pub ")
+      DECLARERS.each do |declarer|
+        next unless line.starts_with?(declarer)
+        return true if named?(after(line, declarer.size), name, "")
+      end
+    end
+    false
+  end
+
+  # Whether *rest* starts with the name *name* and it ends there: no letter, digit, `_` or character of *more* follows.
+  private def self.named?(rest : String, name : String, more : String) : Bool
+    return false unless rest.starts_with?(name)
+    return true if rest.bytesize == name.bytesize
+    char = rest[name.bytesize]
+    !(Lexer.ident_part?(char) || more.includes?(char.to_s))
+  end
+
+  private def self.after(text : String, count : Int32) : String
+    text[count, text.bytesize - count]
+  end
+
+  # The module of the integers or the floats, when it has *name* (taking *size* arguments, when given) for the number
+  # *owner*. *loaded* are the modules the program has.
+  def self.number(family : String, owner : String, name : String, loaded : Array(String), size : Int32? = nil) : String?
+    return nil if loaded.includes?("std/#{family}")
+    @@roots.each do |root|
+      text = read(File.join(root, "std/#{family}.iyi"))
+      next if text.nil?
+      return nil unless number_names?(text.as(String), name)
+      taking = ""
+      if count = size
+        return nil unless number_takes?(text.as(String), name, count)
+        taking = " with #{count == 0 ? "no" : count.to_s} argument#{count == 1 ? "" : "s"}"
+      end
+      what = family == "int" ? "the module that makes the whole integer tower usable" : "the module that makes `Float32` a number and gives `Float64` what the prelude leaves out"
+      return "`#{name}`#{taking} on #{owner} is in `std/#{family}`, #{what}: `import std/#{family}`."
+    end
+    nil
+  end
+
+  private def self.number_takes?(text : String, name : String, size : Int32) : Bool
+    return text.includes?("def #{name} :") || text.includes?("\"#{name}\"") if size == 0
+    text.includes?("def #{name}(") || number_listed?(text, name)
+  end
+
+  private def self.number_names?(text : String, name : String) : Bool
+    return true if text.includes?("def #{name}(") || text.includes?("def #{name} ") || text.includes?("\"#{name}\"")
+    return true if number_listed?(text, name)
+    if name.size > 1 && name.starts_with?("&") && text.includes?("def &{{")
+      return true if number_listed?(text, after(name, 1))
+    end
+    if name.starts_with?("unsafe_") && text.includes?("def unsafe_{{")
+      return true if text.includes?("\"#{after(name, "unsafe_".size)}\"")
+    end
+    false
+  end
+
+  private def self.number_listed?(text : String, name : String) : Bool
+    text.split('\n').any? do |line|
+      parts = line.split("%w(")
+      parts.size > 1 && parts[1].split(')')[0].split(' ').includes?(name)
+    end
+  end
+
+  # The module that puts *name* on the receiver *bare*, the class itself with *class_side*. With *size*, only one whose
+  # def takes that many arguments.
+  def self.method(name : String, bare : String, class_side : Bool, size : Int32? = nil) : String?
+    return nil if bare.empty?
+    reopening = [] of String
+    @@roots.each do |root|
+      dir = File.join(root, "std")
+      next unless Dir.exists?(dir)
+      Dir.children(dir).select { |file| file.ends_with?(".iyi") }.sorted.each do |file|
+        text = read(File.join(dir, file))
+        next if text.nil?
+        written = "std/#{file[0, file.bytesize - 4]}"
+        if !class_side && size.nil? && (implemented = trait_with_method(text.as(String), name, bare))
+          return "`#{written}` implements `#{implemented}` for #{bare} and that is where `#{name}` is: `import #{written}` puts it on this receiver (SPEC.md R-3)."
+        end
+        reopening << written if reopen_with_method?(text.as(String), name, bare, class_side, size) && !reopening.includes?(written)
+      end
+      break unless reopening.empty?
+    end
+    return nil if reopening.empty?
+    what = class_side ? "`#{bare}.#{name}`" : "`#{name}` to #{bare}"
+    if count = size
+      what = "#{what} taking #{count} argument#{count == 1 ? "" : "s"}"
+    end
+    if reopening.size == 1
+      return "`#{reopening[0]}` adds #{what}: `import #{reopening[0]}` puts it on this receiver."
+    end
+    last = reopening[reopening.size - 1]
+    named = reopening[0, reopening.size - 1].map { |written| "`#{written}`" }.join(", ")
+    "#{named} and `#{last}` each add #{what}, for different arguments: `import` the one whose `#{name}` takes these."
+  end
+
+  private def self.first_word(text : String) : String
+    text.split('(')[0].split(' ')[0].strip
+  end
+
+  private def self.reopen_with_method?(text : String, name : String, bare : String, class_side : Bool, size : Int32?) : Bool
+    inside = false
+    lead = class_side ? "def self." : "def "
+    text.split('\n').each do |line|
+      if line.starts_with?("class ::") || line.starts_with?("struct ::")
+        inside = first_word(after(line, line.starts_with?("class ::") ? 8 : 9)) == bare
+        next
+      end
+      if line.starts_with?("end")
+        inside = false
+        next
+      end
+      next unless inside
+      stripped = line.strip
+      next unless stripped.starts_with?(lead)
+      rest = after(stripped, lead.size)
+      next unless named?(rest, name, "?!=")
+      return true if size.nil?
+      return true if def_takes?(after(rest, name.bytesize), size.as(Int32))
+    end
+    false
+  end
+
+  # Whether a parameter list, the text after a def's name, takes *size* positional arguments.
+  private def self.def_takes?(params : String, size : Int32) : Bool
+    return size == 0 unless params.starts_with?("(")
+    pieces = [] of String
+    piece = ""
+    depth = 0
+    index = 1
+    while index < params.size
+      char = params[index]
+      index += 1
+      if depth == 0 && (char == ',' || char == ')')
+        pieces << piece.strip
+        piece = ""
+        break if char == ')'
+        next
+      end
+      depth += 1 if char == '('
+      depth -= 1 if char == ')'
+      piece = "#{piece}#{char}"
+    end
+    required = 0
+    total = 0
+    pieces.each do |param|
+      next if param.empty? || param.starts_with?("&")
+      return size >= required if param.starts_with?("*")
+      total += 1
+      required += 1 unless param.includes?("=")
+    end
+    required <= size && size <= total
+  end
+
+  # The trait of *text* that has *name* and that the same file implements for *bare*.
+  private def self.trait_with_method(text : String, name : String, bare : String) : String?
+    enclosing : String? = nil
+    found : String? = nil
+    lines = text.split('\n')
+    lines.each do |line|
+      if line.starts_with?("pub trait ")
+        enclosing = first_word(after(line, "pub trait ".size))
+      elsif line.starts_with?("pub ") || line.starts_with?("class ")
+        enclosing = nil
+      end
+      next if enclosing.nil?
+      stripped = line.strip
+      next unless stripped.starts_with?("def ")
+      next unless named?(after(stripped, 4), name, "")
+      found = enclosing
+      break
+    end
+    return nil if found.nil?
+    declares = found.as(String)
+    lines.each do |line|
+      next unless line.starts_with?("impl ")
+      rest = after(line, 5)
+      next unless rest.starts_with?(declares)
+      parts = after(rest, declares.size).split(" for ")
+      next if parts.size < 2
+      return declares if first_word(parts[1].strip) == bare
+    end
+    nil
+  end
+end

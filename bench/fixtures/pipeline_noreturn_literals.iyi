@@ -1,0 +1,29 @@
+# A literal with an element that is a call with an argument that never returns, and a type from another element or from its `of`:
+# what stands ahead of the element runs, and the argument's own panic ends the literal.
+def foo(x)
+  true
+end
+
+def filled(n : Int32) : Int32
+  case n
+  when 0 then [1, foo(raise "x0")].size
+  when 1 then [foo(raise "x1"), puts("after")].size
+  when 2 then [puts("ahead"), 2, foo(1 + foo(raise "x2"))].size
+  when 3 then [foo(raise "x3")] of Bool
+  0
+  when 4 then {1 => puts("ahead"), 2 => foo(raise "x4")}.size
+  when 5 then {foo(raise "x5") => 1, 2 => 3}.size
+  else        n
+  end
+end
+
+group do |g|
+  7.times do |n|
+    task = g.spawn(unit: :same) { filled(n) }
+    case answer = task.value
+    in Int32     then puts answer
+    in Panicked  then puts answer.message
+    in Cancelled then puts "cancelled"
+    end
+  end
+end

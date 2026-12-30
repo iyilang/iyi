@@ -222,6 +222,26 @@ prove_fails "a mark queue grown a page at a time" one_page_queue "queue:" \
 prove_fails "a mark queue that cannot grow" refused_queue "iyi: out of memory" \
   '/def self\.grow_queue/ { in_grow = 1 } { if (in_grow && $0 ~ /prev = LibWasmMem\.memory_grow\(0, pages\.to_i32\)/) { sub(/pages\.to_i32/, "65537"); in_grow = 0 } print }'
 
+# 9. A module has no variables and types for a debugger. --debug keeps the lines, which --release leaves out without it, and says
+#    once that they are all it keeps.
+echo 'puts 1' >"$WORK/plain.iyi"
+for target in wasm32-wasi wasm32-unknown-unknown; do
+  for mode in "" --release; do
+    for debug in "" --debug; do
+      rm -f "$WORK/plain.wasm"
+      noted=0 lines=0 wanted=1
+      "$IYI" build $debug $mode --target $target -o "$WORK/plain.wasm" "$WORK/plain.iyi" >"$WORK/plain.out" 2>"$WORK/plain.txt" || { echo "FAIL: ${debug:-no --debug} $mode for $target does not build"; status=1; }
+      noted="$(grep -c '^Note: --debug writes no variables and types for wasm32' "$WORK/plain.txt")"
+      grep -aq '\.debug_line' "$WORK/plain.wasm" && lines=1
+      [ -z "$debug" ] && [ -n "$mode" ] && wanted=0
+      if [ "$noted" -ne "$([ -n "$debug" ] && echo 1 || echo 0)" ] || [ "$lines" -ne "$wanted" ] || [ -s "$WORK/plain.out" ]; then
+        echo "FAIL: ${debug:-no --debug} $mode for $target: noted $noted times, lines $lines, wanted $wanted"
+        status=1
+      fi
+    done
+  done
+done
+
 echo
 if [ "$status" -eq 0 ]; then
   echo "wasm32 collector: allocation, reclamation, survival, precision and negative proofs all hold"

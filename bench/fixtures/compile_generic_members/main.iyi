@@ -1,0 +1,155 @@
+# A generic written with a wider argument takes a narrower instance (`Array(Int32 | String)` an `Array(Int32)`), alone, as an
+# alternative of a union, through an alias, and as a member of a union that is passed. A written proc type takes the procs
+# of such a union.
+alias Items = Array(Int32 | String)
+
+def wide(x : Array(Int32 | String)) : String
+  "wide #{x.class}"
+end
+
+def wide(x : Array(T)) : String forall T
+  "of #{T}"
+end
+
+def maybe(x : Array(Int32 | String)?) : String
+  "wide #{x.class}"
+end
+
+def maybe(x) : String
+  "any #{x.class}"
+end
+
+def named(x : Items | Char) : String
+  "items #{x.class}"
+end
+
+def named(x) : String
+  "any #{x.class}"
+end
+
+def aliased(x : Items) : String
+  "items #{x.class}"
+end
+
+def aliased(x) : String
+  "any #{x.class}"
+end
+
+def splat(*x : Array(Int32 | String)) : String
+  "wide #{x.class}"
+end
+
+def splat(*x) : String
+  "any #{x.class}"
+end
+
+def keyed(*, x : Array(Int32 | String)) : String
+  "wide #{x.class}"
+end
+
+def keyed(*, x) : String
+  "any #{x.class}"
+end
+
+def nested(x : Array(Array(Int32 | String))?) : String
+  "nested #{x.class}"
+end
+
+def nested(x) : String
+  "any #{x.class}"
+end
+
+def table(x : Hash(Int32 | String, Int32) | Int32) : String
+  "table #{x.class}"
+end
+
+def table(x) : String
+  "any #{x.class}"
+end
+
+class Animal
+end
+
+class Dog < Animal
+end
+
+class Cat < Animal
+end
+
+module Barks
+end
+
+class Loud < Dog
+  include Barks
+end
+
+def pets(x : Array(Dog | Cat)) : String
+  "pets #{x.class}"
+end
+
+def pets(x : Array(Barks)?) : String
+  "barks #{x.class}"
+end
+
+def pets(x) : String
+  "any #{x.class}"
+end
+
+class Crate(T)
+end
+
+class DogCrate < Crate(Dog)
+end
+
+def load(x : Crate(Animal)) : String
+  "animals #{x.class}"
+end
+
+def work(x : Int32 -> T) : String forall T
+  "gives #{T}"
+end
+
+def work(x : (Int32 | Char) -> _) : String
+  "wide"
+end
+
+def work(x) : String
+  "no proc"
+end
+
+def told(x : Int32 -> T) : String forall T
+  "proc"
+end
+
+def told(x : Items | Nil) : String
+  "items"
+end
+
+def any_result(x : Int32 -> _) : String
+  "takes an Int32"
+end
+
+def any_result(x) : String
+  "other"
+end
+
+narrow = [1]
+mixed = narrow.size > 0 ? narrow : [1, "b"]
+other = narrow.size > 1 ? narrow : [1, "b"]
+
+puts wide(narrow), wide(mixed), wide(other), wide(['a'])
+puts maybe(narrow), maybe(mixed), maybe(other), maybe(nil), maybe(['a'])
+puts named(narrow), named(mixed), named(other), named('c'), named(1)
+puts aliased(narrow), aliased(mixed), aliased(other), aliased(['a'])
+puts splat(narrow), splat(narrow, other), splat(mixed), splat(narrow, 'a')
+puts keyed(x: narrow), keyed(x: mixed), keyed(x: ['a'])
+puts nested([[1]]), nested([[1, "a"]]), nested([['a']]), nested(nil)
+puts table({1 => 1}), table({"a" => 1, 1 => 2}), table({1 => 'a'}), table(5)
+puts pets([Dog.new]), pets([Dog.new, Cat.new]), pets([Animal.new]), pets([Loud.new] of Barks), pets(nil)
+puts load(DogCrate.new), load(narrow.size > 0 ? Crate(Animal).new : DogCrate.new)
+[[1], [1, "b"], 'c', nil].each { |x| puts maybe(x), named(x), aliased(x) }
+
+to_text = ->(n : Int32) { n.to_s }
+either = ->(n : Int32 | Char) { 1 }
+job = narrow.size > 0 ? to_text : 5
+puts work(to_text), work(job), work(5), work(either), any_result(to_text), any_result(job), any_result(either), told(to_text), told(narrow)

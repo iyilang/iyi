@@ -5,7 +5,7 @@ target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:
 ; A thread-local read the way the hosted front end writes it for x86_64 Linux (bench/native_amd64_codegen_exercise.sh):
 ; the variable's offset from the thread pointer by the asm statement `movq $sym@TPOFF, %reg`, whose operand is the
 ; symbol, and the thread pointer by a load of %fs:0, a pointer in address space 257. @by_sum adds the two and loads
-; through the sum; @by_segment loads %fs:(offset) directly. @never_called is declared and used nowhere: the object
+; through the sum; @by_segment loads %fs:(offset) directly, as a loop's preemption poll does. @never_called is declared and used nowhere: the object
 ; must not carry it as an undefined symbol, since a program with no libc has nothing to resolve it to.
 ; @across_threads keeps one address over a call that changes the thread pointer, and names the variable again after it.
 ; tls_hosted_twin.c is this module in C; the two programs must print the same lines. Edit the two files together.
@@ -31,6 +31,17 @@ define internal i64 @by_segment() {
 entry:
   %off = call i64 (ptr) asm "movq $$${1:P}@TPOFF, $0", "=r,s"(ptr @second)
   %sp = inttoptr i64 %off to ptr addrspace(257)
+  %v = volatile load i64, ptr addrspace(257) %sp, align 8
+  ret i64 %v
+}
+
+; The same read at an address the program computes: the pointer is not the statement's result alone, so the thread pointer
+; is added to it.
+define internal i64 @by_segment_sum(i64 %more) noinline {
+entry:
+  %off = call i64 (ptr) asm "movq $$${1:P}@TPOFF, $0", "=r,s"(ptr @second)
+  %at = add i64 %off, %more
+  %sp = inttoptr i64 %at to ptr addrspace(257)
   %v = volatile load i64, ptr addrspace(257) %sp, align 8
   ret i64 %v
 }
@@ -139,5 +150,7 @@ entry:
   %p8 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r8)
   %r9 = call i64 (i64) @across_threads(i64 24)
   %p9 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r9)
+  %r10 = call i64 (i64) @by_segment_sum(i64 0)
+  %p10 = call i32 (ptr, ...) @printf(ptr @fmt, i64 %r10)
   ret i32 0
 }

@@ -1,0 +1,13 @@
+module test/language/parser_keywords/keywords_test
+
+import app/x
+import defs/thing
+import class1/x
+import app/ifs
+
+test "parses a path whose segments begin with a keyword" do
+  assert_eq 3, App::X.value
+  assert_eq 3, Defs::Thing.value
+  assert_eq 4, Class1::X.value
+  assert_eq 5, App::Ifs.value
+end

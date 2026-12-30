@@ -1,0 +1,124 @@
+# What bench/debug_info.py asks a debugger about. The lines it stops at end in a comment it looks for.
+abstract class Animal
+  getter legs : Int32 = 4
+
+  abstract def speak : String
+end
+
+class Dog < Animal
+  getter name : String
+
+  def initialize(@name : String) # in-named
+  end
+
+  def speak : String
+    @name
+  end
+end
+
+class Cat < Animal
+  def speak : String
+    "meow"
+  end
+end
+
+enum Color
+  Red
+  Green = 5
+end
+
+struct Point
+  getter x : Int32
+  getter y : Float64
+
+  def initialize(@x : Int32, @y : Float64)
+  end
+
+  def scaled(by : Int32) : Int32
+    grown = @x * by
+    grown # in-scaled
+  end
+end
+
+class Holder
+  getter value : Int32 | String | Nil
+  getter beast : Animal | Nil
+
+  LIMITS = [4, 5]
+
+  @@made = 40
+
+  def initialize(@value : Int32 | String | Nil, @beast : Animal | Nil)
+    @@made += 1
+  end
+
+  def look(times : Int32) : Int32
+    i = 100
+    seen = 0
+    times.times do |i|
+      j = i * 2
+      twice(i) do |i|
+        seen += i + j # in-inner
+      end
+    end
+    seen + i # in-look
+  end
+
+  def twice(n : Int32, & : Int32 -> Nil) : Nil
+    j = 1000
+    yield n + 7
+    yield n + 8
+    j += 1 # in-twice
+  end
+end
+
+def pick(n : Int32) : Int32 | String | Nil
+  return nil if n == 0
+  return "text" if n == 1
+  n
+end
+
+def animal(n : Int32) : Animal
+  n == 0 ? Dog.new("Rex") : Cat.new
+end
+
+def still : Int32
+  first = 20
+  second = first + 2
+  second
+end
+
+macro doubling(name)
+  def {{name.id}}_doubled(n : Int32) : Int32
+    twice = n * 2
+    twice
+  end
+end
+
+doubling(sum)
+
+def tour(text : String, color : Color, point : Point) : Int32
+  none = pick(0)
+  word = pick(1)
+  count = pick(2)
+  beast = animal(0)
+  pair = {7, "two"}
+  named = {left: 1.5, right: true}
+  list = [10, 20, 30]
+  letter = 'Q'
+  base = 3
+  add = ->(k : Int32) do
+    k + base # in-closure
+  end
+  total = add.call(4)
+  holder = Holder.new(count, beast)
+  total += holder.look(2)
+  total += point.scaled(3)
+  puts total # in-tour
+  total + list.size + text.size
+end
+
+top = tour("rect", Color::Green, Point.new(6, 4.5))
+puts top # at-top
+puts still + sum_doubled(10)
+puts Holder::LIMITS.size

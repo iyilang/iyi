@@ -1,0 +1,29 @@
+; iyi-ir 1
+source_filename = "quiet_asm"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; What lives over a statement that writes its output alone stays in its register. One that touches memory is taken for a call, which
+; leaves no xmm register as it was.
+define external double @quiet(double %x, double %y) {
+entry:
+  %f = call double (double) asm "roundsd $$9, $1, $0", "=x,x"(double %x)
+  %a = fsub double %x, %f
+  %b = fmul double %a, %y
+  ret double %b
+}
+
+define external double @loud(double %x, double %y, ptr %p) {
+entry:
+  %f = call double (double, ptr) asm "roundsd $$9, $1, $0\0Amovq %rax, ($2)", "=x,x,r,~{memory}"(double %x, ptr %p)
+  %a = fsub double %x, %f
+  %b = fmul double %a, %y
+  ret double %b
+}
+
+define external double @effect(double %x, double %y) {
+entry:
+  %f = call double (double) asm sideeffect "roundsd $$9, $1, $0", "=x,x"(double %x)
+  %a = fsub double %x, %f
+  %b = fmul double %a, %y
+  ret double %b
+}

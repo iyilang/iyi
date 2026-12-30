@@ -1,0 +1,288 @@
+module compiler/native/alloc_check
+
+# The register allocator's answer, checked: after allocation every operand is read from a register that holds its value on every
+# way there, whatever the allocator thought. On with -Dcheck_allocation, in every function; it says nothing about speed.
+#
+# The function as selection left it is kept (its instructions, and the operands each named), and allocation then rewrites the same
+# instructions, puts loads and stores of spill slots between them and leaves copies out. The walk below goes over the code as it
+# is now, a block after another until nothing changes, and knows for each register and each spill slot which values it holds: all
+# the ones it does on every way into the block. An instruction of selection's says which value each of its operands is; one of the
+# allocator's moves what the place it reads holds; and a copy that is gone gives its target a second name for what its source holds.
+# Which registers of the caller's the frame saves is not asked: lay_out reads that off the code (frame.iyi).
+
+import compiler/foundation/errors::{raise}
+import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, OperandList, RegClass, Role}
+import compiler/native/target::{is_role?, regs_of, distinct_inputs_and_defs?, block_branch?, table_branch?, leaves_block?, op_name, register_name, integer_literal?}
+
+# What the places hold: for each register (0 to 63) and spill slot (from 64) the values in it. A value past the function's own
+# stands for a register by its number, as selection wrote it, or for a number that is made again where it is read.
+class HeldValues
+  getter places : Array(Array(Int32))
+  # The values given one on every way here.
+  getter defined : Array(Bool)
+
+  def initialize(@places : Array(Array(Int32)), @defined : Array(Bool))
+  end
+
+  def dup : HeldValues
+    HeldValues.new(@places.map { |held| held.dup }, @defined.dup)
+  end
+
+  # Leaves what both hold. Whether that is less than this one did.
+  def meet(other : HeldValues) : Bool
+    less = false
+    @places.each_with_index do |held, p|
+      next if held.empty?
+      theirs = other.places[p]
+      left = held.select { |v| theirs.includes?(v) }
+      if left.size != held.size
+        @places[p] = left
+        less = true
+      end
+    end
+    @defined.each_with_index do |given, v|
+      if given && !other.defined[v]
+        @defined[v] = false
+        less = true
+      end
+    end
+    less
+  end
+
+  def put(place : Int32, values : Array(Int32)) : Nil
+    @places[place] = values
+    nil
+  end
+
+  # `v` has a new value: no place holds it any more.
+  def forget(v : Int32) : Nil
+    @places.each { |held| held.delete(v) if held.includes?(v) }
+    nil
+  end
+end
+
+pub class AllocationCheck
+  @order : Array(Array(MInst))
+  @defs : Array(Array(Array(Operand)))
+  @uses : Array(Array(Array(Operand)))
+  @at : Hash(UInt64, Int32)
+  @literals : Hash(Int64, Int32)
+
+  # Before allocation.
+  def initialize(@fn : MFunction)
+    @count = @fn.vreg_count
+    @order = [] of Array(MInst)
+    @defs = [] of Array(Array(Operand))
+    @uses = [] of Array(Array(Operand))
+    @at = Hash(UInt64, Int32).new
+    @literals = Hash(Int64, Int32).new
+    @told = false
+    @fn.blocks.each do |block|
+      @order << block.insts.dup
+      defs = [] of Array(Operand)
+      uses = [] of Array(Operand)
+      block.insts.each_with_index do |inst, k|
+        @at[inst.object_id] = k
+        defs << operands(inst.defs)
+        uses << operands(inst.uses)
+      end
+      @defs << defs
+      @uses << uses
+    end
+  end
+
+  # What the list holds now: allocation writes registers into the list itself.
+  private def operands(list : OperandList) : Array(Operand)
+    copy = [] of Operand
+    list.each { |operand| copy << operand }
+    copy
+  end
+
+  # After it. One line to stderr for each operand that does not hold its value.
+  def run : Nil
+    blocks = @fn.blocks
+    return if blocks.empty?
+    size = 64 + @fn.frame.slots.size
+    places = Array(Array(Int32)).new(size) { |p| p < 64 ? [@count + p] : [] of Int32 }
+    into = Array(HeldValues?).new(blocks.size, nil)
+    into[0] = HeldValues.new(places, Array(Bool).new(@count, false))
+    waiting = Array(Bool).new(blocks.size, false)
+    waiting[0] = true
+    again = true
+    while again
+      again = false
+      blocks.each_with_index do |_, b|
+        next unless waiting[b]
+        waiting[b] = false
+        walk(b, into[b].as(HeldValues).dup) do |to, held|
+          known = into[to]
+          if known.nil?
+            into[to] = held.dup
+            waiting[to] = true
+          elsif known.meet(held)
+            waiting[to] = true
+          end
+        end
+        again = true
+      end
+    end
+    @told = true
+    blocks.each_with_index do |_, b|
+      if held = into[b]
+        walk(b, held.dup) { |_, _| nil }
+      end
+    end
+    nil
+  end
+
+  private def walk(b : Int32, held : HeldValues, & : Int32, HeldValues -> Nil) : Nil
+    block = @fn.blocks[b]
+    order = @order[b]
+    k = 0
+    falls = true
+    block.insts.each do |inst|
+      own = @at[inst.object_id]?
+      if own.nil?
+        moved(inst, held)
+        next
+      end
+      while k < own
+        gone(b, k, order[k], held)
+        k = k + 1
+      end
+      raise "register check: #{@fn.name} block #{b}: instruction #{own} stands ahead of its place" if k != own
+      kept(b, k, inst, held)
+      k = k + 1
+      if inst.target >= 0 && block_branch?(@fn.isa, inst)
+        yield inst.target, held
+      elsif inst.table >= 0 && table_branch?(@fn.isa, inst)
+        @fn.jump_tables[inst.table].targets.each { |to| yield to, held }
+      end
+      block.eh_succs.each { |to| yield to, held } if inst.call
+      falls = false if leaves_block?(@fn.isa, inst)
+    end
+    while k < order.size
+      gone(b, k, order[k], held)
+      k = k + 1
+    end
+    yield b + 1, held if falls && b + 1 < @fn.blocks.size
+    nil
+  end
+
+  # An instruction of the allocator's: a spill slot read or written, or a number made again.
+  private def moved(inst : MInst, held : HeldValues) : Nil
+    if is_role?(@fn.isa, inst, Role::SlotLoad)
+      held.put(inst.defs[0].reg, held.places[64 + inst.uses[0].reg].dup)
+    elsif is_role?(@fn.isa, inst, Role::SlotStore)
+      held.put(64 + inst.uses[1].reg, held.places[inst.uses[0].reg].dup)
+    elsif integer_literal?(@fn.isa, inst)
+      held.put(inst.defs[0].reg, [literal(inst.imm)])
+    else
+      raise "register check: #{@fn.name}: the allocator put in #{op_name(@fn.isa, inst.opcode)}"
+    end
+    nil
+  end
+
+  private def literal(number : Int64) : Int32
+    @literals[number] ||= @count + 64 + @literals.size
+  end
+
+  # An instruction that allocation left out: a copy, or a number that is made where it is read.
+  private def gone(b : Int32, k : Int32, inst : MInst, held : HeldValues) : Nil
+    to = @defs[b][k][0]
+    if to.kind == OperandKind::Virtual && @fn.vreg_rematerializable[to.reg]
+      held.forget(to.reg)
+      held.defined[to.reg] = true
+      return nil
+    end
+    from = @uses[b][k][0]
+    raise "register check: #{@fn.name} block #{b}: #{op_name(@fn.isa, inst.opcode)} is gone, which is no copy" unless is_role?(@fn.isa, inst, Role::Copy)
+    source = from.kind == OperandKind::Virtual ? from.reg : @count + from.reg
+    target = to.kind == OperandKind::Virtual ? to.reg : @count + to.reg
+    named(source, target, held)
+  end
+
+  # `target` is `source` from here on.
+  private def named(source : Int32, target : Int32, held : HeldValues) : Nil
+    return nil if source == target
+    # A number that is made where it is read has it for a second name.
+    number = source < @count && @fn.vreg_rematerializable[source] ? literal(@fn.vreg_remat[source]) : -1
+    held.places.each do |there|
+      there.delete(target)
+      there << target if there.includes?(source) || (number >= 0 && there.includes?(number))
+    end
+    held.defined[target] = source >= @count || held.defined[source] if target < @count
+    nil
+  end
+
+  private def kept(b : Int32, k : Int32, inst : MInst, held : HeldValues) : Nil
+    defs = @defs[b][k]
+    uses = @uses[b][k]
+    uses.each_with_index { |op, n| read(b, k, inst, op, inst.uses[n], held) }
+    # What a copy moves keeps the names it had.
+    copied = nil.as(Array(Int32)?)
+    if is_role?(@fn.isa, inst, Role::Copy) && inst.defs.size == 1 && inst.uses.size == 1 && inst.uses[0].kind == OperandKind::Physical
+      copied = held.places[inst.uses[0].reg].dup
+    end
+    if @told && distinct_inputs_and_defs?(@fn.isa, inst)
+      inst.defs.each_with_index do |to, n|
+        next unless to.kind == OperandKind::Physical && defs[n].kind == OperandKind::Virtual
+        inst.uses.each_with_index { |from, m| wrong(b, k, inst, "writes #{register_name(@fn.isa, to.reg)} ahead of reading it") if uses[m].kind == OperandKind::Virtual && uses[m].reg != defs[n].reg && from.kind == OperandKind::Physical && from.reg == to.reg }
+      end
+    end
+    # A call's result is in a register it is said to overwrite, and selection names it by its number.
+    inst.clobbers.each { |r| held.put(r, inst.call ? [@count + r] : [] of Int32) if r >= 0 && r < 64 }
+    given = false
+    defs.each { |op| held.forget(op.reg) if op.kind == OperandKind::Virtual }
+    defs.each_with_index do |op, n|
+      place = inst.defs[n]
+      next unless place.kind == OperandKind::Physical && place.reg >= 0 && place.reg < 64
+      values = [] of Int32
+      if from = copied
+        from.each { |v| values << v unless op.kind == OperandKind::Virtual && v == op.reg }
+        # A register by its number names what was written to it last.
+        values.delete(@count + place.reg)
+      end
+      if op.kind == OperandKind::Virtual
+        values << op.reg
+        held.defined[op.reg] = true
+        values << literal(@fn.vreg_remat[op.reg]) if @fn.vreg_rematerializable[op.reg]
+      else
+        values << @count + op.reg
+      end
+      held.put(place.reg, values)
+      if from = copied
+        # The other places still hold the value, and it has one more name there.
+        source = uses[0].kind == OperandKind::Virtual ? uses[0].reg : -1
+        if source >= 0 && op.kind == OperandKind::Virtual && source != op.reg
+          held.places.each { |there| there << op.reg if there.includes?(source) && !there.includes?(op.reg) }
+        end
+      end
+    end
+    nil
+  end
+
+  private def read(b : Int32, k : Int32, inst : MInst, op : Operand, place : Operand, held : HeldValues) : Nil
+    return nil unless @told
+    if op.kind == OperandKind::Physical
+      wrong(b, k, inst, "reads #{register_name(@fn.isa, place.reg)} where selection named #{register_name(@fn.isa, op.reg)}") if place.reg != op.reg
+      return nil if op.reg < 0 || op.reg >= 64 || regs_of(@fn).reserved.to_a.includes?(op.reg)
+      wrong(b, k, inst, "reads #{register_name(@fn.isa, op.reg)}, which was overwritten") unless held.places[op.reg].includes?(@count + op.reg)
+    elsif op.kind == OperandKind::Virtual
+      return nil unless held.defined[op.reg]
+      wrong(b, k, inst, "reads value #{op.reg} from no register") unless place.kind == OperandKind::Physical
+      return nil unless place.kind == OperandKind::Physical
+      there = held.places[place.reg]
+      return nil if there.includes?(op.reg)
+      return nil if @fn.vreg_rematerializable[op.reg] && there.includes?(literal(@fn.vreg_remat[op.reg]))
+      others = [] of String
+      held.places.each_with_index { |values, p| others << (p < 64 ? register_name(@fn.isa, p) : "slot #{p - 64}") if values.includes?(op.reg) }
+      wrong(b, k, inst, "reads value #{op.reg} from #{register_name(@fn.isa, place.reg)}, which holds #{there.join(" ")}; the value is in #{others.empty? ? "no place" : others.join(" ")}")
+    end
+    nil
+  end
+
+  private def wrong(b : Int32, k : Int32, inst : MInst, what : String) : Nil
+    STDERR.puts "register check: #{@fn.name} block #{b} (#{@fn.blocks[b].name}) instruction #{k}, #{op_name(@fn.isa, inst.opcode)}: #{what}"
+  end
+end

@@ -1,0 +1,9 @@
+# Nobody's parallel block reaches the claimed state yet; the program's own writes come after one has started.
+@[SafeReach("only read")]
+COUNTS = [0]
+
+group do |g|
+  g.spawn(unit: :new) { nil }
+  COUNTS << 1
+end
+puts COUNTS.size

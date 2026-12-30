@@ -1,0 +1,100 @@
+# A typed program as the language server walks it: every place by the file it is written in, every def typed, every type.
+
+module compiler/lsp/graph
+
+import compiler/command/json_report::{JsonReport}
+import compiler/foundation/location::{Location}
+import compiler/foundation/working_dir::{HostNames}
+import compiler/lower/program::{TypedProgram}
+import compiler/lsp/locals::{Site}
+import compiler/semantic/top_level::{ModuleType, NamedType, Type}
+import compiler/syntax/ast::{ASTNode, Call, Def}
+import compiler/syntax/visitor::{Visitor}
+import compiler/types/types::{VirtualType}
+
+pub class SourcePlace
+  # The path hosted names the file of *place* by; a place in a macro's expansion is in the file that expanded it.
+  def self.file(place : Location) : String
+    site = place.macro_text ? JsonReport.site(place) : place
+    site ? SourcePlace.path(site.filename) : ""
+  end
+
+  # The path of the file the front end calls *filename*.
+  def self.path(filename : String) : String
+    HostNames.expanded(filename)
+  end
+
+  # *place* written so that no other place of any file reads the same.
+  def self.key(place : Location) : String
+    if text = place.macro_text
+      site = text.site
+      return "#{site ? SourcePlace.key(site) : ""}:#{text.name}:#{place.line_number}:#{place.column_number}"
+    end
+    "#{HostNames.expanded(place.filename)}:#{place.line_number}:#{place.column_number}"
+  end
+
+  def self.site(place : Location, size : Int32, write : Bool = false) : Site
+    Site.new(SourcePlace.file(place), place.line_number, place.column_number, size, write)
+  end
+end
+
+# Every def the program typed and then its own code, each call with the defs it reaches.
+pub abstract class GraphWalk < Visitor
+  # The def whose body is being read; nil in the program's own code.
+  @within : Def? = nil
+
+  def initialize(@typed : TypedProgram)
+  end
+
+  def walk : Nil
+    @typed.visitor.typed_instances.each do |instance|
+      next if instance.self_type.is_a?(VirtualType)
+      @within = instance.definition
+      instance.definition.accept(self)
+    end
+    @within = nil
+    @typed.root.accept(self)
+    nil
+  end
+
+  # A `case`, an `||`, a list and what else the typer writes another way is typed as that, and only that has its calls.
+  def visit_any(node : ASTNode) : Bool
+    written = @typed.visitor.expansions[node]?
+    return true if written.nil?
+    written.accept(self)
+    false
+  end
+
+  def targets(call : Call) : Array(Def)
+    found = [] of Def
+    if target = @typed.visitor.target_def?(call)
+      found << target
+    end
+    if arms = @typed.visitor.dispatch_targets?(call)
+      arms.each { |arm| found << arm.definition unless found.any? { |known| known.object_id == arm.definition.object_id } }
+    end
+    found
+  end
+
+  # The type a def is written on.
+  def owner_of(definition : Def) : ModuleType?
+    @typed.prog.def_owner(definition) || ((made_of = definition.origin) ? @typed.prog.def_owner(made_of) : nil)
+  end
+end
+
+pub class TypeTree
+  # Every type the program names, each type's own after it.
+  def self.each(root : NamedType, & : Type -> Nil) : Nil
+    pending = [] of Type
+    root.types.each_value { |type| pending << type }
+    seen = Set(UInt64).new
+    at = 0
+    while at < pending.size
+      type = pending[at]
+      at += 1
+      next unless seen.add(type.object_id)
+      yield type
+      type.types.each_value { |inner| pending << inner } if type.is_a?(NamedType)
+    end
+  end
+end

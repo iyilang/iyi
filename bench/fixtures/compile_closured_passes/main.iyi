@@ -1,0 +1,37 @@
+# A closed-over variable whose value is typed again with the loop around it: what an earlier pass gave it is no value of it.
+y = 1
+2.times do
+  x = [y]
+  p = -> { x = [2.5]; nil }
+  puts typeof(x)
+  y = "s"
+end
+
+def f : Nil
+  y = 1
+  i = 0
+  while i < 2
+    i += 1
+    x = [y]
+    p = -> { x = [2.5]; nil }
+    puts typeof(x)
+    p.call if i == 2
+    puts x.inspect
+    y = "s"
+  end
+end
+
+def g : Nil
+  y = 1
+  2.times do |i|
+    x = [y]
+    p = -> { x = [2.5]; nil }
+    [1].each { |k| puts x.size }
+    p.call
+    puts x.inspect
+    y = i == 0 ? "s" : 'c'
+  end
+end
+
+f
+g

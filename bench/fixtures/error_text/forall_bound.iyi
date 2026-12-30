@@ -1,0 +1,10 @@
+# A type bound to a def's own type parameter implements the trait the `forall` bounds it by.
+trait Showable
+  abstract def show : String
+end
+
+def render(x : T) : Int32 forall T : Showable
+  1
+end
+
+render('a')

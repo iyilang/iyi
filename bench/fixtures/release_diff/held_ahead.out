@@ -1,0 +1,7 @@
+read_once(6): 0 of 30 lost
+read_again(6): 0 of 30 lost
+computed(6, -2): 0 of 30 lost
+computed_once(6, -2): 0 of 30 lost
+in_a_branch(6, lost + 5): 0 of 30 lost
+two_words(6): 0 of 30 lost
+in_a_seldom_way(6, lost.to_u32 + 9_u32, 5_u32): 0 of 30 lost

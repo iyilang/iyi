@@ -78,7 +78,7 @@ check_barriers() {
     echo 'INVALID: GC barrier compiler signature failed'
     return 2
   fi
-  if ! "$WORK/stage1$EXE" "$fixture" -o "$WORK_NATIVE/port.ir" --pipeline typed --prelude --emit ir >"$WORK/emit.log" 2>&1; then
+  if ! "$WORK/stage1$EXE" "$fixture" -o "$WORK_NATIVE/port.ir" --pipeline typed --prelude --emit ir -O0 >"$WORK/emit.log" 2>&1; then
     echo 'INVALID: GC barrier compiler did not emit IR'
     cat "$WORK/emit.log"
     return 2
@@ -126,6 +126,6 @@ prove_mutation 'same-type ivar stores bypass their barrier' "$REPO/src/compiler/
   '  assign(low, ptr, ivar_t, value_type, value)' \
   '  store_aligned(low, value, ptr)' -- check_barriers || status=1
 prove_mutation 'same-type pointer stores bypass their barrier' "$REPO/src/compiler/lower/primitives.iyi" \
-  '      assign(low, values[0], target, actual, ref_stored)' \
-  '      store_aligned(low, ref_stored, values[0])' -- check_barriers || status=1
+  '    assign(low, values[0], target, actual, values[1])' \
+  '    passed_by_value?(elem) ? assign(low, values[0], target, actual, values[1]) : store_aligned(low, values[1], values[0])' -- check_barriers || status=1
 exit "$status"

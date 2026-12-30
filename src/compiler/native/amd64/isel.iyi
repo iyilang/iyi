@@ -29,24 +29,28 @@ module compiler/native/amd64/isel
 # local-exec model, exception pads, the intrinsics outside the list in `lower_intrinsic`, and inline asm whose
 # statements amd64/asm.iyi does not assemble or whose constraints name no x86_64 register.
 
+import compiler/ir/debug::{debug_stop?}
 import compiler/ir/types::{IrType}
 import compiler/ir/values::{Value, Param}
-import compiler/ir/inst::{Op, Inst, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
+import compiler/ir/inst::{Op, Inst, Block, CallConv, Ordering, Attribute, CallAux, GepAux, MemAux, IntrinsicAux, ThreadPointerKind, AsmAux, AsmDialect, DebugLoc}
 import compiler/ir/function::{Function, Global, Linkage, TlsModel, Visibility}
 import compiler/ir/module::{Module}
+import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
 import compiler/ir/layout::{DataLayout}
 import compiler/ir/intrinsics::{IntrinsicId, intrinsic_stem}
+import compiler/native/held_addresses::{HeldAddresses}
+import compiler/ir/opt/fold::{value_bound, not_negative?, high_word_zero?}
 import compiler/native/const_expr::{ConstAddress, reduce_const}
-import compiler/native/mir::{MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
+import compiler/native/mir::{seldom_way, DebugArrival, MFunction, MBlock, MInst, Operand, OperandKind, RegClass, JumpTable, AsmBody, EhInfo, EhFunclet, EhHandler, EhTry}
 import compiler/native/amd64/win64_eh::{EhPlan, has_funclets?, plan_funclets}
-import compiler/native/target::{TargetDesc, TlsForm, isa_amd64}
+import compiler/native/target::{TargetDesc, TlsForm, isa_amd64, undecided_routine}
 import compiler/native/lower::{LeafLoc, CallAssignment, flatten_leaves, assign_iyi_call, assign_iyi_return, iyi_result_indirect?, reachable_blocks, plan_gep, GepPlan, overflow_form, icmp_unsigned?}
-import compiler/native/amd64/opcodes::{XOp, amd64_reg_name, store_imm_operand}
-import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g}
+import compiler/native/amd64/opcodes::{XOp, amd64_reg_name, packed_plain, store_imm_operand}
+import compiler/native/amd64/regs::{rax, rcx, rdx, cc_o, cc_b, cc_ae, cc_e, cc_ne, cc_be, cc_a, cc_s, cc_p, cc_np, cc_l, cc_ge, cc_le, cc_g, cc_invert}
 import compiler/native/amd64/abi::{sysv_assign_call, sysv_assign_return, win64_assign_call, win64_assign_return, win64_shadow_bytes, loc_eightbyte_gpr, loc_eightbyte_sse, loc_memory, loc_win64_ref, loc_win64_xmm128}
 import compiler/native/jump_table::{SwitchTable, switch_table_plan}
 import compiler/native/aarch64/fold::{division_magic}
-import compiler/native/amd64/asm::{assemble_att, att_any_register}
+import compiler/native/amd64/asm::{assemble_att, att_any_register, att_name, att_high_byte?}
 import compiler/native/asm/constraints::{parse_operand, parse_clobber, ConstraintClass, ConstraintError, OperandConstraint}
 
 def vop(id : Int32) : Operand
@@ -85,6 +89,8 @@ enum DeferredKind
   Compare
   # an fcmp read by that branch, for the predicates one condition code answers
   FloatCompare
+  # an or, or an and, of compares, a float's among them, whose one use is that branch: one branch each
+  BranchTests
   # the expect intrinsic between a producer and the branch
   Hint
   # the flag leaf of an overflow intrinsic: the branch reads the condition its arithmetic left
@@ -102,6 +108,10 @@ enum DeferredKind
   # a piece of a thread-local's address (the thread pointer, the variable's offset, their sum, the pointer made of it) that
   # the loads and stores through the pointer fold into %fs:sym@TPOFF
   TlsAddress
+  # the sum of an index and a number, and its extension, which the address adds itself
+  IndexSum
+  # the mask and the shifted one of `x & (1 << n) != 0`, which the compare tests as one bit of x
+  BitTest
 end
 
 # What an inttoptr's integer arithmetic comes to: base + index * scale + disp. The index is nil when there is none.
@@ -160,44 +170,63 @@ class X64Isel
   getter desc : TargetDesc
   getter values : Array(Value)
   getter leaves : Array(Array(Int32))
-  getter block_index : Hash(String, Int32)
+  getter block_index : Hash(Block, Int32)
   getter edge_count : Int32
   getter failure : String?
   getter max_outgoing : Int64
   getter plan : EhPlan? # the function's exception funclets (amd64/win64_eh.iyi), when it has any
   property cur : MBlock
-  property cur_ir_name : String
+  property cur_ir : Block
   property cur_loc : DebugLoc? # the source place of the IR instruction being selected; its calls carry it
 
-  def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @desc : TargetDesc)
+  def initialize(module_ref : Module, @fn : Function, @syms : Hash(String, Int32), @desc : TargetDesc, @layout : DataLayout)
+    own = FunctionValues.new(@fn)
     @module_ref = module_ref
-    @layout = module_ref.layout
     @mf = MFunction.new(@fn.name)
+    @mf.debug_optimized = !@fn.debug.nil? && (told = module_ref.debug) && told.optimized ? true : false
     @mf.isa = isa_amd64
     @mf.regs = @desc.regs
+    if set = @desc.recordless
+      @mf.regs = set
+      @mf.no_frame_record = true
+    end
     @values = [] of Value
     @leaves = [] of Array(Int32)
-    @index = Hash(Value, Int32).new
-    @slots = Hash(Value, Int32).new
-    @uses = Hash(Value, Int32).new
-    @inst_blocks = Hash(Value, Int32).new
-    @deferred = Hash(Value, DeferredKind).new
+    @index = FunctionInts.new(own)
+    @slots = FunctionInts.new(own)
+    @uses = FunctionInts.new(own)
+    @inst_blocks = FunctionInts.new(own)
+    @deferred = FunctionMap(DeferredKind).new(own)
+    @branch_tests = FunctionMap(Array(Inst)).new(own)
     @rotates = Hash(Value, Inst).new
     @zero_loads = Hash(Value, Bool).new
+    # Results that only what clears their high half reads, and those of them an instruction on 32 bits made, which cleared it.
+    @half_wanted = Hash(Value, Bool).new
+    @half_made = Hash(Value, Bool).new
     @tls_addresses = Hash(Value, {Int32, Int64}).new
-    @mem_uses = Hash(Value, Int32).new
+    @bit_tests = Hash(Value, {Value, Value}).new
+    @segment_variables = FunctionInts.new(own)
+    @whole_reads = FunctionInts.new(own)
+    @mem_uses = FunctionInts.new(own)
+    @index_reads = FunctionInts.new(own)   # of an integer: the addresses that name it as their index
+    @pointer_reads = FunctionInts.new(own) # of an integer: the pointers made of it that only loads and stores read
     @int_addresses = Hash(Value, IntAddress).new
+    @address_reads = Hash(Value, Int32).new       # of the value of a checked sum: the pointers made of it whose accesses add the number themselves
+    @index_sums = Hash(Value, {Value, Int64}).new # by the address: the index without the number added to it, and that in bytes
     @overflow_cc = Hash(Value, Int32).new
     @fused_overflow = Hash(Value, Bool).new
-    @places = Hash(Value, Int32).new
-    @users = Hash(Value, Array(Inst)).new
-    @block_index = Hash(String, Int32).new
+    @places = FunctionInts.new(own)
+    @held = HeldAddresses.new(@fn, own)
+    @users = FunctionMap(Array(Inst)).new(own)
+    @block_index = Hash(Block, Int32).new
     @edge_count = 0
     @failure = nil
     @max_outgoing = 0_i64
     @cur = MBlock.new(0, "")
-    @cur_ir_name = ""
+    @cur_ir = @fn.blocks[0]
     @cur_loc = nil
+    @cur_stop = false
+    @arrivals = [] of DebugArrival?
     @sret_vreg = -1
     @iyi_result_vreg = -1
     @plan = nil
@@ -205,6 +234,11 @@ class X64Isel
   end
 
   # ---- failure and register bookkeeping ----------------------------------------------------------
+
+  # A refusal of an instruction, a register or a form of `asm`, with the way to write the instruction all the same.
+  def fail_asm(message : String) : Nil
+    fail("#{message}; `.byte` writes any instruction by its bytes")
+  end
 
   def fail(message : String) : Nil
     unless @failure
@@ -217,16 +251,26 @@ class X64Isel
   end
 
   def leaf_class(t : IrType) : RegClass
-    t.float? ? RegClass::Fpr : RegClass::Gpr
+    in_xmm?(t) ? RegClass::Fpr : RegClass::Gpr
+  end
+
+  def in_xmm?(t : IrType) : Bool
+    t.float? || t.vector?
+  end
+
+  # A fresh virtual register for a leaf.
+  def leaf_vreg(t : IrType) : Int32
+    return @mf.new_wide_vreg if t.vector? # packed-wide-leaf
+    v = @mf.new_vreg(leaf_class(t))
+    @mf.mark_pointer(v) if t.pointer?
+    v
   end
 
   # One fresh virtual register per leaf of `t`, in layout order.
   def fresh_leaves(t : IrType) : Array(Int32)
     acc = [] of Int32
     flatten_leaves(@layout, t).each do |l|
-      v = @mf.new_vreg(leaf_class(l[1]))
-      @mf.mark_pointer(v) if l[1].pointer?
-      acc << v
+      acc << leaf_vreg(l[1])
     end
     acc
   end
@@ -246,8 +290,13 @@ class X64Isel
 
   def emit(inst : MInst) : Nil
     # A call, or inline asm, which may hold one: its return address lies in the asm.
-    if (inst.call || !inst.asm.nil?) && (loc = @cur_loc)
-      inst.loc = @mf.add_loc(loc)
+    # With a debugger to tell, every instruction has the line it is of.
+    if loc = @cur_loc
+      if inst.call || !inst.asm.nil? || @mf.debug_in_place?
+        inst.loc = @mf.add_loc(loc)
+      elsif @mf.debug_optimized
+        inst.loc = @mf.add_quiet_loc(loc, @cur_stop)
+      end
     end
     @cur.insts << inst
   end
@@ -292,7 +341,7 @@ class X64Isel
   # A copy of a register, of the same class.
   def copy_reg(src : Int32) : Int32
     cls = @mf.vreg_classes[src]
-    d = @mf.new_vreg(cls)
+    d = @mf.vreg_wide[src] ? @mf.new_wide_vreg : @mf.new_vreg(cls) # packed-wide-copy
     @mf.mark_pointer(d) if @mf.vreg_pointer[src]
     move(vop(d), vop(src), cls == RegClass::Fpr)
     d
@@ -333,9 +382,10 @@ class X64Isel
   end
 
   # a op b for the operations that take a signed 32-bit immediate, with the constant in a register when it is wider.
-  def alu_const(op : XOp, imm_op : XOp, a : Int32, value : Int64) : Int32
-    return tied_imm(imm_op, a, value) if fits_simm32?(value)
-    tied(op, a, const_gpr(value))
+  def alu_const(op : XOp, imm_op : XOp, a : Int32, value : Int64, bits : Int32 = 64) : Int32
+    value = value.unsafe_shl(32).unsafe_shr(32) if bits == 32 # half-immediate
+    return tied_imm(imm_op, a, value, bits) if fits_simm32?(value)
+    tied(op, a, const_gpr(value), bits)
   end
 
   # A shift by a variable count: the count travels in rcx, and the shift reads cl.
@@ -353,7 +403,7 @@ class X64Isel
 
   # Signed or unsigned division of two 64-bit registers: [quotient, remainder]. The dividend is rdx:rax, with rdx
   # the sign of rax (cqo) or zero; the quotient comes back in rax and the remainder in rdx.
-  def divide(a : Int32, b : Int32, signed : Bool) : Array(Int32)
+  def divide(a : Int32, b : Int32, signed : Bool, bits : Int32 = 64) : Array(Int32)
     move(phys(rax), vop(a), false)
     if signed
       m = xop(XOp::Cqo)
@@ -367,6 +417,7 @@ class X64Isel
       emit(z)
     end
     d = xop(signed ? XOp::Idiv : XOp::Div)
+    d.size = bits
     d.uses << vop(b)
     d.uses << phys(rax)
     d.uses << phys(rdx)
@@ -406,6 +457,25 @@ class X64Isel
     @mf.mark_pointer(f) if @mf.vreg_pointer[g]
     emit(m)
     f
+  end
+
+  # A float of a known pattern. Zero needs no general register, and is no dependence on what the register held.
+  def float_bits(bits : Int64, width : Int32) : Int32
+    return move_bits_to_fp(const_gpr(bits), width) unless bits == 0_i64 # float-zero
+    f = fpr
+    m = xop(XOp::ClearF)
+    m.fp = true
+    m.size = width
+    m.defs << vop(f)
+    emit(m)
+    f
+  end
+
+  # A float with the bits of a mask of its sign alone, or of all but it: made in the xmm registers, of nothing.
+  def sign_mask(width : Int32, sign : Bool) : Int32
+    ones = float_bits(0_i64, width)
+    ones = packed(0x76_i64, ones, ones)                                            # pcmpeqd: every bit
+    packed_shift(sign ? 6_i64 : 2_i64, width, ones, (sign ? width - 1 : 1).to_i64) # sign-mask
   end
 
   # The bit pattern of a float (zero-extended into 64 bits) or of a double.
@@ -459,6 +529,11 @@ class X64Isel
     return tied_imm(XOp::AndImm, v, 1_i64) if w == 1
     return widen(XOp::Movsx, v, w) if w == 8 || w == 16 || w == 32 # canon-sign-extend
     tied_imm(XOp::SarImm, tied_imm(XOp::ShlImm, v, (64 - w).to_i64), (64 - w).to_i64)
+  end
+
+  # `v` in its canonical form, which it already has when `fits`.
+  def settle(v : Int32, t : IrType, fits : Bool) : Int32
+    fits ? v : canon(v, t)
   end
 
   # Signed uses of i1 interpret the canonical value 1 as -1.
@@ -609,7 +684,7 @@ class X64Isel
       return [const_gpr(wrap_const(c.aux_int, t))]
     end
     if c.op == Op::ConstFloat
-      return [move_bits_to_fp(const_gpr(c.aux_int), t.bits)]
+      return [float_bits(c.aux_int, t.bits)]
     end
     if c.op == Op::ConstNull || c.op == Op::ConstUndef || c.op == Op::ConstPoison || c.op == Op::ConstZero
       return zero_leaves(t)
@@ -637,7 +712,7 @@ class X64Isel
     acc = [] of Int32
     flatten_leaves(@layout, t).each do |l|
       if l[1].float?
-        acc << move_bits_to_fp(const_gpr(0_i64), l[1].bits)
+        acc << float_bits(0_i64, l[1].bits)
       else
         acc << const_gpr(0_i64)
       end
@@ -665,6 +740,7 @@ class X64Isel
       # A thread-local global written as an operand, which is how the hosted compiler's module names one: each
       # use computes the address afresh, as on aarch64.
       return [thread_local_address(g)] if g.tls != TlsModel::None
+      return [load_leaf_sym(symbol_index(g.name), 0_i64, g.type)] if imported_data?(g) # dll-variable-slot
       return [symbol_address(g.name, g.initializer.nil? && g.linkage == Linkage::External && preemptible?(g.visibility, g.dso_local))]
     end
     if v.is_a?(Function)
@@ -735,7 +811,7 @@ class X64Isel
     @fn.blocks.each do |b|
       b.insts.each do |i|
         carried = long_int?(i.type) ? i.type : nil
-        i.args.each { |a| carried = a.type if long_int?(a.type) }
+        i.each_arg { |a| carried = a.type if long_int?(a.type) }
         next unless carried
         op = i.op
         next if is_const_op?(op) && carried.bits % 64 == 0
@@ -749,13 +825,10 @@ class X64Isel
     nil
   end
 
-  # Operations on i128 not lowered here, as on aarch64: integer-to-float conversions under Win64 (elsewhere they call
-  # the runtime helpers), casts other than extensions and truncation, switches, and atomic accesses.
+  # Operations on i128 not lowered here, as on aarch64: casts other than extensions, truncation and a conversion to a
+  # float, switches, and atomic accesses.
   def wide_unsupported?(i : Inst) : Bool
     op = i.op
-    if op == Op::SIToFP || op == Op::UIToFP
-      return i128?(i.args[0].type) && win64?
-    end
     if op == Op::Trunc || op == Op::ZExt || op == Op::SExt || op == Op::PtrToInt || op == Op::IntToPtr || op == Op::BitCast || op == Op::AddrSpaceCast
       return true if i128?(i.type) && op != Op::ZExt && op != Op::SExt
       return i128?(i.args[0].type) && op != Op::Trunc
@@ -780,7 +853,7 @@ class X64Isel
     end
     # One MIR block per IR block, in order, so block indices agree with the IR's.
     @fn.blocks.each do |b|
-      @block_index[b.name] = @mf.blocks.size
+      @block_index[b] = @mf.blocks.size
       new_block(b.name)
     end
     reachable = reachable_blocks(@fn)
@@ -807,21 +880,22 @@ class X64Isel
     @fn.params.each do |p|
       bind(p, fresh_leaves(p.type))
     end
-    @fn.blocks.each do |b|
-      next unless reachable[@block_index[b.name]]
+    @fn.blocks.each_with_index do |b, at|
+      next unless reachable[at]
       b.insts.each do |i|
         next if i.type.void? || is_const_op?(i.op)
         bind(i, fresh_leaves(i.type))
       end
     end
     @cur = @mf.blocks[0]
-    @cur_ir_name = @fn.blocks[0].name
+    @cur_ir = @fn.blocks[0]
     plan_folds
     lower_params
-    @fn.blocks.each do |b|
-      next unless reachable[@block_index[b.name]]
-      @cur = @mf.blocks[@block_index[b.name]]
-      @cur_ir_name = b.name
+    @mf.debug_homes = [] of Int32 if @fn.debug
+    @fn.blocks.each_with_index do |b, at|
+      next unless reachable[at]
+      @cur = @mf.blocks[at]
+      @cur_ir = b
       b.insts.each do |i|
         next if i.op == Op::Phi || is_const_op?(i.op)
         next if @deferred.has_key?(i)
@@ -830,7 +904,21 @@ class X64Isel
     end
     @mf.frame.outgoing_bytes = @max_outgoing
     finish_funclets
+    keep_debug_homes
     @mf
+  end
+
+  # The slot of each variable a debugger is told of: its alloca's, which it lives in for the whole function. Of optimized code, how
+  # the variable arrives where it is an argument that nothing assigns.
+  def keep_debug_homes : Nil
+    if (body = @fn.debug) && (homes = @mf.debug_homes)
+      body.variables.each do |variable|
+        home = variable.home
+        homes << ((home && !@mf.debug_optimized ? @slots[home]? : nil) || -1)
+        at = home.is_a?(Param) && @mf.debug_optimized ? @fn.params.index(home) : nil
+        @mf.debug_arrivals << (at ? @arrivals[at]? : nil)
+      end
+    end
   end
 
   def round_up8(n : Int64) : Int64
@@ -872,7 +960,7 @@ class X64Isel
       lt = flat[k][1]
       m = xop(XOp::StoreFrame)
       m.size = mem_bits(lt)
-      m.fp = lt.float?
+      m.fp = in_xmm?(lt)
       m.uses << vop(vals[k])
       m.uses << Operand.new(OperandKind::FrameSlot, slot, flat[k][0])
       emit(m)
@@ -884,11 +972,10 @@ class X64Isel
   # One leaf read from memory at base + off, in its register form.
   # A leaf read from a global's own symbol, `mov d, [rip + sym + off]`.
   def load_leaf_sym(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
-    d = @mf.new_vreg(leaf_class(lt))
-    @mf.mark_pointer(d) if lt.pointer?
+    d = leaf_vreg(lt)
     m = xop(XOp::LoadSym)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = off
     m.sym = sym
@@ -899,12 +986,11 @@ class X64Isel
   end
 
   def load_leaf(base : Operand, off : Int64, lt : IrType, zero : Bool = false) : Int32
-    d = @mf.new_vreg(leaf_class(lt))
-    @mf.mark_pointer(d) if lt.pointer?
+    d = leaf_vreg(lt)
     frame = base.kind == OperandKind::FrameSlot
     m = xop(frame ? XOp::LoadFrame : XOp::Load)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = frame ? 0_i64 : off
     m.defs << vop(d)
@@ -916,11 +1002,10 @@ class X64Isel
 
   # A leaf of this thread's local-exec thread-local, `mov d, %fs:[sym@TPOFF + off]`.
   def load_leaf_tls(sym : Int32, off : Int64, lt : IrType, zero : Bool = false) : Int32
-    d = @mf.new_vreg(leaf_class(lt))
-    @mf.mark_pointer(d) if lt.pointer?
+    d = leaf_vreg(lt)
     m = xop(XOp::LoadTpOff)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1 && !zero
     m.imm = off
     m.sym = sym
@@ -933,7 +1018,7 @@ class X64Isel
   def store_leaf_tls(v : Int32, sym : Int32, off : Int64, lt : IrType) : Nil
     m = xop(XOp::StoreTpOff)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.imm = off
     m.sym = sym
     m.uses << vop(v)
@@ -943,7 +1028,7 @@ class X64Isel
   def store_leaf_sym(v : Int32, sym : Int32, off : Int64, lt : IrType) : Nil
     m = xop(XOp::StoreSym)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.imm = off
     m.sym = sym
     m.uses << vop(v)
@@ -954,7 +1039,7 @@ class X64Isel
     frame = base.kind == OperandKind::FrameSlot
     m = xop(frame ? XOp::StoreFrame : XOp::Store)
     m.size = mem_bits(lt)
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.imm = frame ? 0_i64 : off
     m.uses << vop(v)
     m.uses << (frame ? Operand.new(OperandKind::FrameSlot, base.reg, base.imm + off) : base)
@@ -991,8 +1076,8 @@ class X64Isel
   # AcceptEx and ConnectEx into one from WSAIoctl), the IR of a call through it says nothing of which, and the
   # hosted build passes both as C; with one placement for both, no such call can disagree with its callee. Those
   # signatures' results agree already: rax, or xmm0 for a float. An aggregate or an i128 argument keeps the
-  # internal walk, whose leaves travel in registers; a C function takes none through a proc, whose hosted build
-  # passes an aggregate whole as it does a def's.
+  # internal walk, whose leaves travel in registers: a proc of such a signature that may be a C function is called as
+  # one (lower/c_abi.iyi, c_proc?).
   def iyi_assign_call(types : Array(IrType), sret_first : Bool) : CallAssignment | String
     if win64? && types.all? { |t| (t.int? && t.bits <= 64) || t.pointer? || t.float? } # win64-internal-is-c
       return win64_assign_call(@layout, @desc, types, sret_first)
@@ -1047,6 +1132,26 @@ class X64Isel
     emit(m)
   end
 
+  # The base of the caller's outgoing area, less the 16 bytes of the saved rbp and the return address: a function that
+  # reads arguments from there keeps its frame record.
+  def incoming_base : Operand
+    keep_frame_record
+    phys(@desc.frame_pointer)
+  end
+
+  def keep_frame_record : Nil
+    @mf.regs = @desc.regs
+    @mf.no_frame_record = false # record-for-stack-arguments
+  end
+
+  # Where each parameter that arrives whole in one register, or in one place of the caller's outgoing area, is, for a debugger.
+  def note_arrivals(args : Array(Array(LeafLoc))) : Nil
+    args.each do |locs|
+      whole = locs.size == 1 && locs[0].kind >= 0 && locs[0].kind <= 2
+      @arrivals << (whole ? DebugArrival.new(locs[0].kind == 2 ? -1 : locs[0].reg, locs[0].bits, locs[0].offset) : nil)
+    end
+  end
+
   # Parameters arrive by the convention: registers, or the caller's outgoing area above the return address
   # (rbp + 16, with the saved rbp and the return address below it).
   def lower_params : Nil
@@ -1068,13 +1173,14 @@ class X64Isel
       return
     end
     call = assignment.as(CallAssignment)
+    note_arrivals(call.args) if @mf.debug_optimized
     i = 0
     while i < @fn.params.size
       regs = lookup(@fn.params[i]).as(Array(Int32))
       locs = call.args[i]
       t = params[i]
       if locs.size > 0 && locs[0].kind == loc_memory
-        incoming = phys(@desc.frame_pointer)
+        incoming = incoming_base
         if !iyi && i < byval[0].size && byval[0][i] > 0_i64
           # A byval parameter is the address of the caller's copy, which lies in the argument area.
           m = xop(XOp::Lea)
@@ -1101,7 +1207,7 @@ class X64Isel
           m.size = 64
           m.imm = 16_i64 + locs[0].offset
           m.defs << vop(p)
-          m.uses << phys(@desc.frame_pointer)
+          m.uses << incoming_base
           emit(m)
         end
         flat = flatten_leaves(@layout, t)
@@ -1144,7 +1250,7 @@ class X64Isel
             m.fp = loc.fp
             m.imm = 16_i64 + loc.offset
             m.defs << vop(dst)
-            m.uses << phys(@desc.frame_pointer)
+            m.uses << incoming_base
             emit(m)
           end
           if loc.leaf_type.int? && loc.leaf_type.bits < 64
@@ -1165,12 +1271,15 @@ class X64Isel
   def lower_inst(i : Inst) : Nil
     return if failed?
     @cur_loc = i.loc
+    @cur_stop = debug_stop?(i) if @mf.debug_optimized
     if wide_unsupported?(i)
       fail("#{i.op} on an i128 is not lowered for x86_64")
       return
     end
     op = i.op
-    if op == Op::Alloca
+    if op == Op::Splat || op == Op::Fold || (i.type.vector? && op != Op::Load && op != Op::Phi)
+      lower_packed(i)
+    elsif op == Op::Alloca
       lower_alloca(i)
     elsif op == Op::Load
       lower_load(i)
@@ -1185,10 +1294,7 @@ class X64Isel
     elsif op == Op::FAdd || op == Op::FSub || op == Op::FMul || op == Op::FDiv
       lower_fp_binop(i)
     elsif op == Op::FNeg
-      bits = i.type.bits
-      sign = bits == 64 ? (1_i64 << 63) : 2147483648_i64
-      flipped = tied(XOp::Xor, move_bits_to_gp(first_leaf(i.args[0]), bits), const_gpr(sign))
-      bind_result(i, [move_bits_to_fp(flipped, bits)])
+      bind_result(i, [packed(0x57_i64 + packed_plain, sign_mask(i.type.bits, true), first_leaf(i.args[0]))])
     elsif op == Op::ICmp
       lower_icmp(i)
     elsif op == Op::FCmp
@@ -1225,7 +1331,7 @@ class X64Isel
     elsif op == Op::Ret
       lower_ret(i)
     elsif op == Op::Br
-      emit_edge_branch(i.targets[0].name)
+      emit_edge_branch(i.targets[0])
     elsif op == Op::CondBr
       lower_condbr(i)
     elsif op == Op::Switch
@@ -1249,7 +1355,7 @@ class X64Isel
       nil
     elsif op == Op::CatchRet && @plan
       m = xop(XOp::CatchRet)
-      m.target = @block_index[i.targets[0].name]
+      m.target = @block_index[i.targets[0]]
       m.terminator = true
       emit(m)
     elsif op == Op::CleanupRet && @plan
@@ -1279,7 +1385,7 @@ class X64Isel
         k = k - 1
       end
       unless call
-        fail("an invoke in %#{@cur_ir_name} calls no function: only a call can unwind into a funclet") unless failed?
+        fail("an invoke in %#{@cur_ir.name} calls no function: only a call can unwind into a funclet") unless failed?
         return
       end
       call.eh_state = plan.invoke_state[i] # eh-invoke-state
@@ -1287,7 +1393,7 @@ class X64Isel
         @cur.eh_succs << b unless @cur.eh_succs.includes?(b)
       end
     end
-    emit_edge_branch(i.targets[0].name)
+    emit_edge_branch(i.targets[0])
   end
 
   # A catchpad emits nothing: its type descriptor, adjectives and catch object are its handler's row of the tables.
@@ -1353,6 +1459,7 @@ class X64Isel
       moved = [] of Int32
       block.eh_succs.each { |s| moved << renumber[s] }
       block.eh_succs = moved
+      block.seldom = renumber[block.seldom] if block.seldom >= 0
       placed << block
     end
     @mf.blocks = placed
@@ -1390,8 +1497,28 @@ class X64Isel
     g = pointer.as(Global)
     return nil if g.tls != TlsModel::None
     external = g.initializer.nil? && g.linkage == Linkage::External && preemptible?(g.visibility, g.dso_local)
-    return nil if external && !win64?
+    return nil if external && !win64? || imported_data?(g)
     symbol_index(g.name)
+  end
+
+  # The global an access through `pointer` names itself and how far into it the access goes: a field of a constant struct, or an element
+  # at a constant index, is `sym + off(%rip)` as the global's first word is `sym(%rip)`.
+  def direct_place(pointer : Value) : {Int32, Int64}?
+    unless pointer.is_a?(Inst) && @deferred[pointer]? == DeferredKind::Address
+      sym = direct_global(pointer)
+      return sym.nil? ? nil : {sym.as(Int32), 0_i64}
+    end
+    gep = pointer.as(Inst)
+    sym = direct_global(gep.args[0])
+    return nil if sym.nil?
+    offset = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan).const_off
+    return nil unless offset >= 0_i64 && offset < @layout.alloc_size(gep.args[0].as(Global).value_type) # direct-inside
+    {sym.as(Int32), offset}
+  end
+
+  # Whether a global is C's in another image of a Windows program: its symbol is the import table's slot for it.
+  def imported_data?(g : Global) : Bool
+    g.dll_import && g.initializer.nil?
   end
 
   # The base operand of an access through `pointer`: the alloca's frame slot, or the register holding the address.
@@ -1439,6 +1566,11 @@ class X64Isel
       fail("a load through a pointer in address space 257 is not lowered for x86_64 Windows: %fs is no thread pointer there")
       return nil
     end
+    variable = @segment_variables[i]?
+    unless variable.nil?
+      bind_result(i, [load_leaf_tls(variable, 0_i64, i.type)]) # fs-poll-fold
+      return nil
+    end
     tp = thread_pointer
     if pointer.is_a?(Inst) && pointer.as(Inst).op == Op::ConstNull && (i.type.int? || i.type.pointer?) && mem_bits(i.type) == 64
       bind_result(i, [tp])
@@ -1472,7 +1604,7 @@ class X64Isel
     unless tls.nil?
       regs = [] of Int32
       flatten_leaves(@layout, i.type).each do |l|
-        unless l[1].float? || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
+        unless in_xmm?(l[1]) || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
           fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
@@ -1481,12 +1613,13 @@ class X64Isel
       bind_result(i, regs)
       return
     end
-    folded = folded_address(i.args[0])
+    direct = direct_place(i.args[0])
+    folded = direct.nil? ? folded_address(i.args[0]) : nil
     unless folded.nil?
       a = folded.as(FoldedAddress)
       regs = [] of Int32
       flatten_leaves(@layout, i.type).each do |l|
-        unless l[1].float? || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
+        unless in_xmm?(l[1]) || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
           fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
@@ -1495,20 +1628,19 @@ class X64Isel
       bind_result(i, regs)
       return
     end
-    sym = direct_global(i.args[0])
-    found = sym.nil? ? load_base(i) : Operand.new(OperandKind::Physical, 0)
+    found = direct.nil? ? load_base(i) : Operand.new(OperandKind::Physical, 0)
     return if found.nil?
     base = found.as(Operand)
     regs = [] of Int32
     flatten_leaves(@layout, i.type).each do |l|
-      unless l[1].float? || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
+      unless in_xmm?(l[1]) || l[1].pointer? || mem_bits(l[1]) == 8 || mem_bits(l[1]) == 16 || mem_bits(l[1]) == 32 || mem_bits(l[1]) == 64
         fail("a load of #{l[1]} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
         return
       end
-      if sym.nil?
-        regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
+      if place = direct
+        regs << load_leaf_sym(place[0], place[1] + l[0], l[1], @zero_loads.has_key?(i)) # rip-relative-load-fold
       else
-        regs << load_leaf_sym(sym.as(Int32), l[0], l[1], @zero_loads.has_key?(i)) # rip-relative-load-fold
+        regs << load_leaf(base, l[0], l[1], @zero_loads.has_key?(i))
       end
     end
     bind_result(i, regs)
@@ -1531,7 +1663,7 @@ class X64Isel
       k = 0
       while k < flat.size
         lt = flat[k][1]
-        unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+        unless in_xmm?(lt) || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
           fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
@@ -1540,8 +1672,8 @@ class X64Isel
       end
       return
     end
-    sym = direct_global(i.args[1])
-    if !sym.nil? && store_immediate(i.args[0]).nil?
+    direct = direct_place(i.args[1])
+    if direct && store_immediate(i.args[0]).nil?
       # A store to a global of this program names its symbol: no address register. A constant goes the other way, as the
       # instruction's immediate beside an address.
       value = i.args[0]
@@ -1551,11 +1683,11 @@ class X64Isel
       k = 0
       while k < flat.size
         lt = flat[k][1]
-        unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+        unless in_xmm?(lt) || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
           fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
           return
         end
-        store_leaf_sym(vals[k], sym.as(Int32), flat[k][0], lt) # rip-relative-store-fold
+        store_leaf_sym(vals[k], direct[0], direct[1] + flat[k][0], lt) # rip-relative-store-fold
         k = k + 1
       end
       return
@@ -1567,13 +1699,31 @@ class X64Isel
       a = folded.as(FoldedAddress)
       if a.index < 0
         disp = a.disp
-      elsif i.args[0].type.float? && !i128?(i.args[0].type) && a.scale * 8 == mem_bits(i.args[0].type)
+      elsif i.args[0].type.vector? || (i.args[0].type.float? && a.scale * 8 == mem_bits(i.args[0].type))
         # A float is no general register: the address and the value need only two of them. Scale and width agree.
         m = xop(XOp::StoreIdx)
         m.size = mem_bits(i.args[0].type)
         m.fp = true # store-idx-fp
         m.imm = a.disp
+        m.scale = a.scale if i.args[0].type.vector? # packed-store-scale
         m.uses << vop(first_leaf(i.args[0]))
+        m.uses << a.base
+        m.uses << vop(a.index)
+        emit(m)
+        return
+      elsif a.base.kind == OperandKind::FrameSlot && word_store?(i.args[0], a.scale * 8)
+        # The frame's own register is the base: the value and the index are the two others.
+        immediate = store_immediate(i.args[0])
+        m = xop(immediate.nil? ? XOp::StoreIdx : XOp::StoreImmIdx)
+        m.size = a.scale * 8
+        if immediate.nil?
+          value = i.args[0]
+          value = value.as(Inst).args[0] if @deferred[value]? == DeferredKind::Narrow
+          m.imm = a.disp
+          m.uses << vop(materialize(value)[0])
+        else
+          m.imm = store_imm_operand(a.disp, immediate.as(Int64))
+        end
         m.uses << a.base
         m.uses << vop(a.index)
         emit(m)
@@ -1599,13 +1749,19 @@ class X64Isel
     k = 0
     while k < flat.size
       lt = flat[k][1]
-      unless lt.float? || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
+      unless in_xmm?(lt) || lt.pointer? || mem_bits(lt) == 8 || mem_bits(lt) == 16 || mem_bits(lt) == 32 || mem_bits(lt) == 64
         fail("a store of #{lt} is not lowered for x86_64: its width in memory is not 8, 16, 32 or 64 bits")
         return
       end
       store_leaf(vals[k], base, disp + flat[k][0], lt)
       k = k + 1
     end
+  end
+
+  # Whether a stored value is one general register's worth of `bits` bits.
+  def word_store?(value : Value, bits : Int32) : Bool
+    return bits == 64 if value.type.pointer?
+    value.type.int? && !i128?(value.type) && !long_int?(value.type) && mem_bits(value.type) == bits
   end
 
   # The value a store writes when it is a constant of 8, 16, 32 or 64 bits, an integer or a null pointer, that a signed
@@ -1658,9 +1814,9 @@ class X64Isel
         while (1_i64 << shift_count) < stride
           shift_count = shift_count + 1
         end
-        dyn = tied(XOp::Add, dyn, tied_imm(XOp::ShlImm, index, shift_count.to_i64))
+        dyn = sum_address(dyn, tied_imm(XOp::ShlImm, index, shift_count.to_i64))
       elsif fits_simm32?(stride)
-        dyn = tied(XOp::Add, dyn, tied_imm(XOp::ImulImm, index, stride))
+        dyn = sum_address(dyn, tied_imm(XOp::ImulImm, index, stride))
       else
         dyn = tied(XOp::Add, dyn, tied(XOp::Imul, index, const_gpr(stride)))
       end
@@ -1669,6 +1825,19 @@ class X64Isel
     d = add_imm(dyn, gep.const_off)
     @mf.mark_pointer(d)
     bind_result(i, [d])
+  end
+
+  # base + distance, as the address it is: the accesses through it may then name both themselves.
+  def sum_address(base : Int32, distance : Int32) : Int32
+    d = gpr
+    @mf.mark_pointer(d)
+    m = xop(XOp::LeaIdx)
+    m.size = 8
+    m.defs << vop(d)
+    m.uses << vop(base)
+    m.uses << vop(distance)
+    emit(m)
+    d
   end
 
   # ---- thread-locals: the local-exec model (ELF TLS ABI, variant II) -------------------------------
@@ -1700,6 +1869,18 @@ class X64Isel
   # none outlives a call that may have moved the fiber to another thread.
   def thread_local_address(g : Global) : Int32
     return windows_thread_local_address(g) if win64?
+    if @desc.tls == TlsForm::LocalExec && g.initializer.nil? && g.linkage == Linkage::External && g.tls == TlsModel::GeneralDynamic
+      # C's, in an object or a library of the program's own: the linker or the loader writes its offset (initial-exec,
+      # which a library loaded with the program allows).
+      offset = gpr
+      m = xop(XOp::LoadGotTpOff) # initial-exec-offset
+      m.sym = symbol_index(g.name)
+      m.defs << vop(offset)
+      emit(m)
+      address = tied(XOp::Add, thread_pointer, offset)
+      @mf.mark_pointer(address)
+      return address
+    end
     unless @desc.tls == TlsForm::LocalExec && g.tls == TlsModel::LocalExec
       fail("thread-local #{g.name} has the #{g.tls} model; x86_64 Linux lowers only the local-exec model")
       return gpr
@@ -1974,7 +2155,10 @@ class X64Isel
     divisor = (~divisor) &+ 1_u64 if signed && raw < 0_i64
     return false if divisor == 0_u64
     dividend = first_leaf(i.args[0])
-    dividend = zext(dividend, t) unless signed
+    dividend = zext(dividend, t) unless signed || not_negative?(i.args[0])
+    # A quotient by 2 or more is at most half the largest dividend and a remainder is below its divisor, so both are
+    # canonical as computed; the signed remainder has the dividend's sign and is no larger.
+    fits = signed ? (remainder || divisor >= 2_u64) : (remainder ? divisor <= 1_u64.unsafe_shl(bits - 1) : divisor >= 2_u64) # division-canonical
     power = (divisor & (divisor &- 1_u64)) == 0_u64
     shift = 0
     while power && (1_u64.unsafe_shl(shift.to_i64)) < divisor
@@ -1983,9 +2167,9 @@ class X64Isel
     if power && !signed
       if remainder
         mask = (divisor &- 1_u64).to_i64
-        bind_result(i, [canon(alu_const(XOp::And, XOp::AndImm, dividend, mask), t)])
+        bind_result(i, [settle(alu_const(XOp::And, XOp::AndImm, dividend, mask), t, fits)])
       else
-        bind_result(i, [canon(shifted(XOp::ShrImm, dividend, shift), t)])
+        bind_result(i, [settle(shifted(XOp::ShrImm, dividend, shift), t, fits)])
       end
       return true
     end
@@ -1995,15 +2179,17 @@ class X64Isel
         return true
       end
       # (a + (a < 0 ? 2^k - 1 : 0)) >> k rounds toward zero
-      bias = tied_imm(XOp::ShrImm, tied_imm(XOp::SarImm, dividend, 63_i64), (64 - shift).to_i64)
+      # A register holds a value widened with its sign, so its highest bits are the sign's already, as many as the type leaves and one.
+      signs = shift <= 65 - t.bits ? dividend : tied_imm(XOp::SarImm, dividend, 63_i64) # half-sign-bits
+      bias = tied_imm(XOp::ShrImm, signs, (64 - shift).to_i64)
       biased = tied(XOp::Add, dividend, bias)
       if remainder
         mask = 0_i64 &- 1_i64.unsafe_shl(shift.to_i64)
-        bind_result(i, [canon(tied(XOp::Sub, dividend, alu_const(XOp::And, XOp::AndImm, biased, mask)), t)])
+        bind_result(i, [settle(tied(XOp::Sub, dividend, alu_const(XOp::And, XOp::AndImm, biased, mask)), t, fits)])
       else
         quotient = tied_imm(XOp::SarImm, biased, shift.to_i64)
         quotient = tied_imm(XOp::Neg, quotient, 0_i64) if raw < 0_i64
-        bind_result(i, [canon(quotient, t)])
+        bind_result(i, [settle(quotient, t, fits)])
       end
       return true
     end
@@ -2028,12 +2214,24 @@ class X64Isel
       product = fits_simm32?(raw) ? tied_imm(XOp::ImulImm, quotient, raw) : tied(XOp::Imul, quotient, const_gpr(raw))
       quotient = tied(XOp::Sub, dividend, product)
     end
-    bind_result(i, [canon(quotient, t)])
+    bind_result(i, [settle(quotient, t, fits)])
     true
   end
 
-  # Multiplication by a constant: nothing for 0 and 1, a shift for a power of two, an lea for 3, 5 and 9, else an
-  # immediate multiply.
+  # A positive number without its factors of two, and how many there are.
+  def odd_part(c : Int64) : {Int64, Int32}?
+    return nil if c <= 0_i64
+    shift = 0
+    while c & 1_i64 == 0_i64
+      c = c.unsafe_shr(1)
+      shift = shift + 1
+    end
+    {c, shift}
+  end
+
+  # Multiplication by a constant: nothing for 0 and 1, a shift for a power of two, an lea for 3, 5 and 9 and a shift behind it for
+  # those times a power of two, else an immediate multiply. Each step is one cycle, the multiply three. One more or one less than a
+  # power of two would take a copy, a shift and a sum: as long as the multiply, and three instructions in place of one.
   def lower_constant_multiply(i : Inst) : Bool
     t = i.type
     return false unless t.int? && t.bits <= 64 && !i128?(t)
@@ -2046,31 +2244,71 @@ class X64Isel
     return false if value.nil?
     c = value.as(Int64)
     a = first_leaf(other)
+    fits = t.bits == 64 || (i.aux_int & 2_i64) != 0_i64 # multiply-skip-canon
     if c == 0_i64
       bind_result(i, [const_gpr(0_i64)])
     elsif c == 1_i64
-      bind_result(i, [a])
+      # The operand's own register: its high half was not asked for.
+      bind_result(i, [fits ? a : canon_result(i, a, t)]) # multiply-by-one
     elsif c > 1_i64 && (c & (c - 1_i64)) == 0_i64
       shift = 0
       while (1_i64 << shift) < c
         shift = shift + 1
       end
-      bind_result(i, [canon(tied_imm(XOp::ShlImm, a, shift.to_i64), t)])
-    elsif c == 3_i64 || c == 5_i64 || c == 9_i64
+      product = tied_imm(XOp::ShlImm, a, shift.to_i64)
+      bind_result(i, [fits ? product : canon_result(i, product, t)])
+    elsif (parts = odd_part(c)) && (parts[0] == 3_i64 || parts[0] == 5_i64 || parts[0] == 9_i64)
       d = gpr
       m = xop(XOp::LeaIdx)
-      m.size = c == 3_i64 ? 16 : (c == 5_i64 ? 32 : 64)
+      m.size = parts[0] == 3_i64 ? 16 : (parts[0] == 5_i64 ? 32 : 64)
       m.defs << vop(d)
       m.uses << vop(a)
       m.uses << vop(a)
       emit(m)
-      bind_result(i, [canon(d, t)])
+      half = parts[1] > 0 && parts[1] < 32 ? half_result(i) : 64          # multiply-half-shift
+      d = tied_imm(XOp::ShlImm, d, parts[1].to_i64, half) if parts[1] > 0 # multiply-odd-part
+      bind_result(i, [half == 32 || fits ? d : canon_result(i, d, t)])
     elsif fits_simm32?(c)
-      bind_result(i, [canon(tied_imm(XOp::ImulImm, a, c), t)])
+      half = half_result(i)
+      product = tied_imm(XOp::ImulImm, a, c, half)
+      bind_result(i, [half == 32 || fits ? product : canon_result(i, product, t)])
     else
       return false
     end
     true
+  end
+
+  # Whether both sides of a division fit 32 bits without a sign: every unsigned one of 32 bits or fewer, and one whose sides are known to.
+  # The instruction on 64 bits takes up to four times as long on processors made before 2019, whatever the numbers are.
+  def half_division?(i : Inst, signed : Bool) : Bool
+    return true if !signed && i.type.bits <= 32
+    i.args.each do |side|
+      limit = value_bound(side)
+      return false if limit.nil? || limit.as(UInt64) > 4294967295_u64                 # half-division-sides
+      return false if signed && limit.as(UInt64).unsafe_shr(i.type.bits - 1) != 0_u64 # half-division-sign
+    end
+    true
+  end
+
+  def low_word?(mask : Int64) : Bool
+    mask == 4294967295_i64
+  end
+
+  # Whether `i` is a sum, difference, product or bitwise operation whose low half is all that is read, and read without its high one.
+  # The instruction on 32 bits makes that, and saves the mask behind it.
+  def plan_half(value : Value, block : Int32) : Nil
+    return unless value.is_a?(Inst) && value.type.int? && (value.type.bits == 32 || value.type.bits == 64) && single_local_use?(value, block) && !not_negative?(value)
+    case value.as(Inst).op
+    when Op::Add, Op::Sub, Op::Mul, Op::And, Op::Or, Op::Xor, Op::Shl
+      @half_wanted[value] = true unless @rotates.has_key?(value)
+    end
+  end
+
+  # The width to make `i` at: 32 bits when its high half is to be cleared, which is noted as done.
+  def half_result(i : Inst) : Int32
+    return 64 unless @half_wanted.has_key?(i)
+    @half_made[i] = true
+    32
   end
 
   def lower_int_binop(i : Inst) : Nil
@@ -2086,32 +2324,40 @@ class X64Isel
     end
     a = first_leaf(i.args[0])
     constant = int_const(i.args[1])
+    if op == Op::Shl && !constant.nil? && constant.as(Int64) > 0_i64 && constant.as(Int64) < 32_i64 && half_result(i) == 32
+      bind_result(i, [tied_imm(XOp::ShlImm, a, constant.as(Int64), 32)])
+      return
+    end
     if op == Op::Shl || op == Op::LShr || op == Op::AShr
-      a = zext(a, t) if op == Op::LShr
+      a = zext(a, t) if op == Op::LShr && !not_negative?(i.args[0])
       kind = op == Op::Shl ? XOp::Shl : (op == Op::LShr ? XOp::Shr : XOp::Sar)
       if !constant.nil? && constant.as(Int64) >= 0_i64 && constant.as(Int64) < t.bits.to_i64
         imm_kind = op == Op::Shl ? XOp::ShlImm : (op == Op::LShr ? XOp::ShrImm : XOp::SarImm)
         shifted_value = tied_imm(imm_kind, a, constant.as(Int64))
         # An arithmetic shift of a canonical value is canonical, and so is a logical shift of its zero extension
         # by one or more.
-        keeps = op == Op::AShr || (op == Op::LShr && constant.as(Int64) >= 1_i64)
-        bind_result(i, [keeps ? shifted_value : canon(shifted_value, t)])
+        keeps = op == Op::AShr || (op == Op::LShr && constant.as(Int64) >= 1_i64) || (op == Op::Shl && (i.aux_int & 2_i64) != 0_i64) # shift-skip-canon
+        bind_result(i, [keeps ? shifted_value : canon_result(i, shifted_value, t)])
         return
       end
       shifted_value = shift(kind, a, first_leaf(i.args[1]))
-      bind_result(i, [op == Op::AShr ? shifted_value : canon(shifted_value, t)])
+      bind_result(i, [op == Op::AShr ? shifted_value : canon_result(i, shifted_value, t)])
       return
     end
     if op == Op::SDiv || op == Op::UDiv || op == Op::SRem || op == Op::URem
       return if lower_constant_division(i)
       b = first_leaf(i.args[1])
       signed = op == Op::SDiv || op == Op::SRem
-      unless signed
+      half = half_division?(i, signed)
+      unless signed || t.bits == 32
         a = zext(a, t)
         b = zext(b, t)
       end
-      parts = divide(a, b, signed)
-      bind_result(i, [canon(op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1], t)])
+      # Neither side below zero: the signed quotient and remainder are the unsigned ones.
+      parts = divide(a, b, signed && !half, half ? 32 : 64)
+      result = op == Op::SDiv || op == Op::UDiv ? parts[0] : parts[1]
+      # The instruction on 32 bits clears the high half: an i64 result is whole, and any other is made canonical as ever.
+      bind_result(i, [half && t.bits == 64 ? result : canon(result, t)])
       return
     end
     if op == Op::Mul
@@ -2120,25 +2366,33 @@ class X64Isel
     # A narrow add, subtract or multiply that carries nsw cannot overflow: its 64-bit result, computed from canonical
     # operands, already is the sign-extended narrow value.
     no_wrap = (op == Op::Add || op == Op::Sub || op == Op::Mul) && (i.aux_int & 2_i64) != 0_i64 && (t.bits == 8 || t.bits == 16 || t.bits == 32) # nsw-skip-canon
+    half = half_result(i)
     if !constant.nil? && op != Op::Mul
       value = constant.as(Int64)
       # A bitwise operation on canonical (sign-extended) values is canonical: the extension commutes with it.
       if op == Op::Add
-        sum = alu_const(XOp::Add, XOp::AddImm, a, value)
-        bind_result(i, [no_wrap ? sum : canon(sum, t)])
+        sum = alu_const(XOp::Add, XOp::AddImm, a, value, half)
+        bind_result(i, [half == 32 || no_wrap || not_negative?(i) ? sum : canon_result(i, sum, t)])
       elsif op == Op::Sub
-        difference = alu_const(XOp::Sub, XOp::SubImm, a, value)
-        bind_result(i, [no_wrap ? difference : canon(difference, t)])
+        difference = alu_const(XOp::Sub, XOp::SubImm, a, value, half)
+        bind_result(i, [half == 32 || no_wrap ? difference : canon_result(i, difference, t)])
+      elsif op == Op::And && t.bits == 64 && low_word?(value)
+        # A copy of the low half clears the high one, and an instruction on 32 bits has.
+        bind_result(i, [@half_made.has_key?(i.args[0]) ? a : widen(XOp::Movzx, a, 32)]) # low-word-mask
       elsif op == Op::And
-        bind_result(i, [alu_const(XOp::And, XOp::AndImm, a, value)])
+        bind_result(i, [alu_const(XOp::And, XOp::AndImm, a, value, half)])
       elsif op == Op::Or
-        bind_result(i, [alu_const(XOp::Or, XOp::OrImm, a, value)])
+        bind_result(i, [alu_const(XOp::Or, XOp::OrImm, a, value, half)])
       else
-        bind_result(i, [alu_const(XOp::Xor, XOp::XorImm, a, value)])
+        bind_result(i, [alu_const(XOp::Xor, XOp::XorImm, a, value, half)])
       end
       return
     end
     b = first_leaf(i.args[1])
+    if op != Op::Sub && ends_here?(i.args[0], i.args[1]) || (op != Op::Sub && own_load?(i.args[0]) && !own_load?(i.args[1]))
+      b = a
+      a = first_leaf(i.args[1])
+    end
     kind = XOp::Add
     if op == Op::Sub
       kind = XOp::Sub
@@ -2151,21 +2405,47 @@ class X64Isel
     elsif op == Op::Xor
       kind = XOp::Xor
     end
-    if op == Op::And || op == Op::Or || op == Op::Xor
-      bind_result(i, [tied(kind, a, b)]) # canonical operands give a canonical result
+    # Of 32 bits, so that it reads the number from memory itself.
+    if t.bits == 32 && !@whole_reads.has_key?(i) && op != Op::Mul && own_load?(i.args[1]) # half-from-memory
+      bind_result(i, [tied(kind, a, b, 32)])
+      return
+    end
+    if half == 32 || op == Op::And || op == Op::Or || op == Op::Xor
+      bind_result(i, [tied(kind, a, b, half)]) # canonical operands give a canonical result
       return
     end
     wide = tied(kind, a, b)
-    bind_result(i, [no_wrap ? wide : canon(wide, t)])
+    bind_result(i, [no_wrap ? wide : canon_result(i, wide, t)])
   end
 
   # ---- i128: two registers, low then high --------------------------------------------------------
 
   def wide_binop(i : Inst) : Nil
-    a = materialize(i.args[0])
-    b = materialize(i.args[1])
+    @mf.wide = true
     op = i.op
-    if op == Op::Add
+    a = materialize(i.args[0])
+    if op == Op::Shl || op == Op::LShr || op == Op::AShr
+      by = wide_count(i.args[1])
+      if !by.nil?
+        bind_result(i, wide_shift_by(op, a, by.as(Int64)))
+        return
+      end
+    end
+    b = materialize(i.args[1])
+    if op == Op::Add && (high_word_zero?(i.args[0]) || high_word_zero?(i.args[1]))
+      if high_word_zero?(i.args[0])
+        a, b = b, a
+      end
+      lo = tied(XOp::Add, a[0], b[0])
+      hi = gpr
+      move(vop(hi), vop(a[1]), false)
+      m = xop(XOp::CarryImm)
+      m.cond = 2 # adc
+      m.defs << vop(hi)
+      m.uses << vop(hi)
+      emit(m)
+      bind_result(i, [lo, hi]) # wide-add-carry-alone
+    elsif op == Op::Add
       # add then adc: the copy `tied` makes between them is a mov, which leaves the carry alone.
       lo = tied(XOp::Add, a[0], b[0])
       bind_result(i, [lo, tied(XOp::Adc, a[1], b[1])]) # wide-add-carry
@@ -2173,7 +2453,7 @@ class X64Isel
       lo = tied(XOp::Sub, a[0], b[0])
       bind_result(i, [lo, tied(XOp::Sbb, a[1], b[1])])
     elsif op == Op::Mul
-      bind_result(i, wide_mul(a, b))
+      bind_result(i, wide_mul(a, b, high_word_zero?(i.args[0]), high_word_zero?(i.args[1])))
     elsif op == Op::And
       bind_result(i, [tied(XOp::And, a[0], b[0]), tied(XOp::And, a[1], b[1])])
     elsif op == Op::Or
@@ -2204,11 +2484,47 @@ class X64Isel
   end
 
   # The low 128 bits of a product: the low halves give the low word and the start of the high word, and the two
-  # cross products add into the high word. The product of the high halves lies wholly above 2^128.
-  def wide_mul(a : Array(Int32), b : Array(Int32)) : Array(Int32)
+  # cross products add into the high word. The product of the high halves lies wholly above 2^128. One with a high half
+  # that is zero is not made.
+  def wide_mul(a : Array(Int32), b : Array(Int32), a_low : Bool, b_low : Bool) : Array(Int32)
     low = mul_full(a[0], b[0])
-    cross = tied(XOp::Add, tied(XOp::Imul, a[0], b[1]), tied(XOp::Imul, a[1], b[0]))
-    [low[0], tied(XOp::Add, low[1], cross)]
+    high = low[1]
+    high = tied(XOp::Add, high, tied(XOp::Imul, a[0], b[1])) unless b_low
+    high = tied(XOp::Add, high, tied(XOp::Imul, a[1], b[0])) unless a_low
+    [low[0], high]
+  end
+
+  # The number of 1 to 127 a 128-bit value is shifted by, or nil.
+  def wide_count(v : Value) : Int64?
+    return nil unless v.is_a?(Inst) && v.as(Inst).op == Op::ConstInt && v.as(Inst).aux_hi == 0_i64
+    by = v.as(Inst).aux_int
+    by > 0_i64 && by < 128_i64 ? by : nil
+  end
+
+  # A 128-bit shift by a number of 1 to 127.
+  def wide_shift_by(op : Op, a : Array(Int32), by : Int64) : Array(Int32)
+    if op == Op::Shl
+      return [const_gpr(0_i64), by == 64_i64 ? a[0] : tied_imm(XOp::ShlImm, a[0], by - 64_i64)] if by >= 64_i64 # wide-shift-word
+      return [tied_imm(XOp::ShlImm, a[0], by), double_shift_by(XOp::ShldImm, a[1], a[0], by)]
+    end
+    plain = op == Op::LShr ? XOp::ShrImm : XOp::SarImm
+    if by >= 64_i64
+      fill = op == Op::LShr ? const_gpr(0_i64) : tied_imm(XOp::SarImm, a[1], 63_i64)
+      return [by == 64_i64 ? a[1] : tied_imm(plain, a[1], by - 64_i64), fill]
+    end
+    [double_shift_by(XOp::ShrdImm, a[0], a[1], by), tied_imm(plain, a[1], by)]
+  end
+
+  def double_shift_by(op : XOp, a : Int32, fill : Int32, by : Int64) : Int32
+    d = gpr
+    move(vop(d), vop(a), false)
+    m = xop(op)
+    m.imm = by
+    m.defs << vop(d)
+    m.uses << vop(d)
+    m.uses << vop(fill)
+    emit(m)
+    d
   end
 
   # The unsigned 128 x 128 product's low 128 bits and an overflow flag (0 or 1): [lo, hi, overflow]. It overflows
@@ -2293,6 +2609,17 @@ class X64Isel
     [cmov_cc(hi, lo, cc_ne), cmov_cc(fill, hi, cc_ne)]
   end
 
+  # A call of a helper names the argument registers it reads: the first `count` integer ones, and xmm0 with `fp`.
+  def reads_arguments(m : MInst, count : Int32, fp : Bool) : Nil
+    k = 0
+    while k < count
+      m.uses << phys(@desc.integer_args[k])
+      k = k + 1
+    end
+    m.uses << phys(@desc.fp_args[0]) if fp
+    nil
+  end
+
   # Calls a runtime helper that returns an i128 under the C convention, in rax:rdx: [low, high]. `ints` travel in
   # the integer argument registers, in order; `fp`, when it is a register, in xmm0.
   def call_wide_helper(name : String, ints : Array(Int32), fp : Int32) : Array(Int32)
@@ -2307,6 +2634,7 @@ class X64Isel
     move(phys(@desc.fp_args[0]), vop(fp), true) if fp >= 0
     @mf.frame.has_calls = true
     m = xop(XOp::Call)
+    reads_arguments(m, ints.size, fp >= 0)
     m.sym = index
     m.call = true
     m.clobbers = @desc.caller_saved
@@ -2341,6 +2669,7 @@ class X64Isel
     move(phys(@desc.fp_args[0]), vop(fp), true) if fp >= 0
     @mf.frame.has_calls = true
     m = xop(XOp::Call)
+    reads_arguments(m, addrs.size, fp >= 0)
     m.sym = index
     m.call = true
     m.clobbers = @desc.caller_saved
@@ -2416,7 +2745,7 @@ class X64Isel
   end
 
   # An i128 to a float or a double, as LLVM lowers it, through a runtime helper (compiler-rt's __floattidf and its
-  # siblings): the value travels in rdi:rsi and the result comes back in xmm0. Not under Win64 (wide_unsupported?).
+  # siblings): the value travels in rdi:rsi, under Win64 by its address in rcx, and the result comes back in xmm0.
   def wide_to_fp(a : Array(Int32), bits : Int32, signed : Bool) : Int32
     name = signed ? "__iyi_native_floattidf" : "__iyi_native_floatuntidf"
     if bits == 32
@@ -2424,10 +2753,18 @@ class X64Isel
     end
     index = symbol_index(name)
     return fpr if failed?
-    move(phys(@desc.integer_args[0]), vop(a[0]), false)
-    move(phys(@desc.integer_args[1]), vop(a[1]), false)
+    given = a
+    if win64?
+      reserve_shadow
+      slot = @mf.frame.add_slot(16_i64, 16)
+      store_word(a[0], slot, 0_i64)
+      store_word(a[1], slot, 8_i64)
+      given = [frame_address(slot, 0_i64)] # win64-wide-to-float-by-address
+    end
+    given.each_with_index { |half, index| move(phys(@desc.integer_args[index]), vop(half), false) }
     @mf.frame.has_calls = true
     m = xop(XOp::Call)
+    reads_arguments(m, given.size, false)
     m.sym = index
     m.call = true
     m.clobbers = @desc.caller_saved
@@ -2435,6 +2772,189 @@ class X64Isel
     result = fpr
     move(vop(result), phys(@desc.fp_results[0]), true)
     result
+  end
+
+  # ---- vectors (ir/opt/pack.iyi makes them) ------------------------------------------------------
+
+  # dst <- a op b, lane by lane: `code` is the instruction's opcode byte, with packed_plain when it has no prefix.
+  def packed(code : Int64, a : Int32, b : Int32) : Int32
+    d = @mf.new_wide_vreg
+    move(vop(d), vop(a), true)
+    m = xop(XOp::Packed)
+    m.fp = true
+    m.size = 128
+    m.imm = code
+    m.defs << vop(d)
+    m.uses << vop(d)
+    m.uses << vop(b)
+    emit(m)
+    d
+  end
+
+  # The lanes of `bits` bits of `a` shifted by a number: 2 to the right, 4 to the right with the sign, 6 to the left.
+  def packed_shift(digit : Int64, bits : Int32, a : Int32, by : Int64) : Int32
+    d = @mf.new_wide_vreg
+    move(vop(d), vop(a), true)
+    m = xop(XOp::PackedShift)
+    m.fp = true
+    m.size = 128
+    m.imm = ((bits == 16 ? 0x71_i64 : (bits == 32 ? 0x72_i64 : 0x73_i64)) << 16) | (digit << 8) | by
+    m.defs << vop(d)
+    m.uses << vop(d)
+    emit(m)
+    d
+  end
+
+  def packed_shuffle(a : Int32, order : Int64) : Int32
+    d = @mf.new_wide_vreg
+    m = xop(XOp::PackedShuffle)
+    m.fp = true
+    m.size = 128
+    m.imm = order
+    m.defs << vop(d)
+    m.uses << vop(a)
+    emit(m)
+    d
+  end
+
+  def packed_code(op : Op, element : IrType) : Int64
+    bits = element.bits
+    plain = bits == 32 ? packed_plain : 0_i64
+    case op
+    when Op::Add  then bits == 8 ? 0xFC_i64 : (bits == 16 ? 0xFD_i64 : (bits == 32 ? 0xFE_i64 : 0xD4_i64))
+    when Op::Sub  then bits == 8 ? 0xF8_i64 : (bits == 16 ? 0xF9_i64 : (bits == 32 ? 0xFA_i64 : 0xFB_i64))
+    when Op::Mul  then bits == 16 ? 0xD5_i64 : -1_i64
+    when Op::And  then 0xDB_i64
+    when Op::Or   then 0xEB_i64
+    when Op::Xor  then 0xEF_i64
+    when Op::FAdd then 0x58_i64 + plain
+    when Op::FMul then 0x59_i64 + plain
+    when Op::FSub then 0x5C_i64 + plain
+    when Op::FDiv then 0x5E_i64 + plain
+    else
+      -1_i64
+    end
+  end
+
+  def packed_swaps?(op : Op) : Bool
+    op == Op::Add || op == Op::Mul || op == Op::And || op == Op::Or || op == Op::Xor || op == Op::FAdd || op == Op::FMul # packed-either-first
+  end
+
+  def lower_packed(i : Inst) : Nil
+    op = i.op
+    if op == Op::Splat
+      # A shift's count is the instruction's own.
+      users = @users[i]?
+      return if users && users.all? { |user| (user.op == Op::Shl || user.op == Op::LShr || user.op == Op::AShr) && user.args[1] == i }
+      bind_result(i, [splat(i.args[0])])
+      return
+    end
+    a = first_leaf(i.args[0])
+    from = i.args[0].type
+    if op == Op::Fold
+      bind_result(i, [fold_lanes(Op.new(i.aux_int.to_i32), a, from)])
+    elsif op == Op::Shl || op == Op::LShr || op == Op::AShr
+      by = i.args[1].as(Inst).op == Op::Splat ? int_const(i.args[1].as(Inst).args[0]) : nil
+      if by.nil? || from.element_type.bits == 8 || (op == Op::AShr && from.element_type.bits == 64)
+        fail("a #{op} of #{from} is not lowered for x86_64")
+        return
+      end
+      bind_result(i, [packed_shift(op == Op::Shl ? 6_i64 : (op == Op::LShr ? 2_i64 : 4_i64), from.element_type.bits, a, by.as(Int64))])
+    elsif op == Op::SExt || op == Op::ZExt
+      bind_result(i, [widen_lanes(a, from.element_type.bits, i.type.element_type.bits, op == Op::SExt)])
+    elsif op == Op::Trunc
+      bind_result(i, [narrow_lanes(a, from.element_type.bits, i.type.element_type.bits)])
+    elsif op == Op::Mul && from.element_type.bits == 32
+      b = first_leaf(i.args[1])
+      # The products of the lanes 0 and 2, those of 1 and 3, and the low halves of the four in their order.
+      even = packed(0xF4_i64, a, b)
+      odd = packed(0xF4_i64, packed_shuffle(a, 0xF5_i64), packed_shuffle(b, 0xF5_i64))            # packed-multiply-odd
+      bind_result(i, [packed(0x62_i64, packed_shuffle(even, 8_i64), packed_shuffle(odd, 8_i64))]) # packed-multiply-order
+    else
+      code = i.type.vector? && i.args.size == 2 ? packed_code(op, i.type.element_type) : -1_i64
+      if code < 0_i64
+        fail("a #{op} of #{i.type} is not lowered for x86_64")
+        return
+      end
+      b = first_leaf(i.args[1])
+      # The register written over is the one that is no value of every turn.
+      if packed_swaps?(op) && i.args[0].is_a?(Inst) && i.args[0].as(Inst).op == Op::Splat
+        kept = a
+        a = b
+        b = kept
+      end
+      bind_result(i, [packed(code, a, b)])
+    end
+  end
+
+  # A value in every lane of a register.
+  def splat(v : Value) : Int32
+    t = v.type
+    held = @mf.new_wide_vreg
+    if t.float?
+      move(vop(held), vop(first_leaf(v)), true)
+    else
+      m = xop(XOp::MovToF)
+      m.fp = true
+      m.size = t.bits == 64 ? 64 : 32
+      m.defs << vop(held)
+      m.uses << vop(first_leaf(v))
+      emit(m)
+    end
+    return held if int_const(v) == 0_i64 && t.int?
+    return packed(0x6C_i64, held, held) if t.bits == 64
+    held = packed(0x60_i64, held, held) if t.bits == 8
+    held = packed(0x61_i64, held, held) if t.bits <= 16
+    packed_shuffle(held, 0_i64)
+  end
+
+  # Lanes of `from` bits, those at the low end, as lanes of `to` bits: each lies `to // from` times in its new one, and is shifted down.
+  def widen_lanes(v : Int32, from : Int32, to : Int32, signed : Bool) : Int32
+    if signed && to == 64
+      v = widen_lanes(v, from, 32, true) if from < 32
+      return packed(0x62_i64, v, packed_shift(4_i64, 32, v, 31_i64)) # packed-sign-half
+    end
+    at = from
+    while at < to
+      v = at == 32 ? packed_shuffle(v, 0x50_i64) : packed(at == 8 ? 0x60_i64 : 0x61_i64, v, v)
+      at = at * 2
+    end
+    packed_shift(signed ? 4_i64 : 2_i64, to, v, (to - from).to_i64) # packed-widen
+  end
+
+  # The low halves of the lanes, again and again. Narrower lanes are packed with a bound to them, which a half with its own sign, or none, meets.
+  def narrow_lanes(v : Int32, from : Int32, to : Int32) : Int32
+    at = from
+    while at > to
+      if at == 64
+        v = packed_shuffle(v, 8_i64)
+      elsif at == 32
+        v = packed_shift(4_i64, 32, packed_shift(6_i64, 32, v, 16_i64), 16_i64)
+        v = packed(0x6B_i64, v, v) # packed-narrow-words
+      else
+        v = packed_shift(2_i64, 16, packed_shift(6_i64, 16, v, 8_i64), 8_i64)
+        v = packed(0x67_i64, v, v) # packed-narrow-bytes
+      end
+      at = at // 2
+    end
+    v
+  end
+
+  # One number of all lanes: the upper half of them on the lower one, until one is left.
+  def fold_lanes(op : Op, v : Int32, t : IrType) : Int32
+    of = t.element_type
+    code = packed_code(op, of)
+    half = t.bits // 2
+    while half >= of.bits
+      other = if half >= 32
+                packed_shuffle(v, half == 64 ? 0x4E_i64 : 0xB1_i64) # packed-fold-half
+              else
+                packed_shift(2_i64, half * 2, v, half.to_i64)
+              end
+      v = packed(code, v, other)
+      half = half // 2
+    end
+    canon(move_bits_to_gp(v, of.bits == 64 ? 64 : 32), of)
   end
 
   def lower_fp_binop(i : Inst) : Nil
@@ -2469,10 +2989,18 @@ class X64Isel
   end
 
   # Emits the compare an icmp asks for and answers the condition that holds when its predicate does. A constant
-  # operand is an immediate (and on the left, the operands change places and the condition with them); an i32
-  # compared unsigned is a 32-bit compare, which reads the low half and so needs no zero-extension.
+  # operand is an immediate (and on the left, the operands change places and the condition with them).
   def icmp_flags(i : Inst) : Int32
     ordinal = i.aux_int
+    bit = @bit_tests[i]?
+    unless bit.nil?
+      m = xop(XOp::Bt)
+      m.size = bit[0].type.bits
+      m.uses << vop(first_leaf(bit[0]))
+      m.uses << vop(first_leaf(bit[1]))
+      emit(m)
+      return ordinal == 0_i64 ? cc_ae : cc_b # bit-test-carry
+    end
     lhs = i.args[0]
     rhs = i.args[1]
     t = lhs.type
@@ -2491,19 +3019,17 @@ class X64Isel
     end
     a = first_leaf(lhs)
     signed_bit = !unsigned && ordinal >= 6_i64 && w == 1
+    # The registers hold the values sign-extended, so a compare of the low 8, 16 or 32 bits answers every predicate as
+    # it is; an immediate of 16 bits would only slow the decoder, so that one is zero-extended for an unsigned compare.
     if !rc.nil? && !signed_bit
       c = rc.as(Int64)
-      bits = 64
-      if unsigned
-        if w == 32
-          bits = 32
-        elsif w < 32
-          a = zext(a, t)
-          c = c & ((1_i64 << w) - 1_i64)
-        end
+      bits = w == 8 || w == 32 ? w : 64 # narrow-compare-width
+      if unsigned && bits == 64 && w < 32
+        a = zext(a, t)
+        c = c & ((1_i64 << w) - 1_i64)
       end
       # A test clears the carry flag, which is what `a < 0`, `a >= 0`, `a <= 0` and `a > 0` of an unsigned value read.
-      if c == 0_i64 && bits == 64
+      if c == 0_i64
         compare_zero(a)
       else
         compare_const(a, c, bits)
@@ -2511,19 +3037,28 @@ class X64Isel
       return cc
     end
     b = first_leaf(rhs)
+    if w == 8 || w == 16 || w == 32
+      compare(a, b, w)
+      return cc
+    end
     if unsigned
-      if w == 32
-        compare(a, b, 32)
-        return cc
-      end
       a = zext(a, t)
       b = zext(b, t)
     elsif ordinal >= 6_i64
       a = signed_value(a, t)
       b = signed_value(b, t)
     end
-    compare(a, b)
+    # Two values extended from one narrower type compare as they did there, in the same registers.
+    compare(a, b, extended_from(lhs, rhs))
     cc
+  end
+
+  # The width both operands of a 64-bit compare were sign-extended from, 8, 16 or 32, or 64.
+  def extended_from(lhs : Value, rhs : Value) : Int32
+    return 64 unless lhs.is_a?(Inst) && rhs.is_a?(Inst) && lhs.as(Inst).op == Op::SExt && rhs.as(Inst).op == Op::SExt
+    t = lhs.as(Inst).args[0].type
+    return 64 unless t == rhs.as(Inst).args[0].type # compare-extended-width
+    t.bits == 8 || t.bits == 16 || t.bits == 32 ? t.bits : 64
   end
 
   def ucomi(a : Int32, b : Int32, bits : Int32) : Nil
@@ -2598,23 +3133,41 @@ class X64Isel
   end
 
   def lower_select(i : Inst) : Nil
-    c = first_leaf(i.args[0])
     tv = materialize(i.args[1])
     fv = materialize(i.args[2])
-    compare_zero(c)
-    regs = [] of Int32
     flat = flatten_leaves(@layout, i.type)
+    yes = [] of Int32
+    no = [] of Int32
     k = 0
     while k < flat.size
       lt = flat[k][1]
-      if lt.float?
-        regs << move_bits_to_fp(cmov_cc(move_bits_to_gp(tv[k], lt.bits), move_bits_to_gp(fv[k], lt.bits), cc_ne), lt.bits)
-      else
-        regs << cmov_cc(tv[k], fv[k], cc_ne)
-      end
+      yes << (lt.float? ? move_bits_to_gp(tv[k], lt.bits) : tv[k])
+      no << (lt.float? ? move_bits_to_gp(fv[k], lt.bits) : fv[k])
+      k = k + 1
+    end
+    # Nothing between the compare and the last cmov writes the flags: copies and moves between register files do not.
+    cc = fused_condition(i.args[0])
+    if cc < 0
+      compare_zero(first_leaf(i.args[0]))
+      cc = cc_ne
+    end
+    regs = [] of Int32
+    k = 0
+    while k < flat.size
+      lt = flat[k][1]
+      chosen = cmov_cc(yes[k], no[k], cc)
+      regs << (lt.float? ? move_bits_to_fp(chosen, lt.bits) : chosen)
       k = k + 1
     end
     bind_result(i, regs)
+  end
+
+  # Whether `v` is an i1 this selector makes with setcc.
+  def flag_value?(v : Value) : Bool
+    return false unless v.is_a?(Inst) && v.type.int? && v.type.bits == 1
+    inst = v.as(Inst)
+    return true if inst.op == Op::ICmp || inst.op == Op::FCmp
+    inst.op == Op::ExtractValue && inst.aux_int == 1_i64 && inst.args[0].is_a?(Inst) && inst.args[0].as(Inst).op == Op::Intrinsic
   end
 
   def lower_cast(i : Inst) : Nil
@@ -2634,9 +3187,15 @@ class X64Isel
       return
     end
     if op == Op::Trunc
-      bind_result(i, [canon(src, t)])
+      bind_result(i, [(i.aux_int & 2_i64) != 0_i64 || not_negative?(i) ? src : canon(src, t)]) # trunc-in-range
     elsif op == Op::ZExt && @zero_loads.has_key?(i.args[0])
       bind_result(i, [src]) # the load zero-extended it
+    elsif op == Op::ZExt && flag_value?(i.args[0])
+      bind_result(i, [src]) # a compare's or an overflow's flag is 0 or 1 in the whole register
+    elsif op == Op::ZExt && @half_made.has_key?(i.args[0])
+      bind_result(i, [src]) # zext-made
+    elsif op == Op::ZExt && src_type.bits > 1 && not_negative?(i.args[0])
+      bind_result(i, [src]) # zext-in-range: the canonical form of a value with its sign clear is its zero extension
     elsif op == Op::ZExt
       # The zero extension of an operand narrower than the result is a positive value of the result's width: canonical.
       bind_result(i, [zext(src, src_type)]) # zext-canonical
@@ -2645,6 +3204,8 @@ class X64Isel
       bind_result(i, [signed_value(src, src_type)]) # sext-canonical
     elsif op == Op::PtrToInt
       bind_result(i, [canon(src, t)])
+    elsif op == Op::IntToPtr && src_type.bits < 64
+      bind_result(i, [zext(src, src_type)]) # address-of-narrow
     elsif op == Op::BitCast && src_type.float? && t.int?
       bind_result(i, [canon(move_bits_to_gp(src, src_type.bits), t)])
     elsif op == Op::BitCast && src_type.int? && t.float?
@@ -2759,11 +3320,12 @@ class X64Isel
 
   # ---- control flow and phi copies ---------------------------------------------------------------
 
-  # The phi nodes at the start of the IR block named `name`.
-  def phis_of(name : String) : Array(Inst)
+  # The phi nodes at the start of the IR block: the verifier refuses one after any other instruction.
+  def phis_of(block : Block) : Array(Inst)
     acc = [] of Inst
-    @fn.blocks[@block_index[name]].insts.each do |i|
-      acc << i if i.op == Op::Phi
+    block.insts.each do |i|
+      break unless i.op == Op::Phi
+      acc << i
     end
     acc
   end
@@ -2771,7 +3333,7 @@ class X64Isel
   # The MIR block a branch from `pred` to IR block `target` lands in. When the target has phi nodes the copies
   # go into the current block (an unconditional branch) or into a fresh edge block (a conditional branch, so a
   # copy never runs on the path that does not take the edge).
-  def edge_block(pred : String, target : String, split : Bool) : Int32
+  def edge_block(pred : Block, target : Block, split : Bool) : Int32
     phis = phis_of(target)
     dest = @block_index[target]
     return dest if phis.empty?
@@ -2791,17 +3353,17 @@ class X64Isel
 
   # Every incoming value is copied to a fresh register before any phi is written, so a phi that reads another
   # phi of the same block reads its old value.
-  def copy_phis(pred : String, phis : Array(Inst)) : Nil
+  def copy_phis(pred : Block, phis : Array(Inst)) : Nil
     incoming = [] of Array(Int32)
     phis.each do |p|
       found = -1
       k = 0
       while k < p.targets.size
-        found = k if p.targets[k].name == pred
+        found = k if p.targets[k] == pred
         k = k + 1
       end
       if found < 0
-        fail("phi #{p.name} has no incoming value from #{pred}")
+        fail("phi #{p.name} has no incoming value from #{pred.name}")
         return
       end
       incoming << copy_all(materialize(p.args[found]))
@@ -2822,18 +3384,26 @@ class X64Isel
     end
   end
 
-  def emit_edge_branch(target : String) : Nil
-    dest = edge_block(@cur_ir_name, target, false)
+  def emit_edge_branch(target : Block) : Nil
+    dest = edge_block(@cur_ir, target, false)
     emit(branch(dest))
   end
 
   def lower_condbr(i : Inst) : Nil
     if i.targets[0] == i.targets[1]
-      emit_edge_branch(i.targets[0].name) # both ways lead to one block: no test
+      emit_edge_branch(i.targets[0]) # both ways lead to one block: no test
       return
     end
-    t_dest = edge_block(@cur_ir_name, i.targets[0].name, true)
-    f_dest = edge_block(@cur_ir_name, i.targets[1].name, true)
+    t_dest = edge_block(@cur_ir, i.targets[0], true)
+    f_dest = edge_block(@cur_ir, i.targets[1], true)
+    seldom = seldom_way(i)
+    @cur.seldom = seldom == 0 ? t_dest : f_dest if seldom >= 0
+    if tests = tests_of(i.args[0])
+      any = tests[0]
+      tests[1].each { |test| branch_on(test, any, any ? t_dest : f_dest) } # tests-way
+      emit(branch(any ? f_dest : t_dest))
+      return
+    end
     cc = fused_condition(i.args[0])
     if cc >= 0
       branch_if(cc, t_dest)
@@ -2845,25 +3415,55 @@ class X64Isel
     emit(branch(f_dest))
   end
 
+  # The compares a branch makes itself, and whether it is taken when one of them holds, or only when all do. nil where one condition
+  # code, or a register, tells it.
+  def tests_of(value : Value) : {Bool, Array(Inst)}?
+    return nil unless value.is_a?(Inst)
+    inst = value.as(Inst)
+    inst = inst.args[0].as(Inst) if @deferred[inst]? == DeferredKind::Hint
+    kind = @deferred[inst]?
+    if kind == DeferredKind::BranchTests && (tests = @branch_tests[inst]?)
+      return {inst.op == Op::Or, tests}
+    end
+    return nil unless kind == DeferredKind::FloatCompare && !fcmp_single?(inst.aux_int)
+    {inst.aux_int == 13_i64, [inst]}
+  end
+
+  # To `target` when the compare is what `holds` says.
+  def branch_on(test : Inst, holds : Bool, target : Int32) : Nil
+    if test.op == Op::FCmp && !fcmp_single?(test.aux_int)
+      # Two floats are unequal, or not to be compared: an equality is asked for its opposite alone.
+      ucomi(first_leaf(test.args[0]), first_leaf(test.args[1]), test.args[0].type.bits)
+      branch_if(cc_ne, target)
+      branch_if(cc_p, target) # tests-unordered
+      return
+    end
+    cc = test.op == Op::FCmp ? fcmp_single(test) : icmp_flags(test)
+    branch_if(holds ? cc : cc_invert(cc), target) # tests-inverse
+  end
+
   # ---- folds: a producer that is read once, by the branch that ends its block, is emitted by that branch --------
 
   # Counts operand slots, phi operands included, and notes each instruction's block and place in it.
   def plan_folds : Nil
     block = 0
     @fn.blocks.each do |b|
+      @held.enter(b)
       place = 0
       b.insts.each do |i|
         @inst_blocks[i] = block
         @places[i] = place
         place = place + 1
+        @held.see(i, i.op == Op::Invoke || (i.op == Op::Call && !thread_offset_read?(i)))
         if i.op == Op::Load && i.args[0].type.address_space == 0
-          @mem_uses[i.args[0]] = (@mem_uses[i.args[0]]? || 0) + 1
+          @mem_uses.count(i.args[0])
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst && i.args[0] != i.args[1]
-          @mem_uses[i.args[1]] = (@mem_uses[i.args[1]]? || 0) + 1
+          @mem_uses.count(i.args[1])
         end
-        i.args.each do |arg|
-          @uses[arg] = (@uses[arg]? || 0) + 1
-          if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ICmp || arg.as(Inst).op == Op::FCmp)
+        i.each_arg do |arg|
+          @uses.count(arg)
+          @whole_reads.count(arg) if arg.is_a?(Inst) && arg.type.int? && arg.type.bits == 32 && !reads_low_half?(i, arg) && !passes_low_half?(i, arg)
+          if arg.is_a?(Inst) && (arg.as(Inst).op == Op::Intrinsic || arg.as(Inst).op == Op::ICmp || arg.as(Inst).op == Op::FCmp || arg.as(Inst).op == Op::Splat)
             users = @users[arg]?
             unless users
               users = [] of Inst
@@ -2875,6 +3475,20 @@ class X64Isel
       end
       block = block + 1
     end
+    @held.settle
+    pass_whole_reads
+    block = 0
+    @fn.blocks.each do |b|
+      b.insts.each do |i|
+        place = i.op == Op::Load ? i.args[0] : (i.op == Op::Store && i.aux.as(MemAux).ordering != Ordering::SeqCst ? i.args[1] : nil)
+        next unless place.is_a?(Inst) && place.as(Inst).op == Op::Gep && single_local_use?(place, block) && place.as(Inst).args.size == 2
+        @index_reads.count(place.as(Inst).args[1]) if scaled_element?(place.as(Inst))
+      end
+      block = block + 1
+    end
+    @fn.blocks.each do |b|
+      b.insts.each { |i| @pointer_reads.count(i.args[0]) if i.op == Op::IntToPtr && i.type.address_space == 0 && @uses.has_key?(i) && only_accessed?(i) }
+    end
     block = 0
     @fn.blocks.each do |b|
       b.insts.each do |i|
@@ -2884,15 +3498,98 @@ class X64Isel
           plan_rotate(i, block)
         elsif i.op == Op::Load && i.args[0].type.address_space == 0
           plan_address(i.args[0], block)
+        elsif i.op == Op::Load && i.args[0].type.address_space == 257
+          plan_segment_load(i, block)
         elsif i.op == Op::Store && i.args[1].type.address_space == 0 && i.aux.as(MemAux).ordering != Ordering::SeqCst
           plan_address(i.args[1], block)
           plan_narrow_store(i, block)
         elsif i.op == Op::ZExt
           plan_zero_load(i, block)
+          plan_half(i.args[0], block) if i.type.int? && i.type.bits == 64 && i.args[0].type.bits == 32
+        elsif i.op == Op::And && i.type.int? && i.type.bits == 64 && (mask = int_const(i.args[1])) && low_word?(mask)
+          plan_half(i.args[0], block)
+        elsif i.op == Op::ICmp
+          plan_bit_test(i, block)
+        elsif i.op == Op::Select
+          plan_select(i, block)
         end
       end
       block = block + 1
     end
+  end
+
+  # Whether `user` reads only the low half of the register its i32 operand `arg` is in, whatever the high half holds: a mask
+  # by a constant that is not negative, a truncation, a 32-bit store, a 32-bit compare, a 32-bit checked operation.
+  def reads_low_half?(user : Inst, arg : Value) : Bool
+    case user.op
+    when Op::And
+      c = int_const(user.args[1])
+      !c.nil? && c.as(Int64) >= 0_i64 && user.args[0] == arg # low-half-mask
+    when Op::Trunc
+      # One that is known to fit keeps its operand's register as it is.
+      (user.aux_int & 2_i64) == 0_i64 && !not_negative?(user) # low-half-cut
+    when Op::Splat
+      true
+    when Op::LShr, Op::ZExt
+      # It is extended with zeros first, unless it is known to be canonical that way.
+      user.args[0] == arg && (user.op == Op::ZExt || user.args[1] != arg) && !not_negative?(arg) && !(arg.is_a?(Inst) && arg.as(Inst).op == Op::Load) # low-half-zeros
+    when Op::UDiv, Op::URem
+      !not_negative?(arg) && !(arg.is_a?(Inst) && arg.as(Inst).op == Op::Load) # low-half-divided
+    when Op::Store
+      user.args[0] == arg && user.args[1] != arg && user.aux.as(MemAux).ordering == Ordering::NotAtomic
+    when Op::ICmp
+      zero = const_int_value(user.args[0]) == 0_i64 || const_int_value(user.args[1]) == 0_i64
+      !zero # low-half-compare: a compare with zero is a test of the whole register
+    when Op::Intrinsic
+      return false unless user.aux.is_a?(IntrinsicAux)
+      form = overflow_form(user.aux.as(IntrinsicAux).id)
+      form.family && (form.signed || !form.mul)
+    else
+      false
+    end
+  end
+
+  # Whether `user` makes an i32 whose low half is all that `arg` gives to it: the high half of `arg` matters only where that of the result
+  # does. Sums, products and shifts to the left carry nothing down, and the others take each half to its own.
+  def passes_low_half?(user : Inst, arg : Value) : Bool
+    return false unless user.type.int? && user.type.bits == 32
+    case user.op
+    when Op::Add, Op::Sub, Op::Mul, Op::And, Op::Or, Op::Xor, Op::Phi, Op::Select
+      true
+    when Op::Shl
+      user.args[0] == arg && user.args[1] != arg # low-half-shifted
+    else
+      false
+    end
+  end
+
+  # Whether an i32 result, made canonical, is so whatever the high halves of its operands held: it is sign-extended itself, not told to be
+  # canonical by its operands.
+  def extends_itself?(i : Inst) : Bool
+    return false unless i.op == Op::Add || i.op == Op::Sub || i.op == Op::Mul || i.op == Op::Shl
+    (i.aux_int & 2_i64) == 0_i64 && !not_negative?(i) # low-half-extends
+  end
+
+  # What reads the high half of a result reads those of what it was handed on from.
+  def pass_whole_reads : Nil
+    work = [] of Inst
+    @fn.blocks.each do |b|
+      b.insts.each { |i| work << i if i.type.int? && i.type.bits == 32 && @whole_reads.has_key?(i) }
+    end
+    while work.size > 0
+      i = work.pop
+      next if extends_itself?(i)
+      i.each_arg do |arg|
+        next unless arg.is_a?(Inst) && arg.type.int? && arg.type.bits == 32 && passes_low_half?(i, arg) && !reads_low_half?(i, arg) && !@whole_reads.has_key?(arg)
+        @whole_reads.count(arg) # low-half-passed
+        work << arg.as(Inst)
+      end
+    end
+  end
+
+  # `v`, the low half of an i32 result, in its canonical form when something reads more than the low half.
+  def canon_result(i : Inst, v : Int32, t : IrType) : Int32
+    t.bits == 32 && !@whole_reads.has_key?(i) ? v : canon(v, t) # low-half-result
   end
 
   # A store of `trunc x to iN` (N of 8, 16 or 32) that nothing else reads writes the low N bits of x's register: the
@@ -2904,6 +3601,64 @@ class X64Isel
     src = value.as(Inst).args[0].type
     return unless t.int? && (t.bits == 8 || t.bits == 16 || t.bits == 32) && src.int? && !i128?(src) && !long_int?(src)
     @deferred[value] = DeferredKind::Narrow
+  end
+
+  # A loop's preemption poll reads the thread's word as %fs:(offset), the offset the asm statement of thread_offset_read?: the load
+  # names %fs:sym@TPOFF, and the statement is not made when the load alone reads it. The thread is the one the load runs on
+  # either way.
+  def plan_segment_load(load : Inst, block : Int32) : Nil
+    pointer = load.args[0]
+    return unless !win64? && @desc.tls == TlsForm::LocalExec && pointer.is_a?(Inst) && pointer.as(Inst).op == Op::IntToPtr
+    return unless (load.type.int? || load.type.pointer?) && mem_bits(load.type) == 64
+    offset = pointer.as(Inst).args[0]
+    return unless thread_offset_read?(offset)
+    @segment_variables[load] = symbol_index(offset.as(Inst).args[1].as(Global).name)
+    return unless single_local_use?(pointer, block)
+    @deferred[pointer] = DeferredKind::TlsAddress
+    @deferred[offset] = DeferredKind::TlsAddress if single_local_use?(offset, block)
+  end
+
+  # `icmp eq/ne (and x, (shl 1, n)), 0` reads one bit of x: `bt x, n`, when the mask and the shift have no other reader. The
+  # instruction takes n modulo the width, so a mask of n by the width less one, under an extension or not, goes too.
+  def plan_bit_test(c : Inst, block : Int32) : Nil
+    return unless (c.aux_int == 0_i64 || c.aux_int == 1_i64) && const_int_value(c.args[1]) == 0_i64
+    masked = c.args[0]
+    return unless masked.is_a?(Inst) && masked.as(Inst).op == Op::And && single_local_use?(masked, block)
+    t = masked.type
+    return unless t.int? && (t.bits == 64 || t.bits == 32)
+    k = 0
+    while k < 2
+      one = masked.as(Inst).args[k]
+      if one.is_a?(Inst) && one.as(Inst).op == Op::Shl && int_const(one.as(Inst).args[0]) == 1_i64 && single_local_use?(one, block)
+        count = one.as(Inst).args[1]
+        inner = count
+        inner = inner.as(Inst).args[0] if inner.is_a?(Inst) && (inner.as(Inst).op == Op::SExt || inner.as(Inst).op == Op::ZExt)
+        if inner.is_a?(Inst) && inner.as(Inst).op == Op::And && int_const(inner.as(Inst).args[1]) == t.bits.to_i64 - 1_i64 && inner.type.bits >= 32 # bit-test-count
+          # The extension and the mask are not made when the shift alone read them.
+          alone = single_local_use?(count, block)
+          @deferred[count] = DeferredKind::BitTest if alone
+          @deferred[inner] = DeferredKind::BitTest if alone && inner != count && single_local_use?(inner, block)
+          count = inner.as(Inst).args[0]
+        end
+        @deferred[masked] = DeferredKind::BitTest
+        @deferred[one] = DeferredKind::BitTest
+        @bit_tests[c] = {masked.as(Inst).args[1 - k], count}
+        return
+      end
+      k = k + 1
+    end
+  end
+
+  # A compare read by one select of its block and nothing else is emitted by the select, as a branch's is by the branch.
+  def plan_select(i : Inst, block : Int32) : Nil
+    value = i.args[0]
+    return unless value.is_a?(Inst) && single_local_use?(value, block) && !@deferred.has_key?(value)
+    producer = value.as(Inst)
+    if producer.op == Op::ICmp && !i128?(producer.args[0].type)
+      @deferred[producer] = DeferredKind::Compare
+    elsif producer.op == Op::FCmp && fcmp_single?(producer.aux_int)
+      @deferred[producer] = DeferredKind::FloatCompare
+    end
   end
 
   # A `zext` of a load of 8, 16 or 32 bits that nothing else reads: the load zero-extends as it reads (movzx), where the
@@ -2956,7 +3711,7 @@ class X64Isel
     m.defs << vop(d)
     m.uses << vop(d)
     emit(m)
-    bind_result(o, [t.bits == 32 ? canon(d, t) : d])
+    bind_result(o, [t.bits == 32 ? canon_result(o, d, t) : d])
   end
 
   # Whether every use of `v` is the address of a load or a store: such a value that is base plus a constant is no
@@ -2982,18 +3737,54 @@ class X64Isel
     return if plan.is_a?(String)
     shape = plan.as(GepPlan)
     return unless shape.const_off >= -1073741824_i64 && shape.const_off <= 1073741824_i64
+    return if @held.held?(gep) # held-address
     if shape.terms.empty?
       @deferred[gep] = DeferredKind::Address
       return
     end
-    return unless single && shape.terms.size == 1
+    # An element of an array in the frame: rsp is the base, so every access names it for no more than the index.
+    base = gep.args[0]
+    in_frame = base.is_a?(Inst) && base.as(Inst).op == Op::Alloca
+    return unless (single || in_frame) && shape.terms.size == 1
     stride = shape.terms[0][1]
     return unless stride == 1_i64 || stride == 2_i64 || stride == 4_i64 || stride == 8_i64
-    base = gep.args[0]
-    return if base.is_a?(Inst) && base.as(Inst).op == Op::Alloca
     index = gep.args[shape.terms[0][0]]
     return unless index.type.int? && index.type.bits <= 64 && !i128?(index.type)
     @deferred[gep] = DeferredKind::IndexedAddress
+    plan_index(gep, index, stride, shape.const_off, block)
+  end
+
+  # Whether an address is a base and one index of a size the processor scales by.
+  def scaled_element?(gep : Inst) : Bool
+    return false unless gep.type.address_space == 0 && gep.aux.is_a?(GepAux)
+    plan = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args)
+    return false if plan.is_a?(String)
+    shape = plan.as(GepPlan)
+    return false unless shape.terms.size == 1 && shape.const_off == 0_i64
+    stride = shape.terms[0][1]
+    stride == 1_i64 || stride == 2_i64 || stride == 4_i64 || stride == 8_i64
+  end
+
+  # `a[i + 1]`: the number goes into the displacement, when nothing but such addresses reads the sum. A sum of 64 bits wraps as an address
+  # does; one of fewer has to say that it does not.
+  def plan_index(gep : Inst, index : Value, stride : Int64, offset : Int64, block : Int32) : Nil
+    sum = index
+    return unless single_local_use?(index, block) || (@uses[index]? || 0) == (@index_reads[index]? || 0) # index-shared
+    if sum.is_a?(Inst) && sum.as(Inst).op == Op::SExt
+      sum = sum.as(Inst).args[0]
+      return unless sum.is_a?(Inst) && (sum.as(Inst).aux_int & 2_i64) != 0_i64 # index-sum-wraps
+    elsif sum.type.bits != 64
+      return
+    end
+    return unless sum.is_a?(Inst) && (sum.as(Inst).op == Op::Add || sum.as(Inst).op == Op::Sub) && (sum == index || (@uses[sum]? || 0) == 1)
+    return if (@deferred[sum]? || DeferredKind::IndexSum) != DeferredKind::IndexSum || (@deferred[index]? || DeferredKind::IndexSum) != DeferredKind::IndexSum
+    by = int_const(sum.as(Inst).args[1])
+    return if by.nil? || by > 134217728_i64 || by < -134217728_i64
+    ahead = (sum.as(Inst).op == Op::Sub ? 0_i64 - by : by) * stride
+    return if ahead + offset > 1073741824_i64 || ahead + offset < -1073741824_i64
+    @index_sums[gep] = {sum.as(Inst).args[0], ahead}
+    @deferred[sum] = DeferredKind::IndexSum
+    @deferred[index] = DeferredKind::IndexSum
   end
 
   # An integer in `y` that is the base, the index (a shl by 0 to 3, or the value itself) and the constant of an address:
@@ -3029,20 +3820,71 @@ class X64Isel
       consumed << add
       return IntAddress.new(other, nil, 1, c) # int-disp
     end
+    # `(a + n) + b`: the number is the displacement of a and b.
+    disp = 0_i64
+    {left, right}.each_with_index do |side, k|
+      next unless disp == 0_i64 && side.is_a?(Inst) && side.as(Inst).op == Op::Add && single_local_use?(side, block)
+      by = int_const(side.as(Inst).args[1])
+      next if by.nil? || by.as(Int64) < -1073741824_i64 || by.as(Int64) > 1073741824_i64
+      consumed << side.as(Inst)
+      disp = by.as(Int64) # int-inner-disp
+      k == 0 ? (left = side.as(Inst).args[0]) : (right = side.as(Inst).args[0])
+    end
     scaled = scaled_index(right, block)
     if scaled
       consumed << add
       consumed << right.as(Inst) if scaled[1] > 1
-      return IntAddress.new(left, scaled[0], scaled[1], 0_i64)
+      return IntAddress.new(left, scaled[0], scaled[1], disp)
     end
     scaled = scaled_index(left, block)
     if scaled
       consumed << add
       consumed << left.as(Inst) if scaled[1] > 1
-      return IntAddress.new(right, scaled[0], scaled[1], 0_i64)
+      return IntAddress.new(right, scaled[0], scaled[1], disp)
     end
     consumed << add
-    IntAddress.new(left, right, 1, 0_i64)
+    IntAddress.new(left, right, 1, disp)
+  end
+
+  # What the value of a checked sum without signs is made of, when one side is a number: it is that sum modulo 2^64 whether it wrapped
+  # or not, as an address is.
+  def checked_offset(v : Value) : {Value, Int64}?
+    return nil unless v.is_a?(Inst) && v.as(Inst).op == Op::ExtractValue && v.as(Inst).aux_int == 0_i64 && v.type.int? && v.type.bits == 64
+    pair = v.as(Inst).args[0]
+    return nil unless pair.is_a?(Inst) && pair.as(Inst).op == Op::Intrinsic && pair.as(Inst).aux.is_a?(IntrinsicAux)
+    form = overflow_form(pair.as(Inst).aux.as(IntrinsicAux).id)
+    return nil unless form.family && !form.signed && !form.mul
+    by = int_const(pair.as(Inst).args[1])
+    return nil if by.nil? || by.as(Int64) < 1_i64 || by.as(Int64) > 1073741824_i64
+    {pair.as(Inst).args[0], form.sub ? 0_i64 - by.as(Int64) : by.as(Int64)} # checked-offset
+  end
+
+  # Whether nothing but the addresses of loads and stores is made of an integer, so that each may add its number itself.
+  def read_as_address?(v : Value) : Bool
+    (@uses[v]? || 0) == (@pointer_reads[v]? || 0) # address-only
+  end
+
+  # The value and the number of a sum that several addresses are made of, or one in another block. The sum itself is not made then.
+  def far_offset(v : Value, block : Int32) : {Value, Int64}?
+    return nil unless v.is_a?(Inst) && v.as(Inst).op == Op::Add && v.type.int? && v.type.bits == 64 && !single_local_use?(v, block)
+    by = int_const(v.as(Inst).args[1])
+    return nil if by.nil? || by.as(Int64) < -1073741824_i64 || by.as(Int64) > 1073741824_i64
+    @deferred[v] = DeferredKind::IntAddress
+    {v.as(Inst).args[0], by.as(Int64)} # far-offset
+  end
+
+  # Whether nothing but such accesses reads the value of a checked sum: its flag alone is made then.
+  def sum_unread?(pair : Inst) : Bool
+    users = @users[pair]?
+    return false if users.nil? || users.size != (@uses[pair]? || 0)
+    read = false
+    users.each do |user|
+      return false unless user.op == Op::ExtractValue
+      next unless user.aux_int == 0_i64
+      return false unless (@address_reads[user]? || 0) == (@uses[user]? || 0) # checked-sum-unread
+      read = true
+    end
+    read
   end
 
   # `v` as an index and the scale an address gives it: a shl by 1, 2 or 3 that is read once, or v itself at scale 1.
@@ -3063,6 +3905,14 @@ class X64Isel
     single = single_local_use?(p, block)
     return unless single || only_accessed?(p)
     return if @deferred.has_key?(p)
+    held = @held.held?(p) || @held.made_ahead?(p, p.args[0])
+    offset = !held && read_as_address?(p.args[0]) ? checked_offset(p.args[0]) || far_offset(p.args[0], block) : nil
+    unless offset.nil?
+      @deferred[p] = DeferredKind::IntAddress
+      @int_addresses[p] = IntAddress.new(offset[0], nil, 1, offset[1])
+      @address_reads[p.args[0]] = (@address_reads[p.args[0]]? || 0) + 1
+      return
+    end
     consumed = [] of Inst
     found = match_int_address(p.args[0], block, consumed)
     return if found.nil?
@@ -3075,6 +3925,7 @@ class X64Isel
       return
     end
     return unless single || address.index.nil?
+    return if held || consumed.any? { |c| @held.made_ahead?(p, c) } # held-number-parts
     @deferred[p] = DeferredKind::IntAddress
     consumed.each { |c| @deferred[c] = DeferredKind::IntAddress }
     @int_addresses[p] = address
@@ -3152,13 +4003,20 @@ class X64Isel
     return nil unless kind == DeferredKind::Address || kind == DeferredKind::IndexedAddress
     shape = plan_gep(@layout, gep.aux.as(GepAux).source_type, gep.args).as(GepPlan)
     base_value = gep.args[0]
+    offset = shape.const_off
+    index = kind == DeferredKind::Address ? base_value : gep.args[shape.terms[0][0]]
+    if sum = @index_sums[gep]?
+      index = sum[0]
+      offset = offset + sum[1] # index-sum
+    end
     if slot = @slots[base_value]?
-      return FoldedAddress.new(Operand.new(OperandKind::FrameSlot, slot, shape.const_off), -1, 1, 0_i64)
+      place = Operand.new(OperandKind::FrameSlot, slot, offset)
+      return FoldedAddress.new(place, -1, 1, 0_i64) if kind == DeferredKind::Address
+      return FoldedAddress.new(place, first_leaf(index), shape.terms[0][1].to_i32, 0_i64) # frame-index
     end
     base = vop(first_leaf(base_value))
-    return FoldedAddress.new(base, -1, 1, shape.const_off) if kind == DeferredKind::Address
-    term = shape.terms[0]
-    FoldedAddress.new(base, first_leaf(gep.args[term[0]]), term[1].to_i32, shape.const_off)
+    return FoldedAddress.new(base, -1, 1, offset) if kind == DeferredKind::Address
+    FoldedAddress.new(base, first_leaf(index), shape.terms[0][1].to_i32, offset)
   end
 
   # dst <- base + index * scale + disp: the address a fold could not put in the access itself.
@@ -3178,13 +4036,13 @@ class X64Isel
   def load_leaf_at(a : FoldedAddress, off : Int64, lt : IrType, zero : Bool = false) : Int32
     return load_leaf(a.base, a.disp + off, lt, zero) if a.index < 0
     bits = mem_bits(lt)
-    return load_leaf(vop(address_register(a)), off, lt, zero) unless a.scale * 8 == bits
-    d = @mf.new_vreg(leaf_class(lt))
-    @mf.mark_pointer(d) if lt.pointer?
+    return load_leaf(vop(address_register(a)), off, lt, zero) unless a.scale * 8 == bits || lt.vector?
+    d = leaf_vreg(lt)
     m = xop(XOp::LoadIdx)
     m.size = bits
-    m.fp = lt.float?
+    m.fp = in_xmm?(lt)
     m.signed = lt.int? && lt.bits > 1 && !zero
+    m.scale = a.scale if lt.vector? # packed-load-scale
     m.imm = a.disp + off
     m.defs << vop(d)
     m.uses << a.base
@@ -3192,6 +4050,20 @@ class X64Isel
     emit(m)
     return canon(d, lt) if lt.int? && lt.bits < 64 && lt.bits != 8 && lt.bits != 16 && lt.bits != 32 && lt.bits != 1
     d
+  end
+
+  # A number read from memory for one operation alone.
+  def own_load?(v : Value) : Bool
+    v.is_a?(Inst) && v.as(Inst).op == Op::Load && (@uses[v]? || 0) == 1
+  end
+
+  # Whether an operation of two operands in any order is better written over the second: nothing reads it again, and the first is read
+  # elsewhere too. A load stays the second, which an instruction reads from memory.
+  def ends_here?(first : Value, second : Value) : Bool
+    return false if first == second || !second.is_a?(Inst) || second.as(Inst).op == Op::Load || @deferred.has_key?(second)
+    # What a loop carries is written over: the sum is its next value.
+    return false if first.is_a?(Inst) && first.as(Inst).op == Op::Phi              # ends-carried
+    (@uses[second]? || 0) == 1 && (!first.is_a?(Inst) || (@uses[first]? || 0) > 1) # ends-here
   end
 
   def single_local_use?(v : Value, block : Int32) : Bool
@@ -3217,15 +4089,43 @@ class X64Isel
     if producer.op == Op::ICmp && !i128?(producer.args[0].type)
       return unless branch_only?(producer)
       @deferred[producer] = DeferredKind::Compare
-    elsif producer.op == Op::FCmp && fcmp_single?(producer.aux_int)
+    elsif producer.op == Op::FCmp && producer.aux_int != 0_i64 && producer.aux_int != 15_i64
       return unless branch_only?(producer)
       @deferred[producer] = DeferredKind::FloatCompare
+    elsif (producer.op == Op::Or || producer.op == Op::And) && producer.type.int? && producer.type.bits == 1 && single_local_use?(producer, block)
+      tests = [] of Inst
+      return unless gather_tests(producer, producer.op, block, tests) && tests.any? { |test| test.op == Op::FCmp }
+      tests.each { |test| @deferred[test] = test.op == Op::FCmp ? DeferredKind::FloatCompare : DeferredKind::Compare }
+      @branch_tests[producer] = tests
+      @deferred[producer] = DeferredKind::BranchTests
     elsif producer.op == Op::ExtractValue && producer.aux_int == 1_i64 && single_local_use?(producer, block) && plan_overflow(producer, branch, hint, block)
       @deferred[producer] = DeferredKind::OverflowFlag
     else
       return
     end
     @deferred[hint.as(Inst)] = DeferredKind::Hint if hint
+  end
+
+  # The compares an or, or an and, is made of, in their order: each read by it alone and made in the branch's block. Those of the same
+  # operation within it are taken with it. An equality of floats is two conditions that hold together, and its opposite two of which one
+  # does: neither is asked in the middle of the other operation.
+  def gather_tests(joined : Inst, op : Op, block : Int32, tests : Array(Inst)) : Bool
+    return false if joined.args[0] == joined.args[1]
+    joined.args.all? do |arg|
+      next false unless arg.is_a?(Inst) && single_local_use?(arg, block) && !@deferred.has_key?(arg)
+      test = arg.as(Inst)
+      if test.op == op
+        gather_tests(test, op, block, tests)
+      elsif test.op == Op::ICmp && !i128?(test.args[0].type)
+        tests << test
+        true
+      elsif test.op == Op::FCmp && (fcmp_single?(test.aux_int) || test.aux_int == (op == Op::Or ? 13_i64 : 1_i64)) # tests-equality
+        tests << test
+        true
+      else
+        false
+      end
+    end
   end
 
   # Whether every use of a compare is a conditional branch's condition, directly or through the expect that tells the
@@ -3329,12 +4229,12 @@ class X64Isel
     end
     k = 0
     while k < i.cases.size
-      dest = edge_block(@cur_ir_name, i.targets[k + 1].name, true)
+      dest = edge_block(@cur_ir, i.targets[k + 1], true)
       compare_const(v, keys[k])
       branch_if(cc_e, dest)
       k = k + 1
     end
-    emit_edge_branch(i.targets[0].name)
+    emit_edge_branch(i.targets[0])
   end
 
   # A switch of five cases or more that no table takes: a binary search over its keys, as many compares as the tree is deep
@@ -3354,10 +4254,10 @@ class X64Isel
     dests = [] of Int32
     k = 0
     while k < keys.size
-      dests << edge_block(@cur_ir_name, i.targets[k + 1].name, true)
+      dests << edge_block(@cur_ir, i.targets[k + 1], true)
       k = k + 1
     end
-    fallback = edge_block(@cur_ir_name, i.targets[0].name, true)
+    fallback = edge_block(@cur_ir, i.targets[0], true)
     switch_tree_node(v, keys, order, dests, fallback, 0, order.size - 1)
   end
 
@@ -3393,7 +4293,7 @@ class X64Isel
   #   jmp  [base + index * 8]
   def lower_jump_table(i : Inst, plan : SwitchTable, keys : Array(Int64)) : Nil
     v = first_leaf(i.args[0])
-    default_dest = edge_block(@cur_ir_name, i.targets[0].name, true)
+    default_dest = edge_block(@cur_ir, i.targets[0], true)
     entries = [] of Int32
     filled = [] of Bool
     k = 0
@@ -3407,7 +4307,7 @@ class X64Isel
       slot = (keys[k] - plan.low).to_i32
       unless filled[slot]
         filled[slot] = true
-        entries[slot] = edge_block(@cur_ir_name, i.targets[k + 1].name, true)
+        entries[slot] = edge_block(@cur_ir, i.targets[k + 1], true)
       end
       k = k + 1
     end
@@ -3432,6 +4332,7 @@ class X64Isel
   def lower_ret(i : Inst) : Nil
     ret_type = @fn.fn_type.return_type
     iyi = @fn.cc == CallConv::Iyi
+    returned = [] of Int32
     if @iyi_result_vreg >= 0 && i.args.size == 1
       # The result travels in memory: each leaf is written at its offset in the caller's buffer.
       vals = materialize(i.args[0])
@@ -3451,6 +4352,7 @@ class X64Isel
       locs = assigned.as(Array(LeafLoc))
       if locs.size > 0 && locs[0].kind == loc_win64_xmm128
         # Win64: an i128 is returned in xmm0, read whole from 16 bytes of this frame that hold its halves.
+        returned << locs[0].reg
         load_xmm128(locs[0].reg, frame_address(spill_aggregate(vals, ret_type, 16), 0_i64))
       elsif locs.size > 0 && (locs[0].kind == loc_eightbyte_gpr || locs[0].kind == loc_eightbyte_sse)
         # An aggregate returned by its eightbytes: every eightbyte is read before any result register is written.
@@ -3461,22 +4363,26 @@ class X64Isel
         end
         k = 0
         while k < locs.size
+          returned << locs[k].reg
           move(phys(locs[k].reg), vop(parts[k]), locs[k].kind == loc_eightbyte_sse)
           k = k + 1
         end
       else
         k = 0
         while k < locs.size
+          returned << locs[k].reg
           move(phys(locs[k].reg), vop(vals[k]), locs[k].kind == 1)
           k = k + 1
         end
       end
     elsif @sret_vreg >= 0
       # System V: a function with an sret parameter returns that pointer in rax.
+      returned << @desc.integer_results[0]
       move(phys(@desc.integer_results[0]), vop(@sret_vreg), false)
     end
     r = xop(XOp::Ret)
     r.terminator = true
+    returned.each { |reg| r.uses << phys(reg) } # return-reads
     emit(r)
   end
 
@@ -3502,12 +4408,13 @@ class X64Isel
     callee.is_a?(Inst) && callee.as(Inst).aux.is_a?(AsmAux)
   end
 
-  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call
-  # takes the one its call site names.
+  # Whether a call uses the internal convention. A direct call takes its callee's convention; an indirect call takes the one
+  # its call site names, and so does a call of a function by another type: the branch a proc's call takes when it closes over
+  # something, once the function in it is known to be C's, which closes over nothing.
   def callee_iyi?(i : Inst) : Bool
     callee = i.args[0]
-    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function)
     aux = i.aux
+    return callee.as(Function).cc == CallConv::Iyi if callee.is_a?(Function) && !(aux.is_a?(CallAux) && aux.as(CallAux).fn_type != callee.as(Function).fn_type) # other-type-own-convention
     aux.is_a?(CallAux) && aux.as(CallAux).cc == CallConv::Iyi
   end
 
@@ -3569,7 +4476,7 @@ class X64Isel
   def run_naked : MFunction
     @mf.naked = true
     @fn.blocks.each do |b|
-      @block_index[b.name] = @mf.blocks.size
+      @block_index[b] = @mf.blocks.size
       new_block(b.name)
     end
     if @fn.blocks.size != 1
@@ -3577,7 +4484,7 @@ class X64Isel
       return @mf
     end
     @cur = @mf.blocks[0]
-    @cur_ir_name = @fn.blocks[0].name
+    @cur_ir = @fn.blocks[0]
     @fn.blocks[0].insts.each do |i|
       next if i.op == Op::Unreachable || i.op == Op::Ret
       unless asm_call?(i)
@@ -3586,6 +4493,7 @@ class X64Isel
       end
       # The asm carries its source place as any call does: hosted's line table has a row for a naked body (its debug location
       # is the function's), and a frame whose address lies past it, a fiber's root, is named by the row before it.
+      @cur_stop = debug_stop?(i) if @mf.debug_optimized
       @cur_loc = i.loc
       lower_asm(i, i.args[0].as(Inst).aux.as(AsmAux))
     end
@@ -3619,13 +4527,29 @@ class X64Isel
     -1
   end
 
+  # The bits of the register name an asm operand of type `t` has in the template, or 0 for a type no register holds.
+  def asm_bits(t : IrType) : Int32
+    return 64 if t.pointer?
+    return t.double? ? 64 : 32 if t.float?
+    return 0 unless t.int? && t.bits <= 64
+    return 8 if t.bits <= 8
+    t.bits <= 16 ? 16 : (t.bits <= 32 ? 32 : 64)
+  end
+
+  # Whether the constraint asks for a vector register; its register, when it names one, is `reg`.
+  def asm_vector?(c : OperandConstraint, reg : Int32) : Bool
+    c.cls == ConstraintClass::Vector || (c.cls == ConstraintClass::Specific && reg >= 32)
+  end
+
   # One inline asm call (SPEC 2.2 step 3). A `{reg}` operand names a general or an xmm register: an input is
   # moved into it before the template and an output out of it after. An `r` or `x` operand is a virtual register
-  # of the instruction, whose name the encoder writes into the template once the allocator has chosen it. An
-  # input tied to an output is copied into that output's register first. A register clobber is a physical
-  # definition with no value; `memory`, `cc` and the flag names add no code. The template is assembled here once,
-  # with a placeholder for each allocated register, to refuse a statement the assembler does not know before any
-  # code is emitted.
+  # of the instruction, whose name the encoder writes into the template once the allocator has chosen it, at the
+  # size of the operand's type (`%eax` for an Int32). A value of the other register file goes through a copy of its
+  # bits. An `i` operand is the constant itself. An input tied to an output is copied into that output's register
+  # first. A register clobber is a physical definition with no value; a clobber that names nothing the allocator
+  # gives out (`memory`, `cc`, the flags, an unknown name) adds no code. The template is assembled here once, with a
+  # placeholder for each allocated register, to refuse a statement the assembler does not know before any code is
+  # emitted.
   def lower_asm(i : Inst, aux : AsmAux) : Nil
     return if failed?
     if aux.unwind
@@ -3633,7 +4557,7 @@ class X64Isel
       return
     end
     if aux.dialect == AsmDialect::Intel
-      fail("the Intel asm dialect is not lowered for x86_64 yet")
+      fail_asm("the Intel asm dialect is not lowered for x86_64 yet")
       return
     end
     # The one template whose operand is a symbol (`s`, written with the `P` modifier): the hosted front end's read
@@ -3642,6 +4566,8 @@ class X64Isel
       lower_tp_offset(i)
       return
     end
+    # `alignstack`: the statement may call, so rsp is a multiple of 16 at it, as in a function that keeps a frame record.
+    keep_frame_record if aux.align_stack
     items = asm_items(aux.constraints)
     out_count = 0
     items.each do |item|
@@ -3656,7 +4582,7 @@ class X64Isel
       else
         parsed = parse_operand(item, item.starts_with?("="), out_count)
         if parsed.is_a?(ConstraintError)
-          fail(parsed.as(ConstraintError).message)
+          fail_asm(parsed.as(ConstraintError).message)
           return
         end
         c = parsed.as(OperandConstraint)
@@ -3688,162 +4614,179 @@ class X64Isel
     defs = [] of Operand
     uses = [] of Operand
     names = [] of String
+    texts = [] of String
+    bits = [] of Int32
     pre_dst = [] of Operand
     pre_src = [] of Int32
     out_regs = [] of Int32
     out_phys = [] of Int32
     # An `r` or `x` operand is the allocator's to place, and a spilled one is reloaded through a scratch register.
-    # When a template has more of them in one class than that class has scratch registers, each takes a fixed
-    # register instead: a caller-saved one that no constraint and no clobber of the call names.
+    # When a template has more of them in one class than that class has scratch registers the call leaves alone, each
+    # takes a fixed register instead: one that no constraint and no clobber of the call names, caller-saved ones first.
     taken = [] of Int32
     free_gprs = 0
     free_fprs = 0
     (outs + ins).each do |c|
+      if c.text.ends_with?("w")
+        fail_asm("'#{c.text}': the constraint is no x86_64 one")
+        return
+      end
       if c.cls == ConstraintClass::Specific
+        if att_high_byte?(c.register)
+          fail_asm("'#{c.register}' is the second byte of a register, which holds no operand here")
+          return
+        end
         taken << att_any_register(c.register)
       elsif c.cls == ConstraintClass::Vector
         free_fprs = free_fprs + 1
-      elsif c.cls == ConstraintClass::Gpr
+      elsif c.cls == ConstraintClass::Gpr || c.cls == ConstraintClass::Either
         free_gprs = free_gprs + 1
       end
     end
     clobbers.each do |item|
       name = parse_clobber(item)
-      taken << att_any_register(name.as(String)) if name.is_a?(String)
+      if name.is_a?(ConstraintError)
+        fail_asm(name.as(ConstraintError).message)
+        return
+      end
+      reg = att_any_register(name.as(String))
+      # The stack pointer is no register an asm can lose: LLVM leaves it alone too.
+      next if reg < 0 || reg == 4 || taken.includes?(reg + 64)
+      taken << reg
+      taken << reg + 64 # a mark: the clobber is counted once
+      defs << phys(reg)
     end
-    fix_gprs = free_gprs > @desc.regs.scratch_gprs.to_a.size # asm-fixed-when-over-scratch
-    fix_fprs = free_fprs > @desc.regs.scratch_fprs.to_a.size
-    gpr_pool = @desc.regs.caller_gprs.to_a
-    fpr_pool = [] of Int32
-    k = 0
-    while k < @desc.fp_args.size
-      fpr_pool << @desc.fp_args[k]
-      k = k + 1
-    end
+    clobbered = defs
+    defs = [] of Operand
+    fix_gprs = free_gprs > @desc.regs.scratch_gprs.to_a.count { |r| !taken.includes?(r) } # asm-fixed-when-over-scratch
+    fix_fprs = free_fprs > @desc.regs.scratch_fprs.to_a.count { |r| !taken.includes?(r) }
+    # The general scratch registers come last: a spilled value goes into a fixed register without one.
+    gpr_pool = @desc.regs.caller_gprs.to_a + @desc.regs.callee_gprs.to_a + @desc.regs.scratch_gprs.to_a
+    fpr_pool = @desc.regs.caller_fprs.to_a + @desc.regs.callee_fprs.to_a
     k = 0
     while k < outs.size
       c = outs[k]
       t = out_types[k]
-      unless t.pointer? || t.float? || (t.int? && t.bits <= 64)
+      size = asm_bits(t)
+      if size == 0
         fail("the asm output '#{c.text}' is #{t}: an output is a scalar of at most 64 bits")
         return
       end
-      if c.cls == ConstraintClass::Specific
-        reg = att_any_register(c.register)
+      reg = c.cls == ConstraintClass::Specific ? att_any_register(c.register) : -1
+      if c.cls == ConstraintClass::Specific && reg < 0
+        fail_asm("'#{c.register}' is not an x86_64 register the native backend maps")
+        return
+      end
+      fp = asm_vector?(c, reg)
+      if fp && size < 32
+        fail("the asm output '#{c.text}' is #{t}, which no vector register holds")
+        return
+      end
+      if reg < 0 && (fp ? fix_fprs : fix_gprs)
+        reg = asm_fixed_register(fp ? fpr_pool : gpr_pool, taken)
         if reg < 0
-          fail("'#{c.register}' is not an x86_64 register the native backend maps")
+          fail("the asm call has more register operands than registers to give them")
           return
-        end
-        if (reg >= 32) != t.float?
-          fail("the asm output '#{c.text}' is in the other register file from its value")
-          return
-        end
-        defs << phys(reg)
-        out_regs << -1
-        out_phys << reg
-        names << "%#{c.register}"
-      else
-        fp = c.cls == ConstraintClass::Vector
-        if fp != t.float?
-          fail("the asm output '#{c.text}' is in the other register file from its value")
-          return
-        end
-        if fp ? fix_fprs : fix_gprs
-          reg = asm_fixed_register(fp ? fpr_pool : gpr_pool, taken)
-          if reg < 0
-            fail("the asm call has more register operands than registers to give them")
-            return
-          end
-          defs << phys(reg)
-          out_regs << -1
-          out_phys << reg
-          names << "%#{amd64_reg_name(reg)}"
-        else
-          v = fp ? fpr : gpr
-          defs << vop(v)
-          out_regs << v
-          out_phys << -1
-          names << (fp ? "%xmm0" : "%rax")
         end
       end
+      if reg >= 0
+        defs << phys(reg)
+        out_regs << -1
+      else
+        v = fp ? fpr : gpr
+        defs << vop(v)
+        out_regs << v
+      end
+      out_phys << reg
+      texts << ""
+      bits << size
+      names << att_name(reg >= 0 ? reg : (fp ? 32 : 0), size)
       k = k + 1
     end
+    placed_src = [] of Int32
+    placed_reg = [] of Int32
     k = 0
     while k < ins.size
       c = ins[k]
       arg = i.args[k + 1]
-      unless arg.type.pointer? || arg.type.float? || (arg.type.int? && arg.type.bits <= 64)
+      size = asm_bits(arg.type)
+      if size == 0
         fail("the asm input '#{c.text}' is #{arg.type}: an input is a scalar of at most 64 bits")
         return
       end
+      constant = c.cls == ConstraintClass::Immediate || c.cls == ConstraintClass::Either ? const_int_value(arg) : nil
+      if constant
+        texts << "$#{constant}"
+        bits << 0
+        names << "$#{constant}"
+        k = k + 1
+        next
+      end
+      if c.cls == ConstraintClass::Immediate
+        fail("the asm input '#{c.text}' is not an integer constant")
+        return
+      end
       src = first_leaf(arg)
-      src_fp = arg.type.float?
-      if c.cls == ConstraintClass::Tied
-        o = c.tied
-        if out_types[o].float? != src_fp
-          fail("the tied input of output #{o} is in the other register file from its output")
-          return
-        end
-        home = out_phys[o] >= 0 ? phys(out_phys[o]) : vop(out_regs[o])
+      # A narrower integer has zeros above it, as LLVM's loads leave them: `${1:q}` may be read.
+      src = zext(src, arg.type) if arg.type.int? && arg.type.bits > 1 && arg.type.bits < 64 # asm-zero-above
+      reg = c.cls == ConstraintClass::Specific ? att_any_register(c.register) : -1
+      if c.cls == ConstraintClass::Specific && reg < 0
+        fail_asm("'#{c.register}' is not an x86_64 register the native backend maps")
+        return
+      end
+      tied = c.cls == ConstraintClass::Tied
+      fp = tied ? asm_vector?(outs[c.tied], out_phys[c.tied]) : asm_vector?(c, reg)
+      if fp && size < 32
+        fail("the asm input '#{c.text}' is #{arg.type}, which no vector register holds")
+        return
+      end
+      if fp != arg.type.float?
+        src = fp ? move_bits_to_fp(src, size) : move_bits_to_gp(src, size) # asm-other-file
+      end
+      if tied
+        home = out_phys[c.tied] >= 0 ? phys(out_phys[c.tied]) : vop(out_regs[c.tied])
         pre_dst << home
         pre_src << src
         uses << home
-        names << names[o]
-      elsif c.cls == ConstraintClass::Specific
-        reg = att_any_register(c.register)
+        texts << ""
+        bits << bits[c.tied]
+        names << names[c.tied]
+        k = k + 1
+        next
+      end
+      shared = false
+      if reg < 0 && (fp ? fix_fprs : fix_gprs)
+        # The same value twice is one register, as LLVM gives it.
+        at = placed_src.index(src)
+        shared = !at.nil?
+        reg = at.nil? ? asm_fixed_register(fp ? fpr_pool : gpr_pool, taken) : placed_reg[at.as(Int32)]
         if reg < 0
-          fail("'#{c.register}' is not an x86_64 register the native backend maps")
+          fail("the asm call has more register operands than registers to give them")
           return
         end
-        if (reg >= 32) != src_fp
-          fail("the asm input '#{c.text}' is in the other register file from its value")
-          return
+        unless shared
+          placed_src << src
+          placed_reg << reg
         end
-        pre_dst << phys(reg)
-        pre_src << src
-        uses << phys(reg)
-        names << "%#{c.register}"
-      else
-        fp = c.cls == ConstraintClass::Vector
-        if fp != src_fp
-          fail("the asm input '#{c.text}' is in the other register file from its value")
-          return
-        end
-        if fp ? fix_fprs : fix_gprs
-          reg = asm_fixed_register(fp ? fpr_pool : gpr_pool, taken)
-          if reg < 0
-            fail("the asm call has more register operands than registers to give them")
-            return
-          end
+      end
+      if reg >= 0
+        unless shared
           pre_dst << phys(reg)
           pre_src << src
-          uses << phys(reg)
-          names << "%#{amd64_reg_name(reg)}"
-        else
-          uses << vop(src)
-          names << (fp ? "%xmm0" : "%rax")
         end
+        uses << phys(reg)
+      else
+        uses << vop(src)
       end
+      texts << ""
+      bits << size
+      names << att_name(reg >= 0 ? reg : (fp ? 32 : 0), size)
       k = k + 1
     end
-    clobbers.each do |item|
-      name = parse_clobber(item)
-      if name.is_a?(ConstraintError)
-        fail(name.as(ConstraintError).message)
-        return
-      end
-      text = name.as(String)
-      next if text == "cc" || text == "memory" || text == "dirflag" || text == "fpsr" || text == "flags"
-      reg = att_any_register(text)
-      if reg < 0
-        fail("clobber '#{text}' is not an x86_64 register the native backend maps")
-        return
-      end
-      defs << phys(reg)
-    end
+    clobbered.each { |d| defs << d }
     encoding = assemble_att(aux.template, names)
     if msg = encoding.failure
-      fail(msg)
+      fail_asm(msg)
       return
     end
     encoding.relocs.each do |r|
@@ -3859,7 +4802,9 @@ class X64Isel
       k = k + 1
     end
     body = xop(XOp::InlineAsm)
-    body.asm = AsmBody.new(aux.template, outs.size, ins.size, @syms, false)
+    statement = AsmBody.new(aux.template, outs.size, uses.size, @syms, false, texts, bits)
+    statement.quiet = !aux.side_effects && !aux.unwind && !clobbers.any? { |item| item.includes?("memory") } # asm-quiet
+    body.asm = statement
     defs.each do |d|
       body.defs << d
     end
@@ -3870,8 +4815,9 @@ class X64Isel
     k = 0
     while k < outs.size
       if out_phys[k] >= 0
-        v = out_types[k].float? ? fpr : gpr
-        move(vop(v), phys(out_phys[k]), out_types[k].float?)
+        fp = out_phys[k] >= 32
+        v = fp ? fpr : gpr
+        move(vop(v), phys(out_phys[k]), fp)
         out_regs[k] = v
       end
       k = k + 1
@@ -3879,7 +4825,11 @@ class X64Isel
     regs = [] of Int32
     k = 0
     while k < outs.size
-      regs << (out_types[k].float? ? out_regs[k] : canon(out_regs[k], out_types[k])) # canon-asm-output
+      t = out_types[k]
+      v = out_regs[k]
+      fp = asm_vector?(outs[k], out_phys[k])
+      v = t.float? ? move_bits_to_fp(v, bits[k]) : move_bits_to_gp(v, bits[k]) if fp != t.float?
+      regs << (t.float? ? v : canon(v, t)) # canon-asm-output
       k = k + 1
     end
     bind_result(i, regs) unless i.type.void?
@@ -4038,6 +4988,7 @@ class X64Isel
       emit(count)
       extra << rax
     end
+    pending_reg.each { |r| extra << r unless extra.includes?(r) } # call-reads
     emit_call(callee, target, extra)
     return if i.type.void?
     if result_slot >= 0
@@ -4086,9 +5037,11 @@ class X64Isel
       taken << d
     end
     regs = [] of Int32
+    # A function of this module that keeps the internal convention returns its values in their canonical form.
+    settled = iyi && callee.is_a?(Function) && !callee.as(Function).declaration?
     k = 0
     while k < locs.size
-      regs << canon(taken[k], locs[k].leaf_type) # canon-call-result
+      regs << (settled ? taken[k] : canon(taken[k], locs[k].leaf_type)) # canon-call-result
       k = k + 1
     end
     bind_result(i, regs)
@@ -4106,6 +5059,30 @@ class X64Isel
     return -1_i64 if reduced.is_a?(String)
     address = reduced.as(ConstAddress)
     address.base.nil? ? address.offset : -1_i64
+  end
+
+  # One move of 16 bytes between memory and a register, at `offset` from the address in `address`.
+  def wide_access(store : Bool, value : Int32, address : Int32, offset : Int64) : Nil
+    m = xop(store ? XOp::Store : XOp::Load)
+    m.size = 128
+    m.fp = true
+    m.imm = offset
+    store ? (m.uses << vop(value)) : (m.defs << vop(value))
+    m.uses << vop(address)
+    emit(m)
+  end
+
+  # Copies n bytes, at least 16, between ranges that are apart, 16 at a time: the last move ends where the range does, over
+  # bytes the one before it may have moved already.
+  def copy_wide(src : Int32, dst : Int32, n : Int64) : Nil
+    off = 0_i64
+    while off < n
+      off = n - 16_i64 if off + 16_i64 > n # wide-copy-tail
+      chunk = @mf.new_wide_vreg
+      wide_access(false, chunk, src, off)
+      wide_access(true, chunk, dst, off)
+      off = off + 16_i64
+    end
   end
 
   # Moves n bytes from the address in src to the address in dst. Every chunk is loaded before any is stored, so the
@@ -4146,6 +5123,22 @@ class X64Isel
   # through a register (a constant is written as the pattern it makes), so 48 bytes of zero are six stores.
   def set_bytes(dst : Int32, value : Int32, n : Int64, constant : Int64? = nil) : Nil
     return if n <= 0_i64
+    if n >= 32_i64 && !constant.nil? && (constant.as(Int64) & 255_i64) == 0_i64
+      low = const_gpr(0_i64)
+      zeros = @mf.new_wide_vreg
+      m = xop(XOp::MovToF) # a move into the low half clears the high one
+      m.size = 64
+      m.defs << vop(zeros)
+      m.uses << vop(low)
+      emit(m)
+      off = 0_i64
+      while off < n
+        off = n - 16_i64 if off + 16_i64 > n # wide-fill-tail
+        wide_access(true, zeros, dst, off)
+        off = off + 16_i64
+      end
+      return
+    end
     pattern = -1
     if n >= 2_i64
       if constant.nil?
@@ -4188,8 +5181,10 @@ class X64Isel
       value = constant.nil? ? zext(first_leaf(i.args[2]), i.args[2].type) : const_gpr(constant.as(Int64) & 255_i64)
       set_bytes(dst, value, n, constant.nil? ? nil : constant.as(Int64))
     else
-      return false unless n <= 64_i64 && i.args[2].type.pointer? && i.args[2].type.address_space == 0
-      move_bytes(first_leaf(i.args[2]), dst, n)
+      wide = name == "memcpy" && n > 64_i64 && n <= inline_copy_limit
+      return false unless (n <= 64_i64 || wide) && i.args[2].type.pointer? && i.args[2].type.address_space == 0
+      src = first_leaf(i.args[2])
+      wide ? copy_wide(src, dst, n) : move_bytes(src, dst, n)
     end
     bind_result(i, [dst]) if i.type.pointer?
     true
@@ -4208,6 +5203,7 @@ class X64Isel
     end
     @mf.frame.has_calls = true
     m = xop(XOp::Call)
+    reads_arguments(m, 3, false)
     m.sym = index
     m.call = true
     m.clobbers = @desc.caller_saved
@@ -4217,19 +5213,34 @@ class X64Isel
   # The memory routines can contain intrinsics themselves. Keep their bodies on the native helpers to avoid cycles.
   def memory_target(name : String, fallback : String) : String
     return fallback if @fn.name == "memcpy" || @fn.name == "memmove" || @fn.name == "memset"
+    undecided = undecided_routine(name)
+    return undecided if @syms.has_key?(undecided) # the-module-may-define-it-yet
     if target = @module_ref.function?(name)
       return name unless target.declaration?
     end
     fallback
   end
 
-  # memcpy and memmove: inline for a constant length up to 64 bytes, otherwise call the selected routine.
+  # The most bytes a copy of constant length moves in line: thirty-two moves of 16 bytes, against the thirty instructions a
+  # call of the routine takes beside its own.
+  def inline_copy_limit : Int64
+    256_i64
+  end
+
+  # memcpy and memmove: inline for a constant length up to 64 bytes, and up to inline_copy_limit where the ranges are apart,
+  # otherwise call the selected routine. A short copy is often of what was just stored a word at a time, and a load of 16
+  # bytes has to wait until two such stores are in the cache: only the longer ones move 16 bytes at once, and the routine
+  # itself.
   def lower_transfer(i : Inst, overlap : Bool) : Nil
     what = overlap ? "memmove" : "memcpy"
     return unless plain_access?(i.args[0], what) && plain_access?(i.args[1], what) # segment-guard-transfer
     dst = first_leaf(i.args[0])
     src = first_leaf(i.args[1])
     n = const_len(i.args[2])
+    if !overlap && n >= 16_i64 && n <= inline_copy_limit && (n > 64_i64 || @fn.name == "memcpy") # wide-copy-apart
+      copy_wide(src, dst, n)
+      return
+    end
     if n >= 0_i64 && n <= 64_i64
       move_bytes(src, dst, n)
       return
@@ -4268,10 +5279,7 @@ class X64Isel
     elsif id == IntrinsicId::Sqrt && i.type.float?
       bind_result(i, [convert(XOp::FSqrt, first_leaf(i.args[0]), i.type.bits, true)])
     elsif id == IntrinsicId::Fabs && i.type.float?
-      bits = i.type.bits
-      magnitude = bits == 64 ? 9223372036854775807_i64 : 2147483647_i64
-      kept = tied(XOp::And, move_bits_to_gp(first_leaf(i.args[0]), bits), const_gpr(magnitude))
-      bind_result(i, [move_bits_to_fp(kept, bits)])
+      bind_result(i, [packed(0x54_i64 + packed_plain, sign_mask(i.type.bits, false), first_leaf(i.args[0]))])
     elsif id == IntrinsicId::Copysign && i.type.float?
       bits = i.type.bits
       sign = bits == 64 ? (1_i64 << 63) : 2147483648_i64
@@ -4279,6 +5287,9 @@ class X64Isel
       kept = tied(XOp::And, move_bits_to_gp(first_leaf(i.args[0]), bits), const_gpr(magnitude))
       taken = tied(XOp::And, move_bits_to_gp(first_leaf(i.args[1]), bits), const_gpr(sign))
       bind_result(i, [move_bits_to_fp(tied(XOp::Or, kept, taken), bits)])
+    elsif id == IntrinsicId::Bswap && i.type.int? && (i.type.bits == 32 || i.type.bits == 64)
+      turned = tied_imm(XOp::Bswap, first_leaf(i.args[0]), 0_i64, i.type.bits)
+      bind_result(i, [canon_result(i, turned, i.type)]) # swap-extended
     elsif id == IntrinsicId::Trunc
       lower_round(i, 0)
     elsif id == IntrinsicId::Floor
@@ -4428,6 +5439,18 @@ class X64Isel
     bind_result(i, [canon(v, t)])
   end
 
+  # Whether the value of an overflow pair is read whole: through an extraction whose reader needs it, or by anything but an
+  # extraction.
+  def value_leaf_whole?(pair : Inst) : Bool
+    users = @users[pair]?
+    return true if users.nil? || users.size != (@uses[pair]? || 0)
+    users.each do |user|
+      return true unless user.op == Op::ExtractValue
+      return true if user.aux_int == 0_i64 && @whole_reads.has_key?(user) # low-half-checked
+    end
+    false
+  end
+
   # The overflow family: the value and a flag. A width under 64 bits computes in 64 bits and compares the result
   # with its own width. At 64 bits the flags of the operation say it: OF for the signed forms (two-operand imul
   # sets it too), CF for an unsigned add or subtract, and for an unsigned multiply the one-operand mul, which sets
@@ -4454,8 +5477,9 @@ class X64Isel
       immediate = constant if fits
       source = i.args[1] if swapped && fits # overflow-swap: the constant moved to the right only when it is an immediate
     end
-    a = first_leaf(source)
-    b = immediate.nil? ? first_leaf(i.args[1]) : 0
+    turned = immediate.nil? && !form.sub && ends_here?(i.args[0], i.args[1])
+    a = first_leaf(turned ? i.args[1] : source)
+    b = immediate.nil? ? first_leaf(i.args[turned ? 0 : 1]) : 0
     # A 32-bit add, subtract or signed multiply reads only the low halves: no extension is needed first.
     narrow_ok = t.bits == 32 && !(form.mul && !form.signed)
     unless form.signed || narrow_ok
@@ -4473,7 +5497,7 @@ class X64Isel
       # The 32-bit operation sets the flags of the 32-bit result, so the flag is the processor's own: the operands
       # are canonical, and their low halves are all the operation reads.
       raw = immediate.nil? ? tied(kind, a, b, 32) : tied_imm(imm_kind, a, immediate.as(Int64), 32)
-      value = canon(raw, t)
+      value = value_leaf_whole?(i) ? canon(raw, t) : raw
       cc = form.signed ? cc_o : cc_b
       if fused
         @overflow_cc[i] = cc
@@ -4516,8 +5540,15 @@ class X64Isel
       bind_result(i, [lo, flag])
       return
     end
-    value = immediate.nil? ? tied(kind, a, b) : tied_imm(imm_kind, a, immediate.as(Int64))
     cc = form.signed ? cc_o : cc_b
+    if !form.signed && !immediate.nil? && immediate.as(Int64) >= 1_i64 && sum_unread?(i)
+      # The sum wraps when the value is no less than what is missing to 2^64, the difference when it is less than the number.
+      compare_const(a, form.sub ? immediate.as(Int64) : 0_i64 - immediate.as(Int64)) # checked-flag-alone
+      cc = cc_ae unless form.sub
+      value = a
+    else
+      value = immediate.nil? ? tied(kind, a, b) : tied_imm(imm_kind, a, immediate.as(Int64))
+    end
     if fused
       @overflow_cc[i] = cc
       bind_result(i, [value])
@@ -4528,8 +5559,8 @@ class X64Isel
 end
 
 # Selects the MIR of one function. Returns the reason when a construct is not lowered.
-pub def amd64_select_function(mod : Module, fn : Function, syms : Hash(String, Int32), desc : TargetDesc) : MFunction | String
-  isel = X64Isel.new(mod, fn, syms, desc)
+pub def amd64_select_function(mod : Module, fn : Function, syms : Hash(String, Int32), desc : TargetDesc, layout : DataLayout) : MFunction | String
+  isel = X64Isel.new(mod, fn, syms, desc, layout)
   mf = isel.run
   if msg = isel.failure
     return msg

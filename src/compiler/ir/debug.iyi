@@ -1,0 +1,140 @@
+module compiler/ir/debug
+
+import compiler/ir/inst::{DebugLoc, Inst, Op}
+import compiler/ir/values::{Value}
+
+# What a build with --debug tells a debugger beside the lines: the types of the program's variables, held by the Module, and
+# each function's variables with the scopes they are visible in, held by the Function. Nothing here names an object format:
+# obj/dwarf_info.iyi writes DWARF from it. A build without --debug makes none of it.
+
+pub enum DebugKind
+  Pending   # a number given out for a type that is described later
+  Base      # *encoding*, *size*
+  Pointer   # to *target*, -1 for memory of no type
+  Struct    # *members*
+  Union     # *members*, each at 0
+  Enum      # *members* by their values, of the base type *target*
+  Array     # *count* elements of *target*, -1 for as many as there are
+  Function  # gives *target* (-1 for nothing) and takes the types of *members*
+  Undefined # a name whose layout nothing in the program asked for
+end
+
+# DWARF's codes for what the bytes of a base type mean, which CodeView's are translated from.
+pub class DebugEncoding
+  BOOLEAN  =  2
+  FLOAT    =  4
+  SIGNED   =  5
+  UNSIGNED =  7
+  UTF      = 16
+end
+
+pub struct DebugMember
+  getter name : String
+  getter type : Int32  # an index into DebugInfo#types; -1 for an enum's member
+  getter value : Int64 # the offset in bytes, or the enum member's value
+
+  def initialize(@name : String, @type : Int32, @value : Int64)
+  end
+end
+
+pub class DebugType
+  property kind : DebugKind = DebugKind::Pending
+  property name : String = ""
+  property size : Int64 = 0_i64
+  property encoding : Int32 = 0
+  property target : Int32 = -1
+  property count : Int64 = 0_i64
+  property members : Array(DebugMember) = [] of DebugMember
+
+  def initialize
+  end
+end
+
+# A constant or a class variable: *symbol* is its global in the module.
+pub struct DebugGlobal
+  getter name : String
+  getter symbol : String
+  getter type : Int32
+
+  def initialize(@name : String, @symbol : String, @type : Int32)
+  end
+end
+
+pub class DebugInfo
+  getter source : String # the program's own file
+  getter types : Array(DebugType) = [] of DebugType
+  getter globals : Array(DebugGlobal) = [] of DebugGlobal
+  # Whether passes change the code after it is lowered. The code is then the same as in a build that tells nothing, so a
+  # variable is given no slot for a debugger's sake, and is told of with what the passes left of it.
+  getter optimized : Bool
+
+  def initialize(@source : String, @optimized : Bool = false)
+  end
+
+  def add_type : Int32
+    @types << DebugType.new
+    @types.size - 1
+  end
+end
+
+# A variable of a function. *home* is the alloca it lives in for as long as the function runs, or with *indirect* the alloca
+# that holds the address it lives at. Of an optimized program it is where the lowering put it, which the passes may take away.
+pub class DebugVariable
+  getter name : String
+  getter type : Int32
+  getter home : Value? # nil once a pass has taken it away
+  getter indirect : Bool
+  getter argument : Bool
+  getter scope : Int32
+  getter file : Int32
+  getter line : Int32
+
+  def initialize(@name : String, @type : Int32, @home : Value?, @indirect : Bool, @argument : Bool, @scope : Int32, @file : Int32, @line : Int32)
+  end
+end
+
+# A function whose code a pass copied to where it was called: its name, the line it begins at, and the place of the call.
+pub struct DebugInlined
+  getter name : String
+  getter file : Int32 # an index into Module#files
+  getter line : Int32
+  getter place : DebugLoc
+
+  def initialize(@name : String, @file : Int32, @line : Int32, @place : DebugLoc)
+  end
+end
+
+pub class DebugBody
+  getter variables : Array(DebugVariable) = [] of DebugVariable
+  # The scope each scope lies in, by its number: 0 is the function's own and lies in none. A DebugLoc names the scope its code
+  # belongs to.
+  getter scopes : Array(Int32) = [-1]
+  # The scopes that are the bodies of inlined functions, by their number.
+  getter inlined : Hash(Int32, DebugInlined) = Hash(Int32, DebugInlined).new
+  # What the function gives, -1 for nothing, and whether a debugger can take it where the platform's C functions leave theirs.
+  property result : Int32 = -1
+  property plain_result : Bool = true
+  # The place of the code that stores the arguments: the function's own statements begin at the first other one.
+  property entry : DebugLoc? = nil
+
+  def initialize
+  end
+
+  def add_scope(parent : Int32) : Int32
+    @scopes << parent
+    @scopes.size - 1
+  end
+end
+
+# Whether a stop at an instruction finds what came before it in the program done and nothing that comes after: a write, a call or
+# a branch. The passes move no other instruction past one, and any other may be anywhere.
+pub def debug_stop?(inst : Inst) : Bool
+  case inst.op
+  when Op::Store, Op::Call, Op::Invoke, Op::CondBr, Op::Br, Op::Switch, Op::Ret, Op::AtomicRmw, Op::CmpXchg, Op::Fence
+    true
+  when Op::Intrinsic
+    inst.type.void?
+  else
+    false
+  end
+end

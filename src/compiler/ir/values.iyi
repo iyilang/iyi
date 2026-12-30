@@ -10,8 +10,11 @@ import compiler/ir/types::{IrType}
 pub class Value
   property name : String
   getter type : IrType
+  # This value's place in the tables of the pass that runs now (ir/numbering.iyi); 0 when no pass numbered it.
+  property number : Int32
 
   def initialize(@type : IrType, @name : String = "")
+    @number = 0
   end
 end
 
@@ -29,8 +32,10 @@ end
 # every value in the function, blocks and parameters included, as LLVM's LastUnique is. "" is
 # unnamed and is never claimed. The text parser registers the names it reads as written, so the
 # verifier still sees a duplicate that the text itself contains.
+# Only the printer shows these names, so a module nobody prints keeps none (*kept*, Module#value_names): every value and
+# block of it is unnamed.
 pub class SymbolTable
-  def initialize
+  def initialize(@kept : Bool = true)
     @taken = Hash(String, Bool).new
     @last_unique = 0
   end
@@ -45,6 +50,7 @@ pub class SymbolTable
 
   def claim(name : String) : String
     return name if name.empty?
+    return "" unless @kept
     candidate = name
     while taken?(candidate)
       @last_unique += 1
@@ -58,6 +64,11 @@ end
 # The bit pattern of a double, as a signed 64-bit integer.
 pub def double_bits(value : Float64) : Int64
   pointerof(value).as(Int64*).value
+end
+
+# The double of a bit pattern.
+pub def double_of_bits(bits : Int64) : Float64
+  pointerof(bits).as(Float64*).value
 end
 
 # The bit pattern of a float (32-bit), held in the low 32 bits of a non-negative Int64.

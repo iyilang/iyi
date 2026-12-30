@@ -1,0 +1,29 @@
+# A trait's default method whose `where` its associated type does not meet.
+trait Cmp
+  abstract def cmp : Int32
+end
+
+trait Container
+  type Elem
+
+  abstract def first : Elem
+
+  def biggest : Elem where Elem : Cmp
+    first
+  end
+end
+
+struct Raw
+  def initialize
+  end
+end
+
+impl Container for Raw
+  type Elem = Int32
+
+  def first : Int32
+    1
+  end
+end
+
+Raw.new.biggest

@@ -1,0 +1,165 @@
+module compiler/native/wasm/object
+
+# One wasm32 module before it is written: what the code generator (codegen.iyi) makes of an IR module, and what both
+# writers read. relocatable.iyi writes it as the object file wasi-sdk's linker takes, link.iyi puts objects together
+# into a finished module with no other tool.
+#
+# Nothing in it is an index of the finished module. Code and data name functions, types, globals and addresses through
+# relocations, whose fields hold zeroes: five bytes of LEB128 in code, four bytes in data.
+
+pub enum WasmSymbolKind
+  Function
+  Data
+  Global # __stack_pointer alone: no other global is made
+end
+
+# What a relocation's field becomes. The numbers are the object format's own (tool-conventions, Linking.md).
+pub enum WasmRelocKind
+  FunctionIndexLeb = 0 # the index of a function, in a `call`
+  TableIndexSleb   = 1 # the place of a function in the table: a function pointer's value, in an `i32.const`
+  TableIndexI32    = 2 # the same in data
+  MemoryAddrLeb    = 3 # an address and the addend, in the offset of a load or store
+  MemoryAddrSleb   = 4 # an address and the addend, in an `i32.const`
+  MemoryAddrI32    = 5 # the same in data
+  TypeIndexLeb     = 6 # the index of a type, in a `call_indirect`; `symbol` is an index into WasmObject#types
+  GlobalIndexLeb   = 7 # the index of a global, in a `global.get` or `global.set`
+end
+
+pub class WasmReloc
+  getter offset : Int32 # of the field, in WasmFunction#code or WasmSegment#bytes
+  getter kind : WasmRelocKind
+  getter symbol : Int32 # an index into WasmObject#symbols, or into #types for TypeIndexLeb
+  getter addend : Int64
+
+  def initialize(@offset : Int32, @kind : WasmRelocKind, @symbol : Int32, @addend : Int64 = 0_i64)
+  end
+end
+
+# A function type. The value types are the format's bytes: 127 i32, 126 i64, 125 f32, 124 f64, 123 v128.
+pub class WasmSignature
+  getter params : Array(UInt8)
+  getter results : Array(UInt8)
+
+  def initialize(@params : Array(UInt8), @results : Array(UInt8))
+  end
+
+  def key : String
+    @params.map { |p| p.to_s }.join(",") + ">" + @results.map { |r| r.to_s }.join(",")
+  end
+end
+
+pub class WasmSymbol
+  getter name : String
+  getter kind : WasmSymbolKind
+  # Not seen outside this object. A symbol that is not local is one the program and its runtime share by its name.
+  property local : Bool = false
+  # Function: its type, an index into WasmObject#types, defined here or not.
+  property type : Int32 = -1
+  # Function: its place in WasmObject#functions; -1 for one defined elsewhere.
+  property function : Int32 = -1
+  # Data: its segment, its offset there and its size; -1 for one defined elsewhere (the linker's __heap_base, __data_end).
+  property segment : Int32 = -1
+  property offset : Int64 = 0_i64
+  property size : Int64 = 0_i64
+  # An imported function whose host module the program names (`@[Link(wasm_import_module: "iyi")]`): the module and
+  # the name there. Nil for one a linker is to find: a `__wasi_` function, __wasm_call_ctors, the program's C.
+  property import_module : String? = nil
+  property import_name : String? = nil
+  # The name under which the finished module exports the function, whatever reaches it; nil for none.
+  property export_name : String? = nil
+
+  def initialize(@name : String, @kind : WasmSymbolKind)
+  end
+
+  def defined? : Bool
+    @kind == WasmSymbolKind::Function ? @function >= 0 : @segment >= 0
+  end
+end
+
+# Where the code from *offset* (in WasmFunction#code) on comes from. `file` is an index into WasmObject#files.
+pub class WasmLine
+  getter offset : Int32
+  getter file : Int32
+  getter line : Int32
+  getter column : Int32
+
+  def initialize(@offset : Int32, @file : Int32, @line : Int32, @column : Int32)
+  end
+end
+
+# A defined function: its locals after its parameters, one byte of value type each, and its instructions with the closing
+# `end`. The size of the body and the counts of the locals are the writers'.
+pub class WasmFunction
+  getter symbol : Int32
+  getter locals : Array(UInt8)
+  getter code : Array(UInt8)
+  getter relocs : Array(WasmReloc) # by offset, ascending
+  getter lines : Array(WasmLine)   # by offset, ascending; empty without debug information
+
+  def initialize(@symbol : Int32, @locals : Array(UInt8), @code : Array(UInt8), @relocs : Array(WasmReloc), @lines : Array(WasmLine) = [] of WasmLine)
+  end
+end
+
+# The bytes of one global of the program, so that a linker may leave out one nothing names.
+pub class WasmSegment
+  getter name : String # .data.NAME, .rodata.NAME or .bss.NAME
+  getter align : Int32 # bytes, a power of two
+  getter size : Int64
+  getter bytes : Array(UInt8) # empty for .bss: all of it is zero
+  getter relocs : Array(WasmReloc)
+
+  def initialize(@name : String, @align : Int32, @size : Int64, @bytes : Array(UInt8), @relocs : Array(WasmReloc))
+  end
+
+  def zero? : Bool
+    @bytes.empty?
+  end
+end
+
+pub class WasmObject
+  getter types : Array(WasmSignature)
+  getter symbols : Array(WasmSymbol)
+  getter functions : Array(WasmFunction)
+  getter segments : Array(WasmSegment)
+  # What the code uses beyond the first version of wasm: "bulk-memory", "multivalue", "nontrapping-fptoint", "sign-ext",
+  # "mutable-globals", "simd128". For the object's target_features section.
+  getter features : Array(String)
+  # Path and directory of each source file WasmLine names, for DWARF.
+  getter files : Array({String, String})
+  @type_places : Hash(String, Int32)
+  @symbol_places : Hash(String, Int32)
+
+  def initialize
+    @types = [] of WasmSignature
+    @symbols = [] of WasmSymbol
+    @functions = [] of WasmFunction
+    @segments = [] of WasmSegment
+    @features = [] of String
+    @files = [] of {String, String}
+    @type_places = Hash(String, Int32).new
+    @symbol_places = Hash(String, Int32).new
+  end
+
+  # The place of this signature among the types, a new one when it was not there.
+  def type_index(signature : WasmSignature) : Int32
+    key = signature.key
+    if known = @type_places[key]?
+      return known
+    end
+    @types << signature
+    @type_places[key] = @types.size - 1
+    @types.size - 1
+  end
+
+  def symbol?(name : String) : Int32?
+    @symbol_places[name]?
+  end
+
+  # Adds a symbol no other has the name of, and answers its place.
+  def add_symbol(symbol : WasmSymbol) : Int32
+    raise "BUG: two wasm symbols are called #{symbol.name}" if @symbol_places.has_key?(symbol.name)
+    @symbols << symbol
+    @symbol_places[symbol.name] = @symbols.size - 1
+    @symbols.size - 1
+  end
+end

@@ -1,0 +1,9 @@
+enum Level
+  Low
+
+  def twice : Int32
+    @twice
+  end
+end
+
+puts Level::Low.twice

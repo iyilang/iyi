@@ -7,7 +7,8 @@
 # `Named(V)` with the owner's V takes a type through its parents and its superclass's (Hold#take on Kid and KidK); a
 # `Kid` overload declared after `Named(T)` does not come first (d); and an instance that fails part way keeps what it
 # bound (hp: E2's last include, Pair(Int64, UInt8), binds T to Int64 before UInt8 fails, so Pair(Int32, Int32) fails
-# too); `Named(T)?` binds T from a `Ks | Nil` argument (fn). Each answer is a small number; they fold as h * 7 +
+# too); `Named(T)?` binds T from a `Ks | Nil` argument (fn); a union written among the arguments is met by a parent
+# written with that union (un), not by a superclass's `Named(Animal)`, the class its members come from (an). Each answer is a small number; they fold as h * 7 +
 # answer and hosted exits with the status in bench/lib/selfhost_pipeline.sh (4k).
 @[Unsafe("calls C exit to report the tests")]
 lib LibC
@@ -76,6 +77,26 @@ class Sk < Base
 end
 
 class Sp < Base
+end
+
+class Either
+  include Named(Int32 | Int64)
+end
+
+class Animal
+end
+
+class Dog < Animal
+end
+
+class Cat < Animal
+end
+
+class Vet
+  include Named(Animal)
+end
+
+class Surgeon < Vet
 end
 
 def w(t : Int32.class) : Int32
@@ -172,6 +193,22 @@ def hp(x) : Int32
   6
 end
 
+def un(x : Named(Int32 | Int64)) : Int32
+  1
+end
+
+def un(x) : Int32
+  2
+end
+
+def an(x : Named(Dog | Cat)) : Int32
+  1
+end
+
+def an(x) : Int32
+  2
+end
+
 def d(x : Named(T)) : Int32 forall T
   1
 end
@@ -209,4 +246,6 @@ h = h &* 7 &+ hp(E2.new)
 nk = 1 == 1 ? Ks.new : nil
 h = h &* 7 &+ fn(nk)
 h = h &* 7 &+ Hold(Int32).new.take(KidK.new)
+h = h &* 7 &+ un(Either.new)
+h = h &* 7 &+ an(Surgeon.new)
 LibC.exit(h & 255)

@@ -153,4 +153,43 @@ describe Iyi::Mod::Resolver do
       Iyi::Mod::Resolver.resolve(root) { |path, ver| root }
     end
   end
+
+  it "keeps every requirement edge, including an outbid manifest's" do
+    graph = {
+      {"dep/a", "1.0.0"} => "module dep/a",
+      {"dep/a", "1.2.0"} => "module dep/a",
+      {"dep/a", "1.5.0"} => "module dep/a",
+      {"dep/b", "1.0.0"} => "module dep/b\nrequire dep/a v1.0.0\nrequire dep/c v1.0.0",
+      {"dep/c", "1.0.0"} => "module dep/c\nrequire dep/a v1.5.0",
+      {"dep/c", "1.2.0"} => "module dep/c\nrequire dep/a v1.2.0",
+      {"dep/d", "1.0.0"} => "module dep/d\nrequire dep/c v1.2.0",
+    }
+
+    root = manifest <<-MOD
+      module app/main
+      require dep/b v1.0.0
+      require dep/d v1.0.0
+      MOD
+
+    resolution = Iyi::Mod::Resolver.resolve_with_edges(root) do |path, ver|
+      text = graph[{path, ver.to_s}]? || raise Iyi::Mod::ModError.new("unexpected fetch #{path} v#{ver}")
+      Iyi::Mod::ModFile.parse(text, "#{path}/iyi.mod")
+    end
+
+    resolution.selections.map(&.to_s).should eq [
+      "dep/a v1.5.0",
+      "dep/b v1.0.0",
+      "dep/c v1.2.0",
+      "dep/d v1.0.0",
+    ]
+    resolution.edges.map(&.to_s).should eq [
+      "app/main -> dep/b v1.0.0",
+      "app/main -> dep/d v1.0.0",
+      "dep/b v1.0.0 -> dep/a v1.0.0",
+      "dep/b v1.0.0 -> dep/c v1.0.0",
+      "dep/c v1.0.0 -> dep/a v1.5.0",
+      "dep/c v1.2.0 -> dep/a v1.2.0",
+      "dep/d v1.0.0 -> dep/c v1.2.0",
+    ]
+  end
 end

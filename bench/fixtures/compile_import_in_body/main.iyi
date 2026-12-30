@@ -1,0 +1,50 @@
+# The names an import in a type's body brings are that type's: its defs, the types inside it and what is written `Shed::`
+# read them, a type under it reads the types among them, and the file's own names stay as they are outside.
+class Tool
+  def name : String
+    "the file's tool"
+  end
+end
+
+def hammer : Int32
+  1
+end
+
+class Shed
+  import parts/tools::{hammer}
+
+  class Box
+    def use : Int32
+      hammer
+    end
+  end
+
+  def self.use : Int32
+    hammer
+  end
+end
+
+class Shed
+  def again : Int32
+    hammer + 1
+  end
+end
+
+module Rack
+  import parts/tools::{Tool}
+
+  def self.name : String
+    Tool.new.name
+  end
+
+  class Hook
+    HELD = Tool.new
+
+    def name : String
+      HELD.name
+    end
+  end
+end
+
+puts Shed.use, Shed::Box.new.use, Shed.new.again, hammer
+puts Rack.name, Rack::Hook.new.name, Rack::Tool.new.name, Tool.new.name

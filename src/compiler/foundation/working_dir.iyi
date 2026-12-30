@@ -1,7 +1,10 @@
+@[Unsafe("a file parsed on a thread of its own could reach the host names, and ends its parse before it does")]
 module compiler/foundation/working_dir
 
 import std/file
 import std/dir::{Dir}
+import compiler/foundation/location::{Location}
+import std/env::{ENV}
 
 # The working directory as the hosted compiler reads it, Crystal's Dir.current (crystal/system/unix/dir.cr): PWD when
 # it is absolute and is the same file as `.`, spelled as PWD spells it (a directory reached through a symbolic link
@@ -15,6 +18,18 @@ pub def hosted_working_dir : String?
     end
   {% end %}
   Program.cwd
+end
+
+# std's File.expand_path joins a relative name to PWD as it stands, and a caller that changed directory without telling
+# its environment (a service manager, a program that starts this one) leaves the old one in it: every relative name then
+# meant a file of another directory. PWD is made to say where this process is, as hosted reads it, before any path is.
+pub def settle_working_dir : Nil
+  {% unless flag?(:win32) %}
+    named = Program.env("PWD")
+    return if named.nil?
+    here = hosted_working_dir
+    ENV["PWD"] = here if here && here != named
+  {% end %}
 end
 
 # hosted_working_dir, refused as Dir.current refuses a directory it cannot read.
@@ -47,8 +62,11 @@ end
 # is, and a `#<loc:"file",...>` pragma's, which hosted keeps as written, is never looked up (Location#pragma_file).
 pub class HostNames
   # The host name of each file by its name in the front end, and by its absolute path with `.` and `..` taken out.
+  @[UnsafeReach("the loader writes the names, alone; a file parsed beside others ends its parse before it would ask for one (Parser#leave_apart)")]
   @@names = Hash(String, String).new
+  @[UnsafeReach("the loader writes the names, alone; a file parsed beside others ends its parse before it would ask for one (Parser#leave_apart)")]
   @@files = Hash(String, String).new
+  @[UnsafeReach("the loader writes the names, alone; a file parsed beside others ends its parse before it would ask for one (Parser#leave_apart)")]
   @@base = ""
 
   # Forgets every name: a compile records the files it loads from the start. *base*: the working directory the front end's
@@ -90,6 +108,13 @@ pub class HostNames
   # *internal* as a program sees it: the name hosted gave the file, or *internal* itself when nothing recorded one.
   def self.of(internal : String) : String
     HostNames.recorded(internal) || internal
+  end
+
+  # *where* as a message of the program's own names it (hosted Location#to_s): file, line and column, the name a pragma
+  # wrote kept as it is, a macro expansion's place being the site that expanded it.
+  def self.place(where : Location) : String
+    return where.to_s if where.pragma_file
+    "#{HostNames.of(where.filename)}:#{where.expanded_line}:#{where.expanded_column}"
   end
 
   # *internal* as a macro reads a node's file (`filename`): the name hosted gave the file, else File.expand_path's.

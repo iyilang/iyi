@@ -1,0 +1,63 @@
+# Class methods of a generic module, called by its bare name and through an instance, on to what it extends besides.
+module Low
+  def who : String
+    "low"
+  end
+
+  def put(x : V) : String forall V
+    "low #{x}"
+  end
+end
+
+module Lifted(T)
+  extend Low
+
+  @@n : Int32 = 3
+
+  def self.who : String
+    "lifted " + super
+  end
+
+  def self.put(x : V) : String forall V
+    "lifted " + super
+  end
+
+  def self.both(n : Int32 = 2) : String
+    who + put(n)
+  end
+
+  def self.each(&) : Nil
+    yield both
+    yield who
+  end
+
+  def self.later : -> String
+    -> { both(9) }
+  end
+
+  def told : String
+    "#{T} " + Lifted.who
+  end
+end
+
+class A
+  include Lifted(Int8)
+end
+
+module Out
+  module Gen(T)
+    def self.f : String
+      g { |x| x + 1 }
+    end
+
+    def self.g(&) : String
+      (yield 4).to_s
+    end
+  end
+end
+
+puts Lifted.who, Lifted.both, Lifted(Int32).who, Lifted(Int32).both(5), Lifted.put("s"), Lifted.later.call, A.new.told
+Lifted.each { |s| puts s }
+puts Out::Gen.f, Out::Gen(Int32).f
+kind = Lifted
+puts kind.who, kind.to_s, typeof(kind)

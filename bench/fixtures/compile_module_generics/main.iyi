@@ -1,0 +1,98 @@
+# A value held as a module or a trait meets a generic restriction through what includes it: some of a trait's own classes are the
+# instance written. An instance of a generic module held as such is no instance of a class that includes it.
+module Holds(T)
+end
+
+trait Shown
+end
+
+class One
+  include Holds(Int32)
+end
+
+class Two < One
+end
+
+class Other
+end
+
+impl Shown for Two
+end
+
+impl Shown for Other
+end
+
+class Cell(T)
+  include Holds(T)
+
+  def initialize(@v : T)
+  end
+end
+
+def free(x : Holds(T)) forall T
+  "holds #{T}"
+end
+
+def free(x)
+  "none"
+end
+
+def written(x : Holds(Int32 | String))
+  "holds"
+end
+
+def written(x)
+  "none"
+end
+
+def cell(x : Cell(Int32))
+  "cell"
+end
+
+def cell(x)
+  "none"
+end
+
+puts free(Two.new.as(Shown | Int32)), free(Other.new.as(Shown | Int32)), free(3.as(Shown | Int32))
+puts written(Two.new.as(Shown | Int32)), written(Other.new.as(Shown | Int32))
+puts cell(Cell.new(1)), cell(Cell.new(1).as(Holds(Int32)?)), cell(Cell.new(1).as(Cell(Int32)?))
+
+# A generic written with `_` names no type a class could be stricter than: the first one written is tried first.
+def any_first(x : Holds(_))
+  "any"
+end
+
+def any_first(x : One)
+  "one"
+end
+
+def one_first(x : One)
+  "one"
+end
+
+def one_first(x : Holds(_))
+  "any"
+end
+
+puts any_first(One.new), one_first(One.new)
+
+# The includers are one union, in its order: the free variable is bound by the first of them, not by the first one made.
+module Marked
+end
+
+class Tag(T)
+  include Marked
+
+  def initialize(@v : T)
+  end
+end
+
+def tag(x : Tag)
+  "bare #{typeof(x)}"
+end
+
+def tag(x : Tag(T)) forall T
+  "of #{T}"
+end
+
+puts tag(Tag.new('c').as(Marked)), tag(Tag.new(true).as(Marked)), tag(Tag.new(5).as(Marked))

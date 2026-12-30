@@ -1,0 +1,241 @@
+; iyi-ir 1
+module "roots"
+target triple = "wasm32-wasi"
+target datalayout = "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"
+; What a collection finds of the values a function holds. `scan` is the collector's look at the stack: it is given a value with its
+; bits turned, and answers whether the value lies anywhere from the stack pointer up. Each line printed is one place a value is
+; held in, 1 when it was found; the last three hold a value nobody needs any more, or not yet, and are 0.
+%Pair = type { ptr, i32 }
+@__heap_base = external global i8
+@step = internal global i32 0, align 4
+declare external void @__iyi_print_i64(i64)
+
+define internal i64 @scan(i64 %turned) noinline {
+entry:
+  %from = intrinsic llvm.stacksave.p0()
+  %low = ptrtoint ptr %from to i64
+  %high = ptrtoint ptr @__heap_base to i64
+  br label %next
+next:
+  %at = phi i64 [ %low, label %entry ], [ %on, label %other ]
+  %more = icmp ult i64 %at, %high
+  br i1 %more, label %look, label %none
+look:
+  %p = inttoptr i64 %at to ptr
+  %word = load i32, ptr %p, align 4
+  %same = xor i32 %word, 1431655765
+  %wide = zext i32 %same to i64
+  %found = icmp eq i64 %wide, %turned
+  br i1 %found, label %yes, label %other
+other:
+  %on = add i64 %at, 4
+  br label %next
+yes:
+  ret i64 1
+none:
+  ret i64 0
+}
+
+; Another number at every call, that nothing else holds.
+define internal i32 @fresh() noinline {
+entry:
+  %n = load i32, ptr @step, align 4
+  %m = add i32 %n, 1
+  store i32 %m, ptr @step, align 4
+  %k = mul i32 %m, 7919
+  %r = add i32 %k, 20971520
+  ret i32 %r
+}
+
+define internal i64 @turn(i32 %v) noinline {
+entry:
+  %x = xor i32 %v, 1431655765
+  %w = zext i32 %x to i64
+  ret i64 %w
+}
+
+define internal void @use(i64 %v) noinline {
+entry:
+  ret void
+}
+
+define internal void @pointer() noinline {
+entry:
+  %n = call i32 () @fresh()
+  %p = inttoptr i32 %n to ptr
+  %t = call i64 (i32) @turn(i32 %n)
+  %f = call i64 (i64) @scan(i64 %t)
+  %w = ptrtoint ptr %p to i64
+  call void (i64) @use(i64 %w)
+  call void (i64) @__iyi_print_i64(i64 %f)
+  ret void
+}
+
+define internal void @number() noinline {
+entry:
+  %n = call i32 () @fresh()
+  %t = call i64 (i32) @turn(i32 %n)
+  %w = zext i32 %n to i64
+  %f = call i64 (i64) @scan(i64 %t)
+  call void (i64) @use(i64 %w)
+  call void (i64) @__iyi_print_i64(i64 %f)
+  ret void
+}
+
+define internal i64 @parameter(ptr %p, i64 %t) noinline {
+entry:
+  %f = call i64 (i64) @scan(i64 %t)
+  %w = ptrtoint ptr %p to i64
+  call void (i64) @use(i64 %w)
+  ret i64 %f
+}
+
+define internal void @field() noinline {
+entry:
+  %n = call i32 () @fresh()
+  %p = inttoptr i32 %n to ptr
+  %one = insertvalue %Pair zeroinitializer, ptr %p, 0
+  %two = insertvalue %Pair %one, i32 5, 1
+  %t = call i64 (i32) @turn(i32 %n)
+  %f = call i64 (i64) @scan(i64 %t)
+  %q = extractvalue %Pair %two, 0
+  %w = ptrtoint ptr %q to i64
+  call void (i64) @use(i64 %w)
+  call void (i64) @__iyi_print_i64(i64 %f)
+  ret void
+}
+
+; Needed again on the next way round the loop.
+define internal void @around() noinline {
+entry:
+  %n = call i32 () @fresh()
+  %p = inttoptr i32 %n to ptr
+  %t = call i64 (i32) @turn(i32 %n)
+  br label %loop
+loop:
+  %held = phi ptr [ %p, label %entry ], [ %held, label %loop ]
+  %k = phi i32 [ 0, label %entry ], [ %k2, label %loop ]
+  %all = phi i64 [ 1, label %entry ], [ %both, label %loop ]
+  %w = ptrtoint ptr %held to i64
+  call void (i64) @use(i64 %w)
+  %f = call i64 (i64) @scan(i64 %t)
+  %last = icmp eq i32 %k, 2
+  %counted = select i1 %last, i64 1, i64 %f
+  %both = and i64 %all, %counted
+  %k2 = add i32 %k, 1
+  %more = icmp slt i32 %k2, 3
+  br i1 %more, label %loop, label %done
+done:
+  call void (i64) @__iyi_print_i64(i64 %both)
+  ret void
+}
+
+define internal i32 @below(i32 %v) noinline {
+entry:
+  %r = sub i32 %v, 64
+  ret i32 %r
+}
+
+; The object is what the address made here lies in; what it is made of lies outside. That comes out of a call: made here, it could
+; itself be made behind the collection, of the very number that is looked for.
+define internal void @made_before() noinline {
+entry:
+  %n = call i32 () @fresh()
+  %outside = call i32 (i32) @below(i32 %n)
+  %b = inttoptr i32 %outside to ptr
+  %t = call i64 (i32) @turn(i32 %n)
+  %p = getelementptr i8, ptr %b, i64 64
+  %f = call i64 (i64) @scan(i64 %t)
+  %w = ptrtoint ptr %p to i64
+  call void (i64) @use(i64 %w)
+  call void (i64) @__iyi_print_i64(i64 %f)
+  ret void
+}
+
+; Both ways to a use: the collection is on one of them.
+define internal void @one_way(i1 %c) noinline {
+entry:
+  %n = call i32 () @fresh()
+  %p = inttoptr i32 %n to ptr
+  %t = call i64 (i32) @turn(i32 %n)
+  br i1 %c, label %there, label %past
+there:
+  %f = call i64 (i64) @scan(i64 %t)
+  br label %past
+past:
+  %seen = phi i64 [ 1, label %entry ], [ %f, label %there ]
+  %w = ptrtoint ptr %p to i64
+  call void (i64) @use(i64 %w)
+  call void (i64) @__iyi_print_i64(i64 %seen)
+  ret void
+}
+
+; Needed behind the first look, and not behind the second.
+define internal void @no_more() noinline {
+entry:
+  %n = call i32 () @fresh()
+  %p = inttoptr i32 %n to ptr
+  %t = call i64 (i32) @turn(i32 %n)
+  %f = call i64 (i64) @scan(i64 %t)
+  %w = ptrtoint ptr %p to i64
+  call void (i64) @use(i64 %w)
+  %g = call i64 (i64) @scan(i64 %t)
+  call void (i64) @__iyi_print_i64(i64 %f)
+  call void (i64) @__iyi_print_i64(i64 %g)
+  ret void
+}
+
+; Leaves a value where the next frame will be.
+define internal i64 @leave() noinline {
+entry:
+  %room = alloca [8 x i32], align 8
+  %n = call i32 () @fresh()
+  %t = call i64 (i32) @turn(i32 %n)
+  br label %fill
+fill:
+  %k = phi i32 [ 0, label %entry ], [ %k2, label %fill ]
+  %at = getelementptr [8 x i32], ptr %room, i32 0, i32 %k
+  store i32 %n, ptr %at, align 4
+  %k2 = add i32 %k, 1
+  %more = icmp slt i32 %k2, 8
+  br i1 %more, label %fill, label %done
+done:
+  ret i64 %t
+}
+
+; Its frame has a place for %p, that nothing was written to when the first look comes.
+define internal i64 @not_yet(i64 %t) noinline {
+entry:
+  %f = call i64 (i64) @scan(i64 %t)
+  %n = call i32 () @fresh()
+  %p = inttoptr i32 %n to ptr
+  %u = call i64 (i32) @turn(i32 %n)
+  %g = call i64 (i64) @scan(i64 %u)
+  %w = ptrtoint ptr %p to i64
+  call void (i64) @use(i64 %w)
+  ret i64 %f
+}
+
+define external i32 @main() {
+entry:
+  call void () @pointer()
+  call void () @number()
+  %n = call i32 () @fresh()
+  %t = call i64 (i32) @turn(i32 %n)
+  %p = inttoptr i32 %n to ptr
+  %f = call i64 (ptr, i64) @parameter(ptr %p, i64 %t)
+  call void (i64) @__iyi_print_i64(i64 %f)
+  call void () @field()
+  call void () @around()
+  call void () @made_before()
+  call void (i1) @one_way(i1 true)
+  call void (i1) @one_way(i1 false)
+  call void () @no_more()
+  %left = call i64 () @leave()
+  %none = call i64 (i64) @scan(i64 %left)
+  call void (i64) @__iyi_print_i64(i64 %none)
+  %again = call i64 () @leave()
+  %early = call i64 (i64) @not_yet(i64 %again)
+  call void (i64) @__iyi_print_i64(i64 %early)
+  ret i32 0
+}

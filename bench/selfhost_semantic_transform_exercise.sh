@@ -356,7 +356,7 @@ prove_mutation "a range literal's exclusive flag is inverted" "$LITERAL" 'BoolLi
 LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
 prove_mutation "a range literal names the wrong global type" "$LITERAL" 'Path.global(["Range"] of String)' 'Path.global(["Ranges"] of String)' -- check_literals_agree || status=1
 LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
-prove_mutation "a range nested in a range is not lowered" "$LITERAL" 'call.transform(self)' 'call' -- check_literals_agree || status=1
+prove_mutation "a range nested in a range is not lowered" "$LITERAL" 'placed(call, node).transform(self)' 'placed(call, node)' -- check_literals_agree || status=1
 LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
 prove_mutation "adjacent string literals are not merged" "$LITERAL" 'if piece.is_a?(StringLiteral) && next_piece.is_a?(StringLiteral)' 'if false' -- check_literals_agree || status=1
 LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
@@ -376,7 +376,7 @@ prove_mutation "every element is bound to a temporary" "$LITERAL" 'if plain_oper
 LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
 prove_mutation "a named splat block variable takes a plain temporary name" "$LITERAL" 'yield_var = temp_var_for(elem)' 'yield_var = temp_var' -- check_literals_agree || status=1
 LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
-prove_mutation "the walk stops at the array expansion" "$LITERAL" 'expanded.transform(self)' 'expanded' -- check_literals_agree || status=1
+prove_mutation "the walk stops at the array expansion" "$LITERAL" 'placed(expanded, node).transform(self)' 'placed(expanded, node)' -- check_literals_agree || status=1
 LIT_MUTATIONS=$((LIT_MUTATIONS + 1))
 prove_mutation "a hash key is bound to the value's temporary" "$LITERAL" 'if t = key_temps[i]' 'if t = value_temps[i]' -- check_literals_agree || status=1
 LIT_MUTATIONS=$((LIT_MUTATIONS + 1))

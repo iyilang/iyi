@@ -1,0 +1,2 @@
+stop = Channel(Int32, 1).new(1)
+stop.send(1)

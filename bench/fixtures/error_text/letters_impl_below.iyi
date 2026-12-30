@@ -1,0 +1,13 @@
+# `Şe` is not declared below: `Şeş` is another name.
+trait Tat
+  abstract def tat : String
+end
+
+impl Tat for Şe
+  def tat : String
+    "ş"
+  end
+end
+
+class Şeş
+end

@@ -1,0 +1,41 @@
+; iyi-ir 1
+source_filename = "remainder_zero_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+
+; Not a mask: an ordering, a comparison with one, a divisor that is no power of two, one, and a remainder read again.
+define internal i1 @ordered(i64 %x) {
+entry:
+  %r = srem i64 %x, 4
+  %c = icmp slt i64 %r, 0
+  ret i1 %c
+}
+
+define internal i1 @with_one(i64 %x) {
+entry:
+  %r = srem i64 %x, 4
+  %c = icmp eq i64 %r, 1
+  ret i1 %c
+}
+
+define internal i1 @by_six(i64 %x) {
+entry:
+  %r = srem i64 %x, 6
+  %c = icmp eq i64 %r, 0
+  ret i1 %c
+}
+
+define internal i1 @by_one(i64 %x) {
+entry:
+  %r = srem i64 %x, 1
+  %c = icmp eq i64 %r, 0
+  ret i1 %c
+}
+
+define internal i64 @read_again(i64 %x) {
+entry:
+  %r = srem i64 %x, 4
+  %c = icmp eq i64 %r, 0
+  %s = select i1 %c, i64 1, i64 %r
+  ret i64 %s
+}

@@ -184,5 +184,14 @@ export default async function ({ load, log }) {
     throw new Error(`parked-main mutation was not caught: status=${noMain.status} ${noMain.stderr}`);
   }
   log("removing the parked main fiber's roots was caught");
+  const says = "stack overflow: the stack ran out";
+  const deep = await program(await load("deep.wasm"));
+  if (deep.status !== 1 || !deep.stderr.includes(says) || deep.stdout !== "200 -201 360000\n") {
+    throw new Error(`a task past the end of its stack: status=${deep.status} ${deep.stdout} ${deep.stderr}`);
+  }
+  let past = "";
+  try { past = (await program(await load("bad-end.wasm"))).stderr; } catch (error) { past = String(error); }
+  if (past.includes(says)) throw new Error("a library that does not say where a task's stack ends was not caught");
+  log("a task's stack ends in a sentence; not saying where it ends was caught");
   return { ok: true };
 }

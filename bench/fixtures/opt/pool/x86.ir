@@ -1,0 +1,29 @@
+; iyi-ir 1
+source_filename = "pool-x86"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define external double @line(double %x) {
+entry:
+  %a = fmul double 0x3fb999999999999a, %x
+  %b = fadd double %a, 0x3fb999999999999a
+  %c = fsub double 0x4008000000000000, %b
+  ret double %c
+}
+
+define external float @narrow(float %x) {
+entry:
+  %a = fmul float %x, 0x3dcccccd
+  %b = fdiv float 0x3fc00000, %a
+  ret float %b
+}
+
+; Zero is made in a register, a NaN stays the operand it was, and what is stored, passed or chosen is no operand of a float operation.
+define external double @others(double %x, ptr %p) {
+entry:
+  %a = fadd double %x, 0.0
+  %b = fadd double 0x7ff8000000000001, %a
+  store double 0x3fb999999999999a, ptr %p, align 8
+  %c = fcmp olt double %b, 0x4024000000000000
+  %d = select i1 %c, double %b, double 0x3fb999999999999a
+  ret double %d
+}

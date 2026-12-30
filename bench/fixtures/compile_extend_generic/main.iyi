@@ -1,0 +1,47 @@
+# `extend` of a generic module binds the module's parameters for the class's own methods, and at the top level the module's
+# methods are the program's functions.
+module Maker(T)
+  def make(value : T) : Array(T)
+    [value]
+  end
+
+  def width : Int32
+    sizeof(T).to_i
+  end
+
+  def kind : T.class
+    T
+  end
+end
+
+class Numbers
+  extend Maker(Int32)
+end
+
+class Words < Numbers
+end
+
+struct Box(U)
+  extend Maker(U)
+end
+
+module Greeting
+  def greet(name : String) : String
+    "hello #{name}#{mark}"
+  end
+
+  def mark : String
+    "!"
+  end
+end
+
+extend Greeting
+
+def twice : String
+  greet("a") + greet("b")
+end
+
+puts Numbers.make(3), Numbers.width, Numbers.kind
+puts Words.make(4), Words.width
+puts Box(UInt8).make(5_u8), Box(UInt8).width, Box(String).kind
+puts greet("c"), twice

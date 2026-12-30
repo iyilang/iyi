@@ -1,0 +1,205 @@
+module compiler/native/wasm/symbols
+
+# Several WasmObjects seen as one, for the two writers of them (link.iyi and relocatable.iyi): their symbols, functions
+# and segments numbered through in the objects' order, one symbol for each name they share, and one table of types.
+
+import compiler/native/wasm/leb::{uleb_i}
+import compiler/native/wasm/module::{wasm_name}
+import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSignature, WasmFunction, WasmSegment}
+
+pub class WasmTogether
+  getter objects : Array(WasmObject)
+  getter symbols : Array(WasmSymbol) = [] of WasmSymbol
+  getter functions : Array(WasmFunction) = [] of WasmFunction
+  getter segments : Array(WasmSegment) = [] of WasmSegment
+  # The object each of them is in.
+  getter symbol_object : Array(Int32) = [] of Int32
+  getter function_object : Array(Int32) = [] of Int32
+  getter segment_object : Array(Int32) = [] of Int32
+  # For each symbol, the one that stands for its name: the definition, or the first that asks for it.
+  getter stands_for : Array(Int32) = [] of Int32
+  # What keeps the objects from being one: a name two of them define.
+  getter clashes : Array(String) = [] of String
+  getter types : Array(WasmSignature) = [] of WasmSignature
+  @symbol_base : Array(Int32) = [] of Int32
+  @function_base : Array(Int32) = [] of Int32
+  @segment_base : Array(Int32) = [] of Int32
+  @type_places : Hash(String, Int32) = Hash(String, Int32).new
+  @object_types : Array(Array(Int32)) = [] of Array(Int32)
+
+  def initialize(@objects : Array(WasmObject))
+    @objects.each_with_index do |obj, o|
+      @symbol_base << @symbols.size
+      @function_base << @functions.size
+      @segment_base << @segments.size
+      obj.symbols.each do |s|
+        @symbols << s
+        @symbol_object << o
+      end
+      obj.functions.each do |f|
+        @functions << f
+        @function_object << o
+      end
+      obj.segments.each do |s|
+        @segments << s
+        @segment_object << o
+      end
+      @object_types << Array(Int32).new(obj.types.size, -1)
+    end
+    resolve
+  end
+
+  # A symbol that is not local stands for its name in every object.
+  def resolve : Nil
+    known = Hash(String, Int32).new
+    @symbols.each_with_index do |s, k|
+      next if s.local
+      had = known[s.name]?
+      if had.nil?
+        known[s.name] = k
+        next
+      end
+      first = @symbols[had]
+      if first.kind != s.kind
+        @clashes << "#{s.name} is a function in one object and data in another"
+      elsif s.defined? && first.defined?
+        @clashes << "two objects define #{s.name}"
+      elsif s.defined? || (!first.defined? && first.import_module.nil? && !s.import_module.nil?)
+        known[s.name] = k
+      end
+    end
+    @symbols.each_with_index do |s, k|
+      @stands_for << (s.local ? k : known[s.name])
+    end
+    nil
+  end
+
+  # The number of the symbol an object calls *symbol*.
+  def symbol(object : Int32, symbol : Int32) : Int32
+    @symbol_base[object] + symbol
+  end
+
+  # The symbol, and the number of the function or segment, that define what symbol *k* names; -1 where none does.
+  def definition(k : Int32) : WasmSymbol
+    @symbols[@stands_for[k]]
+  end
+
+  def function(k : Int32) : Int32
+    at = @stands_for[k]
+    s = @symbols[at]
+    s.function < 0 ? -1 : @function_base[@symbol_object[at]] + s.function
+  end
+
+  def segment(k : Int32) : Int32
+    at = @stands_for[k]
+    s = @symbols[at]
+    s.segment < 0 ? -1 : @segment_base[@symbol_object[at]] + s.segment
+  end
+
+  # The number of the symbol that defines a function.
+  def symbol_number(function : Int32) : Int32
+    symbol(@function_object[function], @functions[function].symbol)
+  end
+
+  # The symbol of a function's own object that defines it.
+  def symbol_of(function : Int32) : WasmSymbol
+    @objects[@function_object[function]].symbols[@functions[function].symbol]
+  end
+
+  # The type of the function symbol *k*, as its own object says it.
+  def signature(k : Int32) : WasmSignature
+    @objects[@symbol_object[k]].types[@symbols[k].type]
+  end
+
+  # The place in the table of types of a type of one object. A type is in the table once something asked for it.
+  def object_type(object : Int32, type : Int32) : Int32
+    places = @object_types[object]
+    places[type] = type_place(@objects[object].types[type]) if places[type] < 0
+    places[type]
+  end
+
+  def type_place(signature : WasmSignature) : Int32
+    key = signature.key
+    known = @type_places[key]?
+    return known unless known.nil?
+    @types << signature
+    @type_places[key] = @types.size - 1
+    @types.size - 1
+  end
+
+  def type_section : Array(UInt8)
+    dst = [] of UInt8
+    uleb_i(dst, @types.size)
+    @types.each do |t|
+      dst << 96_u8
+      uleb_i(dst, t.params.size)
+      dst.concat(t.params)
+      uleb_i(dst, t.results.size)
+      dst.concat(t.results)
+    end
+    dst
+  end
+
+  # What the code uses beyond the first version of wasm, as the section wasm-ld and wasm-opt read; empty for nothing.
+  def feature_section : Array(UInt8)
+    names = [] of String
+    @objects.each do |obj|
+      obj.features.each { |name| names << name unless names.includes?(name) }
+    end
+    dst = [] of UInt8
+    return dst if names.empty?
+    wasm_name(dst, "target_features")
+    uleb_i(dst, names.size)
+    names.sorted.each do |name|
+      dst << 43_u8 # `+`: used
+      wasm_name(dst, name)
+    end
+    dst
+  end
+end
+
+# The locals' declarations: one count for each run of one type.
+pub def put_wasm_locals(dst : Array(UInt8), locals : Array(UInt8)) : Nil
+  runs = 0
+  locals.each_with_index { |t, k| runs = runs + 1 if k == 0 || locals[k - 1] != t }
+  uleb_i(dst, runs)
+  k = 0
+  while k < locals.size
+    from = k
+    while k < locals.size && locals[k] == locals[from]
+      k = k + 1
+    end
+    uleb_i(dst, k - from)
+    dst << locals[from]
+  end
+  nil
+end
+
+# The order segments stand in: read-only data, written data, and last what is zero, of which a module holds no byte.
+pub def wasm_segment_group(s : WasmSegment) : Int32
+  return 2 if s.zero?
+  s.name.starts_with?(".rodata") ? 0 : 1
+end
+
+pub def align_address(value : Int64, align : Int64) : Int64
+  (value + align - 1_i64) // align * align
+end
+
+pub def put_address(bytes : Array(UInt8), at : Int32, value : Int64) : Nil
+  k = 0
+  while k < 4
+    bytes[at + k] = ((value >> (k * 8)) & 255_i64).to_u8
+    k = k + 1
+  end
+  nil
+end
+
+# Appends the elements of *from* from *start* up to *stop*.
+pub def append_range(dst : Array(UInt8), from : Array(UInt8), start : Int32, stop : Int32) : Nil
+  i = start
+  while i < stop
+    dst << from[i]
+    i = i + 1
+  end
+  nil
+end

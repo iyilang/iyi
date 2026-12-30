@@ -1,0 +1,6 @@
+# A C library in a module that does not say why it is unsafe, told at the lib.
+lib LibRandom
+  fun seed = srand(value : UInt32)
+end
+
+LibRandom.seed(1_u32)

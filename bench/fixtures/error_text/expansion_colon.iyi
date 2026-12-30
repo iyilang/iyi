@@ -1,0 +1,6 @@
+# A `:` no rule takes in a macro's text is told with the macro, also where an argument of the call follows it.
+macro labelled(value)
+  9:{{value}}
+end
+
+labelled(1)

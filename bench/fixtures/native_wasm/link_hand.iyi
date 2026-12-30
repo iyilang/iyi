@@ -1,0 +1,317 @@
+# Two WasmObjects made by hand, a program and its runtime, for the writers of compiler/native/wasm. The program checks what
+# a linker has to get right and leaves with 100 and the number of the first check that fails, 0 when none does.
+#
+#   link_hand link <out.wasm>       the finished module of our own linker
+#   link_hand freestanding          what the same module exports and imports when it has no entry
+#   link_hand object <out.o>        the object file, for wasi-sdk's clang
+#   link_hand refusal <case>        what the linker says of a program that cannot be linked: undefined, twice, signature,
+#                                   kind, export or entry
+#
+# The finished module exports `answer`, which is 42, and `crash`, which traps at line 12, column 3 of /made/up/hand.iyi.
+
+module wasm_link_hand
+
+import compiler/native/wasm/leb::{uleb_i, sleb}
+import compiler/native/wasm/link::{link_wasm, WasmLinkOptions}
+import compiler/native/wasm/module::{read_wasm}
+import compiler/native/wasm/object::{WasmObject, WasmSymbol, WasmSymbolKind, WasmReloc, WasmRelocKind, WasmSignature, WasmFunction, WasmSegment, WasmLine}
+import compiler/native/wasm/relocatable::{wasm_relocatable}
+import std/slice::{Bytes}
+
+I32 = 127_u8
+I64 = 126_u8
+F64 = 124_u8
+
+# The instructions of one function, over the object they name things of.
+class Body
+  getter code : Array(UInt8) = [] of UInt8
+  getter relocs : Array(WasmReloc) = [] of WasmReloc
+  getter lines : Array(WasmLine) = [] of WasmLine
+
+  def initialize(@maker : Maker)
+  end
+
+  def op(*bytes : Int32) : Body
+    bytes.each { |b| @code << b.to_u8 }
+    self
+  end
+
+  def i32(value : Int32) : Body
+    @code << 65_u8
+    sleb(@code, value.to_i64)
+    self
+  end
+
+  # An instruction whose field a linker fills in.
+  def field(opcode : Int32, kind : WasmRelocKind, symbol : Int32, addend : Int64 = 0_i64) : Body
+    @code << opcode.to_u8
+    @relocs << WasmReloc.new(@code.size, kind, symbol, addend)
+    5.times { |k| @code << (k < 4 ? 128_u8 : 0_u8) }
+    self
+  end
+
+  def call(name : String) : Body
+    field(16, WasmRelocKind::FunctionIndexLeb, @maker.function(name))
+  end
+
+  def address(name : String, addend : Int64 = 0_i64) : Body
+    field(65, WasmRelocKind::MemoryAddrSleb, @maker.data(name), addend)
+  end
+
+  # Loads by *opcode* from the address on the stack and that of *name*.
+  def load(opcode : Int32, name : String, addend : Int64 = 0_i64) : Body
+    @code << opcode.to_u8
+    field(0, WasmRelocKind::MemoryAddrLeb, @maker.data(name), addend)
+  end
+
+  def line(line : Int32, column : Int32) : Body
+    @lines << WasmLine.new(@code.size, 0, line, column)
+    self
+  end
+end
+
+class Maker
+  getter object : WasmObject = WasmObject.new
+  @types : Hash(String, WasmSignature) = Hash(String, WasmSignature).new
+
+  # A function's type, where it is not () -> i32.
+  def type(name : String, params : Array(UInt8), results : Array(UInt8)) : Nil
+    @types[name] = WasmSignature.new(params, results)
+    nil
+  end
+
+  def symbol(name : String, kind : WasmSymbolKind) : Int32
+    @object.symbol?(name) || @object.add_symbol(WasmSymbol.new(name, kind))
+  end
+
+  def function(name : String) : Int32
+    k = symbol(name, WasmSymbolKind::Function)
+    s = @object.symbols[k]
+    s.type = @object.type_index(@types[name]? || WasmSignature.new([] of UInt8, [I32])) if s.type < 0
+    k
+  end
+
+  def data(name : String) : Int32
+    symbol(name, WasmSymbolKind::Data)
+  end
+
+  def define(name : String, locals : Array(UInt8) = [] of UInt8, local : Bool = false, & : Body -> Body) : Nil
+    k = function(name)
+    body = Body.new(self)
+    yield body
+    body.op(11)
+    s = @object.symbols[k]
+    s.local = local
+    s.function = @object.functions.size
+    @object.functions << WasmFunction.new(k, locals, body.code, body.relocs, body.lines)
+    nil
+  end
+
+  def segment(name : String, align : Int32, bytes : Array(UInt8), size : Int32 = bytes.size, relocs : Array(WasmReloc) = [] of WasmReloc) : Nil
+    s = @object.symbols[data(name.split('.').last)]
+    s.segment = @object.segments.size
+    s.size = size.to_i64
+    @object.segments << WasmSegment.new(name, align, size.to_i64, bytes, relocs)
+    nil
+  end
+end
+
+module LinkHand
+  FILLERS = 200
+
+  # Four bytes for a linker to fill in, at *at*.
+  def self.word(maker : Maker, relocs : Array(WasmReloc), at : Int32, kind : WasmRelocKind, symbol : Int32, addend : Int64 = 0_i64) : Nil
+    relocs << WasmReloc.new(at, kind, symbol, addend)
+    nil
+  end
+
+  def self.runtime : WasmObject
+    m = Maker.new
+    m.define("forty_two") { |b| b.i32(42) }
+    # The other object has a local function of this name too.
+    m.define("mine", local: true) { |b| b.i32(2) }
+    m.define("runtime_mine") { |b| b.call("mine") }
+    m.type("second", [I64, F64], [F64])
+    m.define("second") { |b| b.op(32, 1) }
+    m.define("dead_in_runtime") { |b| b.call("nowhere") }
+    # Between the values of this one are runs of 11, 12 and 40 zeroes.
+    mixed = Array(UInt8).new(68, 0_u8)
+    [0, 1, 13, 26, 67].each_with_index { |at, k| mixed[at] = (k + 1).to_u8 }
+    m.segment(".data.mixed", 1, mixed)
+    tail = WasmSymbol.new("tail", WasmSymbolKind::Data)
+    tail.segment = 0
+    tail.offset = 26_i64
+    tail.size = 1_i64
+    m.object.add_symbol(tail)
+    m.object.features << "bulk-memory"
+    m.object
+  end
+
+  def self.program : WasmObject
+    m = Maker.new
+    m.type("__wasi_proc_exit", [I32], [] of UInt8)
+    m.type("__wasm_call_ctors", [] of UInt8, [] of UInt8)
+    m.type("_start", [] of UInt8, [] of UInt8)
+    m.type("second", [I64, F64], [F64])
+    m.type("crash", [] of UInt8, [] of UInt8)
+    checks = [] of String
+
+    checks << "a call into the other object"
+    m.define("check_1") { |b| b.call("forty_two").i32(42).op(70) }
+
+    checks << "local functions of one name"
+    m.define("mine", local: true) { |b| b.i32(1) }
+    m.define("check_2") { |b| b.call("mine").i32(10).op(108).call("runtime_mine").op(106).i32(12).op(70) }
+
+    checks << "functions with indexes of two bytes"
+    m.define("check_3") do |b|
+      b.i32(0)
+      FILLERS.times { |k| b.call("filler_#{k}").op(106) }
+      b.i32(FILLERS * (FILLERS - 1) // 2).op(70)
+    end
+
+    checks << "function pointers in data, called through the table"
+    pointers = [] of WasmReloc
+    FILLERS.times do |k|
+      m.define("filler_#{k}") { |b| b.i32(k) }
+      word(m, pointers, 4 * k, WasmRelocKind::TableIndexI32, m.function("filler_#{k}"))
+    end
+    m.segment(".data.pointers", 4, Array(UInt8).new(4 * FILLERS, 0_u8), relocs: pointers)
+    returns_i32 = m.object.type_index(WasmSignature.new([] of UInt8, [I32]))
+    # Locals of two types: the counter, two more i32, an i64 and the sum.
+    m.define("check_4", [I32, I32, I32, I64, I32]) do |b|
+      b.op(3, 64, 32, 0, 65, 2, 116).load(40, "pointers").field(17, WasmRelocKind::TypeIndexLeb, returns_i32).op(0)
+      b.op(32, 4, 106, 33, 4, 32, 0, 65, 1, 106, 34, 0).i32(FILLERS).op(72, 13, 0, 11)
+      b.op(32, 4).i32(FILLERS * (FILLERS - 1) // 2).op(70)
+    end
+
+    checks << "a function pointer in code, never null"
+    m.define("check_5") do |b|
+      b.field(65, WasmRelocKind::TableIndexSleb, m.function("filler_199")).op(34, 0)
+      b.field(17, WasmRelocKind::TypeIndexLeb, returns_i32).op(0).i32(199).op(70, 32, 0, 69, 69, 113)
+    end
+    m.object.functions.last.locals << I32
+
+    checks << "bytes between runs of zeroes, by an addend in the offset"
+    m.define("check_6") do |b|
+      b.i32(0).load(45, "mixed")
+      [1, 13, 26, 67].each_with_index { |at, k| b.i32(0).load(45, "mixed", at.to_i64).i32(10 ** (k + 1)).op(108, 106) }
+      b.i32(54321).op(70)
+    end
+
+    checks << "an address below and above a symbol's own"
+    m.define("check_7") { |b| b.address("tail", -26_i64).address("mixed").op(70).address("tail", 41_i64).op(45, 0, 0).i32(5).op(70, 113) }
+
+    checks << "an address in data, with an addend"
+    inside = [] of WasmReloc
+    word(m, inside, 4, WasmRelocKind::MemoryAddrI32, m.data("mixed"), 13_i64)
+    m.segment(".rodata.inside", 4, Array(UInt8).new(8, 0_u8), relocs: inside)
+    m.define("check_8") { |b| b.i32(0).load(40, "inside", 4_i64).op(45, 0, 0).i32(3).op(70) }
+
+    checks << "zero data after an odd size, aligned, written and apart"
+    m.segment(".bss.zeroes", 16, [] of UInt8, 100)
+    m.segment(".rodata.odd", 1, [7_u8, 8_u8, 9_u8])
+    m.define("check_9") do |b|
+      b.address("zeroes").i32(15).op(113, 69).i32(0).load(40, "zeroes", 96_i64).op(69, 113)
+      b.i32(0).i32(-1)
+      b.load(54, "zeroes").i32(0).load(45, "odd", 2_i64).i32(9).op(70, 113).i32(0).load(45, "mixed").i32(1).op(70, 113)
+    end
+
+    checks << "the stack above the data and below the heap"
+    m.symbol("__stack_pointer", WasmSymbolKind::Global)
+    m.define("check_10") do |b|
+      b.field(35, WasmRelocKind::GlobalIndexLeb, m.symbol("__stack_pointer", WasmSymbolKind::Global)).address("__heap_base").op(70)
+      b.address("__heap_base").address("__data_end").op(107).i32(1048576).op(79, 113)
+      b.address("__data_end").address("zeroes", 100_i64).op(79, 113)
+      b.op(63, 0).i32(65536).op(108).address("__heap_base").op(79, 113)
+      b.address("__heap_base").i32(15).op(113, 69, 113)
+      b.address("odd").i32(1024).op(79, 113)
+    end
+
+    checks << "an import by the names the program gives it"
+    m.function("yield_to_host")
+    host = m.object.symbols[m.function("yield_to_host")]
+    host.import_module = "wasi_snapshot_preview1"
+    host.import_name = "sched_yield"
+    m.define("check_11") { |b| b.call("yield_to_host").op(69) }
+
+    checks << "a function of two types of parameters, and the constructors"
+    m.define("check_12") { |b| b.call("__wasm_call_ctors").op(66, 1, 68, 0, 0, 0, 0, 0, 0, 248, 63).call("second").op(68, 0, 0, 0, 0, 0, 0, 248, 63, 97) }
+
+    m.define("_start") do |b|
+      checks.size.times { |k| b.call("check_#{k + 1}").op(69, 4, 64).i32(100 + k + 1).call("__wasi_proc_exit").op(11) }
+      b
+    end
+    m.define("answer_of_the_program") { |b| b.call("forty_two") }
+    m.object.symbols[m.function("answer_of_the_program")].export_name = "answer"
+    m.define("crash", [I32]) do |b|
+      b.line(10, 1).call("forty_two").op(33, 0).line(11, 2).call("forty_two").op(33, 0).line(12, 3).op(0).line(13, 4).op(1)
+    end
+    m.object.symbols[m.function("crash")].export_name = "crash"
+    m.object.files << {"hand.iyi", "/made/up"}
+
+    m.define("dead_in_program") { |b| b.call("nowhere").op(26).i32(0).load(40, "dead_data") }
+    m.segment(".data.dead_data", 4, Array(UInt8).new(5000, 238_u8))
+    m.object.features << "sign-ext"
+    m.object
+  end
+
+  def self.refused(name : String) : Array(WasmObject)
+    m = Maker.new
+    m.type("_start", [] of UInt8, [] of UInt8)
+    m.define(name == "entry" ? "start" : "_start") do |b|
+      case name
+      when "undefined"
+        b.call("first_missing").op(26).address("second_missing").op(26).call("first_missing").op(26)
+      when "signature"
+        b.i32(1).call("forty_two").op(26)
+      when "kind"
+        b.address("forty_two").op(26)
+      else
+        b
+      end
+    end
+    m.define("forty_two") { |b| b.i32(43) } if name == "twice"
+    if name == "signature"
+      k = m.function("forty_two")
+      m.object.symbols[k].type = m.object.type_index(WasmSignature.new([I32], [I32]))
+    end
+    if name == "export"
+      ["one", "two"].each do |function|
+        m.define(function) { |b| b.i32(1) }
+        m.object.symbols[m.function(function)].export_name = "same"
+      end
+    end
+    [m.object, runtime]
+  end
+
+  def self.run : Nil
+    args = Program.args
+    case args[0]
+    when "object"
+      File.write(args[1], String.new(wasm_relocatable([program, runtime])))
+    when "freestanding"
+      options = WasmLinkOptions.new(false)
+      options.export_stack_pointer = true
+      linked = link_wasm([program, runtime], options)
+      if linked.is_a?(String)
+        puts linked
+        exit(1)
+      end
+      info = read_wasm(linked.as(Bytes).to_a)
+      puts "exports #{info.exports.map { |e| e.name }.join(" ")}, #{info.imports.size} imports"
+    when "link", "refusal"
+      objects = args[0] == "link" ? [program, runtime] : refused(args[1])
+      options = WasmLinkOptions.new(true)
+      options.module_name = "hand"
+      linked = link_wasm(objects, options)
+      if linked.is_a?(String)
+        puts linked
+        exit(1)
+      end
+      File.write(args[0] == "link" ? args[1] : "#{args[1]}.wasm", String.new(linked.as(Bytes)))
+    end
+  end
+end
+
+LinkHand.run

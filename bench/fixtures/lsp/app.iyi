@@ -1,0 +1,40 @@
+module app
+
+import geo/shape::{Square, Circle, Shape, Color, total}
+import util/num::{half, pick, twice_of}
+
+# Greets by name.
+def greet(name : String, loud : Bool = false) : String
+  text = "hi #{name}"
+  if loud
+    text = text.upcase
+  end
+  text
+end
+
+square = Square.new(4)
+circle = Circle.new(3)
+bigger = square.grown(1, 2)
+puts greet("Ada", true)
+puts square.area + circle.area
+puts bigger.twice
+list = [square, bigger]
+puts total(list)
+puts pick([1, 2, 3], 1)
+puts pick(["a", "ğ🎉b"], half(1))
+maybe = list.size > 1 ? "x" : nil
+if maybe
+  puts maybe.size
+end
+circle.radius = half(9)
+puts circle.label
+puts twice_of(half(4))
+group do |g|
+  t = g.spawn { half(8) }
+  puts t.value
+end
+color = Color::Red
+case color
+when Color::Red   then puts "red"
+when Color::Green then puts "green"
+end

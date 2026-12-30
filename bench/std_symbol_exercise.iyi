@@ -121,6 +121,7 @@ assert_true !Symbol.needs_quotes?("[]="), "needs_quotes? []="
 assert_true Symbol.needs_quotes?(""), "needs_quotes? empty"
 assert_true Symbol.needs_quotes?("1start"), "needs_quotes? starts with digit"
 assert_true Symbol.needs_quotes?("has space"), "needs_quotes? space"
+assert_true Symbol.needs_quotes?("+ -"), "needs_quotes? space-separated operators"
 assert_true Symbol.needs_quotes?("has-dash"), "needs_quotes? dash"
 assert_true Symbol.needs_quotes?("has.dot"), "needs_quotes? dot"
 

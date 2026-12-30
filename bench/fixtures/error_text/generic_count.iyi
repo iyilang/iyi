@@ -1,0 +1,7 @@
+class Box(T)
+end
+
+def f(a : Box(Int32, Int32)) : Nil
+end
+
+f(1)

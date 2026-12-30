@@ -1,0 +1,39 @@
+; iyi-ir 1
+source_filename = "array_increment"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+%"Array(Int32)" = type { i32, i32, ptr }
+define internal void @array_append_wrapping(ptr %a, i32 %v) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size1 = load i32, ptr %size_ptr, align 4
+  %buf_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
+  %buf1 = load ptr, ptr %buf_ptr, align 8
+  %idx = sext i32 %size1 to i64
+  %slot = getelementptr inbounds i32, ptr %buf1, i64 %idx
+  store i32 %v, ptr %slot, align 4
+  %size2 = load i32, ptr %size_ptr, align 4
+  %next = add i32 %size2, 1
+  store i32 %next, ptr %size_ptr, align 4
+  ret void
+}
+define internal void @array_append_checked(ptr %a, i32 %v) {
+entry:
+  %size_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 0
+  %size1 = load i32, ptr %size_ptr, align 4
+  %buf_ptr = getelementptr inbounds %"Array(Int32)", ptr %a, i32 0, i32 2
+  %buf1 = load ptr, ptr %buf_ptr, align 8
+  %idx = sext i32 %size1 to i64
+  %slot = getelementptr inbounds i32, ptr %buf1, i64 %idx
+  store i32 %v, ptr %slot, align 4
+  %size2 = load i32, ptr %size_ptr, align 4
+  %sum = intrinsic llvm.sadd.with.overflow.i32(i32 %size2, i32 1)
+  %next = extractvalue { i32, i1 } %sum, 0
+  %over = extractvalue { i32, i1 } %sum, 1
+  br i1 %over, label %full, label %grown
+full:
+  unreachable
+grown:
+  store i32 %next, ptr %size_ptr, align 4
+  ret void
+}

@@ -1,5 +1,6 @@
 module compiler/semantic/call_error
 
+import std/levenshtein
 import compiler/syntax/ast::{ASTNode, Def, Path, Splat}
 import compiler/semantic/top_level::{MetaclassType, ModuleType, SemanticProgram, Type}
 import compiler/types/rendering::{TypeRenderer}
@@ -70,6 +71,16 @@ pub class CallError
       return false
     end
     given > d.args.size
+  end
+
+  # Why the one def in *defs* refuses a call that leaves its `*rest : T` nothing to take, for the end of the error; "" when
+  # that is not why. Hosted says "expected 1+" or "missing argument: rest" alone.
+  def self.empty_splat_rule(defs : Array(Def), given : Int32) : String
+    return "" if defs.size != 1
+    d = defs[0]
+    splat = d.splat_index
+    return "" if splat.nil? || given != splat || required(d) != splat + 1
+    "\n\n`*#{d.args[splat]}` takes at least one value; written `*#{d.args[splat].name}`, without a type, it takes none too"
   end
 
   # The first line of the wrong-number-of-arguments error for *name* on *owner*
@@ -237,7 +248,7 @@ pub class CallError
     while i < limit
       node = d.args[i].restriction
       if node
-        if !FreeBindings.bind(node, arg_types[i], free, bound, ts)
+        if !FreeBindings.bind(node, arg_types[i], free, bound, ts, ts.program.written_owner(d))
           expected = CallError.bound_name(node, bound)
           if expected
             flat_def << di
@@ -384,7 +395,10 @@ pub class CallError
     end
     quoted = common.map { |name| "'#{name}'" }
     if kind == 2
-      return quoted.size == 1 ? "no parameter named #{quoted[0]}" : "no parameters named #{quoted.join(", ")}"
+      return "no parameters named #{quoted.join(", ")}" if quoted.size > 1
+      # Hosted compares the name with the parameters that have a default value, when one def alone was tried.
+      near = defs.size == 1 ? Levenshtein.find(common[0], defs[0].args.select { |arg| !arg.default_value.nil? }.map { |arg| arg.external_name }) : nil
+      return "no parameter named #{quoted[0]}#{near ? "\nDid you mean '#{near}'?" : ""}"
     end
     quoted.size == 1 ? "argument for parameter #{quoted[0]} already specified" : "arguments for parameters #{quoted.join(", ")} already specified"
   end
@@ -419,14 +433,14 @@ pub class CallError
   end
 
   # The names as "A", "A or B", or "A, B or C".
-  def self.to_sentence(names : Array(String)) : String
+  def self.to_sentence(names : Array(String), last : String = " or ") : String
     text = ""
     i = 0
     while i < names.size
       if i == 0
         text = names[0]
       elsif i == names.size - 1
-        text = text + " or " + names[i]
+        text = text + last + names[i]
       else
         text = text + ", " + names[i]
       end

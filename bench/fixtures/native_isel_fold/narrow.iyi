@@ -63,6 +63,39 @@ def urem7(a : UInt32) : Int64
   (a % 7_u32).to_i64
 end
 
+def and32(a : Int32, b : Int32) : Int64
+  (a & b).to_i64
+end
+
+def or16(a : Int16, b : Int16) : Int64
+  (a | b).to_i64
+end
+
+def xor8(a : Int8, b : Int8) : Int64
+  (a ^ b).to_i64
+end
+
+def and_mask32(a : Int32) : Int64
+  (a & -16_i32).to_i64
+end
+
+def ashr8(a : Int8, b : Int8) : Int64
+  (a >> b).to_i64
+end
+
+def ashr_imm16(a : Int16) : Int64
+  (a >> 3).to_i64
+end
+
+def lshr_imm32(a : Int32) : Int64
+  (a.to_i64 & 4294967295_i64) >> 5
+end
+
+# A shift by zero keeps the sign bit, so the result still needs its extension.
+def lshr_zero32(a : Int32) : Int64
+  a.to_i64
+end
+
 puts "#{sadd32(2147483647_i32, 1_i32)}"
 puts "#{ssub32(-2147483648_i32, 1_i32)}"
 puts "#{sadd32(-5_i32, 3_i32)}"
@@ -88,3 +121,11 @@ puts "#{sadd32_value(-5_i32, 3_i32)}"
 puts "#{ssub32_value(2147483647_i32, -1_i32)}"
 puts "#{ssub32_value(-2147483648_i32, 1_i32)}"
 puts "#{ssub32_value(-5_i32, 3_i32)}"
+puts "#{and32(-2_i32, -3_i32)}"
+puts "#{or16(-32768_i16, 5_i16)}"
+puts "#{xor8(-1_i8, 100_i8)}"
+puts "#{and_mask32(-5_i32)}"
+puts "#{ashr8(-100_i8, 3_i8)}"
+puts "#{ashr_imm16(-1000_i16)}"
+puts "#{lshr_imm32(-1_i32)}"
+puts "#{lshr_zero32(-1_i32)}"

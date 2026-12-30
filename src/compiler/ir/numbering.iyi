@@ -1,0 +1,279 @@
+module compiler/ir/numbering
+
+import compiler/ir/values::{Value}
+import compiler/ir/inst::{Block}
+import compiler/ir/function::{Function}
+import compiler/ir/numbers::{Numbers}
+import compiler/ir/rows::{bool_row, word_row, int_row}
+
+# Dense numbers for the values and the blocks of the function a pass works on, and the tables kept by them.
+#
+# A pass asks a handful of questions about each instruction (its uses, its block, whether it is queued), and a hash
+# table per question, made for every function in every pass, was most of what a --release compile allocated. A value
+# carries its number instead (`Value#number`), and a table is a row indexed by it.
+#
+# Numbers only grow. `Numbering.start` begins a new range for the function at hand, and a value whose number lies before
+# the range has none in it yet, so nothing is cleared when a pass ends. A table counts from the range it was made in, and
+# answers for the values of that range whatever ranges came after: numbering a second function (an inlining candidate)
+# leaves the tables of the first as they are. What it would lose is a value the newer range numbered again, so the
+# function of a table in use is not started again. The compiler's own source takes some 10^8 numbers with --release, of
+# the 2 * 10^9 there are.
+#
+# The counters are the function's `numbers`, one for all the functions a thread works on. Only the values of the function itself are
+# numbered, never a constant, a global or a function, which are operands of several: threads that work on functions of their own,
+# with numbers of their own, do not meet.
+pub class Numbering
+  # Numbers the parameters, the instructions and the blocks of `fn`, in order.
+  def self.start(fn : Function) : Nil
+    fn.numbers.start(fn.params, fn.blocks)
+  end
+
+  # Starts the range of `fn` unless the range is its own already: for an analysis, which a pass on `fn` or a walk over the
+  # whole module may make.
+  def self.enter(fn : Function) : Nil
+    start(fn) if fn.blocks.empty? || fn.blocks[0].number < fn.numbers.block_base
+  end
+end
+
+# The size of a table's row that must reach `place`: the values numbered now, and room for some to come. A table has no
+# row before it is written, so a pass may make one it seldom uses.
+def row_size(place : Int32, count : Int32) : Int32
+  wanted = place < count ? count : place + 1
+  wanted + (wanted >> 3) + 8
+end
+
+# A set of values.
+pub class ValueSet
+  @numbers : Numbers
+  @base : Int32
+  @bits : Array(UInt64)
+
+  def initialize(fn : Function)
+    @numbers = fn.numbers
+    @base = @numbers.value_base
+    @bits = @numbers.no_words
+  end
+
+  def includes?(value : Value) : Bool
+    place = value.number - @base
+    word = place >> 6
+    return false if place < 0 || word >= @bits.size
+    @bits[word] & (1_u64 << (place & 63)) != 0_u64
+  end
+
+  # Adds the value, and answers whether it was new.
+  def add?(value : Value) : Bool
+    place = @numbers.place(value, @base)
+    word = place >> 6
+    @bits = wider_words(@bits, (row_size(place, @numbers.value_count) + 63) >> 6) if word >= @bits.size
+    bit = 1_u64 << (place & 63)
+    row = @bits[word]
+    return false if row & bit != 0_u64
+    @bits[word] = row | bit
+    true
+  end
+
+  def add(value : Value) : Nil
+    add?(value)
+    nil
+  end
+
+  def delete(value : Value) : Nil
+    place = value.number - @base
+    word = place >> 6
+    return nil if place < 0 || word >= @bits.size
+    @bits[word] = @bits[word] & ((1_u64 << (place & 63)) ^ 18446744073709551615_u64)
+    nil
+  end
+end
+
+# A number, zero or more, for each value it was given one for.
+pub class ValueInts
+  @numbers : Numbers
+  @base : Int32
+  @row : Array(Int32)
+
+  def initialize(fn : Function)
+    @numbers = fn.numbers
+    @base = @numbers.value_base
+    @row = @numbers.no_numbers
+  end
+
+  # The value's number, -1 for none.
+  def [](value : Value) : Int32
+    place = value.number - @base
+    return -1 if place < 0 || place >= @row.size
+    @row[place]
+  end
+
+  def []=(value : Value, number : Int32) : Int32
+    place = @numbers.place(value, @base)
+    @row = wider_numbers(@row, row_size(place, @numbers.value_count)) if place >= @row.size
+    @row[place] = number
+  end
+
+  def []?(value : Value) : Int32?
+    number = self[value]
+    number < 0 ? nil : number
+  end
+
+  def has_key?(value : Value) : Bool
+    self[value] >= 0
+  end
+end
+
+# An object for each value it was given one for.
+pub class ValueMap(T)
+  @numbers : Numbers
+  @base : Int32
+  @row : Array(T?)
+
+  def initialize(fn : Function)
+    @numbers = fn.numbers
+    @base = @numbers.value_base
+    @row = [] of T?
+  end
+
+  def []?(value : Value) : T?
+    place = value.number - @base
+    return nil if place < 0 || place >= @row.size
+    @row[place]
+  end
+
+  def []=(value : Value, held : T) : T
+    place = @numbers.place(value, @base)
+    @row = widened(@row, row_size(place, @numbers.value_count), nil.as(T?)) if place >= @row.size
+    @row[place] = held
+    held
+  end
+
+  def has_key?(value : Value) : Bool
+    !self[value]?.nil?
+  end
+
+  def delete(value : Value) : Nil
+    place = value.number - @base
+    @row[place] = nil if place >= 0 && place < @row.size
+    nil
+  end
+end
+
+# A set of blocks.
+pub class BlockSet
+  @numbers : Numbers
+  @base : Int32
+  @row : Array(Bool)
+
+  def initialize(fn : Function)
+    @numbers = fn.numbers
+    @base = @numbers.block_base
+    @row = @numbers.no_flags
+  end
+
+  def includes?(block : Block) : Bool
+    place = block.number - @base
+    place >= 0 && place < @row.size && @row[place]
+  end
+
+  # Adds the block, and answers whether it was new.
+  def add?(block : Block) : Bool
+    place = @numbers.block_place(block, @base)
+    @row = wider_flags(@row, row_size(place, @numbers.block_count)) if place >= @row.size
+    return false if @row[place]
+    @row[place] = true
+    true
+  end
+
+  def add(block : Block) : Nil
+    add?(block)
+    nil
+  end
+
+  def delete(block : Block) : Nil
+    place = block.number - @base
+    @row[place] = false if place >= 0 && place < @row.size
+    nil
+  end
+end
+
+# A number, zero or more, for each block it was given one for.
+pub class BlockInts
+  @numbers : Numbers
+  @base : Int32
+  @row : Array(Int32)
+
+  def initialize(fn : Function)
+    @numbers = fn.numbers
+    @base = @numbers.block_base
+    @row = @numbers.no_numbers
+  end
+
+  # The block's number, -1 for none.
+  def [](block : Block) : Int32
+    place = block.number - @base
+    return -1 if place < 0 || place >= @row.size
+    @row[place]
+  end
+
+  def []=(block : Block, number : Int32) : Int32
+    place = @numbers.block_place(block, @base)
+    @row = wider_numbers(@row, row_size(place, @numbers.block_count)) if place >= @row.size
+    @row[place] = number
+  end
+end
+
+# An object for each block it was given one for.
+pub class BlockMap(T)
+  @numbers : Numbers
+  @base : Int32
+  @row : Array(T?)
+
+  def initialize(fn : Function)
+    @numbers = fn.numbers
+    @base = @numbers.block_base
+    @row = [] of T?
+  end
+
+  def []?(block : Block) : T?
+    place = block.number - @base
+    return nil if place < 0 || place >= @row.size
+    @row[place]
+  end
+
+  def []=(block : Block, held : T) : T
+    place = @numbers.block_place(block, @base)
+    @row = widened(@row, row_size(place, @numbers.block_count), nil.as(T?)) if place >= @row.size
+    @row[place] = held
+    held
+  end
+end
+
+# The row with `size` elements, the new ones `fill`.
+def widened(row : Array(T), size : Int32, fill : T) : Array(T) forall T
+  return Array(T).new(size, fill) if row.empty?
+  wider = Array(T).new(size)
+  row.each { |element| wider << element }
+  while wider.size < size
+    wider << fill
+  end
+  wider
+end
+
+# The same for the rows that begin zeroed, or as -1.
+def wider_words(row : Array(UInt64), size : Int32) : Array(UInt64)
+  wider = word_row(size)
+  row.each_with_index { |element, k| wider[k] = element }
+  wider
+end
+
+def wider_flags(row : Array(Bool), size : Int32) : Array(Bool)
+  wider = bool_row(size)
+  row.each_with_index { |element, k| wider[k] = element }
+  wider
+end
+
+def wider_numbers(row : Array(Int32), size : Int32) : Array(Int32)
+  wider = int_row(size, -1)
+  row.each_with_index { |element, k| wider[k] = element }
+  wider
+end

@@ -1,0 +1,26 @@
+# A block that ends its own flow does not end that of the def that yields to it.
+# Code taken for dead leaves out what a class made later does to a call: no Shape can be made where `after` is typed.
+abstract class Shape
+  abstract def area : Int32
+end
+
+class Box(T) < Shape
+  def initialize(@held : T)
+  end
+
+  def area : Int32
+    5
+  end
+end
+
+def after(s : Shape?, &) : Nil
+  yield 3
+  puts "after #{s.area}" if s
+end
+
+def run(s : Shape?) : Nil
+  after(s) { |c| next unless c.is_a?(String) }
+end
+
+run(nil.as(Shape?))
+run(Box.new(1).as(Shape?))

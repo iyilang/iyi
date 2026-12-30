@@ -18,10 +18,60 @@ entry:
   ret i1 %c
 }
 
-define internal i1 @signed_compare(i64 %x) {
+define internal i1 @signed_edge(i64 %x) {
 entry:
   %s = lshr i64 %x, 3
-  %c = icmp sgt i64 %s, 2305843009213693951
+  %c = icmp sgt i64 %s, 2305843009213693950
+  ret i1 %c
+}
+
+; The bound of the value reaches the sign: it says nothing of a signed compare.
+define internal i1 @signed_unbounded(i32 %x) {
+entry:
+  %m = and i32 %x, -2
+  %c = icmp slt i32 %m, 0
+  ret i1 %c
+}
+
+; The sum may wrap: the sum of the bounds is no bound.
+define internal i1 @wrapping_sum(i64 %x, i64 %y) {
+entry:
+  %a = and i64 %x, -2
+  %b = and i64 %y, 3
+  %s = add i64 %a, %b
+  %c = icmp ugt i64 %s, 1
+  ret i1 %c
+}
+
+; A sign extension of a value whose bound reaches its sign has high bits.
+define internal i1 @extended_sign(i8 %x) {
+entry:
+  %a = and i8 %x, 200
+  %w = sext i8 %a to i32
+  %c = icmp ugt i32 %w, 1000
+  ret i1 %c
+}
+
+; A truncation of a value over the narrow type's range keeps its low bits only.
+define internal i1 @truncated(i32 %x) {
+entry:
+  %a = and i32 %x, 257
+  %w = trunc i32 %a to i8
+  %c = icmp eq i8 %w, 1
+  ret i1 %c
+}
+
+define internal i1 @remainder_edge(i32 %x) {
+entry:
+  %r = urem i32 %x, 10
+  %c = icmp ugt i32 %r, 8
+  ret i1 %c
+}
+
+define internal i1 @quotient_edge(i8 %x) {
+entry:
+  %q = udiv i8 %x, 10
+  %c = icmp ugt i8 %q, 24
   ret i1 %c
 }
 

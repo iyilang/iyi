@@ -1,0 +1,149 @@
+# `super` in a def of a module a class extends goes on to what the class extends besides, or a class above it, at the arguments each
+# has. Hosted prints `Array(U)` for an argument of BothLow and has no answer for a local of several class objects: the output here is
+# what the program says.
+module Loud
+  def who : String
+    "loud " + super
+  end
+
+  def twice(x : Int32) : Int32
+    super(x) * 2
+  end
+end
+
+module Base
+  def who : String
+    "base"
+  end
+
+  def twice(x : Int32) : Int32
+    x + 1
+  end
+
+  def lent(&) : String
+    "<" + yield(1) + ">"
+  end
+end
+
+module More
+  def lent(&) : String
+    "[" + super { |x| yield(x + 1) } + "]"
+  end
+end
+
+class Plain
+  extend Base
+  extend Loud
+  extend More
+end
+
+class Low < Plain
+  def self.who : String
+    "low " + super
+  end
+end
+
+struct Small
+  extend Base
+  extend Loud
+end
+
+module Alone
+  extend Base
+  extend Loud
+end
+
+class Gen(T)
+  extend Base
+  extend Loud
+end
+
+class GenLow(T) < Gen(Array(T))
+  def self.who : String
+    "genlow #{T} " + super
+  end
+end
+
+module Typed(T)
+  def told(x : T) : String
+    "typed #{T}"
+  end
+
+  def told(x) : String
+    "any #{T}"
+  end
+
+  def none : String
+    "#{T}"
+  end
+end
+
+module Over(T)
+  def told(x : T) : String
+    "over #{T} " + super
+  end
+
+  def none : String
+    "over #{T} " + super
+  end
+end
+
+class Both(T)
+  extend Typed(Array(T))
+  extend Over(T)
+end
+
+class BothLow(U) < Both(Array(U))
+  def self.none : String
+    "low #{U} " + super
+  end
+end
+
+class BothLast < BothLow(Int32)
+  def self.none : String
+    "last " + super
+  end
+end
+
+puts Plain.who, Plain.twice(3), Plain.lent { |x| x.to_s }
+puts Low.who, Low.twice(4)
+puts Small.who, Small.twice(3)
+puts Alone.who, Alone.twice(2)
+puts Gen(Int32).who, Gen(Int32).twice(1), GenLow(Int32).who, GenLow(Int8).twice(7)
+puts Both(Int32).told(1), Both(Int32).told([1]), Both(String).none
+puts BothLow(Int32).told([1]), BothLow(Int32).told([[1]]), BothLow(Int32).none, BothLast.none, BothLast.told([2])
+
+# Again it is the one that is there, and `super` goes on from it.
+class Again
+  extend Typed(Int32)
+  extend Over(String)
+  extend Typed(Int32)
+end
+
+puts Again.none
+
+# Of the defs above, the one that takes `Array(T)` at the class's own argument.
+module Taken(X)
+  include Typed(X)
+
+  def told(x : Symbol) : String
+    "taken #{X}"
+  end
+end
+
+class Told(T)
+  extend Taken(Array(T))
+
+  def self.told(x : T) : String
+    "own #{T} " + super([x])
+  end
+end
+
+puts Told(Int32).told(1), Told(String).told("s"), Told(Int8).told(:a)
+
+kind = Plain
+kind = Low if Program.args.empty?
+puts kind.who
+gen = Gen(Array(Int32))
+gen = GenLow(Int32) if Program.args.empty?
+puts gen.who

@@ -1,0 +1,12 @@
+module inventory
+
+pub class Item
+  getter code : Int32
+
+  def initialize(@code : Int32)
+  end
+end
+
+pub def make(code : Int32) : Item
+  Item.new(code * 10)
+end

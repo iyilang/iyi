@@ -1,0 +1,32 @@
+module test/language/propagate_twice_test
+
+struct SyntaxFailure
+end
+
+impl Error for SyntaxFailure
+  def message : String
+    "broken"
+  end
+end
+
+def read(path : String) : String | SyntaxFailure
+  return SyntaxFailure.new if path == "bad"
+  return "bad" if path == "bad_parse"
+  "  ok  "
+end
+
+def parse(value : String) : String | SyntaxFailure
+  return SyntaxFailure.new if value == "bad"
+  value.strip
+end
+
+def go(path : String) : String | SyntaxFailure
+  value = parse(read(path)!)!
+  value.upcase
+end
+
+test "propagates twice in one expression" do
+  assert_eq true, go("bad").is_a?(SyntaxFailure)
+  assert_eq true, go("bad_parse").is_a?(SyntaxFailure)
+  assert_eq "OK", go("good")
+end

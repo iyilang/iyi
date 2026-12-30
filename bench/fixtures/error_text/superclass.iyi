@@ -1,0 +1,4 @@
+class Child < Nope
+end
+
+puts 1

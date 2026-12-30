@@ -1,0 +1,8 @@
+class Pair
+  @@first = 1
+  @@second = 2
+
+  group do |g|
+    g.spawn(unit: :new) { @@first, @@second = @@second, @@first; nil }
+  end
+end

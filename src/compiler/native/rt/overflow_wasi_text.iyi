@@ -1,0 +1,33 @@
+module compiler/native/rt/overflow_wasi_text
+
+# GENERATED from overflow_wasi.ir by bench/native_wasm_gen.py: do not edit by hand.
+# The IR text of how a wasm32-wasi program ends when its stack has run out, one array element per line, so the compiler needs no file at run time.
+
+pub def overflow_wasi_ir : String
+  lines = [] of String
+  lines << "; iyi-ir 1"
+  lines << "module \"overflow_wasi\""
+  lines << "target triple = \"wasm32-wasi\""
+  lines << "target datalayout = \"e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20\""
+  lines << ""
+  lines << "; The end of a wasm32-wasi program whose stack has run out: the sentence a program of every other target ends with. Its"
+  lines << "; frame is in the room the code generator keeps free below the frames it checks (native/wasm/body.iyi check_room)."
+  lines << ""
+  lines << "declare void @__wasi_proc_exit(i32)"
+  lines << "declare i32 @__wasi_fd_write(i32, ptr, i32, ptr)"
+  lines << ""
+  lines << "@iyi_wasm_overflow_text = internal constant [88 x i8] c\"iyi: panic: stack overflow: the stack ran out, which is infinite or very deep recursion\\0A\""
+  lines << ""
+  lines << "define void @__iyi_wasm_stack_overflow() {"
+  lines << "entry:"
+  lines << "  %iov = alloca [2 x i32], align 8"
+  lines << "  %written = alloca i32, align 4"
+  lines << "  store ptr @iyi_wasm_overflow_text, ptr %iov, align 4"
+  lines << "  %size = getelementptr i8, ptr %iov, i32 4"
+  lines << "  store i32 88, ptr %size, align 4"
+  lines << "  %done = call i32 (i32, ptr, i32, ptr) @__wasi_fd_write(i32 2, ptr %iov, i32 1, ptr %written)"
+  lines << "  call void (i32) @__wasi_proc_exit(i32 1)"
+  lines << "  unreachable"
+  lines << "}"
+  lines.join("\n") + "\n"
+end

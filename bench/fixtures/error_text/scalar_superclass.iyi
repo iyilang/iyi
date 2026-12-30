@@ -1,0 +1,2 @@
+class B < Float64
+end

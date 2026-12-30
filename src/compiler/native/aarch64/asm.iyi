@@ -1,16 +1,25 @@
 module compiler/native/aarch64/asm
 
 import compiler/native/obj/object::{RelocKind}
-import compiler/native/asm/constraints::{expand_template, ConstraintError, digits?}
+import compiler/native/asm/constraints::{expand_template, without_comments, ConstraintError, digits?}
+import compiler/native/asm/rows::{negated}
+import compiler/native/aarch64/asm_operand::{A64Operand, A64Kind, a64_operand, split_operands}
+import compiler/native/aarch64/asm_general::{general_word, a64_condition}
+import compiler/native/aarch64/asm_vector::{vector_word}
 
-# The AArch64 assembler for the inline asm templates of the tree (SPEC 2.2,
-# C4). It encodes the instruction forms the inventory finds and nothing else:
-# every other mnemonic or operand is refused by name. A symbol reference is
-# written as a relocation C1's object model names, so the same bytes and
-# relocations come out for Mach-O and ELF: `sym@PAGE` and a bare symbol in
-# `adrp` are the page relocation, `sym@PAGEOFF` and `:lo12:sym` in `add` are
-# the low-twelve-bit relocation, and a branch to a symbol is a branch
-# relocation. Local labels `1:`, `1f` and `1b` resolve inside the template.
+# The AArch64 assembler for inline asm templates (SPEC 2.2, C4). A statement
+# without a symbol or a label is one word, which asm_general.iyi and
+# asm_vector.iyi know; this file has what lies between them: labels, branches,
+# addresses and data. A symbol reference is written as a relocation C1's object
+# model names, so the same bytes and relocations come out for Mach-O and ELF:
+# `sym@PAGE` and a bare symbol in `adrp` are the page relocation, `sym@PAGEOFF`
+# and `:lo12:sym` in `add` are the low-twelve-bit relocation, and a branch to a
+# symbol is a branch relocation. The labels `1:` (reached by `1f` and `1b`) and
+# `name:` resolve inside the template. Statements are separated by a line end,
+# and on ELF targets by `;`, which starts a comment on Darwin as `//` does on
+# both. Anything else is refused by name, so a template this assembler does not
+# know is never encoded as something else. bench/native_asm_exercise.sh holds
+# the words against LLVM's.
 
 # One relocation a template asks for. `offset` is in bytes from the start of
 # the encoding, `name` is the symbol as the object reader names it.
@@ -52,14 +61,15 @@ end
 
 # A branch or address whose target is a local label, patched once every label
 # is known. `kind` is 0 for a 19-bit word offset, 1 for a 26-bit word offset,
-# 2 for an ADR byte offset.
+# 2 for an ADR byte offset, 3 for a 14-bit word offset. `way` is 1 for a numeric
+# label after the statement, -1 for one before it, 0 for a label with a name.
 pub class AsmFixup
   getter index : Int32
   getter label : String
-  getter forward : Bool
+  getter way : Int32
   getter kind : Int32
 
-  def initialize(@index : Int32, @label : String, @forward : Bool, @kind : Int32)
+  def initialize(@index : Int32, @label : String, @way : Int32, @kind : Int32)
   end
 end
 
@@ -72,27 +82,34 @@ pub class AsmAssembler
     @label_names = [] of String
     @label_words = [] of Int32
     @fixups = [] of AsmFixup
+    @named = [] of String
     @failure = nil
   end
 
   # Assembles `template`. `registers` holds the register each `$N` names, in
   # operand order: outputs first, then inputs.
   def assemble(template : String, registers : Array(String)) : AsmEncoding
-    expanded = expand_template(template, registers)
+    expanded = expand_template(template, registers) { |text, letter| a64_modified(text, letter) }
     if expanded.is_a?(ConstraintError)
       return AsmEncoding.new([] of Int64, [] of AsmReloc, expanded.message)
     end
-    text = expanded.as(String)
-    lines = text.split('\n')
-    i = 0
-    while i < lines.size && @failure.nil?
-      pieces = lines[i].split(';')
-      j = 0
-      while j < pieces.size && @failure.nil?
-        statement(pieces[j].strip)
-        j += 1
+    statements = [] of String
+    without_comments(expanded.as(String), @macho ? 59_u8 : 0_u8).split('\n').each do |line|
+      line.split(';').each do |piece|
+        text = piece.strip
+        length = label_length(text)
+        while length > 0
+          label = text[0, length]
+          @named << label unless digits?(label)
+          statements << "#{label}:"
+          text = text[length + 1, text.bytesize - length - 1].strip
+          length = label_length(text)
+        end
+        statements << text if text.bytesize > 0
       end
-      i += 1
+    end
+    statements.each do |text|
+      statement(text) if @failure.nil?
     end
     resolve_fixups
     if @failure.nil?
@@ -111,105 +128,12 @@ pub class AsmAssembler
     @words << word
   end
 
-  # Whether `byte` is a register letter the operand grammar accepts.
-  def reg_letter?(text : String, letter : Int32) : Bool
-    text.bytesize >= 2 && text.byte_at(0).to_i32 == letter && digits?(text[1, text.bytesize - 1])
-  end
-
-  # The register number of `text`: x0..x30, w0..w30, d0..d31, sp and the zero
-  # registers as 31. -1 when `text` is not a register.
-  def reg_code(text : String) : Int32
-    return 31 if text == "sp" || text == "xzr" || text == "wzr"
-    return -1 if text.bytesize < 2
-    letter = text.byte_at(0).to_i32
-    return -1 unless letter == 120 || letter == 119 || letter == 100
-    return -1 unless digits?(text[1, text.bytesize - 1])
-    n = text[1, text.bytesize - 1].to_i
-    limit = letter == 100 ? 31 : 30
-    return -1 if n > limit
-    n
-  end
-
-  def is_x?(text : String) : Bool
-    text == "sp" || text == "xzr" || reg_letter?(text, 120)
-  end
-
-  def is_w?(text : String) : Bool
-    text == "wzr" || reg_letter?(text, 119)
-  end
-
-  def is_d?(text : String) : Bool
-    reg_letter?(text, 100)
-  end
-
-  # The value of an immediate written `#n`, `#-n` or `#0xn`.
-  def imm_of(text : String) : Int64
-    if text.bytesize == 0 || text.byte_at(0).to_i32 != 35
-      fail("'#{text}' is not an immediate (#n)")
-      return 0_i64
-    end
-    body = text[1, text.bytesize - 1]
-    negative = false
-    if body.bytesize > 0 && body.byte_at(0).to_i32 == 45
-      negative = true
-      body = body[1, body.bytesize - 1]
-    end
-    value = 0_i64
-    if body.bytesize > 2 && body.byte_at(0).to_i32 == 48 && body.byte_at(1).to_i32 == 120
-      digits = body[2, body.bytesize - 2]
-      k = 0
-      while k < digits.bytesize
-        value = value * 16_i64 + hex_digit(digits.byte_at(k).to_i32)
-        k += 1
-      end
-    elsif digits?(body)
-      k = 0
-      while k < body.bytesize
-        value = value * 10_i64 + (body.byte_at(k).to_i32 - 48).to_i64
-        k += 1
-      end
-    else
-      fail("'#{text}' is not an immediate (#n)")
-      return 0_i64
-    end
-    negative ? -value : value
-  end
-
-  def hex_digit(b : Int32) : Int64
-    if b >= 48 && b <= 57
-      return (b - 48).to_i64
-    end
-    if b >= 97 && b <= 102
-      return (b - 87).to_i64
-    end
-    if b >= 65 && b <= 70
-      return (b - 55).to_i64
-    end
-    fail("a hexadecimal digit is expected")
-    0_i64
-  end
-
-  # Splits an operand list at the commas outside brackets.
-  def operands(rest : String) : Array(String)
-    acc = [] of String
-    return acc if rest.bytesize == 0
-    depth = 0
-    start = 0
-    i = 0
-    while i < rest.bytesize
-      b = rest.byte_at(i).to_i32
-      if b == 91
-        depth += 1
-      elsif b == 93
-        depth -= 1
-      elsif b == 44 && depth == 0
-        acc << rest[start, i - start].strip
-        start = i + 1
-      end
-      i += 1
-    end
-    acc << rest[start, rest.bytesize - start].strip
-    acc
+  # The length of the label a statement starts with, without its colon, or 0.
+  def label_length(text : String) : Int32
+    colon = text.index(':')
+    return 0 if colon.nil? || colon.as(Int32) == 0
+    label = text[0, colon.as(Int32)]
+    symbol_ok?(label) ? label.bytesize : 0
   end
 
   # The relocation a symbol operand asks for: 0 plain, 1 `@PAGE`, 2 `@PAGEOFF`,
@@ -275,209 +199,83 @@ pub class AsmAssembler
     @relocs << AsmReloc.new(@words.size * 4, kind, reloc_name(name), 0_i64)
   end
 
-  # The field a register number occupies, shifted by `shift` bits: the number
-  # times the field's place value.
-  def rn_field(reg : Int32) : Int64
-    reg.to_i64 * 32_i64
-  end
-
-  def rt2_field(reg : Int32) : Int64
-    reg.to_i64 * 1024_i64
+  def refuse(line : String) : Nil
+    fail("inline asm statement '#{line}' is not assembled for aarch64")
   end
 
   def statement(line : String) : Nil
-    return if line.bytesize == 0
-    if line.byte_at(line.bytesize - 1).to_i32 == 58
-      label = line[0, line.bytesize - 1]
-      unless digits?(label)
-        fail("'#{line}': a label must be a local numeric label such as 1:")
-        return
-      end
-      @label_names << label
+    if line.ends_with?(":")
+      @label_names << line[0, line.bytesize - 1]
       @label_words << @words.size
       return
     end
-    space = line.index(' ')
-    mnemonic = line
-    rest = ""
-    if space
-      mnemonic = line[0, space]
-      rest = line[space, line.bytesize - space].strip
+    split = 0
+    while split < line.bytesize && line.byte_at(split).to_i32 != 32 && line.byte_at(split).to_i32 != 9
+      split += 1
     end
-    ops = operands(rest)
-    if mnemonic == "mov"
-      enc_mov(ops)
-    elsif mnemonic == "movk"
-      enc_movk(ops)
-    elsif mnemonic == "add"
-      enc_add_sub(ops, false)
-    elsif mnemonic == "sub"
-      enc_add_sub(ops, true)
-    elsif mnemonic == "adrp"
-      enc_adrp(ops)
-    elsif mnemonic == "adr"
-      enc_adr(ops)
-    elsif mnemonic == "stp" || mnemonic == "ldp"
-      enc_pair(ops, mnemonic == "ldp")
-    elsif mnemonic == "str" || mnemonic == "ldr"
-      enc_single(ops, mnemonic == "ldr", false)
-    elsif mnemonic == "strb" || mnemonic == "ldrb"
-      enc_single(ops, mnemonic == "ldrb", true)
-    elsif mnemonic == "cbz" || mnemonic == "cbnz"
-      enc_cbz(ops, mnemonic == "cbnz")
-    elsif mnemonic == "b" || mnemonic == "bl"
-      enc_branch(ops, mnemonic == "bl")
-    elsif mnemonic == "blr"
-      enc_blr(ops)
-    elsif mnemonic == "ret"
-      enc_ret(ops)
-    elsif mnemonic == "svc"
-      enc_svc(ops)
-    elsif mnemonic == "msr"
-      enc_msr(ops)
-    elsif mnemonic == "mrs"
-      enc_mrs(ops)
-    elsif mnemonic == "yield" || mnemonic == "nop" || mnemonic == "wfe" || mnemonic == "wfi" || mnemonic == "sev"
-      enc_hint(mnemonic, ops)
-    elsif mnemonic == "isb"
-      if ops.size != 0
-        fail("isb takes no operand here; only the default SY barrier is encoded")
-        return
-      end
-      emit(0xD5033FDF_i64)
-    else
-      fail("unsupported mnemonic '#{mnemonic}': the aarch64 assembler encodes stp, ldp, str, ldr, strb, ldrb, mov, movk, add, sub, adrp, adr, cbz, cbnz, b, bl, blr, ret, svc, msr, mrs, yield, nop, wfe, wfi, sev and isb")
+    mnemonic = line[0, split].downcase
+    ops = [] of A64Operand
+    split_operands(line[split, line.bytesize - split].strip).each do |text|
+      ops << a64_operand(text)
     end
+    return if address_statement(mnemonic, ops) || branch_statement(mnemonic, ops) || data_statement(mnemonic, ops)
+    word = nil.as(Int64?)
+    word = general_word(mnemonic, ops) || vector_word(mnemonic, ops) unless ops.any? { |o| o.kind == A64Kind::Bad }
+    if word.nil?
+      refuse(line) if @failure.nil?
+      return
+    end
+    emit(word.as(Int64))
   end
 
-  def enc_mov(ops : Array(String)) : Nil
-    if ops.size != 2
-      fail("mov takes two operands here, got #{ops.size}")
-      return
-    end
-    dst = ops[0]
-    src = ops[1]
-    if src.bytesize > 0 && src.byte_at(0).to_i32 == 35
-      if !is_x?(dst) || dst == "sp" || dst == "xzr"
-        fail("mov '#{dst}, #{src}': the immediate form takes an x register")
-        return
+  # adrp, adr and add with the low half of a symbol's address. False for any
+  # other statement; one of these that names no symbol fails here.
+  def address_statement(m : String, ops : Array(A64Operand)) : Bool
+    if m == "adrp" || m == "adr"
+      if ops.size != 2 || !ops[0].plain? || !ops[0].x?
+        fail("#{m} takes an x register and a #{m == "adrp" ? "symbol" : "label or '.'"}")
+        return true
       end
-      value = imm_of(src)
-      if value < 0 || value > 0xffff_i64
-        fail("mov '#{dst}, #{src}': the immediate must fit 16 bits; a wider value is not encoded")
-        return
+      target = ops[1].text
+      if m == "adr"
+        if target != "." && !to_label(target, 2)
+          fail("adr '#{target}': adr takes '.' or a label of the template")
+          return true
+        end
+        emit(0x10000000_i64 | ops[0].number)
+        return true
       end
-      emit(0xD2800000_i64 | (value << 5) | reg_code(dst).to_i64)
-      return
-    end
-    if dst == "sp" || src == "sp"
-      if !is_x?(dst) || !is_x?(src)
-        fail("mov '#{dst}, #{src}': sp moves take x registers")
-        return
+      mod = sym_mod(target)
+      if mod == 2 || mod == 3 || !symbol_ok?(sym_name(target))
+        fail("adrp '#{target}': adrp takes a page symbol, with @PAGE or none")
+        return true
       end
-      emit(0x91000000_i64 | rn_field(reg_code(src)) | reg_code(dst).to_i64)
-      return
+      add_reloc(page_reloc, sym_name(target))
+      emit(0x90000000_i64 | ops[0].number)
+      return true
     end
-    if is_x?(dst) && is_x?(src)
-      emit(0xAA0003E0_i64 | (reg_code(src).to_i64 << 16) | reg_code(dst).to_i64)
-      return
+    return false unless m == "add" && ops.size == 3 && ops[2].kind == A64Kind::Name
+    target = ops[2].text
+    mod = sym_mod(target)
+    if (mod != 2 && mod != 3) || !symbol_ok?(sym_name(target)) || !ops[0].base? || !ops[1].base? || !ops[0].x? || !ops[1].x?
+      fail("add '#{target}': only an immediate or a :lo12: or @PAGEOFF symbol is encoded")
+      return true
     end
-    fail("mov '#{dst}, #{src}' is not an encoded form")
+    add_reloc(lo12_reloc, sym_name(target))
+    emit(0x91000000_i64 | (ops[1].number << 5) | ops[0].number)
+    true
   end
 
-  def enc_movk(ops : Array(String)) : Nil
-    if ops.size < 2 || ops.size > 3 || !is_x?(ops[0]) || ops[0] == "sp"
-      fail("movk takes an x register, an immediate and an optional lsl")
-      return
+  # Records the address of the next word as one to patch when `text` names a
+  # label of the template.
+  def to_label(text : String, kind : Int32) : Bool
+    if local_label?(text)
+      @fixups << AsmFixup.new(@words.size, text[0, text.bytesize - 1], text.byte_at(text.bytesize - 1).to_i32 == 102 ? 1 : -1, kind)
+      return true
     end
-    value = imm_of(ops[1])
-    shift = 0_i64
-    if ops.size == 3
-      lsl = ops[2]
-      unless lsl.starts_with?("lsl #")
-        fail("movk '#{lsl}': only lsl #N is encoded")
-        return
-      end
-      shift = imm_of(lsl[4, lsl.bytesize - 4])
-      unless shift == 0 || shift == 16 || shift == 32 || shift == 48
-        fail("movk 'lsl #{shift}': the shift must be 0, 16, 32 or 48")
-        return
-      end
-    end
-    if value < 0 || value > 0xffff_i64
-      fail("movk '#{ops[1]}': the immediate must fit 16 bits")
-      return
-    end
-    hw = shift // 16_i64
-    emit(0xF2800000_i64 | (hw << 21) | (value << 5) | reg_code(ops[0]).to_i64)
-  end
-
-  def enc_add_sub(ops : Array(String), subtract : Bool) : Nil
-    name = subtract ? "sub" : "add"
-    if ops.size != 3 || !is_x?(ops[0]) || !is_x?(ops[1])
-      fail("#{name} takes x registers and an immediate or a :lo12: symbol")
-      return
-    end
-    third = ops[2]
-    if third.bytesize > 0 && third.byte_at(0).to_i32 == 35
-      value = imm_of(third)
-      if value < 0 || value > 4095_i64
-        fail("#{name} '#{third}': the immediate must fit 12 bits")
-        return
-      end
-      base = subtract ? 0xD1000000_i64 : 0x91000000_i64
-      emit(base | (value << 10) | rn_field(reg_code(ops[1])) | reg_code(ops[0]).to_i64)
-      return
-    end
-    mod = sym_mod(third)
-    if subtract || (mod != 2 && mod != 3)
-      fail("#{name} '#{third}': only an immediate or a :lo12: or @PAGEOFF symbol is encoded")
-      return
-    end
-    name_text = sym_name(third)
-    unless symbol_ok?(name_text)
-      fail("'#{third}' is not a symbol name")
-      return
-    end
-    add_reloc(lo12_reloc, name_text)
-    emit(0x91000000_i64 | rn_field(reg_code(ops[1])) | reg_code(ops[0]).to_i64)
-  end
-
-  def enc_adrp(ops : Array(String)) : Nil
-    if ops.size != 2 || !is_x?(ops[0]) || ops[0] == "sp"
-      fail("adrp takes an x register and a symbol")
-      return
-    end
-    mod = sym_mod(ops[1])
-    if mod == 2 || mod == 3
-      fail("adrp '#{ops[1]}': adrp takes a page symbol, with @PAGE or none")
-      return
-    end
-    name_text = sym_name(ops[1])
-    unless symbol_ok?(name_text)
-      fail("'#{ops[1]}' is not a symbol name")
-      return
-    end
-    add_reloc(page_reloc, name_text)
-    emit(0x90000000_i64 | reg_code(ops[0]).to_i64)
-  end
-
-  def enc_adr(ops : Array(String)) : Nil
-    if ops.size != 2 || !is_x?(ops[0]) || ops[0] == "sp"
-      fail("adr takes an x register and a label or '.'")
-      return
-    end
-    target = ops[1]
-    if target == "."
-      emit(0x10000000_i64 | reg_code(ops[0]).to_i64)
-      return
-    end
-    if local_label?(target)
-      @fixups << fixup_for(target, @words.size, 2)
-      emit(0x10000000_i64 | reg_code(ops[0]).to_i64)
-      return
-    end
-    fail("adr '#{target}': adr takes '.' or a local label here")
+    return false unless @named.includes?(text)
+    @fixups << AsmFixup.new(@words.size, text, 0, kind)
+    true
   end
 
   def local_label?(text : String) : Bool
@@ -487,248 +285,54 @@ pub class AsmAssembler
     digits?(text[0, text.bytesize - 1])
   end
 
-  def fixup_for(text : String, index : Int32, kind : Int32) : AsmFixup
-    label = text[0, text.bytesize - 1]
-    forward = text.byte_at(text.bytesize - 1).to_i32 == 102
-    AsmFixup.new(index, label, forward, kind)
-  end
-
-  # `[base]` or `[base, #off]`, with an optional `!` for pre-indexing.
-  # Returns the base register number, and sets `offset` and `pre` through the
-  # memory cell the caller reads back.
-  def memory_base(text : String) : Int32
-    close = text.index(']')
-    if text.byte_at(0).to_i32 != 91 || close.nil?
-      fail("'#{text}' is not a memory operand [reg] or [reg, #n]")
-      return -1
+  # The branches: to a symbol for b and bl, to a label for every one, to a
+  # register for br, blr and ret. False for any other statement and for a
+  # branch whose operands are not these.
+  def branch_statement(m : String, ops : Array(A64Operand)) : Bool
+    if m == "ret" || m == "br" || m == "blr"
+      return false unless (m == "ret" && ops.size == 0) || (ops.size == 1 && ops[0].plain? && ops[0].x?)
+      base = m == "ret" ? 0xD65F0000_i64 : (m == "br" ? 0xD61F0000_i64 : 0xD63F0000_i64)
+      emit(base | ((ops.size == 0 ? 30_i64 : ops[0].number) << 5))
+      return true
     end
-    inner = text[1, close - 1]
-    parts = inner.split(',')
-    base = parts[0].strip
-    if !is_x?(base)
-      fail("'#{text}': the base register must be an x register or sp")
-      return -1
-    end
-    reg_code(base)
-  end
-
-  def memory_offset(text : String) : Int64
-    close = text.index(']')
-    return 0_i64 if close.nil?
-    inner = text[1, close - 1]
-    parts = inner.split(',')
-    if parts.size < 2
-      return 0_i64
-    end
-    imm_of(parts[1].strip)
-  end
-
-  def enc_pair(ops : Array(String), load : Bool) : Nil
-    if ops.size < 3 || ops.size > 4
-      fail("#{load ? "ldp" : "stp"} takes two registers and a memory operand")
-      return
-    end
-    rt = ops[0]
-    rt2 = ops[1]
-    mem = ops[2]
-    fp = is_d?(rt)
-    if fp
-      unless is_d?(rt2)
-        fail("pair '#{rt}, #{rt2}': both registers must be d registers")
-        return
+    return false if ops.size == 0
+    target = ops[ops.size - 1].text
+    if m == "b" || m == "bl"
+      return false unless ops.size == 1
+      base = m == "bl" ? 0x94000000_i64 : 0x14000000_i64
+      unless to_label(target, 1)
+        return false unless symbol_ok?(target)
+        add_reloc(m == "bl" ? RelocKind::A64Call26 : RelocKind::A64Jump26, target)
       end
-    else
-      unless is_x?(rt) && is_x?(rt2) && rt != "sp" && rt2 != "sp"
-        fail("pair '#{rt}, #{rt2}': the pair takes two x or two d registers")
-        return
-      end
-    end
-    base_reg = memory_base(mem)
-    return if !@failure.nil?
-    offset = memory_offset(mem)
-    kind = 0x01000000_i64
-    if mem.ends_with?("!")
-      kind = 0x01800000_i64
-    elsif ops.size == 4
-      if !ops[3].starts_with?("#") || mem.index(',') != nil
-        fail("'#{mem}, #{ops[3]}': a post-index form takes [reg] then #n")
-        return
-      end
-      offset = imm_of(ops[3])
-      kind = 0x00800000_i64
-    end
-    if offset % 8_i64 != 0 || offset < -512_i64 || offset > 504_i64
-      fail("pair offset #{offset} must be a multiple of 8 between -512 and 504")
-      return
-    end
-    imm7 = (offset // 8_i64) & 0x7f_i64
-    word = fp ? 0x6C000000_i64 : 0xA8000000_i64
-    word = word | kind
-    word = word | (load ? 0x00400000_i64 : 0_i64)
-    word = word | (imm7 << 15)
-    word = word | rt2_field(reg_code(rt2))
-    word = word | rn_field(base_reg)
-    word = word | reg_code(rt).to_i64
-    emit(word)
-  end
-
-  def enc_single(ops : Array(String), load : Bool, byte : Bool) : Nil
-    if ops.size != 2
-      fail("a single load or store takes a register and a memory operand")
-      return
-    end
-    rt = ops[0]
-    mem = ops[1]
-    if byte
-      unless is_w?(rt)
-        fail("'#{rt}': strb and ldrb take a w register")
-        return
-      end
-    else
-      unless is_x?(rt)
-        fail("'#{rt}': str and ldr take an x register here")
-        return
-      end
-    end
-    base_reg = memory_base(mem)
-    return if !@failure.nil?
-    if mem.ends_with?("!") || (mem.index(']') != nil && mem.byte_at(mem.bytesize - 1).to_i32 != 93)
-      fail("'#{mem}': pre- and post-indexed single transfers are not encoded")
-      return
-    end
-    offset = memory_offset(mem)
-    if offset < 0
-      fail("'#{mem}': a negative offset is not encoded for single transfers")
-      return
-    end
-    if byte
-      if offset > 4095_i64
-        fail("'#{mem}': the byte offset must fit 12 bits")
-        return
-      end
-      word = 0x39000000_i64 | (load ? 0x00400000_i64 : 0_i64)
-      word = word | (offset << 10) | rn_field(base_reg) | reg_code(rt).to_i64
-      emit(word)
-      return
-    end
-    if offset % 8_i64 != 0 || offset // 8_i64 > 4095_i64
-      fail("'#{mem}': the offset must be a multiple of 8 below 32768")
-      return
-    end
-    word = 0xF9000000_i64 | (load ? 0x00400000_i64 : 0_i64)
-    word = word | ((offset // 8_i64) << 10) | rn_field(base_reg) | reg_code(rt).to_i64
-    emit(word)
-  end
-
-  def enc_cbz(ops : Array(String), nonzero : Bool) : Nil
-    if ops.size != 2 || !is_x?(ops[0]) || ops[0] == "sp"
-      fail("cbz and cbnz take an x register and a local label")
-      return
-    end
-    unless local_label?(ops[1])
-      fail("'#{ops[1]}': cbz and cbnz take a local label here")
-      return
-    end
-    @fixups << fixup_for(ops[1], @words.size, 0)
-    base = nonzero ? 0xB5000000_i64 : 0xB4000000_i64
-    emit(base | reg_code(ops[0]).to_i64)
-  end
-
-  def enc_branch(ops : Array(String), link : Bool) : Nil
-    if ops.size != 1
-      fail("#{link ? "bl" : "b"} takes one target")
-      return
-    end
-    target = ops[0]
-    base = link ? 0x94000000_i64 : 0x14000000_i64
-    if local_label?(target)
-      @fixups << fixup_for(target, @words.size, 1)
       emit(base)
-      return
+      return true
     end
-    if sym_mod(target) != 0
-      fail("'#{target}': a branch takes a plain symbol or a local label")
-      return
+    if (m == "cbz" || m == "cbnz") && ops.size == 2 && ops[0].plain?
+      return false unless to_label(target, 0)
+      emit((ops[0].x? ? 0x80000000_i64 : 0_i64) | (m == "cbnz" ? 0x35000000_i64 : 0x34000000_i64) | ops[0].number)
+      return true
     end
-    unless symbol_ok?(target)
-      fail("'#{target}' is not a symbol name")
-      return
+    if (m == "tbz" || m == "tbnz") && ops.size == 3 && ops[0].plain? && ops[1].imm?
+      bit = ops[1].value
+      return false unless bit >= 0_i64 && bit < ops[0].bits.to_i64 && to_label(target, 3)
+      emit((bit >= 32_i64 ? 0x80000000_i64 : 0_i64) | (m == "tbnz" ? 0x37000000_i64 : 0x36000000_i64) | ((bit & 31_i64) << 19) | ops[0].number)
+      return true
     end
-    add_reloc(link ? RelocKind::A64Call26 : RelocKind::A64Jump26, target)
-    emit(base)
+    return false unless ops.size == 1 && m.starts_with?("b")
+    condition = a64_condition(m.starts_with?("b.") ? m[2, m.bytesize - 2] : m[1, m.bytesize - 1])
+    return false unless condition >= 0 && to_label(target, 0)
+    emit(0x54000000_i64 | condition.to_i64)
+    true
   end
 
-  def enc_blr(ops : Array(String)) : Nil
-    if ops.size != 1 || !is_x?(ops[0])
-      fail("blr takes one x register")
-      return
-    end
-    emit(0xD63F0000_i64 | rn_field(reg_code(ops[0])))
-  end
-
-  def enc_ret(ops : Array(String)) : Nil
-    if ops.size == 0
-      emit(0xD65F03C0_i64)
-      return
-    end
-    if ops.size == 1 && ops[0] == "x30"
-      emit(0xD65F03C0_i64)
-      return
-    end
-    fail("ret takes no operand, or x30 here")
-  end
-
-  def enc_svc(ops : Array(String)) : Nil
-    if ops.size != 1
-      fail("svc takes one immediate")
-      return
-    end
-    value = imm_of(ops[0])
-    if value < 0 || value > 0xffff_i64
-      fail("svc '#{ops[0]}': the immediate must fit 16 bits")
-      return
-    end
-    emit(0xD4000001_i64 | (value << 5))
-  end
-
-  # `msr tpidr_el0, xN`: the thread-pointer write the Linux start code makes. The system register encodes as
-  # S3_3_C13_C0_2 (op0 3, op1 3, CRn 13, CRm 0, op2 2) with the MSR form, 0xD51BD040, and the source register in
-  # bits 0 to 4. Any other system register is refused by name.
-  def enc_msr(ops : Array(String)) : Nil
-    if ops.size != 2 || ops[0] != "tpidr_el0" || !is_x?(ops[1]) || ops[1] == "sp"
-      fail("msr takes tpidr_el0 and an x register here, got #{ops.join(", ")}")
-      return
-    end
-    emit(0xD51BD040_i64 | reg_code(ops[1]).to_i64)
-  end
-
-  # `mrs xN, tpidrro_el0` and `mrs xN, tpidr_el0`: the thread-pointer reads (darwin's is the read-only register;
-  # the prelude reads it for the running thread's block). S3_3_C13_C0_3 and S3_3_C13_C0_2 with the MRS form,
-  # 0xD53BD060 and 0xD53BD040, and the destination in bits 0 to 4. Any other system register is refused by name.
-  def enc_mrs(ops : Array(String)) : Nil
-    if ops.size != 2 || !is_x?(ops[0]) || ops[0] == "sp" || !(ops[1] == "tpidrro_el0" || ops[1] == "tpidr_el0")
-      fail("mrs takes an x register and tpidrro_el0 or tpidr_el0 here, got #{ops.join(", ")}")
-      return
-    end
-    emit((ops[1] == "tpidrro_el0" ? 0xD53BD060_i64 : 0xD53BD040_i64) | reg_code(ops[0]).to_i64)
-  end
-
-  def enc_hint(mnemonic : String, ops : Array(String)) : Nil
-    if ops.size != 0
-      fail("#{mnemonic} takes no operand")
-      return
-    end
-    number = 0_i64
-    if mnemonic == "yield"
-      number = 1_i64
-    elsif mnemonic == "wfe"
-      number = 2_i64
-    elsif mnemonic == "wfi"
-      number = 3_i64
-    elsif mnemonic == "sev"
-      number = 4_i64
-    end
-    emit(0xD503201F_i64 | (number << 5))
+  # `.inst` and `.word` with the words of instructions, and `.arch_extension`,
+  # which asks LLVM's assembler for instructions this one always knows.
+  def data_statement(m : String, ops : Array(A64Operand)) : Bool
+    return ops.size == 1 if m == ".arch_extension"
+    return false unless (m == ".inst" || m == ".word" || m == ".long" || m == ".4byte") && ops.size > 0
+    return false unless ops.all? { |o| o.imm? && o.value >= -2147483648_i64 && o.value <= 4294967295_i64 }
+    ops.each { |o| emit(o.value & 0xffffffff_i64) }
+    true
   end
 
   # Patches each branch and address to the label it names. Labels are the
@@ -743,17 +347,14 @@ pub class AsmAssembler
       while j < @label_names.size
         if @label_names[j] == fix.label
           at = @label_words[j]
-          if fix.forward && at > fix.index && (target < 0 || at < target)
-            target = at
-          end
-          if !fix.forward && at <= fix.index && at > target
-            target = at
-          end
+          target = at if fix.way == 0
+          target = at if fix.way > 0 && at > fix.index && (target < 0 || at < target)
+          target = at if fix.way < 0 && at <= fix.index && at > target
         end
         j += 1
       end
       if target < 0
-        fail("local label #{fix.label}#{fix.forward ? "f" : "b"} has no definition in its direction")
+        fail("local label #{fix.label}#{fix.way > 0 ? "f" : "b"} has no definition in its direction")
         return
       end
       disp = (target - fix.index).to_i64
@@ -765,6 +366,12 @@ pub class AsmAssembler
         @words[fix.index] = @words[fix.index] | ((disp & 0x7ffff_i64) << 5)
       elsif fix.kind == 1
         @words[fix.index] = @words[fix.index] | (disp & 0x3ffffff_i64)
+      elsif fix.kind == 3
+        if disp < -8192_i64 || disp > 8191_i64
+          fail("the branch to #{fix.label} is out of the 14-bit range")
+          return
+        end
+        @words[fix.index] = @words[fix.index] | ((disp & 0x3fff_i64) << 5)
       else
         bytes = disp * 4_i64
         immlo = bytes & 3_i64
@@ -774,4 +381,31 @@ pub class AsmAssembler
       i += 1
     end
   end
+end
+
+# What `${N:letter}` writes for an operand whose plain text is `text`, or nil
+# where LLVM refuses the letter: w and x are a general register's names at 32
+# and 64 bits, b, h, s, d and q a floating-point register's, and `a` the memory
+# a general register addresses. A constant is itself behind each of them, but the
+# zero register for a 0 behind w and x, and its negative behind n.
+pub def a64_modified(text : String, letter : UInt8) : String?
+  c = letter.to_i32
+  number = text[1, text.bytesize - 1]
+  if text.starts_with?("x")
+    return "w#{number}" if c == 119
+    return text if c == 120 || c == 99
+    return "[#{text}]" if c == 97
+    return nil
+  end
+  if text.starts_with?("v")
+    return "b#{number}" if c == 98
+    return "h#{number}" if c == 104
+    return "s#{number}" if c == 115
+    return "d#{number}" if c == 100
+    return "q#{number}" if c == 113
+    return nil
+  end
+  return c == 119 ? "wzr" : "xzr" if text == "0" && (c == 119 || c == 120) # asm-zero-constant
+  return negated(text) if c == 110
+  c == 97 || c == 98 || c == 99 || c == 100 || c == 104 || c == 113 || c == 115 || c == 119 || c == 120 ? text : nil
 end

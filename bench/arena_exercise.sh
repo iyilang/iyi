@@ -309,7 +309,7 @@ case "$(uname -s)" in
     # kernel32's `VirtualAlloc` and `VirtualFree`, so it may add none.
     allowed_symbols=""
     ;;
-  *) allowed_symbols="__error _tlv_bootstrap backtrace dladdr dprintf pthread_create pthread_join pthread_kill sigaction sigaltstack sysctlbyname thread_switch read close _dyld_get_image_header _dyld_get_image_vmaddr_slide clock_gettime clock_gettime_nsec_np exit kevent kqueue mmap munmap os_sync_wait_on_address os_sync_wake_by_address_all pthread_get_stackaddr_np pthread_self write" ;;
+  *) allowed_symbols="__error _tlv_bootstrap backtrace dladdr dprintf pthread_create pthread_join pthread_kill pthread_sigmask sigaction sigaltstack sysctlbyname thread_switch read close _dyld_get_image_header _dyld_get_image_vmaddr_slide clock_gettime clock_gettime_nsec_np exit kevent kqueue mmap munmap os_sync_wait_on_address os_sync_wake_by_address_all pthread_get_stackaddr_np pthread_self write" ;;
 esac
 allowed_libs="libSystem libc.so ld-linux libgcc_s"
 
@@ -451,8 +451,8 @@ echo "  price of a heap that can hand memory back."
 # nobody reads a printed number twice.
 #
 # Of the *minimum* of three runs each, which is the same answer this
-# repository gives noise everywhere else (`bench/daemon_full_build.py`:
-# "build time has a floor and noise only ever adds"). One sample per arm
+# repository gives noise everywhere else: a time has a floor, and noise
+# only ever adds. One sample per arm
 # failed a darwin runner at 44 ns against a 13 ns bump - 3.4x - on a
 # commit that touched neither allocator: a shared three-core box that
 # happened to give the bump pointer its best run and the arena one of its

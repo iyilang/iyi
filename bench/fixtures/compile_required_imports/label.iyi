@@ -1,0 +1,3 @@
+def label : String
+  "label #{Item.new(7).code}"
+end

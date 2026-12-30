@@ -1,0 +1,8 @@
+# The class variables a file with a `module` header declares, when another file imports it.
+import app/base
+import app/kid
+
+App::Base.run
+App::Base.set(App::Kid::Cube.new)
+puts App::Base.sides
+puts App::Base::Holder.new.told

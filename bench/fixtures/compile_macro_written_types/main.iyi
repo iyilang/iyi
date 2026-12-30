@@ -1,0 +1,35 @@
+# A macro resolves the types a def's parameters are written with, and asks them what they are.
+class Job
+  macro inherited
+    macro finished
+      \{% perform = @type.methods.find { |m| m.name == "perform" } %}
+      \{% if perform %}
+        def self.shape : Array(String)
+          out = [] of String
+          \{% for a in perform.args %}
+            \{% type = a.restriction.resolve %}
+            \{% if type.nilable? %}
+              \{% inner = type.union_types.reject { |t| t == Nil }.first %}
+              out << "nilable \{{ inner }} of \{{ type.union_types }}"
+            \{% else %}
+              out << "\{{ type }} \{{ type.union? }} \{{ type.class? }} \{{ type.struct? }} \{{ type <= String }} \{{ type.union_types.size }} \{{ type.abstract? }}"
+            \{% end %}
+          \{% end %}
+          out
+        end
+      \{% end %}
+    end
+  end
+end
+
+struct Money
+  def initialize(@cents : Int32)
+  end
+end
+
+class Mail < Job
+  def perform(id : Int32, name : String?, tags : Array(String), at : Float64 | Nil, notes : Array(String)?, rate : Money?, both : Int32 | String, pair : Tuple(Int32, String), by : Hash(String, Int32)) : Nil
+  end
+end
+
+puts Mail.shape.join("\n")

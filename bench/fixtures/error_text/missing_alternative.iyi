@@ -1,0 +1,5 @@
+def area(side : Int32 | Flaot64) : Int32
+  1
+end
+
+puts area(3)

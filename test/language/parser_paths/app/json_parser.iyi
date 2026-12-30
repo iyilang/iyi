@@ -1,0 +1,5 @@
+module app/json_parser
+
+pub def value : Int32
+  1
+end

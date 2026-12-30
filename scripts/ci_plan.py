@@ -102,6 +102,9 @@ FAST = ["build", "format", "iyi", "iyi-tests", "stale-rg3", "compiler-specs", "s
 SELFHOST = ["selfhost", "selfhost-ir-oracle", "selfhost-darwin", "selfhost-windows", "selfhost-linux-arm64",
             "selfhost-build-linux", "selfhost-build-windows"]
 
+# The archives, each built by the iyi seed.lock names, and the bare machine one is installed on.
+PACKAGES = ["binary", "linux-arm64-package", "darwin-package", "windows-package", "clean-room"]
+
 # Selecting the Windows shards used to select the Linux shards through `needs`.
 # Keep that coverage without making Windows wait for the shards, and select
 # the oracle whenever the Linux shards are selected.
@@ -118,11 +121,24 @@ PORT_ONLY = {
 READ_BY = [
     ("a .cr or .iyi file, which the formatter checks", lambda p: p.endswith((".cr", ".iyi")), ["format"]),
     ("the compiler written in iyi", PORT_ONLY["the compiler written in iyi"], SELFHOST),
+    ("the port's wasm32 back end, whose modules run where wasi-sdk and wasmtime are",
+     lambda p: p.startswith("src/compiler/native/wasm/") or p.startswith("src/compiler/native/link/wasi_")
+     or (p.startswith("src/compiler/native/rt/") and ("wasi" in p or "wasm32" in p or "host" in p))
+     or p in ("src/compiler/command/sandbox.iyi", "src/compiler/lower/c_abi.iyi", "src/compiler/lower/proc_cast.iyi"),
+     ["wasi-run", "wasm32-collector", "wasm-freestanding"]),
     ("a self-host path, read by the self-host gates", lambda p: is_selfhost(p), SELFHOST),
-    ("this script, which bench/selfhost_formatter_exercise.sh imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
+    ("this script, which bench/selfhost_formatter_compare.py imports", lambda p: p == "scripts/ci_plan.py", SELFHOST),
+    ("what an archive is built, packaged and installed with",
+     lambda p: p in ("Makefile", "Makefile.win", "seed.lock", "install.sh", "install.ps1", "src/IYI_VERSION")
+     or p.startswith(("tools/iyi-fetch/", "scripts/seed", "scripts/stage", "scripts/package-")), PACKAGES),
+    ("the compiler written in iyi, which the seed has to build", PORT_ONLY["the compiler written in iyi"], ["binary"]),
     ("iyi's own tests, read by the hosted test job", PORT_ONLY["iyi's own tests"], ["iyi-tests"]),
     ("compiler sources imported by an iyi test",
      lambda p: PORT_ONLY["the compiler written in iyi"](p) and tests_import_compiler(), ["iyi-tests"]),
+    ("the compiler written in iyi, the prelude, the library and iyi's tests, which the self-built tool compiles",
+     lambda p: (p.startswith(("src/compiler/", "src/iyi/", "src/std/")) and p.endswith((".iyi", ".ir")))
+     or p.startswith("test/") or re.fullmatch(r"bench/std_\w+_test\.iyi", p) is not None,
+     ["selfbuilt"]),
 ]
 
 # Changes to a stale input must exercise the same acceptance, gates and
@@ -259,6 +275,9 @@ def full_set_passed(sha, token, repository, bookkeeping):
 
 
 def is_doc(path):
+    # The guide's pages are compiled into both compilers, so a change to one is a change to the source.
+    if path.startswith("src/compiler/command/guide/"):
+        return False
     return path.endswith(".md") or path.startswith(("doc/", "editors/"))
 
 
@@ -322,7 +341,8 @@ class Reach:
         reference is `bench/<directory>` as written, or the directory's name in
         quotes on a line that builds a path from the script's own place or from
         `bench` (`Path(__file__).resolve().parent / "build_speed"`,
-        `ROOT / "bench" / "build_speed" / "hello.go"`). What such a line puts
+        `ROOT / "bench" / "build_speed" / "hello.go"`), or a Python import out
+        of it (`from build_speed.rows import ROWS`). What such a line puts
         after the name is not read, so it reaches every file in the directory.
         """
         parts = path.split("/")
@@ -336,7 +356,7 @@ class Reach:
             )
             rest = "/".join(parts[2:])
             from_parts = re.compile(
-                rf"""(?:__file__|["']bench["'])[^\n]*["']{re.escape(parts[1])}["']"""
+                rf"""(?:__file__|["']bench["'])[^\n]*["']{re.escape(parts[1])}["']|^[ \t]*from {re.escape(parts[1])}\.""", re.M
             )
 
             def nested(text):

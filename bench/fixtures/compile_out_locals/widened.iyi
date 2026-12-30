@@ -1,0 +1,14 @@
+# Nor is there room for a value of another type.
+@[Unsafe("frexp writes the exponent through the pointer it is given")]
+lib LibParts
+  fun frexp(value : Float64, exponent : Int32*) : Float64
+end
+
+def f : Nil
+  LibParts.frexp(8.0, out x)
+  puts x
+  x = "s"
+  puts x
+end
+
+f

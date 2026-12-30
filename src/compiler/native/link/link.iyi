@@ -24,6 +24,7 @@ import compiler/native/link/elf_exe::{link_elf}
 import compiler/native/link/pe_exe::{link_pe, link_pe_image, PeImage}
 import compiler/native/emit::{SectionWriter}
 import compiler/native/obj/dwarf::{build_line_table, macho_dwarf_file}
+import compiler/native/obj/dwarf_info::{DebugSections, macho_debug_file}
 
 class LinkConst
   # A relocation's target code: a symbol (code >= 0), an import (code < 0), or a
@@ -282,16 +283,17 @@ class Linker
     return LinkError.new(failure_text) unless @failure.nil?
     bytes = @exe.write
     companions = Hash(String, Bytes).new
-    if flat = debug_companion
+    if flat = debug_companion(bytes)
       companions[".dwarf"] = flat
     end
     LinkedImage.new(bytes, companions)
   end
 
   # The flat DWARF file beside the executable, whose line tables a backtrace reads (std/debug), with every function
-  # at the address it was given; nil when no object has any.
-  def debug_companion : Bytes?
+  # at the address it was given; nil when no object has any. With `--debug` it is what lldb reads of *executable* too.
+  def debug_companion(executable : Bytes) : Bytes?
     line = SectionWriter.new
+    told : DebugSections? = nil
     any = false
     o = 0
     while o < @objects.size
@@ -303,13 +305,23 @@ class Linker
           sizes << obj.symbols[func.symbol].size
           addresses << addr_of(@sym_base[o] + func.symbol.to_i64)
         end
-        build_line_table(line, obj.debug_funcs, obj.debug_files, sizes, addresses)
+        if debug = obj.debug
+          globals = Hash(String, Int64).new
+          named = Hash(String, Bool).new
+          debug.globals.each { |global| named[global.symbol] = true }
+          obj.symbols.each_with_index { |symbol, k| globals[symbol.name] = addr_of(@sym_base[o] + k.to_i64) if named.has_key?(symbol.name) }
+          sections = told || DebugSections.new
+          sections.add_unit(obj, debug, obj.debug_funcs, obj.debug_files, addresses, globals)
+          told = sections
+        else
+          build_line_table(line, obj.debug_funcs, obj.debug_files, sizes, addresses)
+        end
         any = true
       end
       o = o + 1
     end
     return nil unless any
-    macho_dwarf_file(line.bytes)
+    told ? macho_debug_file(told, executable) : macho_dwarf_file(line.bytes)
   end
 
   def add_framework(name : String) : Nil
@@ -1114,7 +1126,7 @@ class Linker
 end
 
 # The name a Windows executable records for its program database: its own, with `.pdb` for its extension.
-def pdb_name_of(identifier : String) : String
+pub def pdb_name_of(identifier : String) : String
   return identifier[0, identifier.bytesize - 4] + ".pdb" if identifier.ends_with?(".exe")
   identifier + ".pdb"
 end

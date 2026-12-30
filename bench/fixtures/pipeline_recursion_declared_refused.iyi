@@ -1,0 +1,34 @@
+# Three defs with a declared type that call each other. The last ends in an `if` with no `else`, and what is said of it is what
+# it returned when it was first typed, before the type of the others is known to be narrower than they declare.
+abstract class Shape
+end
+
+class Dot < Shape
+end
+
+def first(go : Bool) : Shape
+  if go
+    x = first(false)
+    y = second(false)
+  end
+  Dot.new
+end
+
+def second(go : Bool) : Shape
+  if go
+    x = second(false)
+    y = third(false)
+    z = first(false)
+  end
+end
+
+def third(go : Bool) : Shape
+  if go
+    x = third(false)
+    y = second(false)
+    z = first(false)
+  end
+  Dot.new
+end
+
+first(true)

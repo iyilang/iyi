@@ -9,7 +9,9 @@
 #
 #   1. Off is nothing: a program built without -Diyi_chaos names nothing
 #      of the scheduler's in its IR, and the same program built with it
-#      does.
+#      does. CHAOS_NAMES=program reads the names in the program and in the
+#      debug file beside it, for a compiler that writes no LLVM IR (the
+#      self-hosted one, bench/selfhost_chaos_exercise.sh).
 #   2. The bugs pass without it: bench/chaos_claim.iyi (a check-then-act
 #      on an `Atomic`) and bench/chaos_join.iyi (a missing join), each
 #      built once and run PLAIN_RUNS times on one worker (IYI_WORKERS=1),
@@ -47,6 +49,7 @@ IYI="${IYI:-$REPO/bin/iyi}"
 WORK="$(mktemp -d)"
 EXE=""
 PLAIN_RUNS="${PLAIN_RUNS-40}"
+CHAOS_NAMES="${CHAOS_NAMES:-ir}"
 
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT)
@@ -63,6 +66,10 @@ cd "$WORK" || exit 1
 
 step() { echo "== $1"; }
 die() { echo "FAIL: $*"; exit 1; }
+case "$CHAOS_NAMES" in
+  ir | program) ;;
+  *) die "CHAOS_NAMES must be ir or program" ;;
+esac
 case "$PLAIN_RUNS" in
   ''|*[!0-9]*) die "PLAIN_RUNS must be a positive integer" ;;
 esac
@@ -210,15 +217,31 @@ seeds() { # prelude, label
 
 # ── 1. Off is nothing ─────────────────────────────────────────────────────
 step "a build without -Diyi_chaos carries none of the scheduler"
-off_is_nothing() { # prelude, label
-  local prelude="$1" label="$2"
-  build "off-$label" "$prelude" "$REPO/bench/chaos_claim.iyi" --emit llvm-ir || { echo "$label: the plain build failed:"; tail -20 "build-off-$label.log"; return 1; }
-  if grep -q "IyiChaos" "off-$label.ll"; then
-    echo "$label: a plain build names the chaos scheduler: $(grep -m1 -o '[^ ]*IyiChaos[^ ]*' "off-$label.ll")"; return 1
+# What a build left that its names stand in, as text: its IR, or the program
+# and the debug file beside it.
+names_of() { # build's name
+  local file
+  if [ "$CHAOS_NAMES" = ir ]; then
+    cat "$1.ll"
+    return
   fi
-  build "on-$label" "$prelude" "$REPO/bench/chaos_claim.iyi" --emit llvm-ir -Diyi_chaos || { echo "$label: the chaos build failed:"; tail -20 "build-on-$label.log"; return 1; }
-  grep -q "IyiChaos" "on-$label.ll" || { echo "$label: a chaos build names no chaos scheduler"; return 1; }
-  echo "  $label: plain IR names nothing of it, the -Diyi_chaos IR does ($(grep -c 'IyiChaos' "on-$label.ll") lines)"
+  for file in "$1$EXE" "$1.pdb" "$1.dwarf"; do
+    if [ -f "$file" ]; then LC_ALL=C tr -c '[:print:]' '\n' < "$file"; fi
+  done
+}
+off_is_nothing() { # prelude, label
+  local prelude="$1" label="$2" emit=()
+  [ "$CHAOS_NAMES" = program ] || emit=(--emit llvm-ir)
+  build "off-$label" "$prelude" "$REPO/bench/chaos_claim.iyi" ${emit[@]+"${emit[@]}"} || { echo "$label: the plain build failed:"; tail -20 "build-off-$label.log"; return 1; }
+  names_of "off-$label" > "off-$label.names"
+  grep -q "IyiWorkers" "off-$label.names" || { echo "$label: the plain build's names were not found"; return 1; }
+  if grep -q "IyiChaos" "off-$label.names"; then
+    echo "$label: a plain build names the chaos scheduler: $(grep -m1 -o '[^ ]*IyiChaos[^ ]*' "off-$label.names")"; return 1
+  fi
+  build "on-$label" "$prelude" "$REPO/bench/chaos_claim.iyi" ${emit[@]+"${emit[@]}"} -Diyi_chaos || { echo "$label: the chaos build failed:"; tail -20 "build-on-$label.log"; return 1; }
+  names_of "on-$label" > "on-$label.names"
+  grep -q "IyiChaos" "on-$label.names" || { echo "$label: a chaos build names no chaos scheduler"; return 1; }
+  echo "  $label: a plain build names nothing of it, the -Diyi_chaos build does ($(grep -c 'IyiChaos' "on-$label.names") lines)"
 }
 off_is_nothing "" shipped || exit 1
 

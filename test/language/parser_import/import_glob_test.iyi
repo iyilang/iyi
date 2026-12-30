@@ -1,0 +1,8 @@
+module test/language/parser_import/import_glob_test
+
+import app/greeter::*
+
+test "parses a glob import of app greeter" do
+  assert_eq 7, polite
+  assert_eq 9, Greet.new.value
+end

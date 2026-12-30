@@ -1,0 +1,19 @@
+# As bodies_private_pos_block, with a type that is no proc's for the block: what the block takes is not read from it.
+class TcPos
+  private class Inn
+    def inner : Int32
+      1
+    end
+  end
+
+  def self.make
+    Inn.new
+  end
+end
+
+def tc_with_inn(& : TcPos::Inn) : Int32
+  yield
+  3
+end
+
+puts tc_with_inn { TcPos.make }

@@ -678,9 +678,9 @@ PY
 
   prove_mutation "a constant's Path is not typed by a read before its assignment (type_assign(Path) bind_to)" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '      if bound = @program.const_value_types[node.value.object_id]?
-        set_type(target, bound)
-      end' \
+    '    if bound = @program.const_value_types[value.object_id]?
+      set_type(target, bound)
+    end' \
     '      # mutated: the assignment Path is not bound' \
     "BELOW FLOOR" -- child_gate "$PROOF_FLOOR" || status=1
 
@@ -708,9 +708,9 @@ PY
 
   prove_mutation "a proc pointer with no receiver is refused, not expanded (main_visitor.cr 1487-1490)" \
     "$REPO/src/compiler/semantic/main_visitor.iyi" \
-    '    if obj.nil?
+    '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
       return proc_pointer_expansion(node)' \
-    '    if obj.nil?
+    '    if obj.nil? || obj.is_a?(Var) || obj.is_a?(InstanceVar) || obj.is_a?(ClassVar)
       return refuse(node, "a proc pointer with no receiver is refused in this mutant")' \
     "BELOW FLOOR" -- child_gate "$PROOF_FLOOR" || status=1
 

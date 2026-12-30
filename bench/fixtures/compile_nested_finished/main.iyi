@@ -1,0 +1,32 @@
+# `macro finished` written in an enum and in a trait is expanded there once the program is read.
+enum Color
+  Red
+  Blue
+
+  macro finished
+    def self.names : String
+      {{ @type.constants.map(&.stringify).join(" ") }}
+    end
+  end
+end
+
+trait Shape
+  abstract def side : Int32
+
+  macro finished
+    def area : Int32
+      side * side
+    end
+  end
+end
+
+struct Square
+end
+
+impl Shape for Square
+  def side : Int32
+    4
+  end
+end
+
+puts Color.names, Square.new.area

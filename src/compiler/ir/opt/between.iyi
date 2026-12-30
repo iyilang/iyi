@@ -1,0 +1,100 @@
+module compiler/ir/opt/between
+
+import compiler/ir/inst::{IntPredicate}
+import compiler/ir/values::{u64_as_i64}
+import compiler/ir/opt/fold::{unsigned_value, canonical}
+
+# The integers a compare with a constant lets through, as a run on the ring of the 2^bits there are: its first one, and how many
+# come after that. Signed and unsigned order are two places to cut the same ring, so a run is told without either. No run here is
+# empty or the whole ring: fold_range_icmp has settled those compares.
+pub struct Run
+  getter first : UInt64
+  getter more : UInt64
+
+  def initialize(@first : UInt64, @more : UInt64)
+  end
+end
+
+def ring_end(bits : Int32) : UInt64
+  0xFFFFFFFFFFFFFFFF_u64.unsafe_shr(64 - bits)
+end
+
+# The run `x predicate c` lets through, or nil when it is empty or everything, or the predicate is none.
+pub def passing(predicate : Int64, bits : Int32, c : Int64) : Run?
+  last = ring_end(bits)
+  at = unsigned_value(bits, c)
+  return Run.new(at, 0_u64) if predicate == IntPredicate::EQ.value.to_i64
+  return Run.new((at &+ 1_u64) & last, last &- 1_u64) if predicate == IntPredicate::NE.value.to_i64
+  # The least number of the order, and how far c is from it.
+  signed = predicate >= IntPredicate::SGT.value.to_i64
+  least = signed ? 1_u64.unsafe_shl(bits - 1) : 0_u64
+  far = (at &- least) & last
+  case predicate
+  when IntPredicate::UGT.value.to_i64, IntPredicate::SGT.value.to_i64
+    far == last ? nil : Run.new((at &+ 1_u64) & last, last &- far &- 1_u64)
+  when IntPredicate::UGE.value.to_i64, IntPredicate::SGE.value.to_i64
+    far == 0_u64 ? nil : Run.new(at, last &- far)
+  when IntPredicate::ULT.value.to_i64, IntPredicate::SLT.value.to_i64
+    far == 0_u64 ? nil : Run.new(least, far &- 1_u64)
+  when IntPredicate::ULE.value.to_i64, IntPredicate::SLE.value.to_i64
+    far == last ? nil : Run.new(least, far)
+  else
+    nil
+  end
+end
+
+# What a run leaves out.
+pub def outside(run : Run, bits : Int32) : Run
+  last = ring_end(bits)
+  Run.new((run.first &+ run.more &+ 1_u64) & last, last &- run.more &- 1_u64)
+end
+
+# Whether two runs have no number in common.
+pub def apart?(a : Run, b : Run, bits : Int32) : Bool
+  last = ring_end(bits)
+  a.more < ((b.first &- a.first) & last) && b.more < ((a.first &- b.first) & last)
+end
+
+# The numbers in both of two runs that are not apart, or nil when they are two pieces.
+pub def common(a : Run, b : Run, bits : Int32) : Run?
+  last = ring_end(bits)
+  # Where b begins, told from where a does.
+  step = (b.first &- a.first) & last
+  if step <= a.more
+    # It begins inside a. One that goes round to a's first number again has a second piece there.
+    return nil if b.more > last &- step # between-two-pieces
+    rest = a.more &- step
+    return Run.new(b.first, rest < b.more ? rest : b.more)
+  end
+  # It begins behind a, and comes round into it.
+  rest = b.more &- (last &- step) &- 1_u64
+  Run.new(a.first, rest < a.more ? rest : a.more)
+end
+
+# `x <= c`, or `x < c + 1` where that is the shorter constant: of two numbers beside each other the one nearer to zero.
+def up_to(c : UInt64, bits : Int32, signed : Bool) : {IntPredicate, Int64}
+  at = canonical(bits, u64_as_i64(c))
+  return {signed ? IntPredicate::SLT : IntPredicate::ULT, at + 1_i64} if at < 0_i64
+  {signed ? IntPredicate::SLE : IntPredicate::ULE, at}
+end
+
+# The same of `x >= c`, or `x > c - 1`.
+def at_least(c : UInt64, bits : Int32, signed : Bool) : {IntPredicate, Int64}
+  at = canonical(bits, u64_as_i64(c))
+  return {signed ? IntPredicate::SGT : IntPredicate::UGT, at - 1_i64} if at > 0_i64
+  {signed ? IntPredicate::SGE : IntPredicate::UGE, at}
+end
+
+# The compare that asks whether a number is in a run, or nil when it takes a subtraction first.
+pub def told_by(run : Run, bits : Int32) : {IntPredicate, Int64}?
+  last = ring_end(bits)
+  half = 1_u64.unsafe_shl(bits - 1)
+  final = (run.first &+ run.more) & last
+  return {IntPredicate::EQ, canonical(bits, u64_as_i64(run.first))} if run.more == 0_u64
+  return {IntPredicate::NE, canonical(bits, u64_as_i64(run.first &- 1_u64))} if run.more == last &- 1_u64
+  return up_to(final, bits, false) if run.first == 0_u64
+  return at_least(run.first, bits, false) if final == last
+  return up_to(final, bits, true) if run.first == half
+  return at_least(run.first, bits, true) if final == half &- 1_u64
+  nil
+end

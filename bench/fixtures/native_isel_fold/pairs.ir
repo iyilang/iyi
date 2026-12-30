@@ -80,7 +80,7 @@ entry:
 }
 define internal i64 @atomic_pair(ptr %base) {
 entry:
-  %p = getelementptr i64, ptr %base, i64 1
+  %p = getelementptr inbounds { i64, i64 }, ptr %base, i32 0, i32 1
   %a = load i64, ptr %base, align 8 atomic acquire
   %b = load i64, ptr %p, align 8 atomic acquire
   %r = add i64 %a, %b

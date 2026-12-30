@@ -1,0 +1,4 @@
+# The program is its own metaclass.
+abstract def self.category : String
+
+puts 1

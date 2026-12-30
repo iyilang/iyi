@@ -35,12 +35,10 @@
     whether `Invoke-WebRequest` needs `-UseBasicParsing`, and both are handled
     below.
 
-    What a person still needs after this: the Visual C++ build tools. An iyi
-    program is linked by `cl.exe` and the compiler finds it, and the Windows
-    SDK's libraries, through the registry — so no developer prompt is needed,
-    but the toolset has to be installed. This script says so if it cannot
-    find it. A gigabyte of MSVC under a licence this project does not hold is
-    not something the zip can carry.
+    Nothing else is needed to build a program: iyi links it itself. Only one
+    that binds a C library is linked by `cl.exe`, which the compiler finds,
+    with the Windows SDK's libraries, through the registry. This script says
+    so if it cannot find the Visual C++ build tools.
 #>
 [CmdletBinding()]
 param(
@@ -219,7 +217,8 @@ try {
         # delete below then meets its image still open.
         $installed = @(& $existing version 2>$null)[0]
         Say "replacing what is already at ${Prefix}: $installed"
-        foreach ($name in @('iyi.exe', 'iyi-fetch.exe', 'LLVM-C.dll')) {
+        # The last three are what installs before 0.23.0 had.
+        foreach ($name in @('iyi.exe', 'iyi-fetch.exe', 'iyi-hosted.exe', 'iyi-native.exe', 'LLVM-C.dll')) {
             $path = Join-Path $bin $name
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
             # The `version` above has just ended, and Windows can hold its
@@ -310,21 +309,20 @@ public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint m
     }
 }
 
-# The prerequisite, named rather than discovered the hard way. `vswhere.exe`
-# is installed with any Visual Studio or Build Tools since 2017 and is the
-# same question the compiler asks the registry when it needs a linker.
+# What a program with a C library needs, named rather than discovered the hard
+# way. `vswhere.exe` is installed with any Visual Studio or Build Tools since
+# 2017 and is the same question the compiler asks the registry.
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $toolset = $null
 if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
     $toolset = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null
 }
-if ($toolset) {
-    Say "links through the Visual C++ build tools at $(@($toolset)[0])"
-} else {
-    Say ("note: no Visual C++ build tools found. iyi links a program with cl.exe, so install " +
+if (-not $toolset) {
+    # Releases before 0.23.0 linked every program with cl.exe.
+    $needs = if ($Version -match '^0\.(\d|1\d|2[0-2])\.') { "iyi $Version links every program with them" } else { 'iyi needs none; a program that binds a C library does' }
+    Say ("note: no Visual C++ build tools found. ${needs}: " +
          "the Visual Studio Build Tools with the workload " +
-         "'Desktop development with C++' (https://aka.ms/vs/17/release/vs_BuildTools.exe) " +
-         "before building anything.")
+         "'Desktop development with C++' (https://aka.ms/vs/17/release/vs_BuildTools.exe).")
 }
 
 Say "try: iyi run `"$(Join-Path $Prefix 'share\iyi\samples\hello.iyi')`""

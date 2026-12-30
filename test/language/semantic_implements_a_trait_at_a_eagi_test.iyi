@@ -1,0 +1,30 @@
+module test/language/semantic_implements_a_trait_at_a_eagi_test
+
+def static_type(value : T) : String forall T
+  T.to_s
+end
+
+module App
+  module Conv
+    trait Into(T)
+      abstract def into : T
+    end
+
+    struct User
+      def initialize
+      end
+    end
+
+    impl Into(String) for User
+      def into : String
+        "u"
+      end
+    end
+  end
+end
+
+test "implements a trait at a type argument" do
+  assert_eq "String", static_type(begin
+    App::Conv::User.new.into
+  end)
+end

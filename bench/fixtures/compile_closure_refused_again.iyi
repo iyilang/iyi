@@ -1,0 +1,17 @@
+# A captured block is refused in every pass that types it. `last` is found wider behind the second block, so the whole list is typed
+# again: what a closure read still holds, and it is taken as it was unless it was refused. A variable a closure reads and an
+# assignment behind it writes is not narrowed by a type test. Hosted says the same.
+def held(&block : Int32 -> T) : T forall T
+  block.call(1)
+end
+
+def shown : Nil
+  first = 2
+  last = 2
+  puts held { |n| first.is_a?(String) ? first.size : n }
+  first = 3
+  puts held { |n| last.to_s.size }
+  last = "w"
+end
+
+shown

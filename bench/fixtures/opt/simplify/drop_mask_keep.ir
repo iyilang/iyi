@@ -1,0 +1,26 @@
+; iyi-ir 1
+source_filename = "drop_mask_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; The truncation keeps a bit the mask clears.
+define internal i8 @seven_bits(i64 %x) {
+entry:
+  %m = and i64 %x, 127
+  %r = trunc i64 %m to i8
+  ret i8 %r
+}
+
+define internal i8 @high_bits(i64 %x) {
+entry:
+  %m = and i64 %x, -256
+  %r = trunc i64 %m to i8
+  ret i8 %r
+}
+
+define internal i8 @all_but_one(i32 %x) {
+entry:
+  %m = and i32 %x, 65534
+  %r = trunc i32 %m to i8
+  ret i8 %r
+}
+

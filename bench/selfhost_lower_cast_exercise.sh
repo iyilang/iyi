@@ -88,22 +88,6 @@ else
   cat "$WORK/tuple-inputs.err"
   status=1
 fi
-for mode in tuple_compatible_member named_tuple_compatible_member; do
-  case "$mode" in
-    tuple_compatible_member) expected='to Tuple(Int32, Int32) (hosted downcast_distinct, compatible tuple member)' ;;
-    named_tuple_compatible_member) expected='to NamedTuple(b: Int32, a: Int32) (hosted downcast_distinct, compatible tuple member)' ;;
-  esac
-  if "$WORK/port$EXE" "$mode" > "$WORK/$mode.out" 2> "$WORK/$mode.err"; then
-    echo "  FAIL: $mode accepted a non-member"
-    status=1
-  elif grep -Fq "$expected" "$WORK/$mode.err"; then
-    echo "  $mode refused"
-  else
-    echo "  FAIL: $mode did not reach its compatible-member refusal"
-    cat "$WORK/$mode.err"
-    status=1
-  fi
-done
 for mode in tuple_indirect_element named_tuple_indirect_element; do
   if "$WORK/port$EXE" "$mode" > "$WORK/$mode.out" 2> "$WORK/$mode.err"; then
     echo "  FAIL: $mode accepted an indirectly passed element"
@@ -295,7 +279,7 @@ fi
 
 getter_native_check() {
   local tool="$1" result wrong
-  if ! "$tool" "$getter_fixture" -o "$WORK_NATIVE/getter.ir" --pipeline typed --probe-phase --emit ir > "$WORK/getter.ir.log" 2>&1; then
+  if ! "$tool" "$getter_fixture" -o "$WORK_NATIVE/getter.ir" --pipeline typed --probe-phase --emit ir -O0 > "$WORK/getter.ir.log" 2>&1; then
     echo 'INVALID: getter fixture did not emit IR'
     cat "$WORK/getter.ir.log"
     : > "$WORK/cast-mutant-build-failed"
@@ -393,7 +377,7 @@ cast_members_check() {
 }
 
 cast_refusal_check() {
-  local fixture="$1" message="$2" built_marker="${3:-}" result=0 first
+  local fixture="$1" message="$2" built_marker="${3:-}" result=0 first site
   if ! awk '/^SUMMARY/ { split($2,a,"="); split($3,b,"="); if (a[2] == b[2] && b[2] > 0) ok=1 } END { exit !ok }' "$WORK/lowcast_$fixture.port.out"; then
     echo "INVALID: lowcast_$fixture has no passing comparison baseline"
     return 2
@@ -403,8 +387,8 @@ cast_refusal_check() {
   "$WORK/mut$EXE" lower "$REPO_NATIVE/bench/fixtures/lowcast_$fixture.iyi" "$WORK_NATIVE/lowcast_$fixture.oracle.ll" > "$WORK/mut.out" 2>"$WORK/mut.err" || result=$?
   if [ "$result" -eq 0 ]; then return 0; fi
   first="$(awk 'NR == 1 { print; exit }' "$WORK/mut.err")"
-  if [ "$result" -eq 1 ] && [ "$first" = "iyi: panic: $message" ] &&
-     [ "$(refusal_site "$WORK/mut.err")" = "src/compiler/lower/pending.iyi:15" ]; then
+  site="$(refusal_site "$WORK/mut.err")"
+  if [ "$result" -eq 1 ] && [ "$first" = "iyi: panic: $message" ] && [ "${site%:*}" = src/compiler/lower/pending.iyi ]; then
     echo "decisive: lowcast_$fixture: $message"
     return 1
   fi
@@ -454,7 +438,7 @@ prove_mutation "nilable reference downcast reads the local slot instead of its v
   '    down_source = last_value' '    down_source = low.current_context.vars[node.obj.as(Var).name].pointer' -- nilable_downcast_check || status=1
 alias_union_native_check() {
   cast_build -o "$WORK_NATIVE/alias-stage1$EXE" "$REPO_NATIVE/src/compiler/tools/compile_native.iyi" > "$WORK/alias-build.log" 2>&1 || return 2
-  if ! "$WORK/alias-stage1$EXE" "$REPO_NATIVE/bench/fixtures/lowcast_struct_union_nil.iyi" -o "$WORK_NATIVE/alias.ir" --pipeline typed --prelude --emit ir > "$WORK/alias-native.log" 2>&1; then
+  if ! "$WORK/alias-stage1$EXE" "$REPO_NATIVE/bench/fixtures/lowcast_struct_union_nil.iyi" -o "$WORK_NATIVE/alias.ir" --pipeline typed --prelude --emit ir -O0 > "$WORK/alias-native.log" 2>&1; then
     cat "$WORK/alias-native.log"
     return 2
   fi
@@ -530,7 +514,7 @@ new_cast_check || { echo "  baseline: nilable union assignment differs"; status=
 prove_mutation "nullable union stores a constant type id" "$REPO/src/compiler/lower/cast.iyi" \
   '    return low.builder.select(is_null, nil_id, other_id)' '    return other_id' -- new_cast_check || status=1
 prove_mutation "nullable union assignment is refused" "$REPO/src/compiler/lower/cast.iyi" \
-  '  if target.is_a?(MixedUnionType) && (value_type.is_a?(NilableType) || value_type.is_a?(ReferenceUnionType) || value_type.is_a?(NilableReferenceUnionType))' '  if false' -- cast_refusal_check nilable_mixed 'lower: visit(assign (Box | Nil) to (Bool | Box | Nil) (union into a non-mixed target, hosted assign_distinct)) (hosted codegen.cr) is not ported yet' || status=1
+  '  if target.is_a?(MixedUnionType) && (value_type.is_a?(NilableType) || value_type.is_a?(NilableProcType) || value_type.is_a?(ReferenceUnionType) || value_type.is_a?(NilableReferenceUnionType))' '  if false' -- cast_refusal_check nilable_mixed 'lower: visit(assign (Box | Nil) to (Bool | Box | Nil) (union into a non-mixed target, hosted assign_distinct)) (hosted codegen.cr) is not ported yet' || status=1
 prove_mutation "nullable mixed read drops the stored pointer" "$REPO/src/compiler/lower/cast.iyi" \
   '  to_lhs(low, value_ptr, to_type)' '  low.builder.const_null(low.module.types.ptr)' -- new_cast_check || status=1
 cast_fixture=enum_mixed

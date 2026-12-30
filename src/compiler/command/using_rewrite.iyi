@@ -1,0 +1,206 @@
+# The first thing `iyi fix` does to a file, ported from src/compiler/iyi/tools/using_rewrite.cr: `using`, the keyword one
+# `import` replaced, is written as that import (SPEC.md R-2b). A bare `import` of the same module in the same scope takes the
+# names itself, and the `using` goes with its line. The parser finds each one, so none is found in a string or a comment.
+
+module compiler/command/using_rewrite
+
+import compiler/mod/modfile::{ModErrors}
+import compiler/syntax/ast::{ASTNode, ClassDef, Expressions, ImportDecl, ModuleDef, UsingDecl, VisibilityModifier}
+import compiler/syntax/parser::{Parser}
+
+# One edit of a file, by the place and the text it replaced.
+pub class FixEdit
+  getter line : Int32
+  getter column : Int32
+  getter from : String
+  getter to : String
+
+  def initialize(@line : Int32, @column : Int32, @from : String, @to : String)
+  end
+end
+
+# The characters from *from* to before *to*, and what stands there afterwards.
+class RewriteSpan
+  getter from : Int32
+  property to : Int32
+  getter text : String
+
+  def initialize(@from : Int32, @to : Int32, @text : String)
+  end
+end
+
+pub class UsingRewrite
+  getter edits : Array(FixEdit) = [] of FixEdit
+  @chars : Array(Char)
+  # The offset of each line's first character.
+  @starts : Array(Int32)
+  @scopes : Array(Array(ASTNode)) = [] of Array(ASTNode)
+
+  def initialize(text : String)
+    @chars = text.chars
+    # A byte order mark is no column of line 1.
+    @starts = [text.starts_with?("\u{feff}") ? 1 : 0]
+    @chars.each_with_index { |char, index| @starts << index + 1 if char == '\n' }
+  end
+
+  # *text* with every `using` rewritten, or nil when it has none or does not parse for another reason, which the compile
+  # after says.
+  def rewrite(text : String, filename : String) : String?
+    return nil unless text.includes?("using")
+    parsed = [] of ASTNode
+    ModErrors.caught do
+      parser = Parser.new(text, filename)
+      parser.reads_using = true
+      parser.iyi_source_only = true
+      parsed << parser.parse
+    end
+    return nil if parsed.empty?
+    collect(parsed[0])
+    spans = [] of RewriteSpan
+    @scopes.each { |scope| rewrite_scope(scope, spans) }
+    return nil if spans.empty?
+    @edits = @edits.sorted { |a, b| a.line == b.line ? a.column <=> b.column : a.line <=> b.line }
+    made = String::Builder.new(text.bytesize)
+    at = 0
+    close_gaps(spans.sorted_by { |span| span.from }).each do |span|
+      made << slice(at, span.from) << span.text
+      at = span.to
+    end
+    made << slice(at, @chars.size)
+    made.to_s
+  end
+
+  private def slice(from : Int32, to : Int32) : String
+    made = String::Builder.new(to - from)
+    index = from
+    while index < to
+      made << @chars[index]
+      index += 1
+    end
+    made.to_s
+  end
+
+  private def rewrite_scope(scope : Array(ASTNode), spans : Array(RewriteSpan)) : Nil
+    bare = Hash(String, ImportDecl).new
+    scope.each do |node|
+      next unless node.is_a?(ImportDecl) && !node.exported && !node.scopes?
+      path = node.path.join("/")
+      bare[path] = node unless bare.has_key?(path)
+    end
+    scope.each do |node|
+      next unless node.is_a?(UsingDecl)
+      written = node.path.join("/")
+      names = node.names
+      now = names ? "import #{written}::{#{names.join(", ")}}" : "import #{written}::*"
+      here = span_of(node)
+      next if here.nil?
+      taker = alone_on_line?(here) ? bare.delete(written) : nil
+      if taker && (there = span_of(taker))
+        spans << RewriteSpan.new(there.from, there.to, now)
+        spans << whole_line(here)
+      else
+        spans << RewriteSpan.new(here.from, here.to, now)
+      end
+      if place = node.location
+        @edits << FixEdit.new(place.line_number, place.column_number, slice(here.from, here.to), now)
+      end
+    end
+  end
+
+  # One scope at a time: the file's top level, which a module header's body is, and each type's body.
+  private def collect(node : ASTNode) : Nil
+    scope = [] of ASTNode
+    children(node).each do |child|
+      inner = UsingRewrite.plain(child)
+      if inner.is_a?(ModuleDef) && inner.iyi_unit
+        children(inner.body).each do |item|
+          nested = UsingRewrite.plain(item)
+          collect(nested.body) if nested.is_a?(ClassDef)
+          collect(nested.body) if nested.is_a?(ModuleDef)
+          scope << item
+        end
+      elsif inner.is_a?(ModuleDef)
+        collect(inner.body)
+      elsif inner.is_a?(ClassDef)
+        collect(inner.body)
+      else
+        scope << inner
+      end
+    end
+    @scopes << scope
+  end
+
+  private def children(node : ASTNode) : Array(ASTNode)
+    return node.expressions if node.is_a?(Expressions)
+    [node]
+  end
+
+  def self.plain(node : ASTNode) : ASTNode
+    node.is_a?(VisibilityModifier) ? node.exp : node
+  end
+
+  # The node's characters: its end can run past the line into the blanks after it.
+  private def span_of(node : ASTNode) : RewriteSpan?
+    first = node.location
+    last = node.end_location
+    return nil if first.nil? || last.nil?
+    from = @starts[first.line_number - 1] + first.column_number - 1
+    to = @starts[last.line_number - 1] + last.column_number
+    to = @chars.size if to > @chars.size
+    while to > from && @chars[to - 1].whitespace?
+      to -= 1
+    end
+    RewriteSpan.new(from, to, "")
+  end
+
+  private def line_start(from : Int32) : Int32
+    at = from
+    while at > 0 && @chars[at - 1] != '\n'
+      at -= 1
+    end
+    at
+  end
+
+  private def line_end(to : Int32) : Int32
+    at = to
+    while at < @chars.size && @chars[at] != '\n'
+      at += 1
+    end
+    at
+  end
+
+  # A `using` with a comment after it is rewritten where it stands, so the comment keeps the line it was written on.
+  private def alone_on_line?(span : RewriteSpan) : Bool
+    slice(line_start(span.from), span.from).strip.empty? && slice(span.to, line_end(span.to)).strip.empty?
+  end
+
+  private def whole_line(span : RewriteSpan) : RewriteSpan
+    finish = line_end(span.to) + 1
+    RewriteSpan.new(line_start(span.from), finish > @chars.size ? @chars.size : finish, "")
+  end
+
+  # Lines removed one after another are one block, and a block between two blank lines takes one of them with it.
+  private def close_gaps(spans : Array(RewriteSpan)) : Array(RewriteSpan)
+    merged = [] of RewriteSpan
+    spans.each do |span|
+      if !merged.empty? && merged.last.text.empty? && span.text.empty? && merged.last.to == span.from
+        merged.last.to = span.to
+      else
+        merged << span
+      end
+    end
+    merged.each do |span|
+      from = span.from
+      to = span.to
+      next unless span.text.empty? && (from == 0 || @chars[from - 1] == '\n') && to > 0 && @chars[to - 1] == '\n'
+      blank_before = from == 0 || (from >= 2 && @chars[from - 2] == '\n') || (from >= 3 && @chars[from - 3] == '\n' && @chars[from - 2] == '\r')
+      next unless blank_before
+      if to < @chars.size && @chars[to] == '\n'
+        span.to = to + 1
+      elsif to + 1 < @chars.size && @chars[to] == '\r' && @chars[to + 1] == '\n'
+        span.to = to + 2
+      end
+    end
+    merged
+  end
+end

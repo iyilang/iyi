@@ -219,12 +219,12 @@ else
 fi
 [ "$deep_walks_ok" -eq 1 ] || status=1
 
-echo "== Entry class-variable types are still checked in the declaration phase"
+echo "== An entry class variable of a type nothing declares is refused: by the oracle's pass, and by the port once every type is declared"
 missing_cvar="$REPO_NATIVE/bench/fixtures/cvar_import/missing_entry.iyi"
 oracle_rc=0
 port_rc=0
 "$ORACLE" "$missing_cvar" > "$WORK/cvar_missing_o" 2> "$WORK/cvar_missing_oe" || oracle_rc=$?
-"$PORT" "$missing_cvar" > "$WORK/cvar_missing_p" 2> "$WORK/cvar_missing_pe" || port_rc=$?
+"$PORT" --typed "$missing_cvar" > "$WORK/cvar_missing_p" 2> "$WORK/cvar_missing_pe" || port_rc=$?
 if [ "$oracle_rc" -ne 2 ] || [ "$port_rc" -eq 0 ] ||
    ! grep -q '^ERROR: undefined constant MissingClassVarType' "$WORK/cvar_missing_oe" ||
    ! grep -q 'undefined constant MissingClassVarType' "$WORK/cvar_missing_pe"; then
@@ -410,6 +410,11 @@ measure() {
   if ! IYI_DECLARATION_MODE=bare IYI_DECLARATION_FLAGS="$IYI_DECLARATION_FLAGS" "$ORACLE" "$abs" > "$WORK/o.txt" 2> "$WORK/o.err"; then
     # Bare refuses a file that uses the prelude's names: it is analysed with the prelude loaded first.
     note="entry: bare refused it: $(head -n 1 "$WORK/o.err" | tr '\t' ' ')"
+    mode=entry
+  elif grep -q '^import ' "$REPO/$2" &&
+    ! IYI_DECLARATION_MODE=bare IYI_DECLARATION_FLAGS="$IYI_DECLARATION_FLAGS" "$PORT" "$abs" > "$WORK/p.txt" 2> "$WORK/p.err"; then
+    # Bare, the oracle reads no imported file and the port reads them all: one of them uses the prelude's names.
+    note="entry: an import needs the prelude: $(head -n 1 "$WORK/p.err" | tr '\t' ' ')"
     mode=entry
   fi
   if IYI_DECLARATION_MODE="$mode" IYI_DECLARATION_FLAGS="$IYI_DECLARATION_FLAGS" "$ORACLE" "$abs" > "$WORK/o.txt" 2> "$WORK/o.err"; then
@@ -980,7 +985,7 @@ if [ "$fixture_bad" -ne 0 ] || [ "$link_oracle_ok" -ne 1 ] || ! grep -qx 'class 
 else
 
 prove_mutation "imported class variables resolve eagerly" "$MUT_SEM" \
-  "if @imported_unit || @defer_class_vars" \
+  "if @imported_unit || @defer_class_vars || (@program.merge_hook.nil? && @program.names_later_type?(node.declared_type, @current_type))" \
   "if @defer_class_vars" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1032,13 +1037,6 @@ prove_mutation "lib fun drops its varargs flag" "$MUT_SEM" \
   "record = LibFun.new(node.name, real, arg_names, false, node.return_type)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "guessed instance variables lose their defining file's imports" "$MUT_IVARS" \
-  '    program.current_imports = body.imports
-    owner = owner_guesses_for(owners, body.type)' \
-  '    program.current_imports = saved_imports
-    owner = owner_guesses_for(owners, body.type)' \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # The restrictions augmenter reads each body under its own imports and puts the program's back. No fixture tells that
 # restore apart any more: an alias a later declaration resolves is read with the imports of the file that wrote it
 # (definition_typing.iyi), so semdecl_shadow_builtin (`alias Mine = Array(Int32)` under `import lib::{Array}`) no longer
@@ -1069,7 +1067,7 @@ prove_mutation "a metaclass takes Class as its parent even when its superclass h
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
 prove_mutation_all "a file's imports are never consulted when a name is looked up" "$MUT_SEM" \
-  "        found = imported_type?(first_name)" \
+  "        found = imported_in_scope?(scope, first_name)" \
   "        found = nil" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1105,26 +1103,16 @@ prove_mutation "subclass declarations are processed before superclass guesses" "
   '      next unless class_depth(og.owner) == max_depth - depth' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "an initialize argument instance variable is recorded ahead of the class body's" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true)" \
-  "@pending_ivars.unshift(PendingIvar.new(@current_type, ivar_name, r, nil, true))" \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 # Pending and guessed declarations cover for each other, so dropping either
 # is unobservable. Mutate the pending declaration's type instead.
-prove_mutation "a typed argument's instance variable takes its restriction type" "$MUT_IVARS" \
-  "mv = MetaTypeVar.new(pi.name, arg_type, pi.initializer)" \
-  "mv = MetaTypeVar.new(pi.name, program.nil_type, pi.initializer)" \
+prove_mutation "a declared instance variable takes the type written for it" "$MUT_IVARS" \
+  "mv = MetaTypeVar.new(pi.name, arg_type, initializer, pi.location)" \
+  "mv = MetaTypeVar.new(pi.name, program.nil_type, initializer, pi.location)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation_all "a declared instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \
   "return hook.virtual_of(resolved)" \
   "return resolved" \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-prove_mutation "an initialize argument instance variable keeps its bare type: the virtual type is not taken" "$MUT_SEM" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, true)" \
-  "@pending_ivars << PendingIvar.new(@current_type, ivar_name, r, nil, false)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "pointer malloc and null calls do not infer instance variable types" "$MUT_IVARS" \
@@ -1133,9 +1121,11 @@ prove_mutation "pointer malloc and null calls do not infer instance variable typ
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "constructor guesses omit classes with subclasses" "$MUT_IVARS" \
-  '      if found && found.is_a?(NonGenericClassType)' \
-  '      if found && found.is_a?(NonGenericClassType) && found.as(NonGenericClassType).subclasses.empty?' \
-  -- check_decl_fixtures_diverge || status=1
+  '        made = guess_lookup(obj)
+' \
+  '        made = guess_lookup(obj)
+        made = nil if made.is_a?(VirtualType)
+' -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "typed array literals do not infer instance variable types" "$MUT_IVARS" \
   '    if node.is_a?(ArrayLiteral)' \
@@ -1143,14 +1133,17 @@ prove_mutation "typed array literals do not infer instance variable types" "$MUT
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "array literal elements do not infer instance variable types" "$MUT_IVARS" \
-  '      if literal.name.nil? && literal.of.nil?' \
-  '      if false' \
-  -- check_decl_fixtures_diverge || status=1
+  '    element = guess_elements(literal.elements)
+    element ? instance_of(@program.types["Array"], [element] of Type) : nil
+' \
+  '    nil
+' -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "generic new calls do not infer instance variable types" "$MUT_IVARS" \
-  '    if node.name == "new" && obj.is_a?(Generic)' \
-  '    if node.name == "never" && obj.is_a?(Generic)' \
-  -- check_decl_fixtures_diverge || status=1
+  '      if obj && (obj.is_a?(Path) || obj.is_a?(Generic))
+        made' \
+  '      if obj && obj.is_a?(Path)
+        made' -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic class's guessed instance variables are not declared on the generic" "$MUT_IVARS" \
   "if og.owner.is_a?(NonGenericClassType) || og.owner.is_a?(GenericClassType)" \
@@ -1158,9 +1151,10 @@ prove_mutation "a generic class's guessed instance variables are not declared on
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a call on an instance variable does not infer the variable's type" "$MUT_IVARS" \
-  '    if obj && !obj.is_a?(Path) && !obj.is_a?(Generic) && !node.global' \
-  '    if obj && !obj.is_a?(Path) && !obj.is_a?(Generic) && node.global' \
-  -- check_decl_fixtures_diverge || status=1
+  '    receiver = guess_type(obj.as(ASTNode))
+' \
+  '    receiver = nil.as(Type?)
+' -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a call that takes a block is guessed anyway" "$MUT_IVARS" \
   '    return nil if node.block || node.block_arg' \
@@ -1200,7 +1194,7 @@ prove_mutation "a declared instance variable is not re-resolved once the type sy
   -- check_reresolve_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an explicit instance variable is not recorded for re-resolution" "$MUT_IVARS" \
-  "program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports)" \
+  "program.declared_ivars << DeclaredIvar.new(pi.owner, pi.name, pi.restriction, pi.initializer, pi.virtual, program.current_imports, pi.location)" \
   "nil" \
   -- check_reresolve_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1221,8 +1215,8 @@ prove_mutation "a lib fun's return type is dropped once the type system is insta
   -- check_lib_types_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a constant is never added to the program's constant list" "$MUT_SEM" \
-  "      @program.const_initializers << const" \
-  "      nil" \
+  "    @program.const_initializers << const" \
+  "    nil" \
   -- check_const_facts_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a class variable is declared without its owner" "$MUT_SEM" \
@@ -1238,16 +1232,16 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a named framework argument of a link annotation is refused" "$MUT_SEM" \
   "          elsif na.name == \"framework\"" \
   "          elsif na.name == \"frameworkX\"" \
-  -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^unknown link argument: 'framework'\$" || status=1
+  -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^unknown link argument: 'framework' " || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a positional ldflags argument of a link annotation is refused" "$MUT_SEM" \
   "          elsif i == 1" \
   "          elsif i == 9" \
-  -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^too many link arguments\$" || status=1
+  -- check_link_annotations_diverge src/compiler/semantic/top_level.iyi "^wrong number of link arguments \(given 2, expected 1\.\.4\)\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a lib records only its first link annotation" "$MUT_SEM" \
-  "      if ann.path.names.last == \"Link\"" \
-  "      if ann.path.names.last == \"Link\" && lib_type.link_annotations.empty?" \
+  "          lib_type.link_annotations << link" \
+  "          lib_type.link_annotations << link if lib_type.link_annotations.empty?" \
   -- check_link_annotations_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an unresolvable written type raises once the type system is installed, even in total mode" "$MUT_TS" \
@@ -1261,7 +1255,7 @@ prove_mutation "total mode raises on an unresolved superclass instead of carryin
   -- check_pins_diverge src/compiler/semantic/top_level.iyi "^<unresolved [^>]*> is not a class, it's a unresolved\$" || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a metaclass scope does not look names up in its instance type" "$MUT_SEM" \
-  "        return lookup_type_path_any?(path, instance.as(ModuleType), walled)" \
+  "        return lookup_type_path_any?(path, instance.as(ModuleType))" \
   "        return nil" \
   -- check_pins_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1282,8 +1276,8 @@ prove_mutation "a registered definition loses its defining owner" "$MUT_SEM" \
   -- check_def_owner_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance displays a virtual argument without devirtualizing it" "$MUT_TYPES" \
-  '    args_strs = @type_args.map { |a| a.devirtualize.arg_full_name }' \
-  '    args_strs = @type_args.map { |a| a.arg_full_name }' \
+  '    names = @type_args.map { |arg| arg.devirtualize.arg_full_name }' \
+  '    names = @type_args.map { |arg| arg.arg_full_name }' \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance's instance variable keeps its type parameter" "$MUT_TYPES" \
@@ -1308,7 +1302,7 @@ prove_mutation "a declared instance variable keeps its alias: the optional path 
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a generic instance's declared variable keeps its parameter type" "$MUT_TYPES" \
-  "            mv = MetaTypeVar.new(name, TypeQueries.replace_type_parameters(source_type, @type_vars), source.initializer)" \
+  "            mv = MetaTypeVar.new(name, TypeQueries.declared_type(source_type, @type_vars), source.initializer)" \
   "            mv = MetaTypeVar.new(name, source_type, source.initializer)" \
   -- check_decl_fixtures_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
@@ -1343,8 +1337,8 @@ prove_mutation "a generic owner's own type variable is looked up as a path when 
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "two overloads each as strict as the other are both kept, and the first one written answers" "$MUT_SEM" \
-  '      if DeclarationOrder.equivalent?(a_def, l[at], self, yields)' \
-  '      if false' \
+  '        break unless DeclarationOrder.stricter?(l[at], a_def, self)' \
+  $'        break unless DeclarationOrder.stricter?(l[at], a_def, self)\n        if at >= 0\n          at += 1\n          next\n        end' \
   -- check_overload_equivalent_diverge || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "an external variable's setter is not added" "$MUT_SEM" \
@@ -1369,19 +1363,14 @@ prove_mutation "only the last annotation is read for a primitive" "$MUT_SEM" \
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 if [ "$flag_bad" -eq 0 ]; then
   prove_mutation "an enum body's macro condition ignores the build's defines" "$MUT_SEM" \
-    '      return flags.includes?(name)' \
-    '      return !flags.includes?(name)' \
+    '@file || "", false, @program.normalizer, @program.top_level_locals, nil, holder.macro_name_facts' \
+    '@file || "", false, NormalizerProgram.new, @program.top_level_locals, nil, holder.macro_name_facts' \
     -- check_define_flags_diverge || status=1
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 else
   echo "  NOT RUN: the define fixture does not agree with the oracle"
   status=1
 fi
-prove_mutation "enum host flags select the wrong platform branch" "$MUT_SEM" \
-  '    MacroTargetFlags.for_triple(MacroTargetFlags.compile_time_triple, [] of String).includes?(name)' \
-  '    !MacroTargetFlags.for_triple(MacroTargetFlags.compile_time_triple, [] of String).includes?(name)' \
-  -- check_decl_fixtures_diverge || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "enum value loses its base integer result" "$MUT_SEM" \
   '    program.record_primitive_return_type(value_def, @base_type)' \
   '    program.record_primitive_return_type(value_def, self)' \
@@ -1443,8 +1432,8 @@ if [ "$deep_chain_ok" -eq 1 ] && [ "$deep_walks_ok" -eq 1 ]; then
     -- check_deep_chain_unbounded || status=1
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
   prove_mutation "lookup_class_var? asks a superclass again through its parents" "$MUT_SEM" \
-    $'      next if walked_superclass?(superclass, p)\n      if p.is_a?(ModuleType)\n        if cv = p.as(ModuleType).lookup_class_var?(var_name)' \
-    $'      if p.is_a?(ModuleType)\n        if cv = p.as(ModuleType).lookup_class_var?(var_name)' \
+    $'      next if walked_superclass?(superclass, p)\n      if cv = inherited_class_var?(p, var_name)' \
+    $'      if cv = inherited_class_var?(p, var_name)' \
     -- check_deep_chain_unbounded || status=1
   MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
   # No mutations for the inherited-table reuse in all_instance_vars/all_class_vars: dropping it

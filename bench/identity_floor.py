@@ -36,6 +36,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 # Trees and files that are Crystal's, not iyi's. Each carries its reason.
 ALLOWED_PATHS: list[tuple[str, str]] = [
+    (r"(^|/)guide/from-ruby-crystal\.md$", "the guide page for readers who know Ruby or Crystal"),
     (r"^crystal-upstream\.lock$", "the pin and blob identities for upstream files"),
     (r"^scripts/crystal-upstream\.sh$", "materializes files from the pinned upstream tree"),
     (r"^bench/crystal_upstream_exercise\.sh$", "exercises the pinned upstream file materializer"),
@@ -57,10 +58,6 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
     (r"^scripts/", "generators that emit Crystal's stdlib tables"),
     # Drives the compatibility binary by the name a user types.
     (r"^spec/compiler-cli/", "compatibility binary's CLI specs"),
-    # `tool bind` runs under `crystal`, on Crystal source, against Crystal's
-    # library: it is how a shard is bound for an iyi consumer to import. The
-    # bench drives that binary and names it throughout.
-    (r"^bench/bind_speed\.py$", "a bench that drives the compatibility binary"),
     (r"^bench/spec_census\.py$", "compares examples against the original source names"),
     (r"^bench/spec_census\.ceiling$", "per-file paths include the compatibility binary's CLI specs"),
     # crystal-metric's port: each note beside a changed line says what the
@@ -72,7 +69,6 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
     (r"^NOTICE\.md$", "Crystal's copyright"),
     # The compatibility binary, shipped so `.cr` sources still build.
     (r"^bin/crystal", "the compatibility binary"),
-    (r"^samples/crystal/", "programs that exist to use Crystal's library"),
     # Upstream's manual pages, artwork, and editor integration keyed on
     # Crystal's own type names.
     (r"^doc/man/crystal", "upstream's manual pages"),
@@ -117,11 +113,17 @@ ALLOWED_PATHS: list[tuple[str, str]] = [
 # Lines that name Crystal legitimately inside a file that is otherwise iyi's.
 ALLOWED_LINES: list[tuple[str, str]] = [
     (r"crystal-upstream", "the pinned upstream files and the tool that materializes them"),
+    (r"from-ruby-crystal|Ruby or Crystal prior", "the guide page for readers who know Ruby or Crystal: it denotes the other language"),
+    (r"\"crystal\"\.starts_with\?\(\"cry\"\)", "a guide example string: the word is data, not the language's name"),
     (r"crystal_upstream_exercise\.sh", "the exercise for the pinned upstream files"),
     (r"^/(src|spec)/\S+$", "exact ignore paths for the pinned upstream files"),
     (r"IYI_CRYSTAL_UPSTREAM(?:_SOURCE|_CACHE|_EDITS)?", "settings for the pinned upstream files"),
     (r"the files iyi takes unchanged from Crystal are not in place", "the make refusal for missing upstream files"),
     (r"--crystal", "the compatibility mode's own flag"),
+    (r'startswith\(\("IYI_", "CRYSTAL_"\)\)', "both prefixes of the variables Config.env reads, cleared for the command lines a gate runs"),
+    (r"\b(the one|(the|not the) compiler) built on Crystal\b", "the compiler beside the one written in iyi, told apart by what it is written in"),
+    (r"does not build Crystal sources|build Crystal sources, and #", "a source of the other language, which only that compiler reads"),
+    (r"\(built on Crystal #", "the version line, which names the language first and, for its licence, what the compiler is built on"),
     (r"Crystal library effects are not classified", "stale testing refusal reason for crystal compatibility mode"),
     (r"shared Crystal entrypoint for stale gates|native Crystal launcher", "the Crystal launcher (bin/crystal) a stale gate or spec must start, named as the program it runs"),
     (r"CRYSTAL_CONFIG_LIBRARY_PATH", "the other toolchain's own environment variable, which its launcher sets before running its compiler"),
@@ -274,7 +276,13 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     (r"Crystal::(LLVM_VERSION|VERSION|DESCRIPTION|ABI)", "constants the bootstrap injects"),
     (r"Crystal\.format|\bmodule Crystal\b", "Crystal's own API, called or reopened"),
     (r"```crystal", "a fenced code block's language tag"),
-    (r"samples/crystal/", "programs that exist to use Crystal's library"),
+    # What a build and a package of iyi are without: the archives' jobs and gate and the makefile say so, and deny it.
+    (r"no Crystal and no LLVM|No Crystal and no LLVM|LLVM (?:and|or) Crystal", "a toolchain a build of iyi does not have"),
+    (r"TRIPWIRE_TOOLS=", "programs a build may not start"),
+    (r"Crystal sources are there", "files a package may not hold"),
+    # A switch 0.22.0 had, and the words help may not hold now.
+    (r"mcmodel\|crystal\||word for word in \(.Crystal", "a switch and words that are gone"),
+    (r"samples/crystal/", "programs an older release had, for Crystal's library"),
     (r"src/crystal/", "a path inside Crystal's standard library"),
     (r"name: crystal\b", "the CI artifact holding that binary"),
     (r"sdogruyol/gcry|gcry", "Crystal's collector, cited as prior art"),
@@ -403,7 +411,7 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     # 0.2.0 ships Crystal's standard library inside the tarball so `--crystal`
     # works in what people download. It installs under `share/iyi/crystal`,
     # which names the library it holds.
-    (r"share/iyi/crystal|/iyi/crystal|samples/crystal", "where Crystal's library ships inside the tarball"),
+    (r"share/iyi/crystal|/iyi/crystal", "where an older release put Crystal's library"),
     (r"\$\(O\)/crystal", "the compatibility binary the build compares against"),
     (r'compiler/crystal/syntax', "the shim path Crystal's stdlib requires"),
     (r"Compatible with Crystal", "what the shard manifest says iyi is compatible with"),
@@ -423,6 +431,7 @@ ALLOWED_LINES: list[tuple[str, str]] = [
     # may not write down. Same table, same language, one predicate apart.
     (r"crystal_types|crystal_requires|crystal_private", "what a --crystal consumer already has, carried by name"),
     (r"a \*Crystal\* source", "a sentence about the other language"),
+    (r'TRIPWIRE_TOOLS="\$TRIPWIRE_TOOLS crystal iyi"', "the seeded tests deny the Crystal compiler by its name"),
 ]
 
 PATH_RES = [(re.compile(p), why) for p, why in ALLOWED_PATHS]

@@ -1,0 +1,119 @@
+module compiler/native/held_addresses
+
+import compiler/ir/inst::{Op, Inst, Block}
+import compiler/ir/values::{Value}
+import compiler/ir/function::{Function}
+import compiler/ir/opt/effects::{leaves_base?, collectors_own?}
+import compiler/native/function_values::{FunctionValues, FunctionInts, FunctionMap}
+
+# The addresses that have to be values of their own, because a call may stand between them and an access: over it the address
+# may be all that holds an object for the collector (ir/opt/effects.iyi, `leaves_base?`), and its parts would let go of it.
+#
+# Selection shows it every instruction once, in order, and asks when it has seen them all. The instructions of one stretch
+# have no call among them: a block begins one, and so does every call.
+pub class HeldAddresses
+  # Blocks a walk between an address and its access looks at before it takes it that there is a call.
+  WALK = 64
+
+  @exempt : Bool
+  @blocks : Array(Block)
+  @firsts : Array(Int32)
+  @marks : Array(Int32)
+  @owners : Array(Int32)
+  @far : Array({Inst, Block, Int32})
+
+  def initialize(fn : Function, values : FunctionValues)
+    @exempt = collectors_own?(fn)
+    @stretches = FunctionInts.new(values)
+    @held = FunctionMap(Bool).new(values)
+    @blocks = [] of Block # by number
+    @firsts = [] of Int32 # each block's first stretch
+    @owners = [] of Int32 # each stretch's block
+    @far = [] of {Inst, Block, Int32}
+    @marks = [] of Int32
+    @stretch = -1
+    @walk = 0
+    @calls = false
+  end
+
+  def enter(block : Block) : Nil
+    block.number = @blocks.size
+    @blocks << block
+    @stretch = @stretch + 1
+    @firsts << @stretch
+    @owners << block.number
+    nil
+  end
+
+  # `called` is whether the instruction is a call that may collect.
+  def see(inst : Inst, called : Bool) : Nil
+    @stretches[inst] = @stretch
+    if called && !@exempt
+      @calls = true
+      @stretch = @stretch + 1 # held-call
+      @owners << @blocks.size - 1
+    elsif inst.op == Op::Load
+      access(inst.args[0])
+    elsif inst.op == Op::Store
+      access(inst.args[1])
+    end
+    nil
+  end
+
+  private def access(address : Value) : Nil
+    return unless address.is_a?(Inst)
+    made = address.as(Inst)
+    return unless made.op == Op::IntToPtr || (made.op == Op::Gep && leaves_base?(made))
+    @far << {made, @blocks.last, @stretch} if @stretches[made]? != @stretch # held-over-call
+    nil
+  end
+
+  # Once, when every instruction has been seen.
+  def settle : Nil
+    return unless @calls
+    @firsts << @stretch + 1
+    @far.each { |far| @held[far[0]] = true if !@held.has_key?(far[0]) && call_between?(far[0], far[1], far[2]) }
+    nil
+  end
+
+  # Whether a call may stand between an address and one of its accesses.
+  def held?(address : Inst) : Bool
+    @held.has_key?(address)
+  end
+
+  # Whether a call may stand between a part of an address and the address, over which the program holds the part.
+  def made_ahead?(address : Inst, part : Value) : Bool
+    return false unless @calls && part.is_a?(Inst)
+    at = @stretches[address]
+    @stretches.has_key?(part) && call_between?(part.as(Inst), @blocks[@owners[at]], at) # held-part
+  end
+
+  # Whether a way from an instruction to a reader of it, in that block and stretch, meets a call. The instruction stands on every
+  # way to its reader, so the walk back from the reader ends at the instruction's block.
+  private def call_between?(made : Inst, block : Block, stretch : Int32) : Bool
+    from = @stretches[made]?
+    return true if from.nil? # the access stands ahead of the address in the list of blocks
+    return from != stretch if from >= @firsts[block.number] && from <= stretch
+    return true if stretch != @firsts[block.number] # held-access-block
+    @marks = Array(Int32).new(@blocks.size, 0) if @marks.empty?
+    @walk = @walk + 1
+    work = [block]
+    looked = 0
+    while !work.empty?
+      work.pop.preds.each do |pred|
+        k = pred.number
+        next if @marks[k] == @walk
+        @marks[k] = @walk
+        last = @firsts[k + 1] - 1
+        if from >= @firsts[k] && from <= last
+          return true if from != last # held-address-block
+          next
+        end
+        looked = looked + 1
+        return true if looked > WALK || last != @firsts[k] # held-way
+        work << pred
+      end
+    end
+    false
+  end
+end

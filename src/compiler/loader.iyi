@@ -9,25 +9,37 @@
 @[Unsafe("reads source files through the C library's file calls declared in its lib, which the compiler does not check")]
 module compiler/loader
 
+import compiler/artifact/declarations::{Declarations, DeferMarker, HeaderMarker}
+import compiler/artifact/iyimod::{Artifact}
+import compiler/artifact/shelf::{ArtifactShelf}
 import compiler/command/build_inputs::{BuildInputs}
 import compiler/syntax/parser::{Parser}
 import compiler/syntax/ast::{ASTNode, Expressions, ImportDecl, Path, Require, Call, StringLiteral, Macro, MacroIf, MacroFor, MacroExpression, MacroLiteral, ClassDef, ModuleDef, TraitDef, ImplDef, VisibilityModifier, ModuleHeader, UsingDecl, Nop}
-import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger}
+import compiler/semantic/inline_macros::{collect_local_names, InlineMacroLedger, SiteTrees}
 import compiler/macros/engine::{MacroEngine}
+import compiler/macros/confinement::{MacroConfinement}
+import compiler/foundation/compile_stop::{CompileStop}
+import compiler/foundation/entry_source::{EntrySource}
 import compiler/foundation/working_dir::{hosted_working_dir, hosted_current_dir, relative_to, HostNames}
 import std/dir::{Dir}
 import std/file
 import std/text
-import compiler/mod/modfile::{ModFile, mod_fail}
+import std/levenshtein
+import compiler/mod/modfile::{ModErrors, ModFile, mod_fail}
 import compiler/mod/installer::{Installer}
 import compiler/mod/reach::{ModReach}
 import compiler/mod/resolution::{ImportResolution}
+import compiler/mod/zip::{ModZip}
+import compiler/foundation/errors::{raise, ErrorTelling}
+import compiler/foundation/location::{Location, MacroTexts}
+import compiler/parse_ahead::{AheadFile, ParseAhead}
 
 # Resolves module import paths against search paths and relative directories.
 pub class IyiPath
   {% if flag?(:win32) %}
     PATH_DELIMITER = ';'
-    CONFIG_PATH    = "$ORIGIN/../share/iyi/src;$ORIGIN/../src"
+    # As Makefile.win writes it, which `iyi env` shows.
+    CONFIG_PATH = "$ORIGIN\\..\\share\\iyi\\src;$ORIGIN\\..\\src"
   {% else %}
     PATH_DELIMITER = ':'
     CONFIG_PATH    = "$ORIGIN/../share/iyi/src:$ORIGIN/../src"
@@ -218,8 +230,8 @@ pub class IyiPath
       cleaned = Loader.clean_path(candidate)
       cleaned = Loader.collapse(cleaned) if expand
       # A directory named like a candidate is no file (hosted asks File.file?).
-      BuildInputs.observe(cleaned)
-      return cleaned if File.exists?(cleaned) && !Dir.exists?(cleaned)
+      BuildInputs.observe(cleaned, true)
+      return cleaned if EntrySource.file?(cleaned)
     end
     nil
   end
@@ -247,11 +259,28 @@ pub class IyiPath
     import_roots(relative_to, header_root, abs_dir).each do |root|
       [".iyi", ".cr"].each do |ext|
         candidate = Loader.clean_path(Loader.join(root[0], "#{mod_path}#{ext}"))
-        BuildInputs.observe(candidate)
-        return Loader.file_join(root[1], "#{mod_path}#{ext}") if File.exists?(candidate) && !Dir.exists?(candidate)
+        BuildInputs.observe(candidate, true)
+        return Loader.file_join(root[1], "#{mod_path}#{ext}") if EntrySource.file?(candidate)
       end
     end
     nil
+  end
+
+  # The modules in the directory *mod_path* names, under every root an `import` of it searches.
+  def siblings(mod_path : String, relative_to : String?, header_root : String?) : Array(String)
+    slash = mod_path.rindex('/')
+    prefix = slash.nil? ? "" : mod_path[0, slash + 1]
+    names = [] of String
+    import_roots(relative_to, header_root, nil).each do |root|
+      dir = prefix.empty? ? root[0] : File.join(root[0], prefix)
+      next unless Dir.exists?(dir)
+      Dir.children(dir).each do |name|
+        next unless name.ends_with?(".iyi")
+        module_name = "#{prefix}#{name[0, name.bytesize - 4]}"
+        names << module_name unless names.includes?(module_name)
+      end
+    end
+    names
   end
 
   # The roots an `import` searches, each as the path to test and the name hosted gives a file under it.
@@ -280,7 +309,7 @@ pub class IyiPath
       found = find(mod_path, relative_to, header_root)
       return found.nil? ? nil : [found.as(String)]
     end
-    slash = Loader.last_index_of(mod_path, '/') || 0
+    slash = mod_path.rindex('/') || 0
     # The directory is asked of the file system as written: a `..` after a directory that is missing, a file or a link
     # means what the kernel says (hosted File.exists?), not what the text collapses to.
     unless relative
@@ -316,7 +345,7 @@ pub class IyiPath
     roots.each do |root|
       require_candidates(root, mod_path).each do |candidate|
         cleaned = Loader.collapse(Loader.clean_path(candidate))
-        return [cleaned] if File.exists?(cleaned) && !Dir.exists?(cleaned)
+        return [cleaned] if EntrySource.file?(cleaned)
       end
     end
     nil
@@ -353,7 +382,7 @@ pub class IyiPath
     dirs = [] of String
     BuildInputs.listed(dir)
     Dir.children(dir).each do |name|
-      BuildInputs.observe(Loader.clean_path(Loader.join(dir, name)))
+      BuildInputs.observe(Loader.clean_path(Loader.join(dir, name)), true)
       if Dir.exists?(Loader.clean_path(Loader.join(dir, name)))
         dirs << name if recursive
       elsif name.ends_with?(".cr")
@@ -384,6 +413,8 @@ pub class ImportEntry
   # For a `require` written after a `#<loc:"file",...>` pragma: the directory of the name the pragma wrote, which hosted reads
   # the path from (nil: the directory of the file the loader is reading).
   property base_dir : String? = nil
+  # Where the import or require is written.
+  property written : Location? = nil
 
   def initialize(@path : String, @is_import : Bool, @in_body : Bool = false)
   end
@@ -391,6 +422,7 @@ pub class ImportEntry
   # The entry of a `require` of *path* written at *node*.
   def self.of_require(path : String, node : ASTNode, in_body : Bool) : ImportEntry
     entry = ImportEntry.new(path, false, in_body)
+    entry.written = node.location
     if loc = node.location
       entry.base_dir = Loader.dirname(Loader.clean_path(loc.filename)) if loc.pragma_file
     end
@@ -517,6 +549,17 @@ class PackageHit
   end
 end
 
+# The entry as Loader#parse_entry read it.
+class EntryTree
+  getter name : String
+  getter source : String
+  getter parser : Parser
+  getter tree : ASTNode
+
+  def initialize(@name : String, @source : String, @parser : Parser, @tree : ASTNode)
+  end
+end
+
 # Traverses the import graph from a root entry file, detects cycles,
 # and produces the ordered list of modules in topological dependency order.
 pub class Loader
@@ -525,6 +568,8 @@ pub class Loader
   property order : Array(String)
   # The files being loaded, outermost first.
   property import_stack : Array(String)
+  # Where the import being loaded is written.
+  @loading_import : Location? = nil
   # The files being loaded that the entry or an `import` reached: an `import` of one of them is a cycle (hosted
   # check_import_cycle, @iyi_importing). A file a `require` reached is not on it, and a `require` of any file being loaded
   # loads nothing, as hosted marks a file required before it reads it (Program#run_requires).
@@ -541,7 +586,20 @@ pub class Loader
   property working_dir : String?
   property header_root : String?
   property project_root : String?
+  # The root `answer_from` was given, in place of the entry's directory.
+  @given_root : String? = nil
+  # The other files the command named: each is part of the program, its top level run after those before it.
+  property more_entries : Array(String) = [] of String
+  # For a survey (CompilerConfig#survey): why each of those entries that cannot be loaded cannot, by the entry, where it would
+  # end the program; and the files that are not to be loaded, by their absolute paths.
+  property left_out : Hash(String, String)? = nil
+  property barred : Set(String) = Set(String).new
+
+  # How the refusal of a barred file ends.
+  LEFT_OUT = " is left out of the survey"
   property load_prelude : Bool
+  # The library a command line named in the prelude's place (`--prelude NAME`), when it is none this compiler has.
+  property missing_prelude : String? = nil
   # Expands a file's top-level `{% if %}` and `{% for %}` sites, so that a `require` is loaded only from the
   # branch the target's flags pick. One engine for the whole resolution: each site still gets a fresh interpreter.
   property macro_engine : MacroEngine
@@ -566,9 +624,18 @@ pub class Loader
   property module_packages : Hash(String, String)
   # A package's own short names, by its prefix (hosted `@iyi_package_short_names`).
   property package_short_names : Hash(String, Array(Tuple(String, String)))
+  # Where the imported modules' artifacts are read from, nil when none is.
+  property shelf : ArtifactShelf? = nil
+  # The artifact each module was read from in place of its source, by loaded name.
+  getter artifacts : Hash(String, Artifact) = Hash(String, Artifact).new
   # The imports being loaded, outermost first, by the path each resolved to: a refusal that is no one node's is told under
   # each of them (hosted `while importing "x"`, SemanticVisitor#import_file).
   property import_trail : Array(String)
+  # The trees of the files guessed and parsed before the walk (ParseAhead), and the entry's (parse_entry).
+  @ahead : ParseAhead? = nil
+  @entry : EntryTree? = nil
+  # The parser of the file being read: nil when none is, or when the last one read whole.
+  @reading : Parser? = nil
 
   def initialize(@iyi_path : IyiPath = IyiPath.new)
     @import_trail = [] of String
@@ -598,6 +665,7 @@ pub class Loader
   # Resolves all dependencies starting from root_file.
   # Returns loaded modules in topological order (dependencies before dependents).
   def resolve(root_file : String) : Array(ModuleInfo)
+    @macro_engine.silent = true
     @modules = Hash(String, ModuleInfo).new
     @order = [] of String
     @import_stack = [] of String
@@ -606,16 +674,18 @@ pub class Loader
     @import_paths = Hash(String, String).new
     @first_raw = Hash(String, String).new
     @package_stack = [] of Tuple(String, String)
+    ErrorTelling.forget_loading
     @import_trail = [] of String
     @file_packages = Hash(String, String).new
     @resolutions = Hash(String, ImportResolution).new
     @module_packages = Hash(String, String).new
+    SiteTrees.reset
     @working_dir = hosted_working_dir
     # The root the entry's own header names, and no other file's: hosted adopts it from the entry alone
     # (Compiler#adopt_header_root), asked of the path as it was written.
     @header_root = nil
-    BuildInputs.observe(Loader.clean_path(root_file))
-    entry_text = File.read?(Loader.clean_path(root_file))
+    BuildInputs.observe(Loader.clean_path(root_file), true)
+    entry_text = EntrySource.read?(Loader.clean_path(root_file))
     if entry_text.is_a?(String)
       BuildInputs.observed_bytes(Loader.clean_path(root_file), entry_text.as(String))
       @header_root = IyiPath.header_root_of(root_file, entry_text.as(String), @working_dir)
@@ -624,18 +694,28 @@ pub class Loader
     read_modules(root_file, entry_text.is_a?(String) ? entry_text.as(String) : "") unless @modules_read
 
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
-    @project_root = Loader.dirname(cleaned_root)
+    @project_root = @given_root || Loader.dirname(cleaned_root)
     # The prelude a real build loads before the program, as a dependency, so the root's names resolve as they do there.
     # Off unless the caller asks: whole-program builds that do not need it stay as they were.
     if @load_prelude
       found_prelude = @iyi_path.find("iyi/prelude", Loader.dirname(cleaned_root), nil)
       unless prelude_fn = found_prelude
-        STDERR.puts "Error: can't find the prelude 'iyi/prelude.iyi' on IYI_PATH"
-        exit(1)
+        refuse_missing_prelude(cleaned_root)
       end
+      parse_entry(cleaned_root)
+      @ahead = ParseAhead.new(ahead_files(Loader.clean_path(prelude_fn), cleaned_root)) if ParseAhead.possible?
       resolve_file(Loader.clean_path(prelude_fn), nil, false)
+    elsif named = @missing_prelude
+      refuse_foreign_prelude(named, cleaned_root)
     end
+    of_prelude = @modules.has_key?(spelling(cleaned_root))
     resolve_file(cleaned_root, nil, true)
+    @entry = nil
+    @more_entries.each { |file| resolve_more(file) }
+    if ahead = @ahead
+      ahead.forget
+      @ahead = nil
+    end
     resolve_finished_hooks
 
     result = [] of ModuleInfo
@@ -647,8 +727,9 @@ pub class Loader
         result << info
       end
     end
-    # The files a `macro finished` hook loads were read after the entry, which stays last.
-    if result.any? { |info| info.hooked }
+    # The files a `macro finished` hook loads were read after the entry, which stays last; one of the prelude's own files
+    # asked about was read before.
+    if of_prelude || result.any? { |info| info.hooked }
       entry = @modules[spelling(cleaned_root)]?
       ordered = [] of ModuleInfo
       result.each { |info| ordered << info unless info.hooked || (entry && info.object_id == entry.object_id) }
@@ -659,12 +740,29 @@ pub class Loader
     result
   end
 
+  private def resolve_more(file : String) : Nil
+    name = Loader.collapse(Loader.clean_path(file))
+    left = @left_out
+    return resolve_file(name, nil, true) if left.nil?
+    if refusal = ModErrors.caught { resolve_file(name, nil, true) }
+      left[file] = refusal
+      # The files it was loading are loaded by nobody.
+      @import_stack = [] of String
+      @import_chain = [] of String
+      @import_trail = [] of String
+      @package_stack = [] of Tuple(String, String)
+      ErrorTelling.forget_loading
+    end
+    nil
+  end
+
   def resolve_single(root_file : String) : Array(ModuleInfo)
     cleaned_root = Loader.collapse(Loader.clean_path(root_file))
     BuildInputs.observe(cleaned_root)
     source = File.read(cleaned_root)
     parser = Parser.new(source, cleaned_root)
-    ast = parser.parse
+    ast = parsed(parser)
+    parser.tell_warnings
     mod_name = module_display_name(cleaned_root)
     [ModuleInfo.new(mod_name, cleaned_root, source, ast, [] of String)]
   end
@@ -696,6 +794,7 @@ pub class Loader
     if node.is_a?(ImportDecl)
       path = node.as(ImportDecl).path.join("/")
       entry = ImportEntry.new(path, true, in_body)
+      entry.written = node.location
       entry.exported = node.as(ImportDecl).exported
       into << entry
       user_imports << path
@@ -719,17 +818,7 @@ pub class Loader
       if report.failure.nil? && !report.skipped
         text = report.output
         if text.bytesize > 0
-          scopes = [Set(String).new] of Set(String)
-          locals.each { |name| scopes[0].add(name) }
-          expansion_parser = Parser.new(text, filename, nil, scopes)
-          expansion_parser.host_paths = true
-          # What a site writes is a macro's text: a syntax error in it names the site's place (Lexer#syntax_error_text).
-          if site = node.location
-            expansion_parser.macro_expansion = true
-            expansion_parser.macro_site_line = site.expanded_line
-            expansion_parser.macro_site_column = site.expanded_column
-          end
-          parsed = expansion_parser.parse
+          parsed = SiteTrees.read(node, text, filename, locals, report.marks)
           collect_import_paths(parsed, into, engine, filename, user_imports, locals, in_body)
           # A one-statement expansion is no Expressions: its locals are added here, an Expressions' below.
           collect_local_names(parsed, locals) unless parsed.is_a?(Expressions)
@@ -825,11 +914,120 @@ pub class Loader
     fn
   end
 
+  private def record_entry_name(clean_fn : String) : Nil
+    named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
+    {% if flag?(:win32) %}
+      named = HostNames.disk_case(named)
+    {% end %}
+    HostNames.record(clean_fn, named)
+  end
+
+  # Parses the entry *root* before the prelude, as hosted does: one that does not parse is refused with nothing else read. The
+  # walk takes the tree when it comes to the entry.
+  private def parse_entry(root : String) : Nil
+    source = EntrySource.read?(root)
+    return nil if source.nil? || ModZip.malformed_at(source)
+    header = IyiPath.module_header_of(source)
+    record_entry_name(root)
+    parser = Parser.new(source, root)
+    parser.host_paths = true
+    parser.iyi_package_name = header ? root_package_name_for(header, root) : nil
+    @entry = EntryTree.new(root, source, parser, parsed(parser))
+    nil
+  end
+
+  private def parsed(parser : Parser) : ASTNode
+    @reading = parser
+    ast = parser.parse
+    @reading = nil
+    ast
+  end
+
+  # Adds the warnings met before the syntax error that ended the load, which hosted tells before the error.
+  def tell_unfinished : Nil
+    if parser = @reading
+      parser.tell_warnings
+    end
+    nil
+  end
+
+  # The files the walk is likely to load, the prelude's and the entry's *root* first: what each names is read from its text
+  # (AheadFile) and looked for where the walk looks first. Nothing is recorded and nothing refused here: a file guessed
+  # wrong is not asked for, and one that is not guessed is parsed by the walk.
+  private def ahead_files(prelude : String, root : String) : Array(AheadFile)
+    files = [] of AheadFile
+    seen = Set(String).new
+    # Each file with the package its own imports are read in.
+    queue = [{prelude, nil, nil}] of {String, String?, Tuple(String, String)?}
+    if entry = EntrySource.read?(root)
+      header = IyiPath.module_header_of(entry)
+      queue << {root, header ? root_package_name_for(header, root) : nil, nil}
+    end
+    @more_entries.each do |more|
+      name = Loader.collapse(Loader.clean_path(more))
+      header = (text = EntrySource.read?(name)) ? IyiPath.module_header_of(text) : nil
+      queue << {name, header ? root_package_name_for(header, name) : nil, nil}
+    end
+    parsed = @entry
+    at = 0
+    while at < queue.size
+      name, package, checkout = queue[at]
+      at += 1
+      next if seen.includes?(name) || name.ends_with?(".iyimod")
+      seen.add(name)
+      source = EntrySource.read?(name)
+      next if source.nil?
+      file = AheadFile.new(name, source, package)
+      files << file unless parsed && parsed.name == name
+      file.loads.each do |path, imported|
+        if imported
+          if load = ahead_import(path, checkout)
+            queue << load
+          end
+        elsif path.starts_with?(".") && !path.ends_with?("*")
+          found = Loader.collapse(Loader.clean_path(Loader.join(Loader.dirname(name), path.ends_with?(".iyi") ? path : "#{path}.iyi")))
+          queue << {found, nil, nil}
+        end
+      end
+    end
+    files
+  end
+
+  # The file an `import` of *written* most likely loads, the package its header is read under and the checkout it is in.
+  private def ahead_import(written : String, checkout : Tuple(String, String)?) : {String, String?, Tuple(String, String)?}?
+    path = checkout ? written : Installer.expand(written, @mod_table)
+    if (inside = checkout) && !path.includes?(".")
+      own = Loader.clean_path(File.join(inside[1], "#{path}.iyi"))
+      return {own, ModFile.package_name(inside[0]), inside} if File.file?(own)
+    end
+    @mod_table.each do |prefix, dir|
+      next unless path == prefix || path.starts_with?(prefix + "/")
+      inner = path == prefix ? ModFile.root_module(prefix) : path[prefix.bytesize + 1, path.bytesize - prefix.bytesize - 1]
+      file = Loader.clean_path(File.join(dir, "#{inner}.iyi"))
+      return {file, ModFile.package_name(prefix), {prefix, dir}}
+    end
+    roots = checkout ? @iyi_path.entries : [@project_root, @header_root] + @iyi_path.entries
+    roots.each do |dir|
+      next if dir.nil?
+      file = Loader.clean_path(Loader.join(dir, "#{path}.iyi"))
+      return {file, checkout ? nil : root_package_name_for(path, file), nil} if File.file?(file)
+    end
+    nil
+  end
+
+  # Whether *file* is under the program's own root: the one that is edited between two builds.
+  private def own_file?(file : String) : Bool
+    root = @header_root || @project_root || "."
+    root = "" if root == "."
+    BuildInputs.path(file).starts_with?(File.join(BuildInputs.path(root), ""))
+  end
+
   # Loads *filename*. *by_import*: the entry or an `import` reaches it (the file joins import_chain while it loads).
   # *found_as*: the name hosted gives the file an `import` found (IyiPath#import_raw), nil for the entry and a `require`.
   private def resolve_file(filename : String, importing_file : String?, by_import : Bool, found_as : String? = nil, module_path : String? = nil) : Nil
     clean_fn = spelling(Loader.clean_path(filename))
     return if @modules.has_key?(clean_fn)
+    CompileStop.check
 
     if @import_stack.includes?(clean_fn)
       # A file being loaded is already required, as hosted marks it before it parses it: another require of it, in
@@ -844,17 +1042,16 @@ pub class Loader
       end
       chain << module_display_name(clean_fn)
 
-      STDERR.puts "Error: import cycle\n\n    #{chain.join(" -> ")}\n\n`import` forms a DAG (R-1). A cycle has no initialisation order — a module initialises after every module it imports (SPEC.md III.5 rule 1), and here each would have to go after the other — and it is what makes at most one module able to define any given impl (SPEC.md IV.4). Move what the modules in the cycle share into a module they both import."
-      exit(1)
+      refuse_load("import cycle\n\n    #{chain.join(" -> ")}\n\n`import` forms a DAG (R-1). A cycle has no initialisation order — a module initialises after every module it imports (SPEC.md III.5 rule 1), and here each would have to go after the other — and it is what makes at most one module able to define any given impl (SPEC.md IV.4). Move what the modules in the cycle share into a module they both import.", @loading_import)
     end
 
-    BuildInputs.observe(clean_fn)
-    unless File.exists?(clean_fn)
-      STDERR.puts "Error: input file does not exist: #{clean_fn}"
-      exit(1)
+    refuse_load("#{clean_fn}#{LEFT_OUT}") if !@barred.empty? && @barred.includes?(File.expand_path(clean_fn))
+    BuildInputs.observe(clean_fn, true)
+    unless EntrySource.exists?(clean_fn)
+      refuse_load("input file does not exist: #{clean_fn}")
     end
 
-    source = File.read(clean_fn)
+    source = EntrySource.read(clean_fn)
     BuildInputs.observed_bytes(clean_fn, source)
     # The name hosted gives the file (HostNames): the first load names it, as an import found it or File.expand_path's, with the
     # last component of the entry in the case the file system holds it (Windows only: elsewhere a name of another case is
@@ -862,13 +1059,15 @@ pub class Loader
     if import_name = found_as
       HostNames.record(clean_fn, HostNames.native(import_name))
     elsif importing_file.nil? && by_import
-      named = File.expand_path(clean_fn, @working_dir || hosted_current_dir)
-      {% if flag?(:win32) %}
-        named = HostNames.disk_case(named)
-      {% end %}
-      HostNames.record(clean_fn, named)
+      record_entry_name(clean_fn)
     else
       HostNames.record(clean_fn, File.expand_path(clean_fn, @working_dir || hosted_current_dir))
+    end
+
+    read_ahead = (ahead = @ahead) ? ahead.parsed?(clean_fn, source) : false
+    if !read_ahead && !clean_fn.ends_with?(".iyimod") && (at = ModZip.malformed_at(source))
+      shown = relative_to(HostNames.of(clean_fn), @working_dir || hosted_current_dir, {{ flag?(:win32) }})
+      refuse_load("file '#{shown}' is not a valid iyi source file: Unexpected byte 0x#{source.byte_at(at).to_i32.to_s(16)} at position #{at}, malformed UTF-8", importing_file ? @loading_import : nil)
     end
 
     @import_stack << clean_fn
@@ -877,10 +1076,31 @@ pub class Loader
       @file_packages[clean_fn] = inside[0]
     end
 
-    parser = Parser.new(source, clean_fn)
-    parser.host_paths = true
-    parser.iyi_package_name = package_name_for(clean_fn, source, importing_file, by_import, module_path)
-    ast = parser.parse
+    if clean_fn.ends_with?(".iyimod")
+      source, ast = parse_artifact(clean_fn)
+    else
+      package_name = package_name_for(clean_fn, source, importing_file, by_import, module_path)
+      ahead = @ahead
+      ast = ahead ? ahead.take(clean_fn, source, package_name) : nil
+      marks = ahead ? ahead.comment_marks : nil
+      if (entry = @entry) && entry.name == clean_fn
+        @entry = nil
+        if entry.source == source && entry.parser.iyi_package_name == package_name
+          ast = entry.tree
+          marks = entry.parser.comment_marks
+          entry.parser.tell_warnings
+        end
+      end
+      if ast.nil?
+        parser = Parser.new(source, clean_fn)
+        parser.host_paths = true
+        parser.iyi_package_name = package_name
+        ast = parsed(parser)
+        parser.tell_warnings
+        marks = parser.comment_marks
+      end
+      BuildInputs.parsed(clean_fn, source, marks) if marks && own_file?(clean_fn)
+    end
 
     import_paths = [] of ImportEntry
     user_import_paths = [] of String
@@ -930,6 +1150,7 @@ pub class Loader
       host_raw : String? = nil
       target : ImportTarget? = nil
       if entry.is_import
+        @loading_written = entry.written
         chosen_target = resolve_import_target(mod_path)
         target = chosen_target
         if hit = chosen_target.file
@@ -946,12 +1167,11 @@ pub class Loader
       unless found
         shown = target ? target.expanded : mod_path
         if entry.is_import
-          STDERR.puts "Error: can't find module '#{shown}'. A module's path is its file's path, so this one is `#{shown}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`"
+          refuse_load("can't find module '#{shown}'. A module's path is its file's path, so this one is `#{shown}.iyi`, resolved from the directory of the file being built and then from `IYI_PATH`#{near_module(shown)}", entry.written)
         else
           # A require that finds no file (hosted require_file): the text as written and the file that writes it.
-          STDERR.puts "Error: can't find file '#{mod_path}' relative to '#{HostNames.of(clean_fn)}'"
+          refuse_load("can't find file '#{mod_path}' relative to '#{HostNames.of(clean_fn)}'", entry.written)
         end
-        exit(1)
       end
       widths << found.size
       named = [] of String
@@ -985,7 +1205,10 @@ pub class Loader
         package = entry.is_import ? target.as(ImportTarget).package : nil
         @package_stack << package.as(Tuple(String, String)) if package
         @import_trail << target.as(ImportTarget).expanded if entry.is_import
+        @loading_import = entry.written
+        entry.is_import ? ErrorTelling.begin_import(mod_path, entry.written) : ErrorTelling.begin_require(mod_path, entry.written)
         resolve_file(clean_res, clean_fn, entry.is_import, entry.is_import ? (host_raw || written) : nil, entry.is_import ? target.as(ImportTarget).expanded : nil)
+        ErrorTelling.end_load
         @import_trail.pop if entry.is_import
         @package_stack.pop if package
         if entry.is_import
@@ -1011,12 +1234,22 @@ pub class Loader
     @order << clean_fn
   end
 
+  # The program's root and its packages, given by a caller whose entry is not in the project (hosted
+  # Compiler#iyi_project_root and #iyi_mod_table): imports are looked for under *root* first.
+  def answer_from(root : String, table : Array(Tuple(String, String))) : Nil
+    @given_root = root
+    @mod_table = table
+    @modules_read = true
+    manifest = File.join(root, Installer::MANIFEST)
+    @root_package = File.file?(manifest) ? {ModFile.parse(Installer.read(manifest), manifest).path, root} : nil
+  end
+
   # Reads the manifest of the program *root_file* is the entry of, once, ahead of the resolution (the macros of the compile
   # are confined to the packages it names).
   def read_manifest(root_file : String) : Nil
     return if @modules_read
     @working_dir = hosted_working_dir
-    text = File.read?(Loader.clean_path(root_file))
+    text = EntrySource.read?(Loader.clean_path(root_file))
     read_modules(root_file, text.is_a?(String) ? text.as(String) : "")
   end
 
@@ -1147,11 +1380,36 @@ pub class Loader
       tail = "/#{rest}"
       shown = expanded.ends_with?(tail) ? expanded[0, expanded.bytesize - tail.bytesize] : expanded
       here = @working_dir || hosted_current_dir
-      mod_fail("`#{written}` names two modules: `#{name}` is iyi.mod's short name for " \
-               "#{shown}, and #{relative_to(local, here, false)} " \
-               "is this project's own. Rename the short name, or the directory")
+      refuse_load("`#{written}` names two modules: `#{name}` is iyi.mod's short name for " \
+                  "#{shown}, and #{relative_to(HostNames.of(local), here, {{ flag?(:win32) }})} " \
+                  "is this project's own. Rename the short name, or the directory", @loading_written)
     end
     expanded
+  end
+
+  # A file the program names that cannot be loaded: told on stderr, or handed to a compile that tells its errors itself.
+  private def refuse_load(message : String, written : Location? = nil) : NoReturn
+    raise(ErrorTelling.note(message, message, written, 0, written.nil?)) if ErrorTelling.on?
+    STDERR.puts "Error: #{message}"
+    exit(1)
+  end
+
+  # `--prelude NAME` for a file that is not there, as hosted says it, or for one that is and cannot stand for iyi's.
+  private def refuse_foreign_prelude(name : String, root : String) : NoReturn
+    if @iyi_path.find(name, Loader.dirname(root), nil)
+      refuse_load("--prelude #{name}: the native compiler builds a program with iyi's own prelude, or with none (`--prelude empty`)")
+    end
+    refuse_load("can't find file '#{name}'\n\nThis is the prelude `--crystal` gives a program: Crystal's standard library, a directory on the search path that iyi's own library does not need. The Windows zip does not include it; a checkout of iyi's source has it in `src`, and IYI_PATH can name that directory", Location.new(root, 1, 1))
+  end
+
+  # No directory of the search path has the prelude: told about the program's first line, with where it was looked for.
+  private def refuse_missing_prelude(root : String) : NoReturn
+    searched = @iyi_path.entries
+    looked = searched.empty? ? "Nothing was searched: IYI_PATH is set and empty. " : "Searched, in order:\n#{searched.map { |dir| "  #{dir}\n" }.join}"
+    message = "can't find file 'iyi/prelude'\n\nThis is a file on the search path, not a library name: iyi's prelude and `std` ship beside the compiler. #{looked}IYI_PATH sets that list, and unsetting it uses the one this compiler was built with"
+    raise(ErrorTelling.note(message, message, Location.new(root, 1, 1), 0, false)) if ErrorTelling.on?
+    STDERR.puts "Error: #{message}"
+    exit(1)
   end
 
   # A refusal of an import that is no node's (hosted raise_at_import): told under each import being loaded, outermost first.
@@ -1195,6 +1453,19 @@ pub class Loader
   # The file an `import` of *written* names in the context it is written in (hosted visit(ImportDecl)): through the manifest
   # first - longest prefix first, so `/v2` is a different module - then the program's own roots; inside a package only the
   # standard library's, a module of the same name in the consuming project is not it.
+  # What a missing module may have meant (hosted visit(ImportDecl)): the standard library's of that name, or the nearest file
+  # of the directory the import names.
+  private def near_module(path : String) : String
+    return "\nDid you mean `std/#{path}`?" if @iyi_path.entries.any? { |entry| File.file?(File.join(entry, "std/#{path}.iyi")) }
+    inside_package = !@package_stack.empty?
+    names = @iyi_path.siblings(path, inside_package ? nil : @project_root, inside_package ? nil : @header_root)
+    similar = Levenshtein.find(path, names)
+    similar.nil? ? "" : "\nDid you mean `#{similar}`?"
+  end
+
+  # Where the import being resolved is written.
+  @loading_written : Location? = nil
+
   private def resolve_import_target(written : String) : ImportTarget
     path = expand_short_name(written)
     package = resolve_package(path)
@@ -1217,16 +1488,23 @@ pub class Loader
         above = repositories[1, repositories.size - 1].map { |prefix| "`#{prefix}`" }.join(" or ")
         inside = ", or the package the module is inside (#{above}) - `iyi mod tidy` finds which"
       end
-      mod_fail("no requirement covers '#{path}'. A dotted path is a " \
-               "package (SPEC.md III.7); the file that declares one is " \
-               "`iyi.mod`, at the root the entry's `module` header names or beside " \
-               "the entry, as `require #{repositories[0]} v1.2.3`#{inside}")
+      refuse_load("no requirement covers '#{path}'. A dotted path is a " \
+                  "package (SPEC.md III.7); the file that declares one is " \
+                  "`iyi.mod`, at the root the entry's `module` header names or beside " \
+                  "the entry, as `require #{repositories[0]} v1.2.3`#{inside}", @loading_written)
     end
     if hit = package
       # A package module registers under its canonical path - the requirement's prefix plus the in-package path - so the file
       # is one module however it was reached, and two packages' `util`s are two modules.
       canonical = hit.prefix.ends_with?("/#{hit.inner}") ? hit.prefix : "#{hit.prefix}/#{hit.inner}"
       return ImportTarget.new(path, hit.file, hit.file, hit.file, canonical, {hit.prefix, hit.checkout})
+    end
+    if shelf = @shelf
+      refusals = [] of String
+      kept = shelf.prefers_source && source_of(path) ? nil : shelf.find(path, ->(name : String) { source_of(name) },
+        ->(name : String, file : String) { root_package_name_for(name, file) || "" }, refusals)
+      refuse_load(refusals[0], @loading_written) unless refusals.empty?
+      return ImportTarget.new(path, kept, kept, kept) if kept
     end
     # Inside a package only IYI_PATH is asked: what reaches there from a package is iyi's standard library.
     inside_package = !@package_stack.empty?
@@ -1239,6 +1517,32 @@ pub class Loader
       return ImportTarget.new(path, one, raw, host)
     end
     ImportTarget.new(path)
+  end
+
+  # The source file of the module *path*, or nil (hosted resolve_import).
+  private def source_of(path : String) : String?
+    inside_package = !@package_stack.empty?
+    @iyi_path.find(path, inside_package ? nil : @project_root, inside_package ? nil : @header_root, false)
+  end
+
+  # The module in the artifact at *file*, parsed from its declarations, with the nodes of its bodies where they were
+  # written.
+  private def parse_artifact(file : String) : {String, ASTNode}
+    refusals = [] of String
+    artifact = @shelf.as(ArtifactShelf).read(file, refusals)
+    refuse_load(refusals[0], @loading_import) if artifact.nil?
+    @artifacts[file] = artifact
+    MacroConfinement.written_from(file, artifact.source_path)
+    declarations = Declarations.new(artifact, @shelf.as(ArtifactShelf).whole?)
+    source = declarations.module_text
+    parser = Parser.new(source, file)
+    parser.location_marks = declarations.marks unless declarations.marks.empty?
+    parser.iyi_package_name = artifact.package_name.empty? ? nil : artifact.package_name
+    @module_packages[artifact.module_name] = artifact.package_name unless artifact.package_name.empty?
+    ast = parser.parse
+    ast.accept(HeaderMarker.new)
+    ast.accept(DeferMarker.new) unless artifact.crystal_library
+    {source, ast}
   end
 
   # The `require`s the `macro finished` hooks write (hosted process_finished_hooks: each hook is expanded once everything is
@@ -1291,11 +1595,13 @@ pub class Loader
   end
 
   # The loader entries a top-level macro call's expansion writes, none when the macro cannot be expanded here (it reads
-  # what only the declarations pass knows, calls a macro method not ported, or ends the file): the declarations pass
-  # expands the call itself and refuses a `require` the loader never saw.
+  # what only the declarations pass knows, calls a macro method not ported, or ends the file) or its text does not parse
+  # here, where no local of the file is known (`i += 1`): the declarations pass expands the call itself and refuses a
+  # `require` the loader never saw.
   private def expand_macro_call(a_macro : Macro, call : Call, filename : String, user_imports : Array(String)) : Array(ImportEntry)
     written = [] of ImportEntry
-    report = @macro_engine.report(a_macro, call)
+    # A copy: what the macro appends to a list of the call's block it appends once, where the declarations pass expands it.
+    report = @macro_engine.report(a_macro, call.clone.as(Call))
     return written if report.failure || report.skipped
     return written if report.output.bytesize == 0
     written_parser = Parser.new(report.output, filename, nil, [Set(String).new] of Set(String))
@@ -1305,9 +1611,14 @@ pub class Loader
       written_parser.macro_expansion = true
       written_parser.macro_site_line = site.expanded_line
       written_parser.macro_site_column = site.expanded_column
+      written_parser.macro_text = MacroTexts.add(a_macro.name, report.output, a_macro.location, site)
     end
-    parsed = written_parser.parse
-    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports)
+    written_parser.quiet_refusal = true
+    parsed = group do |g|
+      task = g.spawn { written_parser.parse }
+      task.value
+    end
+    Loader.collect_import_paths(parsed, written, @macro_engine, filename, user_imports) unless parsed.is_a?(Panicked)
     written
   end
 
@@ -1343,17 +1654,8 @@ pub class Loader
     nil
   end
 
-  def self.last_index_of(s : String, c : Char) : Int32?
-    i = s.bytesize - 1
-    while i >= 0
-      return i if s[i] == c
-      i = i - 1
-    end
-    nil
-  end
-
   def self.dirname(path : String) : String
-    idx = last_index_of(path, '/')
+    idx = path.rindex('/')
     if i = idx
       if i == 0
         "/"
@@ -1373,7 +1675,7 @@ pub class Loader
       stop = stop - 1
     end
     path = path[0, stop] if stop < path.bytesize
-    idx = last_index_of(path, '/')
+    idx = path.rindex('/')
     if i = idx
       path[i + 1, path.bytesize - i - 1]
     else
@@ -1506,8 +1808,9 @@ pub class Loader
   # written below it after them. The entry file, which resolve returns last,
   # is the program's own code and stays last. IYI_INIT_SEED salts the hash, as
   # it does in the oracle. The units are declared in this order; run_order
-  # places a required file's code inside the file requiring it.
-  def self.initialiser_order(modules : Array(ModuleInfo)) : Array(ModuleInfo)
+  # places a required file's code inside the file requiring it. A `--release` build keeps the load order (*release*; SPEC.md
+  # III.5 rule 2, semantic.cr splice_iyi_module_initialisers).
+  def self.initialiser_order(modules : Array(ModuleInfo), release : Bool) : Array(ModuleInfo)
     ordered = [] of ModuleInfo
     return ordered if modules.empty?
     entry = modules[modules.size - 1]
@@ -1564,7 +1867,7 @@ pub class Loader
       while j < pending.size
         candidate = by_file[pending[j]]
         if Loader.imports_placed?(edges[candidate.filename], by_file, placed)
-          if chosen < 0 || Loader.rank_before?(rank[candidate.filename], candidate.rank_path, rank[pending[chosen]], by_file[pending[chosen]].rank_path)
+          if chosen < 0 || !release && Loader.rank_before?(rank[candidate.filename], candidate.rank_path, rank[pending[chosen]], by_file[pending[chosen]].rank_path)
             chosen = j
           end
         end
@@ -1627,7 +1930,7 @@ pub class Loader
   # written. A file first required in a module body is placed by Compiler.splice_header_requires, one a `macro finished`
   # hook loads first by splice_hooked; a require in a class body, a def or a macro's expansion in a type is hosted's own
   # refusal, made by the parser and the declarations.
-  def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode), placed : Hash(String, Bool)) : Nil
+  def self.run_order(modules : Array(ModuleInfo), runtime : Hash(String, Array(ASTNode)), into : Array(ASTNode), placed : Hash(String, Bool), release : Bool) : Nil
     return if modules.empty?
     entry = modules[modules.size - 1]
     imported = Loader.imported_files(modules)
@@ -1636,7 +1939,7 @@ pub class Loader
     modules.each { |info| all[info.filename] = info }
     modules.each do |info|
       next if info.filename == entry.filename || reached.has_key?(info.filename) || imported.has_key?(info.filename)
-      Loader.splice(info, 0, -1, all, imported, runtime, placed, into)
+      Loader.splice_file(info, all, imported, runtime, placed, into)
     end
     nodes = runtime[entry.filename]? || [] of ASTNode
     header = entry.header_requires
@@ -1646,8 +1949,8 @@ pub class Loader
       cut = cut + 1
     end
     Loader.splice(entry, 0, cut, all, imported, runtime, placed, into)
-    Loader.initialiser_order(modules).each do |info|
-      Loader.splice(info, 0, -1, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
+    Loader.initialiser_order(modules, release).each do |info|
+      Loader.splice_file(info, all, imported, runtime, placed, into) if imported.has_key?(info.filename)
     end
     Loader.splice(entry, cut, -1, all, imported, runtime, placed, into)
   end
@@ -1660,8 +1963,15 @@ pub class Loader
     modules.each { |info| all[info.filename] = info }
     placed[fn] = true
     if dep = all[fn]?
-      Loader.splice(dep, 0, -1, all, Loader.imported_files(modules), runtime, placed, into)
+      Loader.splice_file(dep, all, Loader.imported_files(modules), runtime, placed, into)
     end
+  end
+
+  # Appends the code of a file other than the entry, whose variables are its own (Expressions#code_of).
+  def self.splice_file(info : ModuleInfo, all : Hash(String, ModuleInfo), imported : Hash(String, Bool), runtime : Hash(String, Array(ASTNode)), placed : Hash(String, Bool), into : Array(ASTNode)) : Nil
+    nodes = [] of ASTNode
+    Loader.splice(info, 0, -1, all, imported, runtime, placed, nodes)
+    into << Expressions.of_file(nodes, info.filename) unless nodes.empty?
   end
 
   # Appends *info*'s top-level code from index *from* up to *to* (-1: its end) to *into*, a require that loads a file
@@ -1680,7 +1990,7 @@ pub class Loader
             unless placed.has_key?(fn) || imported.has_key?(fn) || info.body_loads.has_key?(node.as(Require).string)
               placed[fn] = true
               if dep = all[fn]?
-                Loader.splice(dep, 0, -1, all, imported, runtime, placed, into)
+                Loader.splice_file(dep, all, imported, runtime, placed, into)
               end
             end
           end

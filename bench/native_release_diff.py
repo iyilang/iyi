@@ -4,13 +4,16 @@
 
 usage: native_release_diff.py WORK HOSTED TOOL REPO --target TRIPLE [--exe .exe] [--tiers a,b,c] [--jobs N] [--list FILE] [--report FILE] PROGRAM...
 A program the hosted compiler refuses, or that does not finish or does not repeat its own output when run twice, is
-set aside and counted. A program the port refuses is counted and listed: a refusal is legal, a difference is not.
+set aside and counted. A program with a .out beside it is held to that text instead: the hosted compiler's own build has the fault it is
+about. A program the port refuses is counted and listed: a refusal is legal, a difference is not, and neither is a panic.
 Exit 0 when nothing differs, 1 when any build's output or status differs from the hosted program's."""
 import concurrent.futures
 import hashlib
 import os
+import signal
 import subprocess
 import sys
+import time
 
 TARGET = []  # set from --target: the triple the port's tool builds for (its default is aarch64-apple-darwin everywhere)
 SUFFIX = ""  # ".exe" on Windows
@@ -22,14 +25,114 @@ BUILD_LIMITS = {"bodies_forward_block_key_probe.iyi": 2400}
 TIER_FLAGS = {"default": [], "O0": ["-O0"], "release": ["--release"]}
 
 
+# A broken copy's program may allocate without end until its seconds are up: two of them held 11.5 GB together on Windows (the
+# mutant "a slot compared with a constant is subtracted from"), and beside another gate's compiler that is more than a CI
+# runner has: three Windows shards with this gate lost their runner and every log. A program here needs under 300 MB.
+MEMORY_LIMIT = 2 << 30
+JOB = None
+# It may start threads without end as well, and then no process of the runner starts another: "Cannot fork" ended two gates of
+# the other lane (run 51834756164, Linux shard 7), which a runner's root is not held from by RLIMIT_NPROC. A program here has
+# a few threads for each core. It is given this many, its children's among them, and is ended when it is seen with more.
+CROWD_LIMIT = 1000
+
+
+def crowd(process):
+    """How many threads PROCESS and the processes it started have: Linux by session, Windows the process's own."""
+    count = 0
+    if sys.platform == "linux":
+        for pid in os.listdir("/proc"):
+            if pid.isdigit():
+                try:
+                    with open(f"/proc/{pid}/stat") as stat:
+                        fields = stat.read().rpartition(")")[2].split()
+                except OSError:
+                    continue
+                if int(fields[3]) == process.pid:  # its session
+                    count += int(fields[17])
+    elif os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        class Entry(ctypes.Structure):
+            _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("thread", wintypes.DWORD),
+                        ("owner", wintypes.DWORD), ("base", wintypes.LONG), ("delta", wintypes.LONG), ("flags", wintypes.DWORD)]
+
+        k = ctypes.WinDLL("kernel32")
+        k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k.Thread32First.argtypes = k.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        snapshot = k.CreateToolhelp32Snapshot(4, 0)  # TH32CS_SNAPTHREAD
+        entry = Entry(size=ctypes.sizeof(Entry))
+        more = k.Thread32First(snapshot, ctypes.byref(entry))
+        while more:
+            count += entry.owner == process.pid
+            more = k.Thread32Next(snapshot, ctypes.byref(entry))
+        k.CloseHandle(snapshot)
+    return count
+
+
+def memory_job():
+    """A Windows job object that lets no process in it commit more than MEMORY_LIMIT, nor start more than CROWD_LIMIT."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Basic(ctypes.Structure):
+        _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                    ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                    ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                    ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+    class Extended(ctypes.Structure):
+        _fields_ = [("Basic", Basic), ("IoInfo", ctypes.c_uint64 * 6), ("ProcessMemoryLimit", ctypes.c_size_t),
+                    ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                    ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+    k.CreateJobObjectW.restype = wintypes.HANDLE
+    k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job = k.CreateJobObjectW(None, None)
+    limits = Extended()
+    limits.Basic.LimitFlags = 0x100 | 0x8  # JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+    limits.Basic.ActiveProcessLimit = CROWD_LIMIT
+    limits.ProcessMemoryLimit = MEMORY_LIMIT
+    if not job or not k.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+    def hold(process):
+        # One that has ended already needs no limit.
+        if not k.AssignProcessToJobObject(job, int(process._handle)) and process.poll() is None:
+            raise ctypes.WinError(ctypes.get_last_error())
+    return hold
+
+
 def run(path, limit):
+    """What a program prints, says first on stderr and ends with; a word for it when it is ended instead, None when it cannot run."""
     try:
-        result = subprocess.run([path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                timeout=limit, cwd=os.path.dirname(path))
-    except (subprocess.TimeoutExpired, OSError):
+        process = subprocess.Popen([path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                   cwd=os.path.dirname(path), start_new_session=os.name != "nt")
+    except OSError:
         return None
-    err = result.stderr.decode("utf-8", "replace").splitlines()
-    return result.stdout, (err[0] if err else ""), result.returncode
+    with process:
+        if JOB:
+            JOB(process)
+        end = time.monotonic() + limit
+        while True:
+            try:
+                out, err = process.communicate(timeout=0.2)
+                break
+            except subprocess.TimeoutExpired:
+                late = time.monotonic() >= end
+                threads = 0 if late else crowd(process)
+                if late or threads > CROWD_LIMIT:
+                    if os.name == "nt":
+                        process.kill()
+                    else:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    return "did not finish" if late else f"had {threads} threads"
+    err = err.decode("utf-8", "replace").splitlines()
+    return out, (err[0] if err else ""), process.returncode
 
 
 def process(task):
@@ -44,18 +147,22 @@ def process(task):
     ref_exe = os.path.join(work, "exe", name + ".hosted" + SUFFIX)
     os.makedirs(os.path.dirname(ref_exe), exist_ok=True)
     rows = []
-    try:
-        built = subprocess.run([hosted, "build", program, "-o", ref_exe], stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, env=clean, timeout=300)
-    except subprocess.TimeoutExpired:
-        return [("set-aside", program, "hosted build timed out")]
-    if built.returncode != 0 or not os.path.exists(ref_exe):
-        return [("set-aside", program, "hosted refuses")]
-    reference = run(ref_exe, 20)
-    again = run(ref_exe, 20) if reference is not None else None
-    if reference is None or again != reference:
-        os.remove(ref_exe)
-        return [("set-aside", program, "hosted program does not finish or does not repeat itself")]
+    if os.path.exists(program[:-4] + ".out"):
+        with open(program[:-4] + ".out", "rb") as text:
+            reference = (text.read().replace(b"\r\n", b"\n"), "", 0)
+    else:
+        try:
+            built = subprocess.run([hosted, "build", program, "-o", ref_exe], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, env=clean, timeout=300)
+        except subprocess.TimeoutExpired:
+            return [("set-aside", program, "hosted build timed out")]
+        if built.returncode != 0 or not os.path.exists(ref_exe):
+            return [("set-aside", program, "hosted refuses")]
+        reference = run(ref_exe, 20)
+        again = run(ref_exe, 20) if isinstance(reference, tuple) else None
+        if again is None or again != reference:
+            os.remove(ref_exe)
+            return [("set-aside", program, "hosted program does not finish or does not repeat itself")]
     for tier in tiers:
         exe = os.path.join(work, "exe", f"{name}.{tier}{SUFFIX}")
         try:
@@ -67,18 +174,25 @@ def process(task):
             continue
         if built.returncode != 0 or not os.path.exists(exe):
             text = built.stdout.decode("utf-8", "replace").strip().splitlines()
+            # A tool that stops in the middle has refused nothing: it says no to a program in a sentence of its own.
+            # Behind the panic comes where it was, and on a Mac the calls that led there.
+            said = [line for line in text if line.startswith(("iyi: panic: ", "iyi-compile-native: "))]
+            if said and said[-1].startswith("iyi: panic: "):
+                rows.append(("differs", program, f"[{tier}] {said[-1][:200]}"))
+                continue
             rows.append(("port-refuses", program, f"[{tier}] " + (text[-1][:200] if text else "no output")))
             continue
         got = run(exe, 20)
         if got != reference:
-            detail = "did not finish" if got is None else (
+            detail = (got or "cannot be run") if not isinstance(got, tuple) else (
                 f"status {got[2]} (hosted {reference[2]}), stderr {got[1]!r} (hosted {reference[1]!r}), "
                 f"stdout {'equal' if got[0] == reference[0] else 'differs'}")
             rows.append(("differs", program, f"[{tier}] {detail}"))
         else:
             rows.append(("equal", program, f"[{tier}]"))
         os.remove(exe)
-    os.remove(ref_exe)
+    if os.path.exists(ref_exe):
+        os.remove(ref_exe)
     return rows
 
 
@@ -116,12 +230,20 @@ def main():
             k += 1
     if not TARGET:
         sys.exit("native_release_diff.py: --target names the triple the tool builds for")
+    if os.name == "nt":
+        global JOB
+        JOB = memory_job()
     os.makedirs(work, exist_ok=True)
     counts = {"equal": 0, "differs": 0, "port-refuses": 0, "set-aside": 0}
     programs_equal = 0
     lines = []
     programs = [os.path.abspath(p) for p in programs]
     work, hosted, tool, repo = (os.path.abspath(v) for v in (work, hosted, tool, repo))
+    # A compiler that does not run, or finds no library, is not one that refuses every program.
+    probe = os.path.join(work, "probe.iyi")
+    open(probe, "w").write("puts 1\n")
+    if process((probe, work, hosted, tool, repo, []))[0:1] == [("set-aside", probe, "hosted refuses")]:
+        sys.exit(f"native_release_diff.py: {hosted} does not build `puts 1` here")
     tasks = [(p, work, hosted, tool, repo, tiers) for p in programs]
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for rows in pool.map(process, tasks):

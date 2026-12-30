@@ -1,0 +1,5 @@
+module defs/thing
+
+pub def value : Int32
+  3
+end

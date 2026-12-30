@@ -552,7 +552,7 @@ if [ "$runs_linux" -eq 1 ]; then
     # A library beyond libc's own makes the program one that links libc (-lBogus); the host's linker finds none.
     if "$tools/compile_native$EXE" "$(native_path "$work/lib-linux/p.ir")" -o "$(native_path "$work/lib-linux/exe")" --target "$LINUX_TARGET" >"$work/lib-linux/log" 2>&1; then
       fail "a program for $LINUX_TARGET whose sidecar names the library Bogus was built"
-    elif grep -q 'the program links with -lBogus, so it links libc with .*-lBogus' "$work/lib-linux/log" && [ ! -e "$work/lib-linux/exe" ]; then
+    elif grep -q 'the program links with -lBogus, and .* does not find Bogus: ' "$work/lib-linux/log" && [ ! -e "$work/lib-linux/exe" ]; then
       echo "   refused for $LINUX_TARGET: $(head -n 1 "$work/lib-linux/log" | sed 's/^.*p\.ir: //')"
     else
       fail "the refusal for $LINUX_TARGET does not name the library: $(head -n 1 "$work/lib-linux/log")"
@@ -621,8 +621,8 @@ fi
 
 echo "== 2e. a module for another architecture's Linux is refused for $LINUX_TARGET by its target"
 # check_other_linux TOOL: other_linux.ir is an aarch64 Linux module. Asked to build it for x86_64 Linux, TOOL
-# refuses in one line that names the target and writes nothing: elf_program? takes x86_64 Linux and no other
-# Linux, so the module never reaches the x86_64 start code, runtime or linker. The tool runs on every host.
+# refuses in one line that names the target and writes nothing: the target asked for is another processor's, though the
+# compiler builds for that one too. The tool runs on every host.
 # Returns 0 when it is refused so and 1 otherwise.
 check_other_linux() {
   local tool=$1 d="$work/other_linux" rc
@@ -679,7 +679,7 @@ check_windows_triple() {
   cp "$FIX/windows_main.ir" "$d/p.ir"
   "$tool" "$(native_path "$d/p.ir")" -o "$(native_path "$d/main.exe")" --target x86_64-pc-windows-gnu >"$d/log" 2>&1
   rc=$?
-  if [ "$rc" -eq 1 ] && [ ! -e "$d/main.exe" ] && [ "$(tr -d '\r' <"$d/log")" = "iyi-compile-native: the native backend builds aarch64-apple-darwin, $LINUX_TARGET, $WINDOWS_TARGET and wasm32-wasi only, and x86_64-pc-windows-gnu was asked for" ]; then
+  if [ "$rc" -eq 1 ] && [ ! -e "$d/main.exe" ] && [ "$(tr -d '\r' <"$d/log")" = "iyi-compile-native: the native backend builds aarch64-apple-darwin, $LINUX_TARGET, aarch64-unknown-linux-gnu, $WINDOWS_TARGET, wasm32-wasi and wasm32-unknown-unknown only, and x86_64-pc-windows-gnu was asked for" ]; then
     return 0
   fi
   echo "decisive: x86_64-pc-windows-gnu was not refused by name (exit $rc): $(head -n 1 "$d/log" | tr -d '\r')"
@@ -1034,8 +1034,8 @@ else
         return @mf
       end' -- still_runs native samples/iyi/hello.iyi || status=1
   prove_whole_mutation "wide unsigned division helper is absent" src/compiler/native/driver.iyi \
-    '"__iyi_native_udivti3", "__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3"].each do |helper|' \
-    '"__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3"].each do |helper|' -- still_runs native "$FIX/wide_division.iyi" || status=1
+    '"__iyi_native_udivti3", "__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3",' \
+    '"__iyi_native_umodti3", "__iyi_native_divti3", "__iyi_native_modti3",' -- still_runs native "$FIX/wide_division.iyi" || status=1
   prove_whole_mutation "a wide internal result is never passed in memory" src/compiler/native/lower.iyi \
     'gprs > desc.integer_args.size || fprs > desc.fp_args.size' 'false' -- still_runs native "$FIX/wide_result.iyi" || status=1
   prove_whole_mutation "a quote escaped in a name ends the name" src/compiler/ir/parser.iyi \
@@ -1112,7 +1112,7 @@ check_linux_entry() {
 check_linux_library() {
   local t="$work/mut-linux"
   linux_mutant_hello Bogus || return 2
-  if [ "$(cat "$t/rc")" = 1 ] && [ ! -e "$t/exe" ] && grep -q 'the program links with -lBogus, so it links libc with ' "$t/log"; then
+  if [ "$(cat "$t/rc")" = 1 ] && [ ! -e "$t/exe" ] && grep -q 'the program links with -lBogus, so cc links it, which failed' "$t/log"; then
     return 0
   fi
   if [ "$(cat "$t/rc")" = 0 ] && [ -x "$t/exe" ]; then
@@ -1145,10 +1145,8 @@ check_linux_pthread_user() {
   [ "$("$t/exe" 2>&1)" = "$("$d/hosted" 2>&1)" ] && return 0
   echo "INVALID: libc_pthread_user links libc and prints otherwise than hosted"; return 2
 }
-prove_whole_mutation "any Linux module is taken for an x86_64 Linux program" src/compiler/native/driver.iyi \
-  'pub def elf_program?(mod : Module) : Bool
-  mod.target.architecture == "x86_64" && mod.target.linux?' 'pub def elf_program?(mod : Module) : Bool
-  mod.target.linux?' -- check_other_linux_rebuilt || fail "the mutation that takes any Linux module for an x86_64 Linux program was not caught"
+prove_whole_mutation "any Linux module is taken for an x86_64 Linux program" src/compiler/tools/compile_native.iyi \
+  'unless elf_program?(mod) && target.starts_with?(mod.target.architecture)' 'unless elf_program?(mod)' -- check_other_linux_rebuilt || fail "the mutation that takes any Linux module for an x86_64 Linux program was not caught"
 if [ "$runs_linux" -ne 1 ]; then
   while IFS= read -r mutation; do
     mut_limited=$((mut_limited + 1))
@@ -1168,14 +1166,14 @@ else
     '  return builtins_ir unless elf_program?(mod) || pe_program?(mod) # runtime-target-lines' \
     '  return builtins_ir unless pe_program?(mod) # runtime-target-lines' -- check_linux_refusal 'objects for aarch64 and x86_64 cannot link together' || status=1
   prove_whole_mutation "the executable's entry is main, not the start code" src/compiler/native/driver.iyi \
-    'LinkOptions.new(identifier, "_start", [] of String)' 'LinkOptions.new(identifier, "main", [] of String)' -- check_linux_entry || status=1
+    '    entry = elf ? "_start" :' '    entry = elf ? "main" :' -- check_linux_entry || status=1
   prove_whole_mutation "a library named beside an x86_64 Linux program is left off its libc link" src/compiler/native/driver.iyi \
-    '    libraries.each { |library| args << "-l#{library}" }' '    nil' -- check_linux_library || status=1
+    '      ask.add(["-l#{library}"], false)' '      nil' -- check_linux_library || status=1
   prove_whole_mutation "a program's own pthread_create in its imported IR takes the C subset's" src/compiler/native/driver.iyi \
     '        found = callee.as(Function).name if callee.is_a?(Function) && callee.as(Function).name.starts_with?("pthread_")' \
     '        found = nil' -- check_linux_pthread_user || status=1
   prove_whole_mutation "the linker's own symbols are not declared for asm templates" src/compiler/native/driver.iyi \
-    '  if mod.target.architecture == "x86_64" && mod.target.linux?
+    '  if elf_program?(mod)
     exe_link_names.each do |name|' '  if false
     exe_link_names.each do |name|' -- check_linux_refusal "*IyiTlsImage::ehdr_start:UInt64: the asm symbol __ehdr_start is not in the module's symbol table" || status=1
   [ "$status" -eq 0 ] || fail "an x86_64 Linux mutation was not caught"
@@ -1217,13 +1215,13 @@ prove_whole_mutation "the Windows start code's object is not linked" src/compile
   '  objects = [start.as(ObjectFile), program.as(ObjectFile), rt.as(ObjectFile)]' \
   '  objects = [program.as(ObjectFile), rt.as(ObjectFile)]' -- windows_rebuilt check_windows_main || status=1
 prove_whole_mutation "a Windows executable's entry is main, not the start code" src/compiler/native/driver.iyi \
-  'LinkOptions.new(identifier, "__iyi_start", [] of String)) # pe-entry-symbol' \
-  'LinkOptions.new(identifier, "main", [] of String)) # pe-entry-symbol' -- windows_rebuilt check_windows_main || status=1
+  '(pe_program?(mod) ? "__iyi_start" : "main") # pe-entry-symbol' \
+  '"main" # pe-entry-symbol' -- windows_rebuilt check_windows_main || status=1
 prove_whole_mutation "a Windows program's runtime is compiled under its own target lines, not the program's" src/compiler/native/driver.iyi \
   '  return builtins_ir unless elf_program?(mod) || pe_program?(mod) # runtime-target-lines' \
   '  return builtins_ir unless elf_program?(mod) # runtime-target-lines' -- windows_rebuilt check_windows_main || status=1
 prove_whole_mutation "a library outside the floor named beside a Windows program is not refused" src/compiler/native/driver.iyi \
-  '      unless pe_floor_library?(library) # pe-library-floor' \
+  '      unless pe_floor_dlls.includes?(library.downcase + ".dll") # pe-library-floor' \
   '      unless true # pe-library-floor' -- windows_rebuilt check_windows_library || status=1
 prove_whole_mutation "an import the linker's table lists under no DLL is linked" src/compiler/native/link/pe_exe.iyi \
   '            fail("undefined symbol #{name}, referenced from object #{o}: no object defines it, and the import table (compiler/native/link/pe_imports) lists it under no DLL of the floor")' \

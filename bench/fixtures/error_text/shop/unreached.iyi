@@ -1,0 +1,7 @@
+module shop/unreached
+
+pub class Bench
+  def kept : Int32
+    ([] of Tool).size
+  end
+end

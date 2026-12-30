@@ -1,0 +1,11 @@
+module shop/showing
+
+pub trait Shown
+  abstract def shown : String
+end
+
+impl Shown for Int32
+  def shown : String
+    "<#{self}>"
+  end
+end

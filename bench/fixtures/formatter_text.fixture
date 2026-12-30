@@ -1,0 +1,41 @@
+#!/usr/bin/env iyi
+#=> 1
+#tight
+# ```
+# x=1
+# def  f;end
+# ```
+#
+# ```iyi
+# y=1
+# ```
+#
+# ```ruby
+# z=1
+# ```
+text = "a#\
+  {b}#{ x }"
+wide = "日本" # c
+ab = "ab" # d
+long = "ü" # e
+heredoc = <<-A + <<-B
+      one
+        #{ x }
+      A
+    two  
+
+    B
+text = "a  
+b\
+   c"
+case x
+when 1 then 2
+when 100 then 3
+else 4
+end
+def moved
+      text = <<-C
+        one
+          two
+        C
+  end

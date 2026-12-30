@@ -21,7 +21,7 @@ import compiler/semantic/match::{CallMatch, CallSignature}
 import compiler/semantic/method_lookup::{MethodLookup}
 import compiler/semantic/owner_trace::{OwnerTrace}
 import compiler/semantic/std_hints::{StdHints}
-import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType, iyi_unexported?}
+import compiler/semantic/top_level::{ClassType, EnumType, GenericModuleType, MetaclassType, ModuleType, NamedType, NonGenericClassType, NonGenericModuleType, SemanticProgram, StdNameHint, TopLevelVisitor, TraitType, Type, UndefinedConstantHint, UnionType}
 import compiler/semantic/type_nodes::{type_node_system}
 import compiler/syntax/ast::{And, ArrayLiteral, Assign, ASTNode, Call, Cast, CharLiteral, Def, DoubleSplat, Expressions, Extend, HashLiteral, If, Include, InstanceVar, MacroExpression, MacroFor, MacroIf, NamedArgument, NodeMap, NumberLiteral, Or, Path, ProcLiteral, Return, Splat, StringLiteral, SymbolLiteral, TupleLiteral, TypeDeclaration, Union, Unless, Var, Visibility}
 import compiler/syntax/visitor::{Visitor}
@@ -1122,7 +1122,7 @@ pub class ErrorReport
     @constants.units.each do |unit|
       defs = unit.defs[name]?
       next if defs.nil?
-      if defs.any? { |item| !iyi_unexported?(unit, item.visibility) }
+      if unit.exported_names.includes?(name)
         exporting << unit
       else
         hiding << unit

@@ -206,6 +206,7 @@ pub class ModuleCollector
     if unit = @unit
       unit.exported_names.to_a.sorted.each do |name|
         # A name is a function or a type, never both: they share one namespace on the module.
+        check_name_kept(unit, name) if @held
         if defs = unit.defs[name]?
           defs.each do |item|
             signature = surface_of(item)
@@ -880,6 +881,23 @@ pub class ModuleCollector
 
   private def from_impl?(item : Def) : Bool
     @program.impl_def_origins.has_key?(item.object_id)
+  end
+
+  # A reader learns that a name is exported from a `pub` on one of the declarations it reads. Where every def and
+  # macro of the name was replaced by one that is not `pub`, none carries the mark: the reader would not have the
+  # name, or would call another of it without a word.
+  private def check_name_kept(unit : ModuleType, name : String) : Nil
+    replaced : ASTNode? = nil
+    if defs = unit.defs[name]?
+      return if defs.any? { |item| item.visibility != Visibility::Private }
+      replaced = defs.first?
+    end
+    if macros = unit.macros[name]?
+      return if macros.any? { |item| item.visibility == Visibility::Public }
+      replaced ||= macros.first?
+    end
+    return unless node = replaced
+    raise_at node, "`#{name}` is `pub` in one declaration and replaced by one that is not, and an artifact keeps only the declaration that stands: write `pub` on it, or build without `--emit-iyimod`"
   end
 
   # The signature of a def another module reads, which R-2 asks for full types and a block for its own.

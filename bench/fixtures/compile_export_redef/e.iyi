@@ -1,0 +1,78 @@
+module e
+
+# A later declaration of a signature replaces the `pub` one and is the module's own, and the name stays exported
+# (SPEC.md R-2): an import brings it, and a call without a receiver runs the declaration that stands.
+pub def h(x : Int32) : String
+  "first"
+end
+
+def h(x : Int32) : String
+  "second"
+end
+
+pub def made(x : Int32) : String
+  "first"
+end
+
+macro mk
+  def made(x : Int32) : String
+    "made"
+  end
+end
+
+mk
+
+pub def hidden(x : Int32) : String
+  "first"
+end
+
+private def hidden(x : Int32) : String
+  "hidden"
+end
+
+pub def previous(x : Int32) : String
+  "first"
+end
+
+def previous(x : Int32) : String
+  previous_def + "+again"
+end
+
+pub macro mac(x)
+  "first"
+end
+
+macro mac(x)
+  "mac"
+end
+
+# A def and a macro of one name, one of them `pub`.
+pub def both(x : Int32) : String
+  "def"
+end
+
+macro both(x, y)
+  "macro"
+end
+
+# A hook's def replaces the `pub` one written before the `extend` that runs it.
+module Hook
+  macro extended
+    def hooked(x : Int32) : String
+      "hook"
+    end
+  end
+end
+
+pub def hooked(x : Int32) : String
+  "first"
+end
+
+extend Hook
+
+# A `pub` on any declaration of an annotation exports its name.
+annotation Late
+end
+
+pub annotation Late
+end

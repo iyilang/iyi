@@ -156,6 +156,14 @@ repaired (see Fixed).
   `class K(T)` extending `C(T)` or `C(Int32)`, `K(Int32)` is a `C(Int32)` for
   an alias of it, for `def f(x : C(Int32))` and for `is_a?`, as in 0.22.0:
   without a word it took `def f(x)` or answered no.
+- **A name stays exported when a later declaration replaces its `pub` one.**
+  With `pub def h` and then `def h` of the same signature, or a macro in place
+  of either, `import e::*` and `import e::{h}` bring the declaration that
+  stands, as in 0.22.0. The call ran another `h` without a word, or the import
+  was refused, and two modules exporting the name were not ambiguous. Writing
+  an artifact (`--emit-iyimod`) for such a module is now refused: write `pub`
+  on the declaration that stands. A reopened `pub annotation` follows the same
+  rule.
 - **A generic module met only through a plain module no longer takes an
   overload written for it.** With `module A` including `C(Int32)`, a class that
   includes `A` is no `C(Int32)` for `def f(x : C(Int32))`, as in 0.22.0: it took

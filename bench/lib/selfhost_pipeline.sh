@@ -1591,7 +1591,7 @@ else
   status=1
 fi
 prove_mutation "a unit's exports are its types that are not private" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    return unit.exported_names.includes?(name) if unit.iyi_unit' '    return !found.private? if unit.iyi_unit' -- \
+  '    return exported_name?(unit, name) if unit.iyi_unit' '    return !found.private? if unit.iyi_unit' -- \
   builds_mutation_check pipeline_import_reopened_pub "does not export \`Shown\`, \`Mode\`" || status=1
 prove_mutation "a \`pub\` reopening makes a private type public again" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if (vis = node.visibility) && !type.private?' '    if vis = node.visibility' -- \
@@ -3035,8 +3035,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     status=1
   fi
   prove_mutation "a pub annotation is not exported" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'        kind.visibility = vis\n      end\n      record_export(scope, name, node.visibility)' \
-    $'        kind.visibility = vis\n      end' -- \
+    $'    record_export(scope, name, node.visibility)\n    if found = existing' \
+    '    if found = existing' -- \
     closure_run_refusal_check pipeline_macro_annotation_pub || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_annotation_pub's run check needs a host that runs the programs it builds"

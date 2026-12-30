@@ -1,0 +1,7 @@
+module f
+
+import e::*
+
+pub def go : String
+  "#{h(1)} #{made(1)} #{hidden(1)} #{previous(1)} #{mac(1)} #{both(1)} #{both(1, 2)} #{hooked(1)}"
+end

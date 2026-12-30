@@ -2344,6 +2344,13 @@ outer_names_port() {
 template_names_port() {
   prelude_port template_names "$TN_DIR" main.iyi
 }
+# A name a module marks `pub` stays exported when a later declaration replaces the marked one: both import forms bring
+# the declaration that stands, two modules that export it are ambiguous, and a reopened annotation is its module's own.
+ER_DIR="$REPO/bench/fixtures/compile_export_redef"
+export_redef_port() {
+  prelude_port export_redef "$ER_DIR" main.iyi && refusal_port export_ambig "$ER_DIR" ambig.iyi prelude \
+    && refusal_port export_annot "$ER_DIR" annot_refused.iyi prelude
+}
 finished_port() {
   init_rank_port finished_loaded "$FR_DIR" loaded.iyi && init_rank_port finished_late "$FR_DIR" loaded_late.iyi \
     && init_rank_port finished_dir "$FR_DIR" other_dir.iyi && init_rank_port finished_first "$FR_DIR" first_refused.iyi
@@ -2355,6 +2362,17 @@ if init_rank_shipped req_path "$RP_DIR" main.iyi "$RP_PATH" && init_rank_shipped
 else
   echo "  FAIL: a require found on IYI_PATH diverged: $(cat "$WORK/why" 2>/dev/null)"
   cat "$WORK/cr_req_path.log" 2>/dev/null
+  status=1
+fi
+rm -f "$WORK/why"
+ER_TOLD='second made hidden first+again mac def macro hook'
+if prelude_shipped export_redef "$ER_DIR" main.iyi && [ "$(tr -d '\r' < "$WORK/out_cr_export_redef.txt")" = "$(printf '%s\n%s' "$ER_TOLD" "$ER_TOLD")" ] \
+   && refusal_shipped export_ambig "$ER_DIR" ambig.iyi prelude && refusal_shipped export_annot "$ER_DIR" annot_refused.iyi prelude \
+   && export_redef_port; then
+  echo "  compile_export_redef: a replaced \`pub\` declaration stays exported, and the same two refusals"
+else
+  echo "  FAIL: compile_export_redef: $(cat "$WORK/why" 2>/dev/null)"
+  cat "$WORK/cr_export_redef.log" 2>/dev/null
   status=1
 fi
 rm -f "$WORK/why"
@@ -6902,6 +6920,37 @@ mutate_compiler_source "the module an import spells is looked up without camelca
   '    segments = (namespace || written.split("/")).map { |segment| MacroStrings.camelcase(segment) }' \
   '    segments = (namespace || written.split("/"))' \
   -- check_port_fn header_names_port
+# A name stays exported though the declaration that stands is unmarked (compile_export_redef).
+mutate_compiler_source "a whole import leaves out the def that replaced a pub one" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '        add_imported_defs(name, defs) if exported_name?(unit.as(ModuleType), name) && !defs.empty?' \
+  '        add_imported_defs(name, defs) if defs.any? { |d| d.visibility != Visibility::Private }' \
+  -- check_port_fn export_redef_port
+mutate_compiler_source "a selective import asks the standing def's visibility" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      next if exported_name?(unit, name)' \
+  '      next if exported_name?(unit, name) && unit.types.has_key?(name)' \
+  -- check_port_fn export_redef_port
+mutate_compiler_source "a macro that replaced a pub one is not imported" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '    return false unless unit.macros.has_key?(name) && exported_name?(unit, name)' \
+  '    return false unless unit.macros.has_key?(name) && unit.macros[name].any? { |item| !iyi_unexported?(unit, item.visibility) }' \
+  -- check_port_fn export_redef_port
+mutate_compiler_source "a selective import of a def's name leaves the macro of it" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'          end\n          import_macro(unit.as(ModuleType), name)' \
+  $'          end\n          import_macro(unit.as(ModuleType), name) unless unit.as(ModuleType).defs.has_key?(name)' \
+  -- check_port_fn export_redef_port
+mutate_compiler_source "a reopened annotation records no export" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  $'    record_export(scope, name, node.visibility)\n    if found = existing' \
+  $'    record_export(scope, name, node.visibility) unless existing\n    if found = existing' \
+  -- check_port_fn export_redef_port
+mutate_compiler_source "a reopened annotation stays public" \
+  "$REPO/src/compiler/semantic/top_level.iyi" \
+  '      found.visibility = Visibility::Private if iyi_unexported?(scope, node.visibility)' \
+  '      found.visibility = Visibility::Private if false' \
+  -- check_port_fn export_redef_port
 # A private top-level name is its file's own: another file's is no name, and the file's own is found.
 mutate_compiler_source "a private top-level name of another file is found" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

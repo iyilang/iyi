@@ -63,6 +63,11 @@
 
 ### Fixed
 
+- **A test that opens or enters a directory (`Dir.new`, `Dir.open`, `Dir.cd`)
+  or asks `File.executable?` is no longer answered from a receipt.** The
+  directory could be removed, or the file lose its execute bit, and
+  `iyi test --cached` still reported the earlier pass.
+
 - **A Windows program no longer commits 16 MB for the collector's arena
   directory.** The directory is reserved, and a page of it is committed when
   an arena or a large object first lands in it: 4 KB in a small program,

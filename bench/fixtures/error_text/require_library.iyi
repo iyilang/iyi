@@ -1,0 +1,4 @@
+# No module of the standard library has the name.
+require "nothing_here"
+
+puts 1

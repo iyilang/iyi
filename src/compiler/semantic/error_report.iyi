@@ -1349,7 +1349,7 @@ pub class ErrorReport
       if near == name
         text = "#{text}\nIf you declared '#{name}' in a suffix if, declare it in a regular if for this to work. If the variable was declared in a macro it's not visible outside it."
       elsif near.size > 1 && near.ends_with?("!")
-        text = "#{text}\n'#{near}' is what that library calls it, and `!` cannot end a name in iyi (SPEC.md III.1.7): no call written here can spell it. Reach it through a Crystal-side method whose name this language can write."
+        text = "#{text}\n'#{near}' is what that library calls it, and `!` cannot end a name in iyi (SPEC.md III.1.7): no call written here can spell it."
       else
         text = "#{text}\nDid you mean '#{near}'?"
         offer_method(hint, near) unless receiver.nil? && CallMarks.after_division(call.location)
@@ -1381,7 +1381,7 @@ pub class ErrorReport
     elsif receiver && (shadowed = shadowed_type(hint))
       text = "#{text}\n#{shadowed}"
     elsif receiver && similar.nil? && library.nil? && !hinted && prelude_type?(owner)
-      text = "#{text}\niyi's prelude has no `#{name}` on #{owner}: it is small by rule - a method enters when a program in the repository needs it (SPEC.md III.1). `iyi doc #{bare_name(owner)}` lists what it has; `iyi build --crystal` gives a program Crystal's library instead (README.md, \"The library a program has\")."
+      text = "#{text}\niyi's prelude has no `#{name}` on #{owner}: it is small by rule - a method enters when a program in the repository needs it (SPEC.md, \"0.1.0\", item 3). `iyi doc #{bare_name(owner)}` lists what it has."
     end
     text
   end

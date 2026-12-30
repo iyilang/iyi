@@ -66,7 +66,7 @@ pub class ArrivalHints
     when "pp"
       "`puts value.inspect` is the spelling here; `pp` comes with `import std/kernel::{pp}`."
     when "require"
-      "iyi has no `require`: a module is reached with `import`, and `--crystal` gives a program Crystal's library."
+      "iyi has no `require`: a module is reached with `import`."
     when "gets"
       "`stdin.gets` reads a line, a `String?` that is nil at the end; there is no bare `gets`."
     when "printf"

@@ -2625,7 +2625,7 @@ pub class IyiMod
       end
     end
 
-    res = res + "library       " + (artifact.crystal_library ? "Crystal's standard library (--crystal)" : "iyi's prelude") + "\n"
+    res = res + "library       " + (artifact.crystal_library ? "Crystal's standard library" : "iyi's prelude") + "\n"
     res = res + "unsafe        " + artifact.unsafe + "\n" unless artifact.unsafe.empty?
     res = res + "extend self   " + (artifact.module_extends_self ? "true" : "false") + "\n" if artifact.module_extends_self
 
@@ -2808,7 +2808,10 @@ pub class IyiMod
     end
 
     res = res + "object code   never filled: the fill step did not finish\n" unless artifact.filled
-    res = res + "object code   none: written by a --no-codegen build\n" if artifact.declarations_only
+    if artifact.declarations_only
+      kept = artifact.held_bodies ? "the module's bodies are held, and compiled into a program that imports it" : "written by a --no-codegen build"
+      res = res + "object code   none: " + kept + "\n"
+    end
 
     unless artifact.symbols.empty?
       res = res + "symbols       " + artifact.symbols.size.to_s + " defined by this module's units\n"

@@ -1,0 +1,4 @@
+# iyi has the module in its standard library: the refusal names the import.
+require "json"
+
+puts 1

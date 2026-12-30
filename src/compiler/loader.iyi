@@ -1396,12 +1396,12 @@ pub class Loader
     exit(1)
   end
 
-  # `--prelude NAME` for a file that is not there, as hosted says it, or for one that is and cannot stand for iyi's.
+  # `--prelude NAME` for a file that is not there, or for one that is and cannot stand for iyi's.
   private def refuse_foreign_prelude(name : String, root : String) : NoReturn
     if @iyi_path.find(name, Loader.dirname(root), nil)
       refuse_load("--prelude #{name}: the native compiler builds a program with iyi's own prelude, or with none (`--prelude empty`)")
     end
-    refuse_load("can't find file '#{name}'\n\nThis is the prelude `--crystal` gives a program: Crystal's standard library, a directory on the search path that iyi's own library does not need. The Windows zip does not include it; a checkout of iyi's source has it in `src`, and IYI_PATH can name that directory", Location.new(root, 1, 1))
+    refuse_load("can't find file '#{name}'\n\nThe compiler builds a program with iyi's own prelude, or with none (`--prelude empty`)", Location.new(root, 1, 1))
   end
 
   # No directory of the search path has the prelude: told about the program's first line, with where it was looked for.

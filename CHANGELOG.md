@@ -45,7 +45,10 @@ repaired (see Fixed).
   `--crystal`; `iyi bind`, `iyi migrate`, `iyi daemon`; `--emit llvm-ir`,
   `llvm-bc` and `asm`; `-Dgc_boehm`, `-Dgc_none`, `-Dheap_partitions`;
   `--mcmodel`; the targets x86-64 macOS, Windows with GNU's tools
-  and Android. 0.22.0 has them all and installs beside this release.
+  and Android. 0.22.0 has them all and installs beside this release. No error
+  sends a reader to any of them: a method the prelude does not have, a
+  `require` and a `--prelude` that is not there are answered with what this
+  compiler has.
 - **An integer operation refuses a right side that does not fit the left's
   type** (#320, reported by @Lillevang): `Int32 * Int64`, and `|`, `&`, `^` or
   `&+` between a signed and an unsigned number. `Int64 + Int32` and

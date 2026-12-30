@@ -168,6 +168,8 @@ def run_case(index, who, inst, case, options):
         text = re.sub(r" -fuse-ld=\w+", "", text)
         if who == "H" and "\nUsage: iyi" in "\n" + text:
             text = selfhost_gone.without(text)
+        if who == "H":
+            text = selfhost_gone.said(text)
         # What it was built on, the commit and the date are the build's own.
         text = re.sub(r"(?m)^(iyi \d+\.\d+\.\d+[\w.-]*) \(.*\)$", r"\1", text)
         # The default triple's vendor is the LLVM build's.

@@ -929,7 +929,7 @@ pub class CommandDriver
       build
     when "deps".starts_with?(command)
       @selected_command = "deps"
-      @stderr.puts "Please use 'shards': '#{CommandDriver.program_name} deps' has been removed"
+      @stderr.puts "Error: `#{CommandDriver.program_name} deps` is not a command: `#{CommandDriver.program_name} get` adds a requirement, and `#{CommandDriver.program_name} mod tidy` drops unused ones"
       exit(1)
     when command == "env"
       @selected_command = "env"

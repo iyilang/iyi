@@ -88,7 +88,7 @@ def drop_unreferenced_helpers(mod : Module, obj : ObjectFile, every : Bool, dead
   while i < obj.symbols.size
     sym = obj.symbols[i]
     if (dead && dead.has_key?(i)) || (sym.kind == SymbolKind::Undefined && !used[i] &&
-                                      (every || (runtime_helper?(sym.name) && !mod.functions.any? { |fn| fn.name == sym.name }))) # unused-undefined-symbols
+       (every || (runtime_helper?(sym.name) && !mod.functions.any? { |fn| fn.name == sym.name }))) # unused-undefined-symbols
       remap << -1
     else
       remap << kept.size

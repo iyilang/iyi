@@ -822,6 +822,11 @@ def llvm_text(text):
         return f"{found[1]}call {result} @{name}({arguments})"
 
     body = re.sub(r"(?m)^(  (?:%\S+ = )?)intrinsic (\S+?)\((.*)\)$", call, text)
+    # LLVM makes `fneg (fdiv x, C)` into `fdiv x, -C`, without its combiner too, and a NaN of x then keeps the sign the negation
+    # turns. A value that has been through memory it cannot see into is negated as it stands.
+    body, negated = re.subn(r"(?m)^  (\S+) = fneg (\S+) (\S+)$", r"  store volatile \2 \3, ptr @negated, align 8\n  \1.kept = load volatile \2, ptr @negated, align 8\n  \1 = fneg \2 \1.kept", body)
+    if negated:
+        declared["negated"] = "@negated = internal global i64 0, align 8"
     body = re.sub(r"(?m)^(  \S+ = phi .*)$", lambda found: found[1].replace("label ", ""), body)
     if "threadlocaladdr" in body:
         body = re.sub(r"threadlocaladdr ptr (\S+)", r"call ptr @llvm.threadlocal.address.p0(ptr \1)", body)

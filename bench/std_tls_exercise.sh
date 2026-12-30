@@ -243,6 +243,7 @@ await_alert() {
 echo
 echo "== OpenSSL's own server"
 hybrid_openssl=no
+resume_openssl=no
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN* | Windows_NT) windows=yes ;;
   *) windows=no ;;
@@ -515,15 +516,24 @@ else
     done
     return $failed
   }
-  if client_early "$WORK/tls-release"; then
-    interop=$((interop + 3))
+  # OpenSSL 4 sends no ticket to a ClientHello without
+  # psk_key_exchange_modes (RFC 8446 section 4.2.9), which std/tls writes
+  # only beside a ticket it offers, so nothing resumes against its
+  # s_server: early data and resumption are asked of OpenSSL 3's alone.
+  if "$OPENSSL" version | grep -q '^OpenSSL 3\.'; then
+    resume_openssl=yes
+    if client_early "$WORK/tls-release"; then
+      interop=$((interop + 3))
+    else
+      status=1
+    fi
+    if client_resume "$WORK/tls-release"; then
+      interop=$((interop + 3))
+    else
+      status=1
+    fi
   else
-    status=1
-  fi
-  if client_resume "$WORK/tls-release"; then
-    interop=$((interop + 3))
-  else
-    status=1
+    echo "  $("$OPENSSL" version) is not OpenSSL 3, so early data and resumption go unasked of its s_server"
   fi
   # TLS 1.2 is not offered unless asked for (the next section asks): a
   # server of 1.2 alone refuses the ClientHello, which offers it nothing.
@@ -2743,6 +2753,7 @@ prove_broken() {
      { { [ "$mode" = server ] || [ "$mode" = server-p256 ] || [ "$mode" = server-p384 ] || [ "$mode" = server-rsa ] || [ "$mode" = server-mtls ] || [ "$mode" = server-mtls-optional ] || [ "$mode" = config ] || [ "$mode" = server12 ] || [ "$mode" = server12-interop ]; } && [ "$served" = no ]; } ||
      { { [ "$mode" = client-alert ] || [ "$mode" = client-export ] || [ "$mode" = client-sni ] || [ "$mode" = client12 ] || [ "$mode" = client-resume ] || [ "$mode" = client-early ] || [ "$mode" = client-hybrid ]; } && ! [ -s "${PKI:-/nonexistent}/p256.pem" ]; } ||
      { { [ "$mode" = client-hybrid ] || [ "$mode" = server-hybrid ]; } && [ "$hybrid_openssl" != yes ]; } ||
+     { { [ "$mode" = client-resume ] || [ "$mode" = client-early ]; } && [ "$resume_openssl" != yes ]; } ||
      { { [ "$mode" = ocsp-client ] || [ "$mode" = ocsp-server ]; } && [ "$stapling_ready" != yes ]; } ||
      { [ "$mode" = server-hybrid ] && [ "$served" = no ]; }; then
     mutation_said "$n" "  no scripted peer or python3 here, so the $1 proof is unmeasured"

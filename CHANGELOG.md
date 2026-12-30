@@ -136,6 +136,15 @@ repaired (see Fixed).
   not `[Item+]`. A list that would be missing an instance such as `G(Int32)`, a
   class object's `subclasses`, and the class object above a class under an
   instance are refused by name; 0.22.0 answers them.
+- **A module read from its artifact alone keeps the order it was written in.**
+  With two modules giving a class a default for the same instance variable, the
+  program built without the module's source could take the wrong one, without
+  any message; `.subclasses`, `.includers` and `.methods` listed by name, and a
+  type the module exports lost what it extends. `--emit-iyimod` now refuses
+  what an artifact cannot hold: a default or an include added by reopening a
+  type, out of that order, a constant before a type where the file lists
+  `.constants`, and a `macro finished` that reads the program or
+  writes a constant.
 
 ### Known
 

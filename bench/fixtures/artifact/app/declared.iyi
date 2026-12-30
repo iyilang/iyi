@@ -1,0 +1,5 @@
+module app/declared
+
+import app/declares
+
+puts App::Declares.told

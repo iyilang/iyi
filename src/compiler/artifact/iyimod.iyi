@@ -2452,7 +2452,7 @@ pub class IyiMod
 
   # Places a type after the siblings its declaration is written in terms of:
   # its superclass, its includes, its annotations, and every alias it holds.
-  def self.place_type(decl : TypeDecl, by_name : Hash(String, TypeDecl), placed : Set(String), ordered : Array(TypeDecl)) : Nil
+  def self.place_type(decl : TypeDecl, by_name : Hash(String, TypeDecl), placed : Set(String), ordered : Array(TypeDecl), claims : Hash(String, String)?, prefix : String) : Nil
     return if placed.includes?(decl.name)
     placed.add(decl.name)
 
@@ -2476,7 +2476,7 @@ pub class IyiMod
         name = names[n_idx]
         if by_name.has_key?(name)
           first = by_name[name]
-          place_type(first, by_name, placed, ordered) if first.name != decl.name
+          place_type(first, by_name, placed, ordered, claims, prefix) if first.name != decl.name
         end
         n_idx = n_idx + 1
       end
@@ -2484,6 +2484,7 @@ pub class IyiMod
     end
 
     aliased = aliased_in(decl)
+    block_needs(decl, "#{prefix}#{decl.name}", false, by_name, claims, aliased) if claims
     a = 0
     while a < aliased.size
       names = iyi_names_in(aliased[a])
@@ -2495,7 +2496,7 @@ pub class IyiMod
           segment = segments[s_idx]
           if by_name.has_key?(segment)
             first = by_name[segment]
-            place_type(first, by_name, placed, ordered) if first.name != decl.name
+            place_type(first, by_name, placed, ordered, claims, prefix) if first.name != decl.name
           end
           s_idx = s_idx + 1
         end
@@ -2507,9 +2508,44 @@ pub class IyiMod
     ordered << decl
   end
 
-  # The declarations reordered so what a type is written in terms of comes first.
-  def self.inheritance_order(types : Array(TypeDecl)) : Array(TypeDecl)
-    has_dep = false
+  # What a type's one block, with those nested in it, cannot be read before in a build's artifact: a reopening may have
+  # named what was declared behind the type. A nested body names a sibling of its own relatively, and everything farther
+  # by its whole path. *claims* say what the declarations do not.
+  def self.block_needs(decl : TypeDecl, path : String, nested : Bool, by_name : Hash(String, TypeDecl), claims : Hash(String, String), needed : Array(String)) : Nil
+    names = nested ? decl.includes + [decl.superclass] : [] of String
+    [INCLUDED, EXTENDED].each do |key|
+      if written = claims[claim_key(path, key)]?
+        names.concat(written.split("\n"))
+      end
+    end
+    names.each { |name| needed << name unless nested && !name.starts_with?("::") }
+    worn = [] of String
+    worn.concat(decl.annotations) if nested
+    decl.methods.each { |signature| worn.concat(signature.annotations) }
+    decl.fields.each do |field|
+      if written = claims[claim_key(path, field[0])]?
+        worn.concat(written.split("\n"))
+      end
+    end
+    # An annotation type of another type's body stands where that type is declared.
+    worn.each do |line|
+      next unless line.starts_with?("@[")
+      drop_prefix(drop_prefix(line, "@[").split('(').first.split(']').first, "::").split("::").each do |segment|
+        holder = by_name[segment]?
+        needed << segment if holder && holds_annotation?(holder)
+      end
+    end
+    decl.types.each { |inner| block_needs(inner, "#{path}::#{inner.name}", true, by_name, claims, needed) }
+  end
+
+  def self.holds_annotation?(decl : TypeDecl) : Bool
+    decl.types.any? { |inner| inner.kind == "annotation" || holds_annotation?(inner) }
+  end
+
+  # The declarations reordered so what a type is written in terms of comes first. *claims* and *prefix*, the path of the
+  # body they stand in, are a build's artifact's.
+  def self.inheritance_order(types : Array(TypeDecl), claims : Hash(String, String)? = nil, prefix : String = "") : Array(TypeDecl)
+    has_dep = !claims.nil?
     i = 0
     while i < types.size
       if !types[i].superclass.empty? || !types[i].includes.empty? || !types[i].annotations.empty? || !aliased_in(types[i]).empty?
@@ -2531,7 +2567,7 @@ pub class IyiMod
     placed = Set(String).new
     i = 0
     while i < types.size
-      place_type(types[i], by_name, placed, ordered)
+      place_type(types[i], by_name, placed, ordered, claims, prefix)
       i = i + 1
     end
     ordered

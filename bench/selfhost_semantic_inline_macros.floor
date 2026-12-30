@@ -722,7 +722,7 @@ src/std/traits.iyi 115
 src/std/tuple.iyi 32
 src/std/udp.iyi 97
 src/std/udp.iyi@linux 97
-src/std/udp.iyi@windows 126
+src/std/udp.iyi@windows 127
 src/std/unicode.iyi 180
 src/std/unit.iyi 10
 src/std/uri.iyi 85

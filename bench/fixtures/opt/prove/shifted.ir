@@ -1,0 +1,19 @@
+; iyi-ir 1
+source_filename = "shifted"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; A value masked and shifted up is in the range the two say, and one shifted down without its sign in what is left of the bits.
+define internal i1 @table(i64 %bits) {
+entry:
+  %low = and i64 %bits, 127
+  %at = shl i64 %low, 1
+  %c = icmp ugt i64 %at, 254
+  ret i1 %c
+}
+
+define internal i1 @exponent(i64 %bits) {
+entry:
+  %e = lshr i64 %bits, 52
+  %c = icmp slt i64 %e, 4096
+  ret i1 %c
+}

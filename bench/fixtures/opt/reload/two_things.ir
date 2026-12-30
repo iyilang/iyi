@@ -1,0 +1,30 @@
+; iyi-ir 1
+source_filename = "two_things"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+%"Array(Int32)" = type { i32, i32, ptr }
+; What the box holds is an array or the address of one of the other array's elements. The branch where it is an array names its first
+; word as an array's field; the one where it is an address writes there, and the element is another one from then on.
+define external i32 @two_things(ptr %box, ptr %b, i1 %list) {
+entry:
+  %it = load ptr, ptr %box, align 8
+  br i1 %list, label %array, label %read
+array:
+  %field = getelementptr inbounds %"Array(Int32)", ptr %it, i32 0, i32 0
+  %size = load i32, ptr %field, align 4
+  br label %read
+read:
+  %some = phi i32 [ 0, label %entry ], [ %size, label %array ]
+  %at = getelementptr inbounds %"Array(Int32)", ptr %b, i32 0, i32 2
+  %data = load ptr, ptr %at, align 8
+  %before = load i32, ptr %data, align 4
+  br i1 %list, label %end, label %write
+write:
+  store i32 77, ptr %it, align 4
+  br label %end
+end:
+  %after = load i32, ptr %data, align 4
+  %both = add i32 %before, %after
+  %sum = add i32 %both, %some
+  ret i32 %sum
+}

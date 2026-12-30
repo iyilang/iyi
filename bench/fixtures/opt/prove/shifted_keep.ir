@@ -1,0 +1,27 @@
+; iyi-ir 1
+source_filename = "shifted_keep"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; A sum of bits that can leave the type, and a value below zero shifted up, have no range from the shift.
+define internal i1 @leaves(i32 %bits) {
+entry:
+  %low = and i32 %bits, 2147483647
+  %at = shl i32 %low, 1
+  %c = icmp sge i32 %at, 0
+  ret i1 %c
+}
+
+define internal i1 @below(i8 %b) {
+entry:
+  %x = sext i8 %b to i32
+  %at = shl i32 %x, 4
+  %c = icmp sge i32 %at, 0
+  ret i1 %c
+}
+
+define internal i1 @by_nothing(i32 %a) {
+entry:
+  %x = lshr i32 %a, 0
+  %c = icmp sge i32 %x, 0
+  ret i1 %c
+}

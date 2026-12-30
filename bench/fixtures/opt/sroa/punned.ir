@@ -1,0 +1,20 @@
+; iyi-ir 1
+source_filename = "punned"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+; A float's bits taken as an integer, and an integer's taken as a float, are the value itself: no slot is left.
+define internal i64 @bits(double %x) {
+entry:
+  %slot = alloca double, align 8
+  store double %x, ptr %slot, align 8
+  %r = load i64, ptr %slot, align 8
+  ret i64 %r
+}
+
+define internal double @float(i64 %x) {
+entry:
+  %slot = alloca double, align 8
+  store i64 %x, ptr %slot, align 8
+  %r = load double, ptr %slot, align 8
+  ret double %r
+}

@@ -34,6 +34,14 @@ entry:
   call void () @side()
   call void () @side()
   call void () @side()
+  call void () @side()
+  call void () @side()
+  call void () @side()
+  call void () @side()
+  call void () @side()
+  call void () @side()
+  call void () @side()
+  call void () @side()
   ret i64 %x
 }
 

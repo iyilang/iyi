@@ -1,0 +1,52 @@
+module copy_rare
+import compiler/native/mir::{MFunction, MBlock, MInst, MOp, Operand, OperandKind, RegClass, RegList}
+import compiler/native/target::{isa_amd64, regs_of}
+import compiler/native/amd64/abi::{x86_64_target}
+import compiler/native/amd64/opcodes::{XOp}
+import compiler/native/regalloc_linear::{coalesce_copies}
+
+# `d` is read behind a call and then given the value of `s`, which lives across none. Where the call and the copy are on a way seldom
+# taken, the two stay apart: merged, the one value would ask for a register calls keep wherever it lives. In a block every run makes,
+# they merge.
+def merged(rare : Bool) : Int32
+  fn = MFunction.new("rare")
+  fn.isa = isa_amd64
+  fn.regs = x86_64_target(false).regs
+  regs = regs_of(fn)
+  d = fn.new_vreg(RegClass::Gpr)
+  s = fn.new_vreg(RegClass::Gpr)
+  entry = MBlock.new(0, "entry")
+  way = MBlock.new(1, "way")
+  out = MBlock.new(2, "out")
+  fn.blocks << entry
+  fn.blocks << way
+  fn.blocks << out
+  entry.insts << made(XOp::MovImm, d, -1)
+  if rare
+    skip = MInst.new(XOp::Jcc.value.to_i32)
+    skip.target = 2
+    entry.insts << skip
+  end
+  call = MInst.new(XOp::Call.value.to_i32)
+  call.call = true
+  call.clobbers = RegList.new(regs.caller_gprs.to_a + regs.caller_fprs.to_a)
+  way.insts << call
+  way.insts << made(XOp::CmpImm, -1, d)
+  way.insts << made(XOp::MovImm, s, -1)
+  way.insts << made(XOp::Mov, d, s)
+  out.insts << made(XOp::CmpImm, -1, d)
+  ret = MInst.new(XOp::Ret.value.to_i32)
+  ret.terminator = true
+  out.insts << ret
+  coalesce_copies(fn)
+end
+
+def made(op : XOp, to : Int32, from : Int32) : MInst
+  m = MInst.new(op.value.to_i32)
+  m.defs << Operand.new(OperandKind::Virtual, to) if to >= 0
+  m.uses << Operand.new(OperandKind::Virtual, from) if from >= 0
+  m
+end
+
+puts "rare #{merged(true)}"
+puts "every run #{merged(false)}"

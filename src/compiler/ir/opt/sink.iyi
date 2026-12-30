@@ -8,7 +8,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/numbering::{ValueInts}
 import compiler/ir/rows::{refill}
 import compiler/ir/opt/analysis::{Cfg, DomTree, DefUse, KeptTables}
-import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, held_itself?, collectors_own?}
+import compiler/ir/opt/effects::{pure?, opaque?, writes_memory?, held_itself?, collectors_own?, leaves_base?}
 import compiler/ir/opt/fold::{int_value}
 import compiler/ir/opt/edit::{new_inst}
 import compiler/ir/opt/dce::{run_dce}
@@ -363,8 +363,66 @@ def base_stays?(load : Inst, uses : DefUse) : Bool
   !place.is_a?(Inst) || uses.use_count(place) > 1
 end
 
+# The address of a field, a struct's own address and a number, costs a load or a store nothing: each names the two itself. Where
+# something else reads the address as well, the barrier of a store on its rare way, that alone makes it, right ahead of it, and no
+# register holds it from the first access to the last beside the struct's own.
+def fields_apart(fn : Function) : Bool
+  uses = KeptTables.uses(fn)
+  apart = Hash(Value, Bool).new
+  fn.blocks.each do |block|
+    block.insts.each do |inst|
+      next unless inst.op == Op::Gep && !leaves_base?(inst) && inst.args.count { |arg| int_value(arg).nil? } == 1 # apart-held
+      accesses = 0
+      others = 0
+      uses.uses(inst).each do |use|
+        if accessed_through?(use.user, use.index)
+          accesses = accesses + 1
+        elsif use.user.op == Op::Phi
+          accesses = -1073741824 # apart-phi
+        else
+          others = others + 1
+        end
+      end
+      apart[inst] = true if accesses > 0 && others > 0
+    end
+  end
+  return false if apart.empty?
+  fn.blocks.each do |block|
+    at = 0
+    while at < block.insts.size
+      user = block.insts[at]
+      k = 0
+      while k < user.args.size
+        arg = user.args[k]
+        if arg.is_a?(Inst) && arg.as(Inst).op == Op::Gep && !accessed_through?(user, k) && apart.has_key?(arg)
+          gep = arg.as(Inst)
+          own = Inst.new(Op::Gep, gep.type, gep.args.dup, gep.aux_int, gep.aux, nil, nil, "")
+          own.loc = gep.loc
+          block.insts.insert(at, own)
+          at = at + 1
+          user.args[k] = own
+        end
+        k = k + 1
+      end
+      at = at + 1
+    end
+  end
+  KeptTables.forget(fn)
+  true
+end
+
+def accessed_through?(user : Inst, index : Int32) : Bool
+  (user.op == Op::Load && index == 0) || (user.op == Op::Store && index == 1)
+end
+
 pub def run_sink(mod : Module, fn : Function) : Bool
   return false if fn.declaration?
+  changed = sink_values(mod, fn)
+  changed = true if fields_apart(fn)
+  changed
+end
+
+def sink_values(mod : Module, fn : Function) : Bool
   late = copy_structs(mod, fn)
   run_dce(mod, fn) if late
   late = true if read_late(fn)

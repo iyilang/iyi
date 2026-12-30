@@ -1,0 +1,89 @@
+; iyi-ir 1
+source_filename = "few"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; The counter goes from 0 to 5: five turns, each with its own indices, and no remainder, test or jump left. What the counter and the sum
+; are behind the loop is what the last turn leaves.
+define external i64 @few(ptr %a, ptr %c) {
+entry:
+  br label %head
+head:
+  %x = phi i32 [ 0, label %entry ], [ %x1, label %turn ]
+  %s = phi i64 [ 0, label %entry ], [ %s1, label %turn ]
+  %more = icmp slt i32 %x, 5
+  br i1 %more, label %turn, label %end
+turn:
+  %x1 = add nsw i32 %x, 1
+  %next = srem i32 %x1, 5
+  %wide = sext i32 %next to i64
+  %p = getelementptr inbounds i64, ptr %c, i64 %wide
+  %v = load i64, ptr %p, align 8
+  %at = sext i32 %x to i64
+  %q = getelementptr inbounds i64, ptr %a, i64 %at
+  store i64 %v, ptr %q, align 8
+  %s1 = add i64 %s, %v
+  br label %head
+end:
+  %last = sext i32 %x to i64
+  %r = add i64 %s, %last
+  ret i64 %r
+}
+
+; Two turns of three: the inner loop first, and the outer then has none in it.
+define external void @nested(ptr %a) {
+entry:
+  br label %rows
+rows:
+  %y = phi i32 [ 0, label %entry ], [ %y1, label %row ]
+  %left = icmp ne i32 %y, 6
+  br i1 %left, label %columns, label %end
+columns:
+  %x = phi i32 [ 2, label %rows ], [ %x1, label %column ]
+  %more = icmp sge i32 %x, 0
+  br i1 %more, label %column, label %row
+column:
+  %at = add nsw i32 %y, %x
+  %wide = sext i32 %at to i64
+  %p = getelementptr inbounds i32, ptr %a, i64 %wide
+  store i32 %at, ptr %p, align 4
+  %x1 = add nsw i32 %x, -1
+  br label %columns
+row:
+  %y1 = add nsw i32 %y, 3
+  br label %rows
+end:
+  ret void
+}
+
+; Left from its middle too, with the turn it was in, and a step that says whether it wrapped.
+define external i32 @found(ptr %a, i32 %k) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 1, label %entry ], [ %i1, label %on ]
+  %more = icmp ult i32 %i, 4
+  br i1 %more, label %turn, label %end
+turn:
+  %wide = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %a, i64 %wide
+  %v = load i32, ptr %p, align 4
+  %same = icmp eq i32 %v, %k
+  br i1 %same, label %out, label %step
+step:
+  %pair = intrinsic llvm.sadd.with.overflow.i32(i32 %i, i32 1)
+  %i1 = extractvalue { i32, i1 } %pair, 0
+  %over = extractvalue { i32, i1 } %pair, 1
+  br i1 %over, label %bad, label %on
+on:
+  br label %head
+bad:
+  intrinsic llvm.trap()
+  unreachable
+out:
+  %r = phi i32 [ %i, label %turn ], [ -1, label %end ]
+  %q = add i32 %r, %k
+  ret i32 %q
+end:
+  br label %out
+}

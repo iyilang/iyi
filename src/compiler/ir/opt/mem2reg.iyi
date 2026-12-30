@@ -8,7 +8,7 @@ import compiler/ir/module::{Module}
 import compiler/ir/builder::{Builder}
 import compiler/ir/numbering::{ValueInts}
 import compiler/ir/opt/analysis::{DefUse, SparePlace, FunctionIndex, Cfg, DomTree}
-import compiler/ir/opt/edit::{Editor, new_phi}
+import compiler/ir/opt/edit::{Editor, new_inst, new_phi}
 
 # All maps are lookup tables only. Traversal order comes from uses, blocks, and RPO.
 class PromotedSlot
@@ -42,7 +42,13 @@ class RenameFrame
   end
 end
 
-# Only direct ordinary loads and stores of one scalar type can be promoted.
+# Whether a value of one type written and read as the other is its bits: a float and an integer of one width, which is how
+# the standard library takes a float apart and puts one together (`pointerof(x).as(UInt64*).value`).
+def same_bits?(a : IrType, b : IrType) : Bool
+  (a.int? && b.float? || a.float? && b.int?) && a.bits == b.bits # mem2reg-same-bits
+end
+
+# Only direct ordinary loads and stores of one scalar type can be promoted, and, when `punned`, of its bits as another.
 def allocated_scalar(alloca : Inst) : IrType?
   return nil unless alloca.op == Op::Alloca && alloca.arg_count == 0
   aux = alloca.aux
@@ -59,7 +65,7 @@ def ordinary_memory?(inst : Inst) : Bool
   !memory.volatile && memory.ordering == Ordering::NotAtomic
 end
 
-def promotable?(alloca : Inst, type : IrType, du : DefUse, positions : FunctionIndex, cfg : Cfg) : Bool
+def promotable?(alloca : Inst, type : IrType, du : DefUse, positions : FunctionIndex, cfg : Cfg, punned : Bool) : Bool
   uses = du.uses(alloca)
   k = 0
   while k < uses.size
@@ -69,9 +75,9 @@ def promotable?(alloca : Inst, type : IrType, du : DefUse, positions : FunctionI
     return false if block < 0 || !cfg.reachable?(block)
     return false unless ordinary_memory?(inst)
     if inst.op == Op::Load
-      return false unless use.index == 0 && inst.args.size == 1 && inst.type == type
+      return false unless use.index == 0 && inst.args.size == 1 && (inst.type == type || punned && same_bits?(inst.type, type))
     elsif inst.op == Op::Store
-      return false unless use.index == 1 && inst.args.size == 2 && inst.args[0].type == type
+      return false unless use.index == 1 && inst.args.size == 2 && (inst.args[0].type == type || punned && same_bits?(inst.args[0].type, type))
       value = inst.args[0]
       if value.is_a?(Inst)
         op = value.as(Inst).op
@@ -199,12 +205,24 @@ def rename_slots(cfg : Cfg, dom : DomTree, editor : Editor, slots : Array(Promot
         inst = block.insts[k]
         if inst.op == Op::Load
           if id = promoted_id(inst.args[0], slot_ids)
-            editor.replace_all_uses(inst, slots[id].values.last)
+            value = slots[id].values.last
+            if inst.type != slots[id].type
+              read = new_inst(Op::BitCast, inst.type, [value] of Value) # mem2reg-read-as
+              editor.insert_before(inst, read)
+              value = read
+            end
+            editor.replace_all_uses(inst, value)
             editor.erase(inst)
           end
         elsif inst.op == Op::Store
           if id = promoted_id(inst.args[1], slot_ids)
-            slots[id].values << inst.args[0]
+            value = inst.args[0]
+            if value.type != slots[id].type
+              written = new_inst(Op::BitCast, slots[id].type, [value] of Value) # mem2reg-written-as
+              editor.insert_before(inst, written)
+              value = written
+            end
+            slots[id].values << value
             pushed << id
             editor.erase(inst)
           end
@@ -262,7 +280,9 @@ def rename_slots(cfg : Cfg, dom : DomTree, editor : Editor, slots : Array(Promot
   end
 end
 
-pub def run_mem2reg(mod : Module, fn : Function) : Bool
+# `punned` also promotes a slot that is read or written as other bits (`same_bits?`). Not without --release, where the slot
+# of a variable is what a debugger shows.
+pub def run_mem2reg(mod : Module, fn : Function, punned : Bool = true) : Bool
   return false if fn.declaration?
   fn.relink
   entry = fn.blocks[0]
@@ -278,7 +298,7 @@ pub def run_mem2reg(mod : Module, fn : Function) : Bool
   while k < entry.insts.size
     alloca = entry.insts[k]
     if type = allocated_scalar(alloca)
-      if promotable?(alloca, type, du, positions, cfg)
+      if promotable?(alloca, type, du, positions, cfg, punned)
         slot_ids[alloca] = slots.size
         slots << PromotedSlot.new(alloca, type, zero_value(builder, type))
       end

@@ -8,7 +8,7 @@ import compiler/ir/intrinsics::{IntrinsicId}
 import compiler/ir/builder::{Builder}
 import compiler/ir/opt/analysis::{Cfg, DomTree, KeptTables}
 import compiler/ir/opt/edit::{Editor, new_inst}
-import compiler/ir/opt/fold::{int_value}
+import compiler/ir/opt/fold::{int_value, swap_pred}
 
 struct Interval
   getter lo : Int64
@@ -74,19 +74,6 @@ pub def inverse(pred : Int64) : Int64
   return IntPredicate::SGT.value.to_i64 if pred == IntPredicate::SLE.value.to_i64
   return IntPredicate::SLE.value.to_i64 if pred == IntPredicate::SGT.value.to_i64
   return IntPredicate::SLT.value.to_i64 if pred == IntPredicate::SGE.value.to_i64
-  -1_i64
-end
-
-def swap_pred(pred : Int64) : Int64
-  return pred if pred == IntPredicate::EQ.value.to_i64 || pred == IntPredicate::NE.value.to_i64
-  return IntPredicate::UGT.value.to_i64 if pred == IntPredicate::ULT.value.to_i64
-  return IntPredicate::UGE.value.to_i64 if pred == IntPredicate::ULE.value.to_i64
-  return IntPredicate::ULT.value.to_i64 if pred == IntPredicate::UGT.value.to_i64
-  return IntPredicate::ULE.value.to_i64 if pred == IntPredicate::UGE.value.to_i64
-  return IntPredicate::SGT.value.to_i64 if pred == IntPredicate::SLT.value.to_i64
-  return IntPredicate::SGE.value.to_i64 if pred == IntPredicate::SLE.value.to_i64
-  return IntPredicate::SLT.value.to_i64 if pred == IntPredicate::SGT.value.to_i64
-  return IntPredicate::SLE.value.to_i64 if pred == IntPredicate::SGE.value.to_i64
   -1_i64
 end
 
@@ -691,6 +678,8 @@ class Prover
       bound = a.hi if a.lo >= 0_i64 && a.hi < bound
       bound = b.hi if b.lo >= 0_i64 && b.hi < bound
       return Interval.new(0_i64, bound) if a.lo >= 0_i64 || b.lo >= 0_i64
+    elsif inst.op == Op::Shl || inst.op == Op::LShr
+      return shifted_range(inst, hi)
     elsif inst.op == Op::URem
       return nil if indeterminate?(inst.args[0]) || indeterminate?(inst.args[1])
       divisor = base(inst.args[1])
@@ -734,6 +723,25 @@ class Prover
       return checked_value(inst, lo, hi)
     end
     nil
+  end
+
+  # What a value shifted by a number can be: up, of a range that is not below zero and stays one of its type; down without its
+  # sign, what that range is divided, or else what the bits left over hold. `hi` is the most of the type.
+  def shifted_range(inst : Inst, hi : Int64) : Interval?
+    return nil if indeterminate?(inst.args[0])
+    by = int_value(inst.args[1])
+    return nil if by.nil? || by < 1_i64 || by >= inst.type.bits # prove-shift-count
+    source = base(inst.args[0])
+    positive = source.lo >= 0_i64 && source.lo <= source.hi
+    places = by.to_i32
+    if inst.op == Op::Shl
+      return nil unless positive && source.hi <= hi >> places # prove-shl-fits
+      return Interval.new(source.lo << places, source.hi << places)
+    end
+    return Interval.new(source.lo >> places, source.hi >> places) if positive # prove-lshr-divides
+    left = inst.type.bits - places
+    return nil if left > 62
+    Interval.new(0_i64, (1_i64 << left) - 1_i64)
   end
 
   # The exact range of a + b, a - b, or a * b, when no Int64 intermediate can wrap. Nil when an operand is unknown.
@@ -885,10 +893,17 @@ class Prover
     push_one(right, signed)
   end
 
-  # The two values that `left` and `right` are the sign extensions of, when both are, from one type.
+  # The two values that `left` and `right` are the sign extensions of, when both are, from one type. A number that the other side's
+  # type holds is the extension of itself, so an index or a size widened for a compare with a number stays bounded as what it was.
   def extended_pair(left : Value, right : Value) : {Value, Value}?
-    return nil unless left.is_a?(Inst) && right.is_a?(Inst) && left.as(Inst).op == Op::SExt && right.as(Inst).op == Op::SExt # prove-extended-pair
+    return nil unless left.is_a?(Inst) && left.as(Inst).op == Op::SExt # prove-extended-left
     a = canonical_value(left.as(Inst).args[0])
+    if number = int_value(right)
+      bits = a.type.bits
+      return nil unless supported?(a) && bits > 1 && bits < 64 && !indeterminate?(a) && int_value(a).nil? && number >= min_int(bits) && number <= max_int(bits) # prove-extended-number
+      return {a, @builder.const_int(a.type, number)}
+    end
+    return nil unless right.is_a?(Inst) && right.as(Inst).op == Op::SExt # prove-extended-pair
     b = canonical_value(right.as(Inst).args[0])
     return nil unless supported?(a) && a.type == b.type && a.type.bits > 1 && !indeterminate?(a) && !indeterminate?(b) && !same?(a, b)
     {a, b}

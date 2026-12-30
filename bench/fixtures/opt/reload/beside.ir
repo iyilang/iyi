@@ -1,0 +1,82 @@
+; iyi-ir 1
+source_filename = "beside"
+target triple = "aarch64-apple-darwin"
+target datalayout = "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32"
+%Big = type { i32, [4096 x i8], i32 }
+%Small = type { i32 }
+; The object is a large one or a small one. Every turn looks at its first word, as the one or as the other: that says nothing of a
+; field only the large one has, which is read where it is known to be one.
+define external i32 @either(ptr %it, i1 %small, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %big ]
+  %s = phi i32 [ 0, label %entry ], [ %s2, label %big ]
+  br i1 %small, label %little, label %big
+little:
+  %n.at = getelementptr inbounds %Small, ptr %it, i32 0, i32 0
+  %only = load i32, ptr %n.at, align 4
+  ret i32 %only
+big:
+  %a.at = getelementptr inbounds %Big, ptr %it, i32 0, i32 0
+  %a = load i32, ptr %a.at, align 4
+  %z.at = getelementptr inbounds %Big, ptr %it, i32 0, i32 2
+  %z = load i32, ptr %z.at, align 4
+  %s1 = add i32 %s, %a
+  %s2 = add i32 %s1, %z
+  store i32 %s2, ptr %a.at, align 4
+  %i1 = add nsw i32 %i, 1
+  %more = icmp slt i32 %i1, %n
+  br i1 %more, label %head, label %end
+end:
+  ret i32 %s2
+}
+
+; The same with the two sides changed.
+define external i32 @other(ptr %it, i1 %large, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %big ]
+  %s = phi i32 [ 0, label %entry ], [ %s2, label %big ]
+  br i1 %large, label %big, label %little
+little:
+  %n.at = getelementptr inbounds %Small, ptr %it, i32 0, i32 0
+  %only = load i32, ptr %n.at, align 4
+  ret i32 %only
+big:
+  %a.at = getelementptr inbounds %Big, ptr %it, i32 0, i32 0
+  %a = load i32, ptr %a.at, align 4
+  %z.at = getelementptr inbounds %Big, ptr %it, i32 0, i32 2
+  %z = load i32, ptr %z.at, align 4
+  %s1 = add i32 %s, %a
+  %s2 = add i32 %s1, %z
+  store i32 %s2, ptr %a.at, align 4
+  %i1 = add nsw i32 %i, 1
+  %more = icmp slt i32 %i1, %n
+  br i1 %more, label %head, label %end
+end:
+  ret i32 %s2
+}
+
+; The first of a row of structs says nothing of the second.
+define external i32 @row(ptr %first, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %turn ]
+  %s = phi i32 [ 0, label %entry ], [ %s1, label %turn ]
+  %count.at = getelementptr inbounds %Big, ptr %first, i64 0, i32 0
+  %count = load i32, ptr %count.at, align 4
+  %more = icmp slt i32 %i, %count
+  br i1 %more, label %turn, label %end
+turn:
+  %next.at = getelementptr inbounds %Big, ptr %first, i64 1, i32 2
+  %next = load i32, ptr %next.at, align 4
+  %s1 = add i32 %s, %next
+  store i32 %s1, ptr %count.at, align 4
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret i32 %s
+}

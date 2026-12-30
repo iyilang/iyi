@@ -337,8 +337,10 @@ for name in thread_pred_two_preds thread_wrapper_used_elsewhere thread_xor_false
 for name in thread_loop_header thread_loop_header_entry thread_self_edge; do fixture_check cfg-simplify "$name" keep; done
 fixture_check cfg-simplify,licm thread_loop_header_licm changed cfg-simplify
 for name in straight_line diamond loop nested_loops uninitialized_read pointer_slot i1_slot null_uninitialized unreachable_predecessor; do fixture_check mem2reg "$name" changed; done
-for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use; do fixture_check mem2reg "$name" keep; done
-for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global; do fixture_check simplify "$name" changed; done
+for name in escaping_slot volatile_slot aggregate_slot atomic_slot tls_slot stored_address unreachable_slot_use punned_default_keep; do fixture_check mem2reg "$name" keep; done
+fixture_check sroa punned changed
+fixture_check sroa punned_keep keep
+for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global fold_icmp_range_open number_first; do fixture_check simplify "$name" changed; done
 # The NaN of 0.0 / 0.0 is one constant whatever machine compiles, and a NaN that was there keeps its bits.
 fixture_check simplify fold_nan changed
 fixture_check simplify review_fold_unsigned_equal changed
@@ -367,7 +369,7 @@ fixture_check simplify remainder_zero changed
 fixture_check simplify remainder_zero_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
-for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep fold_icmp_range_keep; do fixture_check simplify "$name" keep; done
+for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep; do fixture_check simplify "$name" keep; done
 # Memory filled by a pointer that moves on, as the allocator clears it, is filled 32 bytes a turn first.
 fixture_check idiom fill_moving changed
 fixture_check idiom fill_moving_keep keep
@@ -390,7 +392,7 @@ for name in memset_sizeof memset_sizeof_padding memset_sizeof_pointer memcpy_siz
 fixture_check sroa padding_stores changed
 for name in padding_into_field padding_into_next padding_past_end padding_loaded padding_escaped padding_dynamic padding_volatile padding_other_unit; do fixture_check sroa "$name" keep; done
 for name in memset_sizeof_double memset_sizeof_short memset_sizeof_based memset_sizeof_volatile memset_sizeof_fill memset_sizeof_escaping memset_sizeof_union memcpy_sizeof_outside memcpy_sizeof_type memcpy_sizeof_volatile; do fixture_check sroa "$name" keep; done
-for name in leaf_two returns bottom_up top_level runtime_marking; do fixture_check inline "$name" changed; done
+for name in leaf_two returns bottom_up top_level runtime_marking only_caller_large mid_callee; do fixture_check inline "$name" changed; done
 for name in tls_keep always_runtime_keep; do fixture_check inline "$name" keep; done
 fixture_check release budget_cold_init changed inline
 fixture_check inline cold_edge_scc changed
@@ -429,6 +431,11 @@ unroll_fixture_check inline guards inline
 # The budget is the module's size after each function settles: two callers take the callee and the next two are
 # refused. A second run starts from a larger module and a larger budget, so this checks the golden and determinism.
 unroll_fixture_check inline budget_settled_across_callers inline
+# What a function whose every call has its copy took is room for others, and a callee cheaper than its call needs none; the
+# steps of an address and the casts of a number cost nothing.
+unroll_fixture_check inline budget_gone inline
+unroll_fixture_check inline free_steps inline
+unroll_fixture_check inline long_raise inline
 # A call inside a loop takes a callee up to the loop limit, which two calls outside one do not.
 unroll_fixture_check inline loop_site_midsize inline
 # The same with the call two blocks away from the back-edge.
@@ -451,6 +458,7 @@ fixture_check deadfn asm_dotted keep
 # A parameter every call passes one constant for, a tag a way in gives as a constant, an index counted from the end, a check known
 # behind an update, a loop's test made ahead of it, a copy of all of an array, and the words of a union.
 fixture_check fixed-params one changed
+fixture_check fixed-params unread changed
 fixture_check fixed-params keep keep
 fixture_check fixed-params wide_keep keep
 fixture_check cfg-simplify tags changed
@@ -550,6 +558,14 @@ cold:
   call void () @sink()
   call void () @sink()
   call void () @sink()
+  call void () @sink()
+  call void () @sink()
+  call void () @sink()
+  call void () @sink()
+  call void () @sink()
+  call void () @sink()
+  call void () @sink()
+  call void () @sink()
   ret i64 %x
 }
 define external i64 @late(i64 %x) {
@@ -630,8 +646,8 @@ for file in "$FIXTURES/prove/"*.ir; do
   fixture_stats prove "$file"
 done
 # R5 (range proof): each rule's changed and keep fixture, pinned by name. The loop above also runs them.
-for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith extended_pair full_array; do fixture_check prove "$name" changed; done
-for name in extended_pair_keep full_array_keep srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep; do fixture_check prove "$name" keep; done
+for name in induction_start induction_start_negative srem_urem nsw_add repeat_flag repeat_cmp range_arith extended_pair full_array extended_number shifted; do fixture_check prove "$name" changed; done
+for name in extended_pair_keep full_array_keep srem_keep sdiv_divisor_keep nsw_keep leaf_unchecked_keep wrap_add_keep trunc_unknown_div_keep entry_checked_keep induction_min_step_keep extended_number_keep shifted_keep; do fixture_check prove "$name" keep; done
 
 echo '== 2b-rt. range proof: runtime negatives, hosted and native at release'
 case "$HOST_ID" in
@@ -749,7 +765,7 @@ fixture_stats simplify "$FIXTURES/simplify/constant_global_keep.ir"
 
 
 echo '== 2d2. checks out of counted loops, packed loops, and what only a raise reads'
-for pass in bounds pack sink reduce pool; do
+for pass in bounds pack sink reduce pool unroll reload; do
   for file in "$FIXTURES/$pass/"*.ir; do
     case "$file" in *.out.ir) continue ;; esac
     name=$(basename "$file" .ir)
@@ -817,7 +833,7 @@ for passes in thread ifconv release; do
 done
 
 echo '== 4. CLI contract'
-printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\n' >"$WORK/passes.expected"
+printf 'cfg-simplify\tdefault,release\nmem2reg\tdefault,release\nsimplify\tdefault,release\ndce\tdefault,release\nsroa\trelease\ninline\trelease\ndeadfn\trelease\ncse\trelease\nprove\trelease\nifconv\trelease\nlicm\trelease\nlayout\trelease\nescape\trelease\nbarrier\trelease\nbarrier-stack\trelease\nswitch\trelease\nidiom\trelease\nstack-share\trelease\nentry\trelease\nthread\trelease\ndivide\trelease\nfixed-params\trelease\nbounds\trelease\npack\trelease\nsink\trelease\nreduce\trelease\npool\trelease\nunroll\trelease\nreload\trelease\n' >"$WORK/passes.expected"
 if ! "$DRV" passes >"$WORK/passes.actual" 2>"$WORK/cli.err" || ! cmp -s "$WORK/passes.expected" "$WORK/passes.actual"; then
   fail 'passes did not list the expected names and tiers'
 fi
@@ -880,13 +896,19 @@ def check(name, required_work, caller_work):
     path = os.path.join(work, name + '.ir')
     with open(path, 'w', encoding='utf-8', newline='\n') as f:
         f.write(header)
-        f.write('define internal i64 @required(i64 %x) [alwaysinline] {\nentry:\n')
+        f.write('define external i64 @required(i64 %x) [alwaysinline] {\nentry:\n')
         value = '%x'
         for i in range(required_work):
             f.write('  %%r%d = add i64 %s, 1\n' % (i, value))
             value = '%%r%d' % i
         f.write('  ret i64 %s\n}\n' % value)
-        f.write('define internal i64 @ordinary(i64 %x) {\nentry:\n  ret i64 %x\n}\n')
+        # As dear as a call: what is cheaper than one is always copied.
+        f.write('define internal i64 @ordinary(i64 %x) {\nentry:\n')
+        value = '%x'
+        for i in range(10):
+            f.write('  %%o%d = mul i64 %s, 3\n' % (i, value))
+            value = '%%o%d' % i
+        f.write('  ret i64 %s\n}\n' % value)
         f.write('define external i64 @caller(i64 %x) {\nentry:\n')
         f.write('  %forced = call i64 (i64) @required(i64 %x)\n')
         f.write('  %kept = call i64 (i64) @ordinary(i64 %forced)\n')
@@ -1572,6 +1594,111 @@ prove_mutation 'LB9: an index that is not below zero is counted from the end' sr
   '      return value(inst.args[1]) if known # bounds-from-the-end' \
   -- mutation_check LB9 bounds from_end || fail 'LB9 was not caught'
 mutation_result LB9
+prove_mutation 'UN2: a loop is written out a turn short' src/compiler/ir/opt/unroll.iyi \
+  '      return turns unless inside?(' \
+  '      return turns - 1 unless inside?(' \
+  -- mutation_check UN2 unroll few || fail 'UN2 was not caught'
+mutation_result UN2
+prove_mutation 'UN3: every turn begins as the first' src/compiler/ir/opt/unroll.iyi \
+  'turn == 0 ? incoming(phi, entry) : ' \
+  'turn >= 0 ? incoming(phi, entry) : ' \
+  -- mutation_check UN3 unroll few || fail 'UN3 was not caught'
+mutation_result UN3
+prove_mutation 'UN4: a loop is written out whatever it comes to' src/compiler/ir/opt/unroll.iyi \
+  '      next if size_of(header, latch, entry, blocks) * (turns + 1) > SIZE_MOST # unroll-size' \
+  '      # unroll-size' \
+  -- mutation_check UN4 unroll few_keep || fail 'UN4 was not caught'
+mutation_result UN4
+prove_mutation 'UN5: a call is made in every copy' src/compiler/ir/opt/unroll.iyi \
+  '      inst.op == Op::Call || inst.op == Op::Alloca' \
+  '      inst.op == Op::Alloca' \
+  -- mutation_check UN5 unroll few_keep || fail 'UN5 was not caught'
+mutation_result UN5
+prove_mutation 'UN6: a loop with two ways back is none' src/compiler/ir/opt/unroll.iyi \
+  '      return false if goes_round?(b) || !copyable?(@cfg.block(b)) # unroll-inner' \
+  '      return false if latch_of(b) >= 0 || !copyable?(@cfg.block(b)) # unroll-inner' \
+  -- mutation_check UN6 unroll few_keep || fail 'UN6 was not caught'
+mutation_result UN6
+prove_mutation 'UN7: a sum that begins with a number is one' src/compiler/ir/opt/unroll.iyi \
+  '      going_on = counters.select { |phi| known.has_key?(incoming(phi, latch)) || !int_value(incoming(phi, latch)).nil? } # unroll-counters' \
+  '      going_on = counters # unroll-counters' \
+  -- mutation_check UN7 unroll few_keep || fail 'UN7 was not caught'
+mutation_result UN7
+prove_mutation 'RE1: a call leaves what was read' src/compiler/ir/opt/reload.iyi \
+  '    writes_memory?(inst) || opaque?(inst) ? 2 : 0 # reload-calls' \
+  '    0 # reload-calls' \
+  -- mutation_check RE1 reload walk_keep || fail 'RE1 was not caught'
+mutation_result RE1
+prove_mutation 'RE2: no two places of an object share a byte' src/compiler/ir/opt/reload.iyi \
+  '(0_i64 &- ahead).unsafe_to_u64 >= other.size.unsafe_to_u64 # reload-apart' \
+  'true # reload-apart' \
+  -- mutation_check RE2 reload walk_keep || fail 'RE2 was not caught'
+mutation_result RE2
+prove_mutation 'RE3: a field is read before anything looks at the object' src/compiler/ir/opt/reload.iyi \
+  'if meets?(looked[b], @beside[k]) && readable_before?(b, @places[k]) # reload-looked-at' \
+  'if readable_before?(b, @places[k]) # reload-looked-at' \
+  -- mutation_check RE3 reload walk_keep || fail 'RE3 was not caught'
+mutation_result RE3
+prove_mutation 'RE4: a read made anew has the alignment of its type' src/compiler/ir/opt/reload.iyi \
+  'MemAux.plain(place.align))' \
+  'MemAux.plain)' \
+  -- mutation_check RE4 reload walk || fail 'RE4 was not caught'
+mutation_result RE4
+prove_mutation 'RE5: a look at the next object is one at this' src/compiler/ir/opt/reload.iyi \
+  '            set(hides, k) # reload-base-anew' \
+  '            # reload-base-anew' \
+  -- mutation_check RE5 reload handed_keep || fail 'RE5 was not caught'
+mutation_result RE5
+prove_mutation 'RE6: a store through another address leaves what was read' src/compiler/ir/opt/reload.iyi \
+  '        set(writes, n) unless n == k || apart?(place, other)' \
+  '        set(writes, n) unless n == k || place.base != other.base || apart?(place, other)' \
+  -- mutation_check RE6 reload walk_keep || fail 'RE6 was not caught'
+mutation_result RE6
+prove_mutation 'RE7: a place is what its first address says' src/compiler/ir/opt/reload.iyi \
+  '      if known.disputed || known.cls != memory_class(address) # reload-class' \
+  '      if false # reload-class' \
+  -- mutation_check RE7 reload two_things || fail 'RE7 was not caught'
+mutation_result RE7
+prove_mutation 'RE8: a word two kinds of object have says there is the rest of the first' src/compiler/ir/opt/reload.iyi \
+  '      known.owner = nil if known.owner != owner(address, base) # reload-owner' \
+  '      nil # reload-owner' \
+  -- mutation_check RE8 reload beside || fail 'RE8 was not caught'
+mutation_result RE8
+prove_mutation 'RE9: the first of a row of structs says there is a second' src/compiler/ir/opt/reload.iyi \
+  'source.struct? && gep.args.size > 2 && int_value(gep.args[1]) == 0_i64 ? source : nil # reload-row' \
+  'source.struct? ? source : nil # reload-row' \
+  -- mutation_check RE9 reload beside || fail 'RE9 was not caught'
+mutation_result RE9
+prove_mutation 'LB10: a question asked before the copy is taken for its opposite' src/compiler/ir/opt/bounds.iyi \
+  'pair[1] ? [pair[0], total.as(Value), never]' \
+  '!pair[1] ? [pair[0], total.as(Value), never]' \
+  -- mutation_check LB10 bounds asked || fail 'LB10 was not caught'
+mutation_result LB10
+prove_mutation 'LB11: a question every turn asks stays in the copy' src/compiler/ir/opt/bounds.iyi \
+  '    if outside_value?(value) && b != @header && int_value(value).nil? # bounds-asked-before' \
+  '    if false # bounds-asked-before' \
+  -- mutation_check LB11 bounds asked || fail 'LB11 was not caught'
+mutation_result LB11
+prove_mutation 'NF1: a number goes to the right and the order stays' src/compiler/ir/opt/simplify.iyi \
+  '[inst.args[1], inst.args[0]] of Value, swap_pred(inst.aux_int))' \
+  '[inst.args[1], inst.args[0]] of Value, inst.aux_int)' \
+  -- mutation_check NF1 simplify number_first || fail 'NF1 was not caught'
+mutation_result NF1
+prove_mutation 'NF2: a sum said not to wrap is no number' src/compiler/ir/opt/fold.iyi \
+  '  return nil unless (flags == 0_i64 || type.int?) && lhs.type == type # fold-flags' \
+  '  return nil unless flags == 0_i64 && lhs.type == type # fold-flags' \
+  -- mutation_check NF2 simplify number_first || fail 'NF2 was not caught'
+mutation_result NF2
+prove_mutation 'UR1: a result that is read is left out' src/compiler/ir/opt/deadfn.iyi \
+  '    next if live.has_key?(fn) || read.has_key?(fn) # result-read' \
+  '    next if live.has_key?(fn) # result-read' \
+  -- mutation_check UR1 fixed-params unread || fail 'UR1 was not caught'
+mutation_result UR1
+prove_mutation 'UR2: what a function answers to a caller out of sight is left out' src/compiler/ir/opt/deadfn.iyi \
+  '    next if live.has_key?(fn) || read.has_key?(fn) # result-read' \
+  '    next if read.has_key?(fn) # result-read' \
+  -- mutation_check UR2 fixed-params unread || fail 'UR2 was not caught'
+mutation_result UR2
 prove_mutation 'RZ1: any divisor is a mask of the bits under it' src/compiler/ir/opt/simplify.iyi \
   'return nil unless magnitude > 1_i64 && magnitude & (magnitude &- 1_i64) == 0_i64 # power-of-two-remainder' \
   'return nil unless magnitude > 1_i64 # power-of-two-remainder' \
@@ -2301,6 +2428,26 @@ prove_mutation 'IL2: the loop limit is the limit of every callee' src/compiler/i
   '(loops.include?(block, home))' \
   -- mutation_check IL2 inline loop_site_large_keep || fail 'IL2 was not caught'
 mutation_result IL2
+prove_mutation 'IB1: a function whose every call has its copy still takes room' src/compiler/ir/opt/inline.iyi \
+  '    @gone = @gone + instruction_count(callee) if last # budget-gone' \
+  '    nil # budget-gone' \
+  -- mutation_check IB1 inline budget_gone || fail 'IB1 was not caught'
+mutation_result IB1
+prove_mutation 'IB2: a callee that costs less than its call waits for room' src/compiler/ir/opt/inline.iyi \
+  '  return true if cost < 10 && growth <= 24 # inline-as-the-call' \
+  '  nil # inline-as-the-call' \
+  -- mutation_check IB2 inline budget_gone || fail 'IB2 was not caught'
+mutation_result IB2
+prove_mutation 'IB4: a long raise is copied with the few instructions ahead of it' src/compiler/ir/opt/inline.iyi \
+  '  return true if cost < 10 && growth <= 24 # inline-as-the-call' \
+  '  return true if cost < 10 # inline-as-the-call' \
+  -- mutation_check IB4 inline long_raise || fail 'IB4 was not caught'
+mutation_result IB4
+prove_mutation 'IB3: a step of an address costs what a sum does' src/compiler/ir/opt/inline.iyi \
+  'elsif inst.op == Op::Gep || inst.op == Op::SExt || inst.op == Op::ZExt || inst.op == Op::Trunc || inst.op == Op::ExtractValue' \
+  'elsif inst.op == Op::ExtractValue' \
+  -- mutation_check IB3 inline free_steps || fail 'IB3 was not caught'
+mutation_result IB3
 prove_mutation 'IL3: the copies of larger callees have the whole budget' src/compiler/ir/opt/inline.iyi \
   '    return false if budget.large_used + growth > budget.limit // 6' \
   '    return false if budget.large_used + growth > budget.limit' \
@@ -2387,10 +2534,30 @@ prove_mutation 'LC6: a load of a global leaves the loop' src/compiler/ir/opt/lic
   -- mutation_check LC6 licm first_turn_load_stays || fail 'LC6 was not caught'
 mutation_result LC6
 prove_mutation 'PX1: a zero extension keeps the signed order' src/compiler/ir/opt/prove.iyi \
-  'left.as(Inst).op == Op::SExt && right.as(Inst).op == Op::SExt # prove-extended-pair' \
-  '(left.as(Inst).op == Op::SExt || left.as(Inst).op == Op::ZExt) && (right.as(Inst).op == Op::SExt || right.as(Inst).op == Op::ZExt) # prove-extended-pair' \
+  'right.is_a?(Inst) && right.as(Inst).op == Op::SExt # prove-extended-pair' \
+  'right.is_a?(Inst) && (right.as(Inst).op == Op::SExt || right.as(Inst).op == Op::ZExt) # prove-extended-pair' \
   -- mutation_check PX1 prove extended_pair_keep || fail 'PX1 was not caught'
 mutation_result PX1
+prove_mutation 'PX2: a number past a narrow type is taken for one of it' src/compiler/ir/opt/prove.iyi \
+  'int_value(a).nil? && number >= min_int(bits) && number <= max_int(bits) # prove-extended-number' \
+  'int_value(a).nil? # prove-extended-number' \
+  -- mutation_check PX2 prove extended_number_keep || fail 'PX2 was not caught'
+mutation_result PX2
+prove_mutation 'PS1: a shift up that leaves the type has a range' src/compiler/ir/opt/prove.iyi \
+  '      return nil unless positive && source.hi <= hi >> places # prove-shl-fits' \
+  '      return nil unless positive # prove-shl-fits' \
+  -- mutation_check PS1 prove shifted_keep || fail 'PS1 was not caught'
+mutation_result PS1
+prove_mutation 'LY1: the way of an index below its size goes behind' src/compiler/ir/opt/layout.iyi \
+  '    other = @cfg.index(term.targets[1])' \
+  '    other = @cfg.index(term.targets[0])' \
+  -- mutation_check LY1 layout index_slow_way || fail 'LY1 was not caught'
+mutation_result LY1
+prove_mutation 'MR1: a part of a slot is taken for its bits' src/compiler/ir/opt/mem2reg.iyi \
+  '  (a.int? && b.float? || a.float? && b.int?) && a.bits == b.bits # mem2reg-same-bits' \
+  '  (a.int? && b.float? || a.float? && b.int?) # mem2reg-same-bits' \
+  -- mutation_check MR1 sroa punned_keep || fail 'MR1 was not caught'
+mutation_result MR1
 prove_mutation 'LP1: the proof runs once' src/compiler/ir/opt/pipeline.iyi \
   'PassId::Licm, PassId::Cse, PassId::Prove,' \
   'PassId::Licm, PassId::Cse,' \
@@ -2401,12 +2568,12 @@ prove_mutation 'FR1: a constant on the left keeps the predicate of a constant on
     predicate = if' \
   '  if false
     predicate = if' \
-  -- mutation_check FR1 simplify fold_icmp_range_keep || fail 'FR1 was not caught'
+  -- mutation_check FR1 simplify fold_icmp_range_open || fail 'FR1 was not caught'
 mutation_result FR1
 prove_mutation 'FR2: x > the second largest is never true' src/compiler/ir/opt/fold.iyi \
   '           elsif predicate == IntPredicate::UGT.value.to_i64 && cu == largest' \
   '           elsif predicate == IntPredicate::UGT.value.to_i64 && cu >= largest &- 1_u64' \
-  -- mutation_check FR2 simplify fold_icmp_range_keep || fail 'FR2 was not caught'
+  -- mutation_check FR2 simplify fold_icmp_range_open || fail 'FR2 was not caught'
 mutation_result FR2
 prove_mutation 'FR3: x > the signed largest minus one is never true' src/compiler/ir/opt/fold.iyi \
   '           elsif predicate == IntPredicate::SGT.value.to_i64 && cu == half - 1_u64' \
@@ -2608,20 +2775,30 @@ prove_mutation 'R1S: a function is charged its net size change' src/compiler/ir/
   -- mutation_check R1S release budget_cold_init inline || fail 'R1S was not caught'
 mutation_result R1S
 prove_mutation 'R1A: no inlining between members of one group' src/compiler/ir/opt/inline.iyi \
-  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
-  '    return false unless loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 400 # only-caller-round' \
+  '    return false unless loops.straight && budget.callee_cost(callee) <= 400 # only-caller-round' \
   -- mutation_check R1A inline only_caller || fail 'R1A was not caught'
 mutation_result R1A
 prove_mutation 'R1O: the only caller of a function that leads back to it calls it' src/compiler/ir/opt/inline.iyi \
-  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 400 # only-caller-round' \
   '    return false # only-caller-round' \
   -- mutation_check R1O inline only_caller || fail 'R1O was not caught'
 mutation_result R1O
 prove_mutation 'R1P: a call made on some runs alone takes its callee' src/compiler/ir/opt/inline.iyi \
-  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
-  '    return false unless only_site && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 400 # only-caller-round' \
+  '    return false unless only_site && budget.callee_cost(callee) <= 400 # only-caller-round' \
   -- mutation_check R1P inline only_caller || fail 'R1P was not caught'
 mutation_result R1P
+prove_mutation 'R1L: an only caller takes in no more than a callee of a loop may hold' src/compiler/ir/opt/inline.iyi \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 400 # only-caller-round' \
+  '    return false unless only_site && loops.straight && budget.callee_cost(callee) <= 120 # only-caller-round' \
+  -- mutation_check R1L inline only_caller_large || fail 'R1L was not caught'
+mutation_result R1L
+prove_mutation 'MC1: a callee a quarter over the old size stays a call' src/compiler/ir/opt/inline.iyi \
+  '  unless match_helper || cost <= 52 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
+  '  unless match_helper || cost <= 40 || (cost <= 120 && (loops.include?(block, home) || only_calls?(fn))) || (only_site && cost <= 400) # loop-site-limit' \
+  -- mutation_check MC1 inline mid_callee || fail 'MC1 was not caught'
+mutation_result MC1
 prove_mutation 'R1C: a raise-path call adds no call-graph edge' src/compiler/ir/opt/callgraph.iyi \
   '              @edges[k] << to unless is_cold' \
   '              @edges[k] << to # mutation R1C: raise-path calls form groups' \
@@ -3451,6 +3628,21 @@ prove_mutation 'SK5: a number an address is made of by one more step is made beh
   '(steps > 0 && !has_side_effects?(user)' '(steps > 9 && !has_side_effects?(user)' \
   -- mutation_check SK5 sink held_steps_keep || fail 'SK5 was not caught'
 mutation_result SK5
+prove_mutation 'SK6: the address of an element ahead of the one named is made twice' src/compiler/ir/opt/sink.iyi \
+  '      next unless inst.op == Op::Gep && !leaves_base?(inst) && inst.args.count { |arg| int_value(arg).nil? } == 1 # apart-held' \
+  '      next unless inst.op == Op::Gep && inst.args.count { |arg| int_value(arg).nil? } == 1 # apart-held' \
+  -- mutation_check SK6 sink fields || fail 'SK6 was not caught'
+mutation_result SK6
+prove_mutation 'SK7: an address a phi reads is made ahead of the phi' src/compiler/ir/opt/sink.iyi \
+  '          accesses = -1073741824 # apart-phi' \
+  '          others = others + 1 # apart-phi' \
+  -- mutation_check SK7 sink fields || fail 'SK7 was not caught'
+mutation_result SK7
+prove_mutation 'SK8: an access is given an address of its own' src/compiler/ir/opt/sink.iyi \
+  '        if arg.is_a?(Inst) && arg.as(Inst).op == Op::Gep && !accessed_through?(user, k) && apart.has_key?(arg)' \
+  '        if arg.is_a?(Inst) && arg.as(Inst).op == Op::Gep && apart.has_key?(arg)' \
+  -- mutation_check SK8 sink fields || fail 'SK8 was not caught'
+mutation_result SK8
 prove_mutation 'TH15: a block inside a run is asked for the way into the run' src/compiler/ir/opt/thread.iyi \
   'inst.targets.index(n == 0 ? pred : run[n - 1])' \
   'inst.targets.index(pred)' \

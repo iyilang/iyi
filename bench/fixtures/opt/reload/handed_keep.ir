@@ -1,0 +1,41 @@
+; iyi-ir 1
+source_filename = "handed_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+%Reader = type { ptr, i32, i32, i32 }
+
+declare external void @touch(ptr)
+
+; Each turn of the outer loop looks at the object the turn before handed on. That it does so in any case says nothing of the one the
+; inner loop reads: its count is read where a turn of the inner loop asks for it, not before the first.
+define external i32 @handed(ptr %first, i32 %n) {
+entry:
+  br label %head
+head:
+  %r = phi ptr [ %first, label %entry ], [ %next, label %out ]
+  %s = phi i32 [ 0, label %entry ], [ %s1, label %out ]
+  %start = getelementptr inbounds %Reader, ptr %r, i32 0, i32 0
+  %next = load ptr, ptr %start, align 8
+  %at = getelementptr inbounds %Reader, ptr %r, i32 0, i32 1
+  %count = load i32, ptr %at, align 4
+  %last = icmp eq i32 %count, 0
+  br i1 %last, label %end, label %begin
+begin:
+  call void (ptr) @touch(ptr %r)
+  br label %inner
+inner:
+  %j = phi i32 [ 0, label %begin ], [ %j1, label %turn ]
+  %s1 = phi i32 [ %s, label %begin ], [ %s2, label %turn ]
+  %more = icmp slt i32 %j, %n
+  br i1 %more, label %turn, label %out
+turn:
+  %v = load i32, ptr %at, align 4
+  %s2 = add i32 %s1, %v
+  %j1 = add nsw i32 %j, 1
+  br label %inner
+out:
+  br label %head
+end:
+  ret i32 %s
+}

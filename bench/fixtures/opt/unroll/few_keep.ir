@@ -1,0 +1,141 @@
+; iyi-ir 1
+source_filename = "few_keep"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+declare external void @seen(i32)
+
+; Forty turns, a bound that is no number, a call on every turn, and more instructions than the turns are worth.
+define external void @many(ptr %a) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %turn ]
+  %more = icmp slt i32 %i, 40
+  br i1 %more, label %turn, label %end
+turn:
+  %wide = sext i32 %i to i64
+  %p = getelementptr inbounds i8, ptr %a, i64 %wide
+  store i8 0, ptr %p, align 1
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret void
+}
+define external void @unknown(ptr %a, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %turn ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %turn, label %end
+turn:
+  %wide = sext i32 %i to i64
+  %p = getelementptr inbounds i8, ptr %a, i64 %wide
+  store i8 0, ptr %p, align 1
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret void
+}
+define external void @calling() {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %turn ]
+  %more = icmp slt i32 %i, 3
+  br i1 %more, label %turn, label %end
+turn:
+  call void (i32) @seen(i32 %i)
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret void
+}
+define external i64 @large(i64 %a, i64 %b) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %turn ]
+  %s = phi i64 [ %a, label %entry ], [ %s11, label %turn ]
+  %more = icmp slt i32 %i, 30
+  br i1 %more, label %turn, label %end
+turn:
+  %s0 = mul i64 %s, %b
+  %s1 = add i64 %s0, %a
+  %s2 = xor i64 %s1, %b
+  %s3 = add i64 %s2, %a
+  %s4 = xor i64 %s3, %b
+  %s5 = add i64 %s4, %a
+  %s6 = xor i64 %s5, %b
+  %s7 = add i64 %s6, %a
+  %s8 = xor i64 %s7, %b
+  %s9 = add i64 %s8, %a
+  %s10 = xor i64 %s9, %b
+  %s11 = add i64 %s10, %a
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret i64 %s
+}
+
+; The loop inside goes back from two places.
+define external i32 @next(ptr %a, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %out ]
+  %s = phi i32 [ 0, label %entry ], [ %t, label %out ]
+  %more = icmp slt i32 %i, 3
+  br i1 %more, label %turn, label %end
+turn:
+  br label %in
+in:
+  %j = phi i32 [ 0, label %turn ], [ %j1, label %body ], [ %j1, label %on ]
+  %t = phi i32 [ %s, label %turn ], [ %t, label %body ], [ %t1, label %on ]
+  %again = icmp slt i32 %j, %n
+  br i1 %again, label %body, label %out
+body:
+  %j1 = add nsw i32 %j, 1
+  %wide = sext i32 %j to i64
+  %p = getelementptr inbounds i32, ptr %a, i64 %wide
+  %v = load i32, ptr %p, align 4
+  %same = icmp eq i32 %v, %i
+  br i1 %same, label %in, label %on
+on:
+  %t1 = add i32 %t, %j1
+  br label %in
+out:
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret i32 %s
+}
+
+; The sum begins with a number and is none from the second turn on.
+define external i64 @begins(i64 %b) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %i1, label %turn ]
+  %s = phi i64 [ 0, label %entry ], [ %s11, label %turn ]
+  %more = icmp slt i32 %i, 30
+  br i1 %more, label %turn, label %end
+turn:
+  %s0 = mul i64 %s, 31
+  %s1 = add i64 %s0, 7
+  %s2 = xor i64 %s1, 3
+  %s3 = mul i64 %s2, 5
+  %s4 = xor i64 %s3, 9
+  %s5 = mul i64 %s4, 7
+  %s6 = xor i64 %s5, 5
+  %s7 = mul i64 %s6, 3
+  %s8 = xor i64 %s7, 11
+  %s9 = mul i64 %s8, 13
+  %s10 = xor i64 %s9, 17
+  %s11 = add i64 %s10, %b
+  %i1 = add nsw i32 %i, 1
+  br label %head
+end:
+  ret i64 %s
+}

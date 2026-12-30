@@ -2924,7 +2924,8 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
   cand_dst = [] of Int32
   cand_src = [] of Int32
   first = int_row(n, -1)
-  fn.blocks.each do |block|
+  cand_at = [] of Int32
+  fn.blocks.each_with_index do |block, at|
     block.insts.each do |inst|
       next unless inst.size == 64 && inst.asm.nil? && register_copy?(fn.isa, inst)
       next unless inst.defs[0].kind == OperandKind::Virtual && inst.uses[0].kind == OperandKind::Virtual
@@ -2940,6 +2941,7 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
         first[d] = s
         cand_dst << d
         cand_src << s
+        cand_at << at
       end
     end
   end
@@ -2969,6 +2971,8 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
     k = k + 1
   end
   live = word_row(words)
+  # The values some call is made beside.
+  across = word_row(words)
   b = 0
   while b < fn.blocks.size
     insts = fn.blocks[b].insts
@@ -2979,6 +2983,12 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
       inst = insts[i]
       scan.add_unwind_live(live, inst, unwind)
       if inst.call
+        w = 0
+        while w < words
+          across[w] = across[w] | live[w]
+          w = w + 1
+        end
+        inst.defs.each { |op| bit_clear(across, op.reg) if op.kind == OperandKind::Virtual && !bit?(scan.live_in[b], op.reg) }
         w = 0
         while w < unwind.size
           word = unwind[w]
@@ -3024,11 +3034,15 @@ def coalesce_copies_solved(fn : MFunction, carry : Bool, solved_before : LinearS
   taken = bool_row(n)
   rename = int_row(n, -1)
   merged = 0
+  cold = block_coldness(fn, scan.succs, block_loop_depths(scan.succs))
   k = 0
   while k < kn
     d = cand_dst[k]
     s = cand_src[k]
-    unless conflict[k] || taken[d] || taken[s]
+    # A value that lives across a call only on a way seldom taken would ask for a register calls keep wherever it lives, when merged with
+    # one that lives across none: the copy stands there, where it costs little.
+    apart = cold[cand_at[k]] > 0 && bit?(across, d) != bit?(across, s) # coalesce-rare-copy
+    unless conflict[k] || apart || taken[d] || taken[s]
       taken[d] = true
       taken[s] = true
       rename[s] = d

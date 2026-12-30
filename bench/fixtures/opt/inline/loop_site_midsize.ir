@@ -124,7 +124,167 @@ entry:
   %p117 = mul i32 %p116, 120
   %p118 = mul i32 %p117, 121
   %p119 = mul i32 %p118, 122
-  ret i32 %p119
+  %w0 = mul i32 %p119, 200
+  %w1 = mul i32 %w0, 201
+  %w2 = mul i32 %w1, 202
+  %w3 = mul i32 %w2, 203
+  %w4 = mul i32 %w3, 204
+  %w5 = mul i32 %w4, 205
+  %w6 = mul i32 %w5, 206
+  %w7 = mul i32 %w6, 207
+  %w8 = mul i32 %w7, 208
+  %w9 = mul i32 %w8, 209
+  %w10 = mul i32 %w9, 210
+  %w11 = mul i32 %w10, 211
+  %w12 = mul i32 %w11, 212
+  %w13 = mul i32 %w12, 213
+  %w14 = mul i32 %w13, 214
+  %w15 = mul i32 %w14, 215
+  %w16 = mul i32 %w15, 216
+  %w17 = mul i32 %w16, 217
+  %w18 = mul i32 %w17, 218
+  %w19 = mul i32 %w18, 219
+  %w20 = mul i32 %w19, 220
+  %w21 = mul i32 %w20, 221
+  %w22 = mul i32 %w21, 222
+  %w23 = mul i32 %w22, 223
+  %w24 = mul i32 %w23, 224
+  %w25 = mul i32 %w24, 225
+  %w26 = mul i32 %w25, 226
+  %w27 = mul i32 %w26, 227
+  %w28 = mul i32 %w27, 228
+  %w29 = mul i32 %w28, 229
+  %w30 = mul i32 %w29, 230
+  %w31 = mul i32 %w30, 231
+  %w32 = mul i32 %w31, 232
+  %w33 = mul i32 %w32, 233
+  %w34 = mul i32 %w33, 234
+  %w35 = mul i32 %w34, 235
+  %w36 = mul i32 %w35, 236
+  %w37 = mul i32 %w36, 237
+  %w38 = mul i32 %w37, 238
+  %w39 = mul i32 %w38, 239
+  %w40 = mul i32 %w39, 240
+  %w41 = mul i32 %w40, 241
+  %w42 = mul i32 %w41, 242
+  %w43 = mul i32 %w42, 243
+  %w44 = mul i32 %w43, 244
+  %w45 = mul i32 %w44, 245
+  %w46 = mul i32 %w45, 246
+  %w47 = mul i32 %w46, 247
+  %w48 = mul i32 %w47, 248
+  %w49 = mul i32 %w48, 249
+  %w50 = mul i32 %w49, 250
+  %w51 = mul i32 %w50, 251
+  %w52 = mul i32 %w51, 252
+  %w53 = mul i32 %w52, 253
+  %w54 = mul i32 %w53, 254
+  %w55 = mul i32 %w54, 255
+  %w56 = mul i32 %w55, 256
+  %w57 = mul i32 %w56, 257
+  %w58 = mul i32 %w57, 258
+  %w59 = mul i32 %w58, 259
+  %w60 = mul i32 %w59, 260
+  %w61 = mul i32 %w60, 261
+  %w62 = mul i32 %w61, 262
+  %w63 = mul i32 %w62, 263
+  %w64 = mul i32 %w63, 264
+  %w65 = mul i32 %w64, 265
+  %w66 = mul i32 %w65, 266
+  %w67 = mul i32 %w66, 267
+  %w68 = mul i32 %w67, 268
+  %w69 = mul i32 %w68, 269
+  %w70 = mul i32 %w69, 270
+  %w71 = mul i32 %w70, 271
+  %w72 = mul i32 %w71, 272
+  %w73 = mul i32 %w72, 273
+  %w74 = mul i32 %w73, 274
+  %w75 = mul i32 %w74, 275
+  %w76 = mul i32 %w75, 276
+  %w77 = mul i32 %w76, 277
+  %w78 = mul i32 %w77, 278
+  %w79 = mul i32 %w78, 279
+  %w80 = mul i32 %w79, 280
+  %w81 = mul i32 %w80, 281
+  %w82 = mul i32 %w81, 282
+  %w83 = mul i32 %w82, 283
+  %w84 = mul i32 %w83, 284
+  %w85 = mul i32 %w84, 285
+  %w86 = mul i32 %w85, 286
+  %w87 = mul i32 %w86, 287
+  %w88 = mul i32 %w87, 288
+  %w89 = mul i32 %w88, 289
+  %w90 = mul i32 %w89, 290
+  %w91 = mul i32 %w90, 291
+  %w92 = mul i32 %w91, 292
+  %w93 = mul i32 %w92, 293
+  %w94 = mul i32 %w93, 294
+  %w95 = mul i32 %w94, 295
+  %w96 = mul i32 %w95, 296
+  %w97 = mul i32 %w96, 297
+  %w98 = mul i32 %w97, 298
+  %w99 = mul i32 %w98, 299
+  %w100 = mul i32 %w99, 300
+  %w101 = mul i32 %w100, 301
+  %w102 = mul i32 %w101, 302
+  %w103 = mul i32 %w102, 303
+  %w104 = mul i32 %w103, 304
+  %w105 = mul i32 %w104, 305
+  %w106 = mul i32 %w105, 306
+  %w107 = mul i32 %w106, 307
+  %w108 = mul i32 %w107, 308
+  %w109 = mul i32 %w108, 309
+  %w110 = mul i32 %w109, 310
+  %w111 = mul i32 %w110, 311
+  %w112 = mul i32 %w111, 312
+  %w113 = mul i32 %w112, 313
+  %w114 = mul i32 %w113, 314
+  %w115 = mul i32 %w114, 315
+  %w116 = mul i32 %w115, 316
+  %w117 = mul i32 %w116, 317
+  %w118 = mul i32 %w117, 318
+  %w119 = mul i32 %w118, 319
+  %w120 = mul i32 %w119, 320
+  %w121 = mul i32 %w120, 321
+  %w122 = mul i32 %w121, 322
+  %w123 = mul i32 %w122, 323
+  %w124 = mul i32 %w123, 324
+  %w125 = mul i32 %w124, 325
+  %w126 = mul i32 %w125, 326
+  %w127 = mul i32 %w126, 327
+  %w128 = mul i32 %w127, 328
+  %w129 = mul i32 %w128, 329
+  %w130 = mul i32 %w129, 330
+  %w131 = mul i32 %w130, 331
+  %w132 = mul i32 %w131, 332
+  %w133 = mul i32 %w132, 333
+  %w134 = mul i32 %w133, 334
+  %w135 = mul i32 %w134, 335
+  %w136 = mul i32 %w135, 336
+  %w137 = mul i32 %w136, 337
+  %w138 = mul i32 %w137, 338
+  %w139 = mul i32 %w138, 339
+  %w140 = mul i32 %w139, 340
+  %w141 = mul i32 %w140, 341
+  %w142 = mul i32 %w141, 342
+  %w143 = mul i32 %w142, 343
+  %w144 = mul i32 %w143, 344
+  %w145 = mul i32 %w144, 345
+  %w146 = mul i32 %w145, 346
+  %w147 = mul i32 %w146, 347
+  %w148 = mul i32 %w147, 348
+  %w149 = mul i32 %w148, 349
+  %w150 = mul i32 %w149, 350
+  %w151 = mul i32 %w150, 351
+  %w152 = mul i32 %w151, 352
+  %w153 = mul i32 %w152, 353
+  %w154 = mul i32 %w153, 354
+  %w155 = mul i32 %w154, 355
+  %w156 = mul i32 %w155, 356
+  %w157 = mul i32 %w156, 357
+  %w158 = mul i32 %w157, 358
+  %w159 = mul i32 %w158, 359
+  ret i32 %w159
 }
 define internal i32 @midsize(i32 %a) {
 entry:
@@ -178,7 +338,19 @@ entry:
   %t47 = add i32 %t46, 48
   %t48 = add i32 %t47, 49
   %t49 = add i32 %t48, 50
-  ret i32 %t49
+  %more0 = add i32 %t49, 100
+  %more1 = add i32 %more0, 101
+  %more2 = add i32 %more1, 102
+  %more3 = add i32 %more2, 103
+  %more4 = add i32 %more3, 104
+  %more5 = add i32 %more4, 105
+  %more6 = add i32 %more5, 106
+  %more7 = add i32 %more6, 107
+  %more8 = add i32 %more7, 108
+  %more9 = add i32 %more8, 109
+  %more10 = add i32 %more9, 110
+  %more11 = add i32 %more10, 111
+  ret i32 %more11
 }
 
 define internal i32 @in_loop(i32 %n) {
@@ -197,4 +369,16 @@ body:
   br label %head
 done:
   ret i32 %sum
+}
+
+; Outside any loop the same callee stays a call.
+define external i32 @elsewhere(i32 %n) {
+entry:
+  %c0 = call i32 (i32) @midsize(i32 %n)
+  %c1 = call i32 (i32) @midsize(i32 %c0)
+  %c2 = call i32 (i32) @midsize(i32 %c1)
+  %c3 = call i32 (i32) @midsize(i32 %c2)
+  %c4 = call i32 (i32) @midsize(i32 %c3)
+  %c5 = call i32 (i32) @midsize(i32 %c4)
+  ret i32 %c5
 }

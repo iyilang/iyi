@@ -178,12 +178,26 @@ entry:
   %t47 = add i32 %t46, 48
   %t48 = add i32 %t47, 49
   %t49 = add i32 %t48, 50
-  ret i32 %t49
+  %t50 = add i32 %t49, 51
+  %t51 = add i32 %t50, 52
+  %t52 = add i32 %t51, 53
+  %t53 = add i32 %t52, 54
+  %t54 = add i32 %t53, 55
+  %t55 = add i32 %t54, 56
+  %t56 = add i32 %t55, 57
+  %t57 = add i32 %t56, 58
+  %t58 = add i32 %t57, 59
+  %t59 = add i32 %t58, 60
+  ret i32 %t59
 }
 
 define internal i32 @straight_line(i32 %n) {
 entry:
   %v = call i32 (i32) @midsize(i32 %n)
   %w = call i32 (i32) @midsize(i32 %v)
-  ret i32 %w
+  %c3 = call i32 (i32) @midsize(i32 %w)
+  %c4 = call i32 (i32) @midsize(i32 %c3)
+  %c5 = call i32 (i32) @midsize(i32 %c4)
+  %c6 = call i32 (i32) @midsize(i32 %c5)
+  ret i32 %c6
 }

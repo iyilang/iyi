@@ -14,12 +14,6 @@ entry:
   ret i32 %v
 }
 
-define internal i32 @flagged_add() {
-entry:
-  %v = add nsw i32 1, 2
-  ret i32 %v
-}
-
 define internal i128 @wide_add() {
 entry:
   %v = add i128 1, 2

@@ -5,8 +5,8 @@ module compiler/native/jump_table
 # branch (isel.iyi, lower_jump_table), the encoder emits the address and the indexed load, and the driver writes
 # the entries.
 #
-# The form. A switch takes a table when it has at least four cases and at least 40 percent of the values from its
-# lowest case to its highest are cases: 5 * cases >= 2 * span. Every other switch keeps the compare chain. A case
+# The form. A switch takes a table when it has at least four cases and at least 10 percent of the values from its
+# lowest case to its highest are cases: 10 * cases >= span. Every other switch keeps the compare chain. A case
 # beyond ±2^40 keeps the chain, so the range arithmetic stays in 64 bits. A duplicated case counts twice towards the
 # density; the first occurrence fills its entry, as the chain's first match does.
 #
@@ -58,7 +58,7 @@ pub def switch_table_plan(cases : Array(Int64)) : SwitchTable?
   end
   return nil if lo < -1099511627776_i64 || hi > 1099511627776_i64
   span = hi - lo + 1_i64
-  return nil if 5_i64 * n < 2_i64 * span
+  return nil if 10_i64 * n < span
   SwitchTable.new(lo, span)
 end
 

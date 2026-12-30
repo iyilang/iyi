@@ -123,14 +123,14 @@ pub def gep_delta(layout : DataLayout, gep : Inst) : Int64?
     return nil if index.nil?
     n = index.as(Int64)
     if k == 1
-      delta = delta + n * layout.alloc_size(current)
+      delta = delta &+ n &* layout.alloc_size(current)
     elsif current.struct?
       fields = current.struct_element_types
       return nil if n < 0_i64 || n >= fields.size.to_i64
-      delta = delta + layout.offset_of(current, n.to_i32)
+      delta = delta &+ layout.offset_of(current, n.to_i32)
       current = fields[n.to_i32]
     elsif current.array?
-      delta = delta + n * layout.alloc_size(current.element_type)
+      delta = delta &+ n &* layout.alloc_size(current.element_type)
       current = current.element_type
     else
       return nil
@@ -229,7 +229,7 @@ def split_pointer(layout : DataLayout, value : Value) : CseAddress
         if delta.nil?
           exact = false
         else
-          offset = offset + delta.as(Int64)
+          offset = offset &+ delta.as(Int64)
         end
         current = inst.args[0]
         moving = true
@@ -374,6 +374,14 @@ class FlagFlow
       end
     end
   end
+end
+
+# Whether the function makes another address of the flag's own.
+pub def flag_derived?(fn : Function) : Bool
+  flow = FlagFlow.new(fn, FlagRoots.new, nil)
+  work = [] of Inst
+  flow.seed(work)
+  !work.empty?
 end
 
 # The marking-root rule reads a load as the flag only when its pointer derives from a root in the same function. That
@@ -893,7 +901,7 @@ class Cse
     result = below.as(CseAddress)
     k = nodes.size - 1
     while k >= 0
-      result = CseAddress.new(result.base, result.offset + deltas[k], result.exact && exacts[k])
+      result = CseAddress.new(result.base, result.offset &+ deltas[k], result.exact && exacts[k])
       @addresses[nodes[k]] = result
       k = k - 1
     end
@@ -974,8 +982,8 @@ class Cse
         return false unless window_ok?(inst, target.base)
         address = address_of(inst.args[1])
         if address.exact && address.base == target.base && plain_scalar?(inst.args[0].type)
-          first = address.offset - target.offset
-          last = first + @mod.layout.store_size(inst.args[0].type)
+          first = address.offset &- target.offset
+          last = first &+ @mod.layout.store_size(inst.args[0].type)
           first = 0_i64 if first < 0_i64
           last = length if last > length
           position = first

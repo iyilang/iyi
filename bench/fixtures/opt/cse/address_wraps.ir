@@ -1,0 +1,32 @@
+; iyi-ir 1
+source_filename = "address_wraps"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+
+; Two steps whose sum goes round: a check ahead may keep them from ever being taken.
+define external i64 @chain(ptr %a) {
+entry:
+  %p = getelementptr inbounds i64, ptr %a, i64 1152921504606846975
+  %q = getelementptr inbounds i64, ptr %p, i64 1152921504606846975
+  intrinsic llvm.memset.p0.i64(ptr %a, i8 0, i64 8, i1 false)
+  store i64 5, ptr %q, align 8
+  store i64 7, ptr %a, align 8
+  %l = load i64, ptr %a, align 8
+  %m = load i64, ptr %q, align 8
+  %r = add i64 %l, %m
+  ret i64 %r
+}
+define external i64 @slot(i1 %c) {
+entry:
+  %s = alloca { i64, i64 }, align 8
+  %f = getelementptr inbounds { i64, i64 }, ptr %s, i32 0, i32 1
+  store i64 7, ptr %f, align 8
+  %q = getelementptr inbounds i64, ptr %f, i64 1152921504606846975
+  br i1 %c, label %a, label %b
+a:
+  store i64 5, ptr %q, align 8
+  br label %b
+b:
+  %m = load i64, ptr %f, align 8
+  ret i64 %m
+}

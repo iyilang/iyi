@@ -186,7 +186,7 @@ pub class ModuleCollector
   # A module lists its includers in the order of their `include`s, and a reader's are in the order of its declarations: a
   # type's block behind those of the types nested in it. Refused where the file asks for the list and the two differ.
   private def check_includer_order(unit : ModuleType, types : Array(TypeDecl)) : Nil
-    return unless Lexer.mentions_word?(File.read(@file), "includers")
+    return unless asks_listing?("includers")
     places = {} of String => Int32
     note_closes(types, "", places)
     pending = [unit] of ModuleType
@@ -215,10 +215,16 @@ pub class ModuleCollector
     end
   end
 
+  # Whether the file's code asks a type for *name*, which only macro code can: a comment that has the word asks nothing.
+  private def asks_listing?(name : String) : Bool
+    asked = ".#{name}"
+    File.read(@file).lines.any? { |line| line.includes?(asked) && !line.strip.starts_with?("#") && Lexer.mentions_word?(line, name) }
+  end
+
   # A type lists its constants and its types as written, and a reader's constants stand behind its types, for they travel in
   # the initialiser. Refused where the file asks for the list and a constant is written before a type.
   private def check_constant_order(unit : ModuleType) : Nil
-    return unless Lexer.mentions_word?(File.read(@file), "constants")
+    return unless asks_listing?("constants")
     pending = [unit] of ModuleType
     until pending.empty?
       type = pending.pop

@@ -31,6 +31,14 @@ end
 module Listed
 end
 
+# A constant before a type, and nothing here asks for the list of constants: the word in a comment asks nothing.
+module Sized
+  FIRST = 1
+
+  class Held
+  end
+end
+
 pub class Both
   extend Named
   include Second

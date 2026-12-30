@@ -1,0 +1,47 @@
+module main
+
+import box
+import a/b
+import a/b/c
+import y
+import gen
+
+def told(x) : String
+  "root told"
+end
+
+def mixed(x) : String
+  "root mixed"
+end
+
+def beside(x) : String
+  "root beside"
+end
+
+def inside(x) : String
+  "root inside"
+end
+
+def lit(x) : String
+  "root lit"
+end
+
+def shared(x) : String
+  "root shared"
+end
+
+def inner(x) : String
+  "root inner"
+end
+
+puts Box::Each(Int32 | String).new.of(1)
+[1, "s"].each { |v| puts Box::K.new.run(v) }
+puts Box::K.new.own
+puts A::B::C.go
+puts Box::K.new.imported
+puts Box::K.new.cast
+puts Gen::Held(Int32).new.of
+puts Gen::Held(Int32).bare
+puts Gen::Held.bare
+puts Gen::Sub.new.of
+puts Gen::Uses.new.mixed_in

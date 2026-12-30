@@ -22,6 +22,14 @@ Crystal, which 0.22.0 was and this release no longer has.
   longer cast for a def only the module around the call has: 0.22.0 refuses
   both, and both built. A file's `private def` comes before the def of a module
   the program extends, which ran in its place.
+- **A module around a call has it only with defs of its own.** A module that
+  `extend`s another was asked for its own defs alone, so `def h(x : Int32)` of
+  the module ran for a union's `Int32` where the extended module takes the call
+  first and 0.22.0 goes on to the next scope, without a word; a `def self.` of
+  the module or of an imported one, and a def of an included module taking the
+  rest of a union, leave the call to the next scope too. And code typed on a
+  generic instance asks no `import` written in the generic type's body, which
+  it asked, running the imported def where 0.22.0 runs the program's.
 - **A type or a constant a module around the file imports is that one.** A
   module `outer/child` naming `NAME`, which `outer` imports, took the root
   module's or the program's `NAME`, without a word; 0.22.0 takes the import. A

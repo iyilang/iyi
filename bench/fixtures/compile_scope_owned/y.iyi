@@ -1,0 +1,29 @@
+module y
+
+pub def shared(x : Int32) : String
+  "y shared"
+end
+
+pub def wide(x : Int64) : String
+  "y wide"
+end
+
+pub def body(x : Int32) : String
+  "y body"
+end
+
+module Ext
+  def shared(x : Int32) : String
+    "ext shared"
+  end
+end
+
+extend Ext
+
+module Inc
+  def wide(x : Int32) : String
+    "inc wide"
+  end
+end
+
+include Inc

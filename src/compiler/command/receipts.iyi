@@ -123,16 +123,26 @@ pub class TestReceipts
     nil
   end
 
-  # Forgets the pass: the test did not pass this time. A cache that cannot be written keeps its receipt, and nothing
-  # reads it: a plain run keeps none there, and `--cached` refuses it.
+  # Forgets the pass: the test did not pass this time.
   def drop(file : String) : Nil
-    path = path_of(file)
+    TestReceipts.forget(@root, file)
+  end
+
+  # `drop` for a run that keeps no receipts, which has no use for what a receipt is held against: taking that reads the
+  # compiler, where it carries no build ID, and a failed test's report would wait on it. A cache that cannot be written
+  # keeps its receipt, and nothing reads it: a plain run keeps none there, and `--cached` refuses it.
+  def self.forget(root : String, file : String) : Nil
+    path = TestReceipts.path_in(root, file)
     File.delete?(path) if File.exists?(path)
     nil
   end
 
+  def self.path_in(root : String, file : String) : String
+    File.join(root, "test-receipts", SHA256.hexdigest(File.expand_path(file)))
+  end
+
   private def path_of(file : String) : String
-    File.join(@root, "test-receipts", SHA256.hexdigest(File.expand_path(file)))
+    TestReceipts.path_in(@root, file)
   end
 
   # The stamp of one line's path now, "" when none can be made: no receipt holds that.

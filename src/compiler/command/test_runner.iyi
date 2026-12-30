@@ -235,7 +235,7 @@ pub class TestRunner
       verdict = run_one(executable, file, nil)
       if verdict.is_a?(TestVerdict) && verdict.status != "pass"
         root = macro_cache_root
-        TestReceipts.new(root, @options.timeout).drop(file) if root
+        TestReceipts.forget(root, file) if root
       end
       return verdict
     end

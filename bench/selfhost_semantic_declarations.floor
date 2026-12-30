@@ -80,7 +80,7 @@ src/compiler/command/json_report.iyi 8
 src/compiler/command/mcp.iyi 20
 src/compiler/command/mod_commands.iyi 40
 src/compiler/command/path_filter.iyi 15
-src/compiler/command/receipts.iyi 31
+src/compiler/command/receipts.iyi 33
 src/compiler/command/release.iyi 24
 src/compiler/command/removed.iyi 11
 src/compiler/command/sandbox.iyi 7

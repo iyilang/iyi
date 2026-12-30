@@ -1591,7 +1591,7 @@ else
   status=1
 fi
 prove_mutation "a unit's exports are its types that are not private" "$REPO/src/compiler/semantic/top_level.iyi" \
-  '    return unit.exported_names.includes?(name) if unit.iyi_unit' '    return !found.private? if unit.iyi_unit' -- \
+  '    return exported_name?(unit, name) if unit.iyi_unit' '    return !found.private? if unit.iyi_unit' -- \
   builds_mutation_check pipeline_import_reopened_pub "does not export \`Shown\`, \`Mode\`" || status=1
 prove_mutation "a \`pub\` reopening makes a private type public again" "$REPO/src/compiler/semantic/top_level.iyi" \
   '    if (vis = node.visibility) && !type.private?' '    if vis = node.visibility' -- \
@@ -3101,8 +3101,8 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     status=1
   fi
   prove_mutation "a pub annotation is not exported" "$REPO/src/compiler/semantic/top_level.iyi" \
-    $'        kind.visibility = vis\n      end\n      record_export(scope, name, node.visibility)' \
-    $'        kind.visibility = vis\n      end' -- \
+    $'    record_export(scope, name, node.visibility)\n    if found = existing' \
+    '    if found = existing' -- \
     closure_run_refusal_check pipeline_macro_annotation_pub || status=1
 else
   host_limited "selfhost_pipeline: pipeline_macro_annotation_pub's run check needs a host that runs the programs it builds"
@@ -4296,6 +4296,10 @@ prove_mutation "a union holding a union's metaclass takes it member by member" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    return nil if TypeQueries.virtualizing_metaclass?(type) && names_metaclass?(type, restriction) && !restriction.is_a?(UnionType)' '    nil' -- \
   refuses_with_mutation_check pipeline_union_metaclass_virtual_union_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
+prove_mutation "a union holding a metaclass hosted holds as virtual is taken by itself" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '      return arg if arg == allowed && !TypeQueries.virtualizing_any?(arg)' '      return arg if arg == allowed' -- \
+  refuses_with_mutation_check pipeline_union_metaclass_virtual_union_broken "expected argument #2 to 'Pointer((Foo | Nil).class | Int32)#[]='" || status=1
 prove_mutation "a generic instance's metaclass is restricted to itself though hosted holds it virtual" \
   "$REPO/src/compiler/types/restrictions.iyi" \
   '    if type.is_a?(GenericClassInstanceMetaclassType) && TypeQueries.virtualizing_metaclass?(type)' '    if false' -- \
@@ -4929,16 +4933,16 @@ prove_mutation "a private path in a restricted splat's element restriction passe
   '            return MatchAttempt.failed(allowed_found.error.to_s)' -- \
   refuses_with_mutation_check pipeline_private_splat_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic restriction's arguments are evaluated only for an instance of it, not for its subclass" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '    CallMatch.generic_candidates(parent, base, seen, found)' '    nil' -- \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    ArgRestriction.generic_candidates(parent, base, seen, found)' '    nil' -- \
   refuses_with_mutation_check pipeline_private_generic_parent_refused "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic restriction's later private argument is evaluated after an earlier written argument mismatches" \
   "$REPO/src/compiler/semantic/match.iyi" \
   '    return ts.restrict(instance_type, resolved).nil? ? 0 : 1' '    1' -- \
   builds_mutation_check pipeline_private_generic_prefix_mismatch "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a generic instance reached through a plain module is restricted against" \
-  "$REPO/src/compiler/semantic/match.iyi" \
-  '      next if parent.is_a?(NonGenericModuleType)' '      nil' -- \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  $'      next if parent.is_a?(NonGenericModuleType)\n      ArgRestriction' $'      nil\n      ArgRestriction' -- \
   builds_mutation_check pipeline_private_generic_nongeneric_module "$PRIVATE_RESTRICTION_REFUSAL" || status=1
 prove_mutation "a defaulted parameter's restriction is not evaluated" \
   "$REPO/src/compiler/semantic/match.iyi" \
@@ -6819,7 +6823,7 @@ if [ "$decl_baseline" -eq 1 ]; then
   # A call's instance matches an alias of the same generic's instance when each type argument restricts to itself
   # (GenericInstanceType#restrict(GenericInstanceType)): a Box(Bar) takes `alias BU = Box(Foo | Bar)`.
   prove_mutation "an instance named through an alias matches only itself" "$REPO/src/compiler/semantic/restrictions.iyi" \
-    $'    ArgRestriction.restrict_instance(ts, arg, allowed)\n  end' \
+    $'    ArgRestriction.restrict_instance(ts, arg, allowed) || (ArgRestriction.stands_under?(arg, allowed, 0) ? arg : nil)\n  end' \
     $'    nil\n  end' \
     -- decl_mutation lower_alias_resolved_calls 42 || status=1
 elif [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
@@ -7851,6 +7855,10 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
   # `when GB`'s subject, read by `it`, is a temporary typed GB: laid out as an i1 it is no pointer.
   prove_mutation "a generic class with implementors is laid out as an i1" "$REPO/src/compiler/lower/typer.iyi" \
     '      return llvm_type(including, wants_size) unless including.object_id == type.object_id' '      nil' \
+    -- prelude_mutation pipeline_generic_narrow || status=1
+  # `.class` is the one call asked of the unbound instance GB(T): left out with the rest, its metaclass is not numbered.
+  prove_mutation "an unbound instance is not asked its class" "$REPO/src/compiler/semantic/main_visitor.iyi" \
+    'next if node.name != "class" && ' 'next if ' \
     -- prelude_mutation pipeline_generic_narrow || status=1
   # GB's metaclass and its unbound instance GB(T)'s both print `GB(T).class`: numbered as one, Class's id is one less.
   prove_mutation "a generic class's metaclass is numbered under its instance's name" "$REPO/src/compiler/lower/type_id.iyi" \
@@ -10142,12 +10150,12 @@ if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
     fi
   done
   prove_mutation "a file's imports are looked up before the namespaces around the code, for a body" "$REPO/src/compiler/semantic/top_level.iyi" \
-    '      if found.nil? && hosts && imports_open' \
-    '      if found.nil? && imports_open' -- \
+    $'      if found.nil? && hosts\n' \
+    $'      if found.nil?\n' -- \
     closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "a file's imports are looked up before the namespaces around the code, for a type restriction" "$REPO/src/compiler/types/lookup.iyi" \
-    '      elsif hosts && imports_open' \
-    '      elsif imports_open' -- \
+    $'      elsif hosts\n' \
+    $'      elsif true\n' -- \
     closure_run_refusal_check pipeline_lookup_imports || status=1
   prove_mutation "a unit module does not keep the imports of its file" "$REPO/src/compiler/semantic/top_level.iyi" \
     '      hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit' \
@@ -10334,6 +10342,43 @@ prove_mutation "the names a file imports are searched" "$REPO/src/compiler/seman
 prove_mutation "the refusal names the file that declares the type" "$REPO/src/compiler/semantic/top_level.iyi" \
   '}`)" unless first.macro_expansion' '}`)" unless true' -- \
   reopen_text_check pipeline_reopen_nested_std_broken "$reopen_text_nested" || status=1
+
+# pipeline_unit_nest: a unit's path whose segment is also a type it imports. A header is looked up from the program, which
+# reads the imports of the files with no `module` header alone: `module a/b` importing an `A` is the root `A::B` (the port
+# declared it inside the imported `B::C::A`, and `A::B.go(1)` answered the wrong one). A later segment is read through
+# the unit before it: `module inner/m/n` under an `inner` that imports `M` is inside that `M`. And a def of `Regex::X`, in
+# a file importing `std/regex`'s `Regex`, is typed by its unit's name read from the program. Each mutation puts one back.
+mkdir -p "$WORK/pipeline_unit_nest"
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_unit_nest/main; then
+    echo "  pipeline_unit_nest/main runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_unit_nest/main.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_unit_nest/main does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a unit header is looked up with its file's imports" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @reopen_imports = headerless_imports if base.is_a?(SemanticProgram)' \
+    '    @reopen_imports = headerless_imports if prefix.global' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+  prove_mutation "a unit header's namespace is found among its file's imports" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        @program.reopen_imports = base_type.is_a?(SemanticProgram) ? @program.headerless_imports : nil' \
+    '        @program.reopen_imports = prefix.global ? @program.headerless_imports : nil' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+  prove_mutation "a later segment is not read through the unit before it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if found = body_imported_type?(scope, name) || unit_imported_type?(scope, name)' \
+    '    if found = body_imported_type?(scope, name)' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+  prove_mutation "a unit's def is typed by its name read from the def's file" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+    '        receiver_node = Path.new(owner.to_s.split("::"), true)' \
+    '        receiver_node = Path.new(owner.to_s.split("::"))' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+  prove_mutation "a unit's class def is typed by its name read from the def's file" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+    '        receiver_node = Path.new(scope.to_s.split("::"), true)' \
+    '        receiver_node = Path.new(scope.to_s.split("::"))' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+else
+  host_limited "selfhost_pipeline: the run check of pipeline_unit_nest needs a host that runs the programs it builds"
+fi
 
 echo "== 4p. A call's argument unions are covered by a search over sets of arms, and copies are merged by what names them"
 # pipeline_cover_union_args: calls whose arguments are unions, in two and three positions, over a restricted and an

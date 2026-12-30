@@ -46,17 +46,20 @@ pub class Declarations
       line("")
       exports.class_vars.each { |class_var| add_class_var(class_var, "", "") }
     end
-    exports.functions.each { |signature| add_function(signature, true) }
-    exports.carried_functions.each { |signature| add_function(signature, false) }
-    types = IyiMod.inheritance_order(exports.types)
-    # A build's declarations carry every annotation written, and one stands only behind its annotation type.
-    types = types.select { |declaration| declaration.kind == "annotation" } + types.reject { |declaration| declaration.kind == "annotation" } if @whole
-    types.each { |declaration| add_type(declaration, "", declaration.name) }
+    types = declared_order(exports.types, "")
+    # A build's annotation types stand before whatever wears one, a function of the module's too.
+    worn = @whole ? types.count { |declaration| declaration.kind == "annotation" } : 0
+    types.first(worn).each { |declaration| add_type(declaration, "", declaration.name) }
+    add_functions
+    types.each_with_index { |declaration, index| add_type(declaration, "", declaration.name) if index >= worn }
     if @whole
-      # The hooks of what the module takes in run again here. Its class methods stand before them, for a def made again keeps its
-      # place among the overloads, and behind them, for the last one written is the one there is.
+      # The hooks of what the module takes in run again here. Its functions and class methods stand before them, for a def
+      # made again keeps its place among the overloads, and behind them, for the last one written is the one there is.
       add_class_functions
-      add_class_functions if add_taken_modules
+      if add_taken_modules
+        add_functions
+        add_class_functions
+      end
     end
     artifact.reopened.each { |declaration| note_enum(declaration, declaration.name) }
     # After the types: an impl needs its target declared.
@@ -99,6 +102,11 @@ pub class Declarations
 
   private def add_doc(doc : String, indent : String) : Nil
     doc.each_line { |text| line("#{indent}# #{text}") } unless doc.empty?
+  end
+
+  private def add_functions : Nil
+    @artifact.exports.functions.each { |signature| add_function(signature, true) }
+    @artifact.exports.carried_functions.each { |signature| add_function(signature, false) }
   end
 
   private def add_function(signature : Signature, exported : Bool) : Nil
@@ -184,6 +192,11 @@ pub class Declarations
     end
   end
 
+  # The order the types of one body are declared in, *prefix* being that body's path.
+  private def declared_order(types : Array(TypeDecl), prefix : String) : Array(TypeDecl)
+    @whole ? IyiMod.declared_order(types, @artifact.held_claims, prefix) : IyiMod.inheritance_order(types)
+  end
+
   # *path* is its type's, as add_type names it.
   private def add_class_var(class_var : ClassVarDecl, indent : String, path : String) : Nil
     if @whole && (claim = @artifact.held_claims[IyiMod.claim_key(path, class_var.name)]?)
@@ -219,9 +232,12 @@ pub class Declarations
       declaration.class_vars.each { |class_var| add_class_var(class_var, inner, path) }
     end
     declaration.members.each { |member| line("#{inner}#{member[0]} = #{member[1]}") }
-    IyiMod.inheritance_order(declaration.types).each { |nested| add_type(nested, inner, "#{path}::#{nested.name}", declaration.kind == "lib") }
+    declared_order(declaration.types, "#{path}::").each { |nested| add_type(nested, inner, "#{path}::#{nested.name}", declaration.kind == "lib") }
     # They are held the last one first, and a def is looked for in the last one written first.
     declaration.includes.reverse_each { |name| line("#{inner}include #{name}") }
+    if @whole && (extended = @artifact.held_claims[IyiMod.claim_key(path, IyiMod::EXTENDED)]?)
+      extended.split("\n").reverse_each { |name| line("#{inner}extend #{name}") }
+    end
     declaration.funs.each { |source| line("#{inner}#{source}") }
     ordinals = IyiMod.mono_body_ordinals(declaration.methods)
     declaration.methods.each_with_index { |signature, index| add_def(signature, IyiMod.mono_body_key(path, signature, ordinals[index]), false, inner) }

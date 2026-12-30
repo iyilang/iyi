@@ -343,6 +343,8 @@ fixture_check sroa punned_keep keep
 for name in fold_int fold_icmp_signed fold_icmp_range identities trivial_phi condbr_const overflow_flag_unused fold_double power_of_two switch_const expect_const fold_cast fold_divrem fold_double_ops trivial_self_phi constant_global fold_icmp_range_open number_first; do fixture_check simplify "$name" changed; done
 # The NaN of 0.0 / 0.0 is one constant whatever machine compiles, and a NaN that was there keeps its bits.
 fixture_check simplify fold_nan changed
+# A single's folds too, and a constant made a float of another width or of a whole number: each is the constant hosted folds.
+fixture_check simplify fold_nan_single changed
 fixture_check simplify review_fold_unsigned_equal changed
 fixture_check simplify review_fold_xor_overlap changed
 # An overflow intrinsic of two constants is its result and its flag, at every width and for both signs; one with a
@@ -369,7 +371,7 @@ fixture_check simplify remainder_zero changed
 fixture_check simplify remainder_zero_keep keep
 fixture_check simplify gep_zero changed
 fixture_check simplify gep_nonzero_keep keep
-for name in float32_keep div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep; do fixture_check simplify "$name" keep; done
+for name in div_by_zero_keep fold_safety_keep ptrtoint_mul_keep constant_global_keep; do fixture_check simplify "$name" keep; done
 # Memory filled by a pointer that moves on, as the allocator clears it, is filled 32 bytes a turn first.
 fixture_check idiom fill_moving changed
 fixture_check idiom fill_moving_keep keep
@@ -2022,10 +2024,20 @@ prove_mutation 'DM1: a mask that clears a bit the truncation keeps is dropped' s
   -- mutation_check DM1 simplify drop_mask_keep || fail 'DM1 was not caught'
 mutation_result DM1
 prove_mutation 'FN1: a NaN a fold makes has its sign set, as x86-64 makes it' src/compiler/ir/opt/fold.iyi \
-  '9221120237041090560_i64, nil, [] of Block, [] of Int64) # fold-nan' \
-  '-2251799813685248_i64, nil, [] of Block, [] of Int64) # fold-nan' \
+  '9221120237041090560_i64 : 2143289344_i64' \
+  '-2251799813685248_i64 : 2143289344_i64' \
   -- mutation_check FN1 simplify fold_nan || fail 'FN1 was not caught'
 mutation_result FN1
+prove_mutation 'NS1: a NaN a single fold makes has its sign set' src/compiler/ir/opt/fold.iyi \
+  '2143289344_i64' \
+  '4290772992_i64' \
+  -- mutation_check NS1 simplify fold_nan_single || fail 'NS1 was not caught'
+mutation_result NS1
+prove_mutation 'NS2: a whole number made a single goes through a double' src/compiler/ir/opt/fold.iyi \
+  'signed.to_f32.to_f64 : signed.to_f64 # sitofp-once' \
+  'signed.to_f64 : signed.to_f64 # sitofp-once' \
+  -- mutation_check NS2 simplify fold_nan_single || fail 'NS2 was not caught'
+mutation_result NS2
 prove_mutation 'FO2: an unsigned add of zero carries' src/compiler/ir/opt/fold.iyi \
   '      return {value, uv < ua}' \
   '      return {value, uv <= ua}' \

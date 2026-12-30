@@ -7,6 +7,7 @@
 #    bench/fixtures/error_text, plainly and with --error-trace: the whole text (the frames shown, each place and its
 #    line, the caret under it, the sentence, its hints and what follows) is equal, and both refuse. The programs named
 #    accept_* are ones a rule must not catch: both compilers build them.
+#    Where hosted's text sends the reader to what 0.23.0 removed, it is read as the port words it (bench/lib/selfhost_gone.py).
 #    TRACE_OPEN names the programs whose --error-trace the port does not tell as hosted yet: they lack the frames of a
 #    `getter` with a missing type or have one more, of the call whose block parameter names a private type or whose block
 #    assigns a value of the wrong type (private_block_output, ivar_loop_mismatch), the calls around a cast that is judged
@@ -134,6 +135,7 @@ told_only() {
 
 echo "== 1. The port tells every program of bench/fixtures/error_text as hosted does"
 texts "$WORK/hosted" "$IYI" build --no-codegen --no-color FILE || exit 1
+"$PY" "$REPO_NATIVE/bench/lib/selfhost_gone.py" "$WORK_NATIVE"/hosted/* || exit 1
 asked=0
 for text in "$WORK"/hosted/*.plain; do
   program="$(basename "$text" .plain)"
@@ -191,6 +193,18 @@ fi
 
 echo
 echo "== 2. A rule or a text taken out of the port is caught"
+prove_mutation "a method the prelude does not have sends the reader to a switch that is gone" "$SEMANTIC/error_report.iyi" \
+  '`iyi doc #{bare_name(owner)}` lists what it has."' \
+  '`iyi doc #{bare_name(owner)}` lists what it has; `iyi build --crystal` takes it."' \
+  -- told_only gone_prelude nil_new || status=1
+prove_mutation "a require of a module of the standard library offers a switch that is gone" "$SEMANTIC/top_level.iyi" \
+  'reached with `import std/#{name}` (SPEC.md R-1)")' \
+  'reached with `import std/#{name}` (SPEC.md R-1). `--crystal` takes it")' \
+  -- told_only gone_std require_std || status=1
+prove_mutation "a require of a library offers a README section that is not there" "$SEMANTIC/top_level.iyi" \
+  'The standard library has no module of that name: `iyi guide std` lists what it and the prelude have' \
+  'README.md says what is in the prelude' \
+  -- told_only gone_library require_library || status=1
 prove_mutation "a block of a constant answers another type and nobody asks" "$SEMANTIC/main_visitor.iyi" \
   '    note_output(blk, block_type)' \
   '    nil' \

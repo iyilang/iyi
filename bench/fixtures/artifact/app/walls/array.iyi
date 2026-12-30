@@ -1,0 +1,5 @@
+module app/walls/array
+
+pub def self.who : String
+  "the unit's"
+end

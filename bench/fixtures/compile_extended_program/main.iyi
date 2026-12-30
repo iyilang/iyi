@@ -12,9 +12,18 @@ module Greeting
   def rest : String
     " rest"
   end
+
+  def shout : String
+    "shout of the module"
+  end
 end
 
 extend Greeting
+
+# The file's private def comes before the one of the module the program extends.
+private def shout : String
+  "shout of the file"
+end
 
 def called : String
   work = -> { greet("def") }
@@ -33,9 +42,11 @@ class Speaker
 
   def say : Nil
     here = -> { greet("method") }
-    puts @@shared.call, @own.call, here.call
+    puts @@shared.call, @own.call, here.call, shout
   end
 end
+
+puts shout
 
 count = 3
 counted = -> { count += 1; greet(count) }

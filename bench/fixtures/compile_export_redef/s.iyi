@@ -1,0 +1,9 @@
+module s
+
+pub macro mac(x)
+  "first"
+end
+
+macro mac(x)
+  "second"
+end

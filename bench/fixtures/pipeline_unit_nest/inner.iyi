@@ -1,0 +1,8 @@
+# What this unit imports answers a later segment of a path under it: `inner/m/n` is declared inside `B::D::M`.
+module inner
+
+import b/d::*
+
+pub def here : String
+  "inner"
+end

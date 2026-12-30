@@ -40,7 +40,10 @@ repaired (see Fixed).
   `--crystal`; `iyi bind`, `iyi migrate`, `iyi daemon`; `--emit llvm-ir`,
   `llvm-bc` and `asm`; `-Dgc_boehm`, `-Dgc_none`, `-Dheap_partitions`;
   `--mcmodel`; the targets x86-64 macOS, Windows with GNU's tools
-  and Android. 0.22.0 has them all and installs beside this release.
+  and Android. 0.22.0 has them all and installs beside this release. No error
+  sends a reader to any of them: a method the prelude does not have, a
+  `require` and a `--prelude` that is not there are answered with what this
+  compiler has.
 - **An integer operation refuses a right side that does not fit the left's
   type** (#320, reported by @Lillevang): `Int32 * Int64`, and `|`, `&`, `^` or
   `&+` between a signed and an unsigned number. `Int64 + Int32` and
@@ -98,6 +101,20 @@ repaired (see Fixed).
   artifact** (`--use-iyimod`). The build numbered the literal's temporaries with
   the name the `defer`'s flag carried in the artifact, and refused the program
   ("variable '__temp_6' is captured").
+- **A module built from its artifact reads its names as from source.** A
+  generic, untyped or block method in it read a constant or a type of a module
+  its file does not import (a module's private `LIM` in place of the
+  program's), and a def a macro hook of a module taken in makes was there in
+  place of one written after it. Neither said a word.
+- A NaN's bits are 0.22.0's where the compiler folds: `0.0_f32 / 0.0_f32`
+  and a constant converted between `Float32`, `Float64` and the integers give
+  the same NaN as with a `Float64`. `Math.copysign` of such a NaN answered
+  the negative.
+- **A module whose path shares a name with a type it imports is the module its
+  path says.** With `import b/c::*` in `a/b.iyi` and a `pub struct A` in `b/c`,
+  0.23.0-rc1 declared `a/b` inside that struct: `A::B.go(1)` answered from the
+  wrong place, or the import of `a/b` was refused. 0.22.0 did not have this.
+
 - **An atomic operation no longer hangs a `--release` build on Apple silicon.**
   0.23.0-rc1 could keep a value in memory in the middle of an atomic's retry
   loop, when a function had many values alive, and the loop then never ended.
@@ -124,8 +141,36 @@ repaired (see Fixed).
   as.** With `Q < P`, `def f(x : H(P))` takes an `H(Q)`. It was passed over
   without a word, for `def f(x : A)`, when the argument was held as a base class,
   a module or a trait. 0.22.0 takes it.
-  A union with such a member, `def f(x : B | H(Value))`, took every subclass of
-  the class `B` and `H` come from.
+- **A union restriction takes what its alternatives name, and no more.** Beside
+  an alternative that names what no value holds (`H(Value)`, `H(Int)`,
+  `{Int, String}`), `def f(x : B | H(Value))` took every class under the one `B`
+  and `H` come from, and a nested union (`B | H(Value)?`, `(B | _)?`), a
+  metaclass (`H(Int).class`), `Union(B, H(Int))` or a module written by an alias
+  took nothing, so another `f` ran without a word. Two defs that write an alias
+  of such a union are placed as in 0.22.0.
+- **A restriction by an alias of a union takes what 0.22.0 takes.** With
+  `alias X = M | C | Nil` a value held as the class above took `def f(x : X)` for
+  some subclasses and not for others; `alias X = C.class | Nil` took class
+  objects 0.22.0 does not give it, and `alias X = H(Value)?` passed over an
+  `H(Char)` held in a union. Each ran another `f` without a word. So did an
+  arrow (`X -> Nil`) written with such an alias.
+- **What a generic class extends is read at each instance's arguments.** With
+  `class K(T)` extending `C(T)` or `C(Int32)`, `K(Int32)` is a `C(Int32)` for
+  an alias of it, for `def f(x : C(Int32))` and for `is_a?`, as in 0.22.0:
+  without a word it took `def f(x)` or answered no.
+- **A name stays exported when a later declaration replaces its `pub` one.**
+  With `pub def h` and then `def h` of the same signature, or a macro in place
+  of either, `import e::*` and `import e::{h}` bring the declaration that
+  stands, as in 0.22.0. The call ran another `h` without a word, or the import
+  was refused, and two modules exporting the name were not ambiguous. Writing
+  an artifact (`--emit-iyimod`) for such a module is now refused: write `pub`
+  on the declaration that stands. A reopened `pub annotation` follows the same
+  rule.
+- **A generic module met only through a plain module no longer takes an
+  overload written for it.** With `module A` including `C(Int32)`, a class that
+  includes `A` is no `C(Int32)` for `def f(x : C(Int32))`, as in 0.22.0: it took
+  that def without a word, for `def f(x)`. A block or a proc whose result is such
+  a value is refused where 0.22.0 refuses it.
 - **A class made from a generic of its parent no longer stops the build.** With
   `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
   value held as `H`'s base class ended in a compiler fault.
@@ -138,6 +183,15 @@ repaired (see Fixed).
   not `[Item+]`. A list that would be missing an instance such as `G(Int32)`, a
   class object's `subclasses`, and the class object above a class under an
   instance are refused by name; 0.22.0 answers them.
+- **A module read from its artifact alone keeps the order it was written in.**
+  With two modules giving a class a default for the same instance variable, the
+  program built without the module's source could take the wrong one, without
+  any message; `.subclasses`, `.includers` and `.methods` listed by name, and a
+  type the module exports lost what it extends. `--emit-iyimod` now refuses
+  what an artifact cannot hold: a default or an include added by reopening a
+  type, out of that order, a list of `.constants` that the module asks of one of
+  its types and would come back in another order, and a `macro finished` that
+  reads the program or writes a constant.
 
 ### Known
 

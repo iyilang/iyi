@@ -143,6 +143,23 @@ written() {
   { printf "$mark"; sed "$cr" "$2"; } >"$3"
 }
 edits "$WORK/instP" || status=1
+# An artifact of a full build holds no machine code either, and is not one of a --no-codegen build: a dump says which it is.
+dumps() {
+  local at="$WORK/dumps" full bare
+  rm -rf "$at" && mkdir -p "$at" || return 1
+  printf 'module lib\n\npub def one : Int32\n  1\nend\n' >"$at/lib.iyi"
+  printf 'import lib::{one}\n\nputs one\n' >"$at/app.iyi"
+  full="$(cd "$at" && "$1/bin/iyi$EXE" build --emit-iyimod full -o "app$EXE" app.iyi 2>&1 && "$1/bin/iyi$EXE" mod dump full/lib.iyimod 2>&1)"
+  bare="$(cd "$at" && "$1/bin/iyi$EXE" build --no-codegen --emit-iyimod bare app.iyi 2>&1 && "$1/bin/iyi$EXE" mod dump bare/lib.iyimod 2>&1)"
+  if printf '%s' "$full" | grep -q "object code   none: the module's bodies are held" &&
+     printf '%s' "$bare" | grep -q "object code   none: written by a --no-codegen build"; then
+    echo "  a dump says why an artifact holds no object code"
+    return 0
+  fi
+  echo "  FAILED: a dump of an artifact: $full / $bare"
+  return 1
+}
+dumps "$WORK/instP" || status=1
 
 echo
 echo "== 5. Module downloads under both compilers"
@@ -196,6 +213,7 @@ asks() {
     receipts) receipts --port "$WORK/instM" "${names[@]}" ;;
     integers) integers "$WORK/instM" ;;
     edits) edits "$WORK/instM" ;;
+    dumps) dumps "$WORK/instM" ;;
     *) compare --port "$WORK/instM" "${names[@]}" ;;
   esac
 }
@@ -206,6 +224,7 @@ asks_removed() { ASKED=removed asks "$@"; }
 asks_debug_info() { ASKED=debug_info asks; }
 asks_integers() { ASKED=integers asks; }
 asks_edits() { ASKED=edits asks; }
+asks_dumps() { ASKED=dumps asks; }
 asks_receipts() { ASKED=receipts asks "$@"; }
 asks_places() { ASKED=places asks "$@"; }
 asks_held() { ASKED=held asks "$@"; }
@@ -633,6 +652,22 @@ MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a verb that was removed is a word nobody knows" "$COMMAND/removed.iyi" \
   'when "daemon"' 'when "daemons"' \
   -- asks_removed "daemon" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "a prelude that is not there is called Crystal's" "$REPO/src/compiler/loader.iyi" \
+  $'refuse_load("can\'t find file \'#{name}\'\\n\\nThe compiler builds' \
+  $'refuse_load("can\'t find file \'#{name}\'\\n\\nThis is the prelude `--crystal` gives. The compiler builds' \
+  -- asks "check --prelude nope hello.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "iyi deps sends to shards, which are gone" "$COMMAND/driver.iyi" \
+  'deps` is not a command: ' 'deps` has been removed, use shards: ' \
+  -- asks_removed "deps" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "every artifact without object code is said to be of a --no-codegen build" "$REPO/src/compiler/artifact/iyimod.iyi" \
+  'kept = artifact.held_bodies ? ' 'kept = false ? ' \
+  -- asks_dumps || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "--debug is taken, and writes the lines alone" "$COMMAND/analysis.iyi" \

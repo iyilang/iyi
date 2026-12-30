@@ -1,0 +1,5 @@
+module a/b/c
+
+pub def go : String
+  lit(1)
+end

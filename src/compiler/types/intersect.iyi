@@ -354,16 +354,22 @@ pub class TypeIntersect
   def self.parents_of(t : Type) : Array(Type)
     if t.is_a?(GenericClassInstanceMetaclassType)
       # Hosted GenericClassInstanceMetaclassType#parents: the generic's metaclass parents at the instance's
-      # arguments, the metaclass of its superclass (`K1(Int32).class` under `Par(Int32).class`), and Class
-      # for an instance with no superclass.
+      # arguments, the modules it extends among them, the metaclass of its superclass (`K1(Int32).class` under
+      # `Par(Int32).class`), and Class for an instance with no superclass.
       inst = t.as(GenericClassInstanceMetaclassType).generic_instance_type
-      sc = inst.superclass
-      return [t.program.types["Class"]] of Type if sc.nil?
-      if sc.is_a?(GenericClassInstanceType)
-        return [sc.as(GenericClassInstanceType).metaclass] of Type
+      parents = [] of Type
+      inst.generic_type.as(ModuleType).metaclass.parents.each do |extended|
+        parents << TypeQueries.replace_type_parameters(extended, inst.type_vars) unless extended.is_a?(ClassType)
       end
-      meta = TypeUnification.metaclass_of(sc.as(Type))
-      return meta.nil? ? [] of Type : [meta.as(Type)]
+      sc = inst.superclass
+      if sc.nil?
+        parents << t.program.types["Class"]
+      elsif sc.is_a?(GenericClassInstanceType)
+        parents << sc.as(GenericClassInstanceType).metaclass
+      elsif meta = TypeUnification.metaclass_of(sc.as(Type))
+        parents << meta.as(Type)
+      end
+      return parents
     end
     if t.is_a?(MetaclassType)
       # Hosted MetaclassType#parents: its superclass (the superclass's metaclass, a generic instance's own as for

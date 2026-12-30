@@ -1,0 +1,63 @@
+; iyi-ir 1
+source_filename = "fold_nan_single"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+define float @zero_by_zero() {
+entry:
+  %value = fdiv float 0x0000000000000000, 0x0000000000000000
+  ret float %value
+}
+define float @inf_less_inf() {
+entry:
+  %value = fsub float 0x7ff0000000000000, 0x7ff0000000000000
+  ret float %value
+}
+define float @zero_times_inf() {
+entry:
+  %value = fmul float 0x0000000000000000, 0x7ff0000000000000
+  ret float %value
+}
+define float @a_nan_stays() {
+entry:
+  %value = fadd float 0xfff8000000000000, 0x3ff0000000000000
+  ret float %value
+}
+define float @a_sign_flips() {
+entry:
+  %value = fneg float 0x7ff8000000000000
+  ret float %value
+}
+define double @widened() {
+entry:
+  %wide = fpext float 0x7ff0000000000000 to double
+  %value = fsub double %wide, %wide
+  ret double %value
+}
+define float @narrowed() {
+entry:
+  %narrow = fptrunc double 0x7ff0000000000000 to float
+  %value = fsub float %narrow, %narrow
+  ret float %value
+}
+define float @signed_zero() {
+entry:
+  %zero = sitofp i32 0 to float
+  %value = fdiv float %zero, %zero
+  ret float %value
+}
+define double @unsigned_zero() {
+entry:
+  %zero = uitofp i64 0 to double
+  %value = fdiv double %zero, %zero
+  ret double %value
+}
+define float @rounded_once() {
+entry:
+  %value = sitofp i64 9007199791611905 to float
+  ret float %value
+}
+define float @single_sum() {
+entry:
+  %value = fadd float 0x3f800000, 0x40000000
+  ret float %value
+}

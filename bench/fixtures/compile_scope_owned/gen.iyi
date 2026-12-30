@@ -1,0 +1,34 @@
+module gen
+
+def body(x : Int32) : String
+  "gen body"
+end
+
+pub class Held(E)
+  import y::{body}
+
+  # Typed on an instance, which has no import: the module around the generic type answers.
+  def of : String
+    body(1)
+  end
+
+  # On an instance it is the module around, and through the bare name the generic type's own import.
+  def self.bare : String
+    body(2)
+  end
+end
+
+pub class Sub < Held(Int32)
+end
+
+module Mo(T)
+  import y::{body}
+
+  def mixed_in : String
+    body(3)
+  end
+end
+
+pub class Uses
+  include Mo(Int32)
+end

@@ -1,0 +1,12 @@
+module app/walls
+
+import app/walls/outer
+import app/walls/array
+import app/walls/outer/body
+
+LIM = "root"
+
+puts App::Walls::Array.who
+puts App::Walls::Outer::Body::Reads(Int32).new.go
+puts App::Walls::Outer::Body.twice { |i| i }
+puts App::Walls::Outer::Body.sized(1)

@@ -55,7 +55,7 @@ pub class ArtifactShelf
     return nil if @rewrites && source
     remedy = "Rebuild it with --emit-iyimod, or pass --emit-iyimod to this build and let it rewrite what has moved."
     if boundary?(candidate)
-      remedy = "Rebuild the boundary with `iyi bind`."
+      remedy = "`iyi bind`, which wrote it, was removed in 0.23.0: build the module from iyi source."
     elsif source.nil?
       remedy = "\"#{name}\" has no source here to compile in its place, so --emit-iyimod cannot rewrite it: put its source " \
                "back, or rebuild the artifact where its source is, with the artifacts it imports beside it."
@@ -96,7 +96,7 @@ pub class ArtifactShelf
       next unless File.file?(file)
       BuildInputs.observe(file)
       unless IyiMod.digest(File.read(file)) == entry[0, space]
-        return "#{relative_to(file, hosted_current_dir, {{ flag?(:win32) }})}, which `iyi bind` read to write it, has changed"
+        return "#{relative_to(file, hosted_current_dir, {{ flag?(:win32) }})}, which it was written from, has changed"
       end
     end
     return nil if summary.hashes.source.empty?
@@ -159,7 +159,7 @@ pub class ArtifactShelf
       return "\"#{artifact.module_name}\" has code inside a type body that has to run,\nand a .iyimod carries a module's own top level and no more (SPEC.md\nIII.5, IV.1g).\n\nA program built against this artifact would link and run with that part\nnever having happened. Build it from source, or pass --no-codegen to\ntypecheck against the artifact."
     end
     if artifact.crystal_library
-      return "\"#{artifact.module_name}\" was built against Crystal's standard library and this program is built against iyi's prelude. The two define types of the same names with different layouts, so a program cannot hold one module of each — build this program with `--crystal` too"
+      return "\"#{artifact.module_name}\" was built against Crystal's standard library and this program is built against iyi's prelude. The two define types of the same names with different layouts, so a program cannot hold one module of each — build the module again from iyi source: `--crystal` was removed in 0.23.0"
     end
     return nil if !@terms.links || artifact.held_bodies
     shown = relative_to(HostNames.native(path), hosted_current_dir, {{ flag?(:win32) }})

@@ -23,6 +23,7 @@ SOURCE = "is no .iyi file, and iyi builds no other since 0.23.0. iyi 0.22.0 is t
 BIND = "was removed in 0.23.0, with the building of Crystal's sources: " + LAST
 MIGRATE = "`iyi migrate` was removed in 0.23.0, with Crystal's library, which the modules it wrote were built with: " + LAST
 DAEMON = "`iyi daemon` was removed in 0.23.0: `iyi build` compiles without one"
+DEPS = "`iyi deps` is not a command: `iyi get` adds a requirement, and `iyi mod tidy` drops unused ones"
 
 REFUSED = [
     ("bind", f"`iyi bind` {BIND}"),
@@ -31,6 +32,8 @@ REFUSED = [
     ("tool bind -e App a.iyi", f"`iyi tool bind` {BIND}"),
     ("migrate --out x src", MIGRATE),
     ("daemon", DAEMON),
+    # The word reaches the driver, and this sentence, where a file of that name is there.
+    ("deps", DEPS),
     ("daemon build a.iyi", DAEMON),
     ("help daemon", DAEMON),
     ("build a.cr", f"a.cr {SOURCE}"),
@@ -77,7 +80,7 @@ class Checks:
         self.iyi = os.path.join(install, "bin", "iyi" + EXE)
         self.env = {key: value for key, value in os.environ.items() if not key.startswith(("IYI_", "CRYSTAL_"))}
         self.env["IYI_CACHE_DIR"] = os.path.join(os.path.abspath(options.work), "removed-cache")
-        for name in ("a.iyi", "a.cr", "a_test.iyi"):
+        for name in ("a.iyi", "a.cr", "a_test.iyi", "deps"):
             with open(os.path.join(self.project, name), "w") as out:
                 out.write("puts 1\n")
         self.files = self.listing()

@@ -29,10 +29,10 @@ samples/iyi/std_time.iyi 2
 samples/iyi/visited.iyi 3
 samples/iyi/webapp.iyi 0
 samples/iyi/workers.iyi 8
-src/compiler/artifact/collect.iyi 76
-src/compiler/artifact/declarations.iyi 34
+src/compiler/artifact/collect.iyi 99
+src/compiler/artifact/declarations.iyi 35
 # file shrank: the file holds 609 declarations and every one agrees; this row was 611 while the file held more
-src/compiler/artifact/iyimod.iyi 613
+src/compiler/artifact/iyimod.iyi 615
 src/compiler/artifact/shelf.iyi 22
 src/compiler/artifact/travel.iyi 24
 src/compiler/artifact/travelling_text.iyi 24
@@ -61,7 +61,6 @@ src/compiler/command/doc.iyi 22
 src/compiler/command/doctor.iyi 4
 # file shrank: the file holds 265 declarations and every one agrees; this row was 294 while the file held more
 src/compiler/command/driver.iyi 267
-# the guide's pages are read from `__DIR__`, which the two write with other separators there: D:\a and D:/a
 src/compiler/command/driver.iyi@windows 266
 src/compiler/command/endings.iyi 7
 src/compiler/command/endings.iyi@windows 11
@@ -262,7 +261,6 @@ src/compiler/macros/confinement.iyi 31
 src/compiler/macros/coverage.iyi 19
 # file shrank: the file holds 60 declarations and every one agrees; this row was 61 while the file held more
 src/compiler/macros/engine.iyi 60
-# the count of a site's runs left the file (-2 declarations): 169 of 170; the one that differs is the bare entry's refusal
 src/compiler/macros/interpreter.iyi 186
 src/compiler/macros/interpreter.iyi@windows 187
 # file shrank: the file holds 50 declarations and every one agrees; this row was 54 while the file held more
@@ -295,7 +293,7 @@ src/compiler/native/aarch64/asm_general.iyi 20
 src/compiler/native/aarch64/asm_operand.iyi 69
 src/compiler/native/aarch64/asm_vector.iyi 35
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
-src/compiler/native/aarch64/encode.iyi 46
+src/compiler/native/aarch64/encode.iyi 52
 src/compiler/native/aarch64/fold.iyi 15
 src/compiler/native/aarch64/isel.iyi 229
 src/compiler/native/aarch64/narrow.iyi 12
@@ -346,7 +344,7 @@ src/compiler/native/link/pkg_config.iyi 4
 src/compiler/native/link/wasi_link.iyi 12
 src/compiler/native/lower.iyi 47
 src/compiler/native/mir.iyi 367
-src/compiler/native/mir.iyi@darwin 385
+src/compiler/native/mir.iyi@darwin 395
 src/compiler/native/mir.iyi@linux 385
 src/compiler/native/mir.iyi@windows 385
 src/compiler/native/mir_clean.iyi 6
@@ -436,8 +434,7 @@ src/compiler/semantic/local_flow.iyi 104
 src/compiler/semantic/local_table.iyi 56
 # file shrank: the file holds 33 declarations and every one agrees; this row was 34 while the file held more
 src/compiler/semantic/macro_bindings.iyi 33
-# 1452 -> 1437: what a block typed twice kept is taken back (c44c84f59b): the file went from 1460 to 1445 declarations, and 8 differ as before
-src/compiler/semantic/main_visitor.iyi 1637
+src/compiler/semantic/main_visitor.iyi 1640
 # file shrank: the file holds 69 declarations and every one agrees; this row was 72 while the file held more
 src/compiler/semantic/match.iyi 123
 # file shrank: the file holds 63 declarations and every one agrees; this row was 66 while the file held more
@@ -463,7 +460,7 @@ src/compiler/semantic/spawn_placement.iyi 272
 # file shrank: the file holds 24 declarations and every one agrees; this row was 25 while the file held more
 src/compiler/semantic/std_hints.iyi 24
 src/compiler/semantic/thread_locals.iyi 10
-src/compiler/semantic/top_level.iyi 1640
+src/compiler/semantic/top_level.iyi 1654
 # file shrank: the file holds 19 declarations and every one agrees; this row was 20 while the file held more
 src/compiler/semantic/type_node_host.iyi 20
 # file shrank: the file holds 32 declarations and every one agrees; this row was 33 while the file held more
@@ -502,7 +499,7 @@ src/compiler/tools/mod.iyi 4
 src/compiler/tools/native_amd64.iyi 24
 src/compiler/tools/native_asm.iyi 44
 # file shrank: the file holds 24 declarations and every one agrees; this row was 26 while the file held more
-src/compiler/tools/native_cg.iyi 26
+src/compiler/tools/native_cg.iyi 29
 src/compiler/tools/obj_coff.iyi 21
 src/compiler/tools/obj_elf.iyi 10
 src/compiler/tools/obj_macho.iyi 12
@@ -524,7 +521,7 @@ src/compiler/types/restrictions.iyi 9
 src/compiler/types/to_restriction.iyi 19
 src/compiler/types/type_system.iyi 34
 # file shrank: the file holds 315 declarations and every one agrees; this row was 316 while the file held more
-src/compiler/types/types.iyi 347
+src/compiler/types/types.iyi 348
 src/compiler/types/unification.iyi 8
 src/iyi/array.iyi 107
 src/iyi/atomic.iyi 9
@@ -574,8 +571,8 @@ src/std/benchmark.iyi 65
 src/std/big.iyi 323
 src/std/bit_array.iyi 48
 src/std/bool.iyi 10
-src/std/budget.iyi 10
 src/std/box.iyi 8
+src/std/budget.iyi 10
 src/std/bzip2.iyi 86
 src/std/capsule.iyi 83
 src/std/colorize.iyi 119

@@ -1,0 +1,8 @@
+module t
+
+pub annotation Tag
+end
+
+# Unmarked, so the annotation is the module's own from here on, though its name stays exported.
+annotation Tag
+end

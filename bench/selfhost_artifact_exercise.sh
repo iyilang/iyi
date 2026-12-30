@@ -140,7 +140,7 @@ late_told() {
 # From here on the modules have no source.
 mkdir -p "$WORK/alone/app"
 cp "$FIXTURE/app/holds.iyi" "$FIXTURE/app/includes.iyi" "$FIXTURE/app/writes.iyi" "$FIXTURE"/app/races_*.iyi "$FIXTURE"/app/late_*.iyi "$WORK/alone/app"
-cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/numbered.iyi" "$WORK/alone/app"
+cp "$FIXTURE/app/notes.iyi" "$FIXTURE/app/main.iyi" "$FIXTURE/app/wrong.iyi" "$FIXTURE/app/leaves.iyi" "$FIXTURE/app/leaves.eiy" "$FIXTURE/app/scoped.iyi" "$FIXTURE/app/ordered.iyi" "$FIXTURE/app/mixed.iyi" "$FIXTURE/app/keeps.iyi" "$FIXTURE/app/marks.iyi" "$FIXTURE/app/string_late.iyi" "$FIXTURE/app/kinds.iyi" "$FIXTURE/app/guards.iyi" "$FIXTURE/app/levels.iyi" "$FIXTURE/app/observed.iyi" "$FIXTURE/app/numbered.iyi" "$FIXTURE/app/declared.iyi" "$WORK/alone/app"
 cd "$WORK/alone" || exit 1
 for written in hosted port; do
   alike "the program against the $written compiler's artifacts" build --no-codegen --target "$TRIPLE" --use-iyimod "$WORK/$written" app/main.iyi
@@ -291,10 +291,32 @@ levels_alone() {
   "$WORK/second" 2>&1 | diff <(printf 'High\nLow\n[Low]\n') -
 }
 if levels_alone "$PORT"; then echo "  and a symbol is the member it stands for"; else fail "a build from an artifact whose symbols stand for members"; fi
+# walls_alone TOOL: a body that travels reads its names by its module's imports, as from source: `LIM` of the module around
+# it, which it does not import, is not the one it reads, nor is `Array` the module of that name beside it.
+walls_alone() {
+  printf "the unit's\nroot\nroot 0\n0\n" >"$WORK/walls.told"
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/walled" -o "$WORK/first" app/walls.iyi) || return 1
+  "$WORK/first" 2>&1 | diff "$WORK/walls.told" - || return 1
+  cp "$FIXTURE/app/walls.iyi" "$WORK/alone/app" || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/walled" -o "$WORK/second" app/walls.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/walls.told" -
+}
+if walls_alone "$PORT"; then echo "  and a body reads what its module's imports reach"; else fail "a build from an artifact whose bodies name what their module does not import"; fi
+# remade_alone TOOL: a def of the module made again, by the module or by the hook of one it takes in, is the one made last,
+# as from source.
+remade_alone() {
+  printf 'own\nown union\nhook\n' >"$WORK/remade.told"
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/remaking" -o "$WORK/first" app/remade.iyi) || return 1
+  "$WORK/first" 2>&1 | diff "$WORK/remade.told" - || return 1
+  cp "$FIXTURE/app/remade.iyi" "$WORK/alone/app" || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/remaking" -o "$WORK/second" app/remade.iyi) || return 1
+  "$WORK/second" 2>&1 | diff "$WORK/remade.told" -
+}
+if remade_alone "$PORT"; then echo "  and a def made again is the one made last"; else fail "a build from an artifact whose hooks make a def again"; fi
 # noted_alone TOOL: what a macro of another module reads of this one's annotations and of the order of its methods. With the
 # source beside the artifact the source is compiled, and the artifact is written over by no build, one that generates no code
-# among them. From the artifact alone the annotations are read, which the hosted compiler's declarations leave out; the order
-# of the methods is then by name, as theirs is.
+# among them. From the artifact alone the annotations, which the hosted compiler's declarations leave out, and the order of
+# the methods, which theirs write by name, are read as from source.
 noted_alone() {
   printf '{"userName":"ada"}\nmixed a a=first enum\n9\n7\n2\na zz aa \n' >"$WORK/noted.told"
   (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/noted" -o "$WORK/first" app/notes.iyi) || return 1
@@ -303,9 +325,43 @@ noted_alone() {
   "$WORK/second" 2>&1 | diff "$WORK/noted.told" - || return 1
   (cd "$WORK/whole" && "$1" build --no-codegen --emit-iyimod "$WORK/noted" --use-iyimod "$WORK/noted" app/notes.iyi) || return 1
   (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/noted" -o "$WORK/second" app/notes.iyi) || return 1
-  "$WORK/second" 2>&1 | head -n 5 | diff <(head -n 5 "$WORK/noted.told") -
+  "$WORK/second" 2>&1 | diff "$WORK/noted.told" -
 }
 if noted_alone "$PORT"; then echo "  and a macro reads what the module wrote"; else fail "a build from an artifact whose annotations and order a macro reads"; fi
+# Modules an artifact cannot hold the order of, or a hook of: each is refused where it is written, one line of the refusal
+# after it.
+mkdir -p "$WORK/unheld/app"
+printf 'module app/again\n\nmodule Early\nend\n\nclass Kept\n  @n : Int32 = 1\nend\n\nmodule Early\n  @n : Int32 = 5\nend\n\nclass Kept\n  include Early\nend\n\npub def told : Int32\n  1\nend\n' >"$WORK/unheld/app/again.iyi"
+printf 'module app/relisted\n\nmodule Listed\nend\n\nclass Zeta\nend\n\nclass Alpha\n  include Listed\nend\n\nclass Zeta\n  include Listed\nend\n\npub def told : String\n  {{ Listed.includers.map(&.stringify).join(",") }}\nend\n' >"$WORK/unheld/app/relisted.iyi"
+printf 'module app/hooked\n\nmodule Listed\n  macro finished\n    def self.all : String\n      {{ Listed.includers.size.stringify }}\n    end\n  end\nend\n\npub def told : String\n  Listed.all\nend\n' >"$WORK/unheld/app/hooked.iyi"
+printf 'module app/counted\n\nmodule Listed\n  FIRST = 1\n\n  class Second\n  end\nend\n\npub def told : String\n  {{ Listed.constants.map(&.stringify).join(",") }}\nend\n' >"$WORK/unheld/app/counted.iyi"
+printf 'module app/written\n\nmacro finished\n  {%% for name in ["MADE"] %%}\n    {{ name.id }} = 1\n  {%% end %%}\nend\n\npub def told : Int32\n  MADE\nend\n' >"$WORK/unheld/app/written.iyi"
+printf 'module app/topped\n\nLIMIT = 10\n\nclass Held\nend\n\npub def told : String\n  {{ @type.constants.map(&.stringify).join(",") }}\nend\n' >"$WORK/unheld/app/topped.iyi"
+printf 'module app/extended\n\nmodule Lists\n  def list : String\n    {{ @type.constants.map(&.stringify).join(",") }}\n  end\nend\n\nclass Box\n  extend Lists\n  FIRST = 1\n\n  class Inner\n  end\nend\n\npub def told : String\n  Box.list\nend\n' >"$WORK/unheld/app/extended.iyi"
+for unheld in again relisted counted topped extended hooked written; do printf 'module app/use_%s\n\nimport app/%s\n\nputs App::%s.told\n' "$unheld" "$unheld" "${unheld^}" >"$WORK/unheld/app/use_$unheld.iyi"; done
+# declared_alone TOOL: what a type takes from its modules in the order declared, from the artifacts TOOL writes, and what
+# no artifact holds.
+declared_alone() {
+  (cd "$WORK/whole" && "$1" build --emit-iyimod "$WORK/declaring" -o "$WORK/first" app/declared.iyi) || return 1
+  "$WORK/first" 2>&1 | diff <(printf 'f6 named named App::Declares::Zeta,App::Declares::Alpha tagged later WX Red,Green10\n') - || return 1
+  (cd "$WORK/alone" && "$1" build --use-iyimod "$WORK/declaring" -o "$WORK/second" app/declared.iyi) || return 1
+  "$WORK/second" 2>&1 | diff <(printf 'f6 named named App::Declares::Zeta,App::Declares::Alpha tagged later WX Red,Green10\n') - || return 1
+  local unheld said
+  for unheld in again relisted counted topped extended hooked written; do
+    case $unheld in
+      again) said='takes this default after `App::Again::Kept` wrote its own' ;;
+      relisted) said='lists `App::Relisted::Zeta` after a type an artifact would declare later' ;;
+      counted) said='lists `App::Counted::Listed::FIRST` before `App::Counted::Listed::Second`' ;;
+      topped) said='lists `App::Topped::LIMIT` before `App::Topped::Held`' ;;
+      extended) said='lists `App::Extended::Box::FIRST` before `App::Extended::Box::Inner`' ;;
+      written) said='an artifact cannot hold the hook' ;;
+      hooked) said='an artifact cannot hold the hook' ;;
+    esac
+    (cd "$WORK/unheld" && ! "$1" build --emit-iyimod "$WORK/unheld.mods" -o "$WORK/first" "app/use_$unheld.iyi") >"$WORK/refused" 2>&1 || return 1
+    grep -qF "$said" "$WORK/refused" || return 1
+  done
+}
+if declared_alone "$PORT"; then echo "  and a type takes from its modules what it does from source"; else fail "a build from an artifact whose declarations have an order"; fi
 # guards_alone TOOL: a class that is Share on the word of a module marked `@[Unsafe]` is so when both are read back, as from source, and
 # what std marked in its modules counts. A lib whose functions a macro writes, and a field named by a word of the language, are read back.
 guards_alone() {
@@ -351,6 +407,19 @@ elif grep -q "holds the machine code of the compiler that wrote it, which this o
 else
   fail "the port's refusal: $(cat "$WORK/refused")"
 fi
+
+# kept_refused TOOL: a `pub` def or macro a later unmarked one replaced leaves no `pub` in what a reader parses, so the
+# artifact is refused where it is written.
+KEPT="$REPO/bench/fixtures/compile_export_redef"
+kept_refused() {
+  local main
+  for main in art_def art_macro; do
+    rm -rf "$WORK/redef"
+    (cd "$KEPT" && ! "$1" build --emit-iyimod "$WORK/redef" -o "$WORK/redef.out" "$main.iyi") >"$WORK/refused" 2>&1 || return 1
+    grep -q "replaced by one that is not, and an artifact keeps only the declaration that stands" "$WORK/refused" || return 1
+  done
+}
+if kept_refused "$PORT"; then echo "  and a name whose \`pub\` declaration was replaced is refused, not lost"; else fail "an artifact of a module that replaced a \`pub\` declaration"; cat "$WORK/refused"; fi
 
 echo
 echo "== 5. The samples and what travels, from artifacts with the modules' sources gone"
@@ -445,10 +514,25 @@ levels_again() {
   mutant || return 2
   levels_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
+# walls_again: what a body that travels reads by its module's imports.
+walls_again() {
+  mutant || return 2
+  walls_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# remade_again: which of a def made twice is there.
+remade_again() {
+  mutant || return 2
+  remade_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
 # noted_again: what a macro reads of an artifact's module.
 noted_again() {
   mutant || return 2
   noted_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+# declared_again: the order of a module's declarations.
+declared_again() {
+  mutant || return 2
+  declared_alone "$WORK/mutant" >"$WORK/read.log" 2>&1
 }
 # guards_again: what a marked module vouches for.
 guards_again() {
@@ -564,10 +648,10 @@ prove "what a module extends stays behind" "$SOURCE/artifact/declarations.iyi" \
   '    extended = claims[IyiMod.claim_key("", IyiMod::EXTENDED)]?' '    extended = nil.as(String?)' \
   -- mixes_alone
 prove "a class method a hook makes again goes before those of the file" "$SOURCE/artifact/declarations.iyi" \
-  $'      add_class_functions\n      add_class_functions if add_taken_modules' $'      add_taken_modules\n      add_class_functions' \
+  $'      add_class_functions\n      if add_taken_modules\n        add_functions\n        add_class_functions\n      end' $'      if add_taken_modules\n        add_functions\n      end\n      add_class_functions' \
   -- mixes_alone
 prove "a class method a hook makes again is the one there is" "$SOURCE/artifact/declarations.iyi" \
-  '      add_class_functions if add_taken_modules' '      add_taken_modules' \
+  $'        add_functions\n        add_class_functions' '        add_functions' \
   -- mixes_alone
 prove "a class method of a module's file stays behind" "$SOURCE/artifact/collect.iyi" \
   '        next if compiler_made?(item) || class_object_copy?(meta, unit, item) || item.body.is_a?(Primitive)' '        next' \
@@ -717,6 +801,13 @@ prove "a module whose source is here is read from its artifact" "$SOURCE/loader.
 prove "a module compiled from source beside its artifact is described over it" "$SOURCE/compiler.iyi" \
   'current = @loader.artifacts.merge(@loader.fresh_artifacts)' 'current = @loader.artifacts' \
   -- noted_again
+prove "a body that travels reads past its module's imports" "$SOURCE/semantic/top_level.iyi" \
+  '    return name if @artifact_sources.empty?' '    return name' \
+  -- walls_again
+prove "a module's functions stay behind the hooks of what it takes in" "$SOURCE/artifact/declarations.iyi" \
+  '        add_functions
+        add_class_functions' '        add_class_functions' \
+  -- remade_again
 prove "a module's variables stay behind" "$SOURCE/artifact/collect.iyi" \
   '          fields: @held ? fields_of(declared) : [] of {String, String, String},' '          fields: [] of {String, String, String},' \
   -- noted_again
@@ -729,9 +820,53 @@ prove "a variable's annotations stay behind" "$SOURCE/artifact/collect.iyi" \
 prove "an enum's annotations stay behind" "$SOURCE/artifact/collect.iyi" \
   '    written = @held ? read_annotations(type) : [] of String' '    written = [] of String' \
   -- noted_again
-prove "a type is declared before the annotation type it wears" "$SOURCE/artifact/declarations.iyi" \
-  ' + types.reject { |declaration| declaration.kind == "annotation" } if @whole' ' + types.reject { |declaration| declaration.kind == "annotation" } if false' \
-  -- noted_again
+prove "an artifact's types are declared by their names" "$SOURCE/artifact/collect.iyi" \
+  '    types.sorted { |a, b| places[a.name] <=> places[b.name] }' '    types.sorted { |a, b| a.name <=> b.name }' \
+  -- declared_again
+prove "what a type extends stays behind" "$SOURCE/artifact/collect.iyi" \
+  '    hold_extended(name, extended_modules(holder))' '    nil' \
+  -- declared_again
+prove "a default an artifact would put in another order is written" "$SOURCE/artifact/collect.iyi" \
+  '        check_default_order(unit, types)' '        nil' \
+  -- declared_again
+prove "includers an artifact would list in another order are written" "$SOURCE/artifact/collect.iyi" \
+  '        check_includer_order(types, listed_types(unit, "includers", asks))' '        nil' \
+  -- declared_again
+prove "constants an artifact would list in another order are written" "$SOURCE/artifact/collect.iyi" \
+  '        check_constant_order(types, listed_types(unit, "constants", asks))' '        nil' \
+  -- declared_again
+prove "a reopening wears an annotation declared behind the type" "$SOURCE/artifact/iyimod.iyi" \
+  '    ordered.select { |declaration| declaration.kind == "annotation" } + ordered.reject { |declaration| declaration.kind == "annotation" }' '    ordered' \
+  -- declared_again
+prove "a reopening extends what is declared behind the type" "$SOURCE/artifact/iyimod.iyi" \
+  '    block_needs(decl, "#{prefix}#{decl.name}", false, by_name, claims, aliased) if claims' '    nil' \
+  -- declared_again
+prove "a constant a hook writes is lost in silence" "$SOURCE/artifact/collect.iyi" \
+  '      next unless asks.found || writes.found' '      next unless asks.found' \
+  -- declared_again
+prove "a list asked of one type is taken for every type's" "$SOURCE/artifact/collect.iyi" \
+  '    return tree if path.nil?' '    return tree' \
+  -- declared_again
+prove "the module's own list is not looked at" "$SOURCE/artifact/collect.iyi" \
+  '        next if segment.empty?' '        nil' \
+  -- declared_again
+prove "what extends the type that asks is not looked at" "$SOURCE/artifact/collect.iyi" \
+  '    tree.select { |type| named.any? { |one| one.object_id == type.object_id || descends?(type, one) || descends?(type.metaclass, one) } }' '    tree.select { |type| named.any? { |one| one.object_id == type.object_id || descends?(type, one) } }' \
+  -- declared_again
+prove "a hook over the whole program is left out in silence" "$SOURCE/artifact/collect.iyi" \
+  '        check_finished_hooks' '        nil' \
+  -- declared_again
+# kept_again: the names a reader would lose.
+kept_again() {
+  mutant || return 2
+  kept_refused "$WORK/mutant" >"$WORK/read.log" 2>&1
+}
+prove "a replaced pub def is written without its mark" "$SOURCE/artifact/collect.iyi" \
+  '        check_name_kept(unit, name) if @held' '        nil' \
+  -- kept_again
+prove "a replaced pub macro is written without its mark" "$SOURCE/artifact/collect.iyi" \
+  '      return if macros.any? { |item| item.visibility == Visibility::Public }' '      return' \
+  -- kept_again
 
 echo "  $MUTATIONS_RUN mutations tried"
 echo

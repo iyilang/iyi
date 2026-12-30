@@ -1,0 +1,9 @@
+module b/c
+
+pub struct A
+  module B
+    def self.go(x : Int32 | String) : String
+      "bc"
+    end
+  end
+end

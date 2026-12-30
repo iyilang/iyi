@@ -1,0 +1,12 @@
+module app/page
+
+import kit::{Item, NAME}
+import std/eiy::{Eiy}
+
+struct Mine
+  def self.v : String
+    "mine"
+  end
+end
+
+puts Eiy.render("page.eiy")

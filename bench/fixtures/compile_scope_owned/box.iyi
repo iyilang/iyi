@@ -1,0 +1,81 @@
+module box
+
+import y::{shared, wide}
+
+# A module that extends one taking the call does not have it: its own def takes only an Int32, the extended one all.
+def told(x : Int32) : String
+  "box told"
+end
+
+module Mix
+  def told(x : Int32 | String) : String
+    "mix told"
+  end
+
+  # Taking part of the types, before the module's own def takes them all.
+  def mixed(x : String) : String
+    "mix mixed"
+  end
+
+  # Taking none of them: the module's own def has the call.
+  def beside(x : String) : String
+    "mix beside"
+  end
+end
+
+extend Mix
+
+def mixed(x : Int32 | String) : String
+  "box mixed"
+end
+
+def beside(x : Int32) : String
+  "box beside"
+end
+
+# A `def self.` is its metaclass's own, and an included module's def is that module's.
+def self.inside(x : Int32) : String
+  "box self"
+end
+
+def inside(x : Int32 | String) : String
+  "box inside"
+end
+
+module Inc
+  def inner(x : String) : String
+    "inc inner"
+  end
+end
+
+include Inc
+
+def inner(x : Int32) : String
+  "box inner"
+end
+
+pub class Each(E)
+  def of(x : E) : String
+    told(x)
+  end
+end
+
+pub class K
+  def run(v : Int32 | String) : String
+    told(v) + ", " + mixed(v) + ", " + inside(v) + ", " + inner(v)
+  end
+
+  def own : String
+    beside(1)
+  end
+
+  # An imported module that extends one taking the call does not have it either.
+  def imported : String
+    shared(1)
+  end
+
+  # With its numbers cast a module's own def is met before the included one that takes them as they are.
+  def cast : String
+    wide(1)
+  end
+end

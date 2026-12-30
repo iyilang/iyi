@@ -10366,7 +10366,7 @@ pub class MainVisitor < TypeNodeHost
                   end
                   expected_ret = lookup_under(out_node, scope_self)
                   # hosted call.cr 1433 and void_return_type?: a declared Nil or void output accepts any block value.
-                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || bt.subtype_of?(expected_ret)
+                  unless expected_ret.nil_type? || expected_ret.is_a?(VoidType) || (bt.subtype_of?(expected_ret) && ArgRestriction.walks_to?(out_node, bt, expected_ret))
                     return refuse_yielding_call(node, "expected block to return #{told_output(out_node, expected_ret)}, not #{bt.to_s}")
                   end
                 end
@@ -10550,7 +10550,21 @@ pub class MainVisitor < TypeNodeHost
   # or a block (`path_lookup` is set for those alone): at a file's or a class body's top level it asks the program only.
   private def lexical_call_scope(node : Call) : Type
     return @program unless walks_out?(node)
-    TypeQueries.instance_type(@current_type).devirtualize
+    scope = TypeQueries.instance_type(@current_type).devirtualize
+    generic = scope.is_a?(GenericInstanceType) ? scope.as(GenericInstanceType).generic_type : scope
+    return generic unless typed_on_instance?(scope) && generic.is_a?(ModuleType)
+    outer_call_scope(generic.as(ModuleType)) || @program
+  end
+
+  # Whether *scope*, the type the code being typed is written in, stands for an instance of a generic one: a def of it run
+  # on an instance, a subclass or an includer. Hosted asks the instance for imports, and it has none, then goes to the scope
+  # around the generic type: the imports written in a generic type's body are asked only by code typed on the generic type
+  # itself, its body and a class method called through the bare name.
+  private def typed_on_instance?(scope : Type) : Bool
+    return true if scope.is_a?(GenericInstanceType)
+    return false unless scope.is_a?(GenericClassType) || scope.is_a?(GenericModuleType) || scope.is_a?(GenericTraitType)
+    receiver = @scope
+    !receiver.nil? && TypeQueries.instance_type(receiver.as(Type)).devirtualize.object_id != scope.object_id
   end
 
   private def walks_out?(node : Call) : Bool
@@ -10728,13 +10742,12 @@ pub class MainVisitor < TypeNodeHost
 
   # The same for the arm lookup: the private scope of *call_node*'s file, when it has a def of *name* and the lookup
   # reaches the top level (*lookup_in* is the program, or the levels found are none or the program's).
-  def file_private_level(lookup_in : Type, levels : Array(Type), name : String, call_node : Call) : FileModule?
+  def file_private_level(lookup_in : Type, name : String, call_node : Call) : FileModule?
     return nil unless call_node.obj.nil?
     file = @program.file_module?(call_node.location)
     return nil if file.nil?
     return nil unless file.as(FileModule).defs.has_key?(name)
-    return file if lookup_in.is_a?(SemanticProgram) && (levels.empty? || (levels.size == 1 && levels[0].object_id == @program.object_id))
-    nil
+    lookup_in.is_a?(SemanticProgram) ? file : nil
   end
 
   # The name a refusal gives the method *call_node* asked for, *found* being the defs it met: a bare call of a file module's
@@ -11020,7 +11033,8 @@ pub class MainVisitor < TypeNodeHost
     scope : ModuleType? = nil
     imports : Hash(String, Array(Def))? = nil
     file : FileModule? = nil
-    flags = (walk == ArmWalk::Modules ? 1 : walk == ArmWalk::Own ? 64 : 0) | (call_node.block ? 2 : 0) | (infer_class_vars ? 4 : 0) | (scope_fallback ? 8 : 0)
+    # A module's lookup with casts is another one: an exact answer kept without them may be one its ownership rejects.
+    flags = (walk == ArmWalk::Modules ? 1 : walk == ArmWalk::Own ? 64 : walk == ArmWalk::Unit ? (autocast ? 256 : 128) : 0) | (call_node.block ? 2 : 0) | (infer_class_vars ? 4 : 0) | (scope_fallback ? 8 : 0)
     if call_node.obj.nil?
       flags = flags | 16
       flags = flags | 32 unless walks_out?(call_node)
@@ -11065,10 +11079,12 @@ pub class MainVisitor < TypeNodeHost
     signature = CallSignature.new(name, arg_types, named_types, !call_node.block.nil?)
     signature.infer_class_vars = infer_class_vars
     signature.splatted = @written_args.has_key?(call_node.object_id)
-    levels = walk == ArmWalk::Own ? [lookup_in] of Type : declared_arm_levels(lookup_in, name, walk)
+    # The program's own lookup walks its parents too: the modules it extends. So does a module's around the call, asked on
+    # its metaclass, whose parents are what it extends, itself among them.
+    levels = walk == ArmWalk::Modules || walk == ArmWalk::Parents ? declared_arm_levels(lookup_in, name, walk) : walk == ArmWalk::Unit || lookup_in.is_a?(SemanticProgram) ? declared_arm_levels(lookup_in, name, ArmWalk::Parents) : [lookup_in] of Type
     # A file's private defs come before the program's; the program's are asked when none of those matches, and with
     # none of the name, the private lookup's answer stands (hosted then finds nothing more).
-    private_level = scope_fallback ? file_private_level(lookup_in, levels, name, call_node) : nil
+    private_level = scope_fallback ? file_private_level(lookup_in, name, call_node) : nil
     named_nodes = [] of ASTNode
     named_arg_types = [] of Type
     if named = call_node.named_args
@@ -11079,11 +11095,14 @@ pub class MainVisitor < TypeNodeHost
     end
     # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class, called
     # with three arguments), or not all of the arguments' types, so a receiverless call asks the scopes around it next.
-    beyond_class = call_node.obj.nil? && scope_fallback && walk != ArmWalk::Own
+    beyond_class = call_node.obj.nil? && scope_fallback && walk != ArmWalk::Own && walk != ArmWalk::Unit
     cast_nodes = castable_arguments(args)
     converting = autocast && (NumericAutocast.any?(cast_nodes, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))
-    converting = retried_with_casts?(call_node, levels, name) if converting && beyond_class
+    converting = retried_with_casts?(call_node, levels, name) if converting && beyond_class && private_level.nil?
     literal_pass = converting && @literal_pass && !call_node.obj.nil?
+    # A module's defs are asked once, with the numbers cast or without (hosted analyze_all): what the lookup without casts
+    # takes may be an extended or included module's, where the cast one stops at a def of the module's own first.
+    cast_only = converting && walk == ArmWalk::Unit
     found = Matches.new([] of Match, false)
     if !literal_pass && (file_level = private_level)
       found = lookup_arm_levels([file_level.as(Type)] of Type, @program, name, args, call_node, walk, signature)
@@ -11092,7 +11111,7 @@ pub class MainVisitor < TypeNodeHost
     # Private defs that take some of the arguments' types only are as good as none where the program has the name too (hosted
     # Matches#empty? of a lookup that failed).
     program_asked = private_level.nil? || !levels.empty?
-    if program_asked && !literal_pass
+    if program_asked && !literal_pass && !cast_only
       shared = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
       return shared if shared.error || shared.cover_all?
       found = shared if found.empty? || !shared.empty?
@@ -11144,7 +11163,7 @@ pub class MainVisitor < TypeNodeHost
   # the call, the call is undefined, whatever a cast would take.
   private def retried_with_casts?(call_node : Call, levels : Array(Type), name : String) : Bool
     return true unless levels.empty?
-    return true if MethodLookup.own_defs(@program, name)
+    return true unless declared_arm_levels(@program, name, ArmWalk::Parents).empty?
     if ws = @with_scope
       return true unless declared_arm_levels(ws, name, ArmWalk::Parents).empty?
     end
@@ -13402,7 +13421,7 @@ pub class MainVisitor < TypeNodeHost
                     if output = notation.output
                       unless output.is_a?(Underscore)
                         expected = lookup_def_return(output, self_type, target_def)
-                        unless return_fits?(proc_type.return_type, expected)
+                        unless return_fits?(proc_type.return_type, expected) && ArgRestriction.walks_to?(output, proc_type.return_type, expected)
                           refuse(call_node || blk, "expected block to return #{output}, not #{proc_type.return_type.to_s}")
                           return nil
                         end
@@ -17448,14 +17467,14 @@ pub class MainVisitor < TypeNodeHost
     name = node.name
     partial = @no_arms
     lexical : Type? = lexical_call_scope(node)
-    enclosing = false
+    enclosing = walks_out?(node) && typed_on_instance?(TypeQueries.instance_type(@current_type).devirtualize)
     while lexical
       current = lexical.as(Type)
       break unless current.is_a?(ModuleType)
       mod = current.as(ModuleType)
       # The defs of the scope the call is written in were the receiver's, asked before.
       if enclosing && mod.iyi_unit && mod.defs[name]?
-        found = lookup_call_arms(mod, mod, name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+        found = unit_arms(node, mod, infer_class_vars, autocast)
         return found if found.error || found.cover_all?
         partial = found if partial.empty?
       end
@@ -17477,6 +17496,18 @@ pub class MainVisitor < TypeNodeHost
     partial
   end
 
+  # What a module around the call, or one an import brought the name from, has for it (hosted Call#lookup_matches_owned_by):
+  # its functions are looked up on its metaclass, through what it extends, itself and what it includes, in that order, and
+  # the module has the call only where every def that lookup took is its own. One of an extended or included module, taking
+  # some of the types an argument has or all of them before the module's own are met, leaves the call to the next scope.
+  private def unit_arms(node : Call, mod : ModuleType, infer_class_vars : Bool, autocast : Bool) : Matches
+    found = lookup_call_arms(mod.metaclass, mod, node.name, node.args, node, ArmWalk::Unit, infer_class_vars, true, autocast)
+    return found if found.error
+    own = mod.defs[node.name]?
+    return @no_arms if own.nil?
+    found.matches.all? { |match| own.any? { |definition| definition.object_id == match.definition.object_id } } ? found : @no_arms
+  end
+
   # The call over the modules *imports* brings its name from (hosted Call#lookup_using_matches): each module's own defs of
   # the name, and only a module whose defs take the whole call has it; two that do are ambiguous. With none, a partial
   # answer of one of them; nil when no import brings the name.
@@ -17486,7 +17517,7 @@ pub class MainVisitor < TypeNodeHost
     return nil if imported.nil? || imported.empty?
     first = @program.def_owner(imported.first)
     return nil if first.nil?
-    found = lookup_call_arms(first, first, name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+    found = unit_arms(node, first, infer_class_vars, autocast)
     others = imports["#{name}:ambiguous"]?
     return found if others.nil?
     asked = [first] of ModuleType
@@ -17494,7 +17525,7 @@ pub class MainVisitor < TypeNodeHost
       other = @program.def_owner(definition)
       next if other.nil? || asked.any? { |one| one.object_id == other.object_id }
       asked << other
-      matches = lookup_call_arms(other, other, name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+      matches = unit_arms(node, other, infer_class_vars, autocast)
       next unless matches.error || matches.cover_all?
       if found.cover_all?
         return Matches.new([] of Match, false, "'#{name}' is ambiguous here: it is exported by both #{first.full_name} and #{other.full_name}. Qualify the call, or narrow one of the imports' name lists.")
@@ -17756,8 +17787,8 @@ pub class MainVisitor < TypeNodeHost
       result = [] of Match
       receiver.as(UnionType).union_types.each do |member|
         # `G(T)`, which a generic class's instances hold where `class K(T) < G(T)` names it: no value is one, and a
-        # method typed for it has `T` unbound.
-        next if member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member)
+        # method typed for it has `T` unbound. `.class` alone is asked of it, as hosted numbers its metaclass there.
+        next if node.name != "class" && member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member)
         # A module member of a union is looked up over its includers, as a module receiver alone is (hosted
         # lookup_matches_in(NonGenericModuleType | GenericModuleInstanceType)); a module nothing includes has no arm.
         if TypeIndirection.includer_dispatch?(member)

@@ -9,7 +9,7 @@ import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/restrictions::{TypeRestrictions}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -652,6 +652,9 @@ pub class ArgRestriction
     if node.is_a?(Generic) && ArgRestriction.stands_for_subtypes?(concrete_arg)
       return ArgRestriction.restrict_generic_parents(ts, scope, node, concrete_arg, owner, free, bound, self_type)
     end
+    if node.is_a?(Generic) && !ArgRestriction.walk_reaches?(concrete_arg, allowed)
+      return ArgRestriction.restrict_generic_parents(ts, scope, node, concrete_arg, owner, free, bound, self_type)
+    end
     restricted = ArgRestriction.restrict_type(ts, concrete_arg.as(Type), allowed.as(Type))
     return RestrictResult.no_match if restricted.nil?
     RestrictResult.matched(restricted.as(Type))
@@ -754,7 +757,8 @@ pub class ArgRestriction
         end
       end
       return RestrictResult.no_match if matched.empty?
-      return RestrictResult.matched(TypeMerge.merge_all(ts.program, matched))
+      # Hosted type_merge_union_of: the members stay as they are.
+      return RestrictResult.matched(TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, matched)))
     end
     return RestrictResult.no_match unless arg_type.is_a?(MetaclassType) || arg_type.is_a?(VirtualMetaclassType)
     instance = TypeQueries.instance_type(arg_type)
@@ -910,10 +914,14 @@ pub class ArgRestriction
       return ArgRestriction.restrict_type(ts, arg, allowed)
     end
     return nil if arg.arg_types.size != allowed.arg_types.size
+    inputs = written.inputs || [] of ASTNode
     arg.arg_types.each_with_index do |type, i|
-      return nil unless ts.restrict(type, allowed.arg_types[i]) == type
+      return nil unless ArgRestriction.restrict_type(ts, type, allowed.arg_types[i]) == type
+      return nil unless i >= inputs.size || ArgRestriction.walks_to?(inputs[i], type, allowed.arg_types[i])
     end
-    arg.return_type.is_a?(NoReturnType) || ts.restrict(arg.return_type, allowed.return_type) == arg.return_type ? arg : nil
+    return arg if arg.return_type.is_a?(NoReturnType)
+    return nil unless ArgRestriction.restrict_type(ts, arg.return_type, allowed.return_type) == arg.return_type
+    ArgRestriction.walks_to?(written.output.as(ASTNode), arg.return_type, allowed.return_type) ? arg : nil
   end
 
   # *arg* restricted by *allowed*, which *written*, the restriction of a parameter of any kind, names. Each alternative of a
@@ -950,16 +958,78 @@ pub class ArgRestriction
       end
       unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)
         restricted = ts.restrict(arg, allowed)
-        return RestrictResult.matched(restricted) if restricted
+        return RestrictResult.matched(restricted) if restricted && ArgRestriction.walk_reaches?(arg, allowed)
       end
       return ArgRestriction.restrict_generic_or_parents(ts, scope, written, arg, owner, free, bound, self_type)
     end
-    if written.is_a?(Path) && ArgRestriction.holds_module?(arg)
-      restricted = ArgRestriction.restrict_modules(ts, arg, allowed)
-      return restricted.nil? ? RestrictResult.no_match : RestrictResult.matched(restricted)
-    end
     restricted = ArgRestriction.restrict_by_written(ts, written, arg, allowed)
     restricted.nil? ? RestrictResult.no_match : RestrictResult.matched(restricted)
+  end
+
+  # Whether the walk hosted takes for a written `M(...)` comes to the module instance *allowed* from *arg*, the elements
+  # of a written tuple each asked too: it enters no non-generic module parent (restrictions.cr 1000-1007), so
+  # `class X; include A` with `module A; include C(Int32)` is no `C(Int32)`, though the type `C(Int32)` an alias names
+  # takes it.
+  def self.walk_reaches?(arg : Type, allowed : Type) : Bool
+    if allowed.is_a?(GenericModuleInstanceType)
+      found = [] of GenericInstanceType
+      ArgRestriction.generic_candidates(arg, allowed.as(GenericModuleInstanceType).generic_type, Set(UInt64).new, found)
+      return found.any? { |instance| instance.object_id == allowed.object_id }
+    end
+    if arg.is_a?(TupleInstanceType) && allowed.is_a?(TupleInstanceType)
+      mine = arg.as(TupleInstanceType).tuple_types
+      theirs = allowed.as(TupleInstanceType).tuple_types
+      mine.each_with_index do |type, i|
+        return false if i < theirs.size && !ArgRestriction.walk_reaches?(type, theirs[i])
+      end
+    elsif arg.is_a?(NamedTupleInstanceType) && allowed.is_a?(NamedTupleInstanceType)
+      theirs = allowed.as(NamedTupleInstanceType)
+      arg.as(NamedTupleInstanceType).entries.each do |entry|
+        taken = theirs.name_type(entry.name)
+        return false if !taken.nil? && !ArgRestriction.walk_reaches?(entry.type, taken.as(Type))
+      end
+    end
+    true
+  end
+
+  # The parents a restriction walks from *type*, a module, class or metaclass. A generic class instance's metaclass has
+  # what the generic extends at the instance's arguments (`extend C(T)` is `C(Int32)` for `K(Int32).class`).
+  def self.module_parents(type : Type) : Array(Type)
+    type.is_a?(GenericClassInstanceMetaclassType) ? TypeIntersect.parents_of(type) : type.as(ModuleType).parents
+  end
+
+  # The instances of the generic *base* hosted's restrict walks to from *type*: *type* itself when it is one, else its
+  # parents, skipping a non-generic module parent without entering it (restrictions.cr 1000-1007). A generic instance
+  # that is no instance of *base* is walked through to its parents, as hosted's `super` does.
+  def self.generic_candidates(type : Type, base : Type, seen : Set(UInt64), found : Array(GenericInstanceType)) : Nil
+    current = type.devirtualize
+    return if seen.includes?(current.object_id)
+    seen.add(current.object_id)
+    parents = [] of Type
+    if current.is_a?(GenericInstanceType)
+      instance = current.as(GenericInstanceType)
+      if instance.generic_type.object_id == base.object_id
+        found << instance
+        return
+      end
+      parents = instance.parents
+    elsif current.is_a?(ModuleType)
+      parents = ArgRestriction.module_parents(current)
+    else
+      return
+    end
+    parents.each do |parent|
+      next if parent.is_a?(NonGenericModuleType)
+      ArgRestriction.generic_candidates(parent, base, seen, found)
+    end
+  end
+
+  # Whether *type*, which the type *allowed* takes, comes to it as *written* restricts it: a written `M(...)` is met by
+  # hosted's walk, each member of a union by itself.
+  def self.walks_to?(written : ASTNode, type : Type, allowed : Type) : Bool
+    return true unless written.is_a?(Generic)
+    members = type.is_a?(UnionType) ? type.union_types : [type]
+    members.all? { |member| member.is_a?(NoReturnType) || ArgRestriction.walk_reaches?(member, allowed) }
   end
 
   # A virtual type or a module is met by a written generic one subtype at a time (hosted VirtualType#restrict(Generic),
@@ -967,28 +1037,6 @@ pub class ArgRestriction
   # `H(P)` takes as written.
   def self.stands_for_subtypes?(arg : Type) : Bool
     arg.is_a?(VirtualType) || TypeIntersect.module_like?(arg)
-  end
-
-  # Whether *arg* is a module, or a union one is a member of.
-  def self.holds_module?(arg : Type) : Bool
-    return arg.union_types.any? { |member| ArgRestriction.holds_module?(member) } if arg.is_a?(UnionType)
-    TypeIntersect.module_like?(arg)
-  end
-
-  # *arg*, a module or a union that holds one, by an alias: where that names a union, the module matches as a whole when one of
-  # the union's types takes some of it (hosted Type#restrict(UnionType) answers the type itself), as `x : Kid | Nil` written
-  # out does not.
-  def self.restrict_modules(ts : TypeSystem, arg : Type, allowed : Type) : Type?
-    target = TypeMerge.remove_alias(allowed)
-    return ArgRestriction.restrict_type(ts, arg, allowed) unless target.is_a?(UnionType) && arg != target
-    members = arg.is_a?(UnionType) ? arg.union_types : [arg]
-    pieces = [] of Type
-    members.each do |member|
-      piece = ArgRestriction.restrict_type(ts, member, target)
-      next if piece.nil?
-      pieces << (TypeIntersect.module_like?(member) ? member : piece)
-    end
-    TypeIntersect.union_or_nil(ts.program, pieces)
   end
 
   # Whether a generic is written with a union (`Union(Dog, Cat)` too) or an arrow among its arguments. As a type,
@@ -1022,16 +1070,17 @@ pub class ArgRestriction
     pieces = [] of Type
     node.types.each do |alternative|
       found = ArgRestriction.lookup_free(ts, scope, alternative, owner, bound, self_type)
-      # An arrow whose parts name no type of their own (`Int32 -> _`, `Box -> Int32`) takes a proc part by part.
-      arrow = found.is_a?(LookupError) ? alternative.as?(ProcNotation) : nil
-      return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError) && arrow.nil?
+      # What names no type of its own (`_`, `Int32 -> _`, `Box -> Int32`, `H(Int)`, `H(Value) | B`, `H(Int).class`) takes the
+      # argument part by part.
+      by_parts = found.is_a?(LookupError) && (alternative.is_a?(ProcNotation) || alternative.is_a?(Generic) || alternative.is_a?(Union) || alternative.is_a?(Metaclass) || alternative.is_a?(Underscore))
+      return RestrictResult.failed(ArgRestriction.unbound_name(node, found.as(LookupError).message)) if found.is_a?(LookupError) && !by_parts
       allowed = found.is_a?(Type) ? ArgRestriction.unwrap_alias(ts, found) : nil
       return RestrictResult.failed(allowed.as(LookupError).message) if allowed.is_a?(LookupError)
       ArgRestriction.refuse_constant(alternative, allowed) if allowed
       members.each_with_index do |member, index|
         next if taken[index]
-        attempt = if arrow
-                    ArgRestriction.restrict_proc(ts, scope, arrow, member, owner, free, bound, self_type)
+        attempt = if by_parts
+                    ArgRestriction.restrict_argument(ts, scope, alternative, member, owner, free, bound, self_type)
                   else
                     ArgRestriction.restrict_named(ts, scope, alternative, member, allowed.as(Type), owner, free, bound, self_type)
                   end
@@ -1047,16 +1096,18 @@ pub class ArgRestriction
   end
 
   # *arg* restricted by the type *allowed* (hosted Type#restrict(Type), GenericInstanceType#restrict(GenericInstanceType) and
-  # UnionType#restrict(Type)). Where *allowed* holds an instance of a generic, each member of *arg* is restricted alone.
+  # UnionType#restrict(Type)). A union's members are each restricted alone. This is no filter: TypeSystem#restrict, which
+  # `is_a?` shares, compares the instance types of two metaclasses and merges nothing.
   def self.restrict_type(ts : TypeSystem, arg : Type, allowed : Type) : Type?
     # A recursive alias is an argument of what it stands for (`Array(Js)`): the argument is restricted by its value.
     if allowed.is_a?(AliasType) && arg != allowed
       target = ArgRestriction.unwrap_alias(ts, allowed)
       return target.is_a?(LookupError) || target.is_a?(AliasType) ? nil : ArgRestriction.restrict_type(ts, arg, target)
     end
-    return ts.restrict(arg, allowed) unless ArgRestriction.holds_instance?(allowed)
+    # A union is met member by member, by itself too where it holds a metaclass hosted holds as virtual, which keeps
+    # nothing of that member. Any other union by itself is itself: member by member costs a square of its size.
     if arg.is_a?(UnionType)
-      return arg if arg == allowed
+      return arg if arg == allowed && !TypeQueries.virtualizing_any?(arg)
       pieces = [] of Type
       arg.union_types.each do |member|
         if piece = ArgRestriction.restrict_type(ts, member, allowed)
@@ -1065,17 +1116,66 @@ pub class ArgRestriction
       end
       return TypeIntersect.union_or_nil(ts.program, pieces)
     end
+    return ArgRestriction.restrict_by_union(ts, arg, allowed) if allowed.is_a?(UnionType)
+    # A virtual metaclass is met through its parents alone: by name (`alias X = C.class`) it is not `A.class+`'s instance
+    # types that are compared, as they are for `x : C.class` written out.
+    return ArgRestriction.stands_under?(arg, allowed, 0) ? arg : nil if arg.is_a?(VirtualMetaclassType)
+    # Two virtual types meet where one base takes the other, type arguments too (hosted VirtualType#restrict(Type)):
+    # `H(Char)+` against the `H(Value)+` a union looked up as a type holds.
+    if arg.is_a?(VirtualType) && allowed.is_a?(VirtualType)
+      met = ArgRestriction.restrict_type(ts, arg.base_type, allowed.base_type) || ArgRestriction.restrict_type(ts, allowed.base_type, arg.base_type)
+      return met.nil? ? nil : TypeQueries.virtual_type(met)
+    end
     restricted = ts.restrict(arg, allowed)
     return restricted unless restricted.nil?
-    if allowed.is_a?(UnionType)
-      return allowed.union_types.any? { |member| !ArgRestriction.restrict_instance(ts, arg, member).nil? } ? arg : nil
-    end
-    ArgRestriction.restrict_instance(ts, arg, allowed)
+    return nil unless ArgRestriction.holds_instance?(allowed)
+    ArgRestriction.restrict_instance(ts, arg, allowed) || (ArgRestriction.stands_under?(arg, allowed, 0) ? arg : nil)
   end
 
-  # Whether *type* is, or is a union that holds, an instance of a generic restricted by its arguments.
+  # *arg*, which is no union, against a union looked up as a type: an alias's target, or what a free name is bound to. A
+  # virtual type takes what each member leaves of it, merged (hosted VirtualType#restrict(Type), Program#type_merge:
+  # `A+` against `M | C` is `A+` again). Anything else, a module too, matches as a whole when one member takes some of it
+  # (hosted Type#restrict(UnionType)).
+  def self.restrict_by_union(ts : TypeSystem, arg : Type, allowed : UnionType) : Type?
+    if arg.is_a?(VirtualType)
+      pieces = [] of Type
+      allowed.union_types.each do |member|
+        if piece = ArgRestriction.restrict_type(ts, arg, member)
+          pieces << piece
+        end
+      end
+      return pieces.empty? ? nil : TypeMerge.merge_all(ts.program, pieces)
+    end
+    allowed.union_types.any? { |member| !ArgRestriction.restrict_type(ts, arg, member).nil? } ? arg : nil
+  end
+
+  # Hosted Type#restriction_of?(Type): *type* itself or one of its parents. An instance stands under an instance of its
+  # generic whose arguments its own are all under (`H(Int32)` under `H(Value)`, and so a class that inherits `H(Int32)`).
+  def self.stands_under?(type : Type, allowed : Type, depth : Int32) : Bool
+    return true if type == allowed
+    return false if depth > 64
+    if allowed.is_a?(VirtualMetaclassType) && type.is_a?(MetaclassType)
+      above = TypeUnification.metaclass_of(allowed.instance_type.base_type)
+      return true if !above.nil? && type == above
+    end
+    if type.is_a?(GenericInstanceType) && allowed.is_a?(GenericInstanceType) && type.generic_type == allowed.generic_type
+      return false unless type.type_args.size == allowed.type_args.size
+      # The size stands beside the arguments.
+      return false if type.is_a?(StaticArrayInstanceType) && allowed.is_a?(StaticArrayInstanceType) && type.size_literal != allowed.size_literal
+      i = 0
+      while i < type.type_args.size
+        own = type.type_args[i]
+        other = allowed.type_args[i]
+        return false unless own.flow_name == other.flow_name || (!own.is_a?(NumberValueType) && own.implements?(other))
+        i += 1
+      end
+      return true
+    end
+    TypeIntersect.parents_of(type).any? { |parent| ArgRestriction.stands_under?(parent, allowed, depth + 1) }
+  end
+
+  # Whether *type* is an instance of a generic restricted by its arguments.
   def self.holds_instance?(type : Type) : Bool
-    return type.union_types.any? { |member| ArgRestriction.holds_instance?(member) } if type.is_a?(UnionType)
     type.is_a?(GenericInstanceType) && !type.is_a?(TupleInstanceType) && !type.is_a?(NamedTupleInstanceType) && !type.is_a?(ProcInstanceType)
   end
 
@@ -1251,7 +1351,7 @@ pub class ArgRestriction
     if arg_type.is_a?(GenericInstanceType)
       parents = arg_type.as(GenericInstanceType).parents
     elsif arg_type.is_a?(ModuleType)
-      parents = arg_type.as(ModuleType).parents
+      parents = ArgRestriction.module_parents(arg_type)
     else
       return RestrictResult.no_match
     end
@@ -1542,7 +1642,7 @@ pub class FreeBindings
       return FreeBindings.bind_instance(node, inst, free, bound, ts, scope, owner, self_type) if FreeBindings.names_generic?(node, inst.generic_type, ts, scope)
       parents = inst.parents
     elsif type.is_a?(ModuleType)
-      parents = type.as(ModuleType).parents
+      parents = ArgRestriction.module_parents(type)
     else
       return false
     end
@@ -1651,7 +1751,7 @@ pub class FreeBindings
       left = left.reject { |member| !ArgRestriction.restrict_argument(ts, scope, alternative, member, owner, free, bound, self_type).type.nil? }
     end
     return if left.empty?
-    rest : Type = left.size == arg_type.union_types.size ? arg_type : TypeMerge.merge_all(ts.program, left)
+    rest : Type = left.size == arg_type.union_types.size ? arg_type : TypeUnification.union_of(ts.program, TypeMerge.compact_types(ts.program, left))
     node.types.each do |alternative|
       name = FreeBindings.bare_free_name(alternative, open)
       bound[name] = rest if name && !bound.has_key?(name)

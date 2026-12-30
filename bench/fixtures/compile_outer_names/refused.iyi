@@ -1,0 +1,4 @@
+module refused
+
+import outer
+import outer/unimported

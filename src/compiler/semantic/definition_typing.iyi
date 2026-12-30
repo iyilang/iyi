@@ -156,10 +156,12 @@ class DefinitionProbeRunner
     end
     receiver_node : ASTNode? = nil
     unless owner.is_a?(SemanticProgram)
+      # The owner's name is read from the program: from the def's file an imported type of its first segment answers
+      # before it (`module regex/x` importing `std/regex::{Regex}`).
       if owner.is_a?(NonGenericModuleType)
-        receiver_node = Path.new(owner.to_s.split("::"))
+        receiver_node = Path.new(owner.to_s.split("::"), true)
       elsif owner.is_a?(MetaclassType)
-        receiver_node = Path.new(scope.to_s.split("::"))
+        receiver_node = Path.new(scope.to_s.split("::"), true)
       else
         receiver = "#{VAR_PREFIX}#{serial}_r"
         held << {receiver, owner.to_s}

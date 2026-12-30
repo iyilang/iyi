@@ -1,8 +1,11 @@
-"""What the hosted compiler's help says of the things 0.23.0 removed, taken out of a text: the port's help is the rest.
+"""What the hosted compiler's help and errors say of the things 0.23.0 removed, taken out of a text: the port says the rest.
 
-  without(text)   text without the lines of the commands and switches that are gone, and the few lines that said it otherwise
+  without(text)   help without the lines of the commands and switches that are gone, and the few lines that said it otherwise
+  said(text)      errors as the port words them: nobody is sent to `--crystal`, or to a README section that is not there
+  as a script     said() of each file named, in place
 """
 import re
+import sys
 
 GONE = [
     r"(?m)^    (?:bind|migrate|daemon) {5,}.*\n",
@@ -22,9 +25,34 @@ OTHERWISE = [
 ]
 
 
+SAID = [
+    (r'\(SPEC\.md III\.1\)\. (`iyi doc [^`]*` lists what it has); `iyi build --crystal` gives a program Crystal\'s library instead \(README\.md, "The library a program has"\)\.',
+     r'(SPEC.md, "0.1.0", item 3). \1.'),
+    (r"There is no standard library to require: the prelude is what a program gets, and README\.md says what is in it\. `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal",
+     "The standard library has no module of that name: `iyi guide std` lists what it and the prelude have"),
+    (r"\. `--crystal` gives a program Crystal's library instead, and there `require` means what it means in Crystal", ""),
+    (r"This is the prelude `--crystal` gives a program: .*?IYI_PATH can name that directory",
+     "The compiler builds a program with iyi's own prelude, or with none (`--prelude empty`)"),
+]
+
+
+def said(text):
+    for hosted, port in SAID:
+        text = re.sub(hosted, port, text)
+    return text
+
+
 def without(text):
     for gone in GONE:
         text = re.sub(gone, "", text)
     for hosted, port in OTHERWISE:
         text = text.replace(hosted, port)
     return text
+
+
+if __name__ == "__main__":
+    for path in sys.argv[1:]:
+        with open(path, "rb") as source:
+            text = source.read().decode("utf-8", "surrogateescape")
+        with open(path, "wb") as target:
+            target.write(said(text).encode("utf-8", "surrogateescape"))

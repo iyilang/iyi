@@ -11,6 +11,8 @@ pub enum ArmWalk
   Parents
   Modules
   Own
+  # A module around a call with no receiver, asked on its metaclass: MainVisitor#unit_arms.
+  Unit
 end
 
 # The matches of a lookup, in the hosted order. *cover_all* says the first match

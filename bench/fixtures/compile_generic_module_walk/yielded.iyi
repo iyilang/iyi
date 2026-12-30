@@ -1,0 +1,17 @@
+# Refused: the block's result comes to `C(Int32)` only through a non-generic module (yield).
+module C(T)
+end
+
+module A
+  include C(Int32)
+end
+
+class Via
+  include A
+end
+
+def yielded(& : -> C(Int32))
+  yield
+end
+
+yielded { Via.new }

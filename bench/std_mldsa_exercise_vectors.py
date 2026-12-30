@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Turn C2SP/wycheproof ML-DSA JSON vectors into the TSVs
-bench/mldsa_wycheproof.iyi reads, for ML-DSA-44, ML-DSA-65 and ML-DSA-87.
+bench/std_mldsa_exercise.iyi reads, for ML-DSA-44, ML-DSA-65 and ML-DSA-87.
 
-    python3 bench/mldsa_wycheproof_vectors.py DIR_WITH_JSON OUT_DIR
+    python3 bench/std_mldsa_exercise_vectors.py DIR_WITH_JSON OUT_DIR
 
 DIR_WITH_JSON holds mldsa_{44,65,87}_verify_test.json and
 mldsa_{44,65,87}_sign_seed_test.json (from https://github.com/C2SP/wycheproof,

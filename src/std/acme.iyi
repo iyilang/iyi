@@ -145,6 +145,7 @@ import std/x509::{X509, X509Error, X509Extension, Certificate, SigningKey}
 import std/rsa::{RsaPublicKey}
 import std/ecdsa::{EcdsaPublicKey, EcdsaCurve}
 import std/curve25519::{Ed25519PublicKey}
+import std/mldsa::{MlDsaPublicKey}
 import std/asn1::{Der, Asn1Error}
 import std/http::{HTTP, HTTPError, Request, Response}
 import std/socket::{SocketError}
@@ -913,6 +914,8 @@ pub struct AcmeJws
       public.curve == EcdsaCurve::P256 ? "ES256" : "ES384"
     when RsaPublicKey
       "RS256"
+    when MlDsaPublicKey
+      raise "acme: ML-DSA is not a JWS key for ACME"
     else
       "EdDSA"
     end
@@ -921,7 +924,7 @@ pub struct AcmeJws
   # *key* as a JWK holding its required members alone, sorted, without
   # whitespace (RFC 7638 section 3): the text its thumbprint is taken of,
   # and the `jwk` a request carries.
-  def self.jwk(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey) : String
+  def self.jwk(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaPublicKey) : String
     case key
     when EcdsaPublicKey
       size = key.curve.size
@@ -932,13 +935,15 @@ pub struct AcmeJws
     when RsaPublicKey
       n = key.modulus.to_bytes(key.size) || [] of UInt8
       "{\"e\":\"#{b64u(AcmeJws.minimal(key.exponent.to_bytes(4) || [] of UInt8))}\",\"kty\":\"RSA\",\"n\":\"#{b64u(n)}\"}"
+    when MlDsaPublicKey
+      raise "acme: ML-DSA is not a JWK key for ACME"
     else
       "{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"#{b64u(key.bytes)}\"}"
     end
   end
 
   # *key*'s JWK thumbprint (RFC 7638): base64url of the SHA-256 of `jwk`.
-  def self.thumbprint(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey) : String
+  def self.thumbprint(key : RsaPublicKey | EcdsaPublicKey | Ed25519PublicKey | MlDsaPublicKey) : String
     b64u(SHA256.hash_bytes(jwk(key)))
   end
 

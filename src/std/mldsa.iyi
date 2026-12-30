@@ -38,6 +38,11 @@
 # so the same inputs always give the same signature; pass 32 random bytes
 # to sign hedged. Nothing here reads an RNG or a clock.
 #
+# Timing: signing works on secret polynomials and branches on and divides
+# them (rejection sampling and norm checks), so it is not constant-time; an
+# attacker who can time signing may learn about the key. Verification
+# handles public data only.
+#
 # How it fails: nothing panics on input from outside. A seed that is not
 # 32 bytes, a secret key or public key of the wrong length for the level, a
 # context over 255 bytes, a randomness that is neither empty nor 32 bytes:
@@ -141,6 +146,7 @@ end
 # An ML-DSA public key: the 1,312 (44), 1,952 (65) or 2,592 (87) bytes a
 # SubjectPublicKeyInfo carries. The length names the level.
 pub struct MlDsaPublicKey
+  # The public key's bytes, as encoded.
   getter bytes : Array(UInt8)
   # 44, 65 or 87.
   getter level : Int32
@@ -155,6 +161,8 @@ pub struct MlDsaPublicKey
     new(bytes, level)
   end
 
+  # Wraps *bytes* whole at *level* (44, 65 or 87), already checked to be
+  # the right length for it.
   def initialize(@bytes : Array(UInt8), @level : Int32)
   end
 
@@ -664,6 +672,83 @@ struct MlDsa
     MlDsaKey.new(pk, sk, rho, kk, tr, s1, s2, t0)
   end
 
+  def self.bounded_s(p : MlDsaParams, poly : Array(Int64)) : Bool
+    eta = p.eta.to_i64
+    i = 0
+    while i < 256
+      v = poly[i]
+      return false if v < -eta || v > eta
+      i = i + 1
+    end
+    true
+  end
+
+  def self.bounded_t0(poly : Array(Int64)) : Bool
+    i = 0
+    while i < 256
+      v = poly[i]
+      return false if v < -4095_i64 || v > 4096_i64
+      i = i + 1
+    end
+    true
+  end
+
+  # Whether the unpacked private key (*s1*, *s2*, *t0* and *tr*) agrees with
+  # the public key its rho derives (RFC 9881 section 8.2): A*s1 + s2 must
+  # have the low bits t0 and hash to tr.
+  def self.consistent_key(p : MlDsaParams, rho : Array(UInt8), tr : Array(UInt8), s1 : Array(Array(Int64)), s2 : Array(Array(Int64)), t0 : Array(Array(Int64))) : Bool
+    z = zetas
+    s1hat = [] of Array(Int64)
+    i = 0
+    while i < p.l
+      s1hat.push(ntt(s1[i], z))
+      i = i + 1
+    end
+    amat = expand_a(p, rho)
+    pk = Array(UInt8).new(p.pk_bytes, 0_u8)
+    i = 0
+    while i < 32
+      pk[i] = rho[i]
+      i = i + 1
+    end
+    row = 0
+    while row < p.k
+      acc = Array(Int64).new(256, 0_i64)
+      j = 0
+      while j < p.l
+        q = 0
+        while q < 256
+          acc[q] = (acc[q] + amat[row][j][q] * s1hat[j][q]) % Q
+          q = q + 1
+        end
+        j = j + 1
+      end
+      w = inv_ntt(acc, z)
+      q = 0
+      while q < 256
+        w[q] = modq(w[q] + s2[row][q])
+        q = q + 1
+      end
+      a1 = Array(Int64).new(256, 0_i64)
+      q = 0
+      while q < 256
+        r = w[q] % Q
+        r0 = reduce_pm(r, 8192_i64)
+        return false unless r0 == t0[row][q]
+        a1[q] = (r - r0) >> D
+        q = q + 1
+      end
+      pb = pack_bits(a1, 10, 320)
+      i = 0
+      while i < 320
+        pk[32 + row * 320 + i] = pb[i]
+        i = i + 1
+      end
+      row = row + 1
+    end
+    SHAKE256.hash_bytes(pk, 64) == tr
+  end
+
   def self.keygen_sk_k(p : MlDsaParams, sk : Array(UInt8)) : MlDsaKey?
     return nil if sk.size != p.sk_bytes
     rho = sk[0, 32]
@@ -672,21 +757,28 @@ struct MlDsa
     s1 = [] of Array(Int64)
     i = 0
     while i < p.l
-      s1.push(unpack_s(p, sk[128 + i * p.sb, p.sb]))
+      poly = unpack_s(p, sk[128 + i * p.sb, p.sb])
+      return nil unless bounded_s(p, poly)
+      s1.push(poly)
       i = i + 1
     end
     s2 = [] of Array(Int64)
     i = 0
     while i < p.k
-      s2.push(unpack_s(p, sk[128 + p.l * p.sb + i * p.sb, p.sb]))
+      poly = unpack_s(p, sk[128 + p.l * p.sb + i * p.sb, p.sb])
+      return nil unless bounded_s(p, poly)
+      s2.push(poly)
       i = i + 1
     end
     t0 = [] of Array(Int64)
     i = 0
     while i < p.k
-      t0.push(unpack_t0(sk[128 + p.l * p.sb + p.k * p.sb + i * 416, 416]))
+      poly = unpack_t0(sk[128 + p.l * p.sb + p.k * p.sb + i * 416, 416])
+      return nil unless bounded_t0(poly)
+      t0.push(poly)
       i = i + 1
     end
+    return nil unless consistent_key(p, rho, tr, s1, s2, t0)
     MlDsaKey.new(Array(UInt8).new(0, 0_u8), sk, rho, kk, tr, s1, s2, t0)
   end
 
@@ -743,7 +835,12 @@ struct MlDsa
     kappa = 0
     sig_out = Array(UInt8).new(0, 0_u8)
     done = false
-    while !done
+    # Bound the rejection loop: a malformed secret key can reject every
+    # attempt, and mask_poly writes kappa into 16 bits, so without a cap
+    # the loop could repeat forever.
+    attempts = 0
+    while !done && attempts < 256
+      attempts = attempts + 1
       y = [] of Array(Int64)
       i = 0
       while i < p.l
@@ -1028,6 +1125,7 @@ struct MlDsa
   end
 
   def self.verify_mu_raw(p : MlDsaParams, pk : Array(UInt8), mu : Array(UInt8), sig : Array(UInt8)) : Bool
+    return false if mu.size != 64
     return false if pk.size != p.pk_bytes
     return false if sig.size != p.sig_bytes
     rho = pk[0, 32]
@@ -1148,7 +1246,6 @@ struct MlDsa
       i = i + 1
     end
 
-    return false if mu.size != 64
     c2_in = [] of UInt8
     mu.each { |b| c2_in.push(b) }
     w1enc.each { |b| c2_in.push(b) }
@@ -1245,7 +1342,7 @@ pub struct MlDsa44
   MAX_CTX_BYTES    = 255
 
   # The FIPS 204 parameter set of ML-DSA-44.
-  def self.params : MlDsaParams
+  private def self.params : MlDsaParams
     MlDsa.p44
   end
 
@@ -1295,7 +1392,7 @@ pub struct MlDsa65
   MAX_CTX_BYTES    = 255
 
   # The FIPS 204 parameter set of ML-DSA-65.
-  def self.params : MlDsaParams
+  private def self.params : MlDsaParams
     MlDsa.p65
   end
 
@@ -1345,7 +1442,7 @@ pub struct MlDsa87
   MAX_CTX_BYTES    = 255
 
   # The FIPS 204 parameter set of ML-DSA-87.
-  def self.params : MlDsaParams
+  private def self.params : MlDsaParams
     MlDsa.p87
   end
 

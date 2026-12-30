@@ -170,7 +170,7 @@ import std/ecdsa::{EcdsaPublicKey, EcdsaCurve, EcdsaHash, EcdsaError}
 import std/p256::{P256PrivateKey}
 import std/p384::{P384PrivateKey}
 import std/curve25519::{Ed25519, Ed25519PublicKey, CurveError}
-import std/mldsa::{MlDsa44, MlDsaPublicKey, MlDsaError}
+import std/mldsa::{MlDsaPublicKey, MlDsaError}
 import std/random::{Random}
 import std/big::{BigInt}
 import std/time::{Time}
@@ -637,7 +637,8 @@ pub struct X509
     when X509Oids::ML_DSA_44, X509Oids::ML_DSA_65, X509Oids::ML_DSA_87
       # RFC 9881 section 4: the parameters MUST be absent.
       return "#{algorithm} with parameters, which RFC 9881 says are absent" unless parameters.nil?
-      return "an ML-DSA signature under #{signer}'s #{X509Keys.kind(key)} key" unless key.is_a?(MlDsaPublicKey)
+      want = algorithm == X509Oids::ML_DSA_65 ? 65 : (algorithm == X509Oids::ML_DSA_87 ? 87 : 44)
+      return "an ML-DSA-#{want} signature under #{signer}'s #{X509Keys.kind(key)} key" unless key.is_a?(MlDsaPublicKey) && key.level == want
       return nil if key.verify(signed, signature)
     when X509Oids::SHA1_RSA, X509Oids::ECDSA_SHA1
       return "#{what} is signed under SHA-1, which is refused"
@@ -1300,6 +1301,10 @@ struct X509Keys
       return X509Error.new("an ML-DSA key with parameters, which RFC 9881 says are absent") unless algorithm.size == 1
       key = MlDsaPublicKey.from_bytes(X509Asn1.bytes(fields[1].bit_string)!)
       return X509Error.new(key.message) if key.is_a?(MlDsaError)
+      want = oid == X509Oids::ML_DSA_65 ? 65 : (oid == X509Oids::ML_DSA_87 ? 87 : 44)
+      unless key.level == want
+        return X509Error.new("an ML-DSA-#{want} OID carrying a #{key.bytes.size}-byte ML-DSA-#{key.level} key")
+      end
       key
     else
       X509Error.new("a key for #{oid}, which this does not read")

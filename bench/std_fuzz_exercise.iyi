@@ -89,6 +89,7 @@ import std/mlkem::{MlKem768PrivateKey, MlKemError}
 import std/ecdsa::{EcdsaError, EcdsaPublicKey, EcdsaHash}
 import std/rsa::{RsaPublicKey, RsaHash}
 import std/curve25519::{Ed25519, Ed25519PublicKey}
+import std/mldsa::{MlDsaPublicKey}
 import std/base64::{Base64}
 import std/compress::{Gzip, Zlib}
 import std/zstd::{Zstd}
@@ -837,6 +838,8 @@ def run_keys(input : Array(UInt8)) : String
            in EcdsaPublicKey
              key.verify(EcdsaHash::SHA256, SIGNED, signature)
            in Ed25519PublicKey
+             key.verify(SIGNED, signature)
+           in MlDsaPublicKey
              key.verify(SIGNED, signature)
            end
     return "PROPERTY: a key from_pem took signs under #{TlsIdentity.scheme_name(scheme)} what its certificate's key does not verify" unless good

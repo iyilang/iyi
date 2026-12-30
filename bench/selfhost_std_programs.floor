@@ -57,6 +57,7 @@ bench/std_log_exercise.iyi	passes
 bench/std_mail_exercise.iyi	passes
 bench/std_math_exercise.iyi	passes	without the generated math oracle and inputs
 bench/std_mime_exercise.iyi	passes
+bench/std_mldsa_exercise.iyi	passes
 bench/std_mlkem_exercise.iyi	passes
 bench/std_mutex_exercise.iyi	passes
 bench/std_named_tuple_exercise.iyi	passes
@@ -171,6 +172,7 @@ bench/std_log_exercise.iyi@linux-x86_64	passes
 bench/std_mail_exercise.iyi@linux-x86_64	passes
 bench/std_math_exercise.iyi@linux-x86_64	passes	without the generated math oracle and inputs
 bench/std_mime_exercise.iyi@linux-x86_64	passes
+bench/std_mldsa_exercise.iyi@linux-x86_64	passes
 bench/std_mlkem_exercise.iyi@linux-x86_64	passes
 bench/std_mutex_exercise.iyi@linux-x86_64	passes
 bench/std_named_tuple_exercise.iyi@linux-x86_64	passes
@@ -285,6 +287,7 @@ bench/std_log_exercise.iyi@windows-x86_64	passes
 bench/std_mail_exercise.iyi@windows-x86_64	passes
 bench/std_math_exercise.iyi@windows-x86_64	passes	without the generated math oracle and inputs
 bench/std_mime_exercise.iyi@windows-x86_64	passes
+bench/std_mldsa_exercise.iyi@windows-x86_64	passes
 bench/std_mlkem_exercise.iyi@windows-x86_64	passes
 bench/std_mutex_exercise.iyi@windows-x86_64	passes
 bench/std_named_tuple_exercise.iyi@windows-x86_64	passes

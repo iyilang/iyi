@@ -2,16 +2,16 @@
 # ML-DSA-87 vectors.
 #
 # Run via:
-#     ./bin/iyi run bench/mldsa_wycheproof.iyi [-- DIR]
+#     ./bin/iyi run bench/std_mldsa_exercise.iyi [-- DIR]
 #
 # With DIR holding mldsa{44,65,87}_verify.tsv and mldsa{44,65,87}_sign.tsv
-# (written by bench/mldsa_wycheproof_vectors.py from C2SP/wycheproof's
+# (written by bench/std_mldsa_exercise_vectors.py from C2SP/wycheproof's
 # mldsa_{44,65,87}_verify_test.json and mldsa_{44,65,87}_sign_seed_test.json),
 # every case of every level is checked: 180 + 210 + 241 verification cases
 # and 86 + 105 + 96 signing cases. With no DIR, a self test per level runs:
 # sizes, deterministic signing, context separation, a tampered signature,
 # and the error sentences.
-module bench/mldsa_wycheproof
+module bench/std_mldsa_exercise
 
 import std/mldsa::{MlDsa44, MlDsa65, MlDsa87, MlDsaError}
 import std/file::{File}
@@ -208,6 +208,32 @@ def selftest : Nil
             MlDsa44.keygen("short")
           end
     raise "seed error #{lv}" unless bad.as(MlDsaError).message == "mldsa: a seed is 32 bytes, not 5"
+    malformed = sk.dup
+    malformed[128] = 0xFF_u8
+    badsk = if lv == 65
+              MlDsa65.sign(malformed, "hello")
+            elsif lv == 87
+              MlDsa87.sign(malformed, "hello")
+            else
+              MlDsa44.sign(malformed, "hello")
+            end
+    raise "malformed sk #{lv}" unless badsk.is_a?(MlDsaError) && badsk.as(MlDsaError).message == "mldsa: the secret key does not unpack"
+    badtr = sk.dup
+    badtr[64] = badtr[64] ^ 1_u8
+    badtrsig = if lv == 65
+                 MlDsa65.sign(badtr, "hello")
+               elsif lv == 87
+                 MlDsa87.sign(badtr, "hello")
+               else
+                 MlDsa44.sign(badtr, "hello")
+               end
+    raise "mismatched tr #{lv}" unless badtrsig.is_a?(MlDsaError) && badtrsig.as(MlDsaError).message == "mldsa: the secret key does not unpack"
+    if lv == 44
+      badt0 = sk.dup
+      badt0[896] = badt0[896] ^ 1_u8
+      badt0sig = MlDsa44.sign(badt0, "hello")
+      raise "mismatched t0" unless badt0sig.is_a?(MlDsaError) && badt0sig.as(MlDsaError).message == "mldsa: the secret key does not unpack"
+    end
   end
   puts "selftest ok"
 end

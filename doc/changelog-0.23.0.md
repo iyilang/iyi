@@ -10,6 +10,16 @@ Crystal, which 0.22.0 was and this release no longer has.
 
 ## Its faults found and repaired before this release
 
+- **Code a test leaves a variable no type in is built (self-hosted compiler).**
+  Five shapes 0.22.0 builds were refused. A call in a loop such code stands in,
+  typed once before the loop or a declaration widened, stopped the compiler ("no
+  type for the receiver of size"); so did `next`, `break` and `return` with such
+  a variable's value in a `while a.is_a?(Int32)` over a `String`. A declared
+  local holding `a.as?(T)` of a closured `a` stopped it too ("downcast ... is
+  not ported"): the cast of the first, narrower read was kept. And a closured
+  variable a scope with a `defer` read was "read before assignment" in the
+  cleanup, or behind it.
+
 - **A variable a macro writes, captured by a proc and assigned again, is built
   (self-hosted compiler).** A `%x` of a macro that a proc literal or a block
   reads, and that is then assigned a value of another type, was refused

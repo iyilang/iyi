@@ -1,0 +1,11 @@
+# Refused by hosted and the port: the macro's read of its `%x`, which a proc reads and a later write gives a String, has
+# both types, so `&+` is no method of it (bench/lib/selfhost_pipeline.sh, beside pipeline_closure_macro).
+macro count(first, later)
+  %x = {{first}}
+  %read = -> { %x }
+  puts %x &+ 1
+  %x = {{later}}
+  puts %read.call.inspect
+end
+
+count(1, "s")

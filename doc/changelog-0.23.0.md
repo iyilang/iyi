@@ -9,6 +9,12 @@ compiler written in iyi; "hosted" and "the shipped compiler" are the one built o
 Crystal, which 0.22.0 was and this release no longer has.
 
 ## Its faults found and repaired before this release
+
+- **A variable a macro writes, captured by a proc and assigned again, is built
+  (self-hosted compiler).** A `%x` of a macro that a proc literal or a block
+  reads, and that is then assigned a value of another type, was refused
+  ("variable '__temp_7' is captured by a proc literal ..."), as was a plain name
+  in a macro's text. 0.22.0 builds them.
 - **A module read back from the artifact this compiler wrote is its module.** A
   macro of another module saw no annotation on its instance variables or its
   enums, so a type with `derive serializable` wrote a field marked

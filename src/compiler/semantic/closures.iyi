@@ -401,7 +401,7 @@ pub class ClosureFrame
     frame = home.as(ClosureFrame)
     node = frame.node
     # Another file's variables are its own, whatever they are called.
-    return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program && !(node.is_a?(Expressions) && node.code_of)
+    return "program|#{ClosuredHints.told(binding.variable.name)}" if frame.kind == FrameKind::Program && !(node.is_a?(Expressions) && node.code_of)
     ClosuredHints.group_of(frame.node, binding.variable.name)
   end
 
@@ -423,7 +423,7 @@ pub class ClosureFrame
         @refusal ||= "variable '#{binding.variable.name}' is read in a closure a macro wrote and assigned a value of another type after it: let the macro make the closure in a def that takes '#{binding.variable.name}', which nothing assigns again there"
         next
       end
-      group = ClosuredHints.late_group(closure, binding.variable.name)
+      group = ClosuredHints.late_group(closure, ClosuredHints.told(binding.variable.name))
       found = ClosuredHints.found
       found.reads[key] = group
       found.late_held[key] = LateHeld.new(read.type)

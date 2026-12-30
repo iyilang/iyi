@@ -1,11 +1,12 @@
 module compiler/semantic/closured_hints
 
-import compiler/foundation/location::{Location}
+import compiler/foundation/location::{Location, MacroText, MacroTexts}
 import compiler/syntax/ast::{ASTNode, Def, NodeMap, Var}
 import compiler/semantic/top_level::{MetaclassType, SemanticProgram, Type, UnionType}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/types::{NestGrowth, VirtualMetaclassType}
 import compiler/semantic/local_table::{LocalTable}
+import std/digest
 
 # The type every read of one mutably closured variable is given while typing (hosted MetaVar#type of a variable that is
 # closured and mutably closured: every value assigned to it, and Nil where a read found it unassigned). `version`
@@ -446,7 +447,7 @@ pub class ClosuredHints
   # A node's position key: nil where it has none, or a macro wrote it (two expansions may share it).
   def self.key(node : ASTNode, name : String) : String?
     if where = node.location
-      return nil if where.macro_expansion
+      return macro_key(where, name) if where.macro_expansion
       file = where.filename
       return String.build(file.bytesize + name.bytesize + 24) do |io|
         io << file << ':'
@@ -459,6 +460,47 @@ pub class ClosuredHints
     nil
   end
 
+  # The key of a place a macro wrote: the expansion and the place in its text. A `%x` is named by the order of the run it
+  # is expanded in (`__temp_N`), so it is told by which of the text's temporaries it is; one the text does not write (the
+  # normalizer's own) has no key.
+  private def self.macro_key(where : Location, name : String) : String?
+    text = where.macro_text
+    return nil if text.nil?
+    written = text.as(MacroText)
+    expansion = expansion_name(written)
+    return nil if expansion.nil?
+    if name.starts_with?("__temp_")
+      at = written.temps.index(name)
+      return nil if at.nil?
+      name = "%#{at}"
+    end
+    "#{expansion}:#{where.line_number}:#{where.column_number}:#{name}"
+  end
+
+  # What one expansion is called in every typing of the program: the place that expanded it, which can be in an expansion of
+  # its own, and the text it wrote with its temporaries numbered from itself. Two expansions of one name are one text at one
+  # place, as two instances of a def are.
+  private def self.expansion_name(written : MacroText) : String?
+    if name = written.hint_name
+      return name
+    end
+    site = written.site
+    return nil if site.nil?
+    at = site.as(Location)
+    outer : String? = nil
+    if at.macro_expansion
+      around = at.macro_text
+      return nil if around.nil?
+      outer = expansion_name(around.as(MacroText))
+    else
+      outer = at.filename
+    end
+    return nil if outer.nil?
+    named = "#{outer}:#{at.line_number}:#{at.column_number}:#{Std::Digest::MD5.hexdigest(written.untemped)}"
+    written.hint_name = named
+    named
+  end
+
   # The key of a read inside a `defer` cleanup's proc of a variable from outside it. The cleanup's text is typed twice,
   # as the proc the runtime holds and as the scope's own inline run (Normalizer#apply_defers), at one position: hosted
   # binds only the proc's reads to the variable's MetaVar, so the proc's entries are told apart, and so are the reads of what
@@ -467,10 +509,26 @@ pub class ClosuredHints
     own ? "#{key}~own" : "#{key}~cleanup"
   end
 
-  # The group of the variable *name* of the scope *owner* (a def or a block) writes; nil in a macro's expansion.
+  # *name* as every typing of the program calls it: a `%x` is numbered by the order of the run that expands it, so it is
+  # told by the first expansion that writes it and which of that text's temporaries it is.
+  def self.told(name : String) : String
+    return name unless name.starts_with?("__temp_")
+    written = MacroTexts.home(name)
+    return name if written.nil?
+    expansion = expansion_name(written.as(MacroText))
+    expansion ? "#{expansion}%#{written.as(MacroText).temps.index(name)}" : name
+  end
+
+  # The group of the variable *name* of the scope *owner* (a def or a block) writes.
   def self.group_of(owner : ASTNode, name : String) : String?
+    name = ClosuredHints.told(name)
     if where = owner.location
-      return nil if where.macro_expansion
+      if where.macro_expansion
+        text = where.macro_text
+        return nil if text.nil?
+        expansion = expansion_name(text.as(MacroText))
+        return expansion ? "#{expansion}:#{where.line_number}:#{where.column_number}|#{name}" : nil
+      end
       return "#{where.filename}:#{where.line_number}:#{where.column_number}|#{name}"
     end
     nil

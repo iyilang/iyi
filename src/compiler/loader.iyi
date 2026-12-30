@@ -1626,7 +1626,9 @@ pub class Loader
       written_parser.macro_expansion = true
       written_parser.macro_site_line = site.expanded_line
       written_parser.macro_site_column = site.expanded_column
-      written_parser.macro_text = MacroTexts.add(a_macro.name, report.output, a_macro.location, site)
+      number = MacroTexts.add(a_macro.name, report.output, a_macro.location, site)
+      MacroTexts.at(number).early = true
+      written_parser.macro_text = number
     end
     written_parser.quiet_refusal = true
     parsed = group do |g|

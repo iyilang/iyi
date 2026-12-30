@@ -6920,8 +6920,8 @@ mutate_compiler_source "a file's code is typed over the variables of the one bef
   -- check_port_fn file_variables_port
 mutate_compiler_source "what a file's variables are given is told by their name alone" \
   "$REPO/src/compiler/semantic/closures.iyi" \
-  '    return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program && !(node.is_a?(Expressions) && node.code_of)' \
-  '    return "program|#{binding.variable.name}" if frame.kind == FrameKind::Program' \
+  '    return "program|#{ClosuredHints.told(binding.variable.name)}" if frame.kind == FrameKind::Program && !(node.is_a?(Expressions) && node.code_of)' \
+  '    return "program|#{ClosuredHints.told(binding.variable.name)}" if frame.kind == FrameKind::Program' \
   -- check_port_fn file_variables_port
 mutate_compiler_source "a file's code closes over the variables of the whole program" \
   "$REPO/src/compiler/semantic/closures.iyi" \

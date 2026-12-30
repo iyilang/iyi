@@ -295,7 +295,7 @@ src/compiler/native/aarch64/asm_general.iyi 20
 src/compiler/native/aarch64/asm_operand.iyi 69
 src/compiler/native/aarch64/asm_vector.iyi 35
 # file shrank: the file holds 44 declarations and every one agrees; this row was 55 while the file held more
-src/compiler/native/aarch64/encode.iyi 46
+src/compiler/native/aarch64/encode.iyi 47
 src/compiler/native/aarch64/fold.iyi 15
 src/compiler/native/aarch64/isel.iyi 229
 src/compiler/native/aarch64/opcodes.iyi 7
@@ -323,7 +323,7 @@ src/compiler/native/debug_places.iyi 17
 src/compiler/native/driver.iyi 109
 src/compiler/native/emit.iyi 41
 # file shrank: the file holds 20 declarations and every one agrees; this row was 22 while the file held more
-src/compiler/native/frame.iyi 20
+src/compiler/native/frame.iyi 22
 src/compiler/native/function_values.iyi 24
 src/compiler/native/held_addresses.iyi 12
 src/compiler/native/jump_table.iyi 12
@@ -345,7 +345,7 @@ src/compiler/native/link/pkg_config.iyi 4
 src/compiler/native/link/wasi_link.iyi 12
 src/compiler/native/lower.iyi 47
 src/compiler/native/mir.iyi 367
-src/compiler/native/mir.iyi@darwin 383
+src/compiler/native/mir.iyi@darwin 385
 src/compiler/native/mir.iyi@linux 383
 src/compiler/native/mir.iyi@windows 383
 src/compiler/native/mir_clean.iyi 6

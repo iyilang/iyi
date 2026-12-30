@@ -1,0 +1,12 @@
+module main
+
+import shape
+import app/shape
+import app/use
+import b/shape
+import c/mid
+import d/shape
+
+# What a module's file imports answers a path through it, from another file too.
+puts C::Mid::LIMIT
+puts C::Mid::T.new.who

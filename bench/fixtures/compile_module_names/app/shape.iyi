@@ -1,0 +1,3 @@
+module app/shape
+
+pub LIMIT = 55

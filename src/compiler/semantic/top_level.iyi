@@ -6203,6 +6203,17 @@ pub class SemanticProgram < NonGenericModuleType
   # What the imports in types' bodies bring, by the type.
   getter body_imports : Hash(UInt64, BodyImports) = Hash(UInt64, BodyImports).new
 
+  # The import table of each unit module's file, by the unit. Hosted keeps a file's imports in the scope that wrote
+  # them (`using_modules?`), so they answer a later item of a path too, not the first alone: `Shape::LIMIT` in
+  # `module b/shape`, where `Shape` is that module itself and `LIMIT` is what it imports.
+  getter unit_imports : Hash(UInt64, Hash(String, Type)) = Hash(UInt64, Hash(String, Type)).new
+
+  # The type the imports of the file of the unit *scope* bring as *name*.
+  def unit_imported_type?(scope : Type, name : String) : Type?
+    table = @unit_imports[scope.object_id]?
+    table ? imported_type_in(table, name) : nil
+  end
+
   # The type an import in the body of *scope* brings as *name*.
   def body_imported_type?(scope : Type, name : String) : Type?
     return nil if @body_imports.empty?
@@ -7522,7 +7533,7 @@ pub class SemanticProgram < NonGenericModuleType
           # Hosted path_lookup.cr 156-162: a later path item is also looked up in the type's
           # parents (and theirs), so `TlsClient::HANDSHAKE_TIMEOUT_MS` finds TlsConnection's constant.
           if curr.nil? && c.is_a?(ModuleType)
-            curr = lookup_path_item_in_parents(c.as(ModuleType), name)
+            curr = lookup_path_item_in_parents(c.as(ModuleType), name) || unit_imported_type?(c, name)
           end
         else
           return nil
@@ -8536,6 +8547,19 @@ pub class SemanticProgram < NonGenericModuleType
     nil
   end
 
+  # Whether *found*, which the first name of *path* met in a scope on the way out, is one the walk passes over:
+  # its unit module is not reached by the file that wrote the path.
+  def walled_path?(path : Path, found : Type) : Bool
+    return false unless iyi_prelude
+    location = path.location
+    return false if location.nil? || path.iyi_synthetic
+    unit = unit_around(found)
+    return false if unit.nil?
+    reached = @reached_units[location.filename]?
+    return false if reached && reached.includes?(unit.object_id)
+    walled_unit?(location, found)
+  end
+
   # The units each file was found to reach (import_wall_error?), by the name its nodes carry.
   @reached_units : Hash(String, Set(UInt64)) = Hash(String, Set(UInt64)).new
 
@@ -8765,12 +8789,19 @@ pub class SemanticProgram < NonGenericModuleType
     # the program or the unit module the file's header made, so the first of those the walk reaches answers for them
     # and a type, or an ancestor of one, between the type and that scope comes first.
     t : Type? = nil
+    walled : Type? = nil
     scope : ModuleType? = current_type
     own = true
     imports_open = true
     while scope
       hosts = scope.is_a?(SemanticProgram) || scope.iyi_unit
       found = scope.is_a?(SemanticProgram) ? type_read_at(first_name, path.location) : scope.lookup_type(first_name)
+      # A type of a unit module the file that wrote the path does not reach is no name in scope: the walk goes on
+      # outward, and the walled type is the answer only when nothing else is found (hosted path_lookup.cr).
+      if found && walled_path?(path, found)
+        walled = found
+        found = nil
+      end
       if found
         found = imported_over_shell(found, first_name) if own || (hosts && imports_open)
       elsif own && !scope.is_a?(SemanticProgram) && scope.name == first_name
@@ -8784,13 +8815,6 @@ pub class SemanticProgram < NonGenericModuleType
         found = imported_in_scope?(scope, first_name)
       end
       if found
-        # iyi: a sibling unit module found by walking out loses to the program's type of the same name
-        # (hosted path_lookup.cr:177-187): inside `Compiler::Lower::Asm`, `Compiler` is the program's.
-        if !own && found.is_a?(ModuleType) && found.as(ModuleType).iyi_unit
-          if top = lookup_type(first_name)
-            found = top
-          end
-        end
         t = found
         break
       end
@@ -8800,7 +8824,7 @@ pub class SemanticProgram < NonGenericModuleType
     end
     # The walk ends at the program, whose imports are the names the files without a `module` header import: the import wall
     # answers for one the path's own file does not reach.
-    t = headerless_import?(first_name) || moved_package_item(first_name, path) if t.nil?
+    t = headerless_import?(first_name) || walled || moved_package_item(first_name, path) if t.nil?
     if t.nil?
       return nil
     end
@@ -10892,6 +10916,7 @@ pub class TopLevelVisitor < Visitor
       end
       @unit = type
       type.iyi_unit = true
+      @program.unit_imports[type.object_id] = @program.current_imports
       type.iyi_unit_place = node.location if type.iyi_unit_place.nil?
       unless @import_macros.empty?
         table = type.imported_macros || (type.imported_macros = Hash(String, Array(ModuleType)).new)

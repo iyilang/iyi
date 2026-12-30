@@ -1,0 +1,47 @@
+module b/shape
+
+import shape::*
+
+pub def go : String
+  "own-go"
+end
+
+puts Shape::LIMIT
+puts Shape::T.new.who
+puts Shape::Color::Red.value
+
+pub struct U
+  def initialize
+  end
+end
+
+impl Shape::Named for U
+  def nm : String
+    "u"
+  end
+end
+
+puts U.new.full
+puts Shape.go
+
+def limits(x : Shape::T) : String
+  x.who + " " + Shape::LIMIT.to_s
+end
+
+puts limits(Shape::T.new)
+puts ([] of Shape::T).class
+
+class C
+  alias Held = Shape::T
+
+  def own : String
+    Shape.go
+  end
+
+  def first : Int32
+    Shape::LIMIT + Held.new.who.size
+  end
+end
+
+puts C.new.own
+puts C.new.first

@@ -2350,7 +2350,10 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
   names the functions a pass put in where they were called. An argument is
   shown while a register or the stack holds it; every other variable says
   that it is optimized out, and none shows a value it does not have. A
-  breakpoint stops only where no code of a later line has run.
+  breakpoint stops only where no code of a later line has run. A loop whose
+  whole result is known while building is computed there and has no code to
+  stop at, and the turns of a loop written out one behind the other may be
+  stopped at once for all of them.
 
 - **`IyiPanic.hook`: a program is told of its own panics (#382, #394, @Tuntii).** A proc
   set once, before any task starts, and called with a panic's message,

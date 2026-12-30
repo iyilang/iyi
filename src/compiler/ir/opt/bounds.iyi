@@ -1226,7 +1226,9 @@ class LoopCopy
         target
       end
     end
-    into.insts << Inst.new(stays ? Op::Br : term.op, term.type, stays ? nil : term.args.map { |arg| value(arg) }, 0_i64, nil, aims, stays ? nil : term.stored_cases, "")
+    jump = Inst.new(stays ? Op::Br : term.op, term.type, stays ? nil : term.args.map { |arg| value(arg) }, 0_i64, nil, aims, stays ? nil : term.stored_cases, "")
+    jump.loc = term.loc # bounds-jump-place
+    into.insts << jump
   end
 
   # What stands in the copy for an instruction: the instruction with the copy's values, or something that says more, now that the needs
@@ -1259,6 +1261,7 @@ class LoopCopy
     when Op::ExtractValue
       if inst.aux_int == 0_i64 && (pair = @loop.overflow_pair(inst.args[0])) && (known || @loop.exact.has_key?(pair[0]))
         made = Inst.new(pair[1], inst.type, pair[0].args.map { |arg| value(arg) }, 2_i64, nil, nil, nil, "")
+        made.loc = inst.loc
         into.insts << made
         return made
       end

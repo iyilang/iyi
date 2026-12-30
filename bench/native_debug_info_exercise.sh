@@ -165,6 +165,10 @@ prove_mutation 'a call leaves the registers as they were' "$NATIVE/debug_places.
   '    inst.clobbers.each { |r| table.registers[r] = -1 }' '    nil' -- mutant_tells || status=1
 prove_mutation 'a line is stopped at where its work is done ahead' "$NATIVE/driver.iyi" \
   'stop = mf.debug_optimized ? mf.stops[at] : true' 'stop = true' -- mutant_tells || status=1
+prove_mutation 'the branches of a loop written out have no line' "$OPT/unroll.iyi" \
+  '    made.loc = term.loc' '    nil' -- mutant_tells || status=1
+prove_mutation 'the branches of a loop copied without its checks have no line' "$OPT/bounds.iyi" \
+  'jump.loc = term.loc # bounds-jump-place' 'nil' -- mutant_tells || status=1
 case "$HOST_ID" in
   linux-x86_64)
     prove_mutation 'a register is told of under the frame of a call' "$NATIVE/debug_places.iyi" \

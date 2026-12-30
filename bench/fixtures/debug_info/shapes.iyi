@@ -112,7 +112,9 @@ def tour(text : String, color : Color, point : Point) : Int32
   end
   total = add.call(4)
   holder = Holder.new(count, beast)
-  total += holder.look(2)
+  # How many turns is not known while building: the passes compute a loop of two known turns there and then, and no code of
+  # its lines is left for a debugger to stop at.
+  total += holder.look(Holder::LIMITS.size)
   total += point.scaled(3)
   puts total # in-tour
   total + list.size + text.size

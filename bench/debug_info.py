@@ -426,6 +426,8 @@ def argument_steps(work, gdb, lldb):
              and (gone(dict(seen).get("self", "")) or bool(re.search(r"(?:= |\) )7$", width))), f"{seen} {width}")
     made, = ask("at-hoisted", "print Tally::made" if gdb else MADE.format("Tally"))
     step("a line whose work is done ahead of the loop is stopped at in the loop", bool(re.search(r"(?:= |\) )1$", made)), made)
+    frames, = ask("at-written-out", "backtrace" if gdb else "bt")
+    step("a stop in a loop written out has the frames of the program", bool(re.search(r"#0:? .*shares ?\(.*#1:? .*shared ?\(", frames, re.S)), frames[:600])
     seen = values_said(ask("at-summed", *asked[:1])[0])
     step("an argument is still told of behind the first instruction that reads it", ("whole", "5") in seen, f"{seen}")
     if gdb:

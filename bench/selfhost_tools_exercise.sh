@@ -301,6 +301,21 @@ prove_mutation "vet counts no call" "$COMMAND/unreachable.iyi" \
   -- asks "vet types.iyi" || status=1
 
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "vet does not enter a proc literal" "$COMMAND/unreachable.iyi" \
+  $'    node.def.body.accept(self)\n    false' '    false' \
+  -- asks "vet reach.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "vet lists the new the compiler made of an initialize" "$COMMAND/unreachable.iyi" \
+  'made_new?(definition)' 'typing_new?(definition)' \
+  -- asks "vet reach.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
+prove_mutation "vet lists a C struct's field setters" "$COMMAND/unreachable.iyi" \
+  '    return if body.is_a?(Primitive) && body.name == "struct_or_union_set"' '    nil' \
+  -- asks "vet reach.iyi" || status=1
+
+MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 prove_mutation "a class is measured without its variables" "$COMMAND/hierarchy.iyi" \
   '@typer.size_of(whole ? @typer.llvm_struct_type(measured, true) : @typer.llvm_type(measured, true))' '@typer.size_of(@typer.llvm_type(measured, true))' \
   -- asks "tool hierarchy -e Animal types.iyi" || status=1

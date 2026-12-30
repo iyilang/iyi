@@ -78,6 +78,7 @@ pub class Analysis
     config.static_link = opts.static_link
     config.library_paths = EnvironmentCommand.library_paths
     config.cache_root = macro_cache_root
+    config.prints_link = opts.verbose
     if opts.cross_compile
       config.object_filename = output
     elsif opts.emit_targets.includes?("obj")

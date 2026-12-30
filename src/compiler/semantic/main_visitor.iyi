@@ -8027,6 +8027,7 @@ pub class MainVisitor < TypeNodeHost
         end
       end
       @vars = handler_vars
+      lose_read_type(before_untyped)
       writes = Set(String).new
       @handler_writes << writes
       swap = CleanupSwap.new
@@ -8047,6 +8048,7 @@ pub class MainVisitor < TypeNodeHost
       @cleanup_swaps.delete(writes.object_id)
       after_cleanup = @vars
       @vars = after_body
+      lose_read_type(before_untyped)
       swap.renewed.each do |name|
         if type = (before_body.has_key?(name) ? handler_vars : assigned)[name]?
           # What the body left stays: Nil where a path of it leaves the variable unset.
@@ -8093,6 +8095,15 @@ pub class MainVisitor < TypeNodeHost
       set_type(node, type)
     end
     false
+  end
+
+  # A read gives a mutably closured local that a test left no type the MetaVar's again (visit(Var)). Where a handler's
+  # tables do not hold the name that read put in the body's, or in the cleanup's, it has no type as before the handler,
+  # and is read as such there rather than as a name no path assigned.
+  private def lose_read_type(before_untyped : Hash(String, String)) : Nil
+    before_untyped.each do |name, reason|
+      @untyped_locals[name] = reason unless @vars.has_key?(name)
+    end
   end
 
   # Where the `next` and `break` of the code being typed put what the locals hold: the loop's and the block's around it.

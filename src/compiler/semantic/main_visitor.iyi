@@ -17167,6 +17167,20 @@ pub class MainVisitor < TypeNodeHost
     closes
   end
 
+  # Whether *call* is given a value of a generic class nothing made (`x.is_a?(G3)` narrows to it). No such value
+  # exists, and a def typed for it has the parameters unbound, so a call that got no type is untyped for that.
+  private def given_never_made?(call : Call) : Bool
+    return true if call.args.any? { |arg| never_made?(arg) }
+    named = call.named_args
+    !named.nil? && named.any? { |arg| never_made?(arg.value) }
+  end
+
+  # Whether *arg* is typed as a generic class that has no instance and no subclass, so it holds nothing.
+  private def never_made?(arg : ASTNode) : Bool
+    type = type_of?(arg)
+    type.is_a?(GenericClassType) && valueless?(type)
+  end
+
   def leaf_call_untyped?(node : Call, rec_type : Type) : Bool
     return false if node.name == "new" || rec_type.is_a?(UnionType) || TypeQueries.metaclass?(rec_type)
     return false unless valueless?(rec_type)
@@ -17184,7 +17198,7 @@ pub class MainVisitor < TypeNodeHost
   end
 
   def leaf_call?(node : ASTNode) : Bool
-    @untyped_reasons[node]? == LEAF_CALL_REASON
+    @untyped_reasons[node]? == LEAF_CALL_REASON || (node.is_a?(Call) && type_of?(node).nil? && given_never_made?(node))
   end
 
   # Hosted Call#lookup_matches_with_scope_in (call.cr:285-301): a receiverless call in a with ... yield's block looks in
@@ -18554,6 +18568,13 @@ pub class MainVisitor < TypeNodeHost
   # Hosted super starts at the lexical def owner, but retains the call's dynamic self.
   def visit_super(node : Call) : Bool
     return false if dead_argument?(node)
+    # A module nothing includes has no value, so a `super` in a def typed with the module as its self is never made;
+    # an includer's own typing of the def looks it up.
+    if (self_type = @scope) && TypeIndirection.nothing_includes?(self_type)
+      set_type(node, @program.no_return_type)
+      @unreachable = true
+      return false
+    end
     @super_arms = nil
     target_def = super_target_def(node)
     return false if target_def.nil?

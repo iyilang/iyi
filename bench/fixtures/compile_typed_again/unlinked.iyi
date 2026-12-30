@@ -1,0 +1,35 @@
+@[Unsafe("calls a C function")]
+module unlinked
+
+# The reads of `seen` are typed again on the spot, since a block that is kept writes it. The library is missing for every typing of
+# the program, so that refusal asks for none.
+@[Link("no_such_library_of_iyi")]
+lib LibNone
+  fun none_such = iyi_none_such(value : Int32) : Int32
+end
+
+class Hooks
+  @kept : Array(Proc(Int32, Nil))
+
+  def initialize
+    @kept = [] of Proc(Int32, Nil)
+  end
+
+  def on(&block : Int32 -> Nil) : Nil
+    @kept << block
+  end
+
+  def fire(value : Int32) : Nil
+    @kept.each { |hook| hook.call(value) }
+  end
+end
+
+def last_seen(hooks : Hooks) : Int32
+  seen = nil
+  hooks.on { |value| seen = value }
+  hooks.fire(41)
+  found = seen
+  found.nil? ? -1 : found + 1
+end
+
+puts last_seen(Hooks.new), LibNone.none_such(1)

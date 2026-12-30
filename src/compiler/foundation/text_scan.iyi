@@ -18,6 +18,42 @@ pub class TextScan
     at
   end
 
+  # Where the first of a line break, a NUL and a byte past ASCII at or after *from* is, or the text's size.
+  def self.plain_line_end(text : String, from : Int32) : Int32
+    bytes = text.to_unsafe
+    size = text.bytesize
+    at = from
+    while at + 8 <= size
+      held = (bytes + at).as(Pointer(UInt64)).value
+      # A word less one in each byte borrows into the high bit of a byte that is zero, and one that is 10 is zero once changed by it.
+      breaks = held ^ 0x0a0a0a0a0a0a0a0a_u64
+      break unless ((held | (held &- 0x0101010101010101_u64) | (breaks &- 0x0101010101010101_u64)) & 0x8080808080808080_u64) == 0_u64
+      at += 8
+    end
+    while at < size
+      byte = bytes[at]
+      break if byte == 10_u8 || byte == 0_u8 || byte >= 0x80_u8
+      at += 1
+    end
+    at
+  end
+
+  # Where the first line break at or after *from* is, or the text's size.
+  def self.line_end(text : String, from : Int32) : Int32
+    bytes = text.to_unsafe
+    size = text.bytesize
+    at = from
+    while at + 8 <= size
+      held = (bytes + at).as(Pointer(UInt64)).value ^ 0x0a0a0a0a0a0a0a0a_u64
+      break unless ((held &- 0x0101010101010101_u64) & (held ^ 0xffffffffffffffff_u64) & 0x8080808080808080_u64) == 0_u64
+      at += 8
+    end
+    while at < size && bytes[at] != 10_u8
+      at += 1
+    end
+    at
+  end
+
   # Whether *word* is in *text*. *rare* is a place in *word* whose byte texts seldom have: that byte alone is looked for.
   def self.includes?(text : String, word : String, rare : Int32) : Bool
     bytes = text.to_unsafe

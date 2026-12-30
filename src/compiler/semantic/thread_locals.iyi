@@ -16,7 +16,7 @@ import std/file::{File}
 
 pub class ThreadLocals
   def initialize(@visitor : MainVisitor)
-    @share = ShareFacts.new(@visitor)
+    @share = ShareFacts.of(@visitor)
   end
 
   # Refuses the first thread-local class variable of the program that may hold a reference.

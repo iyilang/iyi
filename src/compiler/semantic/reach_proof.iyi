@@ -280,7 +280,7 @@ pub class ReachProof
 
   def initialize(@visitor : MainVisitor, @root : ASTNode, @spawns : SpawnAnalysis)
     @program = @visitor.program
-    @share = ShareFacts.new(@visitor)
+    @share = ShareFacts.of(@visitor)
     @reach = ShareReach.new(@visitor, @root)
     @visitor.typed_instances.each do |instance|
       if owner = instance.self_type

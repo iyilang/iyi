@@ -1,0 +1,78 @@
+# A call through A gives C, which declares nothing, copies of what it inherits, B's `ov(Int32)` and A's `ov(String)`, and A's
+# `ov(Int32)` is laid over B's: the call typed a second time finds A's. The body whose variable is written by a closure inside
+# another closure is typed from source again, once, and not in passes, so that B's runs for C.
+class A
+  def ov(q : Int32) : String
+    "a" + {{ @type.name.stringify }}
+  end
+
+  def ov(q : String) : String
+    "b" + q
+  end
+end
+
+class B < A
+  def ov(q : Int32) : String
+    "S" + super(q)
+  end
+end
+
+class C < B
+end
+
+class Cell
+  @k : (-> Nil)? = nil
+
+  def keep(&b : -> Nil) : Nil
+    @k = b
+  end
+
+  def run : Nil
+    if k = @k
+      k.call
+    end
+  end
+end
+
+def in_procs(k : Int32) : Nil
+  outer = -> do
+    r : A = A.new
+    r = C.new if k > 0
+    v = 1
+    v = "s" if k > 0
+    inner = -> do
+      puts r.ov(v)
+      v = 1
+      puts r.ov(v)
+      nil
+    end
+    inner.call
+    nil
+  end
+  outer.call
+end
+
+def in_blocks(k : Int32) : Nil
+  cell = Cell.new
+  cell.keep do
+    r : A = A.new
+    r = C.new if k > 0
+    v = 1
+    v = "s" if k > 0
+    inner = Cell.new
+    inner.keep do
+      puts r.ov(v)
+      v = 1
+      puts r.ov(v)
+      nil
+    end
+    inner.run
+    nil
+  end
+  cell.run
+end
+
+in_procs(0)
+in_procs(1)
+in_blocks(0)
+in_blocks(1)

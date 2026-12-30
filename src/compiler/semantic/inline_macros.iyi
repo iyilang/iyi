@@ -405,6 +405,16 @@ def parse_site_text(text : String, parse_file : String, site : ASTNode, line : I
 end
 
 def parse_expansion(text : String, parse_file : String, site : ASTNode, line : Int32, in_lib : Bool, locals : Array(String), in_def : Def?, marks : Array(LocMark), in_type : Bool, body : MacroBody, hook : Macro?) : ASTNode
+  # A hook's text is its macro's, and any other site's one with no name.
+  number = MacroTexts.add(hook ? hook.name : "macro_#{site.object_id}", text, hook ? hook.location : site.location, site.location)
+  origins = LocMark.line_origins(text, marks)
+  # What a loop in a type's body writes (iyi-web's routes, 320 KB) is as long as many files. A piece does not know that it is in
+  # a type, where a `require` is refused and the `where` of a method may stand.
+  if text.bytesize >= SiteTrees::LONG && origins && (placed = site.location) && !placed.pragma_file && body.code? && !in_lib && in_def.nil? && locals.empty? && !LocMark.moves?(marks) && !TextScan.includes?(text, "require", 2) && !TextScan.includes?(text, "where", 0)
+    if read = SiteTrees.read_beside(text, parse_file, origins, placed, number)
+      return read
+    end
+  end
   scopes = [Set(String).new] of Set(String)
   locals.each { |name| scopes[0].add(name) }
   parser = Parser.new(text, parse_file, nil, scopes)
@@ -424,10 +434,9 @@ def parse_expansion(text : String, parse_file : String, site : ASTNode, line : I
   end
   parser.macro_site_line = site_line
   parser.macro_site_column = site_column
-  # A hook's text is its macro's, and any other site's one with no name.
-  parser.macro_text = MacroTexts.add(hook ? hook.name : "macro_#{site.object_id}", text, hook ? hook.location : site.location, site.location)
+  parser.macro_text = number
   parser.location_marks = marks if LocMark.moves?(marks)
-  parser.line_origins = LocMark.line_origins(text, marks)
+  parser.line_origins = origins
   return parser.parse_enum_body if body.enum_members?
   return parser.parse_c_struct_body if body.c_struct_fields?
   in_lib ? parser.parse_lib_body : parser.parse

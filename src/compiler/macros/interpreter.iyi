@@ -172,6 +172,8 @@ pub class MacroInterpreter
   property location_file : String = ""
   @path_lookup : Proc(Path, ASTNode?)?
   property host_flags : Array(String)? = nil
+  # What every piece of text is worth.
+  @nothing : Nop = Nop.new
 
   # `flags` is the flag set `flag?` answers from. Left out, it is the host's,
   # as the hosted interpreter's default is. `scope_name` is what `@type` and
@@ -2385,7 +2387,7 @@ pub class MacroInterpreter
         end
       end
       @str << ml.value
-      @last = Nop.new
+      @last = @nothing
       return @last
     end
 

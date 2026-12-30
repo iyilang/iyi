@@ -680,6 +680,8 @@ pub class Loader
     @import_trail = [] of String
     @file_packages = Hash(String, String).new
     @resolutions = Hash(String, ImportResolution).new
+    @found_modules = Hash(String, ImportTarget).new
+    @found_in_package = Hash(String, ImportTarget).new
     @module_packages = Hash(String, String).new
     SiteTrees.reset
     @working_dir = hosted_working_dir
@@ -1470,6 +1472,11 @@ pub class Loader
   # Where the import being resolved is written.
   @loading_written : Location? = nil
 
+  # The files the search roots gave for a module's path, one name being imported all over a program: from the program's own
+  # code, and from a package's. A module that was not found is looked for again, since a macro may write it.
+  @found_modules : Hash(String, ImportTarget) = Hash(String, ImportTarget).new
+  @found_in_package : Hash(String, ImportTarget) = Hash(String, ImportTarget).new
+
   private def resolve_import_target(written : String) : ImportTarget
     path = expand_short_name(written)
     package = resolve_package(path)
@@ -1525,11 +1532,15 @@ pub class Loader
     inside_package = !@package_stack.empty?
     relative = inside_package ? nil : @project_root
     header = inside_package ? nil : @header_root
+    found = inside_package ? @found_in_package : @found_modules
+    if known = found[path]?
+      return known
+    end
     if one = @iyi_path.find(path, relative, header, false)
       raw = @iyi_path.import_raw(path, relative, header, @working_dir, one)
       # Hosted takes the header root from the entry's header alone: the name it gives the file is that search's.
       host = @iyi_path.host_import_name(path, relative, header, @working_dir) || raw
-      return ImportTarget.new(path, one, raw, host)
+      return found[path] = ImportTarget.new(path, one, raw, host)
     end
     ImportTarget.new(path)
   end

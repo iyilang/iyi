@@ -1,6 +1,7 @@
 module compiler/semantic/local_table
 
 import compiler/semantic/top_level::{Type}
+import std/slice::{Bytes}
 
 # What the tables of one def know of its names together: where each was found last, by the string it was asked with, and which
 # names were ever there. The first is a guess, taken only if that very string stands there. Of the second a table has some, so
@@ -9,15 +10,16 @@ pub class LocalNames
   PLACES = 256
   WORDS  =  16
 
-  @places : Array(Int32) = Array(Int32).new(PLACES, 0)
+  # A place past 255 is kept short, and is a wrong guess.
+  @places : Bytes = Bytes.new(PLACES)
   @seen : Array(UInt64) = Array(UInt64).new(WORDS, 0_u64)
 
   def place(name : String) : Int32
-    @places[slot(name)]
+    @places[slot(name)].to_i32
   end
 
   def found(name : String, place : Int32) : Nil
-    @places[slot(name)] = place
+    @places[slot(name)] = (place & 255).to_u8
     nil
   end
 
@@ -81,9 +83,15 @@ pub class LocalTable
   # block or a proc they are not there yet (written). A write takes a name off (wrote). Nobody writes to the list: tables share it.
   property kept : Array(String)? = nil
 
+  # The lists of every table that has no local yet, which most never get: shared, so a write makes the table lists of its own.
+  NO_NAMES = [] of String
+  NO_TYPES = [] of Type
+
   def initialize
-    @names = [] of String
-    @types = [] of Type
+    @names = NO_NAMES
+    @types = NO_TYPES
+    @names_shared = true
+    @types_shared = true
   end
 
   protected def initialize(@names : Array(String), @types : Array(Type), @bits : UInt64, @marks : UInt64, @places : Hash(String, Int32)?, @near : LocalNames?, @unset : Array(String)?, @kept : Array(String)?)

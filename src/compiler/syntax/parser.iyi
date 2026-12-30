@@ -3140,6 +3140,7 @@ pub class Parser < Lexer
     # exhaustive (`in`) or not (`when`), and every later arm must use the same keyword.
     exhaustive : Bool? = nil
     when_exps = [] of ASTNode
+    when_hashes = [] of Int32
     end_location : Location? = nil
     while true
       case @token.keyword
@@ -3188,13 +3189,13 @@ pub class Parser < Lexer
               end
               tuple = TupleLiteral.new(tuple_elements).at(curly_location)
               when_conds << tuple
-              add_when_exp(when_exps, tuple)
+              add_when_exp(when_exps, when_hashes, tuple)
               check(TokenKind::OP_RCURLY)
               next_token_skip_space
             else
               exp = parse_when_expression(cond, true, is_in)
               when_conds << exp
-              add_when_exp(when_exps, exp)
+              add_when_exp(when_exps, when_hashes, exp)
               skip_space
             end
             break if when_expression_end
@@ -3204,7 +3205,7 @@ pub class Parser < Lexer
             exp = parse_when_expression(cond, true, is_in)
             check_valid_exhaustive_expression(exp) if is_in
             when_conds << exp
-            add_when_exp(when_exps, exp)
+            add_when_exp(when_exps, when_hashes, exp)
             skip_space
             break if when_expression_end
           end
@@ -3255,13 +3256,20 @@ pub class Parser < Lexer
     syntax_error("expression of exhaustive case (case ... in) must be a constant (like `IO::Memory`), a generic (like `Array(Int32)`), a bool literal (true or false), a nil literal (nil) or a question method (like `.red?`)", loc)
   end
 
-  # Hosted add_when_exp (parser.cr 4488-4497): a constant arm written twice is refused.
-  def add_when_exp(when_exps : Array(ASTNode), exp : ASTNode) : Nil
+  # Hosted add_when_exp (parser.cr 4488-4497): a constant arm written twice is refused. *hashes*, one for each of *when_exps*,
+  # tell most of them apart: the tables of the compiler and of std have hundreds of arms.
+  def add_when_exp(when_exps : Array(ASTNode), hashes : Array(Int32), exp : ASTNode) : Nil
     return unless when_exp_constant?(exp)
-    if when_exps.any? { |seen| seen == exp }
-      syntax_error("duplicate when #{exp} in case", exp.location || @token.location)
+    hash = exp.hash
+    at = 0
+    while at < hashes.size
+      if hashes[at] == hash && when_exps[at] == exp
+        syntax_error("duplicate when #{exp} in case", exp.location || @token.location)
+      end
+      at += 1
     end
     when_exps << exp
+    hashes << hash
   end
 
   # Hosted when_exp_constant? (parser.cr 4499-4520): only constant values, since a call may

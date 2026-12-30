@@ -41,6 +41,7 @@ TREE = {
  "spawn_macro.iyi": '{% if true %}\n  x = [1]\n  group do |g|\n    g.spawn do\n      x << 2\n    end\n    g.spawn { puts 1 }\n    g.spawn(unit: :new) { puts 2 }\n  end\n{% end %}\n',
  "spawn_old.iyi": 'group do |g|\n  g.spawn_parallel { puts 1 }\n  g.spawn(serial: true) { puts 2 }\nend\n',
  "raw_part.iyi": '@[Unsafe("an address")]\nmodule raw_part\n\npub def first : Int32\n  p = Pointer(Int32).malloc(1)\n  p.value\nend\n',
+ "spawn_deep.iyi": 'def far(items : Array(Int32)) : Nil\n  group do |g|\n    g.spawn { items << 3 }\n    nil\n  end\n  nil\nend\n\ndef near(items : Array(Int32)) : Nil\n  far(items)\nend\n\nlist = [1, 2]\nnear(list)\nputs list.size\n',
  "spawn_raw.iyi": 'module spawn_raw\nimport raw_part::{first}\n\ngroup do |g|\n  g.spawn { puts first }\n  g.spawn(unit: :same) { puts first }\nend\n',
  "marked.iyi": '@[Unsafe("no need")]\nmodule marked\n\ndef one : Int32\n  1\nend\n\nputs one\n',
  "latin.iyi": "LATIN1",
@@ -181,7 +182,7 @@ m("damaged cache", "iyi get example.com/me/liba@v0.1.0", "echo x >> ../cache/mod
 g("check", "check spawns.iyi", "check --explain-spawn spawns.iyi", "check --explain-spawn-std spawns.iyi", "check spawn_new.iyi", "check old.iyi", "check -f json old.iyi", "check -f json --explain-spawn spawns.iyi", "check --exclude-warnings adir old.iyi")
 g("build flags", "build --explain-spawn spawns.iyi", "build spawn_new.iyi")
 g("check", "check raw.iyi", "check -f json raw.iyi", "check marked.iyi", "check -f json marked.iyi", "check using.iyi", "check -f json using.iyi", "check -f json chars.iyi", "check latin.iyi", "run latin.iyi")
-g("check", "check spawn_line.iyi", "check held.iyi", "check -f json held.iyi", "check kept.iyi", "check old_class.iyi", "check vector.iyi", "check --explain-spawn spawn_raw.iyi", "check -f json spawn_old.iyi", "check --explain-spawn spawn_macro.iyi")
+g("check", "check spawn_line.iyi", "check held.iyi", "check -f json held.iyi", "check kept.iyi", "check old_class.iyi", "check vector.iyi", "check --explain-spawn spawn_raw.iyi", "check -f json spawn_old.iyi", "check --explain-spawn spawn_macro.iyi", "check --explain-spawn spawn_deep.iyi")
 # An edit is offered where the hosted compiler offers one: a sentence that says "Did you mean" offers none by saying it.
 g("check", "check -f json named.iyi", "check -f json noted.iyi", "check -f json renamed.iyi", "check -f json bounds.iyi", "check -f json offers.iyi")
 g("fix", "fix named.iyi", "fix noted.iyi", "fix renamed.iyi", "fix bounds.iyi", "fix offers.iyi")

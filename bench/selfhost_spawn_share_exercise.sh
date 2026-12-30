@@ -332,7 +332,7 @@ prove_mutation 'the instances the typer kept are not read' "$REPO/src/compiler/s
 ' '            if false && scanner.unexpanded
 ' -- check_site_mutation forall_write pooled m-no-instances || exit 1
 prove_mutation 'an instance a block was given to is read as kept by the type' "$REPO/src/compiler/semantic/share.iyi" \
-  '                next unless instance.kept_by_type' '                nil' -- check_site_mutation forall_block as-written m-kept || exit 1
+  '      next unless instance.kept_by_type && (origin = instance.definition.origin)' '      next unless origin = instance.definition.origin' -- check_site_mutation forall_block as-written m-kept || exit 1
 prove_mutation 'an instance of another type is read' "$REPO/src/compiler/semantic/share.iyi" \
   '                next unless (self_type = instance.self_type) && self_type.devirtualize.object_id == type.object_id' '                next unless instance.self_type' -- check_site_mutation forall_other_type as-written m-other-type || exit 1
 prove_mutation 'a site the typer expanded is expanded again' "$REPO/src/compiler/semantic/share.iyi" \
@@ -629,9 +629,14 @@ check_boundary_mutation() {
   return 0
 }
 prove_mutation "an owning type's block asks nothing" "$REPO/src/compiler/semantic/spawn_placement.iyi" \
-  '    return unless thread || definition.share_annotated || !definition.share_crossing.nil? || !definition.share_elements.nil? || !owning.nil?' \
-  '    return unless thread || definition.share_annotated || !definition.share_crossing.nil? || !definition.share_elements.nil?' -- \
+  ' || thread_start?(definition, owner) || !owning_type(owner).nil?' ' || thread_start?(definition, owner)' -- \
   check_boundary_mutation m-owning lock_box_capture get_answer_box mutex_new_array lock_const_array unit_new_box lock_self_ivar || exit 1
+# The bodies whose calls are none the check is for are not read.
+prove_mutation 'a def whose spawn is its own is passed over by the check' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
+  '    return true if spawn_name?(call.name)
+    definition = @visitor.target_def?(call)' '    return false if spawn_name?(call.name)
+    definition = @visitor.target_def?(call)' -- \
+  check_boundary_mutation m-site new_below_defs new_box_local || exit 1
 prove_mutation 'IyiThread.start is no boundary' "$REPO/src/compiler/semantic/spawn_placement.iyi" \
   '    return false unless definition.name == "start" && owner.is_a?(MetaclassType)' '    return false unless owner.is_a?(MetaclassType) && definition.name == "never"' -- \
   check_boundary_mutation m-thread thread_box thread_assigned_after thread_const_array thread_self_ivar thread_forwarded new_nested_inner || exit 1

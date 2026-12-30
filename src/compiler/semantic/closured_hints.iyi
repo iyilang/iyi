@@ -270,6 +270,11 @@ pub class ClosuredHints
     found_new? ? "a variable a closure reads" : "a refusal that another typing may take back"
   end
 
+  # Defs were typed again in this run for another reason (MainVisitor#retype_late), with the same guard.
+  def self.note_in_place : Nil
+    @@in_place_used = true
+  end
+
   # The next typings of the program start from source with no hints, and none is made on the spot.
   def self.abandon_in_place : Nil
     reset
@@ -561,6 +566,11 @@ pub class ClosuredHints
 
   def self.note_pointer(node : ASTNode, read : PointerRead) : Nil
     @@pointer_reads[node.object_id] = read
+  end
+
+  def self.forget_pointer(node : ASTNode) : Nil
+    @@pointer_reads.delete(node.object_id)
+    nil
   end
 
   # The local `key` may hold what a class of `type` is.

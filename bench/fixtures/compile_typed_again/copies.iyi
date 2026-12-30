@@ -1,0 +1,54 @@
+# `ask` calls `mark` only once Kept(B) has an instance, and that gives C its copy after `own` was typed without it. A typing from
+# source meets the two calls in the other order, so that is the one that says what they run.
+abstract class Held
+end
+
+class Kept(T) < Held
+  def initialize(@value : T)
+  end
+
+  def raw
+    @value
+  end
+end
+
+class Store
+  property item : Held? = nil
+
+  def put(value : T) : Nil forall T
+    @item = Kept(T).new(value)
+    nil
+  end
+
+  def raw
+    item = @item
+    item.is_a?(Held) ? item.raw : nil
+  end
+end
+
+STORE = Store.new
+
+class B
+  def mark : String
+    {{ @type.name.stringify }}
+  end
+end
+
+class C < B
+end
+
+def ask : Nil
+  held = STORE.raw
+  puts held.is_a?(B) ? held.mark : "none"
+end
+
+def own : Nil
+  puts C.new.mark
+end
+
+ask
+own
+STORE.put(B.new)
+ask
+STORE.put(C.new)
+ask

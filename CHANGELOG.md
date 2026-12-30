@@ -1029,6 +1029,41 @@ the gates check stand apart, in [doc/changelog-0.23.0.md](doc/changelog-0.23.0.m
 
 #### Its code and its speed
 
+- **The self-hosted compiler types a program once where a generic class gets
+  its first object late.** A web app that keeps its own types in a request's
+  store (sessions, dependencies, `env.set`) was read, declared and typed
+  twice. The defs such an object changes are typed again on the spot, and
+  `iyi check` of `iyi-web`'s sessions example takes less than half the
+  processor time.
+
+- **The self-hosted compiler types a test file once where a block in a test
+  writes a variable of the test.** `seen = nil` in an `it` or a `test`, written
+  by a block that is kept, had the whole program read, declared and typed a
+  second time, and so had such a variable of any file with a `module` line.
+
+- **`iyi check` asks fewer things twice, in the self-hosted compiler.** The
+  checks after the typing go only into the methods that can start a task, a
+  file imported in many places is looked at once, and a long `case` is no
+  longer compared branch with branch. `iyi check` of `iyi-web`'s sample runs 7%
+  fewer instructions.
+
+- **`--release` programs run faster where they walk fields and short loops, in the
+  self-hosted compiler.** A field nothing has written since it was read is not
+  read again, a loop of a few known turns is written out turn by turn, a `case`
+  over scattered numbers finds its branch in a table, and small methods are
+  copied into more of their callers. SHA3 takes half the time it did, and
+  pulling values out of JSON three quarters. A constructor's `initialize`
+  that builds more of the same is copied too, a
+  field's address is no longer held over a call beside its object, and a value
+  made on a way seldom taken stays off the busy one.
+
+- **`--release` programs that index arrays or work on floats' bits run faster, in
+  the self-hosted compiler.** The way of an index counted from the end is moved
+  out of the line a common index runs in, so an array-heavy Sudoku solver takes
+  about a fifth less time. A size checked once is not checked again behind a
+  second look at it. A float read as its bits, as `Math.exp` does, no longer
+  goes through memory.
+
 - **The self-hosted AArch64 backend selects shorter code** (#399, #405 and
   #407, Jason Waldrip). Immediate arithmetic, signed loads, some branches
   and multiplication by a power of two take the shorter forms (#399); bit and

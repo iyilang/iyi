@@ -7662,7 +7662,7 @@ if [ "$prelude_runs_baseline" -eq 1 ]; then
     fi
     # A location pragma in the text a program writes is read where the lexer reads a comment's start, not inside a comment.
     prove_mutation "a location pragma inside a comment of a macro's code is read" "$REPO/src/compiler/syntax/lexer.iyi" \
-      $'    size = @source.bytesize\n    ptr = @source.to_unsafe\n    pos = @pos\n    while pos < size\n      b = ptr[pos].to_i\n      break if b >= 0x80 || b == 10 || b == 0\n      pos = pos + 1\n    end\n    @pos = pos\n    while current_char != \'\\n\' && current_char != \'\\0\'\n      next_char_no_column_increment' $'    while current_char != \'\\n\' && current_char != \'\\0\' && !location_pragma_ahead?\n      next_char_no_column_increment' \
+      $'    @pos = TextScan.plain_line_end(@source, @pos)\n    while current_char != \'\\n\' && current_char != \'\\0\'\n      next_char_no_column_increment' $'    while current_char != \'\\n\' && current_char != \'\\0\' && !location_pragma_ahead?\n      next_char_no_column_increment' \
       -- prelude_mutation pipeline_macro_pragma_text || status=1
   fi
   # The allocate primitive of a dispatch arm: without it the arm of `Gen(Int32).class` is the refusal `primitive allocate`.
@@ -8846,7 +8846,7 @@ if [ "$CAN_RUN_MACHO" -eq 1 ]; then
     # visit_class_vars_initializers, before the main pass); the class-body visit reuses that type, so
     # without the pre-pass the initializer's first node has no type when the class variable is typed.
     prove_mutation "a pre-typed class-variable initializer of a unit module is never typed" "$REPO/src/compiler/semantic/main_visitor.iyi" \
-      $'    value.accept(inner)\n    @program.current_imports = saved_imports' \
+      $'    type_once(value, inner)\n    @program.current_imports = saved_imports' \
       $'    @program.current_imports = saved_imports' -- imported_array_mutation_check \
       src/compiler/semantic/main_visitor.iyi '^BUG: node has no type: 262144_u64$' || status=1
   else

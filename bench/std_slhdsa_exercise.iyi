@@ -1,17 +1,19 @@
 # Exercises `std/slhdsa` against its known-answer vectors and self checks.
 #
 # Run via:
-#     ./bin/iyi run bench/slhdsa_exercise.iyi [-- DIR]
+#     ./bin/iyi run bench/std_slhdsa_exercise.iyi [-- DIR]
 #
 # With DIR holding `slhdsa_vectors.tsv` (12 rows: name, seed, pk, signature
 # length, SHA-256 of the deterministic signature; produced from the fixed
-# seed this bench repeats, cross-checked against OpenSSL 3.5.10) every FIPS
-# 205 parameter set is checked: keygen(seed) must reproduce the public key
-# and signing the fixed message must reproduce the signature digest and
-# verify. With no DIR a self test runs on fast sets: sizes, deterministic
-# signing, verification, tampered message and signature rejection, and the
-# error sentences.
-module bench/slhdsa_exercise
+# seed this bench repeats, cross-checked against OpenSSL 3.5.10) and
+# `slhdsa_acvp_keygen.tsv` (one NIST ACVP keyGen case per parameter set:
+# name, seed, pk, sk) every FIPS 205 parameter set is checked: keygen(seed)
+# must reproduce the ACVP public and secret keys, and signing the fixed
+# message must reproduce the signature digest and verify. With no DIR a self
+# test runs on fast sets: sizes, deterministic and hedged signing, context
+# handling, verification, tampered message and signature rejection, wrong
+# key sizes, and the error sentences.
+module bench/std_slhdsa_exercise
 
 import std/slhdsa::{SlhDsaShake128s, SlhDsaShake128f, SlhDsaShake192s, SlhDsaShake192f, SlhDsaShake256s, SlhDsaShake256f, SlhDsaSha2_128s, SlhDsaSha2_128f, SlhDsaSha2_192s, SlhDsaSha2_192f, SlhDsaSha2_256s, SlhDsaSha2_256f, SlhDsaError}
 import std/digest::{SHA256}
@@ -112,62 +114,62 @@ def kg(name : String, seed : Array(UInt8)) : {Array(UInt8), Array(UInt8)}
   end
 end
 
-def vf(name : String, pk : Array(UInt8), msg : String | Array(UInt8), sig : Array(UInt8)) : Bool
+def vf(name : String, pk : Array(UInt8), msg : String | Array(UInt8), sig : Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
   r = if name == "shake_128s"
-    SlhDsaShake128s.verify(pk, msg, sig)
+    SlhDsaShake128s.verify(pk, msg, sig, ctx)
   elsif name == "shake_128f"
-    SlhDsaShake128f.verify(pk, msg, sig)
+    SlhDsaShake128f.verify(pk, msg, sig, ctx)
   elsif name == "shake_192s"
-    SlhDsaShake192s.verify(pk, msg, sig)
+    SlhDsaShake192s.verify(pk, msg, sig, ctx)
   elsif name == "shake_192f"
-    SlhDsaShake192f.verify(pk, msg, sig)
+    SlhDsaShake192f.verify(pk, msg, sig, ctx)
   elsif name == "shake_256s"
-    SlhDsaShake256s.verify(pk, msg, sig)
+    SlhDsaShake256s.verify(pk, msg, sig, ctx)
   elsif name == "shake_256f"
-    SlhDsaShake256f.verify(pk, msg, sig)
+    SlhDsaShake256f.verify(pk, msg, sig, ctx)
   elsif name == "sha2_128s"
-    SlhDsaSha2_128s.verify(pk, msg, sig)
+    SlhDsaSha2_128s.verify(pk, msg, sig, ctx)
   elsif name == "sha2_128f"
-    SlhDsaSha2_128f.verify(pk, msg, sig)
+    SlhDsaSha2_128f.verify(pk, msg, sig, ctx)
   elsif name == "sha2_192s"
-    SlhDsaSha2_192s.verify(pk, msg, sig)
+    SlhDsaSha2_192s.verify(pk, msg, sig, ctx)
   elsif name == "sha2_192f"
-    SlhDsaSha2_192f.verify(pk, msg, sig)
+    SlhDsaSha2_192f.verify(pk, msg, sig, ctx)
   elsif name == "sha2_256s"
-    SlhDsaSha2_256s.verify(pk, msg, sig)
+    SlhDsaSha2_256s.verify(pk, msg, sig, ctx)
   elsif name == "sha2_256f"
-    SlhDsaSha2_256f.verify(pk, msg, sig)
+    SlhDsaSha2_256f.verify(pk, msg, sig, ctx)
   else
     false
   end
   r
 end
 
-def sg(name : String, sk : Array(UInt8), msg : String | Array(UInt8)) : Array(UInt8) | SlhDsaError
+def sg(name : String, sk : Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
   r = if name == "shake_128s"
-    SlhDsaShake128s.sign(sk, msg)
+    SlhDsaShake128s.sign(sk, msg, ctx, rnd)
   elsif name == "shake_128f"
-    SlhDsaShake128f.sign(sk, msg)
+    SlhDsaShake128f.sign(sk, msg, ctx, rnd)
   elsif name == "shake_192s"
-    SlhDsaShake192s.sign(sk, msg)
+    SlhDsaShake192s.sign(sk, msg, ctx, rnd)
   elsif name == "shake_192f"
-    SlhDsaShake192f.sign(sk, msg)
+    SlhDsaShake192f.sign(sk, msg, ctx, rnd)
   elsif name == "shake_256s"
-    SlhDsaShake256s.sign(sk, msg)
+    SlhDsaShake256s.sign(sk, msg, ctx, rnd)
   elsif name == "shake_256f"
-    SlhDsaShake256f.sign(sk, msg)
+    SlhDsaShake256f.sign(sk, msg, ctx, rnd)
   elsif name == "sha2_128s"
-    SlhDsaSha2_128s.sign(sk, msg)
+    SlhDsaSha2_128s.sign(sk, msg, ctx, rnd)
   elsif name == "sha2_128f"
-    SlhDsaSha2_128f.sign(sk, msg)
+    SlhDsaSha2_128f.sign(sk, msg, ctx, rnd)
   elsif name == "sha2_192s"
-    SlhDsaSha2_192s.sign(sk, msg)
+    SlhDsaSha2_192s.sign(sk, msg, ctx, rnd)
   elsif name == "sha2_192f"
-    SlhDsaSha2_192f.sign(sk, msg)
+    SlhDsaSha2_192f.sign(sk, msg, ctx, rnd)
   elsif name == "sha2_256s"
-    SlhDsaSha2_256s.sign(sk, msg)
+    SlhDsaSha2_256s.sign(sk, msg, ctx, rnd)
   elsif name == "sha2_256f"
-    SlhDsaSha2_256f.sign(sk, msg)
+    SlhDsaSha2_256f.sign(sk, msg, ctx, rnd)
   else
     SlhDsaError.new("unknown set")
   end
@@ -188,6 +190,13 @@ def check(name : String, n : Int32, seed : Array(UInt8), pk : Array(UInt8), sigl
     ok = false if vf(name, pk, "iyi slh-dsa tampered answer", sb)
   end
   puts "#{name} #{ok ? "ok" : "FAIL"}"
+  ok
+end
+
+def check_acvp(name : String, seed : Array(UInt8), pk : Array(UInt8), sk : Array(UInt8)) : Bool
+  kv = kg(name, seed)
+  ok = kv[0] == pk && kv[1] == sk
+  puts "#{name} acvp keygen #{ok ? "ok" : "FAIL"}"
   ok
 end
 
@@ -221,6 +230,29 @@ def selftest : Nil
   err = SlhDsaShake128s.keygen("short")
   raise "seed error" unless err.is_a?(SlhDsaError) && err.as(SlhDsaError).message == "slhdsa: a seed is 3n bytes (48), not 5"
   raise "short sig" if vf("shake_128f", pk, "hello", Array(UInt8).new(10, 0_u8))
+  ctx = "ctx"
+  sctx = sg("shake_128f", sk, "hello", ctx)
+  raise "ctx sign" if sctx.is_a?(SlhDsaError)
+  raise "ctx verify" unless vf("shake_128f", pk, "hello", sctx.as(Array(UInt8)), ctx)
+  raise "ctx mismatch" if vf("shake_128f", pk, "hello", sctx.as(Array(UInt8)))
+  ctxmax = Array(UInt8).new(SlhDsaShake128f::MAX_CTX_BYTES, 0x41_u8)
+  smax = sg("shake_128f", sk, "hello", ctxmax)
+  raise "ctx 255 sign" if smax.is_a?(SlhDsaError)
+  raise "ctx 255 verify" unless vf("shake_128f", pk, "hello", smax.as(Array(UInt8)), ctxmax)
+  ctxover = Array(UInt8).new(SlhDsaShake128f::MAX_CTX_BYTES + 1, 0x41_u8)
+  ectx = sg("shake_128f", sk, "hello", ctxover)
+  raise "ctx > 255" unless ectx.is_a?(SlhDsaError) && ectx.as(SlhDsaError).message == "slhdsa: a context is at most 255 bytes, not 256"
+  raise "ctx > 255 verify" if vf("shake_128f", pk, "hello", sb, ctxover)
+  rnd = Array(UInt8).new(SlhDsaShake128f::N, 9_u8)
+  shed = sg("shake_128f", sk, "hello", [] of UInt8, rnd)
+  raise "hedged sign" if shed.is_a?(SlhDsaError)
+  raise "hedged verify" unless vf("shake_128f", pk, "hello", shed.as(Array(UInt8)))
+  raise "hedged repeat" if shed.as(Array(UInt8)) == sb
+  ernd = sg("shake_128f", sk, "hello", [] of UInt8, Array(UInt8).new(SlhDsaShake128f::N - 1, 0_u8))
+  raise "rnd size" unless ernd.is_a?(SlhDsaError) && ernd.as(SlhDsaError).message == "slhdsa: a signing randomness is 16 bytes or empty, not 15"
+  esk = sg("shake_128f", Array(UInt8).new(SlhDsaShake128f::SECRET_KEY_BYTES - 1, 0_u8), "hello")
+  raise "sk size" unless esk.is_a?(SlhDsaError) && esk.as(SlhDsaError).message == "slhdsa: a secret key is 64 bytes, not 63"
+  raise "pk size" if vf("shake_128f", Array(UInt8).new(SlhDsaShake128f::PUBLIC_KEY_BYTES - 1, 0_u8), "hello", sb)
   puts "selftest ok"
 end
 
@@ -239,7 +271,20 @@ if Program.args.size > 0
     end
   end
   puts "known answers ok=#{good} bad=#{bad}"
-  raise "slhdsa known answers failed" unless bad == 0 && good == 12
+  agood = 0
+  abad = 0
+  File.read(d + "/slhdsa_acvp_keygen.tsv").split('\n').each do |row|
+    next if row.bytesize == 0
+    p = row.split('\t')
+    next if p.size < 4
+    if check_acvp(p[0], b(p[1]), b(p[2]), b(p[3]))
+      agood = agood + 1
+    else
+      abad = abad + 1
+    end
+  end
+  puts "acvp keygen ok=#{agood} bad=#{abad}"
+  raise "slhdsa known answers failed" unless bad == 0 && good == 12 && abad == 0 && agood == 12
 else
   selftest
 end

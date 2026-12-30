@@ -27,10 +27,10 @@
 # with opt_rand = PK.seed); `rnd` of n bytes signs hedged. Randomness comes
 # from the caller; nothing here reads an RNG or a clock.
 #
-# Parameters (FIPS 205 Table 2): all levels share q=8380417-like constants
-# w=16, lg_w=4; n is 16, 24 or 32; h=63/66 (128), 63/66 (192), 64/68 (256);
-# d=7/22, 7/22, 8/17; a=12/6, 14/8, 14/9; k=14/33, 17/33, 22/35; m=30/34,
-# 39/42, 47/49 for the s/f sets.
+# Parameters (FIPS 205 Table 2): all levels share w=16 and lg_w=4; n is
+# 16, 24 or 32; h=63/66 (128), 63/66 (192), 64/68 (256); d=7/22, 7/22, 8/17;
+# a=12/6, 14/8, 14/9; k=14/33, 17/33, 22/35; m=30/34, 39/42, 47/49 for the
+# s/f sets.
 module std/slhdsa
 
 import std/digest::{SHAKE256, SHA256, SHA512}
@@ -38,18 +38,23 @@ import std/digest::{SHAKE256, SHA256, SHA512}
 # What is wrong with a seed, key, context or signature: `message` is the
 # sentence.
 pub struct SlhDsaError
+  # The sentence saying what is wrong.
   getter message : String
 
+  # An error carrying *message*, the sentence saying what is wrong, after
+  # `slhdsa: `.
   def initialize(message : String)
     @message = message.starts_with?("slhdsa: ") ? message : "slhdsa: #{message}"
   end
 
+  # The message.
   def to_s : String
     @message
   end
 end
 
 impl Error for SlhDsaError
+  # The sentence saying what is wrong.
   def message : String
     @message
   end
@@ -834,18 +839,24 @@ pub struct SlhDsaShake128s
   MAX_CTX_BYTES    = 255
   N                = 16
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.p128s
   end
 
+  # The public key (32 bytes) and secret key (64 bytes) of *seed* (48 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 7,856-byte signature of *msg* under *sk* (64 bytes), with *ctx* (255
+  # bytes at most); empty *rnd* signs deterministic, 16 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -860,18 +871,24 @@ pub struct SlhDsaShake128f
   MAX_CTX_BYTES    = 255
   N                = 16
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.p128f
   end
 
+  # The public key (32 bytes) and secret key (64 bytes) of *seed* (48 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 17,088-byte signature of *msg* under *sk* (64 bytes), with *ctx* (255
+  # bytes at most); empty *rnd* signs deterministic, 16 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -886,18 +903,24 @@ pub struct SlhDsaShake192s
   MAX_CTX_BYTES    = 255
   N                = 24
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.p192s
   end
 
+  # The public key (48 bytes) and secret key (96 bytes) of *seed* (72 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 16,224-byte signature of *msg* under *sk* (96 bytes), with *ctx* (255
+  # bytes at most); empty *rnd* signs deterministic, 24 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -912,18 +935,24 @@ pub struct SlhDsaShake192f
   MAX_CTX_BYTES    = 255
   N                = 24
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.p192f
   end
 
+  # The public key (48 bytes) and secret key (96 bytes) of *seed* (72 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 35,664-byte signature of *msg* under *sk* (96 bytes), with *ctx* (255
+  # bytes at most); empty *rnd* signs deterministic, 24 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -938,18 +967,24 @@ pub struct SlhDsaShake256s
   MAX_CTX_BYTES    = 255
   N                = 32
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.p256s
   end
 
+  # The public key (64 bytes) and secret key (128 bytes) of *seed* (96 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 29,792-byte signature of *msg* under *sk* (128 bytes), with *ctx*
+  # (255 bytes at most); empty *rnd* signs deterministic, 32 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -964,18 +999,24 @@ pub struct SlhDsaShake256f
   MAX_CTX_BYTES    = 255
   N                = 32
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.p256f
   end
 
+  # The public key (64 bytes) and secret key (128 bytes) of *seed* (96 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 49,856-byte signature of *msg* under *sk* (128 bytes), with *ctx*
+  # (255 bytes at most); empty *rnd* signs deterministic, 32 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -990,18 +1031,24 @@ pub struct SlhDsaSha2_128s
   MAX_CTX_BYTES    = 255
   N                = 16
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.q128s
   end
 
+  # The public key (32 bytes) and secret key (64 bytes) of *seed* (48 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 7,856-byte signature of *msg* under *sk* (64 bytes), with *ctx* (255
+  # bytes at most); empty *rnd* signs deterministic, 16 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -1016,18 +1063,24 @@ pub struct SlhDsaSha2_128f
   MAX_CTX_BYTES    = 255
   N                = 16
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.q128f
   end
 
+  # The public key (32 bytes) and secret key (64 bytes) of *seed* (48 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 17,088-byte signature of *msg* under *sk* (64 bytes), with *ctx* (255
+  # bytes at most); empty *rnd* signs deterministic, 16 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -1042,18 +1095,24 @@ pub struct SlhDsaSha2_192s
   MAX_CTX_BYTES    = 255
   N                = 24
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.q192s
   end
 
+  # The public key (48 bytes) and secret key (96 bytes) of *seed* (72 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 16,224-byte signature of *msg* under *sk* (96 bytes), with *ctx* (255
+  # bytes at most); empty *rnd* signs deterministic, 24 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -1068,18 +1127,24 @@ pub struct SlhDsaSha2_192f
   MAX_CTX_BYTES    = 255
   N                = 24
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.q192f
   end
 
+  # The public key (48 bytes) and secret key (96 bytes) of *seed* (72 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 35,664-byte signature of *msg* under *sk* (96 bytes), with *ctx* (255
+  # bytes at most); empty *rnd* signs deterministic, 24 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -1094,18 +1159,24 @@ pub struct SlhDsaSha2_256s
   MAX_CTX_BYTES    = 255
   N                = 32
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.q256s
   end
 
+  # The public key (64 bytes) and secret key (128 bytes) of *seed* (96 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 29,792-byte signature of *msg* under *sk* (128 bytes), with *ctx*
+  # (255 bytes at most); empty *rnd* signs deterministic, 32 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end
@@ -1120,18 +1191,24 @@ pub struct SlhDsaSha2_256f
   MAX_CTX_BYTES    = 255
   N                = 32
 
-  def self.params : SlhParams
+  private def self.params : SlhParams
     Slh.q256f
   end
 
+  # The public key (64 bytes) and secret key (128 bytes) of *seed* (96 bytes),
+  # or an `SlhDsaError` for another seed size.
   def self.keygen(seed : String | Array(UInt8)) : {Array(UInt8), Array(UInt8)} | SlhDsaError
     Slh.keygen(params, Slh.bytes_of(seed))
   end
 
+  # The 49,856-byte signature of *msg* under *sk* (128 bytes), with *ctx*
+  # (255 bytes at most); empty *rnd* signs deterministic, 32 random bytes hedged.
   def self.sign(sk : String | Array(UInt8), msg : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8, rnd : String | Array(UInt8) = [] of UInt8) : Array(UInt8) | SlhDsaError
     Slh.sign(params, Slh.bytes_of(sk), Slh.bytes_of(msg), Slh.bytes_of(ctx), Slh.bytes_of(rnd))
   end
 
+  # True when *sig* is *msg*'s signature under *pk* and *ctx*, false for
+  # anything else.
   def self.verify(pk : String | Array(UInt8), msg : String | Array(UInt8), sig : String | Array(UInt8), ctx : String | Array(UInt8) = [] of UInt8) : Bool
     Slh.verify(params, Slh.bytes_of(pk), Slh.bytes_of(msg), Slh.bytes_of(sig), Slh.bytes_of(ctx))
   end

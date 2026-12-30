@@ -679,6 +679,7 @@ src/std/signal.iyi 31
 src/std/signal.iyi@darwin 34
 src/std/signal.iyi@linux 30
 src/std/signal.iyi@windows 29
+src/std/slhdsa.iyi 257
 src/std/slice.iyi 59
 src/std/smtp.iyi 59
 src/std/socket.iyi 241

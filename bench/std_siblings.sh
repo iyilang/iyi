@@ -52,7 +52,7 @@ WEIGHTS="
   rsa 179   zstd 179   dns 177   mutex 173   bzip2 158
   p384 156   yaml 156   term 148   dir 144   toml 138
   time 126   fileserver 122   otp 122   png 122   ocsp 121
-  mlkem 112   password 112   log 104   digest 101   eiy 101
+  mlkem 112   slhdsa 180   password 112   log 104   digest 101   eiy 101
 "
 set -u
 

@@ -1,0 +1,142 @@
+# What a generic class extends is read at the arguments of each of its instances: `K(Int32).class` is a `C(Int32)`
+# where `K(T)` extends `C(T)`, for a restriction that writes `C(Int32)`, for one an alias names, and for `is_a?`.
+module C(T)
+  def c
+    "c " + T.to_s
+  end
+end
+
+module Mk
+  include C(Int32)
+end
+
+module G(T)
+  include C(T)
+end
+
+alias Al = C(Int32)
+
+class Given(T)
+  extend C(Int32)
+end
+
+class Own(T)
+  extend C(T)
+end
+
+class Through(T)
+  extend G(T)
+end
+
+class Plain(T)
+  extend Mk
+end
+
+struct Held(T)
+  extend C(Int32)
+end
+
+class Base(T)
+  extend C(T)
+end
+
+class Above(T) < Base(Int32)
+end
+
+class Passed(T) < Base(T)
+end
+
+class Below < Base(Int32)
+end
+
+class Middle(T) < Base(T)
+end
+
+class Leaf(T) < Middle(T)
+end
+
+def by_name(x : Al)
+  "name"
+end
+
+def by_name(x)
+  "-"
+end
+
+def written(x : C(Int32))
+  "written"
+end
+
+def written(x)
+  "-"
+end
+
+def either(x : C(Int32) | String)
+  "either"
+end
+
+def either(x)
+  "-"
+end
+
+def bound(x : C(T)) forall T
+  T.to_s
+end
+
+def bound(x)
+  "-"
+end
+
+puts by_name(Given(Char))
+puts by_name(Own(Int32))
+puts by_name(Own(Char))
+puts by_name(Through(Int32))
+puts by_name(Plain(Char))
+puts by_name(Held(Char))
+puts by_name(Above(Char))
+puts by_name(Passed(Int32))
+puts by_name(Below)
+puts by_name(Leaf(Int32))
+
+puts written(Given(Char))
+puts written(Own(Int32))
+puts written(Own(Char))
+puts written(Through(Int32))
+puts written(Plain(Char))
+puts written(Above(Char))
+puts written(Passed(Int32))
+puts written(Passed(Char))
+puts written(Below)
+
+puts either(Own(Int32))
+puts either(Above(Char))
+
+puts bound(Own(Char))
+puts bound(Through(Int32))
+puts bound(Passed(Char))
+puts bound(Above(Char))
+
+own = Own(Int32)
+puts own.is_a?(Al)
+puts own.is_a?(C(Int32))
+if own.is_a?(Al)
+  puts own.c
+end
+above = Above(Char)
+puts above.is_a?(Al)
+puts above.is_a?(C(Int32))
+if above.is_a?(Al)
+  puts above.c
+end
+puts Passed(Char).is_a?(Al)
+leaf = Leaf(Int32)
+if leaf.is_a?(Al)
+  puts leaf.c
+end
+
+case Passed(Int32)
+when Al
+  puts "case"
+else
+  puts "else"
+end

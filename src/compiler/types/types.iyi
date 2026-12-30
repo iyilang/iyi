@@ -822,6 +822,17 @@ pub class GenericClassInstanceMetaclassType < MetaclassType
     @instance_type.as(GenericClassInstanceType)
   end
 
+  # What the generic class extends is read at this instance's arguments, its superclass's at the superclass's
+  # (hosted GenericClassInstanceMetaclassType#parents): `K(Int32).class` is a `C(Int32)` where K(T) extends `C(T)`.
+  def subtype_of?(other : Type) : Bool
+    return true if super
+    inst = generic_instance_type
+    extended = inst.generic_type.as(ModuleType).metaclass.parents
+    return true if extended.any? { |parent| !parent.is_a?(ClassType) && TypeQueries.replace_type_parameters(parent, inst.type_vars).subtype_of?(other) }
+    above = inst.superclass
+    above.is_a?(GenericClassInstanceType) && above.metaclass.subtype_of?(other)
+  end
+
   # The class methods of a generic instance are the generic class's own (hosted
   # `delegate defs, macros, to: generic_type`, types.cr 3400).
   def defs : Hash(String, Array(Def))

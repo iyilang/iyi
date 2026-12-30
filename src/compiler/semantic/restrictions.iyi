@@ -9,7 +9,7 @@ import compiler/types/lookup::{LookupError, TypeLookup}
 import compiler/types/merge::{TypeMerge}
 import compiler/types/restrictions::{TypeRestrictions}
 import compiler/types/type_system::{TypeSystem}
-import compiler/types/types::{GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
+import compiler/types/types::{GenericClassInstanceMetaclassType, GenericClassInstanceType, GenericInstanceType, GenericModuleInstanceType, NamedArgumentType, NamedTupleInstanceType, NumberValueType, ProcInstanceType, StaticArrayInstanceType, TupleInstanceType, TypeQueries, TypeSplat, VirtualMetaclassType, VirtualType}
 import compiler/types/unification::{TypeUnification}
 
 # The answer to "what does this argument's restriction name": a type, nil when
@@ -992,6 +992,12 @@ pub class ArgRestriction
     true
   end
 
+  # The parents a restriction walks from *type*, a module, class or metaclass. A generic class instance's metaclass has
+  # what the generic extends at the instance's arguments (`extend C(T)` is `C(Int32)` for `K(Int32).class`).
+  def self.module_parents(type : Type) : Array(Type)
+    type.is_a?(GenericClassInstanceMetaclassType) ? TypeIntersect.parents_of(type) : type.as(ModuleType).parents
+  end
+
   # The instances of the generic *base* hosted's restrict walks to from *type*: *type* itself when it is one, else its
   # parents, skipping a non-generic module parent without entering it (restrictions.cr 1000-1007). A generic instance
   # that is no instance of *base* is walked through to its parents, as hosted's `super` does.
@@ -1008,7 +1014,7 @@ pub class ArgRestriction
       end
       parents = instance.parents
     elsif current.is_a?(ModuleType)
-      parents = current.as(ModuleType).parents
+      parents = ArgRestriction.module_parents(current)
     else
       return
     end
@@ -1345,7 +1351,7 @@ pub class ArgRestriction
     if arg_type.is_a?(GenericInstanceType)
       parents = arg_type.as(GenericInstanceType).parents
     elsif arg_type.is_a?(ModuleType)
-      parents = arg_type.as(ModuleType).parents
+      parents = ArgRestriction.module_parents(arg_type)
     else
       return RestrictResult.no_match
     end
@@ -1636,7 +1642,7 @@ pub class FreeBindings
       return FreeBindings.bind_instance(node, inst, free, bound, ts, scope, owner, self_type) if FreeBindings.names_generic?(node, inst.generic_type, ts, scope)
       parents = inst.parents
     elsif type.is_a?(ModuleType)
-      parents = type.as(ModuleType).parents
+      parents = ArgRestriction.module_parents(type)
     else
       return false
     end

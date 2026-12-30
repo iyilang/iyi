@@ -1959,7 +1959,7 @@ free_union_virtual_port() {
 # of a branch beside one that is a loop, what is read straight off a dispatched call or a value narrowed to a
 # generic class, the locals of initializers, the room a module's values take, a large value of an abstract struct given
 # to a union, and a proc of the program that calls a def of a module it extends.
-TYPING_FIXTURES="macro_listings generic_variance generic_module_walk handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names"
+TYPING_FIXTURES="macro_listings generic_variance generic_module_walk generic_extend handler_narrowed_out condition_locals closured_passes class_self_procs abstract_answers widened_output imports_apart restriction_imports declared_passes initializer_scope abstract_class_value typed_const written_restrictions proc_results literal_overloads block_notation widened_fields number_arguments arrow_restrictions lib_over_prelude alias_order super_order required_imports partial_casts alias_procs narrowed_values trait_union_numbers union_relatives uncalled_procs proc_def written_parameters task_names closured_dead union_metaclass_restriction alias_overloads loop_entries unset_branches module_generics tuple_ranges yield_answers kept_block_locals captured_values bound_literals rare_restrictions loop_branches settled_breaks dispatched_tuples initializer_locals typedef_self previous_arguments cleanup_entries dispatched_results generic_narrowing wide_virtual inherited_includes module_instances module_layouts extended_program nil_answer emptied_values names_after_a_loop block_own_locals block_unset_locals writes_made_again slot_of_passes closure_first_in_dead_code cleanup_names closure_macro_names"
 # What the front end makes of a program's text: the shapes a task group's answer is counted from, what a macro is given, which
 # macro a name calls, and the forms the normalizer rewrites where only a parameter's default or a type holds them.
 FRONT_FIXTURES="group_shapes macro_arguments macro_lookup default_values written_forms"
@@ -10715,6 +10715,36 @@ mutate_compiler_source "a forwarded proc's result is not walked to the written o
   'unless return_fits?(proc_type.return_type, expected) && ArgRestriction.walks_to?(output, proc_type.return_type, expected)' \
   'unless return_fits?(proc_type.return_type, expected)' \
   -- check_port_fn generic_module_walk_refusals_port
+mutate_compiler_source "what a generic class extends is not asked of its instance's metaclass" \
+  "$REPO/src/compiler/types/types.iyi" \
+  'return true if extended.any? { |parent| !parent.is_a?(ClassType) &&' \
+  'return true if extended.any? { |parent| parent.is_a?(ClassType) &&' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "what a generic superclass extends is not asked of a subclass instance's metaclass" \
+  "$REPO/src/compiler/types/types.iyi" \
+  '    above.is_a?(GenericClassInstanceType) && above.metaclass.subtype_of?(other)' \
+  '    false' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "a written generic module is walked to from an instance's metaclass through the unbound extend" \
+  "$REPO/src/compiler/semantic/restrictions.iyi" \
+  '    type.is_a?(GenericClassInstanceMetaclassType) ? TypeIntersect.parents_of(type) : type.as(ModuleType).parents' \
+  '    type.as(ModuleType).parents' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "an instance metaclass's parents keep the parameters of what the generic extends" \
+  "$REPO/src/compiler/types/intersect.iyi" \
+  '        parents << TypeQueries.replace_type_parameters(extended, inst.type_vars) unless extended.is_a?(ClassType)' \
+  '        parents << extended unless extended.is_a?(ClassType)' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "an instance made records no include for what its generic extends at its parameters" \
+  "$REPO/src/compiler/types/instances.iyi" \
+  $'    include_in_inherited(inst)\n    record_extending(inst)\n' \
+  $'    include_in_inherited(inst)\n' \
+  -- check_port_fn typing_port generic_extend
+mutate_compiler_source "an instance made before the extend was resolved records no include for it" \
+  "$REPO/src/compiler/types/instances.iyi" \
+  $'      record_extending(cached.as(GenericClassInstanceType)) if cached.is_a?(GenericClassInstanceType)\n' \
+  $'\n' \
+  -- check_port_fn typing_port generic_extend
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
   '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \

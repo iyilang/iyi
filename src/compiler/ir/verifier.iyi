@@ -370,6 +370,10 @@ class Verifier
       report("types", "a splat of #{operand_type(i.args[0])} is no #{i.type}", f) unless i.type.vector? && i.type.element_type == operand_type(i.args[0])
     when Op::Fold
       report("types", "a fold of #{operand_type(i.args[0])} is no #{i.type}", f) unless operand_type(i.args[0]).vector? && operand_type(i.args[0]).element_type == i.type && i.type.int?
+    when Op::Widen
+      from = operand_type(i.args[0])
+      report("types", "a widening of #{from} is no #{i.type}", f) unless from.vector? && i.type.vector? && from.element_type.int? && i.type.element_type.int? && i.type.element_type.bits == from.element_type.bits * 2 && from.bits == 128 && i.type.bits == 128
+      report("types", "a widening takes a sign and a half, not #{i.aux_int}", f) unless i.aux_int >= 0_i64 && i.aux_int <= 3_i64
     when Op::PtrToInt
       unless operand_type(i.args[0]).pointer? && i.type.int?
         report("types", "ptrtoint needs a pointer operand and integer result", f)

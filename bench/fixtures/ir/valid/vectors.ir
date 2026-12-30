@@ -13,6 +13,10 @@ entry:
   store <2 x double> %q, ptr %b, align 8
   %half = trunc <4 x i32> %s to <4 x i16>
   %wide = sext <4 x i16> %half to <4 x i32>
+  %low = widen sext low <4 x i32> %wide to <2 x i64>
+  %high = widen zext high <4 x i32> %wide to <2 x i64>
+  %both = add <2 x i64> %low, %high
+  store <2 x i64> %both, ptr %b, align 8
   %sum = fold add <4 x i32> %wide
   %none = fold xor <4 x i32> %s
   %r = add i32 %sum, %none

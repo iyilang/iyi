@@ -1,0 +1,93 @@
+; iyi-ir 1
+source_filename = "pack-widened"
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+; Numbers of 32 bits counted up where they lie and gathered in 64: four to a register, taken off the sum a half at a time.
+define external i64 @counted(ptr %x, i64 %from, i32 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i32 [ 0, label %entry ], [ %j, label %body ]
+  %s = phi i64 [ %from, label %entry ], [ %t, label %body ]
+  %more = icmp slt i32 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %w = sext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %x, i64 %w
+  %v = load i32, ptr %p, align 4
+  %r = add i32 %v, 1
+  store i32 %r, ptr %p, align 4
+  %wide = sext i32 %r to i64
+  %t = add i64 %s, %wide
+  %j = add nsw i32 %i, 1
+  br label %head
+done:
+  ret i64 %s
+}
+
+; Two numbers of 16 bits taken off and put on a sum of 32 each turn, one read with its sign and one without.
+define external i32 @two_words(ptr %x, ptr %y, i32 %from, i64 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %j, label %body ]
+  %s = phi i32 [ %from, label %entry ], [ %u, label %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %p = getelementptr inbounds i16, ptr %x, i64 %i
+  %q = getelementptr inbounds i16, ptr %y, i64 %i
+  %v = load i16, ptr %p, align 2
+  %w = load i16, ptr %q, align 2
+  %a = sext i16 %v to i32
+  %b = zext i16 %w to i32
+  %t = sub i32 %s, %a
+  %u = add i32 %b, %t
+  %j = add nsw i64 %i, 1
+  br label %head
+done:
+  ret i32 %s
+}
+
+; The element written is two ahead of the one read: four a turn would meet it, two do not.
+define external i64 @near(ptr %x, i64 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %j, label %body ]
+  %s = phi i64 [ 0, label %entry ], [ %t, label %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %k = add nsw i64 %i, 2
+  %p = getelementptr inbounds i32, ptr %x, i64 %i
+  %q = getelementptr inbounds i32, ptr %x, i64 %k
+  %v = load i32, ptr %p, align 4
+  store i32 %v, ptr %q, align 4
+  %wide = sext i32 %v to i64
+  %t = add i64 %s, %wide
+  %j = add nsw i64 %i, 1
+  br label %head
+done:
+  ret i64 %s
+}
+
+; Bytes gathered in four times their width are not widened by halves: four a turn, as the sum's own width holds.
+define external i32 @bytes_in_32(ptr %x, i64 %n) {
+entry:
+  br label %head
+head:
+  %i = phi i64 [ 0, label %entry ], [ %j, label %body ]
+  %s = phi i32 [ 0, label %entry ], [ %t, label %body ]
+  %more = icmp slt i64 %i, %n
+  br i1 %more, label %body, label %done
+body:
+  %p = getelementptr inbounds i8, ptr %x, i64 %i
+  %v = load i8, ptr %p, align 1
+  %wide = zext i8 %v to i32
+  %t = add i32 %s, %wide
+  %j = add nsw i64 %i, 1
+  br label %head
+done:
+  ret i32 %s
+}

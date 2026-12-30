@@ -28,6 +28,8 @@ code_flow() { "$PY" bench/native_code_flow.py "$WORK/code" "$1" "$2" none 1 "$FU
 rule_flow() { "$PY" bench/native_code_flow.py "$WORK/rule" "$1" "$2" none 1 "$FUNCTIONS" --kind rule --known "$KNOWN/rule.txt" --passes "$3" --jobs 2; }
 # Walks over arrays: what the rules of loops ask, and what lies in the arrays after them (bench/lib/native_loop_flow.py).
 loop_flow() { "$PY" bench/native_code_flow.py "$WORK/loop" "$1" "$2" none 1 "$LOOPS" --kind loop --known "$KNOWN/loop.txt" --passes "$3" --jobs 2; }
+# Packed loops that sum numbers extended to twice their width (bench/lib/native_widen_flow.py).
+widen_flow() { "$PY" bench/native_code_flow.py "$WORK/widen" "$1" "$2" none 1 "$LOOPS" --kind widen --known "$KNOWN/widen.txt" --passes "$3" --jobs 2; }
 # What the integer rules look for: low halves, products by constants, small divisions, pairs of compares, stores on both ways and
 # memory filled by a pointer that moves on (bench/lib/native_int_flow.py).
 int_flow() { "$PY" bench/native_code_flow.py "$WORK/int" "$1" "$2" none 1 "$FUNCTIONS" --kind int --known "$KNOWN/int.txt" --passes "$3" --jobs 2; }
@@ -57,6 +59,7 @@ if runs_code; then
     code_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "machine code differs (passes: ${passes:-none})"
     rule_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the rules' code differs (passes: ${passes:-none})"
     loop_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the loops' code differs (passes: ${passes:-none})"
+    widen_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the widened sums' code differs (passes: ${passes:-none})"
     int_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the integers' code differs (passes: ${passes:-none})"
     rare_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the rare ways' code differs (passes: ${passes:-none})"
     float_flow "$WORK/ir_opt" "$WORK/native_cg" "$passes" || fail "the floats' code differs (passes: ${passes:-none})"
@@ -118,6 +121,14 @@ if runs_code; then
     '                packed_shuffle(v, half == 64 ? 0x4E_i64 : 0xB1_i64) # packed-fold-half' \
     '                packed_shuffle(v, half == 64 ? 0x4E_i64 : 0x4E_i64) # packed-fold-half' \
     -- changes_a_function native_cg loop || fail "the loops' code does not see a sum of lanes"
+  prove_mutation 'selector: the low half of a widened sum is taken twice' src/compiler/native/amd64/isel.iyi \
+    '    code = code + 8_i64 if high # packed-widen-high' \
+    '    code = code + 0_i64 if high # packed-widen-high' \
+    -- changes_a_function native_cg widen || fail "the widened sums' code does not see a high half"
+  prove_mutation 'optimizer: a widened sum takes its numbers without their sign' src/compiler/ir/opt/pack.iyi \
+    '    signed = leaf.op == Op::SExt ? 1_i64 : 0_i64 # pack-widen-sign' \
+    '    signed = leaf.op == Op::SExt ? 0_i64 : 0_i64 # pack-widen-sign' \
+    -- changes_a_function ir_opt widen || fail "the widened sums' code does not see a sign"
   prove_mutation 'selector: the number added to an index is taken from the address' src/compiler/native/amd64/isel.iyi \
     '      offset = offset + sum[1] # index-sum' \
     '      offset = offset - sum[1] # index-sum' \

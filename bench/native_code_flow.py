@@ -18,8 +18,9 @@ names the text it was made from; --write makes it.
 
 With --kind heap the functions allocate too, and the runtime beside them is native_heap_flow.py's. With --kind rule they are made of
 the code the optimizer's and the back end's rules look for (native_rule_flow.py), with --kind loop of walks over arrays
-(native_loop_flow.py), with --kind int of the integer rules' own (native_int_flow.py), with --kind float of what doubles and floats go
-through (native_float_flow.py), with --kind field of what is read again and of loops of a few turns (native_field_flow.py), with
+(native_loop_flow.py), with --kind widen of packed loops that sum numbers extended to twice their width (native_widen_flow.py),
+with --kind int of the integer rules' own (native_int_flow.py), with --kind float of what doubles and floats go through
+(native_float_flow.py), with --kind field of what is read again and of loops of a few turns (native_field_flow.py), with
 --kind rare of loops with ways they seldom take (native_rare_flow.py).
 
 With --target win64 the back end writes x86_64 Windows code, which native_win64_loader.c runs on Linux: the calls between C and the
@@ -958,7 +959,8 @@ def main():
         import native_loop_flow
         import native_rare_flow
         import native_rule_flow
-        options["maker"] = {"field": native_field_flow, "float": native_float_flow, "heap": native_heap_flow, "int": native_int_flow, "rule": native_rule_flow, "loop": native_loop_flow, "rare": native_rare_flow}[options["kind"]]
+        import native_widen_flow
+        options["maker"] = {"field": native_field_flow, "float": native_float_flow, "heap": native_heap_flow, "int": native_int_flow, "rule": native_rule_flow, "loop": native_loop_flow, "rare": native_rare_flow, "widen": native_widen_flow}[options["kind"]]
     options["wasm_cc"] = [str(Path(os.environ.get("WASI_SDK_PATH", "/opt/wasi-sdk")) / "bin/clang"), "--target=wasm32-wasi"]
     for name, source in options["maker"].sources().items():
         (options["work"] / f"{name}.c").write_text(source)

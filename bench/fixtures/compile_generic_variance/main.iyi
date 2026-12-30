@@ -253,3 +253,26 @@ held.each do |x|
   end
   puts x.as(Wrapped).of
 end
+
+# A union whose member names no type as written (`H(Value)`) takes what its members take, not their parent.
+abstract class Either
+end
+
+class Own < Either
+end
+
+class Kept(T) < Either
+end
+
+class Left < Either
+end
+
+def own_or_value(x : Own | Kept(Value))
+  "Own | Kept(Value)"
+end
+
+def own_or_value(x : Either)
+  "Either"
+end
+
+[Kept(String).new, Kept(Char).new, Own.new, Left.new].each { |v| puts own_or_value(v) }

@@ -113,6 +113,8 @@ repaired (see Fixed).
   as.** With `Q < P`, `def f(x : H(P))` takes an `H(Q)`. It was passed over
   without a word, for `def f(x : A)`, when the argument was held as a base class,
   a module or a trait. 0.22.0 takes it.
+  A union with such a member, `def f(x : B | H(Value))`, took every subclass of
+  the class `B` and `H` come from.
 - **A class made from a generic of its parent no longer stops the build.** With
   `class K(T) < H(T)` in the program, a call that asks `H(_)` or `forall T` of a
   value held as `H`'s base class ended in a compiler fault.

@@ -10483,7 +10483,7 @@ mutate_compiler_source "a branch that ends in a loop without a break leaves the 
   -- check_port_fn typing_port loop_entries
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      unless ArgRestriction.stands_for_subtypes?(arg) || arg.is_a?(GenericModuleInstanceType) || ArgRestriction.reads_written_arguments?(written)' \
+  '      unless ArgRestriction.stands_for_subtypes?(arg) || ArgRestriction.reads_written_arguments?(written)' \
   '      unless arg.is_a?(GenericModuleInstanceType) || ArgRestriction.reads_written_arguments?(written)' \
   -- check_port_fn typing_port generic_variance
 mutate_compiler_source "a module or a trait value meets a written generic by the one instance written" \
@@ -10505,6 +10505,11 @@ mutate_compiler_source "a call on a generic class's value is typed for its unbou
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
   '        next if member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member)' \
   '        next if member.is_a?(GenericClassInstanceType) && TypeQueries.unbound?(member) && first_pass' \
+  -- check_port_fn typing_port generic_variance
+mutate_compiler_source "a union with an alternative that names no type joins what it takes into their parent" \
+  "$REPO/src/compiler/semantic/match.iyi" \
+  '    RestrictResult.matched(TypeIntersect.union_or_nil(ts.program, pieces).as(Type))' \
+  '    RestrictResult.matched(TypeMerge.merge_all(ts.program, pieces))' \
   -- check_port_fn typing_port generic_variance
 mutate_compiler_source "a variable a test left no type is none the body of a defer's handler introduced" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
@@ -11485,8 +11490,8 @@ mutate_compiler_source "a module's first includer binds a free variable" \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "an instance of a generic module is one of a class that includes it" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \
-  '      unless arg.is_a?(GenericModuleInstanceType) || ArgRestriction' \
-  '      unless ArgRestriction' \
+  '    arg.is_a?(VirtualType) || TypeIntersect.module_like?(arg)' \
+  '    arg.is_a?(VirtualType) || TypeIntersect.module_like?(arg) && !arg.is_a?(GenericModuleInstanceType)' \
   -- check_port_fn typing_port module_generics
 mutate_compiler_source "a class is stricter than a generic of _" \
   "$REPO/src/compiler/semantic/top_level.iyi" \

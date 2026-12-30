@@ -81,8 +81,10 @@ TOOL = "--tool" in sys.argv[1:]
 OTHER = sys.argv[sys.argv.index("--target") + 1] if "--target" in sys.argv[1:] else None
 WINDOWS = "windows" in OTHER if OTHER else sys.platform == "win32"
 EXE = ".exe" if WINDOWS else ""
-# lldb's question for a class variable: in a program database it looks for one by the last part of its name.
-MADE = "target variable made" if WINDOWS else "p {}::made"
+# lldb's question for a class variable: the symbols answer it, not the expression parser, which lldb 27.3 has calling `Holder`
+# ambiguous (the port writes a class's class variables in a namespace of its name, beside the struct). In a program database lldb
+# looks for one by the last part of its name.
+MADE = "target variable made" if WINDOWS else "target variable {}::made"
 # The server lldb 23 runs a program by on Windows dies of an access violation at times, as it goes on by itself from a stop.
 os.environ.setdefault("LLDB_USE_LLDB_SERVER", "0")
 FEATURES = REPO / "bench/fixtures/debug_info/shapes.iyi"

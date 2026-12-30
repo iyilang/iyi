@@ -2090,10 +2090,20 @@ def emit_while(low : Lowerer, node : While, phi : LowerPhi?) : Nil
   low.loop_target = saved_target
 end
 
+# Whether the value of a `break`, `next` or `return` reads a local the tests around it left none (`next a` in the body of
+# a `while a.is_a?(Int32)` over a String): the jump is never reached, and what hosted's cleanup puts in the value's place,
+# a `raise` (untyped_expression), is lowered for it.
+private def unreached_jump?(low : Lowerer, exp : ASTNode?) : Bool
+  return false if exp.nil? || !reads_untyped_local?(low, exp)
+  lower_untyped_expression(low, exp)
+  true
+end
+
 # The hosted `visit(Break)`: a branch to the loop's exit block, made at the first break, with the break's value when the
 # loop's is wanted (codegen_while).
 pub def codegen_break(low : Lowerer, node : Break) : Nil
   set_debug_location(low, node) # hosted visit(Break) (codegen.cr:1477)
+  return if unreached_jump?(low, node.exp)
   if low.loop_next.nil?
     # A break outside a while leaves the block call it is written in: its value goes to the call's phi (hosted break_phi).
     block_phi = low.current_context.break_phi
@@ -2150,6 +2160,7 @@ end
 # Hosted visit(Next): a captured block returns; a loop or yielded block branches.
 pub def codegen_next(low : Lowerer, node : Next) : Nil
   set_debug_location(low, node) # hosted visit(Next) (codegen.cr:1501)
+  return if unreached_jump?(low, node.exp)
   if node.target.is_a?(Def)
     codegen_return_node(low, node)
     return
@@ -2205,6 +2216,7 @@ pub def codegen_return_node(low : Lowerer, node : Return | Next) : Nil
   if low.current_context.top_level
     pending_visit_node("return at the top level (hosted codegen.cr: visit(Return), node.target is not a Def)")
   end
+  return if unreached_jump?(low, node.exp)
   if rp = low.current_context.return_phi
     branch_to_phi(low, rp.as(BranchPhi), node.exp, jump_target(node, low.current_context.return_target))
     return

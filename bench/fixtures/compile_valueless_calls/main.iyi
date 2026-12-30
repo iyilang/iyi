@@ -1,15 +1,23 @@
-# Calls the shipped compiler types nothing for, since no value they are on or given ever exists: a def of a module
-# nothing includes (with `super` in it, or a name nothing defines), and a call given a value narrowed to a generic
-# class nothing made. A module included later is called all the same.
+# Calls that are never made, since no value they are on or given ever exists: a `super` in a def of a module nothing
+# includes, and a call given a value narrowed to a generic class nothing made. A module included later is called all
+# the same, and a def of an uncombined module keeps the type it answers with.
 module Alone
   def f
     super
   end
 end
 
-module Unnamed
-  def g
-    nosuch
+module Cast
+  def hi
+    "hi"
+  end
+end
+
+class Holder
+  @x : Cast? = nil
+
+  def show
+    @x.as(Cast).hi
   end
 end
 
@@ -24,10 +32,7 @@ alones.each do |x|
   puts x.f
 end
 
-unnamed = [] of Unnamed
-unnamed.each do |x|
-  x.g
-end
+Holder.new.show if 1 == 2
 
 later = [] of Later
 later.each { |x| puts x.h }

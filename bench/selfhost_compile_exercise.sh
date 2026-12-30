@@ -10829,15 +10829,15 @@ mutate_compiler_source "a type argument's written generic is made to be compared
   '    if node.is_a?(Generic) && ArgRestriction.writes_generic?(ts, scope, node)' \
   '    if node.is_a?(Generic) && free.size < 0' \
   -- check_port_fn typing_port unmade_generic
-mutate_compiler_source "a call on a value of a module nothing includes types the module's def" \
+mutate_compiler_source "a super in a def of a module nothing includes is looked up" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  $'      return false if TypeIndirection.nothing_includes?(rec_type) && leaf_call_untyped?(node, rec_type)\n' \
-  '' \
+  '    if (self_type = @scope) && TypeIndirection.nothing_includes?(self_type)' \
+  '    if (self_type = @scope) && false' \
   -- check_port_fn typing_port valueless_calls
-mutate_compiler_source "a call given a value of a generic class nothing made types a def for it" \
+mutate_compiler_source "a call given a value of a generic class nothing made is no leaf call" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \
-  '    type.is_a?(GenericClassType) && valueless?(type)' \
-  '    false' \
+  '(node.is_a?(Call) && type_of?(node).nil? && given_never_made?(node))' \
+  'false' \
   -- check_port_fn typing_port valueless_calls
 mutate_compiler_source "a virtual type meets a written generic by the one instance written" \
   "$REPO/src/compiler/semantic/restrictions.iyi" \

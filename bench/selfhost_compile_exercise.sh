@@ -9534,9 +9534,9 @@ mutate_compiler_source "a def declared to answer an error type has it virtual" \
   -- check_port_fn error_contract_virtual_port
 mutate_compiler_source "a type lookup skips the unit the file that wrote the path does not reach" \
   "$REPO/src/compiler/types/lookup.iyi" \
-  '      if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
+  '      if found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type), true)
 ' \
-  '      if false && found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type))
+  '      if false && found && !location.nil? && program.walled_unit?(location.as(Location), found.as(Type), true)
 ' \
   -- check_port_fn inherited_new_shadow_port
 mutate_compiler_source "a type walk past a walled type ends at the program's imports" \

@@ -765,18 +765,34 @@ pub class ZipReader
         zip64 = true
         return ZipError.new("zip: a split (multi-disk) archive is not supported") unless ZipBytes.u32(lp, 4) == 0_u32 && ZipBytes.u32(lp, 16) <= 1_u32
         rec_offset = ZipBytes.u64(lp, 8)
-        if rec_offset > (end_at - 20_i64 - 56_i64).to_u64 || end_at < 76_i64
+        # The size is asked first: below 76 bytes there is no room for a
+        # record before the locator, and `end_at - 76` is negative, which a
+        # `UInt64` cannot hold.
+        if end_at < 76_i64 || rec_offset > (end_at - 76_i64).to_u64
           return ZipError.new("zip: the ZIP64 end of central directory record lies past its locator (offset #{rec_offset})")
         end
         rec = source.read_at(rec_offset.to_i64, 56)!
         rp = rec.to_unsafe
         return ZipError.new("zip: there is no ZIP64 end of central directory record at offset #{rec_offset}, where its locator says") unless ZipBytes.u32(rp, 0) == ZipBytes::END64
-        disk = ZipBytes.u32(rp, 16).to_i32
-        cd_disk = ZipBytes.u32(rp, 20).to_i32
-        disk_count = ZipBytes.u64(rp, 24).to_i64
-        count = ZipBytes.u64(rp, 32).to_i64
-        cd_size = ZipBytes.u64(rp, 40).to_i64
-        cd_offset = ZipBytes.u64(rp, 48).to_i64
+        # Each field is narrowed to what it is kept in only after it is
+        # known to fit: a checked conversion of a value that does not is a
+        # panic, and an archive is not allowed to end the program.
+        raw_disk = ZipBytes.u32(rp, 16)
+        raw_cd_disk = ZipBytes.u32(rp, 20)
+        raw_disk_count = ZipBytes.u64(rp, 24)
+        raw_count = ZipBytes.u64(rp, 32)
+        raw_cd_size = ZipBytes.u64(rp, 40)
+        raw_cd_offset = ZipBytes.u64(rp, 48)
+        if raw_disk > 2147483647_u32 || raw_cd_disk > 2147483647_u32 || raw_disk_count > 9223372036854775807_u64 ||
+           raw_count > 9223372036854775807_u64 || raw_cd_size > 9223372036854775807_u64 || raw_cd_offset > 9223372036854775807_u64
+          return ZipError.new("zip: a field of the ZIP64 end of central directory record is past what this reader holds")
+        end
+        disk = raw_disk.to_i32
+        cd_disk = raw_cd_disk.to_i32
+        disk_count = raw_disk_count.to_i64
+        count = raw_count.to_i64
+        cd_size = raw_cd_size.to_i64
+        cd_offset = raw_cd_offset.to_i64
         dir_end = rec_offset.to_i64
       end
     end

@@ -649,6 +649,10 @@ prove_broken "the ZIP64 locator ignored" "70000 entries" \
   'if ZipBytes.u32(lp, 0) == ZipBytes::LOCATOR64' 'if false'
 prove_broken "the ZIP64 field read out of order" "ZIP64 forced" \
   'usize = ZipBytes.u64(p, f)' 'usize = ZipBytes.u64(p, f + 8)'
+prove_broken "a ZIP64 locator's room computed before the archive's size is known" "arithmetic overflow" \
+  'if end_at < 76_i64 || rec_offset > (end_at - 76_i64).to_u64' 'if rec_offset > (end_at - 76_i64).to_u64 || end_at < 76_i64'
+prove_broken "a ZIP64 record's fields narrowed unchecked" "arithmetic overflow" \
+  'raw_cd_size > 9223372036854775807_u64 || raw_cd_offset > 9223372036854775807_u64' 'false'
 prove_broken "code page 437 with a wrong é" "code page 437 decoded" \
   '0xc7, 0xfc, 0xe9,' '0xc7, 0xfc, 0xe8,'
 prove_broken "a UTF-8 name written without bit 11" "utf8 flag set for a non-ASCII name" \

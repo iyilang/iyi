@@ -1,0 +1,13 @@
+module main
+
+# Declared again in `y`, which the module around `outer/child` imports: that module comes before this one.
+NAME = "entry name"
+
+struct T
+  def who : String
+    "entry T"
+  end
+end
+
+import outer
+import outer/child

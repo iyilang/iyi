@@ -1,0 +1,12 @@
+module outer/child
+
+import y
+
+puts NAME
+puts T.new.who
+
+def named(x : T) : String
+  "named " + x.who
+end
+
+puts named(T.new)

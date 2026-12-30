@@ -22,6 +22,11 @@ Crystal, which 0.22.0 was and this release no longer has.
   longer cast for a def only the module around the call has: 0.22.0 refuses
   both, and both built. A file's `private def` comes before the def of a module
   the program extends, which ran in its place.
+- **A type or a constant a module around the file imports is that one.** A
+  module `outer/child` naming `NAME`, which `outer` imports, took the root
+  module's or the program's `NAME`, without a word; 0.22.0 takes the import. A
+  name written alone that the file does not reach is refused as 0.22.0 refuses
+  it, where some built.
 - **A module whose name ends like one it imports is itself inside.** In
   `module b/shape`, importing `shape`, `Shape` in a class body was the root
   `shape`: `Shape.go` ran its `go` and not the one of `b/shape`, without a

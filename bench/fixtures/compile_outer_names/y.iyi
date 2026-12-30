@@ -1,0 +1,9 @@
+module y
+
+pub NAME = "y name"
+
+pub struct T
+  def who : String
+    "y T"
+  end
+end

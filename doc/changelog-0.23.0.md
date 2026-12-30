@@ -9,6 +9,18 @@ compiler written in iyi; "hosted" and "the shipped compiler" are the one built o
 Crystal, which 0.22.0 was and this release no longer has.
 
 ## Its faults found and repaired before this release
+- **A call with no receiver finds the def 0.22.0 finds.** The scopes around it
+  are asked in one order now: each module's own defs and then what its file
+  imports, from the module the call is written in outwards, the program's last.
+  With an `iyi.mod` the root module is around every other, and its defs ran
+  where an import's should, without a word: `total(45)` in `module b`, which
+  imports `a::*`, ran the `total` of `main.iyi`, and a call in `a/c` to a name
+  only `a` imports did the same. A scope whose defs take only some of a union's
+  types leaves the call to the next, and was refused; and of three imports of a
+  name, the first and the third taking the call are ambiguous, as two are. A
+  `::` call at a file's top level asks the program alone, and a number is no
+  longer cast for a def only the module around the call has: 0.22.0 refuses
+  both, and both built.
 - **A module whose name ends like one it imports is itself inside.** In
   `module b/shape`, importing `shape`, `Shape` in a class body was the root
   `shape`: `Shape.go` ran its `go` and not the one of `b/shape`, without a

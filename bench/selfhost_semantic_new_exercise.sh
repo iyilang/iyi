@@ -265,15 +265,9 @@ prove_mutation "a file scope is looked up only by the name in the location" "$MA
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 
-prove_mutation "an imported def's owner is kept in the levels every file shares" "$MAIN_VISITOR_FILE" \
-  '          levels = [scope_owner] of Type' \
-  '          levels << scope_owner' \
-  -- check_cache_stale || status=1
-MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
-
 prove_mutation "a second import of a called name is never asked for a match" "$MAIN_VISITOR_FILE" \
-  '          chosen = resolve_import_clash(name, call.args, call, imported, other) if call.name == name' \
-  '          chosen = imported if call.name == name' \
+  '    others = imports["#{name}:ambiguous"]?' \
+  '    others = imports["#{name}:none"]?' \
   -- check_cache_stale || status=1
 MUTATIONS_RUN=$((MUTATIONS_RUN + 1))
 

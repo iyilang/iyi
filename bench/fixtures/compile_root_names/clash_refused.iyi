@@ -1,0 +1,8 @@
+module clash_refused
+
+# Three imports of a name: the second takes none of the call, the third takes it, as the first does.
+import a::{pick}
+import e::{pick}
+import f::{pick}
+
+puts pick(1)

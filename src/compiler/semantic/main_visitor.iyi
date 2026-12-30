@@ -1736,6 +1736,9 @@ pub class MainVisitor < TypeNodeHost
   # (hosted call.cr:1143-1155 enclosing_def).
   property literal_def : Def? = nil
   property literal_enclosing : Def? = nil
+  # Whether the literal whose body this visitor types is written in a def or a block, where a `::` call walks out too
+  # (hosted copies `path_lookup` to the visitor it types a literal with).
+  property literal_walks_out : Bool = false
   # While typing a proc literal's or captured block's body (hosted @fun_literal_context, and
   # @typed_def.iyi_defer? for a defer's cleanup proc): the refusal a yield there gets.
   property fun_literal_context : String? = nil
@@ -1758,7 +1761,6 @@ pub class MainVisitor < TypeNodeHost
   # the number of initializers it was made from.
   @ivar_initializer_owners : Hash(String, Array(ModuleType))? = nil
   @ivar_initializer_count : Int32 = -1
-  @clash_call : Call?
   property current_block_context_vars : LocalTable?
   property current_yield_nodes : Array(Yield)?
   property total : Bool = false
@@ -2379,7 +2381,6 @@ pub class MainVisitor < TypeNodeHost
     @current_type = @program
     @scope = nil
     @vars = LocalTable.new
-    @clash_call = nil
     @var_unions = LocalTable.new
     @nil_candidates = Set(String).new
     @nil_resets = Set(String).new
@@ -10311,48 +10312,75 @@ pub class MainVisitor < TypeNodeHost
     end
   end
 
-  # iyi: what a call with no receiver finds when the type it is written in has no such def: the
-  # defs its file imported by name (`import a/b::{parse}`), then the program's own (hosted
-  # Call#lookup_matches: `lookup_matches_in_type(program)` after the scope). *past* is a module whose own defs of the name took
-  # none of the call's arguments: what its file imported comes next.
-  def collect_scope_defs(rec_type : Type, name : String, result : Array(Def), visited : Set(String), past : Type? = nil) : Nil
-    # The hosted call lookup walks lexical unit owners before imported and top-level defs.
-    lexical : Type? = @current_type
-    in_unit = false
+  # iyi: the scopes a call with no receiver asks once the type it is written in has nothing that takes it, in hosted's order
+  # (Call#lookup_matches_in_type): from the scope the call is written in (the type whose body declared the def being typed)
+  # outwards to the program, each scope around it that is a unit module answers with its own defs, and then every scope,
+  # the first among them, with what the imports written in it bring.
+  # A `::` call is looked up in the program, and hosted walks out from the scope it is written in only where it is in a def
+  # or a block (`path_lookup` is set for those alone): at a file's or a class body's top level it asks the program only.
+  private def lexical_call_scope(node : Call) : Type
+    return @program unless walks_out?(node)
+    TypeQueries.instance_type(@current_type).devirtualize
+  end
+
+  private def walks_out?(node : Call) : Bool
+    !node.global || !@current_def.nil? || !@jump_block.nil? || @literal_walks_out
+  end
+
+  # The scope around *scope*; a generic instance sits where its generic type was declared.
+  private def outer_call_scope(scope : ModuleType) : Type?
+    outer = scope.namespace
+    outer.is_a?(GenericInstanceType) ? outer.as(GenericInstanceType).generic_type : outer
+  end
+
+  # The defs the imports written in *scope* bring, by name: the files with no `module` header share the program's, a unit
+  # module's are its file's, and a type's body has its own (hosted `using_modules?` of the scope).
+  private def scope_import_defs(scope : ModuleType) : Hash(String, Array(Def))?
+    return @program.headerless_import_defs if scope.is_a?(SemanticProgram)
+    return @program.unit_import_defs[scope.object_id]? if scope.iyi_unit
+    return nil if @program.body_imports.empty?
+    table = @program.body_imports[scope.object_id]?
+    table ? table.defs : nil
+  end
+
+  # The defs of *name* the scopes around a call with no receiver have, the nearest first as `scope_matches` asks them, and
+  # the program's when none has: what a refusal tells and what says whether a `fun` of the name is the call's.
+  def collect_scope_defs(rec_type : Type, call_node : Call, name : String, result : Array(Def), visited : Set(String)) : Nil
+    lexical : Type? = lexical_call_scope(call_node)
     while lexical
       current = lexical.as(Type)
       break unless current.is_a?(ModuleType)
       mod = current.as(ModuleType)
-      if mod.iyi_unit
-        in_unit = true
-        collect_candidate_defs(mod, name, result, Set(String).new) unless past && past.object_id == mod.object_id
-        break unless result.empty?
-      end
-      if !@program.body_imports.empty? && (table = @program.body_imports[mod.object_id]?) && (imported = table.defs[name]?)
-        chosen = imported
-        if (other = table.defs["#{name}:ambiguous"]?) && (call = @clash_call) && call.name == name
-          chosen = resolve_import_clash(name, call.args, call, imported, other)
+      collect_candidate_defs(mod, name, result, Set(String).new) if mod.iyi_unit
+      return nil unless result.empty?
+      if imports = scope_import_defs(mod)
+        if imported = imports[name]?
+          imported.each { |d| result << d }
+          return nil unless result.empty?
         end
-        chosen.each { |d| result << d }
-        return nil
       end
       break if mod.is_a?(SemanticProgram)
-      lexical = mod.namespace
+      lexical = outer_call_scope(mod)
     end
-    return nil unless result.empty?
-    # The files without a `module` header share the program's scope, and the names each imports with it.
-    imports = in_unit || !@program.headerless_import_defs.has_key?(name) ? @program.current_import_defs : @program.headerless_import_defs
-    if imported = imports[name]?
-      chosen = imported
-      if other = imports["#{name}:ambiguous"]?
-        if call = @clash_call
-          chosen = resolve_import_clash(name, call.args, call, imported, other) if call.name == name
+    collect_candidate_defs(@program, name, result, visited) unless rec_type.is_a?(SemanticProgram)
+    nil
+  end
+
+  # The defs of the first import of *name* in the scopes around a call: what hosted tells a call nothing takes about,
+  # whatever else has the name (call.cr iyi_imported_owner).
+  private def imported_scope_defs(call_node : Call, name : String) : Array(Def)?
+    lexical : Type? = lexical_call_scope(call_node)
+    while lexical
+      current = lexical.as(Type)
+      break unless current.is_a?(ModuleType)
+      mod = current.as(ModuleType)
+      if imports = scope_import_defs(mod)
+        if imported = imports[name]?
+          return imported unless imported.empty?
         end
       end
-      chosen.each { |d| result << d }
-    end
-    if result.empty? && !rec_type.is_a?(SemanticProgram)
-      collect_candidate_defs(@program, name, result, visited)
+      break if mod.is_a?(SemanticProgram)
+      lexical = outer_call_scope(mod)
     end
     nil
   end
@@ -10475,8 +10503,7 @@ pub class MainVisitor < TypeNodeHost
     file = @program.file_module?(call_node.location)
     return nil if file.nil?
     return nil unless file.as(FileModule).defs.has_key?(name)
-    return file if lookup_in.is_a?(SemanticProgram) || levels.empty?
-    return file if levels.size == 1 && levels[0].object_id == @program.object_id
+    return file if lookup_in.is_a?(SemanticProgram) && (levels.empty? || (levels.size == 1 && levels[0].object_id == @program.object_id))
     nil
   end
 
@@ -10766,6 +10793,7 @@ pub class MainVisitor < TypeNodeHost
     flags = (walk == ArmWalk::Modules ? 1 : walk == ArmWalk::Own ? 64 : 0) | (call_node.block ? 2 : 0) | (infer_class_vars ? 4 : 0) | (scope_fallback ? 8 : 0)
     if call_node.obj.nil?
       flags = flags | 16
+      flags = flags | 32 unless walks_out?(call_node)
       scope = @current_type
       imports = @program.current_import_defs
       file = @program.file_module?(call_node.location)
@@ -10808,17 +10836,6 @@ pub class MainVisitor < TypeNodeHost
     signature.infer_class_vars = infer_class_vars
     signature.splatted = @written_args.has_key?(call_node.object_id)
     levels = walk == ArmWalk::Own ? [lookup_in] of Type : declared_arm_levels(lookup_in, name, walk)
-    # No level declares the name: a receiverless call looks in its scope's defs instead.
-    if call_node.obj.nil? && levels.empty? && scope_fallback
-      scoped = [] of Def
-      collect_scope_defs(lookup_in, name, scoped, Set(String).new)
-      unless scoped.empty?
-        if scope_owner = @program.def_owner(scoped[0])
-          owner = scope_owner
-          levels = [scope_owner] of Type
-        end
-      end
-    end
     # A file's private defs come before the program's; the program's are asked when none of those matches, and with
     # none of the name, the private lookup's answer stands (hosted then finds nothing more).
     private_level = scope_fallback ? file_private_level(lookup_in, levels, name, call_node) : nil
@@ -10830,8 +10847,12 @@ pub class MainVisitor < TypeNodeHost
         named_arg_types << type_of(arg.value)
       end
     end
+    # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class, called
+    # with three arguments), or not all of the arguments' types, so a receiverless call asks the scopes around it next.
+    beyond_class = call_node.obj.nil? && scope_fallback && walk != ArmWalk::Own
     cast_nodes = castable_arguments(args)
     converting = autocast && (NumericAutocast.any?(cast_nodes, arg_types) || NumericAutocast.any?(named_nodes, named_arg_types))
+    converting = retried_with_casts?(call_node, levels, name) if converting && beyond_class
     literal_pass = converting && @literal_pass && !call_node.obj.nil?
     found = Matches.new([] of Match, false)
     if !literal_pass && (file_level = private_level)
@@ -10841,20 +10862,16 @@ pub class MainVisitor < TypeNodeHost
     # Private defs that take some of the arguments' types only are as good as none where the program has the name too (hosted
     # Matches#empty? of a lookup that failed).
     program_asked = private_level.nil? || !levels.empty?
-    beyond_class = false
     if program_asked && !literal_pass
       shared = lookup_arm_levels(levels, owner, name, args, call_node, walk, signature)
       return shared if shared.error || shared.cover_all?
       found = shared if found.empty? || !shared.empty?
-      # Hosted call.cr lookup_matches_in_type: the receiver's own defs matched nothing (a getter `wrap` of the class,
-      # called with three arguments), or not all of the arguments' types, so a receiverless call asks the lexical scopes, the
-      # imports and the file's private defs next.
-      if (beyond_class = call_node.obj.nil? && scope_fallback && !levels.empty? && walk != ArmWalk::Own) && (around = scope_matches(call_node, lookup_in, infer_class_vars, false))
-        return around if around.error || around.cover_all?
-        found = around unless around.empty?
-      end
-      return found if !converting && !found.empty?
     end
+    if beyond_class && (around = scope_matches(call_node, lookup_in, infer_class_vars, false))
+      return around if around.error || around.cover_all?
+      found = around unless around.empty?
+    end
+    return found if !converting && !found.empty?
     return found unless converting
     signature.autocast_nodes = cast_nodes
     signature.named_autocast_nodes = named_nodes
@@ -10875,7 +10892,7 @@ pub class MainVisitor < TypeNodeHost
           return Matches.new([] of Match, false, error)
         end
       end
-      return around if around.cover_all?
+      return around if around.error || around.cover_all?
     end
     # Defs that take some of the types an argument has, and none more with its numbers cast: what the lookup without found.
     return found if !found.empty? && !widened.cover_all?
@@ -10889,6 +10906,19 @@ pub class MainVisitor < TypeNodeHost
       end
     end
     widened
+  end
+
+  # Whether a call with no receiver that nothing takes as written is looked up again with its numbers and symbols cast.
+  # Hosted asks that of the refusal (call_error.cr raise_matches_not_found): only one that lists defs retries, those of the
+  # receiver's type, of the program or of a module an import brought the name from. With the name only in a module around
+  # the call, the call is undefined, whatever a cast would take.
+  private def retried_with_casts?(call_node : Call, levels : Array(Type), name : String) : Bool
+    return true unless levels.empty?
+    return true if MethodLookup.own_defs(@program, name)
+    if ws = @with_scope
+      return true unless declared_arm_levels(ws, name, ArmWalk::Parents).empty?
+    end
+    !imported_scope_defs(call_node, name).nil?
   end
 
   # The nodes a call's arguments are cast by: a splat in place of each member of a splatted value.
@@ -11096,62 +11126,6 @@ pub class MainVisitor < TypeNodeHost
     arm_autocast_cover(signature, matches, args, signature.named_autocast_nodes || [] of ASTNode)
   end
 
-  # Two imports supplying a def named *name* (recorded by `add_imported_defs`): hosted
-  # `Call#lookup_using_matches` (iyi/semantic/call.cr:546-563) asks each module for matches
-  # to the call's signature, and it is an error only when both have one. A module whose
-  # defs do not accept the call yields the name to the other.
-  def resolve_import_clash(name : String, args : Array(ASTNode), call_node : Call, first : Array(Def), second : Array(Def)) : Array(Def)
-    first_matches = import_defs_match?(first, name, args, call_node)
-    second_matches = import_defs_match?(second, name, args, call_node)
-    if first_matches && second_matches
-      raise "'#{name}' is ambiguous here: it is exported by both #{import_defs_owner(first)} and #{import_defs_owner(second)}. Qualify the call, or narrow one of the imports' name lists."
-    end
-    return second.dup if second_matches && !first_matches
-    first.dup
-  end
-
-  def import_defs_owner(defs : Array(Def)) : String
-    if owner = @program.def_owner(defs.first)
-      return owner.full_name
-    end
-    ""
-  end
-
-  def import_defs_match?(defs : Array(Def), name : String, args : Array(ASTNode), call_node : Call) : Bool
-    arg_types = [] of Type
-    args.each do |arg|
-      found = child_type(arg)
-      return false if found.nil?
-      arg_types << found.as(Type)
-    end
-    named_types : Array(NamedArgumentType)? = nil
-    if named = call_node.named_args
-      collected = [] of NamedArgumentType
-      named.each do |arg|
-        found = child_type(arg.value)
-        return false if found.nil?
-        collected << NamedArgumentType.new(arg.name, found.as(Type))
-      end
-      named_types = collected
-    end
-    signature = CallSignature.new(name, arg_types, named_types, !call_node.block.nil?)
-    defs.each do |definition|
-      defining = @program.written_owner(definition)
-      next if defining.nil?
-      old_imports = @program.current_imports
-      old_defs = @program.current_import_defs
-      old_type = @current_type
-      @current_type = defining
-      enter_file_scope(definition)
-      attempt = CallMatch.attempt(type_node_system(@program), signature, definition, defining.as(ModuleType), defining.as(ModuleType))
-      @current_type = old_type
-      @program.current_imports = old_imports
-      @program.current_import_defs = old_defs
-      return true if attempt.match
-    end
-    false
-  end
-
   # *among* are the defs a `super` is told by: its parent's own (hosted lookup_defs_without_parents); *taken* the matches that
   # take some of the arguments' types.
   def refuse_uncovered(call_node : Call, rec_type : Type, name : String, args : Array(ASTNode), taken : Array(Match), among : Array(Def)? = nil) : Nil
@@ -11170,20 +11144,16 @@ pub class MainVisitor < TypeNodeHost
     else
       collect_candidate_defs(rec_type, name, candidates, visited)
     end
+    # Hosted call_error.cr raise_matches_not_found: the receiver's defs, else the program's. A module around the call is
+    # not asked, so a name only it has is undefined.
     if candidates.empty? && call_node.obj.nil?
-      collect_scope_defs(rec_type, name, candidates, visited)
-      if owner = (candidates.empty? ? nil : @program.def_owner(candidates.first))
-        diagnostic_type = owner
-      end
+      collect_candidate_defs(@program, name, candidates, visited)
+      diagnostic_type = @program unless candidates.empty?
     end
-    # A module's own defs of the name and an import's, none of which take the call: hosted tells the import's.
-    if among.nil? && call_node.obj.nil? && (own = candidates.first?) && (unit = @program.def_owner(own)) && unit.is_a?(ModuleType) && unit.iyi_unit
-      imported = [] of Def
-      collect_scope_defs(rec_type, name, imported, Set(String).new, unit)
-      if (owner = imported.empty? ? nil : @program.def_owner(imported.first)) && owner.is_a?(ModuleType) && owner.iyi_unit
-        candidates = imported
-        diagnostic_type = owner
-      end
+    # Nothing takes the call and an import brought the name: hosted tells the import's module, whatever else has the name.
+    if among.nil? && call_node.obj.nil? && (imported = imported_scope_defs(call_node, name))
+      candidates = imported
+      diagnostic_type = @program.def_owner(imported.first) || diagnostic_type
     end
     # Hosted call_error.cr:371-379: the private defs of the call's file follow the program's.
     if among.nil? && call_node.obj.nil? && (privates = file_private_defs(call_node, name, candidates))
@@ -16204,12 +16174,8 @@ pub class MainVisitor < TypeNodeHost
     members
   end
 
-  # The call being resolved, for `collect_scope_defs`: two imports supplying its name are
-  # told apart by its arguments (`resolve_import_clash`).
   def visit(node : Call) : Bool
     note_reach_call(node)
-    saved = @clash_call
-    @clash_call = node
     written = node.args
     written_named = node.named_args
     @call_depth = @call_depth + 1
@@ -16249,7 +16215,6 @@ pub class MainVisitor < TypeNodeHost
       node.args = written
       node.named_args = written_named
     end
-    @clash_call = saved
     result
   end
 
@@ -16511,7 +16476,7 @@ pub class MainVisitor < TypeNodeHost
         own = [] of Def
         seen = Set(String).new
         collect_candidate_defs(rec_type, node.name, own, seen)
-        collect_scope_defs(rec_type, node.name, own, seen) if own.empty?
+        collect_scope_defs(rec_type, node, node.name, own, seen) if own.empty?
         return visit_global_fun_call(node, global_fun) if own.empty? && file_private_defs(node, node.name, own).nil?
       end
     end
@@ -17033,23 +16998,70 @@ pub class MainVisitor < TypeNodeHost
     result
   end
 
-  # What the scope around a call with no receiver has for it, the class *owner* it is on aside: the enclosing modules, the
-  # imports, the file's own defs and the program's. Nil for a call on a receiver.
+  # What the scopes around a call with no receiver have for it once *owner*, the type it is looked up in, has nothing that
+  # takes it (hosted Call#lookup_matches_in_type; the order is at lexical_call_scope). The first that takes the whole call
+  # answers: defs that take only some of the types an argument has are as good as none, so the next is asked. With none
+  # the answer is the first such partial one, for what the refusal says. Nil for a call on a receiver.
   private def scope_matches(node : Call, owner : Type, infer_class_vars : Bool, autocast : Bool) : Matches?
     return nil unless node.obj.nil?
-    scoped = [] of Def
-    collect_scope_defs(owner, node.name, scoped, Set(String).new)
-    around : Type = @program
-    around = @program.def_owner(scoped[0]) || around unless scoped.empty?
-    found = lookup_call_arms(around, around, node.name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
-    return found unless found.empty? && found.error.nil? && around.is_a?(ModuleType) && around.iyi_unit
-    # The module's own defs of the name take none of it: an import's may (hosted Call#lookup_matches walks on to those).
-    scoped.clear
-    collect_scope_defs(owner, node.name, scoped, Set(String).new, around)
-    beyond = scoped.empty? ? nil : @program.def_owner(scoped[0])
-    return found if beyond.nil? || beyond.object_id == around.object_id
-    past = lookup_call_arms(beyond, beyond, node.name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
-    past.empty? ? found : past
+    name = node.name
+    partial = @no_arms
+    lexical : Type? = lexical_call_scope(node)
+    enclosing = false
+    while lexical
+      current = lexical.as(Type)
+      break unless current.is_a?(ModuleType)
+      mod = current.as(ModuleType)
+      # The defs of the scope the call is written in were the receiver's, asked before.
+      if enclosing && mod.iyi_unit && mod.defs[name]?
+        found = lookup_call_arms(mod, mod, name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+        return found if found.error || found.cover_all?
+        partial = found if partial.empty?
+      end
+      if imports = scope_import_defs(mod)
+        if found = imported_arms(node, imports, infer_class_vars, autocast)
+          return found if found.error || found.cover_all?
+          partial = found if partial.empty?
+        end
+      end
+      break if mod.is_a?(SemanticProgram)
+      lexical = outer_call_scope(mod)
+      enclosing = true
+    end
+    unless owner.is_a?(SemanticProgram)
+      found = lookup_call_arms(@program, @program, name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+      return found if found.error || found.cover_all?
+      partial = found if partial.empty?
+    end
+    partial
+  end
+
+  # The call over the modules *imports* brings its name from (hosted Call#lookup_using_matches): each module's own defs of
+  # the name, and only a module whose defs take the whole call has it; two that do are ambiguous. With none, a partial
+  # answer of one of them; nil when no import brings the name.
+  private def imported_arms(node : Call, imports : Hash(String, Array(Def)), infer_class_vars : Bool, autocast : Bool) : Matches?
+    name = node.name
+    imported = imports[name]?
+    return nil if imported.nil? || imported.empty?
+    first = @program.def_owner(imported.first)
+    return nil if first.nil?
+    found = lookup_call_arms(first, first, name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+    others = imports["#{name}:ambiguous"]?
+    return found if others.nil?
+    asked = [first] of ModuleType
+    others.each do |definition|
+      other = @program.def_owner(definition)
+      next if other.nil? || asked.any? { |one| one.object_id == other.object_id }
+      asked << other
+      matches = lookup_call_arms(other, other, name, node.args, node, ArmWalk::Own, infer_class_vars, true, autocast)
+      next unless matches.error || matches.cover_all?
+      if found.cover_all?
+        return Matches.new([] of Match, false, "'#{name}' is ambiguous here: it is exported by both #{first.full_name} and #{other.full_name}. Qualify the call, or narrow one of the imports' name lists.")
+      end
+      found = matches
+      first = other
+    end
+    found
   end
 
   # The `initialize`s of *type* or, when it writes none, of a module it includes (hosted lookup_defs_with_modules).
@@ -18723,6 +18735,7 @@ pub class MainVisitor < TypeNodeHost
     inner.literal_def = def_node
     inner.cleanup_scope = fun_vars.dup if def_node.iyi_defer?
     inner.literal_enclosing = @literal_enclosing || @current_def
+    inner.literal_walks_out = @literal_walks_out || !@current_def.nil? || !@jump_block.nil?
     inner.generic_initializer = @generic_initializer
     inner.init_block_depth = @init_block_depth + 1
     inner.fun_literal_context = def_node.iyi_defer? ? DEFER_YIELD_REFUSAL : PROC_YIELD_REFUSAL

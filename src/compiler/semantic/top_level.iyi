@@ -6264,6 +6264,9 @@ pub class SemanticProgram < NonGenericModuleType
   # `module b/shape`, where `Shape` is that module itself and `LIMIT` is what it imports.
   getter unit_imports : Hash(UInt64, Hash(String, Type)) = Hash(UInt64, Hash(String, Type)).new
 
+  # The defs those files import by name, by the unit: a call written in a unit, or in one inside it, asks each unit's own.
+  getter unit_import_defs : Hash(UInt64, Hash(String, Array(Def))) = Hash(UInt64, Hash(String, Array(Def))).new
+
   # The type the imports of the file of the unit *scope* bring as *name*.
   def unit_imported_type?(scope : Type, name : String) : Type?
     table = @unit_imports[scope.object_id]?
@@ -10243,8 +10246,10 @@ pub class TopLevelVisitor < Visitor
     first = table[name]?
     if first.nil?
       table[name] = defs
-    elsif first.first.object_id != defs.first.object_id && !table.has_key?("#{name}:ambiguous")
-      table["#{name}:ambiguous"] = defs
+    elsif first.first.object_id != defs.first.object_id
+      # Every further module of the name: the call asks each (MainVisitor#imported_arms).
+      others = table["#{name}:ambiguous"]?
+      table["#{name}:ambiguous"] = others ? others + defs : defs
     end
     nil
   end
@@ -11032,6 +11037,7 @@ pub class TopLevelVisitor < Visitor
       @unit = type
       type.iyi_unit = true
       @program.unit_imports[type.object_id] = @program.current_imports
+      @program.unit_import_defs[type.object_id] = @program.current_import_defs
       type.iyi_unit_place = node.location if type.iyi_unit_place.nil?
       unless @import_macros.empty?
         table = type.imported_macros || (type.imported_macros = Hash(String, Array(ModuleType)).new)

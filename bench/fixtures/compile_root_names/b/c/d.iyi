@@ -1,0 +1,5 @@
+module b/c/d
+
+pub def deeper : String
+  pick(8) + ", " + deep("z")
+end

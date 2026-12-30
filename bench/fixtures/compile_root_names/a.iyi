@@ -1,0 +1,17 @@
+module a
+
+pub def total(x : Int32) : String
+  "a total #{x}"
+end
+
+pub def pick(x : Int32) : String
+  "a pick #{x}"
+end
+
+pub def deep(x : Int32) : String
+  "a deep #{x}"
+end
+
+pub def both(x : Int32) : String
+  "a both #{x}"
+end

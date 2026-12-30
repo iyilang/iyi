@@ -1,0 +1,5 @@
+module e
+
+pub def pick(x : String) : String
+  "e pick #{x}"
+end

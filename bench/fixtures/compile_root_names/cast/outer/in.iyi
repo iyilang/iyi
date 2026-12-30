@@ -1,0 +1,4 @@
+module cast/outer/in
+
+# `1` would be cast for the module around this one, which hosted asks only as the number is written.
+puts wide(1)

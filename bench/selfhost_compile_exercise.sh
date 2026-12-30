@@ -11411,8 +11411,8 @@ mutate_compiler_source "what a defer in a cleanup renews is not renewed for the 
   -- check_port_fn typing_port cleanup_entries
 mutate_compiler_source "an instance includes no module instance its superclass includes" \
   "$REPO/src/compiler/types/instances.iyi" \
-  $'    include_in_inherited(inst)\n    generic_type' \
-  '    generic_type' \
+  $'    include_in_inherited(inst)\n    record_extending' \
+  '    record_extending' \
   -- check_port_fn typing_port inherited_includes
 mutate_compiler_source "a value held as a module is the class it is taken as, whatever was made since" \
   "$REPO/src/compiler/semantic/main_visitor.iyi" \

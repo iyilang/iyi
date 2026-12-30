@@ -349,15 +349,15 @@ pub class CodeDigest
       away = bodiless && foreign?(value)
       @foreign = true if away && !called
       word(4_u64 | value.cc.value.to_u64.unsafe_shl(8_u64) | flag(bodiless).unsafe_shl(16_u64) | flag(away).unsafe_shl(17_u64))
-      @mix.text(value.name)
       callee_facts(value) if @tail
+      @mix.text(value.name)
     elsif value.is_a?(Global)
       @symbols << value
       away = foreign?(value)
       @foreign = true if away
       word(5_u64 | value.tls.value.to_u64.unsafe_shl(8_u64) | flag(away).unsafe_shl(16_u64) | flag(value.dll_import).unsafe_shl(17_u64))
-      @mix.text(value.name)
       folded_value(value) if @tail
+      @mix.text(value.name)
     else
       raise "BUG: an operand of another function"
     end

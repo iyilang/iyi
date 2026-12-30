@@ -10277,6 +10277,43 @@ prove_mutation "the refusal names the file that declares the type" "$REPO/src/co
   '}`)" unless first.macro_expansion' '}`)" unless true' -- \
   reopen_text_check pipeline_reopen_nested_std_broken "$reopen_text_nested" || status=1
 
+# pipeline_unit_nest: a unit's path whose segment is also a type it imports. A header is looked up from the program, which
+# reads the imports of the files with no `module` header alone: `module a/b` importing an `A` is the root `A::B` (the port
+# declared it inside the imported `B::C::A`, and `A::B.go(1)` answered the wrong one). A later segment is read through
+# the unit before it: `module inner/m/n` under an `inner` that imports `M` is inside that `M`. And a def of `Regex::X`, in
+# a file importing `std/regex`'s `Regex`, is typed by its unit's name read from the program. Each mutation puts one back.
+mkdir -p "$WORK/pipeline_unit_nest"
+if [ "$CAN_RUN_MACHO" -eq 1 ] || [ "$CAN_RUN_ELF" -eq 1 ]; then
+  if closure_run_check "$WORK/tool$EXE" pipeline_unit_nest/main; then
+    echo "  pipeline_unit_nest/main runs as hosted's: $(tr '\n' ' ' < "$WORK/pipeline_unit_nest/main.runcheck.typed.out")"
+  else
+    echo "  FAIL: pipeline_unit_nest/main does not run as hosted's"
+    status=1
+  fi
+  prove_mutation "a unit header is looked up with its file's imports" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    @reopen_imports = headerless_imports if base.is_a?(SemanticProgram)' \
+    '    @reopen_imports = headerless_imports if prefix.global' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+  prove_mutation "a unit header's namespace is found among its file's imports" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '        @program.reopen_imports = base_type.is_a?(SemanticProgram) ? @program.headerless_imports : nil' \
+    '        @program.reopen_imports = prefix.global ? @program.headerless_imports : nil' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+  prove_mutation "a later segment is not read through the unit before it" "$REPO/src/compiler/semantic/top_level.iyi" \
+    '    if found = body_imported_type?(scope, name) || unit_imported_type?(scope, name)' \
+    '    if found = body_imported_type?(scope, name)' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+  prove_mutation "a unit's def is typed by its name read from the def's file" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+    '        receiver_node = Path.new(owner.to_s.split("::"), true)' \
+    '        receiver_node = Path.new(owner.to_s.split("::"))' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+  prove_mutation "a unit's class def is typed by its name read from the def's file" "$REPO/src/compiler/semantic/definition_typing.iyi" \
+    '        receiver_node = Path.new(scope.to_s.split("::"), true)' \
+    '        receiver_node = Path.new(scope.to_s.split("::"))' -- \
+    closure_run_refusal_check pipeline_unit_nest/main || status=1
+else
+  host_limited "selfhost_pipeline: the run check of pipeline_unit_nest needs a host that runs the programs it builds"
+fi
+
 echo "== 4p. A call's argument unions are covered by a search over sets of arms, and copies are merged by what names them"
 # pipeline_cover_union_args: calls whose arguments are unions, in two and three positions, over a restricted and an
 # unrestricted one and a module's includers, are covered (hosted Cover) and run as hosted's; pipeline_cover_union_args_broken

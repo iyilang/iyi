@@ -7734,8 +7734,9 @@ pub class SemanticProgram < NonGenericModuleType
   # found only as the first name.
   def lookup_type_def_path(prefix : Path, base : Type) : Type?
     imports = declaration_scope_imports?(prefix, base)
-    # A global prefix starts at the program, whose imports are the headerless files' (`lookup_global_first`).
-    @reopen_imports = headerless_imports if prefix.global
+    # A lookup from the program reads the program's imports, the headerless files' alone (`lookup_global_first`): those
+    # of the file being declared are its unit's. `module a/b` importing an `A` is `A::B` at the root, not inside it.
+    @reopen_imports = headerless_imports if base.is_a?(SemanticProgram)
     @reading_at = prefix.location
     curr : Type = base
     i = 0
@@ -7821,7 +7822,9 @@ pub class SemanticProgram < NonGenericModuleType
         return match
       end
     end
-    if found = body_imported_type?(scope, name)
+    # A unit answers every item of a path with its file's imports, not the first alone (`using_modules?`): `module a/b/c`
+    # under a `module a` that imports a `B` declares `c` inside that one.
+    if found = body_imported_type?(scope, name) || unit_imported_type?(scope, name)
       return found
     end
     imports ? imported_type?(name) : nil
@@ -10482,8 +10485,8 @@ pub class TopLevelVisitor < Visitor
       i = 0
       while i < names.size
         name = names[i]
-        # A global prefix reads the program's imports, the headerless files' (SemanticProgram#lookup_global_first).
-        @program.reopen_imports = prefix.global ? @program.headerless_imports : nil
+        # The program's imports are the headerless files' (SemanticProgram#lookup_type_def_path).
+        @program.reopen_imports = base_type.is_a?(SemanticProgram) ? @program.headerless_imports : nil
         found = @program.lookup_type_def_path_item(base_type, name, false, true, i == 0 && imports)
         @program.reopen_imports = nil
         if found

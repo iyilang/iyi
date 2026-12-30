@@ -1,0 +1,4 @@
+module b/d
+
+pub struct M
+end

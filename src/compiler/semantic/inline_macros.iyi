@@ -2,6 +2,7 @@ module compiler/semantic/inline_macros
 
 import compiler/foundation/errors::{raise}
 import compiler/syntax/ast::{ASTNode, Assign, Block, ClassDef, ClassVar, Def, Expressions, FunDef, InstanceVar, LibDef, Macro, MacroExpression, MacroFor, MacroIf, ModuleDef, MultiAssign, NodeMap, Nop, Path, ProcLiteral, TypeDeclaration, UninitializedVar, Var}
+import compiler/collector_growth::{CollectorGrowth}
 import compiler/parse_ahead::{AheadFile, AheadSite, ParseAhead, SITE_SHARE}
 import compiler/syntax/parser::{Parser}
 import compiler/foundation/location::{Location, LocMark, MacroTexts}
@@ -410,7 +411,9 @@ def parse_expansion(text : String, parse_file : String, site : ASTNode, line : I
   origins = LocMark.line_origins(text, marks)
   # What a loop in a type's body writes (iyi-web's routes, 320 KB) is as long as many files. A piece does not know that it is in
   # a type, where a `require` is refused and the `where` of a method may stand.
-  if text.bytesize >= SiteTrees::LONG && origins && (placed = site.location) && !placed.pragma_file && body.code? && !in_lib && in_def.nil? && locals.empty? && !LocMark.moves?(marks) && !TextScan.includes?(text, "require", 2) && !TextScan.includes?(text, "where", 0)
+  # Not under an optimizer: the nodes the other threads made stay named on their stacks, so the collection after the
+  # lowering marks the whole typed program and the passes are paced by it, a third more peak memory for an iyi-web build.
+  if !CollectorGrowth.optimizing? && text.bytesize >= SiteTrees::LONG && origins && (placed = site.location) && !placed.pragma_file && body.code? && !in_lib && in_def.nil? && locals.empty? && !LocMark.moves?(marks) && !TextScan.includes?(text, "require", 2) && !TextScan.includes?(text, "where", 0)
     if read = SiteTrees.read_beside(text, parse_file, origins, placed, number)
       return read
     end

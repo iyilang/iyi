@@ -1,9 +1,0 @@
-module header # açıklama ğ
-
-import std/int
-
-def f(a : Int8, b : Int32)
-  puts "ı😀", a.to_i32 + b
-end
-
-f(1_i8, 2)

@@ -97,7 +97,7 @@ src/compiler/command/tool_commands.iyi 7
 src/compiler/command/unreachable.iyi 31
 src/compiler/command/using_rewrite.iyi 32
 # file shrank: the file holds 130 declarations and every one agrees; this row was 132 while the file held more
-src/compiler/compiler.iyi 161
+src/compiler/compiler.iyi 162
 src/compiler/exception_handlers.iyi 12
 src/compiler/foundation/call_marks.iyi 7
 src/compiler/foundation/compile_stop.iyi 7
@@ -119,16 +119,16 @@ src/compiler/foundation/text_scan.iyi 6
 src/compiler/foundation/working_dir.iyi 16
 src/compiler/ir/builder.iyi 130
 src/compiler/ir/debug.iyi 86
-src/compiler/ir/function.iyi 111
+src/compiler/ir/function.iyi 113
 src/compiler/ir/inst.iyi 251
 src/compiler/ir/intrinsics.iyi 75
 src/compiler/ir/layout.iyi 39
-src/compiler/ir/module.iyi 44
+src/compiler/ir/module.iyi 50
 # file shrank: the file holds 47 declarations and every one agrees; this row was 56 while the file held more
 src/compiler/ir/numbering.iyi 47
-src/compiler/ir/numbers.iyi 15
-# file shrank: the file holds 63 declarations and every one agrees; this row was 76 while the file held more
-src/compiler/ir/opt/analysis.iyi 111
+src/compiler/ir/numbers.iyi 20
+# file shrank: the file holds 110 declarations and every one agrees; this row was 111 while the file held more
+src/compiler/ir/opt/analysis.iyi 110
 src/compiler/ir/opt/barrier.iyi 79
 src/compiler/ir/opt/between.iyi 14
 src/compiler/ir/opt/bounds.iyi 121
@@ -138,23 +138,23 @@ src/compiler/ir/opt/cfg_simplify.iyi 56
 src/compiler/ir/opt/copies.iyi 7
 src/compiler/ir/opt/cse.iyi 107
 src/compiler/ir/opt/dce.iyi 2
-src/compiler/ir/opt/deadfn.iyi 9
+src/compiler/ir/opt/deadfn.iyi 10
 src/compiler/ir/opt/debug_copy.iyi 7
 # file shrank: the file holds 23 declarations and every one agrees; this row was 24 while the file held more
 src/compiler/ir/opt/edit.iyi 23
 src/compiler/ir/opt/effects.iyi 21
-src/compiler/ir/opt/entry.iyi 17
+src/compiler/ir/opt/entry.iyi 19
 src/compiler/ir/opt/escape.iyi 110
 src/compiler/ir/opt/fills.iyi 15
 src/compiler/ir/opt/fold.iyi 18
 src/compiler/ir/opt/idiom.iyi 34
-src/compiler/ir/opt/ifconv.iyi 33
+src/compiler/ir/opt/ifconv.iyi 34
 src/compiler/ir/opt/inline.iyi 40
 src/compiler/ir/opt/layout.iyi 22
 src/compiler/ir/opt/licm.iyi 39
 src/compiler/ir/opt/mem2reg.iyi 30
 src/compiler/ir/opt/pack.iyi 54
-src/compiler/ir/opt/pipeline.iyi 60
+src/compiler/ir/opt/pipeline.iyi 74
 src/compiler/ir/opt/pool.iyi 6
 src/compiler/ir/opt/prove.iyi 90
 src/compiler/ir/opt/reduce.iyi 25
@@ -168,7 +168,7 @@ src/compiler/ir/opt/thread.iyi 24
 src/compiler/ir/parser.iyi 142
 src/compiler/ir/printer.iyi 50
 src/compiler/ir/rows.iyi 17
-src/compiler/ir/types.iyi 94
+src/compiler/ir/types.iyi 96
 src/compiler/ir/values.iyi 37
 src/compiler/ir/verifier.iyi 65
 src/compiler/llvm.iyi 0
@@ -318,10 +318,10 @@ src/compiler/native/amd64/win64_eh.iyi 54
 src/compiler/native/asm/constraints.iyi 33
 src/compiler/native/asm/inventory.iyi 76
 src/compiler/native/asm/rows.iyi 9
-src/compiler/native/code_cache.iyi 109
+src/compiler/native/code_cache.iyi 111
 src/compiler/native/const_expr.iyi 11
 src/compiler/native/debug_places.iyi 17
-src/compiler/native/driver.iyi 109
+src/compiler/native/driver.iyi 122
 src/compiler/native/emit.iyi 41
 # file shrank: the file holds 20 declarations and every one agrees; this row was 22 while the file held more
 src/compiler/native/frame.iyi 20

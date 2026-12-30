@@ -547,7 +547,14 @@ PY
       return
     fi
     stop_build "$name" "$WORK/$name-src${PSEP}$REPO/samples/iyi" || return
-    if "$PY" "$REPO/bench/stop_signal.py" "$WORK/$name" 10000 15 >"$WORK/$name.out" 2>&1; then
+    # A stray signal has to land in one window of one thread, and darwin picks
+    # the thread: one storm catches its mutant about every other time on a
+    # loaded mini, so the driver is asked again until it fails.
+    local tried=0
+    while "$PY" "$REPO/bench/stop_signal.py" "$WORK/$name" 10000 15 >"$WORK/$name.out" 2>&1 && [ "$tried" -lt 9 ]; do
+      tried=$((tried + 1))
+    done
+    if grep -q "park nobody" "$WORK/$name.out"; then
       echo "  $label was not caught"
       status=1
     elif ! grep -q "^  $said" "$WORK/$name.out"; then
